@@ -7,6 +7,16 @@ export { Unavailable } from "../internal/errors.js"
 
 export type Size = readonly [number, number]
 
+/**
+ * The `size` a panel is given in `make`: a fixed one in logical units, such as `[1280, 720]`, or `"fill"` to follow the
+ * element.
+ *
+ * With `"fill"` the canvas takes the room around it, or the size the page's CSS gives it. `h.size` is that size now, in
+ * CSS pixels, and the drawing buffer has the display's own pixels. A renderer that cannot do this fails with
+ * `Unavailable`.
+ */
+export type PanelSize = Size | "fill"
+
 export interface Batch<N> {
   readonly id: number
   readonly nodes: readonly N[]
@@ -15,6 +25,14 @@ export interface Batch<N> {
 export interface Device<N> {
   /** `foreground` names the scene that draws the bottom layer. A change in it is what starts a crossfade. */
   readonly present: (batches: readonly Batch<N>[], foreground: number, time: number) => void
+  /**
+   * Take a new logical size, for a panel that fills its element. `ratio` is the display's pixel ratio: `pixelRatio`
+   * turns it into the one to draw with. The host calls this right before `present`, and only then may the drawing
+   * buffer change, because the page shows a new buffer as blank until something is drawn on it.
+   *
+   * A device without it only draws panels with a fixed size.
+   */
+  readonly resize?: (size: Size, ratio: number) => void
 }
 
 export interface Adapter<H, N, F> {
@@ -27,7 +45,11 @@ export interface Adapter<H, N, F> {
 export type Content<N> = N | null | readonly (N | null)[]
 
 export interface Builder<H, N> {
-  /** Complete the logic of a scene with a view drawn by this renderer, inside the same tree as the HTML views. */
+  /**
+   * Complete the logic of a scene with a view drawn by this renderer, inside the same tree as the HTML views. Call
+   * `make({ size, view })` on what it returns. `size` is a `PanelSize`, and a panel without one is only drawn inside
+   * another of this renderer.
+   */
   scene<S extends Shape, U, B, R>(logic: Logic<S, U, B, R>): Brush<S, U, B, R, H, N>
 }
 
@@ -37,12 +59,18 @@ export function define<H, N, F>(adapter: Adapter<H, N, F>): Builder<H, N> {
 }
 
 export interface Resolution {
+  /**
+   * Physical pixels per logical unit. Defaults to 1, and to the pixel ratio of the display for a panel that fills its
+   * element.
+   */
   readonly pixelRatio?: number
   /** Multiplies the physical pixel ratio without changing logical coordinates. */
   readonly resolution?: () => number
 }
-export function pixelRatio(settings: Resolution) {
-  const base = settings.pixelRatio ?? 1
+
+/** The ratio to draw with. `display` is what `pixelRatio` defaults to. */
+export function pixelRatio(settings: Resolution, display = 1) {
+  const base = settings.pixelRatio ?? display
   const ratio = base * (settings.resolution?.() ?? 1)
   if (!(base > 0 && ratio > 0 && Number.isFinite(ratio))) throw new RangeError("Invalid pixel ratio")
   return ratio

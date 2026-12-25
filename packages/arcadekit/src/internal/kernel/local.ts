@@ -25,7 +25,7 @@ import { isChosen, pressable } from "../input.js"
 import { Id as PlayerId } from "../../Player.js"
 import { compiledOf, recordOf } from "./contract.js"
 import { foresee } from "./graft.js"
-import { program } from "./program.js"
+import { program, type ProgramOptions } from "./program.js"
 import type {
   Fact, Foreign, Inside, Input, Link, Live, Node, Note, Probe, Record_, Seat, Source, State
 } from "./records.js"
@@ -94,6 +94,8 @@ export interface Options<E = never, R = never> {
   readonly policies?: readonly Policy.Authority<E, R>[]
   /** Mounted above the root, which is how `Input.Bindings` is in scope without being wired. */
   readonly above?: readonly { readonly scene: Record_; readonly props?: Readonly<Record<string, unknown>> }[]
+  /** What the host measures of the elements its panels fill, by node path. */
+  readonly measured?: ProgramOptions["measured"]
 }
 
 /** What one host tick committed: the local tree at the empty path, and each session at the path of its node. */
@@ -142,7 +144,9 @@ export function shell<E = never, R = never>(
 ): Shell<E, R> {
   const record = recordOf(screen.logic)
   if (record === undefined) throw new TypeError("Expected the logic of a Scene.local")
-  const { seats: count = 1, seed = 1, dt, record: keep = false, globals = [], policies = [], above = [] } = options
+  const {
+    seats: count = 1, seed = 1, dt, record: keep = false, globals = [], policies = [], above = [], measured
+  } = options
   const seats = seatIds(count)
   /** Every station of this machine, for a node that no session narrows to its own. */
   const stations: readonly Seat[] = seats.map((player, seat) => Object.freeze({ seat, player }))
@@ -203,6 +207,7 @@ export function shell<E = never, R = never>(
     ...(above.length === 0 && { view: screen }),
     checkpointOf: path => sessions.get(path)?.checkpoint(),
     linkAt: path => links.get(path),
+    ...(measured && { measured }),
     replaces,
     inside: newest
   })

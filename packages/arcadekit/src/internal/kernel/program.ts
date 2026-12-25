@@ -14,8 +14,8 @@ import { received, route, strongest } from "./routing.js"
 import { foresee, type Foreseen, graft, seatsIn, shownAt } from "./graft.js"
 import {
   byText, type Child, draw, dueIn, type Fact, type Foreign, type Frame, hash, type Input, type Inside, type Link, type Live,
-  MaxRounds, type Model, type Node, type Note, type OtherState, type Placement, type Probe, type Reads, type Record_,
-  sameSource, type Seat, type Sight, type Source, type State, type Timer
+  MaxRounds, type Measured, type Model, type Node, type Note, type OtherState, type Placement, type Probe, type Reads,
+  type Record_, sameSource, type Seat, type Sight, type Source, type State, type Timer
 } from "./records.js"
 import { sightOf } from "./sights.js"
 import { blank, type Call, draftOf, type Mail, readsOf, sharing, Turn } from "./turn.js"
@@ -28,7 +28,7 @@ type Reading = Reads & OtherState
 interface Place {
   readonly path: string
   readonly view: Sight | undefined
-  /** The surface this node is drawn on: the nearest view with a size of its own, at or above it. */
+  /** The surface this node is drawn on: the nearest view with one of its own, at or above it. */
   readonly surface: readonly [number, number] | undefined
   readonly seats: readonly Seat[]
 }
@@ -38,9 +38,6 @@ const alike = (a: Model, b: Model) => {
   const names = Object.keys(a)
   return names.length === Object.keys(b).length && names.every(name => Object.is(a[name], b[name]))
 }
-
-/** A renderer panel with a size of its own starts a surface; everything below it is drawn on that one. */
-const surfaceOf = (view: Sight | undefined, above: readonly [number, number] | undefined) => view?.size ?? above
 
 /** Read one addressed message out of a frame. A frame can come from another machine, so anything may stand there. */
 const noteOf = (message: unknown): Note | undefined => {
@@ -101,6 +98,8 @@ interface Views {
   /** Commit only: mark what a view inside a session no longer places where the session predicts. */
   readonly again?: (made: Placement, at: Place) => Placement
   readonly link: (path: string) => Link | undefined
+  /** The surface under what `view` draws at a node: its own when it opens one, else the one `above` it. */
+  readonly surface: (view: Sight | undefined, path: string, above: Place["surface"]) => Place["surface"]
 }
 
 /**
@@ -127,8 +126,9 @@ function select(
   const on = drawn?.surface ?? at.surface
   return once([...named, ...drawn?.placed ?? []].map(child => {
     const view = child.view ?? sightOf(drawn?.drawn, child.name, child.key)
-    const surface = surfaceOf(view, on)
-    return { ...child, ...(view && { view }), ...(surface && { surface }), path: pathOf(at.path, child) }
+    const path = pathOf(at.path, child)
+    const surface = views.surface(view, path, on)
+    return { ...child, ...(view && { view }), ...(surface && { surface }), path }
   }))
 }
 
@@ -160,15 +160,16 @@ export interface ProgramOptions {
   readonly checkpointOf?: (path: string) => string | undefined
   /** Local tier only: how the session a node selected stands with its room, so a view can place a child on it. */
   readonly linkAt?: (path: string) => Link | undefined
+  /** Local tier only: the size of the element a panel fills at a node, by that node's path. */
+  readonly measured?: (path: string, ...panel: Parameters<Measured>) => ReturnType<Measured>
   /** Local tier only: what an effect takes the place of when a scene starts it. */
   readonly replaces?: (effect: unknown) => Source | undefined
 }
 
 export function program(root: Record_, {
   services, tier = "simulation", globals = [], dt = 1 / 60, props: given = {}, view,
-  inside, checkpointOf, linkAt, replaces
+  inside, checkpointOf, linkAt, measured, replaces
 }: ProgramOptions) {
-  const start: Place = { path: root.name, view, surface: view?.size, seats: [] }
   /**
    * What every view placed at the last commit, by node path. Reviving a tree reuses it instead of running the views
    * again: a view may place a child on an action or a link, and asking it twice with different values would mount
@@ -202,8 +203,11 @@ export function program(root: Record_, {
     links: ReadonlyMap<string, Link>, routed: (path: string, action: string) => number
   ) => view?.place({
     model: node.model, props, key: node.key, tick, seats, world: node.world, links, ...(surface && { surface }),
-    input: action => routed(path, action), ...reads
+    measured: panel => measured?.(path, panel), input: action => routed(path, action), ...reads
   })
+
+  const surfaceOf: Views["surface"] = (view, path, above) =>
+    view?.surface ? view.surface(panel => measured?.(path, panel)) : above
 
   /**
    * Ask every view afresh and remember what it placed. A commit does this, because only a commit holds this tick's
@@ -213,6 +217,7 @@ export function program(root: Record_, {
     record: Map<string, Placement | undefined>, routed: (path: string, action: string) => number
   ): Views => ({
     link: path => linkAt?.(path),
+    surface: surfaceOf,
     ask: (node, at, reads, links) => {
       if (!at.view) return undefined
       const made = placement(node, at, reads(), links, routed)
@@ -225,7 +230,7 @@ export function program(root: Record_, {
   const reusing = (known: ReadonlyMap<string, Placement | undefined>): Views => {
     const fresh = asking(new Map(), () => 0)
     return {
-      link: fresh.link,
+      ...fresh,
       ask: (node, at, reads, links) => known.has(at.path) ? known.get(at.path) : fresh.ask(node, at, reads, links)
     }
   }
@@ -270,10 +275,11 @@ export function program(root: Record_, {
         // The session's view draws the simulation's root; deeper nodes are drawn by the view above them.
         const drawing = foreign.under === undefined ? at.view
           : sightOf(up!.drawn?.drawn, foreign.slot, foreign.node.key)
+        const path = shownAt(at.path, foreign)
         const here: Place = {
-          path: shownAt(at.path, foreign),
+          path,
           view: drawing,
-          surface: surfaceOf(drawing, up ? up.drawn?.surface ?? up.at.surface : at.surface),
+          surface: views.surface(drawing, path, up ? up.drawn?.surface ?? up.at.surface : at.surface),
           seats
         }
         const held = visitor.remote(foreign, here, up?.held ?? next)
@@ -282,14 +288,12 @@ export function program(root: Record_, {
         above.set(foreign.within, { at: here, held, drawn })
         const below = drawn?.surface ?? here.surface
         for (const picked of (drawn?.placed ?? []).map(one => ({ ...one, path: pathOf(here.path, one) }))) {
-          step(
-            picked,
-            { path: picked.path, view: picked.view, surface: surfaceOf(picked.view, below), seats },
-            held
-          )
+          const { path, view } = picked
+          step(picked, { path, view, surface: views.surface(view, path, below), seats }, held)
         }
       }
     }
+    const start: Place = { path: root.name, view, surface: views.surface(view, root.name, undefined), seats: [] }
     step({ scene: root, path: root.name, props: given, ...(view && { view }) }, start, undefined)
   }
 

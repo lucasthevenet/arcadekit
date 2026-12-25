@@ -6,6 +6,18 @@ import type { Settings } from "./Vgpu.js"
 import type { Node } from "./nodes.js"
 import { quads } from "./quads.js"
 
+/** What the host asks for: a logical size, and the pixel ratio of the display once a panel fills its element. */
+interface Extent {
+  readonly size: Renderer.Size
+  readonly display?: number
+}
+
+function ratioOf(gpu: V.Gpu, { size, display }: Extent, settings: Settings) {
+  const ratio = Renderer.pixelRatio(settings, display)
+  // A page can grow an element past what the GPU can draw. It then gets fewer pixels and the game goes on.
+  return display === undefined ? ratio : Math.min(ratio, gpu.device.limits.maxTextureDimension2D / Math.max(...size))
+}
+
 type Custom = Extract<Node, { _tag: "Effect" | "Draw" }>
 interface Program {
   readonly source: V.ShaderSource | V.DrawOptions
@@ -76,15 +88,16 @@ function surface(gpu: V.Gpu, canvas: HTMLCanvasElement, initial: Renderer.Size, 
   })
   const pool = quads(gpu, settings.scaleMode ?? "linear")
   const layers = Retained.layers<Node, ReturnType<typeof panel>>(() => panel(gpu, pool))
+  let made = initial
   return {
     lost: gpu.lost,
-    present(batches: readonly Renderer.Batch<Node>[], size: Renderer.Size) {
-      if (settings.resolution) {
-        const next = Renderer.pixelRatio(settings)
-        if (ratio !== next) {
-          ratio = next
-          target.resize(physical(size))
-        }
+    present(batches: readonly Renderer.Batch<Node>[], extent: Extent) {
+      const { size } = extent
+      const next = ratioOf(gpu, extent, settings)
+      if (ratio !== next || made !== size) {
+        ratio = next
+        made = size
+        target.resize(physical(size))
       }
       settings.beforeRender?.(gpu, target)
       pool.begin(size, batches)
@@ -116,13 +129,14 @@ export function open(
   if (fade > 0) return Effect.fail(fail("Crossfades require the Canvas 2D adapter"))
   return Effect.gen(function*() {
     let current: ReturnType<typeof surface> | undefined
+    let extent: Extent = { size }
     let failure: Renderer.Unavailable | undefined
     const connect = Effect.tryPromise({
       try: async () => {
         const gpu = await V.init(settings.init)
         try {
           if (settings.onError) gpu.onError(settings.onError)
-          current = surface(gpu, canvas, size, settings)
+          current = surface(gpu, canvas, extent.size, settings)
         } catch (cause) {
           gpu.dispose()
           throw cause
@@ -145,8 +159,9 @@ export function open(
     const device: Renderer.Device<Node> = {
       present(batches) {
         if (failure) throw failure
-        current?.present(batches, size)
-      }
+        current?.present(batches, extent)
+      },
+      resize(size, display) { extent = { size, display } }
     }
     return device
   })

@@ -56,6 +56,6 @@ export const collisions = {
 }
 ```
 
-Pass `collisions` to draw solver geometry over your own canvas: the panel asks for the canvas each frame, you say where a point in world space lands on it, and the overlay follows the tick the panel shows. `Profiler.attach(source, options)` is the profiler alone, without a panel, for a bench or a test: `yield* profile.snapshot` returns the same JSON the **Report** button downloads, and `Profiler.traffic()` wraps a `Transport.Connection` to count the bytes a session sends and receives.
+Pass `collisions` to draw solver geometry over your own canvas: the panel asks for the canvas each frame, you say where a point in world space lands on it, and the overlay follows the tick the panel shows. `size` is the logical size of the panel, which is `[canvas.clientWidth, canvas.clientHeight]` for one that [fills its element](/guides/renderers/#fill-the-window). `Profiler.attach(source, options)` is the profiler alone, without a panel, for a bench or a test: `yield* profile.snapshot` returns the same JSON the **Report** button downloads, and `Profiler.traffic()` wraps a `Transport.Connection` to count the bytes a session sends and receives.
 
 Run `pnpm run test:inspector` to exercise the panel in Chromium and check an exported replay in Node.

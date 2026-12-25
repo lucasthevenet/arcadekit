@@ -31,10 +31,10 @@ export const sightOf = (
 /** Two views of one node, asked as one. A local child both of them place is one child with both of its views. */
 function together(one: Sight | undefined, other: Sight): Sight {
   if (one === undefined || one === other) return other
-  const size = one.size ?? other.size
+  const surface = one.surface ?? other.surface
   return {
     scene: other.scene,
-    ...(size && { size }),
+    ...(surface && { surface }),
     place(at): Placement {
       const first = one.place(at), second = other.place(at)
       const drawn = new Map(first.drawn)

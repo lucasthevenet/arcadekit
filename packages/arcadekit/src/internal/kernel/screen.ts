@@ -156,7 +156,7 @@ export type Helper<S extends Shape, U, B, V extends View.Elements, Also = readon
 /** A renderer view of one scene, with a surface of its own. `Canvas.scene(...).make({ size, view })` builds one. */
 export interface Viewport<out L, out R> extends Sight {
   readonly logic: L
-  readonly size: readonly [number, number]
+  readonly size: readonly [number, number] | "fill"
   readonly "~arcadekit/Requirements"?: (_: never) => R
 }
 
@@ -225,8 +225,9 @@ export function host<V extends View.Elements>(define: Component.Define<V>) {
             actions: reading(compiled.ids, at.input), children, links: Object.fromEntries(at.links),
             viewport: (panel: Sight) => {
               // The panel draws the same node, so its own slots and placements belong to this one.
-              surface = panel.size ?? surface
-              const within = panel.place({ ...at, ...(panel.size && { surface: panel.size }) })
+              const own = panel.surface?.(at.measured)
+              surface = own ?? surface
+              const within = panel.place({ ...at, ...(own && { surface: own }) })
               merge(drawn, within.drawn)
               placed = shared(placed, within.placed)
               return nothing
