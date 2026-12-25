@@ -1,5 +1,5 @@
 import * as Component from "../ecs/Component.js"
-import type { Entity } from "../ecs/Entity.js"
+import type { Id } from "../ecs/Id.js"
 import * as Field from "../ecs/Field.js"
 import * as Relation from "../ecs/Relation.js"
 import * as Bounds3 from "../math/Bounds3.js"
@@ -9,11 +9,11 @@ import * as Vec3 from "../math/Vec3.js"
 import * as Tree from "./hierarchy.js"
 
 /** Translation followed by the columns of the linear part. Retains shear from a change of parent. */
-export const Local = Component.struct("Transform3D.Local", {
-  x: Field.f64(), y: Field.f64(), z: Field.f64(),
-  xx: Field.f64(), xy: Field.f64(), xz: Field.f64(),
-  yx: Field.f64(), yy: Field.f64(), yz: Field.f64(),
-  zx: Field.f64(), zy: Field.f64(), zz: Field.f64()
+export const Local = Component.make("Transform3D.Local", {
+  x: Field.f64(0), y: Field.f64(0), z: Field.f64(0),
+  xx: Field.f64(1), xy: Field.f64(0), xz: Field.f64(0),
+  yx: Field.f64(0), yy: Field.f64(1), yz: Field.f64(0),
+  zx: Field.f64(0), zy: Field.f64(0), zz: Field.f64(1)
 })
 export type Local = Component.Data<typeof Local>
 export const Parent = Relation.parent("Transform3D.Parent")
@@ -55,9 +55,9 @@ const api = Tree.transforms<typeof Local, typeof Parent, Mat4.Mat4, Bounds3.Boun
 
 export type Hierarchy = Tree.Hierarchy<Mat4.Mat4, Bounds3.Bounds3>
 export const query: Tree.Locals<typeof Local> = api.query
-/** Resolve a single chain of ancestors, starting from a live handle. */
-export const world: (view: Tree.Reader<typeof Local, typeof Parent>, entity: Entity) => Mat4.Mat4 = api.world
-/** Snapshot all world matrices from a view or a system with this query and Parent relation. */
+/** Resolve a single chain of ancestors, starting from the entity. */
+export const world: (view: Tree.Reader<typeof Local, typeof Parent>, entity: Id) => Mat4.Mat4 = api.world
+/** Snapshot all world matrices from a view, or from a system: `hierarchy({ rows: $.queries.locals, targets: $.targets })`. */
 export const hierarchy: (source: Tree.Source<typeof Local, typeof Parent>) => Hierarchy = api.hierarchy
 /** Pass undefined to detach. With keepWorld, a singular destination is an error. */
 export const reparent: Tree.Reparent<typeof Local, typeof Parent> = api.reparent

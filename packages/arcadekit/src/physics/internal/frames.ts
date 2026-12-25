@@ -2,8 +2,8 @@ import * as Context from "effect/Context"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as SchemaGetter from "effect/SchemaGetter"
+import { Id as EntityId } from "../../ecs/Id.js"
 import type * as Resource from "../../ecs/Resource.js"
-import type * as System from "../../ecs/System.js"
 import { freeze } from "../../internal/data.js"
 import { MissingEngine } from "../../internal/errors.js"
 import {
@@ -81,7 +81,7 @@ export function frames<Settings, B, Rows, V, P, S, const N extends string, Id>({
     throw new TypeError(`The physics was saved by ${snapshot.solver}, and this program runs ${solver.version}`)
   }
 
-  const link = Schema.Struct({ entity: Physics.entityRef, config: body, body: Schema.Finite, collider: Schema.Finite })
+  const link = Schema.Struct({ entity: EntityId, config: body, body: Schema.Finite, collider: Schema.Finite })
   const metadata = { links: Schema.Array(link), contacts: Schema.Array(Physics.Contact) }
   const encodeMetadata = Schema.encodeSync(Schema.Struct(metadata))
 
@@ -138,8 +138,8 @@ export function frames<Settings, B, Rows, V, P, S, const N extends string, Id>({
   }
 
   return {
-    frame: Object.freeze({ name, schema, initial: start, [PhysicsDebug]: inspect, [PhysicsLoad]: load }),
-    /** Step the frame a system received. `system` is what its run function was given. */
+    frame: Object.freeze({ kind: "Resource" as const, name, schema, initial: start, [PhysicsDebug]: inspect, [PhysicsLoad]: load }),
+    /** Step the frame a system received. `system` is the `$` of its rule. */
     step(system: object, previous: Frame, rows: Rows, dt: number): Frame {
       const solver = solverIn((system as { readonly [PhysicsServices]: Context.Context<never> })[PhysicsServices])
       const snapshot = steppedOf(previous)?.snapshot
@@ -149,11 +149,22 @@ export function frames<Settings, B, Rows, V, P, S, const N extends string, Id>({
   }
 }
 
-/** Deliver the contacts a step leaves in its frame as messages of this dimension. */
-export function withContacts<S extends System.System>(system: S, resource: Resource.Any, type: typeof Physics.Contact): S {
+/** Deliver the contacts a step leaves in its frame: to the scene as they are, and to each of the two as a touch. */
+export function withContacts<S extends object, E extends object>(
+  system: S, extra: E, resource: Resource.Any, contact: typeof Physics.Contact, touch: typeof Physics.Touch
+): S & E {
   const source: ContactSource = Object.freeze({
-    resource, type,
-    read: (frame: unknown) => (frame as { readonly contacts: readonly Physics.Contact[] }).contacts.map(contact => new type(contact))
+    resource, contact, touch,
+    read: (frame: unknown) => (frame as { readonly contacts: readonly Physics.Contact[] }).contacts.map(one => {
+      const { a, b, phase, sensor, substep } = one
+      return {
+        contact: new contact(one),
+        touches: [
+          { to: a, message: new touch({ other: b, phase, sensor, substep }) },
+          { to: b, message: new touch({ other: a, phase, sensor, substep }) }
+        ]
+      }
+    })
   })
-  return Object.freeze({ ...system, spec: Object.freeze({ ...system.spec, [PhysicsContacts]: source }) })
+  return Object.freeze({ ...system, ...extra, [PhysicsContacts]: source })
 }

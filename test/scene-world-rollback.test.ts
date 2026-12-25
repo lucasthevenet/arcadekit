@@ -5,13 +5,12 @@
 import { strict as assert } from "node:assert"
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Player, Scene, Session } from "arcadekit"
-import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
+import { Component, Entity, Field, Input, Player, Query, Scene, Session, System } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
-const Position = Component.struct("Position", { x: Field.f32() })
-const Mover = Prefab.make("Mover", { position: Position })
+const Position = Component.make("Position", { x: Field.f32() })
+const Mover = Entity.make("Mover", { has: { position: Position } })
 const movers = Query.make({ write: { position: Position } })
 const seen = Query.make({ read: { position: Position } })
 
@@ -25,17 +24,19 @@ const push = (value: number): Input.Frame => ({ actions: { [Pad.Push.id]: value 
 
 /** Counts its own runs, so a tick that runs twice is visible from outside the simulation. */
 const runs = { count: 0 }
-const Drift = System.define("Drift", { phase: Phase.motion, query: movers, actions: { Push: Pad.Push } })
-  .make(({ rows, seats }) => {
+const Drift = System.make("Drift", {
+  phase: "motion", queries: { movers }, input: { Push: Pad.Push },
+  step: ({ queries, seats }) => {
     runs.count++
     const total = seats.reduce((sum, seat) => sum + seat.input.Push, 0)
-    rows.forEach(row => { row.position.x += 1 + total })
-  })
+    queries.movers.forEach(row => { row.position.x += 1 + total })
+  }
+})
 
-const world = World.define({ components: [Position], systems: [Drift] })
+const world = { entities: [Mover], systems: [Drift] } as const
 
 const Patch = Scene.simulation({
-  name: "Patch", world, input: { Push: Pad.Push, Spawn: Pad.Spawn }, model: Schema.Struct({ far: Schema.Finite })
+  name: "Patch", ...world, input: { Push: Pad.Push, Spawn: Pad.Spawn }, model: Schema.Struct({ far: Schema.Finite })
 })
 const PatchLogic = Patch.logic({
   init: ({ world }) => {
@@ -113,7 +114,7 @@ describe("a world on a keyed scene", () => {
   const Plot = Scene.simulation({
     name: "Plot",
     key: Schema.String,
-    world,
+    ...world,
     input: { Push: Pad.Push, Plant: Pad.Plant },
     model: Schema.Struct({ movers: Schema.Int })
   })
@@ -165,11 +166,11 @@ describe("restoring a world", () => {
     story.tick(3)
     const checkpoint = story.checkpoint()
 
-    const Extra = System.define("Extra", { phase: Phase.commit, query: movers })
-      .make(({ rows }) => rows.forEach(row => { row.position.x += 0 }))
-    const changed = World.define({ components: [Position], systems: [Drift, Extra] })
+    const Extra = System.make("Extra", {
+      phase: "cleanup", queries: { movers }, step: ({ queries }) => queries.movers.forEach(row => { row.position.x += 0 })
+    })
     const Later = Scene.simulation({
-      name: "Patch", world: changed, input: { Push: Pad.Push }, model: Schema.Struct({ far: Schema.Finite })
+      name: "Patch", entities: [Mover], systems: [Drift, Extra], input: { Push: Pad.Push }, model: Schema.Struct({ far: Schema.Finite })
     })
     const LaterLogic = Later.logic({
       init: ({ world }) => {
@@ -189,8 +190,7 @@ describe("restoring a world", () => {
       saved.tick(2)
       const checkpoint = saved.checkpoint()
 
-      const bare = World.define({ components: [Position], systems: [] })
-      const Other = Scene.simulation({ name: "Patch", world: bare, model: Schema.Struct({ far: Schema.Finite }) })
+      const Other = Scene.simulation({ name: "Patch", entities: [Mover], model: Schema.Struct({ far: Schema.Finite }) })
       const OtherLogic = Other.logic({
         init: ({ world }) => {
           world.spawn(Mover, { position: { x: 0 } })
@@ -212,7 +212,7 @@ describe("restoring a world", () => {
 describe("a transition the handler drops", () => {
   it.effect("never reaches the world, and is a tick failure rather than a silent loss", () => Effect.gen(function*() {
     const Loose = Scene.simulation({
-      name: "Loose", world, input: { Push: Pad.Push, Spawn: Pad.Spawn }, model: Schema.Struct({ far: Schema.Finite })
+      name: "Loose", ...world, input: { Push: Pad.Push, Spawn: Pad.Spawn }, model: Schema.Struct({ far: Schema.Finite })
     })
     const LooseLogic = Loose.logic({
       init: ({ world }) => {

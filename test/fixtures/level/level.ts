@@ -1,6 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Input, Message, Scene, Session } from "arcadekit"
-import { Component, type Entity, Prefab, Query, Resource, World } from "arcadekit/ecs"
+import { Component, Entity, Input, Message, Query, Scene, Session, type World } from "arcadekit"
 import { Level, Partition, Region } from "arcadekit/level"
 import { Bounds2, Vec2 } from "arcadekit/math"
 
@@ -23,8 +22,11 @@ export function catalog(sources: readonly string[]) {
 const place = { id: Schema.String, x: Schema.Finite, y: Schema.Finite }
 const Station = Component.value("Station", Schema.Struct({ ...place, name: Schema.String, roof }))
 const Mail = Component.value("Mail", Schema.Struct(place))
-const Depot = Prefab.make("Depot", { station: Station })
-const Letter = Prefab.make("Letter", { mail: Mail })
+/** The part of the map an object came with, and goes with. */
+const Section = Component.value("Section", Schema.String)
+const Depot = Entity.make("Depot", { has: { section: Section, station: Station } })
+const Letter = Entity.make("Letter", { has: { section: Section, mail: Mail } })
+const placed = Query.make({ read: { section: Section } })
 export const stations = Query.make({ read: { station: Station } })
 export const letters = Query.make({ read: { mail: Mail } })
 const direction = Schema.Literals([-1, 0, 1])
@@ -48,16 +50,11 @@ class Announced extends Message.make("Announced", { change: Region.changeSchema(
 class Departed extends Message.make("Departed", { direction }) {}
 class Restarted extends Message.make("Restarted") {}
 
-/** Which objects each loaded section spawned. They point at entities, so they live with the world, not the model. */
-const Sections = Resource.make(
-  "Sections", Schema.Array(Schema.Struct({ id: Schema.String, objects: Level.linksSchema })), () => []
-)
-export const world = World.define({ components: [Station, Mail], resources: [Sections] })
 /** What the painter needs from the panel it draws in. */
 export interface Stage {
   readonly tick: number
   readonly lerp: (read: (model: Model) => number) => number
-  readonly world: ReturnType<typeof world.initial>
+  readonly world: World.View<typeof Station | typeof Mail>
 }
 
 /** The driving keys. The buttons of the page raise them too. */
@@ -77,7 +74,7 @@ const heading = (m: Model, direction: Direction) =>
 export const Alpine = Scene.simulation({
   name: "AlpinePost", model, input: { ...Controls, ...Freight },
   emits: [Departed, Announced, Restarted],
-  world,
+  entities: [Depot, Letter],
   // What the dispatcher of this machine must fetch next, and which run it belongs to.
   shares: ({ model }) => ({ ...request(model), restart: model.restart })
 })
@@ -96,8 +93,7 @@ export const AlpineLogic = Alpine.logic({
     East: $ => $.evolve(heading($.model, 1)).emit(new Departed({ direction: 1 })),
     Stop: $ => $.evolve(heading($.model, 0)).emit(new Departed({ direction: 0 })),
     Restart: $ => $.write(world => {
-      for (const links of world.resource(Sections)) Level.despawn(world, links.objects)
-      world.setResource(Sections, [])
+      for (const { entity } of world.rows(placed)) world.despawn(entity)
     }).set({ ...initial(), restart: $.tick }).emit(new Restarted())
   },
   step($) {
@@ -107,7 +103,7 @@ export const AlpineLogic = Alpine.logic({
     const region = sections[Math.floor(next / length)]
     const x = regions.active.some(c => c.id === region) ? next : m.x
     const collected = [...m.collected]
-    const delivered: Entity.Entity[] = []
+    const delivered: Entity.Id[] = []
     // `$.world` shows the start of the tick, and the edits below land once this transition is the one kept.
     for (const { entity, mail } of $.world.rows(letters)) {
       if (mail.id === region && Math.abs(mail.x - x) <= 23 && !collected.includes(mail.id)) {
@@ -116,24 +112,20 @@ export const AlpineLogic = Alpine.logic({
       }
     }
     return $.write(world => {
-      const links = world.resource(Sections).filter(link => {
-        if (!exited.some(chunk => chunk.id === link.id)) return true
-        Level.despawn(world, link.objects)
-        return false
-      })
+      for (const { entity, section } of world.rows(placed)) {
+        if (exited.some(chunk => chunk.id === section)) world.despawn(entity)
+      }
       for (const entity of delivered) world.despawn(entity)
       for (const { id, value } of entered) {
         const place = (item: Level.Placement) => {
           const { x: left, y } = Level.position(item)
           return { id, x: origin(id) + left, y }
         }
-        const objects = Level.spawn(value, {
-          Station: item => world.spawn(Depot, { station: { ...place(item), name: item.name, roof: item.props.roof } }),
-          Mail: item => m.collected.includes(id) ? undefined : world.spawn(Letter, { mail: place(item) })
+        Level.spawn(value, {
+          Station: item => world.spawn(Depot, { section: id, station: { ...place(item), name: item.name, roof: item.props.roof } }),
+          Mail: item => m.collected.includes(id) ? undefined : world.spawn(Letter, { section: id, mail: place(item) })
         })
-        links.push({ id, objects })
       }
-      world.setResource(Sections, links)
     }).set({ ...m, x, regions, collected, direction: next === m.x ? 0 : m.direction })
   }
 })

@@ -8,12 +8,9 @@
  */
 import { Effect, Schema } from "effect"
 import { expect, it } from "@effect/vitest"
-import { Input, Message, Scene, Session } from "arcadekit"
-import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
+import { Behavior, Component, Entity, Field, Input, Message, Player, Scene, Session, System } from "arcadekit"
 
-const Position = Component.struct("Position", { x: Field.f32() })
-const Mover = Prefab.make("Mover", { position: Position })
-const movers = Query.make({ write: { position: Position } })
+const Position = Component.make("Position", { x: Field.f32() })
 const Pad = Input.actions("RollbackFuzz", {
   Push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }),
   Spawn: Input.choice({ n: Schema.Int })
@@ -21,22 +18,55 @@ const Pad = Input.actions("RollbackFuzz", {
 
 class Spawned extends Message.make("Spawned", { n: Schema.Int }) {}
 
-const Drift = System.define("Drift", { phase: Phase.motion, query: movers, actions: { Push: Pad.Push } })
-  .make(({ rows, seats }) => {
+/** Pushed by everybody at once, whoever that is in this tick. */
+const Drift = System.make("Drift", {
+  phase: "motion", queries: { movers: { write: { position: Position } } }, input: { Push: Pad.Push },
+  step: ({ queries, seats }) => {
     const total = seats.reduce((sum, seat) => sum + seat.input.Push, 0)
-    rows.forEach(row => { row.position.x += total })
-  })
+    queries.movers.forEach(row => { row.position.x += total })
+  }
+})
+
+class Worn extends Message.make("Worn", { n: Schema.Int }) {}
+class Wear extends Message.make("Wear") {}
+/** Everything a rule can hold besides fields: a timer, its own state, random numbers, a part that comes and goes. */
+const Aging = Behavior.make("Aging", {
+  state: { age: Field.u8(0), luck: Field.f64(0) }, accepts: [Wear], emits: [Worn], spawns: [],
+  init: ({ after, random }) => after("wear", 1 + Math.floor(random() * 5), new Wear()),
+  on: {
+    Wear: ({ state, after, attach, has, detach, random, despawn, emit, entity }) => {
+      state.age++
+      state.luck = random()
+      if (has(Slow)) detach(Slow)
+      else attach(Slow)
+      if (state.age < 4) return after("wear", 1 + Math.floor(random() * 5), new Wear())
+      emit(new Worn({ n: entity.index }))
+      despawn()
+    }
+  }
+})
+const Slow = Behavior.make("Slow", { write: { position: Position }, step: ({ position }) => { position.x /= 2 } })
+/** Moves for its own player, and jumps on a press. */
+const Walk = Behavior.make("Walk", {
+  write: { position: Position }, input: Pad, phase: "intent",
+  on: { Spawn: ({ position }, { n }) => { position.x += n } },
+  step: ({ position, input }) => { position.x += input.Push }
+})
+const Mover = Entity.make("Mover", { has: { position: Position, aging: Aging }, can: { slow: Slow } })
+const Walker = Entity.make("Walker", { has: { position: Position, walk: Walk } })
 
 const Patch = Scene.simulation({
   name: "Patch",
-  world: World.define({ components: [Position], systems: [Drift] }),
+  entities: [Mover, Walker],
+  systems: [Drift],
   input: Pad,
   model: Schema.Struct({ spawned: Schema.Int, roll: Schema.Finite }),
-  emits: [Spawned]
+  emits: [Spawned, Worn]
 })
 const PatchLogic = Patch.logic({
   init: ({ world }) => {
     world.spawn(Mover, { position: { x: 0 } })
+    for (const player of ["0", "1", "2"]) world.spawn(Walker, { player: Player.Id.make(player), position: { x: 0 } })
     return { spawned: 0, roll: 0 }
   },
   on: {

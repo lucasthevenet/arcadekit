@@ -1,5 +1,5 @@
 import { Result, Schema } from "effect"
-import { Component } from "arcadekit/ecs"
+import { Component } from "arcadekit"
 import { Crafting, Inventory } from "arcadekit/inventory"
 
 const items = { Clay: { stack: 6 }, Cup: { stack: 2 }, Mold: { stack: 1 } }

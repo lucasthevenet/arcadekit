@@ -1,10 +1,9 @@
 import * as Effect from "effect/Effect"
-import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as SchemaGetter from "effect/SchemaGetter"
 import * as SchemaIssue from "effect/SchemaIssue"
 import * as Asset from "../assets/reference.js"
-import * as Entity from "../ecs/Entity.js"
+import { Id } from "../ecs/Id.js"
 import { freeze } from "../internal/data.js"
 import * as Mat4 from "../math/Mat4.js"
 import type * as Vec2 from "../math/Vec2.js"
@@ -106,16 +105,15 @@ export function tileAt<T extends Objects>(plan: Plan<T>, layer: string, point: V
   return 0
 }
 
-const natural = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 export const linksSchema = Schema.Array(Schema.Struct({
-  id: text, entity: Schema.Struct({ index: natural, generation: Schema.Int.check(Schema.isGreaterThan(0)) })
+  id: text, entity: Id
 }))
 export type Links = typeof linksSchema.Type
 type Handlers<T extends Objects> = {
-  readonly [K in keyof T & string]: (spawn: Extract<Spawn<T>, { readonly _tag: K }>) => Entity.Entity | undefined
+  readonly [K in keyof T & string]: (spawn: Extract<Spawn<T>, { readonly _tag: K }>) => Id | undefined
 }
 
-/** Route each placement to a typed prefab factory. Return undefined for markers. */
+/** Route each placement to a function that spawns it. Return undefined for markers. */
 export function spawn<T extends Objects>(plan: Plan<T>, handlers: Handlers<NoInfer<T>>): Links {
   const links: Links[number][] = []
   for (const item of plan.spawns) {
@@ -123,19 +121,13 @@ export function spawn<T extends Objects>(plan: Plan<T>, handlers: Handlers<NoInf
     const entity = handlers[item._tag](item as never)
     if (entity !== undefined) {
       if (!Number.isSafeInteger(entity.index) || !Number.isSafeInteger(entity.generation)) throw new TypeError("Expected a live entity")
-      links.push({ id: item.id, entity: Entity.ref(entity) })
+      links.push({ id: item.id, entity: { index: entity.index, generation: entity.generation } })
     }
   }
   return freeze(links)
 }
 
-/** Unload only the original generations. Already collected or recycled objects are skipped. */
-export function despawn(world: {
-  readonly resolve: (ref: Entity.Ref) => Option.Option<Entity.Entity>
-  readonly despawn: (id: Entity.Entity) => undefined
-}, links: Links) {
-  for (const { entity } of links) {
-    const live = world.resolve(entity)
-    if (Option.isSome(live)) world.despawn(live.value)
-  }
+/** Unload only what this level spawned. Whatever is gone already, or uses the slot of one that is, stays as it is. */
+export function despawn(world: { readonly despawn: (entity: Id) => undefined }, links: Links) {
+  for (const { entity } of links) world.despawn(entity)
 }

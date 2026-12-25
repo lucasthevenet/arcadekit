@@ -1,27 +1,28 @@
 import { Schema } from "effect"
-import { Component, Field, Prefab, Query, World } from "arcadekit/ecs"
+import { Component, Entity, Field, Query, World } from "arcadekit"
 
-const Position = Component.struct("Position", { x: Field.i32(), y: Field.i32() })
-const Velocity = Component.struct("Velocity", { x: Field.i32(), y: Field.i32() })
-const Frozen = Component.tag("Frozen")
+const Position = Component.make("Position", { x: Field.i32(), y: Field.i32() })
+const Velocity = Component.make("Velocity", { x: Field.i32(), y: Field.i32() })
+const Frozen = Component.make("Frozen")
 const Name = Component.value("Name", Schema.String)
-const Courier = Prefab.make("Courier", { name: Name, position: Position, velocity: Velocity })
-const Course = World.define({ components: [Position, Velocity, Frozen, Name] })
-const Couriers = Query.make({ read: { name: Name } })
+const Courier = Entity.make("Courier", {
+  has: { name: Name, position: Position }, can: { velocity: Velocity, frozen: Frozen }
+})
+const Course = World.make({ entities: [Courier] })
 const Movers = Query.make({ read: { v: Velocity }, write: { p: Position }, without: [Frozen] })
 
 const velocity = { x: 1, y: 0 }
 export const initial = Course.initial(world => {
   for (const name of ["A", "B", "C"]) {
-    const id = world.spawn(Courier, { name, position: { x: 32, y: 18 }, velocity })
-    if (name === "B") world.attach(id, Frozen)
-    if (name === "C") world.detach(id, Velocity)
+    world.spawn(Courier, {
+      name, position: { x: 32, y: 18 }, ...(name !== "C" && { velocity }), ...(name === "B" && { frozen: true })
+    })
   }
 })
 
 export function toggle(view: typeof initial, index: number, key: "velocity" | "frozen") {
-  const { entity } = view.rows(Couriers)[index]
-  return Course.commands(view, world => {
+  const { entity } = view.rows(Courier)[index]
+  return Course.edit(view, world => {
     if (key === "velocity") {
       if (view.has(entity, Velocity)) world.detach(entity, Velocity)
       else world.attach(entity, Velocity, velocity)
@@ -33,11 +34,8 @@ export function toggle(view: typeof initial, index: number, key: "velocity" | "f
 }
 
 export function inspect(view: typeof initial) {
-  const movers = new Set(view.rows(Movers).map(row => row.entity))
-  return view.rows(Couriers).map(({ entity, name }) => ({
-    name,
-    velocity: view.has(entity, Velocity),
-    frozen: view.has(entity, Frozen),
-    matches: movers.has(entity)
+  const movers = new Set(view.rows(Movers).map(row => row.entity.index))
+  return view.rows(Courier).map(({ entity, name, velocity, frozen }) => ({
+    name, velocity: velocity !== undefined, frozen: frozen !== undefined, matches: movers.has(entity.index)
   }))
 }

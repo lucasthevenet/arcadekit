@@ -10,6 +10,8 @@ import type { Frame as WorldFrame, Plan as WorldPlan, Transaction } from "../wor
 import { draw, hash } from "./records.js"
 
 export type { WorldFrame }
+/** What there is before a scene has its first tick. */
+export type Beginning = Pick<WorldFrame, "tick" | "dt" | "random" | "services">
 
 /** The world of one node for the length of one tick. */
 export interface Ground {
@@ -17,8 +19,10 @@ export interface Ground {
   readonly view: () => unknown
   /** Apply a change a handler's transition recorded, once that transition is accepted. */
   readonly write: (change: (world: never) => undefined) => void
-  /** Run this world's systems in phase order, around what the scene handles in round 0 and its `step`. */
+  /** Run this world's rules in phase order, after what the scene handles in round 0 and before its `step`. */
   readonly round: (frame: WorldFrame, handlers: () => void, step: () => void) => void
+  /** Let in what the scene's handlers spawned in a later round, and deliver what they sent. */
+  readonly settle: (frame: WorldFrame) => void
   /** The world as the commit stores it on the node. */
   readonly finish: () => unknown
   readonly revoke: () => void
@@ -37,6 +41,7 @@ function around<V, W>(transaction: Transaction<V, W>): Ground {
       }
     },
     round: (frame, handlers, step) => transaction.execute(frame, handlers, step),
+    settle: frame => transaction.settle(frame),
     finish() {
       open = false
       return transaction.finish()
@@ -53,15 +58,8 @@ export const grounds = (plan: WorldPlan, previous: unknown): Ground =>
   around(plannedIn(plan).begin(previous))
 
 /** Build the world of a node that is being mounted. `init` is the only place that may populate it from nothing. */
-export function initial(plan: WorldPlan, build: (writer: never) => void): unknown {
-  const ground = around(plannedIn(plan).begin())
-  try {
-    ground.write(writer => void build(writer as never))
-    return ground.finish()
-  } finally {
-    ground.revoke()
-  }
-}
+export const initial = (plan: WorldPlan, now: Beginning, build: (writer: never) => void): unknown =>
+  plannedIn(plan).initial(now, writer => void build(writer as never))
 
 /** Write a world through its plan's codec, for a checkpoint. */
 export const saveWorld = (plan: WorldPlan, view: unknown): unknown => plannedIn(plan).encode(view)

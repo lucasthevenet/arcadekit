@@ -1,6 +1,8 @@
 import type * as Context from "effect/Context"
 import type * as Message from "../Message.js"
 import type * as Resource from "../ecs/Resource.js"
+import type { Id as Entity } from "../ecs/Id.js"
+import type { Action } from "../input/actions.js"
 import type { Id } from "../Player.js"
 
 /** Measures one system of one tick. A world has one only while something asks for it. */
@@ -20,15 +22,21 @@ export type Needs<A> = A extends { readonly "~arcadekit/Services"?: (_: never) =
   ? unknown extends R ? never : R : never
 
 export const PhysicsContacts = Symbol("arcadekit/PhysicsContacts")
+/** On the system that runs a solver: who met whom in its last step, as the scene hears it and as each of the two does. */
 export interface ContactSource {
-  readonly type: Message.Any
+  readonly contact: Message.Any
+  readonly touch: Message.Any
   readonly resource: Resource.Any
-  readonly read: (value: unknown) => readonly { readonly _tag: string }[]
+  readonly read: (value: unknown) => readonly Meeting[]
+}
+export interface Meeting {
+  readonly contact: { readonly _tag: string }
+  readonly touches: readonly { readonly to: Entity; readonly message: { readonly _tag: string } }[]
 }
 
 export const PhysicsDebug = Symbol("arcadekit/PhysicsDebug")
 
-/** The services of the program, on what a system receives. Only the physics step reads it, to find its solver. */
+/** The services of the program, on what a rule receives. Only the physics step reads it, to find its solver. */
 export const PhysicsServices = Symbol("arcadekit/PhysicsServices")
 
 /** Decodes a physics frame in place of its schema, because only the solver can check the bytes it wrote. */
@@ -44,7 +52,16 @@ export interface Geometry {
   readonly lines: () => Float32Array
 }
 
-/** The core calls this interface only when the scene opts into an ECS world. */
+/** One thing a player did on a tick: a press, or a choice with its data. */
+export interface Press {
+  readonly player: Id
+  readonly action: string
+  /** Whether nobody before this player pressed the same button. What belongs to anyone hears only that one. */
+  readonly first: boolean
+  readonly data?: unknown
+}
+
+/** What a scene gives its world for one tick. The core knows a world only by this interface. */
 export interface Frame {
   readonly timer?: Timer | undefined
   /** What the program that opened this simulation was given. */
@@ -60,34 +77,45 @@ export interface Frame {
     readonly player: Id
     readonly input: Readonly<Record<string, number>>
   }[]
-  readonly engine: (type: Message.Any, read: () => readonly { readonly _tag: string }[]) => void
-  readonly send: (message: { readonly _tag: string }) => void
-  readonly record: (fact: { readonly _tag: string }) => unknown
+  /** In the order the scene itself hears them. */
+  readonly presses: readonly Press[]
+  /** Whether the scene handles a message itself. */
+  readonly accepts: (tag: string) => boolean
+  /** Hand the scene a message, which it handles or passes on. */
+  readonly tell: (message: { readonly _tag: string }) => void
 }
 
 export interface Transaction<V, W> {
   readonly reader: V
   readonly writer: W
-  /** Run every system in phase order. The scene's handlers run before `decisions`, and its `step` after `gameplay`. */
+  /** Run every rule of a tick. `handlers` is what the scene does first, and `step` what it does last. */
   readonly execute: (frame: Frame, handlers: () => void, step: () => void) => void
+  /** Let entities and parts come and go, and deliver what was said. */
+  readonly settle: (frame: Frame) => void
   readonly finish: () => V
   readonly revoke: () => void
 }
 
+/** What a world needs of the scene around it. */
+export interface Wants {
+  /** The actions its rules hear. */
+  readonly actions: readonly Action[]
+  /** What its rules tell the scene, by the rule that says it. */
+  readonly tells: readonly { readonly rule: string; readonly message: Message.Any }[]
+  /** Who has a body or listens for a touch while no system here is the solver for it, such as `"2d"`. */
+  readonly solvers: readonly { readonly holder: string; readonly engine: string }[]
+}
+
 export interface Plan<V = unknown, W = unknown> {
   readonly "~arcadekit/World": {
+    readonly wants: Wants
+    /** Whether an engine in this world raises a message. */
     readonly produces: (type: Message.Any) => boolean
-    /**
-     * Check a scene's declarations against what this world's systems read, and answer with the action ids the
-     * systems need routed to the node. A system that names something the scene does not declare is a type error here.
-     */
-    readonly scene: (declared: {
-      readonly actions: readonly string[]
-      readonly accepts: readonly string[]
-      readonly emits: readonly string[]
-    }) => readonly string[]
-    readonly begin: (previous?: unknown) => Transaction<V, W>
-    readonly encode: (view: unknown) => unknown
+    /** Open the world a commit holds. */
+    readonly begin: (previous: unknown) => Transaction<V, W>
+    /** Fill a world from nothing. */
+    readonly initial: (now: Pick<Frame, "tick" | "dt" | "random" | "services">, build: (writer: W) => undefined) => V
+  readonly encode: (view: unknown) => unknown
     readonly decode: (data: unknown, services: Context.Context<never>) => V
     readonly metrics?: (view: unknown) => {
       readonly entities: number
@@ -107,6 +135,3 @@ export interface Plan<V = unknown, W = unknown> {
     }
   }
 }
-
-export type Read<D> = D extends { world: Plan<infer V, unknown> } ? V : undefined
-export type Write<D> = D extends { world: Plan<unknown, infer W> } ? W : undefined

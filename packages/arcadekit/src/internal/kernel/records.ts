@@ -140,7 +140,7 @@ export interface Record_ {
   /** Local tier only. Without it the scene belongs to the seat that opened it. */
   readonly owner?: "shared"
   readonly uses?: readonly string[]
-  /** Action ids this scene listens to. */
+  /** Action ids this scene listens to, for itself and for the entities in it. */
   readonly input?: readonly string[]
   /** Action ids nothing outside this scene's subtree receives while it exists. */
   readonly captures?: "all" | readonly string[]
@@ -160,14 +160,13 @@ export interface Record_ {
   /** Rules by name that every commit of the scene keeps. */
   readonly invariants?: Readonly<Record<string,
     (state: { readonly model: unknown; readonly props: Model; readonly world?: unknown }) => boolean>>
-  /** The ECS world of this scene. It stays inside the scene: `shares` never sees it. */
+  /** The entities of this scene and their rules. The world stays inside the scene: `shares` never sees it. */
   readonly world?: WorldPlan
-  /** Action ids the world's systems read, beyond the ones the scene itself lists. */
-  readonly systemInput?: readonly string[]
   readonly init?: (
     $: Pick<Turn, "key" | "props" | "random" | "world"> & {
       /** Schedule a timer from the moment the node exists. It is due `ticks` ticks after the commit that mounts it. */
       readonly after: (key: string, ticks: number, tag: string, body?: unknown) => void
+      readonly roster: readonly string[]
     }
   ) => unknown
   readonly children?: (at: {

@@ -4,27 +4,26 @@ import { it } from "@effect/vitest"
 import { Story } from "arcadekit/testing"
 import { Effect, Layer, Option } from "effect"
 import { vi } from "vitest"
-import { Input, Player, Scene, Session } from "arcadekit"
+import { Behavior, Entity, Input, Player, Query, Scene, Session, System } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import { Entity, Phase, Query, System, World } from "arcadekit/ecs"
 import { Body, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Physics3D } from "arcadekit/physics/3d"
 import { Plugin } from "arcadekit/plugins"
 import { Rapier2D } from "@arcadekit/rapier/2d"
+import { at2, Block2 } from "./fixtures/bodies.ts"
 import { Drop, DropView, Pad } from "./fixtures/landing/landing-canvas.ts"
 import { Landed, Landing, LandingLogic, physics as landing } from "./fixtures/landing/landing.ts"
 
-const inspect = Query.make({ read: Body.parts })
+const inspect = Query.make({ read: Body.parts() })
 const zero = { gravity: { x: 0, y: 0 } }
 
-function arena(physics: Physics2D.Definition, ...bodies: ReturnType<typeof Body.at>[]) {
-  const Arena = Scene.simulation({ name: "Physics", world: World.define(physics) })
+function arena(physics: Physics2D.Definition, ...bodies: ReturnType<typeof at2>[]) {
+  const Arena = Scene.simulation({ name: "Physics", entities: [Block2], systems: [physics] })
   return {
     Arena,
     ArenaLogic: Arena.logic({
       init({ world }) {
-        for (const b of bodies) world.spawn(Body.prefab, b)
-        return {}
+        for (const b of bodies) world.spawn(Block2, b)
       }
     })
   }
@@ -34,8 +33,8 @@ it.effect("a sensor admits the ball, a solid stops it and mid-contact restore pr
   Effect.gen(function*() {
     // Only the solver may produce a contact, so a scene that declares another engine's message has no producer.
     assert.throws(() => Scene.simulation({
-      name: "Physics", world: World.define(landing), accepts: [Physics3D.Contact]
-    }).logic({ on: { Contact: $ => $.model } }), /missing engine producer/)
+      name: "Physics", systems: [landing], accepts: [Physics3D.Contact]
+    }).logic({ on: { Contact: $ => $.model } }), /no physics in systems to send it/)
 
     const live = yield* Story.simulate(LandingLogic)
     const report: [number, boolean, string][] = []
@@ -92,9 +91,9 @@ it.effect("queries normalize directions, apply filters, expose portable refs and
   Effect.gen(function*() {
     const physics = Physics2D.define(zero)
     const { Arena, ArenaLogic } = arena(physics,
-      Body.at(Body.fixed({ shape: Shape.box(2, 2), groups: Groups.make(1) }), { x: 3, y: 0 }),
-      Body.at(Body.fixed({ shape: Shape.circle(0.5), sensor: true, groups: Groups.make(2) }), { x: 1, y: 0 }),
-      Body.at(Body.kinematic({ shape: Shape.capsule(1, 0.25) }), { x: 0, y: 5, vx: 60 })
+      at2(Body.fixed({ shape: Shape.box(2, 2), groups: Groups.make(1) }), { x: 3, y: 0 }),
+      at2(Body.fixed({ shape: Shape.circle(0.5), sensor: true, groups: Groups.make(2) }), { x: 1, y: 0 }),
+      at2(Body.kinematic({ shape: Shape.capsule(1, 0.25) }), { x: 0, y: 5, vx: 60 })
     )
     const story = yield* Story.simulate(ArenaLogic)
     story.tick()
@@ -120,12 +119,12 @@ it.effect("queries normalize directions, apply filters, expose portable refs and
     assert.ok(Math.abs(cast.point.x - 2) < 0.001)
     assert.deepEqual(frame.overlap(Shape.box(8, 1), origin), [solid.entity, front.entity])
     assert.deepEqual(frame.overlap(Shape.circle(5), origin, { sensors: "only" }), [front.entity])
-    assert.equal(Option.getOrThrow(world.resolve(solid.entity)), world.rows(inspect)[0]!.entity)
+    assert.deepEqual(solid.entity, world.rows(inspect)[0]!.entity)
     const atOne = { x: 1, y: 5 }
     const saved = story.checkpoint()
     story.tick()
     assert.deepEqual(story.world(Arena)!.resource(physics.frame).point(atOne), [])
-    assert.deepEqual(frame.point(atOne), [Entity.ref(world.rows(inspect)[2]!.entity)])
+    assert.deepEqual(frame.point(atOne), [world.rows(inspect)[2]!.entity])
     const copy = yield* Story.simulate(ArenaLogic)
     copy.restore(saved)
     assert.deepEqual(copy.world(Arena)!.resource(physics.frame).point(atOne), frame.point(atOne))
@@ -142,10 +141,10 @@ it.effect("collision masks are mutual and sensor transitions are ordered across 
     const mover = (member: number, filter: number) =>
       Body.kinematic({ shape: Shape.circle(0.25), groups: Groups.make(member, filter) })
     const { Arena, ArenaLogic } = arena(physics,
-      Body.at(gate, { x: 0, y: 0 }),
-      Body.at(mover(2, 1), { x: -2, y: 0, vx: 240 }),
-      Body.at(mover(4, 1), { x: -2, y: 0, vx: 240 }),
-      Body.at(mover(2, 4), { x: -2, y: 0, vx: 240 })
+      at2(gate, { x: 0, y: 0 }),
+      at2(mover(2, 1), { x: -2, y: 0, vx: 240 }),
+      at2(mover(4, 1), { x: -2, y: 0, vx: 240 }),
+      at2(mover(2, 4), { x: -2, y: 0, vx: 240 })
     )
     const story = yield* Story.simulate(ArenaLogic)
     story.tick()
@@ -160,32 +159,26 @@ it.effect("collision masks are mutual and sensor transitions are ordered across 
 it.effect("direct component writes reach the solver, impulses last one tick and contacts run afterward", () =>
   Effect.gen(function*() {
     const physics = Physics2D.define({ ...zero, substeps: 4 })
-    const move = System.define("Steer", {
-      phase: Phase.motion, query: Query.make({ read: { body: Body.Config }, write: {
-        p: Body.Pose, v: Body.Velocity, impulse: Body.Impulse
-      } })
-    }).make(({ rows, tick }) => {
-      rows.forEach(({ body, p, v, impulse }) => {
-        if (body.kind !== "dynamic") return
+    const Steer = Behavior.make("Steer", {
+      write: { p: Body.Pose, v: Body.Velocity, impulse: Body.Impulse }, phase: "motion",
+      step: ({ p, v, impulse, tick }) => {
         if (tick === 1) { v.x = 1; impulse.x = 2 }
         if (tick === 3) { p.x = 4; v.x = 0 }
-      })
+      }
     })
+    const Boat = Entity.make("Boat", { has: { ...Body.parts(), steer: Steer } })
     const seen: string[] = []
-    const sense = System.define("Sense", {
-      phase: Phase.contacts, read: { physics: physics.frame }
-    }).make(({ resources }) => {
-      for (const c of resources.physics.contacts) seen.push(c.phase)
+    const Sense = System.make("Sense", {
+      phase: "contacts", read: { physics: physics.frame },
+      step: ({ physics }) => { for (const c of physics.contacts) seen.push(c.phase) }
     })
-    const world = World.define({ ...physics, systems: [sense, ...physics.systems, move] })
-    const Studio = Scene.simulation({ name: "Physics", world })
+    const Studio = Scene.simulation({ name: "Physics", entities: [Boat, Block2], systems: [Sense, physics] })
     const StudioLogic = Studio.logic({
       init({ world }) {
         const box = Body.dynamic({ shape: Shape.box(1, 1), lockRotation: true })
-        world.spawn(Body.prefab, Body.at(box, { x: 0, y: 0 }))
+        world.spawn(Boat, at2(box, { x: 0, y: 0 }))
         const zone = Body.fixed({ shape: Shape.circle(1), sensor: true })
-        world.spawn(Body.prefab, Body.at(zone, { x: 0, y: 0 }))
-        return {}
+        world.spawn(Block2, at2(zone, { x: 0, y: 0 }))
       }
     })
     const story = yield* Story.simulate(StudioLogic)
@@ -207,16 +200,15 @@ it.effect("despawn, slot reuse and shape changes retire contacts without transfe
     const sensor = Body.fixed({ sensor: true, shape: Shape.circle(1) })
     const unit = Body.dynamic({ shape: Shape.circle(0.2) })
     const at = { x: 0, y: 0 }
-    const Yard = Scene.simulation({ name: "Physics", world: World.define(physics) })
+    const Yard = Scene.simulation({ name: "Physics", entities: [Block2], systems: [physics] })
     const YardLogic = Yard.logic({
       init({ world }) {
-        world.spawn(Body.prefab, Body.at(sensor, at))
-        world.spawn(Body.prefab, Body.at(unit, at))
-        return {}
+        world.spawn(Block2, at2(sensor, at))
+        world.spawn(Block2, at2(unit, at))
       },
       step($) {
         if ($.tick === 1) return $.write(world => void world.despawn(world.rows(inspect)[1]!.entity))
-        if ($.tick === 2) return $.write(world => void world.spawn(Body.prefab, Body.at(unit, at)))
+        if ($.tick === 2) return $.write(world => void world.spawn(Block2, at2(unit, at)))
         if ($.tick === 3) {
           return $.write(world => {
             world.set(world.rows(inspect)[1]!.entity, Body.Config, Body.dynamic({ shape: Shape.box(0.2, 0.2) }))
@@ -232,7 +224,7 @@ it.effect("despawn, slot reuse and shape changes retire contacts without transfe
       const world = story.world(Yard)!
       for (const c of world.resource(physics.frame).contacts) {
         trace.push([tick, c.phase, c.b.generation])
-        if (tick === 2) assert.ok(Option.isNone(world.resolve(c.b)))
+        if (tick === 2) assert.equal(world.has(c.b), false)
       }
       const saved = story.checkpoint()
       story = yield* Story.simulate(YardLogic)
@@ -251,21 +243,18 @@ it.effect("a failed solver input or later system cannot advance the last publish
       Bad: Input.button([Input.key("KeyB")]),
       Fail: Input.button([Input.key("KeyF")])
     })
-    const edit = System.define("Edit", {
-      phase: Phase.motion, actions: { Bad: Keys.Bad }, query: Query.make({ write: { impulse: Body.Impulse } })
-    }).make(({ rows, seats }) => {
-      if (seats.some(seat => seat.input.Bad)) rows.forEach(({ impulse }) => { impulse.y = 1 })
+    const Edit = System.make("Edit", {
+      phase: "motion", input: { Bad: Keys.Bad }, queries: { bodies: { write: { impulse: Body.Impulse } } },
+      step: ({ queries, input }) => { if (input.Bad) queries.bodies.forEach(({ impulse }) => { impulse.y = 1 }) }
     })
-    const fail = System.define("Fail", { phase: Phase.cleanup, actions: { Fail: Keys.Fail } }).make(({ seats }) => {
-      if (seats.some(seat => seat.input.Fail)) throw new Error("After physics")
+    const Fail = System.make("Fail", {
+      phase: "cleanup", input: { Fail: Keys.Fail }, step: ({ input }) => { if (input.Fail) throw new Error("After physics") }
     })
-    const world = World.define({ ...physics, systems: [edit, ...physics.systems, fail] })
-    const Studio = Scene.simulation({ name: "Physics", world, input: { Bad: Keys.Bad, Fail: Keys.Fail } })
+    const Studio = Scene.simulation({ name: "Physics", entities: [Block2], systems: [Edit, physics, Fail] })
     const StudioLogic = Studio.logic({
       init({ world }) {
-        world.spawn(Body.prefab, Body.at(Body.dynamic({ shape: Shape.circle(1) }), { x: 0, y: 0, vx: 3 }))
-        world.spawn(Body.prefab, Body.at(Body.fixed({ shape: Shape.circle(1) }), { x: 10, y: 0 }))
-        return {}
+        world.spawn(Block2, at2(Body.dynamic({ shape: Shape.circle(1) }), { x: 0, y: 0, vx: 3 }))
+        world.spawn(Block2, at2(Body.fixed({ shape: Shape.circle(1) }), { x: 10, y: 0 }))
       }
     })
     const start = yield* Story.simulate(StudioLogic)
@@ -290,7 +279,7 @@ it.effect("a failed solver input or later system cannot advance the last publish
 it.effect("restore rejects corrupted snapshots, incompatible settings and invalid body mappings", () =>
   Effect.gen(function*() {
     const physics = Physics2D.define()
-    const spec = Body.at(Body.dynamic({ shape: Shape.circle(1) }), { x: 0, y: 0 })
+    const spec = at2(Body.dynamic({ shape: Shape.circle(1) }), { x: 0, y: 0 })
     const { ArenaLogic } = arena(physics, spec)
     const story = yield* Story.simulate(ArenaLogic)
     story.tick()
@@ -320,7 +309,7 @@ it.effect("restore rejects corrupted snapshots, incompatible settings and invali
 
 it.effect("scoped solvers are independent and released frames cannot access native resources", () => Effect.gen(function*() {
   const physics = Physics2D.define()
-  const { Arena, ArenaLogic } = arena(physics, Body.at(Body.dynamic({ shape: Shape.circle(1) }), { x: 0, y: 0 }))
+  const { Arena, ArenaLogic } = arena(physics, at2(Body.dynamic({ shape: Shape.circle(1) }), { x: 0, y: 0 }))
   const play = Effect.gen(function*() {
     const story = yield* Story.simulate(ArenaLogic)
     story.tick()
@@ -356,7 +345,7 @@ const counted = (version: string, steps: string[]) =>
 
 const drop = Physics2D.define()
 const { Arena: Falling, ArenaLogic: FallingLogic } = arena(drop,
-  Body.at(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 0, y: 5 }))
+  at2(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 0, y: 5 }))
 
 it.effect("a session keeps the solver of the program that opened it, whichever program ticks it", () =>
   Effect.gen(function*() {
@@ -393,11 +382,10 @@ it.effect("a solver of another version refuses a save and a frame it did not wri
     const refused = yield* Effect.flip(Session.run(Session.local(FallingLogic, { resume: save })))
     assert.ok(refused instanceof Session.InvalidCheckpoint)
     assert.match(refused.message, refusal)
-    const Borrowed = Scene.simulation({ name: "Physics", world: World.define(drop) })
+    const Borrowed = Scene.simulation({ name: "Physics", entities: [Block2], systems: [drop] })
     const story = yield* Story.simulate(Borrowed.logic({
       init: ({ world }) => {
         world.setResource(drop.frame, frame)
-        return {}
       }
     }))
     assert.throws(() => story.tick(), refusal)
@@ -405,12 +393,12 @@ it.effect("a solver of another version refuses a save and a frame it did not wri
 }))
 
 it.effect("two definitions under one layer keep their own gravity, wherever their scenes sit", () => Effect.gen(function*() {
-  const ball = Body.at(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 0, y: 5, vx: 1 })
+  const ball = at2(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 0, y: 5, vx: 1 })
   const falls = (name: string, y: number) => {
-    const Falls = Scene.simulation({ name, world: World.define(Physics2D.define({ gravity: { x: 0, y } })) })
+    const Falls = Scene.simulation({ name, entities: [Block2], systems: [Physics2D.define({ gravity: { x: 0, y } })] })
     return {
       Falls,
-      FallsLogic: Falls.logic({ init: ({ world }) => { world.spawn(Body.prefab, ball); return {} } })
+      FallsLogic: Falls.logic({ init: ({ world }) => { world.spawn(Block2, ball) } })
     }
   }
   const earth = falls("Earth", -9.81), moon = falls("Moon", -1.62)
@@ -432,7 +420,7 @@ it.effect("two definitions under one layer keep their own gravity, wherever thei
 
 it.effect("matches of one scene that tick in turn never reload each other, and more than the solver keeps still agree", () =>
   Effect.gen(function*() {
-    const { ArenaLogic } = arena(landing, Body.at(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 0, y: 5, vx: 1 }))
+    const { ArenaLogic } = arena(landing, at2(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 0, y: 5, vx: 1 }))
     const play = (count: number) => Effect.gen(function*() {
       const matches = yield* Effect.replicateEffect(Story.simulate(ArenaLogic), count)
       for (let i = 0; i < 5; i++) for (const match of matches) match.tick()
@@ -449,11 +437,10 @@ it.effect("matches of one scene that tick in turn never reload each other, and m
   }).pipe(Effect.provide(Rapier2D.layer)))
 
 it.effect("physics runs and restores through a plugin build", () => Effect.gen(function*() {
-  const plan = Plugin.assemble([Plugin.define({ id: "physics", version: 1, ...drop })])
-  const PluggedLogic = Scene.simulation({ name: "Plugged", world: plan.world }).logic({
+  const plan = Plugin.assemble([Plugin.define({ id: "physics", version: 1, entities: [Block2], systems: [drop] })])
+  const PluggedLogic = Scene.simulation({ name: "Plugged", ...plan.world }).logic({
     init: ({ world }) => {
-      world.spawn(Body.prefab, Body.at(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 0, y: 5 }))
-      return {}
+      world.spawn(Block2, at2(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 0, y: 5 }))
     }
   })
   const story = yield* Story.simulate(PluggedLogic), copy = yield* Story.simulate(PluggedLogic)
@@ -538,7 +525,7 @@ it.effect("invalid dimensions, collision groups, settings and undeclared contact
     assert.throws(() => Physics2D.define({ gravity: { x: 0, y: NaN } }))
     assert.throws(() => Scene.simulation({ name: "Physics", accepts: [Physics2D.Contact] }).logic({
       on: { Contact: $ => $.model }
-    }), /missing engine producer/)
+    }), /no physics in systems to send it/)
   }))
 
 it.effect("a physical contact routes a match after the sensor has updated the scene model", () =>

@@ -1,5 +1,4 @@
 import R from "@dimforge/rapier2d-compat"
-import { Entity } from "arcadekit/ecs"
 import { Vec2 } from "arcadekit/math"
 import { type Body, Groups, type Joint, type Physics2D, type Shape } from "arcadekit/physics/2d"
 import { reconcile, type Binding as Link } from "../../internal/bodies.js"
@@ -31,7 +30,7 @@ function create(world: R.World, { entity, body: config, pose, velocity }: Physic
     .setCollisionGroups(config.groups ?? Groups.all)
     .setActiveCollisionTypes(R.ActiveCollisionTypes.ALL)
     .setActiveEvents(R.ActiveEvents.COLLISION_EVENTS), rb)
-  return { entity: Entity.ref(entity), config, body: rb.handle, collider: collider.handle }
+  return { entity: entity, config, body: rb.handle, collider: collider.handle }
 }
 
 function push(rb: R.RigidBody, { pose, velocity, body }: Physics2D.Row) {

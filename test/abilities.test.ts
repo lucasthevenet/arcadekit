@@ -1,9 +1,8 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
-import { Input, Player, Scene, Session } from "arcadekit"
+import { Component, Entity, Input, Player, Query, Scene, Session } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
-import { Component, Entity, Prefab, Query, World } from "arcadekit/ecs"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
 import {
@@ -196,10 +195,10 @@ it("invalid definitions, impossible timers, unsafe numbers and malformed targets
 
 it.effect("ECS actors keep separate timers and typed targets in checkpoint and durable save codecs", () => Effect.gen(function*() {
   const powers = Component.value("Powers", Kit.schema)
-  const player = Prefab.make("Player", { powers })
+  const player = Entity.make("Player", { has: { powers } })
   const actors = Query.make({ read: { powers } })
   const Formation = Scene.simulation({
-    name: "Formation", model: Schema.Int, world: World.define({ components: [powers] })
+    name: "Formation", model: Schema.Int, entities: [player]
   })
   const FormationLogic = Formation.logic({
     init({ world }) {
@@ -209,7 +208,7 @@ it.effect("ECS actors keep separate timers and typed targets in checkpoint and d
     },
     step($) {
       let total = $.model
-      const next: [Entity.Entity, State][] = []
+      const next: [Entity.Id, State][] = []
       for (const row of $.world.rows(actors)) {
         const { state, pulse } = Kit.step(row.powers)
         if (pulse?.request._tag === "Land") total += pulse.request.target.pad

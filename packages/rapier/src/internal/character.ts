@@ -1,5 +1,5 @@
 import * as Option from "effect/Option"
-import type { Entity } from "arcadekit/ecs"
+import type { Entity } from "arcadekit"
 import type { Physics } from "arcadekit/physics"
 import { freeze } from "arcadekit/Utils"
 import type { Binding } from "./bodies.js"
@@ -36,7 +36,7 @@ export function character<V, C extends Collider, W, B extends Binding<{ kind: st
   use: (world: W, handle: number, offset: number, run: (controller: Controller<V, C>, collider: C) => Physics.CharacterMotion<V>) => Physics.CharacterMotion<V>
 ) {
   let byIndex: Map<number, B> | undefined
-  return (entity: Entity.Ref, desired: V, options: Physics.CharacterOptions<V> = {}): Option.Option<Physics.CharacterMotion<V>> => {
+  return (entity: Entity.Id, desired: V, options: Physics.CharacterOptions<V> = {}): Option.Option<Physics.CharacterMotion<V>> => {
     const { world, colliders } = read()
     byIndex ??= new Map(Array.from(colliders.values(), b => [b.entity.index, b]))
     const body = byIndex.get(entity.index)

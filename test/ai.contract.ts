@@ -1,7 +1,7 @@
 import { Schema } from "effect"
 import { Message } from "arcadekit"
-import { Component } from "arcadekit/ecs"
-import { Behavior, Statechart } from "arcadekit/ai"
+import { Component } from "arcadekit"
+import { BehaviorTree, Statechart } from "arcadekit/ai"
 
 class Signal extends Message.make("Signal", { strength: Schema.Int }) {}
 class Reset extends Message.make("Reset") {}
@@ -40,7 +40,7 @@ Statechart.make({
   states: { Off: { on: { Reset: { target: "Off", when: e => e.strength > 0 } } } }
 })
 
-const robot = Behavior.tree({
+const robot = BehaviorTree.make({
   name: "Robot", board: Schema.Struct({ load: Schema.Int }), input: Schema.Struct({ open: Schema.Boolean })
 }, b => b.when(({ input }) => input.open,
   b.action("Pick up", ({ board, elapsed, running }) => running({ load: board.load + elapsed }))
@@ -57,23 +57,23 @@ robot.step(state)
 robot.initial({ load: true })
 // @ts-expect-error read-only board
 work.state.board.load++
-const wait = Behavior.tree({ name: "Idle", board: Schema.Int }, b => b.wait("Sleep", 5))
+const wait = BehaviorTree.make({ name: "Idle", board: Schema.Int }, b => b.wait("Sleep", 5))
 wait.step(wait.initial(0))
 // @ts-expect-error the tree takes no input
 wait.step(wait.initial(0), {})
 // @ts-expect-error wrong tree
 wait.step(state)
-Behavior.tree({ name: "Invalid", board: Schema.Int }, b =>
+BehaviorTree.make({ name: "Invalid", board: Schema.Int }, b =>
   // @ts-expect-error messages must be synchronous
   b.action("Test", async ({ success }) => success())
 )
-Behavior.tree({ name: "Invalid", board: Schema.Int }, b =>
+BehaviorTree.make({ name: "Invalid", board: Schema.Int }, b =>
   // @ts-expect-error messages must keep the board schema
   b.action("Test", ({ success }) => success("wrong"))
 )
 const leaf: "Pick up" | null = work.state.active
 void leaf
-const plan = Behavior.tree({ name: "Steps", board: Schema.Int }, b =>
+const plan = BehaviorTree.make({ name: "Steps", board: Schema.Int }, b =>
   b.priority(b.when(() => true, b.sequence(b.wait("Wait", 1), b.action("Work", $ => $.success()))),
     b.condition("Done", () => true)))
 const leaves: readonly ("Wait" | "Work" | "Done")[] = plan.leaves

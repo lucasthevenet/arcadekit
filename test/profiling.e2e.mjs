@@ -76,7 +76,7 @@ browserTest("profiling", async open => {
   assert.ok(ticks.length > 0 && ticks.length <= 240)
   assert.ok(frames.some(frame => frame.intervalMs > 0 && frame.drawMs >= 0))
   assert.ok(ticks.some(tick => tick.memory.bodies >= 59), "no solver bodies in the report")
-  assert.ok(ticks.some(tick => tick.nodes.some(node => node.systems.some(s => s.name === "Collect"))))
+  assert.ok(ticks.some(tick => tick.nodes.some(node => node.systems.some(s => s.name === "Falling"))))
   assert.ok(ticks.every(tick => tick.ms !== null), "a host tick was not measured")
   assert.equal(summary.sampleErrors, 0)
   assert.doesNotMatch(json, /model|randomSeed|packet":|vertices|checkpoint|Released/)

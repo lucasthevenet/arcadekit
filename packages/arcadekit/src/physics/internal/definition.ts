@@ -35,3 +35,8 @@ export function validate(gravity: readonly number[], substeps: number) {
     throw new RangeError("Expected finite gravity")
   }
 }
+
+/** Mark a component as one that only a solver of this kind can do anything with. */
+export function solved<C extends object, const E extends string>(component: C, engine: E): C & { readonly engine: E } {
+  return Object.freeze({ ...component, engine })
+}

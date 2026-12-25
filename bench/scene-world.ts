@@ -8,25 +8,21 @@
  * Run with `node --expose-gc bench/scene-world.ts`.
  */
 import { Effect, Schema } from "effect"
-import { Input, Scene, Session } from "arcadekit"
-import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
+import { Behavior, Component, Entity, Field, Input, Scene, Session } from "arcadekit"
 
-const Position = Component.struct("Position", { x: Field.f32(), y: Field.f32() })
-const Velocity = Component.struct("Velocity", { x: Field.f32(), y: Field.f32() })
-const Mote = Prefab.make("Mote", { position: Position, velocity: Velocity })
-const moving = Query.make({ read: { velocity: Velocity }, write: { position: Position } })
+const Position = Component.make("Position", { x: Field.f32(), y: Field.f32() })
+const Velocity = Component.make("Velocity", { x: Field.f32(), y: Field.f32() })
 
-const Drift = System.define("Drift", { phase: Phase.motion, query: moving })
-  .make(({ rows, dt }) =>
-    rows.forEach(row => {
-      row.position.x += row.velocity.x * dt
-      row.position.y += row.velocity.y * dt
-    })
-  )
+const Drift = Behavior.make("Drift", {
+  read: { velocity: Velocity }, write: { position: Position }, phase: "motion",
+  step: ({ position, velocity, dt }) => {
+    position.x += velocity.x * dt
+    position.y += velocity.y * dt
+  }
+})
+const Mote = Entity.make("Mote", { has: { position: Position, velocity: Velocity, drift: Drift } })
 
-const world = World.define({ components: [Position, Velocity], systems: [Drift] })
-
-const Swarm = Scene.simulation({ name: "Swarm", world, model: Schema.Struct({ size: Schema.Int }) })
+const Swarm = Scene.simulation({ name: "Swarm", entities: [Mote], model: Schema.Struct({ size: Schema.Int }) })
 
 const swarm = (size: number) =>
   Swarm.logic({

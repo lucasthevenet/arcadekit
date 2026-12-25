@@ -59,7 +59,7 @@ export function lines<C extends Scene.AnyContract>(
   scene: C, world: ShapeIn<C>["world"] | undefined
 ): readonly Lines[] {
   if (world === undefined) return []
-  const plan = compiledOf(scene)?.options.world
+  const plan = compiledOf(scene)?.world
   const data = plan?.["~arcadekit/World"].metrics?.(world)
   return data?.physics.map(solver => ({ dimension: solver.dimension, vertices: solver.lines() })) ?? []
 }

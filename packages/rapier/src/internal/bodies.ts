@@ -1,5 +1,5 @@
 import * as Equal from "effect/Equal"
-import type { Entity } from "arcadekit/ecs"
+import type { Entity } from "arcadekit"
 import type { Physics } from "arcadekit/physics"
 
 /** The shared layer needs only collision metadata. Geometry and motion stay in the dimensional adapters. */
@@ -21,7 +21,7 @@ interface Rows<Row> {
 }
 
 /** Remove stale bodies before creating replacements, always in ECS slot order. */
-export function reconcile<B extends Material, Row extends { readonly entity: Entity.Entity; readonly body: B }>(
+export function reconcile<B extends Material, Row extends { readonly entity: Entity.Id; readonly body: B }>(
   previous: readonly Binding<B>[], rows: Rows<Row>,
   remove: (link: Binding<B>) => void,
   update: (row: Row, prior: Binding<B> | undefined) => Binding<B>

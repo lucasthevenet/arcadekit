@@ -186,12 +186,12 @@ describe("what a replay says when it differs", () => {
 
     const edited = JSON.parse(Replay.encode(tape)) as { ticks: { checkpoint: string; hash: string }[] }
     const state = JSON.parse(edited.ticks[1]!.checkpoint) as { nodes: { world: { rows: [number, { x: number }][][] } }[] }
-    state.nodes[0]!.world.rows[0]![0]![1].x = 5
+    state.nodes[0]!.world.rows[1]![0]![1].x = 5
     edited.ticks[1]!.checkpoint = JSON.stringify(state)
     edited.ticks[1]!.hash = Snapshot.hash(edited.ticks[1]!.checkpoint)
     const changed = yield* Replay.decode(JSON.stringify(edited))
     expect(yield* Effect.flip(Replay.verify(CouriersLogic, changed))).toMatchObject({
-      tick: 2, scene: "Couriers", path: ["nodes", 0, "world", "rows", 0, 0, 1, "x"], expected: 5, actual: 4
+      tick: 2, scene: "Couriers", path: ["nodes", 0, "world", "rows", 1, 0, 1, "x"], expected: 5, actual: 4
     })
   }))
 })

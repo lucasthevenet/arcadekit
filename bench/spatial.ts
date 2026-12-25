@@ -1,7 +1,7 @@
 // Separate construction from repeated lookups on the same immutable snapshot.
 import { strict as assert } from "node:assert"
 import { performance } from "node:perf_hooks"
-import type { Entity } from "arcadekit/ecs"
+import type { Entity } from "arcadekit"
 import { Bounds2, Vec2 } from "arcadekit/math"
 import { Spatial2D } from "arcadekit/spatial"
 
@@ -16,7 +16,7 @@ const entries = Array.from({ length: 10_000 }, (_, index) => ({
 }))
 const queries = Array.from({ length: 500 }, () => box(64))
 const scan = (area: Bounds2.Bounds2) => {
-  const hits: Entity.Ref[] = []
+  const hits: Entity.Id[] = []
   for (const { entity, bounds } of entries) if (Bounds2.intersects(bounds, area)) hits.push(entity)
   return hits
 }

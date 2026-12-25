@@ -1,13 +1,11 @@
 import { Schema } from "effect"
-import { Input, Message, Scene } from "arcadekit"
-import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
+import { Behavior, Component, Entity, Field, Input, Message, Query, Resource, Scene } from "arcadekit"
 
-export const Position = Component.struct("Position", { x: Field.i32(), y: Field.i32() })
-export const Velocity = Component.struct("Velocity", { x: Field.i32(), y: Field.i32() })
+export const Position = Component.make("Position", { x: Field.i32(), y: Field.i32() })
+export const Velocity = Component.make("Velocity", { x: Field.i32(), y: Field.i32() })
 export const Cargo = Component.value("Cargo", Schema.Struct({ parcel: Schema.String }))
-export const Frozen = Component.tag("Frozen")
+export const Frozen = Component.make("Frozen")
 export const FinishLine = Resource.make("FinishLine", Schema.Int, () => 12)
-export const Courier = Prefab.make("Courier", { position: Position, velocity: Velocity, cargo: Cargo })
 
 export class Dispatched extends Message.make("Dispatched", { parcel: Schema.String, speed: Schema.Int }) {}
 export class Delivered extends Message.make("Delivered", { parcel: Schema.String, tick: Schema.Int }) {}
@@ -19,36 +17,34 @@ export const Orders = Input.actions("Orders", {
 })
 
 export const Movers = Query.make({ read: { v: Velocity }, write: { p: Position }, without: [Frozen] })
-export const Drift = System.define("Drift", { phase: Phase.motion, query: Movers }).make(({ rows }) => {
-  rows.forEach(({ p, v }) => {
+export const Drift = Behavior.make("Drift", {
+  read: { v: Velocity }, write: { p: Position }, without: [Frozen], phase: "motion",
+  step: ({ p, v }) => {
     p.x += v.x
     p.y += v.y
-  })
+  }
 })
 
 export const Packages = Query.make({ read: { at: Position, cargo: Cargo } })
-const Delivery = System.define("Delivery", {
-  phase: Phase.contacts, query: Packages, read: { line: FinishLine }, commands: true, sends: [RecordDelivery]
-}).make(({ rows, resources, send, despawn }) => {
-  rows.forEach(({ entity, at, cargo }) => {
-    if (at.x >= resources.line) {
-      send(new RecordDelivery({ parcel: cargo.parcel }))
-      despawn(entity)
-    }
-  })
+const Delivery = Behavior.make("Delivery", {
+  read: { at: Position, cargo: Cargo, line: FinishLine }, phase: "contacts", emits: [RecordDelivery],
+  step: ({ at, cargo, line, emit, despawn }) => {
+    if (at.x < line) return
+    emit(new RecordDelivery({ parcel: cargo.parcel }))
+    despawn()
+  }
 })
 
-export const Course = World.define({
-  components: [Position, Velocity, Frozen, Cargo],
-  resources: [FinishLine],
-  systems: [Drift, Delivery]
+export const Courier = Entity.make("Courier", {
+  has: { position: Position, velocity: Velocity, cargo: Cargo, drift: Drift, delivery: Delivery },
+  can: { frozen: Frozen }
 })
 
 export const Couriers = Scene.simulation({
   name: "Couriers",
   props: Schema.Struct({ distance: Schema.Int }),
   model: Schema.Struct({ delivered: Schema.Int }),
-  world: Course,
+  entities: [Courier],
   input: Orders,
   accepts: [RecordDelivery],
   emits: [Dispatched, InvalidSpeed, Delivered],

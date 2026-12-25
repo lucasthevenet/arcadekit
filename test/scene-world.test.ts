@@ -1,13 +1,11 @@
-/** An ECS world inside a kernel simulation scene: it is the scene's own, and it is saved, replayed and corrected. */
+/** The entities of a simulation scene: they are its own, and they are saved, replayed and corrected with it. */
 import { strict as assert } from "node:assert"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Input, Message, Player, Scene, Session } from "arcadekit"
-import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
+import { Behavior, Component, Entity, Field, Input, Message, Player, Query, Resource, Scene, Session, System } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
-const Position = Component.struct("Position", { x: Field.f32() })
-const Mover = Prefab.make("Mover", { position: Position })
+const Position = Component.make("Position", { x: Field.f32() })
 const movers = Query.make({ write: { position: Position } })
 const seen = Query.make({ read: { position: Position } })
 const Clicks = Resource.make("Clicks", Schema.Int, () => 0)
@@ -22,27 +20,32 @@ const you = Player.Id.make("0")
 class Moved extends Message.make("Moved", { far: Schema.Finite }) {}
 class Counted extends Message.make("Counted", { total: Schema.Int }) {}
 
-const Drift = System.define("Drift", { phase: Phase.motion, query: movers })
-  .make(({ rows }) => { rows.forEach(row => { row.position.x += 1 }) })
+const Drift = Behavior.make("Drift", {
+  write: { position: Position }, phase: "motion", step: ({ position }) => { position.x += 1 }
+})
+const Mover = Entity.make("Mover", { has: { position: Position, drift: Drift } })
 
 /** One entry per roster slot: a system reads each member's own actions. */
-const Push = System.define("Push", { phase: Phase.intent, query: movers, actions: { Push: Pad.Push } })
-  .make(({ rows, seats }) => {
+const Push = System.make("Push", {
+  phase: "intent", queries: { movers }, input: { Push: Pad.Push },
+  step: ({ queries, seats }) => {
     const total = seats.reduce((sum, seat) => sum + seat.input.Push, 0)
-    rows.forEach(row => { row.position.x += total })
-  })
+    queries.movers.forEach(row => { row.position.x += total })
+  }
+})
 
-const Tally = System.define("Tally", { phase: Phase.commit, write: { clicks: Clicks }, sends: [Counted] })
-  .make($ => {
-    $.resources.clicks += 1
-    $.send(new Counted({ total: $.resources.clicks }))
-  })
-
-const world = World.define({ components: [Position], resources: [Clicks], systems: [Push, Drift, Tally] })
+const Tally = System.make("Tally", {
+  phase: "cleanup", write: { clicks: Clicks }, emits: [Counted],
+  step: $ => {
+    $.clicks += 1
+    $.emit(new Counted({ total: $.clicks }))
+  }
+})
 
 const Track = Scene.simulation({
   name: "Track",
-  world,
+  entities: [Mover],
+  systems: [Push, Tally],
   input: Pad,
   model: Schema.Struct({ far: Schema.Finite, counted: Schema.Int, movers: Schema.Int }),
   accepts: [Counted],
@@ -80,11 +83,11 @@ const FieldLogic = Field_.logic({
   children: () => ({ track: Scene.child(TrackLogic), watch: Scene.child(WatchLogic) })
 })
 
-describe("an ECS world in a kernel simulation scene", () => {
-  it.effect("runs its systems in round 0, around the messages and the step", () => Effect.gen(function*() {
+describe("the entities of a simulation scene", () => {
+  it.effect("runs its rules in round 0, around the messages and the step", () => Effect.gen(function*() {
     const story = yield* Story.simulate(FieldLogic)
     story.tick()
-    // Drift moved the one mover by 1, and `Tally` sent `Counted` to the scene it runs in.
+    // Drift moved the one mover by 1, and `Tally` told the scene `Counted`.
     expect(story.model(Track)).toEqual({ far: 1, counted: 1, movers: 1 })
     story.tick(2)
     expect(story.model(Track)).toEqual({ far: 3, counted: 3, movers: 1 })
@@ -133,13 +136,11 @@ describe("an ECS world in a kernel simulation scene", () => {
   it.effect("saves what JSON cannot hold as it is, in its components and its resources", () => Effect.gen(function*() {
     const Purse = Component.value("Purse", Schema.Struct({ coins: Schema.BigInt, limit: Schema.NullOr(Schema.Number) }))
     const Bank = Resource.make("Bank", Schema.Struct({ coins: Schema.BigInt, rate: Schema.Number }), () => ({ coins: 5n, rate: Infinity }))
-    const Holder = Prefab.make("Holder", { purse: Purse })
-    const holders = Query.make({ read: { purse: Purse } })
-    const Pay = System.define("Pay", { phase: Phase.commit, write: { bank: Bank } })
-      .make($ => { $.resources.bank = { ...$.resources.bank, coins: $.resources.bank.coins + 1n } })
-    const Town = Scene.simulation({
-      name: "Town", world: World.define({ components: [Purse], resources: [Bank], systems: [Pay] })
+    const Holder = Entity.make("Holder", { has: { purse: Purse } })
+    const Pay = System.make("Pay", {
+      write: { bank: Bank }, step: $ => { $.bank = { ...$.bank, coins: $.bank.coins + 1n } }
     })
+    const Town = Scene.simulation({ name: "Town", entities: [Holder], systems: [Pay] })
     const TownLogic = Town.logic({
       init: ({ world }) => {
         world.spawn(Holder, { purse: { coins: 3n, limit: Infinity } })
@@ -155,7 +156,7 @@ describe("an ECS world in a kernel simulation scene", () => {
     expect(resumed.checkpoint()).toBe(checkpoint)
     const world = resumed.world(Town)!
     expect(world.resource(Bank)).toEqual({ coins: 7n, rate: Infinity })
-    expect(world.rows(holders).map(row => row.purse)).toEqual([{ coins: 3n, limit: Infinity }, { coins: 4n, limit: null }])
+    expect(world.rows(Holder).map(row => row.purse)).toEqual([{ coins: 3n, limit: Infinity }, { coins: 4n, limit: null }])
   }))
 
   it("corrects a predicted world when a late frame contradicts it", () =>
@@ -186,8 +187,7 @@ describe("an ECS world in a kernel simulation scene", () => {
     }))))
 
   it.effect("notices a world that a rollback changed, even when the models agree", () => Effect.gen(function*() {
-    const bare = World.define({ components: [Position], systems: [Push] })
-    const Quiet = Scene.simulation({ name: "Quiet", world: bare, input: { Push: Pad.Push } })
+    const Quiet = Scene.simulation({ name: "Quiet", entities: [Mover], systems: [Push] })
     const QuietLogic = Quiet.logic({
       init: ({ world }) => {
         world.spawn(Mover, { position: { x: 0 } })
@@ -208,9 +208,9 @@ describe("an ECS world in a kernel simulation scene", () => {
     expect(session.progress().mispredicted).toBe(1)
   }))
 
-  it.effect("refuses a world on a local scene and a system that reads an action the scene does not list", () => Effect.gen(function*() {
-    assert.throws(() => Scene.local({ name: "Shelf", world } as never), /Only a simulation scene/)
-    // A scene that declares no world has no `$.write`. Reaching for one anyway is a tick failure, never a silent drop.
+  it.effect("refuses entities on a local scene, and a write where there are none", () => Effect.gen(function*() {
+    assert.throws(() => Scene.local({ name: "Shelf", entities: [Mover] } as never), /Only a simulation scene/)
+    // A scene that has no entities has no `$.write`. Reaching for one anyway is a tick failure, never a silent drop.
     const Bare = Scene.simulation({ name: "Bare", input: { Spawn: Pad.Spawn }, model: Schema.Struct({ n: Schema.Int }) })
     const BareLogic = Bare.logic({
       init: () => ({ n: 0 }),
@@ -219,12 +219,6 @@ describe("an ECS world in a kernel simulation scene", () => {
     const bare = yield* Story.simulate(BareLogic)
     bare.raise(you, Pad.Spawn)
     assert.throws(() => bare.tick(), /has no world to write/)
-    const Hidden = System.define("Hidden", { phase: Phase.input, actions: { Honk: Pad.Honk } }).make(() => {})
-    const unlisted = World.define({ components: [Position], systems: [Hidden] })
-    assert.throws(
-      () => Scene.simulation({ name: "Quiet", world: unlisted }).logic({}),
-      /does not list Drive\.Honk/
-    )
   }))
 
   it.effect("a headless story reads the committed world of a node", () => Effect.gen(function*() {

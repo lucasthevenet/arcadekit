@@ -1,19 +1,19 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
-import { Effect, Option, Schema } from "effect"
-import { Input, Player, Scene } from "arcadekit"
-import { Entity, Phase, Query, Resource, System, World } from "arcadekit/ecs"
+import { Effect, Schema } from "effect"
+import { Entity, Input, Player, Query, Resource, Scene, System, World } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import {
-  Cargo, Courier, Couriers, CouriersLogic, Course, Delivered, Dispatched, Drift, FinishLine,
-  Frozen, InvalidSpeed, Movers, Orders, Packages, Position, Velocity
+  Cargo, Courier, Couriers, CouriersLogic, Delivered, Dispatched, FinishLine,
+  Frozen, InvalidSpeed, Movers, Orders, Packages, Position, RecordDelivery, Velocity
 } from "./fixtures/couriers/couriers.ts"
 
 const you = Player.Id.make("0")
+const Course = World.make({ entities: [Courier] })
 const payload = (x = 0) => ({ position: { x, y: 8 }, velocity: { x: 1, y: -1 }, cargo: { parcel: "box" } })
 const order = Orders.Dispatch({ parcel: "a", speed: 3 })
 
-it.effect("decision facts spawn before motion, and system facts drive the model", () => Effect.gen(function*() {
+it.effect("the scene spawns before motion, and what an entity tells drives the model", () => Effect.gen(function*() {
   const story = yield* Story.simulate(CouriersLogic, { props: { distance: 12 }, roster: [you] })
   const run = (ticks = 1) => {
     const before = story.emitted.length
@@ -34,7 +34,7 @@ it.effect("decision facts spawn before motion, and system facts drive the model"
   assert.ok(Object.isFrozen(parcel!.cargo))
 }))
 
-it.effect("a system fact can route a game, and a replacement owns a fresh world", () => Effect.gen(function*() {
+it.effect("what an entity tells can route a game, and a replacement owns a fresh world", () => Effect.gen(function*() {
   const Pad = Input.actions("Delivery", { Again: Input.button() })
   const Done = Scene.simulation({ name: "Done", props: Schema.Struct({ parcel: Schema.String }) })
   const DoneLogic = Done.logic({})
@@ -51,7 +51,6 @@ it.effect("a system fact can route a game, and a replacement owns a fresh world"
     on: { Again: $ => $.set({ parcel: null }), Couriers: { Delivered: ($, { parcel }) => $.set({ parcel }) } }
   }), { roster: [you] })
   story.press(you, order)
-  const id = story.world(Couriers)!.rows(Movers)[0]!.entity
   story.tick(3)
   assert.deepEqual(story.model(Delivery), { parcel: "a" })
   assert.equal(story.world(Couriers), undefined)
@@ -60,29 +59,28 @@ it.effect("a system fact can route a game, and a replacement owns a fresh world"
   assert.equal(story.world(Couriers)!.size, 0)
   story.press(you, order)
   assert.equal(story.world(Couriers)!.size, 1)
-  assert.equal(story.world(Couriers)!.has(id), false)
 }))
 
-it("entity identity is world-local, generation-safe and stable across immutable snapshots", () => {
+it("an id is data, safe across generations and good in every snapshot", () => {
   const start = Course.initial(w => { w.spawn(Courier, payload()) })
   const a = start.rows(Movers)[0]!.entity
-  const other = Course.initial(w => { w.spawn(Courier, payload()) })
-  assert.ok(Option.isNone(other.get(a, Position)))
-  assert.throws(() => Course.commands(other, w => { w.despawn(a) }), /Stale or foreign/)
-  const hidden = Course.commands(start, w => {
+  assert.deepEqual(a, { index: 0, generation: a.generation })
+  const hidden = Course.edit(start, w => {
     w.attach(a, Frozen)
-    w.set(a, Position, { x: 55, y: 1 })
+    w.set(a, Position, { x: 55 })
+    // What comes and goes is there once the edit is over. A field is set at once.
     assert.equal(w.count(Movers), 1)
+    assert.equal(w.get(a, Position)!.x, 55)
   })
   assert.equal(hidden.count(Movers), 0)
   assert.equal(hidden.count(Query.make({ with: [Frozen] })), 1)
-  assert.equal(Option.getOrThrow(start.get(a, Position)).x, 0)
-  assert.equal(Option.getOrThrow(hidden.get(a, Position)).x, 55)
+  assert.deepEqual(start.get(a, Position), { x: 0, y: 8 })
+  assert.deepEqual(hidden.get(a, Position), { x: 55, y: 8 })
   assert.equal(start.count(Movers), 1)
-  const active = Course.commands(hidden, w => { w.detach(a, Frozen) })
+  const active = Course.edit(hidden, w => { w.detach(a, Frozen) })
   assert.equal(active.count(Movers), 1)
-  const gone = Course.commands(active, w => { w.despawn(a) })
-  const next = Course.commands(gone, w => {
+  const gone = Course.edit(active, w => { w.despawn(a) })
+  const next = Course.edit(gone, w => {
     const pending = w.spawn(Courier, payload(6))
     assert.equal(w.has(pending), false)
     assert.equal(w.size, 0)
@@ -90,9 +88,12 @@ it("entity identity is world-local, generation-safe and stable across immutable 
   const b = next.rows(Movers)[0]!.entity
   assert.equal(b.index, a.index)
   assert.equal(b.generation, a.generation + 1)
-  assert.ok(Option.isNone(next.resolve(Entity.ref(a))))
-  assert.equal(Option.getOrThrow(next.resolve(Entity.ref(b))), b)
-  assert.throws(() => Course.commands(next, w => { w.despawn(a) }), /Stale/)
+  assert.ok(!Entity.same(a, b))
+  assert.equal(next.has(a), false)
+  assert.equal(next.get(a, Position), undefined)
+  // Two rules may both be done with an entity, so removing what is gone does nothing.
+  assert.equal(Course.edit(next, w => { w.despawn(a) }).size, 1)
+  assert.throws(() => Course.edit(next, w => { w.set(a, Position, { x: 1 }) }), /has no Position/)
   const changes = World.diff(active, next, Movers)
   assert.deepEqual(changes.added.map(r => r.entity), [b])
   assert.deepEqual(changes.removed.map(r => r.entity), [a])
@@ -101,21 +102,19 @@ it("entity identity is world-local, generation-safe and stable across immutable 
   assert.equal(World.diff(start, start, Movers).changed.length, 0)
 })
 
-it.effect("same-phase structural changes wait for the barrier and later phases see them", () => Effect.gen(function*() {
+it.effect("parts come and go at the end of a phase, and later phases see it", () => Effect.gen(function*() {
   const observed: number[] = []
   const Active = Query.make({ with: [Position, Velocity], without: [Frozen] })
-  const Mark = System.define("Mark", { phase: Phase.intent, commands: true, query: Active })
-    .make(({ rows, attach }) => {
-      rows.forEach(({ entity }) => { attach(entity, Frozen) })
-    })
-  const Check = System.define("Check", { phase: Phase.intent, query: Active })
-    .make(({ rows }) => { observed.push(rows.count) })
-  const world = World.define({
-    components: [Position, Velocity, Cargo, Frozen], systems: [Drift, Mark, Check]
+  const Mark = System.make("Mark", {
+    phase: "intent", queries: { active: Active },
+    step: ({ queries, attach }) => queries.active.forEach(({ entity }) => { attach(entity, Frozen) })
   })
-  const Test = Scene.simulation({ name: "Test", world })
+  const Check = System.make("Check", {
+    phase: "intent", queries: { active: Active }, step: ({ queries }) => { observed.push(queries.active.count) }
+  })
+  const Test = Scene.simulation({ name: "Test", entities: [Courier], systems: [Mark, Check], emits: [RecordDelivery] })
   const story = yield* Story.simulate(Test.logic({
-    init({ world }) { world.spawn(Courier, payload()); return {} },
+    init: ({ world }) => { world.spawn(Courier, payload()) },
     step($) { observed.push($.world.count(Movers)); return $ }
   }))
   story.tick()
@@ -124,27 +123,25 @@ it.effect("same-phase structural changes wait for the barrier and later phases s
   assert.equal(story.world(Test)!.count(Movers), 0)
 }))
 
-it.effect("resource access, sparse values, actions, frequency and system order are explicit", () => Effect.gen(function*() {
+it.effect("resources, whole values, input, frequency and order are explicit", () => Effect.gen(function*() {
   const Total = Resource.make("Total", Schema.Int, () => 0)
   const Pad = Input.actions("Ecs", { Boost: Input.button([Input.key("Space")]) })
-  const Multiply = System.define("Multiply", {
-    phase: Phase.motion, write: { total: Total }, query: Query.make({ write: { package: Cargo } })
-  }).make(({ resources, rows }) => {
-    resources.total *= 2
-    rows.forEach(row => { row.package = { parcel: row.package.parcel + "!" } })
-  }).pipe(System.after("Count"), System.every(2), System.when(({ tick }) => tick <= 2))
-  const Count = System.define("Count", {
-    phase: Phase.motion, actions: { Boost: Pad.Boost }, write: { total: Total }, read: { line: FinishLine }
-  }).make(({ resources, seats }) => {
-    resources.total += seats.some(seat => seat.input.Boost) ? resources.line : 1
+  const Count = System.make("Count", {
+    phase: "motion", input: { Boost: Pad.Boost }, write: { total: Total }, read: { line: FinishLine },
+    step: $ => { $.total += $.input.Boost ? $.line : 1 }
   })
-  const world = World.define({
-    components: [Position, Velocity, Cargo], resources: [Total, FinishLine], systems: [Multiply, Count]
+  const Multiply = System.make("Multiply", {
+    phase: "motion", after: [Count], every: 2, write: { total: Total }, queries: { all: { write: { package: Cargo } } },
+    step: $ => {
+      $.total *= 2
+      if ($.tick <= 2) $.queries.all.forEach(row => { row.package = { parcel: row.package.parcel + "!" } })
+    }
   })
-  assert.deepEqual(world.plan.map(s => s.name), ["Count", "Multiply"])
-  const Test = Scene.simulation({ name: "Test", world, input: { Boost: Pad.Boost } })
+  const members = { entities: [Courier], systems: [Multiply, Count] } as const
+  assert.deepEqual(World.make(members).plan, ["Drift", "Count", "Multiply", "Delivery"])
+  const Test = Scene.simulation({ name: "Test", ...members, emits: [RecordDelivery] })
   const story = yield* Story.simulate(Test.logic({
-    init({ world }) { world.spawn(Courier, payload()); return {} }
+    init: ({ world }) => { world.spawn(Courier, payload()) }
   }), { roster: [you] })
   story.hold(you, Pad.Boost, true)
   story.tick()
@@ -155,7 +152,7 @@ it.effect("resource access, sparse values, actions, frequency and system order a
   assert.equal(story.world(Test)!.resource(Total), 26)
   story.tick(2)
   const fourth = story.world(Test)!
-  assert.equal(fourth.resource(Total), 28)
+  assert.equal(fourth.resource(Total), 56)
   assert.equal(first.rows(Packages)[0]!.cargo.parcel, "box")
   assert.equal(fourth.rows(Packages)[0]!.cargo.parcel, "box!")
 }))

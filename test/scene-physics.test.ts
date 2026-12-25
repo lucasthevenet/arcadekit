@@ -1,37 +1,34 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Input, Player, Scene, Session } from "arcadekit"
-import { Component, Prefab, Query, World } from "arcadekit/ecs"
+import { Entity, Input, Player, Scene, Session } from "arcadekit"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 
 /** A ball on a floor that one player can shove sideways. Small enough to drive a whole match by hand. */
 const Hands = Input.actions("Hands", { Shove: Input.button() })
-const Ball = Component.tag("Ball")
-const Rolling = Prefab.make("Rolling", { ...Body.parts, ball: Ball })
-const balls = Query.make({ read: { pose: Body.Pose, ball: Ball } })
 const physics = Physics2D.define({ gravity: { x: 0, y: -9.81 }, substeps: 2 })
-const ball = Body.dynamic({ shape: Shape.circle(0.25), friction: 0.4 })
-const floor = Body.fixed({ shape: Shape.box(12, 0.5) })
+const Ball = Entity.make("Ball", { has: Body.parts(Body.dynamic({ shape: Shape.circle(0.25), friction: 0.4 })) })
+const Floor = Entity.make("Floor", { has: Body.parts(Body.fixed({ shape: Shape.box(12, 0.5) })) })
 const shove = { x: 0.4, y: 0, angular: 0 }
 
 const Nudge = Scene.simulation({
   name: "Nudge",
-  world: World.define({ ...physics, components: [...physics.components, Ball] }),
+  entities: [Ball, Floor],
+  systems: [physics],
   model: Schema.Struct({ shoves: Schema.Int }),
   input: Hands,
   shares: ({ model }) => model
 })
 const NudgeLogic = Nudge.logic({
   init: $ => {
-    $.world.spawn(Body.prefab, Body.at(floor, { x: 0, y: -0.25 }))
-    $.world.spawn(Rolling, Body.at(ball, { x: 0, y: 0.25 }))
+    $.world.spawn(Floor, { pose: { x: 0, y: -0.25 } })
+    $.world.spawn(Ball, { pose: { x: 0, y: 0.25 } })
     return { shoves: 0 }
   },
   on: {
     Shove: $ => $.write(world => {
-      world.set(world.rows(balls)[0]!.entity, Body.Impulse, shove)
+      world.set(world.rows(Ball)[0]!.entity, Body.Impulse, shove)
     }).evolve({ shoves: $.model.shoves + 1 })
   }
 })

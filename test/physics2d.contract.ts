@@ -1,7 +1,6 @@
 import { Effect, type Layer, Schema, type Scope } from "effect"
-import { Scene, Session } from "arcadekit"
+import { Entity, Resource, Scene, Session, System, World } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
-import { Entity, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 import { Body, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Plugin } from "arcadekit/plugins"
 import { Replay } from "arcadekit/replay"
@@ -10,7 +9,7 @@ import { Property, Story } from "arcadekit/testing"
 import type { Transport } from "arcadekit/transport"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 
-declare const ref: Entity.Ref
+declare const ref: Entity.Id
 const physics: Physics2D.Definition = Physics2D.define({ gravity: { x: 0, y: -10 } })
 const running: Layer.Layer<Physics2D.Engine, Rapier2D.InitializationError> = Rapier2D.layer
 void running
@@ -21,19 +20,19 @@ Rapier2D.layer({ substeps: 2 })
 // @ts-expect-error a scene never names the solver
 Rapier2D.define({ substeps: 2 })
 const orb = Body.dynamic({ shape: Shape.circle(0.5), groups: Groups.make(1, 2) })
-const prefab = Prefab.make("Orb", Body.parts)
-const level = World.define(physics)
+const Orb = Entity.make("Orb", { has: Body.parts() })
+const level = World.make({ entities: [Orb], systems: [physics] })
 const state = level.initial(world => {
-  const id = world.spawn(prefab, Body.at(orb, { x: 0, y: 1 }))
+  const id = world.spawn(Orb, { body: orb, pose: { x: 0, y: 1 } })
   world.set(id, Body.Velocity, { x: 1, y: 0, angular: 0 })
-  // @ts-expect-error entity refs from contacts require resolution
   world.despawn(ref)
-  // @ts-expect-error packed poses include a rotation
   world.set(id, Body.Pose, { x: 1, y: 2 })
+  // @ts-expect-error a flat pose has no depth
+  world.set(id, Body.Pose, { z: 2 })
 })
 const frame = state.resource(physics.frame)
 for (const { a, b } of frame.contacts) {
-  state.resolve(a)
+  state.has(a)
   frame.manifolds(a, b)
 }
 // @ts-expect-error contacts from the last solver step are immutable
@@ -42,44 +41,43 @@ frame.contacts.pop()
 frame.raycast({ x: 0, y: 0 }, { y: 1 }, 2)
 // @ts-expect-error only supported shape kinds can reach the solver
 Body.fixed({ shape: { kind: "sphere", radius: 1 } })
-// @ts-expect-error a physics system needs its frame resource
-World.define({ components: physics.components, systems: physics.systems })
 
-const steer = Query.make({ write: { v: Body.Velocity }, read: { pose: Body.Pose } })
-System.define("Steer", { query: steer, phase: Phase.motion, read: { last: physics.frame } }).make($ => {
-  $.rows.forEach(({ v, pose }) => {
-    v.x = pose.y
-    // @ts-expect-error read-only pose
-    pose.angle++
-  })
-  $.rows.chunks(({ v }) => {
-    const x: Float32Array = v.x
-    x.fill(1)
-  })
-  // @ts-expect-error the last contact frame is read-only
-  $.resources.last = frame
+System.make("Steer", {
+  queries: { bodies: { write: { v: Body.Velocity }, read: { pose: Body.Pose } } }, phase: "motion", read: { last: physics.frame },
+  step: $ => {
+    $.queries.bodies.forEach(({ v, pose }) => {
+      v.x = pose.y
+      // @ts-expect-error read-only pose
+      pose.angle++
+    })
+    $.queries.bodies.chunks(({ v }) => {
+      const x: Float32Array = v.x
+      x.fill(1)
+    })
+    // @ts-expect-error the last contact frame is read-only
+    $.last = frame
+  }
 })
 
-// A scene needs the solver because its world has physics. Nobody writes that down, and nothing else changes.
+// A scene needs the solver because it has physics in its systems. Nobody writes that down, and nothing else changes.
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
 type Runs<R> = Effect.Effect<unknown, unknown, R>
 const Mine = Resource.make("Mine", Schema.Int, () => 0)
-const Drop = Scene.simulation({ name: "Drop", world: level })
+const Dig = System.make("Dig", { write: { mine: Mine }, step: $ => { $.mine++ } })
+const Drop = Scene.simulation({ name: "Drop", entities: [Orb], systems: [physics] })
 const DropLogic = Drop.logic({ step: $ => $.write(world => void world.size) })
 const solver: Equal<Scene.ServicesOf<typeof DropLogic>, Physics2D.Engine> = true
 const extended = Scene.simulation({
-  name: "Extended", world: World.define({ ...physics, resources: [...physics.resources, Mine] })
+  name: "Extended", entities: [Orb], systems: [physics, Dig]
 }).logic({})
 const still: Equal<Scene.ServicesOf<typeof extended>, Physics2D.Engine> = true
-const build = Plugin.assemble([Plugin.define({ id: "physics", version: 1, ...physics })])
-const plugged = Scene.simulation({ name: "Plugged", world: build.world }).logic({})
+const build = Plugin.assemble([Plugin.define({ id: "physics", version: 1, entities: [Orb], systems: [physics] })])
+const plugged = Scene.simulation({ name: "Plugged", ...build.world }).logic({})
 const kept: Equal<Scene.ServicesOf<typeof plugged>, Physics2D.Engine> = true
 const Above = Scene.simulation({ name: "Above" })
 const AboveLogic = Above.logic({ children: () => ({ drop: Scene.child(DropLogic) }) })
 const inherited: Equal<Scene.ServicesOf<typeof AboveLogic>, Physics2D.Engine> = true
-const PlainLogic = Scene.simulation({
-  name: "Plain", world: World.define({ components: [Body.Pose], resources: [Mine] })
-}).logic({})
+const PlainLogic = Scene.simulation({ name: "Plain", systems: [Dig] }).logic({})
 const none: Equal<Scene.RequirementsOf<typeof PlainLogic>, never> = true
 // Code that knows nothing of a logic is not asked for its solver.
 const unknown: Equal<Scene.ServicesOf<Scene.AnyLogic>, never> = true
@@ -136,7 +134,7 @@ Effect.runSync(Story.simulate(PlainLogic))
 Effect.runSync(Story.scene(PlainLogic, { stubs: [] }))
 Effect.runSync(Property.check(PlainLogic))
 const Missing = Scene.simulation({ name: "Missing", shares: () => 1 })
-const Lost = Scene.simulation({ name: "Lost", world: level }).logic({ uses: [Missing] })
+const Lost = Scene.simulation({ name: "Lost", entities: [Orb], systems: [physics] }).logic({ uses: [Missing] })
 // @ts-expect-error a scene out of scope is still refused
 Story.simulate(Lost)
 // @ts-expect-error before it becomes a session too

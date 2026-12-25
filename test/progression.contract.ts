@@ -1,6 +1,6 @@
 import { Result, Schema } from "effect"
 import { Message } from "arcadekit"
-import { Component } from "arcadekit/ecs"
+import { Component } from "arcadekit"
 import { Progression } from "arcadekit/progression"
 
 const Dive = Progression.define({

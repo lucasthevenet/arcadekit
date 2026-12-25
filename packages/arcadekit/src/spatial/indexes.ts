@@ -1,26 +1,26 @@
 import * as Option from "effect/Option"
-import type { Ref } from "../ecs/Entity.js"
+import type { Id } from "../ecs/Id.js"
 import { magnitude, unit } from "../math/internal.js"
 import { compare, grid, bvh, type Box, type Leaf, type Point, type Search } from "./search.js"
 
 export interface Entry<B> {
-  readonly entity: Ref
+  readonly entity: Id
   readonly bounds: B
 }
 
 export interface Hit<V> {
-  readonly entity: Ref
+  readonly entity: Id
   readonly point: V
   readonly distance: number
 }
 
 export interface Filter {
-  readonly exclude?: Ref
+  readonly exclude?: Id
 }
 
 export interface Index<V, B> {
   readonly size: number
-  readonly overlap: (bounds: B, filter?: Filter) => readonly Ref[]
+  readonly overlap: (bounds: B, filter?: Filter) => readonly Id[]
   readonly within: (point: V, radius: number, filter?: Filter) => readonly Hit<V>[]
   readonly nearest: (point: V, options?: Filter & { readonly maxDistance?: number }) => Option.Option<Hit<V>>
   readonly raycast: (origin: V, direction: V, maxDistance: number, filter?: Filter) => Option.Option<Hit<V>>
@@ -99,7 +99,7 @@ export function indexes<V, B extends { readonly min: V; readonly max: V }>(
     const search = construct(leaves)
 
     function first(
-      area: Box | undefined, cost: (b: Box) => number, max: number, exclude: Ref | undefined,
+      area: Box | undefined, cost: (b: Box) => number, max: number, exclude: Id | undefined,
       hitPoint: (leaf: Leaf, d: number) => V
     ): Option.Option<Hit<V>> {
       let best: Leaf | undefined
@@ -119,7 +119,7 @@ export function indexes<V, B extends { readonly min: V; readonly max: V }>(
       size: leaves.length,
       overlap(bounds, { exclude } = {}) {
         const area = box(bounds)
-        const hits: Ref[] = []
+        const hits: Id[] = []
         search(area, b => overlaps(area, b) ? 0 : Infinity, 0, leaf => {
           if (!exclude || compare(leaf.entity, exclude)) hits.push(leaf.entity)
           return 0

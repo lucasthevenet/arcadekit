@@ -1,10 +1,9 @@
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
-import type { Any as Component } from "../ecs/Component.js"
-import type { Any as Resource } from "../ecs/Resource.js"
-import type { Any as Relation } from "../ecs/Relation.js"
-import type { System } from "../ecs/System.js"
-import * as World from "../ecs/World.js"
+import type { Any as Entity } from "../ecs/Entity.js"
+import type { Kinded, Ruled } from "../ecs/internal/spec.js"
+import type { Any as System } from "../ecs/System.js"
+import { catalog } from "../ecs/internal/catalog.js"
 import { hash } from "../replay/values.js"
 import { freeze } from "../internal/data.js"
 
@@ -21,9 +20,8 @@ export interface Definition {
   /** Exclusive responsibilities. Two plugins cannot own the same name. */
   readonly owns?: readonly string[]
   readonly layer?: Layer.Layer<never, unknown, unknown>
-  readonly components?: readonly Component[]
-  readonly resources?: readonly Resource[]
-  readonly relations?: readonly Relation[]
+  /** The kinds of entity this plugin brings. What they have comes with them. */
+  readonly entities?: readonly Entity[]
   readonly systems?: readonly System[]
 }
 export interface Options {
@@ -57,9 +55,7 @@ export function define<const P extends Definition>(input: P): P {
     ...(input.owns && { owns: names(input.owns) }),
     ...(input.capabilities && { capabilities: names(caps) }),
     ...(input.config !== undefined && { config: freeze(structuredClone(input.config)) }),
-    ...(input.components && { components: Object.freeze([...input.components]) }),
-    ...(input.resources && { resources: Object.freeze([...input.resources]) }),
-    ...(input.relations && { relations: Object.freeze([...input.relations]) }),
+    ...(input.entities && { entities: Object.freeze([...input.entities]) }),
     ...(input.systems && { systems: Object.freeze([...input.systems]) })
   }) as P
 }
@@ -67,6 +63,17 @@ export function define<const P extends Definition>(input: P): P {
 type Entries<P, K extends string> = P extends Record<K, readonly (infer A)[]> ? A : never
 type Layers<P> = P extends { layer: infer L extends Layer.Any } ? L : never
 type Merged<L extends Layer.Any> = Layer.Layer<Layer.Success<L>, Layer.Error<L>, Exclude<Layer.Services<L>, Layer.Success<L>>>
+
+/** Everything the entities and systems of a plugin lead to, by name. */
+function contents({ entities = [], systems = [] }: Definition) {
+  const { kinds, components, resources, relations, rules } =
+    catalog(entities as unknown as readonly Kinded[], systems as unknown as readonly Ruled[])
+  const names = (all: readonly { readonly name: string }[]) => all.map(({ name }) => name)
+  return {
+    entities: names(kinds), components: names(components), resources: names(resources), relations: names(relations),
+    rules: rules.map(({ name, spec }) => [name, spec.phase, spec.every] as const)
+  }
+}
 
 /** Assemble declarations before acquiring any host services. Independent plugins use lexical ID order. */
 export function assemble<const P extends Definition>(plugins: readonly P[], options: Options = {}) {
@@ -104,25 +111,23 @@ export function assemble<const P extends Definition>(plugins: readonly P[], opti
     done.add(id)
   }
   for (const key of [...byId.keys()].sort()) visit(key)
+  const entities = sorted.flatMap(p => p.entities ?? []), systems = sorted.flatMap(p => p.systems ?? [])
   const manifest = freeze(sorted.map(p => ({
     id: p.id, version: p.version, config: p.config ?? null,
     requires: p.requires ?? {}, capabilities: [...p.capabilities ?? []].sort(),
     owns: [...p.owns ?? []].sort(), needs: [...p.needs ?? []].sort(),
-    components: p.components?.map(c => c.name) ?? [], resources: p.resources?.map(r => r.name) ?? [],
-    relations: p.relations?.map(r => r.name) ?? [], systems: p.systems?.map(s => [s.name, s.spec.phase, s.spec.every ?? 1]) ?? []
+    ...contents(p)
   })))
   const build = hash({ application: options.build ?? "", plugins: manifest })
-  type C = Entries<P, "components"> & Component
-  type R = Entries<P, "resources"> & Resource
-  type L = Entries<P, "relations"> & Relation
-  const world = World.define({
-    version: parseInt(build.slice(0, 12), 16) + 1,
-    components: sorted.flatMap(p => p.components ?? []),
-    relations: sorted.flatMap(p => p.relations ?? []),
-    resources: sorted.flatMap(p => p.resources ?? []),
-    systems: sorted.flatMap(p => p.systems ?? [])
-  }) as unknown as World.World<C, R, L>
   let layer: Layer.Layer<never, unknown, unknown> = Layer.empty
   for (const item of sorted) if (item.layer) layer = Layer.provideMerge(item.layer, layer)
-  return Object.freeze({ manifest, build, world, layer: layer as Merged<Layers<P>> })
+  return Object.freeze({
+    manifest, build, layer: layer as Merged<Layers<P>>,
+    /** For the scene that uses the plugins: `Scene.simulation({ name, ...assembled.world })`. */
+    world: Object.freeze({
+      entities: entities as unknown as readonly Entries<P, "entities">[],
+      systems: systems as unknown as readonly Entries<P, "systems">[],
+      version: parseInt(build.slice(0, 12), 16) + 1
+    })
+  })
 }

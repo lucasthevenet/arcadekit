@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Component, Prefab, World } from "arcadekit/ecs"
+import { Component, Entity, World } from "arcadekit"
 import { Level, Partition, Region } from "arcadekit/level"
 import { Bounds2, Bounds3, Vec2, Vec3 } from "arcadekit/math"
 
@@ -16,8 +16,8 @@ Region.load(area, ["tower"])
 // @ts-expect-error only named editor formats are supported
 Level.decode(LevelData, "tmx", {})
 const Points = Component.value("Points", Schema.Int)
-const coin = Prefab.make("Coin", { points: Points })
-const world = World.define({ components: [Points] })
+const coin = Entity.make("Coin", { has: { points: Points } })
+const world = World.make({ entities: [coin] })
 declare const plan: typeof LevelData.schema.Type
 world.initial(writer => {
   const links = Level.spawn(plan, {

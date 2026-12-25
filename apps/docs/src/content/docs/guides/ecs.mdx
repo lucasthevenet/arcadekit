@@ -1,140 +1,153 @@
 ---
-title: "Add an entity component system"
-topics: [ecs]
+title: "Entities and behavior"
+topics: [core]
 sidebar: { attrs: { data-interactive: "true", title: Includes an interactive example } }
 ---
 
 import Movers from "../../../components/examples/Movers.astro"
 
-Keep scene-wide rules such as the score in the model. Give each moving entity its own components.
-
-Every courier here has `Position`. Toggle `Velocity` and `Frozen` to see which couriers the motion system can update. The `Movers` query requires velocity and excludes frozen entities.
-
-<Movers />
+A behavior is a rule with the data it needs. An entity lists what it has. A scene lists its entities. Keep rules about the whole match, such as the score, in the model of the scene.
 
 ```ts
-import { Effect } from "effect"
-import { Scene, Session } from "arcadekit"
-import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
+import { Behavior, Component, Entity, Field, Scene } from "arcadekit"
 
-const Position = Component.struct("Position", { x: Field.i32(), y: Field.i32() })
-const Velocity = Component.struct("Velocity", { x: Field.i32(), y: Field.i32() })
-const Frozen = Component.tag("Frozen")
-const Courier = Prefab.make("Courier", { position: Position, velocity: Velocity })
+const Position = Component.make("Position", {
+  x: Field.f32(), y: Field.f32()
+})
+const Heading = Component.make("Heading", { angle: Field.f32(0) })
 
-const Movers = Query.make({
-  read: { v: Velocity },
-  write: { p: Position },
-  without: [Frozen]
+const Spin = Behavior.make("Spin", {
+  state: { rate: Field.f32(1) },
+  write: { heading: Heading },
+  step: ({ state, heading, dt }) => { heading.angle += state.rate * dt }
 })
 
-const Drift = System.define("Drift", {
-  phase: Phase.motion, query: Movers
-}).make(({ rows }) => {
-  rows.forEach(({ p, v }) => {
-    p.x += v.x
-    p.y += v.y
-  })
+const Coin = Entity.make("Coin", {
+  has: { at: Position, heading: Heading, spin: Spin.with({ rate: 3 }) }
 })
+const Sign = Entity.make("Sign", { has: { at: Position, heading: Heading } })
 
-const Course = World.define({
-  components: [Position, Velocity, Frozen],
-  systems: [Drift]
-})
-
-const Demo = Scene.simulation({ name: "Demo", world: Course })
-const DemoLogic = Demo.logic({
-  init: $ => {
-    $.world.spawn(Courier, {
-      position: { x: 32, y: 18 }, velocity: { x: 1, y: 0 }
-    })
-    return {}
+const Room = Scene.simulation({ name: "Room", entities: [Coin, Sign] })
+const RoomLogic = Room.logic({
+  init: ({ world }) => {
+    world.spawn(Coin, { at: { x: 0, y: 0 } })
+    world.spawn(Coin, { at: { x: 1, y: 0 }, spin: { rate: 6 } })
+    world.spawn(Sign, { at: { x: 2, y: 0 }, heading: { angle: 1 } })
   }
-})
-
-export const drift = Effect.gen(function*() {
-  const session = yield* Session.run(Session.local(DemoLogic))
-  const start = session.world(Demo)!
-  yield* session.tick()
-  console.log(session.world(Demo)!.rows(Movers)[0]?.p.x) // 33
-  console.log(start.rows(Movers)[0]?.p.x) // 32
 })
 ```
 
-`World.define` compiles a reusable plan. Each instance of the scene gets a world of its own. Only a simulation has one, and no other scene can read it. Put what a HUD needs, such as a count, in the model and [share](/guides/composition/#reach-another-scene) it. For isolated edits, `Course.initial(build)` and `Course.commands(previous, edit)` produce immutable snapshots without advancing the clock.
+The definition of an entity says all that can happen to it. The sign faces somewhere and never turns, because it has no `Spin`. If the coin had no `Heading`, the program would not compile, and the message would say which part to add. The scene finds every rule through its entities, so there is no second list to keep in step.
 
-## Choosing data and access
+## Choose the data
 
 | Declaration | Use |
 | --- | --- |
-| `Component.struct` | Packed numeric fields. Choose signed or unsigned 8, 16 or 32-bit integers, or 32 or 64-bit floats. |
-| `Component.tag` | Membership. Filter with `with` and `without`. A prefab attaches its tags automatically. |
-| `Component.value("Cargo", schema)` | Sparse schema-backed data. Replace the entire value when writing. |
-| `Resource.make("FinishLine", Schema.Int, () => 12)` | One value per world. Register it in `resources` and declare system access with `read` or `write`. |
-| `Relation.one`, `Relation.many`, `Relation.parent` | One outgoing target, any number of targets, or a cycle-checked child-to-parent link. Register links in `relations` on the world and each system that uses them. |
+| `Component.make(name, fields)` | Packed numbers and flags. Choose signed or unsigned 8, 16 or 32-bit integers, 32 or 64-bit floats, or `Field.bool`. `Field.value(schema, initial)` holds anything else. A field with a default can be left out of a spawn. |
+| `Component.make(name)` | A mark, which an entity has or has not. |
+| `Component.value(name, schema)` | One value of any schema. It is replaced as a whole. |
+| `state` of a behavior | What one rule remembers for its entity. |
+| `Resource.make(name, schema, initial)` | One value for the whole world, such as the wind. |
+| `Relation.one`, `Relation.many`, `Relation.parent` | A link from one entity to one target, to any number, or to a parent without cycles. When the target goes, `onDelete` detaches the link, cascades or refuses. |
 
-Use `world.relate(child, Parent, owner)` and `world.unrelate(child, Parent, owner)` to edit links. Read either direction with `targets` or `sources`. When a target disappears, `onDelete` defaults to `"detach"`. Choose `"cascade"` to delete the sources too, or `"restrict"` to block deletion while surviving sources reference the target.
+## Write a behavior
 
-## How a tick runs
+| Option | What it says |
+| --- | --- |
+| `read`, `write`, `change` | The components, relations and resources a rule uses, under the names it gets them by. `write` decides a value. `change` adjusts what another rule decided. |
+| `step` | Runs each tick. |
+| `accepts`, `on` | The messages it hears and what it does then. This works as it does in a scene. |
+| `input` | The controls of the player that the entity belongs to. Say who that is with `player` when you spawn it. |
+| `emits`, `spawns` | What it may tell the scene, and what it may spawn. |
+| `without` | What puts it to sleep, such as `[Frozen]`. It neither steps nor hears anything until that is gone. |
+| `init` | Runs once when the entity enters the world, or when the behavior is attached. |
+| `chunk` | Takes the place of `step` in a hot loop. |
 
-The phases are `input`, `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. The scene handles due timers, messages and input before the decisions systems, and runs `step` after the gameplay systems.
+Use `send(entity, message)` to tell one entity something and `emit(message)` to tell the scene. The scene lists it in `accepts` to handle it or in `emits` to pass it on. `after(key, ticks, message)` sets a timer, and a second one with the same key replaces the first.
 
-A system can tell its own scene something. List the message in the system's `sends` and in the scene's `accepts`, and call `send(message)`. Once the system returns, the scene handles what it sent, in order, before the next system runs. A system can also announce something to other scenes and policies. List that message in `emits` of both, and call `emit(message)`. A system that reads controls lists them in `actions`. It finds their values in `input`, and `seats` has one entry per member with that member's own.
-
-- Inspect the compiled order with `Course.plan`. Registration order breaks ties. Order same-phase writers to the same component or resource explicitly with `System.before`, `System.after` or `System.group(A, B, C)`. What any query of a system writes counts, whether or not it matches an entity. Missing dependencies, cycles and ambiguous writes fail at definition time. Use `.pipe(System.every(3), System.when(({ tick }) => tick <= 60))` to limit a system's runs.
-- Numeric row writes and value replacements are visible at once, to the rest of the system and to the next one. Structural commands such as `spawn`, `attach`, `detach`, `despawn` and link edits become visible at the end of the phase. A spawn reserves its handle immediately. Set `commands: true` to enable these operations inside a system.
-- `init` receives a world it can write. Every other handler reads `$.world` and edits it with `$.write(world => { ... })`, which is part of the transition the handler returns. If a handler throws or an invariant fails, the previous tick stands.
-
-## Visit several queries in one system
-
-A rule between two kinds of entities needs both at once. Name a query for each in `queries`. Here a snowball wears down the first wall it hits, then the system removes it. Two balls that hit the same wall in one tick both count, because the second finds the strength that the first left.
+A rule that only one kind of entity needs can stand in the entity. It has the names in `has` and no list of its own.
 
 ```ts
-const Strength = Component.struct("Strength", { left: Field.u8() })
-const Balls = Query.make({ read: { at: Position }, with: [Velocity] })
-const Walls = Query.make({
-  read: { at: Position }, write: { strength: Strength }
-})
-
-const Splat = System.define("Splat", {
-  phase: Phase.contacts,
-  queries: { balls: Balls, walls: Walls },
-  commands: true
-}).make(({ queries, despawn }) => {
-  queries.balls.forEach(ball => {
-    let spent = false
-    queries.walls.forEach(({ at, strength }) => {
-      if (spent || strength.left === 0 || at.x !== ball.at.x) return
-      strength.left--
-      spent = true
-    })
-    if (spent) despawn(ball.entity)
-  })
+const Door = Entity.make("Door", {
+  has: { at: Position, open: Component.value("Open", Schema.Boolean) },
+  step: $ => { if ($.tick === 60) $.open = true }
 })
 ```
 
-- Each query visits its rows in entity index order. Restoring a checkpoint keeps that order.
-- Queries can overlap. When one writes a field that another also reads or writes, the other has the new value at once, even in a row it is visiting. The last write wins.
-- An entity stays in the queries until the phase ends, even after `despawn`, and a spawned one joins them after that. Despawning an entity twice in one phase fails the tick. Mark what is used up in a field, as `strength` does here, and despawn it once.
-- To compare the rows of one query with each other, name it twice, as in `queries: { a: Movers, b: Movers }`. Return early when `b.entity.index <= a.entity.index` to visit each pair once.
+List what an entity may gain later under `can`, then use `attach` and `detach`.
 
-## Reading and replaying a world
+## Rules over many entities
 
-A renderer's view reads its scene's world as `h.world`. A session, a story and a [replay position](/guides/replay/) read it with `world(Demo)`. `get(id, Position)` returns an Effect `Option`. `rows(Movers)` returns immutable rows in entity index order. Use `count(Movers)` for a count alone. Each reader can call `World.diff(previous, current, Movers)` with two world snapshots to get added, changed and removed rows. Removed rows carry their previous values.
-
-Checkpoints include the world layout, components, resources, links and slot reuse order. A live handle belongs to its own world. To keep a reference across a restore, save `Entity.ref(id)` and call `resolve(ref)` on the restored world. A recycled slot has a new generation, so a stale reference resolves to `Option.none`. Bump the world version when changing the meaning of saved component data.
-
-## Hot loops
-
-Keep system callbacks synchronous. `rows.forEach` reuses a cursor and checks each numeric write. For packed queries, the body of `Drift` can also use `rows.chunks`.
+A system has queries and no entity of its own. Here a snowball wears down the first wall it hits, then the system removes it. Two balls that hit the same wall in one tick both count, because the second finds the strength that the first left.
 
 ```ts
-rows.chunks(({ p, v, length }) => {
-  for (let i = 0; i < length; i++) {
-    p.x[i] = p.x[i]! + v.x[i]!
-    p.y[i] = p.y[i]! + v.y[i]!
+const Splat = System.make("Splat", {
+  phase: "contacts",
+  queries: {
+    balls: { read: { at: Position }, with: [Ball] },
+    walls: { read: { at: Position }, write: { strength: Strength } }
+  },
+  step: ({ queries, despawn }) => {
+    queries.balls.forEach(ball => {
+      let spent = false
+      queries.walls.forEach(({ at, strength }) => {
+        if (spent || strength.left === 0 || at.x !== ball.at.x) return
+        strength.left--
+        spent = true
+      })
+      if (spent) despawn(ball.entity)
+    })
   }
 })
 ```
 
-Keep rows and chunks inside their callbacks. Chunks use temporary typed arrays and copy back only writable columns, once the callback returns. For that reason a pass over chunks cannot run inside or around another pass if one of them writes a component the other uses. Use `forEach` for both, or let one query exclude, in `without`, a component the other requires. Integer assignments follow native typed-array overflow rules. Run `pnpm run bench:ecs` to compare both paths at 10,000 and 100,000 movers. It times whole simulation ticks and verifies the final coordinates. Rendering and checkpoint encoding are excluded.
+List it in `systems` of the scene. Each query visits its rows in entity order. When one query writes a field that another reads, the other has the new value at once. A despawned entity is gone from every query at once. To compare the rows of one query with each other, name it twice and return early when `b.entity.index <= a.entity.index`.
+
+Every courier below has `Position`. Toggle `Velocity` and `Frozen` to see which ones a query with `read: { v: Velocity }` and `without: [Frozen]` finds.
+
+<Movers />
+
+## How a tick runs
+
+1. The scene handles its timers, messages and input.
+2. Each entity handles its timers, then the input of its player.
+3. The phases run: `intent`, `motion`, `physics`, `contacts`, `gameplay` and `cleanup`. A rule with no `phase` is in `gameplay`.
+4. The `step` of the scene runs last and sees what all the rules did.
+
+Within a phase, the rule that writes a value runs before the ones that change it, and those run before the ones that read it. Two rules that both write a value need an order. Name one in `after` or `before` of the other, or use `change`. An entity with two unordered writers does not compile, and a scene with them throws when it is defined.
+
+Field writes are visible at once. A spawned entity and an attached part are there from the end of the phase. The messages that a rule sent are handled once it has visited all its entities. If a handler throws, the tick before it stands.
+
+## Read, save and test
+
+A renderer's view reads the world of its scene as `h.world`. A session, a story and a [replay position](/guides/replay/) read it with `world(Room)`. `rows(Coin)` returns immutable rows in entity order with the names of the definition. `rows(query)` takes a query. `World.diff(before, after, Coin)` gives the rows that were added, changed and removed.
+
+Checkpoints hold the layout of the world, components, resources, links, timers of entities and the order in which slots are used again. An entity id is plain data and stays good across a restore. `has(id)` is false once the entity is gone.
+
+Test a behavior alone, in a world with a single entity.
+
+```ts
+it.effect("a coin turns three times as fast", () => Effect.gen(function*() {
+  const coin = yield* Story.entity(Coin, { at: { x: 0, y: 0 } })
+  coin.tick(60)
+  expect(coin.now()!.heading.angle).toBeCloseTo(3)
+}))
+```
+
+## Hot loops
+
+A rule over packed numbers can take whole columns instead of one entity at a time.
+
+```ts
+const Drift = Behavior.make("Drift", {
+  read: { v: Velocity }, write: { p: Position }, phase: "motion",
+  chunk: ({ p, v, length }) => {
+    for (let i = 0; i < length; i++) {
+      p.x[i] = p.x[i]! + v.x[i]!
+      p.y[i] = p.y[i]! + v.y[i]!
+    }
+  }
+})
+```
+
+Rows of a system have `chunks` for the same purpose. Columns are copies that are written back once the callback returns, so do not keep them. Run `pnpm run bench:ecs` to compare the paths at 10,000 and 100,000 movers. It times whole ticks and checks the final coordinates. Rendering and encoding are left out.

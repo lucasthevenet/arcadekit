@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema"
 import { freeze } from "../../internal/data.js"
-import { entityRef } from "../Physics.js"
+import { Id as EntityId } from "../../ecs/Id.js"
 
 export const scalar = Schema.Finite.check(Schema.makeFilter(n => Number.isFinite(Math.fround(n))))
 export const positive = scalar.check(Schema.makeFilter(n => Math.fround(n) > 0))
@@ -14,7 +14,7 @@ export const drive = {
 }
 export function anchors<V extends Schema.Top>(vector: V) {
   return {
-    parent: entityRef, parentAnchor: Schema.optionalKey(vector), anchor: Schema.optionalKey(vector),
+    parent: EntityId, parentAnchor: Schema.optionalKey(vector), anchor: Schema.optionalKey(vector),
     contacts: Schema.optionalKey(Schema.Boolean)
   }
 }

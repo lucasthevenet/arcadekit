@@ -1,8 +1,7 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Context, Effect, Layer, Schema } from "effect"
-import { Scene, Session } from "arcadekit"
-import { Phase, Resource, System } from "arcadekit/ecs"
+import { Resource, Scene, Session, System, World } from "arcadekit"
 import { Scalar } from "arcadekit/math"
 import { Plugin } from "arcadekit/plugins"
 import { Story } from "arcadekit/testing"
@@ -19,10 +18,9 @@ const breeze = (strength: number) =>
     version: 1,
     config: { strength },
     capabilities,
-    resources: [Wind],
     systems: [
-      System.define("Breeze", { phase: Phase.intent, write: { wind: Wind } }).make(({ resources, tick }) => {
-        resources.wind = strength * Scalar.sin(tick / 46)
+      System.make("Breeze", {
+        phase: "intent", write: { wind: Wind }, step: $ => { $.wind = strength * Scalar.sin($.tick / 46) }
       })
     ]
   })
@@ -32,12 +30,11 @@ const KitePlugin = Plugin.define({
   requires: { weather: 1 },
   owns: ["altitude"],
   capabilities,
-  resources: [Height],
   systems: [
-    System.define("Sail", { phase: Phase.motion, read: { wind: Wind }, write: { height: Height } })
-      .make(({ resources }) => {
-        resources.height += (155 - resources.height) * .045 - resources.wind
-      })
+    System.make("Sail", {
+      phase: "motion", read: { wind: Wind }, write: { height: Height },
+      step: $ => { $.height += (155 - $.height) * .045 - $.wind }
+    })
   ]
 })
 const festival = (strength: number) => Plugin.assemble([KitePlugin, breeze(strength)], { require: ["replay"] })
@@ -47,9 +44,9 @@ it.effect("dependency order, schedules, configuration and checkpoints are stable
   const other = Plugin.assemble([breeze(2), KitePlugin])
   assert.equal(plan.build, other.build)
   assert.deepEqual(plan.manifest.map(p => p.id), ["weather", "kite"])
-  assert.deepEqual(plan.world.plan.map(s => s.name), ["Breeze", "Sail"])
+  assert.deepEqual(World.make(plan.world).plan, ["Breeze", "Sail"])
   const play = ({ world }: typeof plan) =>
-    Story.simulate(Scene.simulation({ name: "Festival", world }).logic({ init: () => ({}) }))
+    Story.simulate(Scene.simulation({ name: "Festival", ...world }).logic({ init: () => ({}) }))
   const story = yield* play(plan), same = yield* play(other), stronger = yield* play(festival(3))
   story.tick(10)
   same.restore(story.checkpoint())

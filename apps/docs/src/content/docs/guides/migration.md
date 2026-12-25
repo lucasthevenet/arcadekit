@@ -123,6 +123,42 @@ A custom renderer no longer implements `resize`. Its `open` receives the size on
 
 In a tree, `$.checkpoint("race")` reads the checkpoint of a session the scene selected. [Save and resume](/guides/save/) shows the whole round trip.
 
+## Entities
+
+A rule and its state are now one behavior, an entity lists what it has, and a scene lists its entities. `arcadekit/ecs` is gone. Everything comes from `arcadekit`.
+
+```ts
+// Was: a Rate component, a query, a system, a prefab and a world that registered them
+const Spin = Behavior.make("Spin", {
+  state: { rate: Field.f32(1) },
+  write: { heading: Heading },
+  step: ({ state, heading, dt }) => { heading.angle += state.rate * dt }
+})
+const Coin = Entity.make("Coin", { has: { at: Position, heading: Heading, spin: Spin } })
+const Room = Scene.simulation({ name: "Room", entities: [Coin] })
+```
+
+1. Turn each `Prefab.make(name, parts)` into `Entity.make(name, { has: parts })`. Put what is attached later in `can`.
+2. Turn each system that visits its entities one by one into a behavior, and list it in `has` of the entities it is for. Keep a rule between many entities as `System.make(name, { queries, step })`.
+3. Replace `world: World.define(…)` with `entities` and `systems` on the scene. Components, resources and relations are found through them.
+
+| Before | Now |
+| --- | --- |
+| `Component.struct(name, fields)`, `Component.tag(name)` | `Component.make(name, fields)`, `Component.make(name)` |
+| `System.define(name, { query }).make(({ rows }) => …)` | `System.make(name, { queries: { things: … }, step: ({ queries }) => … })` |
+| `$.resources.wind`, `$.queries` with `query` and `rows` | `$.wind`, always `queries` |
+| `Phase.motion` | `"motion"`. `input`, `decisions` and `commit` are gone. |
+| `System.before`, `System.after`, `System.group` | `before` and `after` in the options, or `change` |
+| `System.every(3)`, `System.when(test)` | `every: 3`, a condition in the rule |
+| `commands: true` | Nothing. A rule that spawns lists the kinds in `spawns`. |
+| `actions`, `seats` | `input`. A behavior has the controls of the player its entity belongs to. |
+| `sends` and `emits` of a system | `emits`. The scene lists the message in `accepts` or in `emits`. |
+| `get(id, C)` with an `Option` | The value, or `undefined` |
+| `Entity.Entity`, `Entity.Ref`, `Entity.ref(id)`, `resolve(ref)` | `Entity.Id`, which is plain data. Ask `has(id)`. |
+| `Course.commands(view, edit)` | `World.make({ entities }).edit(view, change)` |
+| `Body.prefab`, `Body.at(body, place)` | `has: Body.parts(body)`, then `pose` and `velocity` in the spawn |
+| `Behavior` of `arcadekit/ai` | `BehaviorTree` |
+
 ## Physics
 
 The core now describes the physics, and Rapier is a layer that the program provides once.
@@ -130,8 +166,8 @@ The core now describes the physics, and Rapier is a layer that the program provi
 ```ts
 // Was: const physics = yield* Rapier2D.make({ substeps: 2 }), with the scene built after it
 const physics = Physics2D.define({ substeps: 2 })
-const Drop = Scene.simulation({ name: "Drop", world: World.define(physics) })
-const DropLogic = Drop.logic({ init: () => ({}) })
+const Drop = Scene.simulation({ name: "Drop", entities: [Ball], systems: [physics] })
+const DropLogic = Drop.logic({ init: ({ world }) => { world.spawn(Ball, { pose: { x: 0, y: 3 } }) } })
 
 const play = Effect.gen(function*() {
   const session = yield* Session.run(Session.local(DropLogic))
@@ -142,7 +178,7 @@ const play = Effect.gen(function*() {
 1. Replace each `Rapier2D.make(options)`, `Rapier2D.define(options)` and `yield* Physics2D.Engine` with `Physics2D.define(options)`.
 2. Move the scene, its logic and its views to the top of the module. Remove the function or the Effect that only passed the physics in.
 3. Provide `Rapier2D.layer` where the program runs. It takes no options.
-4. Rename `"Rapier2D"` to `"Physics2D"` in the `before` and `after` of your systems.
+4. Remove `"Rapier2D"` from the `before` and `after` of your systems. The solver has a phase of its own.
 
 The same steps apply to 3D. These names changed as well.
 
@@ -207,7 +243,7 @@ If you already moved a game to a snapshot of this release, these are the names t
 | `$.send(Race, new Boost())` from a local scene to a simulation | `$.press(Pad.Boost)`, or a button of the page that raises `Pad.Boost` itself |
 | `session.send(player, Race, new Boost())` | `session.press(player, Pad.Boost)`, and `session.submit(Scene, message)` for a `Message.authority` |
 | `story.submit(player, Race, new Boost())`, `story.events` | `story.raise(player, Pad.Boost)`, `story.emitted` |
-| `messages` and `events` on an ECS system | `sends` and `emits` |
+| `messages` and `events` on an ECS system | [`emits`](#entities) |
 | `events` on a statechart | `accepts` |
 | `messages` on `Replica.define` | `input`, with the choices a view may make |
 | `post` and `maxMessages` of `Property` | `choice` and `maxChoices` |

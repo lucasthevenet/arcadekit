@@ -1,4 +1,4 @@
-import type { Ref } from "../ecs/Entity.js"
+import type { Id } from "../ecs/Id.js"
 
 // The 2D implementation occupies the z=0 plane, so both dimensions share one traversal.
 export type Point = readonly [number, number, number]
@@ -7,7 +7,7 @@ export interface Box {
   readonly max: Point
 }
 export interface Leaf extends Box {
-  readonly entity: Ref
+  readonly entity: Id
 }
 
 /** A visit may tighten the distance bound for the remaining nodes. */
@@ -18,7 +18,7 @@ export type Search = (
   visit: (leaf: Leaf, distance: number) => number
 ) => void
 
-export const compare = (a: Ref, b: Ref) => a.index - b.index || a.generation - b.generation
+export const compare = (a: Id, b: Id) => a.index - b.index || a.generation - b.generation
 
 function cells(box: Box, size: number, limit: number, visit: (key: string) => void) {
   const [x, y, z] = box.min.map(v => Math.floor(v / size)) as [number, number, number]

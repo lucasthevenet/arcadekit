@@ -1,12 +1,13 @@
 import { Schema } from "effect"
 import { Plugin } from "arcadekit/plugins"
-import { Resource } from "arcadekit/ecs"
+import { Resource, System, World } from "arcadekit"
 import { Context, Effect, Layer } from "effect"
 import { Story } from "arcadekit/testing"
 import { KiteLogic } from "./fixtures/plugins/plugins.ts"
 
 const Height = Resource.make("Height", Schema.Finite, () => 140)
-const { world } = Plugin.assemble([{ id: "kite", version: 1, resources: [Height] }])
+const Rise = System.make("Rise", { write: { height: Height }, step: $ => { $.height++ } })
+const world = World.make(Plugin.assemble([{ id: "kite", version: 1, systems: [Rise] }]).world)
 const initial: number = world.initial().resource(Height)
 void initial
 // @ts-expect-error not registered by these plugins

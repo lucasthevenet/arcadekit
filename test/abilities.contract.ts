@@ -1,7 +1,7 @@
 import { Result, Schema } from "effect"
 import { Message } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
-import { Component } from "arcadekit/ecs"
+import { Component } from "arcadekit"
 
 const Flight = Ability.define({
   name: "Flight",

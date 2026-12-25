@@ -39,9 +39,9 @@ Both calls return `{ state, exited, entered }`. Exits run from the leaf out and 
 An agent's `board` is the data it remembers across ticks. The optional `input` supplies observations for this tick. This bee pauses work in wet weather. In dry weather it waits two ticks and adds one unit of honey on the third.
 
 ```ts
-import { Behavior } from "arcadekit/ai"
+import { BehaviorTree } from "arcadekit/ai"
 
-const Bee = Behavior.tree({
+const Bee = BehaviorTree.make({
   name: "Bee", board: Schema.Struct({ honey: Schema.Int }), input: Schema.Boolean
 }, b => b.priority(
   b.when(({ input }) => input, b.action("Shelter", $ => $.running())),

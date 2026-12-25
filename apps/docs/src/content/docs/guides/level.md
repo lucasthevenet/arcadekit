@@ -8,7 +8,7 @@ Give each object type in your editor an Effect Schema for its properties. `Level
 ```ts
 import { Effect, Schema } from "effect"
 import { Asset } from "arcadekit/assets"
-import { Component, Prefab, World } from "arcadekit/ecs"
+import { Component, Entity, World } from "arcadekit"
 import { Level, Partition, Region } from "arcadekit/level"
 import { Bounds2, Vec2, Vec3 } from "arcadekit/math"
 
@@ -34,8 +34,8 @@ For this first batch, `yield* load` prepares the map outside simulation time. A 
 ```ts
 const Position = Component.value("Position", Vec3.schema)
 const Points = Component.value("Points", Schema.Int)
-const Coin = Prefab.make("Coin", { position: Position, points: Points })
-const caveWorld = World.define({ components: [Position, Points] })
+const Coin = Entity.make("Coin", { has: { position: Position, points: Points } })
+const caveWorld = World.make({ entities: [Coin] })
 
 function start(loaded: readonly Region.Chunk<MapData>[]) {
   const queued = Region.schedule(regions, { tick: 30, enter: loaded, leave })
@@ -69,7 +69,7 @@ The readers import gameplay data only. They never follow editor file references,
 1. Index section bounds with `Partition.make` or `Partition.make3D`. Query the union of player bounds with `Partition.interest`. Touching a shared edge includes both sections. IDs are sorted and deduplicated. Use fixed simulation distances so changing camera zoom cannot move a collision boundary.
 2. `Region.diff` accounts for changes already scheduled. Acquire the entering maps in an Effect scope with `Region.load`. An unknown ID fails with `Region.UnknownRegion`. A failed batch releases its leases. Compare the result with current interest again if a player could have moved during loading.
 3. Have the authority announce one batch per activation tick. `Region.schedule` requires strictly increasing future ticks and consistent membership. Pass the new state into `Region.activate(state, tick)` each tick. Skipping a scheduled change throws. If loading is slow, you can hold players at the boundary until the next section becomes active.
-4. Keep the links returned by `Level.spawn` for each entered section using `Level.linksSchema`. Return `undefined` for a marker or an already collected item. On exit, `Level.despawn(world, links)` resolves each original entity generation, so another entity can safely reuse a collected item's slot. Keep permanent progress separately, keyed by region and spawn ID. A scene spawns its sections in `$.write`, which runs after the handler returns, so the links belong in a world resource beside the entities they point at rather than in the model; a scene that spawns in `init` has the writer in hand and can keep them in its model.
+4. Keep the links returned by `Level.spawn` for each entered section using `Level.linksSchema`. Return `undefined` for a marker or an already collected item. On exit, `Level.despawn(world, links)` checks the generation of each entity, so another one can safely reuse a collected item's slot. Keep permanent progress separately, keyed by region and spawn ID. A scene spawns its sections in `$.write`, which runs after the handler returns, so the links do not belong in its model. Give each entity a component that names its section, and despawn by that. A scene that spawns in `init` has the writer in hand and can keep them in its model.
 
 Use `Region.changeSchema(Cave.schema)` for announcements and `Region.schema(Cave.schema)` for scene state. The plan schema validates the data at import and restore. Reuse the same definition for live plans. Checkpoints carry both active and pending payloads so playback works offline. Large grids increase checkpoint and recording size. For a shared, versioned atlas, you can schedule compact IDs as the region values instead.
 

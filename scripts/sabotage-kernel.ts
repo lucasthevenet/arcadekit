@@ -108,10 +108,10 @@ const rules: readonly Sabotage[] = [
   { rule: "handling a press consumes it", breaks: "handling a press does not consume it",
     file: "internal/kernel/program.ts",
     edits: [
-      ["      const handled = new Set<string>()\n", ""],
+      ["      const done: Press[] = [], pressed = new Set<string>()\n", "      const done: Press[] = []\n"],
       [
         "    const changed = new Map<Live, string>()\n",
-        "    const changed = new Map<Live, string>()\n    const handled = new Set<string>()\n"
+        "    const changed = new Map<Live, string>()\n    const pressed = new Set<string>()\n"
       ]
     ] },
   { rule: "a player hears everybody's input", breaks: "an inventory takes its owner's",
@@ -120,7 +120,7 @@ const rules: readonly Sabotage[] = [
 
   // Frames and press groups
   { rule: "a press is any tick a button is held", breaks: "a held button is pressed once",
-    file: "internal/kernel/program.ts", edits: [["!entry.pressed || handled", "!entry.held || handled"]] },
+    file: "internal/kernel/program.ts", edits: [["!entry.pressed || !hears", "!entry.held || !hears"]] },
   { rule: "a prediction repeats the press", breaks: "a held button is pressed once", file: "input/frame.ts",
     edits: [["{ held: value.held, pressed: false }", "{ held: value.held, pressed: value.pressed }"]] },
   { rule: "a prediction repeats a choice", breaks: "a held button is pressed once", file: "input/frame.ts",
@@ -168,7 +168,7 @@ const rules: readonly Sabotage[] = [
   { rule: "every seat operates every modal, and every press counts",
     breaks: "an owned modal: two seats confirm on the same tick", file: "internal/kernel/routing.ts",
     edits: [[" && (opener === null || opener === player)", " && (opener === null || opener === player || true)"]],
-    also: { file: "internal/kernel/program.ts", edits: [[" || handled.has(action)", ""]] } },
+    also: { file: "internal/kernel/program.ts", edits: [["first: !pressed.has(action)", "first: true"]] } },
   { rule: "every seat operates an owned modal", breaks: "an owned modal: two seats confirm on consecutive ticks",
     file: "internal/kernel/routing.ts",
     edits: [[" && (opener === null || opener === player)", " && (opener === null || opener === player || true)"]] },
@@ -180,7 +180,7 @@ const rules: readonly Sabotage[] = [
         "    (opener === null || opener === player) &&\n"
     ]] },
   { rule: "a shared modal handles every press", breaks: "a shared modal takes one press",
-    file: "internal/kernel/program.ts", edits: [[" || handled.has(action)", ""]] },
+    file: "internal/kernel/program.ts", edits: [["first: !pressed.has(action)", "first: true"]] },
   { rule: "`owner: \"shared\"` is ignored", breaks: "`owner: \"shared\"`", file: "internal/kernel/program.ts",
     edits: [[' || scene.owner === "shared"', ""]] },
   { rule: "a session belongs to the seat that started it", breaks: "a race that one seat started", file: harbor,
@@ -218,7 +218,7 @@ const rules: readonly Sabotage[] = [
     file: "internal/kernel/program.ts",
     edits: [["isChosen(entry) && hears(live, player, action)", "isChosen(entry)"]] },
   { rule: "a tick hears one choice of each action", breaks: "every choice of a tick is heard",
-    file: "internal/kernel/program.ts", edits: [["for (const data of entry) {\n              const body", "for (const data of entry.slice(0, 1)) {\n              const body"]] },
+    file: "internal/kernel/program.ts", edits: [["for (const raw of entry) {", "for (const raw of entry.slice(0, 1)) {"]] },
   { rule: "any player may message a simulation", breaks: "a simulation takes a message only from its authority",
     file: "internal/kernel/program.ts", edits: [["authority === undefined ? [] : [authority]", "authority === undefined ? [] : roster"]] },
   { rule: "the authority may send a scene any message", breaks: "a simulation takes a message only from its authority",
@@ -327,23 +327,23 @@ const rules: readonly Sabotage[] = [
     edits: [["\"encode\", saveWorld)", "\"encode\", (plan, world) => world ?? saveWorld(plan, world))"]] },
   { rule: "a world writes what JSON does not hold as plain JSON", breaks: "saves what JSON cannot hold as it is",
     file: "ecs/internal/storage.ts",
-    edits: [["  ...jsonOf(data.schema)", "  ...jsonOf(data.schema),\n  encode: Schema.encodeUnknownSync(data.schema, strict)"]] },
+    edits: [["  ...jsonOf(schema)", "  ...jsonOf(schema),\n  encode: Schema.encodeUnknownSync(schema, strict)"]] },
   { rule: "a world reads the form of a bigint as the text it is", breaks: "saves what JSON cannot hold as it is",
     file: "ecs/internal/storage.ts",
-    edits: [["  ...jsonOf(data.schema)", "  ...jsonOf(data.schema),\n  decode: Schema.decodeUnknownSync(data.schema, strict)"]] },
+    edits: [["  ...jsonOf(schema)", "  ...jsonOf(schema),\n  decode: Schema.decodeUnknownSync(schema, strict)"]] },
   { rule: "a world is compared as an opaque handle",
     breaks: "notices a world that a rollback changed", file: "internal/kernel/program.ts",
     edits: [["      if (!state.nodes.some(node => node.world !== undefined)) return textOf(state)",
       "      if (state.nodes.length >= 0) return textOf(state)"]] },
-  { rule: "a world's systems all run after the step",
-    breaks: "runs its systems in round 0, around the messages and the step", file: "internal/kernel/program.ts",
+  { rule: "the rules of a world all run after the step",
+    breaks: "runs its rules in round 0, around the messages and the step", file: "internal/kernel/program.ts",
     edits: [["      if (soil !== undefined) return soil.round(worldFrame(live), () => outside(live), step)\n      outside(live)\n      step()\n",
       "      outside(live)\n      step()\n      soil?.round(worldFrame(live), () => {}, () => {})\n"]] },
   { rule: "a delay that is no number of ticks is taken", breaks: "refuses a delay that is not a whole number of ticks",
     file: "internal/kernel/records.ts",
     edits: [["  if (!Number.isSafeInteger(ticks) || ticks < 1 ||", "  if (ticks < -Infinity ||"]] },
   { rule: "a scene with no world accepts an edit and drops it",
-    breaks: "refuses a world on a local scene", file: "internal/kernel/program.ts",
+    breaks: "refuses entities on a local scene", file: "internal/kernel/program.ts",
     edits: [["      if (end.writes.length > 0 && soil === undefined) {",
       "      if (false && end.writes.length > 0 && soil === undefined) {"]] },
   { rule: "every system sees only the first member's input",
@@ -360,7 +360,7 @@ const rules: readonly Sabotage[] = [
 
 /** The conformance half of `scene-kernel` that runs the shipped kernel, and the suites only the shipped kernel has. */
 const groups = ["scene invariants", "scene rounds", "scene checkpoint"]
-const whole = ["scene-timers.test.ts", "actions.test.ts", "devices.test.ts"]
+const whole = ["scene-world.test.ts", "scene-timers.test.ts", "actions.test.ts", "devices.test.ts"]
 
 sabotage({
   name: "kernel",
@@ -372,5 +372,5 @@ sabotage({
   ],
   keep: (file, { title, ancestorTitles }) =>
     whole.some(name => file.endsWith(name)) || title.startsWith("a panel drawn inside another reads that surface's size") ||
-    ancestorTitles.some(group => group.includes("(production)") || group.includes("ECS world") || groups.includes(group))
+    ancestorTitles.some(group => group.includes("(production)") || groups.includes(group))
 })

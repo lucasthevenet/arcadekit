@@ -1,9 +1,8 @@
 /** Rules a scene declares and every commit keeps: in a tick, at the start, in its world, and in a checkpoint. */
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Message, Player, Scene, Session } from "arcadekit"
+import { Component, Entity, Field, Input, Message, Player, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
 
 const Till = Input.actions("Till", { Spend: Input.choice({ coins: Schema.Finite }) })
@@ -153,25 +152,20 @@ describe("scene invariants", () => {
   }))
 
   it.effect("judges the world, which no other scene can see", () => Effect.gen(function*() {
-    const Position = Component.struct("Position", { x: Field.i32() })
-    const Van = Prefab.make("Van", { position: Position })
-    const vans = Query.make({ read: { position: Position } })
-    const Drive = System.define("Drive", {
-      phase: Phase.motion, query: Query.make({ write: { position: Position } })
-    }).make(({ rows }) => { rows.forEach(row => { row.position.x += 1 }) })
+    const Position = Component.make("Position", { x: Field.i32() })
+    const Van = Entity.make("Van", { has: { position: Position }, step: ({ position }) => { position.x += 1 } })
     const Road = Scene.simulation({
-      name: "Road", world: World.define({ components: [Position], systems: [Drive] }),
-      invariants: { BeforeTheLine: ({ world }) => world.rows(vans).every(row => row.position.x < 3) }
+      name: "Road", entities: [Van],
+      invariants: { BeforeTheLine: ({ world }) => world.rows(Van).every(row => row.position.x < 3) }
     })
     const story = yield* Story.simulate(Road.logic({
       init: ({ world }) => {
         world.spawn(Van, { position: { x: 0 } })
-        return {}
       }
     }))
     story.tick(2)
     expect(() => story.tick()).toThrow(/Road failed BeforeTheLine at tick 3/)
-    expect(story.world(Road)?.rows(vans).map(row => row.position.x)).toEqual([2])
+    expect(story.world(Road)?.rows(Van).map(row => row.position.x)).toEqual([2])
   }))
 
   it("holds a local scene to its rules too", () =>

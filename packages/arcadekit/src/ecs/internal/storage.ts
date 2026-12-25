@@ -1,25 +1,38 @@
 import * as Schema from "effect/Schema"
 import { freeze } from "../../internal/data.js"
 import { jsonOf } from "../../internal/json.js"
-import type { Commands } from "../Commands.js"
 import type * as Component from "../Component.js"
-import type { Entity } from "../Entity.js"
-import type { Column, Field } from "../Field.js"
-import type * as Prefab from "../Prefab.js"
+import { arrayOf, type Column, type Field, type Kind as FieldKind } from "../Field.js"
+import type { Id } from "../Id.js"
 import type * as Query from "../Query.js"
 import type * as Relation from "../Relation.js"
-import { emptyGraph, graph, link, Links, neighbors, unlink, type Graphs } from "./links.js"
 import type * as Resource from "../Resource.js"
+import { type Entry, type Kind, Owner } from "./catalog.js"
+import { emptyGraph, graph, link, Links, neighbors, unlink, type Graphs } from "./links.js"
+import { isRelation, type Kinded } from "./spec.js"
+
+/** A message a rule sends its own entity later. */
+export interface Timer {
+  readonly key: string
+  readonly due: number
+  readonly message: { readonly _tag: string }
+}
+
+/** A field that is not a number is kept in an ordinary array, beside the packed columns. */
+export type Cells = Column | unknown[]
 
 export interface Table {
   readonly present: Uint8Array
-  readonly columns: Record<string, Column>
+  readonly columns: Record<string, Cells>
   readonly values: Map<number, unknown>
+  /** The timers of a rule, by the entity it set them for. Each list is in key order. */
+  readonly timers: Map<number, readonly Timer[]>
 }
 
 export interface Roster {
   size: number
-  readonly ids: (Entity | undefined)[]
+  readonly ids: (Id | undefined)[]
+  readonly kinds: (Kind | undefined)[]
   readonly generations: number[]
   readonly free: number[]
 }
@@ -34,14 +47,14 @@ export interface Store {
   readonly graphs: Graphs
   readonly tables: Map<Component.Any, Table>
   readonly resources: Map<Resource.Any, unknown>
-  ranges: WeakMap<Query.Query, readonly Range[]>
+  ranges: WeakMap<Query.Compiled, readonly Range[]>
 }
 
-type Datum = Component.Value | Resource.Any
+type Datum = { readonly schema: Schema.ConstraintCodec<unknown, unknown> }
 const strict = { onExcessProperty: "error" } as const
-const codecFor = (data: Datum) => ({
-  check: Schema.decodeUnknownSync(Schema.toType(data.schema), strict),
-  ...jsonOf(data.schema)
+const codecFor = ({ schema }: Datum) => ({
+  check: Schema.decodeUnknownSync(Schema.toType(schema), strict),
+  ...jsonOf(schema)
 })
 const codecs = new WeakMap<Datum, ReturnType<typeof codecFor>>()
 export function codec(data: Datum) {
@@ -60,57 +73,91 @@ export function checkKeys(value: unknown, names: readonly string[]): asserts val
   }
 }
 
-export function numeric(field: Field, value: unknown): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) throw new TypeError(`Expected a finite ${field.kind}`)
-  if (field.kind === "i32" && (value | 0) === value) return value
-  if (field.kind === "f64") return value
-  if (field.kind === "f32") {
+const limits = {
+  i8: [-0x80, 0x7f], u8: [0, 0xff], i16: [-0x8000, 0x7fff], u16: [0, 0xffff], i32: [-0x80000000, 0x7fffffff],
+  u32: [0, 0xffffffff]
+} as const
+
+/** A number as its column keeps it. What does not fit is an error, and not another number. */
+export function numeric(kind: Exclude<FieldKind, "bool" | "value">, value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) throw new TypeError(`Expected a finite ${kind}, not ${String(value)}`)
+  if (kind === "f64") return value
+  if (kind === "f32") {
     const rounded = Math.fround(value)
     if (!Number.isFinite(rounded)) throw new RangeError("Value exceeds f32")
     return rounded
   }
-  const bits = field.array.BYTES_PER_ELEMENT * 8
-  const signed = field.kind[0] === "i"
-  const upper = 2 ** (bits - Number(signed))
-  if (!Number.isInteger(value) || value < (signed ? -upper : 0) || value >= upper) {
-    throw new RangeError(`Value exceeds ${field.kind}`)
-  }
+  const [lower, upper] = limits[kind]
+  if (!Number.isInteger(value) || value < lower || value > upper) throw new RangeError(`${value} is no ${kind}`)
   return value
 }
 
-export function validate(component: Component.Any, value: unknown): unknown {
+/** Any field as its cell keeps it. */
+export function cell(field: Field, value: unknown): unknown {
+  switch (field.kind) {
+    case "bool":
+      if (typeof value !== "boolean") throw new TypeError(`Expected true or false, not ${String(value)}`)
+      return value ? 1 : 0
+    case "value": return freeze(codec(field as Datum).check(value))
+    default: return numeric(field.kind, value)
+  }
+}
+/** What a cell holds, as a rule reads it. */
+export const uncell = (field: Field, held: unknown) => field.kind === "bool" ? held === 1 : held
+
+type Cellular = Readonly<Record<string, unknown>>
+
+/** The cells of one row. Values given come first, then the preset of the definition, then the field's own. */
+export function cellsOf(component: Component.Any, given: unknown, preset?: unknown): unknown {
   switch (component.kind) {
     case "Struct": {
-      const fields = Object.keys(component.fields)
-      checkKeys(value, fields)
-      const row: Record<string, number> = Object.create(null)
-      for (const key of fields) row[key] = numeric(component.fields[key]!, value[key])
+      if (given !== undefined && given !== true && (given === null || typeof given !== "object")) {
+        throw new TypeError(`${component.name} takes its fields`)
+      }
+      const said = (given === true ? {} : given ?? {}) as Cellular, chosen = (preset ?? {}) as Cellular
+      const row: Record<string, unknown> = Object.create(null)
+      for (const group of [said, chosen]) {
+        for (const name of Object.keys(group)) {
+          if (!Object.hasOwn(component.fields, name)) throw new TypeError(`${component.name} has no field ${name}`)
+        }
+      }
+      for (const [name, field] of Object.entries(component.fields)) {
+        const value = Object.hasOwn(said, name) ? said[name] : Object.hasOwn(chosen, name) ? chosen[name] : field.initial
+        if (value === undefined) throw new TypeError(`${component.name} needs a value for ${name}`)
+        row[name] = cell(field, value)
+      }
       return row
     }
-    case "Value": return freeze(codec(component).check(value))
+    case "Value": {
+      const value = given ?? preset
+      if (value === undefined) throw new TypeError(`${component.name} needs a value`)
+      return freeze(codec(component).check(value))
+    }
     case "Tag":
-      if (value !== true) throw new TypeError("Tags represent presence")
+      if (given !== undefined && given !== true) throw new TypeError(`${component.name} is a mark and has no values`)
       return true
   }
 }
 
 export function table(store: Store, component: Component.Any): Table {
   const result = store.tables.get(component)
-  if (!result) throw new TypeError(`Unregistered component ${component.name}`)
+  if (!result) throw new TypeError(`Nothing in this world has ${component.name}`)
   return result
 }
 
 export function allocate(component: Component.Any, length: number): Table {
-  const columns: Record<string, Column> = Object.create(null)
+  const columns: Record<string, Cells> = Object.create(null)
   if (component.kind === "Struct") {
-    for (const [key, field] of Object.entries(component.fields)) columns[key] = new field.array(length)
+    for (const [name, { kind }] of Object.entries(component.fields)) {
+      columns[name] = kind === "value" ? new Array<unknown>(length).fill(undefined) : new (arrayOf(kind))(length)
+    }
   }
-  return { present: new Uint8Array(length), columns, values: new Map() }
+  return { present: new Uint8Array(length), columns, values: new Map(), timers: new Map() }
 }
 
 export function empty(components: readonly Component.Any[], relations: readonly Relation.Any[]): Store {
   return {
-    roster: { size: 0, ids: [], free: [], generations: [] },
+    roster: { size: 0, ids: [], kinds: [], free: [], generations: [] },
     graphs: new Map(relations.map(r => [r, emptyGraph()])),
     tables: new Map(components.map(c => [c, allocate(c, 0)])),
     resources: new Map(),
@@ -118,56 +165,80 @@ export function empty(components: readonly Component.Any[], relations: readonly 
   }
 }
 
+/** One row as a frozen value that outlives the tick. */
 export function read(data: Table, component: Component.Any, index: number): unknown {
   switch (component.kind) {
     case "Tag": return true
     case "Value": return data.values.get(index)
     case "Struct": return Object.freeze(Object.fromEntries(
-      Object.entries(data.columns).map(([key, column]) => [key, column[index]])
+      Object.entries(component.fields).map(([name, field]) => [name, uncell(field, data.columns[name]![index])])
     ))
   }
 }
 
-export function put(data: Table, component: Component.Any, index: number, value: unknown) {
+export function put(data: Table, component: Component.Any, index: number, cells: unknown) {
   data.present[index] = 1
-  if (component.kind === "Value") data.values.set(index, value)
+  if (component.kind === "Value") data.values.set(index, cells)
   if (component.kind === "Struct") {
-    for (const field of Object.keys(data.columns)) data.columns[field]![index] = (value as Record<string, number>)[field]!
+    for (const name of Object.keys(data.columns)) data.columns[name]![index] = (cells as Record<string, never>)[name]!
   }
 }
 
-export function handle(index: number, generation: number): Entity {
-  return Object.freeze({ index, generation }) as Entity
+/** Forget a row, and whatever it kept alive. */
+function clear(data: Table, component: Component.Any, index: number) {
+  data.present[index] = 0
+  data.values.delete(index)
+  data.timers.delete(index)
+  if (component.kind !== "Struct") return
+  for (const column of Object.values(data.columns)) if (Array.isArray(column)) column[index] = undefined
 }
 
-export function alive(store: Store, id: Entity): boolean {
-  return !!id && store.roster.ids[id.index] === id && store.roster.generations[id.index] === id.generation
-}
+export const handle = (index: number, generation: number): Id => Object.freeze({ index, generation })
 
-export function related(store: Store, id: Entity, relation: Relation.Any, direction: "forward" | "reverse") {
+export const alive = (store: Store, id: Id) => store.roster.ids[id.index]?.generation === id.generation
+
+export const holds = (store: Store, id: Id, component: Component.Any) =>
+  alive(store, id) && table(store, component).present[id.index] === 1
+
+export function related(store: Store, id: Id, relation: Relation.Any, direction: "forward" | "reverse"): readonly Id[] {
   const index = graph(store.graphs, relation)[direction]
   if (!alive(store, id)) return []
   return Object.freeze(neighbors(index, id.index).map(i => store.roster.ids[i]!))
 }
 
 type Change =
-  | { kind: "Relate" | "Unrelate"; id: Entity; relation: Relation.Any; target: Entity }
-  | { kind: "Spawn"; id: Entity; entries: readonly [Component.Any, unknown][] }
-  | { kind: "Attach"; id: Entity; component: Component.Any; value: unknown }
-  | { kind: "Set"; id: Entity; component: Component.Any; value: unknown }
-  | { kind: "Detach"; id: Entity; component: Component.Any }
-  | { kind: "Despawn"; id: Entity }
+  | { readonly kind: "Relate" | "Unrelate"; readonly id: Id; readonly relation: Relation.Any; readonly target: Id }
+  | { readonly kind: "Spawn"; readonly id: Id; readonly of: Kind; readonly rows: readonly (readonly [Component.Any, unknown])[] }
+  | { readonly kind: "Attach"; readonly id: Id; readonly component: Component.Any; readonly cells: unknown }
+  | { readonly kind: "Detach"; readonly id: Id; readonly component: Component.Any }
+  | { readonly kind: "Despawn"; readonly id: Id }
+
+/** What a rule or a handler said, in the order it said it. */
+export type Mail =
+  | { readonly kind: "Entity"; readonly to: Id | Component.Any; readonly message: { readonly _tag: string } }
+  | { readonly kind: "Scene"; readonly message: { readonly _tag: string } }
+
+/** A part an entity has got, whose rule begins now. */
+export interface Begun {
+  readonly index: number
+  readonly component: Component.Any
+}
 
 /** A draft owns only the tables it writes. Untouched columns and the roster stay shared. */
 export class Draft {
   readonly store: Store
+  /** Slots of entities a rule has removed in this phase. They are out of every query at once. */
+  readonly gone = new Set<number>()
+  mail: Mail[] = []
   private readonly links: Links
   private readonly owned = new Set<Component.Any>()
-  private readonly changes: Change[] = []
+  private readonly kinds: ReadonlyMap<unknown, Kind>
+  private changes: Change[] = []
   private copiedRoster = false
   private open = true
 
-  constructor(base: Store) {
+  constructor(base: Store, kinds: ReadonlyMap<unknown, Kind>) {
+    this.kinds = kinds
     this.links = new Links(base.graphs)
     this.store = { ...base, graphs: this.links.graphs, tables: new Map(base.tables), resources: new Map(base.resources) }
   }
@@ -180,8 +251,10 @@ export class Draft {
 
   private roster() {
     if (!this.copiedRoster) {
-      const { ids, generations, free, size } = this.store.roster
-      this.store.roster = { size, ids: ids.slice(), generations: generations.slice(), free: free.slice() }
+      const { ids, kinds, generations, free, size } = this.store.roster
+      this.store.roster = {
+        size, ids: ids.slice(), kinds: kinds.slice(), generations: generations.slice(), free: free.slice()
+      }
       this.copiedRoster = true
     }
     return this.store.roster
@@ -195,135 +268,198 @@ export class Draft {
     const size = length <= capacity ? capacity : Math.max(16, capacity * 2, length)
     const next = allocate(component, size)
     next.present.set(prior.present)
-    for (const [key, column] of Object.entries(prior.columns)) next.columns[key]!.set(column)
+    for (const [name, column] of Object.entries(prior.columns)) {
+      const copy = next.columns[name]!
+      if (Array.isArray(column)) for (let i = 0; i < capacity; i++) copy[i] = column[i] as never
+      else (copy as Column).set(column)
+    }
     for (const [index, value] of prior.values) next.values.set(index, value)
+    for (const [index, timers] of prior.timers) next.timers.set(index, timers)
     this.store.tables.set(component, next)
     this.owned.add(component)
     return next
   }
 
-  setResource(resource: Resource.Any, value: unknown) {
+  get changed() { return this.changes.length > 0 }
+
+  /** Whether an entity enters at the end of this phase. */
+  expects(id: Id) {
+    return this.changes.some(change => change.kind === "Spawn" && change.id.index === id.index && change.id.generation === id.generation)
+  }
+
+  /** Whether an entity is there for the rules that still run. */
+  here(id: Id) {
+    return alive(this.store, id) && !this.gone.has(id.index)
+  }
+
+  setResource(resource: Resource.Any, value: unknown): undefined {
     this.check()
-    if (!this.store.resources.has(resource)) throw new TypeError(`Unregistered resource ${resource.name}`)
+    if (!this.store.resources.has(resource)) throw new TypeError(`No rule of this world reads ${resource.name}`)
     this.store.resources.set(resource, freeze(codec(resource).check(value)))
   }
 
-  set(id: Entity, component: Component.Any, value: unknown, defer = false) {
+  /** Change fields of a component, or replace a value. It shows at once. */
+  set(id: Id, component: Component.Any, value: unknown): undefined {
     this.check()
-    if (!alive(this.store, id) || !table(this.store, component).present[id.index]) {
-      throw new Error(`Entity lacks ${component.name}`)
-    }
-    const checked = validate(component, value)
-    if (defer) this.changes.push({ kind: "Set", id, component, value: checked })
-    else put(this.write(component), component, id.index, checked)
+    if (!holds(this.store, id, component)) throw new Error(`Entity ${id.index} has no ${component.name}`)
+    put(this.write(component), component, id.index, cellsOf(component, value, read(table(this.store, component), component, id.index)))
   }
 
-  private spawn(prefab: Prefab.Prefab, props: unknown) {
+  spawn(definition: Kinded, props: unknown): Id {
     this.check()
-    const layout = Object.entries(prefab.components)
-    checkKeys(props, layout.filter(([, c]) => c.kind !== "Tag").map(([key]) => key))
-    const entries: [Component.Any, unknown][] = layout.map(([key, component]) => {
-      table(this.store, component)
-      return [component, validate(component, component.kind === "Tag" ? true : props[key])]
-    })
+    const kind = this.kinds.get(definition)
+    if (!kind) throw new TypeError(`This scene has no ${definition.name}. Add it to entities, or to spawns of the rule`)
+    const given = { ...props as Readonly<Record<string, unknown>> }
+    const take = (name: string) => {
+      const value = given[name]
+      delete given[name]
+      return value
+    }
+    const rows: [Component.Any, unknown][] = [[definition, cellsOf(definition, take("state"))]]
+    const targets: [Relation.Any, readonly Id[]][] = []
+    const add = ({ name, part, preset }: Entry, value: unknown) => {
+      try {
+        if (!isRelation(part)) rows.push([part, cellsOf(part, value, preset)])
+        else if (value === undefined) throw new TypeError(`Say which entity ${part.name} points at, or null`)
+        else targets.push([part, value === null ? [] : Array.isArray(value) ? value : [value]])
+      } catch (cause) {
+        throw new TypeError(`${definition.name}.${name}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause })
+      }
+    }
+    for (const entry of kind.has) add(entry, take(entry.name))
+    for (const entry of kind.can) {
+      const value = take(entry.name)
+      if (value !== undefined) add(entry, value)
+    }
+    if (kind.hears) {
+      const player = take("player")
+      if (player === undefined) throw new TypeError(`${definition.name} hears a player. Spawn it with player, which may be "anyone"`)
+      rows.push([Owner, cellsOf(Owner, player)])
+    }
+    const [unknown] = Object.keys(given)
+    if (unknown !== undefined) throw new TypeError(`${definition.name} has no part ${unknown}`)
     const roster = this.roster()
     const index = roster.free.pop() ?? roster.generations.length
     const generation = roster.generations[index] ?? 1
     roster.generations[index] = generation
     const id = handle(index, generation)
-    this.changes.push({ kind: "Spawn", id, entries })
+    this.changes.push({ kind: "Spawn", id, of: kind, rows })
+    for (const [relation, ids] of targets) for (const target of ids) this.changes.push({ kind: "Relate", id, relation, target })
     return id
   }
 
-  /** System command handles have a shorter lifetime than the enclosing tick. */
-  commands(guard: () => void, relations?: readonly Relation.Any[]): Commands {
-    const edge = (kind: "Relate" | "Unrelate") => (id: Entity, relation: Relation.Any, target: Entity): undefined => {
-      guard()
-      if (relations && !relations.includes(relation)) throw new Error("Undeclared system relation")
-      this.changes.push({ kind, id, relation, target })
+  despawn(id: Id): undefined {
+    this.check()
+    this.changes.push({ kind: "Despawn", id })
+    if (alive(this.store, id)) this.gone.add(id.index)
+  }
+
+  attach(id: Id, component: Component.Any, value: unknown): undefined {
+    this.check()
+    table(this.store, component)
+    this.changes.push({ kind: "Attach", id, component, cells: cellsOf(component, value) })
+  }
+
+  detach(id: Id, component: Component.Any): undefined {
+    this.check()
+    table(this.store, component)
+    this.changes.push({ kind: "Detach", id, component })
+  }
+
+  relate(kind: "Relate" | "Unrelate", id: Id, relation: Relation.Any, target: Id): undefined {
+    this.check()
+    graph(this.store.graphs, relation)
+    this.changes.push({ kind, id, relation, target })
+  }
+
+  timers(holder: Component.Any, index: number, change: (timers: readonly Timer[]) => readonly Timer[]) {
+    const data = this.write(holder)
+    const next = change(data.timers.get(index) ?? [])
+    if (next.length === 0) data.timers.delete(index)
+    else data.timers.set(index, next)
+  }
+
+  /**
+   * Bring entities and parts in and out, in the order the rules asked. Rules know nothing of each other, so what one asks
+   * of an entity that another has just removed is dropped. Returns the parts whose rules begin.
+   */
+  flush(): readonly Begun[] {
+    if (this.changes.length === 0) return []
+    const { store, changes } = this
+    this.changes = []
+    this.gone.clear()
+    const roster = this.roster()
+    const begun: Begun[] = []
+    for (const change of changes) {
+      if (change.kind === "Spawn") this.enter(change, begun)
+      else if (alive(store, change.id)) this.edit(change, begun)
     }
-    return {
-      relate: edge("Relate"),
-      unrelate: edge("Unrelate"),
-      spawn: (prefab, props) => { guard(); return this.spawn(prefab, props) },
-      attach: (id, component, ...args) => {
-        guard()
-        table(this.store, component)
-        const value = validate(component, component.kind === "Tag" ? true : args[0])
-        this.changes.push({ kind: "Attach", id, component, value })
-      },
-      detach: (id, component) => {
-        guard()
-        table(this.store, component)
-        this.changes.push({ kind: "Detach", id, component })
-      },
-      despawn: id => { guard(); this.changes.push({ kind: "Despawn", id }) }
+    store.ranges = new WeakMap()
+    return begun.filter(({ index, component }) => roster.ids[index] !== undefined && table(store, component).present[index] === 1)
+  }
+
+  private enter({ id, of, rows }: Extract<Change, { kind: "Spawn" }>, begun: Begun[]) {
+    const roster = this.roster()
+    roster.size++
+    roster.ids[id.index] = id
+    roster.kinds[id.index] = of
+    // The own rule of an entity begins after those of its behaviors.
+    for (const [component, cells] of [...rows.slice(1), rows[0]!]) {
+      put(this.write(component, roster.generations.length), component, id.index, cells)
+      begun.push({ index: id.index, component })
     }
   }
 
-  flush() {
-    if (!this.changes.length) return
+  private edit(change: Exclude<Change, { kind: "Spawn" }>, begun: Begun[]) {
     const { store } = this
-    const roster = this.roster()
-    const touched = new Map<Entity, Set<Component.Any>>()
-    for (const change of this.changes) {
-      const { id } = change
-      if (change.kind === "Spawn") {
-        roster.size++
-        roster.ids[id.index] = id
-        for (const [component, value] of change.entries) {
-          put(this.write(component, roster.generations.length), component, id.index, value)
-        }
-        continue
-      }
-      if (!alive(store, id)) throw new Error("Stale or foreign entity")
-      if ("relation" in change) {
+    const { id } = change
+    switch (change.kind) {
+      case "Relate":
+      case "Unrelate": {
         const { target, relation } = change
-        if (!alive(store, target)) throw new Error("Stale or foreign relation target")
+        const kind = store.roster.kinds[id.index]!
+        if (![...kind.has, ...kind.can].some(entry => entry.part === relation)) {
+          throw new TypeError(`${kind.name} cannot point at anything with ${relation.name}. Add it to has`)
+        }
+        if (!alive(store, target)) return
         const edges = this.links.write(relation)
         if (change.kind === "Relate") link(edges, relation, id.index, target.index)
         else unlink(edges, id.index, target.index)
-        continue
+        return
       }
-      if (change.kind === "Set") {
-        if (!table(store, change.component).present[id.index]) throw new Error(`Entity lacks ${change.component.name}`)
-        put(this.write(change.component), change.component, id.index, change.value)
-        continue
-      }
-      if (change.kind === "Despawn") {
-        for (const i of this.links.dropping(id.index)) {
-          if (touched.has(roster.ids[i]!)) throw new Error("Conflicting edits and despawn in one phase")
-          for (const [component, current] of store.tables) {
-            if (!current.present[i]) continue
-            const data = this.write(component)
-            data.present[i] = 0
-            data.values.delete(i)
-          }
-          const generation = roster.generations[i]!
-          if (generation >= Number.MAX_SAFE_INTEGER) throw new RangeError("Entity generation overflow")
-          roster.size--
-          roster.ids[i] = undefined
-          roster.generations[i] = generation + 1
-          roster.free.push(i)
+      case "Attach":
+      case "Detach": {
+        const { component } = change
+        const kind = store.roster.kinds[id.index]!
+        if (!kind.can.some(entry => entry.part === component)) {
+          throw new TypeError(`${kind.name} cannot gain or lose ${component.name}. Add it to can`)
         }
-        continue
+        const data = this.write(component, store.roster.generations.length)
+        if (data.present[id.index]) clear(data, component, id.index)
+        if (change.kind === "Detach") return
+        put(data, component, id.index, change.cells)
+        begun.push({ index: id.index, component })
+        return
       }
-      const seen = touched.get(id)
-      const { component } = change
-      if (seen?.has(component)) throw new Error(`Duplicate structural edit for ${component.name}`)
-      if (seen) seen.add(component)
-      else touched.set(id, new Set([component]))
-      const data = this.write(component, roster.generations.length)
-      if (change.kind === "Attach") {
-        if (data.present[id.index]) throw new Error(`Entity already has ${component.name}`)
-        put(data, component, id.index, change.value)
-      } else {
-        if (!data.present[id.index]) throw new Error(`Entity lacks ${component.name}`)
-        data.present[id.index] = 0
-        data.values.delete(id.index)
-      }
+      case "Despawn":
+        for (const index of this.links.dropping(id.index)) this.leave(index)
+        return
+      default:
+        change satisfies never
     }
-    store.ranges = new WeakMap()
-    this.changes.length = 0
+  }
+
+  private leave(index: number) {
+    const roster = this.roster()
+    for (const [component, { present }] of this.store.tables) {
+      if (present[index]) clear(this.write(component), component, index)
+    }
+    const generation = roster.generations[index]!
+    if (generation >= Number.MAX_SAFE_INTEGER) throw new RangeError("Entity generation overflow")
+    roster.size--
+    roster.ids[index] = undefined
+    roster.kinds[index] = undefined
+    roster.generations[index] = generation + 1
+    roster.free.push(index)
   }
 }

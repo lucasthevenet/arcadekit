@@ -23,13 +23,13 @@ async function load() {
  * @example
  * ```ts
  * import { Effect } from "effect"
- * import { Scene, Session } from "arcadekit"
- * import { World } from "arcadekit/ecs"
- * import { Physics3D } from "arcadekit/physics/3d"
+ * import { Entity, Scene, Session } from "arcadekit"
+ * import { Body, Shape, Physics3D } from "arcadekit/physics/3d"
  * import { Rapier3D } from "@arcadekit/rapier/3d"
  *
- * const Drop = Scene.simulation({ name: "Drop", world: World.define(Physics3D.define({ substeps: 2 })) })
- * const DropLogic = Drop.logic({ init: () => ({}) })
+ * const Ball = Entity.make("Ball", { has: Body.parts(Body.dynamic({ shape: Shape.sphere(1) })) })
+ * const Drop = Scene.simulation({ name: "Drop", entities: [Ball], systems: [Physics3D.define({ substeps: 2 })] })
+ * const DropLogic = Drop.logic({ init: $ => { $.world.spawn(Ball, { pose: { x: 0, y: 9, z: 0 } }) } })
  *
  * const program = Effect.gen(function*() {
  *   const game = yield* Session.run(Session.local(DropLogic))

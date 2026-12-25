@@ -1,15 +1,15 @@
 import type * as Component from "../Component.js"
-import type { Entity } from "../Entity.js"
-import type { Column, Field } from "../Field.js"
+import { arrayOf, type Column, type Packed } from "../Field.js"
+import type { Id } from "../Id.js"
 import type * as Query from "../Query.js"
-import { contested } from "./access.js"
-import { type Draft, type Range, type Store, type Table, numeric, read, table, validate } from "./storage.js"
+import { type Aim, define, part, type Place, seal } from "./lens.js"
+import { type Draft, type Range, read, type Store, type Table, table } from "./storage.js"
 
 export function synchronous(result: unknown) {
-  if (result !== undefined) throw new TypeError("ECS callbacks must be synchronous and return undefined")
+  if (result !== undefined) throw new TypeError("A rule returns nothing, and it cannot wait. Set the fields it writes")
 }
 
-export function ranges(store: Store, query: Query.Query): readonly Range[] {
+export function ranges(store: Store, query: Query.Compiled): readonly Range[] {
   const cached = store.ranges.get(query)
   if (cached) return cached
   const present = (c: Component.Any) => table(store, c).present
@@ -31,192 +31,212 @@ export function ranges(store: Store, query: Query.Query): readonly Range[] {
   return result
 }
 
+/** Whether a query finds one entity, without looking at the others. */
+export function finds(store: Store, query: Query.Compiled, index: number) {
+  const has = (component: Component.Any) => table(store, component).present[index] === 1
+  return store.roster.ids[index] !== undefined && query.with.every(has) && !query.without.some(has) &&
+    Object.values(query.read).every(has) && Object.values(query.write).every(has)
+}
+
+/** The ranges without the entities that a rule of this phase has removed. */
+export function present({ store, gone }: Draft, query: Query.Compiled): readonly Range[] {
+  const runs = ranges(store, query)
+  if (gone.size === 0) return runs
+  const out = [...gone].sort((a, b) => a - b)
+  return runs.flatMap(({ start, end }) => {
+    const left: Range[] = []
+    for (const index of out) {
+      if (index < start || index >= end) continue
+      if (index > start) left.push({ start, end: index })
+      start = index + 1
+    }
+    if (start < end) left.push({ start, end })
+    return left
+  })
+}
+
 export const count = (runs: readonly Range[]) => runs.reduce((n, run) => n + run.end - run.start, 0)
 
-/** Public reads return durable, immutable values rather than a cursor into the table. */
-export function snapshots<Q extends Query.Query>(store: Store, query: Q): readonly Query.Snapshot<Q>[] {
+/** Public reads return frozen values rather than a cursor into the table. */
+export function snapshots(store: Store, query: Query.Compiled, runs = ranges(store, query)): readonly object[] {
   const entries = [...Object.entries(query.read), ...Object.entries(query.write)]
-  const result: Query.Snapshot<Q>[] = []
-  for (const { start, end } of ranges(store, query)) {
+  const result: object[] = []
+  for (const { start, end } of runs) {
     for (let i = start; i < end; i++) {
-      const data = Object.fromEntries(entries.map(([key, c]) => [key, read(table(store, c), c, i)]))
-      result.push(Object.freeze({ ...data, entity: store.roster.ids[i]! }) as Query.Snapshot<Q>)
+      const data = Object.fromEntries(entries.map(([name, c]) => [name, read(table(store, c), c, i)]))
+      result.push(Object.freeze({ ...data, entity: store.roster.ids[i]! }))
     }
   }
   return Object.freeze(result)
 }
 
-function readOnly(): never { throw new TypeError("Cannot write a read-only component") }
+const used = (query: Query.Compiled) => [...Object.values(query.read), ...Object.values(query.write)]
 
-type Access = { alias: string; component: Component.Any; write: boolean }
-
-/** What the queries of one system share while it runs. */
-interface Lease {
-  readonly store: Store
-  readonly live: (component: Component.Any) => Table
-  /** The open passes, outermost first. A pass over chunks works on copies. */
-  readonly passes: { readonly query: Query.Query; readonly chunks: boolean }[]
+/** A component that one query writes and the other uses, on an entity that both can match. */
+function contested(a: Query.Compiled, b: Query.Compiled): Component.Any | undefined {
+  const excludes = (one: Query.Compiled, other: Query.Compiled) =>
+    one.without.some(component => other.with.includes(component) || used(other).includes(component))
+  if (excludes(a, b) || excludes(b, a)) return undefined
+  return Object.values(a.write).find(component => used(b).includes(component)) ??
+    Object.values(b.write).find(component => used(a).includes(component))
 }
 
 /**
- * The first write of a tick moves a component to a table of the draft's own, and a cursor keeps the columns it opened
- * with. A component that any of the queries can write therefore moves before a cursor opens on it, even one that only
- * reads. Otherwise an open row would miss the write, unless an earlier system had already moved the component.
+ * What the queries of one rule share while it runs.
+ *
+ * The first write of a tick moves a component to a table of the draft's own, and a lens keeps the columns it was aimed
+ * at. So everything the rule can write moves before any lens is aimed, also where another query only reads it.
  */
-export function lease(draft: Draft, queries: readonly Query.Query[]): Lease {
+export interface Lease {
+  readonly draft: Draft
+  /** The open passes, outermost first. A pass over chunks works on copies. */
+  readonly passes: { readonly query: Query.Compiled; readonly chunks: boolean }[]
+}
+
+export function lease(draft: Draft, writes: Iterable<Component.Any>, queries: readonly Query.Compiled[]): Lease {
+  for (const component of writes) draft.write(component)
+  for (const query of queries) {
+    if (ranges(draft.store, query).length > 0) for (const component of Object.values(query.write)) draft.write(component)
+  }
+  return { draft, passes: [] }
+}
+
+const block = 4096
+
+/** Visit packed copies of the columns, and write back the ones the query may write. */
+export function chunks(
+  draft: Draft, query: Query.Compiled, runs: readonly Range[], extra: object, callback: (chunk: never) => unknown
+) {
   const { store } = draft
-  const writable = new Set(queries.flatMap(query => ranges(store, query).length ? Object.values(query.write) : []))
-  return {
-    store, passes: [],
-    live: component => writable.has(component) ? draft.write(component) : table(store, component)
+  const columns: { alias: string; name: string; kind: Packed; column: Column; write: boolean }[] = []
+  const collect = (group: Query.Layout, write: boolean) => {
+    for (const [alias, component] of Object.entries(group)) {
+      if (component.kind !== "Struct") continue
+      const { columns: cells } = table(store, component)
+      for (const [name, { kind }] of Object.entries(component.fields)) {
+        if (kind !== "value") columns.push({ alias, name, kind, column: cells[name] as Column, write })
+      }
+    }
+  }
+  collect(query.read, false)
+  collect(query.write, true)
+  // Reuse scratch columns across equal ranges in this one pass. The callback never receives a buffer of a table.
+  function scratch(length: number) {
+    const values: Record<string, Record<string, Column>> = Object.create(null)
+    const copies = columns.map(({ alias, name, kind, column, write }) => {
+      // Keep hot field lookups on ordinary objects. Define own properties even for "__proto__".
+      const component = values[alias] ??= {}
+      const slice = new (arrayOf(kind))(length)
+      Object.defineProperty(component, name, { value: slice, enumerable: true })
+      return { column, slice, write, flag: kind === "bool" }
+    })
+    for (const component of Object.values(values)) Object.freeze(component)
+    let base = -1
+    const entity = (offset: number): Id => {
+      if (base < 0) throw new Error("This chunk was only valid inside the callback")
+      if (!Number.isInteger(offset) || offset < 0 || offset >= length) throw new RangeError("Invalid chunk offset")
+      return store.roster.ids[base + offset]!
+    }
+    const chunk = Object.freeze({ ...extra, ...values, length, entity })
+    return (start: number) => {
+      for (const { column, slice } of copies) slice.set(column.subarray(start, start + length))
+      base = start
+      try {
+        synchronous(callback(chunk as never))
+      } finally {
+        base = -1
+      }
+      for (const { column, slice, write, flag } of copies) {
+        if (!write) continue
+        if (flag && slice.some(value => value > 1)) throw new TypeError("A chunk holds a flag that is not 0 or 1")
+        if (slice.length !== length) throw new TypeError("Detached chunk")
+        if (slice instanceof Float32Array || slice instanceof Float64Array) {
+          for (let i = 0; i < length; i++) if (!Number.isFinite(slice[i])) throw new TypeError("A chunk holds a number that is not finite")
+        }
+        column.set(slice, start)
+      }
+    }
+  }
+  let full: ReturnType<typeof scratch> | undefined
+  let tail: ReturnType<typeof scratch> | undefined
+  let last = 0
+  for (const { start, end } of runs) {
+    for (let base = start; base < end; base += block) {
+      const length = Math.min(end - base, block)
+      if (length === block) {
+        full ??= scratch(block)
+        full(base)
+      } else {
+        if (!tail || last !== length) tail = scratch(length)
+        last = length
+        tail(base)
+      }
+    }
   }
 }
 
-export function rows({ store, live, passes }: Lease, query: Query.Query, guard: () => void) {
-  const runs = ranges(store, query)
-  const access: Access[] = [
-    ...Object.entries(query.read).map(([alias, component]) => ({ alias, component, write: false })),
-    ...Object.entries(query.write).map(([alias, component]) => ({ alias, component, write: true }))
-  ]
+/** The rows of one query of a rule, made once and leased again on every tick. */
+export function rows(query: Query.Compiled) {
+  const place: Place = { index: -1 }
+  const prototype = {}
+  let current: Lease | undefined
   let iterating = false
+  const aims = [
+    ...Object.entries(query.read).map(([name, component]) => [component, part(prototype, name, component, place, false)] as const),
+    ...Object.entries(query.write).map(([name, component]) => [component, part(prototype, name, component, place, true)] as const)
+  ] satisfies readonly (readonly [Component.Any, Aim])[]
+  define(prototype, "entity", { get: () => current?.draft.store.roster.ids[place.index] })
+  const row = seal(prototype)
+  const open = () => {
+    if (!current) throw new Error("The rows of a rule are only valid while it runs")
+    return current
+  }
 
-  function visit(chunks: boolean, f: () => void) {
-    guard()
-    if (iterating) {
-      throw new Error("Cannot nest iteration over the same borrowed rows. Name the query twice to visit pairs")
-    }
-    for (const pass of passes) {
-      const component = (chunks || pass.chunks) && contested(query, pass.query)
-      if (component) {
-        throw new Error(`Cannot nest chunks with another pass over ${component.name}, which one of them writes`)
-      }
+  function visit(byChunk: boolean, f: (lease: Lease) => void) {
+    const lease = open()
+    if (iterating) throw new Error("Cannot nest a pass over the same rows. Name the query twice to visit pairs")
+    for (const pass of lease.passes) {
+      const component = (byChunk || pass.chunks) && contested(query, pass.query)
+      if (component) throw new Error(`Cannot nest chunks with another pass over ${component.name}, which one of them writes`)
     }
     iterating = true
-    passes.push({ query, chunks })
-    try { f() } finally {
-      passes.pop()
+    lease.passes.push({ query, chunks: byChunk })
+    try { f(lease) } finally {
+      lease.passes.pop()
       iterating = false
     }
   }
 
-  function cursor() {
-    let index = -1
-    const current = () => {
-      if (index < 0) throw new Error("ECS row has expired")
-      return index
-    }
-    const row = {}
-    Object.defineProperty(row, "entity", { enumerable: true, get: () => store.roster.ids[current()] })
-    for (const { alias, component, write } of access) {
-      const data = live(component)
-      if (component.kind === "Struct") {
-        const fields = {}
-        for (const [name, field] of Object.entries(component.fields)) {
-          const column = data.columns[name]!
-          Object.defineProperty(fields, name, {
-            enumerable: true,
-            get: () => column[current()],
-            set: write ? (value: unknown) => { column[current()] = numeric(field, value) } : readOnly
-          })
-        }
-        Object.defineProperty(row, alias, { enumerable: true, value: Object.freeze(fields) })
-      } else {
-        Object.defineProperty(row, alias, {
-          enumerable: true,
-          get: () => read(data, component, current()),
-          set: write ? (value: unknown) => { data.values.set(current(), validate(component, value)) } : readOnly
-        })
-      }
-    }
-    Object.freeze(row)
-    return (callback: (row: unknown) => unknown) => {
-      try {
-        for (const { start, end } of runs) {
-          for (index = start; index < end; index++) synchronous(callback(row))
-        }
-      } finally {
-        index = -1
-      }
-    }
-  }
-
-  let nested: ReturnType<typeof cursor> | undefined
-  function forEach(callback: (row: unknown) => unknown) {
-    visit(false, () => {
-      if (!runs.length) return
-      // A pass inside another opens once per outer row, so it reuses one cursor. Any other pass gets its own, and a row
-      // kept from an earlier one stays expired.
-      const walk = passes.length > 1 ? nested ??= cursor() : cursor()
-      walk(callback)
-    })
-  }
-
-  function chunks(callback: (chunk: unknown) => unknown) {
-    visit(true, () => {
-      if (!runs.length) return
-      const fields: { alias: string; name: string; field: Field; column: Column; write: boolean }[] = []
-      for (const { alias, component, write } of access) {
-        if (component.kind !== "Struct") throw new TypeError("Chunks require packed components")
-        const data = live(component)
-        for (const [name, field] of Object.entries(component.fields)) {
-          fields.push({ alias, name, field, column: data.columns[name]!, write })
-        }
-      }
-      // Reuse scratch columns across equal-sized ranges in this one pass. The
-      // callback never receives a backing buffer of a live or published table.
-      function scratch(length: number) {
-        const values: Record<string, Record<string, Column>> = Object.create(null)
-        const copies = fields.map(({ alias, name, field, column, write }) => {
-          // Keep hot field lookups on ordinary objects. Define own properties even for "__proto__".
-          const component = values[alias] ??= {}
-          const slice = new field.array(length)
-          Object.defineProperty(component, name, { value: slice, enumerable: true })
-          return { column, slice, write }
-        })
-        for (const component of Object.values(values)) Object.freeze(component)
-        let base = -1
-        const entity = (offset: number): Entity => {
-          if (base < 0) throw new Error("ECS chunk has expired")
-          if (!Number.isInteger(offset) || offset < 0 || offset >= length) throw new RangeError("Invalid chunk offset")
-          return store.roster.ids[base + offset]!
-        }
-        const chunk = Object.freeze({ ...values, length, entity })
-        return (start: number) => {
-          for (const { column, slice } of copies) slice.set(column.subarray(start, start + length))
-          base = start
-          try {
-            synchronous(callback(chunk))
-          } finally {
-            base = -1
-          }
-          for (const { column, slice, write } of copies) {
-            if (!write) continue
-            if (slice.length !== length) throw new TypeError("Detached ECS chunk")
-            if (slice instanceof Float32Array || slice instanceof Float64Array) {
-              for (let i = 0; i < length; i++) if (!Number.isFinite(slice[i])) throw new TypeError("Non-finite ECS value")
+  const view = Object.freeze({
+    get count() { return count(present(open().draft, query)) },
+    all: () => snapshots(open().draft.store, query, present(open().draft, query)),
+    forEach(callback: (row: never) => unknown): undefined {
+      visit(false, ({ draft: { store, gone } }) => {
+        try {
+          for (const { start, end } of ranges(store, query)) {
+            for (let index = start; index < end; index++) {
+              if (gone.size !== 0 && gone.has(index)) continue
+              place.index = index
+              synchronous(callback(row as never))
             }
-            column.set(slice, start)
           }
+        } finally {
+          place.index = -1
         }
-      }
-      const block = 4096
-      let full: ReturnType<typeof scratch> | undefined
-      let tail: ReturnType<typeof scratch> | undefined
-      let last = 0
-      for (const { start, end } of runs) {
-        for (let base = start; base < end; base += block) {
-          const length = Math.min(end - base, block)
-          if (length === block) {
-            full ??= scratch(block)
-            full(base)
-          } else {
-            if (!tail || last !== length) tail = scratch(length)
-            last = length
-            tail(base)
-          }
-        }
-      }
-    })
+      })
+    },
+    chunks(callback: (chunk: never) => unknown): undefined {
+      visit(true, ({ draft }) => chunks(draft, query, present(draft, query), {}, callback))
+    }
+  })
+
+  return {
+    view,
+    /** Point the rows at the tables of a tick, or at none once the rule is through. */
+    use(lease: Lease | undefined) {
+      current = lease
+      if (lease) for (const [component, aim] of aims) aim(table(lease.draft.store, component) satisfies Table)
+    }
   }
-  return Object.freeze({ count: count(runs), forEach, chunks })
 }
+export type Rows = ReturnType<typeof rows>

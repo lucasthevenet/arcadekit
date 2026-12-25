@@ -1,8 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema, pipe } from "effect"
-import { Scene } from "arcadekit"
-import { Resource, World } from "arcadekit/ecs"
+import { Resource, Scene, System } from "arcadekit"
 import { Vec2 } from "arcadekit/math"
 import { Nav, Steering } from "arcadekit/navigation"
 import { Story } from "arcadekit/testing"
@@ -190,15 +189,14 @@ it("following a corridor boundary keeps the fixed coordinate exactly on the mesh
   }
 })
 
-it.effect("a scene can branch and resume an in-flight search stored as an ECS resource", () => Effect.gen(function*() {
+it.effect("a scene can branch and resume an in-flight search stored as a resource", () => Effect.gen(function*() {
   const map = Nav.grid([[1, 1, 1], [0, 0, 1], [1, 1, 1]])
   const route = Resource.make("Route", Nav.searchSchema, () => Nav.start(map, Vec2.zero, p(0, 2)))
   const Patrol = Scene.simulation({
-    name: "Patrol", world: World.define({ components: [], resources: [route] })
+    name: "Patrol",
+    systems: [System.make("Search", { write: { route }, step: $ => { $.route = Nav.advance($.route, 2) } })]
   })
-  const PatrolLogic = Patrol.logic({
-    step: $ => $.write(world => void world.setResource(route, Nav.advance(world.resource(route), 2)))
-  })
+  const PatrolLogic = Patrol.logic({})
   const live = yield* Story.simulate(PatrolLogic)
   live.tick()
   const saved = live.checkpoint()

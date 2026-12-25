@@ -17,7 +17,7 @@ const kite = Plugin.define({
 const plan = Plugin.assemble([kite, wind], { require: ["replay"], build: "festival/1" })
 ```
 
-Register `components`, `resources`, `relations` and `systems` with the plugins and pass `plan.world` to `Scene.simulation`. The ECS scheduler still enforces system access and ordering. Keep all mutable simulation state in that world. To test that it survives a save, tick a `Story` of the scene and pass its `checkpoint()` to `restore`. A capability declaration is a claim to test against gameplay, including replay and rollback.
+Register `entities` and `systems` with the plugins and spread `plan.world` into the options of `Scene.simulation`. The order of the rules is still checked across all of them. Keep all mutable simulation state in that world. To test that it survives a save, tick a `Story` of the scene and pass its `checkpoint()` to `restore`. A capability declaration is a claim to test against gameplay, including replay and rollback.
 
 Declare exact plugin dependencies in `requires`, exclusive responsibilities in `owns` and host requirements in `needs`. Pass available host features as `host` to assembly. If a plugin contributes an Effect `layer`, declare dependencies on its providers. Supply `plan.layer` to the host with `Effect.provide`. External service requirements and errors remain in the type. Layers own external resources, which are outside checkpoints.
 

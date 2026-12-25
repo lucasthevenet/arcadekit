@@ -1,19 +1,20 @@
-/** Systems with several queries: what each query sees and when, and which declarations are refused. */
+/** Rules over several collections: what each query sees and when, and which passes are refused. */
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Player, Scene } from "arcadekit"
-import { Component, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
+import { Component, Entity, Player, Query, Resource, Scene, System, World } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import {
-  Balls, Collapse, Fly, Position, Snowball, Snowballs, SnowballsLogic, Splat, Strength, Toppled, Velocity, Wall, Walls, Yard
+  Balls, Position, Snowball, Snowballs, SnowballsLogic, Splat, Strength, Toppled, Velocity, Wall, Walls, Yard
 } from "./fixtures/snowballs/snowballs.ts"
 
 const [left, right] = [Player.Id.make("0"), Player.Id.make("1")]
 const Label = Component.value("Label", Schema.String)
-const Sign = Prefab.make("Sign", { at: Position, label: Label })
-const components = [Position, Velocity, Strength, Label] as const
-type Registered = typeof components[number]
+const Sign = Entity.make("Sign", { has: { at: Position, label: Label } })
+/** A ball that nothing moves, and that may lose its velocity. */
+const Ball = Entity.make("Ball", { has: { at: Position }, can: { velocity: Velocity } })
+const Brick = Entity.make("Brick", { has: { at: Position, strength: Strength } })
+const entities = [Ball, Brick, Sign] as const
 
 const Places = Query.make({ read: { at: Position } })
 const Moves = Query.make({ write: { at: Position } })
@@ -24,11 +25,10 @@ const wall = (x: number, left = 2) => ({ at: { x }, strength: { left } })
 
 /** Run systems on the entities that `init` spawns. */
 const simulate = (
-  systems: readonly System.System<System.Spec<Registered, never, never>>[],
-  init: (world: World.Writer<Registered, never>) => void
+  systems: readonly System.Any[], init: (world: World.Builder<typeof entities[number]>) => void
 ) => Effect.gen(function*() {
-  const Test = Scene.simulation({ name: "Test", world: World.define({ components, systems }) })
-  const story = yield* Story.simulate(Test.logic({ init({ world }) { init(world); return {} } }))
+  const Test = Scene.simulation({ name: "Test", entities, systems })
+  const story = yield* Story.simulate(Test.logic({ init: ({ world }) => init(world) }))
   return { tick: story.tick, checkpoint: story.checkpoint, world: () => story.world(Test)! }
 })
 
@@ -52,63 +52,70 @@ it.effect("two balls wear down the same wall in one tick, and the ball behind th
   assert.equal(story.world(Snowballs)!.size, 0)
 }))
 
-it.effect("later systems see writes at once and structural changes once the phase is over", () => Effect.gen(function*() {
+it.effect("later rules see writes at once, a despawn at once and what is new once the phase is over", () => Effect.gen(function*() {
   const seen: unknown[] = []
-  const look = (name: string, phase: Phase.Phase) =>
-    System.define(name, { phase, queries: { balls: Balls, walls: Strengths } }).make(({ queries }) => {
+  const look = <P extends "contacts" | "gameplay">(name: string, phase: P, after: readonly System.Any[] = []) =>
+    System.make(name, {
+      phase, after, queries: { balls: Balls, walls: Strengths },
+      step: ({ queries }) => {
+        const balls: number[] = []
+        queries.balls.forEach(({ at }) => { balls.push(at.x) })
+        queries.walls.forEach(({ strength }) => { seen.push([name, strength.left, queries.balls.count, balls]) })
+      }
+    })
+  const Scatter = System.make("Scatter", {
+    phase: "contacts", queries: { balls: Balls, walls: Walls }, spawns: [Ball],
+    step: ({ queries, spawn, despawn, detach }) => {
+      queries.walls.forEach(({ strength }) => { strength.left = 7 })
+      queries.balls.forEach(({ entity, at }) => {
+        if (at.x === 1) despawn(entity)
+        if (at.x === 2) detach(entity, Velocity)
+        spawn(Ball, ball(at.x * 10))
+      })
       const balls: number[] = []
       queries.balls.forEach(({ at }) => { balls.push(at.x) })
-      queries.walls.forEach(({ strength }) => { seen.push([name, strength.left, queries.balls.count, balls]) })
-    })
-  const Scatter = System.define("Scatter", {
-    phase: Phase.contacts, queries: { balls: Balls, walls: Walls }, commands: true
-  }).make(({ queries, spawn, despawn, detach }) => {
-    queries.walls.forEach(({ strength }) => { strength.left = 7 })
-    queries.balls.forEach(({ entity, at }) => {
-      if (at.x === 1) despawn(entity)
-      if (at.x === 2) detach(entity, Velocity)
-      spawn(Snowball, ball(at.x * 10))
-    })
-    const balls: number[] = []
-    queries.balls.forEach(({ at }) => { balls.push(at.x) })
-    seen.push(["itself", 7, queries.balls.count, balls])
+      seen.push(["itself", 7, queries.balls.count, balls])
+    }
   })
   const { tick, world } = yield* simulate(
-    [Scatter, look("same phase", Phase.contacts).pipe(System.after(Scatter)), look("next phase", Phase.gameplay)],
+    [Scatter, look("same phase", "contacts", [Scatter]), look("next phase", "gameplay")],
     w => {
-      for (const x of [1, 2, 3]) w.spawn(Snowball, ball(x))
-      w.spawn(Wall, wall(0))
+      for (const x of [1, 2, 3]) w.spawn(Ball, ball(x))
+      w.spawn(Brick, wall(0))
     }
   )
   tick()
   const later = world().rows(Balls).map(row => row.at.x)
   assert.deepEqual(later.toSorted((a, b) => a - b), [3, 10, 20, 30])
-  assert.deepEqual(seen, [["itself", 7, 3, [1, 2, 3]], ["same phase", 7, 3, [1, 2, 3]], ["next phase", 7, 4, later]])
+  assert.deepEqual(seen, [["itself", 7, 2, [2, 3]], ["same phase", 7, 2, [2, 3]], ["next phase", 7, 4, later]])
 }))
 
 it.effect("a write shows up at once in every query that overlaps it, whatever ran before", () => Effect.gen(function*() {
   const Edits = Query.make({ write: { at: Position, label: Label } })
-  // The first system of a tick to write a component gives it a new table. What Mark sees must not depend on that.
-  const Earlier = System.define("Earlier", { phase: Phase.intent, query: Edits }).make(({ rows }) => { rows.forEach(() => {}) })
+  // The first rule of a tick to write a component gives it a new table. What Mark sees must not depend on that.
+  const Earlier = System.make("Earlier", {
+    phase: "intent", queries: { edits: Edits }, step: ({ queries }) => queries.edits.forEach(() => {})
+  })
   let seen: unknown[] = []
-  const Mark = System.define("Mark", {
-    phase: Phase.motion, query: Signs, queries: { signs: Signs, edits: Edits, moves: Moves }
-  }).make(({ rows, queries: { signs, edits, moves } }) => {
-    rows.forEach(sign => {
-      const { at } = sign
-      signs.forEach(same => {
-        edits.forEach(edit => {
-          edit.at.x += 5
-          edit.label += "!"
-          seen.push([at.x, sign.label, same.at.x, same.label])
+  const Mark = System.make("Mark", {
+    phase: "motion", queries: { rows: Signs, signs: Signs, edits: Edits, moves: Moves },
+    step: ({ queries: { rows, signs, edits, moves } }) => {
+      rows.forEach(sign => {
+        const { at } = sign
+        signs.forEach(same => {
+          edits.forEach(edit => {
+            edit.at.x += 5
+            edit.label += "!"
+            seen.push([at.x, sign.label, same.at.x, same.label])
+          })
         })
+        seen.push([at.x, sign.label])
       })
-      seen.push([at.x, sign.label])
-    })
-    moves.chunks(({ at }) => { at.x[0]! *= 2 })
-    rows.forEach(({ at, label }) => { seen.push([at.x, label]) })
-    edits.forEach(({ at }) => { at.x++ })
-    moves.chunks(({ at }) => { seen.push([...at.x]) })
+      moves.chunks(({ at }) => { at.x[0]! *= 2 })
+      rows.forEach(({ at, label }) => { seen.push([at.x, label]) })
+      edits.forEach(({ at }) => { at.x++ })
+      moves.chunks(({ at }) => { seen.push([...at.x]) })
+    }
   })
   for (const systems of [[Mark], [Earlier, Mark]]) {
     seen = []
@@ -124,9 +131,10 @@ it.effect("a write shows up at once in every query that overlaps it, whatever ra
 it.effect("a query named twice visits the pairs of its rows", () => Effect.gen(function*() {
   const Moving = Query.make({ write: { velocity: Velocity } })
   const pairs: number[][] = []
-  const Bounce = System.define("Bounce", { phase: Phase.contacts, queries: { a: Moving, b: Moving } }).make(({ queries }) => {
-    queries.a.forEach(a => {
-      assert.throws(() => queries.a.forEach(() => {}), /Cannot nest iteration over the same borrowed rows/)
+  const Bounce = System.make("Bounce", {
+    phase: "contacts", queries: { a: Moving, b: Moving },
+    step: ({ queries }) => queries.a.forEach(a => {
+      assert.throws(() => queries.a.forEach(() => {}), /Cannot nest a pass over the same rows/)
       queries.b.forEach(b => {
         if (b.entity.index <= a.entity.index) return
         pairs.push([a.entity.index, b.entity.index])
@@ -136,22 +144,21 @@ it.effect("a query named twice visits the pairs of its rows", () => Effect.gen(f
       })
     })
   })
-  const { tick, world } = yield* simulate([Bounce], w => { for (const speed of [1, 2, 3]) w.spawn(Snowball, ball(0, speed)) })
+  const { tick, world } = yield* simulate([Bounce], w => { for (const speed of [1, 2, 3]) w.spawn(Ball, ball(0, speed)) })
   tick()
   assert.deepEqual(pairs, [[0, 1], [0, 2], [1, 2]])
   assert.deepEqual(world().rows(Moving).map(row => row.velocity.x), [3, 2, 1])
 }))
 
 it.effect("chunks do not nest with a pass that would miss or undo a write", () => Effect.gen(function*() {
-  type Packed = Prefab.Layout<typeof Position | typeof Strength>
   type Pass = "forEach" | "chunks"
-  type Packs = Query.Query<Packed, Packed, Registered>
-  const nest = (outer: Packs, first: Pass, inner: Packs, second: Pass) => Effect.gen(function*() {
+  const nest = (outer: Query.Query, first: Pass, inner: Query.Query, second: Pass) => Effect.gen(function*() {
     let visits = 0
-    const Nest = System.define("Nest", { phase: Phase.motion, queries: { outer, inner } }).make(({ queries }) => {
-      queries.outer[first](() => { queries.inner[second](() => { visits++ }) })
+    const Nest = System.make("Nest", {
+      phase: "motion", queries: { outer, inner },
+      step: ({ queries }) => queries.outer[first](() => queries.inner[second](() => { visits++ }))
     })
-    const { tick } = yield* simulate([Nest], w => { w.spawn(Snowball, ball(1)); w.spawn(Wall, wall(2)) })
+    const { tick } = yield* simulate([Nest], w => { w.spawn(Ball, ball(1)); w.spawn(Brick, wall(2)) })
     return () => { tick(); return visits }
   })
   // No sign exists. The refusal follows from what the queries declare, so it does not wait for the first one.
@@ -170,32 +177,35 @@ it.effect("chunks do not nest with a pass that would miss or undo a write", () =
   assert.equal((yield* nest(OtherMoves, "chunks", BallMoves, "forEach"))(), 1)
 }))
 
-it.effect("rows and chunks of named queries end with their pass, and the queries end with the system", () => Effect.gen(function*() {
+it.effect("rows and chunks end with their pass, and the queries end with the rule", () => Effect.gen(function*() {
   type Place = Query.Row<typeof Places>
   const kept: (() => unknown)[] = []
-  const Keep = System.define("Keep", { phase: Phase.motion, queries: { places: Places, again: Places } }).make(({ queries }) => {
-    let [first, inner]: (Place | undefined)[] = []
-    queries.places.forEach(place => {
-      first = place
-      assert.throws(() => Reflect.set(place.at, "x", 2), /read-only/)
-      queries.again.forEach(row => { inner = row })
-      assert.throws(() => inner!.at.x, /row has expired/)
-      assert.equal(place.at.x, 1)
-    })
-    // A later pass does not bring back a row of an earlier one.
-    queries.places.forEach(() => { assert.throws(() => first!.at.x, /row has expired/) })
-    queries.places.chunks(({ entity }) => { kept.push(() => entity(0)) })
-    kept.push(() => first!.entity, () => queries.places.forEach(() => {}), () => queries.again.chunks(() => {}))
+  const Keep = System.make("Keep", {
+    phase: "motion", queries: { places: Places, again: Places },
+    step: ({ queries }) => {
+      let [first, inner]: (Place | undefined)[] = []
+      queries.places.forEach(place => {
+        first = place
+        assert.throws(() => Reflect.set(place.at, "x", 2), /Cannot set/)
+        queries.again.forEach(row => { inner = row })
+        assert.throws(() => inner!.at.x, /only valid inside/)
+        assert.equal(place.at.x, 1)
+      })
+      assert.throws(() => first!.at.x, /only valid inside/)
+      queries.places.chunks(({ entity }) => { kept.push(() => entity(0)) })
+      kept.push(() => first!.at.x, () => queries.places.forEach(() => {}), () => queries.again.chunks(() => {}))
+    }
   })
-  const { tick } = yield* simulate([Keep], w => { w.spawn(Snowball, ball(1)) })
+  const { tick } = yield* simulate([Keep], w => { w.spawn(Ball, ball(1)) })
   tick()
   assert.equal(kept.length, 4)
-  for (const access of kept) assert.throws(access, /expired/)
+  for (const access of kept) assert.throws(access, /only valid/)
 }))
 
-it.effect("a throw in a nested pass undoes the tick, unless the system catches it and goes on", () => Effect.gen(function*() {
-  const hit = (name: string, recover: (error: unknown) => void) =>
-    System.define(name, { phase: Phase.contacts, queries: { a: Moves, b: Moves } }).make(({ queries }) => {
+it.effect("a throw in a nested pass undoes the tick, unless the rule catches it and goes on", () => Effect.gen(function*() {
+  const hit = (name: string, recover: (error: unknown) => void) => System.make(name, {
+    phase: "contacts", queries: { a: Moves, b: Moves },
+    step: ({ queries }) => {
       const nested = () => queries.a.forEach(() => {
         queries.b.forEach(({ at }) => {
           if (++at.x === 3) throw new Error("simulated failure")
@@ -204,8 +214,9 @@ it.effect("a throw in a nested pass undoes the tick, unless the system catches i
       try { nested() } catch (error) { recover(error) }
       queries.b.forEach(({ at }) => { at.x += 10 })
       queries.a.chunks(({ at }) => { at.x[0]! += 100 })
-    })
-  const init = (w: World.Writer<Registered, never>) => { w.spawn(Snowball, ball(1)); w.spawn(Snowball, ball(2)) }
+    }
+  })
+  const init = (w: World.Builder<typeof Ball>) => { w.spawn(Ball, ball(1)); w.spawn(Ball, ball(2)) }
   const broken = yield* simulate([hit("Broken", error => { throw error })], init)
   const saved = broken.checkpoint()
   assert.throws(() => broken.tick(), /simulated failure/)
@@ -215,44 +226,37 @@ it.effect("a throw in a nested pass undoes the tick, unless the system catches i
   assert.deepEqual(patient.world().rows(Moves).map(row => row.at.x), [112, 13])
 }))
 
-it("the order of writers counts every query of a system", () => {
+it("the order of writers counts every query of a rule", () => {
   const Total = Resource.make("Total", Schema.Int, () => 0)
-  const system = <const S extends Omit<System.Spec, "phase">>(name: string, spec: S) =>
-    System.define(name, { phase: Phase.motion, ...spec }).make(() => {})
-  const Both = system("Both", { query: Moves, queries: { places: Places, walls: Walls } })
-  const Named = system("Named", { queries: { walls: Strengths, moves: Moves } })
-  const Single = system("Single", { query: Moves })
-  const Look = system("Look", { query: Places, queries: { walls: Strengths } })
-  const Wear = system("Wear", { queries: { places: Places, walls: Walls } })
-  assert.throws(() => System.plan([Both, Named]), /Unordered writes to Position by Both and Named/)
-  assert.throws(() => System.plan([Single, Both]), /Unordered writes to Position by Single and Both/)
-  assert.throws(() => System.plan([Look, Both, Wear]), /Unordered writes to Strength by Both and Wear/)
-  const names = (...systems: System.System[]) => System.plan(systems).map(({ name }) => name)
-  assert.deepEqual(names(Both.pipe(System.after(Look)), Named, Look.pipe(System.after(Named))), ["Named", "Look", "Both"])
-  assert.deepEqual(names(...System.group(Named, Both, Single)), ["Named", "Both", "Single"])
-  // Reading what another system writes takes no order, nor does one system that writes a component through each query.
-  assert.deepEqual(names(Both, Look), ["Both", "Look"])
-  assert.deepEqual(names(system("Twice", { query: Moves, queries: { a: Moves, b: Moves } })), ["Twice"])
-  const Add = system("Add", { queries: { places: Places }, write: { total: Total } })
-  assert.throws(() => names(Add, system("Reset", { write: { total: Total } })), /Unordered writes to Total by Add and Reset/)
-  for (const query of [Strengths, Query.make({ with: [Strength] }), Query.make({ without: [Strength] })]) {
-    const Lost = system("Lost", { query: Places, queries: { places: Places, query } })
-    assert.throws(() => World.define({ components: [Position], systems: [Lost as never] }), /Unregistered component Strength in Lost/)
-  }
+  const phase = "motion", step = () => {}
+  const Both = System.make("Both", { phase, queries: { moves: Moves, places: Places, walls: Walls }, step })
+  const Named = System.make("Named", { phase, queries: { walls: Strengths, moves: Moves }, step })
+  const Wear = System.make("Wear", { phase, queries: { places: Places, walls: Walls }, step })
+  const Look = System.make("Look", { phase, queries: { places: Places, walls: Strengths }, step })
+  const names = (...systems: readonly System.Any[]) => World.make({ entities, systems }).plan
+  assert.throws(() => names(Both, Named), /Both and Named both write Position in motion, in no order/)
+  assert.throws(() => names(Look, Both, Wear), /Both and Wear both write Strength in motion, in no order/)
+  // Reading what another rule writes puts it later, and one rule may write a component through each query.
+  assert.deepEqual(names(Look, Both), ["Both", "Look"])
+  assert.deepEqual(names(System.make("Twice", { phase, queries: { a: Moves, b: Moves }, step })), ["Twice"])
+  // Each reads what the other writes, so somebody has to choose.
+  const Eager = System.make("Eager", { phase, queries: { moves: Moves, walls: Strengths }, step })
+  assert.throws(() => names(Eager, Wear), /each read what the other writes in motion\. Say which runs first/)
+  assert.deepEqual(names(Eager, System.make("Late", { phase, after: [Eager], queries: { places: Places, walls: Walls }, step })), ["Eager", "Late"])
+  const Add = System.make("Add", { phase, write: { total: Total }, step })
+  assert.throws(() => names(Add, System.make("Reset", { phase, write: { total: Total }, step })), /both write Total/)
 })
 
 it.effect("a restored checkpoint goes on to visit the same rows in the same order", () => Effect.gen(function*() {
   const play = Effect.gen(function*() {
     const visits: number[][] = []
-    const Trace = System.define("Trace", { phase: Phase.contacts, queries: { balls: Balls, walls: Strengths } })
-      .make(({ queries, tick }) => {
-        queries.balls.forEach(({ entity: { index }, at }) => {
-          queries.walls.forEach(({ entity, strength }) => { visits.push([tick, index, entity.index, at.x, strength.left]) })
-        })
+    const Trace = System.make("Trace", {
+      phase: "contacts", queries: { balls: Balls, walls: Strengths }, before: [Splat],
+      step: ({ queries, tick }) => queries.balls.forEach(({ entity: { index }, at }) => {
+        queries.walls.forEach(({ entity, strength }) => { visits.push([tick, index, entity.index, at.x, strength.left]) })
       })
-    const Test = Scene.simulation({
-      name: "Test", world: World.define({ components, systems: [Fly, Trace, Splat, Collapse] }), emits: [Toppled]
     })
+    const Test = Scene.simulation({ name: "Test", entities: [Snowball, Wall], systems: [Trace, Splat], emits: [Toppled] })
     const story = yield* Story.simulate(Test.logic({
       step: $ => $.tick % 5 ? $ : $.write(world => {
         const pick = () => 1 + Math.floor($.random() * 4)

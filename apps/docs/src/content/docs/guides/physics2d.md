@@ -11,25 +11,29 @@ Add the 2D solver to your project.
 pnpm add @dimforge/rapier2d-compat@0.21.0
 ```
 
-Describe the physics with `Physics2D.define` and pass the result to `World.define`. Provide `Rapier2D.layer` once, to the program that runs the scene.
+Describe the physics with `Physics2D.define` and put the result in the `systems` of a scene. An entity with `Body.parts()` in its `has` is a body. Provide `Rapier2D.layer` once, to the program that runs the scene.
 
 ```ts
 import { Effect } from "effect"
-import { Scene, Session } from "arcadekit"
-import { World } from "arcadekit/ecs"
+import { Entity, Scene, Session } from "arcadekit"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 
 const physics = Physics2D.define({ gravity: { x: 0, y: -9.81 }, substeps: 2 })
-const floor = Body.fixed({ shape: Shape.box(12, 0.5) })
-const ball = Body.dynamic({ shape: Shape.circle(0.25), ccd: true })
+const Floor = Entity.make("Floor", {
+  has: Body.parts(Body.fixed({ shape: Shape.box(12, 0.5) }))
+})
+const Ball = Entity.make("Ball", {
+  has: Body.parts(Body.dynamic({ shape: Shape.circle(0.25), ccd: true }))
+})
 
-const Drop = Scene.simulation({ name: "Drop", world: World.define(physics) })
+const Drop = Scene.simulation({
+  name: "Drop", entities: [Floor, Ball], systems: [physics]
+})
 const DropLogic = Drop.logic({
   init({ world }) {
-    world.spawn(Body.prefab, Body.at(floor, { x: 0, y: -0.25 }))
-    world.spawn(Body.prefab, Body.at(ball, { x: 0, y: 5 }))
-    return {}
+    world.spawn(Floor, { pose: { x: 0, y: -0.25 } })
+    world.spawn(Ball, { pose: { x: 0, y: 5 } })
   }
 })
 
@@ -52,24 +56,32 @@ The layer takes no options. One layer serves every world of the program, and eac
 ## Connecting game systems
 
 ```ts
-const level = World.define({
-  components: [...physics.components, Player],
-  resources: physics.resources,
-  systems: [Steer, ...physics.systems, DetectLanding]
+const Bounce = Behavior.make("Bounce", {
+  change: { velocity: Body.Velocity },
+  accepts: [Physics2D.Touch],
+  on: {
+    Touch: ({ velocity }, { phase }) => {
+      if (phase === "begin") velocity.y = 6
+    }
+  }
+})
+const Skater = Entity.make("Skater", {
+  has: { ...Body.parts(), bounce: Bounce }
 })
 ```
 
-- Compose prefabs with `Prefab.make("Skater", { ...Body.parts, player: Player })` where `Player` is a tag. The solver tracks entities with all four parts. Each body has one collider. `Shape.box` takes full dimensions. `Shape.capsule` takes the straight section length and radius. Distances are metres, time is seconds and angles are radians.
-- Set `Body.Velocity` for a dynamic or velocity-controlled kinematic body. Add to `Body.Impulse` for a one-shot linear or angular impulse on a dynamic body. A direct edit to `Body.Pose` teleports the body. Keep player control in `Phase.intent` or `Phase.motion` and leave position integration to the solver.
-- The system `Physics2D` in `Phase.physics` synchronizes membership and component changes, consumes impulses once, advances equal substeps, then writes pose and velocity back to the ECS. Replacing `Body.Config` rebuilds the native body. Changes after physics reach the solver on the next tick.
-- In `Phase.contacts`, declare `read: { physics: physics.frame }` and inspect `$.resources.physics.contacts`. Each record carries `a`, `b`, `phase`, `sensor` and a zero-based `substep`. Resolve a reference with `world.resolve(a)`. A removed body can be absent by the time its `end` arrives. Records are ordered by substep and entity pair. A persisting pair produces one `stay` per tick. A short overlap can produce both `begin` and `end` in one tick.
+- Spread `Body.parts()` into the `has` of an entity. Pass it a body to give every entity of that kind the same one, or leave it out and pass `body` when you spawn. A scene with such an entity and no `Physics2D` in its `systems` does not compile. Each body has one collider. `Shape.box` takes full dimensions. `Shape.capsule` takes the straight section length and radius. Distances are metres, time is seconds and angles are radians.
+- Set `Body.Velocity` for a dynamic or velocity-controlled kinematic body. Add to `Body.Impulse` for a one-shot linear or angular impulse on a dynamic body. A direct edit to `Body.Pose` teleports the body. Keep player control in the `intent` or `motion` phase and leave position integration to the solver.
+- The system `Physics2D` in the `physics` phase synchronizes membership and component changes, consumes impulses once, advances equal substeps, then writes pose and velocity back to the ECS. Replacing `Body.Config` rebuilds the native body. Changes after physics reach the solver on the next tick.
+- List `Physics2D.Touch` in the `accepts` of a behavior to hear what its own entity touches. The message carries `other`, `phase` and `sensor`.
+- For a rule over all contacts, make a system in the `contacts` phase with `read: { physics: physics.frame }` and go through `physics.contacts`. Each record carries `a`, `b`, `phase`, `sensor` and a zero-based `substep`. A body can be gone by the time its `end` arrives. Check with `has(a)`. Records are ordered by substep and entity pair. A persisting pair produces one `stay` per tick. A short overlap can produce both `begin` and `end` in one tick.
 - List `Physics2D.Contact` in the scene's `accepts` and handle `Contact` in `on` to act on contacts immediately after the solver returns. Emit a message of your own for parents and policies. Leave `Contact` out to read contacts only from the frame.
 
 ## Filtering and queries
 
 Use `Groups.make(membership, filter)` to combine two 16-bit masks. Each collider's filter must accept at least one membership bit of its counterpart. A collider with `sensor: true` reports overlap without physical response.
 
-Read `game.world(Drop)` for the last completed physics step, or `$.resources.physics` inside a system. Before the first tick it has no contacts, and its queries find nothing. Cast directions are normalized. The optional final filter accepts `groups`, `exclude` (an entity reference) and `sensors` (`"include"`, `"exclude"` or `"only"`).
+Read `game.world(Drop)` for the last completed physics step, or read `physics.frame` in a rule. Before the first tick it has no contacts, and its queries find nothing. Cast directions are normalized. The optional final filter accepts `groups`, `exclude` (an entity id) and `sensors` (`"include"`, `"exclude"` or `"only"`).
 
 | Frame method | Result |
 | --- | --- |

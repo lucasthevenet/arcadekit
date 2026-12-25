@@ -27,28 +27,29 @@ Matrix values are immutable column-major tuples. `Mat3` acts on 2D points and `M
 ## Parent transforms
 
 ```ts
-import { Prefab, World } from "arcadekit/ecs"
+import { Entity, World } from "arcadekit"
 import { Spatial2D, Transform2D } from "arcadekit/spatial"
 
 const { Local, Parent, local } = Transform2D
-const Part = Prefab.make("Part", { local: Local })
-const plan = World.define({ components: [Local], relations: [Parent] })
+const Part = Entity.make("Part", { has: { local: Local, parent: Parent } })
+const plan = World.make({ entities: [Part] })
 const view = plan.initial(world => {
-  const ship = world.spawn(Part, { local: local({ x: 10, angle: Math.PI / 2 }) })
-  const light = world.spawn(Part, { local: local({ x: 2 }) })
-  world.relate(light, Parent, ship)
+  const ship = world.spawn(Part, {
+    local: local({ x: 10, angle: Math.PI / 2 }), parent: null
+  })
+  world.spawn(Part, { local: local({ x: 2 }), parent: ship })
 })
 const tree = Transform2D.hierarchy(view)
 const light = tree.entries[1]!.entity
 console.log(Mat3.position(tree.world(light))) // { x: 10, y: 2 }
-const detached = plan.commands(view, world => {
+const detached = plan.edit(view, world => {
   Transform2D.reparent(world, light, undefined, { keepWorld: true })
 })
 ```
 
-Use `Transform2D.world(view, entity)` for a single chain. `hierarchy(view)` resolves each local once and keeps the result independent of later writes. In a system declare `query: Transform2D.query` and `relations: [Transform2D.Parent]`, then call `Transform2D.hierarchy($)`. Every ancestor needs a local component. A stale entity or a missing transform fails the lookup. Use `Transform3D` with `rotation: Quat.identity` for the 3D version.
+Use `Transform2D.world(view, entity)` for a single chain. `hierarchy(view)` resolves each local once and keeps the result independent of later writes. In a system declare `queries: { parts: Transform2D.query }` and call `Transform2D.hierarchy({ rows: queries.parts, targets })`. Every ancestor needs a local transform. An entity that is gone or has none fails the lookup. Use `Transform3D` with `rotation: Quat.identity` for the 3D version.
 
-Packed locals store translation and the columns of the linear transform. Assign `local.x` directly in a writing query. `fromMatrix` accepts affine matrices, including shear and reflections. Removing a parent detaches its children. Reparenting an existing entity preserves the local value by default. With `keepWorld: true`, the new local is computed from the current world matrices and requires an invertible destination. The parent link and local change together at the phase boundary. For other component writes that must take effect alongside structural edits, use `world.set(entity, component, value, { defer: true })`.
+Packed locals store translation and the columns of the linear transform. Assign `local.x` directly in a writing query. `fromMatrix` accepts affine matrices, including shear and reflections. Removing a parent detaches its children. Reparenting an existing entity preserves the local value by default. With `keepWorld: true`, the new local is computed from the current world matrices and requires an invertible destination. The local value changes at once and the link at the end of the phase, so read world transforms in a later phase.
 
 ## Build an index
 
@@ -64,7 +65,7 @@ const closest = index.nearest(Vec2.zero, { maxDistance: 32, exclude: light })
 const contact = index.raycast(Vec2.zero, Vec2.unitX, 20)
 ```
 
-Use `tree.bounds(entity => localBox)` for per-entity boxes and return `undefined` to skip a node. Or supply `{ entity, bounds }` records directly, one per slot. `Bounds2.fromCenter` and `Bounds3.fromCenter` take full dimensions. A point is a zero-size box. The index copies bounds and portable references. Rebuild after a world change or restore and resolve hits with `world.resolve(hit.entity)`. No derived index is stored in checkpoints.
+Use `tree.bounds(entity => localBox)` for per-entity boxes and return `undefined` to skip a node. Or supply `{ entity, bounds }` records directly, one per slot. `Bounds2.fromCenter` and `Bounds3.fromCenter` take full dimensions. A point is a zero-size box. The index copies bounds and ids. Rebuild after a world change or a restore. A hit can be gone by then, so check it with `world.has(hit.entity)`. No derived index is stored in checkpoints.
 
 Both `Spatial2D` and `Spatial3D` offer `grid(entries, { cellSize })` and `bvh(entries)`. A uniform grid is useful for short-range queries over similarly sized objects. Oversized queries and unbounded nearest searches fall back to a scan. A BVH splits boxes by center and prunes distant branches during searches.
 

@@ -15,27 +15,34 @@ Use `Story.simulate` to step the world without a renderer. Drop a crate onto a f
 
 ```ts
 import { Effect, Option } from "effect"
-import { Scene } from "arcadekit"
-import { World } from "arcadekit/ecs"
+import { Entity, Scene } from "arcadekit"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Body, Physics3D, Shape } from "arcadekit/physics/3d"
 import { Story } from "arcadekit/testing"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 
 const physics = Physics3D.define({ substeps: 2 })
-const floor = Body.fixed({ shape: Shape.box(10, 0.5, 10) })
-const crate = Body.dynamic({ shape: Shape.box(1, 1, 1), friction: 0.7, ccd: true })
+const Floor = Entity.make("Floor", {
+  has: Body.parts(Body.fixed({ shape: Shape.box(10, 0.5, 10) }))
+})
+const Crate = Entity.make("Crate", {
+  has: Body.parts(Body.dynamic({
+    shape: Shape.box(1, 1, 1), friction: 0.7, ccd: true
+  }))
+})
 
-const Tumble = Scene.simulation({ name: "Tumble", world: World.define(physics) })
+const Tumble = Scene.simulation({
+  name: "Tumble", entities: [Floor, Crate], systems: [physics]
+})
 const TumbleLogic = Tumble.logic({
   init({ world }) {
-    world.spawn(Body.prefab, Body.at(floor, Vec3.make(0, -0.25, 0)))
-    world.spawn(Body.prefab, Body.at(crate, {
-      x: 0, y: 3, z: 0,
-      rotation: Quat.fromAxisAngle(Vec3.unitY, Math.PI / 4),
-      angular: Vec3.make(0, 0, 1)
-    }))
-    return {}
+    world.spawn(Floor, { pose: { x: 0, y: -0.25, z: 0 } })
+    world.spawn(Crate, {
+      pose: Body.pose(
+        Vec3.make(0, 3, 0), Quat.fromAxisAngle(Vec3.unitY, Math.PI / 4)
+      ),
+      velocity: { angularZ: 1 }
+    })
   }
 })
 
@@ -60,7 +67,7 @@ Set `lengthUnit` to the typical size of a dynamic body in metres (default `1`). 
 
 The packed `Body.Pose` stores `x`, `y`, `z`, `qx`, `qy`, `qz` and `qw` as f32 columns. Use `Body.pose(position, rotation)` to teleport a body and `Body.rotation(pose)` to read a unit quaternion. For a Three.js node pass `position: Vec3.toTuple(pose)` and `quaternion: Quat.toTuple(Body.rotation(pose))`. The solver owns world-space poses. Parent transforms and visual scale do not change a collider.
 
-`Body.at` accepts initial linear velocity as `vx`, `vy`, `vz` and angular velocity as a vector in radians per second. Use `Body.motion(linear, angular)` to set all six columns of `Body.Velocity` or `Body.Impulse`. In a writing query, assign individual columns directly, for example `velocity.z = -2` or `impulse.angularY += 0.5`. Only dynamic bodies accept impulses. The physics phase consumes them once, including when a tick has multiple substeps.
+Angular velocity is in radians per second. Use `Body.motion(linear, angular)` for all six columns of `Body.Velocity` or `Body.Impulse`, in a spawn or in `world.set`. A rule that writes them assigns single columns, for example `velocity.z = -2` or `impulse.angularY += 0.5`. Only dynamic bodies accept impulses. The physics phase consumes them once, including when a tick has multiple substeps.
 
 ## Shapes and contacts
 

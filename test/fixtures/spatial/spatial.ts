@@ -1,6 +1,5 @@
 import { Schema } from "effect"
-import { Input, Message, Scene } from "arcadekit"
-import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
+import { Behavior, Component, Entity, Field, Input, Message, Resource, Scene, System, type World } from "arcadekit"
 import { Bounds2, Mat3, Vec2 } from "arcadekit/math"
 import { Spatial2D, Transform2D } from "arcadekit/spatial"
 
@@ -9,9 +8,6 @@ export const systems = [
   [153, 163, 101], [320, 348, 81], [474, 171, 121], [688, 326, 107], [837, 120, 72]
 ] as const
 const { Local, Parent, local } = Transform2D
-const Orbit = Component.struct("Orbit", { speed: Field.f64(), offset: Field.f64(), radius: Field.f64() })
-const Center = Prefab.make("Center", { local: Local })
-const Satellite = Prefab.make("Satellite", { local: Local, orbit: Orbit })
 const point = Bounds2.point(Vec2.zero)
 
 const radius = Schema.Finite.check(Schema.isBetween({ minimum: 25, maximum: 300 }))
@@ -29,7 +25,7 @@ export const Scanner = Input.actions("Survey", {
 })
 
 const screenPoint = (x: number, y: number) => Vec2.make(size[0] * (1 + x) / 2, size[1] * (1 + y) / 2)
-function orbitAt(orbit: Component.Data<typeof Orbit>, time: number) {
+function orbitAt(orbit: Pick<Component.Data<typeof Orbit>, "offset" | "speed" | "radius">, time: number) {
   const angle = orbit.offset + time * orbit.speed
   return local({ ...Vec2.scale(Vec2.fromAngle(angle), orbit.radius), angle })
 }
@@ -38,21 +34,21 @@ function orbitAt(orbit: Component.Data<typeof Orbit>, time: number) {
 const Clock = Resource.make("Clock", Schema.Struct({ elapsed: Schema.Int, paused: Schema.Boolean }), () => ({
   elapsed: 0, paused: false
 }))
-const Revolve = System.define("Revolve", {
-  phase: Phase.motion, query: Query.make({ read: { orbit: Orbit }, write: { at: Local } }), write: { clock: Clock }
-}).make(({ rows, resources, dt }) => {
-  if (resources.clock.paused) return
-  const elapsed = resources.clock.elapsed + 1
-  resources.clock = { elapsed, paused: false }
-  rows.forEach(({ orbit, at }) => { Object.assign(at, orbitAt(orbit, elapsed * dt)) })
+const Pass = System.make("Pass", {
+  phase: "intent", write: { clock: Clock },
+  step: $ => { if (!$.clock.paused) $.clock = { ...$.clock, elapsed: $.clock.elapsed + 1 } }
 })
-
-const space = World.define({
-  components: [Local, Orbit], relations: [Parent], resources: [Clock], systems: [Revolve]
+/** Goes round what its transform hangs from. */
+const Orbit = Behavior.make("Orbit", {
+  state: { speed: Field.f64(), offset: Field.f64(), radius: Field.f64() },
+  read: { clock: Clock }, write: { at: Local }, phase: "motion",
+  step: ({ state, clock, at, dt }) => { Object.assign(at, orbitAt(state, clock.elapsed * dt)) }
 })
+const Center = Entity.make("Center", { has: { local: Local, parent: Parent } })
+const Satellite = Entity.make("Satellite", { has: { local: Local, parent: Parent, orbit: Orbit } })
 
 export const Survey = Scene.simulation({
-  name: "OrbitSurvey", world: space, input: Scanner, emits: [Changed, Selected],
+  name: "OrbitSurvey", entities: [Center, Satellite], systems: [Pass], input: Scanner, emits: [Changed, Selected],
   model: Schema.Struct({
     ...config, cursor: Vec2.schema, hits: Schema.Array(Schema.Int), closest: Schema.Int, distance: Schema.Finite
   })
@@ -60,15 +56,13 @@ export const Survey = Scene.simulation({
 export const SurveyLogic = Survey.logic({
   init({ world }) {
     for (const [x, y, radius] of systems) {
-      const center = world.spawn(Center, { local: local({ x, y }) })
+      const center = world.spawn(Center, { local: local({ x, y }), parent: null })
       for (let i = 0; i < 8; i++) {
         const orbit = { radius: radius * (i < 3 ? 0.54 : 1), speed: i < 3 ? 0.48 : -0.24, offset: i * 2.4 }
-        const satellite = world.spawn(Satellite, { local: orbitAt(orbit, 0), orbit })
-        world.relate(satellite, Parent, center)
+        const satellite = world.spawn(Satellite, { local: orbitAt(orbit, 0), orbit, parent: center })
         if (i % 2 === 0) {
           const path = { radius: 16, speed: 1.6, offset: i }
-          const moon = world.spawn(Satellite, { local: orbitAt(path, 0), orbit: path })
-          world.relate(moon, Parent, satellite)
+          world.spawn(Satellite, { local: orbitAt(path, 0), orbit: path, parent: satellite })
         }
       }
     }
@@ -97,7 +91,7 @@ export const SurveyLogic = Survey.logic({
   }
 })
 
-export function positions(world: ReturnType<typeof space.initial>) {
+export function positions(world: World.View<typeof Orbit | typeof Local | typeof Parent>) {
   return Transform2D.hierarchy(world).entries.filter(({ entity }) => world.has(entity, Orbit)).map(({ entity, matrix }) =>
     ({ id: entity.index, at: Mat3.position(matrix), moon: world.has(world.targets(entity, Parent)[0]!, Orbit) }))
 }

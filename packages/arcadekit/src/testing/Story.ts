@@ -1,12 +1,17 @@
 import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
+import * as Entity from "../ecs/Entity.js"
+import type { Holding } from "../ecs/internal/facts.js"
+import type * as System from "../ecs/System.js"
+import type * as World from "../ecs/World.js"
+import type { Needs as Services } from "../internal/world.js"
 import type * as Scene from "../Scene.js"
 import type * as Player from "../Player.js"
 import type { Action, Axis, Button, ButtonSource, Pressable, Value, Values } from "../input/actions.js"
 import { type Frame, type Press, raise } from "../input/frame.js"
 import { isWheel, sampled } from "../internal/input.js"
-import { compiledOf, recordOf } from "../internal/kernel/contract.js"
+import { compiledOf, kernelWorld, recordOf } from "../internal/kernel/contract.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
 import { program } from "../internal/kernel/program.js"
 import {
@@ -115,11 +120,16 @@ export function stub<S extends Scene.Shape>(
   return { name: contract.name, "~arcadekit/Stub": { children, log } }
 }
 
-function open(
-  logic: unknown, services: Context.Context<never>, settings: Settings, stubs: readonly Stub<string>[]
-): Story {
+function open(logic: unknown, services: Context.Context<never>, settings: Settings, stubs: readonly Stub<string>[]) {
   const record = recordOf(logic)
   if (record === undefined) throw new TypeError("Expected the logic of a Scene.simulation")
+  return started(record, services, settings, stubs).story
+}
+
+/** `say` puts a message of the authority in the next tick. */
+function started(
+  record: Record_, services: Context.Context<never>, settings: Settings, stubs: readonly Stub<string>[]
+): { readonly story: Story; readonly say: (note: Note) => void } {
   const placement = settings as { readonly key?: unknown; readonly props?: Model }
   const under = stubs.flatMap(entry => entry["~arcadekit/Stub"].children)
   const alone: Record_ = {
@@ -156,8 +166,9 @@ function open(
       messages: slot === 0 ? notes as unknown as Frame["messages"] : []
     }, ...pressed.get(player) ?? [])
   const pathOf = (scene: Scene.AnyContract, key: string | undefined) => nodeAt(state, scene.name, key)?.path
+  const say = (note: Note) => { notes = [...notes, note] }
 
-  return {
+  const story: Story = {
     get state() { return state },
     get emitted() { return emitted },
     get recording() { return recording },
@@ -218,7 +229,7 @@ function open(
     submit(scene, message, ...key) {
       const { key: at, message: { _tag: tag }, body } = Policy.submit(scene, message, ...key)
       const to = pathOf(scene, at)
-      if (to !== undefined) notes = [...notes, { to, tag, body }]
+      if (to !== undefined) say({ to, tag, body })
     },
     roster(next) {
       members = next
@@ -236,6 +247,7 @@ function open(
       before = state
     }
   }
+  return { story, say }
 }
 
 /**
@@ -273,6 +285,76 @@ export function simulate<S extends Scene.Shape, U, B, R>(
 ): Effect.Effect<Story, never, Scene.ServicesOf<Scene.Logic<S, U, B, R>>> {
   return Effect.map(Effect.context<Scene.ServicesOf<Scene.Logic<S, U, B, R>>>(), services =>
     open(logic, services, (options ?? {}) as Settings, []))
+}
+
+/** One entity in a scene of its own, for a test of what it does. */
+export interface Alone<D extends Entity.Any> extends Omit<Story, "submit" | "model" | "world"> {
+  readonly id: Entity.Id
+  /** What it has now, by the names of its definition. `undefined` once it is gone. */
+  readonly now: () => World.Snapshot<D> | undefined
+  /** Tell it something in the next tick, without running that. */
+  readonly send: (message: { readonly _tag: string }) => void
+  /** The whole world, for what it spawned. */
+  readonly world: () => World.View<WorldOf<D>>
+}
+type WorldOf<D> = Holding<D>
+type AloneOptions<S> = Settings & { readonly systems?: S }
+
+/** The name under which a story hands its entity a message. */
+const Told = "Story.Told"
+
+/**
+ * Run one entity alone, with whatever its definition leads to. This is how a behavior is tested: in the smallest entity
+ * that has it.
+ *
+ * What the entity tells its scene stands in `emitted`. Give the systems it cannot do without, such as the physics.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Behavior, Component, Entity, Field } from "arcadekit"
+ * import { Story } from "arcadekit/testing"
+ *
+ * const Position = Component.make("Position", { x: Field.f32(0) })
+ * const Run = Behavior.make("Run", {
+ *   write: { at: Position },
+ *   step: ({ at, dt }) => { at.x += dt }
+ * })
+ *
+ * export const test = Effect.gen(function*() {
+ *   const runner = yield* Story.entity(Entity.make("Runner", { has: { at: Position, run: Run } }))
+ *   runner.tick(60)
+ *   return runner.now()?.at.x === 1
+ * })
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.4
+ */
+export function entity<D extends Entity.Any, const S extends readonly System.Any[] = readonly []>(
+  kind: D, ...[props, options = {}]: {} extends Entity.Props<D>
+    ? [props?: Entity.Props<D>, options?: AloneOptions<S>] : [props: Entity.Props<D>, options?: AloneOptions<S>]
+): Effect.Effect<Alone<D>, never, Services<World.View<WorldOf<D> | Holding<S[number]>>>> {
+  type Services_ = Services<World.View<WorldOf<D> | Holding<S[number]>>>
+  return Effect.map(Effect.context<Services_>(), services => {
+    const { systems = [], ...settings } = options as AloneOptions<readonly System.Any[]>
+    const alone = kernelWorld({ entities: [kind], systems })
+    let id: Entity.Id | undefined
+    const { story, say } = started({
+      name: "Alone", ...alone, authorized: [Told],
+      update: { [Told]: $ => $.write((world: World.Writer<any>) => world.send(id!, $.body as never)) },
+      init: ({ world }) => {
+        id = (world as World.Writer<any>).spawn(kind, ...[props] as never)
+        return {}
+      }
+    }, services, settings, [])
+    const world = () => nodeAt(story.state, "Alone", undefined)!.world as World.View<any>
+    return Object.assign(story, {
+      id: id!, world,
+      now: () => world().rows(kind).find(({ entity }: { readonly entity: Entity.Id }) => Entity.same(entity, id!)),
+      send: (message: { readonly _tag: string }) => say({ to: "Alone", tag: Told, body: message as never })
+    }) as unknown as Alone<D>
+  })
 }
 
 /** Virtual devices over a whole local tree. Every method is an Effect, because a local handler may start one. */

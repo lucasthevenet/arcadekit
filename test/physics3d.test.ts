@@ -1,26 +1,25 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
-import { Input, Player, Scene, Session } from "arcadekit"
-import { Entity, Phase, Query, System, World } from "arcadekit/ecs"
+import { Behavior, Entity, Input, Player, Query, Scene, Session, System, World } from "arcadekit"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Body, Groups, Physics3D, Shape } from "arcadekit/physics/3d"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Story } from "arcadekit/testing"
+import { at3, Block3 } from "./fixtures/bodies.ts"
 import { count, DominoRun, DominoRunLogic, Tabletop, tiles } from "./fixtures/dominoes/dominoes.ts"
 
 const zero = { gravity: Vec3.zero }
-const inspect = Query.make({ read: Body.parts })
+const inspect = Query.make({ read: Body.parts() })
 const close = (a: number, b: number, tolerance = 0.0001) => assert.ok(Math.abs(a - b) < tolerance, `${a} != ${b}`)
 
-function arena(physics: Physics3D.Definition, ...items: ReturnType<typeof Body.at>[]) {
-  const Studio = Scene.simulation({ name: "Studio", world: World.define(physics) })
+function arena(physics: Physics3D.Definition, ...items: ReturnType<typeof at3>[]) {
+  const Studio = Scene.simulation({ name: "Studio", entities: [Block3], systems: [physics] })
   return {
     Studio,
     StudioLogic: Studio.logic({
       init({ world }) {
-        for (const item of items) world.spawn(Body.prefab, item)
-        return {}
+        for (const item of items) world.spawn(Block3, item)
       }
     })
   }
@@ -30,7 +29,7 @@ it.effect("a 3D sensor lets a sphere through, the floor supports it and contacts
   Effect.gen(function*() {
     const physics = Physics3D.define({ substeps: 2 })
     const Studio = Scene.simulation({
-      name: "Studio", world: World.define(physics), accepts: [Physics3D.Contact],
+      name: "Studio", entities: [Block3], systems: [physics], accepts: [Physics3D.Contact],
       model: Schema.Struct({ hits: Schema.Int })
     })
     const StudioLogic = Studio.logic({
@@ -38,9 +37,9 @@ it.effect("a 3D sensor lets a sphere through, the floor supports it and contacts
         const floor = Body.fixed({ shape: Shape.box(5, 1, 5) })
         const gate = Body.fixed({ shape: Shape.cylinder(0.2, 1), sensor: true })
         const ball = Body.dynamic({ shape: Shape.sphere(0.25), ccd: true })
-        world.spawn(Body.prefab, Body.at(floor, Vec3.make(0, -0.5, 0)))
-        world.spawn(Body.prefab, Body.at(gate, Vec3.make(0, 2.5, 0)))
-        world.spawn(Body.prefab, Body.at(ball, Vec3.make(0, 5, 0.3)))
+        world.spawn(Block3, at3(floor, Vec3.make(0, -0.5, 0)))
+        world.spawn(Block3, at3(gate, Vec3.make(0, 2.5, 0)))
+        world.spawn(Block3, at3(ball, Vec3.make(0, 5, 0.3)))
         return { hits: 0 }
       },
       on: { Contact: ($, e) => ({ hits: $.model.hits + Number(e.phase === "begin") }) }
@@ -89,8 +88,8 @@ it.effect("3D rays, shape casts, rotated overlaps and points use the requested s
     const solid = Body.fixed({ shape: Shape.box(2, 2, 2), groups: Groups.make(1) })
     const sensor = Body.fixed({ shape: Shape.sphere(0.5), sensor: true, groups: Groups.make(2) })
     const { Studio, StudioLogic } = arena(physics,
-      Body.at(solid, Vec3.make(0, 0, 4)), Body.at(sensor, Vec3.make(0, 0, 1)),
-      Body.at(Body.kinematic({ shape: Shape.capsule(1, 0.2) }), { x: 0, y: 5, z: 0, vz: 60 })
+      at3(solid, Vec3.make(0, 0, 4)), at3(sensor, Vec3.make(0, 0, 1)),
+      at3(Body.kinematic({ shape: Shape.capsule(1, 0.2) }), { x: 0, y: 5, z: 0, vz: 60 })
     )
     const story = yield* Story.simulate(StudioLogic)
     assert.deepEqual(story.world(Studio)!.resource(physics.frame).point(Vec3.unitZ), [])
@@ -121,7 +120,7 @@ it.effect("3D rays, shape casts, rotated overlaps and points use the requested s
     assert.deepEqual(frame.overlap(rod, Body.pose(Vec3.zero, rotation), { sensors: "only" }), [front.entity])
     const spot = Vec3.make(0, 5, 1)
     const saved = story.checkpoint()
-    const expected = [Entity.ref(world.rows(inspect)[2]!.entity)]
+    const expected = [world.rows(inspect)[2]!.entity]
     story.tick()
     assert.deepEqual(story.world(Studio)!.resource(physics.frame).point(spot), [])
     assert.deepEqual(frame.point(spot), expected)
@@ -143,12 +142,12 @@ it.effect("compound parts keep their local offsets, rotations and a single ECS i
       { shape: Shape.box(3, 0.25, 0.25), position: Vec3.make(2, 0, 0), rotation: Quat.fromAxisAngle(Vec3.unitZ, Math.PI / 2) },
       { shape: Shape.cone(2, 1), position: Vec3.make(-2, 0, 0) }
     ])
-    const { Studio, StudioLogic } = arena(physics, Body.at(Body.fixed({ shape }), {
+    const { Studio, StudioLogic } = arena(physics, at3(Body.fixed({ shape }), {
       ...Vec3.zero, rotation: Quat.fromAxisAngle(Vec3.unitY, Math.PI / 2)
     }))
     const story = yield* Story.simulate(StudioLogic)
     story.tick()
-    const expected = [Entity.ref(story.world(Studio)!.rows(inspect)[0]!.entity)]
+    const expected = [story.world(Studio)!.rows(inspect)[0]!.entity]
     const restored = yield* Story.simulate(StudioLogic)
     restored.restore(story.checkpoint())
     for (const s of [story, restored]) {
@@ -168,10 +167,10 @@ it.effect("collision masks are mutual and a fast kinematic sensor crossing retai
   Effect.gen(function*() {
     const physics = Physics3D.define({ ...zero, substeps: 8 })
     const gate = Body.fixed({ shape: Shape.box(5, 5, 0.4), sensor: true, groups: Groups.make(1, 2) })
-    const pass = (member: number, filter: number) => Body.at(Body.kinematic({
+    const pass = (member: number, filter: number) => at3(Body.kinematic({
       shape: Shape.sphere(0.25), groups: Groups.make(member, filter)
     }), { x: 0, y: 0, z: -2, vz: 240 })
-    const { Studio, StudioLogic } = arena(physics, Body.at(gate, Vec3.zero), pass(2, 1), pass(4, 1), pass(2, 4))
+    const { Studio, StudioLogic } = arena(physics, at3(gate, Vec3.zero), pass(2, 1), pass(4, 1), pass(2, 4))
     const story = yield* Story.simulate(StudioLogic)
     story.tick()
     assert.deepEqual(story.emitted, [])
@@ -186,10 +185,9 @@ it.effect("direct edits, angular velocity and linear and torque impulses cross t
   Effect.gen(function*() {
     const physics = Physics3D.define(zero)
     const turn = Quat.fromAxisAngle(Vec3.unitZ, Math.PI / 2)
-    const move = System.define("Move", {
-      phase: Phase.motion, query: Query.make({ write: { p: Body.Pose, v: Body.Velocity, i: Body.Impulse } })
-    }).make(({ tick, rows }) => {
-      rows.forEach(({ p, v, i }) => {
+    const Move = Behavior.make("Move", {
+      write: { p: Body.Pose, v: Body.Velocity, i: Body.Impulse }, phase: "motion",
+      step: ({ tick, p, v, i }) => {
         if (tick === 1) {
           v.z = 1
           i.z = 2
@@ -202,14 +200,13 @@ it.effect("direct edits, angular velocity and linear and torque impulses cross t
           p.qw = turn.w
           v.z = v.angularY = 0
         }
-      })
+      }
     })
-    const world = World.define({ ...physics, systems: [...physics.systems, move] })
-    const Studio = Scene.simulation({ name: "Studio", world })
+    const Mover = Entity.make("Mover", { has: { ...Body.parts(), move: Move } })
+    const Studio = Scene.simulation({ name: "Studio", entities: [Mover], systems: [physics] })
     const StudioLogic = Studio.logic({
       init({ world }) {
-        world.spawn(Body.prefab, Body.at(Body.dynamic({ shape: Shape.box(1, 1, 1) }), Vec3.zero))
-        return {}
+        world.spawn(Mover, at3(Body.dynamic({ shape: Shape.box(1, 1, 1) }), Vec3.zero))
       }
     })
     const story = yield* Story.simulate(StudioLogic)
@@ -232,23 +229,21 @@ it.effect("direct edits, angular velocity and linear and torque impulses cross t
 it.effect("3D body changes and recycled entity slots end old contacts before starting new ones", () =>
   Effect.gen(function*() {
     const physics = Physics3D.define(zero)
-    const ball = Body.at(Body.dynamic({ shape: Shape.sphere(0.3) }), Vec3.zero)
+    const ball = at3(Body.dynamic({ shape: Shape.sphere(0.3) }), Vec3.zero)
     const seen: [number, string, number][] = []
-    const read = System.define("Read", { phase: Phase.contacts, read: { frame: physics.frame } })
-      .make(({ resources, tick }) => {
-        for (const e of resources.frame.contacts) seen.push([tick, e.phase, e.b.generation])
-      })
-    const world = World.define({ ...physics, systems: [read, ...physics.systems] })
-    const Studio = Scene.simulation({ name: "Studio", world })
+    const Read = System.make("Read", {
+      phase: "contacts", read: { frame: physics.frame },
+      step: ({ frame, tick }) => { for (const e of frame.contacts) seen.push([tick, e.phase, e.b.generation]) }
+    })
+    const Studio = Scene.simulation({ name: "Studio", entities: [Block3], systems: [Read, physics] })
     const StudioLogic = Studio.logic({
       init({ world }) {
-        world.spawn(Body.prefab, Body.at(Body.fixed({ shape: Shape.box(3, 3, 3), sensor: true }), Vec3.zero))
-        world.spawn(Body.prefab, ball)
-        return {}
+        world.spawn(Block3, at3(Body.fixed({ shape: Shape.box(3, 3, 3), sensor: true }), Vec3.zero))
+        world.spawn(Block3, ball)
       },
       step($) {
         if ($.tick === 1) return $.write(world => void world.despawn(world.rows(inspect)[1]!.entity))
-        if ($.tick === 2) return $.write(world => void world.spawn(Body.prefab, ball))
+        if ($.tick === 2) return $.write(world => void world.spawn(Block3, ball))
         if ($.tick === 3) {
           return $.write(world => {
             world.set(world.rows(inspect)[1]!.entity, Body.Config, Body.dynamic({ shape: Shape.box(1, 1, 1) }))
@@ -275,29 +270,22 @@ it.effect("bad rotations, illegal impulses and a later system failure leave the 
       Broken: Input.button([Input.key("KeyB")]),
       Fail: Input.button([Input.key("KeyF")])
     })
-    const edit = System.define("Edit", {
-      phase: Phase.intent, actions: { Spin: Keys.Spin, Broken: Keys.Broken },
-      query: Query.make({ write: { p: Body.Pose, i: Body.Impulse } })
-    }).make(({ seats, rows }) => {
-      const spin = seats.some(seat => seat.input.Spin)
-      const broken = seats.some(seat => seat.input.Broken)
-      rows.forEach(({ p, i }) => {
-        if (spin) i.angularZ = 1
-        if (broken) p.qw = 0
+    const Edit = System.make("Edit", {
+      phase: "intent", input: { Spin: Keys.Spin, Broken: Keys.Broken },
+      queries: { bodies: { write: { p: Body.Pose, i: Body.Impulse } } },
+      step: ({ input, queries }) => queries.bodies.forEach(({ p, i }) => {
+        if (input.Spin) i.angularZ = 1
+        if (input.Broken) p.qw = 0
       })
     })
-    const fail = System.define("Fail", { phase: Phase.cleanup, actions: { Fail: Keys.Fail } }).make(({ seats }) => {
-      if (seats.some(seat => seat.input.Fail)) throw new Error("After physics")
+    const Fail = System.make("Fail", {
+      phase: "cleanup", input: { Fail: Keys.Fail }, step: ({ input }) => { if (input.Fail) throw new Error("After physics") }
     })
-    const world = World.define({ ...physics, systems: [edit, ...physics.systems, fail] })
-    const Studio = Scene.simulation({
-      name: "Studio", world, input: { Spin: Keys.Spin, Broken: Keys.Broken, Fail: Keys.Fail }
-    })
+    const Studio = Scene.simulation({ name: "Studio", entities: [Block3], systems: [Edit, physics, Fail] })
     const StudioLogic = Studio.logic({
       init({ world }) {
-        world.spawn(Body.prefab, Body.at(Body.fixed({ shape: Shape.sphere(0.5) }), Vec3.zero))
-        world.spawn(Body.prefab, Body.at(Body.dynamic({ shape: Shape.box(1, 1, 1) }), Vec3.make(0, 3, 0)))
-        return {}
+        world.spawn(Block3, at3(Body.fixed({ shape: Shape.sphere(0.5) }), Vec3.zero))
+        world.spawn(Block3, at3(Body.dynamic({ shape: Shape.box(1, 1, 1) }), Vec3.make(0, 3, 0)))
       }
     })
     const start = yield* Story.simulate(StudioLogic)
@@ -320,7 +308,7 @@ it.effect("bad rotations, illegal impulses and a later system failure leave the 
   }).pipe(Effect.provide(Rapier3D.layer)))
 
 it.effect("corrupt, foreign and incompatible 3D snapshots are rejected and closed engines free native state", () => Effect.gen(function*() {
-  const ball = Body.at(Body.dynamic({ shape: Shape.sphere(0.5) }), { ...Vec3.zero, angular: Vec3.unitY })
+  const ball = at3(Body.dynamic({ shape: Shape.sphere(0.5) }), { ...Vec3.zero, angular: Vec3.unitY })
   const physics = Physics3D.define()
   const { Studio, StudioLogic } = arena(physics, ball)
   const { frame, story, save } = yield* Effect.gen(function*() {
@@ -340,7 +328,7 @@ it.effect("corrupt, foreign and incompatible 3D snapshots are rejected and close
       const strange = yield* Story.simulate(arena(settings, ball).StudioLogic)
       assert.throws(() => strange.restore(save), Session.InvalidCheckpoint)
     }
-    assert.throws(() => World.define(other).initial(w => w.setResource(other.frame, frame)))
+    assert.throws(() => World.make({ systems: [other] }).initial(w => w.setResource(other.frame, frame)))
     return { frame, story, save }
   }).pipe(Effect.provide(Rapier3D.layer))
   assert.throws(() => frame.point(Vec3.zero), /scope has closed/)
@@ -350,7 +338,7 @@ it.effect("corrupt, foreign and incompatible 3D snapshots are rejected and close
 
 it.effect("a 3D world that has not ticked needs no solver, and a save carries on under another layer", () =>
   Effect.gen(function*() {
-    const spin = Body.at(Body.dynamic({ shape: Shape.box(1, 2, 3) }), { ...Vec3.zero, angular: Vec3.unitY })
+    const spin = at3(Body.dynamic({ shape: Shape.box(1, 2, 3) }), { ...Vec3.zero, angular: Vec3.unitY })
     const physics = Physics3D.define({ lengthUnit: 0.5 })
     const { Studio, StudioLogic } = arena(physics, spin)
     // What a caller without types can do. The cast is the mistake under test.

@@ -9,7 +9,12 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
 import type * as Command from "../../commands/Command.js"
-import type { Seated } from "../../ecs/System.js"
+import type * as Entity from "../../ecs/Entity.js"
+import type { Emits, Holding, NameOf as NameOfRule, NamesIn, Needs } from "../../ecs/internal/facts.js"
+import type * as System from "../../ecs/System.js"
+import type { Builder, View, Writer } from "../../ecs/World.js"
+import type { build } from "../../ecs/internal/build.js"
+import { Build } from "../../ecs/internal/spec.js"
 import {
   type Action, type Buttons, type Captures, type Choices, type DataOf, type Group, type Pressable, type Values
 } from "../../input/actions.js"
@@ -48,11 +53,23 @@ export interface Options {
   /** The actions nothing outside this scene's subtree receives while it exists. A modal is a scene that captures. */
   readonly captures?: Captures
   /**
-   * An ECS world of this scene alone. It is saved, rolled back, replayed and fingerprinted with the node, and no
-   * other scene can read it: `shares` projects the model and the props only.
+   * The kinds of entity this scene has, with everything their definitions lead to. Entities are saved, rolled back,
+   * replayed and fingerprinted with the scene. No other scene can read them: `shares` projects the model and the props.
    */
-  readonly world?: World.Plan
+  readonly entities?: readonly Entity.Any[]
+  /** Rules about several entities at once, and the physics. A rule of one entity comes with that entity. */
+  readonly systems?: readonly System.Any[]
+  /**
+   * Raise it when a saved entity means something else than before. A checkpoint of another version is refused. New and
+   * renamed parts are noticed without it.
+   */
+  readonly version?: number
 }
+
+type Listed<O, K extends string> = O extends { readonly [P in K]: readonly (infer D)[] } ? D : never
+/** Everything the world of a scene holds. `never` for a scene without entities. */
+type Held<O> = Holding<Listed<O, "entities">> | Holding<Listed<O, "systems">>
+type Peopled<O, Yes> = [Listed<O, "entities"> | Listed<O, "systems">] extends [never] ? undefined : Yes
 
 type Decoded<O, K extends string, Otherwise> =
   O extends { readonly [P in K]: Schema.Constraint } ? O[K]["Type"] : Otherwise
@@ -75,10 +92,12 @@ export interface Shape {
   readonly emits: unknown
   readonly input: unknown
   readonly shares: unknown
-  /** What this scene's ECS world looks like to a reader, and `undefined` when it declared none. */
+  /** What a reader finds in the world of this scene, and `undefined` when it has no entities. */
   readonly world: unknown
   /** The same world to a writer. */
   readonly writer: unknown
+  /** The same world while `init` fills it. */
+  readonly builder: unknown
 }
 
 export interface ShapeOf<T extends Tier, O extends Options, V> {
@@ -92,8 +111,9 @@ export interface ShapeOf<T extends Tier, O extends Options, V> {
   readonly emits: Emitted<O>
   readonly input: Inputs<O>
   readonly shares: V
-  readonly world: O extends { readonly world: World.Plan<infer R, unknown> } ? R : undefined
-  readonly writer: O extends { readonly world: World.Plan<unknown, infer W> } ? W : undefined
+  readonly world: Peopled<O, View<Held<O>>>
+  readonly writer: Peopled<O, Writer<Held<O>>>
+  readonly builder: Peopled<O, Builder<Held<O>>>
 }
 
 type Published<O extends Options> = {
@@ -103,7 +123,7 @@ type Published<O extends Options> = {
 
 /** What an invariant judges: the whole of one node, its world included, which no other scene can see. */
 type Judged<O extends Options> = Published<O>
-  & (O extends { readonly world: World.Plan<infer W, unknown> } ? { readonly world: W } : unknown)
+  & (Peopled<O, true> extends true ? { readonly world: View<Held<O>> } : unknown)
 
 /**
  * Rules that hold in every commit, by name. One that answers false stops the tick with `InvariantViolation` and the
@@ -375,9 +395,9 @@ interface Effectful<S extends Shape, U, R> {
   readonly press: (input: Pressable) => Step<S, U, R>
 }
 
-/** Only a scene that declares a world can edit one. The edit runs once this transition is the one the handler keeps. */
+/** Only a scene with entities can change them. The edit runs once this transition is the one the handler keeps. */
 interface Writing<S extends Shape, U, R> {
-  readonly write: (change: (world: S["writer"]) => undefined) => Step<S, U, R>
+  readonly write: (change: (world: S["writer"]) => undefined | void) => Step<S, U, R>
 }
 
 interface Common<S extends Shape> {
@@ -396,7 +416,7 @@ interface Saving {
 }
 
 interface Worlded<S extends Shape> {
-  /** This scene's ECS world, with the edits every handler of this tick has already made. */
+  /** The entities of this scene, with what every rule and handler of this tick has already done. */
   readonly world: S["world"]
 }
 
@@ -410,7 +430,7 @@ interface Own<S extends Shape> extends Common<S> {
    * Every member of the roster in slot order, with what `input` holds for that member alone. In a local scene the
    * members are the seats of this machine.
    */
-  readonly seats: readonly Seated<Values<S["input"]>>[]
+  readonly seats: readonly System.Seated<Values<S["input"]>>[]
 }
 
 /** `$`: read-only state plus the transitions. Returning `$` itself keeps the model. */
@@ -483,13 +503,23 @@ interface Scheduling<S extends Shape> {
   readonly after: (key: string, ticks: number, message: S["accepts"]) => void
 }
 
+/** Spawn from here. Only `init` has the writer itself, because there is nothing to read yet. */
+interface Peopling<S extends Shape> {
+  /** The world of this scene, still empty. */
+  readonly world: S["builder"]
+}
+
 /** `init` fills the world from nothing, so it is the one handler that sees the writer and reads no other scene. */
 type Init<S extends Shape> = (
   $:
     & Common<S>
+    & {
+      /** Members of the session's roster in slot order. Seats, numbered from "0", outside a session. */
+      readonly players: readonly PlayerId[]
+    }
     & ([S["accepts"]] extends [never] ? unknown : Scheduling<S>)
-    & ([S["writer"]] extends [undefined] ? unknown : { readonly world: S["writer"] })
-) => S["model"]
+    & ([S["writer"]] extends [undefined] ? unknown : Peopling<S>)
+) => {} extends S["model"] ? S["model"] | void : S["model"]
 
 export type Program<S extends Shape, U> = Behavior<S, U>
   & ({} extends S["model"] ? { readonly init?: Init<S> } : { readonly init: Init<S> })
@@ -591,6 +621,8 @@ export interface Compiled {
   readonly accepts: Readonly<Record<string, Message.Any>>
   /** Tags of the messages this scene emits. */
   readonly emits: ReadonlySet<string>
+  /** The entities of the scene and their rules, worked out once. */
+  readonly world?: World.Plan
 }
 
 const Held = Symbol.for("arcadekit/Scene/Contract")
@@ -734,7 +766,7 @@ class Handled extends Facade {
   readonly #turn: Turn
   readonly #ids: Compiled["ids"]
   #input: Readonly<Record<string, unknown>> | undefined
-  #seats: readonly Seated<Readonly<Record<string, unknown>>>[] | undefined
+  #seats: readonly System.Seated<Readonly<Record<string, unknown>>>[] | undefined
   constructor(turn: Turn, compiled: Compiled) {
     super(turn, compiled)
     this.#turn = turn
@@ -869,21 +901,29 @@ function held(name: string): Record_ {
   return made
 }
 
+/** The input of a node. An entity hears its player through the scene it is in, so routing sees the actions of both. */
+function routed(own: readonly Action[], world: World.Plan | undefined): Pick<Record_, "input" | "choices" | "world"> {
+  const actions = [...own, ...world?.["~arcadekit/World"].wants.actions ?? []]
+  const choices = Object.fromEntries(actions.flatMap(({ id, control }) =>
+    control._tag === "Choice" ? [[id, Schema.decodeUnknownSync(control.schema)] as const] : []))
+  return {
+    ...(actions.length > 0 && { input: [...new Set(actions.map(action => action.id))] }),
+    ...(Object.keys(choices).length > 0 && { choices: Object.freeze(choices) }),
+    ...(world && { world })
+  }
+}
+
+/** The part of a node that comes from its entities, for a story that has nothing else. */
+export const kernelWorld = (members: Pick<Options, "entities" | "systems">) =>
+  routed([], worldOf({ name: "Alone", ...members }))
+
 function compile(compiled: Compiled, program: Program_): Record_ {
   const options = compiled.options as Options & Pick<Record_, "shares" | "invariants">
   const uses = program.uses?.map(nameOf)
   const captures = capturedIds(options.captures)
   const authorized = options.accepts?.filter(message => message.source === "authority").map(message => message.tag)
   const decode = decoderOf(options.accepts)
-  const input = Object.values(compiled.ids).map(action => action.id)
-  const choices = Object.fromEntries(Object.values(compiled.ids).flatMap(({ id, control }) =>
-    control._tag === "Choice" ? [[id, Schema.decodeUnknownSync(control.schema)] as const] : []))
-  // A world's systems may read only the actions the scene lists, and may send and emit only what it declares.
-  const systemInput = options.world?.["~arcadekit/World"].scene({
-    actions: input,
-    accepts: Object.keys(compiled.accepts),
-    emits: [...compiled.emits]
-  })
+  const { world } = compiled
   // The kernel keeps a table per source: what the scene was sent, what players did, what other scenes emitted.
   const update: Record<string, ReturnType<typeof wrapped>> = {}
   const press: Record<string, ReturnType<typeof wrapped>> = {}
@@ -900,21 +940,21 @@ function compile(compiled: Compiled, program: Program_): Record_ {
     ...(compiled.owned && { owned: true as const }),
     ...(program.owner && { owner: program.owner }),
     ...(uses && uses.length > 0 && { uses }),
-    ...(input.length > 0 && { input }),
+    ...routed(Object.values(compiled.ids), world),
     ...(captures !== undefined && { captures }),
-    ...(some(choices) && { choices: Object.freeze(choices) }),
     ...(authorized && authorized.length > 0 && { authorized }),
     ...(decode && { decode }),
     ...(options.shares && { shares: options.shares }),
     ...(options.invariants && { invariants: options.invariants }),
-    ...(options.world && { world: options.world }),
-    ...(systemInput && systemInput.length > 0 && { systemInput }),
     ...(program.init && {
       init: ($: Pick<Turn, "key" | "props" | "random" | "world"> & {
         readonly after: (key: string, ticks: number, tag: string, body?: unknown) => void
+        readonly roster: readonly string[]
       }) => {
+        const { roster, ...given } = $
         const model = (program.init as (a: unknown) => unknown)({
-          ...$,
+          ...given,
+          players: roster,
           key: $.key ?? undefined,
           after(key: string, ticks: number, message: { readonly _tag: string }) {
             scheduled(compiled, message)
@@ -984,15 +1024,29 @@ const unique = (scene: string, declared: readonly { readonly tag: string }[] | u
   return tags
 }
 
-const allowed = ["name", "key", "props", "model", "accepts", "emits", "input", "captures", "shares", "world", "invariants"]
+/** The engine comes with the entities, so a game without any does not load it. */
+function worldOf({ name, entities = [], systems = [], version }: Options): World.Plan | undefined {
+  const [one] = [...entities, ...systems] as readonly unknown[] as readonly { readonly [Build]?: typeof build }[]
+  if (one === undefined) {
+    if (version !== undefined) throw new TypeError(`${name} has a version and no entities to save`)
+    return undefined
+  }
+  if (!one[Build]) throw new TypeError("List what Entity.make returned in entities, and what System.make returned in systems")
+  const { plan } = one[Build]({ entities, systems, ...version !== undefined && { version } } as never)
+  // Without a solver a body would stand still and say nothing.
+  const [unsolved] = plan.wants.solvers
+  if (unsolved) throw new TypeError(`${unsolved.holder} needs a Physics${unsolved.engine.toUpperCase()} in systems`)
+  return { "~arcadekit/World": plan } as unknown as World.Plan
+}
+
+const allowed = ["name", "key", "props", "model", "accepts", "emits", "input", "captures", "shares", "entities", "systems", "version", "invariants"]
 
 const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shares?: Loose; readonly invariants?: Loose }) => {
   for (const key of Object.keys(options)) {
     if (!allowed.includes(key)) throw new TypeError("Unknown scene option " + key)
   }
-  if (tier === "local" && options.world !== undefined) {
-    throw new TypeError("Only a simulation scene owns an ECS world")
-  }
+  const world = worldOf(options)
+  if (tier === "local" && world !== undefined) throw new TypeError("Only a simulation scene has entities")
   if (!options.name.trim() || options.name.includes("/") || options.name.includes(":")) {
     throw new TypeError("A scene needs a name without a slash or a colon")
   }
@@ -1005,8 +1059,13 @@ const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shar
     // Only an engine in this scene's own world raises such a message, so a scene that declares one whose producer is
     // not in its plan would wait for it forever. The mistake is a typo in a plan, so it is caught at declaration.
     if (message.source !== "engine") continue
-    if (!options.world?.["~arcadekit/World"].produces(message)) {
-      throw new TypeError(`${options.name}: missing engine producer for ${message.tag}`)
+    if (!world?.["~arcadekit/World"].produces(message)) {
+      throw new TypeError(`${options.name} accepts ${message.tag} and has no physics in systems to send it`)
+    }
+  }
+  for (const { rule, message: { tag } } of world?.["~arcadekit/World"].wants.tells ?? []) {
+    if (![...options.accepts ?? [], ...options.emits ?? []].some(message => message.tag === tag)) {
+      throw new TypeError(`${rule} emits ${tag}. List it in accepts of ${options.name} to handle it, or in emits to pass it on`)
     }
   }
   const compiled: Compiled = Object.freeze({
@@ -1014,6 +1073,7 @@ const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shar
     tier,
     emits: unique(options.name, options.emits),
     owned: options.key === (PlayerId as unknown),
+    ...(world && { world }),
     ids: idsOf(options.input),
     accepts: Object.freeze(Object.fromEntries((options.accepts ?? []).map(message => [message.tag, message])))
   })
@@ -1038,6 +1098,30 @@ const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shar
 /** A name that `accepts` and `input` share, said where `input` stands. */
 type Clash<O extends Options> = [Tagged<Accepted<O>> & keyof Inputs<O>] extends [never] ? unknown
   : { readonly input: `${Tagged<Accepted<O>> & keyof Inputs<O> & string} is also a message in accepts. Rename one of them` }
+
+type TagsOf<A> = Extract<A, Emits>["tag"]
+type EngineIn<A> = Extract<A, Needs>["engine"]
+/** The solvers the systems of a scene run. */
+type Solved<O> = Listed<O, "systems"> extends infer Y ? Y extends { readonly engine: infer E extends string } ? E : never : never
+/** The message tags a scene can do something with. */
+type Told<O> = Tagged<Accepted<O>> | Tagged<Emitted<O>>
+
+/** The names of all that an entity of this scene can have. */
+type Worn<K> = K extends { readonly name: infer N; readonly has: infer L; readonly can: infer C } ? N | NamesIn<L> | NamesIn<C> : never
+/** What a system looks for and no entity has. */
+type Absent<O, D> = D extends { readonly "~arcadekit/Asks"?: infer A } ? Exclude<NameOfRule<A>, Worn<Extract<Held<O>, Entity.Any>>> : never
+
+/** Why a rule does not fit the scene that lists it, as a type at the entity or system that brings it. */
+type Unfit<O, D> =
+  [Exclude<TagsOf<Holding<D>>, Told<O>>] extends [never]
+    ? [Exclude<EngineIn<Holding<D>>, Solved<O>>] extends [never]
+      ? [Absent<O, D>] extends [never] ? unknown
+        : `${NameOfRule<D>} looks for ${Absent<O, D> & string}, which no entity of this scene has`
+      : `${NameOfRule<D>} needs a Physics${Uppercase<Exclude<EngineIn<Holding<D>>, Solved<O>>>} in systems`
+    : `${NameOfRule<D>} emits ${Exclude<TagsOf<Holding<D>>, Told<O>> & string}. List it in accepts of this scene to handle it, or in emits to pass it on`
+type Fits<O> =
+  & (O extends { readonly entities: infer D } ? { readonly entities: { readonly [I in keyof D]: Unfit<O, D[I]> } } : unknown)
+  & (O extends { readonly systems: infer D } ? { readonly systems: { readonly [I in keyof D]: Unfit<O, D[I]> } } : unknown)
 
 /**
  * Declare a scene of the replicated, deterministic simulation.
@@ -1081,7 +1165,7 @@ export const simulation = declare("simulation") as unknown as <const O extends O
     readonly shares?: (state: Published<O>) => V
     /** Rules every commit of the scene keeps. */
     readonly invariants?: Invariants<O>
-  } & Clash<O>
+  } & Clash<O> & Fits<O>
 ) => Declared<ShapeOf<"simulation", O, V>>
 
 /**
@@ -1096,8 +1180,9 @@ export const local = declare("local") as unknown as <const O extends Options, V 
     readonly shares?: (state: Published<O>) => V
     /** Rules every commit of the scene keeps. */
     readonly invariants?: Invariants<O>
-    /** Only a simulation scene owns an ECS world: a local one is not replicated, so no peer could agree with it. */
-    readonly world?: never
+    /** Only a simulation scene has entities: a local one is not replicated, so no peer could agree with it. */
+    readonly entities?: never
+    readonly systems?: never
   } & Clash<O>
 ) => Declared<ShapeOf<"local", O, V>>
 

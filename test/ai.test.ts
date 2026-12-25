@@ -1,11 +1,10 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Input, Message, Player, Scene, Session } from "arcadekit"
-import { Component, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
+import { Behavior, Component, Entity, Input, Message, Player, Scene, Session } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Controls, Meadow, MeadowLogic } from "./fixtures/ai/ai.ts"
-import { Behavior, Statechart } from "arcadekit/ai"
+import { BehaviorTree, Statechart } from "arcadekit/ai"
 
 class Alert extends Message.make("Alert", { level: Schema.Int }) {}
 class Leave extends Message.make("Leave") {}
@@ -102,7 +101,7 @@ it("malformed statecharts and dynamic handler errors fail at the boundary", () =
   assert.throws(() => bad.send(bad.initial(), new Wake()), /boolean/)
 })
 
-const work = Behavior.tree({
+const work = BehaviorTree.make({
   name: "Work", board: Schema.Struct({ count: Schema.Int, paid: Schema.Int }), input: Schema.Boolean
 }, b => b.priority(
   b.when(({ input }) => input, b.action("Shelter", ({ running }) => running())),
@@ -154,7 +153,7 @@ it("priority interrupts an entire branch, forgets its cursor and preserves board
 })
 
 it("selectors remember their child and actions see prior writes, including failures", () => {
-  const tree = Behavior.tree({ name: "Counter", board: Schema.Int, input: Schema.Boolean }, b =>
+  const tree = BehaviorTree.make({ name: "Counter", board: Schema.Int, input: Schema.Boolean }, b =>
     b.selector(
       b.condition("Shortcut", ({ input }) => input),
       b.action("Try", ({ failure, board }) => failure(board + 3)),
@@ -173,7 +172,7 @@ it("selectors remember their child and actions see prior writes, including failu
 })
 
 it("guards can abort running work and the completed sibling starts a fresh cursor", () => {
-  const tree = Behavior.tree({ name: "Gate", board: Schema.Int, input: Schema.Boolean }, b =>
+  const tree = BehaviorTree.make({ name: "Gate", board: Schema.Int, input: Schema.Boolean }, b =>
     b.sequence(b.when(({ input }) => input, b.wait("Gate", 1)), b.wait("Finish", 2)))
   const one = tree.step(tree.initial(0), true)
   const two = tree.step(one.state, false)
@@ -186,7 +185,7 @@ it("guards can abort running work and the completed sibling starts a fresh curso
 })
 
 it("snapshots support transformed boards and reject bad leaf names, elapsed ticks and inputs", () => {
-  const tree = Behavior.tree({ name: "Timer", board: Schema.FiniteFromString }, b => b.wait("Sleep", 2))
+  const tree = BehaviorTree.make({ name: "Timer", board: Schema.FiniteFromString }, b => b.wait("Sleep", 2))
   const one = tree.step(tree.initial(7)).state
   const encoded = Schema.encodeSync(tree.schema)(one)
   assert.equal(encoded.board, "7")
@@ -198,39 +197,38 @@ it("snapshots support transformed boards and reject bad leaf names, elapsed tick
   assert.throws(() => tree.step({ ...one, elapsed: -1 }))
   assert.throws(() => tree.initial(NaN))
   assert.throws(() => work.step(newWorker(), 1 as never))
-  const condition = Behavior.tree({ name: "Check", board: Schema.Int }, b => b.condition("Test", () => true))
+  const condition = BehaviorTree.make({ name: "Check", board: Schema.Int }, b => b.condition("Test", () => true))
   assert.throws(() => condition.step({ ...condition.initial(0), active: "Test", elapsed: 1 }))
 })
 
 it("invalid trees, asynchronous actions and invalid board updates are rejected", () => {
   const spec = { name: "Runner", board: Schema.Int }
-  assert.throws(() => Behavior.tree(spec, b => b.wait("Short", 0)))
-  assert.throws(() => Behavior.tree(spec, b => b.selector(b.wait("X", 1), b.wait("X", 2))))
-  let other: Behavior.Node
-  Behavior.tree(spec, b => other = b.wait("Other", 1))
-  assert.throws(() => Behavior.tree(spec, b => b.invert(other)))
-  const wrong = Behavior.tree(spec, b => b.action("Bad", ({ running }) => running(0.5)))
+  assert.throws(() => BehaviorTree.make(spec, b => b.wait("Short", 0)))
+  assert.throws(() => BehaviorTree.make(spec, b => b.selector(b.wait("X", 1), b.wait("X", 2))))
+  let other: BehaviorTree.Node
+  BehaviorTree.make(spec, b => other = b.wait("Other", 1))
+  assert.throws(() => BehaviorTree.make(spec, b => b.invert(other)))
+  const wrong = BehaviorTree.make(spec, b => b.action("Bad", ({ running }) => running(0.5)))
   assert.throws(() => wrong.step(wrong.initial(1)), /Invalid board/)
-  const asyncAction = Behavior.tree(spec, b => b.action("Late", () => Promise.resolve(1) as never))
+  const asyncAction = BehaviorTree.make(spec, b => b.action("Late", () => Promise.resolve(1) as never))
   assert.throws(() => asyncAction.step(asyncAction.initial(0)), /synchronous/)
-  const asyncGuard = Behavior.tree(spec, b => b.condition("Late", () => Promise.resolve(true) as never))
+  const asyncGuard = BehaviorTree.make(spec, b => b.condition("Late", () => Promise.resolve(true) as never))
   assert.throws(() => asyncGuard.step(asyncGuard.initial(0)), /boolean/)
 })
 
 it.effect("agents sharing a tree keep independent ECS cursors after checkpoint and restore", () => Effect.gen(function*() {
   const Brain = Component.value("Brain", work.schema)
   const Mode = Component.value("Mode", duty.schema)
-  const Worker = Prefab.make("Worker", { brain: Brain, mode: Mode })
-  const agents = Query.make({ write: { brain: Brain, mode: Mode } })
-  const decide = System.define("Decide", { phase: Phase.intent, query: agents })
-    .make(({ rows, tick }) => {
-      rows.forEach(row => {
-        row.brain = work.step(row.brain, row.entity.index % 2 === 0 && tick < 4).state
-        row.mode = duty.step(row.mode).state
-      })
-    })
+  const Decide = Behavior.make("Decide", {
+    write: { brain: Brain, mode: Mode }, phase: "intent",
+    step: $ => {
+      $.brain = work.step($.brain, $.entity.index % 2 === 0 && $.tick < 4).state
+      $.mode = duty.step($.mode).state
+    }
+  })
+  const Worker = Entity.make("Worker", { has: { brain: Brain, mode: Mode, decide: Decide } })
   const Factory = Scene.simulation({
-    name: "Factory", world: World.define({ components: [Brain, Mode], systems: [decide] })
+    name: "Factory", entities: [Worker]
   })
   const FactoryLogic = Factory.logic({
     init({ world }) {
@@ -248,7 +246,7 @@ it.effect("agents sharing a tree keep independent ECS cursors after checkpoint a
     restored.tick()
     assert.equal(restored.checkpoint(), live.checkpoint())
   }
-  for (const row of restored.world(Factory)!.rows(agents)) {
+  for (const row of restored.world(Factory)!.rows(Worker)) {
     assert.equal(row.mode.value, "Asleep")
     assert.equal(row.brain.board.paid, row.entity.index % 2 ? 2 : 1)
   }

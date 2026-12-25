@@ -1,4 +1,4 @@
-import type * as Entity from "./Entity.js"
+import type { Id } from "./Id.js"
 
 export type Kind = "one" | "many" | "parent"
 export interface Options {
@@ -11,9 +11,12 @@ export interface Any {
   readonly onDelete: NonNullable<Options["onDelete"]>
 }
 
+/** What an entity holds of a relation: the one it points at, or all of them. */
+export type Data<L> = L extends { readonly kind: "many" } ? readonly Id[] : Id | undefined
+
 export interface Reader<L extends Any> {
-  readonly targets: (source: Entity.Entity, relation: L) => readonly Entity.Entity[]
-  readonly sources: (target: Entity.Entity, relation: L) => readonly Entity.Entity[]
+  readonly targets: (source: Id, relation: L) => readonly Id[]
+  readonly sources: (target: Id, relation: L) => readonly Id[]
 }
 
 function make<K extends Kind>(kind: K) {
@@ -25,7 +28,9 @@ function make<K extends Kind>(kind: K) {
   }
 }
 
+/** Point at one other entity at most. */
 export const one = make("one")
+/** Point at any number of other entities. */
 export const many = make("many")
 /** Edges point from child to parent. A child can have at most one parent. */
 export const parent = make("parent")

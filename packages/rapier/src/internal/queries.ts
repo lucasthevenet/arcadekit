@@ -1,5 +1,5 @@
 import * as Option from "effect/Option"
-import type { Entity } from "arcadekit/ecs"
+import type { Entity } from "arcadekit"
 import type { Physics } from "arcadekit/physics"
 import { freeze } from "arcadekit/Utils"
 import type { Binding } from "./bodies.js"
@@ -23,7 +23,7 @@ export function finite(n: number): number {
 }
 
 export function gather(solver: Lookup, visit: (add: (c: Collider) => boolean) => void) {
-  const found: Entity.Ref[] = []
+  const found: Entity.Id[] = []
   visit(c => {
     found.push(solver.colliders.get(c.handle)!.entity)
     return true
@@ -57,7 +57,7 @@ export function queryTools<V>(
     visit: (world: W, a: number, b: number, f: (m: Contacts<V>, flipped: boolean) => void) => void
   ) {
     let byIndex: Map<number, Binding> | undefined
-    return (a: Entity.Ref, b: Entity.Ref): readonly Physics.Manifold<V>[] => {
+    return (a: Entity.Id, b: Entity.Id): readonly Physics.Manifold<V>[] => {
       const { world, colliders } = read()
       byIndex ??= new Map(Array.from(colliders.values(), link => [link.entity.index, link]))
       const left = byIndex.get(a.index)

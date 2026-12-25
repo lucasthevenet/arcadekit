@@ -4,37 +4,35 @@
  *
  * Run with `node bench/run-physics2d.ts`.
  */
-import { Effect, Schema } from "effect"
-import { Scene, Session } from "arcadekit"
-import { Phase, Query, System, World } from "arcadekit/ecs"
+import { Effect } from "effect"
+import { Behavior, Entity, Scene, Session } from "arcadekit"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 
-const push = System.define("Push", {
-  phase: Phase.intent, query: Query.make({ write: { impulse: Body.Impulse } })
-}).make(({ rows, tick }) => {
-  if (tick % 15 !== 0) return
-  const target = 1 + (tick / 15) % 16
-  rows.forEach(({ entity, impulse }) => {
-    if (entity.index === target) {
-      impulse.x = 0.01
-      impulse.y = 0.35
-    }
-  })
+const Push = Behavior.make("Push", {
+  write: { impulse: Body.Impulse }, phase: "intent",
+  step: ({ entity, impulse, tick }) => {
+    if (tick % 15 !== 0 || entity.index !== 1 + (tick / 15) % 16) return
+    impulse.x = 0.01
+    impulse.y = 0.35
+  }
 })
 
+const Floor = Entity.make("Floor", { has: Body.parts(Body.fixed({ shape: Shape.box(200, 1) })) })
+const Ball = Entity.make("Ball", {
+  has: {
+    ...Body.parts(Body.dynamic({ shape: Shape.circle(0.4), restitution: 0.15, canSleep: false })),
+    push: Push
+  }
+})
 const physics = Physics2D.define()
-const world = World.define({ ...physics, systems: [push, ...physics.systems] })
-const Stack = Scene.simulation({ name: "Stack", model: Schema.Struct({}), world })
+const Stack = Scene.simulation({ name: "Stack", entities: [Floor, Ball], systems: [physics] })
 const StackLogic = Stack.logic({
   init({ world }) {
-    const floor = Body.fixed({ shape: Shape.box(200, 1) })
-    const ball = Body.dynamic({ shape: Shape.circle(0.4), restitution: 0.15, canSleep: false })
-    world.spawn(Body.prefab, Body.at(floor, { x: 0, y: -0.5 }))
+    world.spawn(Floor, { pose: { x: 0, y: -0.5 } })
     for (let i = 0; i < 128; i++) {
-      world.spawn(Body.prefab, Body.at(ball, { x: (i % 16) - 8, y: 0.75 + Math.floor(i / 16) * 0.9 }))
+      world.spawn(Ball, { pose: { x: (i % 16) - 8, y: 0.75 + Math.floor(i / 16) * 0.9 } })
     }
-    return {}
   }
 })
 

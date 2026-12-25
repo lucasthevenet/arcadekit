@@ -1,7 +1,7 @@
-import type { Entity } from "arcadekit/ecs"
+import type { Entity } from "arcadekit"
 import type { Binding, Material } from "./bodies.js"
 
-interface Linked { readonly parent: Entity.Ref }
+interface Linked { readonly parent: Entity.Id }
 
 /** Rapier removes incident joints with a retired body. Preserve all other solver handles and impulses. */
 export function connect<J extends Linked, B extends Material & { readonly joints?: readonly J[] }>(

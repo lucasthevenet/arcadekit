@@ -2,9 +2,8 @@ import { strict as assert } from "node:assert"
 import { readFileSync } from "node:fs"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Input, Player, Scene, Session } from "arcadekit"
+import { Component, Entity, Input, Player, Query, Scene, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Level, Partition, Region } from "arcadekit/level"
 import { Bounds2, Bounds3, Mat4, Vec2, Vec3 } from "arcadekit/math"
 import { Replay } from "arcadekit/replay"
@@ -126,10 +125,10 @@ it("glTF walks only the selected scene in source order and composes column-major
 
 it.effect("spawn bindings survive ECS restore and unloading never removes a recycled slot", () => Effect.gen(function*() {
   const points = Component.value("Points", Schema.Int)
-  const gem = Prefab.make("Gem", { points })
+  const gem = Entity.make("Gem", { has: { points } })
   const query = Query.make({ read: { points } })
   const Vault = Scene.simulation({
-    name: "Vault", world: World.define({ components: [points] }),
+    name: "Vault", entities: [gem],
     props: things.schema, model: Schema.Struct({ links: Level.linksSchema })
   })
   const VaultLogic = Vault.logic({

@@ -1,18 +1,18 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Schema } from "effect"
-import { Scene } from "arcadekit"
-import { Entity, Query, World } from "arcadekit/ecs"
+import { Query, Scene } from "arcadekit"
 import { Body, Joint, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Body as B3, Joint as J3, Physics3D, Shape as S3 } from "arcadekit/physics/3d"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Vec3 } from "arcadekit/math"
 import { Story } from "arcadekit/testing"
+import { at2, at3, Block2, Block3 } from "./fixtures/bodies.ts"
 
 const parent = { index: 0, generation: 1 }
-const all = Query.make({ read: Body.parts })
-const poses = Query.make({ read: B3.parts })
+const all = Query.make({ read: Body.parts() })
+const poses = Query.make({ read: B3.parts() })
 
 it("joint rules reject invalid axes, limits, stiffness, anchors and body IDs", () => {
   assert.throws(() => Joint.prismatic({ parent, axis: { x: 0, y: 0 } }))
@@ -27,11 +27,11 @@ it.effect("revolute joints survive a body rebuild and rollback but never follow 
   Effect.gen(function*() {
     const p = Physics2D.define({ substeps: 2 })
     const pin = Body.fixed({ shape: Shape.circle(0.1) })
-    const Pinned = Scene.simulation({ name: "Constraints", model: Schema.Int, world: World.define(p) })
+    const Pinned = Scene.simulation({ name: "Constraints", model: Schema.Int, entities: [Block2], systems: [p] })
     const PinnedLogic = Pinned.logic({
       init({ world }) {
-        const anchor = world.spawn(Body.prefab, Body.at(pin, { x: 0, y: 0 }))
-        world.spawn(Body.prefab, Body.at(Body.dynamic({
+        const anchor = world.spawn(Block2, at2(pin, { x: 0, y: 0 }))
+        world.spawn(Block2, at2(Body.dynamic({
           shape: Shape.circle(0.2), joints: [Joint.revolute({ parent: anchor, anchor: { x: -2, y: 0 } })]
         }), { x: 2, y: 0 }))
         return 0
@@ -43,7 +43,7 @@ it.effect("revolute joints survive a body rebuild and rollback but never follow 
           })
         }
         if ($.tick === 60) return $.write(world => void world.despawn(world.rows(all)[0]!.entity))
-        if ($.tick === 61) return $.write(world => void world.spawn(Body.prefab, Body.at(pin, { x: 7, y: 0 })))
+        if ($.tick === 61) return $.write(world => void world.spawn(Block2, at2(pin, { x: 7, y: 0 })))
         return $
       }
     })
@@ -68,7 +68,7 @@ it.effect("revolute joints survive a body rebuild and rollback but never follow 
 it.effect("3D constraints, motor limits and contacts resume on a fresh solver", () => Effect.gen(function*() {
   // Each run has a solver of its own.
   const run = (saved?: string) => Effect.gen(function*() {
-    const Rig = Scene.simulation({ name: "Constraints", model: Schema.Int, world: World.define(Physics3D.define()) })
+    const Rig = Scene.simulation({ name: "Constraints", model: Schema.Int, entities: [Block3], systems: [Physics3D.define()] })
     const RigLogic = Rig.logic({
       init({ world }) {
         const pin = B3.fixed({ shape: S3.sphere(.05) })
@@ -81,9 +81,9 @@ it.effect("3D constraints, motor limits and contacts resume on a fresh solver", 
           J3.spring({ parent, length: 1, stiffness: 25, damping: 2 })
         ]
         for (const [i, joint] of list.entries()) {
-          const anchor = world.spawn(B3.prefab, B3.at(pin, { x: i * 4, y: 0, z: 0 }))
-          const joints = [{ ...joint, parent: Entity.ref(anchor) }]
-          world.spawn(B3.prefab, B3.at(B3.dynamic({ shape: ball, joints }), { x: i * 4, y: -1, z: 0 }))
+          const anchor = world.spawn(Block3, at3(pin, { x: i * 4, y: 0, z: 0 }))
+          const joints = [{ ...joint, parent: anchor }]
+          world.spawn(Block3, at3(B3.dynamic({ shape: ball, joints }), { x: i * 4, y: -1, z: 0 }))
         }
         return 0
       }
@@ -107,13 +107,13 @@ it.effect("3D constraints, motor limits and contacts resume on a fresh solver", 
 it.effect("kinematic motion detects floor and wall, ignores sensors and can filter an obstacle", () =>
   Effect.gen(function*() {
     const p = Physics2D.define()
-    const Walk = Scene.simulation({ name: "Constraints", model: Schema.Int, world: World.define(p) })
+    const Walk = Scene.simulation({ name: "Constraints", model: Schema.Int, entities: [Block2], systems: [p] })
     const WalkLogic = Walk.logic({
       init({ world }) {
-        world.spawn(Body.prefab, Body.at(Body.kinematic({ shape: Shape.circle(.5) }), { x: 0, y: .51 }))
-        world.spawn(Body.prefab, Body.at(Body.fixed({ shape: Shape.box(10, 1) }), { x: 0, y: -.5 }))
-        world.spawn(Body.prefab, Body.at(Body.fixed({ shape: Shape.box(1, 3) }), { x: 2, y: 1 }))
-        world.spawn(Body.prefab, Body.at(Body.fixed({ shape: Shape.box(.1, 3), sensor: true }), { x: 1, y: 1 }))
+        world.spawn(Block2, at2(Body.kinematic({ shape: Shape.circle(.5) }), { x: 0, y: .51 }))
+        world.spawn(Block2, at2(Body.fixed({ shape: Shape.box(10, 1) }), { x: 0, y: -.5 }))
+        world.spawn(Block2, at2(Body.fixed({ shape: Shape.box(1, 3) }), { x: 2, y: 1 }))
+        world.spawn(Block2, at2(Body.fixed({ shape: Shape.box(.1, 3), sensor: true }), { x: 1, y: 1 }))
         return 0
       }
     })
@@ -122,7 +122,7 @@ it.effect("kinematic motion detects floor and wall, ignores sensors and can filt
     const saved = story.checkpoint()
     const world = story.world(Walk)!
     const frame = world.resource(p.frame)
-    const [hero, floor, wall] = world.rows(all).map(r => Entity.ref(r.entity))
+    const [hero, floor, wall] = world.rows(all).map(r => r.entity)
     const result = Option.getOrThrow(frame.moveCharacter(hero!, { x: 3, y: -.1 }, { snap: .2 }))
     assert.ok(result.grounded)
     assert.ok(Math.abs(result.movement.x - .99) < .01)
@@ -144,11 +144,11 @@ it.effect("kinematic motion detects floor and wall, ignores sensors and can filt
 it.effect("3D character sweeps return world contacts without pushing obstacles or retaining controllers", () =>
   Effect.gen(function*() {
     const p = Physics3D.define({ gravity: Vec3.zero })
-    const Sweep = Scene.simulation({ name: "Constraints", model: Schema.Int, world: World.define(p) })
+    const Sweep = Scene.simulation({ name: "Constraints", model: Schema.Int, entities: [Block3], systems: [p] })
     const SweepLogic = Sweep.logic({
       init({ world }) {
-        world.spawn(B3.prefab, B3.at(B3.kinematic({ shape: S3.capsule(.5, .25) }), Vec3.zero))
-        world.spawn(B3.prefab, B3.at(B3.dynamic({ shape: S3.box(3, 3, 1) }), { x: 0, y: 0, z: 2 }))
+        world.spawn(Block3, at3(B3.kinematic({ shape: S3.capsule(.5, .25) }), Vec3.zero))
+        world.spawn(Block3, at3(B3.dynamic({ shape: S3.box(3, 3, 1) }), { x: 0, y: 0, z: 2 }))
         return 0
       }
     })

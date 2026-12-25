@@ -1,6 +1,5 @@
 import { Schema } from "effect"
-import { Input, Message, Scene } from "arcadekit"
-import { Component, Field, Prefab, Query, World } from "arcadekit/ecs"
+import { Component, Entity, Field, Input, Message, Query, Scene, type World } from "arcadekit"
 import { Body, Physics3D, Shape } from "arcadekit/physics/3d"
 import { Quat, Scalar, Vec3 } from "arcadekit/math"
 
@@ -9,12 +8,14 @@ export const size = Vec3.make(0.008, 0.05, 0.025)
 export const board = Vec3.make(0.54, 0.016, 0.3)
 export const physics = Physics3D.define({ lengthUnit: size.y, substeps: 2 })
 const tile = Body.dynamic({ shape: Shape.box(size.x, size.y, size.z), density: 1000, friction: 0.75 })
-const floor = Body.fixed({ shape: Shape.box(board.x, board.y, board.z), friction: 0.85 })
+const Board = Entity.make("Board", {
+  has: Body.parts(Body.fixed({ shape: Shape.box(board.x, board.y, board.z), friction: 0.85 }))
+})
 // A sideways tap 2 cm above the centre produces both linear and angular impulse.
 const tap = Vec3.make(0.0015, 0, 0)
 const push = Body.motion(tap, Vec3.cross(Vec3.make(0, 0.02, 0), tap))
-const Order = Component.struct("Order", { index: Field.u8() })
-const Domino = Prefab.make("Domino", { ...Body.parts, order: Order })
+const Order = Component.make("Order", { index: Field.u8() })
+const Domino = Entity.make("Domino", { has: { ...Body.parts(tile), order: Order } })
 export const tiles = Query.make({ read: { pose: Body.Pose, order: Order } })
 
 // Three straights joined by two semicircles. Local X points down the track.
@@ -49,14 +50,12 @@ export const Tabletop = Input.actions("Dominoes", {
   Reset: Input.button([Input.key("KeyR")])
 })
 
-const world = World.define({ ...physics, components: [...physics.components, Order] })
-type Table = World.Writer<typeof physics.components[number] | typeof Order, Physics3D.FrameResource>
-
 export const DominoRun = Scene.simulation({
-  name: "DominoRun", world, input: Tabletop, emits: [Started, Reset],
+  name: "DominoRun", entities: [Domino, Board], systems: [physics], input: Tabletop, emits: [Started, Reset],
   model: Schema.Struct({ running: Schema.Boolean, elapsed: Schema.Int, fallen: Schema.Int, impacts: Schema.Int })
 })
 
+type Table = World.Writer<typeof Order | typeof Body.Pose | typeof Body.Velocity | typeof Body.Impulse>
 const tip = (table: Table): undefined => {
   const first = table.rows(tiles)[0]!.entity
   table.set(first, Body.Impulse, push)
@@ -71,10 +70,8 @@ const stand = (table: Table): undefined => {
 
 export const DominoRunLogic = DominoRun.logic({
   init: ({ world: table }) => {
-    table.spawn(Body.prefab, Body.at(floor, Vec3.make(0, -board.y / 2, 0)))
-    start.forEach((pose, index) => {
-      table.spawn(Domino, { body: tile, pose, velocity: Body.motion(), impulse: Body.motion(), order: { index } })
-    })
+    table.spawn(Board, { pose: Vec3.make(0, -board.y / 2, 0) })
+    start.forEach((pose, index) => table.spawn(Domino, { pose, order: { index } }))
     return ready
   },
   on: {

@@ -1,9 +1,8 @@
 /** The views of the landing: the world on a canvas, and the page that holds it and the result beside it. */
 import { Effect, Layer, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Scene, Session } from "arcadekit"
+import { Input, Query, Scene, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
-import { Query } from "arcadekit/ecs"
 import { Body } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Landing, LandingLogic } from "./landing.ts"

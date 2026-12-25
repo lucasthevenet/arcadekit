@@ -1,6 +1,6 @@
 import * as Context from "effect/Context"
 import type * as Schema from "effect/Schema"
-import * as Phase from "../../ecs/Phase.js"
+import type { Facts } from "../../ecs/internal/facts.js"
 import * as Query from "../../ecs/Query.js"
 import * as System from "../../ecs/System.js"
 import * as Physics from "../Physics.js"
@@ -30,7 +30,12 @@ export interface Settings {
   readonly substeps: number
 }
 
+/** Two bodies met, as the scene hears it. */
 export class Contact extends Physics.Contact {}
+/** An entity with a body met another one, as a rule of that entity hears it. */
+export class Touch extends Physics.Touch {
+  static readonly engine = "2d"
+}
 export { type Filter } from "../Physics.js"
 export type Hit = Physics.Hit<Vector>
 export type Manifold = Physics.Manifold<Vector>
@@ -38,8 +43,7 @@ export type CharacterOptions = Physics.CharacterOptions<Vector>
 export type CharacterMotion = Physics.CharacterMotion<Vector>
 export type Frame = Physics.Frame<Vector, Pose, Shape.Shape>
 
-type Parts = typeof Body.parts
-const bodies: Query.Query<Pick<Parts, "body">, Omit<Parts, "body">, never> = Query.make({
+const bodies = Query.make({
   read: { body: Body.Config },
   write: { pose: Body.Pose, velocity: Body.Velocity, impulse: Body.Impulse }
 })
@@ -59,6 +63,7 @@ export type Solver = Physics.Solver<Settings, Body.Definition, Rows, Vector, Pos
 export class Engine extends Context.Service<Engine, Solver>()("arcadekit/Physics2D/Engine") {}
 
 export interface FrameResource {
+  readonly kind: "Resource"
   readonly name: "Physics2D.Frame"
   readonly schema: Schema.ConstraintCodec<Frame, unknown>
   readonly initial: () => Frame
@@ -66,35 +71,43 @@ export interface FrameResource {
   readonly "~arcadekit/Services"?: (_: never) => Engine
 }
 
-type Component = Parts[keyof Parts]
+/** What a scene with these physics has beside its entities. */
+interface Known extends Facts {
+  readonly needs: never
+  readonly phase: "physics"
+  readonly steps: true
+  readonly writes: never
+  readonly changes: never
+  readonly after: never
+  readonly before: never
+  readonly hears: false
+  readonly holds: FrameResource
+}
 
-/** Physics for `World.define`: the settings, and the components, resources and systems that run them. */
-export interface Definition extends Settings {
-  /** Contacts and queries of the last tick, as a resource a system reads or `world.resource` returns. */
+/** The system that moves the bodies of a scene, with its settings. */
+export interface Definition extends Settings, System.System<"Physics2D", Known, never, "2d"> {
+  readonly engine: "2d"
+  /** Contacts and queries of the last tick. A rule names it in `read`, and `$.world.resource` returns it. */
   readonly frame: FrameResource
-  readonly components: readonly Component[]
-  readonly resources: readonly [FrameResource]
-  /** One system named `Physics2D`, in `Phase.physics`. */
-  readonly systems: readonly System.System<System.Spec<Component, FrameResource, never>>[]
 }
 
 /**
- * Describe the physics of a world, without choosing a solver.
+ * Describe the physics of a scene, without choosing a solver. It is a system, so list it in `systems`.
  *
- * Pass the definition to `World.define`, or spread it to add components, resources and systems of your own. The program
- * that runs the scene provides the solver once, as a layer. Without one, the program does not compile.
+ * It runs in the phase `physics`, on every entity with `Body.parts`. The program that runs the scene provides the solver
+ * once, as a layer. Without one, the program does not compile.
  *
  * @example
  * ```ts
  * import { Effect } from "effect"
- * import { Scene, Session } from "arcadekit"
- * import { World } from "arcadekit/ecs"
- * import { Physics2D } from "arcadekit/physics/2d"
+ * import { Entity, Scene, Session } from "arcadekit"
+ * import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
  * import { Rapier2D } from "@arcadekit/rapier/2d"
  *
  * const physics = Physics2D.define({ gravity: { x: 0, y: -20 }, substeps: 2 })
- * const Drop = Scene.simulation({ name: "Drop", world: World.define(physics) })
- * const DropLogic = Drop.logic({ init: () => ({}) })
+ * const Ball = Entity.make("Ball", { has: Body.parts(Body.dynamic({ shape: Shape.circle(1) })) })
+ * const Drop = Scene.simulation({ name: "Drop", entities: [Ball], systems: [physics] })
+ * const DropLogic = Drop.logic({ init: $ => { $.world.spawn(Ball, { pose: { x: 0, y: 9 } }) } })
  *
  * const program = Effect.gen(function*() {
  *   const game = yield* Session.run(Session.local(DropLogic))
@@ -112,13 +125,9 @@ export function define({ gravity = { x: 0, y: -9.81 }, substeps = 1 }: Options =
   const { frame, step } = frames({
     name: "Physics2D.Frame", dimension: 2, engine: Engine, settings, body: Body.schema
   })
-  const system = System.define("Physics2D", {
-    phase: Phase.physics, query: bodies, write: { frame }
-  }).make($ => {
-    $.resources.frame = step($, $.resources.frame, $.rows, $.dt)
+  const system = System.make("Physics2D", {
+    phase: "physics", queries: { bodies }, write: { frame },
+    step: $ => { $.frame = step($, $.frame, $.queries.bodies, $.dt) }
   })
-  return Object.freeze({
-    ...settings, frame, components: Object.freeze(Object.values(Body.parts)),
-    resources: Object.freeze([frame] as const), systems: Object.freeze([withContacts(system, frame, Contact)])
-  })
+  return withContacts(system, { ...settings, frame, engine: "2d" }, frame, Contact, Touch) as unknown as Definition
 }

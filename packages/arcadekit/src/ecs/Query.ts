@@ -1,94 +1,116 @@
 import type * as Component from "./Component.js"
-import type * as Entity from "./Entity.js"
 import type * as Field from "./Field.js"
-import type { Layout } from "./Prefab.js"
+import type { Id } from "./Id.js"
 
-export interface Query<R extends Layout = Layout, W extends Layout = Layout, C extends Component.Any = Component.Any> {
-  readonly read: R
-  readonly write: W
-  readonly with: readonly C[]
-  readonly without: readonly C[]
+export type Layout<C extends Component.Any = Component.Any> = Readonly<Record<string, C>>
+
+/**
+ * Which entities a rule wants, and which of their components it reads or writes. The keys of `read` and `write` are the
+ * names a row has them under.
+ */
+export interface Query<C extends Component.Any = Component.Any> {
+  readonly read?: Layout<C>
+  /** A mark holds nothing to write. Attach or detach it instead. */
+  readonly write?: Layout<Exclude<C, Component.Tag>>
+  /** What an entity must have too, such as the kind of entity it is: `with: [Car]`. */
+  readonly with?: readonly C[]
+  readonly without?: readonly C[]
 }
 
-export type Any<C extends Component.Any = Component.Any> = Query<Layout<C>, Layout<C>, C>
-type Values<L extends Layout> = { readonly [K in keyof L]: Component.Data<L[K]> }
-type Writable<L extends Layout> = {
+type ReadBy<Q> = Q extends { readonly read: infer L } ? L : {}
+type WrittenBy<Q> = Q extends { readonly write: infer L } ? L : {}
+/** Every component a query names. */
+export type Named<Q> =
+  | ReadBy<Q>[keyof ReadBy<Q>] | WrittenBy<Q>[keyof WrittenBy<Q>]
+  | (Q extends { readonly with: readonly (infer C)[] } ? C : never)
+/** The components an entity must have for a query to find it. */
+export type Excluded<Q> = Q extends { readonly without: readonly (infer C)[] } ? C : never
+
+export type Values<L> = { readonly [K in keyof L]: Component.Data<L[K]> }
+/** Fields of a struct can be set one by one. A value is replaced as a whole. */
+export type Writable<L> = {
   readonly [K in keyof L as L[K] extends Component.Struct ? K : never]:
-    { -readonly [F in keyof Component.Data<L[K]>]: number }
+    { -readonly [F in keyof Component.Data<L[K]>]: Component.Data<L[K]>[F] }
 } & {
   -readonly [K in keyof L as L[K] extends Component.Value ? K : never]: Component.Data<L[K]>
 }
-export type Row<Q extends Query> = { readonly entity: Entity.Entity } & Values<Q["read"]> & Writable<Q["write"]>
-export type Snapshot<Q extends Query> = { readonly entity: Entity.Entity } & Values<Q["read"]> & Values<Q["write"]>
+export type Row<Q> = { readonly entity: Id } & Values<ReadBy<Q>> & Writable<WrittenBy<Q>>
+export type Snapshot<Q> = { readonly entity: Id } & Values<ReadBy<Q>> & Values<WrittenBy<Q>>
 
-type Columns<L extends Layout, ReadOnly extends boolean> = {
-  readonly [K in keyof L]: L[K] extends Component.Struct ? {
-    readonly [F in keyof L[K]["fields"]]: ReadOnly extends true ? ArrayLike<number> : Field.Column<L[K]["fields"][F]>
+export type Columns<L, ReadOnly extends boolean> = {
+  readonly [K in keyof L as L[K] extends Component.Struct ? K : never]: L[K] extends Component.Struct ? {
+    readonly [F in keyof L[K]["fields"] as L[K]["fields"][F]["kind"] extends Field.Packed ? F : never]:
+      ReadOnly extends true ? ArrayLike<number> : Field.Column<Extract<L[K]["fields"][F]["kind"], Field.Packed>>
   } : never
 }
-export type Chunk<Q extends Query> = {
+export type Chunk<Q> = {
   readonly length: number
-  readonly entity: (offset: number) => Entity.Entity
-} & Columns<Q["read"], true> & Columns<Q["write"], false>
+  readonly entity: (offset: number) => Id
+} & Columns<ReadBy<Q>, true> & Columns<WrittenBy<Q>, false>
 
-type Members<Q extends Query> = Q["read"][keyof Q["read"]] | Q["write"][keyof Q["write"]]
-export interface Rows<Q extends Query> {
+export interface Rows<Q> {
   readonly count: number
-  /** Visit each row in entity index order. Assign to a writable field to update it. The row is valid for the current callback. */
-  readonly forEach: (callback: (row: Row<Q>) => undefined) => undefined
-  /** Packed components only. The numeric arrays are valid for the current callback. */
-  readonly chunks: [Members<Q>] extends [Component.Struct]
-    ? (callback: (chunk: Chunk<Q>) => undefined) => undefined
-    : never
+  /** Visit each row in entity order. Set a writable field to change it. The row is valid for the current callback. */
+  readonly forEach: (callback: (row: Row<Q>) => undefined | void) => undefined
+  /** The packed columns, a few thousand entities at a time. They are valid for the current callback. */
+  readonly chunks: (callback: (chunk: Chunk<Q>) => undefined | void) => undefined
+  /** The rows as they stand now, frozen, to sort or to keep. */
+  readonly all: () => readonly Snapshot<Q>[]
 }
 
+/** A query with nothing left out, as the engine reads it. */
+export interface Compiled {
+  readonly read: Layout
+  readonly write: Layout
+  readonly with: readonly Component.Any[]
+  readonly without: readonly Component.Any[]
+}
+
+const made = new WeakSet<object>()
+
 /**
- * Select matching entities and declare which columns a system may read or write. The keys in `read` and `write` become properties on each row.
+ * Select entities by what they have. A rule can write a query in place, under `queries`. Make one here to share it
+ * between a rule, a view and a test.
  *
  * @example
  * ```ts
- * import { Component, Field, Query } from "arcadekit/ecs"
+ * import { Component, Field, Query } from "arcadekit"
  *
- * const Speed = Component.struct("Speed", { x: Field.f32() })
- * const Stopped = Component.tag("Stopped")
+ * const Speed = Component.make("Speed", { x: Field.f32() })
+ * const Stopped = Component.make("Stopped")
  * export const Moving = Query.make({ write: { speed: Speed }, without: [Stopped] })
  * ```
  *
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export function make<
-  const R extends Layout = {},
-  const W extends Layout<Component.Struct | Component.Value> = {},
-  const C extends Component.Any = never,
-  const Excluded extends Component.Any = never
->(options: {
-  readonly read?: R
-  readonly write?: W
-  readonly with?: readonly C[]
-  readonly without?: readonly Excluded[]
-} = {}): Query<NoInfer<R>, NoInfer<W>, NoInfer<C | Excluded>> {
-  const read = Object.freeze({ ...options.read }) as R
-  const write = Object.freeze({ ...options.write }) as W
-  const required = new Set<Component.Any>(options.with)
-  const aliases = new Set(["entity", "length"])
+export function make<const Q extends Query>(query: Q): Q {
+  if (made.has(query)) return query
+  const read = Object.freeze({ ...query.read }), write = Object.freeze({ ...query.write })
+  const required = new Set<Component.Any>(query.with)
+  const names = new Set(["entity", "length"])
   const columns = new Set<Component.Any>()
   for (const group of [read, write]) {
-    for (const [key, component] of Object.entries<Component.Any>(group)) {
-      if (aliases.has(key) || !key) throw new TypeError(`Invalid or duplicate query alias ${key}`)
-      if (columns.has(component)) throw new TypeError(`Repeated query component ${component.name}`)
-      if (group === write && component.kind === "Tag") throw new TypeError("Use attach or detach to change tags")
-      aliases.add(key)
+    for (const [name, component] of Object.entries<Component.Any>(group)) {
+      if (names.has(name) || !name) throw new TypeError(`Invalid or repeated name ${name} in a query`)
+      if (columns.has(component)) throw new TypeError(`A query names ${component.name} twice`)
+      if (group === write && component.kind === "Tag") throw new TypeError("Use attach or detach to change a mark")
+      names.add(name)
       columns.add(component)
       required.add(component)
     }
   }
-  for (const excluded of options.without ?? []) {
-    if (required.has(excluded)) throw new TypeError(`Contradictory query for ${excluded.name}`)
+  for (const excluded of query.without ?? []) {
+    if (required.has(excluded)) throw new TypeError(`A query asks for ${excluded.name} and refuses it`)
   }
-  return Object.freeze({
+  const compiled: Compiled = Object.freeze({
     read, write,
-    with: Object.freeze([...(options.with ?? [])]),
-    without: Object.freeze([...(options.without ?? [])])
+    with: Object.freeze([...(query.with ?? [])]),
+    without: Object.freeze([...(query.without ?? [])])
   })
+  made.add(compiled)
+  return compiled as unknown as Q
 }
+
+/** Any query a caller wrote, normalized. What `make` returned comes back as it is. */
+export const compiled = (query: Query) => make(query) as unknown as Compiled

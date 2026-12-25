@@ -1,21 +1,24 @@
 import type * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Message from "../Message.js"
-import type * as Entity from "../ecs/Entity.js"
+import { Id } from "../ecs/Id.js"
 
 export { MissingEngine } from "../internal/errors.js"
 export type { Geometry } from "../internal/world.js"
 
-/** Schema for the entity references stored in contacts, constraints and checkpoints. */
-export const entityRef = Schema.Struct({
-  index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
-  generation: Schema.Int.check(Schema.isGreaterThan(0))
-})
-
-/** Stable, portable references. Resolve against the scene world for live handles. */
+/** Two bodies met or parted. Either may be gone by the time a handler looks. */
 export class Contact extends Message.make("Contact", {
   phase: Schema.Literals(["begin", "stay", "end"]),
-  a: entityRef, b: entityRef, sensor: Schema.Boolean,
+  a: Id, b: Id, sensor: Schema.Boolean,
+  substep: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+}) {
+  static readonly source = "engine"
+}
+
+/** The same to one of the two: whom it met. */
+export class Touch extends Message.make("Touch", {
+  phase: Schema.Literals(["begin", "stay", "end"]),
+  other: Id, sensor: Schema.Boolean,
   substep: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 }) {
   static readonly source = "engine"
@@ -24,11 +27,11 @@ export class Contact extends Message.make("Contact", {
 export interface Filter {
   readonly groups?: number
   readonly sensors?: "include" | "exclude" | "only"
-  readonly exclude?: Entity.Ref
+  readonly exclude?: Id
 }
 
 export interface Hit<V> {
-  readonly entity: Entity.Ref
+  readonly entity: Id
   readonly sensor: boolean
   readonly point: V
   readonly normal: V
@@ -53,24 +56,24 @@ export interface CharacterOptions<V> {
   readonly minSlide?: number
   readonly step?: { readonly height: number; readonly width: number; readonly includeDynamic?: boolean }
   readonly groups?: number
-  readonly exclude?: Entity.Ref
+  readonly exclude?: Id
 }
 
 export interface CharacterMotion<V> {
   readonly movement: V
   readonly grounded: boolean
-  readonly collisions: readonly { readonly entity: Entity.Ref; readonly normal: V; readonly point: V }[]
+  readonly collisions: readonly { readonly entity: Id; readonly normal: V; readonly point: V }[]
 }
 
 /** Questions about the bodies of one world. Distances are in metres. */
 export interface Queries<V, P, S> {
   /** Compute a safe displacement for a kinematic collider. The caller owns the velocity update. */
-  readonly moveCharacter: (entity: Entity.Ref, desired: V, options?: CharacterOptions<V>) => Option.Option<CharacterMotion<V>>
-  readonly manifolds: (a: Entity.Ref, b: Entity.Ref) => readonly Manifold<V>[]
+  readonly moveCharacter: (entity: Id, desired: V, options?: CharacterOptions<V>) => Option.Option<CharacterMotion<V>>
+  readonly manifolds: (a: Id, b: Id) => readonly Manifold<V>[]
   readonly raycast: (origin: V, direction: V, distance: number, filter?: Filter) => Option.Option<Hit<V>>
   readonly castShape: (shape: S, pose: P, direction: V, distance: number, filter?: Filter) => Option.Option<Hit<V>>
-  readonly overlap: (shape: S, pose: P, filter?: Filter) => readonly Entity.Ref[]
-  readonly point: (point: V, filter?: Filter) => readonly Entity.Ref[]
+  readonly overlap: (shape: S, pose: P, filter?: Filter) => readonly Id[]
+  readonly point: (point: V, filter?: Filter) => readonly Id[]
 }
 
 /** Read-only results from the most recent physics phase. A world that has not ticked yet has no contacts and no hits. */
@@ -80,7 +83,7 @@ export interface Frame<V, P, S> extends Queries<V, P, S> {
 
 /** One entity in a solver: the body it was built from and the handles the solver gave it. */
 export interface Link<B> {
-  readonly entity: Entity.Ref
+  readonly entity: Id
   readonly config: B
   readonly body: number
   readonly collider: number

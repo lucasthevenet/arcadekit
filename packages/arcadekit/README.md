@@ -42,7 +42,7 @@ const glide = Effect.gen(function*() {
 console.log(Effect.runSync(glide)) // 162
 ```
 
-The core includes `arcadekit/testing`, `arcadekit/ecs`, `arcadekit/assets`, `arcadekit/audio` and `arcadekit/browser`.
+The core includes `arcadekit/testing`, `arcadekit/assets`, `arcadekit/audio` and `arcadekit/browser`.
 
 Define bodies, shapes and joints with `arcadekit/physics/2d` or `arcadekit/physics/3d`, and the physics of a world with `Physics2D.define` or `Physics3D.define`. Your program provides the solver as an Effect layer. For Rapier, install [`@arcadekit/rapier`](https://github.com/lucasthevenet/arcadekit/tree/main/packages/rapier) and the solver for your dimension. Provide `Rapier2D.layer` from `@arcadekit/rapier/2d` with `@dimforge/rapier2d-compat@0.21.0`, or `Rapier3D.layer` from `@arcadekit/rapier/3d` with `@dimforge/rapier3d-compat@0.21.0`.
 

@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { Input, Message, Scene, Session, Tick } from "arcadekit"
-import { Behavior, Statechart } from "arcadekit/ai"
+import { BehaviorTree, Statechart } from "arcadekit/ai"
 import { Vec2 } from "arcadekit/math"
 import { Steering } from "arcadekit/navigation"
 
@@ -37,7 +37,7 @@ function fly(bee: typeof board.Type, target: Vec2.Vec2) {
   return { arrived: move.arrived, bee: { ...bee, position: move.position, left: dx === 0 ? bee.left : dx < 0 } }
 }
 
-export const Bee = Behavior.tree({
+export const Bee = BehaviorTree.make({
   name: "Bee", board, input: Schema.Struct({ wet: Schema.Boolean, flower })
 }, b => b.priority(
   b.when(({ input }) => input.wet,

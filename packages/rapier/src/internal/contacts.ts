@@ -1,4 +1,4 @@
-import type { Entity } from "arcadekit/ecs"
+import type { Entity } from "arcadekit"
 import { Physics } from "arcadekit/physics"
 import type { Binding } from "./bodies.js"
 
@@ -7,7 +7,7 @@ export interface Queue {
   readonly free: () => void
 }
 
-export const compare = (a: Entity.Ref, b: Entity.Ref) => a.index - b.index || a.generation - b.generation
+export const compare = (a: Entity.Id, b: Entity.Id) => a.index - b.index || a.generation - b.generation
 const key = ({ a, b }: Physics.Contact) => `${a.index}:${a.generation}/${b.index}:${b.generation}`
 const pairOrder = (x: Physics.Contact, y: Physics.Contact) => compare(x.a, y.a) || compare(x.b, y.b)
 

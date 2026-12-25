@@ -13,23 +13,21 @@ Use matching versions of `arcadekit` and `@arcadekit/rapier` with `effect@^4.2.1
 
 ## Provide the layer
 
-Pass the result of `Physics2D.define` to `World.define`. Provide `Rapier2D.layer` once, to the program that runs the scene.
+Put the result of `Physics2D.define` in the `systems` of a scene. Provide `Rapier2D.layer` once, to the program that runs the scene.
 
 ```ts
 import { Effect } from "effect"
-import { Scene, Session } from "arcadekit"
-import { World } from "arcadekit/ecs"
+import { Entity, Scene, Session } from "arcadekit"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 
 const physics = Physics2D.define({ substeps: 2 })
-const ball = Body.dynamic({ shape: Shape.circle(0.25) })
+const Ball = Entity.make("Ball", { has: Body.parts(Body.dynamic({ shape: Shape.circle(0.25) })) })
 
-const Drop = Scene.simulation({ name: "Drop", world: World.define(physics) })
+const Drop = Scene.simulation({ name: "Drop", entities: [Ball], systems: [physics] })
 const DropLogic = Drop.logic({
   init: ({ world }) => {
-    world.spawn(Body.prefab, Body.at(ball, { x: 0, y: 3 }))
-    return {}
+    world.spawn(Ball, { pose: { x: 0, y: 3 } })
   }
 })
 

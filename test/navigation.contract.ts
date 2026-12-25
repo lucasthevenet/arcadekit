@@ -1,5 +1,5 @@
 import { pipe, Schema } from "effect"
-import { Resource } from "arcadekit/ecs"
+import { Resource } from "arcadekit"
 import { Vec2 } from "arcadekit/math"
 import { Nav, Steering } from "arcadekit/navigation"
 

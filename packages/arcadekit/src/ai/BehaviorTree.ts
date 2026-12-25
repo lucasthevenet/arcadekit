@@ -38,7 +38,7 @@ export interface Task<B, I> extends Read<B, I> {
   readonly failure: (board?: B) => Result<B>
 }
 
-const token = Symbol("arcadekit/Behavior/Node")
+const token = Symbol("arcadekit/BehaviorTree/Node")
 export interface Node<K extends string = string> {
   /** Maximum running ticks for each leaf. Conditions cannot run. */
   readonly [token]: ReadonlyMap<K, number>
@@ -78,7 +78,7 @@ function boolean(value: boolean) {
 }
 
 /** Build a synchronous decision tree once and share it among independent agents. */
-export function tree<const N extends string, B extends Codec, L extends string, I extends Schema.Constraint | undefined = undefined>(
+export function make<const N extends string, B extends Codec, L extends string, I extends Schema.Constraint | undefined = undefined>(
   spec: { readonly name: N; readonly board: B; readonly input?: I },
   build: (b: Builder<B["Type"], Input<I>>) => Node<L>
 ): Tree<N, B, I, L> {

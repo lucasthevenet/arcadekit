@@ -20,6 +20,7 @@ import {
 } from "./records.js"
 import { sightOf } from "./sights.js"
 import { blank, type Call, draftOf, type Mail, readsOf, sharing, Turn } from "./turn.js"
+import type { Press } from "../world.js"
 import { type Ground, grounds, initial, saveWorld, streams, type WorldFrame } from "./world.js"
 
 /** What a view reads when the commit asks it for its children. */
@@ -455,11 +456,14 @@ export function program(root: Record_, {
           ].sort((a, b) => byText(a.key, b.key))
         }
         const fill = (world: unknown) => {
-          model = scene.init?.({ key, props, random: stream, world, after }) ?? {}
+          model = scene.init?.({ key, props, random: stream, world, after, roster: state.roster }) ?? {}
         }
         let world: unknown
         if (scene.world === undefined) fill(undefined)
-        else world = initial(scene.world, writer => void fill(writer))
+        else {
+          const draws = Object.assign(stream, { for: streams(state.seed, path, state.tick) })
+          world = initial(scene.world, { tick: state.tick, dt, random: draws, services }, writer => void fill(writer))
+        }
         node = {
           path, key, mounted: state.tick, opener, model, timers, random,
           ...(scene.world !== undefined && { world })
@@ -608,7 +612,6 @@ export function program(root: Record_, {
       if (end.writes.length > 0 && soil === undefined) {
         throw new TypeError(`${live.scene.name} has no world to write`)
       }
-      for (const change of end.writes) soil!.write(change)
       if (cause !== null && end.model !== own.model) changed.set(live, cause)
       if (end.model !== own.model) {
         // Later handlers and other scenes read this before the commit judges it.
@@ -619,6 +622,7 @@ export function program(root: Record_, {
         }
       }
       own.timers = end.timers
+      for (const change of end.writes) soil!.write(change)
       outbox.push(...end.mail.map(mail => ({ ...mail, sender: live, cause })))
       facts.push(...end.facts.map(fact => ({ ...fact, sender: live })))
       // A local scene speaks for the player who owns it, else for the seat it belongs to, else for the one it ran for.
@@ -636,7 +640,7 @@ export function program(root: Record_, {
       for (const raised of end.presses) probe.pressed?.(raised, seat)
     }
 
-    /** What reaches a scene from outside the tick, then its step. A scene with an ECS world runs its systems between. */
+    /** What reaches a scene from outside the tick, then its step. A scene with entities runs their rules between. */
     function first(live: Live) {
       const soil = ground(live)
       const step = () => run(live, "step", live.scene.step)
@@ -645,14 +649,15 @@ export function program(root: Record_, {
       step()
     }
 
-    /** The ECS frame of one node: its clock, its routed input per member, and the ways a system reaches its scene. */
+    /** What a world sees of its node: the clock, the input after routing, and a way to tell the scene something. */
     function worldFrame(live: Live): WorldFrame {
       const { scene, node } = live
-      const actions = [...new Set([...scene.input ?? [], ...scene.systemInput ?? []])]
+      const actions = scene.input ?? []
       const reading = (player: string) =>
         Object.fromEntries(actions.map(action => [action, received(hears, input, live, player, action)]))
       const seats = roster.map((player, slot) => Object.freeze({ slot, player: player as PlayerId, input: reading(player) }))
       const stream = streams(state.seed, node.path, now)
+      const accepts = (tag: string) => scene.update?.[tag] !== undefined
       return {
         tick: now,
         dt,
@@ -666,12 +671,38 @@ export function program(root: Record_, {
         }, { for: stream }),
         input: Object.fromEntries(actions.map(action => [action, strongest(hears, input, live, action)])),
         seats,
-        engine: (type, read) => {
-          for (const message of read()) run(live, type.tag, scene.update?.[type.tag], { body: message })
-        },
-        send: message => run(live, message._tag, scene.update?.[message._tag], { body: message }),
-        record: message => run(live, "system", $ => $.emit(message._tag, message))
+        presses: presses(live),
+        accepts,
+        tell: message => accepts(message._tag)
+          ? run(live, message._tag, scene.update![message._tag], { body: message })
+          : run(live, "world", $ => $.emit(message._tag, message))
       }
+    }
+
+    /** What players did for one node on this tick: by player, and then in the order the scene lists its actions. */
+    function presses(live: Live): Press[] {
+      const { scene } = live
+      const done: Press[] = [], pressed = new Set<string>()
+      for (const id of roster) {
+        const player = id as PlayerId
+        for (const action of scene.input ?? []) {
+          const entry = frames[player]?.actions[action]
+          const decode = scene.choices?.[action]
+          // Most of a frame is held and starts nothing here, so who hears an entry is asked last.
+          if (decode === undefined) {
+            if (!isPress(entry) || !entry.pressed || !hears(live, player, action)) continue
+            done.push({ player, action, first: !pressed.has(action) })
+            pressed.add(action)
+          } else if (isChosen(entry) && hears(live, player, action)) {
+            // Two players who choose on one tick are both heard, and so are two choices of one player.
+            for (const raw of entry) {
+              const data = decoded(raw, decode)
+              if (data !== Dropped) done.push({ player, action, first: false, data })
+            }
+          }
+        }
+      }
+      return done
     }
 
     /**
@@ -704,24 +735,9 @@ export function program(root: Record_, {
           if (body !== Dropped) run(live, note.tag, scene.update?.[note.tag], { cause: speaker, body })
         }
       }
-      const handled = new Set<string>()
-      for (const player of roster) {
-        for (const action of scene.input ?? []) {
-          const entry = frames[player]?.actions[action]
-          const decode = scene.choices?.[action]
-          // Most of a frame is held and starts nothing here, so who hears an entry is asked last.
-          if (decode === undefined) {
-            if (!isPress(entry) || !entry.pressed || handled.has(action) || !hears(live, player, action)) continue
-            handled.add(action) // One press per action per tick, the lowest slot first.
-            run(live, action, scene.press?.[action], { cause: player, player })
-          } else if (isChosen(entry) && hears(live, player, action)) {
-            // Two players who choose on one tick are both heard, and so are two choices of one player.
-            for (const data of entry) {
-              const body = decoded(data, decode)
-              if (body !== Dropped) run(live, action, scene.press?.[action], { cause: player, player, body })
-            }
-          }
-        }
+      for (const { player, action, first, data } of presses(live)) {
+        // One press per action per tick, the lowest slot first.
+        if (first || data !== undefined) run(live, action, scene.press?.[action], { cause: player, player, body: data ?? null })
       }
     }
 
@@ -742,7 +758,11 @@ export function program(root: Record_, {
     for (let round = 1, inbox = turn(); inbox.length > 0; round++, inbox = turn()) {
       if (round > MaxRounds) throw new Error(`TickFailed: scenes still answer each other after ${MaxRounds} rounds`)
       for (const { sender, to, label } of inbox) probe.mail?.(round, sender.node.path, to.node.path, label)
-      for (const live of visited) for (const mail of inbox) if (mail.to === live) run(live, mail.label, mail.run, mail)
+      for (const live of visited) {
+        const own = inbox.filter(mail => mail.to === live)
+        for (const mail of own) run(live, mail.label, mail.run, mail)
+        if (own.length > 0) ground(live)?.settle(worldFrame(live))
+      }
     }
     // Every world closes before the commit reads it, so a node is saved with the world its handlers left behind.
     for (const [live, open] of worlds) {

@@ -3,13 +3,13 @@ title: "Joints and character movement"
 topics: [physics/2d, physics/3d]
 ---
 
-Both `arcadekit/physics/2d` and `arcadekit/physics/3d` export `Joint` alongside `Body` and `Shape`. Declare joints on the child body. The parent is an ECS reference, including its generation. Anchors use each body's local space and default to the origin.
+Both `arcadekit/physics/2d` and `arcadekit/physics/3d` export `Joint` alongside `Body` and `Shape`. Declare joints on the child body. The parent is the id of an entity, including its generation. Anchors use each body's local space and default to the origin.
 
 ```ts
 import { Body, Joint, Shape } from "arcadekit/physics/2d"
-import type { Entity } from "arcadekit/ecs"
+import type { Entity } from "arcadekit"
 
-const pendulum = (parent: Entity.Ref) => Body.dynamic({
+const pendulum = (parent: Entity.Id) => Body.dynamic({
   shape: Shape.circle(0.3),
   joints: [Joint.revolute({ parent, anchor: { x: 0, y: 2 }, limits: [-1.2, 1.2] })]
 })

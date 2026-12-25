@@ -7,9 +7,8 @@
  */
 import { describe, expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Layer, Schema, Scope } from "effect"
-import { Input, Message, Player, Scene, Session } from "arcadekit"
+import { Component, Entity, Field, Input, Message, Player, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Replay } from "arcadekit/replay"
 import { Replica } from "arcadekit/replication"
 import { SessionHost } from "arcadekit/server"
@@ -41,17 +40,11 @@ const FuseLogic = Fuse.logic({
   },
   on: { Burnt: $ => $.set({ burnt: $.tick }) }
 })
-/** A system that moves one body a unit every tick. */
-const Place = Component.struct("Place", { x: Field.f32() })
-const Drift = System.define("Drift", { phase: Phase.motion, query: Query.make({ write: { at: Place } }) })
-  .make(({ rows }) => { rows.forEach(({ at }) => { at.x += 1 }) })
-const Sea = Scene.simulation({ name: "Sea", world: World.define({ components: [Place], systems: [Drift] }) })
-const SeaLogic = Sea.logic({
-  init: ({ world }) => {
-    world.spawn(Prefab.make("Buoy", { at: Place }), { at: { x: 0 } })
-    return {}
-  }
-})
+/** A body that moves a unit every tick. */
+const Place = Component.make("Place", { x: Field.f32() })
+const Buoy = Entity.make("Buoy", { has: { at: Place }, step: ({ at }) => { at.x += 1 } })
+const Sea = Scene.simulation({ name: "Sea", entities: [Buoy] })
+const SeaLogic = Sea.logic({ init: ({ world }) => { world.spawn(Buoy, { at: { x: 0 } }) } })
 const Track = Scene.simulation({ name: "Track" })
 const TrackLogic = Track.logic({
   children: ({ players }) => ({
@@ -73,7 +66,7 @@ const wire = { match: "track", signature: "pause/1" }
 const car = (session: Session.Running, player: string) =>
   Session.at(session.confirmed).model(Car, Player.Id.make(player))
 const drift = (session: Session.Running) =>
-  [...Session.at(session.confirmed).world(Sea)!.rows(Query.make({ read: { at: Place } }))][0]!.at.x
+  Session.at(session.confirmed).world(Sea)!.rows(Buoy)[0]!.at.x
 /** Where a machine stands: what it has confirmed and what it has predicted. */
 const ticks = ({ session }: { readonly session: Session.Running }): readonly [confirmed: number, predicted: number] => {
   const { confirmed, predicted } = session.progress()
