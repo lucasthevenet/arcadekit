@@ -80,7 +80,8 @@ export const play = <G>(picture: Gpu.Picture<G>, { size = screen, settings = {} 
 })
 /** What all devices of the page hold and are asked to do, from now on. */
 export function census() {
-  const held = new Map<object, number>(), count = { submits: 0, uploaded: 0, bundles: 0, maps: 0, late: 0, made: 0 }
+  const held = new Map<object, number>()
+  const count = { submits: 0, uploaded: 0, groups: 0, bundles: 0, passes: 0, maps: 0, late: 0, made: 0 }
   const hold = <T extends GPUBuffer | GPUTexture | GPUQuerySet>(one: T, bytes: number) => {
     const destroy = one.destroy.bind(one)
     held.set(one, bytes)
@@ -93,7 +94,7 @@ export function census() {
   }
   const pixel = { rgba8unorm: 4, "rgba8unorm-srgb": 4, rgba16float: 8, rg16float: 4, depth32float: 4 }
   const { createBuffer, createTexture, createQuerySet } = GPUDevice.prototype, { submit, writeBuffer } = GPUQueue.prototype
-  const { beginRenderPass } = GPUCommandEncoder.prototype, { createRenderBundleEncoder } = GPUDevice.prototype
+  const { beginRenderPass } = GPUCommandEncoder.prototype, { createRenderBundleEncoder, createBindGroup } = GPUDevice.prototype
   vi.spyOn(GPUDevice.prototype, "createBuffer").mockImplementation(function(this: GPUDevice, options) {
     return hold(createBuffer.call(this, options), options.size)
   })
@@ -112,11 +113,16 @@ export function census() {
     count.uploaded += args[4] ?? 0
     return writeBuffer.apply(this, args)
   })
+  vi.spyOn(GPUDevice.prototype, "createBindGroup").mockImplementation(function(this: GPUDevice, options) {
+    count.groups++
+    return createBindGroup.call(this, options)
+  })
   vi.spyOn(GPUDevice.prototype, "createRenderBundleEncoder").mockImplementation(function(this: GPUDevice, options) {
     count.bundles++
     return createRenderBundleEncoder.call(this, options)
   })
   vi.spyOn(GPUCommandEncoder.prototype, "beginRenderPass").mockImplementation(function(this: GPUCommandEncoder, options) {
+    count.passes++
     if (!Array.from(options.colorAttachments).length) count.maps++
     return beginRenderPass.call(this, options)
   })

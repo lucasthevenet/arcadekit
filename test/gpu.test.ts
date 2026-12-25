@@ -261,3 +261,13 @@ it("refuses a picture whose images need each other, and says what helps", () => 
   expect(plan(dark, Gpu.paint({ name: "deep", color: ({ uv }) => Gpu.wgsl`${room.camera}(${uv}) + ${room.sun.away}(${uv})` })))
     .toThrow('The eye "sun" is asked for light and also shown as an image. Declare two eyes')
 })
+
+it("refuses a paint that wants to know what another one was before", () => {
+  const room = Gpu.given({ camera: Gpu.eye() })
+  let before!: Gpu.Image
+  const first = Gpu.paint({ name: "first", color: use => { before = use.before; return Gpu.wgsl`${before}(${use.uv})` } })
+  const plan = (show: Gpu.Image) => planOf(cast<PictureNode>(Gpu.picture({ given: room, sees: { camera: [] }, show })))
+  plan(first)
+  expect(() => plan(Gpu.paint({ name: "second", color: ({ uv }) => Gpu.wgsl`${before}(${uv})` })))
+    .toThrow('Only "first" itself can read what it was before')
+})

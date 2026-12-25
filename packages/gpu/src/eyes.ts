@@ -36,7 +36,8 @@ function sunNumbers({ sun, around, reach }: Sun, [width, height]: Size) {
 /** An eye that is not there looks at a place where nothing is. */
 const nowhere = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1e9, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1]
 
-/** What a shader knows of an eye, see `lookIn`. */
+/** How many numbers a shader knows of an eye, see `lookIn`, before the ones that say how far its image is shifted. */
+const known = 26
 function numbersOf(look: Look | null, size: Size) {
   const numbers = new Float32Array(28)
   if (!look) numbers.set(nowhere)
@@ -88,11 +89,24 @@ function backOf(now: Float32Array, was: Float32Array) {
   return back
 }
 
+/** The numbers of Halton, which lie evenly between 0 and 1 however many there are. */
+function spread(i: number, base: number) {
+  let sum = 0
+  for (let part = 1 / base; i > 0; i = Math.floor(i / base), part /= base) sum += i % base * part
+  return sum
+}
+/** How many pictures it takes until the places inside of a pixel begin again. */
+const places = 16
+
 /** Where an eye looks from and what it can see, as the view last gave it. */
 export class View {
   /** The picture in which it last changed, and the one in which either it or what it was in the picture before did. */
   changed = 0
   either = 0
+  /** The one in which it last changed or was shifted. */
+  shifted = 0
+  /** Whether its image is shifted in every picture. */
+  shifts = false
   numbers = new Float32Array(28)
   planes = new Float32Array(24)
   size: Size = [1, 1]
@@ -114,23 +128,27 @@ export class View {
   }
 
   look(look: Look | null, size: Size, now: number) {
-    const { queue } = this.store.device, next = numbersOf(look, size), other = differs(next, this.numbers)
+    const { queue } = this.store.device, before = this.numbers, next = numbersOf(look, size), other = differs(next, before, known)
     // It has not moved here from a place where it was not.
-    const was = look && this.there ? this.numbers : next, late = this.keeps && differs(was, this.was)
+    const was = look && this.there ? before : next, late = this.keeps && differs(was, this.was, known)
     this.there = look !== null
-    if (!other && !late) return
-    this.either = now
+    if (look && this.shifts) next.set([2, 3].map((base, i) => (spread(now % places + 1, base) - 0.5) / size[i]!), known)
+    if (differs(next, before)) {
+      this.numbers = next
+      this.shifted = now
+      queue.writeBuffer(this.buffer, 0, next)
+    }
     if (late) {
       this.was = was
       queue.writeBuffer(this.buffer, 112, was)
     }
     if (other) {
       this.size = size
-      this.numbers = next
       this.planes = planesOf(next)
       this.changed = now
-      queue.writeBuffer(this.buffer, 0, next)
     }
+    if (!other && !late) return
+    this.either = now
     if (this.way) queue.writeBuffer(this.way, 0, backOf(next, this.keeps ? was : next))
   }
   destroy() {

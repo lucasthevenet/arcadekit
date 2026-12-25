@@ -1,6 +1,8 @@
 import type { Look, MeshData, Pixels, Size } from "./types.js"
 import { cellsOf } from "./cells.js"
-import { cast, type EyeNode, type GivenNode, type ImageNode, type ListNode, type SourceNode, type ThingNode } from "./declare.js"
+import {
+  cast, type EyeNode, type GivenNode, type ImageNode, isShifting, type ListNode, type SourceNode, type ThingNode
+} from "./declare.js"
 import type { Card, Ready } from "./device.js"
 import { View } from "./eyes.js"
 import { Blur } from "./glow.js"
@@ -141,7 +143,7 @@ class Seen implements Stage {
   prepare(now: number) {
     const { look, sights, changed: before, eye, paper, store } = this, { size } = look, map = !paper.colors
     this.culls = []
-    const moved = (paper.motion ? look.either : look.changed) > before
+    const moved = Math.max(look.shifts ? look.shifted : look.changed, paper.motion ? look.either : 0) > before
     const changes = sights.map(sight => sight.changed)
     if (!moved && !changes.some(change => change > before)) return
     this.changed = now
@@ -185,7 +187,8 @@ class Seen implements Stage {
 class Painted implements Stage {
   changed = -1
   readonly culls = []
-  private target: Target | undefined
+  /** One, or two that swap if it reads what it was before. The first one is the image of this picture. */
+  private targets: readonly Target[] = []
   private readonly settings: GPUBuffer
   private readonly links: readonly Link[]
   private readonly group: Group
@@ -202,32 +205,37 @@ class Painted implements Stage {
     this.group = new Group(store, layout, this.links)
     this.pipeline = pipeline
   }
-  get view() { return this.target!.view }
-  get size() { return this.target!.size }
+  get view() { return this.targets[0]!.view }
+  get before() { return this.targets[1]!.view }
+  get size() { return this.targets[0]!.size }
 
   prepare(now: number, screen: Size) {
-    const { store, step: { draw, paint } } = this, size = sizeOf(paint.options.size, screen)
-    const other = !this.target || !same(this.target.size, size)
-    if (!other && newest(this.links) <= this.changed) return
+    const { store, targets, step: { draw, paint, before } } = this, size = sizeOf(paint.options.size, screen)
+    const other = !targets.length || !same(this.size, size)
+    if (!other && !before && newest(this.links) <= this.changed) return
     this.changed = now
     this.due = true
-    if (!other) return
-    if (this.target) store.later(this.target)
-    this.target = undefined
-    this.target = target(store, draw.what, size, flat)
+    if (!other) {
+      if (before) this.targets = [targets[1]!, targets[0]!]
+      return
+    }
+    for (const target of targets) store.later(target)
+    this.targets = []
+    // A new image is all 0, which is what it was before the first picture.
+    this.targets = Array.from({ length: before ? 2 : 1 }, () => target(store, draw.what, size, flat))
     store.device.queue.writeBuffer(this.settings, 0, new Float32Array([...size, 0, 0]))
   }
   paint() {
     if (!this.due) return
     this.due = false
-    const pass = this.store.encoder.beginRenderPass(this.target!.passes[0]!)
+    const pass = this.store.encoder.beginRenderPass(this.targets[0]!.passes[0]!)
     pass.setPipeline(this.pipeline)
     pass.setBindGroup(0, this.group.get())
     pass.draw(3)
     pass.end()
   }
   destroy() {
-    this.target?.destroy()
+    for (const target of this.targets) target.destroy()
     this.settings.destroy()
   }
 }
@@ -284,7 +292,9 @@ export class Frame {
             store, card.cull, eye, paper, ready.get(draw)!, memo(this.copies, draw.thing, () => this.copiesOf(draw.thing)), draw.binds,
             this.links
           ))
-          this.stages.set(eye, new Seen(store, eye, this.views.get(eye)!, sights, paper))
+          const view = this.views.get(eye)!
+          view.shifts = paper.colors && isShifting(eye)
+          this.stages.set(eye, new Seen(store, eye, view, sights, paper))
           break
         }
         case "paint":
@@ -338,7 +348,8 @@ export class Frame {
       case "look": {
         const view = this.views.get(place.eye)!, past = binds.pastEyes.has(place.eye)
         if (past) view.keep()
-        return { resource: () => view.buffer, changed: () => past ? view.either : view.changed }
+        const shifts = binds.shifts.has(place.eye)
+        return { resource: () => view.buffer, changed: () => Math.max(past ? view.either : view.changed, shifts ? view.shifted : 0) }
       }
       case "back": {
         const view = this.views.get(place.eye)!, { back } = view
@@ -364,6 +375,11 @@ export class Frame {
       case "source": {
         const stage = this.stages.get(place.source)!
         return { resource: () => stage.view, changed: () => stage.changed }
+      }
+      case "before": {
+        // Whoever reads it is painted in every picture.
+        const painted = () => cast<Painted>(this.stages.get(place.source))
+        return { resource: () => painted().before, changed: () => 0 }
       }
       case "sampler": {
         const sampler = this.card.store.sampler(place.how)

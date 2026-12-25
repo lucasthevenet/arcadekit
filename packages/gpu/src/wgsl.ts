@@ -56,7 +56,8 @@ export type Place =
   | { readonly of: "look" | "back" | "still" | "moving" | "depth" | "motion"; readonly eye: EyeNode }
   /** The depth that an eye has of all that lets nothing through, for something that it sees itself. */
   | { readonly of: "behind"; readonly eye: EyeNode }
-  | { readonly of: "source"; readonly source: SourceNode }
+  /** An image that is painted, and as it was in the last picture. */
+  | { readonly of: "source" | "before"; readonly source: SourceNode }
   | { readonly of: "image"; readonly image: ImageNode }
   | { readonly of: "images"; readonly list: ListNode; readonly field: string }
   | { readonly of: "sampler"; readonly how: Sampling }
@@ -78,6 +79,8 @@ export class Binds {
   /** Of these numbers and of the eyes, those that are also read as they were in the last picture. */
   readonly pastNumbers = new Set<string>()
   readonly pastEyes = new Set<EyeNode>()
+  /** Eyes of which it is read how far their edges have shifted, which is another number in every picture. */
+  readonly shifts = new Set<EyeNode>()
 
   get entries(): GPUBindGroupLayoutEntry[] {
     return Array.from(this.all.values(), ({ entry, visibility }, binding) => ({ binding, visibility, ...entry }))

@@ -1,5 +1,5 @@
 /** Depth, motion, memory and rows from shaders of `@arcadekit/gpu`, read back as numbers and pixels from a real WebGPU device. */
-import { expect, it } from "@effect/vitest"
+import { expect, it, vi } from "@effect/vitest"
 import { Effect } from "effect"
 import { Camera3D, Viewport } from "arcadekit/camera"
 import { Vec3 } from "arcadekit/math"
@@ -23,22 +23,26 @@ const byte = Gpu.wgsl`fn byte(n: u32) -> f32 {
 const four = [wide * 4, high] as const
 /**
  * Shows four numbers for each pixel of `screen`, one in each quarter of the panel. A pixel has 24 bits for a number between
- * `-most` and `most`. `value` is a function of `uv` that returns a `vec4f`.
+ * `-most` and `most`. `value` is a function of `uv` that returns a `vec4f`. The first pixel says how far `camera` has shifted.
  */
-const told = (value: Gpu.Hole, most: number) => Gpu.paint({ name: "told", color: ({ pixel }) => Gpu.wgsl`
+const told = (value: Gpu.Hole, most: number, camera?: Gpu.Eye) => Gpu.paint({ name: "told", color: ({ pixel }) => Gpu.wgsl`
   let size = vec2u(${Gpu.constant(screen)});
-  let uv = (vec2f(${pixel} % size) + .5) / vec2f(size);
-  let n = ${value}(uv)[${pixel}.x / size.x] / ${Gpu.constant(most)};
+  let uv = (vec2f(${pixel} % size) + .5) / vec2f(size); let part = ${pixel}.x / size.x;
+  var n = ${value}(uv)[part] / ${Gpu.constant(most)};
+  if (all(${pixel} % size == vec2u(0u))) { n = vec4f(${camera ? camera.shift : Gpu.constant([0, 0])} * 64., 0., 0.)[part]; }
   let k = u32(clamp(round(n * 8388607.) + 8388608., 0., 16777215.));
   return vec4f(${byte}(k >> 16u), ${byte}((k >> 8u) & 255u), ${byte}(k & 255u), 1.);` })
 /** What `told` says at a place of `screen`. */
 const tells = (shot: Shot, most: number) => (x: number, y: number) =>
   [0, 1, 2, 3].map(k => {
-    const [r, g, b] = shot.at((Math.floor(x * wide) + 0.5 + k * wide) / four[0], y)
+    const [r, g, b] = shot.at((Math.floor(x * wide) + 0.5 + k * wide) / shot.width, (Math.floor(y * high) + 0.5) / shot.height)
     return ((r! * 65536 + g! * 256 + b!) - 8388608) / 8388607 * most
   }) as unknown as Four
-/** The middle of the pixel that a place lies in. */
-const middleOf = (x: number, y: number) => [(Math.floor(x * wide) + 0.5) / wide, (Math.floor(y * high) + 0.5) / high] as const
+/** The place that the pixel shows in which another one lies. That is its middle, unless the image is shifted. */
+function middleOf(x: number, y: number, shot?: Shot) {
+  const [right, down] = shot ? tells(shot, 1 / 64)(0, 0) : [0, 0]
+  return [(Math.floor(x * wide) + 0.5) / wide - right, (Math.floor(y * high) + 0.5) / high - down] as const
+}
 function near(found: readonly number[], right: readonly number[], off: number) {
   expect(found.map((n, i) => Math.abs(n - right[i]!) <= off ? "" : `${n} is not ${right[i]}`).join(" ").trim()).toBe("")
 }
@@ -51,7 +55,7 @@ const straight = (at: Three, projection: Camera3D.Options["projection"], near = 
 })
 const lens = { kind: "perspective", fov: 1 } as const
 
-it.live.each(["smooth", "hard"] as const)("Gpu knows how far away it is and where, with %s edges", edges => Effect.gen(function*() {
+it.live.each(["smooth", "hard", "shifting"] as const)("Gpu knows how far away it is and where, with %s edges", edges => Effect.gen(function*() {
   const room = Gpu.given({ camera: Gpu.eye({ edges, size: screen }), middle: "vec3f", walls: Gpu.list({ at: "vec3f" }) })
   const wall = Gpu.thing({ each: room.walls, shape: Gpu.box([100, 200, 1]), color: () => Gpu.wgsl`vec3f(1.)` })
   // What is very far is brought near again, so that it fits.
@@ -59,15 +63,15 @@ it.live.each(["smooth", "hard"] as const)("Gpu knows how far away it is and wher
     let away = ${room.camera.away}(uv); let there = ${room.camera.point}(uv) - ${room.middle};
     return vec4f(there, away) / select(1., 1e8, away > 1e8);
   }`
-  const game = yield* play(Gpu.picture({ given: room, sees: { camera: [wall] }, show: told(value, 64) }), { size: four })
+  const game = yield* play(Gpu.picture({ given: room, sees: { camera: [wall] }, show: told(value, 64, room.camera) }), { size: four })
   yield* game.ready({ camera: null, middle: [0, 0, 0], walls: null })
   const flat = { kind: "orthographic", height: 20 } as const
   for (const middle of [[0, 0, 0], [5000.25, 0, -5000.5]] as const) for (const projection of [lens, flat]) {
     // The front of the wall is 15 before the camera, and it covers what is left of the middle.
     const [x, y, z] = middle, camera = straight([x + 3, y + 2, z + 10], projection)
-    const says = tells(game.show({ camera, middle, walls: [{ at: [x + 3 - 50, y, z - 5.5] }] }), 64)
+    const shot = game.show({ camera, middle, walls: [{ at: [x + 3 - 50, y, z - 5.5] }] }), says = tells(shot, 64)
     for (const [u, v] of [[0.02, 0.03], [0.3, 0.7], [0.49, 0.5], [0.6, 0.2], [0.97, 0.98]] as const) {
-      const [a, b] = middleOf(u, v), right = (2 * a - 1) * wide / high, above = 1 - 2 * b, k = Math.tan(0.5), wall = u < 0.5
+      const [a, b] = middleOf(u, v, shot), right = (2 * a - 1) * wide / high, above = 1 - 2 * b, k = Math.tan(0.5), wall = u < 0.5
       // Where the way through this pixel is after 15, and how long that way is.
       const [side, up, long] = projection === lens ? [right * k * 15, above * k * 15, Math.hypot(right * k, above * k, 1) * 15] : [right * 10, above * 10, 15]
       const right10 = projection === lens ? [side * 10 / long, up * 10 / long, -150 / long] : [0, 0, -10]
@@ -77,7 +81,7 @@ it.live.each(["smooth", "hard"] as const)("Gpu knows how far away it is and wher
   expect(game.errors).toEqual([])
 }).pipe(Effect.scoped, Effect.provide(services)))
 
-it.live.each(["smooth", "hard"] as const)("Gpu tells smoke how far behind it a wall is, with %s edges", edges => Effect.gen(function*() {
+it.live.each(["smooth", "hard", "shifting"] as const)("Gpu tells smoke how far behind it a wall is, with %s edges", edges => Effect.gen(function*() {
   const yard = Gpu.given({
     camera: Gpu.eye({ edges, size: screen }), boxes: Gpu.list({ at: "vec3f", size: "vec3f" }), puffs: Gpu.list({ at: "vec3f" }),
     mist: Gpu.list({ at: "vec3f" })
@@ -86,7 +90,7 @@ it.live.each(["smooth", "hard"] as const)("Gpu tells smoke how far behind it a w
   const smoke = Gpu.thing({ each: yard.puffs, shape: Gpu.square(), blend: "over", color: ({ behind }) => Gpu.wgsl`vec4f(1., 0., 0., saturate(${behind} / 8.))` })
   const mist = Gpu.thing({ each: yard.mist, shape: Gpu.square(), blend: "over", color: ({ mesh }) => Gpu.wgsl`vec4f(1., 0., 0., ${mesh.uv}.x)` })
   const see = (...things: readonly Gpu.Thing[]) => play(Gpu.picture({
-    given: yard, sees: { camera: things }, show: told(Gpu.wgsl`fn value(uv: vec2f) -> vec4f { return ${yard.camera.pixel}(vec2u(uv * vec2f(96., 64.))); }`, 2)
+    given: yard, sees: { camera: things }, show: told(Gpu.wgsl`fn value(uv: vec2f) -> vec4f { return ${yard.camera.pixel}(vec2u(uv * vec2f(96., 64.))); }`, 2, yard.camera)
   }), { size: four })
   // Steps of 1, 3 and 6 behind the smoke, one before it, and nothing at the right.
   const boxes = [[-4, -1], [-2, -3], [0, -6], [2, 2]].map(([x, front]) => ({ at: [x!, 0, front! - 0.5] as const, size: [2, 20, 1] as const }))
@@ -100,9 +104,11 @@ it.live.each(["smooth", "hard"] as const)("Gpu tells smoke how far behind it a w
     near(says(u, 0.5), [alpha, green * (1 - alpha), blue * (1 - alpha), covered], 2e-3)
   }
   // Away from the middle of a lens the way to the wall is longer.
-  const [a, b] = middleOf(0.3, 0.3), k = Math.tan(0.5), long = Math.hypot((2 * a - 1) * k * wide / high, (1 - 2 * b) * k, 1)
+  const k = Math.tan(0.5), [a, b] = middleOf(0.3, 0.3)
   const wall = [{ at: [0, 0, -4.5], size: [100, 100, 1] }] as const, puffs = [{ at: [(2 * a - 1) * k * 15, (1 - 2 * b) * k * 10, 0] }] as const
-  near(tells(game.show({ ...data, camera: straight([0, 0, 10], lens), boxes: wall, puffs }), 2)(0.3, 0.3).slice(0, 1), [4 * long / 8], 2e-3)
+  const shot = game.show({ ...data, camera: straight([0, 0, 10], lens), boxes: wall, puffs }), [c, d] = middleOf(0.3, 0.3, shot)
+  const long = Math.hypot((2 * c - 1) * k * wide / high, (1 - 2 * d) * k, 1)
+  near(tells(shot, 2)(0.3, 0.3).slice(0, 1), [4 * long / 8], 2e-3)
   expect(game.errors).toEqual([])
   // To be painted in two passes changes nothing for a thing that does not ask.
   const [one, two] = [yield* see(box, mist), yield* see(box, mist, smoke)], both = { ...data, puffs: null, mist: [{ at: [-2.6, 0.2, -2] }, { at }] } as const
@@ -119,10 +125,10 @@ const drift = (camera: Gpu.Eye) => Gpu.wgsl`fn value(uv: vec2f) -> vec4f {
 /** Twelve of the world across the image and eight down it, so a unit is 8 pixels. */
 const plain = (at: Three = [0, 0, 10]) => straight(at, { kind: "orthographic", height: 8 })
 
-it.live.each(["smooth", "hard"] as const)("Gpu knows how far a camera has moved, with %s edges", edges => Effect.gen(function*() {
+it.live.each(["smooth", "hard", "shifting"] as const)("Gpu knows how far a camera has moved, with %s edges", edges => Effect.gen(function*() {
   const room = Gpu.given({ camera: Gpu.eye({ edges, size: screen }), walls: Gpu.list({ at: "vec3f" }) })
   const wall = Gpu.thing({ each: room.walls, shape: Gpu.box([100, 200, 1]), color: () => Gpu.wgsl`vec3f(1.)` })
-  const game = yield* play(Gpu.picture({ given: room, sees: { camera: [wall] }, show: told(drift(room.camera), 64) }), { size: four })
+  const game = yield* play(Gpu.picture({ given: room, sees: { camera: [wall] }, show: told(drift(room.camera), 64, room.camera) }), { size: four })
   const look = (at: Three, turn = 0) => Camera3D.make({
     viewport: Viewport.make(...screen), eye: Vec3.make(...at), target: Vec3.make(at[0] + Math.sin(turn), at[1], at[2] - Math.cos(turn)),
     near: 0.5, far: 200, projection: lens
@@ -140,20 +146,21 @@ it.live.each(["smooth", "hard"] as const)("Gpu knows how far a camera has moved,
     near(says(0.2, 0.3), [-0.5 * focal / 15, 0.25 * focal / 15, 1, 1], off)
     near(says(0.8, 0.3), [0, 0, 0, 0], off)
     // Towards it, so all of it goes away from the middle.
-    const [u, v] = middleOf(0.2, 0.3), at = (u - 0.5) * wide, down = (v - 0.5) * high
-    near(tells(game.show({ camera: look([x + 0.5, 0.25, z - 3]), walls }), 64)(0.2, 0.3), [at * (1 - 12 / 15), down * (1 - 12 / 15), 1, 1], off)
+    const closer = game.show({ camera: look([x + 0.5, 0.25, z - 3]), walls })
+    const [u, v] = middleOf(0.2, 0.3, closer), at = (u - 0.5) * wide, down = (v - 0.5) * high
+    near(tells(closer, 64)(0.2, 0.3), [at * (1 - 12 / 15), down * (1 - 12 / 15), 1, 1], off)
     // Around the upright. A place `at` pixels right of the middle was seen 0.1 further to the left before, near or far.
-    const turned = tells(game.show({ camera: look([x + 0.5, 0.25, z - 3], 0.1), walls }), 64)
+    const turned = game.show({ camera: look([x + 0.5, 0.25, z - 3], 0.1), walls })
     for (const [u, v, covered] of [[0.15, 0.3, 1], [0.8, 0.7, 0], [0.98, 0.02, 0]] as const) {
-      const [a, b] = middleOf(u, v), x = (a - 0.5) * wide, y = (b - 0.5) * high, angle = Math.atan2(x, focal) + 0.1
+      const [a, b] = middleOf(u, v, turned), x = (a - 0.5) * wide, y = (b - 0.5) * high, angle = Math.atan2(x, focal) + 0.1
       const before = [Math.tan(angle) * focal, y * Math.cos(angle - 0.1) / Math.cos(angle)]
-      near(turned(u, v), [x - before[0]!, y - before[1]!, covered, covered], off)
+      near(tells(turned, 64)(u, v), [x - before[0]!, y - before[1]!, covered, covered], off)
     }
   }
   expect(game.errors).toEqual([])
 }).pipe(Effect.scoped, Effect.provide(services)))
 
-it.live.each(["smooth", "hard"] as const)("Gpu knows how far each thing has moved, with %s edges", edges => Effect.gen(function*() {
+it.live.each(["smooth", "hard", "shifting"] as const)("Gpu knows how far each thing has moved, with %s edges", edges => Effect.gen(function*() {
   const yard = Gpu.given({
     camera: Gpu.eye({ edges, size: screen }), sway: "f32", puff: "f32",
     boxes: Gpu.list({ at: "vec3f", turn: "angle", size: "vec3f" }), flags: Gpu.list({ at: "vec3f" }), puffs: Gpu.list({ at: "vec3f" })
@@ -168,7 +175,7 @@ it.live.each(["smooth", "hard"] as const)("Gpu knows how far each thing has move
     corner: ({ mesh, place }) => Gpu.wgsl`${place}(${mesh.position}) + vec3f(${yard.puff}, 0., 0.)`
   })
   const see = (...things: readonly Gpu.Thing[]) => play(Gpu.picture({
-    given: yard, sees: { camera: things }, show: told(drift(yard.camera), 64)
+    given: yard, sees: { camera: things }, show: told(drift(yard.camera), 64, yard.camera)
   }), { size: four })
   const used = census(), game = yield* see(box, flag, smoke("over"))
   type Data = Gpu.Data<typeof yard>
@@ -176,7 +183,8 @@ it.live.each(["smooth", "hard"] as const)("Gpu knows how far each thing has move
   const a = row("a", [-4, 0, 0]), b = row("b", [-1, 0, 0]), c = row("c", [2, 0, 0], { size: [2, 2, 1] })
   let data: Data = { camera: null, sway: 0, puff: 0, boxes: [a, b, c], flags: [{ at: [-4, -2, 0] }], puffs: null }
   yield* game.ready(data)
-  const show = (next: Partial<Data>) => tells(game.show(data = { ...data, ...next }), 64)
+  let shot!: Shot
+  const show = (next: Partial<Data>) => tells(shot = game.show(data = { ...data, ...next }), 64)
   /** What is seen at a place of the world. */
   const at = (says: ReturnType<typeof tells>, x: number, y: number) => says(0.5 + x / 12, 0.5 - y / 8)
   const still = [0, 0, 1, 1]
@@ -188,14 +196,18 @@ it.live.each(["smooth", "hard"] as const)("Gpu knows how far each thing has move
   near(at(says, -4, 0), still, 1e-4)
   near(at(says, -0.75, 0.5), [2, -4, 1, 1], 5e-3)
   // Right of its middle at 2 by `x`, it was two thirds of that.
-  const [u] = middleOf(0.5 + 2.9 / 12, 0.5), x = u * 12 - 6 - 2
+  const [u] = middleOf(0.5 + 2.9 / 12, 0.5, shot), x = u * 12 - 6 - 2
   near(at(says, 2.9, 0), [x * 8 / 3, 0, 1, 1], 5e-3)
   // When all has stopped, it is painted once more to say so, and then not again.
   says = show({})
   for (const [x, y] of [[-4, 0], [-0.75, 0.5], [2.9, 0]] as const) near(at(says, x, y), still, 1e-4)
-  used.since()
-  game.show(data)
-  expect(used.since()).toMatchObject({ submits: 0, uploaded: 0 })
+  const rests = () => {
+    used.since()
+    game.show(data)
+    // Shifting edges never rest.
+    if (edges !== "shifting") expect(used.since()).toMatchObject({ submits: 0, uploaded: 0 })
+  }
+  rests()
 
   // The first row goes and the last one takes its place, while it moves. The one between them stays.
   const c3 = row("c", [2, -0.5, 0], { size: [3, 2, 1] })
@@ -217,9 +229,7 @@ it.live.each(["smooth", "hard"] as const)("Gpu knows how far each thing has move
   near(at(says, -0.75, 0.5), still, 1e-4)
   near(at(show({ sway: 0.75 }), -4, -1.5), [0, -4, 1, 1], 5e-3)
   near(at(show({}), -4, -1.5), still, 1e-4)
-  used.since()
-  game.show(data)
-  expect(used.since()).toMatchObject({ submits: 0, uploaded: 0 })
+  rests()
 
   // Smoke that covers a quarter: over a box that stands still, and over nothing while the camera moves.
   show({ puffs: [{ at: [2, 0, 3] }, { at: [-2, 3, 3] }] })
@@ -232,4 +242,134 @@ it.live.each(["smooth", "hard"] as const)("Gpu knows how far each thing has move
   yield* bright.ready({ ...data, puffs: [{ at: [2, 0, 3] }] })
   near(at(tells(bright.show({ ...data, puffs: [{ at: [2, 0, 3] }], puff: 0.5, boxes: [b2, c3] }), 64), 2.75, 0), [-2, 0, 1, 1.25], 5e-3)
   expect([...game.errors, ...bright.errors]).toEqual([])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+// ---- Shifting edges, and what was before
+
+it.live("Gpu shifts an image by less than a pixel, each time to another place, and says how far", () => Effect.gen(function*() {
+  const room = Gpu.given({ camera: Gpu.eye({ edges: "shifting", size: screen }), sun: Gpu.eye({ size: [64, 64] }), walls: Gpu.list({ at: "vec3f" }) })
+  // Its color says where it is in the world.
+  const wall = Gpu.thing({
+    each: room.walls, shape: Gpu.box([100, 100, 1]), color: ({ at, normal }) => Gpu.wgsl`vec3f(${at}.xy, ${room.sun.lit}(${at}, ${normal}))`
+  })
+  const seen = (value: Gpu.Wgsl, most: number) => Effect.gen(function*() {
+    const game = yield* play(Gpu.picture({ given: room, sees: { camera: [wall], sun: [wall] }, show: told(value, most) }), { size: four })
+    const data = { camera: plain(), sun: { sun: [0, 0, 1], around: [0, 0, 0], reach: 8 }, walls: [{ at: [0, 0, -0.5] }] } as const
+    yield* game.ready(data)
+    return { ...game, next: (more: Partial<Gpu.Data<typeof room>> = {}) => tells(game.show({ ...data, ...more }), most) }
+  })
+  const all = census(), still = Gpu.paint({ name: "still", size: [4, 4], color: () => Gpu.wgsl`vec4f(${room.camera.at}, 1.)` })
+  const shifts = yield* seen(Gpu.wgsl`fn value(uv: vec2f) -> vec4f {
+    return vec4f(${room.camera.shift} * ${room.camera.size}, ${room.camera}(uv).b, ${still}(uv).a);
+  }`, 1)
+  shifts.next()
+  all.since()
+  const places = Array.from({ length: 17 }, () => shifts.next()(0.5, 0.5).slice(0, 2))
+  // Painted are what the camera sees, the paint that shows it and the canvas. No shift changes the map of the sun, or a paint
+  // that only wants to know where the camera is.
+  expect(all.since()).toMatchObject({ maps: 0, passes: 17 * 3, made: 0, groups: 0, bundles: 0, submits: 17 })
+  near(places[16]!, places[0]!, 1e-6)
+  expect(new Set(places.slice(0, 16).map(place => place.map(n => n.toFixed(4)).join(" "))).size).toBe(16)
+  for (const axis of [0, 1]) {
+    const along = places.slice(0, 16).map(place => place[axis]!)
+    expect(Math.max(...along.map(Math.abs))).toBeLessThanOrEqual(0.5)
+    // They fill the pixel evenly.
+    for (const part of [0, 1, 2, 3]) expect(Math.abs(along.filter(n => Math.floor((n + 0.5) * 4) === part).length - 4)).toBeLessThan(2)
+  }
+  // An eye that is not there has no shift, and nothing is painted for it.
+  near(shifts.next({ camera: null })(0.5, 0.5), [0, 0, 0, 1], 1e-6)
+  all.since()
+  shifts.next({ camera: null })
+  expect(all.since().submits).toBe(0)
+
+  // What would be at `u` is at `u + shift`, and `point` and `project` know it.
+  const world = yield* seen(Gpu.wgsl`fn value(uv: vec2f) -> vec4f {
+    let here = ${room.camera.pixel}(vec2u(uv * ${room.camera.size})).xy;
+    return vec4f(${room.camera}(uv + ${room.camera.shift}).xy, ${room.camera.point}(uv).xy - here);
+  }`, 8)
+  const [u, v] = middleOf(0.3, 0.7), place = [u * 12 - 6, 4 - v * 8]
+  for (let i = 0; i < 6; i++) near(world.next()(0.3, 0.7), [...place, 0, 0], 4e-3)
+  expect([...shifts.errors, ...world.errors]).toEqual([])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("Gpu makes smooth edges out of many shifted pictures", () => Effect.gen(function*() {
+  const [eyes, fine] = [{ edges: "shifting", size: screen }, { edges: "hard", size: [wide * 8, high * 8] }] as const
+  const room = Gpu.given({ camera: Gpu.eye(eyes), large: Gpu.eye(fine), tries: "f32", boxes: Gpu.list({ at: "vec3f", turn: "quat", size: "vec3f" }) })
+  const box = Gpu.thing({ each: room.boxes, shape: Gpu.box(), color: () => Gpu.wgsl`vec3f(1.)` })
+  const settled = Gpu.paint({
+    name: "settled", size: screen,
+    color: ({ pixel, before }) => Gpu.wgsl`mix(${before.pixel}(${pixel}), ${room.camera.pixel}(${pixel}), 1. / ${room.tries})`
+  })
+  const shrunk = Gpu.paint({ name: "shrunk", size: screen, color: ({ pixel }) => Gpu.wgsl`
+    var sum = vec4f(0.);
+    for (var i = 0u; i < 64u; i++) { sum += ${room.large.pixel}(${pixel} * 8u + vec2u(i % 8u, i / 8u)); }
+    return sum / 64.;` })
+  const value = Gpu.wgsl`fn value(uv: vec2f) -> vec4f { return vec4f(${settled}(uv).a, ${shrunk}(uv).a, ${room.camera}(uv).a, 0.); }`
+  const game = yield* play(Gpu.picture({ given: room, sees: { camera: [box], large: [box] }, show: told(value, 1) }), { size: four })
+  const tilted = (angle: number) => ({ x: 0, y: 0, z: Math.sin(angle / 2), w: Math.cos(angle / 2) })
+  const data = (tries: number) => ({
+    camera: plain(), large: plain(), tries,
+    boxes: [{ at: [-2, 0, 0], turn: tilted(0.2), size: [5, 5, 1] }, { at: [3, 0.3, 0], turn: tilted(-0.9), size: [3, 0.2, 1] }] as const
+  })
+  yield* game.ready({ ...data(1), camera: null })
+  let shot!: Shot
+  for (let i = 1; i <= 64; i++) shot = game.show(data(i))
+  const says = tells(shot, 1)
+  let [worst, rough, all, allRough] = [0, 0, 0, 0]
+  for (let y = 0; y < high; y++) for (let x = 0; x < wide; x++) {
+    const [settled, right, hard] = says((x + 0.5) / wide, (y + 0.5) / high)
+    worst = Math.max(worst, Math.abs(settled - right))
+    rough = Math.max(rough, Math.abs(hard - right))
+    all += Math.abs(settled - right)
+    allRough += Math.abs(hard - right)
+  }
+  expect(rough).toBeGreaterThan(0.4)
+  expect(worst).toBeLessThan(0.2)
+  expect(all).toBeLessThan(allRough / 5)
+  expect(game.errors).toEqual([])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("Gpu remembers what a paint was before, until its size changes", () => Effect.gen(function*() {
+  const all = census(), world = Gpu.given({ light: "f32" })
+  const counts = Gpu.paint({ name: "counts", color: ({ pixel, before }) => Gpu.wgsl`${before.pixel}(${pixel}) + vec4f(1., f32(${pixel}.x), 0., 0.)` })
+  // One pixel that comes closer to the light by half each time.
+  const eased = Gpu.paint({
+    name: "eased", size: [1, 1], color: ({ uv, before }) => Gpu.wgsl`vec4f(vec3f(mix(${before}(${uv}).r, ${world.light}, .5)), 1.)`
+  })
+  const show = told(Gpu.wgsl`fn value(uv: vec2f) -> vec4f {
+    return vec4f(${counts.pixel}(vec2u(1u, 0u)).xy, ${eased}(uv).r, ${counts.size}.x);
+  }`, 1024)
+  const game = yield* play(Gpu.picture({ given: world, sees: {}, show }), { size: "fill" })
+  const resize = (width: number) => { game.element.style.cssText = `position:fixed;left:0;top:0;width:${width}px;height:${high}px` }
+  resize(four[0])
+  let count = 0, light = 0
+  const look = (to: number) => tells(game.show({ light: to }), 1024)(0.5, 0.5)
+  const next = (to: number) => {
+    const [n, sum, eased] = look(to)
+    light = (light + to) / 2
+    near([n, sum, eased], [++count, count, light], 2e-2)
+  }
+  near(tells(yield* game.ready({ light: 0 }), 1024)(0.5, 0.5).slice(0, 3), [1, 1, 0], 1e-3)
+  // The browser may show pictures of its own until the element has its size.
+  const sized = (width: number) => Effect.promise(() => vi.waitFor(() => {
+    const [n, sum, , size] = look(0)
+    near([size, sum], [width, n], 2e-3)
+  }))
+  const begin = () => {
+    const [n, , eased] = look(0)
+    count = Math.round(n)
+    light = eased
+  }
+  yield* sized(four[0])
+  begin()
+  for (let i = 0; i < 100; i++) next(16)
+  resize(four[0] + 60)
+  yield* sized(four[0] + 60)
+  begin()
+  expect(count).toBeLessThan(50)
+  all.since()
+  for (let i = 0; i < 20; i++) next(4)
+  // Its two images swap, so nothing new is needed for that.
+  expect(all.since()).toMatchObject({ submits: 20, groups: 0, made: 0 })
+  expect(game.errors).toEqual([])
 }).pipe(Effect.scoped, Effect.provide(services)))

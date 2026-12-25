@@ -1,7 +1,7 @@
 import type { Wgsl } from "./types.js"
 import {
-  behindIn, type BlurNode, cast, type EyeNode, type GivenNode, isSmooth, type ListNode, lookIn, motionIn, type PaintNode,
-  type PictureNode, rowHandles, rowIn, rowsIn, type SourceNode, type ThingNode
+  behindIn, type BlurNode, cast, type EyeNode, type GivenNode, isShifting, isSmooth, type ListNode, lookIn, motionIn,
+  type PaintNode, type PictureNode, rowHandles, rowIn, rowsIn, shiftIn, type SourceNode, type ThingNode
 } from "./declare.js"
 import { cellOf, kinds, layoutOf } from "./kinds.js"
 import type { Paper } from "./memory.js"
@@ -20,7 +20,8 @@ export interface ThingDrawing extends Drawing { readonly thing: ThingNode }
 /** What has to be painted for a picture. */
 export type Step =
   | { readonly kind: "eye"; readonly eye: EyeNode; readonly paper: Paper; readonly draws: readonly ThingDrawing[] }
-  | { readonly kind: "paint"; readonly paint: PaintNode; readonly draw: Drawing }
+  /** `before` says whether it reads what it was in the last picture. */
+  | { readonly kind: "paint"; readonly paint: PaintNode; readonly draw: Drawing; readonly before: boolean }
   | { readonly kind: "blur"; readonly blur: BlurNode }
 /** A picture as the card has to do it, on whatever device. */
 export interface Plan {
@@ -123,12 +124,17 @@ ${between}`
   past_ = 0u;
   carry_ = Carry_();
   `
-  const vertexText = vertex.finish(shared, vertexRow!, placing.text, `fn corner_() -> vec3f { ${corner} }
+  const place = traced ? "now" : clip, shifts = colored && isShifting(eye)
+  // Only what is painted is shifted. All that is worked out from a place stays exact.
+  const shifted = shifts ? `shift_(${place})` : place
+  const shift = shifts
+    ? [`fn shift_(at: vec4f) -> vec4f { return vec4f(at.xy + ${shiftIn(vertex, eye)} * vec2f(2., -2.) * at.w, at.zw); }`] : []
+  const vertexText = vertex.finish(shared, vertexRow!, placing.text, ...shift, `fn corner_() -> vec3f { ${corner} }
 @vertex fn main_(${list(comesIn)}, @builtin(instance_index) copy: u32) -> Between_ {
   ${traced ? before : ""}${starts}
   ${traced ? "" : "let "}at = corner_();${traced ? `\n  let now = ${clip};` : ""}
   return Between_(${list([
-    traced ? "now" : clip, "at", ...normal || bends ? ["normal_"] : [],
+    shifted, "at", ...normal || bends ? ["normal_"] : [],
     ...each ? ["seen_[copy]"] : [], ...comes.map(cell => `mesh_.${cell.member}`), ...carry.cells.map(cell => `carry_.${cell.member}`),
     ...traced ? ["now", "was"] : []
   ])});
@@ -167,9 +173,9 @@ var<private> uv_: vec2f;`, ...paints, `
   }
 }
 
-function drawPaint({ options }: PaintNode): Drawing {
+function drawPaint({ options, before }: PaintNode): Drawing {
   const binds = new Binds(), program = new Program(binds, "fragment")
-  const color = body(program, options.color, { uv: name("uv_"), pixel: name("vec2u(pixel_)"), size: name("size_.xy") })
+  const color = body(program, options.color, { uv: name("uv_"), pixel: name("vec2u(pixel_)"), size: name("size_.xy"), before })
   program.bind("size_", "var<uniform> $: vec4f", { of: "own" })
   return {
     what: `The paint ${JSON.stringify(options.name)}`, binds, vertex: { code: cover, marks: [] },
@@ -184,6 +190,7 @@ fn color_() -> vec4f { ${color} }
   }
 }
 
+const reads = ({ binds }: Drawing, what: Place["of"]) => Array.from(binds.all.values()).some(({ place }) => place.of === what)
 const drawings = (step: Step) => step.kind === "eye" ? step.draws : step.kind === "paint" ? [step.draw] : []
 const places = (step: Step): readonly Place[] =>
   step.kind === "blur" ? [{ of: "source", source: step.blur.of }]
@@ -208,7 +215,7 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
       const each = thing.each ? `for each of ${JSON.stringify(thing.each.name)}` : "of which there is one"
       return drawThing(thing, eye, !map, motion, `Thing ${things.indexOf(thing) + 1} that ${JSON.stringify(eye.name)} sees, ${each},`)
     })
-    const behind = draws.some(({ binds }) => Array.from(binds.all.values()).some(({ place }) => place.of === "behind"))
+    const behind = draws.some(draw => reads(draw, "behind"))
     const depth = map || deep.has(eye) ? "kept" : "thrown"
     return { kind: "eye", eye, draws, paper: { colors: !map, samples: !map && isSmooth(eye) ? 4 : 1, depth, behind, motion } }
   }
@@ -216,8 +223,10 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
     switch (source.kind) {
       case "eye":
         return writeEye(source, map, false)
-      case "paint":
-        return { kind: "paint", paint: source, draw: drawPaint(source) }
+      case "paint": {
+        const draw = drawPaint(source)
+        return { kind: "paint", paint: source, draw, before: reads(draw, "before") }
+      }
       case "blur":
         return { kind: "blur", blur: source }
       default: {
@@ -271,6 +280,9 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
           break
         case "source":
           visit(place.source, false)
+          break
+        case "before":
+          if (place.source !== source) throw new TypeError(`Only ${nameOf(place.source)} itself can read what it was before`)
           break
         case "sampler":
         case "behind":

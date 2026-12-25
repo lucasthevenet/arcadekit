@@ -14,31 +14,37 @@ export interface Link {
 }
 export const newest = (links: readonly Link[]) => links.reduce((most, link) => Math.max(most, link.changed()), 0)
 
+/** The last few things that were made of what changes back and forth, such as two images that swap. */
+class Recent<T> {
+  private readonly held: T[] = []
+  private next = 0
+  constructor(private readonly most = 4) {}
+  find(is: (one: T) => boolean) { return this.held.find(is) }
+  add(one: T) {
+    this.held[this.next] = one
+    this.next = (this.next + 1) % this.most
+    return one
+  }
+}
+
 /** What a shader reads, bound together. The group stays the same until one of its links has another object. */
 export class Group {
-  private bound: GPUBindGroup | undefined
-  private held: ReturnType<Link["resource"]>[] = []
+  private readonly bound = new Recent<{ readonly held: readonly ReturnType<Link["resource"]>[]; readonly group: GPUBindGroup }>()
 
   constructor(
     private readonly store: Store, private readonly layout: GPUBindGroupLayout, private readonly links: readonly Pick<Link, "resource">[]
   ) {}
 
   get() {
-    const { links, held } = this
-    let same = this.bound !== undefined
-    for (let i = 0; i < links.length; i++) {
-      const resource = links[i]!.resource()
-      if (held[i] === resource) continue
-      held[i] = resource
-      same = false
-    }
-    if (!same) {
-      this.bound = this.store.device.createBindGroup({
-        layout: this.layout,
-        entries: held.map((resource, binding) => ({ binding, resource: resource instanceof GPUBuffer ? { buffer: resource } : resource }))
-      })
-    }
-    return this.bound!
+    const { links, bound } = this
+    const known = bound.find(({ held }) => links.every((link, i) => link.resource() === held[i]))
+    if (known) return known.group
+    const held = links.map(link => link.resource())
+    const group = this.store.device.createBindGroup({
+      layout: this.layout,
+      entries: held.map((resource, binding) => ({ binding, resource: resource instanceof GPUBuffer ? { buffer: resource } : resource }))
+    })
+    return bound.add({ held, group }).group
   }
 }
 
@@ -184,9 +190,9 @@ export class Sight {
   private readonly read: readonly Link[]
   /** Far to near, for `"over"`. */
   private sorted: number[] = []
-  private readonly bundles = new Map<Block, {
+  private readonly bundles = new Map<Block, Recent<{
     readonly bundle: GPURenderBundle; readonly group: GPUBindGroup; readonly orders: GPUBuffer
-  }>()
+  }>>()
 
   /** `links` gives what its shaders read, where each drawing has its own list of the rows that it draws. */
   constructor(
@@ -269,8 +275,10 @@ export class Sight {
     const group = this.group.get(), orders = this.orders.buffer
     for (const block of bundles.keys()) if (!blocks.has(block)) bundles.delete(block)
     return Array.from(blocks, block => {
-      const known = bundles.get(block)
-      if (known?.group === group && known.orders === orders) return known.bundle
+      let recent = bundles.get(block)
+      if (!recent) bundles.set(block, recent = new Recent())
+      const known = recent.find(one => one.group === group && one.orders === orders)
+      if (known) return known.bundle
       const { colors, depth, samples } = paperOf(this.paper)
       const pass = device.createRenderBundleEncoder({
         label: "a thing", colorFormats: colors, sampleCount: samples, ...depth && { depthStencilFormat: depth },
@@ -282,9 +290,7 @@ export class Sight {
       pass.setIndexBuffer(block.index, "uint32")
       const apart = thing.shape.from === "row", first = apart ? meshes.blocks.indexOf(block) * seats : 0
       for (let i = 0; i < (apart ? seats : length / order); i++) pass.drawIndexedIndirect(orders, (first + i) * order * 4)
-      const bundle = pass.finish()
-      bundles.set(block, { bundle, group, orders })
-      return bundle
+      return recent.add({ bundle: pass.finish(), group, orders }).bundle
     })
   }
 

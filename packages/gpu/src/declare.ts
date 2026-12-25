@@ -32,9 +32,15 @@ export interface EyeNode extends EyeField, Emit {
   readonly away: Emit
   readonly point: Emit
   readonly moved: Emit
+  readonly shift: Emit
   readonly lit: Emit
 }
-export interface PaintNode extends Emit { readonly kind: "paint"; readonly id: string; readonly options: PaintOptions }
+export interface PaintNode extends Emit {
+  readonly kind: "paint"
+  readonly id: string
+  readonly options: PaintOptions
+  readonly before: Emit
+}
 /** The soft light around what is brighter than 1 in an image. */
 export interface BlurNode extends Emit { readonly kind: "blur"; readonly id: string; readonly of: SourceNode }
 /** Whatever the renderer paints an image of. */
@@ -88,7 +94,7 @@ function image(id: string, how: Sampling, place: Place, layer?: string) {
     const texture = read(program)
     const sampler = program.bind(`${how.replace(" ", "_")}_`, "var $: sampler", { of: "sampler", how })
     // Only a pixel knows how far apart its neighbors are on the image, so only there the size that fits is chosen.
-    const sample = program.stage === "fragment" && place.of !== "source"
+    const sample = program.stage === "fragment" && place.of !== "source" && place.of !== "before"
       ? `textureSample(${texture}, ${sampler}, uv${index})` : `textureSampleLevel(${texture}, ${sampler}, uv${index}, 0.)`
     return program.help(`${key} look`, id, name => `fn ${name}(uv: vec2f) -> vec4f { return ${sample}; }`)
   }), {
@@ -140,13 +146,18 @@ function worldIn(program: Program, given: GivenNode, member: string) {
   return `${both(program, "world_", "storage, read", "World_", place, "either")}.${member}`
 }
 
-/** `toward` ends in 1 for a sun. `size` is in pixels. */
+/** `toward` ends in 1 for a sun. `size` is in pixels, and behind it is the shift, see `shiftIn`. */
 export function lookIn(program: Program, eye: EyeNode, when: When = "either") {
   const place = { of: "look", eye } as const, name = `${eye.id}_look`
   program.struct("Eye_", "clip: mat4x4f, at: vec4f, toward: vec4f, size: vec4f")
   if (!program.past) return program.bind(name, "var<uniform> $: Eye_", place)
   program.binds.pastEyes.add(eye)
   return both(program, name, "uniform", "Eye_", place, when)
+}
+/** How far the image of an eye is shifted in this picture, as a `uv`. What would be at `u` is at `u` and this. */
+export function shiftIn(program: Program, eye: EyeNode) {
+  program.binds.shifts.add(eye)
+  return `${lookIn(program, eye, "now")}.size.zw`
 }
 /** What leads from the image of an eye back to the world, and from its image now to the one before. */
 function backIn(program: Program, eye: EyeNode) {
@@ -156,6 +167,8 @@ function backIn(program: Program, eye: EyeNode) {
 
 /** Whether an image has four places in each pixel. What it knows of a pixel besides the color is that of the first one. */
 export const isSmooth = ({ options }: EyeField) => (options.edges ?? "smooth") === "smooth"
+
+export const isShifting = ({ options }: EyeField) => options.edges === "shifting"
 
 const textureOf = (program: Program, eye: EyeNode, of: "depth" | "behind" | "motion") => {
   const kind = isSmooth(eye) ? "multisampled_2d" : "2d"
@@ -167,8 +180,10 @@ const middleIn = (program: Program, eye: EyeNode) => program.help(`${eye.id} mid
   return `fn ${name}(uv: vec2f) -> vec2f { return clamp(floor(uv * ${look}.size.xy), vec2f(0.), ${look}.size.xy - 1.) + .5; }`
 })
 /** `(middle of a pixel) -> vec2f`, the place in the lens that it shows. */
-const lensIn = (program: Program, eye: EyeNode) => program.help(`${eye.id} lens`, `${eye.id}_lens`, name =>
-  `fn ${name}(middle: vec2f) -> vec2f { return middle / ${lookIn(program, eye, "now")}.size.xy * vec2f(2., -2.) + vec2f(-1., 1.); }`)
+const lensIn = (program: Program, eye: EyeNode) => program.help(`${eye.id} lens`, `${eye.id}_lens`, name => {
+  const uv = `middle / ${lookIn(program, eye, "now")}.size.xy${isShifting(eye) ? ` - ${shiftIn(program, eye)}` : ""}`
+  return `fn ${name}(middle: vec2f) -> vec2f { return (${uv}) * vec2f(2., -2.) + vec2f(-1., 1.); }`
+})
 /**
  * `(middle of a pixel) -> vec3f`, the way from an eye to what it sees there. It is worked out around the eye, because far
  * from the origin a place in the world is too rough for that.
@@ -228,6 +243,7 @@ function eyeNode({ options }: EyeField, name: string): EyeNode {
   let middle = ${middleIn(program, node)}(uv);
   return textureLoad(${textureOf(program, node, "motion")}, vec2i(middle), 0).xy + ${skyIn(program, node)}(middle);
 }`, "now"),
+    shift: emit(program => shiftIn(program, node)),
     // What stands still and what moves are in two maps. Gathered before they are smoothed, they look like one.
     lit: helper("lit", (look, program) => {
       const [still, moving] = (["still", "moving"] as const).map(of =>
@@ -321,7 +337,10 @@ export function mesh(corners: Corners, data?: MeshData): MeshNode {
 
 export function paint(options: PaintOptions): PaintNode {
   const id = idOf(options.name)
-  const node: PaintNode = { kind: "paint", options, id, ...image(id, "soft", { of: "source", get source() { return node } }) }
+  const node: PaintNode = {
+    kind: "paint", options, id, ...image(id, "soft", { of: "source", get source() { return node } }),
+    before: image(`${id}_before`, "soft", { of: "before", get source() { return node } })
+  }
   return node
 }
 
