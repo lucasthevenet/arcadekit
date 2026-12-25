@@ -11,16 +11,31 @@ export interface Settings extends Audio.Settings {
   readonly latencyHint?: AudioContextLatencyCategory | number
 }
 
-function ramp(ctx: AudioContext, param: AudioParam, value: number, ms: number) {
-  const now = ctx.currentTime
-  if (typeof param.cancelAndHoldAtTime === "function") param.cancelAndHoldAtTime(now)
-  else {
-    const current = param.value
-    param.cancelScheduledValues(now)
-    param.setValueAtTime(current, now)
+/** Fades one parameter, each time from where it is at that moment. */
+function fader(ctx: AudioContext, param: AudioParam) {
+  // Remember the last fade, because `param.value` lags behind changes the device has not rendered yet.
+  let from = param.value
+  let to = from
+  let start = 0
+  let end = 0
+  return (value: number, ms: number) => {
+    const now = ctx.currentTime
+    if (now < end) {
+      from += (to - from) * (now - start) / (end - start)
+      // End the running fade here with a ramp. After a set, Chromium can play the fade's first value for one sample.
+      param.linearRampToValueAtTime(from, now)
+      param.cancelScheduledValues(end)
+    } else {
+      from = to
+      // A ramp counts from the event before it. Without one at this moment that is the last change, and the ramp jumps.
+      param.setValueAtTime(from, now)
+    }
+    to = value
+    start = now
+    end = now + ms / 1000
+    if (ms === 0) param.setValueAtTime(value, now)
+    else param.linearRampToValueAtTime(value, end)
   }
-  if (ms === 0) param.setValueAtTime(value, now)
-  else param.linearRampToValueAtTime(value, now + ms / 1000)
 }
 
 function move(ctx: AudioContext, node: AudioListener | PannerNode, point: Audio.Position) {
@@ -35,18 +50,19 @@ const deviceError = (cause: unknown) => new Audio.AudioError({ reason: "device",
 const playbackError = (cause: unknown) => new Audio.AudioError({ reason: "play", cause })
 
 function device(ctx: AudioContext) {
-  const buses = new Map<string, GainNode>()
+  const buses = new Map<string, { readonly node: GainNode; readonly fade: ReturnType<typeof fader> }>()
   // Retain decoded samples only while the corresponding cache value is reachable.
   const samples = new WeakMap<Asset.Sound, Promise<AudioBuffer>>()
 
-  function bus(name: string): GainNode {
-    let output = buses.get(name)
-    if (!output) {
-      output = ctx.createGain()
-      output.connect(name === "master" ? ctx.destination : bus("master"))
-      buses.set(name, output)
+  function bus(name: string) {
+    let item = buses.get(name)
+    if (!item) {
+      const node = ctx.createGain()
+      node.connect(name === "master" ? ctx.destination : bus("master").node)
+      item = { node, fade: fader(ctx, node.gain) }
+      buses.set(name, item)
     }
-    return output
+    return item
   }
   function decode(data: Asset.Sound) {
     return Effect.tryPromise({
@@ -75,7 +91,7 @@ function device(ctx: AudioContext) {
     unlock: Effect.tryPromise({ try: () => ctx.resume(), catch: deviceError }),
     suspend: Effect.tryPromise({ try: () => ctx.suspend(), catch: deviceError }),
     listener: position => move(ctx, ctx.listener, position),
-    gain: (name, value, ms) => ramp(ctx, bus(name).gain, value, ms),
+    gain: (name, value, ms) => bus(name).fade(value, ms),
     prepare: data => Effect.asVoid(decode(data)),
     channel: (media, options) => Effect.gen(function*() {
       const buffer = media.kind === "sound" ? yield* decode(media) : undefined
@@ -107,7 +123,7 @@ function device(ctx: AudioContext) {
           gain.gain.value = options.gain
           pan.pan.value = options.pan
           gain.connect(pan)
-          const output = bus(options.bus)
+          const output = bus(options.bus).node
           pan.connect(output)
           let panner: PannerNode | undefined
           const spatial = (position: Audio.Position) => {
@@ -122,7 +138,7 @@ function device(ctx: AudioContext) {
           }
           if (options.position) spatial(options.position)
           const controls: Audio.Controls = {
-            gain: (value, ms) => ramp(ctx, gain.gain, value, ms),
+            gain: fader(ctx, gain.gain),
             pan: value => { pan.pan.value = value },
             spatial
           }
@@ -173,7 +189,7 @@ function device(ctx: AudioContext) {
   return {
     driver,
     disconnect: () => {
-      for (const node of buses.values()) node.disconnect()
+      for (const { node } of buses.values()) node.disconnect()
       buses.clear()
     }
   }
