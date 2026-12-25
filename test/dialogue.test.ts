@@ -254,7 +254,9 @@ it.effect("a late question retracts a predicted quest reward before the confirme
     for (const tick of [2, 3]) game.line.submit(tick, "0", Input.neutral)
     yield* game.confirm(3)
     assert.equal(game.model(Ferry)?.badges, 0)
-    assert.deepEqual(game.progress(), { confirmed: 3, predicted: 3, rollbacks: 1, mispredicted: 1, missing: [] })
+    assert.deepEqual(game.progress(), {
+      confirmed: 3, predicted: 3, rollbacks: 1, mispredicted: 1, corrected: { tick: 1, depth: 3 }, missing: []
+    })
     assert.deepEqual(rewards, [])
     assert.equal(game.model(Ferry)?.radio.node, "passengers")
     // Only the question stands: the help the second keeper offered is stale, and the lamps have no orders to follow.

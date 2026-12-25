@@ -18,7 +18,7 @@
 | `h.seats` | The players of this machine. Place one HUD for each. |
 | `h.viewport(Board)` | Draw this scene with a renderer inside an HTML view |
 
-The root view sets the logical `size`. Children draw in the same coordinates. Use `Browser.scene(logic)` for an HTML view, where `h.div` and the other elements come from Effect UI. A click does what the player could do with a key, so `.on("click", Boat.Lamp)` presses the lamp and `.on("click", Shop.Buy({ item }))` makes a choice. A function such as `({ value }) => Settings.Name({ name: value })` reads the element first. `Pixi`, `Three` and `Vgpu` from their own packages work the same way as `Canvas`. Handle `Renderer.Unavailable` when a GPU renderer may not start.
+The root view sets the logical `size`: a fixed one such as `[320, 180]`, or `"fill"` to follow the element, where `h.size` is its size now in CSS pixels and the buffer has the display's own pixels. The commit reads `[0, 0]` there before the canvas is on the page, and `Story.run` always does. Children draw in the same coordinates. Use `Browser.scene(logic)` for an HTML view, where `h.div` and the other elements come from Effect UI. A click does what the player could do with a key, so `.on("click", Boat.Lamp)` presses the lamp and `.on("click", Shop.Buy({ item }))` makes a choice. A function such as `({ value }) => Settings.Name({ name: value })` reads the element first. `Pixi`, `Three` and `Vgpu` from their own packages work the same way as `Canvas`. Handle `Renderer.Unavailable` when a GPU renderer may not start.
 
 The lamp prompt uses [the decision's selector](./modeling.md) with the committed position. The next press is decided on `h.tick + 1`, so the prompt goes away one tick before the fog closes the course.
 
