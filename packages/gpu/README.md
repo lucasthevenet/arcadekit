@@ -1,0 +1,36 @@
+# @arcadekit/gpu
+
+WebGPU views for [Arcadekit](https://github.com/lucasthevenet/arcadekit), without another rendering library. Install with the matching version of `arcadekit` and `effect@^4.2.1`. Use a browser with WebGPU on HTTPS or localhost.
+
+A game says what there is, who looks at it and what it looks like. The renderer finds out what has changed, leaves out what nobody sees and takes only the memory that this needs.
+
+```ts
+import { Gpu } from "@arcadekit/gpu"
+
+const world = Gpu.given({
+  camera: Gpu.eye(),
+  sun: Gpu.eye({ size: [2048, 2048] }),
+  crates: Gpu.list({ at: "vec3f", turn: "angle", color: "color" })
+})
+const crates = Gpu.thing({
+  each: world.crates,
+  shape: Gpu.box(),
+  color: ({ each, at, normal }) => Gpu.wgsl`
+    let facing = max(dot(${normal}, ${world.sun.toward}(${at})), 0.);
+    return ${each.color} * (.15 + facing * ${world.sun.lit}(${at}, ${normal}));`
+})
+const picture = Gpu.picture({
+  given: world,
+  sees: { camera: [crates], sun: [crates] },
+  show: Gpu.glow(world.camera)
+})
+```
+
+`yield* Gpu.load(picture)` compiles its shaders. In a view, `h.show("yard", loaded.with(({ screen }) => ({ camera, sun, crates: model.crates })))` hands over what there is now.
+
+- A list has no size to declare. Its memory grows when it is full and goes back when it is mostly empty.
+- Rows, meshes and images go up when their object is another one than before. A picture in which nothing has changed is not painted.
+- `Gpu.wgsl` takes numbers, images and functions in `${}`. A name that does not exist is a type error, and a shader that the browser refuses makes `load` fail with the line in your file.
+- `Gpu.configure({ background, pixelRatio, resolution, onError })` makes a builder. All of its panels and pictures share one device.
+
+[The guide](https://arcadekit.dev/guides/gpu/) builds a whole game, and lists what this first version cannot do yet.

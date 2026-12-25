@@ -1,0 +1,10 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": ["@webgpu/types"],
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "references": [{ "path": "../arcadekit" }],
+  "include": ["src"]
+}
