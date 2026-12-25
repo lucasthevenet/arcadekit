@@ -195,4 +195,6 @@ export const judging = Policy.onConfirmed(Round, Played).make(({ message }) =>
 
 Install it where the game starts, with `Browser.run(view, element, { policies: [judging] })`. The game keeps running while the policy works, and the answer enters the next tick after it is ready. The answer is recorded with the input, so a [replay](/guides/replay/) never asks the service again. To answer a scene that has a key, add the key as the last argument of `Policy.submit`.
 
+`Policy.submit` writes the message as JSON with its schema, so a field can be a `bigint` or a class. It throws when the schema has no JSON form for a value.
+
 In a match with several players, only the machine that hosts it runs policies. They take messages one at a time, in order. A policy that fails stops the match, and so does one that falls 64 messages behind. Handle an expected failure inside the policy, and return `[]` when there is nothing to submit. Give the service a key such as the run's ID, so that a repeated request changes nothing. [Durable results](/guides/outbox/) covers a result that must survive a crash.

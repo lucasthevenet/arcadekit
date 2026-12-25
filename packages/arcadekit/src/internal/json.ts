@@ -1,5 +1,6 @@
 /**
- * Values of a scene as JSON, for what leaves this machine or outlives it: a checkpoint, and the props of a session.
+ * Values of a scene as JSON, for what leaves this machine or outlives it: a checkpoint with its models and worlds, the
+ * props of a session, and what its authority sends.
  *
  * What JSON holds is written and read as the schema of the scene says, and nothing else touches it. Only a value that
  * JSON does not hold, such as a bigint or Infinity, goes through `Schema.toCodecJson`. Using that for everything would
@@ -13,7 +14,8 @@ import * as Schema from "effect/Schema"
 
 type Codec = Schema.ConstraintCodec<unknown, unknown>
 
-const strict = { onExcessProperty: "error" } as const
+type Excess = "error" | "ignore"
+
 const isJson = Schema.is(Schema.Json)
 
 /** Lets `JSON.stringify` tell apart what JSON does not hold. It fails on a bigint and writes Infinity as null. */
@@ -34,12 +36,13 @@ function filled(value: unknown, filler: null | undefined): unknown {
   }))
 }
 
-const codecFor = (schema: Codec) => {
-  const encode = Schema.encodeUnknownSync(schema, strict)
-  const decode = Schema.decodeUnknownSync(schema, strict)
+const codecFor = (schema: Codec, onExcessProperty: Excess) => {
+  const options = { onExcessProperty }
+  const encode = Schema.encodeUnknownSync(schema, options)
+  const decode = Schema.decodeUnknownSync(schema, options)
   const fits = Schema.is(Schema.toEncoded(schema))
-  const toJson = Schema.encodeUnknownSync(Schema.toCodecJson(Schema.toEncoded(schema)), strict)
-  const fromJson = Schema.decodeUnknownSync(Schema.toCodecJson(schema), strict)
+  const toJson = Schema.encodeUnknownSync(Schema.toCodecJson(Schema.toEncoded(schema)), options)
+  const fromJson = Schema.decodeUnknownSync(Schema.toCodecJson(schema), options)
   const read = (json: unknown): unknown => {
     try {
       return decode(json)
@@ -64,14 +67,20 @@ const codecFor = (schema: Codec) => {
   }
 }
 
-const codecs = new WeakMap<Codec, ReturnType<typeof codecFor>>()
+const codecs = {
+  error: new WeakMap<Codec, ReturnType<typeof codecFor>>(),
+  ignore: new WeakMap<Codec, ReturnType<typeof codecFor>>()
+}
 
-/** The JSON codec of a schema, made once. */
-export function jsonOf(schema: Codec) {
-  let codec = codecs.get(schema)
+/**
+ * The JSON codec of a schema, made once. A field that the schema does not name is an error, unless it is to be ignored:
+ * a message class can have fields of its own, and those stay behind.
+ */
+export function jsonOf(schema: Codec, excess: Excess = "error") {
+  let codec = codecs[excess].get(schema)
   if (codec === undefined) {
-    codec = codecFor(schema)
-    codecs.set(schema, codec)
+    codec = codecFor(schema, excess)
+    codecs[excess].set(schema, codec)
   }
   return codec
 }

@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema"
 import { freeze } from "../../internal/data.js"
+import { jsonOf } from "../../internal/json.js"
 import type { Commands } from "../Commands.js"
 import type * as Component from "../Component.js"
 import type { Entity } from "../Entity.js"
@@ -40,8 +41,7 @@ type Datum = Component.Value | Resource.Any
 const strict = { onExcessProperty: "error" } as const
 const codecFor = (data: Datum) => ({
   check: Schema.decodeUnknownSync(Schema.toType(data.schema), strict),
-  encode: Schema.encodeUnknownSync(data.schema, strict),
-  decode: Schema.decodeUnknownSync(data.schema, strict)
+  ...jsonOf(data.schema)
 })
 const codecs = new WeakMap<Datum, ReturnType<typeof codecFor>>()
 export function codec(data: Datum) {

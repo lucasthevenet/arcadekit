@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Cause, Effect, Exit, Fiber, Logger, Schema } from "effect"
 import { vi } from "vitest"
-import { Input, Player, Scene, Session } from "arcadekit"
+import { Input, Message, Player, Scene, Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { Boat, RaceLogic, Sail } from "./fixtures/harbor/index.ts"
@@ -77,12 +77,13 @@ it.live("a spectator receives commits and submits nothing", () =>
     assert.equal(server.peers[0]!.received, 0)
   }))
 
-/** Host a scene with these props, let one client join it and play a few ticks. Answers with the props of each. */
-const shared = (match: Session.Child<Scene.AnyLogic>) => Effect.gen(function*() {
+/** Host a scene, let one client join it and play a few ticks. Answers with the props of each. */
+const shared = (match: Session.Child<Scene.AnyLogic>, joined = (_host: Session.Running) => {}) => Effect.gen(function*() {
   const server = yield* SessionHost.host(match, { match: "vault", signature: "vault/1", checkpointInterval: 1 })
   const [link, remote] = yield* Transport.pair()
   yield* server.serve("0", remote)
   const client = yield* SessionHost.join(match.logic, link, { match: "vault", signature: "vault/1", player: "0" })
+  joined(server.session)
   yield* race(client, server, 5)
   assert.equal(client.session.confirmed.tick, 5)
   assert.deepEqual(client.session.confirmed, server.session.confirmed)
@@ -131,6 +132,26 @@ it.live("a client starts from the bigint and the Infinity in the model of its ho
   const { session } = yield* shared(Session.online(PurseLogic, { room: "vault", seats: 1 }))
   assert.deepEqual(Session.at(session.confirmed).model(Purse), { coins: 15n, space: Infinity })
 }))
+
+it.live("a client hears what the authority sends as the host does, whatever its schema makes of it", () =>
+  Effect.gen(function*() {
+    const Prize = Schema.Struct({ coins: Schema.BigInt, limit: Schema.NullOr(Schema.Number), lap: Schema.NumberFromString })
+    class Won extends Message.authority("Won", { prize: Prize }) {
+      /** A field of the class and not of the message. It stays on the machine that made it. */
+      readonly shown = false
+    }
+    const Podium = Scene.simulation({
+      name: "Podium", accepts: [Won], model: Schema.Struct({ prizes: Schema.Array(Prize) })
+    })
+    const PodiumLogic = Podium.logic({
+      init: () => ({ prizes: [] }), on: { Won: ($, { prize }) => $.evolve({ prizes: prizes => [...prizes, prize] }) }
+    })
+    const prizes = [{ coins: 3n, limit: Infinity, lap: 1 }, { coins: 4n, limit: null, lap: 2 }]
+    const { session } = yield* shared(Session.online(PodiumLogic, { room: "vault", seats: 1 }), host => {
+      for (const prize of prizes) host.submit(Podium, new Won({ prize }))
+    })
+    assert.deepEqual(Session.at(session.confirmed).model(Podium), { prizes })
+  }))
 
 const Stick = Input.actions("Stick", { Move: Input.axis([Input.keys("KeyA", "KeyD")]) })
 const Car = Scene.simulation({

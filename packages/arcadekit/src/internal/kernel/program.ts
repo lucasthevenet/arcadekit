@@ -10,9 +10,9 @@ import { freeze } from "../data.js"
 import { InvalidCheckpoint, InvalidState, InvariantViolation } from "../errors.js"
 import { neutral } from "../../input/frame.js"
 import { isChosen, isPress } from "../input.js"
+import { textOf } from "../json.js"
 import { received, route, strongest } from "./routing.js"
 import { foresee, type Foreseen, graft, seatsIn, shownAt } from "./graft.js"
-import { textOf } from "./json.js"
 import {
   byText, type Child, draw, dueIn, type Fact, type Foreign, type Frame, hash, type Input, type Inside, type Link, type Live,
   MaxRounds, type Measured, type Model, type Node, type Note, type OtherState, type Placement, type Probe, type Reads,

@@ -16,8 +16,8 @@ import type * as Message from "../../Message.js"
 import type * as World from "../world.js"
 import { sync } from "../data.js"
 import { pressable } from "../input.js"
+import { jsonOf } from "../json.js"
 import { Id as PlayerId } from "../../Player.js"
-import { jsonOf } from "./json.js"
 import type { Child as Selection_, Model, Record_, Transition as Change, Turn } from "./records.js"
 import { DraftOf, draftOf } from "./turn.js"
 
@@ -595,7 +595,7 @@ const decoderOf = (messages: readonly Message.Any[] | undefined) => {
     if (made === undefined || body instanceof (made as unknown as new (...args: never[]) => unknown)) return body
     let read = readers.get(tag)
     if (read === undefined) {
-      read = Schema.decodeUnknownSync(made)
+      read = jsonOf(made, "ignore").decode
       readers.set(tag, read)
     }
     return read(body)

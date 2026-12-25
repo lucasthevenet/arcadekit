@@ -7,7 +7,7 @@
 import * as Schema from "effect/Schema"
 import { InvalidCheckpoint, MissingEngine } from "../errors.js"
 import { checkpoint as checkpointFormat } from "../formats.js"
-import { jsonOf } from "./json.js"
+import { jsonOf } from "../json.js"
 import type { Program } from "./program.js"
 import { byText, type Node, type Record_, type State, type Timer } from "./records.js"
 import type { Plan as WorldPlan } from "../world.js"

@@ -223,10 +223,10 @@ export function open<E = never, R = never>(
       : { ...full, messages: [...full.messages, ...notes] as Frame["messages"] }
   }
 
-  const post = ({ scene, key, message }: Policy.Submission) => {
+  const post = ({ scene, key, message, body }: Policy.Submission) => {
     const to = nodeAt(line.predicted, scene, key)?.path
     // A scene that is gone is told nothing.
-    if (to !== undefined) notes = [...notes, { to, tag: message._tag, body: message }]
+    if (to !== undefined) notes = [...notes, { to, tag: message._tag, body }]
   }
 
   /** What a policy has still to handle, in tick order. One worker at a time takes them, so answers keep that order. */
