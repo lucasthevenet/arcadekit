@@ -55,6 +55,10 @@ export interface ImageOptions {
 }
 export interface ImageField<Sized extends boolean = boolean> extends Is<"image"> { readonly sized: Sized }
 
+/** Numbers in bulk, such as bones or heights: for each field one array with the numbers of all rows behind each other. */
+export type TableData<F extends Group = Group> = { readonly [K in keyof F]: Float32Array | Uint32Array | Int32Array }
+export interface TableField<F extends Group = Group> extends Is<"table"> { readonly fields: F }
+
 export type Corners = Group & { readonly position: "vec3f" }
 /**
  * The numbers of a mesh, corner by corner, and three `indices` for each triangle. Triangles go counterclockwise as seen
@@ -95,8 +99,11 @@ export interface ListField<F extends Fields = Fields, T = never> extends Is<"lis
 export interface EyeOptions {
   /** A share of the screen's pixels along each side, or pixels. Defaults to 1. Give a sun pixels, as in `[2048, 2048]`. */
   readonly size?: number | Size
-  /** `"hard"` is for pixel art. */
-  readonly edges?: "smooth" | "hard"
+  /**
+   * `"hard"` is for pixel art. `"shifting"` looks at another place inside of each pixel in every picture, for a paint that
+   * makes smooth edges out of what it had `before`.
+   */
+  readonly edges?: "smooth" | "hard" | "shifting"
 }
 export interface EyeField extends Is<"eye"> {}
 /**
@@ -110,9 +117,10 @@ export interface Sun {
 }
 export type Look = Camera3D.Camera | Sun
 
-export type Declared = Readonly<Record<string, Kind | Group | ListField<Fields, never> | ImageField | MeshField | EyeField>>
+export type Declared = Readonly<Record<string, Kind | Group | ListField<Fields, never> | ImageField | MeshField | TableField | EyeField>>
 type DataOf<D> = D extends ListField<Fields, infer T> ? readonly T[] | null
   : D extends EyeField ? Look | null
+  : D extends TableField<infer F> ? TableData<F> | null
   : D extends Field ? FieldData<D>
   : D extends ImageField ? Pixels
   : { readonly [K in keyof D]: D[K] extends Kind ? Kinds[D[K]] : never }
@@ -148,6 +156,17 @@ export interface Eye extends Image {
   readonly toward: Hole
   /** `(point) -> vec3f`, the place on the image where a point of the world is, and how far away. */
   readonly project: Hole
+  /** `(uv) -> f32`, how far away is what it sees there, and very far where there is nothing. */
+  readonly away: Hole
+  /** `(uv) -> vec3f`, the place in the world of what it sees there. */
+  readonly point: Hole
+  /**
+   * `(uv) -> vec2f`, how far what it sees there has moved over the image since the last picture, so that was at
+   * `uv - moved`. The renderer knows it for all that moves: the eye, a row, the numbers that `corner` reads.
+   */
+  readonly moved: Hole
+  /** How far `"shifting"` edges have shifted the image in this picture, as a `uv`. */
+  readonly shift: Value<"vec2f">
   /** `(point, normal) -> f32`, how much of what shines from here reaches a point, with a soft edge. 1 beyond its image. */
   readonly lit: Hole
 }
@@ -160,10 +179,22 @@ export interface List<F extends Fields = Fields> extends Is<"rows"> {
   readonly [declared]: F
   readonly count: Value<"u32">
 }
+/** For each field a function `(u32) -> value`, by the number of the row. */
+type Reads<F> = { readonly [K in keyof F]: Hole }
+export interface Table<F extends Group = Group> extends Is<"table rows"> {
+  readonly count: Value<"u32">
+  readonly read: Reads<F>
+}
+/** Rows that a shader makes. */
+export interface Rows<F extends Fields = Fields> extends Is<"made rows"> {
+  readonly [declared]: F
+  readonly read: Reads<F>
+}
 export interface GivenMesh<C extends Corners = Corners> extends Is<"given mesh"> { readonly corners: C }
 type HandleOf<D> = D extends Kind ? Value<D>
   : D extends ListField<infer F, never> ? List<F>
   : D extends EyeField ? Eye
+  : D extends TableField<infer F> ? Table<F>
   : D extends ImageField ? Image
   : D extends MeshField<infer C> ? GivenMesh<C>
   : Values<D>
@@ -213,6 +244,11 @@ export interface InPixel<L, S, C> extends InShader<L, S, C> {
   readonly uv: Value<"vec2f">
 }
 
+interface Behind {
+  /** How far behind it the next thing is that lets nothing through. Smoke that fades with it has no edge where it meets a wall. */
+  readonly behind: Value<"f32">
+}
+
 /** `"over"` covers, `"add"` shines and `"multiply"` darkens what is behind. */
 export type Blend = "over" | "add" | "multiply"
 /** Where its corners are, when that is not where the mesh and the row have them. */
@@ -243,7 +279,7 @@ export type ThingOptions<L, S, C, B> = {
   /** Returns a `bool`: whether there is a hole in it here, in its shadow too. */
   readonly holes?: (use: InPixel<L, S, C>) => Wgsl
   /** Returns a `vec3f` of light, and with `blend` a `vec4f` whose last number is how much it covers. */
-  readonly color: (use: InPixel<L, S, C>) => Wgsl
+  readonly color: (use: InPixel<L, S, C> & (B extends Blend ? Behind : {})) => Wgsl
 } & Placing<L, S, C>
 export interface Thing extends Is<"thing"> {}
 
@@ -259,6 +295,25 @@ export interface PaintOptions {
     readonly pixel: Value<"vec2u">
     /** Of this image, a `vec2f` in pixels. */
     readonly size: Value<"vec2f">
+    /** This image as it was in the last picture. All 0 in the first one, and after its size has changed. */
+    readonly before: Image
+  }) => Wgsl
+}
+
+export interface RowsOptions<F extends Fields & Group> {
+  /** For errors. */
+  readonly name: string
+  readonly fields: F
+  /** How often `make` runs. A number of the view may change, and the memory follows it. */
+  readonly many: number | Value<"u32">
+  /** Fills in the fields of `row` and returns a `bool`, whether there is one. It runs again when something that it reads changes. */
+  readonly make: (use: {
+    /** 0 for the first. The same number should be the same thing in the next picture, or `moved` and `before` mix them up. */
+    readonly index: Value<"u32">
+    /** To be written, as in `${row.at} = vec3f(1.);`. What is left out is 0. */
+    readonly row: Values<F>
+    /** All rows as they were in the last picture. A row that is new is all 0. */
+    readonly before: Reads<F>
   }) => Wgsl
 }
 
