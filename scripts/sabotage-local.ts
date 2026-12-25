@@ -375,13 +375,16 @@ const rules: readonly Sabotage[] = [
     edits: [["if (grabbed.has(event.pointerId) && !event.composedPath()", "if (grabbed.size < 0 && !event.composedPath()"]] },
   { rule: "a missing renderer is a bug of the game", breaks: "a renderer the machine does not have", page: true,
     file: "internal/kernel/paint.ts",
-    edits: [["yield* Effect.mapError(panel.open(canvas, sized()), cause =>\n          cause instanceof Unavailable ? cause : new Unavailable({ backend: name, cause }))",
-      "yield* panel.open(canvas, sized())"]] },
+    edits: [["yield* Effect.mapError(panel.open(canvas, sized(), registry.host), cause =>\n          cause instanceof Unavailable ? cause : new Unavailable({ backend: name, cause }))",
+      "yield* panel.open(canvas, sized(), registry.host)"]] },
   { rule: "each draws the first child only", breaks: "two placements of one scene hear only their own player", page: true,
     file: "internal/kernel/screen.ts", edits: [["found.map(one => show(", "found.slice(0, 1).map(one => show("]] },
   { rule: "a frame draws the commit before its own tick", breaks: "a frame draws the commit its own tick just made",
     page: true, file: "internal/kernel/paint.ts",
-    edits: [["if (now?.mounted === snapshot.mounted) snapshot = now", "if (now?.mounted === -1) snapshot = now"]] }
+    edits: [["if (now?.mounted === snapshot.mounted) snapshot = now", "if (now?.mounted === -1) snapshot = now"]] },
+  { rule: "what the surfaces of a game share goes before them", breaks: "an adapter keeps what its surfaces share until the last one has closed",
+    page: true, file: "browser/Browser.ts",
+    edits: [["const shared = yield* Scope.fork(yield* Effect.scope)", "const shared = yield* Effect.scope"]] }
 ]
 
 const suites = [

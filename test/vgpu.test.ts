@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
-import { Effect, type Scope } from "effect"
+import { Cause, Deferred, Effect, Exit, Scope } from "effect"
+import { Device } from "vgpu/core"
 import { createMockAdapter, getMockGPUDeviceInstrumentation, type Gpu, type Surface } from "vgpu/mock"
 import { Renderer } from "arcadekit/browser"
 import { Vgpu } from "@arcadekit/vgpu"
@@ -8,7 +9,7 @@ import { RinkLogic } from "./fixtures/rink/rink.ts"
 
 /** The surface half of a painted view, which only a host calls. A mock canvas and adapter stand in for the page here. */
 interface Surfaced {
-  readonly open: (canvas: HTMLCanvasElement) => Effect.Effect<
+  readonly open: (canvas: HTMLCanvasElement, size: Size | undefined, host: Scope.Scope) => Effect.Effect<
     {
       readonly present: (nodes: readonly Vgpu.Node[], id: number, behind: number, time: number) => void
       readonly resize: (size: Size, ratio: number) => void
@@ -17,8 +18,13 @@ interface Surfaced {
   >
 }
 type Size = readonly [number, number]
+/** Open the surface in the scope of the caller, on a host that closes with it. */
+const open = (view: Surfaced, canvas: HTMLCanvasElement) =>
+  Effect.flatMap(Effect.scope, host => view.open(canvas, undefined, host))
 const paint = (settings: Vgpu.Settings, size: Size = [32, 24], crossfadeMs = 0) =>
   Vgpu.configure(settings).scene(RinkLogic).make({ size, crossfadeMs, view: () => [] }) as unknown as Surfaced
+
+const h = Vgpu.scene(RinkLogic).make({ size: [32, 24], view: () => [] }).draw
 
 function setup() {
   let target: GPUCanvasConfiguration | undefined
@@ -59,8 +65,7 @@ function setup() {
 it.live("vgpu batches use one stable instance buffer across frames, resolutions and reordering", () => Effect.gen(function*() {
   const s = setup()
   yield* Effect.scoped(Effect.gen(function*() {
-    const device = yield* paint(s.settings).open(s.canvas)
-    const h = Vgpu.scene(RinkLogic).make({ size: [32, 24], view: () => [] }).draw
+    const device = yield* open(paint(s.settings), s.canvas)
     const a = h.circle("one", { x: 4, y: 8, radius: 4, fill: 0xdddddd })
     let writes = 0
     const b = h.batch("many", null, 30, (out, i) => {
@@ -91,7 +96,7 @@ it.live("vgpu batches use one stable instance buffer across frames, resolutions 
 it.live("vgpu follows an element past the largest texture with fewer pixels", () => Effect.gen(function*() {
   const s = setup()
   yield* Effect.scoped(Effect.gen(function*() {
-    const device = yield* paint(s.settings).open(s.canvas)
+    const device = yield* open(paint(s.settings), s.canvas)
     const at = (size: Size, ratio: number) => {
       device.resize(size, ratio)
       device.present([], 1, 0, 0)
@@ -110,9 +115,202 @@ it.live("vgpu rejects unsupported surfaces and unavailable adapters as typed sta
   for (const view of [
     paint(s.settings, [32, 24], 100), paint(s.settings, [9000, 24]), paint({ init: { adapter: broken } })
   ]) {
-    const error = yield* Effect.flip(Effect.scoped(view.open(s.canvas)))
+    const error = yield* Effect.flip(Effect.scoped(open(view, s.canvas)))
     assert.ok(error instanceof Renderer.Unavailable)
     assert.equal(error.backend, "vgpu")
     assert.equal(s.configured, false)
   }
+}))
+
+it.live("vgpu panels share one device, which stays until the host closes", () => Effect.gen(function*() {
+  const first = setup(), second = setup()
+  let requested = 0
+  const adapter = createMockAdapter()
+  const devices = new Set<Gpu>()
+  const panel = paint({
+    init: { adapter: { requestDevice: options => (requested++, adapter.requestDevice(options)) } },
+    beforeRender(gpu, surface) {
+      devices.add(gpu)
+      surface.onDestroy(() => assert.equal(gpu.disposed, false))
+    }
+  })
+  yield* Effect.scoped(Effect.gen(function*() {
+    const host = yield* Effect.scope
+    yield* Effect.scoped(Effect.gen(function*() {
+      const open = [first, second].map(({ canvas }) => panel.open(canvas, undefined, host))
+      for (const device of yield* Effect.all(open, { concurrency: "unbounded" })) device.present([], 1, 0, 0)
+      assert.ok(first.configured && second.configured)
+    }))
+    assert.ok(!first.configured && !second.configured)
+    assert.deepEqual([...devices].map(gpu => gpu.disposed), [false])
+    yield* Effect.scoped(Effect.gen(function*() {
+      const device = yield* panel.open(first.canvas, undefined, host)
+      device.present([], 1, 0, 0)
+    }))
+  }))
+  assert.equal(requested, 1)
+  assert.deepEqual([...devices].map(gpu => gpu.disposed), [true])
+}))
+
+it.live("vgpu asks again for a device after it could not open one", () => Effect.gen(function*() {
+  const s = setup()
+  const adapter = createMockAdapter()
+  let broken = true
+  const panel = paint({
+    init: {
+      adapter: {
+        async requestDevice(options) {
+          if (broken) throw new Error("unavailable")
+          return adapter.requestDevice(options)
+        }
+      }
+    }
+  })
+  yield* Effect.scoped(Effect.gen(function*() {
+    const error = yield* Effect.flip(open(panel, s.canvas))
+    assert.ok(error instanceof Renderer.Unavailable)
+    broken = false
+    const device = yield* open(panel, s.canvas)
+    device.present([], 1, 0, 0)
+    assert.ok(s.configured)
+  }))
+}))
+
+/** An adapter whose devices a test can lose. Every device after the first waits for `next`, and fails when `next` does. */
+function losable(next: Effect.Effect<void, Error>) {
+  const lose: (() => void)[] = []
+  const requestDevice = async () => {
+    if (lose.length) await Effect.runPromise(next)
+    const mock = await createMockAdapter().requestDevice()
+    const lost = new Promise<GPUDeviceLostInfo>(resolve => {
+      lose.push(() => resolve({ reason: "unknown", message: "" }))
+    })
+    return new Device(Object.assign(mock.gpu, { lost }))
+  }
+  return { adapter: { requestDevice }, lose: () => lose.at(-1)!() }
+}
+
+it.live("vgpu draws nothing between the loss of a device and the next one", () => Effect.gen(function*() {
+  const s = setup()
+  const next = yield* Deferred.make<void>()
+  const { adapter, lose } = losable(Deferred.await(next))
+  const made: Gpu[] = [], released: Gpu[] = []
+  const thing = Vgpu.resource(gpu => (made.push(gpu), gpu), gpu => { released.push(gpu) })
+  yield* Effect.scoped(Effect.gen(function*() {
+    const device = yield* open(paint({ ...s.settings, init: { adapter } }), s.canvas)
+    const frame = () => device.present([h.frame("one", ({ use }) => { use(thing) })], 1, 0, 0)
+    frame()
+    const first = s.gpu
+    lose()
+    yield* Effect.promise(() => first.lost)
+    assert.ok(first.disposed && !s.configured)
+    assert.deepEqual(released, [first])
+    frame()
+    assert.deepEqual(made, [first])
+    yield* Deferred.succeed(next, undefined)
+    yield* Effect.sleep("20 millis")
+    frame()
+    assert.notEqual(s.gpu, first)
+    assert.deepEqual(made, [first, s.gpu])
+  }))
+  assert.deepEqual(released, made)
+}))
+
+it.live("vgpu opens a panel at any moment around the loss of the shared device", () => Effect.gen(function*() {
+  const first = setup(), second = setup()
+  const { adapter, lose } = losable(Effect.void)
+  const panel = paint({ init: { adapter } })
+  yield* Effect.scoped(Effect.gen(function*() {
+    const host = yield* Effect.scope
+    yield* panel.open(first.canvas, undefined, host)
+    const visit = Effect.scoped(Effect.gen(function*() {
+      const device = yield* panel.open(second.canvas, undefined, host)
+      device.present([], 1, 0, 0)
+      return second.configured
+    }))
+    for (let turns = 0; turns < 8; turns++) {
+      const drawn = yield* Effect.promise(async () => {
+        lose()
+        for (let i = 0; i < turns; i++) await undefined
+        return Effect.runPromise(visit)
+      })
+      assert.ok(drawn)
+    }
+  }))
+}))
+
+it.live("vgpu reports a device it could not replace with the next frame", () => Effect.gen(function*() {
+  const s = setup()
+  const { adapter, lose } = losable(Effect.fail(new Error("unplugged")))
+  yield* Effect.scoped(Effect.gen(function*() {
+    const device = yield* open(paint({ ...s.settings, init: { adapter } }), s.canvas)
+    device.present([], 1, 0, 0)
+    lose()
+    yield* Effect.promise(() => s.gpu.lost)
+    yield* Effect.sleep("20 millis")
+    assert.throws(() => device.present([], 1, 0, 0), Renderer.Unavailable)
+  }))
+}))
+
+it.live("vgpu gives a node what it used until the node changes, and nothing after", () => Effect.gen(function*() {
+  const s = setup()
+  const released: string[] = []
+  const part = Vgpu.resource(() => "part", value => { released.push(value) })
+  const whole = Vgpu.resource((_gpu, use) => `whole of ${use(part)}`, value => { released.push(value) })
+  const broken = Vgpu.resource((_gpu, use): string => { throw new Error(`no ${use(part)}`) }, () => {})
+  const once = Vgpu.resource(() => ({ dispose: () => { released.push("disposed") } }))
+  const other = Vgpu.resource(() => ({ destroy: () => { released.push("destroyed") } }))
+  yield* Effect.scoped(Effect.gen(function*() {
+    const device = yield* open(paint(s.settings), s.canvas)
+    const releasedBy = (...nodes: readonly Vgpu.Node[]) => {
+      released.length = 0
+      device.present(nodes, 1, 0, 0)
+      return [...released]
+    }
+    const idle = h.frame("one", () => {})
+    assert.deepEqual(releasedBy(h.frame("one", ({ use }) => assert.equal(use(whole), "whole of part"))), [])
+    // A new callback under the same key is the same node.
+    assert.deepEqual(releasedBy(idle), [])
+    assert.deepEqual(releasedBy(h.rect("one", { x: 0, y: 0, width: 1, height: 1, fill: 0 })), ["whole of part", "part"])
+    assert.deepEqual(releasedBy(h.frame("one", ({ use }) => { use(whole) })), [])
+    // `part` stays, because the next node uses it in the same frame.
+    assert.deepEqual(releasedBy(h.frame("two", ({ use }) => { use(part) })), ["whole of part"])
+    assert.deepEqual(releasedBy(), ["part"])
+    assert.deepEqual(releasedBy(h.frame("one", ({ use }) => { use(once); use(other) })), [])
+    assert.deepEqual(releasedBy(), ["disposed", "destroyed"])
+    // A resource that cannot be made gives back what it was going to be made from.
+    assert.throws(() => releasedBy(h.frame("one", ({ use }) => { use(broken) })), /no part/)
+    assert.deepEqual(releasedBy(idle), ["part"])
+  }))
+}))
+
+it.live("vgpu reports what a frame callback throws, and goes on with the next frame", () => Effect.gen(function*() {
+  const s = setup()
+  yield* Effect.scoped(Effect.gen(function*() {
+    const device = yield* open(paint(s.settings), s.canvas)
+    const mine = new Error("mine")
+    for (const node of [
+      h.frame("one", () => { throw mine }), h.frame("one", ({ frame }) => { frame.submit(); throw mine })
+    ]) assert.throws(() => device.present([node], 1, 0, 0), error => error === mine)
+    device.present([h.frame("one", () => {})], 1, 0, 0)
+  }))
+}))
+
+it.live("vgpu disposes the device although a resource throws when it is released", () => Effect.gen(function*() {
+  const s = setup()
+  const released: string[] = []
+  const bad = Vgpu.resource(() => "bad", () => { throw new Error("stuck") })
+  const good = Vgpu.resource(() => "good", value => { released.push(value) })
+  const both = h.frame("one", ({ use }) => { use(bad); use(good) })
+  const host = yield* Scope.make()
+  const device = yield* Scope.provide(open(paint(s.settings), s.canvas), host)
+  device.present([both], 1, 0, 0)
+  assert.throws(() => device.present([], 1, 0, 0), /stuck/)
+  assert.deepEqual(released, ["good"])
+  device.present([both], 1, 0, 0)
+  const exit = yield* Effect.exit(Scope.close(host, Exit.void))
+  assert.deepEqual(released, ["good", "good"])
+  assert.ok(s.gpu.disposed && !s.configured)
+  assert.ok(Exit.isFailure(exit))
+  assert.match(Cause.pretty(exit.cause), /stuck/)
 }))

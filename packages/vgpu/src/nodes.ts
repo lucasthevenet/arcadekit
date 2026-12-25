@@ -1,5 +1,6 @@
 import type * as V from "vgpu"
 import type { Asset } from "arcadekit/assets"
+import type { Use } from "./resources.js"
 
 interface Position {
   readonly x: number
@@ -38,16 +39,27 @@ export interface Instance {
   rotation: number
 }
 
+/** What the callback of `h.frame` receives. */
+export interface FrameContext {
+  /** The open frame. The adapter draws the canvas in it after the callbacks, and then submits it. */
+  readonly frame: V.Frame
+  readonly use: Use
+  readonly gpu: V.Gpu
+  readonly surface: V.Surface
+}
+
 type Write = (out: Instance, index: number) => void
 export type Bindings = Readonly<Record<string, unknown>>
+type Bound = Bindings | ((use: Use) => Bindings)
 type Call = Omit<V.DrawCallOptions, "target">
 export type Node = { readonly key: string } & (
   | { readonly _tag: "Rect"; readonly props: Rect }
   | { readonly _tag: "Circle"; readonly props: Circle }
   | { readonly _tag: "Sprite"; readonly image: Asset.Texture; readonly props: Sprite }
   | { readonly _tag: "Batch"; readonly image: Asset.Texture | null; readonly count: number; readonly write: Write }
-  | { readonly _tag: "Effect"; readonly shader: V.ShaderSource; readonly set: Bindings; readonly blend: V.BlendPreset }
-  | { readonly _tag: "Draw"; readonly options: V.DrawOptions; readonly set: Bindings; readonly call: Call }
+  | { readonly _tag: "Effect"; readonly shader: V.ShaderSource; readonly set: Bound; readonly blend: V.BlendPreset }
+  | { readonly _tag: "Draw"; readonly options: V.DrawOptions; readonly set: Bound; readonly call: Call }
+  | { readonly _tag: "Frame"; readonly run: (context: FrameContext) => void }
 )
 
 export interface Draw {
@@ -55,9 +67,27 @@ export interface Draw {
   readonly circle: (key: string, props: Circle) => Node
   readonly sprite: (key: string, image: Asset.Texture, props: Sprite) => Node
   readonly batch: (key: string, image: Asset.Texture | null, count: number, write: Write) => Node
-  readonly effect: (key: string, shader: V.ShaderSource, set?: Bindings, blend?: V.BlendPreset) => Node
-  /** Reuse the options object. Supply changing uniforms and instance counts separately. */
-  readonly draw: (key: string, options: V.DrawOptions, set?: Bindings, call?: Call) => Node
+  /**
+   * Run a fullscreen fragment shader. `set` holds its bindings, and a `Vgpu.resource` is a valid value in it, as in
+   * `{ image }`. For a part of a resource, or for what an `h.frame` has just computed, pass a function, as in
+   * `use => ({ image: use(history).newest })`. It runs after every `h.frame`, right before this node is drawn.
+   */
+  readonly effect: (
+    key: string, shader: V.ShaderSource, set?: Bindings | ((use: Use) => Bindings), blend?: V.BlendPreset
+  ) => Node
+  /**
+   * Reuse the options object. Supply changing uniforms and instance counts separately. `set` takes resources and a
+   * function of `use`, as in `effect`.
+   */
+  readonly draw: (
+    key: string, options: V.DrawOptions, set?: Bindings | ((use: Use) => Bindings), call?: Call
+  ) => Node
+  /**
+   * Run compute and offscreen passes of your own. `run` is called each time the panel is drawn, and not when the view
+   * runs only to say which children it places. Every `h.frame` runs before the canvas is drawn, in paint order, so it
+   * can come after the nodes that show its result. The node keeps the resources it has used until it goes away.
+   */
+  readonly frame: (key: string, run: (context: FrameContext) => void) => Node
 }
 
 export const draw: Draw = {
@@ -69,5 +99,6 @@ export const draw: Draw = {
     return { _tag: "Batch", key, image, count, write }
   },
   effect: (key, shader, set = {}, blend = "alpha") => ({ _tag: "Effect", key, shader, set, blend }),
-  draw: (key, options, set = {}, call = {}) => ({ _tag: "Draw", key, options, set, call })
+  draw: (key, options, set = {}, call = {}) => ({ _tag: "Draw", key, options, set, call }),
+  frame: (key, run) => ({ _tag: "Frame", key, run })
 }

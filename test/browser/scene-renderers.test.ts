@@ -1,12 +1,13 @@
 /** Every renderer draws a kernel scene: Canvas 2D, Three, Pixi and the WebGPU adapter, in one real browser. */
 import { afterEach, expect, it, vi } from "@effect/vitest"
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer, Schema, Scope } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Scene, Session } from "arcadekit"
-import { Canvas, Browser } from "arcadekit/browser"
+import { Canvas, Browser, Renderer } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
 import { Three } from "@arcadekit/three"
 import { Vgpu } from "@arcadekit/vgpu"
+import { presentUntil, services } from "../surfaces.ts"
 
 const memory = Layer.provide(Input.layerBindings({ key: "scene-renderers" }), KeyValueStore.layerMemory)
 const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { timeout: 8000, interval: 16 }))
@@ -158,3 +159,26 @@ it.live("a frame draws the commit its own tick just made", () =>
       expect(seen["Canvas"]).toEqual([x])
     }
   }).pipe(Effect.scoped, Effect.provide(memory)), 20_000)
+
+it.live("an adapter keeps what its surfaces share until the last one has closed", () => Effect.gen(function*() {
+  const log: string[] = []
+  const closes = (name: string) =>
+    Effect.andThen(Effect.sleep("10 millis"), Effect.sync(() => { log.push(name) }))
+  const Shared = Renderer.define<object, never, never>({
+    draw: {},
+    open: (_canvas, _size, _crossfade, host) => Effect.gen(function*() {
+      if (log.push("open") === 1) yield* Scope.addFinalizer(host, closes("host"))
+      yield* Effect.addFinalizer(() => closes("surface"))
+      return { present() {} }
+    })
+  })
+  const HallLogic = Scene.local({ name: "Hall" }).logic({})
+  const Left = Shared.scene(HallLogic).make({ size: [8, 8], view: () => [] })
+  const Right = Shared.scene(HallLogic).make({ size: [8, 8], view: () => [] })
+  const Page = Browser.scene(HallLogic).make({ view: h => h.main(h.viewport(Left), h.viewport(Right)) })
+  yield* Effect.scoped(Effect.gen(function*() {
+    const handle = yield* Browser.attach(Page, yield* mount)
+    yield* presentUntil(handle, () => log.length === 2)
+  }))
+  expect(log).toEqual(["open", "open", "surface", "surface", "host"])
+}).pipe(Effect.provide(services)))
