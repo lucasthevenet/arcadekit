@@ -1,98 +1,132 @@
 /**
- * The browser host of a scene tree: HTML views over the local tier, with the devices and the clock around them.
+ * The browser host of a page: HTML views of its nodes, with the devices and the clock around them.
  *
- * Each host tick samples every seat, runs one local tick (which advances the sessions the tree selected) and sets the new snapshot on the mounted root.
+ * Each beat samples every seat, advances the sessions the page holds, runs its nodes and shows what they are now.
  */
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import * as Scope from "effect/Scope"
+import type { Component } from "effect/ui"
 import { BrowserHost as HtmlHost, Html } from "effect/ui/html"
 import type { ButtonSource } from "../input/actions.js"
 import { Devices } from "../input/Devices.js"
-import { BindingStore, BindingsLogic } from "../input/rebinding.js"
+import { above, BindingStore } from "../input/rebinding.js"
 import type { TickFailed, Unavailable } from "../internal/errors.js"
 import { sampled } from "../internal/input.js"
-import { type Commits, type Options as ShellOptions, type Raised, shell, type Shell } from "../internal/kernel/local.js"
-import { host } from "../internal/kernel/screen.js"
-import type { AnyScreen, Drawing, RootLogic, Screen, Sent } from "../internal/kernel/screen.js"
-import { type Child, declare } from "../internal/kernel/session.js"
-import {
-  type AnyLogic, type Closed, type InScope, local, type Logic, type Placement, recordOf, type Shape
-} from "../internal/kernel/contract.js"
-import { type Failure, painting, Painting, type Timing } from "../internal/kernel/paint.js"
-import type { Asset } from "../assets/index.js"
+import type { Args, Closed, Game, InScope, Shape } from "../internal/kernel/game.js"
 import { keyDown, padPresses, type Options as SeatOptions, stations } from "../internal/kernel/station.js"
+import { placeOf } from "../internal/node/look.js"
+import type { Kind } from "../internal/node/tree.js"
+import { type Commits, type Options as PageOptions, page as open, type Page } from "../internal/page/page.js"
+import { type Failure, painting, Painting, type Timing } from "../internal/page/paint.js"
+import { type HtmlView, htmlViews, type Labelled, type Props, type Raised, type Showing } from "../internal/page/screen.js"
+import type { Frame } from "../internal/page/views.js"
+import type { Asset } from "../assets/index.js"
+import * as Node from "../Node.js"
+import * as Session from "../Session.js"
 import * as Tick from "../Tick.js"
 import { live } from "./devices.js"
 import { type Options as SurfaceOptions, surface } from "./surface.js"
 
-export type { Helper, Screen, Snapshot } from "../internal/kernel/screen.js"
+export type { HtmlHelper, HtmlView, Labelled } from "../internal/page/screen.js"
 
 /**
- * Complete the logic of a scene with an HTML view.
- *
- * @category Constructors
- * @since 1.0.0-alpha.3
- */
-export const scene = host<Html.Elements>(Html.component as never)
-
-/** How a page plays its one game: how many stations share the machine, and the seed of its random stream. */
-export interface GameOptions extends Drawing {
-  readonly seats?: number
-  readonly seed?: number
-}
-
-const Page = local({ name: "Page" })
-
-/**
- * A page that is one game: it opens the simulation as a local session and shows this view of it, a renderer panel or
- * an HTML screen. Write a local scene of your own instead once the page has a menu, a pause or a second game.
+ * Say how one class of nodes looks, in HTML. The view gets what the node offers and can ask for the nodes above it. A
+ * click presses a button, makes a choice, or runs an Effect in the node, as any handler of it does.
  *
  * @example
  * ```ts
  * import { Effect } from "effect"
- * import { Input, Scene } from "arcadekit"
- * import { Canvas, Browser } from "arcadekit/browser"
+ * import { Node } from "arcadekit"
+ * import { Browser } from "arcadekit/browser"
  *
- * const Pad = Input.actions("Pad", { Go: Input.button([Input.key("Space")]) })
- * const Box = Scene.simulation({ name: "Box", input: Pad })
- * const BoxView = Canvas.scene(Box.logic({})).make({
- *   size: [320, 180], view: h => h.rect("box", { x: 0, y: 0, width: 20, height: 20, fill: h.input.Go ? "red" : "teal" })
- * })
+ * class Door extends Node.Service<Door>()("Door", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const open = yield* Node.state(false)
+ *     return { open: open.get, toggle: open.update(now => !now) }
+ *   })
+ * }) {}
  *
- * export const play = (element: Element) =>
- *   Effect.runFork(Effect.scoped(Browser.run(Browser.game(BoxView), element, { actions: [Pad] })))
+ * export const DoorView = Browser.node(Door, Effect.fnUntraced(function*(h, door) {
+ *   return h.button.on("click", door.toggle)((yield* door.open) ? "Close" : "Open")
+ * }))
  * ```
  *
  * @category Constructors
  * @since 1.0.0-alpha.3
  */
-export function game<S extends Shape & { readonly tier: "simulation" }, U, B, R, R2>(
-  view: Screen<Logic<S, U, B, R> & Closed<R>, R2, Html.Elements>,
-  ...options: {} extends Placement<S> ? [options?: Placement<S> & GameOptions] : [options: Placement<S> & GameOptions]
-): Screen<RootLogic<Shape & { readonly tier: "local" }, readonly [], {}, R>, R2, Html.Elements> {
-  const { label, ...placement } = (options[0] ?? {}) as GameOptions
-  const only = declare(view.logic as AnyLogic, "local", placement)
-  const logic = Page.logic({ children: () => ({ game: only as Child<Logic<S, U, B, never>> }) })
-  return scene(logic).make({
-    view: h => h.main(h.children.game(view as never, { ...(label !== undefined && { label }) }))
-  }) as never
+export const node = htmlViews(Html.component as never)
+
+/** How a page plays its one game. */
+export interface GameOptions extends Session.LocalOptions, Labelled {}
+
+/**
+ * A page that is one game: it runs the game alone and shows it with this view of its root node. Write a node for the page
+ * once it has a menu, a pause or a second game.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Node } from "arcadekit"
+ * import { Browser, Canvas } from "arcadekit/browser"
+ *
+ * const Pad = Input.actions("Pad", { Go: Input.button([Input.key("Space")]) })
+ * class Box extends Node.Service<Box>()("Box", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const x = yield* Node.state(0)
+ *     yield* Node.connect(Node.pressed(Pad.Go), () => x.update(n => n + 10))
+ *     return { x: x.get }
+ *   })
+ * }) {}
+ * const Game = Node.simulation(Box, { input: [Pad] })
+ * const BoxView = Canvas.node(Box, {
+ *   size: [320, 180], view: (h, box) => h.rect("box", { x: h.lerp(it => it.x), y: 0, width: 20, height: 20, fill: "teal" })
+ * })
+ *
+ * export const play = (element: Element) =>
+ *   Effect.runFork(Effect.scoped(Browser.run(Browser.game(Game, BoxView), element, { actions: [Pad] })))
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export function game<S extends Shape, R, R2>(
+  game: Game<S, R> & Closed<R>, view: HtmlView<R2>, ...options: Args<S, GameOptions>
+): Root<R | R2> {
+  const { label, ...rest } = (options[0] ?? {}) as GameOptions
+  class Page extends Node.Service<Page>()("Page", {
+    make: () => Effect.map(Session.add("Game", Session.local(game, rest as never)), match => ({ match }))
+  }) {}
+  return node(Page, (h, { match }) => h.main(h.session(match, view, label === undefined ? {} : { label }))) as never
 }
 
+/** The view of a node that can be a whole page. */
+export interface Root<out R = never> extends HtmlView<R>, Showing<unknown> {}
+/** What the program provides for a page: the services its nodes and its views ask for. */
+export type Needs<V> = V extends Showing<infer T> & HtmlView<infer R> ? unknown extends T ? R : R | Node.Paged<T> : never
+/** The props of a page, optional when all of them are. */
+export type PropsOf<V> = V extends Showing<infer T>
+  ? T extends Node.Class<any, any, infer Props, any, any, any> ? {} extends Props ? { readonly props?: Props } : { readonly props: Props }
+    : unknown extends T ? {} : { readonly props: "Only a class of nodes can be a page. A contract cannot be made" }
+  : never
+type Given<V, O> = {} extends PropsOf<V> ? [options?: O & PropsOf<V>] : [options: O & PropsOf<V>]
+
 export interface Options<E = never, PR = never>
-  extends Omit<ShellOptions<E, PR>, "above" | "dt" | "measured">, SeatOptions, SurfaceOptions
+  extends Omit<PageOptions<E, PR>, "dt">, SeatOptions, SurfaceOptions
 {
   /** Simulation steps per second, whatever the display does. Defaults to 60. */
   readonly clock?: Tick.Fixed
 }
 
-/** What this host meets itself: the scope it owns, the bindings scene above the root and the surfaces it paints on. */
+/** What this host meets itself: the scope it owns, the bindings above the page and the surfaces it paints on. */
 export type Hosted = InScope<"Bindings"> | Painting | Scope.Scope
+
+type Shows = typeof Props.Type
 
 const sixty = Tick.fixed(60)
 
 /**
- * A rule or a view that throws is a bug in the game, and no type tells the page about it. Pages start with
+ * A handler or a view that throws is a bug in the game, and no type tells the page about it. Pages start with
  * `Effect.runFork`, which keeps a defect to itself, so the host says why it stopped. A typed failure is the page's own.
  */
 const reported = Effect.tapCause((cause: Cause.Cause<unknown>) =>
@@ -126,8 +160,8 @@ export interface Watcher {
 }
 
 /**
- * The clock of a mounted tree, for a development tool. Pausing stops the simulation and leaves drawing, the devices
- * and the effects scenes started alone, so a paused game still answers the page.
+ * The clock of a mounted page, for a development tool. Pausing stops the simulation and leaves drawing, the devices
+ * and what the nodes forked alone, so a paused game still answers the page.
  */
 export interface Clock {
   /** Simulation steps per second, whatever the display does. */
@@ -142,12 +176,12 @@ export interface Clock {
   readonly watch: (listener: Watcher | undefined) => void
 }
 
-/** A mounted tree. A test ticks it by hand; `run` ticks it on animation frames. */
+/** A mounted page. A test ticks it by hand; `run` ticks it on animation frames. */
 export interface Handle<E = never, PR = never> {
-  readonly shell: Shell<E, PR>
+  readonly page: Page<E, PR>
   /** Stop, step and resume the clock, and watch what each display frame cost. */
   readonly clock: Clock
-  /** One host tick: sample the devices, run the tree, redraw. */
+  /** One beat: sample the devices, run the page, redraw. */
   readonly tick: Effect.Effect<void, TickFailed | E, Scope.Scope | PR>
   /** Hand a physical source to the seat waiting for a binding. The real devices do this themselves. */
   readonly tap: (seat: number, source: ButtonSource) => void
@@ -162,14 +196,15 @@ export interface Handle<E = never, PR = never> {
 }
 
 /**
- * Mount a local tree without owning a clock, for a test or a host that ticks it itself.
+ * Mount a page without owning a clock, for a test or a host that ticks it itself.
  *
  * @category Hosts
  * @since 1.0.0-alpha.3
  */
-export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
-  screen: Screen<RootLogic<S, U, B, R>, R2, Html.Elements>, element: Element, options: Options<E, PR> = {}
-): Effect.Effect<Handle<E, PR>, never, Exclude<R | R2, Hosted> | Scope.Scope> {
+export function attach<V extends Root<unknown>, E = never, PR = never>(
+  view: V, element: Element, ...given: Given<V, Options<E, PR>>
+): Effect.Effect<Handle<E, PR>, never, Exclude<Needs<V>, Hosted> | Scope.Scope> {
+  const options = (given[0] ?? {}) as Options<E, PR> & { readonly props?: unknown }
   return reported(Effect.gen(function*() {
     const store = yield* BindingStore
     const saved = yield* store.load
@@ -178,13 +213,19 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
     // The browser says nothing to a pointer that rests while the canvas under it changes its size.
     const surfaces = painting(() => keys.refresh(), shared)
     const actions = sampled(options.actions)
-    const tree = shell<E, PR>(screen as AnyScreen, yield* Effect.context<never>(), {
-      ...options,
-      dt: (options.clock ?? sixty).dt,
-      above: [{ scene: recordOf(BindingsLogic)!, props: { actions, saved } }],
-      measured: surfaces.measured
+    const services = yield* Effect.context<never>()
+    if (!("make" in (view.kind as object))) throw new TypeError(`${view.type} is a contract, which cannot be made`)
+    const page = open<E, PR>(above(view.kind as Kind, options.props ?? {}, actions, saved), {}, services, {
+      ...options, dt: (options.clock ?? sixty).dt,
+      globals: new Set(actions.filter(({ control }) => control._tag === "Button" && control.global).map(({ id }) => id))
     })
-    const seats = stations(tree, options)
+    yield* Effect.addFinalizer(() => page.close)
+    const { bindings } = page
+    const ask = <A>(effect: Effect.Effect<A>) => page.tree.now(effect)
+    const seats = stations({
+      listening: () => ask(bindings.listening), changed: () => ask(bindings.changed),
+      rebind: (seat, binding) => ask(bindings.rebind(seat, binding))
+    }, options)
     const win = element.ownerDocument.defaultView!
     const devices = yield* Effect.map(
       Effect.serviceOption(Devices),
@@ -217,15 +258,14 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
     }, { gamepad: true }))
     yield* Effect.addFinalizer(() => Effect.sync(() => stop.forEach(off => off())))
 
+    let latest = page.frame()
+    const spot = { source: "", node: page.root.id }, path = placeOf(page.root)
+    const shows = (frame: Frame): Shows => ({ frame, spot, path })
     const root = yield* Effect.provideService(HtmlHost.mountEffect(
-      (screen as unknown as Screen<unknown, never, Html.Elements>).component,
-      tree.root(),
+      view.component as Component.Component<string, Shows, {}, never, Raised, never, Html.Elements>,
+      shows(latest),
       element,
-      {
-        onEmit: (event: Sent) =>
-          tree.raise({ path: event.path, message: event.message as Raised["message"] }),
-        head: false
-      }
+      { onEmit: page.raise, head: false }
     ), Painting, surfaces.service)
 
     // A development tool stops the clock. The host keeps asking for ticks, and each one is refused until it steps.
@@ -234,13 +274,12 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
     let watching: Watcher | undefined
     let shown: number | undefined
     let steps = 0
-    let latest = tree.snapshots()
     let past: Commits | undefined
     /** Put one tick on the page: an earlier one a tool asked for, or the newest. */
     const present = (at?: Commits) => {
-      latest = tree.snapshots(at)
+      latest = page.frame(at)
       past = at
-      root.setProps(tree.root(latest))
+      root.setProps(shows(latest))
     }
     const tick = Effect.gen(function*() {
       if (paused) {
@@ -248,15 +287,15 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
         due--
       }
       const started = watching?.ticked === undefined ? 0 : performance.now()
-      yield* tree.tick(seats.frames(devices.gamepads()))
-      watching?.ticked?.(tree.state.tick, performance.now() - started)
+      yield* page.beat(seats.frames(devices.gamepads()))
+      watching?.ticked?.(page.tick, performance.now() - started)
       steps++
       seats.refresh()
       present()
     })
     yield* Effect.orDie(tick)
     return {
-      shell: tree,
+      page,
       clock: {
         hz: (options.clock ?? sixty).hz,
         get paused() { return paused },
@@ -288,7 +327,7 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
         surfaces.draw(paused ? { ...at, alpha: 1 } : at, time, latest)
         if (watching?.drawn !== undefined) {
           watching.drawn({
-            tick: tree.state.tick,
+            tick: page.tick,
             intervalMs: shown === undefined ? null : time - shown,
             drawMs: performance.now() - started,
             steps,
@@ -301,27 +340,27 @@ export function attach<S extends Shape, U, B, R, R2, E = never, PR = never>(
         return surfaces.failure
       }
     }
-  })) as Effect.Effect<Handle<E, PR>, never, Exclude<R | R2, Hosted> | Scope.Scope>
+  })) as Effect.Effect<Handle<E, PR>, never, Exclude<Needs<V>, Hosted> | Scope.Scope>
 }
 
 /**
- * Mount a local tree under an element and run it at a fixed rate until the scope closes. A hidden page stops the
- * clock. Effects that scenes start live as long as the tree and see the services this Effect was given.
+ * Mount a page under an element and run it at a fixed rate until the scope closes. A hidden page stops the
+ * clock. What a node forks lives as long as the node, and it finds the services this Effect was given.
  *
  * @category Hosts
  * @since 1.0.0-alpha.3
  */
-export function run<S extends Shape, U, B, R, R2, E = never, PR = never>(
-  screen: Screen<RootLogic<S, U, B, R>, R2, Html.Elements>, element: Element, options: Options<E, PR> = {}
-): Effect.Effect<never, Asset.LoadError | Unavailable, Exclude<R | R2, Hosted> | Scope.Scope | PR> {
+export function run<V extends Root<unknown>, E = never, PR = never>(
+  view: V, element: Element, ...given: Given<V, Options<E, PR>>
+): Effect.Effect<never, Asset.LoadError | Unavailable, Exclude<Needs<V>, Hosted> | Scope.Scope | PR> {
   return Effect.gen(function*() {
-    const handle = yield* attach(screen, element, options)
-    return yield* drive(handle, element, options)
-  }) as Effect.Effect<never, Asset.LoadError | Unavailable, Exclude<R | R2, Hosted> | Scope.Scope | PR>
+    const handle = yield* attach<V, E, PR>(view, element, ...given)
+    return yield* drive(handle, element, given[0] as Options<E, PR> | undefined)
+  }) as Effect.Effect<never, Asset.LoadError | Unavailable, Exclude<Needs<V>, Hosted> | Scope.Scope | PR>
 }
 
 /**
- * Run a tree `attach` mounted at a fixed rate until the scope closes, which is what `run` does with the handle it
+ * Run a page that `attach` mounted at a fixed rate until the scope closes, which is what `run` does with the handle it
  * keeps. A page that also mounts a development tool attaches, mounts the tool on the handle, and drives it here.
  *
  * @category Hosts

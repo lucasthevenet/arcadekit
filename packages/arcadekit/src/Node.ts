@@ -44,7 +44,7 @@
  * export const program = Effect.gen(function*() {
  *   const session = yield* Session.run(Session.local(Game))
  *   yield* session.tick()
- *   return session.world(Game.contract)!.read(barrel => barrel.health)
+ *   return session.read(barrel => barrel.health)
  * })
  * ```
  */
@@ -53,13 +53,13 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import type * as Schema from "effect/Schema"
-import type { Action, Button, Choice, Control, DataOf, Group as Actions, Values } from "./input/actions.js"
+import type * as Scope from "effect/Scope"
+import type { Action, Button, Choice, Control, DataOf, Group as Actions, Pressable, Values } from "./input/actions.js"
 import { jsonOf } from "./internal/json.js"
-import type { InScope, Logic, Shape as SceneShape } from "./internal/kernel/contract.js"
+import { type Game, gameOf, type InScope } from "./internal/kernel/game.js"
 import { cellOf, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
-import { simulated } from "./internal/node/plan.js"
 import {
-  Channel, type Countdown, Current, type Kind, type Live, Making, pathOf, rest, type Tree, type View,
+  adopt, pageOf, Channel, type Countdown, Current, type Kind, type Live, Making, rest, type Tree,
   Wiring, within
 } from "./internal/node/tree.js"
 import type * as Message from "./Message.js"
@@ -89,20 +89,31 @@ export interface Later<in out R> {
   readonly "~arcadekit/Node/Later": (_: R) => R
 }
 /** What connecting a handler that needs `R` asks of `make`. */
-export type Deferred<R> = R extends Current ? never : Later<R>
+export type Deferred<R> = R extends Current ? never : R extends Later<any> ? R : Later<R>
 type Inside = Current | Making | Wiring
 /** What a node of this class, with all below it, still asks for. */
-type Open<Self, R> = Exclude<R, Inside | Later<Self>>
+export type Open<Self, R> = Exclude<R, Inside | Later<Self>>
 /** What is left at the root. A service is what the program has to provide, and anything else is a mistake by name. */
-type Settled<R> = R extends Later<infer A> ? Named<A> : Named<R>
+export type Settled<R> = R extends Later<infer A> ? Named<A> : Named<R>
+/** What the root of a page still asks for. The page listens to every action, and holds the bindings of its seats. */
+export type Paged<T> = T extends Class<infer Self, any, any, infer R, any, any>
+  ? Settled<Exclude<Open<Self, R>, OnPage | Later<OnPage> | Listens<any> | Later<Listens<any>>>> : never
 type Named<R> =
-  R extends { readonly "~arcadekit/Node": infer Id extends string } ? InScope<Id>
+  R extends OnPage ? InScope<"Browser.run">
+  : R extends { readonly "~arcadekit/Node": infer Id extends string } ? InScope<Id>
   : R extends Listens<infer Id> | Announces<infer Id> | Accepts<infer Id> ? InScope<Id>
   : R extends Making | Wiring ? InScope<"Node.Making"> : R
 
 /** Asks the game to list an action in `input`. */
 export interface Listens<in out Id extends string> {
   readonly "~arcadekit/Node/Listens": (_: Id) => Id
+}
+/**
+ * Asks for a page. What belongs to one machine, such as something that waits, a session or a click, cannot be part of a
+ * game, which has to run the same way on every machine.
+ */
+export interface OnPage {
+  readonly "~arcadekit/Node/OnPage": "Only a page can do this"
 }
 /** Asks the game to list a message in `emits`. */
 export interface Announces<in out Tag extends string> {
@@ -214,13 +225,8 @@ export const Service = <Self>() => <const Id extends string, Shape, R, Props = {
 
 const kindOf = (type: unknown) => type as Kind
 
-function child<Shape>(type: unknown, name: string, props: unknown, parent: Live) {
-  if (!name.trim() || name.includes("/") || name.startsWith("#")) {
-    throw new TypeError("A node needs a name without a slash that does not start with #")
-  }
-  if (parent.children.some(it => it.name === name)) throw new TypeError(`${pathOf(parent)} has two children named ${name}`)
-  return Effect.map(parent.tree.mount(kindOf(type), name, props, parent), made => made.shape!.of as Shape)
-}
+const child = <Shape>(type: unknown, name: string, props: unknown, parent: Live) =>
+  adopt<Shape>(kindOf(type), name, props, parent)
 
 // ---------------------------------------------------------------------------------------------------------------------
 // State and signals
@@ -483,21 +489,68 @@ type ListensTo<G> = { readonly [K in keyof G]: G[K] extends Action<infer Id> ? L
 export const input = <const G extends Actions>(
   group: G, player: PlayerId
 ): Effect.Effect<Values<G>, never, Current | ListensTo<G>> => Effect.map(Current, node => {
-  const { frame } = rest(node)
-  if (!frame) throw new TypeError("There is input only while the game ticks")
-  const seat = frame.seats.find(it => it.player === player)
+  const { tree } = node, { beat } = rest(node)
+  if (!beat) throw new TypeError("There is input only while the game ticks")
   return Object.fromEntries(Object.entries(group).flatMap(([name, { id, control }]) => {
     if (control._tag === "Choice") return []
-    const value = seat?.input[id] ?? 0
+    const value = tree.hears(node, player, id) ? beat.level(player, id) : 0
     return [[name, control._tag === "Axis" ? value : value !== 0]]
   })) as Values<G>
 }) as never
 
-/** A player presses this button, or makes this choice. A choice brings its data. */
-export const pressed = <Id extends string, C extends Control>(
-  action: Action<Id, C>, player: PlayerId
-): Effect.Effect<Signal<C extends Choice ? DataOf<Action<Id, C>> : C extends Button ? void : never>, never, Current | Listens<Id>> =>
-  from(`${action.id}/${player}`) as never
+type Pressed<Id extends string, C extends Control> =
+  C extends Choice ? DataOf<Action<Id, C>> : C extends Button ? void : never
+
+/**
+ * A player presses this button, or makes this choice. A choice brings its data. Without a player it is anybody, and the
+ * signal says who.
+ *
+ * The players of a page may share a keyboard. When several of them press a button in one beat, a node of a page that
+ * listens to anybody hears it once, as the first of them. So a menu moves by one item. Name a player to hear that one.
+ */
+export const pressed: {
+  <Id extends string, C extends Control>(
+    action: Action<Id, C>, player: PlayerId
+  ): Effect.Effect<Signal<Pressed<Id, C>>, never, Current | Listens<Id>>
+  <Id extends string, C extends Control>(action: Action<Id, C>): Effect.Effect<
+    Signal<{ readonly player: PlayerId; readonly data: Pressed<Id, C> }>, never, Current | Listens<Id>
+  >
+} = ((action: Action, player = "") => from(`${action.id}/${player}`)) as never
+
+/**
+ * Hold input back from every node that is neither this one nor below it, for as long as this node lives. A menu over a
+ * game takes `"all"`, and a countdown takes the actions that steer. Name a player to hold back only theirs.
+ *
+ * It starts with the next tick. A button that was pressed under it stays with it until the button is let go.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Node } from "arcadekit"
+ *
+ * const Drive = Input.actions("Drive", { Gas: Input.button([Input.key("KeyW")]) })
+ *
+ * export class Countdown extends Node.Service<Countdown>()("Countdown", {
+ *   make: Effect.fnUntraced(function*() {
+ *     yield* Node.capture([Drive])
+ *     yield* Node.after("3 seconds", Node.free)
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Players
+ * @since 1.0.0-alpha.3
+ */
+export const capture = (
+  what: "all" | readonly (Action | Actions)[], player?: PlayerId
+): Effect.Effect<void, never, Making> => Effect.map(Making, node => {
+  const actions = what === "all" ? what : new Set(what.flatMap(one =>
+    "id" in one && "control" in one ? [one as Action] : Object.values(one as Actions)).map(({ id, control }) => {
+      if (control._tag === "Button" && control.global) throw new TypeError(`Nobody can hold back a global action: ${id}`)
+      return id
+    }))
+  node.captures.push({ actions, player })
+})
 
 /** The authority of the session sends this message, such as the answer of a policy. */
 export const told = <T extends string, A extends { readonly _tag: T }>(
@@ -514,42 +567,66 @@ export const told = <T extends string, A extends { readonly _tag: T }>(
 export const announce = <T extends string>(
   message: { readonly _tag: T }
 ): Effect.Effect<void, never, Current | Announces<T>> => Effect.map(Current, node => {
-  const { frame } = rest(node)
-  if (!frame) throw new TypeError("A game announces something only while it ticks")
-  frame.record(message)
+  const { beat } = rest(node)
+  if (!beat) throw new TypeError("A game announces something only while it ticks")
+  beat.announce(message)
 }) as never
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Pages
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Run something that takes time, such as loading a picture or listening to a stream, beside the page. It sees the
+ * services of the program and every node above, and it is interrupted when this node ends.
+ *
+ * Handlers of a page run at once, like those of a game. This is the one way to wait. It exists on pages only, because a
+ * rollback cannot take back what happened outside.
+ *
+ * @example
+ * ```ts
+ * import { Effect, Option } from "effect"
+ * import { Node } from "arcadekit"
+ *
+ * export class News extends Node.Service<News>()("News", {
+ *   make: Effect.fnUntraced(function*({ load }: { readonly load: Effect.Effect<string> }) {
+ *     const text = yield* Node.state(Option.none<string>())
+ *     yield* Node.fork(Effect.flatMap(load, news => text.set(Option.some(news))))
+ *     return { text: text.get }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const fork = <R>(
+  effect: Effect.Effect<unknown, never, R>
+): Effect.Effect<void, never, Current | OnPage | Forked<R>> =>
+  Effect.map(Current, node => pageOf(node).fork(node, effect)) as never
+type Forked<R> = R extends OnPage | Scope.Scope ? never : Deferred<R>
+
+/**
+ * Press a button, or make a choice, as a key does. A view gives it to `on`. The next tick hears it, unless a node holds
+ * it back. Without a player it is the first one of this machine.
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const press = (input: Pressable, player?: PlayerId): Effect.Effect<void, never, Current | OnPage> =>
+  Effect.map(Current, node => pageOf(node).press(input, player)) as never
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Running a tree
 // ---------------------------------------------------------------------------------------------------------------------
 
-type Merged<G extends readonly Actions[]> = G extends readonly [infer A, ...infer Rest extends readonly Actions[]]
-  ? A & Merged<Rest> : {}
 type TypeOf<M> = M extends readonly { readonly Type: infer A }[] ? A : never
 type Tagged<A> = A extends { readonly _tag: infer T extends string } ? T : never
-
-/** A game: what a session runs and what a view draws. */
-export interface Simulated<
-  Id extends string, Shape, Props, Model, G extends readonly Actions[], Sent, Heard
-> extends SceneShape {
-  readonly name: Id
-  readonly tier: "simulation"
-  readonly key: undefined
-  readonly props: Props
-  readonly model: Model
-  readonly accepts: Heard
-  readonly authorizes: Heard
-  readonly emits: Sent
-  readonly input: Merged<G>
-  readonly shares: never
-  readonly world: View<Shape>
-  readonly writer: never
-}
 
 type Provided<Sent, Heard> =
   | { readonly [T in Tagged<Sent>]: Later<Announces<T>> }[Tagged<Sent>]
   | { readonly [T in Tagged<Heard>]: Later<Accepts<T>> }[Tagged<Heard>]
-type Asks<G extends readonly Actions[]> = {
+export type Asks<G extends readonly Actions[]> = {
   readonly [I in keyof G]: { readonly [K in keyof G[I]]: G[I][K] extends Action<infer Id> ? Later<Listens<Id>> : never }[keyof G[I]]
 }[number]
 
@@ -572,21 +649,31 @@ export interface SimulationOptions<
   }
 }
 
+/** The types of the game a class of nodes makes. */
+export interface Simulated<Shape, Props, Model, Sent, Heard> {
+  readonly root: Shape
+  readonly props: Props
+  readonly model: Model
+  readonly sent: Sent & { readonly _tag: string }
+  readonly heard: Heard & { readonly _tag: string }
+}
+
 /**
- * Make a tree of nodes the simulation of a session. Give the result to `Session.local`, `Session.online` or a view.
+ * Make a tree of nodes the simulation of a session. Give the result to `Session.local`, `Session.online` or
+ * `Story.simulate`.
  *
  * @category Constructors
  * @since 1.0.0-alpha.3
  */
 export function simulation<
-  Self, Offered, Shape extends Offered, Props, R, Id extends string, Model = {},
+  Self, Offered, Shape extends Offered, Props, R, Id extends string, Model = undefined,
   const G extends readonly Actions[] = readonly [], const E extends readonly Message.Any[] = readonly [],
   const A extends readonly Message.Any[] = readonly []
 >(
   type: Class<Self, Offered, Props, R, Id, Shape>, options: SimulationOptions<Shape, Model, G, E, A> = {}
-): Logic<
-  Simulated<Id, Shape, Props, Model, G, TypeOf<E>, TypeOf<A>>, readonly [], {},
+): Game<
+  Simulated<Shape, Props, Model, TypeOf<E>, TypeOf<A>>,
   Settled<Exclude<Open<Self, R>, Asks<G> | Provided<TypeOf<E>, TypeOf<A>>>>
 > {
-  return simulated(kindOf(type), options as never) as never
+  return gameOf(kindOf(type), options as never) as never
 }

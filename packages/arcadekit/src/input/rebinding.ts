@@ -1,6 +1,6 @@
 /**
- * Rebinding is state, so it is a scene. The host mounts `Bindings` above the root, which puts it in scope everywhere
- * without wiring, and a settings screen reads and messages it like any other scene.
+ * Which key does what belongs to a node that the host mounts above every page. So a settings screen finds it like any
+ * other node above, without wiring.
  */
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
@@ -8,34 +8,28 @@ import * as Layer from "effect/Layer"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { KeyValueStore } from "effect/persistence"
-import * as Message from "../Message.js"
-import { local } from "../internal/kernel/contract.js"
-import { Seat } from "../Player.js"
+import { type Kind, Making } from "../internal/node/tree.js"
+import * as Node from "../Node.js"
 import { type Action, type Binding, Binding as BindingSchema, type Source, sourcesOf } from "./actions.js"
 
-/** The next physical source this seat activates becomes the action's binding. The seat is mute until then. */
-export class Listen extends Message.make("Listen", { seat: Seat, action: Schema.String }) {}
-
-/** Pair a seat's action with the sources it drives it with. */
-export class Rebind extends Message.make("Rebind", { seat: Seat, binding: BindingSchema }) {}
-
-/** Drop a seat's bindings, so its actions go back to their declared defaults. */
-export class ResetBindings extends Message.make("ResetBindings", { seat: Seat }) {}
-
-const ListeningTo = Schema.Struct({ seat: Seat, action: Schema.String })
-
-/** The host's action list. It is code, not data: it never crosses the wire or enters a checkpoint. */
-const Known = Schema.declare<readonly Action[]>(Array.isArray)
-
-/** What a settings screen reads from `Bindings`. */
+/** What a settings screen reads from `Bindings`, and what it can ask of it. */
 export interface Bound {
-  readonly listening: typeof ListeningTo.Type | null
+  /** The seat that waits for a binding, and the action it is for. */
+  readonly listening: Effect.Effect<{ readonly seat: number; readonly action: string } | null>
   /** Every action the host samples, in declaration order. */
   readonly actions: readonly Action[]
+  /** The sources a seat drives an action with, for a view that draws them its own way. */
+  readonly sources: (seat: number, action: Action) => Effect.Effect<readonly Source[]>
   /** The sources a seat drives an action with, as text for a key cap. */
-  readonly label: (seat: number, action: Action) => string
-  /** The sources themselves, for a view that draws them its own way. */
-  readonly sources: (seat: number, action: Action) => readonly Source[]
+  readonly label: (seat: number, action: Action) => Effect.Effect<string>
+  /** The next physical source this seat uses becomes the binding of the action. The seat is mute until then. */
+  readonly listen: (seat: number, action: Action) => Effect.Effect<void>
+  /** Say what a seat drives an action with. */
+  readonly rebind: (seat: number, binding: Binding) => Effect.Effect<void>
+  /** Give a seat back the declared defaults. */
+  readonly reset: (seat: number) => Effect.Effect<void>
+  /** What differs from the declared defaults, for every seat. */
+  readonly changed: Effect.Effect<readonly Binding[]>
 }
 
 /**
@@ -70,29 +64,30 @@ export function sourceLabel(source: Source): string {
 }
 
 /**
- * The built-in local scene that owns every seat's bindings. Read it, message it and stub it like any other scene.
+ * The node above every page that owns the bindings of its seats. Ask for it as for any other node above:
+ * `yield* Input.Bindings`.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Node } from "arcadekit"
+ *
+ * const Ui = Input.actions("Ui", { Confirm: Input.button([Input.key("Enter")]) })
+ *
+ * export class Settings extends Node.Service<Settings>()("Settings", {
+ *   make: Effect.fnUntraced(function*() {
+ *     yield* Node.connect(Node.pressed(Ui.Confirm), Effect.fnUntraced(function*() {
+ *       const bindings = yield* Input.Bindings
+ *       yield* bindings.listen(0, Ui.Confirm)
+ *     }))
+ *   })
+ * }) {}
+ * ```
  *
  * @category Rebinding
  * @since 1.0.0-alpha.3
  */
-export const Bindings = local({
-  name: "Bindings",
-  model: Schema.Struct({
-    listening: Schema.NullOr(ListeningTo),
-    sources: Schema.Array(BindingSchema)
-  }),
-  props: Schema.Struct({ actions: Known, saved: Schema.Array(BindingSchema) }),
-  accepts: [Listen, Rebind, ResetBindings],
-  shares: ({ model, props }): Bound => {
-    const sources = (seat: number, action: Action) => sourcesOf(action, seat, model.sources)
-    return {
-      listening: model.listening,
-      actions: props.actions as unknown as readonly Action[],
-      sources,
-      label: (seat, action) => sources(seat, action).map(sourceLabel).join(" ") || "none"
-    }
-  }
-})
+export class Bindings extends Node.Contract<Bindings, Bound>()("Bindings") {}
 
 /** Loads the bindings of every seat as a page opens and saves them as they change. */
 export interface BindingStore {
@@ -132,21 +127,31 @@ export const layerBindings = (
     }
   }))
 
-/** The logic of the built-in scene. A host mounts this; a story stubs the contract instead. */
-export const BindingsLogic = Bindings.logic({
-  init: ({ props }) => ({ listening: null, sources: props.saved }),
-  on: {
-    Listen: ($, { seat, action }) => $.evolve({ listening: { seat, action } }),
-    Rebind: ($, { seat, binding }) => {
-      const kept = $.model.sources.filter(entry => !(entry.action === binding.action && entry.seat === seat))
-      const sources = [...kept, { ...binding, seat }]
-      return $.set({ listening: null, sources })
-        .run(BindingStore.use(store => store.save(sources)))
-    },
-    ResetBindings: ($, { seat }) => {
-      const sources = $.model.sources.filter(entry => entry.seat !== seat)
-      return $.set({ listening: null, sources })
-        .run(BindingStore.use(store => store.save(sources)))
+/** The node a host mounts above the page it was given. */
+export const above = (
+  page: Kind, props: unknown, actions: readonly Action[], saved: readonly Binding[]
+): Kind => Node.implement(Bindings, {
+  make: Effect.fnUntraced(function*() {
+    const changed = yield* Node.state(saved)
+    const listening = yield* Node.state<{ readonly seat: number; readonly action: string } | null>(null)
+    const store = yield* BindingStore
+    const self = yield* Making
+    const keep = Effect.fnUntraced(function*(bindings: readonly Binding[]) {
+      yield* changed.set(bindings)
+      yield* listening.set(null)
+      self.tree.page!.fork(self, store.save(bindings))
+    })
+    const sources = (seat: number, action: Action) => Effect.map(changed.get, now => sourcesOf(action, seat, now))
+    const bound: Bound = {
+      actions, sources, changed: changed.get, listening: listening.get,
+      label: (seat, action) => Effect.map(sources(seat, action), found => found.map(sourceLabel).join(" ") || "none"),
+      listen: (seat, action) => listening.set({ seat, action: action.id }),
+      rebind: (seat, binding) => Effect.flatMap(changed.get, now => keep([
+        ...now.filter(entry => !(entry.action === binding.action && entry.seat === seat)), { ...binding, seat }
+      ])),
+      reset: seat => Effect.flatMap(changed.get, now => keep(now.filter(entry => entry.seat !== seat)))
     }
-  }
-})
+    yield* self.tree.mount(page, page.key, props, self)
+    return bound
+  })
+}) as unknown as Kind

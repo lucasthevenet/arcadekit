@@ -1,9 +1,8 @@
 /**
- * A simulation behind a session: the clock, the seed, the roster, the player frames and the checkpoint of one subtree.
+ * A game behind a session: its clock, seed, roster, player frames and checkpoint.
  *
- * `Session.local` and `Session.online` are the values a local scene selects as a child. Both compile to the same
- * `Plan`, and `open` turns a plan into a running session. The local tier's commit calls it for a selected child and
- * `Session.run` for a headless one.
+ * `Session.local` and `Session.online` make a `Child`, which is data. `open` turns it into a running session, for a node
+ * of a page that adds it and for a headless `Session.run` alike.
  */
 import * as Cause from "effect/Cause"
 import type * as Context from "effect/Context"
@@ -11,51 +10,40 @@ import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import type { Pressable } from "../../input/actions.js"
 import { type Frame, neutral, raise } from "../../input/frame.js"
-import type { Mapping } from "../../input/map.js"
-import * as Policy from "../../Policy.js"
+import type * as Policy from "../../Policy.js"
 import { recorder, type Recording } from "../../replay/recording.js"
 import { freeze } from "../data.js"
+import { jsonOf } from "../json.js"
 import { PolicyBusy, TickFailed } from "../errors.js"
 import { Id as PlayerId } from "../../Player.js"
-import { type AnyLogic, compiledOf, type Contract, encodeProps, recordOf, type Shape } from "./contract.js"
+import { encodeProps, type Game, type Shape } from "./game.js"
 import { load, save } from "./checkpoint.js"
 import { program, type Program } from "./program.js"
-import { type Reads, reads } from "./reading.js"
-import { type Fact, type Model, nodeAt, type Note, type Probe, type Record_, type State } from "./records.js"
+import type { Fact, Note, Probe, State } from "./records.js"
 import { type Progress, sessionTimeline, type Timeline } from "./timeline.js"
 
-/**
- * What a session is, as data. A local scene selects one; `open` runs it, unless it is `"replica"`, which no machine
- * but the authority runs: that peer is sent a projection of the committed tree and never the tree itself.
- */
+/** How a session runs, as data. */
 export interface Plan {
+  /** No machine but the authority runs a `"replica"`: its peers are sent a projection and never the game itself. */
   readonly mode: "local" | "online" | "replica"
-  /** Stations on this machine. Seat n plays roster slot n. Live on a local session. */
+  /** Stations on this machine. Seat n plays roster slot n. */
   readonly seats: number
   readonly seed: number
-  /**
-   * Stop the clock. A local session stops its own at once. Any other asks its room to pause the match for everybody,
-   * and the host decides. Live.
-   */
+  /** Whether a local session starts with its clock stopped. */
   readonly frozen: boolean
   /** Online only: the room this session joins. */
   readonly room: string | undefined
   /** Replica only: how far ahead of the newest view received this peer sends its frames. */
   readonly lead: number | undefined
-  /** A checkpoint to start from instead of `init`, which is how a tree resumes a saved game. */
+  /** A checkpoint to start from. */
   readonly resume: string | undefined
-  /** What the tree that selects the session makes of its frames before it submits them. Live. */
-  readonly input: Mapping | undefined
-  readonly props: Model
-  readonly key: string | undefined
+  readonly props: unknown
 }
 
-/** A session a local scene selects as a child. `mount` is `"session"`, so the tiers cannot be mixed up. */
-export interface Child<out L> {
-  readonly logic: L
-  readonly mount: "session"
-  readonly key?: string
-  readonly props?: Model
+/** A session that nothing runs yet. */
+export interface Child<out S extends Shape = Shape, out R = unknown> {
+  /** The game it runs, or the view of one that another machine runs. */
+  readonly game: Game<S, R>
   readonly session: Plan
 }
 
@@ -102,26 +90,26 @@ export interface OpenOptions<E = never, R = never> {
   readonly checkpoint?: string
 }
 
-export interface Running<E = never, R = never> extends Reads {
+export interface Running<E = never, R = never, out S extends Shape = Shape> {
   readonly plan: Plan
   readonly program: Program
   /** The rollback timeline. The wire and the host drive late frames and confirmations through it. */
   readonly line: Timeline
-  /** The predicted commit, which is what the player is shown. Local scenes read `confirmed` instead. */
-  readonly state: State
+  /** Ask the root of the game something, as of the predicted commit. */
+  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, never, any>) => A
+  /** The predicted commit, which is what the player is shown. */
+  readonly state: State<S["root"], S["model"]>
   /** The newest commit whose whole past is known. */
-  readonly confirmed: State
+  readonly confirmed: State<S["root"], S["model"]>
   readonly progress: () => Progress
-  /** What scenes emitted in confirmed ticks, in tick order, each message once. A local scene hears exactly this. */
+  /** What the game announced in confirmed ticks, in tick order, each message once. A page hears exactly this. */
   readonly heard: readonly Fact[]
   /** What was confirmed since the previous call, handed out exactly once so the queue stays bounded. */
   readonly drain: () => readonly Fact[]
   /** Press a button, or make a choice, for a player on the next tick, as a click in a view does. */
   readonly press: (player: string, input: Pressable) => void
-  /** Send a `Message.authority` to a scene on the next tick, as a policy does. Only the session's authority may. */
-  readonly submit: <S extends Shape>(
-    scene: Contract<S>, message: S["authorizes"], ...key: S["key"] extends undefined ? [] : [key: S["key"]]
-  ) => void
+  /** Tell the game a `Message.authority` on the next tick, as a policy does. Only the session's authority may. */
+  submit(message: S["heard"]): void
   /** Take what was pressed for a player into a frame, for a host that sends its own frames instead of calling `tick`. */
   readonly outgoing: (player: string, frame: Frame) => Frame
   /** Raise or lower the seat count of a local session. Raising admits a player, lowering lets one leave. */
@@ -160,11 +148,9 @@ export interface Running<E = never, R = never> extends Reads {
  * Run a session plan. Construction is synchronous, because a simulation starts no effects; only `tick` is an Effect,
  * and only because a policy may be. `services` are those of the program that opens it, which hold its physics solver.
  */
-export function open<E = never, R = never>(
-  child: Child<AnyLogic>, services: Context.Context<never>, options: OpenOptions<E, R> = {}
-): Running<E, R> {
-  const record = recordOf(child.logic)
-  if (record === undefined) throw new TypeError("Expected the logic of a Scene.simulation")
+export function open<E = never, R = never, S extends Shape = Shape>(
+  child: Child<S>, services: Context.Context<never>, options: OpenOptions<E, R> = {}
+): Running<E, R, S> {
   const plan = child.session
   if (plan.mode === "replica") throw new TypeError("A replicated session runs on its authority alone")
   const { policies = [], record: keep = false, checkpointInterval = 60, maxPrediction, retain, dt } = options
@@ -175,9 +161,7 @@ export function open<E = never, R = never>(
   }
   const role = plan.mode === "local" ? "authority" : options.role ?? "client"
   const authority = options.authority ?? (plan.mode === "local" ? seatIds(Math.max(plan.seats, 1))[0] : undefined)
-  const game = program(record as Record_, {
-    services, tier: "simulation", props: plan.props, ...(dt !== undefined && { dt })
-  })
+  const game = program(child.game, { services, props: plan.props, ...(dt !== undefined && { dt }) })
 
   let seats = plan.seats
   // Only a local session stops by itself. The clock of a match that others share is its host's.
@@ -193,7 +177,7 @@ export function open<E = never, R = never>(
   let notes: readonly Note[] = []
   const tape = keep
     ? recorder(game, start, {
-      props: () => encodeProps(child.logic, plan.props), checkpointInterval, ...(authority !== undefined && { authority })
+      props: () => encodeProps(game.compiled, plan.props), checkpointInterval, ...(authority !== undefined && { authority })
     })
     : undefined
   const confirmations: { readonly tick: number; readonly facts: readonly Fact[] }[] = []
@@ -239,10 +223,11 @@ export function open<E = never, R = never>(
       : { ...full, messages: [...full.messages, ...notes] as Frame["messages"] }
   }
 
-  const post = ({ scene, key, message, body }: Policy.Submission) => {
-    const to = nodeAt(line.predicted, scene, key)?.path
-    // A scene that is gone is told nothing.
-    if (to !== undefined) notes = [...notes, { to, tag: message._tag, body }]
+  /** The message goes into a frame as JSON, so every machine reads the same and the recording holds it. */
+  const post = (message: { readonly _tag: string }) => {
+    const declared = game.compiled.accepts.get(message._tag)
+    if (!declared) throw new TypeError(`${game.name} does not list ${message._tag} in accepts`)
+    notes = [...notes, freeze({ tag: message._tag, body: jsonOf(declared, "ignore").encode(message) })]
   }
 
   /** What a policy has still to handle, in tick order. One worker at a time takes them, so answers keep that order. */
@@ -253,12 +238,12 @@ export function open<E = never, R = never>(
   const answer = Effect.gen(function*() {
     for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
       const { tick, fact, policy } = next
-      for (const submission of yield* policy.run({ tick, key: fact.key, message: fact.body })) post(submission)
+      for (const message of yield* policy.run({ tick, message: fact.message })) post(message)
     }
   }).pipe(Effect.ensuring(Effect.sync(() => { working = false })))
 
   /**
-   * Run the policies of every confirmed tick in which a scene emitted, then submit what they answered. Only the authority
+   * Run the policies of every confirmed tick in which the game announced something, then submit what they answered. Only the authority
    * does. A client also knows who the authority is, and a policy that ran on every machine would act once per player.
    */
   const settled = (home: Scope.Scope | undefined) => Effect.suspend<void, E, R>(() => {
@@ -267,7 +252,7 @@ export function open<E = never, R = never>(
     for (const { tick, facts } of due) {
       for (const fact of facts) {
         for (const policy of policies) {
-          if (policy.scene === fact.scene && policy.tag === fact.tag) waiting.push({ tick, fact, policy })
+          if (policy.game === game.name && policy.tag === fact.tag) waiting.push({ tick, fact, policy })
         }
       }
     }
@@ -302,18 +287,18 @@ export function open<E = never, R = never>(
     plan,
     program: game,
     line,
-    ...reads(() => line.predicted),
-    get state() { return line.predicted },
-    get confirmed() { return line.confirmed },
+    read: what => line.predicted.game.read(what as never) as never,
+    get state() { return line.predicted as State<S["root"], S["model"]> },
+    get confirmed() { return line.confirmed as State<S["root"], S["model"]> },
     progress: line.progress,
     heard: heard as readonly Fact[],
     drain: () => heard.splice(0, heard.length),
     press(player, input) {
       pressed.set(player, [...pressed.get(player) ?? [], input])
     },
-    submit(scene, message, ...key) {
+    submit(message) {
       if (role !== "authority") throw new TypeError("Only the authority of a session sends it messages")
-      post(Policy.submit(scene, message, ...key))
+      post(message)
     },
     outgoing(player, frame) {
       const full = carried(player, frame)
@@ -379,42 +364,26 @@ export function open<E = never, R = never>(
   }
 }
 
-/** The shared half of `Session.local` and `Session.online`. */
-export function declare(
-  logic: AnyLogic, mode: Plan["mode"], options: {
-    readonly seats?: number
-    readonly seed?: number
-    readonly frozen?: boolean
-    readonly room?: string
-    readonly lead?: number
-    readonly resume?: string
-    readonly input?: Mapping
-    readonly props?: Model
-    readonly key?: string | number
-  }
-): Child<AnyLogic> {
-  if (compiledOf(logic.contract)?.tier !== "simulation") throw new TypeError("A session runs a Scene.simulation")
+/** The shared half of `Session.local`, `Session.online` and `Session.replica`. */
+export function declare<S extends Shape, R>(game: Game<S, R>, mode: Plan["mode"], options: {
+  readonly seats?: number
+  readonly seed?: number
+  readonly frozen?: boolean
+  readonly room?: string
+  readonly lead?: number
+  readonly resume?: string
+  readonly props?: unknown
+}): Child<S, R> {
   const seats = options.seats ?? 1
   // A room may open its match before anyone has come, and admit every member as they arrive.
   if (!Number.isSafeInteger(seats) || seats < (mode === "local" ? 1 : 0)) {
     throw new RangeError("Expected at least one seat")
   }
-  return freeze({
-    logic,
-    mount: "session" as const,
-    ...(options.key !== undefined && { key: String(options.key) }),
-    ...(options.props !== undefined && { props: options.props }),
-    session: {
-      mode,
-      seats,
-      seed: options.seed ?? 1,
-      frozen: options.frozen ?? false,
-      room: options.room,
-      lead: options.lead,
-      resume: options.resume,
-      input: options.input,
-      props: options.props ?? {},
-      key: options.key === undefined ? undefined : String(options.key)
-    }
+  return Object.freeze({
+    game,
+    session: freeze({
+      mode, seats, seed: options.seed ?? 1, frozen: options.frozen ?? false, room: options.room, lead: options.lead,
+      resume: options.resume, props: options.props ?? {}
+    })
   })
 }

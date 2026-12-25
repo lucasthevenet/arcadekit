@@ -1,0 +1,330 @@
+/**
+ * A session held by a node of a page: opened with the node, advanced once per beat, and closed with it.
+ *
+ * The page reads and hears only what the session has confirmed. A view draws what it predicts.
+ */
+import * as Cause from "effect/Cause"
+import type * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+import * as Option from "effect/Option"
+import * as Scope from "effect/Scope"
+import { type Frame, neutral } from "../../input/frame.js"
+import type { Mapping } from "../../input/map.js"
+import type * as Message from "../../Message.js"
+import type * as Policy from "../../Policy.js"
+import type { Id as PlayerId } from "../../Player.js"
+import type { Recording } from "../../replay/recording.js"
+import type { Contract, View } from "../../replication/model.js"
+import { type Peer, receive } from "../../replication/peer.js"
+import { type Client, join as joinMatch } from "../../server/SessionHost.js"
+import { type Asked, Transport } from "../../Session.js"
+import type { TickFailed } from "../errors.js"
+import { compiledOf, encodeProps, type Shape } from "../kernel/game.js"
+import type { Link, Paused, Seat, State } from "../kernel/records.js"
+import { type Child, open, type Running } from "../kernel/session.js"
+import { type Signal, signalOf } from "../node/cell.js"
+import { placeOf } from "../node/look.js"
+import { Channel, type Live, type View as Nodes } from "../node/tree.js"
+
+/** What a page can change of a session while it runs. Each is read before every beat. */
+export interface Following<out R = never> {
+  /** Stop the clock. A match that others share asks its room to pause it for everybody, and the host decides. */
+  readonly frozen?: Effect.Effect<boolean, never, R>
+  /** How many players sit at this machine. Raising it admits one, and lowering it lets one leave. Local sessions only. */
+  readonly seats?: Effect.Effect<number, never, R>
+  /** What `Input.map` makes of this machine's frames before the session is sent them. */
+  readonly input?: Effect.Effect<Mapping, never, R>
+}
+
+/** What a page knows of any session it holds. */
+interface Holding {
+  /** How the session stands with its room. A session of this machine alone is `live` from the start. */
+  readonly link: Effect.Effect<Link>
+  /** The stations of this machine, and the player each one plays. */
+  readonly seats: Effect.Effect<readonly Seat<PlayerId>[]>
+  /** The confirmed tick. */
+  readonly tick: Effect.Effect<number>
+  /** @internal */
+  readonly "~arcadekit/Match": Live
+}
+
+/** A match a page shows but does not run. */
+export interface Watched<out S, out V, out O> extends Holding {
+  /** The newest view received. Nothing, while the room has not answered or once the link is lost. */
+  readonly model: Effect.Effect<Option.Option<View<S, V, O>>>
+}
+
+/**
+ * What a page knows of a session it holds. All but `predicted` is confirmed, so no rollback takes it back.
+ *
+ * There is no game to read while the room has not answered, and none once the link is lost.
+ */
+export interface Match<out S extends Shape = Shape> extends Holding {
+  /** Ask the root of the game something. */
+  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, never, any>) => Effect.Effect<Option.Option<A>>
+  /** The same question about the tick the player is shown, which a rollback may still change. */
+  readonly predicted: <A>(what: (root: S["root"]) => A | Effect.Effect<A, never, any>) => Effect.Effect<Option.Option<A>>
+  /** What the game `shows`. */
+  readonly model: Effect.Effect<Option.Option<S["model"]>>
+  /** The game announces this. A page hears it once, when it is confirmed. */
+  readonly heard: <M extends Message.Any>(message: M & (M["Type"] extends S["sent"] ? unknown : never)) => Signal<M["Type"]>
+  /** The players of the match, in slot order. */
+  readonly players: Effect.Effect<readonly PlayerId[]>
+  /** The confirmed tick as text, for `resume` of a later session. */
+  readonly checkpoint: Effect.Effect<Option.Option<string>>
+  /** Everything that happened so far, for a replay. Only a page that records has it. */
+  readonly recording: Effect.Effect<Option.Option<Recording>>
+}
+
+export interface MatchHost<E, R> {
+  readonly services: Context.Context<never>
+  readonly dt: number
+  readonly policies: readonly Policy.Authority<E, R>[]
+  readonly record: boolean
+  readonly stations: readonly Seat<PlayerId>[]
+  readonly fork: (node: Live, effect: Effect.Effect<unknown, unknown, any>) => void
+  readonly closing: (effect: Effect.Effect<unknown>) => void
+  readonly matches: Matches<E, R>
+}
+
+/** One session as the page drives it. */
+export interface Held<E = never, R = never> {
+  readonly node: Live
+  readonly name: string
+  readonly link: Link
+  /** The simulation this machine runs. A replicated match has none, and neither has one whose room is silent. */
+  readonly running: Running<E, R> | undefined
+  /** The actions the game listens to. */
+  readonly listens: ReadonlySet<string>
+  /** What the frames of this machine were when they reached the session. */
+  given: Readonly<Record<string, Frame>>
+  readonly follow: () => void
+  readonly steer: (frame: Frame, seat: number) => Frame
+  /** One tick. It answers with what the page is to hear. */
+  readonly advance: Effect.Effect<readonly Effect.Effect<void>[], TickFailed | E, Scope.Scope | R>
+  /** What a view draws, or nothing while there is no game. */
+  readonly shown: (past?: State) => Shown | undefined
+}
+
+export class Matches<E, R> {
+  readonly byPath = new Map<string, Held<E, R>>()
+  all() {
+    return [...this.byPath.values()]
+  }
+}
+
+/** One commit of a session, for whoever draws it. */
+export interface Moment {
+  readonly tick: number
+  readonly model: unknown
+  readonly game?: Nodes<unknown>
+}
+/** What a session shows at one moment. `before` is the tick before this one, as it was shown then. */
+export interface Shown {
+  readonly seats: readonly Seat<PlayerId>[]
+  readonly now: Moment
+  readonly confirmed: Moment
+  readonly before?: { readonly now: Moment; readonly confirmed: Moment } | undefined
+}
+
+/** A session that a node adds: of a game this machine runs, or of a view it is sent. */
+export type Opened = Child & { readonly view?: undefined }
+  | { readonly view: Contract<unknown, unknown, unknown>; readonly session: Child["session"]; readonly game?: undefined }
+
+/** What a room is told of the session that wants to join it. */
+function asked({ game, view, session }: Opened, seats: number): Asked {
+  return {
+    seats, game: game ? game.name : view.name,
+    props: game ? encodeProps(compiledOf(game), session.props) : {}
+  }
+}
+
+export function held<E, R>(
+  host: MatchHost<E, R>, node: Live, opened: Opened, live: Following<any>
+): Match {
+  const { services, dt, policies, record: keep, stations, matches } = host
+  const { session: plan, game, view } = opened
+  const path = placeOf(node)
+  const channels = new Map<string, Channel>()
+  const channel = (tag: string) => {
+    const found = channels.get(tag) ?? new Channel()
+    channels.set(tag, found)
+    return found
+  }
+  let link: Link = { room: plan.room ?? null, status: "connecting", member: null }
+  let running: Running<E, R> | undefined
+  let client: Client<E, R> | undefined
+  let peer: Peer<unknown, unknown, unknown> | undefined
+  /** The view of this beat. Packets arrive between beats, so a frame never sees it change. */
+  let projected: ReturnType<Peer<unknown, unknown, unknown>["latest"]> | undefined
+  /** Which station of this machine plays the member the room gave it. */
+  let talks = 0
+  let steer: Mapping | undefined
+  let frozen = plan.frozen
+  let before: Shown["before"]
+  let latest: Pick<Shown, "now" | "confirmed"> | undefined
+
+  const options = { record: keep, dt, ...(policies.length > 0 && { policies }) }
+
+  function look() {
+    if (projected) {
+      const now = { tick: projected.tick, model: projected }
+      latest = { now, confirmed: now }
+    } else if (running) latest = { now: running.state, confirmed: running.confirmed }
+    else latest = undefined
+  }
+
+  /** The room keeps its answer, so nothing retries by itself. */
+  function ended(status: "lost" | "desynced", reason: string) {
+    link = { room: link.room, status, member: link.member, reason }
+    running = undefined
+    client = undefined
+    peer = undefined
+    projected = undefined
+    before = undefined
+    latest = undefined
+  }
+
+  const joinRoom = Effect.scoped(Effect.gen(function*() {
+    const transport = yield* Transport
+    const room = plan.room ?? ""
+    if (view) {
+      // A replicated session says how many stations want to play, and none of them is a spectator.
+      const given = yield* transport.join(room, asked(opened, plan.seats))
+      const made = yield* receive(view, given.connection, {
+        match: room, player: given.member, signature: given.signature ?? "", dt,
+        ...(plan.lead !== undefined && { lead: plan.lead })
+      })
+      peer = made
+      projected = made.latest()
+      talks = given.seat ?? 0
+      link = { room, status: "live", member: given.member }
+      look()
+      return yield* made.run
+    }
+    const given = yield* transport.join(room, asked(opened, stations.length))
+    const joined = yield* joinMatch(game, given.connection, {
+      ...options, match: room, player: given.member, signature: given.signature ?? "",
+      ...(given.maxPlayers !== undefined && { maxPlayers: given.maxPlayers }),
+      ...(given.maxPrediction !== undefined && { maxPrediction: given.maxPrediction })
+    })
+    client = joined
+    running = joined.session
+    talks = given.seat ?? 0
+    link = { room, status: "live", member: given.member }
+    look()
+    return yield* Effect.never
+  })).pipe(Effect.catchCause(cause => Effect.sync(() => {
+    if (Cause.hasInterruptsOnly(cause)) return
+    const error = Cause.squash(cause)
+    ended((error as { readonly _tag?: string } | null)?._tag === "Desync" ? "desynced" : "lost", String(error))
+  })))
+
+  if (game && plan.mode === "local") {
+    // A checkpoint may belong to another game. That leaves the match closed and says why, and the page goes on.
+    try {
+      running = open<E, R>(opened, services, options)
+      link = { room: null, status: "live", member: stations[0]!.player }
+    } catch (cause) {
+      link = { room: null, status: "rejected", member: null, reason: cause instanceof Error ? cause.message : String(cause) }
+    }
+  } else host.fork(node, joinRoom)
+  look()
+  before = latest
+
+  /** Copy the pause of a shared match to its link, which is where a page reads it. */
+  const tell = (paused: Paused | undefined) => {
+    if (paused === link.paused) return
+    const { paused: _, ...rest } = link
+    link = { ...rest, ...(paused && { paused }) }
+  }
+
+  const heard = (now: Running<E, R>) =>
+    now.drain().map(({ tag, message }) => channel(tag).tell(message) as Effect.Effect<void>)
+  const lost = (cause: Cause.Cause<unknown>) => {
+    const error = Cause.squash(cause)
+    ended((error as { readonly _tag?: string } | null)?._tag === "Desync" ? "desynced" : "lost", String(error))
+  }
+
+  const advance: Held<E, R>["advance"] = Effect.gen(function*() {
+    before = latest
+    let facts: readonly Effect.Effect<void>[] = []
+    // A shared match speaks for one station of this machine: the one that plays the member the room gave it.
+    const own = () => match.given[(stations[talks] ?? stations[0]!).player] ?? neutral
+    if (peer) {
+      projected = peer.latest()
+      const sent = yield* Effect.exit(peer.send(own()))
+      if (Exit.isFailure(sent)) lost(sent.cause)
+      else tell(peer.paused)
+    } else if (client && running) {
+      const now = running, outcome = yield* Effect.exit(client.advance(own()))
+      // What the session confirmed before its link broke has happened, so the page hears it all the same.
+      facts = heard(now)
+      if (Exit.isFailure(outcome)) lost(outcome.cause)
+      else tell(client.paused)
+    } else if (running) {
+      yield* running.tick(match.given, yield* Effect.scope)
+      facts = heard(running)
+    }
+    look()
+    return facts
+  })
+
+  const seatsNow = (): readonly Seat<PlayerId>[] => {
+    if (plan.mode === "local") return stations
+    const member = peer ? peer.player : client?.player
+    return member === null || member === undefined ? [] : [{ seat: talks, player: member as PlayerId }]
+  }
+
+  const match: Held<E, R> = {
+    node, name: game ? game.name : view.name,
+    listens: new Set(game ? compiledOf(game).actions.keys()
+      : Object.values(view.input ?? {}).map(({ id }) => id)),
+    given: {},
+    get link() { return link },
+    get running() { return running },
+    follow() {
+      const ask = <A>(effect: Effect.Effect<A, never, any> | undefined) =>
+        effect && node.tree.read(node.parent!, () => effect)
+      steer = ask(live.input)
+      frozen = ask(live.frozen) ?? plan.frozen
+      const seats = ask(live.seats)
+      if (seats !== undefined && plan.mode === "local") running?.seat(seats)
+      if (plan.mode === "local") running?.freeze(frozen)
+      else (client ?? peer)?.freeze(frozen)
+    },
+    steer: (frame, seat) => steer ? steer["~arcadekit/Mapping"](frame, seat) : frame,
+    advance,
+    shown(past) {
+      if (!latest) return undefined
+      const seats = seatsNow()
+      return past ? { seats, now: past, confirmed: past } : { seats, ...latest, before }
+    }
+  }
+  matches.byPath.set(path, match)
+  node.undo.push(() => { if (matches.byPath.get(path) === match) matches.byPath.delete(path) })
+
+  const read = (at: () => Moment | undefined): Match["read"] => what => Effect.sync(() => {
+    const commit = at()?.game
+    return commit ? Option.some(commit.read(what as never)) : Option.none()
+  }) as never
+  return {
+    link: Effect.sync(() => link),
+    read: read(() => latest?.confirmed),
+    predicted: read(() => latest?.now),
+    model: Effect.sync(() => Option.map(Option.fromUndefinedOr(latest), ({ confirmed }) => confirmed.model)),
+    heard(message) {
+      if (game && !compiledOf(game).emits.has(message.tag)) {
+        throw new TypeError(`${game.name} does not list ${message.tag} in emits`)
+      }
+      return signalOf(channel(message.tag))
+    },
+    players: Effect.sync(() => (running?.confirmed.roster ?? []) as readonly PlayerId[]),
+    seats: Effect.sync(seatsNow),
+    tick: Effect.sync(() => latest?.confirmed.tick ?? 0),
+    checkpoint: Effect.sync(() => Option.fromUndefinedOr(running?.checkpoint())),
+    recording: Effect.sync(() => Option.fromUndefinedOr(running?.recording())),
+    "~arcadekit/Match": node
+  }
+}

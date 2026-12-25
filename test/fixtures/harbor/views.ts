@@ -1,51 +1,37 @@
-/** Views for the simulation scenes. They read through `shares`, and could raise nothing but input. */
+/** How the race looks. */
+import { Effect } from "effect"
 import { Browser } from "arcadekit/browser"
-import { BoatLogic } from "./boat.ts"
-import { CountdownLogic } from "./countdown.ts"
-import { CourseLogic } from "./course.ts"
+import { Boat } from "./boat.ts"
+import { Race } from "./contracts.ts"
+import { Countdown } from "./countdown.ts"
+import { Course } from "./course.ts"
 import { HudView } from "./hud.ts"
 import { PauseView } from "./pause.ts"
-import { RaceLogic } from "./race.ts"
-import { ScoreboardLogic } from "./scoreboard.ts"
+import { RaceScreen } from "./race-screen.ts"
+import { Scoreboard } from "./scoreboard.ts"
 
-export const CourseView = Browser.scene(CourseLogic).make({
-  view: (h, model) =>
-    h.svg.attrs({ class: "course", viewBox: "0 0 120 120" }).children(
-      ...model.buoys.map((buoy, at) =>
-        h.circle.key(String(at)).attrs({ cx: String(buoy.x), cy: String(buoy.y), r: "2" }))
-    )
-})
+const CourseView = Browser.node(Course, (h, { buoys }) =>
+  h.svg.attrs({ class: "course", viewBox: "0 0 120 120" }).children(
+    ...buoys.map((buoy, at) => h.circle.key(String(at)).attrs({ cx: String(buoy.x), cy: String(buoy.y), r: "2" }))
+  ))
 
-export const BoatView = Browser.scene(BoatLogic).make({
-  view: (h, model) =>
-    h.div.attrs({
-      class: "boat",
-      "data-player": h.key,
-      style: `left:${model.x.toFixed(2)}px;top:${model.y.toFixed(2)}px`
-    }).children(h.key)
-})
+const BoatView = Browser.node(Boat, (h, { sailing }) =>
+  Effect.map(sailing, ({ player, x, y }) =>
+    h.div.attrs({ class: "boat", "data-player": player, style: `left:${x.toFixed(2)}px;top:${y.toFixed(2)}px` })
+      .children(player)))
 
-export const CountdownView = Browser.scene(CountdownLogic).make({
-  view: (h, model) => h.p.attrs({ class: "countdown" }).children(String(Math.ceil(model.ticks / 60)))
-})
+const CountdownView = Browser.node(Countdown, (h, { left }) =>
+  Effect.map(left, seconds => h.p.attrs({ class: "countdown" }).children(String(Math.ceil(seconds)))))
 
-export const ScoreboardView = Browser.scene(ScoreboardLogic).make({
-  view: (h, model) =>
+const ScoreboardView = Browser.node(Scoreboard, (h, scoreboard) =>
+  Effect.map(scoreboard.laps, laps =>
     h.ol.attrs({ class: "scoreboard" }).children(
-      ...Object.entries(model.laps).map(([player, lap]) =>
+      ...Object.entries(laps).map(([player, lap]) =>
         h.li.key(player).attrs({ "data-player": player }).children(`${player}: ${lap}`))
-    )
-})
+    )))
 
-export const RaceView = Browser.scene(RaceLogic).make({
-  view: h =>
-    h.main.attrs({ class: "race" }).children(
-      ...h.seats.map(({ player }) =>
-        h.section.key(player).attrs({ "data-seat-player": player }).children(h.place(HudView, { key: player }))),
-      h.children.course(CourseView),
-      ...h.children.boats.each(BoatView),
-      h.children.scoreboard(ScoreboardView),
-      h.children.countdown(CountdownView),
-      h.place(PauseView)
-    )
-})
+const RaceView = Browser.node(Race, h =>
+  h.div.attrs({ class: "water" }).children(...h.nodes(CourseView, BoatView, ScoreboardView, CountdownView)))
+
+export const RaceScreenView = Browser.node(RaceScreen, (h, { match }) =>
+  h.main.attrs({ class: "race" }).children(...h.nodes(HudView), h.session(match, RaceView), ...h.nodes(PauseView)))

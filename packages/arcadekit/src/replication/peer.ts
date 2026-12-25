@@ -16,13 +16,6 @@ import type * as Transport from "../transport/Transport.js"
 import { Failure, type Contract, type View } from "./model.js"
 import { receiver } from "./receiver.js"
 
-/** The definition a generated scene was built from, so a replicated child finds its codecs from the scene alone. */
-export const Shows = Symbol.for("arcadekit/Replica/Shows")
-
-/** The view a replicated peer shows under this scene, or `undefined` when the scene is an ordinary one. */
-export const shownBy = (logic: unknown): Contract<unknown, unknown, unknown> | undefined =>
-  (logic as Partial<Record<typeof Shows, Contract<unknown, unknown, unknown>>>)[Shows]
-
 export interface PeerOptions {
   /** The match every packet names, which is the room the tree asked for. */
   readonly match: string
@@ -57,7 +50,7 @@ export interface Peer<S, V, O> {
 }
 
 /**
- * Open a replicated peer on an authenticated link. It answers once the first projection has arrived, so a tree that
+ * Open a replicated peer on an authenticated link. It answers once the first projection has arrived, so a page that
  * has one always has something true to draw.
  */
 export function receive<S, V, O>(
@@ -68,7 +61,7 @@ export function receive<S, V, O>(
     const lead = Math.max(1, Math.trunc(options.lead ?? 8))
     const decoder = receiver(contract, { player, match, signature })
     const wire = sessionProtocol({
-      scene: contract.name, signature, ...(options.dt !== undefined && { dt: options.dt })
+      game: contract.name, signature, ...(options.dt !== undefined && { dt: options.dt })
     })
     let view: View<S, V, O> | undefined
     /** The newest tick a frame of this machine was sent for, so two ticks never carry the same number. */

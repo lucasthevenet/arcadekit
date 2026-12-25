@@ -11,11 +11,10 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { Frame as FrameCodec } from "../input/frame.js"
-import { type AnyLogic, decodeProps, recordOf, type ServicesOf } from "../internal/kernel/contract.js"
+import { compiledOf, decodeProps, type Game, type ServicesOf, type Shape } from "../internal/kernel/game.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
 import { program, type Program } from "../internal/kernel/program.js"
-import { type Reads, reads } from "../internal/kernel/reading.js"
-import type { Fact, Input, Model, State } from "../internal/kernel/records.js"
+import type { Fact, Input, State } from "../internal/kernel/records.js"
 import type { Confirmed } from "../internal/kernel/timeline.js"
 import { replay as replayFormat } from "../internal/formats.js"
 import { freeze } from "../internal/data.js"
@@ -29,16 +28,17 @@ export class InvalidReplay extends Data.TaggedError("InvalidReplay")<{
 
 export class Diverged extends Data.TaggedError("Diverged")<Snapshot.Difference & {
   readonly tick: number
-  readonly scene?: string
+  /** The node in which the two differ. */
+  readonly node?: string
 }> {
   override get message() {
-    return `Replay diverged at tick ${this.tick}${this.scene ? " in " + this.scene : ""} at ${this.path.join(".")}`
+    return `Replay diverged at tick ${this.tick}${this.node ? " in " + this.node : ""} at ${this.path.join(".")}`
   }
 }
 
 export class SimulationFailed extends Data.TaggedError("SimulationFailed")<{
   readonly tick: number
-  readonly scene: string
+  readonly game: string
   readonly cause: unknown
 }> {}
 
@@ -59,10 +59,10 @@ const entry = Schema.Struct({
 
 const format = Schema.Struct({
   format: Schema.Literal(replayFormat),
-  /** The root contract's name, which ties a recording to the logic that can run it. */
-  scene: text,
+  /** The name of the game that can run it. */
+  game: text,
   seed: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff })),
-  /** The root's props, encoded with the schema of its scene. */
+  /** The root's props, encoded with their schema. */
   props: Schema.Json,
   /** The tick the first recorded frame advances from. */
   start: counter,
@@ -133,7 +133,7 @@ export function recorder(program: Program, start: State, options: RecorderOption
         ? [roster[0]!, ...roster.slice(1)]
         : [{ at: start.tick + 1, members: [...start.roster] }]
       return freeze({
-        format: replayFormat, scene: program.name, seed: start.seed, props: props(),
+        format: replayFormat, game: program.name, seed: start.seed, props: props(),
         start: start.tick, checkpoint: anchor,
         ...(authority !== undefined && { authority }),
         roster: changes,
@@ -196,16 +196,18 @@ const inputAt = (recording: Recording, tick: number): Input => ({
   ...(recording.authority !== undefined && { authority: recording.authority })
 })
 
-/** Why this scene cannot replay the recording, when another one made it. */
-const foreign = (name: string, { scene }: Recording) =>
-  name === scene ? undefined : new InvalidReplay({ cause: new TypeError(`Expected ${scene}, found ${name}`) })
+/** Why this game cannot replay the recording, when another one made it. */
+const foreign = (name: string, { game }: Recording) =>
+  name === game ? undefined : new InvalidReplay({ cause: new TypeError(`Expected ${game}, found ${name}`) })
 
-export interface Position extends Reads {
+export interface Position<S extends Shape = Shape> {
   readonly tick: number
-  readonly state: State
+  readonly state: State<S["root"], S["model"]>
+  /** Ask the root of the game something, as of this tick. */
+  readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, never, any>) => A
   readonly checkpoint: string
   readonly hash: string
-  /** What scenes emitted in the last replayed tick, in round then tree order. */
+  /** What the game announced in the last replayed tick. */
   readonly facts: readonly Fact[]
   /** Ticks whose recorded fingerprint did not match the replay. Empty when the replay is faithful. */
   readonly diverged: readonly number[]
@@ -260,16 +262,16 @@ export function over(
       try {
         state = program.tick(state, inputAt(recording, tick), { emitted: fact => collected.push(fact) })
       } catch (cause) {
-        return Effect.fail(new SimulationFailed({ tick, scene: recording.scene, cause }))
+        return Effect.fail(new SimulationFailed({ tick, game: recording.game, cause }))
       }
       facts = collected
       const expected = recording.ticks[tick - recording.start - 1]!.hash
       if (expected !== undefined && expected !== fingerprint(program, state)) diverged.push(tick)
     }
-    return Effect.succeed(freeze({
-      ...reads(() => state), tick: at, state, checkpoint: save(program, state), hash: fingerprint(program, state),
+    return Effect.succeed(Object.freeze({
+      read: (what: (root: never) => unknown) => state.game.read(what as never), tick: at, state, checkpoint: save(program, state), hash: fingerprint(program, state),
       facts: Object.freeze(facts), diverged: Object.freeze(diverged)
-    }))
+    }) as unknown as Position)
   })
 }
 
@@ -280,35 +282,43 @@ export function over(
  * @category Replay
  * @since 1.0.0-alpha.3
  */
-export function run<L extends AnyLogic>(
-  logic: L, recording: Recording, options: RunOptions = {}
-): Effect.Effect<Position, InvalidReplay | SimulationFailed, ServicesOf<L>> {
-  return Effect.contextWith((services: Context.Context<ServicesOf<L>>) => {
-    const record = recordOf(logic)
-    if (record === undefined) {
-      return Effect.fail(new InvalidReplay({ cause: new TypeError("Expected the logic of a Scene.simulation") }))
-    }
-    // The props are read with the schema of this scene, so a recording of another scene is told apart first.
-    const other = foreign(record.name, recording)
+export function run<S extends Shape, R>(
+  game: Game<S, R>, recording: Recording, options: RunOptions = {}
+): Effect.Effect<Position<S>, InvalidReplay | SimulationFailed, ServicesOf<Game<S, R>>> {
+  return Effect.contextWith((services: Context.Context<never>) => {
+    // The props are read with the schema of this game, so a recording of another one is told apart first.
+    const other = foreign(game.name, recording)
     if (other !== undefined) return Effect.fail(other)
-    let props: Model
+    let props: unknown
     try {
-      props = decodeProps(logic, recording.props)
+      props = decodeProps(compiledOf(game), recording.props)
     } catch (cause) {
       return Effect.fail(new InvalidReplay({ cause }))
     }
-    return over(program(record, { services, props }), recording, options)
-  })
+    return over(program(game, { services, props }), recording, options)
+  }) as never
 }
 
-/** Where two commits differ first, with the name of the scene that holds it. */
+/** One node of a checkpoint, as text holds it. */
+interface Written {
+  readonly name: string
+  readonly id: number
+  readonly children?: readonly Written[]
+}
+
+/** Where two commits differ first, with the path of the node that holds it. */
 function parted(tick: number, expected: string, actual: string): Diverged | undefined {
   const found = Snapshot.diff(expected, actual)
   if (!found) return undefined
-  const [part, index] = found.path
-  const nodes = (JSON.parse(expected) as State).nodes
-  const path = part === "nodes" && typeof index === "number" ? nodes[index]?.path : undefined
-  return new Diverged({ tick, ...found, ...(path !== undefined && { scene: path }) })
+  const names: string[] = []
+  const [, part, ...rest] = found.path
+  let at = part === "root" ? (JSON.parse(expected) as { readonly tree: { readonly root: Written } }).tree.root : undefined
+  if (at) names.push(at.name)
+  for (let i = 0; at && rest[i] === "children" && typeof rest[i + 1] === "number"; i += 2) {
+    at = at.children?.[rest[i + 1] as number]
+    if (at) names.push(at.name === "#" ? String(at.id) : at.name)
+  }
+  return new Diverged({ tick, ...found, ...(names.length > 0 && { node: names.join("/") }) })
 }
 
 /**
@@ -318,15 +328,15 @@ function parted(tick: number, expected: string, actual: string): Diverged | unde
  * @category Replay
  * @since 1.0.0-alpha.3
  */
-export function verify<L extends AnyLogic>(
-  logic: L, recording: Recording
-): Effect.Effect<Position, InvalidReplay | SimulationFailed | Diverged, ServicesOf<L>> {
+export function verify<S extends Shape, R>(
+  game: Game<S, R>, recording: Recording
+): Effect.Effect<Position<S>, InvalidReplay | SimulationFailed | Diverged, ServicesOf<Game<S, R>>> {
   return Effect.gen(function*() {
-    const end = yield* run(logic, recording)
+    const end = yield* run(game, recording)
     const at = end.diverged[0]
     if (at === undefined) return end
     const { hash, checkpoint } = recording.ticks[at - recording.start - 1]!
-    const there = yield* run(logic, recording, { at })
+    const there = yield* run(game, recording, { at })
     return yield* Effect.fail(
       (checkpoint === undefined ? undefined : parted(at, checkpoint, there.checkpoint)) ??
         new Diverged({ tick: at, path: ["hash"], expected: hash, actual: there.hash }))

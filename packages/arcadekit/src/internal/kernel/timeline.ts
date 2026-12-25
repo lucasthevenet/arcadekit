@@ -49,7 +49,7 @@ export interface Confirmed {
   readonly input: Input
   /** The fingerprint of the checkpoint, on the ticks `hashInterval` covers. */
   readonly hash: string | undefined
-  /** What scenes emitted in this tick, in round then tree order. A local scene hears each of them once. */
+  /** What the game announced in this tick, in order. A page hears each of them once. */
   readonly facts: readonly Fact[]
   /** Whether the prediction of this tick did not hold. */
   readonly corrected: boolean

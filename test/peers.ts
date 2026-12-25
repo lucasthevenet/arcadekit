@@ -1,49 +1,16 @@
 /**
- * What surrounds a simulation in the conformance suite: a machine with its local pass and its recording, and a peer
- * that corrects itself by rollback. Sampling stays at the device boundary, so a tick starts from sampled frames.
+ * A peer that corrects itself by rollback, for the conformance suite.
  */
-import { type Frame, neutral } from "../packages/arcadekit/src/input/frame.js"
+import { neutral } from "../packages/arcadekit/src/input/frame.js"
 import type { Program } from "../packages/arcadekit/src/internal/kernel/program.js"
 import type { Fact, Input, State } from "../packages/arcadekit/src/internal/kernel/records.js"
 import { sessionTimeline } from "../packages/arcadekit/src/internal/kernel/timeline.js"
-
-export interface Machine {
-  /** The local tree. */
-  readonly shell: State
-  /** The simulation behind it. */
-  readonly state: State
-  /** The frames after the local pass, which is what a replay needs. */
-  readonly recording: readonly Input[]
-  readonly tick: (raw: Readonly<Record<string, Frame>>) => void
-}
-
-/** One machine: local scenes in front, one session behind them at `path`. Seats and players share ids. */
-export function machine(local: Program, simulation: Program, path: string, seats: readonly string[]): Machine {
-  let shell = local.start(seats), state = simulation.start(seats)
-  const recording: Input[] = []
-  return {
-    get shell() { return shell },
-    get state() { return state },
-    recording: recording as readonly Input[],
-    tick(raw) {
-      const input: Input = { roster: seats, frames: raw }
-      const passed: Input = {
-        roster: seats,
-        frames: Object.fromEntries(seats.map(seat => [seat, local.pass(shell, input, path, seat)]))
-      }
-      const confirmed: Fact[] = []
-      state = simulation.tick(state, passed, { emitted: fact => confirmed.push(fact) })
-      recording.push(passed)
-      shell = local.tick(shell, { ...input, confirmed })
-    }
-  }
-}
 
 /** The result of a peer that corrects its predictions by rollback. */
 export interface Peer {
   readonly state: State
   readonly mispredicted: number
-  /** What confirmed ticks emitted, in tick order, as a local scene hears it. */
+  /** What confirmed ticks emitted, in tick order, as a page hears it. */
   readonly heard: readonly Fact[]
 }
 

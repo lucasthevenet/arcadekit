@@ -1,70 +1,46 @@
-import { Schema } from "effect"
-import { Message, Scene } from "arcadekit"
+import { Effect } from "effect"
+import { Node, type Player } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import { App, ToTitle } from "./app-contract.ts"
+import { App } from "./contracts.ts"
 import { System } from "./controls.ts"
-import { Menu, MenuLogic, MenuView } from "./menu.ts"
-import { Settings, SettingsLogic, SettingsView } from "./settings.ts"
-
-class Resumed extends Message.make("Resumed", {}) {}
+import { Menu, MenuView } from "./menu.ts"
+import { Settings, SettingsView } from "./settings.ts"
 
 /**
- * The modal. It exists only while paused, and existing is what blocks gameplay input. It belongs to the seat that
- * paused: nobody else can choose an item, and anybody can press pause again.
+ * The menu in front of the race. It exists only while paused, and existing is what holds gameplay input back. It belongs
+ * to the player who paused: nobody else can choose an item, and anybody can press pause again.
  */
-export const PauseMenu = Scene.local({
-  name: "PauseMenu",
-  model: Schema.Struct({ settings: Schema.Boolean }),
-  emits: [Resumed],
-  captures: "all"
-})
-
-const PauseMenuLogic = PauseMenu.logic({
-  uses: [App, Menu, Scene.optional(Settings)],
-  children: ({ model }) => ({
-    menu: Scene.child(MenuLogic, { props: { items: ["Resume", "Settings", "Quit race"] } }),
-    settings: model.settings && Scene.child(SettingsLogic)
-  }),
-  init: () => ({ settings: false }),
-  on: {
-    Menu: {
-      Chosen: ($, { item }) => {
-        switch (item) {
-          case "Settings":
-            return $.set({ settings: true })
-          case "Quit race":
-            return $.send(App, new ToTitle())
-          default:
-            return $.emit(new Resumed())
-        }
+export class PauseMenu extends Node.Service<PauseMenu>()("PauseMenu", {
+  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+    yield* Node.capture("all")
+    const menu = yield* Menu.add("Menu", { items: ["Resume", "Settings", "Quit race"], only: player })
+    const settings = yield* Node.group("Settings", Settings)
+    yield* Node.connect(menu.chosen, Effect.fnUntraced(function*({ item }) {
+      switch (item) {
+        case "Settings":
+          return void (yield* settings.spawn({ player }))
+        case "Quit race":
+          return yield* (yield* App).toTitle(null)
+        default:
+          return yield* Node.free
       }
-    },
-    Settings: { Done: $ => $.set({ settings: false }) }
-  }
-})
+    }))
+    return { player }
+  })
+}) {}
 
-const PauseMenuView = Browser.scene(PauseMenuLogic).make({
-  view: h =>
-    h.div.attrs({ class: "pause", "data-open": "yes" }).children(
-      h.children.menu(MenuView),
-      h.children.settings(SettingsView)
-    )
-})
+const PauseMenuView = Browser.node(PauseMenu, h =>
+  h.div.attrs({ class: "pause", "data-open": "yes" }).children(...h.nodes(MenuView, SettingsView)))
 
-/** What Race's view places: a listener for every seat's shortcut, and the menu it opens. */
-export const Pause = Scene.local({
-  name: "Pause",
-  model: Schema.Struct({ open: Schema.Boolean }),
-  input: { Pause: System.Pause }
-})
+/** Hears the shortcut of every player and opens the menu. */
+export class Pause extends Node.Service<Pause>()("Pause", {
+  make: Effect.fnUntraced(function*() {
+    const menu = yield* Node.group("Menu", PauseMenu)
+    yield* Node.connect(Node.pressed(System.Pause), Effect.fnUntraced(function*({ player }) {
+      if ((yield* menu.all).length > 0) yield* menu.free(() => true)
+      else yield* menu.spawn({ player })
+    }))
+  })
+}) {}
 
-const PauseLogic = Pause.logic({
-  uses: [Scene.optional(PauseMenu)],
-  children: ({ model }) => ({ menu: model.open && Scene.child(PauseMenuLogic) }),
-  init: () => ({ open: false }),
-  on: { Pause: $ => $.evolve({ open: open => !open }), PauseMenu: { Resumed: $ => $.set({ open: false }) } }
-})
-
-export const PauseView = Browser.scene(PauseLogic).make({
-  view: h => h.div.attrs({ class: "pause-slot" }).children(h.children.menu(PauseMenuView))
-})
+export const PauseView = Browser.node(Pause, h => h.div.attrs({ class: "pause-slot" }).children(...h.nodes(PauseMenuView)))

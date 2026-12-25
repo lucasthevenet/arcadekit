@@ -10,7 +10,7 @@ import type * as Entity from "../../ecs/Entity.js"
 import { jsonOf } from "../../internal/json.js"
 import { cellOf, type Ref, refOf, type Signal, signalOf, type State } from "../../internal/node/cell.js"
 import { placeOf, poseOf } from "../../internal/node/place.js"
-import type { Measured } from "../../internal/node/plan.js"
+import type { Measured } from "../../internal/node/look.js"
 import {
   Channel, type Codec, Current, type Live, Making, pathOf, rest, type Server, type Space, touch, type Tree
 } from "../../internal/node/tree.js"

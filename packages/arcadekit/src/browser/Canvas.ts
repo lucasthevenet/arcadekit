@@ -153,7 +153,7 @@ export function configure(options: Renderer.Resolution = {}) {
   })
 }
 
-export const { scene, node } = configure()
+export const { node } = configure()
 
 /** Clip and map one world view, preserving the enclosing transform. */
 export function withCamera(ctx: CanvasRenderingContext2D, camera: Camera2D.Camera, paint: () => undefined) {

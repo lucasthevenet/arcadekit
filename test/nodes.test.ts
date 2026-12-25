@@ -4,16 +4,16 @@
  */
 import { Context, Effect, Layer, Option, Random, Schema } from "effect"
 import { expect, it } from "vitest"
-import { Input, Message, Node, Node2D, Player, type Scene, Session } from "arcadekit"
+import { Input, Message, Node, Node2D, Player, Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Property, Story, TestNetwork } from "arcadekit/testing"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { load, save } from "../packages/arcadekit/src/internal/kernel/checkpoint.js"
-import { recordOf } from "../packages/arcadekit/src/internal/kernel/contract.js"
+import type { Game as AnyGame } from "../packages/arcadekit/src/internal/kernel/game.js"
 import { type Program, program } from "../packages/arcadekit/src/internal/kernel/program.js"
 import type { Input as Frames, State } from "../packages/arcadekit/src/internal/kernel/records.js"
 import { Drive, Health, Match, Tanks, Wrecked } from "./fixtures/tanks/tanks.ts"
-import { peer } from "./scene-peers.ts"
+import { peer } from "./peers.ts"
 
 const physics = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof Rapier2D.layer>>) =>
   Effect.runPromise(Effect.provide(effect, Rapier2D.layer) as Effect.Effect<A>)
@@ -40,23 +40,23 @@ function play(game: Program, from: State, truth: readonly Frames[]) {
   for (const input of truth) commits.push(game.tick(commits.at(-1)!, input))
   return commits
 }
-const open = (logic: Scene.AnyLogic, services: Context.Context<never>, given: object = {}) =>
-  program(recordOf(logic)!, { services, props: given as never })
+const open = (game: AnyGame<any>, services: Context.Context<never>, given: object = {}) =>
+  program(game, { services, props: given })
 
 it("plays a match: tanks join, shoot, get wrecked and the match counts it", () => physics(Effect.gen(function*() {
   const story = yield* Story.simulate(Tanks, { props, roster: [one, two] })
   story.tick()
-  const match = story.world(Tanks.contract)!
+  const match = story.state.game
   expect(match.read(root => Effect.map(root.tanks, tanks => tanks.map(tank => tank.player)))).toEqual(["0", "1"])
   expect(match.read(root => root.crates)).toHaveLength(3)
   for (let shot = 0; shot < 3; shot++) {
     story.press(one, Drive.Fire)
     story.tick(40)
   }
-  const after = story.world(Tanks.contract)!
+  const after = story.state.game
   expect(after.read(root => Effect.map(root.tanks, tanks => tanks.map(tank => tank.player)))).toEqual(["0"])
-  expect(story.model(Tanks.contract)).toEqual({ wrecks: 1 })
-  expect(story.emitted.map(fact => fact.body)).toEqual([new Wrecked({ player: "1" })])
+  expect(story.state.model).toEqual({ wrecks: 1 })
+  expect(story.emitted.map(fact => fact.message)).toEqual([new Wrecked({ player: "1" })])
   // The view of an earlier tick still shows that tick.
   expect(match.read(root => root.tanks)).toHaveLength(2)
   expect(after.read(root => root.tanks)).toHaveLength(1)
@@ -66,7 +66,7 @@ it("goes back to every tick and plays on the same way", () => physics(Effect.gen
   const services = yield* Effect.context<never>()
   const game = open(Tanks, services, props), truth = duel(150)
   const commits = play(game, game.start([], 7), truth), saved = commits.map(commit => save(game, commit))
-  expect(commits.at(-1)!.nodes[0]!.model).not.toEqual({ wrecks: 0 })
+  expect(commits.at(-1)!.model).not.toEqual({ wrecks: 0 })
   for (let from = commits.length - 9; from >= 0; from--) {
     const again = play(game, commits[from]!, truth.slice(from, from + 8))
     expect(save(game, again.at(-1)!), `from tick ${from}`).toBe(saved[from + 8])
@@ -100,7 +100,7 @@ it("corrects a peer that guessed what the others do", () => physics(Effect.gen(f
 })), 60_000)
 
 it("plays online: a client predicts, and ends where the authority is", () => physics(Effect.scoped(Effect.gen(function*() {
-  const match = "tanks-1", wire = SessionHost.sessionProtocol({ scene: "Match", signature: "tanks/1" })
+  const match = "tanks-1", wire = SessionHost.sessionProtocol({ game: "Match", signature: "tanks/1" })
   const link = yield* TestNetwork.pair({ latency: 3 })
   const plan = Session.online(Tanks, { room: match, seats: 2, props })
   const host = yield* Session.run(plan, { role: "authority", authority: "0", checkpointInterval: 10 })
@@ -137,13 +137,13 @@ it("plays online: a client predicts, and ends where the authority is", () => phy
   expect(checked).toBeGreaterThan(10)
   expect(guest.progress().rollbacks).toBeGreaterThan(0)
   expect(guest.confirmed.tick).toBeGreaterThan(180)
-  expect(guest.model(Tanks.contract)!.wrecks).toBeGreaterThan(0)
+  expect(guest.confirmed.model.wrecks).toBeGreaterThan(0)
 }))), 60_000)
 
 it("holds in generated play", () => physics(Effect.gen(function*() {
   yield* Property.check(Tanks, {
     props, maxTicks: 40, runs: 15, checkpointEvery: 7,
-    invariant: ({ world }) => world(Tanks.contract)!.read(root => Effect.gen(function*() {
+    invariant: ({ read }) => read(root => Effect.gen(function*() {
       for (const tank of yield* root.tanks) if ((yield* tank.health) <= 0) return false
       return (yield* root.crates).length <= 3
     }))
@@ -184,7 +184,7 @@ it("carries children with the node above, wherever they are added", () => Effect
   }))
   const Game = Node.simulation(Arm)
   const story = yield* Story.simulate(Game)
-  const tip = () => story.world(Game.contract)!.read(tip => tip)
+  const tip = () => story.read(tip => tip)
   story.tick()
   expect(tip().x).toBeCloseTo(2)
   expect(tip().y).toBeCloseTo(1)
@@ -201,7 +201,7 @@ it("counts time in ticks of the match", () => Effect.runPromise(Effect.gen(funct
   }))
   const Game = Node.simulation(Clocks)
   const story = yield* Story.simulate(Game)
-  const now = () => story.world(Game.contract)!.read(all => all)
+  const now = () => story.read(all => all)
   story.tick(5)
   expect(now()).toMatchObject({ beats: 0, once: 0 })
   story.tick()
@@ -230,7 +230,7 @@ it("makes a node again just as it was made first", () => Effect.runPromise(Effec
   const Game = Node.simulation(Table), game = open(Game, Context.empty())
   const truth = Array.from({ length: 60 }, () => ({ roster: [], frames: {} }))
   const commits = play(game, game.start([], 3), truth)
-  const seen = (commit: State) => (commit.nodes[0]!.world as Node.View<Effect.Effect<unknown>>).read(all => all)
+  const seen = (commit: State) => (commit.game as unknown as Node.View<Effect.Effect<unknown>>).read(all => all)
   const all = commits.map(seen)
   // Far enough apart that every die is another one, so each has to be made again.
   for (const at of [3, 59, 30, 0, 45, 12, 60]) expect(seen(commits[at]!)).toEqual(all[at])
@@ -253,7 +253,7 @@ it("forgets who listened once they are gone, however often the game goes back", 
   const game = open(Game, Context.empty()), quiet = { roster: [], frames: {} }
   const commits = play(game, game.start([]), Array.from({ length: 60 }, () => quiet))
   for (let i = 0; i < 40; i++) game.tick(commits[i % 2 ? 10 : 50]!, quiet)
-  const { tree } = commits.at(-1)!.nodes[0]!.world as { tree: { channel: (name: string) => { listeners: unknown[] } } }
+  const { tree } = commits.at(-1)!.game as unknown as { tree: { channel: (name: string) => { listeners: unknown[] } } }
   expect(tree.channel("left").listeners.length).toBeLessThan(5)
 })
 
@@ -313,7 +313,7 @@ it("ends a node and everything below it at once", () => Effect.runPromise(Effect
   const Game = Node.simulation(Field)
   const story = yield* Story.simulate(Game)
   story.tick(3)
-  expect(story.world(Game.contract)!.read(all => all)).toEqual({ found: [true, false, false], left: 0 })
+  expect(story.read(all => all)).toEqual({ found: [true, false, false], left: 0 })
   expect(after).toEqual([])
 })))
 
@@ -341,9 +341,9 @@ it("hears choices with their data, and the authority", () => Effect.runPromise(E
   story.raise(two, Talk.Say({ word: "aye" }))
   story.raise(one, Talk.Say({ word: "nay" }))
   story.tick()
-  story.submit(Game.contract, new Verdict({ word: "hung" }))
+  story.submit(new Verdict({ word: "hung" }))
   story.tick()
-  expect(story.world(Game.contract)!.read(all => all)).toEqual(["0: nay, judge: hung", "1: aye, judge: hung"])
+  expect(story.read(all => all)).toEqual(["0: nay, judge: hung", "1: aye, judge: hung"])
 })))
 
 const failing = (handler: Effect.Effect<unknown>) => Effect.runPromise(Effect.gen(function*() {
@@ -375,7 +375,7 @@ it("finishes a long tick in one piece", () => Effect.runPromise(Effect.gen(funct
   }))
   const Game = Node.simulation(Busy), story = yield* Story.simulate(Game)
   story.tick()
-  expect(story.world(Game.contract)!.read(count => count)).toBe(20_001)
+  expect(story.read(count => count)).toBe(20_001)
 })))
 
 it("refuses what a node could not repeat, and what a view must not do", () => Effect.runPromise(Effect.gen(function*() {
@@ -390,7 +390,7 @@ it("refuses what a node could not repeat, and what a view must not do", () => Ef
   const Game = Node.simulation(Counter)
   const story = yield* Story.simulate(Game)
   story.tick()
-  const world = story.world(Game.contract)!
+  const world = story.state.game
   expect(() => world.read(count => count.set(1))).toThrow("A view reads the game")
   expect(world.read(count => count.get)).toBe(0)
 
@@ -408,7 +408,7 @@ it("saves values JSON does not hold when they have a schema", () => Effect.runPr
   }))
   const Good = Node.simulation(Bag(true)), good = yield* Story.simulate(Good)
   good.restore(good.checkpoint())
-  expect(good.world(Good.contract)!.read(item => item)).toEqual(Option.some(3))
+  expect(good.read(item => item)).toEqual(Option.some(3))
   const bad = yield* Story.simulate(Node.simulation(Bag(false)))
   expect(() => bad.checkpoint()).toThrow("Give Node.state a `schema`")
 })))

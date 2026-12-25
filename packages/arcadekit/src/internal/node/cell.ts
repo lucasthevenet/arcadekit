@@ -13,12 +13,14 @@ export interface State<in out A> {
 /** Declare a cell of the node that is being made. A cell with a codec of its own is not frozen. */
 export function cellOf<A>(node: Live, initial: A, codec?: Codec): State<A> & { readonly at: number } {
   if (node.shape) throw new TypeError(`${pathOf(node)} is made, so it cannot declare more state`)
-  const at = node.cells.push(freeze(initial)) - 1
+  // A page is never saved, so its state may be anything, such as a loaded picture.
+  const kept = node.tree.page ? (value: A) => value : freeze
+  const at = node.cells.push(kept(initial)) - 1
   node.codecs.push(codec)
   const put = (value: A) => {
     if (Object.is(value, node.cells[at])) return
     touch(node)
-    node.cells[at] = freeze(value)
+    node.cells[at] = kept(value)
   }
   return {
     at,

@@ -1,13 +1,11 @@
 import type * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
-import type { Logic, Shape } from "../internal/kernel/contract.js"
-import { type Brush, painter } from "../internal/kernel/paint.js"
-import type { Asked, Drawable, NodeHelper, NodeView, Offered } from "../internal/node/draw.js"
+import { type Painter, painter } from "../internal/page/paint.js"
 import type { Space } from "../internal/node/tree.js"
 
 export { Unavailable } from "../internal/errors.js"
 
-export type { NodeHelper, NodeView } from "../internal/node/draw.js"
+export type { NodeHelper, NodeView, SurfaceHelper, SurfaceView } from "../internal/page/paint.js"
 
 export type Size = readonly [number, number]
 
@@ -67,28 +65,17 @@ export type Content<N> = N | null | readonly (N | null)[]
 
 export interface Builder<H, N, P = never> {
   /**
-   * Complete the logic of a scene with a view drawn by this renderer, inside the same tree as the HTML views. Call
-   * `make({ size, view })` on what it returns. `size` is a `PanelSize`, and a panel without one is only drawn inside
-   * another of this renderer.
+   * Say how one class of nodes looks. The view gets what the node offers, and it can ask for the nodes above it as a
+   * handler does. It runs on every displayed frame and cannot change the game.
+   *
+   * A view with a `size` has a surface of its own, and the page shows it like any HTML view. Any other one is drawn on
+   * such a surface, with `h.nodes`.
    */
-  scene<S extends Shape, U, B, R>(logic: Logic<S, U, B, R>): Brush<S, U, B, R, H, N, P>
-  /**
-   * Say how one class of nodes looks. Give the result to `h.nodes` in the view of the game. The view gets what the node
-   * offers, and it can ask for the nodes above it as a handler does. It runs on every displayed frame and cannot change
-   * the game.
-   */
-  node<const T extends Drawable, R extends Asked = never>(
-    type: T, view: (h: NodeHelper<H, P>, node: Offered<T>) => Content<N> | Effect.Effect<Content<N>, never, R>
-  ): NodeView<H, N>
+  readonly node: Painter<H, N, P>
 }
 
 /** Supply the drawing vocabulary and a scoped surface. The host owns the only frame loop. */
-export function define<H, N, F, P = never>(adapter: Adapter<H, N, F, P>): Builder<H, N, P> {
-  return {
-    scene: painter<H, N, F, P>(adapter),
-    node: (type, view) => ({ type: type.key, view: view as never })
-  }
-}
+export const define = <H, N, F, P = never>(adapter: Adapter<H, N, F, P>): Builder<H, N, P> => ({ node: painter(adapter) })
 
 export interface Resolution {
   /**
