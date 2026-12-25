@@ -49,8 +49,11 @@ export function list(fields: Fields, from?: (thing: never) => Row<Fields>): List
   return cast(Declare.list(fields, from))
 }
 
-/** Numbers in bulk that a shader reads by their place, such as bones. Another array is another table, so make a new one. */
-export function table<const F extends Group>(fields: F): TableField<F> { throw new Error(`Not made yet ${JSON.stringify(fields)}`) }
+/**
+ * Numbers in bulk that a shader reads by their place, such as bones. Past its end everything is 0. Another array is another
+ * table, so make a new one to change it. What `color` takes is one number each, as in `0xffd166`.
+ */
+export function table<const F extends Group>(fields: F): TableField<F> { return cast({ kind: "table", fields }) }
 
 /**
  * Rows that the graphics card makes, for more things than a game wants to keep, or for what each picture works out anew:

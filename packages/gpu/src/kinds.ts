@@ -68,6 +68,9 @@ export const kinds: { readonly [K in Kind]: KindInfo<Kinds[K]> } = {
   mat4x4f: kind("mat4x4f", 16, 64, 16, undefined, several(16))
 }
 
+/** Whether its numbers have no fractions, so there is nothing between two of them. */
+export const isWhole = (kind: Kind) => /u|i/.test(kinds[kind].wgsl)
+
 /** A name for WGSL that is no word of the language and meets no other: what is left of `name`, and a number of its own. */
 export const tidy = (name: string, own: number) => `${name.replace(/\W/g, "_").replace(/^[^a-z]+/i, "")}_${own}`
 

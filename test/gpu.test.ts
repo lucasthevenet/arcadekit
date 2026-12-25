@@ -6,6 +6,7 @@ import { cast, type PictureNode } from "../packages/gpu/src/declare.js"
 import { layoutOf, pack, tidy } from "../packages/gpu/src/kinds.js"
 import { space } from "../packages/gpu/src/meshes.js"
 import { type Drawing, planOf } from "../packages/gpu/src/plan.js"
+import { countOf } from "../packages/gpu/src/tables.js"
 import { siteOf } from "../packages/gpu/src/wgsl.js"
 
 const at = (fields: Parameters<typeof layoutOf>[0]) => {
@@ -270,4 +271,18 @@ it("refuses a paint that wants to know what another one was before", () => {
   plan(first)
   expect(() => plan(Gpu.paint({ name: "second", color: ({ uv }) => Gpu.wgsl`${before}(${uv})` })))
     .toThrow('Only "first" itself can read what it was before')
+})
+
+it("counts the rows of a table, and says which field does not fit", () => {
+  const fields = { height: "f32", slope: "vec2f", tint: "color" } as const
+  const count = (height: number, slope: number, tint: number) => () => countOf({ kind: "table", fields }, "land", {
+    height: new Float32Array(height), slope: new Float32Array(slope), tint: new Uint32Array(tint)
+  })
+  expect(countOf({ kind: "table", fields }, "land", null)).toBe(0)
+  expect(count(0, 0, 0)()).toBe(0)
+  expect(count(3, 6, 3)()).toBe(3)
+  expect(count(3, 5, 3)).toThrow('The field "slope" of the table "land" has 5 numbers, and each row needs 2')
+  expect(count(3, 4, 3)).toThrow('The field "slope" of the table "land" has 2 rows, and "height" has 3')
+  expect(count(3, 6, 9)).toThrow('The field "tint" of the table "land" has 9 rows, and "height" has 3')
+  expect(() => countOf({ kind: "table", fields }, "land", cast({ height: new Float32Array(1) }))).toThrow('The field "slope" of the table "land" is missing')
 })

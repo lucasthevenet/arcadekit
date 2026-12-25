@@ -5,7 +5,7 @@ import { Camera3D, Viewport } from "arcadekit/camera"
 import { Vec3 } from "arcadekit/math"
 import { Gpu } from "@arcadekit/gpu"
 import { services } from "../surfaces.ts"
-import { apart, census, play, screen, type Shot } from "./gpu-pictures.ts"
+import { apart, census, fault, play, screen, type Shot } from "./gpu-pictures.ts"
 import { guard } from "./guard.ts"
 
 guard()
@@ -371,5 +371,115 @@ it.live("Gpu remembers what a paint was before, until its size changes", () => E
   for (let i = 0; i < 20; i++) next(4)
   // Its two images swap, so nothing new is needed for that.
   expect(all.since()).toMatchObject({ submits: 20, groups: 0, made: 0 })
+  expect(game.errors).toEqual([])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+// ---- Tables
+
+it.live("Gpu reads every kind of number out of a table, and 0 past its end", () => Effect.gen(function*() {
+  const kinds = {
+    f: "f32", i: "i32", u: "u32", two: "vec2f", three: "vec3f", four: "vec4f", pair: "vec2u", quad: "vec4u", matrix: "mat4x4f",
+    color: "color", angle: "angle", turn: "quat"
+  } as const
+  const world = Gpu.given({ all: Gpu.table(kinds), row: "u32" })
+  const { read, count } = world.all, row = world.row
+  // Each kind is one line of the picture.
+  const lines = [
+    Gpu.wgsl`vec4f(${read.f}(${row}), f32(${count}), 0., 0.)`, Gpu.wgsl`vec4f(f32(${read.i}(${row})), 0., 0., 0.)`,
+    Gpu.wgsl`vec4f(f32(${read.u}(${row})), 0., 0., 0.)`, Gpu.wgsl`vec4f(${read.two}(${row}), 0., 0.)`, Gpu.wgsl`vec4f(${read.three}(${row}), 0.)`,
+    Gpu.wgsl`${read.four}(${row})`, Gpu.wgsl`vec4f(vec2f(${read.pair}(${row})), 0., 0.)`, Gpu.wgsl`vec4f(${read.quad}(${row}))`,
+    Gpu.wgsl`${read.matrix}(${row})[0]`, Gpu.wgsl`${read.matrix}(${row})[3]`, Gpu.wgsl`vec4f(${read.color}(${row}), 0.)`,
+    Gpu.wgsl`vec4f(${read.angle}(${row}), 0., 0., 0.)`, Gpu.wgsl`${read.turn}(${row})`
+  ]
+  const line = lines.reduceRight((rest, value, i) => Gpu.wgsl`select(${rest}, ${value}, line == ${Gpu.constant(i)})`, Gpu.wgsl`vec4f(0.)`)
+  const all = census()
+  const game = yield* play(Gpu.picture({
+    given: world, sees: {}, show: told(Gpu.wgsl`fn value(uv: vec2f) -> vec4f { let line = floor(uv.y * 16.); return ${line}; }`, 1024)
+  }), { size: four })
+  const table = (rows: number, plus = 0) => {
+    const numbers = (each: number) => Float32Array.from({ length: rows * each }, (_, i) => Math.floor(i / each) * 10 + i % each + plus)
+    return {
+      f: numbers(1), i: Int32Array.from(numbers(1), n => -n), u: Uint32Array.from(numbers(1)), two: numbers(2), three: numbers(3), four: numbers(4),
+      pair: Uint32Array.from(numbers(2)), quad: Uint32Array.from(numbers(4)), matrix: numbers(16),
+      color: Uint32Array.from({ length: rows }, (_, i) => i % 2 ? 0xff0080 : 0x0000ff), angle: numbers(1), turn: numbers(4)
+    }
+  }
+  const check = (data: Gpu.Data<typeof world>, rows: number, plus = 0) => {
+    const says = tells(game.show(data), 1024), from = data.row * 10 + plus, there = data.row < rows
+    const several = (count: number, first = 0) => [0, 1, 2, 3].map(i => i < count && there ? from + first + i : 0)
+    const half = 0.2158605
+    const right = [
+      [there ? from : 0, rows, 0, 0], several(1).map(n => -n), several(1), several(2), several(3), several(4), several(2), several(4),
+      several(4), several(4, 12), !there ? [0, 0, 0, 0] : data.row % 2 ? [1, 0, half, 0] : [0, 0, 1, 0], several(1), several(4)
+    ]
+    for (const [i, numbers] of right.entries()) near(says(0.5, (i + 0.5) / 16), numbers, 1e-3)
+  }
+  yield* game.ready({ all: null, row: 0 })
+  check({ all: null, row: 0 }, 0)
+  const few = table(3)
+  for (const row of [0, 1, 2, 3, 0xffffffff]) check({ all: few, row }, 3)
+  // Longer than any room it had, shorter, and gone.
+  const many = table(70, 1)
+  for (const row of [0, 69, 70]) check({ all: many, row }, 70, 1)
+  for (const row of [0, 1, 2]) check({ all: few, row }, 3)
+  check({ all: null, row: 1 }, 0)
+
+  // The same arrays in another object send nothing, and one new array sends only itself.
+  check({ all: many, row: 5 }, 70, 1)
+  all.since()
+  game.show({ all: { ...many }, row: 5 })
+  expect(all.since()).toMatchObject({ uploaded: 0, submits: 0 })
+  game.show({ all: { ...many, three: Float32Array.from(many.three) }, row: 5 })
+  expect(all.since()).toMatchObject({ uploaded: 70 * 12, submits: 1, made: 0 })
+  // Numbers of another type mean the same, but for what is no whole number.
+  const other = { ...many, f: Uint32Array.from(many.f), i: Float32Array.from(many.i), u: Int32Array.from(many.u), color: Float32Array.from(many.color) }
+  for (const row of [0, 69]) check({ all: other, row }, 70, 1)
+
+  // What nobody needs any more is given back.
+  const large = all.bytes
+  for (let i = 0; i < 70; i++) game.show({ all: few, row: 1 })
+  expect(all.bytes).toBeLessThan(large)
+  check({ all: few, row: 2 }, 3)
+  expect(game.errors).toEqual([])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("Gpu says which field of a table does not fit", () => Effect.gen(function*() {
+  const world = Gpu.given({ land: Gpu.table({ height: "f32", slope: "vec2f" }) })
+  const show = Gpu.paint({ name: "land", color: () => Gpu.wgsl`vec4f(${world.land.read.height}(0u))` })
+  const game = yield* play(Gpu.picture({ given: world, sees: {}, show }))
+  const give = (height: number, slope: number) => () => game.show({ land: { height: new Float32Array(height), slope: new Float32Array(slope) } })
+  yield* game.ready({ land: null })
+  give(2, 4)()
+  expect(fault(give(2, 6))).toContain('The field "slope" of the table "land" has 3 rows, and "height" has 2')
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("Gpu knows how far a skin has moved that follows a table", () => Effect.gen(function*() {
+  const world = Gpu.given({ camera: Gpu.eye({ edges: "hard", size: screen }), bones: Gpu.table({ size: "f32", move: "vec3f" }), which: "u32" })
+  const skin = Gpu.thing({
+    shape: Gpu.box(), moves: 9, color: () => Gpu.wgsl`vec3f(1.)`,
+    corner: ({ mesh }) => Gpu.wgsl`${mesh.position} * ${world.bones.read.size}(${world.which}) + ${world.bones.read.move}(${world.which})`
+  })
+  const all = census(), game = yield* play(Gpu.picture({
+    given: world, sees: { camera: [skin] }, show: told(drift(world.camera), 64, world.camera)
+  }), { size: four })
+  const bones = (...rows: readonly (readonly [size: number, x: number, y: number])[]) =>
+    ({ size: Float32Array.from(rows, row => row[0]), move: Float32Array.from(rows.flatMap(([, x, y]) => [x, y, 0])) })
+  let data: Gpu.Data<typeof world> = { camera: plain(), bones: bones([1, 0, 0], [2, 1, 0]), which: 1 }
+  const show = (next: Partial<typeof data>) => tells(game.show(data = { ...data, ...next }), 64)(0.5 + 1 / 12, 0.5)
+  yield* game.ready(data)
+  near(show({}), [0, 0, 1, 1], 1e-4)
+  near(show({ bones: bones([1, 0, 0], [2, 1.25, -0.5]) }), [2, 4, 1, 1], 5e-3)
+  // Now there are more rows, so all fields but the first begin somewhere else.
+  near(show({ bones: bones([1, 0, 0], [2, 1.5, -0.5], [1, 0, 0], [1, 0, 0]) }), [2, 0, 1, 1], 5e-3)
+  near(show({}), [0, 0, 1, 1], 1e-4)
+  all.since()
+  show({})
+  expect(all.since()).toMatchObject({ submits: 0, uploaded: 0 })
+  near(show({ bones: bones([1, 0, 0], [2, 1, -0.5]) }), [-4, 0, 1, 1], 5e-3)
+  // The number that says which row has a past too, so it goes from one row to the other.
+  near(show({ which: 0, bones: bones([2, 0.5, -0.5], [2, 9, 9]) }), [-4, 0, 1, 1], 5e-3)
+  // A row that was not there has not moved.
+  near(show({ which: 2 }), [0, 0, 0, 0], 1e-4)
+  near(show({ bones: bones([2, 0.5, -0.5], [2, 9, 9], [2, 1, 0]) }), [0, 0, 1, 1], 1e-4)
   expect(game.errors).toEqual([])
 }).pipe(Effect.scoped, Effect.provide(services)))

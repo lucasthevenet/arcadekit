@@ -131,8 +131,9 @@ export class Room {
     }
     return false
   }
-  write(data: Float32Array | Uint32Array, from = 0, count = data.length - from) {
-    if (count) this.store.device.queue.writeBuffer(this.buffer, from * 4, data.buffer, data.byteOffset + from * 4, count * 4)
+  /** Everything counts in numbers. They go to the place where they are here, or to `to`. */
+  write(data: Float32Array | Uint32Array | Int32Array, from = 0, count = data.length - from, to = from) {
+    if (count) this.store.device.queue.writeBuffer(this.buffer, to * 4, data.buffer, data.byteOffset + from * 4, count * 4)
   }
   destroy() {
     this.held?.destroy()

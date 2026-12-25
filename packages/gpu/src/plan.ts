@@ -3,7 +3,7 @@ import {
   behindIn, type BlurNode, cast, type EyeNode, type GivenNode, isShifting, isSmooth, type ListNode, lookIn, motionIn,
   type PaintNode, type PictureNode, rowHandles, rowIn, rowsIn, shiftIn, type SourceNode, type ThingNode
 } from "./declare.js"
-import { cellOf, kinds, layoutOf } from "./kinds.js"
+import { cellOf, isWhole, kinds, layoutOf } from "./kinds.js"
 import type { Paper } from "./memory.js"
 import { Binds, cover, emit, type Piece, type Place, Program, type Shader } from "./wgsl.js"
 
@@ -89,7 +89,7 @@ function drawThing(thing: ThingNode, eye: EyeNode, colored: boolean, motion: boo
   const corner = thing.corner ? body(vertex, thing.corner, inCorner) : `return place_(mesh_.${cellOf(mesh, "position")!.member});`
 
   const wgsl = (cell: { readonly kind: keyof typeof kinds }) => kinds[cell.kind].wgsl
-  const whole = (cell: { readonly kind: keyof typeof kinds }) => /u|i/.test(wgsl(cell)) ? "@interpolate(flat) " : ""
+  const whole = (cell: { readonly kind: keyof typeof kinds }) => isWhole(cell.kind) ? "@interpolate(flat) " : ""
   const comes = mesh.cells.filter(cell => read.has(cell.member))
   const between = `struct Between_ { @builtin(position) clip: vec4f, ${list([
     "at: vec3f", ...normal || bends ? ["normal: vec3f"] : [], ...each ? ["@interpolate(flat) index: u32"] : [],
@@ -261,6 +261,10 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
         case "cells":
         case "images":
           if (!given.names.has(place.list)) throw foreign(`the list ${JSON.stringify(place.list.name)}`)
+          break
+        case "table":
+        case "past table":
+          if (!given.names.has(place.table)) throw foreign(`the table ${JSON.stringify(place.table.name)}`)
           break
         case "image":
           if (!given.names.has(place.image)) throw foreign("an image")

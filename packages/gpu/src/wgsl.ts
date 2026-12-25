@@ -1,4 +1,4 @@
-import type { EyeNode, GivenNode, ImageNode, ListNode, SourceNode } from "./declare.js"
+import type { EyeNode, GivenNode, ImageNode, ListNode, SourceNode, TableNode } from "./declare.js"
 
 /** A part of a shader that knows what it needs, and tells the program that it stands in. */
 export interface Emit { readonly emit: (program: Program) => string }
@@ -53,6 +53,7 @@ export function constant(value: number | readonly number[]) {
 export type Place =
   | { readonly of: "world"; readonly given: GivenNode }
   | { readonly of: "rows" | "past rows" | "cells"; readonly list: ListNode }
+  | { readonly of: "table" | "past table"; readonly table: TableNode }
   | { readonly of: "look" | "back" | "still" | "moving" | "depth" | "motion"; readonly eye: EyeNode }
   /** The depth that an eye has of all that lets nothing through, for something that it sees itself. */
   | { readonly of: "behind"; readonly eye: EyeNode }

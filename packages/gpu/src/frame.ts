@@ -1,7 +1,7 @@
 import type { Look, MeshData, Pixels, Size } from "./types.js"
 import { cellsOf } from "./cells.js"
 import {
-  cast, type EyeNode, type GivenNode, type ImageNode, isShifting, type ListNode, type SourceNode, type ThingNode
+  cast, type EyeNode, type GivenNode, type ImageNode, isShifting, type ListNode, type SourceNode, type TableNode, type ThingNode
 } from "./declare.js"
 import type { Card, Ready } from "./device.js"
 import { View } from "./eyes.js"
@@ -11,6 +11,7 @@ import { flat, type Paper, Poster, Room, type Store, type Target, target, usage 
 import type { Plan, Step } from "./plan.js"
 import { Rows } from "./rows.js"
 import { Copies, Group, type Link, newest, Sight } from "./sets.js"
+import { Table } from "./tables.js"
 import type { Binds, Place } from "./wgsl.js"
 
 /** What lies still for so many pictures moves to the map of what stands still. */
@@ -58,7 +59,7 @@ class Numbers {
     const { fresh, freshFloats, words, was, given: { numbers, layout: { stride } }, store: { device: { queue } } } = this
     for (const { cell: { at, write }, of, key, counts } of numbers) {
       const value = present(data, of)
-      if (counts) fresh[at] = cast<readonly unknown[] | null>(value)?.length ?? 0
+      if (counts) fresh[at] = counts(value)
       else write(freshFloats, fresh, at, key === undefined ? value : present(value, key))
     }
     // What the first picture shows has not moved.
@@ -275,6 +276,7 @@ export class Frame {
   private readonly numbers: Numbers
   private readonly rows = new Map<ListNode, Rows>()
   private readonly cells = new Map<ListNode, Cells>()
+  private readonly tables = new Map<TableNode, Table>()
   private readonly posters = new Map<ImageNode, Poster>()
   private readonly views = new Map<EyeNode, View>()
   private readonly copies = new Map<ThingNode, Copies>()
@@ -335,6 +337,12 @@ export class Frame {
       case "cells": {
         const { list } = place, cells = memo(this.cells, list, () => new Cells(this.card.store, list, this.rowsOf(list)))
         return { resource: () => cells.room.buffer, changed: () => cells.rows.changed }
+      }
+      case "table":
+      case "past table": {
+        const table = memo(this.tables, place.table, () => new Table(this.card.store, place.table)), now = place.of === "table"
+        const room = now ? table.room : table.past
+        return { resource: () => room.buffer, changed: () => now ? table.changed : table.caught }
       }
       case "images": {
         const rows = this.rowsOf(place.list), album = rows.albums.get(place.field)!
@@ -409,6 +417,7 @@ export class Frame {
     this.numbers.take(data, now)
     for (const [list, rows] of this.rows) rows.give(cast(present(data, list.name)), now)
     for (const cells of this.cells.values()) cells.update(now)
+    for (const [{ name }, table] of this.tables) table.give(cast(present(data, name)), now)
     for (const [image, poster] of this.posters) poster.show(cast<Pixels>(present(data, given.names.get(image)!)), now)
     for (const [eye, view] of this.views) view.look(cast<Look | null>(present(data, eye.name)), sizeOf(eye.options.size, screen), now)
     for (const [{ shape }, copies] of this.copies) {
@@ -422,10 +431,10 @@ export class Frame {
 
   /** After each picture. Room that has not been needed for long is given back. */
   rest() {
-    for (const held of [this.rows, this.cells, this.copies, this.stages]) for (const one of held.values()) one.rest?.()
+    for (const held of [this.rows, this.cells, this.tables, this.copies, this.stages]) for (const one of held.values()) one.rest?.()
   }
   destroy() {
-    for (const held of [this.stages, this.rows, this.posters, this.views, this.copies]) for (const one of held.values()) one.destroy()
+    for (const held of [this.stages, this.rows, this.tables, this.posters, this.views, this.copies]) for (const one of held.values()) one.destroy()
     for (const { room } of this.cells.values()) room.destroy()
     this.numbers.destroy()
   }

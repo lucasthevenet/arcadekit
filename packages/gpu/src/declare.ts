@@ -1,8 +1,9 @@
 import type {
-  Blend, Corners, Declared, EyeOptions, Fields, Group, ImageOptions, Kind, MeshData, PaintOptions, Row, Size, Wgsl
+  Blend, Corners, Declared, EyeOptions, Fields, Group, ImageOptions, Kind, MeshData, PaintOptions, Row, Size, TableData, Wgsl
 } from "./types.js"
 import { head } from "./cells.js"
 import { type Cell, cellOf, kinds, type Layout, layoutOf, tidy } from "./kinds.js"
+import { countOf } from "./tables.js"
 import { constant, type Emit, emit, type Piece, piece, type Place, type Program, type Sampling } from "./wgsl.js"
 
 /** A cast that nothing checks. The types of the public API say what may stand where, and the objects behind them do not. */
@@ -14,6 +15,7 @@ export interface ImageNode { readonly kind: "image"; readonly options: ImageOpti
 export interface MeshNode { readonly kind: "mesh"; readonly corners: Corners; readonly data: MeshData | undefined }
 export interface ListField { readonly kind: "list"; readonly fields: Fields; readonly from: (thing: never) => Row<Fields> }
 export interface EyeField { readonly kind: "eye"; readonly options: EyeOptions }
+export interface TableField { readonly kind: "table"; readonly fields: Group }
 /** A list, with the name that `given` has for it. */
 export interface ListNode extends ListField {
   readonly id: string
@@ -21,6 +23,13 @@ export interface ListNode extends ListField {
   /** The numbers of a row: its own, and which layer each of its images is. */
   readonly layout: Layout
   readonly count: Emit
+}
+export interface TableNode extends TableField {
+  readonly name: string
+  /** Of a row. Its numbers do not lie together, see `tableNode`, so only the order and the size of its cells count. */
+  readonly layout: Layout
+  readonly count: Emit
+  readonly read: Readonly<Record<string, Emit>>
 }
 export interface EyeNode extends EyeField, Emit {
   readonly id: string
@@ -69,9 +78,15 @@ export interface ThingNode {
 export interface GivenNode {
   readonly layout: Layout
   /** Where in the data of the view each number is. */
-  readonly numbers: readonly { readonly cell: Cell; readonly of: string; readonly key?: string; readonly counts?: true }[]
+  readonly numbers: readonly {
+    readonly cell: Cell
+    readonly of: string
+    readonly key?: string
+    /** Finds the number out of what the view gives, such as how many rows there are. */
+    readonly counts?: (value: unknown) => number
+  }[]
   readonly eyes: readonly EyeNode[]
-  /** The lists, images, meshes and eyes that were declared with it, each with its name. */
+  /** The lists, tables, images, meshes and eyes that were declared with it, each with its name. */
   readonly names: ReadonlyMap<unknown, string>
 }
 export interface PictureNode {
@@ -132,18 +147,18 @@ export const rowIn = (program: Program, list: ListNode) => program.help(`${list.
   return `fn ${name}(i: u32) -> ${type} { if (past_ == 1u) { return ${past}[i]; } return ${rows}[i]; }`
 })
 
-/** What a number or an eye is read as: `now`, or in a shader with a past as it is in the picture that this runs for. */
-type When = "now" | "either"
+/** What a number or an eye is read as in a shader with a past. With `either` that is as in the picture that it runs for. */
+type When = "now" | "past" | "either"
 const both = (program: Program, name: string, space: string, type: string, place: Place, when: When) =>
-  `${program.bind(name, `var<${space}> $: array<${type}, 2>`, place)}[${when === "now" ? 0 : "past_"}]`
+  `${program.bind(name, `var<${space}> $: array<${type}, 2>`, place)}[${when === "now" ? 0 : when === "past" ? 1 : "past_"}]`
 
-function worldIn(program: Program, given: GivenNode, member: string) {
+function worldIn(program: Program, given: GivenNode, member: string, when: When = "either") {
   const place = { of: "world", given } as const
   program.binds.numbers.add(member)
   program.struct("World_", given.layout.text)
   if (!program.past) return `${program.bind("world_", "var<storage, read> $: World_", place)}.${member}`
   program.binds.pastNumbers.add(member)
-  return `${both(program, "world_", "storage, read", "World_", place, "either")}.${member}`
+  return `${both(program, "world_", "storage, read", "World_", place, when)}.${member}`
 }
 
 /** `toward` ends in 1 for a sun. `size` is in pixels, and behind it is the shift, see `shiftIn`. */
@@ -267,9 +282,37 @@ function eyeNode({ options }: EyeField, name: string): EyeNode {
   return node
 }
 
+/**
+ * All tables of a shader would take up most of the buffers that a stage may read, so each is only one: all rows of the first
+ * field, then all of the second. Where a field starts follows from how many rows there are.
+ */
+function tableNode({ fields }: TableField, name: string, count: (program: Program, when?: When) => string): TableNode {
+  const id = idOf(name), layout = layoutOf(fields)
+  let before = 0
+  const read = Object.fromEntries(layout.cells.map(({ name, member, kind, size }) => {
+    const { wgsl } = kinds[kind], start = before
+    before += size
+    return [name, emit(program => program.help(`${id} ${name}`, `${id}_${member}`, name => {
+      const from = (of: "table" | "past table", many: string) => {
+        const numbers = program.bind(`${id}_${of.replace(" ", "_")}`, "var<storage, read> $: array<u32>", { of, table: node })
+        const four = (from: number) =>
+          Array.from({ length: Math.min(size, 4) }, (_, i) => `${numbers}[at + ${from + i}u]`).join(", ")
+        const value = size === 1 ? `bitcast<${wgsl}>(${four(0)})` : size <= 4 ? `bitcast<${wgsl}>(vec${size}u(${four(0)}))`
+          : `${wgsl}(${[0, 4, 8, 12].map(from => `bitcast<vec4f>(vec4u(${four(from)}))`).join(", ")})`
+        return `if (i < ${many}) { let at = ${many} * ${start}u + i * ${size}u; return ${value}; }`
+      }
+      // A row that was not there has not moved.
+      const past = program.past ? `if (past_ == 1u) { ${from("past table", count(program, "past"))} }\n  ` : ""
+      return `fn ${name}(i: u32) -> ${wgsl} {\n  ${past}${from("table", count(program, "now"))}\n  return ${wgsl}();\n}`
+    }))]
+  }))
+  const node: TableNode = { kind: "table", fields, name, layout, count: emit(program => count(program)), read }
+  return node
+}
+
 // ---- What the public functions make
 
-const fieldKinds: ReadonlySet<unknown> = new Set(["list", "image", "mesh", "eye"])
+const fieldKinds: ReadonlySet<unknown> = new Set(["list", "table", "image", "mesh", "eye"])
 /** A group may have a number called `kind`, but its kind is none of these. */
 const isGroup = (value: Declared[string]): value is Group =>
   typeof value === "object" && !fieldKinds.has(cast<{ readonly kind: unknown }>(value).kind)
@@ -279,24 +322,35 @@ export function given(declared: Declared) {
   const kindsOf: Record<string, Kind> = {}
   const names = new Map<unknown, string>()
   const eyes: EyeNode[] = []
-  const number = (kind: Kind, from: typeof numbers[number]) => {
+  const member = (kind: Kind, from: typeof numbers[number]) => {
     const key = `${numbers.push(from) - 1} ${from.of}${from.key === undefined ? "" : `_${from.key}`}`
     kindsOf[key] = kind
-    return emit(program => worldIn(program, node, cellOf(node.layout, key)!.member))
+    return (program: Program, when?: When) => worldIn(program, node, cellOf(node.layout, key)!.member, when)
+  }
+  const number = (kind: Kind, from: typeof numbers[number]) => {
+    const read = member(kind, from)
+    return emit(program => read(program))
   }
   const handles = Object.entries(declared).map(([name, value]): [string, unknown] => {
     if (typeof value === "string") return [name, number(value, { of: name })]
     if (isGroup(value)) {
       return [name, Object.fromEntries(Object.entries(value).map(([key, kind]) => [key, number(kind, { of: name, key })]))]
     }
-    const field = cast<ListField | ImageNode | MeshNode | EyeField>(value)
+    const field = cast<ListField | TableField | ImageNode | MeshNode | EyeField>(value)
     switch (field.kind) {
       case "list": {
         const layout = layoutOf(Object.fromEntries(Object.entries(field.fields).flatMap(([key, one]) =>
           typeof one === "string" ? [[key, one]] : cast<ImageNode | MeshNode>(one).kind === "image" ? [[key, "u32"]] : [])))
-        const list: ListNode = { ...field, id: idOf(name), name, layout, count: number("u32", { of: name, counts: true }) }
+        const counts = (things: unknown) => cast<readonly unknown[] | null>(things)?.length ?? 0
+        const list: ListNode = { ...field, id: idOf(name), name, layout, count: number("u32", { of: name, counts }) }
         names.set(list, name)
         return [name, list]
+      }
+      case "table": {
+        const counts = (data: unknown) => countOf(field, name, cast<TableData | null>(data))
+        const table = tableNode(field, name, member("u32", { of: name, counts }))
+        names.set(table, name)
+        return [name, table]
       }
       case "image": {
         // The same declaration may stand in `given` twice, so each place gets a node of its own.
