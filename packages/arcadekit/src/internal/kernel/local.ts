@@ -279,6 +279,10 @@ export function shell<E = never, R = never>(
     replicas.delete(path)
     talking.delete(path)
     links.delete(path)
+    // Each room is a path of its own. What is kept of a match that is over would pile up, one state for each, and a
+    // tree that comes back to the room would draw the new match as moving on from it.
+    given.delete(path)
+    previous.delete(path)
     const scope = scopes.get(path)
     if (scope === undefined) return
     scopes.delete(path)

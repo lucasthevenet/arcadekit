@@ -194,6 +194,8 @@ export interface Child {
   readonly view?: Sight
   /** Local tier only: this child is a simulation behind a session of its own. */
   readonly session?: unknown
+  /** Local tier only: the room of that session. It is part of the path, so another room is another child. */
+  readonly room?: string
   /**
    * Local tier only: a view inside a session places this child on what is confirmed and no longer on what the player is
    * shown. It lives on, because only a confirmed commit ends it, but nobody sees it, so it takes no input.

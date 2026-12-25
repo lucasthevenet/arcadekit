@@ -75,8 +75,11 @@ const bodyOf = ({ decode }: Record_, { tag, body }: Note) =>
 
 type Picked = Child & { readonly path: string; readonly surface?: readonly [number, number] }
 
-const pathOf = (parent: string, child: Child) =>
-  `${parent}/${child.scene.name}${child.key === undefined ? "" : `:${child.key}`}`
+/** A room comes after the key. What splits a path is escaped in it, because a room can have any name. */
+const pathOf = (parent: string, { scene, key, room }: Child) => {
+  const own = room === undefined ? key : `${key ?? ""}@${room.replace(/[%/@]/g, encodeURIComponent)}`
+  return `${parent}/${scene.name}${own === undefined ? "" : `:${own}`}`
+}
 
 function once(children: readonly Picked[]) {
   const twice = children.find((child, i) => children.findIndex(other => other.path === child.path) !== i)

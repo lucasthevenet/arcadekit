@@ -65,7 +65,7 @@ A page writes none of this. Its tree selects the session and a layer supplies th
 
 ## Join from a scene tree
 
-`Session.online` places a simulation under a local scene. Menus, settings and the end screen stay in local scenes around it and never reach the network. Selecting the child joins the room. Deselecting it, or changing its key, leaves the room.
+`Session.online` places a simulation under a local scene. Menus, settings and the end screen stay in local scenes around it and never reach the network. Selecting the child joins the room, and deselecting it leaves the room. A child that names another `room` leaves the old one and joins the new one. A child with a new `key` joins the same room again.
 
 ```ts
 const Door = Input.actions("Door", { Enter: Input.button([Input.key("Enter")]) })
@@ -87,7 +87,7 @@ const Room = Layer.succeed(Session.Transport)(Session.Transport.of({
 
 The room answers with the connection and the member this machine plays. It decides the member after it has authenticated the caller. A `member` of `null` watches the match.
 
-The room answers between ticks. Until then the simulation is not mounted, `$.get(Track)` is `undefined`, and `h.links.race.status` is `"connecting"` in a view. The status becomes `"live"` when the match runs. It becomes `"lost"` when the link ends and `"desynced"` when this machine disagrees with the authority about a confirmed tick. `reason` says why. Nothing retries by itself. Deselect the child and select it again to join afresh.
+The room answers between ticks. Until then the simulation is not mounted, `$.get(Track)` is `undefined`, and `h.links.race.status` is `"connecting"` in a view. The status becomes `"live"` when the match runs. It becomes `"lost"` when the link ends and `"desynced"` when this machine disagrees with the authority about a confirmed tick. `reason` says why. Nothing retries by itself. Give the child another `key`, or deselect it and select it again, to join afresh.
 
 ## Show what is confirmed or predicted
 

@@ -75,6 +75,7 @@ export interface LocalOptions extends Submission {
 }
 
 export interface OnlineOptions extends Submission {
+  /** The room to join. Another room is another session: the tree leaves this one and joins that, as under a new `key`. */
   readonly room: string
   readonly seats?: number
 }
@@ -128,9 +129,9 @@ export interface Joined {
 /**
  * Joins a room and exchanges player frames. Provided by a Layer: a WebSocket, WebRTC or a test network.
  *
- * A tree with a `Session.online` child asks for the room the child named. Until the room answers, the session's
- * subtree is not mounted and `h.links` reports it as `connecting`. A link that is lost or disagrees with its peers
- * unmounts the subtree again and leaves the reason on the link.
+ * A tree with a `Session.online` child asks for the room the child named, and asks again when the child names another.
+ * Until the room answers, the session's subtree is not mounted and `h.links` reports it as `connecting`. A link that
+ * is lost or disagrees with its peers unmounts the subtree again and leaves the reason on the link.
  *
  * @category Sessions
  * @since 1.0.0-alpha.3
@@ -159,6 +160,7 @@ export function online<S extends Root, U, B, R>(
 }
 
 export interface ReplicaOptions extends Submission {
+  /** The room to watch or play in. Another room is another session: the tree leaves this one and joins that. */
   readonly room: string
   /** Stations of this machine, as `Session.online` counts them. Zero asks the room to be shown the match only. */
   readonly seats?: number
@@ -167,7 +169,7 @@ export interface ReplicaOptions extends Submission {
    * confirms those ticks. Eight by default. A slower link wants more.
    */
   readonly lead?: number
-  /** Tells two children of one parent apart. Changing it closes the link and asks the room again. */
+  /** Tells two children of one parent in one room apart. Changing it closes the link and asks the room again. */
   readonly key?: string | number
 }
 

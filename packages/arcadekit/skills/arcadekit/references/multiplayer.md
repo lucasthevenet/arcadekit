@@ -39,9 +39,9 @@ export const online = (room: string, course: CourseId) =>
 
 One machine is the authority. It confirms each tick when the frames of all members are in, or after `confirmationDelay` ticks without them. Every other machine predicts ahead and rolls back when a confirmed tick differs.
 
-1. Select the `Session.online` child from a local scene, as the campaign selects its local run. Deselecting it leaves the room.
+1. Select the `Session.online` child from a local scene, as the campaign selects its local run. Deselecting it leaves the room. Naming another `room` leaves the old one and joins the new one, with or without a `key`.
 2. Provide `Session.Transport` to the page. Its `join(room, { seats })` returns the `connection` and the `member` the server assigned, with `null` for a spectator.
-3. Read `h.links.<name>.status` in the view. It is `connecting`, `live`, `lost` or `desynced`. The simulation is not mounted until it is `live`. Nothing reconnects by itself. Select the child again to join afresh.
+3. Read `h.links.<name>.status` in the view. It is `connecting`, `live`, `lost` or `desynced`. The simulation is not mounted until it is `live`. Nothing reconnects by itself. Select the child again, or give it another `key`, to join afresh.
 4. Handle a one-shot request in `on`, as a button or an `Input.choice`. One that reaches the authority late happens in the next open tick, once. There is no receipt, so read the outcome from the model or from what the session emits.
 5. Show a score, a winner or a result from the **confirmed** state, which no correction takes back. That is what `get` and `all` read in a local scene. A view inside the match draws the **prediction** and finds the confirmed state in `h.confirmed`. In a local scene, read `$.predicted.get(Run)` or `h.predicted.get(Run)` for what follows the picture, such as a camera. Start no sound, save or scene from it.
 

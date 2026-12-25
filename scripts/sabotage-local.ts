@@ -52,6 +52,16 @@ const rules: readonly Sabotage[] = [
     breaks: "shows the chart its member was sent", file: "internal/kernel/local.ts",
     edits: [["seats: shown.peer.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: shown.peer.player }]", "seats: []"]] },
 
+  // The room a child names is part of what the child is
+  { rule: "a child that names another room stays in the old one", breaks: "leaves the old room and joins the new one",
+    file: "internal/kernel/contract.ts",
+    edits: [["        ...(child.session?.room !== undefined && { room: child.session.room })\n", ""]] },
+  { rule: "a room named like a path takes the place of what is on that path", breaks: "tells two children apart by their rooms",
+    file: "internal/kernel/program.ts", edits: [["room.replace(/[%/@]/g, encodeURIComponent)", "room"]] },
+  { rule: "a new match is drawn as moving on from the last one in its room",
+    breaks: "starts afresh in a room it comes back to", file: "internal/kernel/local.ts",
+    edits: [["    previous.delete(path)\n", ""]] },
+
   // Views
   { rule: "inertness is decided by place instead of by having a view", breaks: "rebinds one seat",
     file: "internal/kernel/local.ts",
@@ -351,7 +361,7 @@ const rules: readonly Sabotage[] = [
 
 const suites = [
   "test/harbor-local.test.ts", "test/scene-local.test.ts", "test/scene-kernel.test.ts",
-  "test/scene-online.test.ts", "test/scene-memory.test.ts", "test/scene-link.test.ts",
+  "test/scene-online.test.ts", "test/scene-memory.test.ts", "test/scene-link.test.ts", "test/scene-joining.test.ts",
   "test/scene-seats.test.ts",
   "test/scene-policy.test.ts", "test/scene-feeds.test.ts", "test/scene-save.test.ts",
   "test/scene-paint.test.ts", "test/scene-audio.test.ts", "test/scene-replica.test.ts",
