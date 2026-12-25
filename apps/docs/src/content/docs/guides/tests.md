@@ -10,6 +10,7 @@ Install Chromium once for the browser projects. On Linux, Playwright can install
 pnpm exec playwright install --no-shell chromium
 pnpm run test:browser
 pnpm run test:e2e
+pnpm run test:ci # unit, browser and e2e together
 ```
 
 - `browser` runs tests directly in Chromium with Vitest Browser Mode and the Playwright provider. It checks canvas input, IndexedDB and graphics recovery.

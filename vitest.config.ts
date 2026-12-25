@@ -13,6 +13,7 @@ export default defineConfig({
           name: "browser",
           include: ["test/browser/*.test.ts"],
           testTimeout: 30_000,
+          sequence: { groupOrder: 1 },
           browser: {
             enabled: true,
             headless: true,
@@ -39,13 +40,13 @@ export default defineConfig({
       {
         test: {
           name: "e2e", include: ["test/*.e2e.mjs"], testTimeout: 60_000,
-          fileParallelism: false, sequence: { groupOrder: 1 }
+          fileParallelism: false, sequence: { groupOrder: 2 }
         }
       },
       {
         test: {
           name: "validation", include: ["test/*.validation.mjs"],
-          fileParallelism: false, sequence: { groupOrder: 2 }
+          fileParallelism: false, sequence: { groupOrder: 3 }
         }
       }
     ]
