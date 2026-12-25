@@ -10,6 +10,7 @@ export async function start(): Promise<{ readonly solver: Physics2D.Solver; read
   await ready()
   return open({
     dimension: 2,
+    parts: () => false,
     create: settings => new R.World(settings.gravity),
     load: bytes => R.World.restoreSnapshot(bytes),
     queue: () => new R.EventQueue(true),

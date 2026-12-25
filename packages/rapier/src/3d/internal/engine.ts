@@ -10,6 +10,7 @@ export async function start(): Promise<{ readonly solver: Physics3D.Solver; read
   await ready()
   return open({
     dimension: 3,
+    parts: ({ shape }) => shape.kind === "compound",
     create({ gravity, lengthUnit }) {
       const world = new R.World(gravity)
       world.lengthUnit = lengthUnit

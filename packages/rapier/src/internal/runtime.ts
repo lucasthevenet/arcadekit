@@ -24,6 +24,11 @@ export interface Native<
   W extends World, Q extends Queue, B extends Material, Settings extends { readonly substeps: number }, Rows, V, P, S
 > {
   readonly dimension: 2 | 3
+  /**
+   * Whether the shape of a body has parts. Rapier keeps the contacts of each part in a table whose order depends on how
+   * the world came to be. A world that went on and one that was loaded then move alike, but save different bytes.
+   */
+  readonly parts: (config: B) => boolean
   readonly create: (settings: Settings) => W
   readonly load: (bytes: Uint8Array) => W
   readonly queue: () => Q
@@ -70,15 +75,25 @@ export function open<
     check()
     return keep(snapshot, cache.get(snapshot) ?? restore(snapshot, native.load))
   }
+  /**
+   * Take a world out of the cache to change it. After that it no longer matches its snapshot, and one that fails
+   * halfway matches none. Bytes must depend on nothing but the bytes before them, or a player who joins late or rolls
+   * back seems to have another world. So a world of shapes with parts is loaded anew for each tick.
+   */
+  function take(snapshot: Snapshot): W {
+    const live = cache.get(snapshot)
+    cache.delete(snapshot)
+    if (live && !snapshot.links.some(({ config }) => native.parts(config))) return live.world
+    live?.world.free()
+    return restore(snapshot, native.load).world
+  }
 
   return {
     solver: {
       version,
       step(settings, previous, rows, dt) {
         check()
-        const world = previous ? read(previous).world : native.create(settings)
-        // A world that changes no longer matches its snapshot, and one that fails halfway matches none.
-        if (previous) cache.delete(previous)
+        const world = previous ? take(previous) : native.create(settings)
         try {
           const { substeps } = settings
           const { links, colliders, retired } = native.synchronize(world, previous?.links ?? [], rows)

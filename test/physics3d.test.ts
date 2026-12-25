@@ -164,6 +164,28 @@ it.effect("compound parts keep their local offsets, rotations and a single ECS i
     assert.equal(story.checkpoint(), restored.checkpoint())
   }).pipe(Effect.provide(Rapier3D.layer)))
 
+it.effect("a restored world saves the same bytes as one that went on when bodies lie on many parts", () =>
+  Effect.gen(function*() {
+    const floor = Shape.compound(Array.from({ length: 16 }, (_, i) => ({
+      shape: Shape.box(1, 1, 1), position: Vec3.make(i % 4 - 1.5, 0, Math.floor(i / 4) - 1.5)
+    })))
+    const { StudioLogic } = arena(Physics3D.define(),
+      Body.at(Body.fixed({ shape: floor }), Vec3.zero),
+      ...[0, 1, 2, 3].map(i => Body.at(Body.dynamic({ shape: Shape.box(1.5, 1.5, 1.5) }), {
+        x: (i % 3) * 1.3 - 1, y: 1.35 + i * 0.3, z: i < 3 ? -1 : 0.1
+      }))
+    )
+    const live = yield* Story.simulate(StudioLogic)
+    live.tick(40)
+    const joined = yield* Story.simulate(StudioLogic)
+    joined.restore(live.checkpoint())
+    for (let i = 0; i < 6; i++) {
+      live.tick()
+      joined.tick()
+      assert.equal(joined.checkpoint(), live.checkpoint(), `tick ${live.state.tick}`)
+    }
+  }).pipe(Effect.provide(Rapier3D.layer)))
+
 it.effect("collision masks are mutual and a fast kinematic sensor crossing retains both substeps", () =>
   Effect.gen(function*() {
     const physics = Physics3D.define({ ...zero, substeps: 8 })
