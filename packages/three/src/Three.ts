@@ -171,6 +171,21 @@ function project(camera: T.PerspectiveCamera | T.OrthographicCamera, props: Came
   if (props.lookAt) camera.lookAt(...props.lookAt)
 }
 
+/** three.js gives each copied light a new target outside the copy. Aim it at the copy of its old target instead. */
+function aim(copy: T.Object3D, original: T.Object3D) {
+  const lights: (readonly [copy: T.DirectionalLight | T.SpotLight, target: T.Object3D])[] = []
+  const copies = new Map<T.Object3D, T.Object3D>()
+  const pair = (copy: T.Object3D, original: T.Object3D) => {
+    copies.set(original, copy)
+    if (copy instanceof T.DirectionalLight && original instanceof T.DirectionalLight ||
+      copy instanceof T.SpotLight && original instanceof T.SpotLight) lights.push([copy, original.target])
+    copy.children.forEach((child, i) => pair(child, original.children[i]!))
+  }
+  pair(copy, original)
+  // A target outside the model has no copy, so the light keeps the one it has.
+  for (const [light, target] of lights) light.target = copies.get(target) ?? light.target
+}
+
 type CameraObject = T.PerspectiveCamera | T.OrthographicCamera
 
 interface Viewport {
@@ -285,6 +300,7 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
       const copy = clone(node.model.scene)
       object = new T.Group().add(copy)
       compatible = next => next._tag === "Model" && next.model === node.model
+      aim(copy, node.model.scene)
       const meshes: { mesh: T.Mesh; cast: boolean; receive: boolean; weights: number[] }[] = []
       copy.traverse(child => {
         if (child instanceof T.Mesh) meshes.push({
