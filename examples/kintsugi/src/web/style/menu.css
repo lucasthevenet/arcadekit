@@ -1,0 +1,17 @@
+/* The item in focus is struck through with one stroke of vermilion. */
+.item { position: relative; isolation: isolate; outline: 2px solid transparent; font: 800 1em/1 Kaisei, serif; white-space: nowrap }
+.item::before {
+  content: ""; position: absolute; z-index: -1; inset: -.18em -1em -.22em -.6em; background: var(--vermilion);
+  mask: url("../art/stroke.svg") 0 0 / 100% 100%; clip-path: inset(0 100% 0 0); transition: clip-path .16s var(--swift)
+}
+.item.on { color: var(--paper) }
+.item.on::before { clip-path: inset(0 0 0 0) }
+
+.dial { display: flex; align-items: center; gap: .5em; cursor: default }
+.dial::before { right: -1.8em; mask-size: 114% 100% }
+.dial .label { flex: 1 }
+.dial .value { min-width: 5em; text-align: center; font: 600 .8em/1 Instrument, sans-serif }
+.chevron { width: .62em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2.6 }
+.less .chevron { transform: scaleX(-1) }
+.dial button { padding: .3em .35em; opacity: .55 }
+.dial.on button, .dial button:hover { opacity: 1 }

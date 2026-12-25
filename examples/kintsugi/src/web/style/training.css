@@ -1,0 +1,35 @@
+.boxes { position: absolute; inset: 0; width: 100%; height: 100% }
+.boxes path { fill: none; stroke-width: 2; vector-effect: non-scaling-stroke }
+.boxes .hurt { stroke: #8fb4ff; fill: rgb(39 71 155 / .28) }
+.boxes .hit { stroke: #ff6a4d; fill: rgb(214 54 28 / .42) }
+.boxes .body { stroke: #ffd77a; stroke-dasharray: 5 4 }
+
+.frames { text-shadow: 0 0 calc(var(--u) * .5) rgb(23 16 13 / .9) }
+.ruler, .frames > p { position: absolute; right: var(--edge); top: calc(var(--u) * 21); width: calc(var(--u) * 21) }
+.frames > p { text-align: right }
+.ruler, .link { padding: calc(var(--u) * .9) calc(var(--u) * 1.2); background: rgb(23 16 13 / .72); text-shadow: none }
+.ruler h3 { display: flex; justify-content: space-between; align-items: baseline; font-size: max(15px, calc(var(--u) * 1.8)); line-height: 1.1 }
+.ruler .ticks { display: flex; gap: 1px; height: calc(var(--u) * 1.3); margin: calc(var(--u) * .6) 0 }
+.ruler .ticks i { flex: 1; opacity: .5 }
+.ruler .ticks .past { opacity: 1 }
+.ruler .startup { --kind: #f3ebdd }
+.ruler .active { --kind: #ff5a3a }
+.ruler .recovery { --kind: #7fa3f2 }
+.ruler .ticks i { background: var(--kind) }
+.ruler dl { display: grid; grid-template-columns: repeat(3, 1fr); justify-content: space-between; gap: .5em 1em }
+.ruler dt { white-space: nowrap; font-size: max(11px, calc(var(--u) * 1)); border-top: .22em solid var(--kind, transparent); padding-top: .25em }
+.ruler dd { font-weight: 700; font-size: max(14px, calc(var(--u) * 1.5)); line-height: 1.1 }
+.history { position: absolute; left: var(--edge); top: calc(var(--u) * 21); display: grid; gap: calc(var(--u) * .35); font-weight: 600 }
+.history li { display: flex; align-items: center; gap: .3em; height: 1.7em; opacity: .8 }
+.history li:first-child { opacity: 1 }
+.history b { width: 1.9em; font: 600 1em/1 Instrument, sans-serif; opacity: .75 }
+.history kbd { margin: 0; height: 1.55em; min-width: 1.55em; padding: 0 }
+
+.link { position: absolute; left: 50%; top: calc(var(--u) * 9.6); transform: translateX(-50%); display: flex; gap: calc(var(--u) * 1.8); padding-block: calc(var(--u) * .45) }
+.link div { display: flex; gap: .5em; align-items: baseline }
+.link dt { opacity: .8 }
+.link dd { font-weight: 700 }
+.held .link { opacity: 0 }
+
+.trouble button { margin-left: .8em; border-bottom: .1em solid var(--gold) }
+.trouble { position: absolute; inset: auto 0 calc(var(--u) * 12); margin: 0; text-align: center; font-size: calc(var(--u) * 2.1); text-shadow: 0 0 calc(var(--u) * .7) var(--ink), 0 0 calc(var(--u) * .3) var(--ink); animation: fade .3s .25s both }

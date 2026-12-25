@@ -1,6 +1,6 @@
 # Playable examples
 
-Each directory here is a private pnpm package. Run `pnpm install --frozen-lockfile` from the repository root with Node 24 and pnpm 11, then `pnpm example` to play [Ion Rush](ion-rush/README.md). It builds the core and Three.js adapter before starting Vite.
+Each directory here is a private pnpm package. Run `pnpm install --frozen-lockfile` from the repository root with Node 24 and pnpm 11, then `pnpm example` to play [Ion Rush](ion-rush/README.md). It builds the core and Three.js adapter before starting Vite. [Kintsugi](kintsugi/README.md) is a fighting game drawn with WebGPU, and its README says how to start it.
 
 ## Add a game
 
