@@ -312,7 +312,9 @@ it.effect("late rain rolls a predicted harvest back and matches an in-order scen
     game.line.submit(105, keeper, game.outgoing(keeper, Input.neutral))
     for (let tick = 106; tick <= 112; tick++) game.line.submit(tick, keeper, Input.neutral)
     yield* game.confirm(112)
-    assert.deepEqual(game.progress(), { confirmed: 112, predicted: 112, rollbacks: 1, mispredicted: 1, missing: [] })
+    assert.deepEqual(game.progress(), {
+      confirmed: 112, predicted: 112, rollbacks: 1, mispredicted: 1, corrected: { tick: 105, depth: 8 }, missing: []
+    })
     assert.equal(game.model(Meadow)?.bee.active, "Shelter")
     assert.equal(game.model(Meadow)?.bee.board.nectar, null)
 

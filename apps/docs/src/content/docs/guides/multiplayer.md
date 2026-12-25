@@ -251,7 +251,16 @@ The browser host and [`SessionHost.pace`](/guides/server/) do this for you. Do i
 2. Call `client.advance(frame)` once per tick with the frame sampled from the device. It applies what the host confirmed. Then it predicts zero, one or two ticks to hold the measured lead. The frame of a skipped tick is folded into the next one, so no press and no turn of the wheel is lost. A doubled tick repeats what is held and neither of those.
 3. Draw `client.session.model(Scene)`. It reads the prediction. `Session.at(client.session.confirmed)` reads the commit every machine agrees on, for the score and the result.
 
-`client.tick(frame)` always runs one tick and leaves the pace to you. `client.settle` only applies what has arrived. `session.progress()` reports the confirmed and the predicted tick, the rollbacks, the number of ticks a correction changed, and the members whose frames are missing.
+`client.tick(frame)` always runs one tick and leaves the pace to you. `client.settle` only applies what has arrived.
+
+`session.progress()` reports how the prediction is doing:
+
+- `confirmed` and `predicted` are the newest tick of each state.
+- `rollbacks` counts the corrections since the session started, and `mispredicted` the confirmed ticks that a correction changed.
+- `corrected` is the latest correction. `tick` is the first tick it ran again. `depth` is how many ticks it ran again, up to the newest predicted one. A frame for tick 5 that contradicts the prediction when tick 12 is the newest gives `{ tick: 5, depth: 8 }`. It is `undefined` until the first correction.
+- `missing` lists the members whose frame for the newest tick has not arrived.
+
+A player feels a deep correction more than several shallow ones, so show `corrected.depth` in a network display. The totals hide it. It stays until the next correction, so compare `rollbacks` with the last value you read to see whether there was a new one.
 
 ## Hold a measured lead
 

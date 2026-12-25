@@ -316,6 +316,41 @@ describe("the timeline", () => {
     expect(game.progress()).toMatchObject({ rollbacks: 1, mispredicted: 1 })
   }))
 
+  it.effect("tells how deep the latest correction went, and where it started", () => Effect.gen(function*() {
+    const game = yield* Session.run(Session.online(TapsLogic, { room: "taps", seats: 1 }), { role: "client" })
+    const down: Input.Frame = { actions: { "Taps.Go": { held: true, pressed: false } }, groups: [], messages: [] }
+    for (let at = 0; at < 12; at++) game.line.advance()
+    for (let tick = 1; tick <= 4; tick++) game.line.submit(tick, "0", Input.neutral)
+    game.line.settle(4)
+    expect(game.progress()).toMatchObject({ confirmed: 4, predicted: 12, rollbacks: 0 })
+    expect(game.progress().corrected).toBeUndefined()
+
+    // The frame of tick 5 is seven ticks late, so that tick runs again and the seven after it.
+    game.line.submit(5, "0", down)
+    game.line.advance()
+    expect(game.progress()).toMatchObject({ predicted: 13, rollbacks: 1, corrected: { tick: 5, depth: 8 } })
+
+    // A late frame that says what was guessed corrects nothing, however late it is.
+    game.line.submit(6, "0", down)
+    game.line.advance()
+    expect(game.progress()).toMatchObject({ predicted: 14, rollbacks: 1, corrected: { tick: 5, depth: 8 } })
+
+    // Two frames that are news before the next tick are one correction, from the older of them.
+    game.line.submit(13, "0", Input.neutral)
+    game.line.submit(11, "0", Input.neutral)
+    game.line.advance()
+    expect(game.progress()).toMatchObject({ predicted: 15, rollbacks: 2, corrected: { tick: 11, depth: 4 } })
+
+    // Confirming a tick whose guess was wrong corrects it too, and only the newest tick may have to run again.
+    for (let tick = 5; tick <= 14; tick++) game.line.submit(tick, "0", tick > 10 ? Input.neutral : down)
+    game.line.settle(14)
+    const before = game.progress()
+    game.line.submit(15, "0", down)
+    game.line.settle(15)
+    expect(game.progress())
+      .toMatchObject({ confirmed: 15, rollbacks: before.rollbacks + 1, corrected: { tick: 15, depth: 1 } })
+  }))
+
   it.effect("keeps a guess that says what the frame says, and records the frame", () => Effect.gen(function*() {
     const game = yield* Session.run(Session.online(TapsLogic, { room: "taps", seats: 1 }), { role: "client" })
     // The page has a button for Go and no device drives it, so only the frame of the click names it.
