@@ -41,6 +41,8 @@ const rules: readonly Sabotage[] = [
     file: "internal/kernel/timeline.ts",
     edits: [["    tail.length = Math.max(0, from - base.state.tick - 1)",
       "    tail.length = Math.max(0, tip().state.tick - base.state.tick - 1)"]] },
+  { rule: "the depth of a rollback leaves out the newest tick it ran", breaks: "tells how deep the latest correction went",
+    file: "internal/kernel/timeline.ts", edits: [["depth: through - from + 1 })", "depth: through - from })"]] },
   { rule: "a rollback restarts from the wrong tick", breaks: "corrects a tick that arrives after it was predicted",
     file: "internal/kernel/timeline.ts",
     edits: [["    tail.length = Math.max(0, from - base.state.tick - 1)", "    tail.length = Math.max(0, from - base.state.tick)"]] },

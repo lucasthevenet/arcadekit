@@ -46,11 +46,30 @@ const rules: readonly Sabotage[] = [
     edits: [["        shown.before = shown.view\n", "        if (shown.view !== shown.peer.latest()) shown.before = shown.view\n"]] },
   { rule: "a replicated child asks the room for a station even when it wants none",
     breaks: "asks the room for no station", file: "internal/kernel/local.ts",
-    edits: [["      const given = yield* transport.join(room, { seats: child.session.seats })",
-      "      const given = yield* transport.join(room, { seats: count })"]] },
+    edits: [["      const given = yield* transport.join(room, asked(child, child.session.seats))",
+      "      const given = yield* transport.join(room, asked(child, count))"]] },
   { rule: "a replicated node holds no station, so this machine's controls reach nothing",
     breaks: "shows the chart its member was sent", file: "internal/kernel/local.ts",
     edits: [["seats: shown.peer.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: shown.peer.player }]", "seats: []"]] },
+
+  // What a tree asks its room for, and what it takes from the answer
+  { rule: "a child that names another room stays in the old one", breaks: "leaves the old room and joins the new one",
+    file: "internal/kernel/contract.ts",
+    edits: [["        ...(child.session?.room !== undefined && { room: child.session.room })\n", ""]] },
+  { rule: "a room named like a path takes the place of what is on that path", breaks: "tells two children apart by their rooms",
+    file: "internal/kernel/program.ts", edits: [["room.replace(/[%/@]/g, encodeURIComponent)", "room"]] },
+  { rule: "a new match is drawn as moving on from the last one in its room",
+    breaks: "starts afresh in a room it comes back to", file: "internal/kernel/local.ts",
+    edits: [["      sessions: new Map([...sessions.keys(), ...replicas.keys()].map(path => [path, newest(path)!]))",
+      "      sessions: new Map([...latest.sessions, ...[...sessions.keys(), ...replicas.keys()]\n" +
+        "        .map(path => [path, newest(path)!] as const)])"]] },
+  { rule: "a room is given the props as the page holds them", breaks: "is the name of the scene, and its props",
+    file: "internal/kernel/local.ts",
+    edits: [["Schema.encodeUnknownSync(Schema.toCodecJson(props))(session.props)",
+      "Schema.encodeUnknownSync(Schema.toType(props))(session.props) as never"]] },
+  { rule: "a page predicts twelve ticks whatever its room says", breaks: "is how far the page predicts",
+    file: "internal/kernel/local.ts",
+    edits: [["        ...(given.maxPrediction !== undefined && { maxPrediction: given.maxPrediction }),\n", ""]] },
 
   // Views
   { rule: "inertness is decided by place instead of by having a view", breaks: "rebinds one seat",
@@ -351,7 +370,7 @@ const rules: readonly Sabotage[] = [
 
 const suites = [
   "test/harbor-local.test.ts", "test/scene-local.test.ts", "test/scene-kernel.test.ts",
-  "test/scene-online.test.ts", "test/scene-memory.test.ts", "test/scene-link.test.ts",
+  "test/scene-online.test.ts", "test/scene-memory.test.ts", "test/scene-link.test.ts", "test/scene-joining.test.ts",
   "test/scene-seats.test.ts",
   "test/scene-policy.test.ts", "test/scene-feeds.test.ts", "test/scene-save.test.ts",
   "test/scene-paint.test.ts", "test/scene-audio.test.ts", "test/scene-replica.test.ts",

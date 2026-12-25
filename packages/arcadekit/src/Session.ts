@@ -1,5 +1,6 @@
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import type * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type { Mapping } from "./input/map.js"
 import { InvalidCheckpoint } from "./internal/errors.js"
@@ -75,6 +76,7 @@ export interface LocalOptions extends Submission {
 }
 
 export interface OnlineOptions extends Submission {
+  /** The room to join. Another room is another session: the tree leaves this one and joins that, as under a new `key`. */
   readonly room: string
   readonly seats?: number
 }
@@ -107,6 +109,25 @@ export function local<S extends Root, U, B, R>(
 }
 
 /**
+ * What a tree asks a room for: the child it selected, as far as another machine can read it.
+ *
+ * A server that opens a match for its first player learns from `scene` and `props` which one to open. They come from a
+ * client, so the server checks both before it uses them. Once a match runs, its host's own props are the props of every
+ * machine in it, whatever a machine asked for.
+ *
+ * @category Sessions
+ * @since 1.0.0-alpha.3
+ */
+export interface Asked {
+  /** Stations of this machine that want to play. A replicated child may ask for none, to be shown the match only. */
+  readonly seats: number
+  /** The name of the scene of that child. For `Session.replica` it is the name of the view. */
+  readonly scene: string
+  /** The props of that child as JSON, encoded with the schema of the scene. `{}` when the scene declares none. */
+  readonly props: Schema.Json
+}
+
+/**
  * What a room gave one machine: the link it speaks on and the roster member it plays.
  *
  * @category Sessions
@@ -123,21 +144,27 @@ export interface Joined {
   readonly signature?: string
   /** How many members the match holds, when the room knows before the host says. */
   readonly maxPlayers?: number
+  /**
+   * How many ticks this machine may predict ahead of the confirmed one. Twelve by default. It is the `maxPrediction` of
+   * the host: a machine that is told another value is refused, and its link says so. A replica predicts nothing.
+   */
+  readonly maxPrediction?: number
 }
 
 /**
  * Joins a room and exchanges player frames. Provided by a Layer: a WebSocket, WebRTC or a test network.
  *
- * A tree with a `Session.online` child asks for the room the child named. Until the room answers, the session's
- * subtree is not mounted and `h.links` reports it as `connecting`. A link that is lost or disagrees with its peers
- * unmounts the subtree again and leaves the reason on the link.
+ * A tree with a `Session.online` child asks for the room the child named, and asks again when the child names another.
+ * It says which scene it wants to play there and with which props. A room that needs neither ignores them.
+ * Until the room answers, the session's subtree is not mounted and `h.links` reports it as `connecting`. A link that
+ * is lost or disagrees with its peers unmounts the subtree again and leaves the reason on the link.
  *
  * @category Sessions
  * @since 1.0.0-alpha.3
  */
 export class Transport extends Context.Service<Transport, {
   readonly join: (
-    room: string, options: { readonly seats: number }
+    room: string, options: Asked
   ) => Effect.Effect<Joined, Failure, Scope.Scope>
 }>()("arcadekit/Session/Transport") {}
 
@@ -159,6 +186,7 @@ export function online<S extends Root, U, B, R>(
 }
 
 export interface ReplicaOptions extends Submission {
+  /** The room to watch or play in. Another room is another session: the tree leaves this one and joins that. */
   readonly room: string
   /** Stations of this machine, as `Session.online` counts them. Zero asks the room to be shown the match only. */
   readonly seats?: number
@@ -167,7 +195,7 @@ export interface ReplicaOptions extends Submission {
    * confirms those ticks. Eight by default. A slower link wants more.
    */
   readonly lead?: number
-  /** Tells two children of one parent apart. Changing it closes the link and asks the room again. */
+  /** Tells two children of one parent in one room apart. Changing it closes the link and asks the room again. */
   readonly key?: string | number
 }
 

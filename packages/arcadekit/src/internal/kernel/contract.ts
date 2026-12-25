@@ -760,7 +760,7 @@ function picked(selected: Readonly<Record<string, unknown>>): readonly Selection
         readonly key?: unknown
         readonly props?: Model
         readonly mount?: string
-        readonly session?: unknown
+        readonly session?: { readonly room?: string | undefined }
       } | false | null
       if (!child || child.logic === undefined) continue
       const scene = recordOf(child.logic)
@@ -772,7 +772,8 @@ function picked(selected: Readonly<Record<string, unknown>>): readonly Selection
         ...(child.key !== undefined && { key: String(child.key) }),
         ...(child.props !== undefined && { props: child.props }),
         // The whole child, because only a host that opens the session needs its logic and its plan.
-        ...(child.mount === "session" && { session: child })
+        ...(child.mount === "session" && { session: child }),
+        ...(child.session?.room !== undefined && { room: child.session.room })
       })
     }
   }
