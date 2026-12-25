@@ -21,7 +21,7 @@ const loop = { loop: true }
 function gestureDevice(unlock: (attempt: number) => Effect.Effect<void, Audio.AudioError>, state: Audio.State = "suspended") {
   const log = { attempts: 0, played: [] as string[] }
   const layer = Layer.effect(Audio.Mixer, Audio.make({
-    state: () => state, suspend: Effect.void, listener() {}, gain() {}, prepare: () => Effect.void,
+    state: () => state, nextStart: () => 0, suspend: Effect.void, listener() {}, gain() {}, prepare: () => Effect.void,
     unlock: Effect.suspend(() => Effect.andThen(unlock(++log.attempts), Effect.sync(() => { state = "running" }))),
     channel: media => Effect.succeed({
       gain() {}, spatial() {}, pan() {}, start: () => Effect.sync(() => { log.played.push(media.url) })
@@ -263,7 +263,7 @@ it.live("failed preparation and failed playback release partial work in a live c
     let released = 0
     const owner = yield* Scope.make()
     const driver: Audio.Driver = {
-      state: () => "running", suspend: Effect.void, unlock: Effect.void,
+      state: () => "running", nextStart: () => 0, suspend: Effect.void, unlock: Effect.void,
       listener() {}, gain() {},
       prepare: () => Effect.fail(new Audio.AudioError({ reason: "decode" })),
       channel: () => Effect.gen(function*() {

@@ -66,6 +66,12 @@ function device(ctx: AudioContext) {
 
   const driver: Audio.Driver = {
     state: () => ctx.state,
+    nextStart: () => {
+      // The device renders `baseLatency` ahead at once. Stay beyond that, with time left for every call of `start`.
+      const time = ctx.currentTime + ctx.baseLatency + 0.05
+      // A start between two samples would make the browser interpolate the whole sound.
+      return Math.ceil(time * ctx.sampleRate) / ctx.sampleRate
+    },
     unlock: Effect.tryPromise({ try: () => ctx.resume(), catch: deviceError }),
     suspend: Effect.tryPromise({ try: () => ctx.suspend(), catch: deviceError }),
     listener: position => move(ctx, ctx.listener, position),
@@ -129,10 +135,10 @@ function device(ctx: AudioContext) {
             source.connect(gain)
             return {
               ...controls,
-              start: ended => Effect.try({
+              start: (ended, at) => Effect.try({
                 try: () => {
                   source.onended = ended
-                  source.start()
+                  source.start(at)
                 },
                 catch: playbackError
               })
