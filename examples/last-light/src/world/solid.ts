@@ -1,0 +1,156 @@
+import type { Base, Layer, Picture, SunMap } from "./layer.ts"
+import { layout as vertexLayout, upload, type Mesh, type Uploaded, type Vec } from "./mesh.ts"
+import code from "./shaders/solid.wgsl?raw"
+
+const copyFloats = 16
+const copyLayout: GPUVertexBufferLayout = {
+  arrayStride: copyFloats * 4,
+  stepMode: "instance",
+  attributes: [5, 6, 7, 8].map((shaderLocation, i) => ({ shaderLocation, offset: i * 16, format: "float32x4" as const }))
+}
+const beforeLayout: GPUVertexBufferLayout = {
+  arrayStride: copyFloats * 4,
+  stepMode: "instance",
+  attributes: [9, 10, 11].map((shaderLocation, i) => ({ shaderLocation, offset: i * 16, format: "float32x4" as const }))
+}
+
+/** Where one copy of a mesh stands. The columns are the directions the mesh's own axes point to, and may be scaled. */
+export interface Copy {
+  readonly at: Vec
+  readonly x: Vec
+  readonly y: Vec
+  readonly z: Vec
+  /** Multiplies the albedo. */
+  readonly tint?: Vec
+  /** Radiance of its lamps as a multiple of their colour. */
+  readonly lamp?: number
+}
+
+/** Stand upright, turned around Y like a road heading: 0 leaves the mesh as it is, with -Z ahead. */
+export function upright(at: Vec, heading = 0, size = 1, tint: Vec = [1, 1, 1]): Copy {
+  const [c, s] = [Math.cos(heading) * size, Math.sin(heading) * size]
+  return { at, x: [c, 0, s], y: [0, size, 0], z: [-s, 0, c], tint }
+}
+
+const write = (data: Float32Array, at: number, { at: p, x, y, z, tint = [1, 1, 1], lamp = 0 }: Copy) =>
+  data.set([x[0], y[0], z[0], p[0], x[1], y[1], z[1], p[1], x[2], y[2], z[2], p[2], ...tint, lamp], at * copyFloats)
+
+/** One mesh for each distance: use `mesh` while the copy is nearer than `until` metres. */
+export type Detail = readonly { readonly mesh: Mesh; readonly until: number }[]
+
+/** The pipelines every solid mesh shares. */
+export async function solidPipelines(base: Base) {
+  const buffers = [vertexLayout, copyLayout]
+  const [still, moving, shade] = await Promise.all([
+    base.scene({ label: "solid", code, buffers, cull: "none" }),
+    base.scene({ label: "solid moving", code, buffers: [...buffers, beforeLayout], vertex: "moving", cull: "none" }),
+    base.shade({ label: "solid", code, buffers })
+  ])
+  return { still, moving, shade }
+}
+export type SolidPipelines = Awaited<ReturnType<typeof solidPipelines>>
+
+const draw = (pass: GPURenderPassEncoder, mesh: Uploaded, first: number, count: number) => {
+  pass.setVertexBuffer(0, mesh.vertices)
+  pass.setIndexBuffer(mesh.indices, "uint32")
+  pass.drawIndexed(mesh.count, count, 0, 0, first)
+}
+
+/** Copies that never move. They are binned on the ground, so whole squares of them leave the picture at once. */
+export function standing(
+  { kit }: Base,
+  pipelines: SolidPipelines,
+  label: string,
+  detail: Detail,
+  copies: readonly Copy[],
+  /** How far a copy reaches from the place it stands on, and the side of a bin. */
+  { radius, bin = 24 }: { readonly radius: number; readonly bin?: number }
+): Layer {
+  const bins = new Map<string, Copy[]>()
+  for (const copy of copies) {
+    const key = `${Math.floor(copy.at[0] / bin)},${Math.floor(copy.at[2] / bin)}`
+    const list = bins.get(key)
+    if (list) list.push(copy)
+    else bins.set(key, [copy])
+  }
+  const data = new Float32Array(Math.max(1, copies.length) * copyFloats)
+  let count = 0
+  const ranges = [...bins.values()].map(list => {
+    const middle = [0, 1, 2].map(i => list.reduce((sum, copy) => sum + copy.at[i]!, 0) / list.length) as unknown as Vec
+    const reach = Math.max(...list.map(({ at }) => Math.hypot(at[0] - middle[0], at[1] - middle[1], at[2] - middle[2])))
+    const range = { first: count, count: list.length, middle, reach: reach + radius }
+    for (const copy of list) write(data, count++, copy)
+    return range
+  })
+  const instances = kit.vertices(label, data)
+  const meshes = detail.map((level, i) => upload(kit, `${label} ${i}`, level.mesh))
+  let picture: Picture | undefined
+
+  const run = (pass: GPURenderPassEncoder, visible: (middle: Vec, reach: number) => boolean, from: Vec | null) => {
+    pass.setVertexBuffer(1, instances)
+    for (const { first, count, middle, reach } of ranges) {
+      if (!visible(middle, reach)) continue
+      const away = from ? Math.hypot(...middle.map((n, i) => n - from[i]!)) - reach : 0
+      const level = from ? detail.findIndex(({ until }) => away < until) : detail.length - 1
+      if (level >= 0) draw(pass, meshes[level]!, first, count)
+    }
+  }
+  return {
+    prepare: next => {
+      picture = next
+    },
+    cast: (pass, map: SunMap) => {
+      if (map === "body" || !copies.length) return
+      pass.setPipeline(pipelines.shade)
+      run(pass, (p, r) => map === "still" || picture!.casts(map, ...p, r), map === "near" ? picture!.lens.eye : null)
+    },
+    solid: pass => {
+      if (!copies.length) return
+      pass.setPipeline(pipelines.still)
+      run(pass, (p, r) => picture!.sees(...p, r), picture!.lens.eye)
+    }
+  }
+}
+
+/** Copies placed anew for every picture. A copy keeps its `id` from picture to picture, so that its motion is known. */
+export function moving({ kit }: Base, pipelines: SolidPipelines, label: string, mesh: Mesh, most: number, radius: number) {
+  const now = new Float32Array(most * copyFloats)
+  const was = new Float32Array(most * copyFloats)
+  const nowBuffer = kit.vertices(`${label} now`, now)
+  const wasBuffer = kit.vertices(`${label} before`, was)
+  const uploaded = upload(kit, label, mesh)
+  let old = new Map<number, Copy>()
+  let all: readonly (Copy & { readonly id: number })[] = []
+  let picture: Picture | undefined
+  const layer: Layer = {
+    cast: (pass, map) => {
+      if (map === "body" || map === "still" || !all.some(({ at }) => picture!.casts(map, ...at, radius))) return
+      pass.setPipeline(pipelines.shade)
+      pass.setVertexBuffer(1, nowBuffer)
+      draw(pass, uploaded, 0, all.length)
+    },
+    solid: pass => {
+      if (!all.some(({ at }) => picture!.sees(...at, radius))) return
+      pass.setPipeline(pipelines.moving)
+      pass.setVertexBuffer(1, nowBuffer)
+      pass.setVertexBuffer(2, wasBuffer)
+      draw(pass, uploaded, 0, all.length)
+    }
+  }
+  return {
+    layer,
+    place(next: Picture, copies: readonly (Copy & { readonly id: number })[]) {
+      picture = next
+      all = copies.slice(0, most)
+      all.forEach((copy, i) => {
+        write(now, i, copy)
+        write(was, i, (next.cut ? undefined : old.get(copy.id)) ?? copy)
+      })
+      old = new Map(all.map(copy => [copy.id, copy]))
+      if (all.length) {
+        kit.write(nowBuffer, now)
+        kit.write(wasBuffer, was)
+      }
+    }
+  }
+}
