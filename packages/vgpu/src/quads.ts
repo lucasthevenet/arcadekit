@@ -20,7 +20,7 @@ const layout: GPUVertexBufferLayout = {
   attributes: [0, 1, 2, 3].map(shaderLocation => ({ shaderLocation, offset: shaderLocation * 16, format: "float32x4" }))
 }
 
-function upload(gpu: V.Gpu, image: Image) {
+function upload(gpu: V.Gpu, image: Image, colorSpace: PredefinedColorSpace) {
   const size = [image?.width ?? 1, image?.height ?? 1] as const
   const texture = V.texture(gpu, {
     kind: "2d", size, format: "rgba8unorm", usage: ["copy_dst", "texture_binding", "render_attachment"]
@@ -29,7 +29,7 @@ function upload(gpu: V.Gpu, image: Image) {
     const target = { texture: texture.gpu }
     if (image) {
       // Asset.texture is structurally typed so the headless core has no DOM dependency.
-      gpu.gpu.queue.copyExternalImageToTexture({ source: image as ImageBitmap }, target, size)
+      gpu.gpu.queue.copyExternalImageToTexture({ source: image as ImageBitmap }, { ...target, colorSpace }, size)
     } else {
       gpu.gpu.queue.writeTexture(target, new Uint8Array([255, 255, 255, 255]), {}, size)
     }
@@ -41,7 +41,7 @@ function upload(gpu: V.Gpu, image: Image) {
 }
 
 /** One growing instance buffer for the entire mount. Adjacent rows with the same image share a draw. */
-export function quads(gpu: V.Gpu, filter: "nearest" | "linear") {
+export function quads(gpu: V.Gpu, filter: "nearest" | "linear", colorSpace: PredefinedColorSpace) {
   const sheets = new Map<Image, Sheet>()
   const row: Instance = { x: 0, y: 0, width: 1, height: 1, tint: 0xffffff, alpha: 1, rotation: 0 }
   let data = new Float32Array(0)
@@ -98,7 +98,7 @@ export function quads(gpu: V.Gpu, filter: "nearest" | "linear") {
     if (count === first) return
     let sheet = sheets.get(image)
     if (!sheet) {
-      sheet = { texture: upload(gpu, image), used: false }
+      sheet = { texture: upload(gpu, image, colorSpace), used: false }
       sheets.set(image, sheet)
     }
     if (!sheet.draw) {
