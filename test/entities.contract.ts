@@ -42,6 +42,12 @@ Entity.make("Car", { has: [...chassis, Drive, Shove] })
 const Skid = Behavior.make("Skid", { write: [Velocity], suspends: [Drive], step: ({ velocity }) => { velocity.x = 0 } })
 Entity.make("Car", { has: [...chassis, Drive], can: [Skid] })
 
+// A list that several entities share works without `as const` too.
+const frame = [Position, Heading, Velocity, Intent, Boost]
+const Kart = Entity.make("Kart", { has: [...frame, Drive({ speed: 7 }), Bot] })
+// @ts-expect-error And finds the same mistakes, though it cannot say at which part
+Entity.make("Kart", { has: [...frame, Human, Bot] })
+
 // --- Names -------------------------------------------------------------------------------------------------------------
 
 const Wind2 = Component.make("Air.Velocity", { x: Field.f32(0) })
@@ -122,7 +128,7 @@ Behavior.make("Marker", { write: [Component.make("Mark")] })
 
 // --- A spawn that leaves something out ---------------------------------------------------------------------------------
 
-declare const world: World.Writer<typeof Coin | typeof Car | typeof Guard | typeof RoofGun | typeof Position | typeof Frozen>
+declare const world: World.Writer<typeof Coin | typeof Car | typeof Kart | typeof Guard | typeof RoofGun | typeof Position | typeof Frozen>
 world.spawn(Coin, { position: { x: 0, y: 0 } })
 world.spawn(Coin, { position: { x: 0, y: 0 }, spin: { rate: 9 } })
 // @ts-expect-error A position has no default
@@ -134,6 +140,9 @@ world.spawn(Coin, { position: { x: 0, y: 0 }, velocity: { x: 1, y: 0 } })
 // @ts-expect-error A car hears a player, so a spawn has to say whose it is
 world.spawn(Car, { position: { x: 0, y: 0 } })
 world.spawn(Car, { position: { x: 0, y: 0 }, owner: "anyone" })
+world.spawn(Kart, { position: { x: 0, y: 0 }, bot: { x: 9 } })
+// @ts-expect-error The shared list still says that a kart has a position
+world.spawn(Kart)
 // @ts-expect-error A gun on a truck has to say which, or null
 world.spawn(RoofGun)
 world.spawn(RoofGun, { mount: null })
