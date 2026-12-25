@@ -35,7 +35,7 @@ const rules: readonly Sabotage[] = [
     edits: [["other.spec.suspends.some(one => one === holder)", "other.spec.suspends.some(one => one === holder && one === other.holder)"]] },
   { rule: "a rule that sleeps hears messages", breaks: "a shield keeps hits from one of them", file: actor,
     edits: [["at.draft.gone.has(index) || !finds(at.draft.store, query, index)", "at.draft.gone.has(index)"]] },
-  { rule: "two rules that never run together need an order", breaks: "the own rule of a kind can suspend", file: order,
+  { rule: "two rules that never run together need an order", breaks: "the own rule of a kind can be suspended", file: order,
     edits: [["return (x: Mode, y: Mode) => apart\n", "return (x: Mode, y: Mode) => apart && rules.length === 1\n"]] },
 
   // The order of a tick

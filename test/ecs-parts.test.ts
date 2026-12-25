@@ -113,7 +113,7 @@ it.effect("a rule that sleeps still suspends what it lists, and may name a rule 
   assert.deepEqual(namesOf({ entities: [Paused, All] }), ["C", "A", "B", "Paused", "All"])
 }))
 
-it.effect("the own rule of a kind can suspend, and can be suspended", () => Effect.gen(function*() {
+it.effect("the own rule of a kind can be suspended", () => Effect.gen(function*() {
   const Walk = Behavior.make("Walk", { write: [Position], step: ({ position }) => { position.x++ } })
   // Both write the position, and they never run on one entity.
   const Statue = Entity.make("Statue", { has: [Position], step: ({ position }) => { position.y++ } })
