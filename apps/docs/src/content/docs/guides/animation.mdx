@@ -28,6 +28,6 @@ Store `Bird.schema` in a model or ECS value component. Clips loop by default. Se
 
 Call `step` once per tick. Markers run from tick 1 through the duration, including the final tick before a loop or transition. `completed` names the clip on its last tick. `finished` reports a held final pose. Use `Bird.signal` and `Bird.marker` as fields of messages and choices.
 
-`sample(state, alpha)` is read-only. It interpolates blend weights between simulation ticks. Interrupting a blend captures the current mixture and fades from those poses. Use the weights for sprite layers or to mix corresponding pose values in a view.
+`sample(state, alpha)` is read-only. It interpolates blend weights between simulation ticks. Interrupting a blend captures the current mixture and fades from those poses. Use the weights for sprite layers or to mix corresponding pose values in a view. A 3D character with clips of its own from a glTF file plays them with [`h.model`](/guides/renderers/#animate-a-model).
 
 Run `pnpm run test:animation` for cross-runtime replay and `pnpm run bench:animation` to step and sample 512 birds.

@@ -58,6 +58,27 @@ interface Faded<T extends AudioNode> {
   readonly fade: ReturnType<typeof fader>
 }
 
+/**
+ * Puts a node between two others while they play. The old path goes last, because a source that leads nowhere stands
+ * still, and a loop would stay behind the others from then on.
+ */
+function insert(from: AudioNode, node: AudioNode, to: AudioNode) {
+  node.connect(to)
+  from.connect(node)
+  from.disconnect(to)
+}
+
+/** Open at first. At half the sample rate it changes nothing, so it can join a sound that is playing. */
+function lowpass(ctx: AudioContext) {
+  const node = ctx.createBiquadFilter()
+  const highest = ctx.sampleRate / 2
+  node.type = "lowpass"
+  node.frequency.value = highest
+  // The ear hears pitch by ratio. A linear ramp would do all of the muffling in its last moments.
+  const fade = fader(ctx, node.frequency, "exponential")
+  return { node, fade: (frequency: number, ms: number) => fade(Math.min(frequency, highest), ms) }
+}
+
 /** input (compressor, reverb) -> gain -> low-pass filter -> master and sends. Without effects all of it is `gain`. */
 interface Bus {
   readonly gain: Faded<GainNode>
@@ -142,22 +163,15 @@ function device(ctx: AudioContext) {
     },
     lowpass: (name, frequency, ms) => {
       const item = bus(name)
-      const highest = ctx.sampleRate / 2
       let { filter } = item
       if (!filter) {
-        const node = ctx.createBiquadFilter()
-        node.type = "lowpass"
-        // At half the sample rate it changes nothing, so it can join a bus that is playing.
-        node.frequency.value = highest
-        node.connect(parent(name))
-        for (const send of item.sends.values()) node.connect(send.node)
-        item.gain.node.disconnect()
-        item.gain.node.connect(node)
+        item.filter = filter = lowpass(ctx)
+        const { node } = filter
+        insert(item.gain.node, node, parent(name))
+        for (const send of item.sends.values()) insert(item.gain.node, node, send.node)
         item.output = node
-        // The ear hears pitch by ratio. A linear ramp would do all of the muffling in its last moments.
-        item.filter = filter = { node, fade: fader(ctx, node.frequency, "exponential") }
       }
-      filter.fade(Math.min(frequency, highest), ms)
+      filter.fade(frequency, ms)
     },
     send: (name, to, value, ms) => {
       const item = bus(name)
@@ -218,27 +232,35 @@ function device(ctx: AudioContext) {
             if (!panner) {
               panner = ctx.createPanner()
               nodes.push(panner)
-              pan.disconnect()
-              pan.connect(panner)
-              panner.connect(output)
+              insert(pan, panner, output)
             }
             move(ctx, panner, position)
           }
           if (options.position) spatial(options.position)
-          const controls: Audio.Controls = {
-            gain: fader(ctx, gain.gain),
-            pan: value => { pan.pan.value = value },
-            spatial
+          /** What a sound and a stream have in common once there is a source. */
+          const controls = (source: AudioNode): Omit<Audio.Controls, "rate"> => {
+            nodes.push(source)
+            source.connect(gain)
+            let filter: Faded<BiquadFilterNode> | undefined
+            const muffle = (frequency: number, ms: number) => {
+              if (!filter) {
+                filter = lowpass(ctx)
+                nodes.push(filter.node)
+                insert(source, filter.node, gain)
+              }
+              filter.fade(frequency, ms)
+            }
+            if (options.lowpass !== undefined) muffle(options.lowpass, 0)
+            return { gain: fader(ctx, gain.gain), lowpass: muffle, pan: value => { pan.pan.value = value }, spatial }
           }
           if (buffer) {
             const source = sample = ctx.createBufferSource()
-            nodes.push(source)
             source.buffer = buffer
             source.loop = options.loop
             source.playbackRate.value = options.rate
-            source.connect(gain)
             return {
-              ...controls,
+              ...controls(source),
+              rate: fader(ctx, source.playbackRate, "exponential"),
               start: (ended, at) => Effect.try({
                 try: () => {
                   source.onended = ended
@@ -253,13 +275,13 @@ function device(ctx: AudioContext) {
           audio.crossOrigin = "anonymous"
           audio.preload = "none"
           audio.loop = options.loop
-          audio.playbackRate = options.rate
           audio.src = media.url
-          const source = ctx.createMediaElementSource(audio)
-          nodes.push(source)
-          source.connect(gain)
+          // An element cannot glide, and browsers refuse speeds beyond these. A new source sets the speed back to 1.
+          const rate = (value: number) => { audio.playbackRate = Math.min(16, Math.max(1 / 16, value)) }
+          rate(options.rate)
           return {
-            ...controls,
+            ...controls(ctx.createMediaElementSource(audio)),
+            rate,
             start: ended => Effect.tryPromise({
               try: async () => {
                 audio.onended = ended

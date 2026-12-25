@@ -14,7 +14,9 @@
 | `h.props`, `h.key`, `h.tick`, `h.world` | This scene's own data |
 | `h.lerp(m => m.x)` | A value between the last two ticks, for smooth motion. Renderer views only |
 | `h.lerp(Other, o => o.x)`, `h.lerp(Boat, key, b => b.x)` | The same for a scene in `uses`, over what it shares. `h.predicted.lerp(Other, …)` and `h.confirmed.lerp(…)` blend the other state. It is `undefined` where `get` is. |
-| `h.cost` | Milliseconds of processor time the previous draw of this surface took, for `Quality.adaptive`. It is 0 when the view runs without drawing, and the controller skips a 0. Time on the graphics card is not in it. |
+| `h.between(m => m.facing, Quat.slerp)` | `h.lerp` for what is not one number. The last function gets the previous value, the value now and the share between them, and returns what to draw. `Scalar.lerpAngle`, `Vec2.lerp`, `Vec3.lerp` and `Quat.slerp` fit. For a list, match its things by id there. It takes a scene and a key in front like `h.lerp`. `h.predicted.between` and `h.confirmed.between` blend the other state. |
+| `h.cost` | Milliseconds of processor time the previous draw of this surface took, for `Quality.adaptive`. It is 0 when the view runs without drawing, and the controller skips a 0. |
+| `h.gpuCost` | Milliseconds the graphics card needed for a recent draw of this surface, in `Pixi`, `Three` and `Vgpu`. It is `undefined` where it cannot be measured, so feed `quality.sample(Math.max(h.cost, h.gpuCost ?? 0))`. |
 | `h.seats` | The players of this machine. Place one HUD for each. |
 | `h.viewport(Board)` | Draw this scene with a renderer inside an HTML view |
 
@@ -105,6 +107,7 @@ Read [Input and local players](https://arcadekit.dev/guides/input/).
 - Use `model` for decisions and `h.lerp` for display. Snap across teleports. Do not keep a previous model in a view: a view also runs without drawing, and `h.lerp` already starts from what the last tick showed, also after a rollback. A redraw must leave hits and score untouched.
 - For picking, map the pointer through `Viewport.pointer` and the displayed `Camera2D` or `Camera3D` from `arcadekit/camera`. Use `arcadekit/quality` for resolution scaling and culling.
 - Step gameplay markers from `arcadekit/animation` once per tick and sample poses for display. Use `arcadekit/timeline` for sequences and `arcadekit/particles` for bounded effects with their own randomness.
+- To animate a glTF model in Three, pass `clips` to `h.model`, each with a `time` that comes from the model, or from `h.tick` and `h.alpha`. Do not run an `AnimationMixer` of your own. Read [Animate a model](https://arcadekit.dev/guides/renderers/#animate-a-model).
 - Show the goal, the available controls and the outcome of the last interaction. `arcadekit/accessibility` supports focus, preferences, localized messages and captions. Provide feedback beyond color and sound.
 
 Read [Sprites](https://arcadekit.dev/guides/sprites/), [Cameras](https://arcadekit.dev/guides/camera/), [HUDs](https://arcadekit.dev/guides/ui/) and [Accessibility](https://arcadekit.dev/guides/accessibility/).
@@ -126,6 +129,8 @@ Declare reusable `Asset` references from `arcadekit/assets` once. Apply `.withAs
 Start a sound from the local scene that hears what happened, with `$.run(Audio.cue(clip))` from `arcadekit/audio`. Provide `WebAudio.layer()` from `arcadekit/browser` next to the asset layer and run `const ready = yield* WebAudio.unlockOn(document)` in the same scope for the first user gesture. `ready` is an effect that waits until the device is unlocked. To start music then, fork `Effect.andThen(ready, music.transition(url))` in that scope. In headless tests, provide `Audio.silent()`. A sound started in a view would play again on every redraw.
 
 Start the layers of adaptive music with `Audio.playTogether([{ clip, bus: "music", loop: true }, ...])`, which starts all of them on the same sample or fails without starting any. Separate `Audio.play` calls can be a few milliseconds apart.
+
+Move a sounding voice with `voice.fade(gain, ms)`, `voice.rate(value, ms)` for speed and pitch and `voice.lowpass(hertz, ms)` for a filter of its own, for example for an engine or wind. Each call glides from the current value, so it can follow a value on every frame. A speed must be above 0 and a cutoff at least 10. A stream changes its speed at once and keeps its pitch. Start a muffled sound with the option `lowpass`.
 
 Read [Load assets](https://arcadekit.dev/guides/assets/) and [Play sounds](https://arcadekit.dev/guides/audio/).
 

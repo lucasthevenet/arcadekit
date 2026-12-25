@@ -90,16 +90,77 @@ To combine different renderers or HTML controls, write a [`Browser` view](/guide
 - `Pixi` draws `rect`, `circle`, `text`, `sprite` and `batch` nodes inside containers. Register a bitmap with `Pixi.scene(RinkLogic).withAssets({ car: Asset.texture("/car.png") })` and draw `h.sprite("car", h.assets.car, { frame: [0, 0, 24, 16] })`. The asset store owns the bitmap. Use `Pixi.configure({ scaleMode: "nearest" })` for pixel art. Native Pixi textures retain their own sampling and ownership.
 - `Three` supports one perspective or orthographic camera per panel, defaulting to a perspective camera at `[0, 0, 5]`. For a depth-aware effect, [bind a render graph to the camera](/guides/lighting/#outline-a-world-and-leave-the-hud-alone). Boxes, planes and spheres have unit dimensions and use unlit materials unless `lit: true`. Add ambient, directional or point lights as needed. Supply your own geometry and material to `h.mesh` or `h.instances` and dispose them after their last use.
 - `Three.gltf("/car.glb")` loads a self-contained GLB or embedded glTF with the asset store. Use it in `withAssets` and pass `h.assets.car` to `h.model`. Instances have separate transforms and skeletons. The store releases shared geometry, materials and textures on eviction. External image and buffer URLs fail at decode. The store accounts for the encoded byte length. GPU memory and decoded model sizes are outside that estimate.
+- `h.model` plays the clips of a glTF model. [Animate a model](#animate-a-model) shows how.
 - [`Vgpu`](../../../../../../packages/vgpu/README.md) submits one WebGPU frame with panels in scene order. It batches adjacent rectangles, circles and sprites sharing an image. Use `h.batch(key, image, count, write)` for explicit instance data, with `null` as the image for solid rectangles. Use `h.effect` for a prepared WGSL fragment shader, `h.draw(key, options, bindings, call)` for a custom vgpu draw, or `h.frame(key, run)` to [run passes of your own](#run-compute-and-offscreen-passes-in-vgpu) before the canvas is drawn. Prepare a shader with `prepareShader` from `@vgpu/wgsl/prepare`. The built-in shapes require no shader loader. `Vgpu.configure` takes the `format`, `colorSpace` and `alphaMode` of the canvas, for a float format, Display P3 or a canvas that shows the page behind it.
 - For large groups in PixiJS and Three.js, write directly into retained particles with `h.batch(key, image, count, (particle, i) => { ... })` or instance transforms with `h.instances(key, geometry, material, count, (matrix, i) => { ... })`. Write all changing particle fields each frame. The instance callback gets a scratch matrix reset to identity for each index.
 
 **Surface lifetime.** One clock drives every surface of the page. `h.size` is the logical size of the surface a panel draws on. `Pixi.configure`, `Three.configure` and `Vgpu.configure` accept `pixelRatio` (default 1, or the display's own for a panel that [fills its element](#fill-the-window)), `background`, `antialias` and a synchronous `beforeRender` hook. The hook receives `(stage, renderer)` in PixiJS, `(scene, camera, renderer)` per panel in Three.js or `(gpu, surface)` in vgpu. Native references can change on remount or recovery. Keep them out of game state. The `gpu` of vgpu is the same in every panel of one `Vgpu.configure`, so what a hook creates on it stays until the device is lost or the game leaves the page. Use [a resource](#run-compute-and-offscreen-passes-in-vgpu) for what should go with its panel.
 
-WebGL and WebGPU startup failures use `Renderer.Unavailable` from `arcadekit/browser`. During context or device loss the game continues ticking and presentation pauses. WebGL rebuilds the visible tree on restoration. The vgpu adapter requests a new WebGPU device, then rebuilds pipelines and reuploads active images from their asset leases. For another backend, `Renderer.define({ draw, open })` combines a drawing vocabulary with a scoped device. `open` receives the canvas, its logical size, the length of a crossfade and the scope of the running game. The device draws each frame in `present`. What several surfaces share belongs in that last scope, which closes after all of them. Give the device a `resize(size, ratio)` to support `size: "fill"`. Remember the size there and change the drawing buffer in `present`, because a new buffer is blank until something is drawn on it. `Renderer.pixelRatio(settings, ratio)` is the ratio to draw with.
+WebGL and WebGPU startup failures use `Renderer.Unavailable` from `arcadekit/browser`. During context or device loss the game continues ticking and presentation pauses. WebGL rebuilds the visible tree on restoration. The vgpu adapter requests a new WebGPU device, then rebuilds pipelines and reuploads active images from their asset leases. For another backend, `Renderer.define({ draw, open })` combines a drawing vocabulary with a scoped device. `open` receives the canvas, its logical size, the length of a crossfade and the scope of the running game. The device draws each frame in `present`. What several surfaces share belongs in that last scope, which closes after all of them. Give the device a `resize(size, ratio)` to support `size: "fill"`. Remember the size there and change the drawing buffer in `present`, because a new buffer is blank until something is drawn on it. `Renderer.pixelRatio(settings, ratio)` is the ratio to draw with. Give it a `gpuCost()` that returns milliseconds, or undefined while there is no result, and views read it as [`h.gpuCost`](/guides/quality/#where-the-cost-comes-from).
 
-Run `pnpm run test:renderers` with Playwright Chromium, `/usr/bin/chromium` or a binary selected by `CHROMIUM_PATH`. The browser checks movement, cleared pixels, object reuse, a changing resolution, an element that changes its size, five forced losses per renderer and a second mount in the same element. For vgpu it also checks passes with depth, resources that two panels share, and a return to a panel that compiles nothing again.
+Run `pnpm run test:renderers` with Playwright Chromium, `/usr/bin/chromium` or a binary selected by `CHROMIUM_PATH`. The browser checks movement, cleared pixels, object reuse, a changing resolution, the time a slow shader takes, an element that changes its size, five forced losses per renderer and a second mount in the same element. For Three.js it also checks the clips of a model. For vgpu it also checks passes with depth, resources that two panels share, and a return to a panel that compiles nothing again.
 
 PixiJS 8.23's bitmap font declarations and vgpu 0.6's optional depth declarations conflict with `exactOptionalPropertyTypes`. The wgpu-matrix declarations also contain extensionless ESM imports. If you encounter these dependency errors, enable `skipLibCheck` in your TypeScript configuration.
+
+## Animate a model
+
+A model from `Three.gltf` brings its animations as clips. Give `h.model` the clips that make up the pose now, each with a time in seconds and a weight. This hiker walks and jumps:
+
+```ts
+import { Schema } from "effect"
+import { Input, Scene } from "arcadekit"
+import { Scalar } from "arcadekit/math"
+import { Three } from "@arcadekit/three"
+
+const Pad = Input.actions("Hike", {
+  Walk: Input.axis([Input.keys("KeyA", "KeyD")]),
+  Jump: Input.button([Input.key("Space")])
+})
+/** Meters the feet cover in one second of the clip, and the ticks a jump takes. */
+const pace = 1.4, airborne = 42
+
+const Hiker = Scene.simulation({
+  name: "Hiker", input: Pad,
+  model: Schema.Struct({ distance: Schema.Finite, jump: Schema.NullOr(Schema.Int) })
+})
+export const HikerLogic = Hiker.logic({
+  init: () => ({ distance: 0, jump: null }),
+  on: { Jump: $ => $.evolve({ jump: since => since ?? $.tick }) },
+  step: $ => $.evolve({
+    distance: x => x + $.input.Walk * pace / 60,
+    jump: since => since !== null && $.tick - since >= airborne ? null : since
+  })
+})
+
+export const HikerView = Three.scene(HikerLogic).withAssets({ hiker: Three.gltf("/hiker.glb") }).make({
+  size: [320, 180],
+  view: (h, model) => {
+    const distance = h.lerp(m => m.distance)
+    const jumped = model.jump === null ? 0 : h.tick + h.alpha - model.jump
+    // Six ticks from the walk into the jump, and six ticks back.
+    const jump = Scalar.clamp(Math.min(jumped, airborne - jumped) / 6, 0, 1)
+    return [
+      h.camera("eye", { position: [0, 1, 5] }),
+      h.model("hiker", h.assets.hiker, {
+        position: [distance, 0, 0],
+        clips: [
+          { name: "Walk", time: distance / pace, weight: 1 - jump },
+          { name: "Jump", time: jumped / 60, weight: jump, loop: false }
+        ]
+      })
+    ]
+  }
+})
+```
+
+- **The game keeps the time.** Nothing plays on its own, so a pause, a replay and a rollback show the right pose without extra code. A time that follows the distance keeps the feet of a walk from sliding. One that counts ticks suits a jump, and `h.alpha` makes it smooth between two ticks.
+- A clip starts over at its end. `loop: false` holds the last pose.
+- `weight` is 1 by default. It counts for each thing a clip moves, such as the rotation of one bone. Clips that move the same thing are scaled down when they add up to more than 1. Below 1 the rest comes from the model's own pose. To fade from one jump into the next, list the clip twice with two times.
+- To blend a walk into a run, show both at the same point of their stride, or the feet slide. Count the strides in the model and give each clip that count times its `duration`.
+- `h.assets.hiker.animations` has the `name` and the `duration` of every clip. A name the model lacks stops the game with an error that lists the names it has.
+- Clips can move morph targets too. A weight in `morphs` wins over them.
+- To turn a bone yourself, such as a head that follows something, do it in `beforeRender` for every frame. Once a model has played a clip, each frame starts from its own pose.
+- Once a model with a skeleton has played a clip, Three.js draws it even when the camera cannot see it, because its size changes with the pose. If there are many, leave out the ones out of view yourself with [`Visibility.frustum`](/guides/quality/).
 
 ## Run compute and offscreen passes in vgpu
 

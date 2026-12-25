@@ -28,6 +28,17 @@ function dispose(model: Model) {
   for (const bitmap of bitmaps) bitmap.close()
 }
 
+/**
+ * GLTFLoader copies a light that several nodes share, and a node that several scenes share. The target of such a copy
+ * stands outside the model. The loader adds the target to a light before anything else, so its copy is the first child.
+ */
+function aim(scenes: Model["scenes"]) {
+  for (const scene of scenes) scene.traverse(object => {
+    if (!(object instanceof T.DirectionalLight || object instanceof T.SpotLight)) return
+    if (!object.target.parent) object.target = object.children[0]!
+  })
+}
+
 async function parse(bytes: Uint8Array): Promise<Model> {
   const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js")
   const loader = new GLTFLoader()
@@ -45,6 +56,7 @@ async function parse(bytes: Uint8Array): Promise<Model> {
     }
   }))
   const { scene, scenes, animations } = await loader.parseAsync(Uint8Array.from(bytes).buffer, "")
+  aim(scenes)
   return { scene, scenes, animations }
 }
 

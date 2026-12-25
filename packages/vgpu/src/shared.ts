@@ -8,8 +8,18 @@ import type { Settings } from "./Vgpu.js"
 /** One device, with everything the panels of a game share on it. */
 export type Shared = Awaited<ReturnType<typeof open>>
 
+async function withTimestamps(init: V.InitOptions = {}): Promise<V.InitOptions> {
+  if (init.adapter) return init
+  const { powerPreference, requiredFeatures = [] } = init
+  // vgpu refuses to start with a feature that the adapter does not have, so ask the adapter first.
+  const adapter = await navigator.gpu?.requestAdapter({ ...(powerPreference && { powerPreference }) })
+  return adapter?.features.has("timestamp-query")
+    ? { ...init, requiredFeatures: [...requiredFeatures, "timestamp-query"] }
+    : init
+}
+
 async function open(settings: Settings, forget: () => void) {
-  const gpu = await V.init(settings.init)
+  const gpu = await V.init(await withTimestamps(settings.init))
   if (settings.onError) gpu.onError(settings.onError)
   const resources = store(gpu)
   const surfaces = new Set<{ readonly destroy: () => void }>()

@@ -31,7 +31,8 @@ export interface Settings extends Renderer.Resolution {
   /**
    * Called before each frame of a panel, with its live WebGPU context. `gpu` is the same in every panel of this
    * builder, and a new one after the device is lost. What you create on it stays when the panel goes, so use `resource`
-   * for what should go with its panel.
+   * for what should go with its panel. What every `h.frame` draws is in `h.gpuCost`, and what this submits itself is
+   * not.
    */
   readonly beforeRender?: (gpu: V.Gpu, surface: V.Surface) => void
 }

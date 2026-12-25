@@ -155,8 +155,8 @@ export interface Record_ {
   readonly decode?: (tag: string, body: unknown) => unknown
   /** The public projection of model and props. Without it a reader sees the model itself. */
   readonly shares?: (state: { readonly model: unknown; readonly props: Model }) => unknown
-  /** Throws when a value does not fit the schema the scene declared for it. */
-  readonly checks?: { readonly [Part in "model" | "props"]?: (value: unknown) => unknown }
+  /** Throws when a value does not fit the schema the scene declared for it. `last` is a frozen one that did. */
+  readonly checks?: { readonly [Part in "model" | "props"]?: (value: unknown, last?: unknown) => void }
   /** Rules by name that every commit of the scene keeps. */
   readonly invariants?: Readonly<Record<string,
     (state: { readonly model: unknown; readonly props: Model; readonly world?: unknown }) => boolean>>
