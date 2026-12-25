@@ -58,6 +58,17 @@ interface Faded<T extends AudioNode> {
   readonly fade: ReturnType<typeof fader>
 }
 
+/** Open at first. At half the sample rate it changes nothing, so it can join a sound that is playing. */
+function lowpass(ctx: AudioContext) {
+  const node = ctx.createBiquadFilter()
+  const highest = ctx.sampleRate / 2
+  node.type = "lowpass"
+  node.frequency.value = highest
+  // The ear hears pitch by ratio. A linear ramp would do all of the muffling in its last moments.
+  const fade = fader(ctx, node.frequency, "exponential")
+  return { node, fade: (frequency: number, ms: number) => fade(Math.min(frequency, highest), ms) }
+}
+
 /** input (compressor, reverb) -> gain -> low-pass filter -> master and sends. Without effects all of it is `gain`. */
 interface Bus {
   readonly gain: Faded<GainNode>
@@ -142,22 +153,17 @@ function device(ctx: AudioContext) {
     },
     lowpass: (name, frequency, ms) => {
       const item = bus(name)
-      const highest = ctx.sampleRate / 2
       let { filter } = item
       if (!filter) {
-        const node = ctx.createBiquadFilter()
-        node.type = "lowpass"
-        // At half the sample rate it changes nothing, so it can join a bus that is playing.
-        node.frequency.value = highest
+        item.filter = filter = lowpass(ctx)
+        const { node } = filter
         node.connect(parent(name))
         for (const send of item.sends.values()) node.connect(send.node)
         item.gain.node.disconnect()
         item.gain.node.connect(node)
         item.output = node
-        // The ear hears pitch by ratio. A linear ramp would do all of the muffling in its last moments.
-        item.filter = filter = { node, fade: fader(ctx, node.frequency, "exponential") }
       }
-      filter.fade(Math.min(frequency, highest), ms)
+      filter.fade(frequency, ms)
     },
     send: (name, to, value, ms) => {
       const item = bus(name)
@@ -225,20 +231,32 @@ function device(ctx: AudioContext) {
             move(ctx, panner, position)
           }
           if (options.position) spatial(options.position)
-          const controls: Audio.Controls = {
-            gain: fader(ctx, gain.gain),
-            pan: value => { pan.pan.value = value },
-            spatial
+          /** What a sound and a stream have in common once there is a source. */
+          const controls = (source: AudioNode): Omit<Audio.Controls, "rate"> => {
+            nodes.push(source)
+            source.connect(gain)
+            let filter: Faded<BiquadFilterNode> | undefined
+            const muffle = (frequency: number, ms: number) => {
+              if (!filter) {
+                filter = lowpass(ctx)
+                nodes.push(filter.node)
+                filter.node.connect(gain)
+                source.disconnect()
+                source.connect(filter.node)
+              }
+              filter.fade(frequency, ms)
+            }
+            if (options.lowpass !== undefined) muffle(options.lowpass, 0)
+            return { gain: fader(ctx, gain.gain), lowpass: muffle, pan: value => { pan.pan.value = value }, spatial }
           }
           if (buffer) {
             const source = sample = ctx.createBufferSource()
-            nodes.push(source)
             source.buffer = buffer
             source.loop = options.loop
             source.playbackRate.value = options.rate
-            source.connect(gain)
             return {
-              ...controls,
+              ...controls(source),
+              rate: fader(ctx, source.playbackRate, "exponential"),
               start: (ended, at) => Effect.try({
                 try: () => {
                   source.onended = ended
@@ -255,11 +273,10 @@ function device(ctx: AudioContext) {
           audio.loop = options.loop
           audio.playbackRate = options.rate
           audio.src = media.url
-          const source = ctx.createMediaElementSource(audio)
-          nodes.push(source)
-          source.connect(gain)
           return {
-            ...controls,
+            ...controls(ctx.createMediaElementSource(audio)),
+            // An element cannot glide, and browsers refuse speeds beyond these.
+            rate: value => { audio.playbackRate = Math.min(16, Math.max(1 / 16, value)) },
             start: ended => Effect.tryPromise({
               try: async () => {
                 audio.onended = ended

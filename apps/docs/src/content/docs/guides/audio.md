@@ -81,7 +81,7 @@ export const raceMusic = Effect.gen(function*() {
 })
 ```
 
-Each part takes a clip and the options of `Audio.play`. The voices come back in the same order and are independent from then on. Loops stay in step while they have the same length and `rate`, also after the device was suspended. Streams have no exact start, so `playTogether` takes clips only.
+Each part takes a clip and the options of `Audio.play`. The voices come back in the same order and are independent from then on. Loops stay in step while they have the same length and `rate`, also after the device was suspended. `voice.rate` takes a loop out of step. Streams have no exact start, so `playTogether` takes clips only.
 
 All sounds of a group start, or none does:
 
@@ -97,6 +97,7 @@ All sounds of a group start, or none does:
 | --- | --- |
 | `yield* Audio.play(clip, { loop: true, gain: 0.5 })` | Return a voice holding an asset lease. It plays until its scope closes. |
 | `yield* Audio.stream(url, { bus: "music" })` | Stream a long track through a media element. Cross-origin servers must allow the request. |
+| `voice.rate(value, ms)`, `voice.lowpass(hertz, ms)` | Glide the speed or a low-pass filter of one voice. See [Change a sound while it plays](#change-a-sound-while-it-plays). |
 | `voice.fade(gain, ms)`, `voice.pan(value)`, `voice.spatial({ x, y, z })` | Schedule gain changes, pan from −1 to 1 or move a source. `Audio.listener` sets the listener position. |
 | `voice.stop`, `voice.awaitEnd` | Stop early or wait for cleanup. End reasons include natural completion, voice stealing and scope release. |
 | `Audio.bus("effects").mute(true)`, `Audio.snapshot({ music: 0.4, effects: 1 }, 250)` | Route named buses through `master` and change levels. Gains are linear. Fade durations are milliseconds. |
@@ -110,6 +111,31 @@ The mixer defaults to 32 voices. `maxPending` separately bounds downloads and de
 Serve the two audio files at the paths in `Asset.sound`. Start the page with `Effect.runFork(play(element))` and press Space to boost. Interrupt the fiber to remove the view and release the device.
 
 For a headless run, provide `Audio.silent({ trace })` in place of the Web Audio layer. It simulates short clips with the Effect clock and leaves loops running until stopped.
+
+## Change a sound while it plays
+
+An engine rises with its speed and the wind opens up. Start one loop and move its gain, speed and filter:
+
+```ts
+export const wind = Effect.gen(function*() {
+  const voice = yield* Audio.play(Asset.sound("/wind.ogg"), { loop: true, gain: 0, rate: 0.8, lowpass: 400 })
+  /** `speed` goes from 0 to 1. */
+  return (speed: number) => Effect.all([
+    voice.fade(speed, 100),
+    voice.rate(0.8 + 0.5 * speed, 100),
+    voice.lowpass(400 * 20 ** speed, 100)
+  ], { discard: true })
+})
+```
+
+Every change starts from the current value, so you can call it for every frame. With about 100 ms the sound follows without steps.
+
+- `voice.rate` changes speed and pitch together. 2 is an octave higher and twice as fast. A stream changes at once and keeps its pitch, and its speed stays between 1/16 and 16.
+- `voice.lowpass` takes a cutoff in hertz. A voice has no filter until the first call or the option `lowpass`, and 20000 lets everything through. Use the option when a sound starts muffled, because a call after `play` comes a moment too late.
+
+To muffle many sounds at once, use the filter of their bus.
+
+`Audio.silent({ trace })` reports these calls as `Rate` and `Filter` events. A one-shot ends sooner or later when its speed changes.
 
 ## Put effects on a bus
 

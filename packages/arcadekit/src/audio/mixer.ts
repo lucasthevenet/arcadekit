@@ -32,6 +32,9 @@ function number(value: number, name: string, min = 0, max = Infinity) {
   return value
 }
 
+const speed = (value: number) => number(value, "rate", Number.MIN_VALUE)
+const cutoff = (value: number) => number(value, "frequency", 10)
+
 function point(p: Position) {
   if (![p.x, p.y, p.z ?? 0].every(Number.isFinite)) throw new RangeError("Invalid audio position")
   return Object.freeze({ x: p.x, y: p.y, z: p.z ?? 0 })
@@ -97,7 +100,7 @@ export function make(driver: Driver, settings: Settings = {}): Effect.Effect<Ser
       return item
     }
     function lowpass(item: Bus, frequency: number, ms: number) {
-      number(frequency, "frequency", 10)
+      cutoff(frequency)
       number(ms, "duration")
       if (!closed) driver.lowpass(item.name, frequency, ms)
     }
@@ -150,7 +153,8 @@ export function make(driver: Driver, settings: Settings = {}): Effect.Effect<Ser
         id: ++nextId, bus: bus(options.bus ?? "effects").name, loop: options.loop ?? false,
         priority: number(options.priority ?? 0, "priority", -Infinity),
         gain: number(options.gain ?? 1, "gain"), pan: number(options.pan ?? 0, "pan", -1, 1),
-        rate: number(options.rate ?? 1, "rate", Number.MIN_VALUE),
+        rate: speed(options.rate ?? 1),
+        ...(options.lowpass !== undefined && { lowpass: cutoff(options.lowpass) }),
         ...(options.position && { position: point(options.position) })
       })
     }
@@ -187,6 +191,8 @@ export function make(driver: Driver, settings: Settings = {}): Effect.Effect<Ser
         const voice: Voice = {
           id, bus: config.bus, awaitEnd: Deferred.await(done), stop: finish("stopped"),
           fade: (gain, ms) => Effect.sync(() => channel?.gain(number(gain, "gain"), number(ms, "duration"))),
+          rate: (rate, ms) => Effect.sync(() => channel?.rate(speed(rate), number(ms, "duration"))),
+          lowpass: (hertz, ms) => Effect.sync(() => channel?.lowpass(cutoff(hertz), number(ms, "duration"))),
           pan: pan => Effect.sync(() => channel?.pan(number(pan, "pan", -1, 1))),
           spatial: position => Effect.sync(() => channel?.spatial(point(position)))
         }

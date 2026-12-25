@@ -154,7 +154,7 @@ it.live("a device that refuses one start releases the sounds it already took", (
     channel: media => Effect.as(
       Effect.addFinalizer(() => Effect.sync(() => { log.push(`release ${media.url}`) })),
       {
-        gain() {}, spatial() {}, pan() {},
+        gain() {}, rate() {}, lowpass() {}, spatial() {}, pan() {},
         start: (_, at) => Effect.suspend(() => {
           log.push(`start ${media.url} at ${at}`)
           return media.url === "fight" ? Effect.fail(new Audio.AudioError({ reason: "play" })) : Effect.void

@@ -1,4 +1,5 @@
 import * as Clock from "effect/Clock"
+import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import {
   AudioError, type Driver, type Playback, type Position, type ResolvedEffects, type Settings, type State
@@ -11,6 +12,8 @@ export type Trace =
   | { readonly _tag: "Release"; readonly id: number }
   | { readonly _tag: "Bus"; readonly bus: string; readonly gain: number; readonly ms: number }
   | { readonly _tag: "Fade"; readonly id: number; readonly gain: number; readonly ms: number }
+  | { readonly _tag: "Rate"; readonly id: number; readonly rate: number; readonly ms: number }
+  | { readonly _tag: "Filter"; readonly id: number; readonly frequency: number; readonly ms: number }
   | { readonly _tag: "Pan"; readonly id: number; readonly pan: number }
   | { readonly _tag: "Position"; readonly id: number; readonly position: Position }
   | { readonly _tag: "Listener"; readonly position: Position }
@@ -50,15 +53,37 @@ export function makeSilent(settings: SilentSettings = {}) {
       prepare: () => Effect.void,
       channel: (media, options) => {
         const { id } = options
+        let { rate } = options
+        let changed = Deferred.makeUnsafe<void>()
+        /** Plays to the end of a one-shot. A new rate counts at once here, also when a device would glide there. */
+        const last = Effect.gen(function*() {
+          let left = durationMs
+          while (true) {
+            const [since, pace] = [clock.currentTimeMillisUnsafe(), rate]
+            const over = yield* Effect.raceFirst(
+              Effect.as(Effect.sleep(left / pace), true), Effect.as(Deferred.await(changed), false)
+            )
+            if (over) return
+            left = Math.max(0, left - (clock.currentTimeMillisUnsafe() - since) * pace)
+          }
+        })
         return Effect.succeed({
           gain: (gain, ms) => trace?.({ _tag: "Fade", id, gain, ms }),
+          rate: (value, ms) => {
+            trace?.({ _tag: "Rate", id, rate: value, ms })
+            rate = value
+            const waiting = changed
+            changed = Deferred.makeUnsafe()
+            Deferred.doneUnsafe(waiting, Effect.void)
+          },
+          lowpass: (frequency, ms) => trace?.({ _tag: "Filter", id, frequency, ms }),
           pan: pan => trace?.({ _tag: "Pan", id, pan }),
           spatial: position => trace?.({ _tag: "Position", id, position }),
           start: (ended, at) => Effect.gen(function*() {
             trace?.({ _tag: "Play", url: media.url, options, ...(at !== undefined && { at }) })
             yield* Effect.addFinalizer(() => Effect.sync(() => trace?.({ _tag: "Release", id })))
             if (!options.loop) {
-              yield* Effect.forkScoped(Effect.andThen(Effect.sleep(durationMs / options.rate), Effect.sync(ended)))
+              yield* Effect.forkScoped(Effect.andThen(last, Effect.sync(ended)))
             }
           })
         })
