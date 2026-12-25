@@ -17,23 +17,28 @@ async function load() {
 /**
  * Run the 2D physics of a program with Rapier.
  *
- * Provide it once, where the program runs. It serves every world made with `Physics2D.define`, whatever its settings.
+ * Provide it once, where the program runs. It serves every game with a `Body2D` and every world made with
+ * `Physics2D.define`, whatever their settings.
  * The solver loads when the program starts and is freed when the program ends.
  *
  * @example
  * ```ts
  * import { Effect } from "effect"
- * import { Scene, Session } from "arcadekit"
- * import { World } from "arcadekit/ecs"
- * import { Physics2D } from "arcadekit/physics/2d"
+ * import { Node, Session } from "arcadekit"
+ * import { Body, Body2D, Shape } from "arcadekit/physics/2d"
  * import { Rapier2D } from "@arcadekit/rapier/2d"
  *
- * const Drop = Scene.simulation({ name: "Drop", world: World.define(Physics2D.define({ substeps: 2 })) })
- * const DropLogic = Drop.logic({ init: () => ({}) })
+ * class Ball extends Node.Service<Ball>()("Ball", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const body = yield* Body2D.make(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 0, y: 5 })
+ *     return { pose: body.pose.get }
+ *   })
+ * }) {}
  *
  * const program = Effect.gen(function*() {
- *   const game = yield* Session.run(Session.local(DropLogic))
- *   yield* game.tick()
+ *   const session = yield* Session.run(Session.local(Node.simulation(Ball)))
+ *   yield* session.tick()
+ *   return yield* session.read(ball => ball.pose)
  * })
  * export const run = program.pipe(Effect.provide(Rapier2D.layer))
  * ```

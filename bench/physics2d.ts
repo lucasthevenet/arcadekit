@@ -4,8 +4,8 @@
  *
  * Run with `node bench/run-physics2d.ts`.
  */
-import { Effect, Schema } from "effect"
-import { Scene, Session } from "arcadekit"
+import { Effect } from "effect"
+import { Node, Session } from "arcadekit"
 import { Phase, Query, System, World } from "arcadekit/ecs"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
@@ -25,22 +25,21 @@ const push = System.define("Push", {
 
 const physics = Physics2D.define()
 const world = World.define({ ...physics, systems: [push, ...physics.systems] })
-const Stack = Scene.simulation({ name: "Stack", model: Schema.Struct({}), world })
-const StackLogic = Stack.logic({
-  init({ world }) {
+class Stack extends Node.Service<Stack>()("Stack", {
+  make: () => Effect.map(World.add("World", world, world => {
     const floor = Body.fixed({ shape: Shape.box(200, 1) })
     const ball = Body.dynamic({ shape: Shape.circle(0.4), restitution: 0.15, canSleep: false })
     world.spawn(Body.prefab, Body.at(floor, { x: 0, y: -0.5 }))
     for (let i = 0; i < 128; i++) {
       world.spawn(Body.prefab, Body.at(ball, { x: (i % 16) - 8, y: 0.75 + Math.floor(i / 16) * 0.9 }))
     }
-    return {}
-  }
-})
+  }), held => held.view)
+}) {}
+const Game = Node.simulation(Stack)
 
 export const benchmark = Effect.gen(function*() {
   const open = (checkpoint?: string) =>
-    Session.run(Session.local(StackLogic, { seats: 1 }), checkpoint === undefined ? {} : { checkpoint })
+    Session.run(Session.local(Game), checkpoint === undefined ? {} : { checkpoint })
 
   const game = yield* open()
   for (let i = 0; i < 90; i++) yield* game.tick()
@@ -51,9 +50,9 @@ export const benchmark = Effect.gen(function*() {
     const start = performance.now()
     yield* game.tick()
     times.push(performance.now() - start)
-    contacts += game.world(Stack)!.resource(physics.frame).contacts.length
+    contacts += game.read(view => view).resource(physics.frame).contacts.length
   }
-  if (!contacts || game.world(Stack)!.size !== 129) throw new Error("Expected 128 balls and contacts")
+  if (!contacts || game.read(view => view).size !== 129) throw new Error("Expected 128 balls and contacts")
   const checkpoint = game.checkpoint()
   const restored = yield* open(save)
   while (restored.state.tick < game.state.tick) yield* restored.tick()

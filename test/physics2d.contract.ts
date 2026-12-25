@@ -1,5 +1,5 @@
 import { Effect, type Layer, Schema, type Scope } from "effect"
-import { Scene, Session } from "arcadekit"
+import { Node, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Entity, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 import { Body, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
@@ -18,7 +18,7 @@ void running
 const infallible: Layer.Layer<Physics2D.Engine> = Rapier2D.layer
 // @ts-expect-error the options belong to the definition
 Rapier2D.layer({ substeps: 2 })
-// @ts-expect-error a scene never names the solver
+// @ts-expect-error a game never names the solver
 Rapier2D.define({ substeps: 2 })
 const orb = Body.dynamic({ shape: Shape.circle(0.5), groups: Groups.make(1, 2) })
 const prefab = Prefab.make("Orb", Body.parts)
@@ -60,43 +60,54 @@ System.define("Steer", { query: steer, phase: Phase.motion, read: { last: physic
   $.resources.last = frame
 })
 
-// A scene needs the solver because its world has physics. Nobody writes that down, and nothing else changes.
+// A node needs the solver because its world has physics. Nobody writes that down, and nothing else changes.
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
 type Runs<R> = Effect.Effect<unknown, unknown, R>
+/** What a story of a game asks for, which is what the game asks for. */
+type Asks<T extends Runs<any>> = Effect.Services<T>
 const Mine = Resource.make("Mine", Schema.Int, () => 0)
-const Drop = Scene.simulation({ name: "Drop", world: level })
-const DropLogic = Drop.logic({ step: $ => $.write(world => void world.size) })
-const solver: Equal<Scene.ServicesOf<typeof DropLogic>, Physics2D.Engine> = true
-const extended = Scene.simulation({
-  name: "Extended", world: World.define({ ...physics, resources: [...physics.resources, Mine] })
-}).logic({})
-const still: Equal<Scene.ServicesOf<typeof extended>, Physics2D.Engine> = true
+class Drop extends Node.Service<Drop>()("Drop", {
+  make: Effect.fnUntraced(function*() {
+    const held = yield* World.add("World", level)
+    yield* Node.process(held.change(world => void world.size))
+  })
+}) {}
+const DropGame = Node.simulation(Drop)
+const dropped = Story.simulate(DropGame)
+const solver: Equal<Asks<typeof dropped>, Physics2D.Engine> = true
+const extended = Story.simulate(Node.simulation(Node.Service<{ readonly Extended: true }>()("Extended", {
+  make: () => Effect.asVoid(World.add("World", World.define({ ...physics, resources: [...physics.resources, Mine] })))
+})))
+const still: Equal<Asks<typeof extended>, Physics2D.Engine> = true
 const build = Plugin.assemble([Plugin.define({ id: "physics", version: 1, ...physics })])
-const plugged = Scene.simulation({ name: "Plugged", world: build.world }).logic({})
-const kept: Equal<Scene.ServicesOf<typeof plugged>, Physics2D.Engine> = true
-const Above = Scene.simulation({ name: "Above" })
-const AboveLogic = Above.logic({ children: () => ({ drop: Scene.child(DropLogic) }) })
-const inherited: Equal<Scene.ServicesOf<typeof AboveLogic>, Physics2D.Engine> = true
-const PlainLogic = Scene.simulation({
-  name: "Plain", world: World.define({ components: [Body.Pose], resources: [Mine] })
-}).logic({})
-const none: Equal<Scene.RequirementsOf<typeof PlainLogic>, never> = true
-// Code that knows nothing of a logic is not asked for its solver.
-const unknown: Equal<Scene.ServicesOf<Scene.AnyLogic>, never> = true
-void [solver, still, kept, inherited, none, unknown]
+const plugged = Story.simulate(Node.simulation(Node.Service<{ readonly Plugged: true }>()("Plugged", {
+  make: () => Effect.asVoid(World.add("World", build.world))
+})))
+const kept: Equal<Asks<typeof plugged>, Physics2D.Engine> = true
+const above = Story.simulate(Node.simulation(Node.Service<{ readonly Above: true }>()("Above", {
+  make: () => Effect.asVoid(Drop.add("Drop"))
+})))
+const inherited: Equal<Asks<typeof above>, Physics2D.Engine> = true
+class Plain extends Node.Service<Plain>()("Plain", {
+  make: () => Effect.asVoid(World.add("World", World.define({ components: [Body.Pose], resources: [Mine] })))
+}) {}
+const PlainGame = Node.simulation(Plain)
+const plain = Story.simulate(PlainGame)
+const none: Equal<Asks<typeof plain>, never> = true
+void [solver, still, kept, inherited, none]
 
-const DropView = Canvas.scene(DropLogic).make({ size: [1, 1], view: () => [] })
-const page = Browser.run(Browser.game(DropView), document.body)
+const DropView = Browser.game(DropGame, Canvas.node(Drop, { size: [1, 1] }, () => []))
+const page = Browser.run(DropView, document.body)
 void (page satisfies Runs<Physics2D.Engine | Scope.Scope>)
 // @ts-expect-error the page is never given a solver
 void (page satisfies Runs<Scope.Scope>)
-// @ts-expect-error nor is a tree the caller ticks
-void (Browser.attach(Browser.game(DropView), document.body) satisfies Runs<Scope.Scope>)
+// @ts-expect-error nor is a page the caller ticks
+void (Browser.attach(DropView, document.body) satisfies Runs<Scope.Scope>)
 // @ts-expect-error nor is a headless one
-void (Story.run(Browser.game(DropView)) satisfies Runs<Scope.Scope>)
-void (Story.run(Browser.game(DropView)) satisfies Runs<Physics2D.Engine | Scope.Scope>)
+void (Story.run(DropView) satisfies Runs<Scope.Scope>)
+void (Story.run(DropView) satisfies Runs<Physics2D.Engine | Scope.Scope>)
 
-const session = Session.run(Session.local(DropLogic))
+const session = Session.run(Session.local(DropGame))
 void (session satisfies Runs<Physics2D.Engine>)
 // @ts-expect-error a session ticks its physics
 Effect.runSync(session)
@@ -105,40 +116,30 @@ declare const open: Effect.Success<typeof session>
 void (open.tick() satisfies Runs<never>)
 void (open.confirm(1) satisfies Runs<never>)
 // A headless run opens no room, so it needs no transport.
-void (Session.run(Session.online(DropLogic, { room: "drop" })) satisfies Runs<Physics2D.Engine>)
-void (Session.run(Session.online(PlainLogic, { room: "plain" })) satisfies Runs<never>)
-void (Session.run(Session.local(PlainLogic)) satisfies Runs<never>)
+void (Session.run(Session.online(DropGame, { room: "drop" })) satisfies Runs<Physics2D.Engine>)
+void (Session.run(Session.online(PlainGame, { room: "plain" })) satisfies Runs<never>)
+void (Session.run(Session.local(PlainGame)) satisfies Runs<never>)
 
 declare const link: Transport.Connection
 declare const tape: Replay.Recording
 const wire = { match: "drop", signature: "drop/1" }
 // @ts-expect-error a host runs the match
-void (SessionHost.host(Session.online(DropLogic, { room: "drop" }), wire) satisfies Runs<Scope.Scope>)
-void (SessionHost.host(Session.online(PlainLogic, { room: "plain" }), wire) satisfies Runs<Scope.Scope>)
+void (SessionHost.host(Session.online(DropGame, { room: "drop" }), wire) satisfies Runs<Scope.Scope>)
+void (SessionHost.host(Session.online(PlainGame, { room: "plain" }), wire) satisfies Runs<Scope.Scope>)
 // @ts-expect-error and a client predicts it
-void (SessionHost.join(DropLogic, link, { ...wire, player: "0" }) satisfies Runs<Scope.Scope>)
-void (SessionHost.join(PlainLogic, link, { ...wire, player: "0" }) satisfies Runs<Scope.Scope>)
+void (SessionHost.join(DropGame, link, { ...wire, player: "0" }) satisfies Runs<Scope.Scope>)
+void (SessionHost.join(PlainGame, link, { ...wire, player: "0" }) satisfies Runs<Scope.Scope>)
 // @ts-expect-error a replay steps the solver again
-Effect.runSync(Replay.run(DropLogic, tape))
+Effect.runSync(Replay.run(DropGame, tape))
 // @ts-expect-error and so does a check of one
-Effect.runSync(Replay.verify(DropLogic, tape))
-void (Replay.verify(PlainLogic, tape) satisfies Runs<never>)
+Effect.runSync(Replay.verify(DropGame, tape))
+void (Replay.verify(PlainGame, tape) satisfies Runs<never>)
 
 // @ts-expect-error a story runs the same simulation
-Effect.runSync(Story.simulate(DropLogic))
-// @ts-expect-error with stubs too
-Effect.runSync(Story.scene(DropLogic, { stubs: [] }))
+Effect.runSync(Story.simulate(DropGame))
 // @ts-expect-error and a property runs it many times
-Effect.runSync(Property.check(DropLogic))
+Effect.runSync(Property.check(DropGame))
 // @ts-expect-error or once
-Effect.runSync(Property.run(DropLogic, { seed: 1, roster: [], ticks: [] }))
-Effect.runSync(Story.simulate(PlainLogic))
-Effect.runSync(Story.scene(PlainLogic, { stubs: [] }))
-Effect.runSync(Property.check(PlainLogic))
-const Missing = Scene.simulation({ name: "Missing", shares: () => 1 })
-const Lost = Scene.simulation({ name: "Lost", world: level }).logic({ uses: [Missing] })
-// @ts-expect-error a scene out of scope is still refused
-Story.simulate(Lost)
-// @ts-expect-error before it becomes a session too
-Session.local(Lost)
-void (Story.scene(Lost, { stubs: [Story.stub(Missing, 1)] }) satisfies Runs<Physics2D.Engine>)
+Effect.runSync(Property.run(DropGame, { seed: 1, roster: [], ticks: [] }))
+Effect.runSync(Story.simulate(PlainGame))
+Effect.runSync(Property.check(PlainGame))

@@ -17,6 +17,7 @@ import { Mount, type View as UiView } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Asset, type Manifest } from "../../assets/index.js"
 import type { Adapter, Content, PanelSize, Size } from "../../browser/Renderer.js"
+import type { View as Shared } from "../../replication/model.js"
 import { fill } from "../canvas.js"
 import { Unavailable } from "../errors.js"
 import { hash } from "../kernel/records.js"
@@ -149,8 +150,8 @@ export interface Between<Shape> {
     ): A | undefined
   }
 }
-export type ModelOf<M> = M extends Match<infer S> ? S["model"]
-  : M extends Watched<infer S, infer V, infer O> ? { readonly shared: S; readonly entities: readonly { readonly id: string; readonly value: V }[]; readonly owner: O | undefined }
+/** What a session shows: the model of a game this machine runs, or the newest view of one it does not. */
+export type ModelOf<M> = M extends Match<infer S> ? S["model"] : M extends Watched<infer S, infer V, infer O> ? Shared<S, V, O>
   : never
 
 /** What the view of one node is given: the renderer's vocabulary, and where this node is. */
@@ -438,40 +439,39 @@ const Paint = Mount.make(
 /** What a surface mounts with: the beat, and the node in it. */
 type Shows = Pick<typeof Props.Type, "frame" | "spot">
 
-type Loaded<M extends Manifest.Entries | undefined> = M extends Manifest.Entries ? { readonly assets: Asset.Values<M> } : unknown
-type Loads<M extends Manifest.Entries | undefined> = M extends Manifest.Entries ? Asset.Store : never
+/** What a view may ask for beside the node it draws. */
+export interface ViewOptions {
+  /**
+   * Give the view a surface of its own, of this size in logical units. `"fill"` follows the element instead: the canvas
+   * takes the room around it, or the size the page's CSS gives it, and `h.size` is that size now, in CSS pixels. Without
+   * a size the view is drawn on the surface of another one, with `h.nodes`.
+   */
+  readonly size?: PanelSize
+  /** Milliseconds to blend what the bottom layer was over what it is now, when another node draws it. */
+  readonly crossfadeMs?: number
+  /** What the view needs loaded. `h.assets` holds each value by its name, and nothing is drawn before they are there. */
+  readonly assets?: Manifest.Entries
+}
+type Only<O> = { readonly [K in Exclude<keyof O, keyof ViewOptions>]: never }
+type Sized = { readonly size: PanelSize }
+type Loading<M extends Manifest.Entries> = { readonly assets: M }
+/** What a view with these options is given. */
+type HelperOf<H, N, P, Shape, O> = (O extends Sized ? SurfaceHelper<H, N, P, Shape> : NodeHelper<H, P, Shape>)
+  & (O extends Loading<infer M> ? { readonly assets: Asset.Values<M> } : unknown)
+type Loads<O> = O extends Loading<infer _> ? Asset.Store : never
 type ItemOf<A> = A extends Effect.Effect<infer B, any, any> ? ItemOf<B> : A extends readonly (infer T)[] ? T : A
 type Drawing_<N, R> = Content<N> | Effect.Effect<Content<N>, never, R>
 
 /** Say how one class of nodes looks to this renderer. */
 export interface Painter<H, N, P> {
-  /** A view with a surface of its own. */
-  <const T extends Drawable, const A extends Drawing_<N, Asked>, const M extends Manifest.Entries | undefined = undefined>(
-    type: T, options: {
-      /**
-       * The size of the surface, in logical units. `"fill"` follows the element instead: the canvas takes the room around
-       * it, or the size the page's CSS gives it, and `h.size` is that size now, in CSS pixels.
-       */
-      readonly size: PanelSize
-      /** Milliseconds to blend what the bottom layer was over what it is now, when another node draws it. */
-      readonly crossfadeMs?: number
-      /** What the view needs loaded. `h.assets` holds each value by its name, and nothing is drawn before they are there. */
-      readonly assets?: M
-      /** It runs once per displayed frame, and once more in a frame that resizes the surface. */
-      readonly view: (h: SurfaceHelper<H, N, P, Offered<T>> & Loaded<M>, node: Offered<T>) => A
-    }
-  ): SurfaceView<H, N, Loads<M> | NeedsOf<ItemOf<A>>> & Showing<T>
   /** A view of one node on the surface of another view, which draws it with `h.nodes`. */
-  <const T extends Drawable, const M extends Manifest.Entries>(
-    type: T, options: {
-      readonly size?: never
-      readonly assets: M
-      readonly view: (h: NodeHelper<H, P, Offered<T>> & Loaded<M>, node: Offered<T>) => Drawing_<N, Asked>
-    }
-  ): NodeView<H, N, Asset.Store>
   <const T extends Drawable>(
     type: T, view: (h: NodeHelper<H, P, Offered<T>>, node: Offered<T>) => Drawing_<N, Asked>
   ): NodeView<H, N>
+  /** A view with a surface of its own, or with assets. It runs once per displayed frame, and once more when it is resized. */
+  <const T extends Drawable, const O extends ViewOptions, const A extends Drawing_<N, Asked>>(
+    type: T, options: O & Only<O>, view: (h: HelperOf<H, N, P, Offered<T>, O>, node: Offered<T>) => A
+  ): O extends Sized ? SurfaceView<H, N, Loads<O> | NeedsOf<ItemOf<A>>> & Showing<T> : NodeView<H, N, Loads<O>>
 }
 
 /** Tickets handed to the views that declare assets, so each one's leases are its own. */
@@ -479,13 +479,9 @@ let tickets = 0
 
 /** Build the view constructor of one renderer. Only the drawing vocabulary and the device differ between two of them. */
 export function painter<H, N, F, P = never>(adapter: Adapter<H, N, F, P>): Painter<H, N, P> {
-  return ((type: Drawable, given: NodeView<H, N>["view"] | {
-    readonly size?: PanelSize
-    readonly crossfadeMs?: number
-    readonly assets?: Manifest.Entries
-    readonly view: NodeView<H, N>["view"]
-  }) => {
-    const { size, crossfadeMs = 0, assets: manifest, view } = typeof given === "function" ? { view: given } : given
+  type View = NodeView<H, N>["view"]
+  return ((type: Drawable, ...given: [view: View] | [options: ViewOptions, view: View]) => {
+    const [{ size, crossfadeMs = 0, assets: manifest }, view] = given.length === 1 ? [{} as ViewOptions, given[0]] : given
     if (size && size !== "fill" && (size.length !== 2 || !size.every(n => Number.isSafeInteger(n) && n > 0))) {
       throw new RangeError("Invalid surface size")
     }

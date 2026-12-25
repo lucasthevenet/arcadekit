@@ -19,7 +19,7 @@ export const AppScene = Node.implement(App, {
   make: Effect.fnUntraced(function*() {
     const title = yield* Node.group("Title", Title)
     const race = yield* Node.group("Race", RaceScreen)
-    const clear = Effect.andThen(title.free(() => true), race.free(() => true))
+    const clear = Effect.andThen(title.free(), race.free())
     yield* title.spawn({ winner: null })
     yield* Node.connect(Node.pressed(System.Screenshot), () => Node.fork(Desktop.use(desktop => desktop.screenshot)))
     const quitting = yield* Node.signal()

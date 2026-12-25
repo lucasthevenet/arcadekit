@@ -88,8 +88,7 @@ export function createWorld() {
 
   const rival = renderer.node(
     Rival,
-    (h, { slot }) =>
-    Effect.gen(function* () {
+    Effect.fnUntraced(function* (h, { slot }) {
       const at = h.between(rival => rival.craft, between)
       const ahead = h.lerp(() => Effect.flatMap(Race, race => Effect.map(race.pilot, pilot => at.distance - pilot.distance)))
       const delta = ((ahead % length) + length) % length
@@ -99,48 +98,43 @@ export function createWorld() {
   )
   const pilot = renderer.node(
     Pilot,
-    (h) =>
-    Effect.gen(function* () {
+    Effect.fnUntraced(function* (h) {
       const at = h.between(pilot => pilot.flight, between)
       return craft(h, 0, yield* seconds, at, h.lerp(pilot => Effect.map(pilot.flight, now => now.lean)))
     })
   )
 
-  const view = renderer.node(Race, {
-    size: [1440, 810],
-    view: (h, race) =>
-    Effect.gen(function* () {
-      const { hit } = yield* race.pilot
-      const { distance, x, speed } = h.between(race => race.pilot, between)
-      const time = (yield* race.clock) / 60
-      const f = frame(distance)
-      const boost = Math.max(0, (speed - cruiseSpeed) / (boostSpeed - cruiseSpeed))
-      const shake = hit / impactTicks
-      const eye = f
-        .at(0.84 * x + shake * 0.16 * Math.sin(time * 121), 4.55 + shake * 0.18 * Math.cos(time * 85))
-        .addScaledVector(f.forward, -10.4)
-      const target = frame(distance + 21).at(0.75 * x, 0.75)
-      const camera = new T.Quaternion().setFromRotationMatrix(new T.Matrix4().lookAt(eye, target, f.up))
-      return [
-        h.camera("chase", {
-          position: eye.toArray(),
-          quaternion: camera.toArray(),
-          far: 1750,
-          fov: 57 + speed * 0.045 + boost * 7 + (window.innerWidth < window.innerHeight ? 22 : 0)
-        }),
-        h.ambientLight("fill", { color: 0xd7e6ff, intensity: 1.6 }),
-        h.directionalLight("sun", { position: [-45, 60, 25], color: 0xffedd7, intensity: 2.4 }),
-        h.mesh("sky", horizon.geometry, horizon.material, { position: eye.toArray() }),
-        ...staticParts.map((part, i) => h.mesh("part" + i, part.geometry, part.material)),
-        ...batches.map(({ geometry, material, matrices }, i) =>
-          h.instances("batch" + i, geometry, material, matrices.length, (matrix, j) => matrix.copy(matrices[j]!))
-        ),
-        ...h.nodes(rival),
-        particles.draw(h, f, x, hit, boost, distance),
-        ...h.nodes(pilot)
-      ]
-    })
-  })
+  const view = renderer.node(Race, { size: [1440, 810] }, Effect.fnUntraced(function* (h, race) {
+    const { hit } = yield* race.pilot
+    const { distance, x, speed } = h.between(race => race.pilot, between)
+    const time = (yield* race.clock) / 60
+    const f = frame(distance)
+    const boost = Math.max(0, (speed - cruiseSpeed) / (boostSpeed - cruiseSpeed))
+    const shake = hit / impactTicks
+    const eye = f
+      .at(0.84 * x + shake * 0.16 * Math.sin(time * 121), 4.55 + shake * 0.18 * Math.cos(time * 85))
+      .addScaledVector(f.forward, -10.4)
+    const target = frame(distance + 21).at(0.75 * x, 0.75)
+    const camera = new T.Quaternion().setFromRotationMatrix(new T.Matrix4().lookAt(eye, target, f.up))
+    return [
+      h.camera("chase", {
+        position: eye.toArray(),
+        quaternion: camera.toArray(),
+        far: 1750,
+        fov: 57 + speed * 0.045 + boost * 7 + (window.innerWidth < window.innerHeight ? 22 : 0)
+      }),
+      h.ambientLight("fill", { color: 0xd7e6ff, intensity: 1.6 }),
+      h.directionalLight("sun", { position: [-45, 60, 25], color: 0xffedd7, intensity: 2.4 }),
+      h.mesh("sky", horizon.geometry, horizon.material, { position: eye.toArray() }),
+      ...staticParts.map((part, i) => h.mesh("part" + i, part.geometry, part.material)),
+      ...batches.map(({ geometry, material, matrices }, i) =>
+        h.instances("batch" + i, geometry, material, matrices.length, (matrix, j) => matrix.copy(matrices[j]!))
+      ),
+      ...h.nodes(rival),
+      particles.draw(h, f, x, hit, boost, distance),
+      ...h.nodes(pilot)
+    ]
+  }))
 
   function dispose() {
     particles.dispose()

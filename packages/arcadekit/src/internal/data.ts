@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect"
 const frozen = new WeakSet<object>()
 
 /**
- * Recursively freeze scene records and arrays in place and return the original value.
+ * Recursively freeze records and arrays in place and return the original value.
  * Shared references are preserved. Mutable containers such as maps, sets, dates
  * and typed arrays cause a `TypeError`.
  *
@@ -22,7 +22,7 @@ export function freeze<A>(value: A): A {
   if (value && typeof value === "object" && !frozen.has(value)) {
     if (value instanceof Map || value instanceof Set || value instanceof Date || ArrayBuffer.isView(value) ||
         value instanceof ArrayBuffer || value instanceof WeakMap || value instanceof WeakSet) {
-      throw new TypeError("Mutable containers do not belong in scene data")
+      throw new TypeError("Mutable containers do not belong in the state of a game")
     }
     Object.freeze(value)
     let branch = false

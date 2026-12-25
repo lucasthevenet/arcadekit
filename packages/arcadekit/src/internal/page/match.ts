@@ -5,6 +5,7 @@
  */
 import * as Cause from "effect/Cause"
 import type * as Context from "effect/Context"
+import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
@@ -103,6 +104,8 @@ export interface Held<E = never, R = never> {
   readonly steer: (frame: Frame, seat: number) => Frame
   /** One tick. It answers with what the page is to hear. */
   readonly advance: Effect.Effect<readonly Effect.Effect<void>[], TickFailed | E, Scope.Scope | R>
+  /** The player at this machine who speaks for it: the one a click in its view is of. */
+  readonly speaker: () => PlayerId
   /** What a view draws, or nothing while there is no game. */
   readonly shown: (past?: State) => Shown | undefined
 }
@@ -160,6 +163,8 @@ export function held<E, R>(
   let projected: ReturnType<Peer<unknown, unknown, unknown>["latest"]> | undefined
   /** Which station of this machine plays the member the room gave it. */
   let talks = 0
+  /** Done once the link has ended, which is what leaves the room. */
+  const over = Deferred.makeUnsafe<void>()
   let steer: Mapping | undefined
   let frozen = plan.frozen
   let before: Shown["before"]
@@ -175,8 +180,9 @@ export function held<E, R>(
     else latest = undefined
   }
 
-  /** The room keeps its answer, so nothing retries by itself. */
+  /** The room keeps its answer, so nothing retries by itself. It hears that this peer has gone. */
   function ended(status: "lost" | "desynced", reason: string) {
+    Deferred.doneUnsafe(over, Effect.void)
     link = { room: link.room, status, member: link.member, reason }
     running = undefined
     client = undefined
@@ -201,7 +207,7 @@ export function held<E, R>(
       talks = given.seat ?? 0
       link = { room, status: "live", member: given.member }
       look()
-      return yield* made.run
+      return yield* Effect.raceFirst(made.run, Deferred.await(over))
     }
     const given = yield* transport.join(room, asked(opened, stations.length))
     const joined = yield* joinMatch(game, given.connection, {
@@ -214,7 +220,7 @@ export function held<E, R>(
     talks = given.seat ?? 0
     link = { room, status: "live", member: given.member }
     look()
-    return yield* Effect.never
+    return yield* Deferred.await(over)
   })).pipe(Effect.catchCause(cause => Effect.sync(() => {
     if (Cause.hasInterruptsOnly(cause)) return
     const error = Cause.squash(cause)
@@ -247,11 +253,13 @@ export function held<E, R>(
     ended((error as { readonly _tag?: string } | null)?._tag === "Desync" ? "desynced" : "lost", String(error))
   }
 
+  // A shared match speaks for one station of this machine: the one that plays the member the room gave it.
+  const speaker = () => (stations[talks] ?? stations[0]!).player
+
   const advance: Held<E, R>["advance"] = Effect.gen(function*() {
     before = latest
     let facts: readonly Effect.Effect<void>[] = []
-    // A shared match speaks for one station of this machine: the one that plays the member the room gave it.
-    const own = () => match.given[(stations[talks] ?? stations[0]!).player] ?? neutral
+    const own = () => match.given[speaker()] ?? neutral
     if (peer) {
       projected = peer.latest()
       const sent = yield* Effect.exit(peer.send(own()))
@@ -295,7 +303,7 @@ export function held<E, R>(
       else (client ?? peer)?.freeze(frozen)
     },
     steer: (frame, seat) => steer ? steer["~arcadekit/Mapping"](frame, seat) : frame,
-    advance,
+    advance, speaker,
     shown(past) {
       if (!latest) return undefined
       const seats = seatsNow()

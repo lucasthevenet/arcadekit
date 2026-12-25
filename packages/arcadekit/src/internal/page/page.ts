@@ -102,7 +102,11 @@ export function page<E = never, R = never>(
         Effect.catchCause(cause => Cause.hasInterruptsOnly(cause) ? Effect.void
           : Effect.logError(`What ${pathOf(node)} started has failed`, cause))
       ))
-      const stop = () => void closing.push(Fiber.interrupt(fiber))
+      // It hears of its end at once, so it says nothing more. The next beat only waits until it has let go of everything.
+      const stop = () => {
+        fiber.interruptUnsafe()
+        closing.push(Fiber.await(fiber))
+      }
       node.undo.push(stop)
       fiber.addObserver(() => {
         const at = node.undo.indexOf(stop)
@@ -188,11 +192,11 @@ export function page<E = never, R = never>(
     get tick() { return tick },
     beat,
     raise({ source, node: id, doing }) {
-      const node = source === "" ? tree.byId.get(id) : matches.byPath.get(source)?.node
+      const match = matches.byPath.get(source), node = source === "" ? tree.byId.get(id) : match?.node
       if (!node || node.freed) return
       const { modal } = route(tree, last, tree.spent, globals)
       if (modal && !inside(node, modal)) return
-      if (!Effect.isEffect(doing)) return press(doing as Pressable)
+      if (!Effect.isEffect(doing)) return press(doing as Pressable, match?.speaker())
       if (source !== "") throw new TypeError("A view inside a session can press a button or make a choice, and nothing else")
       try {
         tree.now(within(node, () => doing as Effect.Effect<void>))

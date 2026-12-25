@@ -6,7 +6,7 @@ sidebar: { attrs: { data-interactive: "true", title: Includes an interactive exa
 
 import Movers from "../../../components/examples/Movers.astro"
 
-Keep scene-wide rules such as the score in the model. Give each moving entity its own components.
+Most things in a game are [nodes](/guides/nodes/). A player, a door or an enemy has a name, state of its own and a behavior of its own. An ECS world is for a crowd of things that are alike, such as snowballs or a swarm. Each entity in it is a row of numbers, and one system moves all of them. A game does not need a world until it has such a crowd.
 
 Every courier here has `Position`. Toggle `Velocity` and `Frozen` to see which couriers the motion system can update. The `Movers` query requires velocity and excludes frozen entities.
 
@@ -14,7 +14,7 @@ Every courier here has `Position`. Toggle `Velocity` and `Frozen` to see which c
 
 ```ts
 import { Effect } from "effect"
-import { Scene, Session } from "arcadekit"
+import { Node, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 
 const Position = Component.struct("Position", { x: Field.i32(), y: Field.i32() })
@@ -42,26 +42,36 @@ const Course = World.define({
   systems: [Drift]
 })
 
-const Demo = Scene.simulation({ name: "Demo", world: Course })
-const DemoLogic = Demo.logic({
-  init: $ => {
-    $.world.spawn(Courier, {
-      position: { x: 32, y: 18 }, velocity: { x: 1, y: 0 }
+class Road extends Node.Service<Road>()("Road", {
+  make: Effect.fnUntraced(function*() {
+    const couriers = yield* World.add("Couriers", Course, world => {
+      world.spawn(Courier, {
+        position: { x: 32, y: 18 }, velocity: { x: 1, y: 0 }
+      })
     })
-    return {}
-  }
-})
+    return { couriers: couriers.view }
+  })
+}) {}
 
 export const drift = Effect.gen(function*() {
-  const session = yield* Session.run(Session.local(DemoLogic))
-  const start = session.world(Demo)!
+  const session = yield* Session.run(Session.local(Node.simulation(Road)))
+  const start = session.read(road => road.couriers)
   yield* session.tick()
-  console.log(session.world(Demo)!.rows(Movers)[0]?.p.x) // 33
+  const now = session.read(road => road.couriers)
+  console.log(now.rows(Movers)[0]?.p.x) // 33
   console.log(start.rows(Movers)[0]?.p.x) // 32
 })
 ```
 
-`World.define` compiles a reusable plan. Each instance of the scene gets a world of its own. Only a simulation has one, and no other scene can read it. Put what a HUD needs, such as a count, in the model and [share](/guides/composition/#reach-another-scene) it. For isolated edits, `Course.initial(build)` and `Course.commands(previous, edit)` produce immutable snapshots without advancing the clock.
+`World.define` compiles a reusable plan. `World.add` puts a world under the node that is being made, and each node that adds one gets a world of its own. The function you pass spawns what is there at the start. For isolated edits, `Course.initial(build)` and `Course.commands(previous, edit)` produce immutable snapshots without advancing the clock.
+
+`World.add` returns what the node can do with its world. Other nodes and views see only what the node returns from `make`, such as a count or the whole `view`.
+
+| Member | Use |
+| --- | --- |
+| `view` | The entities and resources as they are when you ask. It is an Effect that gives a read-only world. |
+| `change(world => { ... })` | Spawn, despawn and edit from a handler of the node. The edit is synchronous and returns nothing. |
+| `heard(Message)` | A signal for each message of this kind that a system of this world sends. |
 
 ## Choosing data and access
 
@@ -77,30 +87,35 @@ Use `world.relate(child, Parent, owner)` and `world.unrelate(child, Parent, owne
 
 ## How a tick runs
 
-The phases are `input`, `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. The scene handles due timers, messages and input before the decisions systems, and runs `step` after the gameplay systems.
+The phases are `input`, `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. A world is a child of the node that adds it. On each tick the handlers of presses run first, then the timers that are due, then the `Node.process` of that node, and then all phases of its world.
 
-A system can tell its own scene something. List the message in the system's `sends` and in the scene's `accepts`, and call `send(message)`. Once the system returns, the scene handles what it sent, in order, before the next system runs. A system can also announce something to other scenes and policies. List that message in `emits` of both, and call `emit(message)`. A system that reads controls lists them in `actions`. It finds their values in `input`, and `seats` has one entry per member with that member's own.
+A system can tell its node something. List the message in `sends` and call `send(message)`. The node connects to `heard(Message)`. Once the system returns, the node hears what it sent, in order, before the next system runs. A system can also announce something to the page and to policies. List that message in `emits` of the system and of `Node.simulation`, and call `emit(message)`. A system that reads controls lists them in `actions`, and `Node.simulation` lists their group in `input`. The system finds their values in `input`, and `seats` has one entry per member with that member's own.
 
 - Inspect the compiled order with `Course.plan`. Registration order breaks ties. Order same-phase writers to the same component or resource explicitly with `System.before`, `System.after` or `System.group(A, B, C)`. What any query of a system writes counts, whether or not it matches an entity. Missing dependencies, cycles and ambiguous writes fail at definition time. Use `.pipe(System.every(3), System.when(({ tick }) => tick <= 60))` to limit a system's runs.
 - Numeric row writes and value replacements are visible at once, to the rest of the system and to the next one. Structural commands such as `spawn`, `attach`, `detach`, `despawn` and link edits become visible at the end of the phase. A spawn reserves its handle immediately. Set `commands: true` to enable these operations inside a system.
-- `init` receives a world it can write. Every other handler reads `$.world` and edits it with `$.write(world => { ... })`, which is part of the transition the handler returns. If a handler throws or an invariant fails, the previous tick stands.
+- What a node changes with `change` is visible at once. In a handler of `heard`, spawns and other structural edits wait for the end of the phase, as those of a system do. If a system or a handler throws, the previous tick stands.
 
 ## Visit several queries in one system
 
 A rule between two kinds of entities needs both at once. Name a query for each in `queries`. Here a snowball wears down the first wall it hits, then the system removes it. Two balls that hit the same wall in one tick both count, because the second finds the strength that the first left.
 
 ```ts
+import { Message } from "arcadekit"
+
 const Strength = Component.struct("Strength", { left: Field.u8() })
 const Balls = Query.make({ read: { at: Position }, with: [Velocity] })
 const Walls = Query.make({
   read: { at: Position }, write: { strength: Strength }
 })
 
+class Hit extends Message.make("Hit") {}
+
 const Splat = System.define("Splat", {
   phase: Phase.contacts,
   queries: { balls: Balls, walls: Walls },
-  commands: true
-}).make(({ queries, despawn }) => {
+  commands: true,
+  sends: [Hit]
+}).make(({ queries, despawn, send }) => {
   queries.balls.forEach(ball => {
     let spent = false
     queries.walls.forEach(({ at, strength }) => {
@@ -108,7 +123,9 @@ const Splat = System.define("Splat", {
       strength.left--
       spent = true
     })
-    if (spent) despawn(ball.entity)
+    if (!spent) return
+    despawn(ball.entity)
+    send(new Hit())
   })
 })
 ```
@@ -118,9 +135,40 @@ const Splat = System.define("Splat", {
 - An entity stays in the queries until the phase ends, even after `despawn`, and a spawned one joins them after that. Despawning an entity twice in one phase fails the tick. Mark what is used up in a field, as `strength` does here, and despawn it once.
 - To compare the rows of one query with each other, name it twice, as in `queries: { a: Movers, b: Movers }`. Return early when `b.entity.index <= a.entity.index` to visit each pair once.
 
+## Let a node throw and count
+
+The rules about one thing with a name stay in a node. This yard throws a ball when a player presses Space and keeps the score. The balls themselves are rows in its world.
+
+```ts
+import { Input } from "arcadekit"
+
+const Snowball = Prefab.make("Snowball", { at: Position, velocity: Velocity })
+const Wall = Prefab.make("Wall", { at: Position, strength: Strength })
+const Battle = World.define({
+  components: [Position, Velocity, Frozen, Strength], systems: [Drift, Splat]
+})
+const Arm = Input.actions("Arm", { Throw: Input.button([Input.key("Space")]) })
+
+class Yard extends Node.Service<Yard>()("Yard", {
+  make: Effect.fnUntraced(function*() {
+    const battle = yield* World.add("Battle", Battle, world => {
+      world.spawn(Wall, { at: { x: 12, y: 0 }, strength: { left: 2 } })
+    })
+    const hits = yield* Node.state(0)
+    yield* Node.connect(Node.pressed(Arm.Throw), () => battle.change(world => {
+      world.spawn(Snowball, { at: { x: 0, y: 0 }, velocity: { x: 3, y: 0 } })
+    }))
+    yield* Node.connect(battle.heard(Hit), () => hits.update(n => n + 1))
+    return { hits: hits.get, battle: battle.view }
+  })
+}) {}
+
+export const YardGame = Node.simulation(Yard, { input: [Arm] })
+```
+
 ## Reading and replaying a world
 
-A renderer's view reads its scene's world as `h.world`. A session, a story and a [replay position](/guides/replay/) read it with `world(Demo)`. `get(id, Position)` returns an Effect `Option`. `rows(Movers)` returns immutable rows in entity index order. Use `count(Movers)` for a count alone. Each reader can call `World.diff(previous, current, Movers)` with two world snapshots to get added, changed and removed rows. Removed rows carry their previous values.
+This `Yard` offers `battle`, so whoever can read the node can read the world. A view does `yield* yard.battle`. A session, a story and a [replay position](/guides/replay/) do `read(yard => yard.battle)`. A world you kept from an earlier tick still shows that tick. `get(id, Position)` returns an Effect `Option`. `rows(Movers)` returns immutable rows in entity index order. Use `count(Movers)` for a count alone. Each reader can call `World.diff(previous, current, Movers)` with two world snapshots to get added, changed and removed rows. Removed rows carry their previous values.
 
 Checkpoints include the world layout, components, resources, links and slot reuse order. A live handle belongs to its own world. To keep a reference across a restore, save `Entity.ref(id)` and call `resolve(ref)` on the restored world. A recycled slot has a new generation, so a stale reference resolves to `Option.none`. Bump the world version when changing the meaning of saved component data.
 

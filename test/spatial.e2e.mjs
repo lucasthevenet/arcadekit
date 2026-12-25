@@ -5,7 +5,7 @@ import { Effect } from "effect"
 import { Input, Session } from "arcadekit"
 import * as math from "arcadekit/math"
 import { Replay } from "arcadekit/replay"
-import { Scanner, Survey, SurveyLogic } from "./fixtures/spatial/spatial.ts"
+import { Scanner, SurveyGame } from "./fixtures/spatial/spatial.ts"
 
 test("Orbit Survey matches Node for 100 ticks and 1000 poses", async ({ browser }) => {
   // Playwright evaluates this same function against the browser bundle.
@@ -18,7 +18,7 @@ test("Orbit Survey matches Node for 100 ticks and 1000 poses", async ({ browser 
   }
 
   const run = await Effect.runPromise(Effect.gen(function*() {
-    const session = yield* Session.run(Session.local(SurveyLogic), { record: true, checkpointInterval: 25 })
+    const session = yield* Session.run(Session.local(SurveyGame), { record: true, checkpointInterval: 25 })
     const pointer = Input.sampler({ actions: [Scanner] })
     const at = i => ({ x: i / 100, y: (1 + Math.cos(i / 10)) / 2 })
     for (let i = 0; i < 100; i++) {
@@ -26,7 +26,9 @@ test("Orbit Survey matches Node for 100 ticks and 1000 poses", async ({ browser 
       pointer.pointer({ type: i === 0 ? "down" : "move", id: 1, device: "mouse", buttons: 1, ...at(i), on: at(i) })
       yield* session.tick({ 0: pointer.sample() })
     }
-    const { cursor, hits, mode } = session.model(Survey)
+    const { cursor, hits, mode } = session.read(survey => Effect.gen(function*() {
+      return { cursor: yield* survey.cursor, ...yield* survey.found, ...yield* survey.settings }
+    }))
     assert.equal(mode, "bvh")
     assert.ok(hits.length > 0)
     assert.ok(Math.abs(cursor.x - 960 * at(99).x) < 1, "the held pointer drags the scanner")
@@ -37,11 +39,11 @@ test("Orbit Survey matches Node for 100 ticks and 1000 poses", async ({ browser 
     stdin: {
       contents: `import { Effect } from "effect"
         import { Replay } from "arcadekit/replay"
-        import { SurveyLogic } from "./test/fixtures/spatial/spatial.ts"
+        import { SurveyGame } from "./test/fixtures/spatial/spatial.ts"
         export { Vec3, Quat, Mat4 } from "arcadekit/math"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
-          const result = yield* Replay.run(SurveyLogic, tape)
+          const result = yield* Replay.run(SurveyGame, tape)
           if (result.diverged.length > 0) throw new Error("Diverged at " + result.diverged.join())
           return result.checkpoint
         }))`,

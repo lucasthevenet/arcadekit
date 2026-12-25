@@ -3,20 +3,25 @@ title: "Three.js lighting and render passes"
 topics: [three]
 ---
 
-A render graph turns a camera image or a whole surface into a new color image. Create the graph once outside the view. Pass its final image to `Three.configure({ graph })` on the root renderer.
+A render graph turns a camera image or a whole surface into a new color image. Create the graph once outside the view. Pass its final image to `Three.configure({ graph })` and make the views of the canvas with the `node` of what it returns.
 
 ## Outline a world and leave the HUD alone
 
-Bind a panel to the world camera. Draw the HUD after the child view so the outline applies only to the world.
+Bind a panel to the camera of the world. Draw the HUD in HTML around the canvas, so the outline applies only to the world.
 
 ```ts
-import { Scene } from "arcadekit"
+import { Effect } from "effect"
+import { Node } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import { RenderGraph, Three } from "@arcadekit/three"
 
-const WorldLogic = Scene.simulation({ name: "World" }).logic({})
-const GameLogic = Scene.simulation({ name: "Game" }).logic({
-  children: () => ({ world: Scene.child(WorldLogic) })
-})
+class Mill extends Node.Service<Mill>()("Mill", {
+  make: Effect.fnUntraced(function*() {
+    const angle = yield* Node.state(0)
+    yield* Node.process(angle.update(angle => angle + 0.02))
+    return { angle: angle.get }
+  })
+}) {}
 
 const world = RenderGraph.panel()
 const graph = RenderGraph.shader({
@@ -29,27 +34,21 @@ const graph = RenderGraph.shader({
   }`
 })
 
-const Board = Three.scene(WorldLogic).make({
-  view: h => [
-    h.camera("eye", { fov: 50, panel: world }),
-    h.plane("back", { scale: 4, color: 0x51dfcc }),
-    h.box("tile", { position: [0, 0, 1], color: 0x51dfcc })
-  ]
-})
+const World = Three.configure({ graph }).node(Mill, { size: [640, 360] }, h => [
+  h.camera("eye", { fov: 50, panel: world }),
+  h.plane("back", { scale: 4, color: 0x51dfcc }),
+  h.box("sail", { position: [0, 0, 1], rotation: [0, 0, h.lerp(mill => mill.angle)], color: 0x51dfcc })
+])
 
-const screen = Three.configure({ graph }).scene(GameLogic).make({
-  size: [640, 360],
-  view: h => [
-    h.children.world(Board),
-    h.camera("hud", { projection: "orthographic", height: 360 }),
-    h.plane("marker", { position: [0, 150, 0], scale: [60, 6, 1], color: 0xff7755 })
-  ]
-})
+const Screen = Browser.node(Mill, Effect.fnUntraced(function*(h, mill) {
+  const turns = Math.floor((yield* mill.angle) / (2 * Math.PI))
+  return h.div(h.viewport(World, { label: "A turning sail" }), h.output(`${turns} turns`))
+}))
 ```
 
-The plane and box have the same color. The shader uses `fwidth` to find sharp changes in depth between nearby pixels. Adjust the threshold to suit the camera’s clip planes. It runs after the world draw, while its depth is available, before the HUD clears depth and draws with its own camera.
+The plane and box have the same color. The shader uses `fwidth` to find sharp changes in depth between nearby pixels. Adjust the threshold to suit the camera’s clip planes. It runs after the world is drawn, while its depth is available.
 
-A panel is a shared description. If two visible children use `Board`, each gets an independent camera, targets and graph execution. Omitting a child skips its passes. A camera without a matching panel draws normally. See [drawing several scenes together](/guides/renderers/#draw-several-scenes-together) for how placements divide the surface into panels.
+A panel is a shared description. If two canvases show it, each gets an independent camera, targets and graph execution. A canvas has one camera. A camera without a matching panel draws normally, and its passes are skipped.
 
 ## Write a shader
 
@@ -83,17 +82,17 @@ const graph = panel.pipe(depthView)
 - **Callbacks** compute one value synchronously when the pass runs. Keep its GLSL type stable. Read `time` in seconds, `renderer` and the original source `target`. Panel callbacks also receive the source `scene` and `camera`. Borrow these objects only for the callback. Keep draws and resource management in the renderer.
 - **Built-ins** include `float time` in presentation seconds and `vec2 resolution` in pixels for the current pass.
 
-Panel passes start on transparent black. Return premultiplied color and preserve alpha so earlier content shows through. The output blends over earlier panels at the original placement. An opaque scene background covers earlier panels.
+Panel passes start on transparent black. Return premultiplied color and preserve alpha, so the `background` of the canvas shows through. An opaque background of the Three.js scene covers it.
 
 ## Share intermediate images
 
-A function can branch and recombine images. For a soft glow, send the outlined picture to both a quarter-resolution blur and the final shader. The graph evaluates the outline once per matching panel. Each graph uses a single source. Keep a reference to its depth if a later shader needs it.
+A function can branch and recombine images. For a soft glow, send the outlined picture to both a quarter-resolution blur and the final shader. The graph evaluates the outline once per frame of a canvas. Each graph uses a single source. Keep a reference to its depth if a later shader needs it.
 
 Pass `scale` for a fraction of the drawing buffer dimensions or `hdr: true` for half-float color on supporting devices. These options apply to sources and intermediate shaders. The final shader writes at full resolution with output color conversion.
 
 ## Process the whole surface
 
-Use `RenderGraph.surface()` for a color effect that includes overlays. It runs once after all panels draw. There is no single camera or depth image for a composed surface.
+Use `RenderGraph.surface()` for a color effect that includes the `background`. It runs once, after everything is drawn, and needs no panel on the camera. It has no camera or depth image.
 
 ```ts
 import { RenderGraph, Three } from "@arcadekit/three"
@@ -107,9 +106,9 @@ const renderer = Three.configure({ graph, shadows: true })
 
 ## Migrate existing graphs
 
-Replace the named pass table and output key with image references. A scene pass covering every panel becomes `RenderGraph.surface()`. Replace each shader's string inputs with those images in `uniforms`, and pass the last shader to the root renderer. Choose `panel()` and bind the matching camera when an effect needs depth or must run before overlays.
+Replace the named pass table and output key with image references. A pass that covers the whole canvas becomes `RenderGraph.surface()`. Replace each shader's string inputs with those images in `uniforms`, and pass the last shader to `Three.configure`. Choose `panel()` and bind the matching camera when an effect needs the depth or the camera.
 
-The host scopes targets, textures and materials to the mounted renderer. A canvas placed with [`h.viewport`](/guides/scene/#put-html-around-the-canvas) and a scene run on its own with `Browser.game` use the same graph. Targets follow the drawing buffer on resize. Context loss pauses presentation and releases GPU resources. The next restored draw recreates them. Closing the scope releases the current resources.
+The host scopes targets, textures and materials to the mounted renderer. A canvas placed with [`h.viewport`](/guides/first-node/#put-html-around-the-canvas) and a view passed to `Browser.game` use the same graph. Targets follow the drawing buffer on resize. Context loss pauses presentation and releases GPU resources. The next restored draw recreates them. Closing the scope releases the current resources.
 
 ## Lights and shadows
 

@@ -43,7 +43,7 @@ import { TickFailed } from "../internal/errors.js"
 
 export { sessionProtocol, type Wire } from "../internal/kernel/wire.js"
 
-export interface Options<E = never, R = never, G = unknown> extends Omit<OpenOptions<E, R>, "role" | "checkpoint"> {
+export interface Options<E = never, R = never, G = Game> extends Omit<OpenOptions<E, R>, "role" | "checkpoint"> {
   /** The match every packet names. A packet for another match is rejected. */
   readonly match: string
   /** The game's rules and content. Two builds that disagree never share a session. */
@@ -106,11 +106,11 @@ export interface Seat {
   readonly serve: (connection: Transport.Connection) => Effect.Effect<void, Transport.Failure, Scope.Scope>
 }
 
-export interface AdmitOptions {
+export interface AdmitOptions<out S extends Shape = Shape> {
   /** Take this member. Without one, the lowest free member of the match, or a new one while the room has space. */
   readonly player?: string
   /** Checked against the confirmed state as the seat is handed out, so a room can close a match to late joiners. */
-  readonly when?: (confirmed: State) => boolean
+  readonly when?: (confirmed: State<S["root"], S["model"]>) => boolean
 }
 
 export interface Host<E = never, R = never, out S extends Shape = Shape> {
@@ -128,7 +128,7 @@ export interface Host<E = never, R = never, out S extends Shape = Shape> {
    * in its roster whoever holds them; a member admitted beyond them joins the roster here and leaves it when its
    * scope closes, which is how a room of many players grows and shrinks.
    */
-  readonly admit: (options?: AdmitOptions) => Effect.Effect<Seat, SeatRejected, Scope.Scope>
+  readonly admit: (options?: AdmitOptions<S>) => Effect.Effect<Seat, SeatRejected, Scope.Scope>
   /**
    * Attach an authenticated connection. It receives the session's start packet, then every confirmed tick. A
    * connection with a player submits that player's frames; a spectator submits nothing. The host closes the connection
@@ -224,7 +224,7 @@ export function host<E = never, R = never, S extends Shape = Shape, R2 = never>(
     if (replication !== undefined && replication.game !== child.game) {
       throw new TypeError("The projection belongs to another game")
     }
-    const projection = replication?.bind(session.program, signature)
+    const projection = replication?.bind(signature)
     const attached: Attached[] = []
     let broadcast = session.confirmed.tick
     /** The members the session was opened with. They are the match's own: a seat of one is held, never created. */
@@ -249,7 +249,7 @@ export function host<E = never, R = never, S extends Shape = Shape, R2 = never>(
      * Hold one member. A caller that names none takes a free member of the match, and when every one of them is
      * held it takes a new member while the room has space for it.
      */
-    const take = (options: AdmitOptions) =>
+    const take = (options: AdmitOptions<S>) =>
       Effect.suspend(() => {
         if (options.when && !options.when(session.confirmed)) {
           return Effect.fail(new SeatRejected({ reason: "denied" }))

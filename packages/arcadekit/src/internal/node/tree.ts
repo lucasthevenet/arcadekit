@@ -71,6 +71,8 @@ export interface Kind {
   readonly make: (props: any) => Run<unknown>
   /** The schema of its props, for a node that joins a group and is saved with them. */
   readonly props?: Schema.ConstraintCodec<unknown, unknown>
+  /** The class of the members, for a group. */
+  readonly of?: Kind
 }
 
 export interface Listener {
@@ -128,7 +130,10 @@ export interface Clocked {
 }
 
 /** The state of a countdown, in ticks. A stopped one is null. */
-export type Countdown = { readonly left: number; readonly every: number } | null
+export type Countdown = typeof Countdown.Type
+export const Countdown = Schema.NullOr(Schema.Struct({
+  left: Schema.Int.check(Schema.isGreaterThan(0)), every: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+}))
 
 export class Live {
   /** Null until the node is made. */
@@ -376,7 +381,11 @@ export class Tree {
         ? new NodeFailed({ node: pathOf(running), cause: new TypeError(this.page ? pageWaits : waits) }) : error
     } finally {
       this.busy = outer
-      if (!outer && !this.reading) this.page?.settled()
+      if (!outer && !this.reading && this.page) {
+        // A page changes between two ticks as well. What that freed is over before anything else goes on.
+        this.bury()
+        this.page.settled()
+      }
     }
   }
 
@@ -412,9 +421,10 @@ export class Tree {
     })
   }
 
-  /** Run once every node that is being made is ready. */
-  later(run: () => Run) {
+  /** Run once every node that is being made is ready, which is at once when none is. */
+  later(run: () => Run): Run {
     this.waiting.push(run)
+    return this.making === 0 ? this.wake() : Effect.void
   }
 
   private wake(): Run {
@@ -443,8 +453,8 @@ export class Tree {
   }
 
   private bury() {
-    for (const node of this.doomed) this.end(node)
-    this.doomed = []
+    // What a node leaves behind may free another one.
+    for (let node = this.doomed.shift(); node; node = this.doomed.shift()) this.end(node)
   }
 
   /** Forget a node. One that its parent always adds stays there, freed, because the parent still holds what it offers. */
@@ -628,7 +638,7 @@ export class Tree {
     this.next = saved.id
     this.tick = saved.born!.tick
     this.random = saved.born!.random
-    const kind = old?.kind
+    const kind = old?.kind ?? parent!.kind.of
     const codec = kind?.props
     const props = decode && codec ? jsonOf(codec).decode(saved.props) : saved.props
     const made = parent ? parent.join!(props)
@@ -772,19 +782,39 @@ export class View<out Shape> {
 }
 
 const counter = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const uint32 = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff }))
 const saved: Schema.Codec<Saved> = Schema.Struct({
   id: counter, type: Schema.String, name: Schema.String, props: Schema.Json, cells: Schema.Array(Schema.Json),
   children: Schema.Array(Schema.suspend((): Schema.Codec<Saved> => saved)),
-  born: Schema.optionalKey(Schema.Struct({ tick: counter, random: counter }))
+  born: Schema.optionalKey(Schema.Struct({ tick: counter, random: uint32 }))
 })
 const image = Schema.Struct({
-  tick: counter, dt: Schema.Finite, next: counter, random: counter, roster: Schema.Array(Schema.String),
+  tick: counter, dt: Schema.Finite.check(Schema.isGreaterThan(0)), next: counter, random: uint32,
+  roster: Schema.Array(Schema.String),
   spent: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
   servers: Schema.Record(Schema.String, Schema.Json), root: saved
 })
 
-/** Read a commit that was written as JSON. */
-export const parse = Schema.decodeUnknownSync(image, { onExcessProperty: "error" })
+const read = Schema.decodeUnknownSync(image, { onExcessProperty: "error" })
+
+/**
+ * Read a commit that was written as JSON. A node gets its id when it is made, so siblings are in the order of their ids,
+ * nobody shares one, and the next one is still free.
+ */
+export function parse(json: unknown): Image {
+  const image = read(json), ids = new Set<number>()
+  const visit = ({ id, name, born, children }: Saved) => {
+    if (ids.has(id) || id >= image.next) throw new TypeError(`${name} has the id ${id}, which is not its own`)
+    if (born && born.tick > image.tick) throw new TypeError(`${name} was made at tick ${born.tick}, after this one`)
+    if (children.some((child, i) => child.id <= (children[i - 1]?.id ?? id))) {
+      throw new TypeError(`${name} has children in another order than they were made`)
+    }
+    ids.add(id)
+    children.forEach(visit)
+  }
+  visit(image.root)
+  return image
+}
 
 /** Add a child under a name that no sibling has. */
 export function adopt<Shape>(kind: Kind, name: string, props: unknown, parent: Live): Run<Shape> {

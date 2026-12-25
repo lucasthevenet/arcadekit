@@ -162,7 +162,7 @@ html[data-has-hero] .sl-container > :is(.sl-markdown-content,footer) { display:n
 /* The guide index and sidebar share the same pixel art. */
 .sidebar-content details:has(a[href="/onboarding/"]) { --badge:url(/icons/heart.png); }
 .sidebar-content details:has(a[href="/start/"]) { --badge:url(/icons/gem.png); }
-:is(.sidebar-content details, .guide-index section):has(a[href="/guides/scene/"]) { --badge:url(/icons/pad.png); }
+:is(.sidebar-content details, .guide-index section):has(a[href="/guides/first-node/"]) { --badge:url(/icons/pad.png); }
 :is(.sidebar-content details, .guide-index section):has(a[href="/guides/ecs/"]) { --badge:url(/icons/blocks.png); }
 :is(.sidebar-content details, .guide-index section):has(a[href="/guides/renderers/"]) { --badge:url(/icons/island.png); }
 :is(.sidebar-content details, .guide-index section):has(a[href="/guides/inventory/"]) { --badge:url(/icons/gem.png); }

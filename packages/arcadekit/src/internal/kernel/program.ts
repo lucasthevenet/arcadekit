@@ -5,6 +5,7 @@
 import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import { freeze } from "../data.js"
+import { NodeFailed } from "../errors.js"
 import { isChosen, isPress, level } from "../input.js"
 import { jsonOf, textOf } from "../json.js"
 import { inspected, metricsOf, type Metrics } from "../node/look.js"
@@ -52,7 +53,11 @@ export function program(game: Game<Shape, unknown>, { services, dt = 1 / 60, pro
   function model(view: View<unknown>, last?: unknown): unknown {
     if (!shows) return undefined
     const now = freeze(view.read(shows.read as never))
-    fits!(now, last)
+    try {
+      fits!(now, last)
+    } catch (cause) {
+      throw new NodeFailed({ node: game.name, cause })
+    }
     return now
   }
 

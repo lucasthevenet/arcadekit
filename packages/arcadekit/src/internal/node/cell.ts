@@ -10,13 +10,13 @@ export interface State<in out A> {
   readonly update: (change: (value: A) => A) => Effect.Effect<void>
 }
 
-/** Declare a cell of the node that is being made. A cell with a codec of its own is not frozen. */
+/** Declare a cell of the node that is being made. What it holds is frozen, also when it comes from a checkpoint. */
 export function cellOf<A>(node: Live, initial: A, codec?: Codec): State<A> & { readonly at: number } {
   if (node.shape) throw new TypeError(`${pathOf(node)} is made, so it cannot declare more state`)
   // A page is never saved, so its state may be anything, such as a loaded picture.
   const kept = node.tree.page ? (value: A) => value : freeze
   const at = node.cells.push(kept(initial)) - 1
-  node.codecs.push(codec)
+  node.codecs.push(codec && { encode: codec.encode, decode: (json, services) => freeze(codec.decode(json, services)) })
   const put = (value: A) => {
     if (Object.is(value, node.cells[at])) return
     touch(node)

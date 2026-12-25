@@ -1,7 +1,7 @@
 /**
- * What watching a kernel session costs: the same ticks with and without a profiler attached.
+ * What watching a session costs: the same ticks with and without a profiler attached.
  *
- * The kernel asks one question per tick while nobody watches (`Running.watch`), so the plain path must stay level
+ * A session asks one question per tick while nobody watches (`Running.watch`), so the plain path must stay level
  * with the profiled one to within the noise of the machine. Both paths must also reach the same checkpoint, because
  * a profiler that changes a commit is worse than a slow one.
  *
@@ -12,8 +12,8 @@ import { Effect } from "effect"
 import { type Input, Session } from "arcadekit"
 import { Profiler } from "arcadekit/inspector"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { CouriersLogic, Orders } from "../test/fixtures/couriers/couriers.ts"
-import { Feed, PegDropLogic } from "../test/fixtures/profiling/profiling.ts"
+import { CouriersGame, Orders } from "../test/fixtures/couriers/couriers.ts"
+import { Feed, PegDropGame } from "../test/fixtures/profiling/profiling.ts"
 
 interface Case<E, R> {
   readonly name: string
@@ -68,14 +68,14 @@ const compare = <E, R>({ every, input, name, open, ticks }: Case<E, R>) => Effec
 await Effect.runPromise(Effect.gen(function*() {
   yield* compare({
     name: "Couriers",
-    open: Session.run(Session.local(CouriersLogic, { seats: 1, seed: 123, props: { distance: 12 } })),
+    open: Session.run(Session.local(CouriersGame, { seats: 1, seed: 123, props: { distance: 12 } })),
     input: Orders.Dispatch({ parcel: "test", speed: 1 }),
     every: 6,
     ticks: 2000
   })
   yield* compare({
     name: "PegDrop",
-    open: Session.run(Session.local(PegDropLogic, { seats: 1, seed: 123 })),
+    open: Session.run(Session.local(PegDropGame, { seats: 1, seed: 123 })),
     input: Feed.Drop({ x: 2, burst: true }),
     every: 90,
     ticks: 240

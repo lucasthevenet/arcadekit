@@ -67,13 +67,6 @@ export function configure(settings: Settings = {}): Builder {
 
 const defaults = configure()
 /**
- * Start a WebGPU view for a scene or scene tree with the default settings. Call `make` to supply the screen size, input bindings and view.
- *
- * @category Constructors
- * @since 1.0.0-alpha.0
- */
-export const scene: Builder["scene"] = defaults.scene
-/**
  * Say how one class of nodes looks. Give the result to `h.nodes` in the view of the game. This renderer has no groups, so the
  * view draws at `h.pose`.
  *

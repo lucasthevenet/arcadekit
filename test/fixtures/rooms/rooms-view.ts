@@ -1,133 +1,169 @@
 /**
- * The page the Windward Cup runs: one local scene that walks through port, lobby and race.
+ * The page the Windward Cup runs: a port, a lobby and a race, with a `Visit` for every stay at the club.
  *
- * A visit to the club is a feed. It opens the socket, speaks the lobby's small protocol and reports what it hears,
- * until the room says the match is on. Then the race joins over that same socket through `Session.Transport`, and the
- * feed holds it open. The room decides which member this page plays; the page never names one.
+ * A visit opens the socket, speaks the lobby's small protocol and remembers what it hears, until the room says the match
+ * is on. Then a race joins over that same socket through `Session.Transport`, and the visit holds it open. The room
+ * decides which member this page plays; the page never names one.
  */
-import { Effect, Fiber, FiberSet, Layer, Option, Queue, Schema, Stream } from "effect"
+import { Context, Effect, Fiber, FiberSet, Layer, Option, type Scope, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Message, Scene, Session, Tick } from "arcadekit"
+import { Input, Node, Session, Tick } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
+import { Mat3, Vec2 } from "arcadekit/math"
 import { Transport } from "arcadekit/transport"
-import { countdown, Course, CourseLogic, finish, Pad, Skipper, SkipperLogic, type Side } from "./rooms.ts"
-import { paint } from "./rooms-paint.ts"
+import { Boat, countdown, CupGame, needle, Pad, type Side, sides, WindwardCup } from "./rooms.ts"
+import { boat, harbour } from "./rooms-paint.ts"
 import { club, Greeting, Lobby, Update, Welcome, wire, type Request } from "./rooms-service.ts"
 
 const endpoint = document.querySelector<HTMLMetaElement>('meta[name="cup-server"]')?.content
 const invitation = new URLSearchParams(location.hash.slice(1)).get("join")
 const key = "windward.session"
-const draw = paint()
+const water = harbour()
 const names = { red: "Coral", blue: "Azure" } as const
-const seats = { red: 0, blue: 1 } as const
 
-const modes = Schema.Literals(["solo", "quick", "private", "invite", "resume"])
-/** The page's own buttons and its name field. */
-const Dock = Input.actions("Dock", {
-  Rename: Input.choice({ name: Schema.String }),
-  Start: Input.choice({ mode: modes }),
-  Ready: Input.button(),
-  Leave: Input.button(),
-  Drop: Input.button(),
-  Port: Input.button()
-})
-// What a visit reports: its ticket, the lobby at every poll, and why it ended.
-class Welcomed extends Message.make("Welcomed", { ticket: Welcome }) {}
-class Seen extends Message.make("Seen", { lobby: Lobby }) {}
-class Refused extends Message.make("Refused", { error: Schema.String }) {}
-class Ended extends Message.make("Ended") {}
-class Lost extends Message.make("Lost") {}
+// ---------------------------------------------------------------------------------------------------------------------
+// The race
+// ---------------------------------------------------------------------------------------------------------------------
 
-const Model = Schema.Struct({
-  screen: Schema.Literals(["home", "connecting", "lobby", "race", "away"]),
-  /** The page was opened through an invitation, so port offers nothing else. */
-  invited: Schema.Boolean,
-  /** Counts visits, since each one is a feed of its own. */
-  visit: Schema.Int,
-  name: Schema.String, note: Schema.String,
-  ticket: Schema.NullOr(Welcome), lobby: Schema.NullOr(Lobby)
-})
-type Model = typeof Model.Type
-const sailor = (lobby: Lobby | null, side: Side) =>
-  lobby?.members.find(p => p.role === "player" && p.seat === seats[side])
-const self = (m: Model) => m.lobby?.members.find(p => p.id === m.ticket?.id)
-const feed = (m: Model) => "visit/" + m.visit
+const BoatSprite = Canvas.node(Boat, (h, { side, speed }) =>
+  Effect.map(speed, speed => h.paint("boat", ctx => boat(ctx, side, speed, h.tick))))
 
-const home = (m: Model): Model => ({
-  ...m, screen: "home", invited: false, ticket: null, lobby: null,
-  note: endpoint ? "Race the computer, find another skipper or invite a friend."
-    : "Race the computer with an in-memory connection."
-})
-const away = (m: Model, note: string): Model => ({ ...m, screen: "away", lobby: null, note })
+const CupCanvas = Canvas.node(WindwardCup, { size: [920, 380] }, h => [
+  h.paint("harbour", ctx => ctx.drawImage(water, 0, 0, 920, 380)),
+  ...h.nodes(BoatSprite)
+])
 
-/** The page's own root. Who sails which lane is all the race asks of it. */
-export const Harbor = Scene.local({
-  name: "Harbor", model: Model,
-  input: Dock,
-  accepts: [Welcomed, Seen, Refused, Ended, Lost],
-  shares: ({ model }) => ({ red: sailor(model.lobby, "red"), blue: sailor(model.lobby, "blue") })
-})
+/** The sail of one boat. A page draws it for the boat it sails, and for no other. */
+const SailScreen = Browser.node(Boat, Effect.fnUntraced(function*(h, { player, trimming }) {
+  const own = yield* player
+  if (!h.seats.some(seat => seat.player === own)) return h.text("")
+  const { time } = yield* WindwardCup
+  const seconds = yield* time, cooling = (yield* trimming) > 0
+  return h.span.children(
+    h.div.attrs({ id: "meter", "aria-hidden": "true" }).children(
+      h.div(), h.i.attr("style", "left:" + needle(seconds) * 100 + "%")),
+    h.button.attr("id", "trim").disabled(seconds < countdown || cooling).on("click", Pad.Trim)
+      .children(seconds < countdown ? "Ready in " + Math.ceil(countdown - seconds) : cooling ? "Sailing…" : "Trim sail")
+  )
+}))
 
-export const CupCanvas = Canvas.scene(CourseLogic).make({
-  size: [920, 380],
-  view: (h, model) => h.paint("cup", ctx => draw(ctx, model, h.tick, side => h.lerp(m => m[side].distance)))
-})
+const CupScreen = Browser.node(WindwardCup, h => h.div.children(
+  h.viewport(CupCanvas, { label: "Two boats racing to the windward mark. Trim the sail to catch a gust." }),
+  h.div.class("info").children(
+    ...(h.confirmed(cup => cup.winner) ? [] : h.nodes(SailScreen)),
+    h.output("Race tick " + h.tick)
+  )
+))
 
-/** The controls of one skipper. A page draws them for the players at it, and for nobody else. */
-export const SkipperScreen = Browser.scene(SkipperLogic).make({
-  view: h => {
-    const course = h.get(Course)
-    if (course === undefined || h.confirmed.get(Course)?.winner) return h.span()
-    const progress = course.tick + 1
-    const waiting = progress < countdown
-    const cooling = course[h.props.side].next > progress
-    return h.span.children(
-      h.div.attrs({ id: "meter", "aria-hidden": "true" }).children(
-        h.div(),
-        h.i.attr("style", "left:" + (1 - Math.abs(progress % 96 / 48 - 1)) * 100 + "%")
-      ),
-      h.button.attrs({ id: "trim", ...(waiting || cooling ? { disabled: "" } : {}) }).on("click", Pad.Trim)
-        .children(waiting ? "Ready in " + Math.ceil((countdown - progress) / 30) : cooling ? "Sailing…" : "Trim sail")
-    )
-  }
-})
+/** What the lanes above the race say of one boat. */
+interface Lane { readonly side: Side; readonly player: string | undefined; readonly sailed: number }
 
-export const CupScreen = Browser.scene(CourseLogic).make({
-  uses: [Harbor],
-  view: (h, model) => {
-    const crew = h.get(Harbor)
-    const skippers = h.all(Skipper)
-    // The boats are where this page predicts them. The cup is won once the room has confirmed it.
-    const winner = h.confirmed.model?.winner ?? ""
-    const me = h.seats[0]?.player
-    const mine = me === undefined ? undefined : skippers.get(me)?.side
-    const sailed = (side: Side) => [...skippers].find(([, skipper]) => skipper.side === side)
-    const lane = (side: Side) => {
-      const at = sailed(side)
-      const who = at === undefined ? "CPU" : at[0] === me ? "You" : crew?.[side]?.name ?? names[side]
-      return who + " · " + Math.min(100, Math.floor(100 * model[side].distance / finish)) + "%"
+class Race extends Node.Service<Race>()("Race", {
+  make: Effect.fnUntraced(function*({ lobby }: { readonly lobby: Lobby }) {
+    const match = yield* Session.add("Cup", Session.online(CupGame, { room: lobby.id, seats: 2 }))
+    /** The boats are where this page predicts them. The cup is won once the room has confirmed it. */
+    const lanes = match.predicted(({ boats }) => Effect.forEach(boats, ({ side, player, sailed }) =>
+      Effect.map(Effect.all([player, sailed]), ([player, sailed]): Lane => ({ side, player, sailed }))))
+    return {
+      lobby, match,
+      lanes: Effect.map(lanes, Option.getOrElse((): readonly Lane[] => [])),
+      winner: Effect.map(match.read(cup => cup.winner), Option.getOrElse(() => ""))
     }
-    return h.div.children(
-      h.div.attr("id", "lanes").children(
-        h.span.attr("id", "coral").children(lane("red")),
-        h.span.attr("id", "azure").children(lane("blue"))
-      ),
-      h.viewport(CupCanvas, { label: "Two boats racing to the windward mark. Trim the sail to catch a gust." }),
-      h.div.class("info").children(
-        ...h.seats.map(({ player }) => h.children.skippers(SkipperScreen, { key: player })),
-        h.output("Race tick " + model.tick)
-      ),
-      h.p.attr("role", "status").children(
-        winner === "" ? mine === undefined
-          ? "Spectating · Coral sails in the upper lane and Azure in the lower lane."
-          : "Tap Trim sail or press Space when the needle enters the green zone."
-          : winner === "tie" ? "A dead heat!"
-          : winner === mine ? "You won the cup!"
-          : (winner === "red" ? "Coral" : "Azure") + " wins the cup!"
-      )
+  })
+}) {}
+
+const RaceView = Browser.node(Race, Effect.fnUntraced(function*(h, { lobby, match, lanes, winner }) {
+  const { member } = yield* match.link, won = yield* winner, all = yield* lanes
+  const mine = all.find(lane => member !== null && lane.player === member)?.side
+  const label = ({ side, player, sailed }: Lane) =>
+    (player === undefined ? "CPU" : side === mine ? "You" : sailor(lobby, side)?.name ?? names[side])
+      + " · " + Math.min(100, Math.floor(100 * sailed)) + "%"
+  return h.div.children(
+    h.div.attr("id", "lanes").children(
+      ...all.map(lane => h.span.key(lane.side).attr("id", names[lane.side].toLowerCase()).children(label(lane)))),
+    h.session(match, CupScreen),
+    h.p.attr("role", "status").children(
+      won === "" ? mine === undefined
+        ? "Spectating · Coral sails in the upper lane and Azure in the lower lane."
+        : "Tap Trim sail or press Space when the needle enters the green zone."
+        : won === "tie" ? "A dead heat!"
+        : won === mine ? "You won the cup!"
+        : names[won as Side] + " wins the cup!"
     )
-  }
-})
+  )
+}))
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A stay at the club
+// ---------------------------------------------------------------------------------------------------------------------
+
+type Berth = { readonly connection: Transport.Connection; readonly member: string | null }
+
+/** Where this page's links to the club start. Without a server the club itself runs in the page. */
+class Pier extends Context.Service<Pier, {
+  readonly connect: Effect.Effect<Transport.Connection, Transport.Failure, Scope.Scope>
+  /** The link and the seat of a visit whose match is on, by room, for its race to join with. */
+  readonly berths: Map<string, Berth>
+}>()("Pier") {}
+
+/** One stay at the club. It ends with the node, and the club then holds the seat for a while. */
+class Visit extends Node.Service<Visit>()("Visit", {
+  make: Effect.fnUntraced(function*(request: Request) {
+    const ticket = yield* Node.state<Welcome | null>(null)
+    const lobby = yield* Node.state<Lobby | null>(null)
+    /** What it tells the club at the next poll. */
+    const say = yield* Node.state<"poll" | "ready" | "wait" | "leave">("poll")
+    const welcomed = yield* Node.signal<Welcome>()
+    /** It is over: the visit left, the link was lost, or the club said why. */
+    const over = yield* Node.signal<string>()
+    const races = yield* Node.group("Races", Race)
+    const self = Effect.map(Effect.all([lobby.get, ticket.get]), ([lobby, ticket]) =>
+      lobby?.members.find(member => member.id === ticket?.id))
+
+    yield* Node.fork(Effect.gen(function*() {
+      const { connect, berths } = yield* Pier
+      const link = yield* connect
+      yield* link.send(JSON.stringify(request))
+      const greeting = yield* Schema.decodeUnknownEffect(Greeting)(yield* link.receive)
+      if ("error" in greeting) return yield* over.emit(greeting.error)
+      yield* ticket.set(greeting)
+      yield* welcomed.emit(greeting)
+      while (true) {
+        const next = yield* say.get
+        yield* say.set("poll")
+        yield* link.send(next)
+        if (next === "leave") return yield* over.emit("left")
+        const seen = yield* Schema.decodeUnknownEffect(Update)(yield* link.receive)
+        if ("error" in seen) return yield* over.emit("left")
+        yield* lobby.set(seen)
+        if (seen.phase === "playing") {
+          const me = yield* self
+          berths.set(seen.id, { connection: link, member: me?.role === "player" ? String(me.seat) : null })
+          yield* races.spawn({ lobby: seen })
+          // The visit owns the socket, so it stays for as long as the race does.
+          return yield* Effect.never
+        }
+        yield* Effect.sleep(180)
+      }
+    }).pipe(Effect.catch(() => over.emit("lost"))))
+
+    return {
+      lobby: lobby.get, self, welcomed, over,
+      race: Effect.map(races.all, ([race]) => race),
+      ready: Effect.flatMap(self, me => say.set(me?.ready ? "wait" : "ready")),
+      leave: say.set("leave")
+    }
+  })
+}) {}
+
+const VisitView = Browser.node(Visit, h => h.div(...h.nodes(RaceView)))
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The page
+// ---------------------------------------------------------------------------------------------------------------------
+
+const sailor = (lobby: Lobby | null, side: Side) =>
+  lobby?.members.find(member => member.role === "player" && member.seat === sides.indexOf(side))
 
 /** Keep the ticket for a reload of this tab, or forget it. */
 const keep = (ticket: Welcome | null) => Effect.sync(() => {
@@ -144,210 +180,177 @@ function kept() {
   } catch { return null } // Storage unavailable.
 }
 
-const main = Effect.gen(function*() {
-  const local = endpoint ? undefined : yield* club
-  const run = yield* FiberSet.makeRuntime()
-  /** The command the visit sends at its next poll. */
-  let say = "poll"
-  /** The visit's socket and this page's seat, once the match is on. */
-  let berth: { readonly connection: Transport.Connection; readonly member: string | null } | undefined
+const reserved = "Your seat is reserved for 30 seconds."
+const about = endpoint ? "Race the computer, find another skipper or invite a friend."
+  : "Race the computer with an in-memory connection."
 
-  const connect = Effect.gen(function*() {
-    if (local) {
-      const [client, server] = yield* Transport.pair()
-      run(local.serve(server))
-      return client
-    }
-    const url = new URL(endpoint!, location.href)
-    url.protocol = location.protocol === "https:" ? "wss:" : "ws:"
-    return yield* Transport.connect(url)
-  })
-  const visit = (request: Request) =>
-    Stream.callback<Welcomed | Seen | Refused | Ended | Lost>(queue => Effect.gen(function*() {
-      const link = yield* connect
-      yield* link.send(JSON.stringify(request))
-      const ticket = yield* Schema.decodeUnknownEffect(Greeting)(yield* link.receive)
-      if ("error" in ticket) return yield* Queue.offer(queue, new Refused(ticket))
-      yield* Queue.offer(queue, new Welcomed({ ticket }))
-      while (true) {
-        const next = say
-        say = "poll"
-        yield* link.send(next)
-        if (next === "leave") return yield* Queue.offer(queue, new Ended())
-        const lobby = yield* Schema.decodeUnknownEffect(Update)(yield* link.receive)
-        if ("error" in lobby) return yield* Queue.offer(queue, new Ended())
-        if (lobby.phase === "playing") {
-          const me = lobby.members.find(p => p.id === ticket.id)
-          berth = { connection: link, member: me?.role === "player" ? String(me.seat) : null }
-          yield* Queue.offer(queue, new Seen({ lobby }))
-          return yield* Effect.never
-        }
-        yield* Queue.offer(queue, new Seen({ lobby }))
-        yield* Effect.sleep(180)
-      }
-    }).pipe(Effect.catch(() => Queue.offer(queue, new Lost())), Effect.andThen(Queue.end(queue))))
+class Harbor extends Node.Service<Harbor>()("Harbor", {
+  make: Effect.fnUntraced(function*() {
+    const recent = kept(), joining = endpoint !== undefined && invitation !== null
+    const name = yield* Node.state("Sailor")
+    const ticket = yield* Node.state(recent)
+    /** The page was opened through an invitation, so the port offers nothing else. */
+    const invited = yield* Node.state(joining)
+    /** Off the club, and perhaps with a seat to go back to. */
+    const away = yield* Node.state(recent !== null)
+    const note = yield* Node.state(recent ? "A recent seat may still be available."
+      : joining ? "Enter your skipper name to join the private invitation." : about)
 
-  const HarborLogic = Harbor.logic({
-    uses: [Scene.optional(Course)],
-    children: ({ model: { screen, lobby } }) => ({
-      cup: screen === "race" && lobby ? Session.online(CourseLogic, { room: lobby.id, seats: 2 }) : null
-    }),
-    init: () => {
-      const ticket = kept()
-      const port = home({
-        screen: "home", invited: false, visit: 0, name: "Sailor", note: "", ticket: null, lobby: null
+    const hold = (next: Welcome | null) => Effect.andThen(ticket.set(next), keep(next))
+    const visits = yield* Node.group("Visits", Visit, Effect.fnUntraced(function*({ welcomed, over }) {
+      yield* Node.connect(welcomed, hold)
+      yield* Node.connect(over, Effect.fnUntraced(function*(why) {
+        if (why === "left") return yield* port
+        if (why === "lost") return yield* leave((yield* ticket.get) ? reserved : "Connection unavailable.")
+        // The club is still closing the last link of this seat, so the ticket is good for another try.
+        if (why === "busy") return yield* leave("Still closing the last connection. Try again.")
+        yield* hold(null)
+        yield* leave(why === "invitation" ? "This invitation was used or expired." : "That seat is unavailable.")
+      }))
+    }))
+    const gone = Effect.suspend(() => visits.free())
+    const leave = (why: string): Effect.Effect<void> =>
+      Effect.all([gone, away.set(true), note.set(why)], { discard: true })
+    const port: Effect.Effect<void> = Effect.all([
+      gone, hold(null), invited.set(false), away.set(false), note.set(about)
+    ], { discard: true })
+    const start = Effect.fnUntraced(function*(mode: Request["mode"]) {
+      const old = yield* ticket.get
+      yield* visits.spawn({
+        mode, name: (yield* name.get).trim() || "Sailor", credential: old?.credential ?? "",
+        code: mode === "resume" ? old!.resumeToken : mode === "invite" ? invitation! : ""
       })
-      return ticket ? away({ ...port, ticket }, "A recent seat may still be available.")
-        : endpoint && invitation
-        ? { ...port, invited: true, note: "Enter your skipper name to join the private invitation." }
-        : port
-    },
-    on: {
-      Rename: ($, { name }) => $.evolve({ name }),
-      Start($, { mode }) {
-        const m = $.model
-        if (m.screen !== "home" && m.screen !== "away") return $
-        const next: Model = { ...m, screen: "connecting", visit: m.visit + 1, note: "Joining the fleet…" }
-        return $.set(next).run(Effect.sync(() => { say = "poll" })).watch(feed(next), visit({
-          mode, name: m.name.trim() || "Sailor", credential: m.ticket?.credential ?? "",
-          code: mode === "resume" ? m.ticket!.resumeToken : mode === "invite" ? invitation! : ""
-        }))
-      },
-      Ready: $ => {
-        const ready = self($.model)?.ready
-        return $.run(Effect.sync(() => { say = ready ? "wait" : "ready" }))
-      },
-      Leave: $ => $.run(Effect.sync(() => { say = "leave" })),
-      Drop: $ => $.set(away($.model, "Your seat is reserved for 30 seconds.")).unwatch(feed($.model)),
-      Port: $ => $.set(home($.model)).unwatch(feed($.model)).run(keep(null)),
-      Welcomed: ($, { ticket }) => $.evolve({ ticket }).run(keep(ticket)),
-      Seen($, { lobby }) {
-        if (lobby.phase === "playing") return $.evolve({ screen: "race", lobby })
-        const you = self({ ...$.model, lobby })
-        return $.evolve({
-          screen: "lobby", lobby,
-          note: you?.role === "spectator" ? "Watching the lobby. The race starts when both skippers are ready."
-            : you?.ready ? "Waiting for the other skipper…" : "Ready up to start. Each invitation works once."
-        })
-      },
-      Refused($, { error }) {
-        const ticket = error === "busy" ? $.model.ticket : null
-        return $.set(away(
-          { ...$.model, ticket },
-          error === "invitation" ? "This invitation was used or expired." :
-            error === "busy" ? "Still closing the last connection. Try again." : "That seat is unavailable."
-        )).run(keep(ticket))
-      },
-      Ended: $ => $.set(home($.model)).unwatch(feed($.model)).run(keep(null)),
-      Lost: $ => $.set(away(
-        $.model, $.model.ticket ? "Your seat is reserved for 30 seconds." : "Connection unavailable."
-      ))
+    })
+    return {
+      ticket: ticket.get, invited: invited.get, away: away.get, note: note.get, rename: name.set,
+      visit: Effect.map(visits.all, ([visit]) => visit),
+      start, port, drop: leave(reserved)
     }
   })
+}) {}
 
-  /** The still harbour. The race draws the same picture on its own surface. */
-  const Still = Canvas.configure({ pixelRatio: 2 }).scene(HarborLogic).make({
-    size: [920, 380], view: h => h.paint("harbour", ctx => draw(ctx))
-  })
+/** The still harbour. The race draws the same water on its own surface. */
+const Still = Canvas.configure({ pixelRatio: 2 }).node(Harbor, { size: [920, 380] }, h => [
+  h.paint("harbour", ctx => ctx.drawImage(water, 0, 0, 920, 380)),
+  ...([["red", 315, 216, 100], ["blue", 557, 333, 160]] as const).map(([side, x, y, speed]) =>
+    h.group(side, { transform: Mat3.translation(Vec2.make(x, y)) }, h.paint("boat", ctx => boat(ctx, side, speed, 0))))
+])
 
-  const HarborView = Browser.scene(HarborLogic).make({
-    view(h, m) {
-      const { screen, invited, note, ticket, lobby } = m
-      const you = self(m)
-      const winner = h.get(Course)?.winner ?? ""
-      const online = endpoint !== undefined
-      const off = (hidden: boolean) => hidden && { hidden: "" }
-      // Space trims the sail, so it is kept from the browser. On these buttons it still means a click.
-      const button = (id: string, label: string, input: Input.Pressable, hidden = false) =>
-        h.button.attrs({ id, ...off(hidden) }).on("click", input)
-          .on("keydown", ({ code, repeat }) => code === "Space" && !repeat ? input : undefined, { preventDefault: true })
-          .children(label)
-      const lane = (side: Side) => {
-        const p = sailor(lobby, side)
-        return p ? p.name + (p === you ? " (you)" : "") + (p.reservedUntil ? " · Away" : p.ready ? " · Ready" : "")
-          : "Open seat"
-      }
-      const link = (id: "invite" | "watch", label: string, hidden = false) =>
-        h.a.attrs({
-          id, target: "_blank", rel: "noopener noreferrer", ...off(hidden),
-          ...(ticket?.[id] && { href: location.pathname + "#join=" + ticket[id] })
-        }).children(label + " ", h.svg.attrs({ width: "13", height: "13", viewBox: "0 0 16 16", "aria-hidden": "true" }).children(
-          h.path.attrs({ d: "M3 13L13 3M4 3H13V12", stroke: "currentColor", fill: "none", "stroke-width": "2" })))
-      const status = () => {
-        switch (screen) {
-          case "home": return invited ? "Invited" : "Harbor"
-          case "connecting": return "Connecting"
-          case "lobby": return lobby?.visibility === "public" ? "Quick match" : "Private"
-          case "race": return you?.role === "player" ? names[you.seat === 0 ? "red" : "blue"] : "Spectator"
-          case "away": return "Offline"
-          default: return screen satisfies never
-        }
-      }
-      return h.main(
-        h.header(
-          h.h1(
-            h.svg.attrs({ viewBox: "0 0 60 60", "aria-hidden": "true" }).children(
-              h.path.attrs({ d: "M6 42h48L44 53H15Z", fill: "#153855" }),
-              h.path.attrs({ d: "M29 37V3L7 37Z", fill: "#ec573e" }),
-              h.path.attrs({ d: "M34 14L53 37H34Z", fill: "#138caa" }),
-              h.path.attrs({ d: "M33 3L50 7L33 11Z", fill: "#ec573e" })
-            ),
-            "Windward Cup"
-          ),
-          h.span.attr("id", "status").children(status())
+const HarborView = Browser.node(Harbor, Effect.fnUntraced(function*(h, harbor) {
+  const visit = yield* harbor.visit, invited = yield* harbor.invited, ticket = yield* harbor.ticket
+  const lobby = visit ? yield* visit.lobby : null, you = visit && (yield* visit.self)
+  const race = visit && (yield* visit.race), won = race ? yield* race.winner : ""
+  const screen = !visit ? (yield* harbor.away) ? "away" : "home" : race ? "race" : lobby ? "lobby" : "connecting"
+  const online = endpoint !== undefined
+  const off = (hidden: boolean) => hidden && { hidden: "" }
+  const button = (id: string, label: string, doing: Effect.Effect<void>, hidden = false) =>
+    h.button.attrs({ id, ...off(hidden) }).on("click", doing).children(label)
+  const seat = (side: Side) => {
+    const member = sailor(lobby, side)
+    if (!member) return "Open seat"
+    return member.name + (member === you ? " (you)" : "") + (member.reservedUntil ? " · Away" : member.ready ? " · Ready" : "")
+  }
+  const link = (id: "invite" | "watch", label: string, hidden = false) =>
+    h.a.attrs({
+      id, target: "_blank", rel: "noopener noreferrer", ...off(hidden),
+      ...(ticket?.[id] && { href: location.pathname + "#join=" + ticket[id] })
+    }).children(label + " ", h.svg.attrs({ width: "13", height: "13", viewBox: "0 0 16 16", "aria-hidden": "true" }).children(
+      h.path.attrs({ d: "M3 13L13 3M4 3H13V12", stroke: "currentColor", fill: "none", "stroke-width": "2" })))
+  const status = {
+    home: invited ? "Invited" : "Harbor",
+    connecting: "Connecting",
+    lobby: lobby?.visibility === "public" ? "Quick match" : "Private",
+    race: you?.role === "player" ? names[sides[you.seat]!] : "Spectator",
+    away: "Offline"
+  }[screen]
+  const note = screen === "connecting" ? "Joining the fleet…"
+    : screen !== "lobby" ? yield* harbor.note
+    : you?.role === "spectator" ? "Watching the lobby. The race starts when both skippers are ready."
+    : you?.ready ? "Waiting for the other skipper…" : "Ready up to start. Each invitation works once."
+  return h.main(
+    h.header(
+      h.h1(
+        h.svg.attrs({ viewBox: "0 0 60 60", "aria-hidden": "true" }).children(
+          h.path.attrs({ d: "M6 42h48L44 53H15Z", fill: "#153855" }),
+          h.path.attrs({ d: "M29 37V3L7 37Z", fill: "#ec573e" }),
+          h.path.attrs({ d: "M34 14L53 37H34Z", fill: "#138caa" }),
+          h.path.attrs({ d: "M33 3L50 7L33 11Z", fill: "#ec573e" })
         ),
-        h.div.attrs({ id: "harbor", ...off(screen === "race") }).children(
-          screen !== "race" && h.viewport(Still, { label: "The harbour before the race" })),
-        h.div.attrs({ id: "roster", ...off(screen !== "lobby") }).children(
-          h.span.attr("id", "red").children(lane("red")), h.span.attr("id", "blue").children(lane("blue"))),
-        h.section.attrs({ id: "home", ...off(screen !== "home") }).children(
-          h.label(
-            "Skipper name ",
-            h.input.attrs({ id: "name", value: "Sailor", maxlength: "20", autocomplete: "off" })
-              .on("input", ({ value }) => Dock.Rename({ name: value }))
-          ),
-          h.div.class("row").children(
-            button("solo", "Solo race", Dock.Start({ mode: "solo" }), invited).class("primary"),
-            button("quick", "Quick match", Dock.Start({ mode: "quick" }), invited || !online).class("accent"),
-            button("private", "Private room", Dock.Start({ mode: "private" }), invited || !online),
-            button("accept", "Accept invitation", Dock.Start({ mode: "invite" }), !invited).class("primary")
-          )
-        ),
-        h.section.attrs({ id: "lobby", ...off(screen !== "lobby") }).children(h.div.class("row").children(
-          button("ready", you?.ready ? "Cancel ready" : "Ready", Dock.Ready, you?.role === "spectator").class("primary"),
-          button("leave", "Leave lobby", Dock.Leave)
-        )),
-        h.section.attrs({ id: "race", ...off(screen !== "race") }).children(
-          screen === "race" && h.children.cup(CupScreen),
-          h.div.class("row").children(
-            button("drop", "Drop link", Dock.Drop, winner !== ""), button("done", "Back to port", Dock.Port, winner === ""))
-        ),
-        h.section.attrs({ id: "away", ...off(screen !== "away") }).children(h.div.class("row").children(
-          button("resume", "Reconnect", Dock.Start({ mode: "resume" }), ticket === null).class("primary"),
-          button("return", "Back to port", Dock.Port)
-        )),
-        h.p.attr("role", "status").children(note),
-        h.nav.attrs({
-          "aria-label": "Invitation links",
-          ...off(!online || screen !== "lobby" && screen !== "race" || !ticket?.watch)
-        }).children(
-          link("invite", "Invite player",
-            screen !== "lobby" || !ticket?.invite || lobby?.members.filter(p => p.role === "player").length === 2),
-          link("watch", "Spectator link")
-        )
+        "Windward Cup"
+      ),
+      h.span.attr("id", "status").children(status)
+    ),
+    h.div.attrs({ id: "harbor", ...off(screen === "race") }).children(
+      screen !== "race" && h.viewport(Still, { label: "The harbour before the race" })),
+    h.div.attrs({ id: "roster", ...off(screen !== "lobby") }).children(
+      h.span.attr("id", "red").children(seat("red")), h.span.attr("id", "blue").children(seat("blue"))),
+    h.section.attrs({ id: "home", ...off(screen !== "home") }).children(
+      h.label(
+        "Skipper name ",
+        h.input.attrs({ id: "name", value: "Sailor", maxlength: "20", autocomplete: "off" })
+          .on("input", ({ value }) => harbor.rename(value))
+      ),
+      h.div.class("row").children(
+        button("solo", "Solo race", harbor.start("solo"), invited).class("primary"),
+        button("quick", "Quick match", harbor.start("quick"), invited || !online).class("accent"),
+        button("private", "Private room", harbor.start("private"), invited || !online),
+        button("accept", "Accept invitation", harbor.start("invite"), !invited).class("primary")
       )
-    }
-  })
+    ),
+    h.section.attrs({ id: "lobby", ...off(screen !== "lobby") }).children(visit && h.div.class("row").children(
+      button("ready", you?.ready ? "Cancel ready" : "Ready", visit.ready, you?.role === "spectator").class("primary"),
+      button("leave", "Leave lobby", visit.leave)
+    )),
+    h.section.attrs({ id: "race", ...off(screen !== "race") }).children(
+      ...h.nodes(VisitView),
+      h.div.class("row").children(
+        button("drop", "Drop link", harbor.drop, won !== ""), button("done", "Back to port", harbor.port, won === ""))
+    ),
+    h.section.attrs({ id: "away", ...off(screen !== "away") }).children(h.div.class("row").children(
+      button("resume", "Reconnect", harbor.start("resume"), ticket === null).class("primary"),
+      button("return", "Back to port", harbor.port)
+    )),
+    screen !== "race" && h.p.attr("role", "status").children(note),
+    h.nav.attrs({
+      "aria-label": "Invitation links",
+      ...off(!online || screen !== "lobby" && screen !== "race" || !ticket?.watch)
+    }).children(
+      link("invite", "Invite player",
+        screen !== "lobby" || !ticket?.invite || lobby?.members.filter(member => member.role === "player").length === 2),
+      link("watch", "Spectator link")
+    )
+  )
+}))
 
-  /** The room this page already reached. The lobby opened the socket and the room named the member. */
-  const served = Layer.succeed(Session.Transport)(Session.Transport.of({
-    join: () => Effect.sync(() => ({ ...berth!, signature: wire.signature, maxPlayers: 2 }))
-  }))
-  if (endpoint && invitation) history.replaceState(null, "", location.pathname)
-  return yield* Browser.run(HarborView, document.getElementById("game")!, {
-    actions: [Pad], clock: Tick.fixed(30), swallow: ["Space"]
-  }).pipe(Effect.provide(served))
-}).pipe(Effect.provide(Layer.provide(Input.layerBindings({ key: "windward" }), KeyValueStore.layerMemory)))
+const pier = Layer.effect(Pier)(Effect.gen(function*() {
+  const berths = new Map<string, Berth>()
+  if (endpoint) {
+    const url = new URL(endpoint, location.href)
+    url.protocol = location.protocol === "https:" ? "wss:" : "ws:"
+    return { connect: Transport.connect(url), berths }
+  }
+  const { serve } = yield* club
+  const run = yield* FiberSet.makeRuntime()
+  return {
+    connect: Effect.map(Transport.pair(), ([client, server]) => {
+      run(serve(server))
+      return client
+    }),
+    berths
+  }
+}))
+/** A race joins over the link of its visit. The lobby opened the socket and the room named the member. */
+const served = Layer.effect(Session.Transport)(Effect.map(Pier, ({ berths }) => ({
+  join: (room: string) => Effect.sync(() => ({ ...berths.get(room)!, signature: wire.signature, maxPlayers: 2 }))
+})))
 
-const app = Effect.runFork(Effect.scoped(main))
+if (endpoint && invitation) history.replaceState(null, "", location.pathname)
+const app = Effect.runFork(Effect.scoped(
+  Browser.run(HarborView, document.getElementById("game")!, { actions: [Pad], clock: Tick.fixed(30) }).pipe(
+    Effect.provide(Layer.mergeAll(
+      Layer.provideMerge(served, pier),
+      Layer.provide(Input.layerBindings({ key: "windward" }), KeyValueStore.layerMemory)
+    ))
+  )
+))
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(app)), { once: true })

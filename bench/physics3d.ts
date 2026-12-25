@@ -3,16 +3,16 @@ import { Effect } from "effect"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
-import { count, DominoRun, DominoRunLogic, Tabletop } from "../test/fixtures/dominoes/dominoes.ts"
+import { count, DominoRunGame, Tabletop } from "../test/fixtures/dominoes/dominoes.ts"
 
 const player = Player.Id.make("player")
 // Time only live simulation. Include ECS, contact processing and binary snapshots.
 // Repeat the measured ticks from an earlier turn in the track to check replay.
 const run = Effect.gen(function*() {
-  const open = Story.simulate(DominoRunLogic, { roster: [player] })
+  const open = Story.simulate(DominoRunGame, { roster: [player] })
   // Keep measuring moving tiles after each tabletop run finishes.
-  function advance(table: Story.Story) {
-    const { fallen, running } = table.model(DominoRun)!
+  function advance(table: Effect.Success<typeof open>) {
+    const { fallen, running } = table.read(({ run }) => run)
     if (fallen === count) table.press(player, Tabletop.Reset)
     else if (!running) table.press(player, Tabletop.Push)
     table.tick()
@@ -26,7 +26,7 @@ const run = Effect.gen(function*() {
     const before = performance.now()
     advance(live)
     times.push(performance.now() - before)
-    if (live.model(DominoRun)!.fallen === count) runs++
+    if (live.read(({ run }) => run).fallen === count) runs++
   }
   const finish = live.checkpoint()
   const replay = yield* open

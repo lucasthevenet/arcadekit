@@ -40,13 +40,13 @@ export class IonRush extends Node.Service<IonRush>()("IonRush", {
     const run = Effect.map(runs.all, ([run]) => run)
     const screen = Effect.flatMap(run, run => run?.phase ?? Effect.succeed("title" as const))
     const start = Effect.gen(function* () {
-      yield* runs.free(() => true)
+      yield* runs.free()
       yield* record.set(false)
       yield* runs.spawn()
       yield* audio("start")
     })
     const leave = Effect.gen(function* () {
-      yield* runs.free(() => true)
+      yield* runs.free()
       yield* controls.set(false)
       yield* audio("stop")
     })
@@ -75,7 +75,7 @@ export class IonRush extends Node.Service<IonRush>()("IonRush", {
             case "title":
               return
             case "results":
-              return yield* runs.free(() => true)
+              return yield* runs.free()
             case "pause":
               return yield* resume
             case "race":

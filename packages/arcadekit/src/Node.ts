@@ -59,7 +59,7 @@ import { jsonOf } from "./internal/json.js"
 import { type Game, gameOf, type InScope } from "./internal/kernel/game.js"
 import { cellOf, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
 import {
-  adopt, pageOf, Channel, type Countdown, Current, type Kind, type Live, Making, rest, type Tree,
+  adopt, pageOf, Channel, Countdown, Current, type Kind, type Live, Making, rest, type Tree,
   Wiring, within
 } from "./internal/node/tree.js"
 import type * as Message from "./Message.js"
@@ -271,7 +271,7 @@ export const connect = <A, R, R2 = never>(
     if (!owner.freed) owner.undo.push(to["~arcadekit/Node/Signal"].add({ node, owner, seq, hear: handler as never }))
   }
   if (!Effect.isEffect(signal)) return join(signal)
-  node.tree.later(() => within(node, () => Effect.map(signal as Effect.Effect<Signal<A>>, join)))
+  yield* node.tree.later(() => within(node, () => Effect.map(signal as Effect.Effect<Signal<A>>, join)))
 }) as never
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -315,7 +315,7 @@ const countdown = <R>(effect: Effect.Effect<unknown, never, R>, given: {
     const left = ticksIn(tree, time)
     return { left, every: every ? left : 0 }
   }
-  const cell = cellOf<Countdown>(node, started ? from(duration) : null)
+  const cell = cellOf<Countdown>(node, started ? from(duration) : null, jsonOf(Countdown))
   node.timers.push({ cell: cell.at, run: Effect.asVoid(effect) as Effect.Effect<void> })
   return {
     start: (time = duration) => Effect.suspend(() => cell.set(from(time))),
@@ -398,8 +398,8 @@ export interface Group<Props, Shape> {
   readonly all: Effect.Effect<readonly Shape[]>
   /** The first member whose props pass, such as the car of one player. */
   readonly find: (test: (props: Props) => boolean) => Effect.Effect<Option.Option<Shape>>
-  /** End every member whose props pass. */
-  readonly free: (test: (props: Props) => boolean) => Effect.Effect<void>
+  /** End every member, or only those whose props pass. */
+  readonly free: (test?: (props: Props) => boolean) => Effect.Effect<void>
 }
 
 /**
@@ -428,10 +428,10 @@ export const group = <Self, Offered, Shape extends Offered, Props, R, R2 = never
         spawn: (...[props]) => Effect.map(Effect.suspend(() => holder.join!(props ?? {}) as Effect.Effect<Live>), it => it.shape!.of as Shape),
         all: Effect.sync(() => living().map(it => it.shape!.of as Shape)),
         find: test => Effect.sync(() => Option.map(Option.fromUndefinedOr(those(test)[0]), it => it.shape!.of as Shape)),
-        free: test => Effect.sync(() => those(test).forEach(it => tree.free(it)))
+        free: (test = () => true) => Effect.sync(() => those(test).forEach(it => tree.free(it)))
       }
     })
-    return child<Group<Props, Shape>>({ key: `Group/${type.key}`, make: () => make }, name, {}, parent)
+    return child<Group<Props, Shape>>({ key: `Group/${type.key}`, make: () => make, of: kindOf(type) }, name, {}, parent)
   }) as never
 
 // ---------------------------------------------------------------------------------------------------------------------

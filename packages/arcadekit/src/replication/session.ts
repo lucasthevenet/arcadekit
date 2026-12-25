@@ -1,7 +1,6 @@
 import type * as Player from "../Player.js"
 import { Id as PlayerId } from "../Player.js"
 import { compiledOf, type Game, type Shape } from "../internal/kernel/game.js"
-import type { Program } from "../internal/kernel/program.js"
 import type { State } from "../internal/kernel/records.js"
 import type { Commit, Contract, Plan, Projection } from "./model.js"
 import { project, type Source } from "./publisher.js"
@@ -19,7 +18,7 @@ export type SessionProjection<G extends Shape, X, S, V, O> = Projection<Commit<G
 export interface Projector<out G> {
   readonly game: G
   /** @internal The host that runs the game binds the projection to it. */
-  readonly bind: (program: Program, signature: string) => Plan<State, string>
+  readonly bind: (signature: string) => Plan<State, string>
 }
 
 const commitOf = ({ tick, roster, model, game }: State): Commit =>
@@ -32,7 +31,7 @@ export function projector<G extends Shape, R, S, V, O, X>(
   compiledOf(game)
   return Object.freeze({
     game,
-    bind(_program: Program, signature: string): Plan<State, string> {
+    bind(signature: string): Plan<State, string> {
       const source: Source<Commit> = {
         signature,
         knows: player => player.length > 0,
@@ -55,7 +54,8 @@ export function projector<G extends Shape, R, S, V, O, X>(
           // A member is a `Player.Id` to a projection and a plain name to the host that routes its frames.
           const publisher = inner.open(match, player as Player.Id | null, accepted, generation)
           return {
-            // A member the match has not enrolled yet hears nothing, because the game does not know it yet. The first snapshot is the first commit that holds it.
+            // A member the match has not enrolled yet hears nothing, because the game does not know it yet. Its first
+            // snapshot is the first commit that holds it.
             snapshot: state =>
               player !== null && !state.roster.includes(player) ? undefined : publisher.snapshot(commitFor(state)),
             control: publisher.control

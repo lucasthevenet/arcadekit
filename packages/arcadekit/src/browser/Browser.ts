@@ -48,7 +48,7 @@ export type { HtmlHelper, HtmlView, Labelled } from "../internal/page/screen.js"
  * }) {}
  *
  * export const DoorView = Browser.node(Door, Effect.fnUntraced(function*(h, door) {
- *   return h.button.on("click", door.toggle)((yield* door.open) ? "Close" : "Open")
+ *   return h.button.on("click", door.toggle).children((yield* door.open) ? "Close" : "Open")
  * }))
  * ```
  *
@@ -79,9 +79,8 @@ export interface GameOptions extends Session.LocalOptions, Labelled {}
  *   })
  * }) {}
  * const Game = Node.simulation(Box, { input: [Pad] })
- * const BoxView = Canvas.node(Box, {
- *   size: [320, 180], view: (h, box) => h.rect("box", { x: h.lerp(it => it.x), y: 0, width: 20, height: 20, fill: "teal" })
- * })
+ * const BoxView = Canvas.node(Box, { size: [320, 180] }, h =>
+ *   h.rect("box", { x: h.lerp(box => box.x), y: 0, width: 20, height: 20, fill: "teal" }))
  *
  * export const play = (element: Element) =>
  *   Effect.runFork(Effect.scoped(Browser.run(Browser.game(Game, BoxView), element, { actions: [Pad] })))

@@ -6,8 +6,35 @@
 "@arcadekit/rapier": minor
 ---
 
-Add nodes, so that each thing in a larger game owns its behavior. A node is an Effect service with its own state, children, signals and timers, and a scene is a node that adds other nodes. `yield* Match` in a car finds the match the car is in, and a game in which something is missing does not compile. [The guide](https://arcadekit.dev/guides/nodes/) builds a small game.
+Build a game as a tree of nodes. Nodes replace scenes, and every game needs edits. [The upgrade guide](https://arcadekit.dev/guides/migration/) lists each old name beside its replacement.
 
-`Node.simulation` runs a tree in any session. Saves, replays, rollback and online play need no code for it. `Node2D` and `Node3D` place nodes relative to the one above. `Body2D` and `Body3D` make a node a physics body or an area. `Canvas.node`, `Pixi.node`, `Three.node` and `Vgpu.node` say how a class of nodes looks, and `h.nodes` draws them.
+Saves, recordings and packets from earlier versions are refused. Checkpoints use format 6, recordings use format 11 and peers speak wire version 11. Upgrade all peers together.
 
-A renderer of your own can say how it places nodes with `nodes` in `Renderer.define`.
+**Nodes.** Each thing in a game owns its behavior. A node is an Effect service with its own state, children, signals and timers, and a scene is a node that adds other nodes. `yield* Match` in a car finds the match the car is in, and a game in which something is missing does not compile. [The guide](https://arcadekit.dev/guides/nodes/) builds a small game.
+
+```ts
+class Car extends Node.Service<Car>()("Car", {
+  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+    const x = yield* Node.state(0)
+    yield* Node.process(Effect.gen(function*() {
+      const { Steer } = yield* Node.input(Drive, player)
+      yield* x.update(x => x + Steer * 2)
+    }))
+    return { x: x.get }
+  })
+}) {}
+```
+
+`Node2D` and `Node3D` place nodes relative to the one above. `Body2D` and `Body3D` make a node a physics body or an area. An ECS world is optional: `World.add` puts one in a node, for crowds.
+
+**Games and pages.** `Node.simulation` turns the class of a root into a game, which runs the same on every machine, in a replay and in a test. The page is a tree of nodes too. It holds the menus, starts work with `Node.fork` and opens a game with `Session.add` and `Session.local`, `Session.online` or `Session.replica`. Pausing is `frozen`, and a menu that takes over the controls is a node with `Node.capture`.
+
+**Input and messages.** Everything a player does is input. Declare named actions with `Input.actions`, requests with data included. A view raises the same input as a key, with `.on("click", Pad.Boost)`. Messages are what a game announces to its page and to policies, and what the authority submits. `Message.make` replaces `Event.make`, and an `Input.choice` replaces an `Action.make` that a player sends.
+
+**Views.** `Browser.node`, `Canvas.node`, `Pixi.node`, `Three.node` and `Vgpu.node` say how one class of nodes looks. `h.nodes` draws the nodes below, and `h.session` shows a game. Run the page with `Browser.run`, or a single game with `Browser.game`. A page reads what an online match has confirmed, so a score is never taken back, and `match.predicted` reads what the player sees. A renderer of your own can say how it places nodes with `nodes` in `Renderer.define`.
+
+**Sessions.** Run a game without a page through `Session.run`. Host a match with `SessionHost.host`, seat members with `admit` and join with `SessionHost.join`. `Replay.run` checks, seeks and plays a recording.
+
+**Tests.** `Story.simulate` drives a game or a single node, and `Story.run` a whole page. `Inspector.mount` shows the whole tree, its worlds and its history.
+
+Remove `Scene`, `BrowserHost`, `BrowserInput`, `Game`, `Roster`, `Multiplayer`, `ServerHost`, `ClientHost`, `WorkerHost`, `Select`, `Ui` and `Presentation`, and the imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and `arcadekit/ui`.

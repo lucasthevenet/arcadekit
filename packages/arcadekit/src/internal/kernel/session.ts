@@ -130,15 +130,17 @@ export interface Running<E = never, R = never, out S extends Shape = Shape> {
    * One tick from this machine's frames. The policies of the ticks it confirms run in `home`, beside the ticks that
    * follow, and one that fails stops the next tick. Without a `home` this tick waits for them, which suits a test.
    */
-  readonly tick: (frames?: Readonly<Record<string, Frame>>, home?: Scope.Scope) => Effect.Effect<State, TickFailed | E, R>
+  readonly tick: (
+    frames?: Readonly<Record<string, Frame>>, home?: Scope.Scope
+  ) => Effect.Effect<State<S["root"], S["model"]>, TickFailed | E, R>
   /**
    * One beat of the authority's clock in which no tick runs, because the match is paused. It confirms the ticks that
    * have run just as `tick` does, and every beat counts towards the grace a late frame is given. What was pressed is
    * dropped.
    */
-  readonly rest: (home?: Scope.Scope) => Effect.Effect<State, TickFailed | E, R>
+  readonly rest: (home?: Scope.Scope) => Effect.Effect<State<S["root"], S["model"]>, TickFailed | E, R>
   /** Declare every frame up to a tick final. A host calls this when the authority says so. */
-  readonly confirm: (through: number, home?: Scope.Scope) => Effect.Effect<State, TickFailed | E, R>
+  readonly confirm: (through: number, home?: Scope.Scope) => Effect.Effect<State<S["root"], S["model"]>, TickFailed | E, R>
   readonly checkpoint: () => string
   /** The recording so far, or `undefined` when this session does not record. */
   readonly recording: () => Recording | undefined

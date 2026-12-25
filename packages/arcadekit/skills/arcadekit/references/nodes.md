@@ -1,68 +1,189 @@
-# Nodes: things that own their behavior
+# Write the nodes of a game
 
-Use nodes when a game has things with behavior of their own: cars, enemies, turrets, doors, projectiles. Each is a class with its state, children and handlers in one place, as a scene is in Godot. Use one simulation scene with a model for a small game whose whole state fits in a few fields, and an ECS world for thousands of equal things.
+Import `Node`, `Input` and `Message` from `arcadekit` and `Effect` from `effect`. Let TypeScript infer the types.
 
 ## Shape of a node
 
 ```ts
+// src/run/boat.ts
 import { Effect } from "effect"
-import { Node, Node2D } from "arcadekit"
+import { Node } from "arcadekit"
+import { Helm } from "./controls.ts"
 
-class Lamp extends Node.Service<Lamp>()("Lamp", {
-  make: Effect.fnUntraced(function*({ at }: { readonly at: Node2D.At }) {
-    yield* Node2D.place(at)
-    const on = yield* Node.state(false)
-    const switched = yield* Node.signal<boolean>()
-    yield* Node.every("1 second", Effect.gen(function*() {
-      yield* on.update(value => !value)
-      yield* switched.emit(yield* on.get)
-    }))
-    return { on: on.get, switched }
-  })
-}) {}
-
-class Street extends Node.Service<Street>()("Street", {
+export class Boat extends Node.Service<Boat>()("Boat", {
   make: Effect.fnUntraced(function*() {
-    const flips = yield* Node.state(0)
-    const lamp = yield* Lamp.add("First", { at: { x: 2, y: 0 } })
-    yield* Node.connect(lamp.switched, () => flips.update(n => n + 1))
-    return { flips: flips.get }
+    const x = yield* Node.state(40)
+    const moored = yield* Node.state(false)
+    yield* Node.process(Effect.gen(function*() {
+      if (yield* moored.get) return
+      let steer = 0
+      for (const player of yield* Node.players) steer += (yield* Node.input(Helm, player)).Steer
+      const step = Math.max(-1, Math.min(1, steer)) * 120 * (yield* Node.delta)
+      yield* x.update(now => Math.max(40, Math.min(280, now + step)))
+    }))
+    return { x: x.get, moor: moored.set(true) }
   })
 }) {}
-
-export const StreetGame = Node.simulation(Street)
 ```
 
-`make` declares and connects. Handlers act. What `make` returns is the public side of the node, usually Effects that read or change it.
+`make` runs once, when the node joins the tree. It declares and connects. Handlers act. What `make` returns is the public side of the node: Effects that read or change it. Keep the state itself private.
 
-## Which tool
+A node with props takes them as the argument of `make`. This one has no handler at all, and its scene switches it on.
+
+```ts
+// src/run/beacon.ts
+import { Effect } from "effect"
+import { Node } from "arcadekit"
+
+export class Beacon extends Node.Service<Beacon>()("Beacon", {
+  make: Effect.fnUntraced(function*({ x }: { readonly x: number }) {
+    const lit = yield* Node.state(false)
+    return { x, lit: lit.get, light: lit.set(true) }
+  })
+}) {}
+```
+
+## Name the actions
+
+`Input.actions(group, { ... })` declares what a player can do. Write the names of groups and actions in PascalCase.
+
+| Kind | Use |
+| --- | --- |
+| `Input.axis([...sources])` | A value from -1 to 1, such as steering |
+| `Input.button([...sources])` | Anything on or off. Leave out the sources for a button that is only on the page. |
+| `Input.choice({ fields })` | Something with data, such as the item to buy. Only the page makes one, as `Shop.Buy({ item })`. |
+
+```ts
+// src/run/controls.ts
+import { Input } from "arcadekit"
+
+const left = { x: 0, y: 0, width: 0.5, height: 1 }
+const right = { ...left, x: 0.5 }
+
+export const Helm = Input.actions("Helm", {
+  Steer: Input.axis([
+    Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX"), Input.pointer("x", { zone: left })
+  ]),
+  Lamp: Input.button([Input.key("Space"), Input.pad("South"), Input.press({ zone: right })])
+})
+export const Menu = Input.actions("Menu", {
+  Confirm: Input.button([Input.key("Enter"), Input.pad("South")]),
+  Switch: Input.button([Input.key("Tab"), Input.pad("Right")]),
+  Pause: Input.button([Input.key("Escape"), Input.pad("Start")])
+})
+```
+
+A pointer axis reads the position inside its zone. It follows a resting mouse too, so give an on-screen stick `hover: false`. Zones are fractions of the surface. Read [Input and local players](https://arcadekit.dev/guides/input/).
+
+## Put nodes together
+
+The run is the scene. It adds the boat and the beacons, hears the lamp and decides what follows.
+
+```ts
+// src/run/run.ts
+import { Clock, Effect, Schema } from "effect"
+import { Message, Node } from "arcadekit"
+import { Beacon } from "./beacon.ts"
+import { Boat } from "./boat.ts"
+import { Helm } from "./controls.ts"
+import { beacons, CourseId, fog, reach } from "./course.ts"
+
+export class BeaconLit extends Message.make("BeaconLit", { index: Schema.Int }) {}
+export class OutOfReach extends Message.make("OutOfReach", { targetX: Schema.Finite }) {}
+export class RunEnded extends Message.make("RunEnded", {
+  course: CourseId, millis: Schema.Finite, cleared: Schema.Boolean
+}) {}
+
+export class Run extends Node.Service<Run>()("Run", {
+  make: Effect.fnUntraced(function*({ course }: { readonly course: CourseId }) {
+    const over = yield* Node.state(false)
+    const boat = yield* Boat.add("Boat")
+    const lights = yield* Effect.forEach(beacons[course], (x, at) => Beacon.add(`Beacon ${at + 1}`, { x }))
+
+    /** The beacon to light next, and whether the lamp reaches it. The hint on the screen asks this too. */
+    const target = Effect.gen(function*() {
+      if (yield* over.get) return undefined
+      const boatX = yield* boat.x
+      for (const [index, { x, lit, light }] of lights.entries()) {
+        if (!(yield* lit)) return { index, x, light, inReach: Math.abs(boatX - x) <= reach }
+      }
+      return undefined
+    })
+    const end = Effect.fnUntraced(function*(cleared: boolean) {
+      yield* over.set(true)
+      yield* boat.moor
+      yield* Node.announce(new RunEnded({ course, millis: yield* Clock.currentTimeMillis, cleared }))
+    })
+
+    yield* Node.after(`${fog} seconds`, Effect.gen(function*() {
+      if (!(yield* over.get)) yield* end(false)
+    }))
+    yield* Node.connect(Node.pressed(Helm.Lamp), Effect.fnUntraced(function*() {
+      const next = yield* target
+      if (!next) return
+      if (!next.inReach) return yield* Node.announce(new OutOfReach({ targetX: next.x }))
+      yield* next.light
+      yield* Node.announce(new BeaconLit({ index: next.index }))
+      if (next.index === lights.length - 1) yield* end(true)
+    }))
+    return {
+      target, over: over.get, boat: boat.x,
+      lit: Effect.map(Effect.filter(lights, ({ lit }) => lit), those => those.length)
+    }
+  })
+}) {}
+
+export const RunGame = Node.simulation(Run, { input: [Helm], emits: [BeaconLit, OutOfReach, RunEnded] })
+```
+
+`Node.simulation` makes a class the root of a game. `input` lists every group its nodes read, `emits` every message they announce and `accepts` every `Message.authority` they hear. A game that forgets one, or lacks a node that another one asks for, does not compile. The error names it.
+
+## Choose the tool
 
 | Need | Use |
 | --- | --- |
-| A value that lasts | `Node.state(initial)`. Never a plain variable. |
-| Something on every tick | `Node.process(effect)` |
-| Something later, or again and again | `Node.after`, `Node.every`, or `Node.timer` for a cooldown |
-| A child that is always there | `Type.add("Name", props)` |
-| Things that come and go | `Node.group("Name", Type)`, then `spawn`, `all`, `find` and `free` |
-| Tell the parent | A `Node.signal`. The parent connects to it. |
-| Ask a node above | `yield* Type` in a handler |
-| Two classes that need each other | `Node.Contract` for one, and `Node.implement` to say how it is made |
-| End this node | `Node.free` |
-| Remember another node | Store its `Node.self`. `Node.part(ref, Type)` finds what it offers. |
-| Held controls | `Node.input(Group, player)` |
-| A press or a choice | `Node.connect(Node.pressed(Group.Fire, player), ...)` |
-| Players that come and go | `Node.connect(Node.joined, ...)` and `Node.left` |
-| A sound or a policy outside | `Node.announce(message)`, listed in `emits` |
-| A physics body, or a trigger | `Body2D.make` or `Body2D.area`, with `entered` and `exited` |
-| Values for a menu or HTML | `shows` in the options of `Node.simulation` |
+| A value that lasts | `Node.state(initial)`. Never a plain variable. Pass `{ schema }` for a value JSON does not hold, such as an `Option`. |
+| Something on every tick | `Node.process(effect)`, with `yield* Node.delta` for the seconds of a tick |
+| Something later, or again and again | `Node.after("2 seconds", effect)`, `Node.every`, or `Node.timer` for a cooldown with `start`, `stop` and `left` |
+| A child that is always there | `yield* Turret.add("Turret", props)` in `make`. It returns what the child offers. |
+| Things that come and go | `yield* Node.group("Shells", Shell)`, then `spawn`, `all`, `find` and `free`. A third argument connects to the signals of each member. |
+| Tell whoever listens | `yield* Node.signal<Data>()`, then `emit`. The parent connects to it. |
+| Ask a node above | `yield* Match` in a handler |
+| Two classes that need each other | `Node.Contract` for the one above, and `Node.implement` to say how it is made |
+| End this node, with all below it | `Node.free` |
+| Remember another node | Store its `Node.self`. `Node.part(ref, Health)` finds what it offers, if it is still there. |
+| Every node of a class | `Node.all(Enemy)` |
+| A place | `Node2D.place({ x, y })` or `Node3D.place`. Children go where their parent goes. `Node2D.pose` is where the node is in the game. |
+| Held controls | `yield* Node.input(Group, player)` |
+| A press or a choice | `Node.connect(Node.pressed(Group.Fire, player), ...)`. Without a player it hears everybody and says who. |
+| Players that come and go | `Node.connect(Node.joined, player => cars.spawn({ player }))`, and `Node.left` |
+| Hold back controls | `Node.capture([Drive])`, for as long as the node lives |
+| Tell the page or a policy | `Node.announce(message)`, listed in `emits` |
+| Hear an answer of the authority | `Node.connect(Node.told(Message), ...)`, listed in `accepts` |
+| A physics body, or a trigger | [`Body2D.make` or `Body2D.area`](./worlds.md), with `entered` and `exited` |
 
-Signals go up and calls go down. A child never imports its parent. It emits, or asks for a contract.
+Signals go up and calls go down. A child never imports its parent. It emits a signal, or asks for a contract.
+
+## Follow a tick in order
+
+1. Players who left or joined are announced, and then what the authority sent.
+2. Presses and choices, player by player in the order they were made.
+3. Timers that are due.
+4. `Node.process`, each node before its children, and children in the order they were added.
+5. The physics step, and the contacts it found.
+6. The tick commits. Nodes that were freed leave the tree, and announcements leave the game once the tick is confirmed.
+
+A signal is heard at once, before `emit` returns. A change is visible to every handler that runs later in the tick. Here a lamp pressed on the last tick lights the beacon, because presses come before timers.
+
+A timer waits at least one tick. Durations are rounded to ticks, so `"250 millis"` is 15 ticks at 60 per second.
 
 ## Mistakes to avoid
 
-- `Effect.sleep`, promises and fibers in a node. A tick cannot wait.
+- `Effect.sleep`, Promises and fibers in a game. A tick cannot wait.
 - `Math.random`, `Date.now` and module variables. Use `Random` and `Clock` from Effect, and `Node.state`.
-- `Node.players`, `Node.all`, `Node.part`, a pose or a raycast in `make`. They work in handlers.
-- Importing a renderer into the file of a node. Views belong in `Canvas.node(Type, view)` and are drawn with `h.nodes(...)`.
+- Looking around in `make`: `yield* Match`, `Node.players`, `Node.all`, `Node.part`, a pose or a raycast. They work in handlers. Pass what `make` needs as props.
+- One node with all the state of the game in it. Split it where the names are.
+- Keeping what another node offers in state. Store its `Node.self`.
+- Importing a renderer into the file of a node.
 
-Test a node alone. Implement the contract it asks for with a small root, run that with `Story.simulate`, and read it with `story.world(Game.contract)?.read(...)`.
+Read [Build bigger games with nodes](https://arcadekit.dev/guides/nodes/) and [Test gameplay](./testing.md).

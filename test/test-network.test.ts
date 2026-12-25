@@ -1,12 +1,11 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
-import { Cause, Effect, Exit, Fiber } from "effect"
-import { Input, Player, Session } from "arcadekit"
+import { Cause, Effect, Exit, Fiber, Schema } from "effect"
+import { Input, Node, Player, Session } from "arcadekit"
 import { Replica } from "arcadekit/replication"
 import { SessionHost } from "arcadekit/server"
 import { TestNetwork } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { ChartView, Dive, Pilot, ReefLogic, room, signature, survey } from "./fixtures/replication/replication.ts"
 
 it.effect("link time is independent of wall time, with asymmetric delays and stable ordering", () =>
   Effect.gen(function*() {
@@ -145,8 +144,32 @@ it.effect("bad network settings are rejected before endpoints are exposed", () =
   }
 }))
 
-/** One pilot's own chart, which is the part of a snapshot the test follows. */
-const pilots = Session.online(ReefLogic, { room, seats: 1 })
+const room = "reef", signature = "reef/1"
+const Dive = Input.actions("Dive", { X: Input.axis([Input.keys("KeyA", "KeyD")]) })
+
+class Pilot extends Node.Service<Pilot>()("Pilot", {
+  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+    const x = yield* Node.state(0)
+    yield* Node.process(Effect.flatMap(Node.input(Dive, player), ({ X }) => x.update(x => x + X * 6)))
+    return { player, x: x.get }
+  })
+}) {}
+class Reef extends Node.Service<Reef>()("Reef", {
+  make: Effect.fnUntraced(function*() {
+    const pilots = yield* Node.group("Pilots", Pilot)
+    yield* Node.connect(Node.joined, player => pilots.spawn({ player }))
+    return { chart: Effect.flatMap(pilots.all, Effect.forEach(({ player, x }) => Effect.map(x, x => ({ player, x })))) }
+  })
+}) {}
+const Game = Node.simulation(Reef, { input: [Dive] })
+
+/** Where every pilot is, which is the part of a snapshot the test follows. */
+const Chart = Replica.define({ name: "Chart", version: 1, entity: Schema.Struct({ x: Schema.Finite }), shared: Schema.Int })
+const survey = Chart.project(Game, {
+  shared: ({ tick }) => tick, entities: commit => commit.read(reef => reef.chart),
+  id: ({ player }) => player, interest: () => () => true, entity: ({ x }) => ({ x })
+})
+const pilots = Session.online(Game, { room, seats: 1 })
 const pushing = (x: number): Input.Frame => ({ ...Input.neutral, actions: { [Dive.X.id]: x } })
 
 it.effect("a server, a replica and player input use the link through the public transport contract", () =>
@@ -154,8 +177,8 @@ it.effect("a server, a replica and player input use the link through the public 
     const link = yield* TestNetwork.pair({ latency: 2 })
     const host = yield* SessionHost.host(pilots, { match: room, signature, replication: survey })
     yield* Effect.forkScoped(host.serve(Player.Id.make("0"), link.server), { startImmediately: true })
-    const receiver = Replica.receiver(ChartView, { player: "0", match: room, signature })
-    const wire = SessionHost.sessionProtocol({ scene: "LanternReef", signature })
+    const receiver = Replica.receiver(Chart, { player: "0", match: room, signature })
+    const wire = SessionHost.sessionProtocol({ game: "Reef", signature })
     const read = Effect.gen(function*() {
       for (const packet of yield* link.client.drain) yield* link.client.send(receiver.receive(packet).reply)
       return receiver.latest
@@ -184,9 +207,9 @@ it.effect("a server, a replica and player input use the link through the public 
 it.effect("replica views converge despite loss, jitter, duplication and a temporary outage", () =>
   Effect.gen(function*() {
     const link = yield* TestNetwork.pair({ seed: 3, latency: 3, jitter: 3, loss: 0.2, duplicate: 0.25, reorder: true })
-    const session = yield* Session.run(Session.local(ReefLogic, { seats: 1 }))
+    const session = yield* Session.run(Session.local(Game, { seats: 1 }))
     const publisher = survey.bind(session.program, signature).open(room, Player.Id.make("0"))
-    const receiver = Replica.receiver(ChartView, { player: "0", match: room, signature, history: 2 })
+    const receiver = Replica.receiver(Chart, { player: "0", match: room, signature, history: 2 })
     const truth = [session.confirmed]
     let stale = 0, resync = 0
     for (let tick = 1; tick <= 600; tick++) {
@@ -202,8 +225,8 @@ it.effect("replica views converge despite loss, jitter, duplication and a tempor
         if (update._tag === "Resync") resync++
         yield* link.client.send(update.reply)
         const latest = receiver.latest!
-        const mine = Session.at(truth[latest.tick]!).model(Pilot, Player.Id.make("0"))!
-        assert.equal(latest.entities.find(row => row.id === "0")!.value.x, mine.x)
+        const [mine] = truth[latest.tick]!.game.read(reef => reef.chart)
+        assert.equal(latest.entities.find(row => row.id === "0")!.value.x, mine!.x)
       }
     }
     assert.ok(receiver.latest!.tick > 570)

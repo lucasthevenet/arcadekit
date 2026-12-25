@@ -3,69 +3,108 @@ title: "Commands and subscriptions"
 topics: [commands]
 ---
 
-A local scene can start work that takes time. `$.run` starts an Effect and `$.watch` keeps a stream open. Whatever message they produce comes back to the scene that asked, on a later tick. A simulation has neither, because every machine must be able to run it again and get the same result.
+A page often has to wait: for a file, a server or a stream of events. The rules of a game cannot do that, because every machine must be able to run them again and get the same result. A node of the page can. It starts the work with `Node.fork` and goes on.
 
-The radio below asks for a forecast when the player tunes in and listens to a station while the radio is on.
+This guide shows how to load something in a node, what to do when requests overlap, and how to run such work without a page.
+
+## Ask for something
+
+The radio below asks for a forecast when the player tunes in, and listens to a station as long as it exists.
 
 ```ts
-import { Effect, Schema, Stream } from "effect"
-import { Input, Message, Scene } from "arcadekit"
-import { Command } from "arcadekit/commands"
+import { Context, Effect, Schema, Stream } from "effect"
+import { Input, Node } from "arcadekit"
 
-class Forecast extends Command.Service<Forecast>()("lookout/Forecast", {
-  args: { route: Schema.String }, success: Schema.String, error: Schema.Literal("Offline")
-}) {}
+class Forecast extends Context.Service<Forecast, {
+  readonly of: (route: string) => Effect.Effect<string, "Offline">
+}>()("lookout/Forecast") {}
 
 const Dial = Input.actions("Dial", { Tune: Input.choice({ route: Schema.String }) })
-class Report extends Message.make("Report", { weather: Schema.String }) {}
-class Pulse extends Message.make("Pulse") {}
 
-const station = Stream.tick(400).pipe(Stream.as(new Pulse()))
+/** One request. It ends when the answer is there, and it is interrupted when somebody ends it before. */
+class Lookup extends Node.Service<Lookup>()("Lookup", {
+  make: Effect.fnUntraced(function*({ route }: { readonly route: string }) {
+    const answered = yield* Node.signal<string>()
+    yield* Node.fork(Effect.gen(function*() {
+      const forecast = yield* Forecast
+      const weather = yield* forecast.of(route).pipe(Effect.catch(reason => Effect.succeed(reason)))
+      yield* answered.emit(weather)
+    }))
+    return { answered }
+  })
+}) {}
 
-const Radio = Scene.local({
-  name: "Radio",
-  model: Schema.Struct({ weather: Schema.String, listening: Schema.Boolean, pulse: Schema.Int }),
-  input: Dial,
-  accepts: [Report, Pulse]
-})
-const RadioLogic = Radio.logic({
-  init: () => ({ weather: "", listening: true, pulse: 0 }),
-  on: {
-    Tune: ($, { route }) => $.evolve({ weather: "Tuning…" }).run(
-      Forecast.make({ route }).pipe(
-        Command.latest("route"),
-        Command.match({
-          onSuccess: weather => new Report({ weather }),
-          onFailure: reason => new Report({ weather: reason })
-        })
-      )
-    ),
-    Report: ($, { weather }) => $.evolve({ weather }),
-    Pulse: $ => $.evolve({ pulse: n => n + 1 })
-  },
-  step: $ => $.model.listening ? $.watch("station", station) : $.unwatch("station")
-})
+class Radio extends Node.Service<Radio>()("Radio", {
+  make: Effect.fnUntraced(function*() {
+    const weather = yield* Node.state(""), beats = yield* Node.state(0)
+
+    const lookups = yield* Node.group("Lookups", Lookup, ({ answered }) => Node.connect(answered, weather.set))
+    yield* Node.connect(Node.pressed(Dial.Tune), Effect.fnUntraced(function*({ data }) {
+      yield* lookups.free(() => true)
+      yield* weather.set("Tuning…")
+      yield* lookups.spawn({ route: data.route })
+    }))
+
+    yield* Node.fork(Stream.runForEach(Stream.tick(400), () => beats.update(n => n + 1)))
+    return { weather: weather.get, beats: beats.get }
+  })
+}) {}
 ```
 
-- `$.run` takes a plain Effect or a command. An Effect that succeeds with a message the scene accepts delivers it. Any other result is ignored.
-- A command can carry a rule for work that overlaps. With `Command.latest("route")` a newer request replaces an older one, so a slow answer never overwrites a fast one. The scene hears nothing more from the older one, even if its answer had already arrived.
-- `$.watch(key, stream)` opens a stream under a key and does nothing while that key is already open. `$.unwatch(key)` closes it, and the scene hears nothing more from it.
-- Removing the scene interrupts its commands and closes its streams. A plain Effect runs to its end, as the last sound of a level should, and its answer is dropped.
-- A replay starts none of this, because a recording holds only the simulation.
+- `Node.fork` runs an Effect beside the page. It has the services of the program and every node above, and it changes state like any handler.
+- It is interrupted when its node ends. A closed radio leaves no request and no open stream behind.
+- An Effect that fails is logged, and the page goes on. Turn a failure the player should see into a value, as `Effect.catch` does here.
+- To listen to a stream, run it in `Node.fork` with `Stream.runForEach`.
 
-The host provides the services. Give `Browser.run` the layer that answers `Forecast` with `Effect.provide`, and give a test another one.
+The program provides the service. Give `Browser.run` a layer with `Effect.provide`, and give a test another one.
 
-## Own work outside a scene
+```ts
+import { Layer } from "effect"
+import { Browser } from "arcadekit/browser"
+import { Story } from "arcadekit/testing"
+
+const RadioView = Browser.node(Radio, Effect.fnUntraced(function*(h, radio) {
+  return h.output(yield* radio.weather)
+}))
+const Sunny = Layer.succeed(Forecast)({ of: route => Effect.succeed(`${route}: clear skies`) })
+
+const tuned = Effect.gen(function*() {
+  const story = yield* Story.run(RadioView, { actions: [Dial] })
+  yield* story.press(0, Dial.Tune({ route: "Ridge" }))
+  yield* story.tick()
+  return yield* story.read(radio => radio.weather)
+}).pipe(Effect.scoped, Effect.provide(Sunny))
+Effect.runPromise(tuned).then(console.log) // Ridge: clear skies
+```
+
+## Decide what overlapping requests do
+
+A player can tune again before the first answer is there. A request that is a node of its own makes the rule a matter of who is in the group.
+
+| Rule | What the handler does |
+| --- | --- |
+| The newest wins | `lookups.free(() => true)`, then `spawn`. A slow old answer can never overwrite a fast new one |
+| Ignore a new one while one runs | Look at `lookups.all` first, and `spawn` only when it is empty |
+| Let them all run | Only `spawn` |
+| One per thing | `lookups.free(it => it.route === route)`, then `spawn` |
+
+A request that never overlaps needs no node. Call `Node.fork` in the handler.
+
+A replay starts none of this, because a recording holds only the game. When the rules themselves need an answer, use [a policy](/guides/messages/#ask-a-service).
+
+## Own work outside a page
+
+A custom overlay or a tool may need the same rules without any nodes. `Command.open` gives it an owner that runs requests and hands each result to a function.
 
 ```ts
 import { Command } from "arcadekit/commands"
-import { Effect, Schema } from "effect"
 
 class Load extends Command.Service<Load>()("menu/Load", {
   args: { id: Schema.String }, success: Schema.String, error: Schema.Literal("Offline")
 }) {}
 const live = Load.toLayer(({ id }) => Effect.succeed("Loaded " + id))
-const menu = Effect.gen(function*() {
+
+export const menu = Effect.gen(function*() {
   const owner = yield* Command.open<string>(message => console.log(message))
   yield* owner.run(Load.make({ id: "orchard" }).pipe(
     Command.latest("selection"),
@@ -75,8 +114,12 @@ const menu = Effect.gen(function*() {
 }).pipe(Effect.scoped, Effect.provide(live))
 ```
 
-Keep the providing Layer alive for the lifetime of the owner. Use `Command.open` for a custom overlay or host. Its synchronous receiver handles local messages. To change a simulation from there, make a choice for the player with `session.press`. `Command.make(name, effect)` handles inline work. `Command.Service` checks declared argument and response schemas. Map typed failures with `Command.match` before dispatch. Use `onDefect` to report unexpected defects.
+`Command.Service` checks the arguments and the answer against their schemas. `Command.make(name, effect)` handles inline work. Map typed failures with `Command.match` before you run the request. Use `onDefect` to report unexpected defects. Keep the layer alive as long as the owner.
 
-Within a key, `latest` invalidates older replies, `serial` waits for prior cleanup, `dropWhileBusy` returns `"dropped"` during an active request and `parallel(key, { limit })` bounds active work. The owner rejects overflow with `Command.Full`. `cancel(key)` invalidates queued and active requests. `owner.subscriptions([Subscription.make(key, stream)])` reconciles a complete list. A retained key preserves its original subscription, so include changing dependencies in the key. Scope closure interrupts the work and prevents late delivery.
+Requests with the same key follow one rule. `latest` drops the older request and its answer. `serial` runs one after the other. `dropWhileBusy` returns `"dropped"` while a request runs. `parallel(key, { limit })` bounds how many run at once. The owner refuses more than its `capacity`, 256 by default, with `Command.Full`.
+
+`cancel(key)` ends queued and running requests. `owner.subscriptions([Subscription.make(key, stream)])` takes the complete list of streams that should be open. A key that stays in the list keeps its stream, so put what changes into the key. Closing the scope interrupts everything, and nothing is delivered after that.
+
+To change a game that you drive yourself with `Session.run`, press a control for a player with `session.press`.
 
 Run `pnpm run test:commands` for interactive races and `pnpm run bench:commands` for dispatch throughput.

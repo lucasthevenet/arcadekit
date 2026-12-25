@@ -45,23 +45,15 @@ const size = [64, 64] as const
 const box = { x: -4, y: -4, width: 8, height: 8 }
 const green = 0x44ddaa
 const games = {
-  Canvas: () => Canvas.scene(Flat).make({
-    size, view: h => h.nodes(Canvas.node(Lamp, h => h.rect("box", { ...box, fill: "#44ddaa" })))
-  }),
-  Pixi: () => Pixi.scene(Flat).make({
-    size, view: h => h.nodes(Pixi.node(Lamp, h => h.rect("box", { ...box, fill: green })))
-  }),
-  Vgpu: () => Vgpu.scene(Flat).make({
-    size, view: h => h.nodes(Vgpu.node(Lamp, h =>
-      h.rect("box", { x: h.pose.x - 4, y: h.pose.y - 4, width: 8, height: 8, fill: green })))
-  }),
-  Three: () => Three.scene(Deep).make({
-    size, view: h => h.group(
-      "stage", h.camera("eye", { projection: "orthographic", height: 64, position: [0, 0, 10] }),
-      h.ambientLight("light", { intensity: 3 }),
-      ...h.nodes(Three.node(Lamp3, h => h.box("box", { scale: 8, color: green })))
-    )
-  })
+  Canvas: () => Browser.game(Flat, Canvas.node(Arm, { size }, h => h.nodes(Canvas.node(Lamp, h => h.rect("box", { ...box, fill: "#44ddaa" }))))),
+  Pixi: () => Browser.game(Flat, Pixi.node(Arm, { size }, h => h.nodes(Pixi.node(Lamp, h => h.rect("box", { ...box, fill: green }))))),
+  Vgpu: () => Browser.game(Flat, Vgpu.node(Arm, { size }, h => h.nodes(Vgpu.node(Lamp, h =>
+    h.rect("box", { x: h.pose.x - 4, y: h.pose.y - 4, width: 8, height: 8, fill: green }))))),
+  Three: () => Browser.game(Deep, Three.node(Arm3, { size }, h => h.group(
+    "stage", h.camera("eye", { projection: "orthographic", height: 64, position: [0, 0, 10] }),
+    h.ambientLight("light", { intensity: 3 }),
+    ...h.nodes(Three.node(Lamp3, h => h.box("box", { scale: 8, color: green })))
+  )))
 }
 
 /** The middle of whatever is green. */
@@ -84,7 +76,7 @@ function middle(canvas: HTMLCanvasElement) {
 it.live.each(["Canvas", "Pixi", "Three", "Vgpu"] as const)("%s draws a child where the node above has turned it", name =>
   Effect.gen(function*() {
     const element = yield* stage
-    const handle = yield* Browser.attach(Browser.game(games[name]() as ReturnType<typeof games.Canvas>), element, { actions: [Key] })
+    const handle = yield* Browser.attach(games[name](), element, { actions: [Key] })
     for (let i = 0; i < 3; i++) yield* handle.tick
     yield* presentUntil(handle, () => middle(element.querySelector("canvas")!) !== undefined)
     const at = middle(element.querySelector("canvas")!)!

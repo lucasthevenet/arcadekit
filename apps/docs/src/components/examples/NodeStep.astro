@@ -1,0 +1,89 @@
+---
+import { Effect } from "effect"
+import { Story } from "arcadekit/testing"
+import { RinkGame } from "./rink.ts"
+import Example from "./Example.astro"
+import Controls from "./Controls.astro"
+
+const start = Effect.runSync(Story.simulate(RinkGame)).read(rink => rink.x)
+---
+<Example id="node-step" label="Step a node one tick at a time">
+  <Fragment slot="call"><b>story.tick</b>()</Fragment>
+  <div class="rink">
+    <svg viewBox="0 0 320 68" aria-hidden="true">
+      <rect x="1" y="1" width="318" height="66" rx="19" fill="var(--panel)" />
+      <path d="M80 1v66M240 1v66M160 1v66" stroke="var(--rim)" />
+      <circle cx="160" cy="34" r="20" />
+      {[40, 280].map(x => <circle cx={x} cy="34" r="10" />)}
+      <circle data-skater cx={start} cy="34" r="8" stroke="var(--surface)" fill="var(--teal)" />
+    </svg>
+    <output><span>tick <b data-tick>0</b></span><span>Steer <b data-axis>1</b></span><span>x <b data-x>{start}</b></span></output>
+  </div>
+  <Controls>
+    <div class="directions" role="group" aria-label="Steer">
+      {["Left", "Still", "Right"].map((name, i) => (
+        <button type="button" data-steer={i - 1} aria-pressed={i === 2}>{name}</button>
+      ))}
+    </div>
+    <div class="steps">
+      <button type="button" data-ticks="1" class="primary">Step 1 tick</button>
+      <button type="button" data-ticks="10">+10 ticks</button>
+    </div>
+  </Controls>
+</Example>
+
+<script>
+  import { Effect } from "effect"
+  import { Story } from "arcadekit/testing"
+  import { Pad, RinkGame, you } from "./rink.ts"
+  import { sound } from "./sounds.ts"
+
+  const root = document.querySelector("#node-step")!
+  const directions = root.querySelectorAll<HTMLButtonElement>("[data-steer]")
+  const open = () => Effect.runSync(Story.simulate(RinkGame, { roster: [you] }))
+  let story = open()
+  let steer = 1
+
+  function render() {
+    const x = story.read(rink => rink.x)
+    root.querySelector("[data-skater]")!.setAttribute("cx", String(x))
+    root.querySelector("[data-tick]")!.textContent = String(story.state.tick)
+    root.querySelector("[data-axis]")!.textContent = String(steer)
+    root.querySelector("[data-x]")!.textContent = String(x)
+    directions.forEach(button => button.ariaPressed = String(Number(button.dataset.steer) === steer))
+  }
+
+  directions.forEach(button => button.addEventListener("click", () => {
+    steer = Number(button.dataset.steer)
+    render()
+    sound("step", steer * 5)
+  }))
+  root.querySelectorAll<HTMLButtonElement>("[data-ticks]").forEach(button => button.addEventListener("click", () => {
+    const ticks = Number(button.dataset.ticks)
+    story.hold(you, Pad.Steer, steer)
+    story.tick(ticks)
+    render()
+    sound("step", ticks === 1 ? 0 : 7)
+  }))
+  root.querySelector("[data-reset]")!.addEventListener("click", () => {
+    story = open()
+    steer = 1
+    render()
+  })
+</script>
+
+<style>
+  .rink { padding:1.4rem 1.5rem 1rem; }
+  svg { width:100%; max-height:8.25rem; margin:auto; display:block; stroke:var(--edge); fill:none; }
+  output { display:flex; justify-content:center; gap:2rem; font:var(--mono); margin-top:1rem; }
+  b { color:var(--ink); }
+  [data-x] { color:var(--teal); }
+  .directions, .steps { display:flex; gap:.38rem; }
+  .directions { margin-right:auto; }
+  @container (max-width: 29rem) {
+    .rink { padding:1.1rem 1rem .85rem; }
+    .directions, .steps { width:100%; }
+    button { flex:1; }
+    output { gap:1rem; font-size:.8rem; }
+  }
+</style>

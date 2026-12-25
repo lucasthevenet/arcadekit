@@ -5,7 +5,7 @@ import { WebSocketServer } from "ws"
 import { Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { hz, ReefLogic, room, signature, survey } from "./replication.ts"
+import { hz, ReefGame, room, signature, survey } from "./replication.ts"
 
 export async function onlinePage() {
   const file = await readFile("dist/replication.html", "utf8")
@@ -14,12 +14,12 @@ export async function onlinePage() {
 
 /**
  * One survey, hosted here. `replication: survey` is what makes every connection a projected one: the host never sends
- * a checkpoint or a commit of the tree, only the chart it made for that connection's own member. A page that asks to
+ * a checkpoint or a commit of the game, only the chart it made for that connection's own member. A page that asks to
  * watch is served without a seat, and is told nothing about either pilot's orders.
  */
 export const listen = (http: Server): Effect.Effect<SessionHost.Host, never, Scope.Scope> =>
   Effect.gen(function*() {
-    const host = yield* SessionHost.host(Session.online(ReefLogic, { room, seats: 1 }), {
+    const host = yield* SessionHost.host(Session.online(ReefGame, { room, seats: 1 }), {
       match: room, signature, authority: "reef", maxPlayers: 2, dt: 1 / hz, confirmationDelay: 2,
       replication: survey, record: true
     })

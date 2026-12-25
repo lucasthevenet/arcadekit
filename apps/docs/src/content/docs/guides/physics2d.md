@@ -11,45 +11,170 @@ Add the 2D solver to your project.
 pnpm add @dimforge/rapier2d-compat@0.21.0
 ```
 
-Describe the physics with `Physics2D.define` and pass the result to `World.define`. Provide `Rapier2D.layer` once, to the program that runs the scene.
+`Body2D.make` turns the node that is being made into a body. Provide `Rapier2D.layer` once, to the program that runs the game.
 
 ```ts
 import { Effect } from "effect"
-import { Scene, Session } from "arcadekit"
-import { World } from "arcadekit/ecs"
-import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
+import { Node, Session } from "arcadekit"
+import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 
-const physics = Physics2D.define({ gravity: { x: 0, y: -9.81 }, substeps: 2 })
-const floor = Body.fixed({ shape: Shape.box(12, 0.5) })
-const ball = Body.dynamic({ shape: Shape.circle(0.25), ccd: true })
+class Floor extends Node.Service<Floor>()("Floor", {
+  make: Effect.fnUntraced(function*() {
+    yield* Body2D.make(Body.fixed({ shape: Shape.box(12, 0.5) }), { x: 0, y: -0.25 })
+  })
+}) {}
 
-const Drop = Scene.simulation({ name: "Drop", world: World.define(physics) })
-const DropLogic = Drop.logic({
-  init({ world }) {
-    world.spawn(Body.prefab, Body.at(floor, { x: 0, y: -0.25 }))
-    world.spawn(Body.prefab, Body.at(ball, { x: 0, y: 5 }))
-    return {}
-  }
-})
+const rubber = Body.dynamic({ shape: Shape.circle(0.25), restitution: 0.5, ccd: true })
+
+class Ball extends Node.Service<Ball>()("Ball", {
+  make: Effect.fnUntraced(function*() {
+    const body = yield* Body2D.make(rubber, { x: 0, y: 5 })
+    const bounces = yield* Node.state(0)
+    yield* Node.connect(body.entered, () => bounces.update(n => n + 1))
+    return { pose: body.pose.get, bounces: bounces.get }
+  })
+}) {}
+
+class Drop extends Node.Service<Drop>()("Drop", {
+  make: Effect.fnUntraced(function*() {
+    yield* Body2D.setup({ gravity: { x: 0, y: -9.81 }, substeps: 2 })
+    yield* Floor.add("Floor")
+    return yield* Ball.add("Ball")
+  })
+}) {}
+const Game = Node.simulation(Drop)
 
 const run = Effect.gen(function*() {
-  const game = yield* Session.run(Session.local(DropLogic, { seats: 1 }))
-  for (let i = 0; i < 90; i++) yield* game.tick()
-  const frame = game.world(Drop)!.resource(physics.frame)
-  for (const { a, b, phase } of frame.contacts) {
-    console.log(phase, a.index, b.index, frame.manifolds(a, b))
-  }
+  const session = yield* Session.run(Session.local(Game, { seats: 1 }))
+  for (let i = 0; i < 300; i++) yield* session.tick()
+  console.log(session.read(ball => ball.bounces)) // 2
+  console.log(session.read(ball => ball.pose).y.toFixed(2)) // 0.25
 })
 
 await Effect.runPromise(run.pipe(Effect.provide(Rapier2D.layer)))
 ```
 
-The definition names no solver, so you can declare it, the scenes, the logic and the views at the top of a module. A scene with physics requires the service `Physics2D.Engine`, which the layer provides. `Session.run`, `Browser.run`, `Story.simulate` and `Replay.run` pass that requirement on to your program. If you forget the layer, the program does not compile.
+A body names no solver, so you can declare the nodes and the views at the top of a module. A game with a body requires the service `Physics2D.Engine`, which the layer provides. `Session.run`, `Browser.run`, `Story.simulate` and `Replay.run` pass that requirement on to your program. If you forget the layer, the program does not compile.
 
-The layer takes no options. One layer serves every world of the program, and each world keeps its own gravity and substeps.
+The layer takes no options. One layer serves every game of the program, and each game keeps its own gravity and substeps. Only the root of a game calls `Body2D.setup`, before it adds a body. Without it, gravity is 9.81 downwards and each tick is one step of the solver. On a canvas `y` grows downwards, so use a positive gravity there or flip the drawing.
 
-## Connecting game systems
+## Move a body
+
+Distances are metres, time is seconds and angles are radians. `Shape.box` takes full dimensions. `Shape.capsule` takes the straight section length and radius. A node has one body, and a body has one collider. Add a child node for a second body.
+
+| Member of the body | Use |
+| --- | --- |
+| `pose` | Where it is in the game. `set` it to teleport the body. |
+| `velocity` | How it moves, as `x`, `y` and `angular`. Set it for a dynamic body or a kinematic platform. |
+| `push(impulse)` | Add a one-shot linear or angular impulse to a dynamic body. |
+| `slide(velocity)` | Move a kinematic body along what is in its way. See [Joints and character movement](/guides/constraints/). |
+| `definition` | What it is made of. Set it for a new shape or other groups. |
+| `entered`, `exited` | Signals that say which body starts or stops touching this one. |
+| `touching` | The bodies that touch it now. |
+
+The solver runs once per tick, after every `Node.process`. So a push counts in the same tick, and a handler reads the pose that the last tick ended with. A body moves by itself. The node above does not carry it, but the nodes below it go where it goes.
+
+`entered` gives a reference to the other node. `Node.part` finds the node of a class there: the one that was touched, or a child of it. So a mine does not need to know what stepped on it, only whether that has a `Health`.
+
+```ts
+import { Option } from "effect"
+
+class Health extends Node.Service<Health>()("Health", {
+  make: Effect.fnUntraced(function*({ max }: { readonly max: number }) {
+    const points = yield* Node.state(max)
+    return { points: points.get, damage: (n: number) => points.update(now => now - n) }
+  })
+}) {}
+
+class Mine extends Node.Service<Mine>()("Mine", {
+  make: Effect.fnUntraced(function*({ x }: { readonly x: number }) {
+    const body = yield* Body2D.make(Body.fixed({ shape: Shape.box(1, 0.2) }), { x, y: 0.1 })
+    yield* Node.connect(body.entered, Effect.fnUntraced(function*(other) {
+      const health = yield* Node.part(other, Health)
+      if (Option.isNone(health)) return
+      yield* health.value.damage(2)
+      yield* Node.free
+    }))
+  })
+}) {}
+```
+
+A body that is freed does not send `exited`. To count what is on a scale, ask for `touching`.
+
+## Notice what comes near
+
+`Body2D.area` makes a node a shape that notices bodies and stops none of them. It has `entered`, `exited` and `touching` like a body. An area is placed relative to the node above, so the reach of a guard goes where the guard goes.
+
+```ts
+class Reach extends Node.Service<Reach>()("Reach", {
+  make: () => Body2D.area({ shape: Shape.circle(4) })
+}) {}
+
+class Guard extends Node.Service<Guard>()("Guard", {
+  make: Effect.fnUntraced(function*({ x }: { readonly x: number }) {
+    yield* Body2D.make(Body.kinematic({ shape: Shape.box(1, 2) }), { x, y: 1 })
+    const reach = yield* Reach.add("Reach")
+    const seen = yield* Node.state(false)
+    yield* Node.connect(reach.entered, Effect.fnUntraced(function*(other) {
+      if (other.node !== (yield* Node.self).node) yield* seen.set(true)
+    }))
+    return { seen: seen.get }
+  })
+}) {}
+```
+
+## Filtering and queries
+
+Use `Groups.make(membership, filter)` to combine two 16-bit masks. Pass the result as `groups` of a body or an area. Each collider's filter must accept at least one membership bit of its counterpart. A body with `sensor: true` reports overlap without physical response.
+
+A handler can ask what is where. These functions answer as of the last completed physics step. Before the first tick they find nothing. Cast directions are normalized. The optional final filter accepts `groups`, `exclude` (a node, as `Node.self` gives it) and `sensors` (`"include"`, `"exclude"` or `"only"`).
+
+| Function | Result |
+| --- | --- |
+| `Body2D.raycast(origin, direction, distance, filter?)` | Nearest hit as an Effect `Option` with node reference, distance, point, normal and sensor flag |
+| `Body2D.castShape(shape, pose, direction, distance, filter?)` | Nearest hit along a swept shape |
+| `Body2D.overlap(shape, pose, filter?)` and `Body2D.point(position, filter?)` | References to the matching nodes, in the order they joined |
+
+```ts
+import { Node2D } from "arcadekit"
+
+const toTheWall = Effect.gen(function*() {
+  const { x, y } = yield* Node2D.pose
+  const me = yield* Node.self
+  const hit = yield* Body2D.raycast({ x, y }, { x: 1, y: 0 }, 50, { exclude: me })
+  return Option.map(hit, ({ distance }) => distance)
+})
+```
+
+## Hundreds of bodies
+
+A body with a name and a behavior is a node. For a crowd of equal ones, such as marbles, put them in an [ECS world](/guides/ecs/) that runs the solver itself. Describe the physics with `Physics2D.define`, pass the result to `World.define`, and add the world to a node.
+
+```ts
+import { World } from "arcadekit/ecs"
+import { Physics2D } from "arcadekit/physics/2d"
+
+const physics = Physics2D.define({ gravity: { x: 0, y: -9.81 }, substeps: 2 })
+const Marbles = World.define(physics)
+
+class Board extends Node.Service<Board>()("Board", {
+  make: Effect.fnUntraced(function*() {
+    const marbles = yield* World.add("Marbles", Marbles, world => {
+      world.spawn(Body.prefab, Body.at(Body.fixed({ shape: Shape.box(12, 0.5) }), { x: 0, y: -0.25 }))
+      for (let i = 0; i < 200; i++) {
+        world.spawn(Body.prefab, Body.at(rubber, { x: i % 20 / 2 - 5, y: 2 + Math.floor(i / 20) }))
+      }
+    })
+    const landed = yield* Node.state(0)
+    yield* Node.connect(marbles.heard(Physics2D.Contact), ({ phase }) =>
+      phase === "begin" ? landed.update(n => n + 1) : Effect.void)
+    return { marbles: marbles.view, landed: landed.get }
+  })
+}) {}
+```
+
+To add components and systems of your own, spread the parts of the definition.
 
 ```ts
 const level = World.define({
@@ -59,32 +184,21 @@ const level = World.define({
 })
 ```
 
-- Compose prefabs with `Prefab.make("Skater", { ...Body.parts, player: Player })` where `Player` is a tag. The solver tracks entities with all four parts. Each body has one collider. `Shape.box` takes full dimensions. `Shape.capsule` takes the straight section length and radius. Distances are metres, time is seconds and angles are radians.
+- Compose prefabs with `Prefab.make("Skater", { ...Body.parts, player: Player })` where `Player` is a tag. The solver tracks entities with all four parts.
 - Set `Body.Velocity` for a dynamic or velocity-controlled kinematic body. Add to `Body.Impulse` for a one-shot linear or angular impulse on a dynamic body. A direct edit to `Body.Pose` teleports the body. Keep player control in `Phase.intent` or `Phase.motion` and leave position integration to the solver.
 - The system `Physics2D` in `Phase.physics` synchronizes membership and component changes, consumes impulses once, advances equal substeps, then writes pose and velocity back to the ECS. Replacing `Body.Config` rebuilds the native body. Changes after physics reach the solver on the next tick.
 - In `Phase.contacts`, declare `read: { physics: physics.frame }` and inspect `$.resources.physics.contacts`. Each record carries `a`, `b`, `phase`, `sensor` and a zero-based `substep`. Resolve a reference with `world.resolve(a)`. A removed body can be absent by the time its `end` arrives. Records are ordered by substep and entity pair. A persisting pair produces one `stay` per tick. A short overlap can produce both `begin` and `end` in one tick.
-- List `Physics2D.Contact` in the scene's `accepts` and handle `Contact` in `on` to act on contacts immediately after the solver returns. Emit a message of your own for parents and policies. Leave `Contact` out to read contacts only from the frame.
+- The node hears each record with `heard(Physics2D.Contact)`, immediately after the solver returns. Leave that out to read contacts only from the frame.
 
-## Filtering and queries
-
-Use `Groups.make(membership, filter)` to combine two 16-bit masks. Each collider's filter must accept at least one membership bit of its counterpart. A collider with `sensor: true` reports overlap without physical response.
-
-Read `game.world(Drop)` for the last completed physics step, or `$.resources.physics` inside a system. Before the first tick it has no contacts, and its queries find nothing. Cast directions are normalized. The optional final filter accepts `groups`, `exclude` (an entity reference) and `sensors` (`"include"`, `"exclude"` or `"only"`).
-
-| Frame method | Result |
-| --- | --- |
-| `raycast(origin, direction, distance, filter?)` | Nearest hit as an Effect `Option` with entity reference, distance, point, normal and sensor flag |
-| `castShape(shape, pose, direction, distance, filter?)` | Nearest hit along a swept shape |
-| `overlap(shape, pose, filter?)` and `point(position, filter?)` | Matching entity references sorted by index |
-| `manifolds(a, b)` | Solid contact normals from `a` towards `b`, solver points and summed normal impulses in the last substep |
+`$.resources.physics` inside a system, and `view.resource(physics.frame)` outside of one, have the same queries as methods, with entity references: `raycast`, `castShape`, `overlap` and `point`. The frame also has `manifolds(a, b)`. It returns solid contact normals from `a` towards `b`, solver points and summed normal impulses in the last substep.
 
 ## Checkpoints and lifetime
 
-Each published physics frame holds an immutable binary snapshot. The adapter keeps the 32 Rapier worlds it used last, so scenes and matches that tick in turn each have their own. It restores a world from its snapshot to step a rollback or query an earlier frame. `game.checkpoint()` includes the solver bytes, entity mappings and contacts. Pass it as `resume` to `Session.local` to continue from it. The scene must have the same logic, settings and solver version. If they differ or the bytes are damaged, `Session.run` fails with `InvalidCheckpoint`. Use only trusted local saves. The checksum detects accidental damage.
+Each tick with bodies leaves an immutable binary snapshot of the solver. The adapter keeps the 32 Rapier worlds it used last, so games and matches that tick in turn each have their own. It restores a world from its snapshot to step a rollback or query an earlier tick. `session.checkpoint()` includes the solver bytes, the bodies and the contacts. Pass it as `resume` to `Session.local` to continue from it. The game must have the same nodes, settings and solver version. If they differ or the bytes are damaged, `Session.run` fails with `InvalidCheckpoint`. Use only trusted local saves. The checksum detects accidental damage.
 
-A world that has not ticked yet saves its settings alone.
+Before the first tick, a checkpoint holds only the settings of the physics.
 
-A session uses the solver of the program that opened it. When that program ends, the solver is freed. `game.checkpoint()` still works, but ticks and queries throw. To continue, open the checkpoint in a program that has the layer. Use `pnpm run bench:physics` to time 128 dynamic bodies and verify 300 ticks of replay from a checkpoint. Timings include ECS synchronization, contact processing and snapshot capture. Rendering and explicit JSON encoding are outside the timed loop.
+A session uses the solver of the program that opened it. When that program ends, the solver is freed. `session.checkpoint()` still works, but ticks and queries throw. To continue, open the checkpoint in a program that has the layer. Use `pnpm run bench:physics` to time 128 dynamic bodies and verify 300 ticks of replay from a checkpoint. Timings include ECS synchronization, contact processing and snapshot capture. Rendering and explicit JSON encoding are outside the timed loop.
 
 ## Use another solver
 
@@ -92,8 +206,8 @@ A session uses the solver of the program that opened it. When that program ends,
 
 | Member | What it does |
 | --- | --- |
-| `version` | Names the solver and its version. It is saved with every world, and a world from another version is refused. |
+| `version` | Names the solver and its version. It is saved with every game, and one saved by another version is refused. |
 | `step(settings, previous, rows, dt)` | Advances the bodies by one tick. It writes poses and velocities to `rows` and returns a snapshot. `previous` is `undefined` on the first tick. |
 | `restore(settings, snapshot)` | Loads a snapshot and returns the queries over it. It throws if the snapshot is not valid. |
 
-A snapshot is plain data: the version, the solver's bytes, the link from each entity to its body, and the contacts. Never change a snapshot you returned. A rollback steps from it again.
+A snapshot is plain data: the version, the solver's bytes, the link from each body to the solver's own, and the contacts. Never change a snapshot you returned. A rollback steps from it again.

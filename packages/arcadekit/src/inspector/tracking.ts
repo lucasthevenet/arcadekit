@@ -60,6 +60,7 @@ interface Draft {
   readonly commits: Map<string, State>
   readonly spent: Map<string, Spent>
   readonly runs: Run[]
+  nodes: readonly Part[]
   ms: number | null
   memory: Memory
   network: Network | undefined
@@ -86,32 +87,38 @@ const fields = [
   "lead", "rollbacks", "connections", "queued", "lostPackets", "rttMs"
 ] as const
 
-/** A node, and the path of the one above it. */
-interface Spot {
-  readonly node: Saved
-  readonly above: string
+/** A node that came or went. */
+interface Moved {
+  readonly type: string
+  readonly path: string
 }
-const pathAt = ({ node, above }: Spot) => above + (node.name === "#" ? node.id : node.name)
-const below = (spot: Spot): readonly Spot[] => spot.node.children.map(node => ({ node, above: pathAt(spot) + "/" }))
-const within = (spot: Spot): readonly Spot[] => [spot, ...below(spot).flatMap(within)]
 
 /**
  * The nodes that came and went between two commits. Commits share what did not change, so a part of the tree that is the
  * same object in both is skipped, and no tree has to go back to either of them.
  */
-function moved(was: Spot, now: Spot): { readonly came: readonly Spot[]; readonly gone: readonly Spot[] } {
-  if (was.node === now.node) return { came: [], gone: [] }
-  if (was.node.id !== now.node.id) return { came: within(now), gone: within(was) }
-  const had = new Map(below(was).map(child => [child.node.id, child]))
-  const parts = below(now).map(child => {
-    const old = had.get(child.node.id)
-    had.delete(child.node.id)
-    return old ? moved(old, child) : { came: within(child), gone: [] }
-  })
-  return {
-    came: parts.flatMap(part => part.came),
-    gone: [...parts.flatMap(part => part.gone), ...[...had.values()].flatMap(within)]
+function moved(was: Saved, now: Saved): { readonly came: readonly Moved[]; readonly gone: readonly Moved[] } {
+  const came: Moved[] = [], gone: Moved[] = []
+  const pathOf = (above: string, { id, name }: Saved) => above + (name === "#" ? id : name)
+  const all = (node: Saved, above: string, into: Moved[]) => {
+    const path = pathOf(above, node)
+    into.push({ type: node.type, path })
+    for (const child of node.children) all(child, path + "/", into)
   }
+  const compare = (old: Saved, node: Saved, above: string) => {
+    if (old === node) return
+    const path = pathOf(above, node) + "/"
+    const had = new Map(old.children.map(child => [child.id, child]))
+    for (const child of node.children) {
+      const before = had.get(child.id)
+      had.delete(child.id)
+      if (before) compare(before, child, path)
+      else all(child, path, came)
+    }
+    for (const child of had.values()) all(child, path, gone)
+  }
+  compare(was, now, "")
+  return { came, gone }
 }
 
 export interface TrackOptions extends Options {
@@ -140,8 +147,8 @@ export function track(source: Source, options: TrackOptions = {}) {
   function read<A>(fn: () => A): A | undefined {
     try { return fn() } catch { sampleErrors++ }
   }
-  function valid(value: number | undefined, lower = 0) {
-    if (value === undefined || (Number.isFinite(value) && value >= lower)) return value
+  function valid(value: number | undefined) {
+    if (value === undefined || (Number.isFinite(value) && value >= 0)) return value
     sampleErrors++
     return undefined
   }
@@ -150,14 +157,11 @@ export function track(source: Source, options: TrackOptions = {}) {
     const found = entries.get(tick)
     if (found) return found
     const made: Draft = {
-      tick, commits: new Map(), spent: new Map(), runs: [], ms: null, memory: empty, network: undefined
+      tick, commits: new Map(), spent: new Map(), runs: [], nodes: [], ms: null, memory: empty, network: undefined
     }
     entries.set(tick, made)
-    // The newest `maxTicks` ticks and no more.
-    for (const [at] of entries) {
-      if (entries.size <= limit) break
-      entries.delete(at)
-    }
+    // The newest `maxTicks` ticks and no more. A rollback may run a tick older than any this tool has seen.
+    if (entries.size > limit) entries.delete(Math.min(...entries.keys()))
     return made
   }
 
@@ -211,6 +215,9 @@ export function track(source: Source, options: TrackOptions = {}) {
 
   /** Take the samples of a tick that has just committed. */
   function sample(into: Draft) {
+    into.nodes = Object.freeze([...into.spent].filter(([, { timings }]) => timings.size > 0).map(([at, { ms, timings }]) =>
+      Object.freeze({ at, ms, timings: Object.freeze([...timings.values()].map(row => Object.freeze({ ...row }))) })))
+    if (host === undefined) into.ms = into.nodes[0]?.ms ?? null
     into.memory = measure()
     into.network = network()
   }
@@ -223,10 +230,9 @@ export function track(source: Source, options: TrackOptions = {}) {
     if (last === undefined || state.tick !== last.tick) return
     last.into.commits.set(at, state)
     if (keep) {
-      const { came, gone } = moved({ node: last.from.game.image.root, above: "" }, { node: state.game.image.root, above: "" })
-      const row = (name: string) => (spot: Spot): Item => ({
-        tick: last.into.tick, at, kind: "Transition", name, from: spot.node.type, value: { path: pathAt(spot) }
-      })
+      const { came, gone } = moved(last.from.game.image.root, state.game.image.root)
+      const row = (name: string) => ({ type, path }: Moved): Item =>
+        ({ tick: last.into.tick, at, kind: "Transition", name, from: type, value: { path } })
       last.rows.push(...came.map(row("Mounted")), ...gone.map(row("Unmounted")))
     }
     if (host === undefined) sample(last.into)
@@ -333,6 +339,7 @@ export function track(source: Source, options: TrackOptions = {}) {
   /** Let go of everything this tool watches, and of nothing another one does. */
   function close() {
     if (closed) return
+    flush()
     closed = true
     host?.clock.watch(undefined)
     host?.page.watch(undefined)
@@ -351,22 +358,10 @@ export function track(source: Source, options: TrackOptions = {}) {
   /** Every entry whose tick has committed, oldest first. */
   function window(): readonly Entry[] {
     flush()
-    const newest = tickOf(source)
-    return [...entries.values()].filter(({ tick }) => tick <= newest).sort((a, b) => a.tick - b.tick)
-      .map(({ commits, memory, ms, network, runs, spent, tick }) => {
-        const nodes = [...spent].filter(([, { timings }]) => timings.size > 0).map(([at, part]): Part => Object.freeze({
-          at, ms: part.ms, timings: Object.freeze([...part.timings.values()].map(row => Object.freeze({ ...row })))
-        }))
-        return Object.freeze({
-          tick,
-          commits: new Map(commits),
-          nodes: Object.freeze(nodes),
-          rows: Object.freeze(runs.flatMap(run => run.rows)),
-          ms: host === undefined && nodes.length > 0 ? nodes.reduce((sum, part) => sum + part.ms, 0) : ms,
-          memory,
-          network
-        })
-      })
+    const now = tickOf(source)
+    return [...entries.values()].filter(({ tick }) => tick <= now).sort((a, b) => a.tick - b.tick)
+      .map(({ commits, memory, ms, network, nodes, runs, tick }) =>
+        Object.freeze({ tick, commits, nodes, rows: runs.flatMap(run => run.rows), ms, memory, network }))
   }
 
   function report(): Report {
@@ -396,8 +391,8 @@ export function track(source: Source, options: TrackOptions = {}) {
     /** The newest tick that has committed into the window. */
     get latest() {
       flush()
-      const newest = tickOf(source)
-      return Math.max(-1, ...[...entries.keys()].filter(tick => tick <= newest))
+      const now = tickOf(source)
+      return [...entries.keys()].reduce((newest, tick) => tick <= now ? Math.max(newest, tick) : newest, -1)
     },
     clear() {
       // A committed tick nobody has read yet would come back with the next report.

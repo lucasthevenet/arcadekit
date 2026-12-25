@@ -96,7 +96,7 @@ export interface BindingStore {
 }
 
 /**
- * Where the built-in scene loads and saves its model. The default keeps nothing, so bindings last as long as the
+ * Where `Input.Bindings` loads and saves its state. The default keeps nothing, so bindings last as long as the
  * page. Provide `layerBindings` to remember them.
  *
  * @category Rebinding

@@ -5,10 +5,11 @@ export interface Any extends Named {
 }
 
 /**
- * Declare something one scene tells another, or itself. A scene that handles the message lists it in `accepts`, and a
- * scene that announces it lists it in `emits`. The class checks its fields when a message is made.
+ * Declare something a game tells the page around it, its policies and its server. A node says it with `Node.announce`,
+ * and the game lists it in `emits`. The class checks its fields when a message is made.
  *
- * What a player does is not a message. Declare it with `Input.button` or `Input.choice`.
+ * Nodes of one game call each other's methods or connect to a `Node.signal`. What a player does is not a message
+ * either. Declare it with `Input.button` or `Input.choice`.
  *
  * @example
  * ```ts
@@ -28,8 +29,9 @@ export function make<const T extends string, const F extends Fields = {}>(tag: T
 }
 
 /**
- * Declare a message only the session authority may send, such as the result of a policy. It travels in the authority's
- * frame, so it is recorded and replayed and a replay never runs the policy.
+ * Declare a message only the session authority may send, such as the result of a policy. The game lists it in
+ * `accepts`, and a node hears it with `Node.told`. It travels in the authority's frame, so it is recorded and replayed
+ * and a replay never runs the policy.
  *
  * @category Constructors
  * @since 1.0.0-alpha.3

@@ -3,40 +3,56 @@ title: "Play sounds"
 topics: [audio]
 ---
 
-A simulation emits what happened. The local scene above it hears the message in `on` and starts the sound with `$.run`. Use `Race`, `RaceLogic` and `Pad` from [Test a scene](/guides/testing/). The race emits `Boosted` when the player spends a charge and `Finished` when they cross the line.
+A game announces what happened, and never plays a sound itself. The node of the page that holds the session hears the message and starts the sound with `Node.fork`. This race announces `Boosted` when the player spends a charge and `Finished` when the time is up.
 
 ```ts
-import { Scene, Session } from "arcadekit"
+import { Effect } from "effect"
+import { Input, Message, Node, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
+
+const Pad = Input.actions("Race", { Boost: Input.button([Input.key("Space")]) })
+class Boosted extends Message.make("Boosted") {}
+class Finished extends Message.make("Finished") {}
+
+class Race extends Node.Service<Race>()("Race", {
+  make: Effect.fnUntraced(function*() {
+    const charges = yield* Node.state(3)
+    yield* Node.connect(Node.pressed(Pad.Boost), Effect.fnUntraced(function*() {
+      if ((yield* charges.get) === 0) return
+      yield* charges.update(n => n - 1)
+      yield* Node.announce(new Boosted())
+    }))
+    yield* Node.after("30 seconds", Node.announce(new Finished()))
+  })
+}) {}
+const RaceGame = Node.simulation(Race, { input: [Pad], emits: [Boosted, Finished] })
 
 const boost = Asset.sound("/boost.ogg")
 const finish = Asset.sound("/finish.ogg")
 
-const Practice = Scene.local({ name: "Practice" })
-const PracticeLogic = Practice.logic({
-  uses: [Scene.optional(Race)],
-  on: {
-    Race: {
-      Boosted: $ => $.run(Audio.cue(boost, { bus: "effects" })),
-      Finished: $ => $.run(Audio.cue(finish, { bus: "effects", priority: 5 }))
-    }
-  },
-  children: () => ({ race: Session.local(RaceLogic, { props: { runId: "practice" } }) })
-})
+class Practice extends Node.Service<Practice>()("Practice", {
+  make: Effect.fnUntraced(function*() {
+    const race = yield* Session.add("Race", Session.local(RaceGame))
+    yield* Node.connect(race.heard(Boosted), () =>
+      Node.fork(Audio.cue(boost, { bus: "effects" })))
+    yield* Node.connect(race.heard(Finished), () =>
+      Node.fork(Audio.cue(finish, { bus: "effects", priority: 5 })))
+  })
+}) {}
 ```
 
-`Audio.cue` starts one sound and returns. It logs a load or playback failure, or calls `onError`, and never fails the scene. It releases its voice when the sound ends. A cue outlives the scene that started it, so the last shot of a level that has just ended is still heard.
+`Audio.cue` starts one sound and waits for its end. It logs a load or playback failure, or calls `onError`, and never fails. It releases its voice when the sound ends. A forked sound stops with the node that forked it. Fork it in a node that stays, such as the root of the page, so that the last shot of a level that has just ended is still heard.
 
-What a session emits is heard once, when it is confirmed. A tick the session rolls back never confirms, so a prediction that is taken back makes no sound. Cue from the local scene's own input, or from `step` with `$.predicted.get(Race)`, when the sound should follow what this machine believes right now, such as the click of a button.
+A page hears what a session announces once, when it is confirmed. A tick the session rolls back never confirms, so a prediction that is taken back makes no sound. For a sound that has to follow the finger, such as the click of a button, connect the node of the page to `Node.pressed` itself.
 
 ## Provide a device
 
 ```ts
-import { Effect, Layer } from "effect"
+import { Layer } from "effect"
 import { Browser, WebAudio } from "arcadekit/browser"
 
-const PracticeView = Browser.scene(PracticeLogic).make({ view: h => h.main("Listen") })
+const PracticeView = Browser.node(Practice, h => h.main("Listen"))
 
 export const play = (element: HTMLElement) =>
   Effect.scoped(Effect.gen(function*() {

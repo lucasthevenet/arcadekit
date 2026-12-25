@@ -1,77 +1,82 @@
 /**
- * Windward Cup on the scene tree: a course every peer runs, and one skipper per member the room seated.
+ * Windward Cup: two boats sail to the windward mark, and every machine in the room runs the course.
  *
- * A skipper records the tick its own player asked to trim. The course sails both lanes from those asks, so one set of
- * rules decides the gust, the cooldown and the finish, and a lane the room has seated nobody on sails at idle speed.
+ * Seat zero sails Coral and seat one Azure. A boat goes slowly by itself, and a pull on the sail sends it forward, much
+ * further while the wind gusts. A boat the room has seated nobody on sails at that slow pace to the end.
  */
-import { Schema } from "effect"
-import { Input, Player, Scene } from "arcadekit"
+import { Effect } from "effect"
+import { Input, Node, Node2D } from "arcadekit"
 
-/** Which lane a seat of the match sails. Seat zero is Coral. */
+/** Which boat a seat of the match sails. Seat zero is Coral. */
 export const sides = ["red", "blue"] as const
 export type Side = typeof sides[number]
-
-const boat = Schema.Struct({ distance: Schema.Int, speed: Schema.Int, next: Schema.Int })
-const fresh = () => ({ distance: 0, speed: 0, next: 0 })
-export const finish = 2100
-export const countdown = 90
-export const gust = (tick: number) => Math.abs(tick % 48 - 24) / 24
 
 /** Trimming the sail, by key, by gamepad or by the button of a skipper's own view. */
 export const Pad = Input.actions("Cup", {
   Trim: Input.button([Input.key("Space"), Input.pad("South")])
 })
 
-export const Skipper = Scene.simulation({
-  name: "Skipper",
-  key: Player.Id,
-  props: Schema.Struct({ side: Schema.Literals(sides) }),
-  /** The tick this skipper last asked to pull on, or -1 while it never has. */
-  model: Schema.Struct({ asked: Schema.Int }),
-  input: Pad,
-  shares: ({ model, props }) => ({ side: props.side, asked: model.asked })
-})
+const start = 68, finish = 809
+/** Seconds of a race before the boats may leave. */
+export const countdown = 3
+/** The wind as a needle that swings from 0 to 1 and back. It gusts while the needle is near the middle. */
+export const needle = (seconds: number) => 1 - Math.abs(seconds % 3.2 / 1.6 - 1)
+const gusts = (seconds: number) => Math.abs(needle(seconds) - .5) <= .15
 
-const course = Schema.Struct({
-  tick: Schema.Int, red: boat, blue: boat, winner: Schema.Literals(["", "red", "blue", "tie"])
-})
-export type Model = typeof course.Type
+/** What a boat asks of the race it is in. */
+export class Cup extends Node.Contract<Cup, {
+  /** Seconds since the race began. */
+  readonly time: Effect.Effect<number>
+  /** The boats are on their way: the countdown is over and nobody has won. */
+  readonly sailing: Effect.Effect<boolean>
+}>()("WindwardCup") {}
 
-export const Course = Scene.simulation({
-  name: "WindwardCup",
-  model: course,
-  shares: ({ model }) => model
-})
+export class Boat extends Node.Service<Boat>()("Boat", {
+  make: Effect.fnUntraced(function*({ side, slot }: { readonly side: Side; readonly slot: number }) {
+    const place = yield* Node2D.place({ x: start, y: side === "red" ? 216 : 333 })
+    const speed = yield* Node.state(0)
+    const player = Effect.map(Node.players, players => players[slot])
+    /** The sail fills again before the next pull. */
+    const trim = yield* Node.timer("600 millis")
 
-/** A skipper reads the course it sails, so that its own controls can show the cooldown and the countdown. */
-export const SkipperLogic = Skipper.logic({
-  uses: [Scene.optional(Course)],
-  init: () => ({ asked: -1 }),
-  on: { Trim: $ => $.set({ asked: $.tick }) }
-})
-
-export const CourseLogic = Course.logic({
-  uses: [Skipper],
-  children: ({ players }) => ({
-    skippers: players.map((key, slot) => Scene.child(SkipperLogic, { key, props: { side: sides[slot] ?? "blue" } }))
-  }),
-  init: () => ({ tick: 0, red: fresh(), blue: fresh(), winner: "" as const }),
-  step($) {
-    const { model, tick } = $
-    if (model.winner) return $
-    if (tick < countdown) return $.set({ ...model, tick })
-    // A read sees the commit before this tick, so the newest ask a skipper can have made is the previous tick's.
-    const skippers = [...$.all(Skipper).values()]
-    const asking = (side: Side) => skippers.find(skipper => skipper.side === side)?.asked === tick - 1
-    function sail(previous: typeof boat.Type, trim: boolean) {
-      const pull = trim && tick >= previous.next
-      const speed = pull ? (gust(tick) <= .3 ? 21 : 10) : Math.max(2, previous.speed - 1)
-      return { distance: previous.distance + speed, speed, next: pull ? tick + 18 : previous.next }
+    yield* Node.connect(Node.pressed(Pad.Trim), Effect.fnUntraced(function*({ player: by }) {
+      const cup = yield* Cup
+      if (by !== (yield* player) || (yield* trim.left) > 0 || !(yield* cup.sailing)) return
+      yield* speed.set(gusts(yield* cup.time) ? 220 : 105)
+      yield* trim.start()
+    }))
+    yield* Node.process(Effect.gen(function*() {
+      if (!(yield* (yield* Cup).sailing)) return
+      const dt = yield* Node.delta, now = Math.max(21, yield* speed.get)
+      yield* place.update(at => ({ ...at, x: at.x + now * dt }))
+      yield* speed.set(now - 315 * dt)
+    }))
+    return {
+      side, player, speed: speed.get, trimming: trim.left,
+      /** How much of the way it has come, from zero to one or a little more. */
+      sailed: Effect.map(place.get, at => (at.x - start) / (finish - start))
     }
-    const red = sail(model.red, asking("red")), blue = sail(model.blue, asking("blue"))
-    if (Math.max(red.distance, blue.distance) < finish) return $.set({ tick, red, blue, winner: "" })
-    return $.set({
-      tick, red, blue, winner: red.distance === blue.distance ? "tie" : red.distance > blue.distance ? "red" : "blue"
-    })
-  }
+  })
+}) {}
+
+export const WindwardCup = Node.implement(Cup, {
+  make: Effect.fnUntraced(function*() {
+    const time = yield* Node.state(0)
+    const winner = yield* Node.state<"" | Side | "tie">("")
+    const boats = yield* Effect.forEach(sides, (side, slot) => Boat.add(side, { side, slot }))
+
+    // The boats move after the race has looked at them, so both have made the same way when one of them has won.
+    yield* Node.process(Effect.gen(function*() {
+      if ((yield* winner.get) !== "") return
+      const dt = yield* Node.delta, [red = 0, blue = 0] = yield* Effect.forEach(boats, boat => boat.sailed)
+      yield* time.update(now => now + dt)
+      if (Math.max(red, blue) >= 1) yield* winner.set(red === blue ? "tie" : red > blue ? "red" : "blue")
+    }))
+    return {
+      time: time.get, winner: winner.get, boats,
+      sailing: Effect.map(Effect.all([time.get, winner.get]), ([time, winner]) => time >= countdown && winner === "")
+    }
+  })
 })
+
+export const CupGame = Node.simulation(WindwardCup, { input: [Pad] })

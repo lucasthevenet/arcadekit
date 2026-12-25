@@ -18,13 +18,15 @@ const inverse = Mat4.inverse(matrix)
 if (Option.isSome(inverse)) console.log(Mat4.transformPoint(inverse.value, point))
 ```
 
-Vectors are frozen records with `x`, `y` and optional third dimension `z`. Use `Vec3.toTuple` for Three.js position props. The math types expose Effect schemas, for example `Vec2.schema`, which you can use directly in a scene model. Normalizing a zero vector returns zero. A rotation needs a nonzero axis or quaternion.
+Vectors are frozen records with `x`, `y` and optional third dimension `z`. Use `Vec3.toTuple` for Three.js position props. A vector is plain data, so `Node.state` can hold one as it is. The math types also expose Effect schemas, for example `Vec2.schema`, for a message or for what a game shows. Normalizing a zero vector returns zero. A rotation needs a nonzero axis or quaternion.
 
 Angles are radians. `Scalar.sin`, `Scalar.cos` and `Scalar.atan2` use the same arithmetic as the rotation helpers to avoid differences in the last bit of native trigonometric results during replay. A positive 2D rotation maps +X toward +Y, clockwise on a Y-down canvas. 3D rotations are right-handed. `Quat.fromEuler` uses intrinsic XYZ order and `Quat.slerp` follows the shortest arc.
 
 Matrix values are immutable column-major tuples. `Mat3` acts on 2D points and `Mat4` on 3D points. Compose applies scale, rotation and translation in that order. In `multiply(parent, child)`, the child acts first. Use `transformDirection` to ignore translation and `inverse` to handle singular matrices as `Option.none()`.
 
 ## Parent transforms
+
+A node already goes where the node above it goes. Put it there with `Node2D.place` or `Node3D.place`, and read where it is in the game with `Node2D.pose` or `Node3D.pose`. Entities of an [ECS world](/guides/ecs/) have no such place. When one entity carries another, give them transforms and link them.
 
 ```ts
 import { Prefab, World } from "arcadekit/ecs"
@@ -64,7 +66,7 @@ const closest = index.nearest(Vec2.zero, { maxDistance: 32, exclude: light })
 const contact = index.raycast(Vec2.zero, Vec2.unitX, 20)
 ```
 
-Use `tree.bounds(entity => localBox)` for per-entity boxes and return `undefined` to skip a node. Or supply `{ entity, bounds }` records directly, one per slot. `Bounds2.fromCenter` and `Bounds3.fromCenter` take full dimensions. A point is a zero-size box. The index copies bounds and portable references. Rebuild after a world change or restore and resolve hits with `world.resolve(hit.entity)`. No derived index is stored in checkpoints.
+Use `tree.bounds(entity => localBox)` for per-entity boxes and return `undefined` to skip an entity. Or supply `{ entity, bounds }` records directly, one per slot. `Bounds2.fromCenter` and `Bounds3.fromCenter` take full dimensions. A point is a zero-size box. The index copies bounds and portable references. Rebuild after a world change or restore and resolve hits with `world.resolve(hit.entity)`. No derived index is stored in checkpoints.
 
 Both `Spatial2D` and `Spatial3D` offer `grid(entries, { cellSize })` and `bvh(entries)`. A uniform grid is useful for short-range queries over similarly sized objects. Oversized queries and unbounded nearest searches fall back to a scan. A BVH splits boxes by center and prunes distant branches during searches.
 

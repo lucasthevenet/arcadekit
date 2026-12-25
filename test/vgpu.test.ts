@@ -5,13 +5,15 @@ import { Device } from "vgpu/core"
 import {
   createMockAdapter, getMockGPUDeviceInstrumentation, type Gpu, type InitOptions, type Surface
 } from "vgpu/mock"
+import { Node } from "arcadekit"
 import { Renderer } from "arcadekit/browser"
 import { Vgpu } from "@arcadekit/vgpu"
-import { RinkLogic } from "./fixtures/rink/rink.ts"
 
-/** The surface half of a painted view, which only a host calls. A mock canvas and adapter stand in for the page here. */
+/** The surface half of a view, which only a page calls. A mock canvas and adapter stand in for the page here. */
 interface Surfaced {
-  readonly open: (canvas: HTMLCanvasElement, size: Size | undefined, host: Scope.Scope) => Effect.Effect<
+  readonly size: Size
+  readonly adapter: { readonly draw: Vgpu.Draw }
+  readonly open: (canvas: HTMLCanvasElement, size: Size, host: Scope.Scope) => Effect.Effect<
     {
       readonly present: (nodes: readonly Vgpu.Node[], id: number, behind: number, time: number) => void
       readonly resize: (size: Size, ratio: number) => void
@@ -23,11 +25,12 @@ interface Surfaced {
 type Size = readonly [number, number]
 /** Open the surface in the scope of the caller, on a host that closes with it. */
 const open = (view: Surfaced, canvas: HTMLCanvasElement) =>
-  Effect.flatMap(Effect.scope, host => view.open(canvas, undefined, host))
-const paint = (settings: Vgpu.Settings, size: Size = [32, 24], crossfadeMs = 0) =>
-  Vgpu.configure(settings).scene(RinkLogic).make({ size, crossfadeMs, view: () => [] }) as unknown as Surfaced
+  Effect.flatMap(Effect.scope, host => view.open(canvas, view.size, host))
 
-const h = Vgpu.scene(RinkLogic).make({ size: [32, 24], view: () => [] }).draw
+class Blank extends Node.Service<Blank>()("Blank", { make: () => Effect.succeed({}) }) {}
+const paint = (settings: Vgpu.Settings, size: Size = [32, 24], crossfadeMs = 0) =>
+  Vgpu.configure(settings).node(Blank, { size, crossfadeMs }, () => []) as unknown as Surfaced
+const h = paint({}).adapter.draw
 
 function setup() {
   let target: GPUCanvasConfiguration | undefined
@@ -125,12 +128,12 @@ it.live("vgpu rejects unsupported surfaces and unavailable adapters as typed sta
   }
 }))
 
-it.live("vgpu panels share one device, which stays until the host closes", () => Effect.gen(function*() {
+it.live("vgpu surfaces share one device, which stays until the host closes", () => Effect.gen(function*() {
   const first = setup(), second = setup()
   let requested = 0
   const adapter = createMockAdapter()
   const devices = new Set<Gpu>()
-  const panel = paint({
+  const view = paint({
     init: { adapter: { requestDevice: options => (requested++, adapter.requestDevice(options)) } },
     beforeRender(gpu, surface) {
       devices.add(gpu)
@@ -140,14 +143,14 @@ it.live("vgpu panels share one device, which stays until the host closes", () =>
   yield* Effect.scoped(Effect.gen(function*() {
     const host = yield* Effect.scope
     yield* Effect.scoped(Effect.gen(function*() {
-      const open = [first, second].map(({ canvas }) => panel.open(canvas, undefined, host))
+      const open = [first, second].map(({ canvas }) => view.open(canvas, view.size, host))
       for (const device of yield* Effect.all(open, { concurrency: "unbounded" })) device.present([], 1, 0, 0)
       assert.ok(first.configured && second.configured)
     }))
     assert.ok(!first.configured && !second.configured)
     assert.deepEqual([...devices].map(gpu => gpu.disposed), [false])
     yield* Effect.scoped(Effect.gen(function*() {
-      const device = yield* panel.open(first.canvas, undefined, host)
+      const device = yield* view.open(first.canvas, view.size, host)
       device.present([], 1, 0, 0)
     }))
   }))
@@ -159,7 +162,7 @@ it.live("vgpu asks again for a device after it could not open one", () => Effect
   const s = setup()
   const adapter = createMockAdapter()
   let broken = true
-  const panel = paint({
+  const view = paint({
     init: {
       adapter: {
         async requestDevice(options) {
@@ -170,10 +173,10 @@ it.live("vgpu asks again for a device after it could not open one", () => Effect
     }
   })
   yield* Effect.scoped(Effect.gen(function*() {
-    const error = yield* Effect.flip(open(panel, s.canvas))
+    const error = yield* Effect.flip(open(view, s.canvas))
     assert.ok(error instanceof Renderer.Unavailable)
     broken = false
-    const device = yield* open(panel, s.canvas)
+    const device = yield* open(view, s.canvas)
     device.present([], 1, 0, 0)
     assert.ok(s.configured)
   }))
@@ -219,15 +222,15 @@ it.live("vgpu draws nothing between the loss of a device and the next one", () =
   assert.deepEqual(released, made)
 }))
 
-it.live("vgpu opens a panel at any moment around the loss of the shared device", () => Effect.gen(function*() {
+it.live("vgpu opens a surface at any moment around the loss of the shared device", () => Effect.gen(function*() {
   const first = setup(), second = setup()
   const { adapter, lose } = losable(Effect.void)
-  const panel = paint({ init: { adapter } })
+  const view = paint({ init: { adapter } })
   yield* Effect.scoped(Effect.gen(function*() {
     const host = yield* Effect.scope
-    yield* panel.open(first.canvas, undefined, host)
+    yield* view.open(first.canvas, view.size, host)
     const visit = Effect.scoped(Effect.gen(function*() {
-      const device = yield* panel.open(second.canvas, undefined, host)
+      const device = yield* view.open(second.canvas, view.size, host)
       device.present([], 1, 0, 0)
       return second.configured
     }))

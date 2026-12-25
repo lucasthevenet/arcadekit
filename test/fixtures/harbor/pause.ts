@@ -37,7 +37,7 @@ export class Pause extends Node.Service<Pause>()("Pause", {
   make: Effect.fnUntraced(function*() {
     const menu = yield* Node.group("Menu", PauseMenu)
     yield* Node.connect(Node.pressed(System.Pause), Effect.fnUntraced(function*({ player }) {
-      if ((yield* menu.all).length > 0) yield* menu.free(() => true)
+      if ((yield* menu.all).length > 0) yield* menu.free()
       else yield* menu.spawn({ player })
     }))
   })

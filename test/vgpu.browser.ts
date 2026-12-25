@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import type { Gpu, Surface } from "vgpu"
 import { prepareShader } from "@vgpu/wgsl/prepare"
 import { Vgpu } from "@arcadekit/vgpu"
-import { Scene } from "arcadekit"
+import { Node } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Art } from "./fixtures/assets/assets.ts"
 import { present, presentUntil, services, stage } from "./surfaces.ts"
@@ -28,9 +28,8 @@ const flag = {
   `)
 }
 
-const Flag = Scene.local({ name: "Flag" })
-const Field = Scene.local({ name: "Field" })
-const FieldLogic = Field.logic({ children: () => ({ flag: Scene.child(Flag.logic({})) }) })
+class Flag extends Node.Service<Flag>()("Flag", { make: () => Effect.succeed({}) }) {}
+class Field extends Node.Service<Field>()("Field", { make: () => Effect.as(Flag.add("Flag"), {}) }) {}
 
 /** One surface through a redraw, a new resolution, repeated device loss, a teardown and a second mount. */
 export const run = Effect.gen(function*() {
@@ -55,31 +54,26 @@ export const run = Effect.gen(function*() {
   const dust = Particles.make({ capacity: 3, lifetime: [8, 10], speed: [0, 0], direction: 0, spread: 0,
     size: [6, 6], colors: [0xffff00] })
   dust.burst({ x: 43, y: 45 }, 1)
-  const FlagPanel = renderer.scene(Flag.logic({})).make({
-    view: h => h.draw("sky", flag, { color: [1, Number(count > 2), 1, 1] })
-  })
-  const FieldPanel = renderer.scene(FieldLogic).withAssets({ car: Art.car }).make({
-    size: [64, 64],
-    view: h => [
-      h.rect("behind", { x: 0, y: 0, width: 64, height: 64, fill: 0xffffff }),
-      h.effect("sky", backdrop, { color: [0, 0, 1, 1] }),
-      h.circle("marker", { x, y: 24, radius: 4, fill: 0xff0000 }),
-      h.sprite("car", h.assets.car, { x: 8, y: 36, width: 24, height: 16 }),
-      h.batch("dust", null, dust.count, dust.write),
-      h.batch("runners", null, count, (out, i) => {
-        out.x = i % 60
-        out.y = 6
-        out.width = 1
-        out.height = 4
-        out.tint = 0x00ff00
-      }),
-      h.children.flag(FlagPanel)
-    ]
-  })
+  const FlagView = renderer.node(Flag, h => h.draw("sky", flag, { color: [1, Number(count > 2), 1, 1] }))
+  const FieldView = renderer.node(Field, { size: [64, 64], assets: { car: Art.car } }, h => [
+    h.rect("behind", { x: 0, y: 0, width: 64, height: 64, fill: 0xffffff }),
+    h.effect("sky", backdrop, { color: [0, 0, 1, 1] }),
+    h.circle("marker", { x, y: 24, radius: 4, fill: 0xff0000 }),
+    h.sprite("car", h.assets.car, { x: 8, y: 36, width: 24, height: 16 }),
+    h.batch("dust", null, dust.count, dust.write),
+    h.batch("runners", null, count, (out, i) => {
+      out.x = i % 60
+      out.y = 6
+      out.width = 1
+      out.height = 4
+      out.tint = 0x00ff00
+    }),
+    ...h.nodes(FlagView)
+  ])
   const cycles = 5
   yield* Effect.scoped(Effect.gen(function*() {
     const element = yield* stage
-    const handle = yield* Browser.attach(FieldPanel, element)
+    const handle = yield* Browser.attach(FieldView, element)
     yield* presentUntil(handle, () => seen.size === 1)
     const canvas = element.querySelector("canvas")!
     const paint = () => {
@@ -101,7 +95,7 @@ export const run = Effect.gen(function*() {
     check(first(24, 24) === 0xff0000 && first(0, 0) === 0x0000ff, "shape and shader order")
     check(first(43, 45) === 0xffff00, "particle writer")
     check(first(20, 44) !== 0x0000ff, "bitmap upload")
-    check(first(56, 26) === 0xff00ff, "custom draw in a child scene with the same key")
+    check(first(56, 26) === 0xff00ff, "custom draw in the view of a child with the same key")
     check(first(1, 8) === 0x00ff00 && first(3, 8) === 0x0000ff, "instance count")
     x = 38
     count = 128
@@ -125,14 +119,14 @@ export const run = Effect.gen(function*() {
       check(previous.disposed && old.disposed, "device replacement")
       check(Number(canvas.width) === 128, "size after recovery")
       const restored = yield* paint()
-      check(restored(38, 24) === 0xff0000 && restored(20, 44) === first(20, 44), "restored scene")
+      check(restored(38, 24) === 0xff0000 && restored(20, 44) === first(20, 44), "restored picture")
     }
   }))
   check(gpu!.disposed && surface!.disposed, "scoped release")
 
   yield* Effect.scoped(Effect.gen(function*() {
     const element = yield* stage
-    yield* presentUntil(yield* Browser.attach(FieldPanel, element), () => seen.size === cycles + 2)
+    yield* presentUntil(yield* Browser.attach(FieldView, element), () => seen.size === cycles + 2)
     yield* Effect.promise(() => gpu!.settled())
   }))
   check(gpu!.disposed && surface!.disposed, "second release")

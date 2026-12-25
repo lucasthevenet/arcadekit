@@ -2,17 +2,14 @@
 "arcadekit": minor
 ---
 
-Turn a stick by the camera before a session gets it. `Input.map` changes the axes of a group, and `Session.local`, `Session.online` and `Session.replica` take the result as the live option `input`.
+Turn a stick by the camera before a session gets it. `Input.map` changes the axes of a group, and `Session.add` takes the result as the live option `input`.
 
 ```ts
-children: ({ model: { yaw } }) => ({
-  race: Session.online(RaceLogic, {
-    room: "practice",
-    input: Input.map(Pad, ({ MoveX, MoveY }) => {
-      const { x, y } = Vec2.rotate(Vec2.make(MoveX, MoveY), yaw)
-      return { MoveX: x, MoveY: y }
-    })
-  })
+yield* Session.add("Race", Session.online(RaceGame, { room: "practice" }), {
+  input: Effect.map(yaw.get, yaw => Input.map(Pad, ({ MoveX, MoveY }) => {
+    const { x, y } = Vec2.rotate(Vec2.make(MoveX, MoveY), yaw)
+    return { MoveX: x, MoveY: y }
+  }))
 })
 ```
 

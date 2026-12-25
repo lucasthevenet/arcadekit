@@ -1,0 +1,1 @@
+{"extends":"./tsconfig.test.json","include":[],"exclude":[],"files":["test/abilities.test.ts","test/abilities.contract.ts","bench/abilities.ts"]}

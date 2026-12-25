@@ -7,6 +7,8 @@ A large game is easier to write when each thing in it owns its behavior. A car s
 
 A **node** is an Effect service that is part of a tree. It has state of its own, children, and things it does on each tick. A **scene** is a node that adds other nodes. There is nothing more to it, so a turret is a scene you can put on a car, on a wall, or in a test by itself.
 
+This guide builds a match between cars that shoot at each other. Read [A first node](/guides/first-node/) before it if `yield*` and `Node.process` are new to you.
+
 ## Write a node
 
 `make` is an Effect that runs once, when the node joins the tree. It declares state, adds children and connects handlers. What it returns is what other nodes can use.
@@ -31,11 +33,11 @@ class Health extends Node.Service<Health>()("Health", {
 
 `Node.state` holds a value. It is saved, rolled back and replayed, and you write no code for that. Do not keep anything in a plain variable: a rollback cannot put it back.
 
-`Node.signal` is how a node says that something happened. `Health` does not know who listens.
+`Node.signal` is how a node says that something happened. `Health` does not know who listens. `damage` is a method, which the owner of the health calls.
 
 ## Add children
 
-A car is a body with health and a turret. Children have names, and they go where their parent goes.
+A car is a body with health and a turret. `Turret.add("Turret", props)` makes one as a child of this node, and gives you what its `make` returned. The children of one node need different names. An error names a node by its path, such as `Match/Red/Turret`.
 
 ```ts
 import { Node2D, Input, Message, type Player } from "arcadekit"
@@ -85,15 +87,15 @@ class Car extends Node.Service<Car>()("Car", {
 }) {}
 ```
 
-`Node.process` runs on every tick. A node runs before its children, and children run in the order they were added.
+`Node.connect` does something each time a signal is emitted. A press of a button is a signal too. `Node.free` ends a node and everything below it, and the connections of a node end with it.
 
-`Node.free` ends a node and everything below it. A body, an area and any `Node2D.place` give a node a position. `Node2D.pose` is where the node is in the game, with everything that carries it.
+`Node2D.place`, a body and an area give a node a position. The position of a node is relative to the node above it, so the turret goes where the car goes. `Node2D.pose` is where the node is in the game. A body is the exception: the physics moves it, whatever node it is under. [2D physics](/guides/physics2d/) has more about bodies.
 
 ## Ask for a node above
 
 The turret does `yield* Match`. In a handler that finds the match the turret is in, however deep it sits. This is what services do in Effect, and here the tree provides them.
 
-The match adds cars and cars ask for the match, so one of them has to come first. `Node.Contract` says what a node offers, and `Node.implement` says how it is made.
+The match adds cars, and what is in a car asks for the match, so one of them has to come first. `Node.Contract` says what a node offers, and `Node.implement` says how it is made. In a project, put the contract in a file of its own. The turret imports that file, and the file that makes the match imports the turret.
 
 ```ts
 class Match extends Node.Contract<Match, {
@@ -131,11 +133,35 @@ const MatchScene = Node.implement(Match, {
 })
 ```
 
-`Node.group` is a child that holds nodes which come and go. `Node.joined` and `Node.left` say who plays.
-
-`Node.part` finds out what was hit. The shell does not care whether it hit a car or a crate, only whether that has a `Health`.
+The contract is what the nodes below see. `cars` is not in it, so only the view and the tests of the match can use that.
 
 A game that lacks something does not compile. Put a `Turret` in a tree without a `Match` and the error says that `Match` is not in scope.
+
+## Add and remove nodes while the game runs
+
+`Node.group` is a child that holds nodes which come and go. `Node.joined` and `Node.left` say who plays, and everybody who is there at the start joins on the first tick.
+
+| Write | What it does |
+| --- | --- |
+| `cars.spawn({ player, x })` | Adds a member with these props and gives you what it offers |
+| `cars.all` | Every member, in the order they joined |
+| `cars.find(car => car.player === player)` | The first member whose props pass, as an `Option` |
+| `cars.free(car => car.player === player)` | Ends every member whose props pass |
+| `Node.group("Cars", Car, (car, props) => ...)` | Runs for each member that joins, to [connect to its signals](/guides/messages/#listen-to-a-signal) |
+
+A member that is spawned during a tick is there at once. Its own `Node.process` runs from the next tick on.
+
+## Find another node
+
+| To reach | Write |
+| --- | --- |
+| A node you added | What `add` or `spawn` returned |
+| A node above | `yield* Match` in a handler |
+| What a body touched | `Node.part(other, Health)`, which is the `Health` of that node or of a child of it, as an `Option` |
+| Every node of a class | `yield* Node.all(Car)`, in tree order |
+| A node you want to remember | Keep its `Node.self` in a state, and ask `Node.part` for it later. It gives `Option.none()` once the node is gone |
+
+The shell uses `Node.part` to find out what it hit. It does not care whether that is a car or a crate, only whether it has a `Health`.
 
 ## Run it
 
@@ -153,7 +179,35 @@ const run = Effect.gen(function*() {
 }).pipe(Effect.provide(Rapier2D.layer))
 ```
 
-The same `Game` works with `Session.online`, a replay, a save and a server. A menu or an HTML score cannot reach into the tree. Give `Node.simulation` a `shows` with a schema and an Effect that reads it from the root, and other scenes see that as the model.
+The same `Game` works with `Session.online`, a replay, a save and a server. `Rapier2D.layer` is the physics solver. A game with a body does not compile without one.
+
+A root with props takes them next to the other options, as in `Session.local(Game, { props: { laps: 3 } })`.
+
+### Say what the page may show
+
+Some of the program is not in the game: a score in HTML, or a machine that watches a match it does not run. Give `shows` a schema, and an Effect that reads it from the root.
+
+```ts
+const Shown = Schema.Struct({ cars: Schema.Int })
+
+const Watched = Node.simulation(MatchScene, {
+  input: [Drive], emits: [Wrecked],
+  shows: { model: Shown, read: match => Effect.map(match.cars, cars => ({ cars: cars.length })) }
+})
+```
+
+It is read after each tick. A page finds it as [the `model` of the match](/guides/page/#read-the-match).
+
+### What happens in one tick
+
+1. Players who left and players who joined are announced to the nodes.
+2. Nodes hear what the [authority of the match](/guides/messages/#ask-a-service) told them.
+3. Buttons that were pressed and choices that were made reach the nodes that listen, player by player.
+4. Timers that are due run.
+5. `Node.process` runs. A node runs before its children, and children run in the order they were added.
+6. The physics moves the bodies, and nodes hear what touched.
+
+A signal is heard at once, inside the call that emits it. A node that was freed hears nothing more and leaves the tree at the end of the tick.
 
 ## Draw it
 
@@ -172,29 +226,33 @@ const CarView = Canvas.node(Car, Effect.fnUntraced(function*(h, car) {
 const TurretView = Canvas.node(Turret, h => h.rect("barrel", { x: 0, y: -0.1, width: 0.6, height: 0.2, fill: "#1a365d" }))
 const ShellView = Canvas.node(Shell, h => h.circle("shell", { x: 0, y: 0, radius: 0.15, fill: "#d69e2e" }))
 
-const GameView = Canvas.scene(Game).make({
-  size: [640, 360],
-  view: h => h.group("world", { transform: [20, 0, 0, 0, 20, 0, 320, 180, 1] }, ...h.nodes(ShellView, CarView, TurretView))
-})
+const MatchView = Canvas.node(MatchScene, { size: [640, 360] }, h =>
+  h.group("world", { transform: [20, 0, 0, 0, 20, 0, 320, 180, 1] }, ...h.nodes(ShellView, CarView, TurretView)))
 
 export const play = (element: Element) => Effect.runFork(Effect.scoped(
-  Browser.run(Browser.game(GameView), element, { actions: [Drive] })
+  Browser.run(Browser.game(Game, MatchView), element, { actions: [Drive] })
 ).pipe(Effect.provide(Rapier2D.layer)))
 ```
 
-A view draws around its own origin. The renderer puts it where the node is and moves it smoothly between ticks. Views draw in tree order. Call `h.nodes` twice for two layers. `h.poseOf(ref)` says where another node is, for a camera that follows a car. The three.js view uses `Node3D` poses. WebGPU has no groups, so there a view draws at `h.pose`.
+A view with a `size` has a canvas of its own. The others are drawn on it. `h.nodes` finds every node below that has a view in the list, however deep it sits.
+
+A view draws around its own origin. The renderer puts it where the node is and moves it smoothly between ticks. Views draw in tree order. Call `h.nodes` twice for two layers, such as shadows below everything else. `h.poseOf(ref)` says where another node is, for a camera that follows a car.
+
+PixiJS and three.js work the same way, and the three.js view uses `Node3D` poses. WebGPU has no groups, so there a view draws at `h.pose`. [Renderers](/guides/renderers/) compares them.
 
 ## Know the rules
 
 - **A node cannot wait.** A tick has to end, and a rollback cannot save something that waits. `Effect.sleep` and promises fail with an error that names the node. Use `Node.after`, `Node.every` or `Node.timer`.
 - **Chance and time are those of the match.** `Random` and `Clock` from Effect give the same values on every machine. `Math.random` and `Date.now` do not.
 - **`make` cannot look around.** After a rollback a node may be made again, and by then the rest of the game has moved on. Pass what it needs as props, or ask in a handler.
-- **State is plain data.** To remember a target, store its `Node.self`, not the node. Give `Node.state` a `schema` for a value JSON does not hold, such as an `Option`.
+- **`make` declares, handlers act.** State, signals, timers and children are declared in `make` and nowhere else. A node that comes later goes into a `Node.group`.
+- **State is plain data.** To remember a target, store its `Node.self`, not the node. Give `Node.state` a `schema` for a value JSON does not hold, such as an `Option`. The props of a node in a group are saved too, and `Node.Service` takes a schema for them as `props`.
+- **The root stays.** `Node.free` ends every node but the root of the game. End the match by announcing it, and let the page close it.
 - **A node costs more than a row of numbers.** About 1,000 nodes that each do something take one or two milliseconds per tick. Use an [ECS world](/guides/ecs/) or [particles](/guides/particles/) for thousands of equal things.
 
-## Test one scene by itself
+## Test one node by itself
 
-A scene runs without the game around it. Wrap it in a root that provides what it asks for.
+A node runs without the game around it. Wrap it in a root that provides what it asks for.
 
 ```ts
 import { Story } from "arcadekit/testing"
@@ -208,13 +266,14 @@ const Range = Node.implement(Match, {
   })
 })
 
-const RangeGame = Node.simulation(Range)
 const firing = Effect.gen(function*() {
-  const story = yield* Story.simulate(RangeGame)
+  const story = yield* Story.simulate(Node.simulation(Range))
   story.tick(60)
-  return story.world(RangeGame.contract)?.read(range => range.shots)
+  return story.read(range => range.shots)
 })
 console.log(Effect.runSync(firing)) // 4
 ```
 
-`Scene.simulation` and `Scene.local` still work, and menus, sound and loading are local scenes for now. Use nodes for the game itself.
+The turret asks to fire on every tick and loads for 250 milliseconds, so it shoots four times in a second. The test needs no car and no physics.
+
+Go on with [Signals and messages](/guides/messages/) to decide how nodes talk to each other, or with [Build the page around a game](/guides/page/) for menus and a pause.

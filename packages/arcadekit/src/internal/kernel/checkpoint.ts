@@ -2,6 +2,7 @@
 import * as Schema from "effect/Schema"
 import { InvalidCheckpoint, MissingEngine } from "../errors.js"
 import { checkpoint as checkpointFormat } from "../formats.js"
+import { textOf } from "../json.js"
 import type { Program } from "./program.js"
 import type { State } from "./records.js"
 
@@ -41,6 +42,9 @@ export function load(program: Program, checkpoint: string): State {
     if (game !== program.name) throw new TypeError(`expected ${program.name}, found ${game}`)
     const state = program.decode(tree, roster, seed)
     if (state.tick !== tick) throw new TypeError(`the tree is of tick ${state.tick}, not ${tick}`)
+    // Everyone who is there at the start joins the tree on the first tick.
+    const joined = tick === 0 ? [] : roster
+    if (textOf(state.game.image.roster) !== textOf(joined)) throw new TypeError("the tree is of other members")
     return state
   } catch (cause) {
     throw cause instanceof InvalidCheckpoint || cause instanceof MissingEngine ? cause : new InvalidCheckpoint({ cause })

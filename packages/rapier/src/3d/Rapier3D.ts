@@ -17,23 +17,28 @@ async function load() {
 /**
  * Run the 3D physics of a program with Rapier.
  *
- * Provide it once, where the program runs. It serves every world made with `Physics3D.define`, whatever its settings.
+ * Provide it once, where the program runs. It serves every game with a `Body3D` and every world made with
+ * `Physics3D.define`, whatever their settings.
  * The solver loads when the program starts and is freed when the program ends.
  *
  * @example
  * ```ts
  * import { Effect } from "effect"
- * import { Scene, Session } from "arcadekit"
- * import { World } from "arcadekit/ecs"
- * import { Physics3D } from "arcadekit/physics/3d"
+ * import { Node, Session } from "arcadekit"
+ * import { Body, Body3D, Shape } from "arcadekit/physics/3d"
  * import { Rapier3D } from "@arcadekit/rapier/3d"
  *
- * const Drop = Scene.simulation({ name: "Drop", world: World.define(Physics3D.define({ substeps: 2 })) })
- * const DropLogic = Drop.logic({ init: () => ({}) })
+ * class Ball extends Node.Service<Ball>()("Ball", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const body = yield* Body3D.make(Body.dynamic({ shape: Shape.sphere(0.5) }), { x: 0, y: 5, z: 0 })
+ *     return { pose: body.pose.get }
+ *   })
+ * }) {}
  *
  * const program = Effect.gen(function*() {
- *   const game = yield* Session.run(Session.local(DropLogic))
- *   yield* game.tick()
+ *   const session = yield* Session.run(Session.local(Node.simulation(Ball)))
+ *   yield* session.tick()
+ *   return yield* session.read(ball => ball.pose)
  * })
  * export const run = program.pipe(Effect.provide(Rapier3D.layer))
  * ```

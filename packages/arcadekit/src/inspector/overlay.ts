@@ -5,31 +5,43 @@
  * tracker retains, so scrubbing never asks the game to run a tick again. The page draws the selected tick from the
  * same window.
  */
-import type { Program } from "../internal/kernel/program.js"
-import type { State } from "../internal/kernel/records.js"
-import { load, save } from "../internal/kernel/checkpoint.js"
-import { decode, encode, over, type Recording } from "../replay/recording.js"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import { checkpoint as checkpointFormat } from "../internal/formats.js"
+import { load, save } from "../internal/kernel/checkpoint.js"
+import type { Program } from "../internal/kernel/program.js"
+import type { Link, State } from "../internal/kernel/records.js"
+import { inspected } from "../internal/node/look.js"
+import { View } from "../internal/node/tree.js"
+import { decode, encode, over, type Recording } from "../replay/recording.js"
 import { charts } from "./profileView.js"
 import { frame as markup } from "./shell.js"
 import type { Options } from "./Inspector.js"
 import { overlay as collisionOverlay } from "./collisionOverlay.js"
 import { icon } from "./icons.js"
-import { hostOf, nodesAt, nodesOf, sessionsOf, type Shown, type Simulation, type Source } from "./source.js"
+import { hostOf, nodesOf, sessionsOf, type Simulation, type Source } from "./source.js"
 import { styles } from "./styles.js"
 import type { Entry, Tracked } from "./tracking.js"
-import { type Tab, views } from "./views.js"
+import { type Frame, type Tab, views } from "./views.js"
 
 /** A checkpoint or a recording the panel opened from a file, browsed beside the live game. */
 interface Opened {
   readonly label: string
   readonly first: number
   readonly last: number
-  readonly nodes: (tick: number) => readonly Shown[]
+  readonly state: (tick: number) => State
 }
 
-const tabs = ["scenes", "activity", "world", "profile"] as const
+const tabs = ["nodes", "activity", "world", "profile"] as const
+
+/** Why a session of a page has no nodes to show, by how it stands with its room. */
+const silent: Readonly<Record<Link["status"], string>> = {
+  connecting: "The room has not answered yet.",
+  live: "Another machine runs this match.",
+  lost: "The link to the room is lost.",
+  desynced: "This machine and its peers disagreed.",
+  rejected: "The checkpoint does not belong to this game."
+}
 
 export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked, options: Options) {
   const win = host.ownerDocument.defaultView!
@@ -52,7 +64,7 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
   const live = hostOf(source)
   const hz = live?.clock.hz ?? options.hz ?? 60
 
-  let tab: Tab | "profile" = options.tab ?? "scenes"
+  let tab: Tab | "profile" = options.tab ?? "nodes"
   let entries: readonly Entry[] = []
   let held = false
   let tick = 0
@@ -67,18 +79,31 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
       entries = tracked.entries()
       tick = entries.at(-1)?.tick ?? tick
     }
-    return entries.find(entry => entry.tick === tick)
+    return entryAt(tick)
   }
-  const sessionAt = (path: string): Simulation | undefined => {
-    const found = hostOf(source)
-    return found === undefined ? source as Simulation : found.shell.sessions.get(path)
-  }
+  const entryAt = (target: number) => entries.find(entry => entry.tick === target)
+  const sessionAt = (path: string): Simulation | undefined =>
+    live === undefined ? source as Simulation : live.page.sessions.get(path)?.running
 
-  /** The nodes the tree, world and collision views read: the opened file, else the selected tick. */
-  function shown(): readonly Shown[] {
-    if (opened) return opened.nodes(tick)
-    const entry = current()
-    return entry === undefined ? [] : nodesAt(source, entry.commits)
+  /** What the node and world tabs read: the opened file, else the selected session at the selected tick, or the page. */
+  function frame(): Frame {
+    const page = opened === undefined && at === "" ? live?.page : undefined
+    const held = opened === undefined ? live?.page.sessions.get(at) : undefined
+    const state = opened ? opened.state(tick) : entryAt(tick)?.commits.get(at)
+    const before = opened ? undefined : entryAt(tick - 1)?.commits.get(at)
+    return {
+      at, entries,
+      nodes: () => page ? inspected(page.tree) : state ? nodesOf(state) : [],
+      // Only the node that is open asks, so a tick in the past is restored once.
+      before: node => before && nodesOf(before).find(it => it.id === node),
+      link: path => page ? page.sessions.get(path)?.link : path.includes("/") ? undefined : held?.link,
+      whole: state === undefined ? {} : {
+        ...(state.model !== undefined && { Model: state.model }),
+        Match: { tick: state.tick, seed: state.seed, roster: state.roster, random: state.game.image.random }
+      },
+      note: page && "A page keeps no past, so this is how it is now.",
+      missing: held && !held.running ? silent[held.link.status] : "Nothing has committed this tick here."
+    }
   }
 
   const view = views(doc, render, target => {
@@ -88,10 +113,11 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
   // The overlay belongs to the page, over the game's own canvas, not to the panel's own document.
   const collisions = options.collisions === undefined ? undefined
     : collisionOverlay(host.ownerDocument, options.collisions, () => {
-      const nodes = shown().filter(node => node.world !== undefined)
-      return nodes.length === 0 ? undefined : { tick, nodes }
+      if (opened) return { tick, games: [opened.state(tick).game] }
+      const commits = [...entryAt(tick)?.commits.values() ?? []], page = live?.page.tree
+      return { tick, games: [...page ? [new View(page, page.image)] : [], ...commits.map(({ game }) => game)] }
     })
-  const graphs = charts(doc, collisions, render, target => {
+  const graphs = charts(doc, live !== undefined, collisions, render, target => {
     goto(target)
     render()
   })
@@ -114,10 +140,10 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
     box.borderRadius = main.hidden ? "20px" : "14px"
   }
 
-  /** The sessions to choose between, with the local tree first. The select hides itself when there is only one. */
+  /** The parts to choose between, with the page first. The select hides itself when there is only one. */
   function sessions() {
-    const paths = live === undefined ? [""] : ["", ...live.shell.sessions.keys()]
-    const names = paths.map(path => path !== "" ? path : live === undefined ? "Session" : "Local tree")
+    const paths = live === undefined ? [""] : ["", ...live.page.sessions.keys()]
+    const names = paths.map(path => path !== "" ? path : live === undefined ? "Session" : "Page")
     if (!paths.includes(at)) at = paths[0] ?? ""
     const same = picker.options.length === paths.length &&
       paths.every((path, index) => picker.options[index]!.value === path)
@@ -192,7 +218,7 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
     el("count").textContent = String(count)
   }
 
-  /** Stop the game on the tick the panel holds and draw it there. An opened file leaves the game alone. */
+  /** Stop the game on the tick the panel holds and draw its sessions there. An opened file leaves the game alone. */
   function rewind() {
     const browsing = held && opened === undefined
     if (live === undefined || !(browsing || live.clock.paused)) return
@@ -212,7 +238,7 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
       tick = entries.at(-1)?.tick ?? tick
     } else if (!opened) {
       entries = tracked.entries()
-      if (!entries.some(entry => entry.tick === tick)) tick = entries[0]?.tick ?? tick
+      if (!entryAt(tick)) tick = entries[0]?.tick ?? tick
     }
     if (rendered !== tracked.latest) {
       rendered = tracked.latest
@@ -224,19 +250,8 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
     for (const name of tabs) el(name).setAttribute("aria-pressed", String(tab === name))
     filters.hidden = tab !== "activity"
     if (tab === "profile") graphs.draw(tracked.report(), tick, held)
-    else view.draw(tab, { tick, nodes: shown().filter(node => opened || node.at === at), before: earlier(), entries })
+    else view.draw(tab, frame())
     collisions?.paint()
-  }
-
-  /** The model of each shown node one tick earlier, so the tree can mark what changed. */
-  function earlier(): ReadonlyMap<string, unknown> {
-    const was = entries.find(entry => entry.tick === tick - 1)
-    const models = new Map<string, unknown>()
-    if (!was || opened) return models
-    for (const [path, state] of was.commits) {
-      for (const node of state.nodes) models.set(path + "|" + node.path, node.model)
-    }
-    return models
   }
 
   function show(open: boolean) {
@@ -277,14 +292,14 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
   }
 
   /**
-   * The session an export acts on: the selected one, else the only one a tree holds. A checkpoint and a recording
-   * belong to a simulation, and the local tree has neither, so selecting it still exports the board below it.
+   * The session an export acts on: the selected one, else the first one the page holds. A checkpoint and a recording
+   * belong to a game, and a page has neither, so selecting it still exports the game on it.
    */
   function chosen(): { readonly at: string; readonly session: Simulation } {
     const found = sessionAt(at)
     if (found !== undefined) return { at, session: found }
     const first = [...sessionsOf(source)][0]
-    return { at: first?.[0] ?? at, session: need(first?.[1], "This tree has no session to export") }
+    return { at: first?.[0] ?? at, session: need(first?.[1], "This page runs no session to export") }
   }
 
   /** What to call a downloaded file. */
@@ -305,42 +320,43 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
     return value
   }
 
-  /** Open a checkpoint or a recording and browse it beside the game, against the selected session's own logic. */
+  /** Open a checkpoint or a recording and browse it beside the game. The selected session says which game it is of. */
   function read(text: string) {
     const program = need(sessionAt(at), "Select a session to read the file against").program
     const parsed: unknown = JSON.parse(text)
     const format = typeof parsed === "object" && parsed !== null && "format" in parsed ? parsed.format : undefined
-    if (format === 5) {
-      const state = load(program, text)
-      opened = { label: "Checkpoint of tick " + state.tick, first: state.tick, last: state.tick, nodes: () => nodesOf(at, program, state) }
-      tick = state.tick
-    } else {
-      const decoded = Effect.runSyncExit(decode(text))
-      if (Exit.isFailure(decoded)) throw new Error("Not a checkpoint or a recording")
-      opened = replayed(program, decoded.value)
-      tick = opened.last
-    }
+    const found = format === checkpointFormat ? loaded(load(program, text)) : replayed(program, recordingIn(text))
+    // What cannot be shown is not opened, and the panel stays where it was.
+    found.state(found.last)
+    opened = found
+    tick = found.last
     held = true
     view.reset()
     error = ""
   }
 
+  function recordingIn(text: string): Recording {
+    const decoded = Effect.runSyncExit(decode(text))
+    if (Exit.isFailure(decoded)) throw new Error("Not a checkpoint or a recording")
+    return decoded.value
+  }
+
+  const loaded = (state: State): Opened =>
+    ({ label: "Checkpoint of tick " + state.tick, first: state.tick, last: state.tick, state: () => state })
+
   /** A recording, replayed to whichever tick the slider asks for. Every tick is recomputed from the nearest anchor. */
   function replayed(program: Program, recording: Recording): Opened {
     const last = recording.start + recording.ticks.length
-    const cache = new Map<number, State>()
+    let known: State | undefined
     return {
-      label: "Replay of " + recording.scene + " · " + recording.ticks.length + " ticks",
+      label: "Replay of " + recording.game + " · " + recording.ticks.length + " ticks",
       first: recording.start,
       last,
-      nodes(target) {
-        const known = cache.get(target)
-        if (known) return nodesOf(at, program, known)
+      state(target) {
+        if (known?.tick === target) return known
         const exit = Effect.runSyncExit(over(program, recording, { at: target, seek: true }))
         if (Exit.isFailure(exit)) throw new Error("Cannot replay tick " + target)
-        cache.clear()
-        cache.set(target, exit.value.state)
-        return nodesOf(at, program, exit.value.state)
+        return known = exit.value.state
       }
     }
   }
@@ -349,9 +365,10 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
   function goto(target: number) {
     held = true
     if (opened) {
-      tick = Math.min(opened.last, Math.max(opened.first, target))
+      const wanted = Math.min(opened.last, Math.max(opened.first, target))
       try {
-        opened.nodes(tick)
+        opened.state(wanted)
+        tick = wanted
         error = ""
       } catch (cause) {
         error = cause instanceof Error ? cause.message : "Cannot replay this tick"
@@ -359,7 +376,7 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
       return true
     }
     entries = tracked.entries()
-    if (!entries.some(entry => entry.tick === target)) return false
+    if (!entryAt(target)) return false
     tick = target
     error = ""
     return true

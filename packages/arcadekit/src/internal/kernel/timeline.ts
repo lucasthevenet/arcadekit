@@ -27,7 +27,7 @@ interface Entered {
   readonly over: ReadonlyMap<string, Frame>
 }
 
-/** One tick: what entered it, the commit it produced, and what its scenes emitted. */
+/** One tick: what entered it, the commit it produced, and what its nodes announced. */
 interface Step extends Entered {
   readonly state: State
   /** Collected while the tick runs, so confirming a prediction that still holds needs no second run. */

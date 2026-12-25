@@ -1,5 +1,5 @@
 /**
- * The inspector on the page of its guide, `test/fixtures/inspector`, which is a local scene with one session under it.
+ * The inspector on the page of its guide, `test/fixtures/inspector`, whose node holds one session.
  * `test/inspector.e2e.mjs` covers the panel over a page whose clock the test turns by hand.
  */
 import { strict as assert } from "node:assert"
@@ -13,12 +13,12 @@ browserTest("inspector", async open => {
   const content = ui.locator("#content")
   await ui.locator("#tick").waitFor()
 
-  // The panel opens with the page, over a tree whose only session is the courier route.
+  // The panel opens with the page, over a page whose only session is the courier route.
   assert.match(await ui.locator("#status").innerText(), /Live/i)
   const options = await ui.locator("#session option").allInnerTexts()
   assert.equal(options.length, 2)
-  assert.equal(options[0], "Local tree")
-  assert.match(options[1], /Couriers/)
+  assert.equal(options[0], "Page")
+  assert.match(options[1], /Route/)
   // A panel is empty until the first tick it watches.
   await content.getByText("Sorter").first().waitFor()
 
@@ -42,7 +42,7 @@ browserTest("inspector", async open => {
   await ui.locator(".log").click()
   assert.match(await content.innerText(), /InvalidSpeed/)
 
-  // The ECS world of the session's node, entity by entity.
+  // The ECS world in the session, entity by entity.
   await ui.locator("#query").fill("")
   await click("world")
   const text = await content.innerText()
@@ -56,9 +56,9 @@ browserTest("inspector", async open => {
   await index.press("Enter")
   assert.match(await content.innerText(), /not live/)
 
-  // The profile of a paused tree: a tick cost, and the systems of the node that ran.
+  // The profile of a paused page: a tick cost, and what the nodes and systems of the session took.
   await click("profile")
-  assert.match(await content.innerText(), /Couriers/)
+  assert.match(await content.innerText(), /Sorter\/Route/)
   for (const name of ["Frames", "Memory", "Network", "Ticks"]) {
     const button = ui.getByRole("button", { name, exact: true })
     await button.click()
@@ -70,13 +70,13 @@ browserTest("inspector", async open => {
     return JSON.parse(await readFile(await (await ready).path(), "utf8"))
   }
   const report = await profile()
-  assert.equal(report.format, 2)
+  assert.equal(report.format, 3)
   assert.ok(report.frames.length > 0, "no display frames")
   assert.ok(report.ticks.some(tick => tick.nodes.length > 0), "no measured node")
   assert.ok(report.ticks.every(tick => tick.ms !== null), "a host tick was not measured")
 
   // Scrubbing holds a tick without asking the game to run one again.
-  await click("scenes")
+  await click("nodes")
   const live = Number((await ui.locator("#tick").innerText()).replace("Tick ", ""))
   await ui.locator("#cursor").evaluate((slider, at) => {
     slider.value = String(at)
@@ -97,9 +97,9 @@ browserTest("inspector", async open => {
   }
   const checkpoint = JSON.parse(await download("checkpoint"))
   assert.equal(checkpoint.tick, live - 4)
-  assert.equal(checkpoint.scene, "Couriers")
-  assert.equal(checkpoint.format, 5)
-  // Opening that checkpoint back shows the same commit, read against the session's own logic.
+  assert.equal(checkpoint.game, "Couriers")
+  assert.equal(checkpoint.format, 6)
+  // Opening that checkpoint back shows the same commit, read against the session's own game.
   await ui.locator("#load").click()
   await ui.locator("#file").setInputFiles({
     name: "route.checkpoint.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(checkpoint))

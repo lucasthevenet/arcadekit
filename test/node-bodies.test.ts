@@ -34,7 +34,7 @@ it("notices what enters an area that another node carries", () => Effect.runProm
     return yield* Guard.add("Guard")
   })))
   const story = yield* Story.simulate(Game)
-  const read = () => story.world(Game.contract)!.read(reach => Effect.all(reach))
+  const read = () => story.read(reach => Effect.all(reach))
   story.tick(10)
   expect(read()).toEqual({ log: [], touching: 0 })
   // The area reaches as far as 10.5 now, which is where the target is.
@@ -66,7 +66,7 @@ it("slides along a wall and sees it with a ray", () => Effect.runPromise(Effect.
   })))
   const story = yield* Story.simulate(Game)
   story.tick(60)
-  const { pose, seen } = story.world(Game.contract)!.read(hero => hero)
+  const { pose, seen } = story.read(hero => hero)
   // The wall's face is at 2.5, so the hero stops at 2 and goes on upwards.
   expect(pose.x).toBeGreaterThan(1.9)
   expect(pose.x).toBeLessThan(2.01)
@@ -92,7 +92,7 @@ it("runs bodies in space, and goes on from a checkpoint the same way", () => Eff
   other.restore(story.checkpoint())
   story.tick(70)
   other.tick(70)
-  const { pose, bumps } = story.world(Game.contract)!.read(ball => ball)
+  const { pose, bumps } = story.read(ball => ball)
   expect(pose.y).toBeCloseTo(0.5, 1)
   expect(pose.x).toBeGreaterThan(0.5)
   expect(Math.abs(pose.rotation.z)).toBeGreaterThan(0.1)

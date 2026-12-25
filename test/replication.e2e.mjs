@@ -5,7 +5,7 @@ import { Effect, Exit, Scope } from "effect"
 import { Replay } from "arcadekit/replay"
 import { browserTest, test } from "./example-browser.mjs"
 import { listen, onlinePage } from "./fixtures/replication/replication-node.ts"
-import { ReefLogic } from "./fixtures/replication/replication.ts"
+import { ReefGame } from "./fixtures/replication/replication.ts"
 
 browserTest("replication", async open => {
   const page = await open(385, true)
@@ -18,7 +18,7 @@ browserTest("replication", async open => {
   await page.waitForFunction(() => document.querySelector("#progress").textContent === "1/5")
   await page.mouse.up()
   assert.notEqual(await page.textContent("#target"), "Starfish")
-  // Watching is a child that wants no station, so the room takes the seat back and sends the public chart instead.
+  // Watching is a dive that wants no station, so the room takes the seat back and sends the public chart instead.
   await page.tap("#switch")
   await page.waitForSelector('[data-role="spectator"]')
   assert.equal(await page.textContent("#status"), "Spectating")
@@ -83,19 +83,19 @@ test("two pilots and a spectator are each told their own survey, and the authori
     assert.equal(host.peers.filter(peer => peer.live).length, 3)
     assert.ok(host.peers.every(peer => peer.sent > 10))
 
-    // Every packet of every page is a projection of the commit. The tree itself never left the authority.
+    // Every packet of every page is a projection of the commit. The game itself never left the authority.
     for (const { packets } of [a, b, watch]) {
       const frames = packets.slice(1).map(packet => JSON.parse(packet))
       assert.ok(frames.some(frame => frame._tag === "Delta"))
       assert.ok(frames.every(frame => frame._tag === "Full" || frame._tag === "Delta"))
-      assert.doesNotMatch(packets.slice(1).join(""), /checkpoint|sites|ready|frames|mounted|seed/)
+      assert.doesNotMatch(packets.slice(1).join(""), /checkpoint|cells|children|random|roster|frames|seed/)
     }
     // A spectator is told the submarines and the scores, and nothing of either pilot's orders.
     assert.doesNotMatch(watch.packets.slice(1).join(""), /owner|target|count|site-|Find/)
 
     // The whole survey replays from the authority's own recording, down to the fingerprint of its last commit.
     const tape = host.session.recording()
-    const end = await Effect.runPromise(Replay.run(ReefLogic, tape))
+    const end = await Effect.runPromise(Replay.run(ReefGame, tape))
     assert.deepEqual(end.diverged, [])
     assert.equal(end.tick, host.session.confirmed.tick)
     assert.equal(end.checkpoint, host.session.checkpoint())

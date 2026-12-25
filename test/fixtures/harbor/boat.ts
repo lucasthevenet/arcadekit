@@ -17,7 +17,7 @@ export class Boat extends Node.Service<Boat>()("Boat", {
 
     yield* Node.connect(Node.pressed(Sail.Boost, player), () => boost.start())
     yield* Node.connect(Node.pressed(Sail.Bag, player), Effect.fnUntraced(function*() {
-      if ((yield* bag.all).length > 0) yield* bag.free(() => true)
+      if ((yield* bag.all).length > 0) yield* bag.free()
       else yield* bag.spawn({ player })
     }))
     yield* Node.connect(lap, lap => Node.announce(new LapCompleted({ player, lap })))
