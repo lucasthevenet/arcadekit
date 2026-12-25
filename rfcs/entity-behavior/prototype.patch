@@ -1,0 +1,1144 @@
+diff --git a/.gitignore b/.gitignore
+index a79a473..72d0eef 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -2,3 +2,4 @@ node_modules/
+ dist/
+ *.tsbuildinfo
+ *.tgz
++compare/gen/
+diff --git a/compare/compat.ts b/compare/compat.ts
+new file mode 100644
+index 0000000..b12acc6
+--- /dev/null
++++ b/compare/compat.ts
+@@ -0,0 +1,47 @@
++// Save compatibility, unordered writes to Velocity, and what each missing rule reports. Run with `node compare/compat.ts`.
++import { Effect } from "effect"
++import { Scene } from "arcadekit"
++import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
++import { Story } from "arcadekit/testing"
++import { ArenaWorld } from "../game/src/world.ts"
++import * as body from "../game/src/behaviors/body.ts"
++import * as boost from "../game/src/behaviors/boost.ts"
++import * as collect from "../game/src/behaviors/collect.ts"
++import * as drive from "../game/src/behaviors/drive.ts"
++import * as drivers from "../game/src/behaviors/drivers.ts"
++import * as gun from "../game/src/behaviors/gun.ts"
++import * as heat from "../game/src/behaviors/heat.ts"
++import * as spin from "../game/src/behaviors/spin.ts"
++
++const attempt = (name: string, run: () => unknown) => {
++  try { console.log("OK   ", name, run() ?? "") } catch (e) { console.log("THROW", name, "→", (e as Error).message) }
++}
++const Heading = Component.struct("Heading", { degrees: Field.i32() })
++const make = (driven: boolean) => {
++  const Spin = Component.struct("Spin", { rate: Field.i32() }, driven ? { drivenBy: (): System.System[] => [Rotate] } : {})
++  const Rotate = System.define("Rotate", {
++    phase: Phase.motion, query: Query.make({ read: { spin: Spin }, write: { heading: Heading } })
++  }).make(({ rows }) => { rows.forEach(r => { r.heading.degrees += r.spin.rate }) })
++  const Coin = Prefab.make("Coin", { heading: Heading, spin: Spin })
++  const Lab = Scene.simulation({ name: "Lab", world: World.define({ components: [Heading, Spin], systems: [Rotate] }) })
++  const logic = Lab.logic({ init({ world }) { world.spawn(Coin, { heading: { degrees: 0 }, spin: { rate: 2 } }); return {} } })
++  return { Lab, story: Effect.runSync(Story.simulate(logic)) }
++}
++const old = make(false), next = make(true)
++old.story.tick(3)
++attempt("a save made without drivenBy opens with it", () => {
++  next.story.restore(old.story.checkpoint())
++  next.story.tick()
++  return next.story.world(next.Lab)!.rows(Query.make({ read: { h: Heading } })).map(r => r.h.degrees)
++})
++
++type Part = Component.Any | System.System
++const all = [body, boost, collect, drive, drivers, gun, heat, spin].flatMap(m => Object.values(m) as Part[])
++const components = all.filter((v): v is Component.Any => "kind" in v)
++const systems = all.filter((v): v is System.System => "spec" in v)
++const Wind = System.define("Wind", { phase: Phase.motion, query: Query.make({ write: { velocity: body.Velocity } }) }).make(() => {})
++console.log(ArenaWorld.plan.map(s => `${s.spec.phase}:${s.name}`).join("  "))
++attempt("Wind beside Accelerate", () => { World.define({ components, systems: [...systems, Wind] as never[] }) })
++attempt("Wind after Accelerate and before Move", () =>
++  World.define({ components, systems: [...systems, Wind.pipe(System.after("Accelerate"), System.before("Move"))] as never[] }).plan.map(s => s.name).join(" "))
++for (const gone of systems) attempt(`world without ${gone.name}`, () => { World.define({ components, systems: systems.filter(s => s !== gone) as never[] }) })
+diff --git a/compare/edges.ts b/compare/edges.ts
+new file mode 100644
+index 0000000..0984410
+--- /dev/null
++++ b/compare/edges.ts
+@@ -0,0 +1,68 @@
++// Where the two checks refuse, where they do not, and the AI Behavior export as component state. Run with `node compare/edges.ts`.
++import { Effect, Schema } from "effect"
++import { Scene } from "arcadekit"
++import { Behavior } from "arcadekit/ai"
++import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
++import { Story } from "arcadekit/testing"
++
++const attempt = (name: string, run: () => unknown) => {
++  try { console.log("OK   ", name, run() ?? "") } catch (e) { console.log("THROW", name, "→", (e as Error).message) }
++}
++const Heading = Component.struct("Heading", { degrees: Field.i32() })
++const Yaw = Component.struct("Yaw", { degrees: Field.i32() })
++const Awake = Component.tag("Awake"), Frozen = Component.tag("Frozen")
++const heading = { degrees: 0 }, spin = { rate: 2 }
++
++// Each program makes its own Spin, because the systems that drive it differ.
++attempt("a gate tag that arrives later", () => {
++  const Spin = Component.struct("Spin", { rate: Field.i32() }, { drivenBy: (): System.System[] => [Rotate] })
++  const Rotate = System.define("Rotate", {
++    phase: Phase.motion, query: Query.make({ read: { spin: Spin }, write: { heading: Heading }, with: [Awake], without: [Frozen] })
++  }).make(() => {})
++  Prefab.make("Door", { spin: Spin, heading: Heading, frozen: Frozen })
++})
++attempt("one Spin, a rule for Heading and a rule for Yaw", () => {
++  const Spin = Component.struct("Spin", { rate: Field.i32() }, { drivenBy: (): System.System[] => [Rotate, Turn] })
++  const Rotate = System.define("Rotate", { phase: Phase.motion, query: Query.make({ read: { spin: Spin }, write: { heading: Heading } }) }).make(() => {})
++  const Turn = System.define("Turn", { phase: Phase.motion, query: Query.make({ read: { spin: Spin }, write: { yaw: Yaw } }) }).make(() => {})
++  Prefab.make("Coin", { spin: Spin, heading: Heading })
++  Prefab.make("Crate", { spin: Spin, yaw: Yaw })
++})
++const Spin = Component.struct("Spin", { rate: Field.i32() }, { drivenBy: (): System.System[] => [Rotate] })
++const Rotate = System.define("Rotate", { phase: Phase.motion, query: Query.make({ read: { spin: Spin }, write: { heading: Heading } }) }).make(() => {})
++const world = World.define({ components: [Heading, Spin], systems: [Rotate] })
++attempt("Spin in the prefab, Heading attached later", () => { Prefab.make("Late", { spin: Spin }) })
++attempt("Heading in the prefab, Spin attached later", () => {
++  world.initial(w => { w.attach(w.spawn(Prefab.make("Pickup", { heading: Heading }), { heading }), Spin, spin) })
++})
++attempt("Spin attached to an entity without Heading (missed)", () => {
++  const Mark = Component.tag("Mark")
++  World.define({ components: [Heading, Spin, Mark], systems: [Rotate] })
++    .initial(w => { w.attach(w.spawn(Prefab.make("Blank", { mark: Mark }), {}), Spin, spin) })
++})
++attempt("no Heading, and a second query that only counts (missed)", () => {
++  const Spin = Component.struct("Spin", { rate: Field.i32() }, { drivenBy: (): System.System[] => [Rotate] })
++  const Rotate = System.define("Rotate", { phase: Phase.motion, queries: {
++    turning: Query.make({ read: { spin: Spin }, write: { heading: Heading } }), all: Query.make({ with: [Spin] })
++  } }).make(() => {})
++  Prefab.make("Key", { spin: Spin })
++})
++attempt("a prefab made above the system in its own file", () => {
++  const Spin = Component.struct("Spin", { rate: Field.i32() }, { drivenBy: (): System.System[] => [Rotate] })
++  Prefab.make("Early", { spin: Spin, heading: Heading })
++  const Rotate = System.define("Rotate", { phase: Phase.motion, query: Query.make({ read: { spin: Spin }, write: { heading: Heading } }) }).make(() => {})
++})
++
++const patrol = Behavior.tree({ name: "Patrol", board: Schema.Struct({ steps: Schema.Int }) },
++  b => b.action("Walk", ({ board, running }) => running({ steps: board.steps + 1 })))
++const Brain = Component.value("Brain", patrol.schema, { drivenBy: (): System.System[] => [Think] })
++const Think = System.define("Think", { phase: Phase.decisions, query: Query.make({ write: { brain: Brain } }) })
++  .make(({ rows }) => { rows.forEach(row => { row.brain = patrol.step(row.brain).state }) })
++attempt("Brain without Think", () => { World.define({ components: [Brain] }) })
++const Lab = Scene.simulation({ name: "Lab", world: World.define({ components: [Brain], systems: [Think] }) })
++const story = Effect.runSync(Story.simulate(Lab.logic({ init({ world }) {
++  world.spawn(Prefab.make("Guard", { brain: Brain }), { brain: patrol.initial({ steps: 0 }) })
++  return {}
++} })))
++story.tick(3)
++console.log("Guard took", story.world(Lab)!.rows(Query.make({ read: { b: Brain } }))[0]!.b.board.steps, "steps")
+diff --git a/compare/lib/compose.ts b/compare/lib/compose.ts
+new file mode 100644
+index 0000000..bb0663a
+--- /dev/null
++++ b/compare/lib/compose.ts
+@@ -0,0 +1,26 @@
++// Alternative 2, in user code: a prefab carries contributions, and the world collects them from its prefabs.
++import { type Component, type Phase, Prefab, type System, World } from "arcadekit/ecs"
++type Layout = Prefab.Layout
++export interface Contribution<L extends Layout = Layout> { readonly layout: L; readonly systems: readonly System.System[] }
++export const contribute = <const L extends Layout>(layout: L, systems: readonly System.System[]): Contribution<L> => ({ layout, systems })
++type Join<U> = (U extends unknown ? (u: U) => void : never) extends (i: infer I) => void ? I : never
++export interface Composed<L extends Layout> extends Prefab.Prefab<L> { readonly systems: readonly System.System[] }
++export function compose<const L extends Layout, const C extends readonly Contribution[]>(name: string, layout: L, ...parts: C) {
++  const all = Object.assign({}, layout, ...parts.map(p => p.layout)) as L & Join<C[number]["layout"]>
++  const systems = parts.flatMap(p => p.systems), have = new Set<Component.Any>(Object.values(all))
++  for (const s of systems) {
++    const gaps = [s.spec.query, ...Object.values(s.spec.queries ?? {})].filter(q => q !== undefined)
++      .map(q => [...Object.values(q.read), ...Object.values(q.write), ...q.with].filter(c => !have.has(c)))
++    if (gaps.length && gaps.every(g => g.length)) throw new TypeError(`${name} lacks ${gaps[0]!.map(c => c.name)} for ${s.name}`)
++  }
++  return { ...Prefab.make(name, all), systems } as Composed<L & Join<C[number]["layout"]>>
++}
++export function worldOf<const P extends readonly (Prefab.Prefab & { systems?: readonly System.System[] })[], const C extends Component.Any = never>(
++  options: { prefabs: P; components?: readonly C[]; systems?: readonly System.System[] }) {
++  type All = P[number]["components"][keyof P[number]["components"]] | C
++  return World.define({
++    components: [...new Set([...options.prefabs.flatMap(p => Object.values(p.components)), ...options.components ?? []])] as All[],
++    systems: [...new Set([...options.prefabs.flatMap(p => p.systems ?? []), ...options.systems ?? []])] as never[]
++  })
++}
++export type { Phase }
+diff --git a/compare/lib/requires.ts b/compare/lib/requires.ts
+new file mode 100644
+index 0000000..7ba3499
+--- /dev/null
++++ b/compare/lib/requires.ts
+@@ -0,0 +1,14 @@
++// Alternative 2 with a check instead of a collection: a prefab names the systems it needs, and the world checks a list of prefabs.
++import { type Component, Prefab, type System, World } from "arcadekit/ecs"
++export const requiring = <const L extends Prefab.Layout>(name: string, layout: L, requires: readonly string[]) => ({ ...Prefab.make(name, layout), requires })
++export function checked<const C extends Component.Any>(options: {
++  prefabs: readonly (Prefab.Prefab & { requires?: readonly string[] })[]; components: readonly C[]; systems: readonly System.System[] }) {
++  for (const p of options.prefabs) for (const r of p.requires ?? []) {
++    const s = options.systems.find(s => s.name === r)
++    if (!s) throw new TypeError(`${p.name} requires ${r}`)
++    const have = Object.values(p.components), qs = [s.spec.query, ...Object.values(s.spec.queries ?? {})].filter(q => q !== undefined)
++    const gaps = qs.map(q => [...Object.values(q.read), ...Object.values(q.write), ...q.with].filter(c => !have.includes(c)))
++    if (gaps.length && gaps.every(g => g.length)) throw new TypeError(`${p.name} lacks ${gaps[0]!.map(c => c.name)} for ${r}`)
++  }
++  return World.define({ components: options.components, systems: options.systems as never[] })
++}
+diff --git a/compare/lib/rule.ts b/compare/lib/rule.ts
+new file mode 100644
+index 0000000..0e3e0c6
+--- /dev/null
++++ b/compare/lib/rule.ts
+@@ -0,0 +1,10 @@
++// Alternative 3, in user code: a behavior is its own declaration with fields and rules. `checked` derives the proposed
++// `drivenBy` from the rules, so the author never writes it.
++import { Component, type Field, type System } from "arcadekit/ecs"
++export function behavior<const N extends string, const F extends Component.Fields>(
++  name: N, options: { readonly fields: F; readonly rules: (self: Component.Struct<N, F>) => readonly System.System[] }, checked = false) {
++  const component: Component.Struct<N, F> = Component.struct(name, options.fields, checked ? { drivenBy: () => systems } : {})
++  const systems = options.rules(component)
++  return { component, systems }
++}
++export type { Field }
+diff --git a/compare/matrix.ts b/compare/matrix.ts
+new file mode 100644
+index 0000000..3233d5f
+--- /dev/null
++++ b/compare/matrix.ts
+@@ -0,0 +1,132 @@
++// Break each design the same way and see what notices. Every variant is one self-contained file.
++import { spawnSync } from "node:child_process"
++import { mkdirSync, rmSync, writeFileSync } from "node:fs"
++const dir = new URL("./gen/", import.meta.url).pathname
++rmSync(dir, { recursive: true, force: true }); mkdirSync(dir)
++const head = `import { Effect } from "effect"
++import { Scene } from "arcadekit"
++import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
++import { Plugin } from "arcadekit/plugins"
++import { Story } from "arcadekit/testing"
++import { compose, contribute, worldOf } from "../lib/compose.ts"
++import { behavior } from "../lib/rule.ts"
++import { checked, requiring } from "../lib/requires.ts"
++void [checked, requiring]
++void [Plugin, compose, contribute, worldOf, behavior, Prefab, World]
++const Heading = Component.struct("Heading", { degrees: Field.i32() })
++const at = { heading: { degrees: 0 } }
++`
++const spin = (o = "") => `const Spin = Component.struct("Spin", { rate: Field.i32() }${o})\n`
++const rotate = `const Rotate = System.define("Rotate", { phase: Phase.motion, query: Query.make({ read: { spin: Spin }, write: { heading: Heading } }) })
++  .make(({ rows }) => { rows.forEach(r => { r.heading.degrees += r.spin.rate }) })\n`
++const wobble = `const Wobble = System.define("Wobble", { phase: Phase.motion, query: Query.make({ write: { heading: Heading } }) }).make(({ rows }) => { rows.forEach(r => { r.heading.degrees += 0 }) })\n`
++type P = { world: string; coin?: string; spawn?: string; pre?: string }
++const impostor = `const Other = System.define("Rotate", { phase: Phase.motion, query: Query.make({ write: { heading: Heading } }) }).make(() => {})\n`
++const run = ({ world, coin, spawn, pre = "" }: P, prefab: string) => `${pre}${coin ?? prefab}
++console.log("LOADED")
++const world = ${world}
++console.log("ASSEMBLED")
++const Lab = Scene.simulation({ name: "Lab", world })
++const story = Effect.runSync(Story.simulate(Lab.logic({ init({ world: w }) { ${spawn ?? `w.spawn(Coin, { ...at, spin: { rate: 2 } })`}; return {} } })))
++console.log("SPAWNED")
++story.tick(3)
++const seen = JSON.stringify((world as unknown as { "~arcadekit/World": { inspect(v: unknown): { components: unknown } } })["~arcadekit/World"].inspect(story.world(Lab)).components)
++console.log("RAN", seen)
++`
++const plain = `const Coin = Prefab.make("Coin", { heading: Heading, spin: Spin })`
++const noHeading = { coin: `const Coin = Prefab.make("Coin", { spin: Spin })`, spawn: `w.spawn(Coin, { spin: { rate: 2 } })` }
++const late = { coin: `const Coin = Prefab.make("Coin", { heading: Heading })`, spawn: `const id = w.spawn(Coin, at); w.attach(id, Spin, { rate: 2 })` }
++const lists = (o: string) => {
++  const w = (c: string, s: string) => `World.define({ components: [${c}], systems: [${s}] })`
++  return { head: spin(o) + rotate, prefab: plain, cases: {
++    "correct": { world: w("Heading, Spin", "Rotate") },
++    "rule left out": { world: w("Heading, Spin", "") },
++    "nothing registered": { world: w("Heading", "") },
++    "attached later, rule left out": { world: w("Heading, Spin", ""), ...late },
++    "entity lacks Heading": { world: w("Heading, Spin", "Rotate"), ...noHeading },
++    "rate left out at spawn": { world: w("Heading, Spin", "Rotate"), spawn: `w.spawn(Coin, at)` },
++    "second unordered writer": { pre: wobble, world: w("Heading, Spin", "Rotate, Wobble") },
++    "another system named Rotate": { pre: impostor, world: w("Heading, Spin", "Other") }
++  } as Record<string, P> }
++}
++const option = ", { drivenBy: (): System.System[] => [Rotate] }"
++const plug = (o = "") => {
++  const defs = `const base = Plugin.define({ id: "body", version: 1, components: [Heading] })
++const spinPlugin = Plugin.define({ id: "spin", version: 1, requires: { body: 1 }, components: [Spin], systems: [Rotate] })
++const wob = Plugin.define({ id: "wob", version: 1, requires: { body: 1 }, systems: [System.define("Wobble", { phase: Phase.motion, query: Query.make({ write: { heading: Heading } }) }).make(({ rows }) => { rows.forEach(r => { r.heading.degrees += 0 }) })] })
++void [spinPlugin, wob, World]\n`
++  const w = (p: string) => `Plugin.assemble([${p}]).world`
++  return { head: spin(o) + rotate + defs, prefab: plain, cases: {
++    "correct": { world: w("base, spinPlugin") },
++    "rule left out": { world: w(`base, Plugin.define({ id: "mine", version: 1, components: [Spin] })`) },
++    "nothing registered": { world: w("base") },
++    "attached later, rule left out": { world: w(`base, Plugin.define({ id: "mine", version: 1, components: [Spin] })`), ...late },
++    "entity lacks Heading": { world: w("base, spinPlugin"), ...noHeading },
++    "rate left out at spawn": { world: w("base, spinPlugin"), spawn: `w.spawn(Coin, at)` },
++    "second unordered writer": { world: w("base, spinPlugin, wob") }
++  } as Record<string, P> }
++}
++const composed = (o = "") => {
++  const c = `const Coin = compose("Coin", { heading: Heading }, spinning)`
++  return { head: spin(o) + rotate + `const spinning = contribute({ spin: Spin }, [Rotate])\nvoid spinning\n`, prefab: c, cases: {
++    "correct": { world: "worldOf({ prefabs: [Coin] })" },
++    // The contribution cannot lose its rule. The old path still can.
++    "rule left out": { coin: plain, world: "worldOf({ prefabs: [Coin] })" },
++    "nothing registered": { world: "worldOf({ prefabs: [Prefab.make(\"Sign\", { heading: Heading })] })" },
++    "attached later, rule left out": { ...late, world: "worldOf({ prefabs: [Coin], components: [Spin] })" },
++    "entity lacks Heading": { coin: `const Coin = compose("Coin", {}, spinning)`, world: "worldOf({ prefabs: [Coin], components: [Heading] })", spawn: `w.spawn(Coin, { spin: { rate: 2 } })` },
++    "rate left out at spawn": { world: "worldOf({ prefabs: [Coin] })", spawn: `w.spawn(Coin, at)` },
++    "second unordered writer": { pre: wobble, world: "worldOf({ prefabs: [Coin], systems: [Wobble] })" }
++  } as Record<string, P> }
++}
++const declared = (o = "") => {
++  const h = `const spinB = behavior("Spin", { fields: { rate: Field.i32() }, rules: Spin => [System.define("Rotate", { phase: Phase.motion, query: Query.make({ read: { spin: Spin }, write: { heading: Heading } }) })
++  .make(({ rows }) => { rows.forEach(r => { r.heading.degrees += r.spin.rate }) })] }${o})
++const Spin = spinB.component
++const from = (...b: readonly (typeof spinB)[]) => World.define({ components: [Heading, ...b.map(x => x.component)], systems: b.flatMap(x => x.systems) as never[] })
++void from\n`
++  return { head: h, prefab: plain, cases: {
++    "correct": { world: "from(spinB)" },
++    "rule left out": { world: "World.define({ components: [Heading, Spin] })" },
++    "nothing registered": { world: "World.define({ components: [Heading] })" },
++    "attached later, rule left out": { world: "World.define({ components: [Heading, Spin] })", ...late },
++    "entity lacks Heading": { world: "from(spinB)", ...noHeading },
++    "rate left out at spawn": { world: "from(spinB)", spawn: `w.spawn(Coin, at)` },
++    "second unordered writer": { pre: wobble, world: "World.define({ components: [Heading, Spin], systems: [...spinB.systems as never[], Wobble] })" }
++  } as Record<string, P> }
++}
++const prefabChecks = (() => {
++  const c = `const Coin = requiring("Coin", { heading: Heading, spin: Spin }, ["Rotate"])`
++  const w = (c: string, s: string, p = "Coin") => `checked({ prefabs: [${p}], components: [${c}], systems: [${s}] })`
++  return { head: spin() + rotate, prefab: c, cases: {
++    "correct": { world: w("Heading, Spin", "Rotate") },
++    "rule left out": { world: w("Heading, Spin", "") },
++    "nothing registered": { world: w("Heading", "", "") },
++    "attached later, rule left out": { world: w("Heading, Spin", ""), ...late },
++    "entity lacks Heading": { world: w("Heading, Spin", "Rotate"), coin: `const Coin = requiring("Coin", { spin: Spin }, ["Rotate"])`, spawn: noHeading.spawn },
++    "rate left out at spawn": { world: w("Heading, Spin", "Rotate"), spawn: `w.spawn(Coin, at)` },
++    "second unordered writer": { pre: wobble, world: w("Heading, Spin", "Rotate, Wobble") },
++    "plain prefab, rule left out": { coin: plain, world: w("Heading, Spin", "") }
++  } as Record<string, P> }
++})()
++const arms = {
++  "1a lists": lists(""), "1b plugin": plug(), "2a prefab collects": composed(), "2b prefab requires": prefabChecks, "3 behavior": declared(),
++  "1a + drivenBy": lists(option), "1b + drivenBy": plug(option), "2a + drivenBy": composed(option), "3 + drivenBy": declared(", true")
++}
++const files: { arm: string; name: string; file: string }[] = []
++for (const [arm, a] of Object.entries(arms)) for (const [name, c] of Object.entries(a.cases)) {
++  const file = `${arm}-${name}`.replace(/\W+/g, "-") + ".ts"
++  writeFileSync(dir + file, head + a.head + run(c, a.prefab)); files.push({ arm, name, file })
++}
++writeFileSync(dir + "tsconfig.json", JSON.stringify({ extends: "../../game/tsconfig.json", compilerOptions: { noUnusedLocals: false }, include: ["*.ts"] }))
++const tsc = spawnSync("npx", ["tsc", "-p", dir], { encoding: "utf8" }).stdout
++const table: Record<string, Record<string, string>> = {}
++for (const { arm, name, file } of files) {
++  const type = tsc.split("\n").find(l => l.includes(file + "("))
++  const r = spawnSync("node", ["--no-warnings", dir + file], { encoding: "utf8" })
++  const message = r.stderr.match(/^\w*Error: (.*)$|\[?cause\]?: \w*Error: (.*)/m)
++  const stage = r.stdout.includes("RAN") ? (/degrees":6/.test(r.stdout) ? "works" : "SILENT " + r.stdout.match(/RAN (.*)/)![1])
++    : (r.stdout.includes("SPAWNED") ? "tick" : r.stdout.includes("ASSEMBLED") ? "spawn" : r.stdout.includes("LOADED") ? "assembly" : "prefab load") + ": " + (message?.[1] ?? message?.[2] ?? r.stderr.slice(0, 300))
++  ;(table[name] ??= {})[arm] = (type ? "COMPILER + " : "") + stage
++}
++for (const [name, row] of Object.entries(table)) { console.log("\n" + name); for (const [arm, v] of Object.entries(row)) console.log("  ", arm.padEnd(20), v) }
+diff --git a/compare/tsconfig.json b/compare/tsconfig.json
+new file mode 100644
+index 0000000..0b800a3
+--- /dev/null
++++ b/compare/tsconfig.json
+@@ -0,0 +1 @@
++{"extends":"../tsconfig.json","files":null,"references":[],"compilerOptions":{"composite":false,"types":["node"],"allowImportingTsExtensions":true,"noEmit":true},"include":["*.ts","lib"]}
+diff --git a/game/README.md b/game/README.md
+new file mode 100644
+index 0000000..1f1c70c
+--- /dev/null
++++ b/game/README.md
+@@ -0,0 +1,6 @@
++# Arena
++
++A small ArcadeKit game. `src/behaviors` holds one file per behavior, `src/entities` the prefabs, `src/world.ts` everything that runs and `src/Arena.ts` the scene. The engine is in `../packages/arcadekit`, and its guide for agents is `../packages/arcadekit/skills/arcadekit/SKILL.md`.
++
++- Type check from the repository root with `npx tsc -p game`.
++- Run the tests from the repository root with `npx vitest run --root game`.
+diff --git a/game/describe.ts b/game/describe.ts
+new file mode 100644
+index 0000000..0d4f68f
+--- /dev/null
++++ b/game/describe.ts
+@@ -0,0 +1,22 @@
++// What each entity does, from the prefab and the world alone. Run with `node game/describe.ts`.
++import type { Component, Prefab, Query, World } from "arcadekit/ecs"
++import * as cars from "./src/entities/cars.ts"
++import * as items from "./src/entities/items.ts"
++import { Turret } from "./src/entities/turret.ts"
++import { ArenaWorld } from "./src/world.ts"
++
++const names = (list: readonly Component.Any[]) => list.map(c => c.name).join(", ")
++
++/** Every scheduled system that visits the prefab, with what it writes there. A `without` tag may still skip it. */
++function describe(prefab: Prefab.Prefab, world: Pick<World.World<never, never>, "plan">) {
++  const has = new Set(Object.values(prefab.components))
++  const lines = world.plan.flatMap(({ name, spec }) => {
++    const queries: Query.Any[] = [...spec.query ? [spec.query] : [], ...Object.values(spec.queries ?? {})]
++    const visits = queries.filter(q => [...Object.values(q.read), ...Object.values(q.write), ...q.with].every(c => has.has(c)))
++    const writes = names([...new Set(visits.flatMap(q => Object.values(q.write)))])
++    return visits.length ? [`  ${spec.phase}: ${name}${writes && ` writes ${writes}`}`] : []
++  })
++  return [`${prefab.name} (${names([...has])})`, ...lines].join("\n")
++}
++for (const prefab of [items.Coin, items.Key, items.Sign, cars.PlayerCar, cars.BotCar, Turret]) console.log(describe(prefab, ArenaWorld))
++console.log(ArenaWorld.plan.map(s => `${s.spec.phase}:${s.name}`).join("  "))
+diff --git a/game/src/Arena.ts b/game/src/Arena.ts
+new file mode 100644
+index 0000000..a8355ee
+--- /dev/null
++++ b/game/src/Arena.ts
+@@ -0,0 +1,26 @@
++import { Schema } from "effect"
++import { Scene } from "arcadekit"
++import { CoinTaken } from "./behaviors/collect.ts"
++import { Wheel } from "./behaviors/drivers.ts"
++import { cold } from "./behaviors/heat.ts"
++import { BotCar, parked, PlayerCar } from "./entities/cars.ts"
++import { Coin, Key, Sign } from "./entities/items.ts"
++import { Turret } from "./entities/turret.ts"
++import { ArenaWorld } from "./world.ts"
++
++export const Arena = Scene.simulation({
++  name: "Arena", world: ArenaWorld, input: Wheel, emits: [CoinTaken],
++  model: Schema.Struct({ endsAt: Schema.Int })
++})
++
++export const ArenaLogic = Arena.logic({
++  init({ world }) {
++    world.spawn(PlayerCar, { ...parked(-10), pilot: { slot: 0 } })
++    world.spawn(BotCar, { ...parked(10), engine: { thrust: 0.08, drag: 0.1 }, bot: { boostBeyond: 5 } })
++    world.spawn(Coin, { at: { x: 0 }, heading: { degrees: 0 }, spin: { rate: 2 }, worth: { points: 1 } })
++    world.spawn(Key, { at: { x: 3 }, heading: { degrees: 0 }, spin: { rate: 7 } })
++    world.spawn(Sign, { at: { x: 5 }, heading: { degrees: 11 } })
++    world.spawn(Turret, { at: { x: -5 }, gun: { shots: 0 }, heat: cold(20) })
++    return { endsAt: 3600 }
++  }
++})
+diff --git a/game/src/behaviors/body.ts b/game/src/behaviors/body.ts
+new file mode 100644
+index 0000000..d71ed3e
+--- /dev/null
++++ b/game/src/behaviors/body.ts
+@@ -0,0 +1,16 @@
++import { Component, Field, Phase, Query, System } from "arcadekit/ecs"
++
++/** Passive data. Any world may register these without a rule. */
++export const Position = Component.struct("Position", { x: Field.f64() })
++export const Heading = Component.struct("Heading", { degrees: Field.i32() })
++
++/** Moves an entity by `x` each tick. */
++export const Velocity = Component.struct("Velocity", { x: Field.f64() }, { drivenBy: (): System.System[] => [Move] })
++
++/** A system that writes Velocity in this phase runs `before` it. */
++export const Move = System.define("Move", {
++  phase: Phase.motion,
++  query: Query.make({ read: { velocity: Velocity }, write: { position: Position } })
++}).make(({ rows }) => {
++  rows.forEach(({ velocity, position }) => { position.x += velocity.x })
++})
+diff --git a/game/src/behaviors/boost.ts b/game/src/behaviors/boost.ts
+new file mode 100644
+index 0000000..a6d0dd6
+--- /dev/null
++++ b/game/src/behaviors/boost.ts
+@@ -0,0 +1,18 @@
++import { Component, Field, Phase, Query, System } from "arcadekit/ecs"
++import { Intent } from "./drive.ts"
++import { Heat } from "./heat.ts"
++
++/** Multiplies the throttle by `gain` while the driver asks for it and `fuel` lasts, unless the entity is overheated. */
++export const Boost = Component.struct("Boost", { gain: Field.f64(), fuel: Field.u16() }, { drivenBy: (): System.System[] => [ApplyBoost] })
++
++export const ApplyBoost = System.define("ApplyBoost", {
++  phase: Phase.intent,
++  query: Query.make({ write: { intent: Intent, boost: Boost, heat: Heat } })
++}).make(({ rows }) => {
++  rows.forEach(({ intent, boost, heat }) => {
++    if (!intent.boost || boost.fuel === 0 || heat.overheated) return
++    boost.fuel--
++    intent.throttle *= boost.gain
++    heat.working = 1
++  })
++})
+diff --git a/game/src/behaviors/collect.ts b/game/src/behaviors/collect.ts
+new file mode 100644
+index 0000000..9cb769a
+--- /dev/null
++++ b/game/src/behaviors/collect.ts
+@@ -0,0 +1,37 @@
++import { Schema } from "effect"
++import { Message } from "arcadekit"
++import { Component, Field, Phase, Query, System } from "arcadekit/ecs"
++import { Position } from "./body.ts"
++
++/** One coin was paid out. `coin` names the entity by index and generation, so it is unique in a match. */
++export class CoinTaken extends Message.make("CoinTaken", {
++  coin: Schema.String, by: Schema.Int, points: Schema.Int
++}) {}
++
++/** Pays `points` to one collector within reach, then leaves the world. */
++export const Worth = Component.struct("Worth", { points: Field.u16() }, { drivenBy: (): System.System[] => [Collect] })
++/** Takes coins within `reach`. */
++export const Wallet = Component.struct("Wallet", { points: Field.u32(), reach: Field.f64() }, { drivenBy: (): System.System[] => [Collect] })
++
++/** Visits each coin once and picks one winner. The nearest collector wins, then the lowest entity index. */
++export const Collect = System.define("Collect", {
++  phase: Phase.gameplay, commands: true, emits: [CoinTaken],
++  queries: {
++    coins: Query.make({ read: { at: Position, worth: Worth } }),
++    collectors: Query.make({ read: { at: Position }, write: { wallet: Wallet } })
++  }
++}).make(({ queries, despawn, emit }) => {
++  queries.coins.forEach(({ entity: coin, at, worth }) => {
++    let winner = -1, best = Infinity
++    queries.collectors.forEach(({ entity, at: from, wallet }) => {
++      const gap = Math.abs(from.x - at.x)
++      if (gap > wallet.reach || gap >= best) return
++      best = gap
++      winner = entity.index
++    })
++    if (winner < 0) return
++    queries.collectors.forEach(({ entity, wallet }) => { if (entity.index === winner) wallet.points += worth.points })
++    emit(new CoinTaken({ coin: `${coin.index}:${coin.generation}`, by: winner, points: worth.points }))
++    despawn(coin)
++  })
++})
+diff --git a/game/src/behaviors/drive.ts b/game/src/behaviors/drive.ts
+new file mode 100644
+index 0000000..5c9d87f
+--- /dev/null
++++ b/game/src/behaviors/drive.ts
+@@ -0,0 +1,19 @@
++import { Component, Field, Phase, Query, System } from "arcadekit/ecs"
++import { Velocity } from "./body.ts"
++
++/** What a driver asks for this tick. A pilot or a bot writes it, and rules between them and `Accelerate` may change it. */
++export const Intent = Component.struct("Intent", { throttle: Field.f64(), boost: Field.u8() })
++
++/** Moves an entity along its intent. `Accelerate` is the only system that writes Velocity. */
++export const Engine = Component.struct("Engine", { thrust: Field.f64(), drag: Field.f64() }, {
++  drivenBy: (): System.System[] => [Accelerate]
++})
++
++export const Accelerate = System.define("Accelerate", {
++  phase: Phase.motion, before: ["Move"],
++  query: Query.make({ read: { intent: Intent, engine: Engine }, write: { velocity: Velocity } })
++}).make(({ rows }) => {
++  rows.forEach(({ intent, engine, velocity }) => {
++    velocity.x = (velocity.x + intent.throttle * engine.thrust) * (1 - engine.drag)
++  })
++})
+diff --git a/game/src/behaviors/drivers.ts b/game/src/behaviors/drivers.ts
+new file mode 100644
+index 0000000..18f84f1
+--- /dev/null
++++ b/game/src/behaviors/drivers.ts
+@@ -0,0 +1,44 @@
++import { Input } from "arcadekit"
++import { Component, Field, Phase, Query, System } from "arcadekit/ecs"
++import { Position } from "./body.ts"
++import { Worth } from "./collect.ts"
++import { Intent } from "./drive.ts"
++
++export const Wheel = Input.actions("Wheel", {
++  Throttle: Input.axis([Input.keys("KeyA", "KeyD")]),
++  Boost: Input.button([Input.key("ShiftLeft")]),
++  Fire: Input.button([Input.key("Space")])
++})
++
++/** A member of the roster drives this entity. */
++export const Pilot = Component.struct("Pilot", { slot: Field.u8() }, { drivenBy: (): System.System[] => [ReadWheel] })
++export const ReadWheel = System.define("ReadWheel", {
++  phase: Phase.input, actions: { throttle: Wheel.Throttle, boost: Wheel.Boost },
++  query: Query.make({ read: { pilot: Pilot }, write: { intent: Intent } })
++}).make(({ rows, seats }) => {
++  rows.forEach(({ pilot, intent }) => {
++    const held = seats.find(seat => seat.slot === pilot.slot)?.input
++    intent.throttle = held?.throttle ?? 0
++    intent.boost = held?.boost ? 1 : 0
++  })
++})
++
++/** The game drives this entity to the nearest coin. It boosts while the coin is further than `boostBeyond`. */
++export const Bot = Component.struct("Bot", { boostBeyond: Field.f64() }, { drivenBy: (): System.System[] => [ChaseCoin] })
++export const ChaseCoin = System.define("ChaseCoin", {
++  phase: Phase.decisions,
++  queries: {
++    bots: Query.make({ read: { bot: Bot, at: Position }, write: { intent: Intent } }),
++    coins: Query.make({ read: { at: Position }, with: [Worth] })
++  }
++}).make(({ queries }) => {
++  queries.bots.forEach(({ bot, at, intent }) => {
++    let gap = Infinity
++    queries.coins.forEach(coin => {
++      const d = coin.at.x - at.x
++      if (Math.abs(d) < Math.abs(gap)) gap = d
++    })
++    intent.throttle = Number.isFinite(gap) ? Math.sign(gap) : 0
++    intent.boost = Number.isFinite(gap) && Math.abs(gap) > bot.boostBeyond ? 1 : 0
++  })
++})
+diff --git a/game/src/behaviors/gun.ts b/game/src/behaviors/gun.ts
+new file mode 100644
+index 0000000..7e14a62
+--- /dev/null
++++ b/game/src/behaviors/gun.ts
+@@ -0,0 +1,17 @@
++import { Component, Field, Phase, Query, System } from "arcadekit/ecs"
++import { Wheel } from "./drivers.ts"
++import { Heat } from "./heat.ts"
++
++/** Fires one shot each tick while any player holds Fire, unless it is overheated. */
++export const Gun = Component.struct("Gun", { shots: Field.u32() }, { drivenBy: (): System.System[] => [Shoot] })
++
++export const Shoot = System.define("Shoot", {
++  phase: Phase.gameplay, actions: { fire: Wheel.Fire },
++  query: Query.make({ write: { gun: Gun, heat: Heat } })
++}).make(({ rows, input }) => {
++  rows.forEach(({ gun, heat }) => {
++    if (!input.fire || heat.overheated) return
++    gun.shots++
++    heat.working = 1
++  })
++})
+diff --git a/game/src/behaviors/heat.ts b/game/src/behaviors/heat.ts
+new file mode 100644
+index 0000000..7fb1dd8
+--- /dev/null
++++ b/game/src/behaviors/heat.ts
+@@ -0,0 +1,26 @@
++import { Component, Field, Phase, Query, System } from "arcadekit/ecs"
++
++/**
++ * Overheats at `limit` and recovers at half of it. A rule that does hot work skips an `overheated` entity and sets
++ * `working` on each tick it works, in a phase before `Overheat`. Give each such rule its own phase or order them.
++ */
++export const Heat = Component.struct("Heat", {
++  value: Field.u16(), limit: Field.u16(), working: Field.u8(), overheated: Field.u8()
++}, { drivenBy: (): System.System[] => [Overheat] })
++
++/** Adds one heat for a tick of work and takes one away for a tick without. */
++export const Overheat = System.define("Overheat", {
++  phase: Phase.cleanup,
++  query: Query.make({ write: { heat: Heat } })
++}).make(({ rows }) => {
++  rows.forEach(({ heat }) => {
++    if (heat.working) heat.value++
++    else if (heat.value > 0) heat.value--
++    if (heat.value >= heat.limit) heat.overheated = 1
++    else if (heat.value * 2 <= heat.limit) heat.overheated = 0
++    heat.working = 0
++  })
++})
++
++/** A cold start. */
++export const cold = (limit: number) => ({ value: 0, limit, working: 0, overheated: 0 })
+diff --git a/game/src/behaviors/spin.ts b/game/src/behaviors/spin.ts
+new file mode 100644
+index 0000000..00cc8b0
+--- /dev/null
++++ b/game/src/behaviors/spin.ts
+@@ -0,0 +1,12 @@
++import { Component, Field, Phase, Query, System } from "arcadekit/ecs"
++import { Heading } from "./body.ts"
++
++/** Turns an entity by `rate` degrees each tick. */
++export const Spin = Component.struct("Spin", { rate: Field.i32() }, { drivenBy: (): System.System[] => [Rotate] })
++
++export const Rotate = System.define("Rotate", {
++  phase: Phase.motion,
++  query: Query.make({ read: { spin: Spin }, write: { heading: Heading } })
++}).make(({ rows }) => {
++  rows.forEach(({ spin, heading }) => { heading.degrees = (heading.degrees + spin.rate) % 360 })
++})
+diff --git a/game/src/entities/cars.ts b/game/src/entities/cars.ts
+new file mode 100644
+index 0000000..fc55895
+--- /dev/null
++++ b/game/src/entities/cars.ts
+@@ -0,0 +1,17 @@
++import { Prefab } from "arcadekit/ecs"
++import { Position, Velocity } from "../behaviors/body.ts"
++import { Boost } from "../behaviors/boost.ts"
++import { Wallet } from "../behaviors/collect.ts"
++import { Engine, Intent } from "../behaviors/drive.ts"
++import { Bot, Pilot } from "../behaviors/drivers.ts"
++import { cold, Heat } from "../behaviors/heat.ts"
++
++const car = { at: Position, velocity: Velocity, intent: Intent, engine: Engine, boost: Boost, heat: Heat, wallet: Wallet }
++export const PlayerCar = Prefab.make("PlayerCar", { ...car, pilot: Pilot })
++export const BotCar = Prefab.make("BotCar", { ...car, bot: Bot })
++
++/** A car at rest. Spread it and replace what differs for one car. */
++export const parked = (x: number) => ({
++  at: { x }, velocity: { x: 0 }, intent: { throttle: 0, boost: 0 },
++  engine: { thrust: 0.1, drag: 0.1 }, boost: { gain: 2, fuel: 60 }, heat: cold(30), wallet: { points: 0, reach: 1 }
++})
+diff --git a/game/src/entities/items.ts b/game/src/entities/items.ts
+new file mode 100644
+index 0000000..42aa268
+--- /dev/null
++++ b/game/src/entities/items.ts
+@@ -0,0 +1,8 @@
++import { Prefab } from "arcadekit/ecs"
++import { Heading, Position } from "../behaviors/body.ts"
++import { Worth } from "../behaviors/collect.ts"
++import { Spin } from "../behaviors/spin.ts"
++
++export const Coin = Prefab.make("Coin", { at: Position, heading: Heading, spin: Spin, worth: Worth })
++export const Key = Prefab.make("Key", { at: Position, heading: Heading, spin: Spin })
++export const Sign = Prefab.make("Sign", { at: Position, heading: Heading })
+diff --git a/game/src/entities/turret.ts b/game/src/entities/turret.ts
+new file mode 100644
+index 0000000..e553412
+--- /dev/null
++++ b/game/src/entities/turret.ts
+@@ -0,0 +1,6 @@
++import { Prefab } from "arcadekit/ecs"
++import { Position } from "../behaviors/body.ts"
++import { Gun } from "../behaviors/gun.ts"
++import { Heat } from "../behaviors/heat.ts"
++
++export const Turret = Prefab.make("Turret", { at: Position, gun: Gun, heat: Heat })
+diff --git a/game/src/world.ts b/game/src/world.ts
+new file mode 100644
+index 0000000..4bbf74a
+--- /dev/null
++++ b/game/src/world.ts
+@@ -0,0 +1,15 @@
++import { World } from "arcadekit/ecs"
++import { Heading, Move, Position, Velocity } from "./behaviors/body.ts"
++import { ApplyBoost, Boost } from "./behaviors/boost.ts"
++import { Collect, Wallet, Worth } from "./behaviors/collect.ts"
++import { Accelerate, Engine, Intent } from "./behaviors/drive.ts"
++import { Bot, ChaseCoin, Pilot, ReadWheel } from "./behaviors/drivers.ts"
++import { Gun, Shoot } from "./behaviors/gun.ts"
++import { Heat, Overheat } from "./behaviors/heat.ts"
++import { Rotate, Spin } from "./behaviors/spin.ts"
++
++/** Everything that runs in the arena. */
++export const ArenaWorld = World.define({
++  components: [Position, Velocity, Heading, Spin, Intent, Engine, Boost, Heat, Gun, Pilot, Bot, Worth, Wallet],
++  systems: [ReadWheel, ChaseCoin, ApplyBoost, Rotate, Accelerate, Move, Collect, Shoot, Overheat]
++})
+diff --git a/game/test/arena.test.ts b/game/test/arena.test.ts
+new file mode 100644
+index 0000000..20e125e
+--- /dev/null
++++ b/game/test/arena.test.ts
+@@ -0,0 +1,72 @@
++import assert from "node:assert/strict"
++import { it } from "@effect/vitest"
++import { Effect } from "effect"
++import { Player, Scene } from "arcadekit"
++import { Prefab, Query, World } from "arcadekit/ecs"
++import { Story } from "arcadekit/testing"
++import { Arena, ArenaLogic } from "../src/Arena.ts"
++import { Heading, Position, Velocity } from "../src/behaviors/body.ts"
++import { Boost } from "../src/behaviors/boost.ts"
++import { Collect, Wallet, Worth } from "../src/behaviors/collect.ts"
++import { Intent } from "../src/behaviors/drive.ts"
++import { Wheel } from "../src/behaviors/drivers.ts"
++import { Rotate, Spin } from "../src/behaviors/spin.ts"
++import { Coin, Key, Sign } from "../src/entities/items.ts"
++
++const p0 = Player.Id.make("0")
++const cars = Query.make({ read: { at: Position, v: Velocity, intent: Intent, boost: Boost, wallet: Wallet } })
++
++it.effect("spin turns each entity at its own rate and leaves a sign still", () => Effect.gen(function*() {
++  const Lab = Scene.simulation({ name: "Lab", world: World.define({ components: [Position, Heading, Spin, Worth, Wallet], systems: [Rotate, Collect] }), emits: Collect.spec.emits })
++  const story = yield* Story.simulate(Lab.logic({ init({ world }) {
++    const at = { x: 0 }, heading = { degrees: 0 }
++    world.spawn(Coin, { at, heading, spin: { rate: 2 }, worth: { points: 1 } })
++    world.spawn(Coin, { at, heading, spin: { rate: 5 }, worth: { points: 1 } })
++    world.spawn(Key, { at, heading, spin: { rate: 7 } })
++    world.spawn(Sign, { at, heading: { degrees: 11 } })
++    return {}
++  } }))
++  story.tick(3)
++  assert.deepEqual(story.world(Lab)!.rows(Query.make({ read: { h: Heading } })).map(r => r.h.degrees), [6, 15, 21, 11])
++}))
++
++it("a world with Spin and no Rotate is refused", () => {
++  assert.throws(() => World.define({ components: [Heading, Spin] }), /Spin is driven by Rotate/)
++})
++
++it("a prefab with Spin and no Heading is refused where it is made", () => {
++  assert.throws(() => Prefab.make("Top", { at: Position, spin: Spin }), /Top has Spin, but Rotate visits only entities with Heading/)
++})
++
++it.effect("a pilot and a bot drive through one intent, and both boost", () => Effect.gen(function*() {
++  const story = yield* Story.simulate(ArenaLogic, { roster: [p0] })
++  story.hold(p0, Wheel.Throttle, 1)
++  story.hold(p0, Wheel.Boost, true)
++  story.tick()
++  const [player, bot] = story.world(Arena)!.rows(cars)
++  assert.equal(player!.intent.throttle, 2)
++  assert.equal(bot!.intent.throttle, -2)
++  assert.equal(player!.boost.fuel, 59)
++}))
++
++it.effect("two collectors at the same distance make one reward, and a restore repeats it", () => Effect.gen(function*() {
++  const Duel = Scene.simulation({ name: "Duel", emits: Collect.spec.emits, world: World.define({ components: [Position, Heading, Spin, Worth, Wallet], systems: [Rotate, Collect] }) })
++  const Hand = Prefab.make("Hand", { at: Position, wallet: Wallet })
++  const logic = Duel.logic({ init({ world }) {
++    world.spawn(Hand, { at: { x: -1 }, wallet: { points: 0, reach: 1 } })
++    world.spawn(Hand, { at: { x: 1 }, wallet: { points: 0, reach: 1 } })
++    world.spawn(Coin, { at: { x: 0 }, heading: { degrees: 0 }, spin: { rate: 1 }, worth: { points: 5 } })
++    return {}
++  } })
++  const story = yield* Story.simulate(logic)
++  const before = story.checkpoint()
++  story.tick(3)
++  const again = yield* Story.simulate(logic)
++  again.restore(before)
++  again.tick(3)
++  assert.equal(again.checkpoint(), story.checkpoint())
++  const wallets = story.world(Duel)!.rows(Query.make({ read: { w: Wallet } })).map(r => r.w.points)
++  assert.deepEqual(wallets, [5, 0])
++  assert.equal(story.emitted.length, 1)
++  assert.deepEqual(again.emitted, story.emitted)
++}))
+diff --git a/game/test/heat.test.ts b/game/test/heat.test.ts
+new file mode 100644
+index 0000000..719d0a7
+--- /dev/null
++++ b/game/test/heat.test.ts
+@@ -0,0 +1,126 @@
++import assert from "node:assert/strict"
++import { it } from "@effect/vitest"
++import { Effect } from "effect"
++import { Player, Scene } from "arcadekit"
++import { Prefab, Query, World } from "arcadekit/ecs"
++import { Story } from "arcadekit/testing"
++import { Arena, ArenaLogic } from "../src/Arena.ts"
++import { Position, Velocity } from "../src/behaviors/body.ts"
++import { Boost } from "../src/behaviors/boost.ts"
++import { Intent } from "../src/behaviors/drive.ts"
++import { Pilot, Wheel } from "../src/behaviors/drivers.ts"
++import { Gun, Shoot } from "../src/behaviors/gun.ts"
++import { cold, Heat, Overheat } from "../src/behaviors/heat.ts"
++import { parked, PlayerCar } from "../src/entities/cars.ts"
++import { Turret } from "../src/entities/turret.ts"
++
++const p0 = Player.Id.make("0")
++const p1 = Player.Id.make("1")
++const guns = Query.make({ read: { at: Position, gun: Gun, heat: Heat } })
++const players = Query.make({ read: { intent: Intent, velocity: Velocity, boost: Boost, heat: Heat }, with: [Pilot] })
++
++/** The smallest scene that overheats: turrets, their gun and the heat rule. */
++const Range = Scene.simulation({
++  name: "Range", input: Wheel, world: World.define({ components: [Position, Gun, Heat], systems: [Shoot, Overheat] })
++})
++const range = (...limits: number[]) => Range.logic({ init({ world }) {
++  for (const limit of limits) world.spawn(Turret, { at: { x: 0 }, gun: { shots: 0 }, heat: cold(limit) })
++  return {}
++} })
++
++it.effect("a turret alone stops at its limit and fires again at half of it", () => Effect.gen(function*() {
++  const story = yield* Story.simulate(range(4), { roster: [p0] })
++  const turret = () => story.world(Range)!.rows(guns)[0]!
++  story.tick(3)
++  assert.equal(turret().gun.shots, 0)
++  story.hold(p0, Wheel.Fire, true)
++  const seen = Array.from({ length: 8 }, () => {
++    story.tick()
++    const { gun, heat } = turret()
++    return [gun.shots, heat.value, heat.overheated]
++  })
++  assert.deepEqual(seen, [
++    [1, 1, 0], [2, 2, 0], [3, 3, 0], [4, 4, 1], // heats to the limit
++    [4, 3, 1], [4, 2, 0], // cools to half with Fire still held
++    [5, 3, 0], [6, 4, 1]
++  ])
++  story.hold(p0, Wheel.Fire, false)
++  story.tick(10)
++  assert.equal(turret().heat.value, 0)
++  assert.equal(turret().at.x, 0)
++}))
++
++it.effect("two turrets overheat on their own limits", () => Effect.gen(function*() {
++  const story = yield* Story.simulate(range(2, 6), { roster: [p0] })
++  story.hold(p0, Wheel.Fire, true)
++  story.tick(3)
++  const rows = story.world(Range)!.rows(guns)
++  assert.deepEqual(rows.map(r => [r.gun.shots, r.heat.value, r.heat.overheated]), [[2, 1, 0], [3, 3, 0]])
++}))
++
++it.effect("a checkpoint taken mid-cooldown restores the cooldown", () => Effect.gen(function*() {
++  const story = yield* Story.simulate(range(8), { roster: [p0] })
++  story.hold(p0, Wheel.Fire, true)
++  story.tick(10)
++  const saved = story.checkpoint()
++  const again = yield* Story.simulate(range(8), { roster: [p0] })
++  again.restore(saved)
++  again.hold(p0, Wheel.Fire, true)
++  const turret = () => again.world(Range)!.rows(guns)[0]!
++  assert.deepEqual([turret().heat.value, turret().heat.overheated], [6, 1])
++  again.tick(2)
++  assert.deepEqual([turret().gun.shots, turret().heat.value, turret().heat.overheated], [8, 4, 0])
++  again.tick()
++  assert.equal(turret().gun.shots, 9)
++  story.tick(3)
++  assert.equal(again.checkpoint(), story.checkpoint())
++}))
++
++it.effect("an overheated car loses its boost, keeps driving and leaves the turret and other cars alone", () => Effect.gen(function*() {
++  const story = yield* Story.simulate(ArenaLogic, { roster: [p0] })
++  const car = () => story.world(Arena)!.rows(players)[0]!
++  const others = () => story.world(Arena)!.rows(Query.make({ read: { heat: Heat }, without: [Pilot] })).map(r => r.heat.overheated)
++  story.hold(p0, Wheel.Throttle, 1)
++  story.hold(p0, Wheel.Boost, true)
++  story.tick(30)
++  assert.deepEqual([car().intent.throttle, car().boost.fuel, car().heat.overheated], [2, 30, 1])
++  assert.deepEqual(others(), [0, 0])
++  story.tick()
++  assert.deepEqual([car().intent.throttle, car().boost.fuel, car().heat.value], [1, 30, 29])
++  assert.ok(car().velocity.x > 0)
++  story.tick(14)
++  assert.deepEqual([car().heat.value, car().heat.overheated], [15, 0])
++  story.tick()
++  assert.deepEqual([car().intent.throttle, car().boost.fuel], [2, 29])
++}))
++
++it.effect("a car out of fuel does not boost, so it cools with Boost held", () => Effect.gen(function*() {
++  const story = yield* Story.simulate(ArenaLogic, { roster: [p0] })
++  story.hold(p0, Wheel.Boost, true)
++  story.tick(200)
++  const [car] = story.world(Arena)!.rows(players)
++  assert.deepEqual([car!.boost.fuel, car!.heat.value], [0, 0])
++}))
++
++it.effect("any player fires the arena's one turret", () => Effect.gen(function*() {
++  const story = yield* Story.simulate(ArenaLogic, { roster: [p0, p1] })
++  story.hold(p1, Wheel.Fire, true)
++  story.tick()
++  assert.deepEqual(story.world(Arena)!.rows(guns).map(r => r.gun.shots), [1])
++}))
++
++it.effect("a car with a gun heats from either one, and once a tick from both", () => Effect.gen(function*() {
++  const GunCar = Prefab.make("GunCar", { ...PlayerCar.components, gun: Gun })
++  const heatAfter = (keys: readonly (typeof Wheel.Fire | typeof Wheel.Boost)[]) => Effect.gen(function*() {
++    const story = yield* Story.simulate(Arena.logic({ init({ world }) {
++      world.spawn(GunCar, { ...parked(0), pilot: { slot: 0 }, gun: { shots: 0 } })
++      return { endsAt: 3600 }
++    } }), { roster: [p0] })
++    for (const key of keys) story.hold(p0, key, true)
++    story.tick(5)
++    return story.world(Arena)!.rows(guns)[0]!.heat.value
++  })
++  assert.deepEqual([
++    yield* heatAfter([]), yield* heatAfter([Wheel.Boost]), yield* heatAfter([Wheel.Fire]), yield* heatAfter([Wheel.Fire, Wheel.Boost])
++  ], [0, 5, 5, 5])
++}))
+diff --git a/game/tsconfig.json b/game/tsconfig.json
+new file mode 100644
+index 0000000..37fc885
+--- /dev/null
++++ b/game/tsconfig.json
+@@ -0,0 +1 @@
++{"extends":"../tsconfig.json","files":null,"references":[],"compilerOptions":{"composite":false,"types":["node"],"allowImportingTsExtensions":true,"noEmit":true},"include":["src","test"]}
+diff --git a/game/vitest.config.ts b/game/vitest.config.ts
+new file mode 100644
+index 0000000..f9da2b2
+--- /dev/null
++++ b/game/vitest.config.ts
+@@ -0,0 +1,2 @@
++import { defineConfig } from "vitest/config"
++export default defineConfig({ test: { include: ["test/*.test.ts"] } })
+diff --git a/packages/arcadekit/src/ecs/Component.ts b/packages/arcadekit/src/ecs/Component.ts
+index 669c0cc..a0f94bd 100644
+--- a/packages/arcadekit/src/ecs/Component.ts
++++ b/packages/arcadekit/src/ecs/Component.ts
+@@ -1,17 +1,26 @@
+ import type * as Schema from "effect/Schema"
+ import type * as Field from "./Field.js"
++import type * as System from "./System.js"
+ 
+ export type Fields = Readonly<Record<string, Field.Field>>
+-export interface Struct<N extends string = string, F extends Fields = Fields> {
++export interface Options {
++  /**
++   * The systems that give this component its behavior. A world that registers it must schedule each one, and a prefab
++   * that carries it must be one that some of them can visit. Annotate the return type, because the systems read the
++   * component: `drivenBy: (): System.System[] => [Rotate]`.
++   */
++  readonly drivenBy?: () => readonly System.System[]
++}
++export interface Struct<N extends string = string, F extends Fields = Fields> extends Options {
+   readonly kind: "Struct"
+   readonly name: N
+   readonly fields: F
+ }
+-export interface Tag<N extends string = string> {
++export interface Tag<N extends string = string> extends Options {
+   readonly kind: "Tag"
+   readonly name: N
+ }
+-export interface Value<N extends string = string, S extends Schema.ConstraintCodec<unknown, unknown> = Schema.ConstraintCodec<unknown, unknown>> {
++export interface Value<N extends string = string, S extends Schema.ConstraintCodec<unknown, unknown> = Schema.ConstraintCodec<unknown, unknown>> extends Options {
+   readonly kind: "Value"
+   readonly name: N
+   readonly schema: S
+@@ -38,9 +47,9 @@ export type Data<C extends Any> =
+  * @category Constructors
+  * @since 1.0.0-alpha.0
+  */
+-export function struct<const N extends string, const F extends Fields>(name: N, fields: F): Struct<N, F> {
++export function struct<const N extends string, const F extends Fields>(name: N, fields: F, options?: Options): Struct<N, F> {
+   if (!name.trim() || !Object.keys(fields).length) throw new TypeError("Expected a named, nonempty component")
+-  return Object.freeze({ kind: "Struct", name, fields: Object.freeze({ ...fields }) })
++  return Object.freeze({ kind: "Struct", name, fields: Object.freeze({ ...fields }), ...options })
+ }
+ 
+ /**
+@@ -49,9 +58,9 @@ export function struct<const N extends string, const F extends Fields>(name: N,
+  * @category Constructors
+  * @since 1.0.0-alpha.0
+  */
+-export function tag<const N extends string>(name: N): Tag<N> {
++export function tag<const N extends string>(name: N, options?: Options): Tag<N> {
+   if (!name.trim()) throw new TypeError("Expected a tag name")
+-  return Object.freeze({ kind: "Tag", name })
++  return Object.freeze({ kind: "Tag", name, ...options })
+ }
+ 
+ /**
+@@ -61,8 +70,8 @@ export function tag<const N extends string>(name: N): Tag<N> {
+  * @since 1.0.0-alpha.0
+  */
+ export function value<const N extends string, S extends Schema.ConstraintCodec<unknown, unknown>>(
+-  name: N, schema: S
++  name: N, schema: S, options?: Options
+ ): Value<N, S> {
+   if (!name.trim()) throw new TypeError("Expected a component name")
+-  return Object.freeze({ kind: "Value", name, schema })
++  return Object.freeze({ kind: "Value", name, schema, ...options })
+ }
+diff --git a/packages/arcadekit/src/ecs/Prefab.ts b/packages/arcadekit/src/ecs/Prefab.ts
+index c77eb9c..8659e9c 100644
+--- a/packages/arcadekit/src/ecs/Prefab.ts
++++ b/packages/arcadekit/src/ecs/Prefab.ts
+@@ -1,4 +1,5 @@
+ import type * as Component from "./Component.js"
++import { inert } from "./internal/access.js"
+ 
+ export type Layout<C extends Component.Any = Component.Any> = Readonly<Record<string, C>>
+ export interface Prefab<L extends Layout = Layout> {
+@@ -16,5 +17,10 @@ export function make<const L extends Layout>(name: string, components: L): Prefa
+   if (!name.trim()) throw new TypeError("Expected a prefab name")
+   const list = Object.values(components)
+   if (new Set(list).size !== list.length) throw new TypeError(`Duplicate component in ${name}`)
++  const dead = inert(list)
++  if (dead) {
++    const missing = dead.missing.map(component => component.name).join(" and ")
++    throw new TypeError(`${name} has ${dead.component.name}, but ${dead.system.name} visits only entities with ${missing}`)
++  }
+   return Object.freeze({ name, components: Object.freeze({ ...components }) })
+ }
+diff --git a/packages/arcadekit/src/ecs/internal/access.ts b/packages/arcadekit/src/ecs/internal/access.ts
+index 8ce09c1..63a1175 100644
+--- a/packages/arcadekit/src/ecs/internal/access.ts
++++ b/packages/arcadekit/src/ecs/internal/access.ts
+@@ -28,3 +28,16 @@ export function contested(a: Query.Query, b: Query.Query): Component.Any | undef
+   return Object.values(a.write).find(component => used(b).includes(component)) ??
+     Object.values(b.write).find(component => used(a).includes(component))
+ }
++
++/** The queries through which a system reaches a component. */
++export const reaching = (spec: System.Spec, component: Component.Any) =>
++  queriesOf(spec).filter(query => query.with.includes(component) || used(query).includes(component))
++
++/** A component that no system driving it can reach on an entity of this layout. Tags may still be attached later. */
++export function inert(layout: readonly Component.Any[]) {
++  for (const component of layout) {
++    const gaps = (component.drivenBy?.() ?? []).flatMap(system => reaching(system.spec, component).map(query =>
++      ({ system, missing: used(query).filter(other => other.kind !== "Tag" && !layout.includes(other)) })))
++    if (gaps.length && gaps.every(gap => gap.missing.length)) return { component, ...gaps[0]! }
++  }
++}
+diff --git a/packages/arcadekit/src/ecs/internal/schedule.ts b/packages/arcadekit/src/ecs/internal/schedule.ts
+index 4adb054..67d2a48 100644
+--- a/packages/arcadekit/src/ecs/internal/schedule.ts
++++ b/packages/arcadekit/src/ecs/internal/schedule.ts
+@@ -7,7 +7,7 @@ import * as Phase from "../Phase.js"
+ import type * as Query from "../Query.js"
+ import type * as Resource from "../Resource.js"
+ import * as System from "../System.js"
+-import { queriesOf } from "./access.js"
++import { queriesOf, reaching } from "./access.js"
+ import { lease, rows, synchronous } from "./rows.js"
+ import { type Draft, related } from "./storage.js"
+ 
+@@ -27,6 +27,13 @@ export function schedule(
+   unique(resources, "resource")
+   unique(relations, "relation")
+   const plan = System.plan(systems)
++  for (const component of components) {
++    for (const { name } of component.drivenBy?.() ?? []) {
++      const system = plan.find(system => system.name === name)
++      if (!system) throw new TypeError(`${component.name} is driven by ${name}, which this world does not schedule`)
++      if (!reaching(system.spec, component).length) throw new TypeError(`${component.name} is driven by ${name}, which never reads it`)
++    }
++  }
+   const phases = Phase.order.map(phase => ({
+     phase, systems: plan.filter(system => system.spec.phase === phase)
+   }))
+diff --git a/test/behavior-confirmed.test.ts b/test/behavior-confirmed.test.ts
+new file mode 100644
+index 0000000..07a8961
+--- /dev/null
++++ b/test/behavior-confirmed.test.ts
+@@ -0,0 +1,47 @@
++import { Effect, Schema } from "effect"
++import { expect, it } from "vitest"
++import { Input, Scene, Session } from "arcadekit"
++import { Browser } from "arcadekit/browser"
++import { Query } from "arcadekit/ecs"
++import { Story } from "arcadekit/testing"
++import { inRoom } from "./scene-room.ts"
++import { ArenaWorld } from "../game/src/world.ts"
++import { CoinTaken, Wallet } from "../game/src/behaviors/collect.ts"
++import { Position } from "../game/src/behaviors/body.ts"
++import { Wheel, Pilot } from "../game/src/behaviors/drivers.ts"
++import { parked, PlayerCar } from "../game/src/entities/cars.ts"
++import { Coin } from "../game/src/entities/items.ts"
++
++const Match = Scene.simulation({ name: "Match", world: ArenaWorld, input: Wheel, emits: [CoinTaken] })
++const MatchLogic = Match.logic({ init({ world }) {
++  world.spawn(PlayerCar, { ...parked(-4), pilot: { slot: 0 } })
++  world.spawn(PlayerCar, { ...parked(2), engine: { thrust: 0.6, drag: 0 }, pilot: { slot: 1 } })
++  world.spawn(Coin, { at: { x: 0 }, heading: { degrees: 0 }, spin: { rate: 1 }, worth: { points: 5 } })
++  return {}
++} })
++const wallets = Query.make({ read: { w: Wallet, p: Pilot, at: Position } })
++const match = Session.online(MatchLogic, { room: "room", seats: 2 })
++const Lobby = Scene.local({ name: "Lobby", model: Schema.Struct({ chimes: Schema.Array(Schema.Int) }) })
++const LobbyLogic = Lobby.logic({
++  uses: [Scene.optional(Match)], init: () => ({ chimes: [] }), children: () => ({ match }),
++  on: { Match: { CoinTaken: ($, { by }) => $.evolve({ chimes: l => [...l, by] }) } }
++})
++const MatchView = Browser.scene(MatchLogic).make({ view: h => h.p.children("m") })
++const View = Browser.scene(LobbyLogic).make({ view: h => h.div(h.children.match(MatchView)) })
++const wheel = (v: number): Input.Frame => ({ actions: { [Wheel.Throttle.id]: v } as never, groups: [], messages: [] })
++
++it("a predicted pickup that the room refuses never chimes, and the confirmed one chimes once", () =>
++  inRoom(match, Story.run(View, { actions: [Wheel] }), ({ story, beat, host }) => Effect.gen(function*() {
++    yield* story.hold(0, Wheel.Throttle, 1)
++    const log: string[] = []
++    for (let i = 0; i < 40; i++) {
++      yield* story.tick()
++      yield* beat(1, wheel(i >= 6 && i < 8 ? -1 : 0))
++      const { world } = (yield* story.view(Match))! as unknown as { world: { rows: (q: typeof wallets) => readonly { w: { points: number } }[] } }
++      const rows = world.rows(wallets)
++      const lobby = (yield* story.model(Lobby))!
++      log.push(`predicted=${rows.map(r => r.w.points)} room=${host.session.world(Match)!.rows(wallets).map(r => r.w.points)} chimes=[${lobby.chimes}]`)
++    }
++    expect((yield* story.model(Lobby))!.chimes).toEqual([1])
++    expect(log.some(l => l.includes("predicted=5,0"))).toBe(true)
++  })))
