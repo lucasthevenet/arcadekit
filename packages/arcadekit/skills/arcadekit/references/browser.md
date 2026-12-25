@@ -16,7 +16,7 @@
 | `h.lerp(Other, o => o.x)`, `h.lerp(Boat, key, b => b.x)` | The same for a scene in `uses`, over what it shares. `h.predicted.lerp(Other, …)` and `h.confirmed.lerp(…)` blend the other state. It is `undefined` where `get` is. |
 | `h.between(m => m.facing, Quat.slerp)` | `h.lerp` for what is not one number. The last function gets the previous value, the value now and the share between them, and returns what to draw. `Scalar.lerpAngle`, `Vec2.lerp`, `Vec3.lerp` and `Quat.slerp` fit. For a list, match its things by id there. It takes a scene and a key in front like `h.lerp`. `h.predicted.between` and `h.confirmed.between` blend the other state. |
 | `h.cost` | Milliseconds of processor time the previous draw of this surface took, for `Quality.adaptive`. It is 0 when the view runs without drawing, and the controller skips a 0. |
-| `h.gpuCost` | Milliseconds the graphics card needed for a recent draw of this surface, in `Pixi`, `Three` and `Vgpu`. It is `undefined` where it cannot be measured, so feed `quality.sample(Math.max(h.cost, h.gpuCost ?? 0))`. |
+| `h.gpuCost` | Milliseconds the graphics card needed for a recent draw of this surface, in `Pixi`, `Three`, `Gpu` and `Vgpu`. It is `undefined` where it cannot be measured, so feed `quality.sample(Math.max(h.cost, h.gpuCost ?? 0))`. |
 | `h.seats` | The players of this machine. Place one HUD for each. |
 | `h.viewport(Board)` | Draw this scene with a renderer inside an HTML view |
 

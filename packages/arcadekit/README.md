@@ -92,7 +92,7 @@ Run a match on a dedicated worker with `Transport.port` and `SessionHost`. The p
 
 `Outbox.make` from `arcadekit/outbox` gives a policy a `box.commit` that stores a result and a delivery request together. The module provides SQLite, IndexedDB and memory stores.
 
-Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer.
+Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/three` or `@arcadekit/vgpu` for a separate GPU renderer, or `@arcadekit/gpu` to draw a world with WebGPU and no other library.
 
 ## Put it on a page
 
