@@ -547,6 +547,7 @@ The authority runs in the browser of one of the players, and that player can cha
 - **Choose the start.** The host sends the seed and the first state of the match.
 - **Invent the answers of policies.** Every `Message.authority` comes from the host, such as a reward or a card that a service dealt.
 - **Report any result** to your server.
+- **Pause for as long as they like.** If you allow [pauses](#pause-a-match-together), the host counts the seconds each player has left.
 - **End the match** when they are about to lose.
 
 A host also has an advantage without cheating. Their own input takes no trip over the network, so it is confirmed sooner.
