@@ -149,6 +149,7 @@ it.live("a device that refuses one start releases the sounds it already took", (
   const log: string[] = []
   const mixer = yield* Audio.make({
     state: () => "running", nextStart: () => 7, suspend: Effect.void, unlock: Effect.void,
+    effects() {}, lowpass() {}, send() {}, impulse: () => Effect.void,
     listener() {}, gain() {}, prepare: () => Effect.void,
     channel: media => Effect.as(
       Effect.addFinalizer(() => Effect.sync(() => { log.push(`release ${media.url}`) })),

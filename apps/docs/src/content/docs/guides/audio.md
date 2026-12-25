@@ -100,6 +100,7 @@ All sounds of a group start, or none does:
 | `voice.fade(gain, ms)`, `voice.pan(value)`, `voice.spatial({ x, y, z })` | Schedule gain changes, pan from −1 to 1 or move a source. `Audio.listener` sets the listener position. |
 | `voice.stop`, `voice.awaitEnd` | Stop early or wait for cleanup. End reasons include natural completion, voice stealing and scope release. |
 | `Audio.bus("effects").mute(true)`, `Audio.snapshot({ music: 0.4, effects: 1 }, 250)` | Route named buses through `master` and change levels. Gains are linear. Fade durations are milliseconds. |
+| `Audio.bus("music").lowpass(500, 250)`, `Audio.bus("effects").send("hall", 0.5, 800)` | Fade a filter or a send like a gain. See [Put effects on a bus](#put-effects-on-a-bus). |
 | `yield* Audio.duck("music", 0.25, 100)` | Hold music at one quarter of its level until scope exit. The strongest active attenuation wins. |
 | `const music = yield* Audio.music` | Use `yield* music.transition(clipOrUrl, { fadeMs: 500 })` to crossfade looping tracks. `music.stop` stops both sides. |
 | `yield* Audio.stats` | Inspect device state, active and pending counts, and bus levels. |
@@ -109,3 +110,38 @@ The mixer defaults to 32 voices. `maxPending` separately bounds downloads and de
 Serve the two audio files at the paths in `Asset.sound`. Start the page with `Effect.runFork(play(element))` and press Space to boost. Interrupt the fiber to remove the view and release the device.
 
 For a headless run, provide `Audio.silent({ trace })` in place of the Web Audio layer. It simulates short clips with the Effect clock and leaves loops running until stopped.
+
+## Put effects on a bus
+
+Describe effects in the settings of a bus. Buses share a reverb by sending to one that has it.
+
+```ts
+export const device = WebAudio.layer({
+  buses: {
+    music: { compressor: { threshold: -18, ratio: 4 } },
+    effects: { sends: { hall: 0.3 } },
+    voices: { sends: { hall: 0.1 } },
+    hall: { reverb: { impulse: Asset.sound("/hall.wav") } }
+  }
+})
+
+export const loadHall = Audio.bus("hall").prepare
+
+/** Muffle the music while a menu is open. */
+export const menu = (open: boolean) => Audio.bus("music").lowpass(open ? 500 : 20_000, 250)
+```
+
+| Setting | Effect |
+| --- | --- |
+| `lowpass: 4000` | Low-pass filter with its cutoff in hertz. `Audio.bus(name).lowpass(hertz, ms)` fades it, also on a bus without this setting. 20000 lets everything through. |
+| `compressor: { threshold, knee, ratio, attackMs, releaseMs }` | Evens out loud and quiet sounds. `{}` takes the defaults of the Web Audio compressor. |
+| `reverb: { impulse, wet, dry }` | Echo of a place, from a recording of one short bang in it with one, two or four channels. `wet` is the gain of the echo and defaults to 1. `dry` is the gain of the sound itself and defaults to 0, for a bus that others send to. |
+| `sends: { hall: 0.3 }` | Feed another bus as well, at this gain. `Audio.bus(name).send(to, gain, ms)` fades it, for example when the player walks into the hall. |
+
+A reverb is silent until `Audio.bus(name).prepare` has loaded its impulse response. If that fails, `prepare` fails with the load or decode error, sounds play without the echo, and you can try again. Like `Audio.prepare`, it works on a locked device.
+
+A sound passes the compressor, the reverb, the gain and then the filter of its bus. Sends come last, so a bus that is muted, ducked or muffled sends less as well. Buses cannot send in a circle, and `master` cannot send at all. Such a send throws a `RangeError`.
+
+A compressor delays its bus by 6 ms. Keep sounds that must stay in step on one bus.
+
+`Audio.silent({ trace })` reports effects as `Effects`, `Lowpass`, `Send` and `Impulse` events, so a test can check them without a device.
