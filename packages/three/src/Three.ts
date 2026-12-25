@@ -3,8 +3,10 @@ import { clone } from "three/addons/utils/SkeletonUtils.js"
 import { Renderer, Retained, WebGL } from "arcadekit/browser"
 import type * as RenderGraph from "./RenderGraph.js"
 import * as Passes from "./passes.js"
+import { poser, type Clip } from "./clips.js"
 import type { Model } from "./gltf.js"
 
+export type { Clip } from "./clips.js"
 export { gltf, type Model } from "./gltf.js"
 
 export interface Settings extends WebGL.Options {
@@ -60,6 +62,9 @@ export interface Shape extends Transform {
 }
 
 export interface ModelProps extends Transform {
+  /** Animations that make up the pose. Without any the model has its own pose. */
+  readonly clips?: readonly Clip[]
+  /** Weights of morph targets by name. They win over a clip that moves the same target. */
   readonly morphs?: Readonly<Record<string, number>>
 }
 
@@ -298,6 +303,7 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
     case "Model": {
       // Keep the imported root transform. Clones own poses, the asset owns shared geometry and materials.
       const copy = clone(node.model.scene)
+      const pose = poser(node.model, copy)
       object = new T.Group().add(copy)
       compatible = next => next._tag === "Model" && next.model === node.model
       aim(copy, node.model.scene)
@@ -310,12 +316,17 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
       })
       update = next => {
         if (next._tag !== "Model") return
+        const { clips, morphs = {} } = next.props
         for (const { mesh, cast, receive, weights } of meshes) {
           mesh.castShadow = next.props.castShadow ?? cast
           mesh.receiveShadow = next.props.receiveShadow ?? receive
-          if (!mesh.morphTargetInfluences || !mesh.morphTargetDictionary) continue
-          for (const [name, index] of Object.entries(mesh.morphTargetDictionary)) {
-            mesh.morphTargetInfluences[index] = next.props.morphs?.[name] ?? weights[index] ?? 0
+          weights.forEach((weight, i) => { mesh.morphTargetInfluences![i] = weight })
+        }
+        pose(clips)
+        for (const { mesh } of meshes) {
+          for (const [name, index] of Object.entries(mesh.morphTargetDictionary ?? {})) {
+            const weight = morphs[name]
+            if (weight !== undefined) mesh.morphTargetInfluences![index] = weight
           }
         }
       }
