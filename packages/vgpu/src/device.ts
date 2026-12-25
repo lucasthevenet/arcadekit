@@ -8,6 +8,7 @@ import type { FrameContext, Node } from "./nodes.js"
 import { quads } from "./quads.js"
 import { isResource, type Holder, type Store, type Use } from "./resources.js"
 import type { Shared, sharing } from "./shared.js"
+import { stopwatch } from "./stopwatch.js"
 
 /** What the host asks for: a logical size, and the pixel ratio of the display once a panel fills its element. */
 interface Extent {
@@ -137,6 +138,7 @@ function surface(
     ...(format && { format }), ...(colorSpace && { colorSpace }), ...(alphaMode && { alphaMode })
   })
   const pool = quads(gpu, resources, settings.scaleMode ?? "linear", colorSpace ?? "srgb")
+  const watch = stopwatch(gpu)
   const layers = Retained.layers<Node, ReturnType<typeof panel>>(() => panel(gpu, resources, pool))
   let made = initial
   const own = {
@@ -168,15 +170,17 @@ function surface(
         try { frame.cancel() } catch {}
         throw cause
       }
-      frame.submit()
+      watch.time(() => frame.submit())
       resources.sweep()
     },
+    gpuCost: () => target.disposed ? undefined : watch.cost(),
     destroy() {
       surfaces.delete(own)
       try {
         layers.clear()
         pool.destroy()
       } finally {
+        watch.destroy()
         target.dispose()
       }
     }
@@ -211,7 +215,8 @@ export function open(
         if (failure) throw failure.cause
         current.present(batches, extent)
       },
-      resize(size, display) { extent = { size, display } }
+      resize(size, display) { extent = { size, display } },
+      gpuCost: () => current.gpuCost()
     }
     return device
   })
