@@ -17,6 +17,7 @@ import type * as World from "../world.js"
 import { sync } from "../data.js"
 import { pressable } from "../input.js"
 import { Id as PlayerId } from "../../Player.js"
+import { jsonOf } from "./json.js"
 import type { Child as Selection_, Model, Record_, Transition as Change, Turn } from "./records.js"
 import { DraftOf, draftOf } from "./turn.js"
 
@@ -555,13 +556,13 @@ const propsOf = (logic: AnyLogic) => compiledOf(logic.contract)?.options.props
 /** The props of a scene as JSON, which is how they leave this machine. Without a schema they stay as they are. */
 export function encodeProps(logic: AnyLogic, props: Model): Schema.Json {
   const schema = propsOf(logic)
-  return schema ? Schema.encodeUnknownSync(Schema.toCodecJson(schema), strict)(props) : props as Schema.Json
+  return schema ? jsonOf(schema).encode(props) : props as Schema.Json
 }
 
 /** What `encodeProps` wrote, as the scene reads it. */
 export function decodeProps(logic: AnyLogic, props: Schema.Json): Model {
   const schema = propsOf(logic)
-  return (schema ? Schema.decodeUnknownSync(Schema.toCodecJson(schema), strict)(props) : props) as Model
+  return (schema ? jsonOf(schema).decode(props) : props) as Model
 }
 
 const idsOf = (group: Group | undefined) => Object.freeze({ ...group }) as Readonly<Record<string, Action>>

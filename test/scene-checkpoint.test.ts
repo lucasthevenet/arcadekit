@@ -98,6 +98,56 @@ describe("scene checkpoint", () => {
     expect(story.checkpoint()).toBe(before)
   }))
 
+  /** A field of a model, a value it holds, and what the checkpoint says for it. */
+  const held: Readonly<Record<string, readonly [Schema.ConstraintCodec<unknown, unknown>, unknown, unknown]>> = {
+    "a bigint": [Schema.BigInt, 3n, "3"],
+    "a bigint far inside": [Schema.Record(Schema.String, Schema.Array(Schema.BigInt)), { a: [1n, 2n] }, { a: ["1", "2"] }],
+    "an Infinity": [Schema.Number, -Infinity, "-Infinity"],
+    "an Infinity where null fits too": [Schema.NullOr(Schema.Number), Infinity, "Infinity"],
+    // What JSON holds is saved and read as it always was, also where the form of a bigint or an undefined looks the same.
+    "a null where undefined fits too": [Schema.NullOr(Schema.UndefinedOr(Schema.Int)), null, null],
+    "a text that could be a bigint": [Schema.Union([Schema.BigInt, Schema.String]), "3", "3"],
+    "a text that could be a number": [Schema.Union([Schema.Number, Schema.String]), "Infinity", "Infinity"]
+  }
+
+  it.effect.each(Object.keys(held))("gives back %s", name => Effect.gen(function*() {
+    const [field, value, written] = held[name]!
+    const Safe = Scene.simulation({ name: "Safe", model: Schema.Struct({ held: field }) })
+    const story = yield* Story.simulate(Safe.logic({ init: () => ({ held: value }) }), { roster: [you] })
+    const text = story.checkpoint()
+    expect((JSON.parse(text) as Loose).nodes[0]!["model"]).toEqual({ held: written })
+    story.restore(text)
+    expect(story.model(Safe)).toEqual({ held: value })
+    expect(story.checkpoint()).toBe(text)
+  }))
+
+  it.effect("leaves an undefined field out, also beside a bigint and where null fits too", () => Effect.gen(function*() {
+    const Hunt = Scene.simulation({
+      name: "Hunt",
+      model: Schema.Struct({ bounty: Schema.Union([Schema.Int, Schema.BigInt]), target: Schema.optional(Schema.NullOr(Schema.Int)) })
+    })
+    for (const bounty of [3, 3n]) {
+      const story = yield* Story.simulate(Hunt.logic({ init: () => ({ bounty, target: undefined }) }), { roster: [you] })
+      story.restore(story.checkpoint())
+      expect(story.model(Hunt)).toStrictEqual({ bounty })
+    }
+  }))
+
+  it.effect("carries a bigint in a message that a timer still holds", () => Effect.gen(function*() {
+    class Paid extends Message.make("Paid", { coins: Schema.BigInt }) {}
+    const Bank = Scene.simulation({ name: "Bank", model: Schema.Struct({ paid: Schema.String }), accepts: [Paid] })
+    const story = yield* Story.simulate(Bank.logic({
+      init: $ => {
+        $.after("pay", 3, new Paid({ coins: 5n }))
+        return { paid: "" }
+      },
+      on: { Paid: ($, { coins }) => $.set({ paid: `${typeof coins} ${coins}` }) }
+    }), { roster: [you] })
+    story.restore(story.checkpoint())
+    story.tick(3)
+    expect(story.model(Bank)).toEqual({ paid: "bigint 5" })
+  }))
+
   it.effect("refuses a member twice in a scene with no children", () => Effect.gen(function*() {
     const Lone = Scene.simulation({ name: "Lone" })
     const story = yield* Story.simulate(Lone.logic({}), { roster: [you] })

@@ -111,13 +111,26 @@ it.live("a client has the bigint and the Infinity its host has in its props", ()
 
 it.live("a client has an Infinity in its props where its scene would take the null of plain JSON", () =>
   Effect.gen(function*() {
-    const Gate = Scene.simulation({ name: "Gate", props: Schema.Struct({ limit: Schema.NullOr(Schema.Number) }) })
+    const Gate = Scene.simulation({
+      name: "Gate", props: Schema.Struct({ limit: Schema.optional(Schema.NullOr(Schema.Number)) })
+    })
     const GateLogic = Gate.logic({})
-    for (const limit of [Infinity, null, 2]) {
+    for (const limit of [Infinity, null, 2, undefined]) {
       const { client } = yield* shared(Session.online(GateLogic, { room: "vault", seats: 1, props: { limit } }))
-      assert.deepEqual(client, { limit })
+      assert.deepEqual(client, limit === undefined ? {} : { limit })
     }
   }))
+
+it.live("a client starts from the bigint and the Infinity in the model of its host", () => Effect.gen(function*() {
+  const Purse = Scene.simulation({
+    name: "Purse", model: Schema.Struct({ coins: Schema.BigInt, space: Schema.NullOr(Schema.Number) })
+  })
+  const PurseLogic = Purse.logic({
+    init: () => ({ coins: 10n, space: Infinity }), step: $ => $.evolve({ coins: coins => coins + 1n })
+  })
+  const { session } = yield* shared(Session.online(PurseLogic, { room: "vault", seats: 1 }))
+  assert.deepEqual(Session.at(session.confirmed).model(Purse), { coins: 15n, space: Infinity })
+}))
 
 const Stick = Input.actions("Stick", { Move: Input.axis([Input.keys("KeyA", "KeyD")]) })
 const Car = Scene.simulation({

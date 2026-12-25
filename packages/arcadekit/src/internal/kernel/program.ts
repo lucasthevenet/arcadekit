@@ -33,6 +33,10 @@ interface Place {
   readonly seats: readonly Seat[]
 }
 
+/** Lets `JSON.stringify` tell apart what JSON does not hold. It fails on a bigint and writes Infinity as null. */
+const apart = (_: string, value: unknown) =>
+  typeof value === "bigint" || typeof value === "number" && !Number.isFinite(value) ? `${typeof value} ${value}` : value
+
 /** Whether two sets of props hold the same values, since a parent builds a new object on every commit. */
 const alike = (a: Model, b: Model) => {
   const names = Object.keys(a)
@@ -776,12 +780,12 @@ export function program(root: Record_, {
      * plan's codec: without that a rollback could not tell a corrected world from the one it predicted.
      */
     compare(state: State): string {
-      if (!state.nodes.some(node => node.world !== undefined)) return JSON.stringify(state)
+      if (!state.nodes.some(node => node.world !== undefined)) return JSON.stringify(state, apart)
       const nodes = revive(state).map(({ node, scene }) =>
         node.world === undefined || scene.world === undefined
           ? node
           : { ...node, world: saveWorld(scene.world, node.world) })
-      return JSON.stringify({ ...state, nodes })
+      return JSON.stringify({ ...state, nodes }, apart)
     },
     /** The name every path starts with. */
     name: root.name,
