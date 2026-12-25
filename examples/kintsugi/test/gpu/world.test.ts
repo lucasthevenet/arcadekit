@@ -8,6 +8,7 @@ import { cuts, darkroom } from "./darkroom.ts"
 /** Arcade Kit's painter needs a canvas. Here the test calls the hook that the painter calls before each frame. */
 interface Painter {
   readonly beforeRender: (gpu: Gpu, surface: Surface) => void
+  readonly resolution: () => number
 }
 const painter = vi.hoisted(() => ({ settings: undefined as Painter | undefined }))
 vi.mock("@arcadekit/vgpu", () => ({
@@ -18,10 +19,13 @@ vi.mock("@arcadekit/vgpu", () => ({
     }
   }
 }))
-afterEach(() => void vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 const duel = { ...begin({ looks: [0, 1], cpu: [null, null], training: false, quick: true }), phase: "fight" as const }
-const size = [1000, 500] as const
+const size: readonly [number, number] = [1000, 500]
 
 /** A page on a display of 60 Hz, whose graphics card works for `cost` milliseconds on every frame. */
 function page() {
@@ -34,7 +38,7 @@ function page() {
   return {
     log, world,
     /** The last tick took both fighters `from` one place `to` another, in metres from their marks. The frame begins it. */
-    async frame({ gpu }: Awaited<ReturnType<typeof darkroom>>, { cost = 0, screen = "duel", from = 0, to = 0 } = {}) {
+    async frame({ gpu }: Awaited<ReturnType<typeof darkroom>>, { cost = 0, screen = "duel", from = 0, to = 0, element = size } = {}) {
       tick++
       const [a, b] = duel.fighters
       const at = (x: number): DuelState => ({ ...duel, tick, fighters: [{ ...a, x: a.x + x }, { ...b, x: b.x + x }] })
@@ -44,7 +48,7 @@ function page() {
         const lerp = (_: unknown, read: (duel: DuelState) => number) => read(then) + alpha * (read(now) - read(then))
         scene.view({
           props: { match: "1", screen, shake: true, flashes: true }, predicted: { get: () => now, lerp },
-          tick, alpha, effect: () => undefined
+          tick, alpha, size: element, effect: () => undefined
         }, { yaw: 0, pitch: 0, distance: 3, aperture: 0 })
       }
       const drawn = time + cost
@@ -140,5 +144,25 @@ describe("a frame between two ticks", () => {
     const back = await seen({ from: -0.4, to: -0.4 })
     expect(await seen({ from: -0.4, to: 0 })).toBeCloseTo(back, 6)
     expect(await seen({ from: 0, to: 0 })).not.toBeCloseTo(back, 2)
+  })
+})
+
+describe("the size of the output", () => {
+  it("has the pixels of the display, up to the lines of the chosen quality", async () => {
+    const card = await darkroom()
+    const { frame, world } = page()
+    const lines = async (display: number, height: number, picture: "auto" | "low" | "ultra") => {
+      vi.stubGlobal("window", { devicePixelRatio: display })
+      world.picture = picture
+      await frame(card, { element: [height * 16 / 9, height] })
+      return Math.round(height * display * painter.settings!.resolution())
+    }
+    expect(await lines(1, 700, "ultra")).toBe(700)
+    expect(await lines(1.5, 700, "ultra")).toBe(1050)
+    // A phone has more pixels than anybody can tell apart.
+    expect(await lines(3, 400, "ultra")).toBe(800)
+    expect(await lines(1, 2160, "ultra")).toBe(1440)
+    expect(await lines(2, 1080, "auto")).toBe(1080)
+    expect(await lines(2, 1080, "low")).toBe(720)
   })
 })

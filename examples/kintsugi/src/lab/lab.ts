@@ -49,7 +49,8 @@ show(new URLSearchParams(location.search))
 
 const screen = createScreen({
   quality: () => ({ scale: number("scale", 1), sky: [2048, 1024] }),
-  size: canvas => [Math.max(1, canvas.clientWidth), Math.max(1, canvas.clientHeight)],
+  // A picture has the size that was asked for, whatever display takes it.
+  pixelRatio: 1,
   onFail(cause) {
     lab.error += String(cause) + "\n"
   },
@@ -154,7 +155,7 @@ function photograph() {
 
 const Lab = Scene.local({ name: "Lab" })
 const view = screen.builder.scene(Lab.logic({})).make({
-  size: [1280, 720],
+  size: "fill",
   view(h) {
     screen.show(() => {
       frozen ??= compose()

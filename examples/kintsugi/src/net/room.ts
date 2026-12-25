@@ -5,9 +5,10 @@ import { Bit, Duelist, type Pad } from "../fight/controls.ts"
 import { Duel, DuelLogic } from "../fight/duel.ts"
 import { DuelProps, type DuelState } from "../fight/model.ts"
 import { cable, instant, type Weather } from "./link.ts"
+import { foresight } from "./match.ts"
 
 /** What both ends must agree on. Change the signature with the rules. */
-const wire = { signature: "kintsugi/1", dt: 1 / 60 }
+const wire = { signature: "kintsugi/1", dt: 1 / 60, maxPrediction: foresight }
 
 /** Plays the far end: reads what its own machine predicts and says what its hands hold. */
 type Opponent = (duel: DuelState) => Pad
@@ -72,6 +73,6 @@ export const rooms = (weather: Weather, opponent: () => Opponent) =>
       yield* seat.serve(link.server)
       yield* Effect.forkScoped(Effect.ignore(visitor(host, room, weather, opponent())))
       yield* Effect.forkScoped(Effect.ignore(SessionHost.pace(host)))
-      return { connection: link.client, member: seat.player, signature: wire.signature }
+      return { connection: link.client, member: seat.player, signature: wire.signature, maxPrediction: foresight }
     }).pipe(Effect.orDie)
   }))

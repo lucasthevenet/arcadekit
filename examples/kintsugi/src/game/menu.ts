@@ -1,6 +1,7 @@
 import { Input } from "arcadekit"
 import { Schema } from "effect"
 import { Level, Look } from "../fight/model.ts"
+import { longestDelay } from "../net/match.ts"
 import { Drill } from "./drill.ts"
 
 export const Mode = Schema.Literals(["cpu", "versus", "training", "link"])
@@ -14,11 +15,7 @@ const Page = Schema.Literals([0, 1, 2])
 type Page = typeof Page.Type
 
 export const loudest = 10
-/**
- * Ticks each way that the pretend network can take. A page predicts at most twelve ticks ahead. On a longer way the
- * hands of the player reach the referee too late to count.
- */
-export const longestDelay = 5
+/** Ticks each way that the pretend network takes until somebody turns the dial. */
 export const usualDelay = 3
 
 const Volume = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: loudest }))

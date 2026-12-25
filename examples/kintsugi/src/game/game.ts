@@ -4,14 +4,14 @@ import { other } from "../fight/bout.ts"
 import { Duelist } from "../fight/controls.ts"
 import { Duel, DuelLogic } from "../fight/duel.ts"
 import type { DuelProps, DuelState, Impact, Look } from "../fight/model.ts"
-import { linkProps } from "../net/match.ts"
+import { linkProps, longestDelay } from "../net/match.ts"
 import { thunderBetween } from "./storm.ts"
 import { TheatreLogic } from "./theatre.ts"
 import { drilled, undrilled } from "./drill.ts"
 import { StickLogic } from "./stick.ts"
 import { thumbBindings } from "./thumbs.ts"
 import {
-  blank, focused, GameModel, longestDelay, Menu, neighbour, type Settings, type Tally, usualDelay
+  blank, focused, GameModel, Menu, neighbour, type Settings, type Tally, usualDelay
 } from "./menu.ts"
 
 export { defaults, Menu, Settings } from "./menu.ts"

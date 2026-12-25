@@ -44,7 +44,9 @@ export function createWorld(watchers: Watchers = {}) {
   let picture: Settings["picture"] = "auto"
   const adaptive = Quality.adaptive(budget)
   let swift = 0
-  let aspect = 16 / 9
+  /** The canvas in CSS pixels. */
+  let size: readonly [number, number] = [1280, 720]
+  const aspect = () => Math.max(0.2, size[0] / Math.max(1, size[1]))
   let camera: Camera | undefined
   const projector = createProjector()
   const screen = createScreen({
@@ -57,16 +59,17 @@ export function createWorld(watchers: Watchers = {}) {
       adaptive.sample(ms)
       if (swift < proof) swift = ms < budget.budgetMs / 2 ? swift + 1 : 0
     },
-    size(canvas) {
-      aspect = Math.max(0.2, canvas.clientWidth / Math.max(1, canvas.clientHeight))
+    // The output has the pixels of the display, but no more than two for one of the page, and no more lines than that.
+    resolution() {
       const { lines } = tiers[picture === "auto" ? "high" : picture]
-      const ratio = Math.min(window.devicePixelRatio || 1, 2, lines / Math.max(1, canvas.clientHeight))
-      return [Math.max(1, Math.round(canvas.clientWidth * ratio)), Math.max(1, Math.round(canvas.clientHeight * ratio))]
+      const ratio = window.devicePixelRatio || 1
+      return Math.min(ratio, 2, lines / Math.max(1, size[1])) / ratio
     }
   })
   const view = screen.builder.scene(TheatreLogic).make({
-    size: [1280, 720],
+    size: "fill",
     view(h, lens) {
+      size = h.size
       const duel = h.predicted.get(Duel)
       // After a rollback a fighter glides on from where the player saw it, and in a pause it stands still.
       const spot = (seat: 0 | 1, last: Spot): Spot => ({
@@ -76,7 +79,7 @@ export function createWorld(watchers: Watchers = {}) {
       const at = duel && [spot(0, duel.fighters[0]), spot(1, duel.fighters[1])] as const
       const frame = { ...h.props, duel, at, tick: h.tick, alpha: h.alpha, lens }
       screen.show(() => {
-        const next = projector.show({ ...frame, time: performance.now() / 1000, aspect })
+        const next = projector.show({ ...frame, time: performance.now() / 1000, aspect: aspect() })
         if (next) camera = next.shot.camera
         return next
       })
@@ -93,11 +96,11 @@ export function createWorld(watchers: Watchers = {}) {
       if (!camera) return
       const { eye, target, fov } = camera
       const view = Camera3D.make({
-        viewport: Viewport.make(aspect, 1), eye: Vec3.make(...eye), target: Vec3.make(...target), near: 0.05, far: 100,
+        viewport: Viewport.make(aspect(), 1), eye: Vec3.make(...eye), target: Vec3.make(...target), near: 0.05, far: 100,
         projection: { kind: "perspective", fov }
       })
       const point = view.worldToScreen(Vec3.make(x, y, 0))
-      return [point.x / aspect, point.y]
+      return [point.x / aspect(), point.y]
     },
     /** Paths per pixel of the photograph so far, or 0 outside photo mode. */
     get exposed() {

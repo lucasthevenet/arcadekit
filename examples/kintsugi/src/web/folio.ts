@@ -1,5 +1,6 @@
 import type { Look } from "../fight/model.ts"
-import { type GameModel, longestDelay, Menu } from "../game/menu.ts"
+import { type GameModel, Menu } from "../game/menu.ts"
+import { longestDelay } from "../net/match.ts"
 import { entries, levels, modes, seats } from "./catalogue.ts"
 import { brushed, chevron, type Drawer, type H } from "./ink.ts"
 

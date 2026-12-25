@@ -1,5 +1,6 @@
 import type * as V from "vgpu"
 import { Vgpu } from "@arcadekit/vgpu"
+import type { Renderer as Panel } from "arcadekit/browser"
 import type { Exposure } from "./photo.ts"
 import { Renderer, type Quality } from "./renderer.ts"
 import presentShader from "./shaders/present.wgsl"
@@ -15,9 +16,8 @@ export interface Picture {
  * The bridge between Arcade Kit's painter and the ray tracer. `@arcadekit/vgpu` opens one pass on the canvas, so the
  * whole frame graph runs in `beforeRender` and the finished picture is drawn as a single effect.
  */
-export function createScreen(options: {
+export function createScreen(options: Panel.Resolution & {
   readonly quality: () => Quality
-  readonly size?: (canvas: HTMLCanvasElement) => readonly [number, number]
   readonly onError?: V.GpuErrorListener
   readonly onReady?: () => void
   readonly onFail?: (cause: unknown) => void
@@ -31,6 +31,8 @@ export function createScreen(options: {
   const bindings: Record<string, unknown> = {}
   const builder = Vgpu.configure({
     init: { powerPreference: "high-performance" },
+    ...(options.pixelRatio && { pixelRatio: options.pixelRatio }),
+    ...(options.resolution && { resolution: options.resolution }),
     onError: options.onError ?? (error => console.error(error)),
     beforeRender(gpu, surface) {
       if (renderer?.gpu !== gpu) {
@@ -39,11 +41,6 @@ export function createScreen(options: {
           // A device that was lost while it compiled has not failed: the adapter opens another one, and we begin again.
           if (!gpu.disposed) options.onFail?.(cause)
         })
-      }
-      const canvas = gpuCanvas(surface)
-      if (canvas && options.size) {
-        const [w, h] = options.size(canvas)
-        if (surface.size[0] !== w || surface.size[1] !== h) surface.resize([w, h])
       }
       renderer.quality = options.quality()
       const began = performance.now()
@@ -81,4 +78,3 @@ export function createScreen(options: {
     }
   }
 }
-const gpuCanvas = (surface: V.Surface) => (surface as { readonly canvas?: HTMLCanvasElement }).canvas
