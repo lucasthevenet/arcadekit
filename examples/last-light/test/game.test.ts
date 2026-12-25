@@ -1,17 +1,22 @@
-import { expect, it } from "@effect/vitest"
+import { expect, it, vi } from "@effect/vitest"
 import { Deferred, Effect, Stream } from "effect"
 import { Input } from "arcadekit"
-import { Browser } from "arcadekit/browser"
+import { Browser, Renderer } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import {
-  fade, Failed, Game, gameLogic, Loading, Menu, patience, Ready, type Records, type Trouble
+  fade, Failed, Game, gameLogic, Loading, Menu, patience, Ready, type Cue, type Records, type Trouble
 } from "../src/game/game.ts"
 import { goal, paces } from "../src/game/rival.ts"
-import { Ride, type RideState } from "../src/ride/contract.ts"
+import { Ride, type Face, type RideState } from "../src/ride/contract.ts"
 import { Skater } from "../src/ride/controls.ts"
 import { pilot } from "../src/ride/pilot.ts"
 import { RideLogic } from "../src/ride/ride.ts"
 import { courses } from "../src/road/courses.ts"
+import { words } from "../src/web/hud.ts"
+import { services } from "../src/web/services.ts"
+import type { Sound } from "../src/web/sound.ts"
+import { Missing } from "../src/world/riders.ts"
+import type { World } from "../src/world/world.ts"
 
 interface Setup {
   readonly records?: Records
@@ -23,7 +28,11 @@ interface Setup {
 
 // The real tree and the real keys. Only the picture, the sound and the storage are replaced, so no test needs a GPU.
 function open({ records = {}, slow, trouble }: Setup = {}) {
-  const log = { heard: [] as string[], saved: [] as Records[], roads: [] as string[], asked: [] as string[] }
+  const log = {
+    heard: [] as string[], saved: [] as Records[], roads: [] as string[], asked: [] as string[],
+    /** The side each kind of sound came from the last time. */
+    sides: {} as Partial<Record<Cue, number>>
+  }
   const write = (line: string) => Effect.sync(() => void log.heard.push(line))
   const logic = gameLogic({
     road: "coast",
@@ -43,7 +52,10 @@ function open({ records = {}, slow, trouble }: Setup = {}) {
     away: Stream.empty,
     mute: muted => write(muted ? "mute" : "unmute"),
     rest: resting => write(resting ? "rest" : "go on"),
-    play: cue => write(cue)
+    play: (cue, { side } = {}) =>
+      Effect.andThen(write(cue), Effect.sync(() => {
+        if (side !== undefined) log.sides[cue] = side
+      }))
   })
   const ride = Browser.scene(RideLogic).make({ view: h => h.div() })
   const view = Browser.scene(logic).make({ view: h => h.main(h.children.ride(ride)) })
@@ -150,6 +162,82 @@ it.effect("after a crash the same ride comes back by itself", () =>
     expect((yield* story.game).records.coast?.time).toBe(60)
   })
 )
+
+/** Ride into a car on purpose, and see what the player is told about it. */
+const meet = Effect.fnUntraced(function* (face: Face) {
+  const story = yield* open({ records: { coast: { time: 60, points: 100, number: 2 } } })
+  yield* story.start
+  const direction = face === "back" ? 1 : -1
+  yield* story.until(
+    Effect.gen(function* () {
+      const { player, cars } = yield* story.ride
+      const near = cars.filter(car => car.direction === direction && car.s > player.s - 3)
+      const car = near.sort((a, b) => a.s - b.s)[0]
+      // To meet its side he keeps clear of it, and turns in when its bonnet is almost past.
+      const lane = !car ? 1.8 : face === "side" ? -0.2 : car.u
+      const turns = car !== undefined && face === "side" && car.s - player.s < 14
+      const hands = pilot(courses.coast.road, player, { effort: 0.5, lane, obstacles: [] })
+      yield* story.hold(0, Skater.Steer, turns ? -1 : hands.steer)
+      yield* story.hold(0, Skater.Slide, hands.slide)
+      return player.fallen !== null
+    }),
+    3000
+  )
+  yield* story.tick()
+  const { player, cars } = yield* story.ride
+  const car = cars.find(car => car.id === player.fallen!.met?.car)!
+  return { ...words[(yield* story.game).notice!.kind], u: player.u, direction: car.direction }
+})
+
+it.effect("whoever rides into a car is told what he hit, and what would have helped", () =>
+  Effect.gen(function* () {
+    const front = yield* meet("front")
+    expect(front).toMatchObject({ title: "Head-on", help: "Stay on your side of the yellow line", direction: -1 })
+    expect(front.u).toBeLessThan(0)
+    expect(yield* meet("back")).toMatchObject({
+      title: "Into the back of a car", help: "Slide to slow down, or go around it", direction: 1
+    })
+    expect(yield* meet("side")).toMatchObject({
+      title: "Into the side of a car", help: "Leave it more room when you pass", direction: -1
+    })
+  }), 30_000
+)
+
+it.effect("a knock is heard on the side it comes from, and one of a car sounds like metal", () =>
+  Effect.gen(function* () {
+    // He passes Remy on the right and a car on the left.
+    for (const [sound, other, beside, on] of [["bump", "dent", 1.7, 0.3], ["dent", "bump", -2.1, -1]] as const) {
+      const story = yield* open()
+      yield* story.start
+      yield* story.until(
+        Effect.gen(function* () {
+          const { player, rival, cars } = yield* story.ride
+          const near = sound === "bump" ? [rival] : cars.filter(car => car.direction > 0 && car.s > player.s - 3)
+          const [aim] = [...near].sort((a, b) => a.s - b.s)
+          // He draws level with whoever it is, and then leans on him.
+          const gap = aim ? aim.s - player.s : 0
+          const faster = aim ? player.v - aim.v : 0
+          const level = Math.abs(gap) < 2.5
+          const lane = !aim ? 1.8 : aim.u + (level ? on : beside)
+          const hands = pilot(courses.coast.road, player, { effort: 0.5, lane, obstacles: [] })
+          yield* story.hold(0, Skater.Steer, hands.steer)
+          yield* story.hold(0, Skater.Tuck, aim !== undefined && faster < Math.min(4, 0.3 * gap))
+          yield* story.hold(0, Skater.Slide, hands.slide || faster > Math.max(0, 0.3 * gap) + 1)
+          return story.log.sides[sound] !== undefined
+        }),
+        3000
+      )
+      expect(yield* story.heard).not.toContain(other)
+      expect(story.log.sides[sound]).toBeCloseTo(-0.6 * Math.sign(beside))
+    }
+  }), 30_000
+)
+
+it("no advice on a glass speaks of a key", () => {
+  for (const [kind, { help = "", touch = help }] of Object.entries(words)) {
+    expect(touch, kind).not.toMatch(/\b([A-Z]|Space|Shift|Enter|key)\b/)
+  }
+})
 
 it.effect("a press during the fall brings the next try sooner", () =>
   Effect.gen(function* () {
@@ -260,16 +348,31 @@ it.effect("a road that was asked for and is given up for the old one costs nothi
   })
 )
 
-it.effect("without a graphics card the player is told, and may try again", () =>
+it.effect.each(["device", "connection"] as const)("the player is told what is wrong (%s), and may try again", trouble =>
   Effect.gen(function* () {
-    const story = yield* open({ trouble: "device" })
+    const story = yield* open({ trouble })
     yield* story.pass(5)
-    expect(yield* story.game).toMatchObject({ screen: "start", trouble: "device", ride: null })
+    expect(yield* story.game).toMatchObject({ screen: "start", trouble, ride: null })
     expect(story.log.asked).toHaveLength(1)
     yield* story.tap(0, Input.key("Enter"))
     yield* story.until(Effect.map(story.game, m => m.ride?.demo === false), 60)
     expect(yield* story.game).toMatchObject({ screen: "ride", trouble: null })
     expect(story.log.asked).toHaveLength(2)
+  })
+)
+
+it.effect("a download that broke off is told from a graphics card that does not start", () =>
+  Effect.gen(function* () {
+    vi.stubGlobal("document", new EventTarget())
+    vi.stubGlobal("isSecureContext", true)
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()))
+    const told = (cause: unknown) => {
+      const world = { load: () => Effect.fail(new Renderer.Unavailable({ backend: "webgpu", cause })), progress: () => 0 }
+      const { load } = services(world as unknown as World, { play: () => Effect.void } as unknown as Sound)
+      return Stream.runCollect(load("coast")).pipe(Effect.map(news => news.at(-1)))
+    }
+    expect(yield* told(new Missing("The riders did not load"))).toMatchObject({ trouble: "connection" })
+    expect(yield* told(new Error("No adapter"))).toMatchObject({ trouble: "browser" })
   })
 )
 

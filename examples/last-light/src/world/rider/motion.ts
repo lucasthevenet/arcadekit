@@ -1,12 +1,13 @@
-import { clamp, crown, halfWidth, place, smooth, type Road } from "../../road/road.ts"
+import { clamp, crown, halfWidth, leanOf, place, smooth, steepest, type Road } from "../../road/road.ts"
 import { pull, spring, type Spring } from "../math.ts"
 import { add, scale, type Vec } from "../mesh.ts"
 import { noise } from "../noise.ts"
-import type { RiderState } from "../scene.ts"
+import type { CarState, RiderState } from "../scene.ts"
 import type { Side } from "./bones.ts"
-import { mixArm, mixStance, pose, type Arm, type Ride, type Skeleton, type Stance } from "./pose.ts"
+import { crowded, mixArm, mixStance, pose, type Arm, type Ride, type Skeleton, type Stance } from "./pose.ts"
 import * as poses from "./poses.ts"
 import { after, facing, turned, type Turn } from "./turn.ts"
+import { past, wallsOf } from "./walls.ts"
 
 /** How one person rides. Two people on the same line never move alike. */
 export interface Style {
@@ -47,6 +48,7 @@ const springs = {
   touch: [3.4, 1],
   behind: [2, 1],
   wide: [1.8, 0.7],
+  sway: [2.4, 1],
   tall: [0.7, 0.9],
   glad: [1.1, 0.75],
   armUpL: [1.45, 0.5],
@@ -95,14 +97,24 @@ export function mover(road: Road, style: Style) {
   /** The hand that goes down to the road. It has to be up again before the other one takes its turn. */
   let lowered: Side = "L"
   const aside: Record<Side, Vec> = { L: [0, 0, 0], R: [0, 0, 0] }
+  /** Radians to the right by which a car beside him holds him up. */
+  let propped = 0
 
   /** Smooth wandering between -1 and 1, different for every channel. */
   const wander = (channel: number, rate: number) => {
     return clamp(noise(clock * rate + style.seed * 31, channel * 17.7) * 1.5, -1, 1)
   }
 
-  function step(rider: RiderState, dt: number, cut: boolean): Moment {
-    const { v, tuck, slide, side, strain, sway, finished } = rider
+  function step(
+    rider: RiderState, dt: number, cut: boolean, cars: readonly CarState[] = [], other: RiderState | null = null
+  ): Moment {
+    const { v, tuck, slide, side, strain, finished } = rider
+    const frame = frameOf(road, rider)
+    const walls = wallsOf(road, frame.at, frame.turn, rider, cars, other)
+    /** Metres from the middle of the board to whatever is nearest on either side. */
+    const room = (sign: number) =>
+      Math.min(3, ...walls.filter(({ out }) => out[0] * sign < 0).map(wall => -past(wall, [0, 0.1, 0], 0)))
+    const [left, right] = [Math.max(0, room(-1)), Math.max(0, room(1))]
     if (cut) {
       rolled = 0
       speed = v
@@ -121,7 +133,9 @@ export function mover(road: Road, style: Style) {
     }
 
     const done = finished === null ? 0 : smooth(0.1, 1.4, finished)
-    const push = clamp(Math.atan(rider.carve / 7.6), -0.7, 0.7) * (1 - 0.8 * slide) * style.lean
+    // Nobody can lean further towards a car than until he leans on it.
+    const wished = leanOf(rider.carve, slide) * style.lean
+    const push = clamp(wished, -Math.max(0, left - 0.15) / 1.3, Math.max(0, right - 0.15) / 1.3)
     const bank = to("bank", push)
     const hips = to("hips", push)
     const top = to("top", push)
@@ -150,7 +164,8 @@ export function mover(road: Road, style: Style) {
     // The shoulders turn against a slide just before the board comes round.
     const rising = clamp(slide - sliding, 0, 1) * 2.2
     const wind = to("wind", side * rising * (1 - slide))
-    const wide = to("wide", Math.max(smooth(0.45, 1, strain) * (1 - slide), sway * 0.8))
+    const wide = to("wide", Math.max(smooth(0.45, 1, strain) * (1 - slide), rider.sway * 0.8))
+    const sway = to("sway", rider.sway)
     const tall = to("tall", done)
     const glad = to("glad", finished !== null && finished > 0.35 && finished < 2.3 ? 1 : 0)
 
@@ -167,6 +182,10 @@ export function mover(road: Road, style: Style) {
       const { left, right } = poses.glad[style.glad ?? "arms"]
       s = { ...s, left: mixArm(s.left, left, Math.min(1, glad)), right: mixArm(s.right, right, Math.min(1, glad)) }
     }
+
+    const tight = (free: number) => 1 - smooth(0.4, 0.85, free)
+    const { narrow } = poses
+    s = { ...s, left: mixArm(s.left, narrow.left, tight(left)), right: mixArm(s.right, narrow.right, tight(right)) }
 
     if (cut) arms = [[s.left, s.right], [s.left, s.right]]
     const share = 1 - Math.exp(-15 * dt)
@@ -245,9 +264,18 @@ export function mover(road: Road, style: Style) {
       hold: clamp(down, 0, 1)
     }
     const fade = cut ? 0 : Math.exp(-8 * dt)
-    aside.L = scale(aside.L, fade)
-    aside.R = scale(aside.R, fade)
-    return { skeleton: pose(s, { ...rideNow, plant, aside, shove: cut ? 1 : 1.5 * dt }), frame: frameOf(road, rider) }
+    const [asideL, asideR] = [scale(aside.L, fade), scale(aside.R, fade)]
+    propped *= cut ? 0 : Math.exp(-7 * dt)
+    const most = cut ? steepest : 6 * dt
+    const [low, high] = [Math.max(-steepest, propped - most), Math.min(steepest, propped + most)]
+    for (let round = 0; ; round++) {
+      Object.assign(aside, { L: asideL, R: asideR })
+      const lifted: Ride = { ...rideNow, lean: lean + propped, plant, aside, shove: cut ? 1 : 1.5 * dt, walls }
+      const skeleton = pose(s, lifted)
+      const more = round < 2 ? clamp(propped + crowded(skeleton, walls), low, high) - propped : 0
+      if (Math.abs(more) < 0.003) return { skeleton, frame }
+      propped += more
+    }
   }
   return { step }
 }

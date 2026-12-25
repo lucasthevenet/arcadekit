@@ -67,6 +67,8 @@ const spot = (name: string) => options.get(name)!.split(",").map(Number) as unkn
 /** The moment `time` seconds after the one asked for. */
 function moment(time: number): SceneState & { readonly stand?: Stand } {
   const end = number("s", 100)
+  const props = list<PropState>("props")
+  const cones = props.filter(({ kind }) => kind === "cone").map(({ s }) => s)
   return {
     ...(options.has("eye") && { stand: { eye: spot("eye"), target: spot("target"), fov: number("fov", 0.7) } }),
     course: world.course,
@@ -74,7 +76,8 @@ function moment(time: number): SceneState & { readonly stand?: Stand } {
     player: rider("", end, time),
     rival: options.has("gap") ? rider("rival.", end + number("gap", 10), time) : null,
     cars: list<CarState>("cars").map(car => driven(car, time)),
-    props: list<PropState>("props"),
+    props,
+    works: cones.length > 0 ? Math.min(...cones) : null,
     pace: 1
   }
 }

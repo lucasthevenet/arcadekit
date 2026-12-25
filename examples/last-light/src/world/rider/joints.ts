@@ -31,9 +31,12 @@ export interface Hinge extends Link {
 }
 export type Joint = Ball | Hinge
 
-/** What the muscles of a joint want, and how much: newton metres for each radian it is off, and at most. */
+/**
+ * What the muscles of a joint want, and how much: newton metres for each radian it is off, and at most. A joint without
+ * a goal just stays as it is, as one does that only skin and cloth hold.
+ */
 export interface Wish {
-  readonly goal: Turn | number
+  readonly goal: Turn | number | null
   readonly force: number
   readonly most: number
 }
@@ -45,17 +48,17 @@ const closing = 1.6
 
 /** The joints of a body, in the order they are given. */
 export function joints(world: Bodies, list: readonly Joint[]) {
-  const { turn, carry, bend } = world
+  const { turn, pastTurn, carry, bend } = world
   const v = new Float64Array(12)
   const settled = list.map(joint => (joint.kind === "ball" ? undo(swing(joint.along, joint.middle)) : null))
   /** How far each joint has opened its limits: cone and twist, or straight and folded. */
   const open = new Float64Array(list.length * 2)
   const read = new Float64Array(2)
 
-  /** The turn of the second body as the first one sees it. */
-  function between(a: number, b: number): Turn {
+  /** The turn of the second body as the first one sees it, now or when this step began. */
+  function between(q: Float64Array, a: number, b: number): Turn {
     const [i, j] = [a * 4, b * 4]
-    return after([-turn[i]!, -turn[i + 1]!, -turn[i + 2]!, turn[i + 3]!], [turn[j]!, turn[j + 1]!, turn[j + 2]!, turn[j + 3]!])
+    return after([-q[i]!, -q[i + 1]!, -q[i + 2]!, q[i + 3]!], [q[j]!, q[j + 1]!, q[j + 2]!, q[j + 3]!])
   }
 
   /** The angle between the limb and the middle of its cone, whose axis is left in `v` at 6, and its twist. */
@@ -153,7 +156,7 @@ export function joints(world: Bodies, list: readonly Joint[]) {
         bend(a, b, v[0]! * sign, v[1]! * sign, v[2]! * sign, abs(off), soft, most * h * h)
         return
       }
-      const [x, y, z, w] = after(goal, undo(between(a, b)))
+      const [x, y, z, w] = after(goal ?? between(pastTurn, a, b), undo(between(turn, a, b)))
       const size = sqrt(x * x + y * y + z * z)
       if (size < 1e-6) return
       const sign = w < 0 ? -1 : 1
@@ -172,8 +175,8 @@ export function joints(world: Bodies, list: readonly Joint[]) {
   }
 
   /** Flesh slows every joint down. */
-  function calm(h: number) {
-    for (const { a, b, flesh } of list) world.damp(a, b, flesh * h)
+  function calm(h: number, tense: number) {
+    for (const { a, b, flesh } of list) world.damp(a, b, flesh * tense * h)
     for (let i = 0; i < list.length; i++) {
       const joint = list[i]!
       const [low, high] = joint.kind === "ball" ? [joint.cone, joint.twist] : [joint.low, joint.high]

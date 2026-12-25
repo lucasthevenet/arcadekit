@@ -1,7 +1,7 @@
 import { Input, Message, Scene, Session } from "arcadekit"
 import { Effect, Schema, type Stream } from "effect"
 import { force } from "../ride/contact.ts"
-import { Ride, type Crashed, type RideState } from "../ride/contract.ts"
+import { Ride, type Cause, type Crashed, type Face, type RideState } from "../ride/contract.ts"
 import { Skater } from "../ride/controls.ts"
 import { planOf } from "../ride/plans.ts"
 import { RideLogic } from "../ride/ride.ts"
@@ -40,9 +40,14 @@ const Kind = Schema.Literals([
 ])
 export type Kind = typeof Kind.Type
 
-/** Why there is no picture: the browser has no WebGPU, it hides it from this address, or it found no graphics card. */
-const Trouble = Schema.Literals(["browser", "address", "device"])
+/**
+ * Why there is no picture: the browser has no WebGPU, it hides it from this address, it could not start the graphics
+ * card, or a file of the game did not arrive.
+ */
+const Trouble = Schema.Literals(["browser", "address", "device", "connection"])
 export type Trouble = typeof Trouble.Type
+/** Another try helps only where the browser has WebGPU to offer. */
+export const hopeless = (trouble: Trouble | null) => trouble === "browser" || trouble === "address"
 
 const state = Schema.Struct({
   screen: Schema.Literals(["start", "ride", "pause", "end"]),
@@ -111,10 +116,21 @@ export const Game = Scene.local({
   shares: ({ model }) => model
 })
 
+/** A sound with a moment of its own. What goes on during a ride, a fall too, is heard from the state of the ride. */
 export type Cue =
   | "move" | "choose" | "back"
-  | "start" | "warning" | "bump" | "crash" | "finish" | "lost"
+  | "start" | "warning" | "bump" | "dent" | "finish" | "lost"
   | "pass" | "horn" | "points" | "overtake"
+
+/** Each cue uses what makes sense for it. */
+export interface CueOptions {
+  /** Where it happened: -1 left, 0 middle, 1 right. */
+  readonly side?: number
+  /** How hard it was, 0 to 1. */
+  readonly force?: number
+  /** The place in a row of points, from 1. Every step sounds higher. */
+  readonly chain?: number
+}
 
 export interface Services {
   readonly road: CourseId
@@ -125,17 +141,15 @@ export interface Services {
   readonly away: Stream.Stream<Away>
   readonly mute: (muted: boolean) => Effect.Effect<void>
   readonly rest: (resting: boolean) => Effect.Effect<void>
-  readonly play: (
-    cue: Cue,
-    options?: { readonly side?: number; readonly force?: number; readonly chain?: number }
-  ) => Effect.Effect<void>
+  readonly play: (cue: Cue, options?: CueOptions) => Effect.Effect<void>
 }
 
-/** Ticks it takes to fade to white, and ticks a fall and a finished demo stay in the picture before that. */
+/** Ticks it takes to fade to white. */
 export const fade = 10
 /** Somebody who leafs through the roads should not set off a load with every step, so a road is asked for this late. */
 export const patience = 20
-const watched = { fall: 160, demo: 240 }
+/** Ticks a fall and a finished demo stay in the picture before it fades. */
+const shown = { fall: 160, demo: 240 }
 /** A press this soon after a fall or the line was still meant for the ride. */
 const reflex = 24
 /** These lines matter more than points, so no other line takes their place. */
@@ -197,11 +211,16 @@ function say(model: GameState, id: number, kind: Kind, points = 0): GameState {
   return { ...model, notice: { id, kind, points, left: firm.has(kind) ? 120 : 80 } }
 }
 
-/** What to call a fall. The rules know why the wheels let go or which part of a car he met, and the player should hear it. */
-function fall({ cause, advice, met }: Crashed): Kind {
-  if (cause === "car") return met?.face ?? "front"
-  if (cause !== "edge") return cause
-  return advice === "fast" ? "wide" : advice === "cut" ? "cut" : "edge"
+/** What threw a rider: a part of a car, or something else. */
+export type Reason = Face | Exclude<Cause, "car">
+export const reasonOf = ({ cause, met }: { readonly cause: Cause; readonly met?: { readonly face: Face } }): Reason =>
+  cause === "car" ? (met?.face ?? "front") : cause
+
+/** What to call a fall. At the edge of the road the rules also know why the wheels got there. */
+function fall(crash: Crashed): Kind {
+  const reason = reasonOf(crash)
+  if (reason !== "edge") return reason
+  return crash.advice === "fast" ? "wide" : crash.advice === "cut" ? "cut" : "edge"
 }
 
 // Local effects see confirmed commits. The picture, the sound and the saved times stay outside the rules of the ride.
@@ -252,11 +271,11 @@ export function gameLogic(services: Services) {
         const { screen, road, ready, trouble, next, result } = $.model
         switch (screen) {
           case "start":
-            if (trouble === "browser" || trouble === "address") return $
+            if (hopeless(trouble)) return $
             if (road !== ready) return $.evolve({ eager: true, trouble: null }).run(services.play("choose"))
             return $.set(turn($.model, "ride")).run(services.play("choose"))
           case "ride":
-            return next > fade && next < fade + watched.fall - reflex ? $.set(turn($.model, "ride")) : $
+            return next > fade && next < fade + shown.fall - reflex ? $.set(turn($.model, "ride")) : $
           case "pause":
             return $.evolve({ screen: "ride" }).run(services.rest(false))
           case "end": {
@@ -283,13 +302,13 @@ export function gameLogic(services: Services) {
         if (screen === "pause") return $.evolve({ screen: "ride" }).run(services.rest(false))
         if (screen === "end") return $.set(turn($.model, "start")).run(services.play("back"))
         // The white between two rides is too short to stop in.
-        const open = screen === "ride" && (next === 0 || next > fade)
-        return open ? $.evolve({ screen: "pause" }).run(services.rest(true)).run(services.play("back")) : $
+        const stops = screen === "ride" && (next === 0 || next > fade)
+        return stops ? $.evolve({ screen: "pause" }).run(services.rest(true)).run(services.play("back")) : $
       },
       Away: $ => ($.model.screen === "ride" ? $.evolve({ screen: "pause" }).run(services.rest(true)) : $),
       Leave: $ => {
         const { screen } = $.model
-        if (screen !== "ride" && screen !== "pause" && screen !== "end") return $
+        if (screen === "start") return $
         const left = $.set(turn($.model, "start")).run(services.play("back"))
         return screen === "pause" ? left.run(services.rest(false)) : left
       },
@@ -319,16 +338,18 @@ export function gameLogic(services: Services) {
           $.set(say($.model, $.tick, what, points)).run(cue($.model, "points", { chain: $.get(Ride)?.chain ?? 1 })),
         Warned: $ => $.set(say($.model, $.tick, "bend")).run(cue($.model, "warning")),
         Advised: ($, { what }) => $.set(say($.model, $.tick, what)),
-        Bumped: ($, { force: hard }) => $.run(cue($.model, "bump", { force: Math.min(1, hard / force.fall) })),
+        Bumped: ($, { force: hard, by }) => {
+          // He is pushed away from whoever gave it.
+          const side = -0.6 * ($.get(Ride)?.player.pushed ?? 0)
+          return $.run(cue($.model, by ? "dent" : "bump", { side, force: Math.min(1, hard / force.fall) }))
+        },
         Crashed: ($, crash) =>
           // A new ride may be on its way already.
-          $.set({ ...say($.model, $.tick, fall(crash)), next: $.model.next || fade + watched.fall }).run(
-            cue($.model, "crash")
-          ),
+          $.set({ ...say($.model, $.tick, fall(crash)), next: $.model.next || fade + shown.fall }),
         Finished: ($, { time, points, won, margin, topSpeed, closest }) => {
           const { model } = $
           if (model.next > 0) return $
-          if (model.screen !== "ride") return $.evolve({ next: watched.demo })
+          if (model.screen !== "ride") return $.evolve({ next: shown.demo })
           const best = model.records[model.road]
           const record = best === undefined || time < best.time
           const records = {

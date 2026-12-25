@@ -1,4 +1,4 @@
-import { clamp, halfWidth, mix, smooth, type Road } from "../road/road.ts"
+import { clamp, halfWidth, leanOf, mix, smooth, type Road } from "../road/road.ts"
 import type { Cause, Rider } from "./contract.ts"
 
 /** What a skater wants. People and the autopilot ask in the same words. */
@@ -101,9 +101,11 @@ export function skate(road: Road, r: Rider, hands: Hands, dt: number, help = 0):
   const scrub = slide * (1.1 + 0.24 * r.v) + 0.1 * Math.max(0, Math.abs(carve) - 5) + 1.2 * r.sway
   const v = Math.max(slowest, r.v + (gravity * road.grade(r.s) - air - scrub) * dt)
 
+  const lean = r.lean + (leanOf(carve, slide) - r.lean) * 4.5 * dt
+
   // The inside of a bend is shorter.
   const s = r.s + (v * dt) / Math.max(0.6, 1 - curvature * r.u)
-  const next = { ...pose, s, u: r.u + vu * dt, v, vu, carve, sway: Math.max(0, r.sway - dt / 1.15) }
+  const next = { ...pose, s, u: r.u + vu * dt, v, vu, carve, lean, sway: Math.max(0, r.sway - dt / 1.15) }
   return { ...next, strain: strain(road, next, help) }
 }
 
@@ -117,30 +119,38 @@ function strain(road: Road, r: Rider, help: number) {
 /** After the line the board slows down evenly, so that it stands at `stop`. */
 export function coast(road: Road, r: Rider, stop: number, lane: number, dt: number): Rider {
   const room = stop - r.s
-  if (room < 0.05 || r.v < 0.05) return { ...r, v: 0, vu: 0, steer: 0, carve: 0, strain: 0, slide: 0, tuck: 0 }
+  if (room < 0.05 || r.v < 0.05) return { ...r, v: 0, vu: 0, steer: 0, carve: 0, lean: 0, strain: 0, slide: 0, tuck: 0 }
   const steer = steerFor(road, r, clamp(3 * (lane - r.u) - 3 * r.vu, -4, 4))
   const rolled = skate(road, r, { steer, tuck: 0, slide: false }, dt)
   const v = Math.max(0, r.v - ((r.v * r.v) / (2 * room)) * dt)
   return { ...rolled, v, s: r.s + v * dt, u: r.u + rolled.vu * dt, vu: clamp(rolled.vu, -0.3 * v, 0.3 * v) }
 }
 
-export const fall = (r: Rider, cause: Cause): Rider => ({ ...r, fallen: { ticks: 0, cause } })
+export const fall = (r: Rider, cause: Cause, how: Omit<NonNullable<Rider["fallen"]>, "ticks" | "cause"> = {}): Rider =>
+  ({ ...r, fallen: { ticks: 0, cause, ...how } })
 
 /** What a body loses of its speed while it slides, in m/s². */
 const scrape = 11
-/** A car takes a rider's speed away only after this many ticks: a slow screen needs them to see how fast he came. */
+/** What stops a rider takes his speed away only after this many ticks: a slow screen needs them to see how fast he came. */
 export const seen = 3
+/** Metres a second along the road. A car that came the other way takes a fallen rider back with it. */
+export function drift({ v, fallen }: Rider) {
+  if (fallen?.left === undefined || fallen.ticks < seen) return v
+  const { left } = fallen
+  return fallen.ticks === seen ? left : v * (left < 0 ? -1 : 1)
+}
 /** Where a fallen rider will lie if nothing else happens to him. */
 export function restOf(r: Rider) {
-  const { ticks, met } = r.fallen ?? { ticks: 0 }
-  return r.s + (met && ticks <= seen ? met.left : r.v) ** 2 / (2 * scrape)
+  const along = r.fallen?.left !== undefined && r.fallen.ticks < seen ? r.fallen.left : drift(r)
+  return r.s + (along * Math.abs(along)) / (2 * scrape)
 }
 
 /** The rules only keep track of where a fallen rider ends up. The picture works out how the body gets there. */
 export function tumble(r: Rider, dt: number): Rider {
   if (!r.fallen) return r
-  const { ticks, met } = r.fallen
-  const v = Math.max(0, (ticks === seen && met ? met.left : r.v) - scrape * dt)
+  const along = drift(r)
+  const v = Math.max(0, Math.abs(along) - scrape * dt)
   const vu = r.vu * Math.max(0, 1 - 2.2 * dt)
-  return { ...r, v, vu, s: r.s + v * dt, u: r.u + vu * dt, fallen: { ...r.fallen, ticks: ticks + 1 } }
+  const fallen = { ...r.fallen, ticks: r.fallen.ticks + 1 }
+  return { ...r, v, vu, s: r.s + Math.sign(along) * v * dt, u: r.u + vu * dt, fallen }
 }

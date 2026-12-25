@@ -20,8 +20,6 @@ export interface Picture {
   readonly lens: Lens
   /** Where the player's board meets the road. */
   readonly player: Vec
-  /** The middle of the player's body from the moment it falls. */
-  readonly fallen: Vec | null
   /** Whether a ball touches the camera's picture, or the box a sun map covers. */
   readonly sees: (x: number, y: number, z: number, radius: number) => boolean
   readonly casts: (map: SunMap, x: number, y: number, z: number, radius: number) => boolean

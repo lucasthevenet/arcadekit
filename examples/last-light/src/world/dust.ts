@@ -6,6 +6,7 @@ import { add, scale, type Vec } from "./mesh.ts"
 import { random } from "./noise.ts"
 import { behind } from "./post.ts"
 import { axle, track } from "./rider/bones.ts"
+import type { Falling, Riders } from "./riders.ts"
 import type { RiderState } from "./scene.ts"
 import airCode from "./shaders/air.wgsl?raw"
 import commonCode from "./shaders/common.wgsl?raw"
@@ -35,14 +36,13 @@ interface Memory {
   traces: (Trace | null)[]
   owed: { smoke: number; earth: number; grit: number; fall: number }
   slots: number[]
-  /** Where the falling body was, or null while riding. */
-  body: Vec | null
+  fell: boolean
 }
 const fresh = (): Memory => ({
   traces: [null, null, null, null],
   owed: { smoke: 0, earth: 0, grit: 0, fall: 0 },
   slots: [-1, -1, -1, -1],
-  body: null
+  fell: false
 })
 /** A puff that leaves `at`, `age` seconds before this picture. It grows from the first size to the second. */
 interface Puff {
@@ -56,7 +56,7 @@ interface Puff {
 }
 
 /** What a ride leaves behind: skid marks, smoke from the wheels, dust and grit. Nothing here touches the rules. */
-export async function dust(base: Base, course: Course, color: Vec): Promise<Layer> {
+export async function dust(base: Base, course: Course, color: Vec, riders: Riders): Promise<Layer> {
   const { kit } = base
   const { device } = kit
   const { road, profile } = course
@@ -71,7 +71,8 @@ export async function dust(base: Base, course: Course, color: Vec): Promise<Laye
   const wane = over("zero", "one-minus-src-alpha")
   /**
    * `adds` leaves the picture behind as bright as it was. `flies` is what moves on its own, and not with the road.
-   * Alpha keeps how far the past can be trusted at a pixel.
+   * Alpha keeps how far the past can be trusted at a pixel. How much of the motion may blur belongs to what is behind,
+   * because by that a rider is told from all else.
    */
   const sprite = (vertex: string, fragment: string, adds: boolean, flies: boolean, buffers = [instance]) =>
     device.createRenderPipelineAsync({
@@ -86,7 +87,7 @@ export async function dust(base: Base, course: Course, color: Vec): Promise<Laye
           {
             format: colorFormat,
             blend: { color: over("one", "one-minus-src-alpha"), alpha: wane },
-            writeMask: flies ? GPUColorWrite.ALL : 0
+            writeMask: flies ? GPUColorWrite.ALL & ~GPUColorWrite.BLUE : 0
           }
         ]
       },
@@ -142,8 +143,7 @@ export async function dust(base: Base, course: Course, color: Vec): Promise<Laye
     ends.puffs = Math.max(ends.puffs, clock + life)
   }
 
-  /** `body` is where a rider lies who has fallen, if the picture knows better than the rules. */
-  function leave(memory: Memory, rider: RiderState, body: Vec | null, dt: number) {
+  function leave(memory: Memory, rider: RiderState, fallen: Falling | null, dt: number) {
     const { s, u, v, slide, side } = rider
     const { heading, grade } = road.at(s)
     const ahead: Vec = [Math.sin(heading), -grade, -Math.cos(heading)]
@@ -151,7 +151,7 @@ export async function dust(base: Base, course: Course, color: Vec): Promise<Laye
     /** The speed of what a rider throws up: a share of the ride's own, some of it to either side, some upwards. */
     const thrown = (share: number, aside: number, rise: number) =>
       add(add(scale(ahead, v * share), scale(right, either(aside))), [0, rise, 0])
-    const riding = rider.fallen === null
+    const riding = fallen === null
     const rubbing = riding ? smooth(0.2, 0.55, slide) * smooth(2, 7, v) : 0
     const across = slide * side * acrossRoad
     const [c, k] = [Math.cos(across), Math.sin(across)]
@@ -218,18 +218,15 @@ export async function dust(base: Base, course: Course, color: Vec): Promise<Laye
       puff({ at, speed: scale(ahead, v * 0.35), life: between(0.3, 0.6), sizes, opacity: 0.22, age })
     }
     // A fall throws up a cloud where the body hits, and a trail as long as it slides.
-    if (riding) memory.body = null
-    else {
-      const at = body ?? onRoad(s, u, 0.3)
-      const last = memory.body
-      const way = last ? scale(add(at, scale(last, -1)), 1 / dt) : scale(ahead, v)
+    if (fallen) {
+      const { at, speed: way } = fallen
       const speed = Math.min(25, Math.hypot(...way))
       const beside = (at[0] - road.at(s).x) * right[0] + (at[2] - road.at(s).z) * right[2]
       const earth = Math.abs(beside) > halfWidth
       const cloud = earth
         ? { size: 1.1, life: 1.9, thinnest: 0.4, thickest: 0.8 }
         : { size: 0.75, life: 1.2, thinnest: 0.2, thickest: 0.42 }
-      const burst = last ? 0 : 14
+      const burst = memory.fell ? 0 : 14
       for (const age of [...Array<number>(burst).fill(0), ...due("fall", 55 * smooth(1.5, 9, speed))]) {
         // It rises behind the body and spreads low and to the sides, or it would hide the body from the camera.
         const lag = age + 0.7 / Math.max(speed, 1)
@@ -240,12 +237,12 @@ export async function dust(base: Base, course: Course, color: Vec): Promise<Laye
         const opacity = between(cloud.thinnest, cloud.thickest)
         puff({ at: from, speed: drift, life, sizes, opacity, earth, age })
       }
-      memory.body = at
     }
+    memory.fell = !riding
   }
 
   return {
-    prepare({ state, fallen, time, dt, cut }: Picture) {
+    prepare({ state, time, dt, cut }: Picture) {
       clock = time
       if (cut) {
         for (const one of Object.values(rings)) one.empty()
@@ -254,8 +251,9 @@ export async function dust(base: Base, course: Course, color: Vec): Promise<Laye
         next = random(11)
       }
       if (dt <= 0) return
-      leave(memories.player, state.player, fallen, dt)
-      if (state.rival) leave(memories.rival, state.rival, null, dt)
+      const { player, rival } = riders.now().fallen
+      leave(memories.player, state.player, player, dt)
+      if (state.rival) leave(memories.rival, state.rival, rival, dt)
     },
     clear(pass) {
       const draw = (pipeline: GPURenderPipeline, count: number, buffer?: GPUBuffer) => {

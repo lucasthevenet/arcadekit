@@ -3,14 +3,15 @@ import type { Fallen } from "./camera.ts"
 import type { Base, Layer } from "./layer.ts"
 import { pull, spring } from "./math.ts"
 import { add, cross, scale, sub, unit, type Vec } from "./mesh.ts"
-import { bars as limbs } from "./rider/bars.ts"
+import { bars as measure, limbs } from "./rider/bars.ts"
+import { laid, type Beside } from "./rider/beside.ts"
 import { boneIndex, bones, deckHeight, rest } from "./rider/bones.ts"
 import { draper } from "./rider/drape.ts"
 import { mover, stand, styles, type Moment, type Mover, type Style } from "./rider/motion.ts"
 import { open, type Outfit } from "./rider/outfit.ts"
 import { sides, type Skeleton } from "./rider/pose.ts"
 import file from "./rider/rider.bin?url"
-import { solidsOf, standing as posted, type Solid } from "./rider/solids.ts"
+import { solidsOf, type Solid } from "./rider/solids.ts"
 import { tumble, type Tumble } from "./rider/tumble.ts"
 import { turned } from "./rider/turn.ts"
 import type { CarState, RiderState, SceneState } from "./scene.ts"
@@ -18,16 +19,34 @@ import code from "./shaders/rider.wgsl?raw"
 import skinCode from "./shaders/rider-skin.wgsl?raw"
 import type { Site } from "./themes.ts"
 
+/** A body that has fallen, and how fast it moves in metres a second. */
+export interface Falling extends Fallen {
+  readonly speed: Vec
+  /** The seconds since his trunk first came down on the land, or null as long as it has not. */
+  readonly down: number | null
+}
+/** Where both bodies are in the present picture. */
+export interface Placed {
+  /** 32 capsules of 8 floats: from, radius, to, unused. The player's 16 come first. */
+  readonly bars: Float32Array
+  /** The middle of the box the body map covers. */
+  readonly center: Vec
+  readonly fallen: { readonly player: Falling | null; readonly rival: Falling | null }
+}
 export interface Riders {
   readonly layer: Layer
-  /** Move both bodies on, before the camera looks at them. */
-  readonly update: (state: SceneState, dt: number, cut: boolean) => {
-    /** 32 capsules of 8 floats: from, radius, to, unused. The player's 16 come first. */
-    readonly bars: Float32Array
-    /** The middle of the box the body map covers. */
-    readonly center: Vec
-    readonly fallen: Fallen | null
-  }
+  /** Move both bodies on, before the camera and the other layers look at them. */
+  readonly update: (state: SceneState, dt: number, cut: boolean) => void
+  readonly now: () => Placed
+}
+
+/** What a rider has around him. */
+interface Around {
+  readonly cars: readonly CarState[]
+  readonly other: RiderState | null
+  /** What lies, stands or drives near some places in this picture, and the same in the last one. */
+  readonly near: Beside
+  readonly past: Beside
 }
 
 interface Look extends Style {
@@ -73,16 +92,22 @@ const firm = new Set<number>([
     .map(name => boneIndex[`${name}${side}`]))
 ])
 
+/** A file of the game did not arrive in one piece. That is no fault of the graphics card, and asking again may help. */
+export class Missing extends Error {}
+
 async function fetched() {
-  const answer = await fetch(file)
-  if (!answer.ok) throw new Error(`The riders did not load: ${answer.status}`)
+  // A server may take the question and never answer it.
+  const answer = await fetch(file, { signal: AbortSignal.timeout(30_000) })
+  if (!answer.ok) throw new Error(`The server answered ${answer.status}`)
   return open(await answer.arrayBuffer())
 }
 let kept: Promise<Outfit> | undefined
 /** Every course and every new device wears the same data, so one download is enough. It gets a second chance. */
 function load() {
-  kept ??= fetched().catch(fetched)
-  kept.catch(() => { kept = undefined })
+  kept ??= fetched().catch(fetched).catch(cause => {
+    kept = undefined
+    throw new Missing("The riders did not load", { cause })
+  })
   return kept
 }
 
@@ -165,10 +190,8 @@ function trail() {
   }
 }
 
-/** The two skaters: their bodies, clothes and boards. */
-export async function riders(base: Base, site: Site): Promise<Riders> {
-  const { course, ground } = site
-  const beside = posted(site)
+/** The two skaters: their bodies, clothes and boards. `beside` gives what they can fall against. */
+export async function riders(base: Base, { course, ground }: Site, beside: Beside): Promise<Riders> {
   const { kit } = base
   const { device } = kit
   const moving = kit.layout("rider skin", ["uniform", "read", "read", "read", "read", "write"], true)
@@ -239,10 +262,9 @@ export async function riders(base: Base, site: Site): Promise<Riders> {
     let lag: Vec = [0, 0, 0]
     let shares = new Float32Array()
     let run = 0
-    let past: readonly CarState[] = []
 
-    function standing(rider: RiderState, dt: number, cut: boolean) {
-      const moment = mind.step(rider, dt, cut)
+    function standing(rider: RiderState, dt: number, cut: boolean, around: Around) {
+      const moment = mind.step(rider, dt, cut, around.cars, around.other)
       return { moment, bones: stand(moment) }
     }
     const falling = (body: Tumble, dt: number, solids: readonly Solid[]) => {
@@ -251,27 +273,32 @@ export async function riders(base: Base, site: Site): Promise<Riders> {
     }
 
     return {
-      update(rider: RiderState, dt: number, cut: boolean, cars: readonly CarState[]) {
+      update(rider: RiderState, dt: number, cut: boolean, around: Around) {
+        const { near, past } = around
         const first = cut || now === undefined
         before = first ? undefined : now?.moment.frame.at
         if (first || rider.fallen === null) fall = undefined
         const last = first ? undefined : now
-        const solids = rider.fallen === null ? [] : solidsOf(course.road, cars, beside)
         const falls = rider.fallen !== null && !fall
         if (falls) {
-          const start = last ?? standing(rider, 0, true)
-          // The fall begins in the picture before, and so do the cars around it.
-          fall = tumble(ground, start.bones, start.moment.frame, rider, last ? solidsOf(course.road, past, beside) : solids)
+          const start = last ?? standing(rider, 0, true, around)
+          // The fall begins in the picture before, and so does all that moves around it.
+          fall = tumble(ground, start.bones, start.moment.frame, rider, (last ? past : near)(start.bones.places[0]!))
         }
-        past = cars
-        now = fall ? falling(fall, dt, solids) : standing(rider, dt, first)
+        // A board often comes to rest far away from its rider.
+        now = fall ? falling(fall, dt, near(fall.middle(), fall.board())) : standing(rider, dt, first, around)
         const { skeleton, frame } = now.moment
         air = fall ? scale(fall.speed(), -1) : turned(frame.turn, [0, 0, rider.v])
         run += Math.min(56, Math.hypot(...air) * 4) * dt
         lag = turned(frame.turn, late(skeleton.places[boneIndex.chest]!, dt, first || falls))
         shares = drape.step(skeleton.turns, dt, first)
-        return { skeleton: now.bones, fallen: fall ? { at: fall.middle(), way: fall.way } : null }
+        return {
+          skeleton: now.bones,
+          fallen: fall ? { at: fall.middle(), way: fall.way, speed: fall.speed(), down: fall.down() } : null
+        }
       },
+      /** How far it moves in `dt` seconds if nothing gets in its way. */
+      ahead: (dt: number) => scale(air, -dt),
       hide() {
         now = undefined
         shown = false
@@ -339,7 +366,11 @@ export async function riders(base: Base, site: Site): Promise<Riders> {
 
   const people = [person(player), person(rival)] as const
   const bars = new Float32Array(32 * 8)
+  let placed: Placed = { bars, center: [0, 0, 0], fallen: { player: null, rival: null } }
+  /** What was around both of them in the last picture. */
+  let past: Beside = () => []
   return {
+    now: () => placed,
     layer: {
       prepare({ lens, state, sees, casts, player: at }) {
         const near = (p: Vec) => Math.hypot(...sub(p, lens.eye))
@@ -365,13 +396,30 @@ export async function riders(base: Base, site: Site): Promise<Riders> {
     update(state, time, cut) {
       // A tab that comes back into view brings all the time it was away.
       const dt = Math.min(time, 0.35)
-      bars.fill(0)
-      const { skeleton, fallen } = people[0].update(state.player, dt, cut, state.cars)
-      limbs(skeleton, bars, 0)
-      if (state.rival) limbs(people[1].update(state.rival, dt, cut, state.cars).skeleton, bars, 16)
-      else people[1].hide()
-      const pelvis = skeleton.places[0]!
-      return { bars, center: [pelvis[0], pelvis[1] + 0.05, pelvis[2]], fallen }
+      const { player, rival, cars } = state
+      const among = (others: readonly Solid[]): Beside => (...places) =>
+        solidsOf(course.road, cars, [...beside(...places), ...laid(course, state), ...others])
+      const move = (i: 0 | 1, rider: RiderState, others: readonly Solid[]) => {
+        const now = people[i].update(rider, dt, cut, { cars, other: i ? player : rival, near: among(others), past })
+        measure(now.skeleton, bars, i * 16)
+        return now
+      }
+      // The rival moves first as long as he rides. After that the player finds him where he should be by now.
+      const rides = rival && rival.fallen === null ? move(1, rival, []) : null
+      const theirs = rides ? limbs(bars, 16) : rival && !cut ? limbs(bars, 16, people[1].ahead(dt)) : []
+      const own = move(0, player, theirs)
+      const other = rides ?? (rival && move(1, rival, limbs(bars, 0)))
+      if (!other) {
+        people[1].hide()
+        bars.fill(0, 16 * 8)
+      }
+      past = among([...limbs(bars, 0), ...limbs(bars, 16)])
+      const pelvis = own.skeleton.places[0]!
+      placed = {
+        bars,
+        center: [pelvis[0], pelvis[1] + 0.05, pelvis[2]],
+        fallen: { player: own.fallen, rival: other?.fallen ?? null }
+      }
     }
   }
 }

@@ -20,8 +20,8 @@ export interface Fall {
   readonly tuck?: number
   readonly slide?: number
   readonly side?: number
-  /** What stands or drives near him, `time` seconds after the fall began. */
-  readonly solids?: (time: number) => readonly Solid[]
+  /** What stands or drives near him and his board, `time` seconds after the fall began. */
+  readonly solids?: (time: number, ...places: readonly Vec[]) => readonly Solid[]
 }
 
 const degree = 180 / Math.PI
@@ -84,7 +84,7 @@ export function strained(s: Skeleton) {
 }
 
 /** How deep a point with a radius lies in the land. */
-function sunk(ground: Ground, [x, y, z]: Vec, radius: number) {
+export function sunk(ground: Ground, [x, y, z]: Vec, radius: number) {
   const e = 0.1
   const h = ground.height(x, z)
   const dx = (ground.height(x + e, z) - ground.height(x - e, z)) / (2 * e)
@@ -94,6 +94,7 @@ function sunk(ground: Ground, [x, y, z]: Vec, radius: number) {
 
 /** How deep a ball lies in a solid, or something below 0 when it does not touch it. */
 function pressed(solid: Solid, p: Vec, radius: number) {
+  if (solid.kind === "lump") return radius - solid.far(...p, new Float64Array(3), 0)
   if (solid.kind === "capsule") {
     const line = sub(solid.to, solid.from)
     const t = Math.min(1, Math.max(0, dot(sub(p, solid.from), line) / (dot(line, line) || 1)))
@@ -123,7 +124,7 @@ const filling: readonly (readonly [Bone, Vec, Vec, number])[] = [
     ]
   })
 ]
-const balls = (s: Skeleton) =>
+export const balls = (s: Skeleton) =>
   filling.flatMap(([bone, from, to, radius]) => [0, 0.25, 0.5, 0.75, 1].map(t =>
     ({ bone, radius, p: carried(s, bone, add(from, scale(sub(to, from), t))) })))
 
@@ -154,6 +155,8 @@ export interface Report {
   /** Metres from where he fell to where he lies, along the ground, and the seconds until he did. */
   readonly way: number
   readonly rested: number
+  /** The seconds until the body says that its trunk has come down on the land. */
+  readonly landed: number
   readonly end: Vec
   readonly last: Skeleton
   /** The widest open joint, in metres. */
@@ -203,7 +206,7 @@ export function watch(
   }
   const start = stand(moment)
   const shortly = stand(before)
-  const body = tumble(ground, start, moment.frame, { ...ride(0), fallen: 0, cause }, solids(0))
+  const body = tumble(ground, start, moment.frame, { ...ride(0), fallen: 0, cause }, solids(0, start.places[0]!))
   const from = body.middle()
 
   const worst = { trunk: [0, ""], limb: [0, ""], strained: [0, ""], sunk: [-9, ""], pressed: [-9, ""] } as
@@ -213,12 +216,15 @@ export function watch(
   }
   let [gap, turns, tremble, rested, sound] = [0, 0, 0, 0, true]
   let jump: readonly [number, number] = [0, 0]
+  let landed = Infinity
   let old = start
   const count = Math.round(seconds * fps)
   for (let i = 1; i <= count; i++) {
     const time = i / fps
-    const now = stand(body.step(1 / fps, solids(time)))
+    const solid = solids(time, body.middle(), body.board())
+    const now = stand(body.step(1 / fps, solid))
     see?.(now, time)
+    if (landed === Infinity) landed = time - (body.down() ?? -Infinity)
     sound &&= now.places.every(p => p.every(Number.isFinite)) && now.turns.every(q => q.every(Number.isFinite))
     for (const name of flesh) {
       const speed = angle(turn(old, name), turn(now, name)) * fps
@@ -250,7 +256,7 @@ export function watch(
       for (const { p, radius, bone } of balls(now)) note("sunk", sunk(ground, p, radius), `${bone}@${time.toFixed(2)}`)
       // A hand held low may reach under a car when it comes, and takes a moment to get out.
       if (time > 0.5) {
-        const [deep, bone] = deepest(now, solids(time))
+        const [deep, bone] = deepest(now, solid)
         note("pressed", deep, `${bone}@${time.toFixed(2)}`)
       }
     }
@@ -260,7 +266,7 @@ export function watch(
   const low = balls(old).map(({ p, radius }) => -sunk(ground, p, radius))
   return {
     way: Math.hypot(end[0] - from[0], end[2] - from[2]),
-    rested, end, last: old, gap, turns, tremble, jump, sound,
+    rested, landed, end, last: old, gap, turns, tremble, jump, sound,
     height: end[1] - ground.height(end[0], end[2]),
     hover: Math.min(...low),
     ...worst

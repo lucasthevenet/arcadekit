@@ -2,11 +2,11 @@ import type { Course } from "../road/courses.ts"
 import { place, smooth } from "../road/road.ts"
 import type { Base, Layer, Picture } from "./layer.ts"
 import { stone } from "./loose/stone.ts"
-import { barrier, boards, cone, sign, worksAt } from "./loose/works.ts"
+import { barrier, boardAt, cone, sign } from "./loose/works.ts"
 import { ease } from "./math.ts"
 import { add, cross, scale, type Vec } from "./mesh.ts"
 import type { PropState } from "./scene.ts"
-import { moving, upright, type Copy, type SolidPipelines } from "./solid.ts"
+import { moving, type Copy, type SolidPipelines } from "./solid.ts"
 
 type Placed = Copy & { readonly id: number }
 const shapes = 4
@@ -76,29 +76,16 @@ export async function loose(base: Base, course: Course, solid: SolidPipelines): 
     return { id, at: place(road, s, u, y - 0.035 * down), x, y: yy, z }
   }
 
-  // The first cone tells where the works begin. It may be knocked over later, but the board stays.
-  let ride: string | undefined
-  let site: { readonly sign: Placed; readonly barrier: Placed } | undefined
-  function warn({ state }: Picture) {
-    if (state.ride === ride) return
-    ride = state.ride
-    const first = worksAt(state.props)
-    const beside = (first: number, board: "sign" | "barrier", skew: number): Placed => {
-      const [s, u] = [first + boards[board].s, boards[board].u]
-      return { ...upright(place(road, s, u, course.profile(s, u)), road.at(s).heading + skew), id: 0 }
-    }
-    site = first === undefined ? undefined : { sign: beside(first, "sign", -0.12), barrier: beside(first, "barrier", 0.1) }
-  }
-
   return {
     prepare: picture => {
-      const { props } = picture.state
-      warn(picture)
+      const { props, works } = picture.state
+      const board = (name: "sign" | "barrier"): readonly Placed[] =>
+        works === null ? [] : [{ ...boardAt(course, works, name), id: 0 }]
       const rocks = props.filter(p => p.kind === "stone")
       stones.forEach((shape, i) => shape.place(picture, rocks.filter(p => p.id % shapes === i).map(p => fallen(p, picture))))
       cones.place(picture, props.filter(p => p.kind === "cone").map(standing))
-      signs.place(picture, site ? [site.sign] : [])
-      barriers.place(picture, site ? [site.barrier] : [])
+      signs.place(picture, board("sign"))
+      barriers.place(picture, board("barrier"))
     },
     cast: (pass, map) => {
       for (const { layer } of parts) layer.cast!(pass, map)

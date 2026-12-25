@@ -106,8 +106,8 @@ function scrub(random: Random) {
   return leveled(shaped(mixed, (_, i) => (0.35 + chatter[i]!) * (0.65 + 0.5 * waves[i]!)))
 }
 
-/** The voice of the same slide: four wheels that stick and slip near one pitch, each hoarse in its own way. */
-function squeal(random: Random) {
+/** Wheels that slide have a voice too: each of them sticks and slips near a pitch of its own, hoarse in its own way. */
+function squeal(random: Random, pitches: readonly number[]) {
   const seconds = 2.9
   const out = silence(seconds)
   const breath = around(hiss(seconds, random), "lowpass", 260)
@@ -116,7 +116,7 @@ function squeal(random: Random) {
     const a = (i / 1024) * 2 * Math.PI
     return Math.sin(a) + 0.5 * Math.sin(2 * a + 0.6) + 0.34 * Math.sin(3 * a + 1.9) + 0.16 * Math.sin(5 * a)
   })
-  for (const pitch of [742, 801, 838, 1190]) {
+  for (const pitch of pitches) {
     const [bend, voice] = [wander(seconds, 28, random), wander(seconds, 11, random)]
     const phase = silence(seconds)
     let turns = 0
@@ -132,6 +132,13 @@ function squeal(random: Random) {
     }
   }
   return leveled(out)
+}
+
+/** The locked tyres of a car: the same voice from bigger wheels, and the rubber that is torn off. */
+function skid(random: Random) {
+  const cry = squeal(random, [516, 547, 623, 911])
+  const torn = around(hiss(cry.length / sampleRate, random), "bandpass", 1300, 0.6)
+  return leveled(blend([1, cry], [0.4, leveled(torn)]))
 }
 
 /** Jeans, shirt and board on asphalt after a fall. */
@@ -209,10 +216,11 @@ export const loops = {
   wind: () => [wind(own(6), gusts()), wind(own(7), gusts())],
   cloth: () => [cloth(own(8))],
   scrub: () => [scrub(own(9))],
-  squeal: () => [squeal(own(10))],
+  squeal: () => [squeal(own(10), [742, 801, 838, 1190])],
   scrape: () => [scrape(own(11))],
   engine: () => [engine(own(12))],
   tyres: () => [tyres(own(13))],
+  skid: () => [skid(own(16))],
   gravel: () => [gravel(own(14))],
   needles: () => [needles(own(15))]
 } satisfies Record<string, () => readonly Wave[]>

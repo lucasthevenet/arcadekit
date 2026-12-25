@@ -1,16 +1,20 @@
 import { courses, type CourseId } from "../../road/courses.ts"
-import { smooth } from "../../road/road.ts"
+import { clamp, mix, smooth } from "../../road/road.ts"
 import type { Blow } from "./blows.ts"
 import type { Echo } from "./echoes.ts"
+import { knocks, type Span } from "./falls.ts"
 import {
+  beside,
   calm,
   follow,
+  mishap,
   passing,
   riding,
   rivalry,
   slowed,
   verge,
   walls,
+  type Fall,
   type PassingCar,
   type RideSound,
   type Setting
@@ -51,6 +55,10 @@ const rolling: ReadonlySet<Layer> = new Set(["wheels", "hum"])
 const axle = 0.35
 /** The highest frequency that is left of a ride in the background of a pause, in hertz. */
 const muffled = 520
+
+interface Fallen extends Span {
+  readonly force: number
+}
 
 /** A parameter that glides. Changes nobody would hear are not sent to the audio thread. */
 function glide(context: BaseAudioContext, param: AudioParam, start: number, seconds: number) {
@@ -99,21 +107,23 @@ export function makeGraph(context: BaseAudioContext, sounds: Sounds) {
   const dips = gain(1, floor)
   const bed = gain(1, dips)
 
-  // What is made on the road also goes to the echo of the place, and to the two walls beside it.
-  const [near, road] = [gain(1, dips), gain(1, bed)]
+  // What is made on the road also goes to the echo of the place, and to the two walls beside it. The knocks of a fall
+  // pass the limit by, which would take all their force.
+  const [near, road, struck] = [gain(1, dips), gain(1, bed), gain(0.66, veil)]
+  const made = [near, road, struck]
   const echo = gain(0, floor)
   const hall = new ConvolverNode(context)
   hall.connect(echo)
-  const beside = [-1, 1].map(side => {
+  const reflections = [-1, 1].map(side => {
     const panner = new StereoPannerNode(context, { pan: 0.75 * side })
     const level = gain(0, panner)
     const delay = new DelayNode(context, { maxDelayTime: 0.2, delayTime: 0.04 })
     panner.connect(dips)
     delay.connect(new BiquadFilterNode(context, { type: "lowpass", frequency: 3400 })).connect(level)
-    for (const from of [near, road]) from.connect(delay)
+    for (const from of made) from.connect(delay)
     return { delay: glide(context, delay.delayTime, 0.04, 0.12), level: glide(context, level.gain, 0, 0.1) }
   })
-  for (const from of [near, road]) from.connect(hall)
+  for (const from of made) from.connect(hall)
   let place: CourseId | undefined
 
   function loop(name: Loop, kind: BiquadFilterType, q: number, seconds: number, output: AudioNode, offset = 0) {
@@ -169,7 +179,8 @@ export function makeGraph(context: BaseAudioContext, sounds: Sounds) {
       pan,
       engine: loop("engine", "lowpass", 0.7, 0.04, panner, i * 0.61),
       tyres: loop("tyres", "lowpass", 0.5, 0.04, panner, i * 0.83),
-      wake: loop("wind", "lowpass", 0.5, 0.05, panner, i * 1.9)
+      wake: loop("wind", "lowpass", 0.5, 0.05, panner, i * 1.9),
+      skid: loop("skid", "lowpass", 0.5, 0.05, panner, i * 0.97)
     }
   })
   let cars: readonly (PassingCar | null)[] = garage.map(() => null)
@@ -190,6 +201,8 @@ export function makeGraph(context: BaseAudioContext, sounds: Sounds) {
   let [before, slid, deepest, bite] = [context.currentTime, 0, 0, 0]
   /** Where the front axle was in the last picture. */
   let rolled: number | undefined
+  /** The last moment that was heard of the player's fall and of the rival's, and how hard each began, 0 to 1. */
+  const fell: [mine: Fallen | null, his: Fallen | null] = [null, null]
   let looked = NaN
   let bird = context.currentTime + 2.5
 
@@ -231,24 +244,50 @@ export function makeGraph(context: BaseAudioContext, sounds: Sounds) {
     slid = state.slide
   }
 
+  /** Step back for a moment so that a single sound stands out. */
+  function dip(depth: number, seconds: number) {
+    const now = context.currentTime
+    dips.gain.cancelScheduledValues(now)
+    dips.gain.setTargetAtTime(1 - depth, now, 0.015)
+    dips.gain.setTargetAtTime(1, now + seconds, 0.25)
+  }
+
+  /** Somebody hits something, comes down and rolls on, `u` metres from the middle. A new ride cuts all of it short. */
+  function tumble(who: 0 | 1, fall: Fall | null, u: number, { gain, pan }: { readonly gain: number; readonly pan: number }) {
+    if (!fall) {
+      fell[who] = null
+      return
+    }
+    // Even a slow one is louder than the car he meets, or nobody would know what threw him.
+    const last = fell[who] ?? { seconds: -1, down: -1, force: clamp(fall.speed / 30, 0, 1) }
+    const { force } = last
+    if (who === 0 && !fell[who]) dip(mix(0.45, 0.65, force), 0.1)
+    for (const [, what, level, rate] of knocks(fall.reason, last, fall)) {
+      const pitch = rate * (1.1 - 0.16 * force) * (0.96 + 0.08 * Math.random())
+      const name = what !== "ground" ? what : beside(u) < 0.5 ? "road" : "soil"
+      strike(name, gain * level * mix(0.7, 1, force), pitch, pan, 0, struck)
+    }
+    fell[who] = { seconds: fall.seconds, down: fall.down, force }
+  }
+
   function traffic(state: RideSound | null) {
     cars = follow(cars, state?.cars ?? [])
     garage.forEach((voice, i) => {
       const car = cars[i]
       const heard = state && car && passing(state, car)
-      for (const part of ["engine", "tyres", "wake"] as const) voice[part](heard ? heard[part] : null)
+      for (const part of ["engine", "tyres", "wake", "skid"] as const) voice[part](heard ? heard[part] : null)
       if (heard) voice.pan(heard.pan)
     })
   }
 
   /** A wall throws back what is made in front of it, stronger the nearer and higher it is. */
   function reflect(course: CourseId, state: RideSound | null) {
-    if (!state) return beside.forEach(({ level }) => level(0))
+    if (!state) return reflections.forEach(({ level }) => level(0))
     if (Math.abs(state.s - looked) < 1.5) return
     looked = state.s
     walls(courses[course].profile, state).forEach(({ distance, height }, i) => {
-      beside[i]!.delay((2 * distance) / 343)
-      beside[i]!.level((0.75 * smooth(1.6, 8, height)) / (1 + (distance / 7) ** 2))
+      reflections[i]!.delay((2 * distance) / 343)
+      reflections[i]!.level((0.75 * smooth(1.6, 8, height)) / (1 + (distance / 7) ** 2))
     })
   }
 
@@ -282,6 +321,9 @@ export function makeGraph(context: BaseAudioContext, sounds: Sounds) {
       if (state) {
         edges(state, seconds)
         ticks(state)
+        const { fallen, rival: remy, u } = state
+        tumble(0, fallen, u, { gain: 1, pan: 0.4 * (fallen?.side ?? 0) })
+        if (remy) tumble(1, remy.fallen, u + remy.side, mishap(remy))
       } else rolled = undefined
       const set = state && riding(state, { bite, time: now }, wind)
       for (const name of ridden) own[name](set && set[name])
@@ -297,13 +339,7 @@ export function makeGraph(context: BaseAudioContext, sounds: Sounds) {
       const close = Math.max(0, ...cars.map(car => (car ? 1 / (1 + (car.gap / 9) ** 2) : 0)))
       crowd(1 - 0.5 * Math.max(close, state ? state.slide * Math.min(1, state.v / 24) : 0))
     },
-    /** Step back for a moment so that a single sound stands out. */
-    dip(depth: number, seconds: number) {
-      const now = context.currentTime
-      dips.gain.cancelScheduledValues(now)
-      dips.gain.setTargetAtTime(1 - depth, now, 0.015)
-      dips.gain.setTargetAtTime(1, now + seconds, 0.25)
-    },
+    dip,
     mute: (muted: boolean) => volume.gain.setTargetAtTime(muted ? 0 : 1, context.currentTime, 0.02),
     /** Behind the menu of a pause the place goes on, as if through a door. */
     pause(paused: boolean) {

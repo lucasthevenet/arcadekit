@@ -185,7 +185,8 @@ fn haze(color: vec3f, p: vec3f) -> vec3f {
 
 // ---- what every shader returns
 // motion.xy is how far the point moved over the picture since the last one, z how much of that the blur may use,
-// and w how much of the colour is soft light, which is all that contact shade may darken.
+// and w how much of the colour is soft light, which is all that contact shade may darken. Riders alone have a z below .25:
+// the player none, and his rival a negative one, whose size counts.
 struct Pixel { @location(0) color: vec4f, @location(1) motion: vec4f }
 fn moved(now: vec4f, before: vec4f) -> vec2f { return (now.xy / now.w - before.xy / before.w) * vec2f(.5, -.5); }
 fn pixel(lit: Lit, p: vec3f, now: vec4f, before: vec4f, blur: f32) -> Pixel {

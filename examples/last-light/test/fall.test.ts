@@ -1,38 +1,40 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import type { Face, Rider } from "../src/ride/contract.ts"
-import { sceneOf } from "../src/ride/moment.ts"
 import { watched } from "../src/ride/ride.ts"
+import { laneOf } from "../src/ride/traffic.ts"
 import { courses } from "../src/road/courses.ts"
 import { ground, type Ground } from "../src/road/ground.ts"
 import { place, smooth } from "../src/road/road.ts"
 import { pickup } from "../src/world/car/pickup.ts"
 import { van } from "../src/world/car/van.ts"
 import { wagon } from "../src/world/car/wagon.ts"
-import { add, stride, type Vec } from "../src/world/mesh.ts"
-import { mover, stand, type Frame } from "../src/world/rider/motion.ts"
-import type { Skeleton } from "../src/world/rider/pose.ts"
-import { outlines, solidsOf, standing, type Solid } from "../src/world/rider/solids.ts"
-import { tumble, type Tumble } from "../src/world/rider/tumble.ts"
+import { boards } from "../src/world/loose/works.ts"
+import { add, stride, sub, type Vec } from "../src/world/mesh.ts"
+import { bars, limbs } from "../src/world/rider/bars.ts"
+import { beside, laid, type Beside } from "../src/world/rider/beside.ts"
+import { boneIndex, type Bone } from "../src/world/rider/bones.ts"
+import { outlines, solidsOf, type Solid } from "../src/world/rider/solids.ts"
 import type { CarState } from "../src/world/scene.ts"
 import { themes } from "../src/world/themes.ts"
 import { verge } from "../src/world/verge.ts"
-import { deepest, posture, style, watch, type Fall, type Report } from "./falls.ts"
+import { balls, deepest, posture, style, sunk, watch, type Fall, type Report } from "./falls.ts"
+import { drawn } from "./figure.ts"
 import { at, here, met } from "./rides.ts"
 
 const course = courses.coast
 const land = ground(course)
 const roadside = verge(course, themes.coast.roadside)
-const beside = standing({ course, verge: roadside })
+const near = beside({ course, ground: land, verge: roadside }, [], [])
 
 /** The hardest a car brakes, in metres a second squared. */
 const halt = 9
 /** A car that brakes as hard as it can from the moment it has hit him. */
-const braking = (car: Omit<CarState, "id" | "brake">) => (time: number): readonly Solid[] => {
+const braking = (car: Omit<CarState, "id" | "brake">) => (time: number, ...places: readonly Vec[]): readonly Solid[] => {
   const t = Math.min(time, car.v / halt)
   const brake = halt * (1 - Math.exp(-9 * t)) * Math.exp(-9 * (time - t))
   const s = car.s + car.direction * (car.v * t - (halt * t * t) / 2)
-  return solidsOf(course.road, [{ ...car, id: 1, s, v: car.v - halt * t, brake }], beside)
+  return solidsOf(course.road, [{ ...car, id: 1, s, v: car.v - halt * t, brake }], near(...places))
 }
 /** Metres from the middle of a car to a rider who has just touched its end, or its side. */
 const [end, side] = [2.75, 1.15]
@@ -114,6 +116,18 @@ describe("a fall", () => {
     }
   })
 
+  it("tells when his trunk comes down on the road", () => {
+    for (const [name, fall] of Object.entries<Fall>(falls)) {
+      let lands = Infinity
+      const { landed } = watch(course, land, fall, 60, 3.2, (bones, time) => {
+        const low = balls(bones).filter(({ bone }) => /pelvis|waist|ribs|chest/.test(bone))
+          .some(({ p, radius }) => sunk(land, p, radius) > -0.01)
+        if (low) lands = Math.min(lands, time)
+      })
+      expect(Math.abs(landed - lands), `${name}: ${landed}, ${lands}`).toBeLessThan(0.08)
+    }
+  })
+
   it("folds a body and leaves it lying loosely", () => {
     for (const [name, fall] of Object.entries<Fall>(falls)) {
       let headstand = 0
@@ -125,24 +139,151 @@ describe("a fall", () => {
     }
   })
 
+  it("drops an arm or a leg that is still up once he lies, and does not lower it as if in water", () => {
+    const limbs = ["handL", "handR", "foreL", "foreR", "shinL", "shinR", "footL", "footR"] as const
+    const ways: readonly Fall[] = [
+      { cause: "edge", s: 629, u: -3.9, v: 15, vu: -2, tuck: 1 },
+      { cause: "edge", s: 827, u: -3.9, v: 21, vu: -1, tuck: 0.5 },
+      { cause: "rider", s: 486, u: 1.5, v: 14, vu: 3, tuck: 0.25 },
+      { cause: "rider", s: 684, u: 1.5, v: 20, vu: 2, tuck: 1 },
+      { cause: "rider", s: 519, u: -1.5, v: 20, vu: -2, tuck: 1 },
+      { cause: "rock", s: 277, u: -1.5, v: 16, vu: -1, tuck: 0.5 }
+    ]
+    for (const fall of ways) {
+      const pictures: { readonly at: Vec; readonly high: (bone: Bone) => number }[] = []
+      watch(course, land, fall, 60, 3.6, ({ places }) => {
+        const high = (bone: Bone) => {
+          const [x, y, z] = places[boneIndex[bone]]!
+          return y - land.height(x, z)
+        }
+        pictures.push({ at: places[0]!, high })
+      })
+      const last = pictures.at(-1)!
+      const slow = limbs.map(limb => pictures.filter(({ at, high }, i) => {
+        const [before, then] = [pictures[i - 1], pictures[i - 6]]
+        if (!before || !then) return false
+        const [x, y, z] = sub(at, before.at)
+        const lies = high("pelvis") < 0.35 && high("chest") < 0.45 && Math.hypot(x, y, z) * 60 < 0.8
+        const sinks = (then.high(limb) - high(limb)) / 0.1
+        return lies && high(limb) > last.high(limb) + 0.08 && sinks > 0.02 && sinks < 0.4
+      }).length / 60)
+      expect(Math.max(...slow), `${fall.cause} at ${fall.s}`).toBeLessThan(0.3)
+    }
+  })
+
+  it("lies still in the end, also with an arm over the edge of something", () => {
+    const [x, , z] = place(course.road, 741, -0.17)
+    const slab = (turn: number): Solid => ({
+      kind: "box", id: 1, grip: 0.7, at: [x, land.height(x, z) + 0.075, z], half: [0.6, 0.075, 0.3],
+      axes: [[Math.cos(turn), 0, Math.sin(turn)], [0, 1, 0], [-Math.sin(turn), 0, Math.cos(turn)]]
+    })
+    for (let i = 0; i < 24; i++) {
+      const fall: Fall = { cause: "rock", s: 731, u: 1.5, v: 12, vu: -2, tuck: 1, solids: () => [slab(i * 0.13)] }
+      const { rested, tremble } = watch(course, land, fall, 60)
+      expect(rested, `${i}`).toBeLessThan(3.6)
+      expect(tremble, `${i}`).toBeLessThan(0.01)
+    }
+  })
+
+  it("is pushed along by what still moves, picture by picture", () => {
+    const fall: Fall = { cause: "rider", s: here, v: 14 }
+    const { end } = watch(course, land, fall, 60)
+    const from = land.near(end[0], end[2])
+    const { heading } = course.road.at(from.s)
+    /** It comes up the road at half a metre a second, until he has been pushed a good way. */
+    const plough = (time: number): readonly Solid[] => {
+      const [x, y, z] = place(course.road, from.s + 2.5 - Math.min(3, Math.max(0, time - 4) * 0.5), from.u)
+      return [{
+        kind: "box", id: 1, grip: 0.3, at: [x, y + 0.3, z], half: [2, 0.4, 0.4],
+        axes: [[Math.cos(heading), 0, Math.sin(heading)], [0, 1, 0], [-Math.sin(heading), 0, Math.cos(heading)]]
+      }]
+    }
+    let [last, most]: [Vec | undefined, number] = [undefined, 0]
+    const pushed = watch(course, land, { ...fall, solids: plough }, 60, 11, ({ places }, time) => {
+      const now = places[boneIndex.pelvis]!
+      if (last && time > 4) most = Math.max(most, Math.hypot(...sub(now, last)))
+      last = now
+    })
+    expect(from.s - land.near(pushed.end[0], pushed.end[2]).s).toBeGreaterThan(0.6)
+    expect(most).toBeLessThan(0.04)
+    // An arm that lies under him takes a moment to come free.
+    expect(pushed.pressed[0]).toBeLessThan(0.12)
+  })
+
   it("stays on this side of a guard rail", () => {
     for (const [s, v, vu] of [[620, 23, -6], [640, 17, -3], [225, 24, -4.5], [845, 21, -5]] as const) {
-      const fall = watch(course, land, { cause: "edge", s, u: -3.75, v, vu, tuck: 0.3, solids: () => beside }, 60)
+      const fall = watch(course, land, { cause: "edge", s, u: -3.75, v, vu, tuck: 0.3, solids: (_, ...places) => near(...places) }, 60)
       expect(faults(fall), `at ${s}`).toEqual([])
       expect(land.near(fall.end[0], fall.end[2]).u, `at ${s}`).toBeGreaterThan(-4.75)
     }
   })
 
   it("stops at a pole", () => {
-    const poles = beside.filter(solid => solid.kind === "capsule")
-    expect(poles).toHaveLength(roadside.poles.length)
+    const [first] = roadside.poles
+    const found = near(place(course.road, first!.s, first!.u)).find(solid => solid.kind === "capsule")!
     const [s, u] = [823, 1.4]
     const foot = place(course.road, s, u, -1)
-    const pole: Solid = { ...poles[0]!, from: foot, to: add(foot, [0, 10, 0]) }
+    const pole: Solid = { ...found, from: foot, to: add(foot, [0, 10, 0]) }
     const seen = watch(course, land, { cause: "rock", s: s - 3, u, v: 14, solids: () => [pole] }, 60)
     expect(faults(seen)).toEqual([])
     const free = watch(course, land, { cause: "rock", s: s - 3, u, v: 14 }, 60)
     expect(seen.way).toBeLessThan(0.6 * free.way)
+  })
+
+  /** The deepest a body gets into some solids while it falls, how high it flies, and the report. */
+  const thrown = (fall: Fall, solids: readonly Solid[]) => {
+    let [most, high]: [readonly [number, string], number] = [[-1, ""], 0]
+    const report = watch(course, land, { ...fall, solids: () => solids }, 60, 4.6, (bones, time) => {
+      const deep = deepest(bones, solids)
+      if (deep[0] > most[0]) most = [deep[0], `${deep[1]}@${time.toFixed(2)}`]
+      const [x, y, z] = bones.places[boneIndex.pelvis]!
+      high = Math.max(high, y - land.height(x, z))
+    })
+    return { most, high, report }
+  }
+
+  it("goes over a stone on the road, and never through it", () => {
+    let over = 0
+    for (const size of [0.2, 0.3, 0.47]) for (const u of [-0.2, 0, 0.2]) for (const v of [12, 20, 27]) {
+      const [s, id] = [820, 3]
+      const stone = { id, kind: "stone", s: s + size + 0.35, u: 1.4 + u, y: 0.88 * size, spin: 0, size } as const
+      const solids = laid(course, { props: [stone], works: null })
+      const { most, high, report } = thrown({ cause: "rock", s, u: 1.4, v }, solids)
+      const what = `size ${size}, ${u} aside, ${v} m/s`
+      expect(most[0], `${what}, ${most[1]}`).toBeLessThan(0.08)
+      // Whoever stumbles does not fly like a ball.
+      expect(high, what).toBeLessThan(2.5)
+      expect(faults(report), what).toEqual([])
+      if (land.near(report.end[0], report.end[2]).s > stone.s) over++
+    }
+    expect(over).toBeGreaterThan(20)
+    expect(laid(course, { props: [{ id: 1, kind: "stone", s: 0, u: 0, y: 0, spin: 0, size: 0.1 }], works: null })).toEqual([])
+  })
+
+  it("stops at the boards of roadworks", () => {
+    const works = 640
+    const solids = laid(course, { props: [], works })
+    for (const { s, u } of [boards.sign, boards.barrier]) for (const v of [12, 22]) {
+      const fall = { cause: "edge", s: works + s - 0.12 * v, u: u - 0.24, v, vu: 2, tuck: 0.3 } as const
+      const { most, report } = thrown(fall, solids)
+      expect(most[0], `${s} at ${v}, ${most[1]}`).toBeLessThan(0.08)
+      expect(faults(report), `${s} at ${v}`).toEqual([])
+      expect(land.near(report.end[0], report.end[2]).s, `${s} at ${v}`).toBeLessThan(works + s + 1.5)
+    }
+  })
+
+  it("over somebody who lies there does not end in him", () => {
+    const { last } = watch(course, land, { cause: "rock", s: 820, u: 1.4, v: 14 }, 60)
+    const lying = new Float32Array(16 * 8)
+    bars(last, lying, 0)
+    const [x, , z] = last.places[boneIndex.pelvis]!
+    const { s, u } = land.near(x, z)
+    for (const aside of [-0.3, 0, 0.3]) for (const v of [10, 20]) {
+      const { most, report } = thrown({ cause: "rider", s: s - 1.4, u: u + aside, v }, limbs(lying, 0))
+      expect(most[0], `${aside} at ${v}, ${most[1]}`).toBeLessThan(0.15)
+      expect(deepest(report.last, limbs(lying, 0))[0], `${aside} at ${v}`).toBeLessThan(0.03)
+      expect(report.sound && report.tremble < 0.01, `${aside} at ${v}`).toBe(true)
+    }
   })
 
   describe("is the same on every screen", () => {
@@ -192,11 +333,35 @@ it("the solids of a car are as large as the car that is drawn", () => {
       expect(Math.abs(low - Math.min(...boxes.map(([from]) => from[axis]))), name).toBeLessThan(0.06)
       expect(Math.abs(high - Math.max(...boxes.map(([, to]) => to[axis]))), name).toBeLessThan(0.06)
     }
+    // A hand on the bonnet slides up to the windscreen and not into it.
+    const out = (p: readonly number[]) =>
+      Math.min(...boxes.map(([from, to]) => Math.max(...p.map((x, axis) => Math.max(from[axis]! - x, x - to[axis]!)))))
+    const cabin = points.filter(([x, y]) => Math.abs(x!) < 0.6 && y! > 0.7 && y! < 1.4)
+    expect(Math.max(...cabin.map(out)), name).toBeLessThan(0.1)
   }
 })
 
 /** The rules and the picture as they run in the game: every tick a picture, and the fall begins in the one before. */
-describe("a crash into a car in the rules", () => {
+describe("a crash in the rules", () => {
+  it.effect("over a stone leaves the body near the place where the rules have it", () =>
+    Effect.gen(function* () {
+      for (const size of [0.2, 0.3, 0.47]) {
+        const u = laneOf(1)
+        const story = yield* met({}, [], {}, [{ s: here + 10, u, size }])
+        const things: Beside = (...places) =>
+          [...near(...places), ...laid(course, { props: at(story).props, works: null })]
+        let tick = 0
+        for (const { lies } of drawn(story, course, land, style, things)) {
+          if (tick++ < watched + 40) continue
+          const { player } = at(story)
+          expect(player.fallen?.cause).toBe("rock")
+          expect(Math.abs(lies!.s - player.s), `size ${size}`).toBeLessThan(5)
+          expect(Math.abs(lies!.u - player.u), `size ${size}`).toBeLessThan(2.5)
+          break
+        }
+      }
+    }))
+
   type Crash = readonly [face: Face, how: string, rider: Partial<Rider>, car: Parameters<typeof met>[1][number]]
   const crashes: readonly Crash[] = [
     ["front", "head-on", { u: -1.5 }, { s: here + 12, direction: -1, v: 14 }],
@@ -205,32 +370,19 @@ describe("a crash into a car in the rules", () => {
     ["side", "into its side", { u: -0.2, vu: -3.2 }, { s: here + 9, direction: -1, v: 13, paint: 1 }]
   ]
   for (const [face, how, rider, car] of crashes) {
-    it.effect(`is one with the picture, ${how}`, () =>
+    it.effect(`into a car is one with the picture, ${how}`, () =>
       Effect.gen(function* () {
         const story = yield* met(rider, [car])
-        const mind = mover(course.road, style)
-        let bones: Skeleton | undefined
-        let frame: Frame | undefined
-        let body: Tumble | undefined
-        let before: readonly CarState[] = []
-        for (let i = 0; i < watched + 40; i++) {
-          story.tick()
-          const now = at(story)
-          const { player, cars } = sceneOf(pick => pick(now), now, course, "1")
-          const solids = solidsOf(course.road, cars, beside)
-          if (player.fallen !== null) body ??= tumble(land, bones!, frame!, player, solidsOf(course.road, before, beside))
-          const moment = body ? body.step(1 / 60, solids) : mind.step(player, 1 / 60, i === 0)
-          before = cars
-          bones = stand(moment)
-          frame = moment.frame
-          if (player.fallen !== null && player.fallen > 0.5) expect(deepest(bones, solids)[0]).toBeLessThan(0.05)
+        let tick = 0
+        for (const { bones, solids, lies } of drawn(story, course, land, style, near)) {
+          const { player } = at(story)
+          if ((player.fallen?.ticks ?? 0) > 30) expect(deepest(bones, solids)[0]).toBeLessThan(0.05)
+          if (tick++ < watched + 40) continue
+          expect(player.fallen?.met?.face).toBe(face)
+          expect(Math.abs(lies!.s - player.s)).toBeLessThan(5)
+          expect(Math.abs(lies!.u - player.u)).toBeLessThan(2.5)
+          break
         }
-        const [x, , z] = body!.middle()
-        const lies = land.near(x, z)
-        const { player } = at(story)
-        expect(player.fallen?.met?.face).toBe(face)
-        expect(Math.abs(lies.s - player.s)).toBeLessThan(5)
-        expect(Math.abs(lies.u - player.u)).toBeLessThan(2.5)
       }))
   }
 })

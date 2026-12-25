@@ -14,8 +14,8 @@ interface Part {
   readonly indices: GPUBuffer
 }
 
-/** The road, the land around it as far as one can see, and what the theme has built out of the same soil. */
-export async function land(base: Base, site: Site, theme: Theme): Promise<Layer> {
+/** The road, the land around it as far as one can see, and the `rocks` that are built out of the same soil. */
+export async function land(base: Base, site: Site, theme: Theme, rocks: readonly Shape[]): Promise<Layer> {
   const { kit } = base
   const { course, ground } = site
   const buffers = [layout]
@@ -42,7 +42,7 @@ export async function land(base: Base, site: Site, theme: Theme): Promise<Layer>
     part("left verge", soil, verge(course, ground, -1)),
     part("right verge", soil, verge(course, ground, 1)),
     part("country", soil, country(course, ground, theme.country)),
-    ...(theme.rocks?.(site) ?? []).map((shape, i) => part(`rocks ${i}`, soil, shape))
+    ...rocks.map((shape, i) => part(`rocks ${i}`, soil, shape))
   ]
   let picture: Picture | undefined
 

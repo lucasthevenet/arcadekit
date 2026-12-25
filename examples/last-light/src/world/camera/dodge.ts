@@ -1,5 +1,5 @@
 import { clamp, mix, smooth } from "../../road/road.ts"
-import { boards, worksAt } from "../loose/works.ts"
+import { boards } from "../loose/works.ts"
 import { ease } from "../math.ts"
 import type { SceneState } from "../scene.ts"
 
@@ -22,7 +22,7 @@ const glide = { away: 3.8, back: 1.5 }
 const car = { half: 1.35, long: 2.8 }
 const person = { half: 0.8, long: 0.5 }
 
-function thingsOf({ cars, props, rival }: SceneState): readonly Thing[] {
+function thingsOf({ cars, props, rival, works }: SceneState): readonly Thing[] {
   return [
     ...cars.map(({ id, s, u, v, direction }) => ({ key: `car ${id}`, s, u, v: v * direction, ...car })),
     // The camera looks over everything but the largest stones.
@@ -31,25 +31,17 @@ function thingsOf({ cars, props, rival }: SceneState): readonly Thing[] {
         ? [{ key: `stone ${id}`, s, u, v: 0, half: size + 0.35, long: size + 0.3 }]
         : []
     ),
-    ...(rival ? [{ key: "rival", s: rival.s, u: rival.u, v: rival.v, ...person }] : [])
+    ...(rival ? [{ key: "rival", s: rival.s, u: rival.u, v: rival.v, ...person }] : []),
+    // The boards stand up to the edge of the asphalt.
+    ...(works === null ? [] : Object.entries(boards).map(([key, { s, u, half }]) =>
+      ({ key, s: works + s, u, v: 0, half: half + 0.3, long: 0.5 })))
   ]
-}
-
-/** The boards at the roadworks, which stand up to the edge of the asphalt. */
-function boardsOf({ props }: SceneState): readonly Thing[] {
-  const first = worksAt(props)
-  if (first === undefined) return []
-  return Object.entries(boards).map(([key, { s, u, half }]) => ({
-    key, s: first + s, u, v: 0, half: half + 0.3, long: 0.5
-  }))
 }
 
 /** Keeps a camera that follows a rider out of whatever he passes. It moves over early, and comes back slowly. */
 export function dodge() {
   let goal = 0
   let shift = 0
-  let ride: string | undefined
-  let still: readonly Thing[] = []
   /** The side on which each thing is being passed, so that nobody changes his mind half way. */
   const sides = new Map<string, number>()
 
@@ -57,11 +49,8 @@ export function dodge() {
   return (state: SceneState, s: number, u: number, dt: number, cut: boolean) => {
     const { player } = state
     if (cut) sides.clear()
-    // The first cone may be knocked over later, but the boards stay.
-    if (state.ride !== ride) still = boardsOf(state)
-    ride = state.ride
     let [low, high] = [-rim, rim]
-    for (const thing of [...thingsOf(state), ...still]) {
+    for (const thing of thingsOf(state)) {
       // From the lens to the rider's back nothing may be in the way.
       const ahead = thing.s - thing.long - (player.s - 0.6)
       const behind = s - (thing.s + thing.long)

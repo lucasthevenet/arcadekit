@@ -59,6 +59,8 @@ export interface SceneState {
   readonly rival: RiderState | null
   readonly cars: readonly CarState[]
   readonly props: readonly PropState[]
+  /** Metres along the road to the first cone of roadworks as they were set up, or null on a ride without any. */
+  readonly works: number | null
   /** 1 is real time. The world slows down past the finish line, and stands still in a pause. */
   readonly pace: number
 }

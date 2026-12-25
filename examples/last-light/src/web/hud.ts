@@ -102,7 +102,7 @@ export const hud = Browser.scene(RideLogic).make({
           : null,
         h.div.class(hot ? "speed hot" : "speed").children(h.strong(String(mph)), h.span("mph"))
       ),
-      h.props.beginner && m.ticks < 600
+      h.props.beginner && m.ticks < 600 && !player.fallen
         ? h.div.class("thumbs").attr("aria-hidden", "true").children(h.span("Left"), h.span("Slide"), h.span("Right"))
         : null
     )

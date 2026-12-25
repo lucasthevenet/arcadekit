@@ -1,10 +1,12 @@
 import { clamp, mix, place, smooth } from "../road/road.ts"
 import type { Course } from "../road/courses.ts"
 import { dodge } from "./camera/dodge.ts"
-import { watch, type Fallen, type Post, type Surroundings } from "./camera/watch.ts"
+import { watch, type Fallen, type Surroundings } from "./camera/watch.ts"
 import { ease, lens, pull, spring, type Lens } from "./math.ts"
 import { add, scale, type Vec } from "./mesh.ts"
-import type { CarState, SceneState } from "./scene.ts"
+import { laid } from "./rider/beside.ts"
+import { solidsOf } from "./rider/solids.ts"
+import type { SceneState } from "./scene.ts"
 
 export type { Fallen }
 
@@ -21,15 +23,6 @@ const usual = 16 / 9
 /** The board stays above this line: 0 is the middle of the picture and 1 its lower edge. */
 const sill = 0.87
 
-/** Three circles hide a car well enough. */
-const partsOf = ({ road }: Course, cars: readonly CarState[]): readonly Post[] =>
-  cars.flatMap(({ s, u }) =>
-    [-1.5, 0, 1.5].map(along => {
-      const [x, , z] = place(road, s + along, u)
-      return { x, z, radius: 1.2 }
-    })
-  )
-
 /** The larger of two numbers, rounded where they are less than `soft` apart. */
 const upper = (a: number, b: number, soft: number) => {
   const t = Math.max(0, soft - Math.abs(a - b)) / soft
@@ -37,7 +30,7 @@ const upper = (a: number, b: number, soft: number) => {
 }
 
 /** A camera that somebody seems to hold while riding along. It never feeds back into the rules. */
-export function chase(surroundings: Surroundings) {
+export function chase({ height: land, near }: Surroundings) {
   let back = 3
   let side = 1.6
   let height = 1.1
@@ -136,8 +129,8 @@ export function chase(surroundings: Surroundings) {
 
     if (!fallen || cut) fall = undefined
     if (!fallen) return lens(eye, target, angle, aspect, roll)
-    fall ??= watch(surroundings, eye, target, fallen)
-    const seen = fall(fallen, partsOf(course, state.cars), dt)
+    fall ??= watch(land, eye, target, fallen)
+    const seen = fall(fallen, solidsOf(road, state.cars, [...near(fallen.at), ...laid(course, state)]), dt)
     return lens(seen.eye, seen.target, angle, aspect, roll)
   }
   return { follow }

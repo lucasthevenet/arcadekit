@@ -91,7 +91,7 @@ fn printed(at: vec2f) -> vec4f {
   let size = .3; let q = vec2f(at.x, -at.y) / size * 64. + 32.;
   let wide = max(.12, .7 * max(length(dpdx(q)), length(dpdy(q))));
   var ink = mix(vec3f(.025, .042, .107), vec3f(.78, .25, .068), ramp(4., 40., q.y));
-  ink = mix(ink, vec3f(.98, .63, .19), inside(length(q - vec2f(32., 31.)) - 14.5, wide));
+  ink = mix(ink, vec3f(.98, .54, .12), inside(length(q - vec2f(32., 31.)) - 14.5, wide));
   let west = q.x / 30.; let east = (q.x - 30.) / 34.;
   let hill = select(mix(mix(37., 41., east), mix(41., 34., east), east), mix(mix(38., 33., west), mix(33., 37., west), west), q.x < 30.);
   ink = mix(ink, vec3f(.013, .009, .015), inside(hill - q.y, wide));
@@ -266,18 +266,20 @@ fn denim(r: vec3f, n: vec3f, bend: f32, wide: f32) -> vec4f {
       s.albedo = mix(vec3f(.045, .046, .05), vec3f(.2, .19, .18), scraped); s.rough = .6;
     }
   }
-  let far = in.at.xy; let open = open_sun(in.p, n, far);
+  let far = in.at.xy; let open = steady_sun(in.p, n, far);
   var seen = open * body_shade(in.p, n, blue(far, vec2f(37., 5.)) * 2. * PI);
   // Light that only brushes a cloth would break into flecks and hard drips on its folds.
   if (in.stuff <= JEANS) { seen *= ramp(0., .32, dot(n, frame.sun.xyz)); }
   let glow = s.through; s.through = vec3f(0.);
   var lit = light(s, seen, eye);
-  lit.color += shine; lit.soft += shine;
+  // The sky alone lights the shade, and its full blue would make a white shirt look like a blue one.
+  let sky = ambient(n); let paler = .35 * (luma(sky) - sky) * s.albedo * s.open;
+  lit.color += shine + paler; lit.soft += shine + paler;
   let nl = dot(n, frame.sun.xyz); let behind = clamp(-nl, 0., 1.);
   // Light wanders under the skin and comes out red a little past the edge of the shade.
   let bled = clamp((nl + vec3f(.23, .1, .06)) / (1. + vec3f(.23, .1, .06)), vec3f(0.), vec3f(1.)) - max(nl, 0.);
   lit.color += soft * frame.sun_light.rgb * mix(seen, open, .25) * s.albedo / PI * bled;
   // Thin cloth lights up when the sun stands behind it, though the map of the bodies says that it is in the shade.
   lit.color += frame.sun_light.rgb * open * glow / PI * thin * thin * behind * look.before.w;
-  return pixel(lit, in.p, in.now, in.old, look.root.w);
+  return pixel(lit, in.p, in.now, in.old, -look.root.w);
 }

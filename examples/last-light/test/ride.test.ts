@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest"
+import { describe, expect, it } from "@effect/vitest"
 import { Story } from "arcadekit/testing"
 import { Effect } from "effect"
 import { collide } from "../src/ride/contact.ts"
@@ -376,6 +376,66 @@ it.effect("a rider who runs into the back of a car goes down behind it, and it s
   })
 )
 
+describe("where a car leaves whoever it brings down", () => {
+  const [oncoming, own] = [laneOf(-1) + carBody.wide + riderBody.wide, laneOf(1) - carBody.wide - riderBody.wide]
+  const comes = { s: ahead(1), direction: -1, v: 14 } as const
+  type Hit = readonly [how: string, rider: Partial<Rider>, car: typeof comes | { s: number; v: number }, from: number, to: number]
+  const hits: readonly Hit[] = [
+    ["before the front of one that comes, which takes him along", { u: laneOf(-1) }, comes, -12, -7],
+    ["with a third of him in its way, which takes him along too", { u: oncoming - 0.4 }, comes, -12, -7],
+    ["on the corner of it, which knocks him aside", { u: oncoming - 0.2 }, comes, -1, 3],
+    ["beside it, where he slides on", { u: oncoming + 0.05, vu: -3 }, { ...comes, s: here + 1 }, 17, 21],
+    ["beside one that goes his way", { u: own - 0.05, vu: 3 }, { s: here + 1, v: 14 }, 17, 21],
+    ["behind one, not further than it drives", {}, { s: ahead(1), v: 12 }, 7, 12]
+  ]
+  for (const [how, rider, car, from, to] of hits) {
+    it.effect(how, () =>
+      Effect.gen(function* () {
+        const story = yield* met(rider, [car])
+        for (let i = 0; i < 180; i++) {
+          const { u } = at(story).player
+          story.tick()
+          expect(Math.abs(at(story).player.u - u), `tick ${i}`).toBeLessThan(0.2)
+        }
+        const { player } = at(story)
+        expect(player.fallen?.cause).toBe("car")
+        expect(player.s - here).toBeGreaterThan(from)
+        expect(player.s - here).toBeLessThan(to)
+      }))
+  }
+})
+
+it.effect("a corner of a car that a rider brushes moves him aside bit by bit", () =>
+  Effect.gen(function* () {
+    const free = laneOf(-1) + carBody.wide + riderBody.wide
+    const story = yield* met({ u: free - 0.1 }, [{ s: ahead(1), direction: -1, v: 14 }])
+    for (let i = 0; i < 40; i++) {
+      const { u } = at(story).player
+      story.tick()
+      expect(Math.abs(at(story).player.u - u)).toBeLessThan(0.06)
+    }
+    expect(at(story).player.fallen).toBeNull()
+    expect(at(story).player.u).toBeGreaterThan(free)
+  })
+)
+
+it.effect("a shoulder over the end of a car takes a harder knock the faster the two meet", () =>
+  Effect.gen(function* () {
+    const force = (lean: number, direction: 1 | -1) =>
+      Effect.gen(function* () {
+        const u = laneOf(direction) + carBody.wide + riderBody.wide + 0.05
+        const story = yield* met({ u, lean: -lean, carve: -7.6 * Math.tan(lean), v: 18 }, [{ s: ahead(0.2), direction, v: 14 }])
+        story.tick(40)
+        expect(at(story).player.fallen).toBeNull()
+        return (heard(story, "Bumped")[0] as { force: number } | undefined)?.force ?? 0
+      })
+    expect(yield* force(0.1, -1)).toBe(0)
+    expect(yield* force(0.3, -1)).toBeGreaterThan(1)
+    expect(yield* force(0.6, -1)).toBeGreaterThan(yield* force(0.3, -1))
+    expect(yield* force(0.6, 1)).toBeLessThan(2)
+  })
+)
+
 it.effect("a slow rider only bumps into the back of a car, and stays behind it", () =>
   Effect.gen(function* () {
     for (const off of [-0.7, -0.1, 0, 0.4]) {
@@ -447,6 +507,41 @@ it.effect("a pass pays nothing when the rider still touches the last metre of th
     story.tick(30)
     expect(at(story).player.fallen).toBeNull()
     expect(heard(story, "Passed")).toHaveLength(0)
+  })
+)
+
+it.effect("whoever leans over to a car touches it with his shoulder, where he rides past it upright", () =>
+  Effect.gen(function* () {
+    const board = carBody.wide + riderBody.wide
+    for (const side of [-1, 1]) {
+      /** Half a second beside a car as fast as he is, or less if he touches it. How near does his board come? */
+      const nearest = (room: number, steer: number) =>
+        Effect.gen(function* () {
+          const story = yield* met({ u: side * (board + room) }, [{ s: here + 0.5, v: 20, u: 0 }])
+          story.hold(me, Skater.Steer, -side * steer)
+          let near = room
+          for (let i = 0; i < 30 && heard(story, "Bumped").length + fell(story).length === 0; i++) {
+            near = Math.abs(at(story).player.u - at(story).cars[0]!.u) - board
+            story.tick()
+          }
+          return { near, touches: heard(story, "Bumped").length + fell(story).length }
+        })
+      const leaning = yield* nearest(0.4, 1)
+      expect(leaning.touches).toBe(1)
+      expect(leaning.near).toBeGreaterThan(0.08)
+      expect(yield* nearest(leaning.near / 2, 0)).toMatchObject({ touches: 0 })
+    }
+  })
+)
+
+it.effect("a car that somebody who fell runs into stops, whatever he fell over", () =>
+  Effect.gen(function* () {
+    const fallen = { fallen: { ticks: 20, cause: "edge" as const } }
+    const touched = watch(yield* met(fallen, [{ s: ahead(0.3), v: 12 }]))
+    expect(touched.cars[0]).toMatchObject({ struck: true, v: 0 })
+    const missed = watch(yield* met({ ...fallen, u: laneOf(1) - 1.5 }, [{ s: ahead(0.3), v: 12 }]))
+    expect(missed.cars[0]!.struck).toBe(false)
+    expect(missed.cars[0]!.v).toBeGreaterThan(8)
   })
 )
 

@@ -166,8 +166,9 @@ export async function engine(
     const { road } = course
     const targets = finish.resize(width, height, share)
 
-    const riders = world.riders.update(state, dt, cut)
-    const lens = camera.follow(course, state, riders.fallen, dt, cut, width / height)
+    world.riders.update(state, dt, cut)
+    const riders = world.riders.now()
+    const lens = camera.follow(course, state, riders.fallen.player, dt, cut, width / height)
     const jitter = [
       ((halton((count % 16) + 1, 2) - 0.5) * 2) / targets.width,
       ((halton((count % 16) + 1, 3) - 0.5) * 2) / targets.height
@@ -231,7 +232,6 @@ export async function engine(
       cut,
       lens,
       player,
-      fallen: riders.fallen?.at ?? null,
       sees: sight(lens),
       casts: (map, x, y, z, radius) => map === "still" || touches(matrices[map], reach[map], [x, y, z], radius)
     }
@@ -295,7 +295,9 @@ export async function engine(
   // Compile and draw once before anybody looks.
   await device.queue.onSubmittedWorkDone()
   progress(1)
-  return { draw, course }
+  /** The bodies that have fallen, as the last picture showed them. */
+  const fallen = () => world.riders.now().fallen
+  return { draw, course, fallen }
 }
 export type Engine = Awaited<ReturnType<typeof engine>>
 

@@ -259,13 +259,12 @@ def pressed(points, faces, flesh, limbs, free):
         hit = limbs.ray_cast(Vector(found[i]), Vector(out[i]), 0.12)[3]
         if hit is not None:
             room[i] = max(hit - 0.004, 0.003)
-    edges = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
-    edges = np.concatenate([edges, edges[:, ::-1]])
-    far = np.linalg.norm(points[edges[:, 0]] - points[edges[:, 1]], axis=1)
-    for _ in range(12):
-        # From the edge of a hand the cloth rises gently.
-        np.minimum.at(room, edges[:, 0], room[edges[:, 1]] + 0.45 * far)
-    return points - out * np.maximum(high - room, 0)[:, None]
+    # Around the hand the cloth sinks in softly, but not into the jeans or the flesh.
+    push = need = np.maximum(high - room, 0)
+    ring = drape.ring_matrix(len(points), faces)
+    for _ in range(60):
+        push = np.maximum(need, ring @ push)
+    return points - out * np.maximum(need, np.minimum(push, high - 0.02))[:, None]
 
 
 def calmed(points, faces):

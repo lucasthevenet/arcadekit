@@ -8,8 +8,8 @@ import { axle, boneIndex, bones, deckHeight, rest, track, wheelRadius, type Bone
 import { joints, type Joint, type Wish } from "./joints.ts"
 import type { Frame, Moment } from "./motion.ts"
 import { lay, limbRest, sides, wristTurn, type Skeleton } from "./pose.ts"
-import { moved, type Solid } from "./solids.ts"
-import { apart, touching, type Flesh, type Hit } from "./touch.ts"
+import { around, moved, nearest, topOf, type Solid } from "./solids.ts"
+import { apart, propped, touching, type Flesh, type Hit } from "./touch.ts"
 import { after, blend, facing, still, swing, turned, undo, type Turn } from "./turn.ts"
 
 // A fall is display only: the rules have already ended the ride. Every part of the body is a stiff piece with a weight,
@@ -27,6 +27,7 @@ interface Part {
   readonly from: Vec
   readonly to: Vec
   readonly radius: number
+  readonly broad?: number
   readonly grip: number
 }
 
@@ -48,18 +49,23 @@ const parts = {
       fore: { mass: 1.6, from: rest[`fore${side}`], to: rest[`hand${side}`], radius: 0.036, grip: 0.5 },
       // The pucks in the gloves are made to slide.
       hand: {
-        mass: 0.9, radius: 0.043, grip: 0.35,
+        mass: 0.9, radius: 0.043, broad: 0.065, grip: 0.35,
         from: near(`hand${side}`, 0.018 * out, -0.05, -0.018), to: near(`fingers${side}`, -0.042 * out, -0.046, -0.016)
       },
       thigh: { mass: 8, from: rest[`thigh${side}`], to: rest[`shin${side}`], radius: 0.092, grip: 0.62 },
       shin: { mass: 3.8, from: rest[`shin${side}`], to: rest[`foot${side}`], radius: 0.072, grip: 0.62 },
-      foot: { mass: 1.6, from: [toes[0], 0.038, 0.035], to: [toes[0], 0.036, -0.21], radius: 0.036, grip: 0.75 }
+      foot: { mass: 1.6, from: [toes[0], 0.038, 0.035], to: [toes[0], 0.036, -0.21], radius: 0.036, broad: 0.05, grip: 0.75 }
     } satisfies Record<string, Part>).map(([name, part]) => [name + side, part])
   }))
 } as Record<Piece, Part>
 const names = Object.keys(parts) as readonly Piece[]
 const index = Object.fromEntries(names.map((name, i) => [name, i])) as Record<Piece, number>
 const trunk: readonly Piece[] = ["pelvis", "waist", "ribs", "chest"]
+/** The arm or the leg that each piece belongs to. Trunk, neck and head belong to none. */
+const limbOf = names.map(name => {
+  const side = name.at(-1)
+  return /upper|fore|hand/.test(name) ? `arm${side}` : /thigh|shin|foot/.test(name) ? `leg${side}` : null
+})
 
 const list = names.map(name => {
   const { mass, from, to, radius } = parts[name]
@@ -76,11 +82,11 @@ const boardMiddle: Vec = [0, 0.08, 0]
 const weights = [...list.map(({ weight }) => weight), { mass: 3.4, inertia: 0.16, fastest: 17 }]
 
 const flesh = names.map((name, body): Flesh => {
-  const { from, to, radius, grip } = parts[name]
-  return { body, from: sub(from, list[body]!.middle), to: sub(to, list[body]!.middle), radius, grip }
+  const { from, to, radius, broad = radius, grip } = parts[name]
+  return { body, from: sub(from, list[body]!.middle), to: sub(to, list[body]!.middle), radius, broad, grip }
 })
 const bar = (from: Vec, to: Vec, radius: number, grip: number): Flesh =>
-  ({ body: board, from: sub(from, boardMiddle), to: sub(to, boardMiddle), radius, grip })
+  ({ body: board, from: sub(from, boardMiddle), to: sub(to, boardMiddle), radius, broad: radius, grip })
 const plank = bar([0, deckHeight - 0.02, -0.36], [0, deckHeight - 0.02, 0.36], 0.07, 0)
 const planks: readonly Flesh[] = [
   ...[-axle, axle].map(z => bar([-track, wheelRadius, z], [track, wheelRadius, z], wheelRadius, 0.2)),
@@ -155,11 +161,11 @@ function anatomy(start: Skeleton, luck: () => number): readonly Knot[] {
           kind: "ball", ...link("pelvis", `thigh${side}`, `thigh${side}`, 5), along: at.thigh.along,
           middle: unit([0.2 * out, -0.68, -0.7]), cone: 66 * degree, twist: 38 * degree
         },
-        tone: { goal: [thigh(62, 0.12), thigh(mix(14, 58, lax), mix(0.16, 0.5, luck()))], force: [170, 16], most: 110 }
+        tone: { goal: [thigh(62, 0.12), thigh(mix(14, 58, lax), mix(0.16, 0.5, luck()))], force: [170, 22], most: 110 }
       },
       {
         joint: hinge(`thigh${side}`, `shin${side}`, 4, 148),
-        tone: { goal: [78 * degree, mix(22, 88, lax) * degree], force: [120, 12], most: 90 }
+        tone: { goal: [78 * degree, mix(22, 88, lax) * degree], force: [120, 17], most: 90 }
       },
       {
         joint: {
@@ -230,6 +236,10 @@ export interface Tumble {
   /** The middle of the body, and how fast it moves. */
   readonly middle: () => Vec
   readonly speed: () => Vec
+  /** The seconds since his trunk first came down on the land, or null as long as it has not. */
+  readonly down: () => number | null
+  /** Where the board is, which goes its own way. */
+  readonly board: () => Vec
   readonly way: Vec
 }
 
@@ -260,11 +270,12 @@ export function tumble(
 
   const knots = anatomy(start, random(Math.round(rider.s * 100) + 18))
   const bent = joints(world, knots.map(({ joint }) => joint))
-  const skin = touching(world, [...flesh, ...planks], ground)
+  const props = propped(world.count)
+  const skin = touching(world, [...flesh, ...planks], ground, props)
   const inner = apart(world, [
     ...pairs.map(([a, b]) => [flesh[index[a]]!, flesh[index[b]]!] as const),
     ...underfoot.map(name => [flesh[index[name]]!, plank] as const)
-  ])
+  ], props)
 
   // ---- how it begins
   const forward = cross(up, way)
@@ -292,7 +303,7 @@ export function tumble(
         // A car beside him pushes him over to the other side. One in front of him does the rest by itself.
         const chest = started("chest", rest.chest)
         const beside = solids.find(solid =>
-          solid.kind === "box" && Math.abs(dot(sub(chest, solid.at), solid.axes[2])) < solid.half[2] &&
+          solid.kind === "box" && solid.id >= 0 && Math.abs(dot(sub(chest, solid.at), solid.axes[2])) < solid.half[2] &&
           Math.abs(dot(sub(chest, solid.at), solid.axes[0])) < solid.half[0] + 1)
         if (beside?.kind === "box") {
           const side = Math.sign(dot(sub(frame.at, beside.at), right)) || chance
@@ -322,27 +333,47 @@ export function tumble(
    * Something stops the body dead. All of it loses its speed at once, or the limbs would fly off, but what is above
    * the thing goes on over it.
    */
-  function struck(body: number, p: Vec, out: Vec, closing: number, by: Hit | null) {
+  function struck(body: number, p: Vec, away: Vec, closing: number, by: Hit | null) {
     const { solid, speed: came } = by ?? { solid: null, speed: [0, 0, 0] as const }
     const [sx, sy, sz] = came
     if (body === board) {
       const k = closing + 1.5
-      for (let i = 0; i < 3; i++) speed[board * 3 + i]! += out[i]! * k
+      for (let i = 0; i < 3; i++) speed[board * 3 + i]! += away[i]! * k
       speed[board * 3 + 1]! += 0.6
       return
     }
-    const top = solid?.kind === "box" ? solid.at[1] + solid.half[1] : Infinity
-    const low = solid?.kind === "box" && !!solid.over && dot(out, solid.over) > 0.7 && top - ground.height(p[0], p[2]) < 1.25
-    const lift = low ? clamp(0.12 * closing, 0.8, 4) : 0
+    const stands = solid !== null && solid.id < 0
+    const top = solid ? topOf(solid, away) : Infinity
+    /** Whoever comes down on top of a thing does not run into it. */
+    const lands = stands && away[1] > 0.9
+    const low = top - ground.height(p[0], p[2]) < 1.25 && !lands
+    // The round top of a stone must not send him into the sky.
+    const out = lands ? up : low && stands ? unit([away[0], 0, away[2]]) : away
+    // A hand that catches on a post is torn along with him, unless the rest of him comes at the post or over it as well.
+    const caught = stands && limbOf[body] !== null && !limbOf.some((limb, b) => {
+      if (limb !== null) return false
+      const from: Vec = [at[b * 3]!, at[b * 3 + 1]!, at[b * 3 + 2]!]
+      const way = unit([speed[b * 3]!, speed[b * 3 + 1]!, speed[b * 3 + 2]!])
+      const [x, y, z] = add(from, scale(way, dot(sub(p, from), way)))
+      return nearest(solid, x, Math.min(y, top - 0.1), z, new Float64Array(3), 0) < flesh[b]!.radius
+    })
+    // Once he is on his way over it, only the limb that still hangs back is held up.
+    const alone = caught || (stands && low && over !== null)
+    const lift = low ? clamp(0.12 * closing, 0.8, stands ? 2 : 4) : 0
     // He turns onto one side on his way over it, or he would come down on his head and stand there.
     const roll = add(scale(cross(out, up), 2.5), scale(out, pick() < 0.5 ? -6 : 6))
+    // A stone takes his legs from under him, and the rest of him flies on. A bonnet stops nearly all of him.
+    const on = stands ? Math.max(4, closing) : 4
     for (let b = 0; b < board; b++) {
+      if (alone && limbOf[b] !== limbOf[body]) continue
       const i = b * 3
       const [x, y, z] = [speed[i]! - sx, speed[i + 1]! - sy, speed[i + 2]! - sz]
       const into = -(x * out[0] + y * out[1] + z * out[2])
       const above = low ? Math.max(0, at[i + 1]! - top + 0.1) : 0
       // A wall of tin throws him back a little, or he would stay leaning on it.
-      const keeps = above > 0 ? Math.min(closing, 1.5 + 4 * above) : low || solid === null ? 0.3 : -Math.min(1.8, 0.1 * closing)
+      const keeps = above > 0
+        ? Math.min(closing, 1.5 + on * above)
+        : low || solid === null ? 0.3 : -Math.min(1.8, 0.1 * closing)
       const lost = Math.max(0, into - keeps)
       const [tx, ty, tz] = [x + out[0] * into, y + out[1] * into, z + out[2] * into]
       const k = Math.max(0, 1 - (0.6 * lost) / (Math.hypot(tx, ty, tz) || 1))
@@ -351,7 +382,7 @@ export function tumble(
       speed[i + 2] = sz + tz * k - out[2] * (into - lost)
       for (let n = 0; n < 3; n++) spin[i + n] = 0.3 * spin[i + n]! + (above > 0 ? roll[n]! : 0)
     }
-    if (low && closing > 8) over = { until: clock + 0.35, top, way: scale(out, -1), speed: came }
+    if (low && closing > 8 && !alone) over = { until: clock + 0.35, top, way: scale(out, -1), speed: came }
   }
 
   // ---- the course of a fall
@@ -359,20 +390,24 @@ export function tumble(
   let shown = 0
   let quiet = 0
   let asleep = false
+  let landed: number | null = null
   /** What was solid in the picture before. */
   let known = solids
   /** How much of its weight the body has laid down on the land, and whether it lies at all: a standing one does not. */
   let weight = 0
   let low = 0
+  /** How far the muscles have let go. They do so once he lies and slides no more, or after two seconds. */
+  let limp = 0
   const oldAt = at.slice()
   const oldTurn = turn.slice()
 
   /** What the muscles want now: first to save the head, then nothing much, and nothing at all once he lies. */
   function wishes(): readonly Wish[] {
+    if (limp === 1) return knots.map(({ joint }) => ({ goal: null, force: Infinity, most: 2.5 * joint.flesh }))
     const fright = smooth(0, 0.09, clock) * (1 - smooth(0.42, 1.1, clock))
-    const awake = 1 - 0.95 * smooth(1.6, 2.6, clock)
-    return knots.map(({ tone: { goal: [guard, limp], force, most } }) => ({
-      goal: typeof guard === "number" ? mix(limp as number, guard, fright) : blend(limp as Turn, guard, fright),
+    const awake = (1 - limp) * (1 - 0.95 * smooth(1.6, 2.6, clock))
+    return knots.map(({ tone: { goal: [guard, loose], force, most } }) => ({
+      goal: typeof guard === "number" ? mix(loose as number, guard, fright) : blend(loose as Turn, guard, fright),
       force: mix(force[1], force[0], fright) * awake,
       most
     }))
@@ -433,6 +468,7 @@ export function tumble(
       }
     }
     world.begin(h)
+    props.fade()
     let hit = false
     skin.find(ago, 5, (...blow) => {
       hit = true
@@ -454,7 +490,7 @@ export function tumble(
       skin.part(h, firm)
     }
     world.end(h)
-    bent.calm(h)
+    bent.calm(h, 1 - 0.8 * limp)
     settle()
   }
 
@@ -462,18 +498,22 @@ export function tumble(
   function settle() {
     const pressed = Math.min(1.5, skin.pressure(board, h) / (total * 9.81)) * low
     weight += (pressed - weight) * Math.min(1, 25 * h)
+    if (landed === null && skin.pressure(trunk.length, h) > 0) landed = clock
     const [sx, , sz] = motion()
     const slides = Math.hypot(sx, sz)
     // A body that slides gives way everywhere and not only where it touches, which slows it without rolling it over.
     const cling = slides > 0.05 ? Math.min(1, (4.6 * weight * h) / slides) : 0
     const slow = 1 - smooth(0.25, 1.4, slides)
-    // What lies comes to rest, while an arm that is still up falls as it should.
-    const calm = slow * Math.min(1, weight)
-    const late = 45 * smooth(1.8, 3, clock)
-    const last = 90 * smooth(2.5, 3, clock)
+    const lies = slow * Math.min(1, weight)
+    limp = Math.min(1, limp + 6 * lies * h)
+    // What lies comes to rest, while an arm or a leg that is up falls as it should, even when it stands on one end.
+    // After three seconds everything does.
+    const calm = lies * (5 + 45 * smooth(1.8, 3, clock))
+    const last = lies * 90 * smooth(2.5, 3, clock)
+    const end = smooth(3, 3.4, clock)
     for (let b = 0; b <= board; b++) {
       const i = b * 3
-      const mine = 0.3 + (b === board ? 0.5 : 1) * calm * (5 + late * skin.rests[b]! + last)
+      const mine = 0.3 + (b === board ? 0.5 : 1) * (calm * props.lies(b) + last * Math.max(end, props.touches(b)))
       const k = 1 - mine * h
       const turns = 1 - (mine + 0.6 + (b < trunk.length ? 1.8 * weight : 0)) * h
       for (let n = i; n < i + 3; n++) {
@@ -489,7 +529,8 @@ export function tumble(
   function doze() {
     let most = 0
     for (let i = 0; i < speed.length; i++) most = Math.max(most, Math.abs(speed[i]!), 0.2 * Math.abs(spin[i]!))
-    quiet = most < mix(0.05, 0.3, smooth(2, 3.6, clock)) ? quiet + beat : 0
+    // One start does not wake him up altogether.
+    quiet = Math.max(0, quiet + (most < mix(0.05, 0.3, smooth(2, 3.6, clock)) ? beat : -4 * beat))
     if (clock > 1 && low > 0 && quiet > 0.2) {
       asleep = true
       speed.fill(0)
@@ -518,7 +559,8 @@ export function tumble(
       shrug()
       const [x, , z] = center(at)
       const top = Math.max(at[index.pelvis * 3 + 1]!, at[index.chest * 3 + 1]!)
-      low = 1 - smooth(0.42, 0.62, top - ground.height(x, z))
+      // Whoever still sits after that long leans on something, and may stay there.
+      low = Math.max(1 - smooth(0.42, 0.62, top - ground.height(x, z)), smooth(1.8, 2.6, clock))
       for (let n = 0; n < steps; n++) {
         advance(shown - clock - h, wish)
         clock += h
@@ -529,13 +571,11 @@ export function tumble(
   }
   function stirs(solid: Solid) {
     const then = known.find(({ id }) => id === solid.id)
-    return then !== undefined && Math.hypot(...moved(then, solid, middle())) > 2e-4
+    return then !== undefined && Math.hypot(...moved(then, solid, middle())) > (solid.soft ? 3e-2 : 2e-4)
   }
   function nearBy(solid: Solid) {
-    const from = solid.kind === "box" ? solid.at : scale(add(solid.from, solid.to), 0.5)
-    const size = solid.kind === "box" ? Math.hypot(...solid.half) : Math.hypot(...sub(solid.from, solid.to)) + solid.radius
-    const lies: Vec = [at[board * 3]!, at[board * 3 + 1]!, at[board * 3 + 2]!]
-    return [middle(), lies].some(p => Math.hypot(...sub(p, from)) < size + 1.2)
+    const [from, size] = around(solid)
+    return [middle(), plankAt()].some(p => Math.hypot(...sub(p, from)) < size + 1.2)
   }
 
   // ---- from bodies back to bones
@@ -632,6 +672,7 @@ export function tumble(
   let held = center(at)
   const begun = held
   const middle = () => held
+  const plankAt = (): Vec => [at[board * 3]!, at[board * 3 + 1]!, at[board * 3 + 2]!]
 
   function picture(share: number): Moment {
     held = add(scale(center(oldAt), 1 - share), scale(center(at), share))
@@ -643,5 +684,6 @@ export function tumble(
       skeleton: { turns: turns.map(q => after(back, q)), places: places.map(p => turned(back, sub(p, root))) }
     }
   }
-  return { step, middle, speed: motion, way }
+  const down = () => (landed === null ? null : clock - landed)
+  return { step, middle, board: plankAt, speed: motion, down, way }
 }

@@ -122,7 +122,10 @@ export function tidy(course: Course, props: readonly Prop[], begun: boolean, dt:
 
 /** Ride through whatever lies on the road. Cones fly, pebbles rattle, and a stone ends the ride. */
 export function strike(props: readonly Prop[], r: Rider, before: Rider) {
-  let fell = false
+  /** The most speed that a stone which brings him down leaves him, in m/s, or Infinity without one. */
+  let left = Infinity
+  // Whoever stands flies on over it. It holds more of one who is folded down or slides.
+  const low = Math.max(r.tuck, r.slide)
   let v = r.v
   const next = props.map(p => {
     const [ds, du] = [p.s - r.s, p.u - r.u]
@@ -133,11 +136,12 @@ export function strike(props: readonly Prop[], r: Rider, before: Rider) {
       return { ...p, vs: 0.6 * r.v, vu: 2.4 * side + r.vu, vy: 2.4, spin: 0.01, resting: false }
     }
     if (Math.abs(du) > 0.17 + 0.85 * p.size || p.y > 1.2) return p
-    if (p.size > pebble) fell ||= Math.abs(ds) < 0.4 + 0.8 * p.size
-    else if (before.s < p.s && r.s >= p.s) v *= 0.98
+    if (p.size > pebble) {
+      if (Math.abs(ds) < 0.4 + 0.8 * p.size) left = Math.min(left, Math.max(1, 26 - 33 * p.size - 9 * low))
+    } else if (before.s < p.s && r.s >= p.s) v *= 0.98
     return p
   })
-  return { props: next, rider: v === r.v ? r : { ...r, v }, fell }
+  return { props: next, rider: v === r.v ? r : { ...r, v }, left }
 }
 
 /** What an autopilot steers around. It knows where the stones will leave a way before they have stopped. */

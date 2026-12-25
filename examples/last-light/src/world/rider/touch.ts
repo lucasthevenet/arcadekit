@@ -1,7 +1,8 @@
 import type { Ground } from "../../road/ground.ts"
+import { mix } from "../../road/road.ts"
 import type { Vec } from "../mesh.ts"
 import type { Bodies } from "./bodies.ts"
-import { between, moved, type Solid } from "./solids.ts"
+import { around, between, moved, nearest, type Solid } from "./solids.ts"
 
 /** The round flesh of a body, or a corner of a board: a bar from one point to another, as the body sees them. */
 export interface Flesh {
@@ -9,6 +10,8 @@ export interface Flesh {
   readonly from: Vec
   readonly to: Vec
   readonly radius: number
+  /** Its radius where it meets a thing: a hand and a shoe are flat on the land, but broader than they are high. */
+  readonly broad: number
   /** How well it holds on to what it slides over. */
   readonly grip: number
 }
@@ -21,12 +24,30 @@ export interface Hit {
 
 const { floor, max, min, sqrt } = Math
 
+/** What lies on something, be it the land, a thing or another part of the body. Every bar can do so with both ends. */
+export function propped(count: number) {
+  const ends = new Float64Array(count * 2)
+  return {
+    hold(body: number, share: number) {
+      if (share < 0.75) ends[body * 2] = 1
+      if (share > 0.25) ends[body * 2 + 1] = 1
+    },
+    fade() {
+      for (let i = 0; i < ends.length; i++) ends[i]! *= 0.95
+    },
+    /** 1 for a body that touches something, and for one that lies on both ends. Less the longer ago that was. */
+    touches: (body: number) => max(ends[body * 2]!, ends[body * 2 + 1]!),
+    lies: (body: number) => min(ends[body * 2]!, ends[body * 2 + 1]!)
+  }
+}
+export type Props = ReturnType<typeof propped>
+
 /** Metres between two places where the land is looked up. In between it is even. */
 const grain = 0.16
 /** What was too deep before comes out slowly, by its depth and metres a second, so nothing is shot out of the ground. */
 const rise = (deep: number) => 0.4 + 50 * min(deep, 0.05)
-/** How steeply the top of a box falls away at its edges. */
-const round = 0.45
+/** The share of its way out that a body takes at once from flesh. Two that push each other all the way never rest. */
+const softness = 0.3
 /** Numbers kept for each touch: normal, level along it, speed of what is touched, pressure and hold so far. */
 const wide = 9
 
@@ -58,30 +79,33 @@ function floorOf(ground: Ground) {
 }
 
 /** Keeps bodies out of the ground, out of everything solid, and out of each other. */
-export function touching(world: Bodies, flesh: readonly Flesh[], ground: Ground) {
+export function touching(world: Bodies, flesh: readonly Flesh[], ground: Ground, props: Props) {
   const { at, turn, pastAt, pastTurn, speed, carry, push, yields } = world
   const level = floorOf(ground)
   const v = new Float64Array(18)
   /** The ends of every bar touch the ground on their own. An end that sits in another bar needs no touch. */
   const ends = flesh.flatMap(({ from, to, ...bar }, i) =>
     Math.hypot(from[0] - to[0], from[1] - to[1], from[2] - to[2]) < 0.02
-      ? [{ ...bar, bar: i, p: from }]
-      : [{ ...bar, bar: i, p: from }, { ...bar, bar: i, p: to }]
+      ? [{ ...bar, bar: i, p: from, share: 0.5 }]
+      : [{ ...bar, bar: i, p: from, share: 0 }, { ...bar, bar: i, p: to, share: 1 }]
   )
   /** Whatever is near: where it was, where it is, where it is in this step, and the bars that could reach it. */
   let near: { readonly then: Solid; readonly now: Solid; here: Solid; readonly bars: readonly Flesh[] }[] = []
   let span = 1
   let touches = new Float64Array(ends.length * wide)
-  const spots = { body: [] as number[], p: [] as Vec[], radius: [] as number[], grip: [] as number[] }
+  const spots = {
+    body: [] as number[], p: [] as Vec[], share: [] as number[], radius: [] as number[], grip: [] as number[],
+    stands: [] as boolean[], firm: [] as number[]
+  }
   let count = 0
-  /** 1 for every body that has something to lie on, and less the longer ago that was. */
-  const rests = new Float64Array(world.count)
   /** How many of them, the first ones, touch the land and not a solid. */
   let landed = 0
 
-  function note(body: number, p: Vec, radius: number, grip: number) {
+  /** `share` is where along its bar the point is. */
+  function note(body: number, p: Vec, share: number, radius: number, grip: number) {
     spots.body[count] = body
     spots.p[count] = p
+    spots.share[count] = share
     spots.radius[count] = radius
     spots.grip[count] = grip
     count++
@@ -98,9 +122,7 @@ export function touching(world: Bodies, flesh: readonly Flesh[], ground: Ground)
     span = time
     near = solids.flatMap(now => {
       const then = before.find(({ id }) => id === now.id) ?? now
-      const [middle, size] = now.kind === "box"
-        ? [now.at, Math.hypot(...now.half)]
-        : [now.from, Math.hypot(...now.from.map((n, i) => n - now.to[i]!)) + now.radius]
+      const [middle, size] = around(now)
       const way = Math.hypot(...moved(then, now, middle))
       const bars = flesh.filter(({ body }) => {
         const i = body * 3
@@ -111,61 +133,6 @@ export function touching(world: Bodies, flesh: readonly Flesh[], ground: Ground)
     })
   }
 
-  /** The nearest place of a solid, seen from the point in `v` at `from`. Gives the way out of it and how far out it is. */
-  function nearest(solid: Solid, from: number, to: number) {
-    const x = v[from]!
-    const y = v[from + 1]!
-    const z = v[from + 2]!
-    if (solid.kind === "capsule") {
-      const { from: a, to: b, radius } = solid
-      const [lx, ly, lz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
-      const t = max(0, min(1, ((x - a[0]) * lx + (y - a[1]) * ly + (z - a[2]) * lz) / (lx * lx + ly * ly + lz * lz || 1)))
-      const [dx, dy, dz] = [x - a[0] - lx * t, y - a[1] - ly * t, z - a[2] - lz * t]
-      const far = sqrt(dx * dx + dy * dy + dz * dz) || 1e-9
-      v[to] = dx / far
-      v[to + 1] = dy / far
-      v[to + 2] = dz / far
-      return far - radius
-    }
-    const { at: c, axes, half } = solid
-    const [dx, dy, dz] = [x - c[0], y - c[1], z - c[2]]
-    let [ox, oy, oz, square, side, least] = [0, 0, 0, 0, 0, Infinity]
-    for (let i = 0; i < 3; i++) {
-      const axis = axes[i]!
-      const along = dx * axis[0] + dy * axis[1] + dz * axis[2]
-      const over = along - max(-half[i]!, min(half[i]!, along))
-      ox += axis[0] * over
-      oy += axis[1] * over
-      oz += axis[2] * over
-      square += over * over
-      const room = half[i]! - Math.abs(along)
-      if (room < least) {
-        least = room
-        side = along < 0 ? -1 - i : 1 + i
-      }
-    }
-    let far = -least
-    if (square > 1e-12) {
-      far = sqrt(square)
-      v[to] = ox / far
-      v[to + 1] = oy / far
-      v[to + 2] = oz / far
-    } else {
-      const axis = axes[Math.abs(side) - 1]!
-      for (let k = 0; k < 3; k++) v[to + k] = axis[k]! * Math.sign(side)
-    }
-    // The top of a car is round, so nobody stays lying on it.
-    const top = axes[1]
-    if (v[to]! * top[0] + v[to + 1]! * top[1] + v[to + 2]! * top[2] > 0.9) {
-      const [right, back] = [axes[0], axes[2]]
-      const a = (round * (dx * right[0] + dy * right[1] + dz * right[2])) / half[0]
-      const b = (round * (dx * back[0] + dy * back[1] + dz * back[2])) / half[2]
-      const k = 1 / sqrt(1 + a * a + b * b)
-      for (let n = 0; n < 3; n++) v[to + n] = (top[n]! + right[n]! * a + back[n]! * b) * k
-    }
-    return far
-  }
-
   /**
    * Find what each point is about to touch, `ago` seconds before the solids are where they are now. A touch that would
    * stop a body harder than `blow` metres a second is handed to `struck`, and then nothing else counts.
@@ -174,7 +141,6 @@ export function touching(world: Bodies, flesh: readonly Flesh[], ground: Ground)
     ago: number, blow: number, struck: (body: number, p: Vec, way: Vec, closing: number, by: Hit | null) => void
   ) {
     count = 0
-    for (let b = 0; b < rests.length; b++) rests[b]! *= 0.95
     for (const thing of near) thing.here = between(thing.then, thing.now, 1 - ago / span)
     let [hardest, hit] = [blow, -1]
     let by: Solid | null = null
@@ -189,20 +155,20 @@ export function touching(world: Bodies, flesh: readonly Flesh[], ground: Ground)
       hit = slot / wide
       by = solid
     }
-    for (const { body, p, radius, grip } of ends) {
+    for (const { body, p, share, radius, grip } of ends) {
       const i = body * 3
       carry(turn, body, p[0], p[1], p[2], v, 0)
       const [x, y, z] = [at[i]! + v[0]!, at[i + 1]! + v[1]!, at[i + 2]! + v[2]!]
       level(x, z, v, 3)
       if (x * v[3]! + y * v[4]! + z * v[5]! - v[6]! > radius + 0.03) continue
-      const slot = note(body, p, radius, grip)
+      const slot = note(body, p, share, radius, grip)
       for (let k = 0; k < 4; k++) touches[slot + k] = v[3 + k]!
       for (let k = 4; k < wide; k++) touches[slot + k] = 0
       weigh(slot, body, null)
     }
     landed = count
     for (const { then, now, here: solid, bars } of near) for (const bar of bars) {
-      const { body, from, to, radius } = bar
+      const { body, from, to, broad: radius } = bar
       const i = body * 3
       let t = 0.5
       const [lx, ly, lz] = [to[0] - from[0], to[1] - from[1], to[2] - from[2]]
@@ -213,18 +179,21 @@ export function touching(world: Bodies, flesh: readonly Flesh[], ground: Ground)
       /** Look at the place `t` of the bar. */
       const look = () => {
         for (let k = 0; k < 3; k++) v[6 + k] = at[i + k]! + v[3 + k]! + v[k]! * t
-        return nearest(solid, 6, 9)
+        return nearest(solid, v[6]!, v[7]!, v[8]!, v, 9)
       }
       const keep = (far: number) => {
         if (far > radius + 0.03) return
         const p: Vec = [from[0] + lx * t, from[1] + ly * t, from[2] + lz * t]
-        const slot = note(body, p, radius, grip)
+        const slot = note(body, p, t, radius, grip)
         for (let k = 0; k < 3; k++) touches[slot + k] = v[9 + k]!
         touches[slot + 3] = v[6]! * v[9]! + v[7]! * v[10]! + v[8]! * v[11]! - far
         const way = moved(then, now, [v[6]!, v[7]!, v[8]!])
-        for (let k = 0; k < 3; k++) touches[slot + 4 + k] = way[k]! / span
+        // Two bodies that meet go on at the speed between theirs.
+        for (let k = 0; k < 3; k++) touches[slot + 4 + k] = mix(way[k]! / span, speed[i + k]!, now.soft ? 0.5 : 0)
         touches[slot + 7] = touches[slot + 8] = 0
-        weigh(slot, body, solid)
+        spots.stands[slot / wide] = now.id < 0
+        spots.firm[slot / wide] = now.soft ? softness : 1
+        if (!now.soft) weigh(slot, body, solid)
       }
       let far = look()
       if (far - sqrt(long) / 2 > radius + 0.03) continue
@@ -280,12 +249,12 @@ export function touching(world: Bodies, flesh: readonly Flesh[], ground: Ground)
       let sy = at[i + 1]! + ry - pastAt[i + 1]! - v[4]! - touches[slot + 5]! * h
       let sz = at[i + 2]! + rz - pastAt[i + 2]! - v[5]! - touches[slot + 6]! * h
       const sunk = sx * nx + sy * ny + sz * nz
-      const out = min(deep, rise(deep) * h - sunk)
+      const out = min(deep, rise(deep) * h - sunk) * (n < landed ? 1 : spots.firm[n]!)
       if (out <= 0) continue
       const force = out / yields(body, rx, ry, rz, nx, ny, nz)
       push(body, rx, ry, rz, nx * force, ny * force, nz * force)
       touches[slot + 7]! += force
-      rests[body] = 1
+      props.hold(body, spots.share[n]!)
       sx -= nx * sunk
       sy -= ny * sunk
       sz -= nz * sunk
@@ -301,17 +270,22 @@ export function touching(world: Bodies, flesh: readonly Flesh[], ground: Ground)
     }
   }
 
-  /** How hard the land has carried the first few bodies in this step, in newtons. */
+  /** How hard the land, and whatever stands on it, has carried the first few bodies in this step, in newtons. */
   function pressure(bodies: number, h: number) {
     let sum = 0
-    for (let n = 0; n < landed; n++) if (spots.body[n]! < bodies) sum += touches[n * wide + 7]!
+    for (let n = 0; n < count; n++) {
+      if (spots.body[n]! >= bodies) continue
+      const slot = n * wide
+      if (n < landed) sum += touches[slot + 7]!
+      else if (spots.stands[n]) sum += touches[slot + 7]! * max(0, touches[slot + 1]!)
+    }
     return sum / (h * h)
   }
-  return { gather, find, part, pressure, rests }
+  return { gather, find, part, pressure }
 }
 
 /** Two bars of one body that must not run through each other: an arm and the chest, a leg and the other one. */
-export function apart(world: Bodies, pairs: readonly (readonly [Flesh, Flesh])[]) {
+export function apart(world: Bodies, pairs: readonly (readonly [Flesh, Flesh])[], props: Props) {
   const { at, turn, pastAt, pastTurn, carry, push, yields } = world
   const v = new Float64Array(12)
   const w = new Float64Array(6)
@@ -368,6 +342,8 @@ export function apart(world: Bodies, pairs: readonly (readonly [Flesh, Flesh])[]
       const k = out / (yields(one.body, px, py, pz, nx, ny, nz) + yields(two.body, qx, qy, qz, nx, ny, nz))
       push(one.body, px, py, pz, nx * k, ny * k, nz * k)
       push(two.body, qx, qy, qz, -nx * k, -ny * k, -nz * k)
+      if (ny > 0.3) props.hold(one.body, s)
+      else if (ny < -0.3) props.hold(two.body, t)
     })
   }
   part(0, true)

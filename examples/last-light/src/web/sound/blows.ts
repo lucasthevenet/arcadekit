@@ -1,9 +1,11 @@
+import type { Cue } from "../../game/game.ts"
 import { mix, smooth } from "../../road/road.ts"
 import { random as seeded } from "../../world/noise.ts"
 import {
   blend,
   draw,
   filter,
+  grit,
   hiss,
   lay,
   outdoors,
@@ -229,35 +231,51 @@ function pass(random: Random) {
   )
 }
 
-function bump(random: Random) {
-  return outdoors(
-    play(0.5, [
-      [0, 1, thud(random, 0.72)],
-      [0.018, 0.5, knock(random, 205)],
-      [0.07, 0.25, clink(random)]
-    ]),
-    0.3,
-    0.06
-  )
+const jolt = (random: Random): Score => [
+  [0, 1, thud(random, 0.72)],
+  [0.018, 0.5, knock(random, 205)],
+  [0.07, 0.25, clink(random)]
+]
+
+/** A part of a car: its lowest tone in hertz, the seconds it rings, how far it bends, and how much is loose on it. */
+interface Panel {
+  readonly pitch: number
+  readonly ring: number
+  readonly bend: number
+  readonly loose: number
+}
+const bonnet: Panel = { pitch: 74, ring: 0.17, bend: 1, loose: 0.25 }
+const tailgate: Panel = { pitch: 112, ring: 0.075, bend: 0.4, loose: 0.1 }
+const door: Panel = { pitch: 131, ring: 0.1, bend: 0.55, loose: 1 }
+
+/** Somebody hits the tin of a car. It booms, gives way in a few steps, and what is loose on it shakes for a while. */
+function tin(random: Random, { pitch, ring, bend, loose }: Panel) {
+  const modes = Array.from({ length: 16 }, (_, i): Mode => {
+    return [pitch * (1 + i) ** 1.27 * (0.95 + 0.1 * random()), (1 + i) ** -0.25, ring / (1 + 0.22 * i), 6 * random()]
+  })
+  const sheet = soft(struck(0.7, modes), 0.002)
+  const steps = [0.012, 0.027, 0.041, 0.066, 0.093].map((at, i) => {
+    return [at + 0.008 * random(), (i % 2 ? 0.6 : -0.6) * bend * 0.8 ** i, sheet] as const
+  })
+  const crackle = shaped(filter(grit(0.2, 2600, random), "bandpass", 1500, 0.5), t => Math.exp(-t / 0.035))
+  const shakes = [0.03, 0.075, 0.11, 0.17, 0.21, 0.28, 0.36].map((at, i) => {
+    return [at + 0.01 * random(), 0.5 * loose * 0.8 ** i, clink(random)] as const
+  })
+  return play(0.75, [[0, 1, sheet], ...steps, [0, 2.4, thud(random, 1.1)], [0, 9 * bend, crackle], ...shakes])
 }
 
-/** The body lands and rolls while the board jumps away. */
-function crash(random: Random) {
-  const body: Score = [
-    [0, 1, thud(random, 1.15)],
-    [0.27, 0.62, thud(random, 0.9)],
-    [0.52, 0.42, thud(random, 1)],
-    [0.86, 0.26, thud(random, 0.8)]
-  ]
-  const jumps = [0.045, 0.22, 0.34, 0.43, 0.66, 0.77, 0.84, 0.89, 1.14, 1.2, 1.24]
-  const board = jumps.flatMap((at, i): Score => {
-    const force = 0.62 * 0.88 ** i * (0.7 + 0.5 * random())
-    return [
-      [at, force, knock(random, 175 + 130 * random())],
-      [at + 0.004, force * 0.5, clink(random)]
-    ]
-  })
-  return outdoors(play(2.1, [...body, ...board]), 0.5, 0.08)
+/** Somebody comes down on the asphalt and slides on for a moment. */
+function landing(random: Random) {
+  const cloth = filter(hiss(0.5, random), "bandpass", 1000, 0.6)
+  const slides = shaped(cloth, t => smooth(0, 0.03, t) * Math.exp(-t / 0.11))
+  return play(0.6, [[0, 1, thud(random, 1.15)], [0.01, 1.3, slides]])
+}
+
+/** The same beside the road: the ground takes the blow, and what grows on it is crushed. */
+function softer(random: Random) {
+  const straw = filter(grit(0.4, 1900, random), "highpass", 2300)
+  const crushed = shaped(straw, t => smooth(0, 0.02, t) * Math.exp(-t / 0.09))
+  return play(0.6, [[0, 1, filter(thud(random, 1.35), "lowpass", 480)], [0, 2.2, crushed]])
 }
 
 const tap = (pitch: number, fade: number) =>
@@ -294,10 +312,9 @@ export const cues = {
   warning: () => finished(warning()),
   horn: () => finished(horn()),
   pass: () => finished(pass(own(2))),
-  bump: () => finished(bump(own(3))),
-  crash: () => finished(crash(own(4)))
-} satisfies Record<string, () => readonly Wave[]>
-export type Cue = keyof typeof cues
+  bump: () => finished(outdoors(play(0.5, jolt(own(3))), 0.3, 0.06)),
+  dent: () => finished(outdoors(play(0.8, [...jolt(own(3)), [0, 0.5, tin(own(4), door)]]), 0.3, 0.06))
+} satisfies Record<Cue, () => readonly Wave[]>
 
 /** A gull far off: a few cries that rise fast and sink slowly. */
 function gull(random: Random) {
@@ -420,6 +437,13 @@ export const blows = {
       ])
     ])
   },
+  bonnet: () => finished(outdoors(tin(own(14), bonnet), 0.4, 0.07)),
+  tailgate: () => finished(outdoors(tin(own(15), tailgate), 0.4, 0.07)),
+  door: () => finished(outdoors(tin(own(16), door), 0.4, 0.07)),
+  /** The board hits something hard, or jumps over the road by itself. */
+  board: () => finished([play(0.3, [[0, 1, knock(own(17), 205)], [0.004, 0.4, clink(own(18))]])]),
+  road: () => finished([landing(own(19))]),
+  soil: () => finished([softer(own(20))]),
   gull: () => finished(gull(own(8))),
   song: () => finished(song(own(9))),
   wren: () => finished(wren(own(10))),

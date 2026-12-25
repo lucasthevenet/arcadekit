@@ -2,8 +2,9 @@ import { Context, Effect, Layer, type Scope } from "effect"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { WebAudio } from "arcadekit/browser"
+import type { Cue, Services } from "../game/game.ts"
 import type { CourseId } from "../road/courses.ts"
-import { blows, cues, type Cue } from "./sound/blows.ts"
+import { blows, cues } from "./sound/blows.ts"
 import { echoes, type Echo } from "./sound/echoes.ts"
 import { makeGraph, type Sounds } from "./sound/graph.ts"
 import type { RideSound } from "./sound/levels.ts"
@@ -11,25 +12,12 @@ import { loops } from "./sound/loops.ts"
 import { places } from "./sound/places.ts"
 import { sampleRate, wav, type Wave } from "./sound/synth.ts"
 
-export type { Cue } from "./sound/blows.ts"
-export type { PassingCar, RideSound, Rival } from "./sound/levels.ts"
-
-/** Everything a cue may need to know. Each cue uses what makes sense for it. */
-export interface CueOptions {
-  /** Where it happened: -1 left, 0 middle, 1 right. */
-  readonly side?: number
-  /** How hard it was, 0 to 1. */
-  readonly force?: number
-  /** The place in a row of points, from 1. Every step sounds higher. */
-  readonly chain?: number
-}
-
 export interface Sound {
   /** Makes every sound, which is most of a second of work. Until it is done the others are silent. */
   readonly prepare: Effect.Effect<void, never, Scope.Scope>
   /** Call it for every picture. Without a state nobody rides, and only the place is heard. */
   readonly ride: (road: CourseId, state: RideSound | null) => void
-  readonly play: (cue: Cue, options?: CueOptions) => Effect.Effect<void>
+  readonly play: Services["play"]
   readonly mute: (muted: boolean) => Effect.Effect<void>
   /** Stop the ride, muffle the place behind the menu, and leave the menu its clicks. */
   readonly pause: (paused: boolean) => Effect.Effect<void>
@@ -114,7 +102,7 @@ const mixes: Readonly<Record<Cue, Mix>> = {
   horn: { bus: "ride", gain: 0.2, dip: [0.2, 0.3] },
   pass: { bus: "ride", gain: 0.24 },
   bump: { bus: "ride", gain: 0.42, dip: [0.25, 0.1] },
-  crash: { bus: "ride", gain: 0.66, priority: 3, dip: [0.65, 0.45] }
+  dent: { bus: "ride", gain: 0.34, dip: [0.25, 0.1] }
 }
 
 /** Steps of a major chord. */
@@ -126,7 +114,7 @@ function speed(cue: Cue, force: number, chain: number) {
     case "points":
       return 2 ** (steps[Math.min(Math.max(1, Math.round(chain)), steps.length) - 1]! / 12)
     case "bump":
-    case "crash":
+    case "dent":
       return 1.12 - 0.16 * force + 0.08 * (Math.random() - 0.5)
     case "pass":
     case "start":

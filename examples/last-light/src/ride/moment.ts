@@ -68,6 +68,7 @@ export function sceneOf(lerp: Lerp, now: RideState, course: Course, ride: string
         spin: follow(m => m.props, prop, "spin")
       }
     }),
+    works: now.event?.kind === "works" ? now.event.start : null,
     pace: lerp(m => m.pace)
   }
 }

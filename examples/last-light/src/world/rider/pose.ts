@@ -1,7 +1,8 @@
 import { smooth } from "../../road/road.ts"
 import { add, cross, dot, scale, sub, unit, type Vec } from "../mesh.ts"
 import { axle, boneIndex, bones, deckHeight, lengths, rest, track, wheelRadius, type Bone, type Side } from "./bones.ts"
-import { after, align, around, beside, blend, facing, still, turned, twist, undo, type Turn } from "./turn.ts"
+import { after, align, around, beside, blend, facing, still, swing, turned, twist, undo, type Turn } from "./turn.ts"
+import { sunk, yielded, type Wall } from "./walls.ts"
 
 // Every pose is written in the frame of the ride: x to the right of travel, y up from the road under the middle of the
 // board, and -z ahead.
@@ -172,6 +173,8 @@ export interface Ride {
   readonly aside?: Record<Side, Vec>
   /** The most by which that may grow in one frame. */
   readonly shove?: number
+  /** The cars beside the rider. His arms stay clear of them, and `crowded` tells what the rest of him has to do. */
+  readonly walls?: readonly Wall[]
 }
 export type Swing = readonly [up: number, back: number, bend: number]
 
@@ -187,6 +190,33 @@ const flesh: readonly (readonly [bone: Bone, from: Vec, to: Vec, first: number, 
   ["shinR", rest.shinR, rest.footR, 0.062, 0.052]
 ]
 type Bar = readonly [from: Vec, to: Vec, first: number, second: number]
+/** The parts of a rider that a car beside him meets, but for his lower arms, as thick as they are in their clothes. */
+const hull: typeof flesh = [
+  ...flesh.map(([bone, from, to, first, second]) => [bone, from, to, first + 0.03, second + 0.03] as const),
+  ["head", [0, 1.72, -0.06], [0, 1.69, -0.05], 0.13, 0.13],
+  ...sides.map(side => {
+    const [from, to] = [rest[`upper${side}`], rest[`fore${side}`]]
+    return [`upper${side}`, from, add(from, scale(sub(to, from), 0.45)), 0.07, 0.065] as const
+  })
+]
+/** The radians by which a body has to lean further to the right to be clear of all walls. */
+export function crowded(s: Skeleton, walls: readonly Wall[]) {
+  let most = 0
+  if (walls.length === 0) return most
+  for (const [bone, from, to, first, second] of hull) {
+    const i = boneIndex[bone]
+    for (const [end, radius] of [[from, first], [to, second]] as const) {
+      const p = add(s.places[i]!, turned(s.turns[i]!, sub(end, rest[bone])))
+      // A lean does not move what is close to the board.
+      if (p[1] < 0.4) continue
+      for (const wall of walls) {
+        const angle = sunk(wall, p, radius) / (p[1] - 0.1)
+        if (angle > Math.abs(most)) most = angle * Math.sign(wall.out[0])
+      }
+    }
+  }
+  return most
+}
 /** The nearest place to `p` where a ball of this radius is clear of all bars. */
 function clear(bars: readonly Bar[], p: Vec, radius: number): Vec {
   let [x, y, z] = p
@@ -397,6 +427,15 @@ export function pose(s: Stance, ride: Ride): Skeleton {
       hold(add(wrist, scale(off, Math.min(1, shove / (far + 1e-6)))), 1)
     }
     if (aside) aside[side] = sub(wrist, wanted)
+    if (ride.walls && ride.walls.length > 0) {
+      const from = elbow
+      elbow = yielded(ride.walls, shoulder, elbow, 0.06)
+      const tip = add(sub(wrist, from), turned(hand, scale(sub(rest[`fingers${side}`], rest[`hand${side}`]), 1.5)))
+      const folded = sub(yielded(ride.walls, elbow, add(elbow, tip), 0.045), elbow)
+      const bend = swing(unit(tip), unit(folded))
+      wrist = yielded(ride.walls, elbow, add(elbow, turned(bend, sub(wrist, from))), 0.045)
+      hold(wrist, 1, after(bend, hand))
+    }
     set(`upper${side}`, upper, shoulder)
     set(`shoulder${side}`, blend(collar, upper, 0.5), shoulder)
     set(`fore${side}`, fore, elbow)

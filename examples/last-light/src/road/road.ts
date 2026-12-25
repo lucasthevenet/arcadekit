@@ -30,6 +30,12 @@ export const smooth = (from: number, to: number, x: number) => {
   return t * t * (3 - 2 * t)
 }
 
+/** Nobody leans further than this, in radians. */
+export const steepest = 0.7
+/** How far a turn of `carve` m/s² leans a rider whose board is `slide` across the road, 0 to 1. */
+export const leanOf = (carve: number, slide: number) =>
+  clamp(Math.atan(carve / 7.6), -steepest, steepest) * (1 - 0.8 * slide)
+
 /** A bend eases in, holds its radius and eases out again. Positive radii turn right. */
 export const bend = (ease: number, radius: number, hold: number, enter: number, leave: number): readonly Segment[] => [
   [ease, 1 / radius, enter],

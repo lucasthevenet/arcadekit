@@ -1,4 +1,6 @@
-import { clamp, mix, smooth } from "../../road/road.ts"
+import type { Reason } from "../../game/game.ts"
+import { clamp, halfWidth, mix, smooth } from "../../road/road.ts"
+import type { Span } from "./falls.ts"
 import { drawnAt } from "./loops.ts"
 import type { Place } from "./places.ts"
 
@@ -14,6 +16,7 @@ export interface Neighbour {
 export interface Rival extends Neighbour {
   /** How far his board is across the road, 0 to 1. */
   readonly slide: number
+  readonly fallen: Fall | null
 }
 
 export interface PassingCar extends Neighbour {
@@ -21,6 +24,17 @@ export interface PassingCar extends Neighbour {
   readonly id: number
   /** 1 drives down the road, -1 comes up. */
   readonly direction: number
+  /** How hard it brakes, in m/s². */
+  readonly brake: number
+}
+
+/** A fall, from its first moment until the rider rides again. */
+export interface Fall extends Span {
+  readonly reason: Reason
+  /** How fast he met the car that threw him, in m/s. Without one it is how fast he goes, and counts at the start. */
+  readonly speed: number
+  /** The side the car was on: -1 left, 1 right, 0 before him. */
+  readonly side: number
 }
 
 export interface RideSound {
@@ -35,8 +49,7 @@ export interface RideSound {
   readonly slide: number
   /** How near the wheels are to letting go, 0 to 1. */
   readonly strain: number
-  /** Seconds since the fall began, or null while riding. */
-  readonly fallen: number | null
+  readonly fallen: Fall | null
   /** 1 is real time. Everything sinks in pitch and strength when the world slows down. */
   readonly pace: number
   readonly rival: Rival | null
@@ -62,6 +75,9 @@ export interface Moment {
 /** Slow motion lowers every pitch, but not all the way, or nobody would know the ride again. */
 export const slowed = (pace: number) => 0.45 + 0.55 * Math.sqrt(pace)
 
+/** Beside the road the ground is soft: from 0 on the asphalt to 1 off it. */
+export const beside = (u: number) => smooth(halfWidth, halfWidth + 0.4, Math.abs(u))
+
 export function riding(state: RideSound, { bite, time }: Moment, wind: Place["wind"]) {
   const { tuck, slide, strain } = state
   const v = state.v * Math.sqrt(state.pace)
@@ -72,7 +88,9 @@ export function riding(state: RideSound, { bite, time }: Moment, wind: Place["wi
   const hard = clamp(v / 24, 0, 1.15)
   const across = rolling * slide ** 1.3 * hard ** 1.5
   const skipping = rolling * smooth(0.55, 1, strain) * (1 - slide) * hard * Math.max(0, Math.sin(time * 41)) ** 2
-  const dragged = state.fallen === null ? 0 : clamp(v / 14, 0, 1)
+  // In the air and on a bonnet he does not scrape.
+  const dragged = state.fallen ? smooth(0, 0.15, state.fallen.down) * clamp(v / 14, 0, 1) : 0
+  const softness = beside(state.u)
   const loose = rolling * (1 - 0.5 * slide)
   return {
     wheels: { gain: loose * 0.3 * k ** 0.9, rate: pitch * (0.36 + (0.62 * v) / drawnAt), tone: 260 + 3000 * k ** 1.3 },
@@ -100,7 +118,11 @@ export function riding(state: RideSound, { bite, time }: Moment, wind: Place["wi
       rate: pitch * (0.6 + 0.4 * hard + 0.14 * bite),
       tone: 1200 + 3200 * hard
     },
-    scrape: { gain: 0.52 * dragged ** 0.8, rate: pitch * (0.66 + 0.4 * dragged), tone: 700 + 3800 * dragged }
+    scrape: {
+      gain: 0.52 * dragged ** 0.8 * mix(1, 0.7, softness),
+      rate: pitch * (0.66 + 0.4 * dragged),
+      tone: (700 + 3800 * dragged) * mix(1, 0.35, softness)
+    }
   } satisfies Record<string, Setting>
 }
 
@@ -136,7 +158,7 @@ function heard({ gap, side }: Neighbour, rate: number) {
 /** The rival's wheels, and his slides, which carry further. */
 export function rivalry(state: RideSound) {
   const { rival } = state
-  if (!rival || Math.abs(rival.gap) > 90) return null
+  if (!rival || rival.fallen || Math.abs(rival.gap) > 90) return null
   const v = rival.v * Math.sqrt(state.pace)
   const { bend, pan } = heard(rival, rival.v - state.v)
   const pitch = slowed(state.pace) * bend
@@ -158,6 +180,12 @@ export function rivalry(state: RideSound) {
   }
 }
 
+/** How loud the fall of the rival is, and from where it comes. */
+export function mishap(rival: Rival) {
+  const { distance, pan } = heard(rival, 0)
+  return { gain: 0.8 / (1 + (distance / 12) ** 2), pan }
+}
+
 export function passing(state: RideSound, car: PassingCar) {
   const growth = car.v * car.direction - state.v
   const { distance, bend, pan } = heard(car, growth)
@@ -175,7 +203,13 @@ export function passing(state: RideSound, car: PassingCar) {
       rate: pitch * (0.7 + car.v / 55),
       tone: 700 + 5200 * near
     },
-    wake: { gain: slow * 2.2 * wake * rush ** 1.5, rate: pitch, tone: 260 + 700 * rush }
+    wake: { gain: slow * 2.2 * wake * rush ** 1.5, rate: pitch, tone: 260 + 700 * rush },
+    // Its wheels lock only when it brakes as hard as it can, and cry until it stands.
+    skid: {
+      gain: slow * 0.5 * near * smooth(6, 8.6, car.brake) * smooth(0.3, 3, car.v),
+      rate: pitch * (0.8 + car.v / 70),
+      tone: 900 + 4200 * near
+    }
   }
 }
 

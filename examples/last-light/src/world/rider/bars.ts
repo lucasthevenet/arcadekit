@@ -1,6 +1,7 @@
 import { add, sub, type Vec } from "../mesh.ts"
 import { boneIndex, deckHeight, rest, type Bone } from "./bones.ts"
 import type { Skeleton } from "./pose.ts"
+import type { Capsule } from "./solids.ts"
 import { turned } from "./turn.ts"
 
 /**
@@ -34,3 +35,14 @@ export function bars({ turns, places }: Skeleton, out: Float32Array, first: numb
     out.set([...carried(a, from), radius, ...carried(b, to), 0], (first + i) * 8)
   })
 }
+
+/**
+ * The bars of a rider as the other one runs into them, `ahead` of where they were measured. Their numbers lie below
+ * those of all that stands anywhere.
+ */
+export const limbs = (bars: Float32Array, first: number, ahead: Vec = [0, 0, 0]): readonly Capsule[] =>
+  list.map((_, i) => {
+    const [x, y, z, radius, a, b, c] = bars.subarray((first + i) * 8) as unknown as readonly [...Vec, number, ...Vec]
+    const [from, to] = [add([x, y, z], ahead), add([a, b, c], ahead)]
+    return { kind: "capsule", id: -2e6 - first - i, grip: 0.4, soft: true, from, to, radius }
+  })

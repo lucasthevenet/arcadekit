@@ -1,15 +1,24 @@
+import type { Story } from "arcadekit/testing"
 import type { Course } from "../src/road/courses.ts"
+import type { Ground } from "../src/road/ground.ts"
+import { place } from "../src/road/road.ts"
 import type { Rider } from "../src/ride/contract.ts"
+import { sceneOf } from "../src/ride/moment.ts"
 import { pilot } from "../src/ride/pilot.ts"
 import { planOf } from "../src/ride/plans.ts"
 import { skater } from "../src/ride/rival.ts"
 import { coast, skate, type Hands } from "../src/ride/skate.ts"
 import { add, dot, scale, sub, type Vec } from "../src/world/mesh.ts"
 import { random } from "../src/world/noise.ts"
+import type { Beside } from "../src/world/rider/beside.ts"
 import { boneIndex, deckHeight, rest, type Bone, type Side } from "../src/world/rider/bones.ts"
+import { mover, stand, type Moment, type Style } from "../src/world/rider/motion.ts"
 import { sides, type Skeleton } from "../src/world/rider/pose.ts"
+import { solidsOf, type Solid } from "../src/world/rider/solids.ts"
+import { tumble, type Tumble } from "../src/world/rider/tumble.ts"
 import { turned, undo } from "../src/world/rider/turn.ts"
 import type { RiderState } from "../src/world/scene.ts"
+import { at } from "./rides.ts"
 
 // Looks at how a skater stands without a picture: what runs through what, and whether the soles are on the deck.
 
@@ -149,5 +158,23 @@ export function* fidgeted(course: Course, seed: number, seconds: number): Genera
     const knocked = pick() < 0.002
     r = { ...r, u: Math.max(-3, Math.min(3, r.u)), v: Math.max(9, r.v), sway: knocked ? 0.8 : r.sway, pushed: 1 }
     yield told(r, null)
+  }
+}
+
+/** The player of a ride as he is drawn after each tick, on his board and off it, with the cars and all else `near` him. */
+export function* drawn(story: Story.Story, course: Course, land: Ground, style: Style, near: Beside = () => []) {
+  const mind = mover(course.road, style)
+  let moment: Moment | undefined
+  let body: Tumble | undefined
+  let before: readonly Solid[] = []
+  for (;;) {
+    const now = at(story)
+    const { player, rival, cars } = sceneOf(pick => pick(now), now, course, "1")
+    const solids = solidsOf(course.road, cars, near(place(course.road, player.s, player.u)))
+    if (moment && player.fallen !== null) body ??= tumble(land, stand(moment), moment.frame, player, before)
+    moment = body ? body.step(1 / 60, solids) : mind.step(player, moment ? 1 / 60 : 0, !moment, cars, rival)
+    before = solids
+    yield { moment, bones: stand(moment), solids, lies: body && land.near(body.middle()[0], body.middle()[2]) }
+    story.tick()
   }
 }

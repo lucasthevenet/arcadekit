@@ -5,7 +5,6 @@ import {
   fenceWires,
   gate,
   hooks,
-  marker,
   pennant,
   pole,
   railPost,
@@ -19,7 +18,7 @@ import { random } from "./noise.ts"
 import { standing, upright, type Copy, type SolidPipelines } from "./solid.ts"
 import { stack } from "./stack.ts"
 import type { Site } from "./themes.ts"
-import type { Sign } from "./verge.ts"
+import { fenceStep, type Sign } from "./verge.ts"
 import { downwind } from "./wild.ts"
 import { wires, type Wire } from "./wires.ts"
 
@@ -51,10 +50,10 @@ const meshOf = (sign: Sign): Mesh => {
   }
 }
 
-/** What people put beside the road: poles and their wires, rails, signs, posts and fences. */
+/** What people put beside the road: poles and their wires, rails, signs and fences. */
 export async function roadside(base: Base, { course, ground, verge }: Site, solid: SolidPipelines): Promise<Layer> {
   const { road, start, finish } = course
-  const { rails, signs, poles, reflectors, fences } = verge
+  const { rails, signs, poles, fences } = verge
   const hung: Wire[] = []
 
   /** Where a thing stands whose foot is `u` metres from the middle of the road. */
@@ -101,13 +100,11 @@ export async function roadside(base: Base, { course, ground, verge }: Site, soli
   }
 
   for (const sign of signs) put(meshOf(sign), sign.s, foot(sign.s, sign.u), sign.turn)
-  const reflector = marker()
-  for (const { s, u } of reflectors) put(reflector, s, foot(s, u))
 
   const [stout, thin] = [fencePost(true), fencePost(false)]
   for (const { stretch: [a, b], u } of fences) {
     let last: Vec | undefined
-    for (let s = a, i = 0; s <= b; s += 3.2, i++) {
+    for (let s = a, i = 0; s <= b; s += fenceStep, i++) {
       const at = foot(s, u)
       put(i % 6 ? thin : stout, s, at)
       if (last) {
@@ -140,10 +137,8 @@ export async function roadside(base: Base, { course, ground, verge }: Site, soli
   }
   const streamer = pennant()
   const lee = downwind(course)
-  for (const [s, u] of [[start, 4.6], [finish - 9, 5], [finish - 18, 5]] as const) {
-    for (const side of [-u, u]) put(streamer, s, foot(s, side), lee - road.at(s).heading)
-  }
-  put(gate(halfWidth + 1.5), finish + wide, place(road, finish + wide, 0) as Vec)
+  for (const { s, u } of verge.pennants) put(streamer, s, foot(s, u), lee - road.at(s).heading)
+  put(gate(verge.gate.u), verge.gate.s, place(road, verge.gate.s, 0) as Vec)
 
   // Each pole looks along the wires, half way between those to its neighbours, and leans a little.
   const luck = random(17)

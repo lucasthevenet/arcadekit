@@ -7,7 +7,7 @@ import type { RidePlan } from "./plans.ts"
 export const laneOf = (direction: number) => 1.88 * direction
 /** Half of a car with its bumpers, and half of a rider with his board. */
 export const carBody = { long: 2.3, wide: 0.88 }
-export const riderBody = { long: 0.45, wide: 0.25 }
+export const riderBody = { long: 0.55, wide: 0.25 }
 const paints = 6
 const most = 3
 /** Cars enter the road this far away or before the ride begins, and leave it this far behind. */
@@ -81,7 +81,7 @@ export function enter(cars: readonly Car[], ahead: readonly Meeting[], player: R
     const { direction, cruise } = meeting
     if (inside.length >= most || s - player.s > (direction < 0 || cruise === 0 ? sight.up : sight.down)) return true
     if (!opening && s - player.s < 60) return false
-    inside.push({ ...meeting, s, u: laneOf(direction), v: cruise, brake: 0, passed: false })
+    inside.push({ ...meeting, s, u: laneOf(direction), v: cruise, brake: 0, passed: false, struck: false })
     return false
   })
   return { cars: inside, ahead: waiting }
@@ -95,8 +95,9 @@ export function drive(road: Road, car: Car, player: Rider, others: readonly Obst
   const wish = mine > 4 && theirs > 4
     ? clamp((mine * expected(player, theirs)) / theirs, 0.6 * car.cruise, 1.35 * car.cruise)
     : car.cruise
-  let speed = Math.min(wish, Math.sqrt(4.5 / Math.max(0.004, Math.abs(road.curvature(car.s + car.direction * 8)))))
-  let urgent = false
+  const bend = Math.sqrt(4.5 / Math.max(0.004, Math.abs(road.curvature(car.s + car.direction * 8))))
+  let speed = car.struck ? 0 : Math.min(wish, bend)
+  let urgent = car.struck
   for (const other of others) {
     const gap = (other.s - car.s) * car.direction - carBody.long - other.long
     if (gap < -carBody.long || Math.abs(other.u - car.u) > other.half) continue

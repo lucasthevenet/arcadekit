@@ -236,6 +236,12 @@ export function plants(site: Site): readonly Crowd[] {
     const z: Vec = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]]
     return { at: [x0, low, z0], x, y, z }
   }
+  /** Somebody has sawn up whatever fell towards the road. A trunk is widest at its root. */
+  const cleared = (long: number, thick: number) => ({ at, y }: Copy) =>
+    [0, 0.5, 1].every(share => {
+      const { u } = ground.near(at[0] + y[0] * long * share, at[2] + y[2] * long * share)
+      return Math.abs(u) > halfWidth + 0.6 + thick * (2 - share)
+    })
   const fallen = scatter(site, 95, 260, [3.4, 30], 13, spot =>
     clear(spot.s, spot.u, 7) && beside(spot) > opening(course, spot)
   )
@@ -245,7 +251,7 @@ export function plants(site: Site): readonly Crowd[] {
   ].map((log, i): Crowd => ({
     label: `log ${i}`,
     detail: trunkDetail(log, [30, 80, 300]),
-    copies: fallen.filter((_, k) => k % 2 === i).map(lying(log.end, log.thick)),
+    copies: fallen.filter((_, k) => k % 2 === i).map(lying(log.end, log.thick)).filter(cleared(log.end, log.thick)),
     reach: { radius: 15 },
     skin: trunkSkin
   }))

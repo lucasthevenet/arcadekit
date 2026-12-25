@@ -1,5 +1,5 @@
 import { Browser } from "arcadekit/browser"
-import { fade, gameLogic, Menu, type GameState, type Services, type Trouble } from "../game/game.ts"
+import { fade, gameLogic, hopeless, Menu, type GameState, type Services, type Trouble } from "../game/game.ts"
 import { goal } from "../game/rival.ts"
 import { Ride, type RideState } from "../ride/contract.ts"
 import { sceneOf } from "../ride/moment.ts"
@@ -27,7 +27,8 @@ const troubles: Readonly<Record<Trouble, string>> = {
   address: "Browsers offer WebGPU only at a secure address. Open this page with https, or from localhost.",
   device:
     "This browser has WebGPU but could not start the graphics card. Close other tabs that draw in 3D, and see that " +
-    "hardware acceleration is on in its settings."
+    "hardware acceleration is on in its settings.",
+  connection: "Part of the game did not load. Check the connection and try again."
 }
 
 export function screen(services: Services, world: World) {
@@ -145,7 +146,6 @@ export function screen(services: Services, world: World) {
 
       function start() {
         const share = m.road === m.ready || m.trouble ? "" : Math.round(100 * m.share) + "%"
-        const hopeless = m.trouble === "browser" || m.trouble === "address"
         return h.section.class("start").children(
           h.header(h.h1("Last Light"), h.p("Race Remy to the bottom of the hill while the sun is still up.")),
           h.div.class("roads").attrs({ role: "group", "aria-label": "Road" }).children(...courseIds.map(road)),
@@ -162,7 +162,7 @@ export function screen(services: Services, world: World) {
                     ),
                   h.p.class("touch").children("Thumbs left and right steer. The middle slides. Let go to tuck.")
                 ],
-            hopeless
+            hopeless(m.trouble)
               ? null
               : item(Menu.Go, m.trouble ? "Try again" : m.eager ? "Get ready" : "Start", "Enter", true, share)
           )

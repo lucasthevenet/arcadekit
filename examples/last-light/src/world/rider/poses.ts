@@ -27,6 +27,12 @@ export const swept = {
   right: arm("R", { hand: [0.52, 0.04, 0.2], elbow: [0.2, -0.4, 1], palm: [30, 10] })
 }
 
+/** Close to the body, for whoever has little room beside him: elbows at the ribs, hands before the belly. */
+export const narrow = {
+  left: arm("L", { hand: [-0.02, -0.36, -0.26], elbow: [0.3, -0.4, 1], palm: [10, 10] }),
+  right: arm("R", { hand: [-0.02, -0.36, -0.26], elbow: [0.3, -0.4, 1], palm: [10, 10] })
+}
+
 /** Rolling along, side-on and at ease. */
 export const cruise = stance({
   hips: [-0.076, 0.942, 0.036],

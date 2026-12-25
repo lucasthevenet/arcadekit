@@ -10,7 +10,7 @@ import { pilot, type Obstacle } from "./pilot.ts"
 import { planOf } from "./plans.ts"
 import { effortOf, lane, skater, study } from "./rival.ts"
 import { bonus, chained, early, link, passed, slidden } from "./score.ts"
-import { brink, coast, fall, gripOf, restOf, skate, tumble, type Hands } from "./skate.ts"
+import { brink, coast, drift, fall, gripOf, restOf, skate, tumble, type Hands } from "./skate.ts"
 import { carBody, draw, drive, enter, riderBody, stays } from "./traffic.ts"
 import { begins, obstaclesOf, prepare, strike, tidy } from "./works.ts"
 
@@ -28,7 +28,8 @@ type News = InstanceType<
 >
 
 /** A rider as the others see him. */
-const body = (r: Rider): Obstacle => ({ s: r.s, u: r.u, v: r.v, half: r.fallen ? 1 : 0.9, long: 1, soft: !r.fallen })
+const body = (r: Rider): Obstacle =>
+  ({ s: r.s, u: r.u, v: drift(r), half: r.fallen ? 1 : 0.9, long: 1, soft: !r.fallen })
 
 /**
  * What the driver of a car sees of a rider. Nobody drives past somebody who fell, on either side of the road, and who
@@ -36,10 +37,8 @@ const body = (r: Rider): Obstacle => ({ s: r.s, u: r.u, v: r.v, half: r.fallen ?
  */
 function hindrance(r: Rider, car: Car): Obstacle {
   if (!r.fallen) return { ...body(r), half: 1.3 }
-  // Whoever hit somebody stops, no matter where he lies now.
-  if (r.fallen.met?.car === car.id) return { s: car.s + car.direction * carBody.long, u: car.u, v: 0, half: 1, long: 0 }
   const meets = car.direction < 0 && car.s > r.s
-  return { s: meets ? restOf(r) : r.s, u: r.u, v: meets ? 0 : r.v, half: 2 * brink, long: 2 }
+  return { s: meets ? restOf(r) : r.s, u: r.u, v: meets ? 0 : drift(r), half: 2 * brink, long: 2 }
 }
 
 /** The bend that this pose will not hold is over at this metre, or null while there is none within a second. */
@@ -170,24 +169,33 @@ export const RideLogic = Ride.logic({
     const both = strike(mine.props, contact.b, m.rival)
     /** The cars that the player touches in this tick. */
     const scraped = new Set<number>()
-    const end = (moving: Rider, before: Rider, stone: boolean, other: Rider): Rider => {
-      if (moving.fallen || moving.finished !== null) return shoved(moving, cars)
+    /** The cars that somebody who fell touches in it. */
+    const struck = new Set<number>()
+    const end = (moving: Rider, before: Rider, left: number, other: Rider): Rider => {
+      if (moving.fallen || moving.finished !== null) {
+        const { rider, by } = shoved(moving, cars)
+        if (rider.fallen) by.forEach(car => struck.add(car.id))
+        return rider
+      }
       let r = moving
       for (const car of cars) {
         const blow = meet(before, r, m.cars.find(c => c.id === car.id) ?? car, car, dt)
         if (!blow) continue
         if (before === m.player) scraped.add(car.id)
-        if (blow.rider.fallen) return blow.rider
+        if (blow.rider.fallen) {
+          struck.add(car.id)
+          return blow.rider
+        }
         if (before === m.player && blow.fresh) news.push(new Bumped({ force: blow.hard * force.fall, by: "car" }))
         r = blow.rider
       }
-      if (stone) return fall(r, "rock")
+      if (left < Infinity) return fall(r, "rock", { left: Math.min(left, r.v) })
       if (down || trips(r, other)) return fall(r, "rider")
       if (Math.abs(r.u) > brink) return fall(r, "edge")
       return arrive(course, before, r, m.clock, dt)
     }
-    const player = end(mine.rider, m.player, mine.fell, m.rival)
-    const rival = end(both.rider, m.rival, both.fell, m.player)
+    const player = end(mine.rider, m.player, mine.left, m.rival)
+    const rival = end(both.rider, m.rival, both.left, m.player)
     const riding = !player.fallen && !over
 
     const next: RideState = {
@@ -199,7 +207,9 @@ export const RideLogic = Ride.logic({
       player,
       rival,
       // A car that he has touched is no near miss any more, and the row of them ends.
-      cars: cars.map(car => (scraped.has(car.id) ? { ...car, passed: true } : car)),
+      cars: cars.map(car => ({
+        ...car, passed: car.passed || scraped.has(car.id), struck: car.struck || struck.has(car.id)
+      })),
       ahead,
       event,
       props: both.props,

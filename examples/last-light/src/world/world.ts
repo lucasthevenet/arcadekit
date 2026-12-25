@@ -137,6 +137,8 @@ export const makeWorld = Effect.gen(function* () {
       )
   })
 
-  return { renderer, load, quality, progress: () => share }
+  /** Who has fallen in the last picture, and how his body does. */
+  const fallen = () => current?.engine.fallen() ?? { player: null, rival: null }
+  return { renderer, load, quality, fallen, progress: () => share }
 })
 export type World = Effect.Success<typeof makeWorld>

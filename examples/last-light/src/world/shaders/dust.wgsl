@@ -66,7 +66,7 @@ struct Puff {
   // Earth in the air is paler than on the ground, or nobody would see it there.
   let own = mix(vec3f(.86, .84, .82), mix(DUST * 2.4, vec3f(.8, .74, .66), .3), in.look.w);
   let color = own * (in.light * max(side, .15) + ambient(vec3f(0., 1., 0.)) * .8);
-  return Paint(vec4f(color * a, a), vec4f(in.hop * a, a, a));
+  return Paint(vec4f(color * a, a), vec4f(in.hop * a, 0., a));
 }
 
 // ---- specks: grit thrown up by a glove, and what drifts in the evening air

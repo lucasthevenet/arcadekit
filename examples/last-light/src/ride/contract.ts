@@ -26,6 +26,8 @@ const Rider = Schema.Struct({
   tapped: Schema.Int,
   /** Sideways acceleration the wheels supply, in m/s². */
   carve: Schema.Finite,
+  /** How far the body leans to the right, in radians. It follows the pull of the wheels a little later. */
+  lean: Schema.Finite,
   /** How near the wheels are to letting go, 0 to 1. */
   strain: Schema.Finite,
   /** What is left of a knock by the other rider or a car, 0 to 1, and the side it pushes to. */
@@ -37,10 +39,10 @@ const Rider = Schema.Struct({
   fallen: Schema.NullOr(Schema.Struct({
     ticks: Schema.Int,
     cause: Cause,
-    /** The car that did it, how fast they met, and what it left of the rider's speed, all in m/s. */
-    met: Schema.optionalKey(Schema.Struct({
-      car: Schema.Int, face: Face, speed: Schema.Finite, left: Schema.Finite
-    }))
+    /** What a stone or a car has left of his speed along the road, in m/s. */
+    left: Schema.optionalKey(Schema.Finite),
+    /** The car that did it, and how fast they met, in m/s. */
+    met: Schema.optionalKey(Schema.Struct({ car: Schema.Int, face: Face, speed: Schema.Finite }))
   })),
   /** Seconds on the clock at the line, worked out between two ticks. */
   finished: Schema.NullOr(Schema.Finite)
@@ -61,7 +63,9 @@ const Car = Schema.Struct({
   meet: Schema.Finite,
   brake: Schema.Finite,
   /** Whether the player has gone by it, or touched it on the way, which pays nothing. */
-  passed: Schema.Boolean
+  passed: Schema.Boolean,
+  /** Whether somebody who fell has touched it. Its driver stops and stays. */
+  struck: Schema.Boolean
 })
 export type Car = typeof Car.Type
 

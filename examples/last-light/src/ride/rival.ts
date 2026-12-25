@@ -13,8 +13,8 @@ export const lane = 1.1
 
 export function skater(s: number, u: number, v: number): Rider {
   return {
-    s, u, v, vu: 0, steer: 0, tuck: 0, slide: 0, side: 1, held: 0, tapped: 0, carve: 0, strain: 0, sway: 0, pushed: 0,
-    fallen: null, finished: null
+    s, u, v, vu: 0, steer: 0, tuck: 0, slide: 0, side: 1, held: 0, tapped: 0, carve: 0, lean: 0, strain: 0, sway: 0,
+    pushed: 0, fallen: null, finished: null
   }
 }
 

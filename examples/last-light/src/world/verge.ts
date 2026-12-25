@@ -105,6 +105,8 @@ function polesOf({ road }: Course, side: Side) {
 }
 
 const sides = [-1, 1] as const
+/** Metres from one post of a fence to the next. */
+export const fenceStep = 3.2
 
 /** Where people have put things beside the road. All of it follows from the course and the rules of its theme. */
 export function verge(course: Course, rules: Roadside) {
@@ -135,6 +137,12 @@ export function verge(course: Course, rules: Roadside) {
     poles,
     reflectors,
     fences,
+    /** The gate stands on the chequered line, each of its masts `u` metres from the middle of the road. */
+    gate: { s: course.finish + 0.48, u: halfWidth + 1.5 },
+    /** Slim masts at the start and before the finish. */
+    pennants: ([[course.start, 4.6], [course.finish - 9, 5], [course.finish - 18, 5]] as const).flatMap(([s, u]) =>
+      sides.map(side => ({ s, u: side * u }))
+    ),
     /** Whether nothing stands within `gap` metres of a place, and no sign hides behind it. */
     clear(s: number, u: number, gap: number) {
       const near = (post: { readonly s: number; readonly u: number }, before: number) =>

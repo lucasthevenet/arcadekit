@@ -73,13 +73,17 @@ fn beyond(near_at: vec3f, wide_at: vec3f, spin: f32) -> f32 {
   return seen * .25;
 }
 
+// Where the near and the wide map have a point. Step off its surface, further where the sun only grazes it.
+struct Mapped { near: vec3f, wide: vec3f }
+fn mapped(p: vec3f, n: vec3f) -> Mapped {
+  let graze = 1. - clamp(dot(n, frame.sun.xyz), 0., 1.);
+  return Mapped((frame.sun_near * vec4f(p + n * (.015 + .05 * graze), 1.)).xyz,
+    (frame.sun_wide * vec4f(p + n * (.04 + .16 * graze), 1.)).xyz);
+}
 // Shade from everything but the riders' own bodies.
 fn open_sun(p: vec3f, n: vec3f, pixel: vec2f) -> f32 {
   let spin = blue(pixel, vec2f(11., 29.)) * 2. * PI;
-  // Step off the surface, further where the sun only grazes it.
-  let graze = 1. - clamp(dot(n, frame.sun.xyz), 0., 1.);
-  let near_at = (frame.sun_near * vec4f(p + n * (.015 + .05 * graze), 1.)).xyz;
-  let wide_at = (frame.sun_wide * vec4f(p + n * (.04 + .16 * graze), 1.)).xyz;
+  let at = mapped(p, n); let near_at = at.near; let wide_at = at.wide;
   let near_edge = select(0., 1. - ramp(.86, .98, max(abs(near_at.x), abs(near_at.y))), in_map(near_at, 0.));
   if (near_edge == 1.) { return min(world_shade(near_at, 0, spin, .0003, 1., 6., 8), beyond(near_at, wide_at, spin)); }
   let wide_edge = 1. - ramp(.88, .98, max(abs(wide_at.x), abs(wide_at.y)));
@@ -88,6 +92,20 @@ fn open_sun(p: vec3f, n: vec3f, pixel: vec2f) -> f32 {
   if (wide_edge < 1.) { seen = mix(still_shade(p + n * .5, spin), seen, wide_edge); }
   if (near_edge > 0.) { seen = min(seen, mix(1., world_shade(near_at, 0, spin, .0003, 1., 6., 8), near_edge)); }
   return seen;
+}
+// The same on a rider. The shade of trees rushes over him while he stands still in the picture, so the blend over time
+// cannot even out random reads. Take more of them, always at the same places, and give the shade one soft edge.
+fn steady_sun(p: vec3f, n: vec3f, pixel: vec2f) -> f32 {
+  let at = mapped(p, n); if (!in_map(at.near, .14)) { return open_sun(p, n, pixel); }
+  let uv = to_uv(at.near); let far_uv = to_uv(at.wide); let texel = 1. / vec2f(textureDimensions(world_maps));
+  let depth = at.wide.z - at.near.z * NEAR_TO_WIDE; // as in `beyond`
+  var seen = 0.; var far = 0.; var arm = vec2f(1., 0.);
+  for (var i = 0; i < 16; i++) {
+    let off = arm * sqrt((f32(i) + .5) / 16.) * texel; arm = NEXT * arm;
+    seen += textureSampleCompareLevel(world_maps, comparing, uv + off * 6., 0, at.near.z - .0003);
+    if (i % 2 == 0) { far += textureSampleCompareLevel(world_maps, comparing, far_uv + off * 3., 1, depth); }
+  }
+  return min(seen / 16., far / 8.);
 }
 fn sunshine(p: vec3f, n: vec3f, pixel: vec2f) -> f32 {
   let open = open_sun(p, n, pixel);
