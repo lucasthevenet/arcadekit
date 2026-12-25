@@ -5,29 +5,35 @@ topics: [quality]
 
 ```ts
 import { Quality } from "arcadekit/quality"
-import { Canvas } from "arcadekit/browser"
+import { Pixi } from "@arcadekit/pixi"
 
 const quality = Quality.adaptive({ budgetMs: 16.67, window: 30 })
 
-const RinkView = Canvas.configure({ resolution: quality.resolution }).scene(RinkLogic).make({
+const RinkView = Pixi.configure({ resolution: quality.resolution }).scene(RinkLogic).make({
   size: [320, 180],
   view: h => {
-    quality.sample(h.cost)
-    return h.circle("skater", { x: h.lerp(m => m.x), y: 90, radius: 8, fill: "#137c72" })
+    quality.sample(Math.max(h.cost, h.gpuCost ?? 0))
+    return h.circle("skater", { x: h.lerp(m => m.x), y: 90, radius: 8, fill: 0x137c72 })
   }
 })
 ```
 
-The view draws the rink of [A first scene](/guides/scene/#draw-the-same-scene). Give each surface a controller of its own.
+The view draws the rink of [A first scene](/guides/scene/#draw-the-same-scene). The same line works in a view of every renderer. Give each surface a controller of its own.
 
 The controller averages the cost of `window` draws. An average above the budget lowers the scale, and sustained headroom raises it. `Canvas`, `Pixi`, `Three` and `Vgpu` multiply `pixelRatio` by the current `resolution()`. Keep the CSS size fixed, or let the panel [fill its element](/guides/renderers/#fill-the-window), where the page decides it. Camera and simulation coordinates remain logical, and an active crossfade goes on at the new resolution. `Quality.presets` exposes low, medium and high defaults for scale, antialiasing, particles and shadows. Apply those choices when configuring a view.
 
 ## Where the cost comes from
 
-`h.cost` is how long the previous draw of this surface took, in milliseconds. The host reads the clock before it runs the view and again once the renderer has been handed the result.
+`h.cost` is the time a draw of this surface took on the processor, and `h.gpuCost` is the time one took on the graphics card. Both are in milliseconds. The processor and the card work at the same time, so the slower of the two limits the frame rate. Pass the larger number to `sample`, and a game that is limited by its shaders lowers its resolution too.
 
-- **It is time on the processor.** A GPU renderer only hands over its commands in that time, and the graphics card draws later. A heavy shader can miss every frame while `h.cost` stays low. Measure the card yourself then, for example with `queue.onSubmittedWorkDone()` in WebGPU, and pass that number to `sample` instead.
-- **Zero means that nothing was drawn.** A view also runs once per commit to say which children it places, and it draws nothing then. `h.cost` is zero in that run and before the first draw. `sample` skips a zero, so a view can pass `h.cost` on without looking at it. A draw always costs more than zero, even when the browser's clock is too coarse to measure it.
+- **`h.cost` belongs to the previous draw.** The host reads the clock before it runs the view and again once the renderer has been handed the result. A GPU renderer only hands over its commands in that time. A heavy shader can miss every frame while `h.cost` stays low.
+- **`h.gpuCost` belongs to a draw a few frames back.** The card reports when it has finished, and the adapter times one draw at a time. The number stays the same until the next one is in. What other panels draw is not in it, even when they share a device.
+- **`h.gpuCost` is undefined where the card cannot be measured.** A canvas from `Canvas` never has it. `Pixi` and `Three` need the WebGL extension `EXT_disjoint_timer_query_webgl2`, which only Chrome, Edge and Opera on a desktop offer. It is also undefined before the first result and after the device is lost. With `?? 0`, `h.cost` decides alone then.
+- **Zero means that nothing was drawn.** A view also runs once per commit to say which children it places, and it draws nothing then. In that run and before the first draw, `h.cost` is zero and `h.gpuCost` is undefined, so the larger of the two is zero. `sample` skips a zero. A draw always costs more than zero, even when the browser's clock is too coarse to measure it.
+
+`Vgpu` counts the canvas and every [`h.frame`](/guides/renderers/#run-compute-and-offscreen-passes-in-vgpu), with its compute passes. What you submit yourself in `beforeRender` is not in the number. The adapter asks for the WebGPU feature `timestamp-query` where the card has it. Without that feature it waits for `queue.onSubmittedWorkDone()`. That is coarser, and in a busy browser the time of one panel can land on the panel drawn before it.
+
+WebGL runs one timer at once. While a `TIME_ELAPSED_EXT` query of your own is open, `Pixi` and `Three` do not time the draw. Do not start one in their `beforeRender`, which runs while the adapter's own query is open.
 
 For the same reason, keep other things that count frames out of the view. [A view also runs without drawing](/guides/scene/#a-view-also-runs-without-drawing) says where they belong.
 

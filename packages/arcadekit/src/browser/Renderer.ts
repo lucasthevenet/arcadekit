@@ -33,6 +33,11 @@ export interface Device<N> {
    * A device without it only draws panels with a fixed size.
    */
   readonly resize?: (size: Size, ratio: number) => void
+  /**
+   * Milliseconds the graphics card needed for the newest draw of this surface that it has finished and that was timed.
+   * Undefined until there is a number. The view reads it as `h.gpuCost`.
+   */
+  readonly gpuCost?: () => number | undefined
 }
 
 export interface Adapter<H, N, F> {

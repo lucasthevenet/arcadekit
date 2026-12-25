@@ -384,7 +384,12 @@ const rules: readonly Sabotage[] = [
     edits: [["if (now?.mounted === snapshot.mounted) snapshot = now", "if (now?.mounted === -1) snapshot = now"]] },
   { rule: "what the surfaces of a game share goes before them", breaks: "an adapter keeps what its surfaces share until the last one has closed",
     page: true, file: "browser/Browser.ts",
-    edits: [["const shared = yield* Scope.fork(yield* Effect.scope)", "const shared = yield* Effect.scope"]] }
+    edits: [["const shared = yield* Scope.fork(yield* Effect.scope)", "const shared = yield* Effect.scope"]] },
+  { rule: "a time of the card that its clock rounds to zero says nothing was drawn",
+    breaks: "a draw too short for the clock of the card still counts", page: true, file: "internal/kernel/paint.ts",
+    edits: [["Math.max(spent, leastCost)", "spent"]] },
+  { rule: "the run for a commit reads a time of the card", breaks: "a view that feeds the larger cost to adaptive quality",
+    page: true, file: "internal/kernel/paint.ts", edits: [["gpuCost: undefined,", ""]] }
 ]
 
 const suites = [
@@ -397,6 +402,8 @@ const suites = [
   "test/timers.test.ts", "test/actions.test.ts", "test/scene-pause.test.ts"
 ]
 
-const pages = ["test/browser/input.test.ts", "test/browser/scene-renderers.test.ts"]
+const pages = [
+  "test/browser/input.test.ts", "test/browser/scene-renderers.test.ts", "test/browser/gpu-cost.test.ts"
+]
 
 sabotage({ name: "local", rules, suites, pages })
