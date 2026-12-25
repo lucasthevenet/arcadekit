@@ -1,4 +1,4 @@
-/** What the compiler refuses of a world and its rules. `game/types.contract.ts` has the mistakes of a definition. */
+/** What the compiler refuses of a world and its rules. `entities.contract.ts` has the mistakes of a definition. */
 import { Effect, Schema } from "effect"
 import { Behavior, Component, Entity, Field, Input, Message, Query, Relation, Resource, Scene, System, World } from "arcadekit"
 import { Cargo, Courier, Delivered, FinishLine, Frozen, Position, Velocity } from "./fixtures/couriers/couriers.ts"

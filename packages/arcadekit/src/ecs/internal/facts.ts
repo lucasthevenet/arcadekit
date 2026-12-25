@@ -135,9 +135,10 @@ type Doubtful<P, All, Before> = P extends unknown
     : Clash<P, All>
   : never
 type Listed<Q> = Query.Named<Omit<Q, "with">>
-type Muddled<Q> = Listed<Q> extends infer All ? All extends unknown ? Clash<All, Listed<Q>> : never : never
-/** What is wrong with the names in a query, where it reads. */
-export type Clear<Q> = Q extends Kind ? unknown : [Muddled<Q>] extends [never] ? unknown : { readonly read: Muddled<Q> }
+/** A query in which every part has a name of its own. */
+export type Clear<Q> = Q extends Kind ? unknown : {
+  readonly [K in keyof Q as Extract<K, "read" | "write" | "change">]: Q[K] extends readonly unknown[] ? Distinct<Q[K], Listed<Q>> : unknown
+}
 export type AllClear<Q> = { readonly [K in keyof Q]: Clear<Q[K]> }
 
 type Missing<P, L> = Exclude<FactsOf<P>["needs"], NameOf<L> | NameOf<P>>

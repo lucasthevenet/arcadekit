@@ -1111,9 +1111,11 @@ type Solved<O> = Listed<O, "systems"> extends infer Y ? Y extends { readonly eng
 /** The message tags a scene can do something with. */
 type Told<O> = Tagged<Accepted<O>> | Tagged<Emitted<O>>
 
+/** The names in a list of parts. An entity that is defined in the list of the scene does not know that it can have nothing. */
+type NamesIn<L extends Layout> = string extends NameOfRule<Unwrapped<L[number]>> ? never : NameOfRule<Unwrapped<L[number]>>
 /** The names of all that an entity of this scene can have. */
 type Worn<K> = K extends { readonly name: infer N; readonly has: infer L extends Layout; readonly can: infer C extends Layout }
-  ? N | NameOfRule<Unwrapped<L[number] | C[number]>> : never
+  ? N | NamesIn<L> | NamesIn<C> : never
 /** What a system looks for and no entity has. */
 type Absent<O, D> = D extends { readonly "~arcadekit/Asks"?: infer A } ? Exclude<NameOfRule<A>, Worn<Extract<Held<O>, Entity.Any>>> : never
 /** What a rule tells entities and no entity of the scene accepts. */
