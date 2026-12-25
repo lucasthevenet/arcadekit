@@ -19,6 +19,7 @@ import { sync } from "../data.js"
 import { pressable } from "../input.js"
 import { jsonOf } from "../json.js"
 import { Id as PlayerId } from "../../Player.js"
+import { checkOf } from "./checks.js"
 import type { Child as Selection_, Model, Record_, Transition as Change, Turn } from "./records.js"
 import { DraftOf, draftOf } from "./turn.js"
 
@@ -865,8 +866,6 @@ function held(name: string): Record_ {
   return made
 }
 
-const strict = { onExcessProperty: "error" } as const
-
 function compile(compiled: Compiled, program: Program_): Record_ {
   const options = compiled.options as Options & Pick<Record_, "shares" | "invariants">
   const uses = program.uses?.map(nameOf)
@@ -932,8 +931,8 @@ function compile(compiled: Compiled, program: Program_): Record_ {
     ...(some(on) && { on: Object.freeze(on) }),
     ...(program.step && { step: wrapped(program.step, compiled) }),
     checks: Object.freeze({
-      ...(options.model && { model: Schema.decodeUnknownSync(Schema.toType(options.model), strict) }),
-      ...(options.props && { props: Schema.decodeUnknownSync(Schema.toType(options.props), strict) })
+      ...(options.model && { model: checkOf(options.model) }),
+      ...(options.props && { props: checkOf(options.props) })
     }),
     codecs: Object.freeze({
       ...(options.model && { model: options.model }),
