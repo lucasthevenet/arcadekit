@@ -65,7 +65,9 @@ export function inRoom<L extends Scene.AnyLogic>(
   })
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const story = yield* page
-    while (host === undefined) {
+    for (let i = 0; host === undefined; i++) {
+      // The page joins within a tick or two. One that never does fails here, or it would tick for ever.
+      if (i === 200) throw new Error("The page never joined the room")
       yield* story.tick()
       yield* Effect.sleep("1 millis")
     }

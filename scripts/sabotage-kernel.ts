@@ -47,14 +47,12 @@ const rules: readonly Sabotage[] = [
   { rule: "a panel with no size of its own reads no surface",
     breaks: "a panel drawn inside another reads that surface's size",
     file: "internal/kernel/paint.ts",
-    edits: [["world: at.world, size: size ?? at.surface ?? [0, 0]", "world: at.world, size: size ?? [0, 0]"]] },
+    edits: [["size: surfaceAt(at.measured) ?? at.surface ?? [0, 0]", "size: surfaceAt(at.measured) ?? [0, 0]"]] },
   { rule: "a surface stops at the panel that opened it",
     breaks: "a panel drawn inside another reads that surface's size",
     file: "internal/kernel/program.ts",
-    edits: [[
-      "(view: Sight | undefined, above: readonly [number, number] | undefined) => view?.size ?? above",
-      "(view: Sight | undefined, above: readonly [number, number] | undefined) => view?.size ?? (above && undefined)"
-    ]] },
+    edits: [["view.surface(panel => measured?.(path, panel)) : above",
+      "view.surface(panel => measured?.(path, panel)) : above && undefined"]] },
 
   // Scope
   { rule: "a lookup may answer the reader itself", breaks: "scope: a boat sees its rivals",
