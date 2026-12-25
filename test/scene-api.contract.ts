@@ -5,7 +5,7 @@
 import { Effect, Schema, type Scope } from "effect"
 import { Input, Message, Player, Policy, Scene, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
-import { Quat, Scalar, Vec3 } from "arcadekit/math"
+import { Quat, Scalar, Vec2, Vec3 } from "arcadekit/math"
 import { Story } from "arcadekit/testing"
 import {
   App, AppView, Boat, BoatLogic, BoatView, Course, CourseView, Finish, HudLogic, HudView, LapCompleted, MenuView, RaceLogic,
@@ -320,12 +320,24 @@ Canvas.scene(BoothLogic).make({
     return void [own, maybe], null
   }
 })
+const Note = Scene.local({
+  name: "Note", model: Schema.Struct({ at: Schema.optionalKey(Vec2.schema) }), shares: ({ model }) => model.at
+})
+const Wall = Scene.local({ name: "Wall" }).logic({ uses: [Note] })
+// @ts-expect-error The note is there, and may share that it has no place.
+Canvas.scene(Wall).make({ view: h => (h.between(Note, at => at?.x ?? 0, Scalar.lerp).toFixed(), null) })
+// @ts-expect-error The note is there, and may share that it has no place.
+Canvas.scene(Wall).make({ view: h => (h.lerp(Note, at => at?.x ?? 0).toFixed(), null) })
 // @ts-expect-error A rotation is blended from rotations, and this reads a number.
 Canvas.scene(BoothLogic).make({ view: h => (h.between(m => m.pan, Quat.slerp), null) })
 // @ts-expect-error The session may not be there, so there may be nothing to blend.
 Canvas.scene(BoothLogic).make({ view: h => (h.between(Lane, l => l.x, Scalar.lerp).toFixed(), null) })
+// @ts-expect-error That member may not be there.
+Canvas.scene(LaneLogic).make({ view: h => (h.between(Car, player, c => c.at, Scalar.lerp).toFixed(), null) })
 // @ts-expect-error Nothing may be confirmed yet.
 Canvas.scene(LaneLogic).make({ view: h => (h.confirmed.between(m => m.x, Scalar.lerp).toFixed(), null) })
+// @ts-expect-error The session may not predict it.
+Canvas.scene(BoothLogic).make({ view: h => (h.predicted.between(Lane, l => l.x, Scalar.lerp).toFixed(), null) })
 // @ts-expect-error Which car?
 Canvas.scene(BoothLogic).make({ view: h => (h.between(Car, c => c.at, Scalar.lerp), null) })
 // @ts-expect-error A local scene is never predicted.

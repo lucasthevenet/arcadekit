@@ -224,10 +224,13 @@ interface LerpOwn<S extends Shape, A> {
   (read: (model: S["model"]) => number): A
 }
 
+/** Nothing is blended where `get` gives `undefined`: the scene may not be there, or share that. */
+type Blended<U, C, B> = C extends Mandatory<U> ? undefined extends ShapeIn<C>["shares"] ? B | undefined : B : B | undefined
+
 /** Blend one number of what a scene shares, read as `get` beside it reads that scene. */
 interface LerpUsed<U> {
   <C extends Exclude<Readable<Used<U>>, Collection>>(scene: C, read: (shared: ShapeIn<C>["shares"]) => number):
-    C extends Mandatory<U> ? number : number | undefined
+    Blended<U, C, number>
   <C extends Extract<Readable<Used<U>>, Collection>>(
     scene: C, key: ShapeIn<C>["key"], read: (shared: ShapeIn<C>["shares"]) => number
   ): number | undefined
@@ -245,7 +248,7 @@ interface LerpSession<U> {
 
 /**
  * What to show of a value `alpha` of the way from `previous`, which the last tick showed, to `now`. The two are the same
- * when nothing was there at the last tick.
+ * when the scene was not there at the last tick.
  */
 type Mix<A, B> = (previous: A, now: A, alpha: number) => B
 
@@ -258,7 +261,7 @@ interface BetweenOwn<S extends Shape, None = never> {
 interface BetweenUsed<U> {
   <C extends Exclude<Readable<Used<U>>, Collection>, A, B>(
     scene: C, read: (shared: ShapeIn<C>["shares"]) => A, mix: Mix<A, B>
-  ): C extends Mandatory<U> ? B : B | undefined
+  ): Blended<U, C, B>
   <C extends Extract<Readable<Used<U>>, Collection>, A, B>(
     scene: C, key: ShapeIn<C>["key"], read: (shared: ShapeIn<C>["shares"]) => A, mix: Mix<A, B>
   ): B | undefined
