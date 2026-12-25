@@ -183,9 +183,87 @@ const sky = Gpu.paint({
 const night = Gpu.picture({ given: town, sees: { camera: [houses] }, show: Gpu.glow(sky) })
 ```
 
+## Soften, blur and remember
+
+An eye knows more than light. `away` is how far something is that it sees, `point` is where that is in the world, and `moved` is how far it has moved over the image since the last picture. All three take a place on the image, and the renderer keeps them only when a shader asks.
+
+Smoke that is cut off by the ground looks like paper. `behind` says how far away the next solid thing is, so smoke can fade before it gets there. Here `corner` also turns every puff to the camera:
+
+```ts
+const yard = Gpu.given({
+  camera: Gpu.eye({ edges: "shifting" }),
+  time: "f32",
+  wind: "vec3f",
+  tries: "u32",
+  heights: Gpu.table({ height: "f32" }),
+  puffs: Gpu.list({ at: "vec3f", size: "f32" })
+})
+const smoke = Gpu.thing({
+  each: yard.puffs,
+  shape: Gpu.square(),
+  blend: "over",
+  moves: 0,
+  corner: ({ each, mesh }) => Gpu.wgsl`
+    let way = ${yard.camera.toward}(${each.at});
+    let right = normalize(cross(vec3f(0., 1., 0.), way));
+    return ${each.at} + (right * ${mesh.position}.x + cross(way, right) * ${mesh.position}.y) * ${each.size};`,
+  color: ({ behind }) => Gpu.wgsl`vec4f(vec3f(.6), .5 * saturate(${behind} / .4))`
+})
+```
+
+A paint can read its own image of the last picture, `before`. With it, an eye with `"shifting"` edges gets smoother than four samples make it: it looks at another place inside of each pixel in every picture, and the paint blends them. `moved` finds the same thing in the last picture, wherever it was then:
+
+```ts
+const smooth = Gpu.paint({
+  name: "smooth",
+  color: ({ uv, before }) => Gpu.wgsl`
+    let now = ${yard.camera}(${uv} + ${yard.camera.shift}).rgb;
+    let was = ${uv} - ${yard.camera.moved}(${uv});
+    let old = ${before}(was);
+    if (old.a == 0. || any(was != saturate(was))) { return vec4f(now, 1.); }
+    return vec4f(mix(old.rgb, now, .1), 1.);`
+})
+```
+
+This one leaves a trail where something was hidden a moment ago. Keep `old` between the darkest and the brightest pixel around `now` to get rid of it.
+
+`before` is all 0 in the first picture, after another size, and after a lost device. When the camera jumps, hand over a number that says so and start again from `now`. What uses `before` or a `"shifting"` image is painted again in every frame, also while the game stands still.
+
+## Make rows on the graphics card
+
+A meadow has more tufts than a game wants to keep. `Gpu.rows` makes them in a shader, which runs `many` times and returns whether there is a row:
+
+```ts
+const tufts = Gpu.rows({
+  name: "tufts",
+  many: yard.tries,
+  fields: { at: "vec3f", turn: "angle" },
+  make: ({ index, row }) => Gpu.wgsl`
+    let luck = fract(f32(${index}) * .7548776662);
+    if (luck < .3) { return false; }
+    ${row.at} = vec3f(luck * 40., ${yard.heights.read.height}(${index} / 100u), f32(${index} / 100u));
+    ${row.turn} = luck * 40.;
+    return true;`
+})
+const meadow = Gpu.thing({
+  each: tufts,
+  shape: Gpu.square(1, 3),
+  sides: "both",
+  moves: 0.3,
+  corner: ({ mesh, place }) => Gpu.wgsl`
+    let p = ${place}(${mesh.position});
+    return p + ${yard.wind} * sin(${yard.time} + p.x) * (1. - ${mesh.uv}.y);`,
+  color: () => Gpu.wgsl`vec3f(.2, .5, .1)`
+})
+```
+
+`Gpu.table` hands over numbers in bulk, such as heights or bones: one array for each field, with the numbers of all rows behind each other. Any shader reads it by the number of the row. Another array is another table, so make a new one to change it. Rows that a shader makes are read the same way, as `${tufts.read.at}(3u)`. Past the end, all is 0.
+
+`make` also gets `before`, all rows as they were in the last picture. That makes sparks that fly on, or a cloth that swings. The rows are made again when something changes that `make` reads, and in every picture when it reads `before`. Keep the same `index` for the same thing, or `moved` and `before` mix them up. A row that is new has only the way of the camera behind it, in a list too.
+
 ## What it takes care of
 
-- **Nothing is painted twice.** A picture in which nothing has changed is not drawn again. A shadow map is painted when something moves in it, and what stands still is kept apart, so one walker does not paint a town again.
+- **Nothing is painted twice.** A picture in which nothing has changed is not drawn again. A shadow map is painted when something moves in it, and what stands still is kept apart, so one walker does not paint a town again. Only `before` and `"shifting"` ask for a new picture in every frame.
 - **Nothing is compiled while you play.** `load` has made every pipeline.
 - **Nothing out of sight is drawn.** The graphics card sorts out what an eye does not see.
 - **A lost device comes back.** Everything goes up again from what the view gives.
@@ -196,7 +274,9 @@ const night = Gpu.picture({ given: town, sees: { camera: [houses] }, show: Gpu.g
 ## What it cannot do yet
 
 - Text, flat shapes and sprites on the panel. Put [an HTML view](/guides/scene/#put-html-around-the-canvas) around it for a score or a menu.
-- 2D cameras, split screen in one picture, skinned characters and levels of detail.
-- Particles and simulations that live on the graphics card.
+- 2D cameras, split screen in one picture and levels of detail.
+- Loading and playing animated characters. A `corner` can read bones out of a table, and the game has to work them out.
 - Sorting see-through things of different kinds between each other. They are painted in the order of `sees`.
+- `"over"` for rows that a shader makes, because only the graphics card knows which is in front. `"add"` and `"multiply"` need no order.
+- A `make` that reads an image of the same picture. All rows are made before anything is painted.
 - Browsers without WebGPU or without its feature `indirect-first-instance`.

@@ -30,6 +30,8 @@ const picture = Gpu.picture({
 
 - A list has no size to declare. Its memory grows when it is full and goes back when it is mostly empty.
 - A row goes up when its thing is another object than before, and a mesh or an image when its arrays are. A picture in which nothing has changed is not painted.
+- An eye knows how far away things are, where they are and how they have moved. A paint can read its last picture as `before`.
+- `Gpu.rows` makes rows in a shader, such as grass, sparks or a cloth, and `Gpu.table` hands over numbers in bulk, such as bones.
 - `Gpu.wgsl` takes numbers, images and functions in `${}`. A name that does not exist is a type error, and a shader that the browser refuses makes `load` fail with the line in your file.
 - `Gpu.configure({ background, pixelRatio, resolution, onError })` makes a builder. All of its panels and pictures share one device.
 
