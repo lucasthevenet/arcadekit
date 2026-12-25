@@ -4,7 +4,7 @@ import { cover, type Sampling } from "./wgsl.js"
 const { ceil, floor, log2, max, min, round } = Math
 /** `GPUBufferUsage` and `GPUTextureUsage` by what they are for here. Only a browser defines those names. */
 export const usage = {
-  rows: 0x80 | 0x08, orders: 0x80 | 0x100 | 0x08, settings: 0x40 | 0x08, corners: 0x20 | 0x08, indices: 0x10 | 0x08,
+  rows: 0x80 | 0x08, made: 0x80 | 0x08 | 0x04, orders: 0x80 | 0x100 | 0x08, settings: 0x40 | 0x08, corners: 0x20 | 0x08, indices: 0x10 | 0x08,
   stamps: 0x200 | 0x04, read: 0x01 | 0x08
 }
 const images = { painted: 0x10 | 0x04, held: 0x10 | 0x04 | 0x02 | 0x01, thrown: 0x10 }
@@ -104,9 +104,11 @@ export class Room {
     return this.held!
   }
   private make(size: number) {
-    if (this.held) this.store.later(this.held)
+    const before = this.held
+    if (before) this.store.later(before)
     this.held = this.store.device.createBuffer({ label: this.what, size, usage: this.use })
     this.calm = 0
+    return before
   }
 
   /** Make room for this many bytes. True if it is another buffer now, with nothing in it. */
@@ -122,14 +124,15 @@ export class Room {
     this.make(min(max(size * 2, ceil(bytes / least) * least), most))
     return true
   }
-  /** Once in each picture. True if it had been mostly empty for long, so it is another and smaller buffer now. */
-  rest() {
+  /**
+   * Once in each picture, with what is needed from now on. If it had been mostly empty for long, it is another and smaller
+   * buffer now. Then this gives the one before, which is there until the commands of this picture are on their way.
+   */
+  rest(bytes = this.need) {
+    this.need = bytes
     if (!this.held || this.need >= this.held.size / 4 || this.held.size <= least) this.calm = 0
-    else if (++this.calm >= this.store.patience) {
-      this.make(max(ceil(this.need * 2 / least) * least, least))
-      return true
-    }
-    return false
+    else if (++this.calm >= this.store.patience) return this.make(max(ceil(this.need * 2 / least) * least, least))
+    return undefined
   }
   /** Everything counts in numbers. They go to the place where they are here, or to `to`. */
   write(data: Float32Array | Uint32Array | Int32Array, from = 0, count = data.length - from, to = from) {

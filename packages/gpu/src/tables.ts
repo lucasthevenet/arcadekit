@@ -78,9 +78,11 @@ export class Table {
 
   constructor(private readonly store: Store, private readonly table: TableNode) { this.sheet = new Sheet(store, table) }
 
-  get room() { return this.sheet.room }
-  /** Before the first picture: somebody reads what it was in the last one. */
-  get past() { return (this.was ??= new Sheet(this.store, this.table)).room }
+  get buffer() { return this.sheet.room.buffer }
+  /** What it was in the last picture. */
+  get past() { return this.was!.room.buffer }
+  /** Before the first picture: somebody reads that. */
+  keep() { this.was ??= new Sheet(this.store, this.table) }
 
   give(data: TableData | null, now: number) {
     // What the first picture shows has not moved.
@@ -93,7 +95,7 @@ export class Table {
     this.was?.rest()
   }
   destroy() {
-    this.room.destroy()
+    this.sheet.room.destroy()
     this.was?.room.destroy()
   }
 }

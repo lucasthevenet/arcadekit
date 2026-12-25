@@ -286,3 +286,53 @@ it("counts the rows of a table, and says which field does not fit", () => {
   expect(count(3, 6, 9)).toThrow('The field "tint" of the table "land" has 9 rows, and "height" has 3')
   expect(() => countOf({ kind: "table", fields }, "land", cast({ height: new Float32Array(1) }))).toThrow('The field "slope" of the table "land" is missing')
 })
+
+it("refuses rows that cannot be made, and says why", () => {
+  const room = Gpu.given({ camera: Gpu.eye(), sun: Gpu.eye(), tries: "u32", time: "f32", land: Gpu.table({ x: "f32" }), dots: Gpu.list({ x: "f32" }) })
+  const give = (given: Gpu.Given<{}>, show: Gpu.Image) => planOf(cast<PictureNode>(Gpu.picture({ given: cast<typeof room>(given), sees: { camera: [], sun: [] }, show })))
+  const plan = (rows: { readonly read: { readonly x: Gpu.Hole } }, given: Gpu.Given<{}> = room) =>
+    give(given, Gpu.paint({ name: "show", color: () => Gpu.wgsl`vec4f(${rows.read.x}(0u))` }))
+  const rows = (name: string, code: () => Gpu.Hole, many: number | Gpu.Value<"u32"> = 8) => Gpu.rows({
+    name, many, fields: { x: "f32" }, make: ({ row }) => Gpu.wgsl`${row.x} = ${code()}; return true;`
+  })
+  const one = Gpu.wgsl`1.`
+
+  // How many there are is a number that the renderer has to know before.
+  for (const many of [0, 7, room.tries, room.land.count, room.dots.count]) expect(plan(rows("a", () => one, many)).makes).toHaveLength(1)
+  for (const many of [-1, 1.5, NaN, Infinity, room.time, Gpu.wgsl`8u`, null]) {
+    expect(() => rows("a", () => one, cast(many))).toThrow('The rows "a" need a whole number for `many`, or a "u32" out of `given`')
+  }
+  const other = Gpu.given({ tries: "u32", land: Gpu.table({ x: "f32" }) })
+  expect(() => plan(rows("a", () => one, other.tries))).toThrow("another `given`")
+  expect(() => plan(rows("a", () => Gpu.wgsl`${other.land.read.x}(0u)`))).toThrow('the table "land"')
+
+  // Each comes after what it reads, and once.
+  const base = rows("base", () => one), left = rows("left", () => Gpu.wgsl`${base.read.x}(0u)`)
+  const top = rows("top", () => Gpu.wgsl`${left.read.x}(0u) + ${base.read.x}(1u)`)
+  expect(plan(top).makes.map(make => make.rows.name)).toEqual(["base", "left", "top"])
+  const self: Gpu.Rows<{ readonly x: "f32" }> = rows("self", () => Gpu.wgsl`${self.read.x}(0u)`)
+  expect(() => plan(self)).toThrow('The rows "self" read themselves. What they were in the last picture is in `before`')
+  const a: Gpu.Rows<{ readonly x: "f32" }> = rows("a", () => Gpu.wgsl`${b.read.x}(0u)`), b = rows("b", () => Gpu.wgsl`${a.read.x}(0u)`)
+  expect(() => plan(a)).toThrow('The rows "a" and "b" read each other, so none of them can be made first')
+  let before!: { readonly x: Gpu.Hole }
+  const first = Gpu.rows({ name: "first", many: 1, fields: { x: "f32" }, make: use => { before = use.before; return Gpu.wgsl`return ${before.x}(0u) > 0.;` } })
+  plan(first)
+  expect(() => plan(rows("second", () => Gpu.wgsl`${before.x}(0u)`))).toThrow('Only the rows "first" themselves can read what they were before')
+
+  // They come before every image that this picture paints.
+  const paint = Gpu.paint({ name: "paint", color: () => Gpu.wgsl`vec4f(1.)` })
+  for (const read of [
+    Gpu.wgsl`${paint}(vec2f(.5)).x`, Gpu.wgsl`${room.camera}(vec2f(.5)).x`, Gpu.wgsl`${room.camera.away}(vec2f(.5))`,
+    Gpu.wgsl`${room.camera.moved}(vec2f(.5)).x`, Gpu.wgsl`${room.sun.lit}(vec3f(0.), vec3f(0.))`, Gpu.wgsl`${Gpu.glow(paint)}(vec2f(.5)).x`
+  ]) {
+    expect(() => plan(rows("late", () => read))).toThrow(
+      'The rows "late" read an image that this picture paints, and all rows are made before that. They can read what the view gives, and other rows')
+  }
+  expect(plan(rows("near", () => Gpu.wgsl`${room.camera.at}.x + ${room.camera.project}(vec3f(0.)).x`)).makes).toHaveLength(1)
+
+  // Nobody can sort what only the card knows.
+  const smoke = { each: base, shape: Gpu.box(), color: () => Gpu.wgsl`vec4f(1.)` } as const
+  Gpu.thing({ ...smoke, blend: "add" })
+  // @ts-expect-error The types say so too.
+  expect(() => Gpu.thing({ ...smoke, blend: "over" })).toThrow('The rows "base" would have to be sorted far to near for "over". Use "add", or a list')
+})

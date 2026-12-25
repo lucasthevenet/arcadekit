@@ -1,4 +1,4 @@
-import type { EyeNode, GivenNode, ImageNode, ListNode, SourceNode, TableNode } from "./declare.js"
+import type { EyeNode, GivenNode, ImageNode, ListNode, MadeNode, SourceNode, TableNode } from "./declare.js"
 
 /** A part of a shader that knows what it needs, and tells the program that it stands in. */
 export interface Emit { readonly emit: (program: Program) => string }
@@ -52,7 +52,8 @@ export function constant(value: number | readonly number[]) {
 /** What a shader can read, wherever it is on the card. */
 export type Place =
   | { readonly of: "world"; readonly given: GivenNode }
-  | { readonly of: "rows" | "past rows" | "cells"; readonly list: ListNode }
+  | { readonly of: "rows" | "past rows"; readonly list: ListNode | MadeNode }
+  | { readonly of: "cells"; readonly list: ListNode }
   | { readonly of: "table" | "past table"; readonly table: TableNode }
   | { readonly of: "look" | "back" | "still" | "moving" | "depth" | "motion"; readonly eye: EyeNode }
   /** The depth that an eye has of all that lets nothing through, for something that it sees itself. */
@@ -62,17 +63,17 @@ export type Place =
   | { readonly of: "image"; readonly image: ImageNode }
   | { readonly of: "images"; readonly list: ListNode; readonly field: string }
   | { readonly of: "sampler"; readonly how: Sampling }
-  /** What each drawing has for itself: which rows an eye sees, or the size of a painted image. */
+  /** What each drawing has for itself: which rows an eye sees, the size of a painted image, or the rows that it makes. */
   | { readonly of: "own" }
 export type Sampling = "soft" | "hard" | "soft tiles" | "hard tiles" | "compare"
 
 /** `GPUShaderStage`, which only a browser defines. */
-const stages = { vertex: 1, fragment: 2 }
+const stages = { vertex: 1, fragment: 2, compute: 4 }
 export type Stage = keyof typeof stages
 
 type Entry = Omit<GPUBindGroupLayoutEntry, "binding" | "visibility">
 interface Bind { readonly place: Place; readonly entry: Entry; visibility: number }
-/** What both stages of a shader read. They share one group, so a thing is bound once. */
+/** What all stages of a shader read. They share one group, so a thing is bound once. */
 export class Binds {
   readonly all = new Map<string, Bind>()
   /** The numbers of `given` that are read, by their cell. */
@@ -90,7 +91,7 @@ export class Binds {
 
 function entryOf(code: string): Entry {
   if (code.startsWith("var<uniform>")) return { buffer: { type: "uniform" } }
-  if (code.startsWith("var<storage")) return { buffer: { type: "read-only-storage" } }
+  if (code.startsWith("var<storage")) return { buffer: { type: code.includes("read_write") ? "storage" : "read-only-storage" } }
   if (code.includes("sampler")) return { sampler: { type: code.includes("comparison") ? "comparison" : "filtering" } }
   const multisampled = code.includes("multisampled")
   return {
@@ -205,6 +206,13 @@ export function siteOf({ code, marks }: Shader, offset: number) {
   const before = marks.findLast(mark => mark.at <= offset)
   if (before?.site) return at({ ...before.site, line: before.site.line + code.slice(before.at, offset).split("\n").length - 1 })
   return at(marks.find(mark => mark.at > offset && mark.site)?.site)
+}
+
+/** Rows go through a compute shader in groups. They lie along two sides, because one is too short for many. */
+export const group = 64, side = 65535
+export function dispatch(pass: GPUComputePassEncoder, rows: number) {
+  const groups = Math.ceil(rows / group)
+  pass.dispatchWorkgroups(Math.min(groups, side), Math.ceil(groups / side))
 }
 
 /** One triangle over the whole image. */

@@ -263,6 +263,8 @@ type Placing<L, S, C> =
      */
     readonly moves: number | "anywhere"
   }
+/** Rows that a shader makes cannot be sorted, because only the graphics card knows them. */
+type Unsorted<L> = L extends Rows ? { readonly blend?: "add" | "multiply" } : {}
 export type ThingOptions<L, S, C, B> = {
   /** Of what there is one for each row. Without it there is one. */
   readonly each?: L
@@ -271,7 +273,7 @@ export type ThingOptions<L, S, C, B> = {
   readonly carry?: C
   /**
    * Lets what is behind it through. The rows of one thing with `"over"` are painted far to near, and one thing after the
-   * other as `sees` lists them. It throws no shadow. `"over"` needs one mesh for all rows.
+   * other as `sees` lists them. It throws no shadow. `"over"` needs one mesh for all rows, and rows that the view gives.
    */
   readonly blend?: B
   /** For what is thin, like a leaf. Its `normal` faces the eye. Otherwise the backs of triangles are left out. */
@@ -280,7 +282,7 @@ export type ThingOptions<L, S, C, B> = {
   readonly holes?: (use: InPixel<L, S, C>) => Wgsl
   /** Returns a `vec3f` of light, and with `blend` a `vec4f` whose last number is how much it covers. */
   readonly color: (use: InPixel<L, S, C> & (B extends Blend ? Behind : {})) => Wgsl
-} & Placing<L, S, C>
+} & Placing<L, S, C> & Unsorted<L>
 export interface Thing extends Is<"thing"> {}
 
 // ---- Images and the picture

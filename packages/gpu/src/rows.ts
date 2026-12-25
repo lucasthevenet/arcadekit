@@ -15,6 +15,19 @@ interface Row {
   round: number
 }
 
+/** Rows on the card, wherever they come from. */
+export interface RowSet {
+  readonly count: number
+  /** The picture in which a row last became another, and the one in which what it was in the picture before did. */
+  readonly changed: number
+  readonly caught: number
+  readonly buffer: GPUBuffer
+  /** The rows as they were in the last picture, each where it is now. */
+  readonly past: GPUBuffer
+  /** Before the first picture: somebody reads that. */
+  readonly keep: () => void
+}
+
 /** The numbers of rows, here and on the card. */
 class Sheet {
   readonly room: Room
@@ -77,13 +90,11 @@ class Sheet {
 }
 
 /** The rows of a list on the card, one for each thing that the view gives. When one goes, the last one takes its place. */
-export class Rows {
-  /** The picture in which a row last became another, and the one in which what it was in the picture before did. */
+export class Rows implements RowSet {
   changed = 0
   caught = 0
   readonly albums: ReadonlyMap<string, Album>
   private readonly sheet: Sheet
-  /** The rows as they were in the last picture, each where it is now. */
   private was: Sheet | undefined
   /** Rows whose past is not what they are now. */
   private readonly late: number[] = []
@@ -112,11 +123,11 @@ export class Rows {
 
   private get what() { return `The list ${JSON.stringify(this.list.name)}` }
   get count() { return this.rows.length }
-  get room() { return this.sheet.room }
+  get buffer() { return this.sheet.room.buffer }
+  get past() { return this.was!.room.buffer }
+  keep() { this.was ??= new Sheet(this.store, this.what, this.wide) }
   /** The numbers of all rows, as they are on the card. */
   get floats() { return this.sheet.floats }
-  /** Before the first picture: somebody reads what the rows were in the last one. */
-  get past() { return (this.was ??= new Sheet(this.store, this.what, this.wide)).room }
   mesh(row: number, field: string) { return cast<MeshData | null>(this.rows[row]!.gives![field]) }
 
   give(things: readonly unknown[] | null, now: number) {
@@ -214,7 +225,7 @@ export class Rows {
     for (const album of this.albums.values()) album.rest()
   }
   destroy() {
-    this.room.destroy()
+    this.sheet.room.destroy()
     this.was?.room.destroy()
     for (const album of this.albums.values()) album.destroy()
   }

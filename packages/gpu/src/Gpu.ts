@@ -59,7 +59,7 @@ export function table<const F extends Group>(fields: F): TableField<F> { return 
  * Rows that the graphics card makes, for more things than a game wants to keep, or for what each picture works out anew:
  * grass around the camera, sparks, the skin of a body. A thing can have one for `each`, and every shader can `read` them.
  */
-export function rows<const F extends Fields & Group>(options: RowsOptions<F>): Rows<F> { throw new Error(`Not made yet ${options.name}`) }
+export function rows<const F extends Fields & Group>(options: RowsOptions<F>): Rows<F> { return cast(Declare.rows(cast(options))) }
 
 /** Who looks. What an eye sees is an image. One that something asks for light with `lit` is a map of shadows instead. */
 export function eye(options: EyeOptions = {}): EyeField { return cast({ kind: "eye", options }) }

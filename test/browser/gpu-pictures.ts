@@ -81,7 +81,7 @@ export const play = <G>(picture: Gpu.Picture<G>, { size = screen, settings = {} 
 /** What all devices of the page hold and are asked to do, from now on. */
 export function census() {
   const held = new Map<object, number>()
-  const count = { submits: 0, uploaded: 0, groups: 0, bundles: 0, passes: 0, maps: 0, late: 0, made: 0 }
+  const count = { submits: 0, uploaded: 0, groups: 0, bundles: 0, passes: 0, maps: 0, dispatches: 0, late: 0, made: 0 }
   const hold = <T extends GPUBuffer | GPUTexture | GPUQuerySet>(one: T, bytes: number) => {
     const destroy = one.destroy.bind(one)
     held.set(one, bytes)
@@ -125,6 +125,11 @@ export function census() {
     count.passes++
     if (!Array.from(options.colorAttachments).length) count.maps++
     return beginRenderPass.call(this, options)
+  })
+  const { dispatchWorkgroups } = GPUComputePassEncoder.prototype
+  vi.spyOn(GPUComputePassEncoder.prototype, "dispatchWorkgroups").mockImplementation(function(this: GPUComputePassEncoder, ...args) {
+    count.dispatches++
+    return dispatchWorkgroups.apply(this, args)
   })
   for (const name of ["createRenderPipeline", "createComputePipeline"] as const) {
     vi.spyOn(GPUDevice.prototype, name).mockImplementation(() => {

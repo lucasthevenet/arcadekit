@@ -1,15 +1,17 @@
 import type { Look, MeshData, Pixels, Size } from "./types.js"
 import { cellsOf } from "./cells.js"
 import {
-  cast, type EyeNode, type GivenNode, type ImageNode, isShifting, type ListNode, type SourceNode, type TableNode, type ThingNode
+  cast, type EyeNode, type GivenNode, type ImageNode, isShifting, type ListNode, type MadeNode, type NumberNode, type SourceNode,
+  type TableNode, type ThingNode
 } from "./declare.js"
 import type { Card, Ready } from "./device.js"
 import { View } from "./eyes.js"
 import { Blur } from "./glow.js"
 import { cellOf, present, type Values } from "./kinds.js"
+import { MadeRows, Maker } from "./made.js"
 import { flat, type Paper, Poster, Room, type Store, type Target, target, usage } from "./memory.js"
 import type { Plan, Step } from "./plan.js"
-import { Rows } from "./rows.js"
+import { Rows, type RowSet } from "./rows.js"
 import { Copies, Group, type Link, newest, Sight } from "./sets.js"
 import { Table } from "./tables.js"
 import type { Binds, Place } from "./wgsl.js"
@@ -80,6 +82,8 @@ class Numbers {
     }
     return changed
   }
+  /** A `"u32"` as the view gave it. */
+  readonly valueOf = ({ cell }: NumberNode) => this.words[cell.at]!
   changed({ numbers, pastNumbers }: Binds) {
     let most = 0
     for (const member of numbers) most = Math.max(most, this.changes.get(member) ?? 0)
@@ -200,7 +204,7 @@ class Painted implements Stage {
     private readonly store: Store, private readonly step: Extract<Step, { readonly kind: "paint" }>, ready: Ready,
     links: (binds: Binds, own: Link["resource"]) => readonly Link[]
   ) {
-    const { layout, pipeline } = ready.get(step.draw)!
+    const { layout, pipeline } = ready.drawings.get(step.draw)!
     this.settings = store.device.createBuffer({ label: step.draw.what, size: 16, usage: usage.settings })
     this.links = links(step.draw.binds, () => this.settings)
     this.group = new Group(store, layout, this.links)
@@ -275,6 +279,8 @@ export class Frame {
   private now = 0
   private readonly numbers: Numbers
   private readonly rows = new Map<ListNode, Rows>()
+  private readonly made = new Map<MadeNode, MadeRows>()
+  private readonly makers: readonly Maker[]
   private readonly cells = new Map<ListNode, Cells>()
   private readonly tables = new Map<TableNode, Table>()
   private readonly posters = new Map<ImageNode, Poster>()
@@ -283,15 +289,18 @@ export class Frame {
   private readonly stages = new Map<SourceNode, Stage>()
 
   constructor(private readonly card: Card, private readonly plan: Plan, ready: Ready) {
-    const { store } = card, { given, steps } = plan
+    const { store } = card, { given, makes, steps } = plan
     this.numbers = new Numbers(store, given)
     for (const eye of given.eyes) this.views.set(eye, new View(store, eye.name))
+    for (const { rows } of makes) this.made.set(rows, new MadeRows(store, rows))
+    this.makers = makes.map(making =>
+      new Maker(store, this.made.get(making.rows)!, making, ready.makings.get(making)!, this.links, this.numbers.valueOf))
     for (const step of steps) {
       switch (step.kind) {
         case "eye": {
           const { eye, paper, draws } = step
           const sights = draws.map(draw => new Sight(
-            store, card.cull, eye, paper, ready.get(draw)!, memo(this.copies, draw.thing, () => this.copiesOf(draw.thing)), draw.binds,
+            store, card.cull, eye, paper, ready.drawings.get(draw)!, memo(this.copies, draw.thing, () => this.copiesOf(draw.thing)), draw.binds,
             this.links
           ))
           const view = this.views.get(eye)!
@@ -313,7 +322,9 @@ export class Frame {
     }
   }
 
-  private rowsOf(list: ListNode) { return memo(this.rows, list, () => new Rows(this.card.store, list)) }
+  private listOf(list: ListNode) { return memo(this.rows, list, () => new Rows(this.card.store, list)) }
+  private rowsOf(rows: ListNode | MadeNode): RowSet { return rows.kind === "list" ? this.listOf(rows) : this.made.get(rows)! }
+  private tableOf(table: TableNode) { return memo(this.tables, table, () => new Table(this.card.store, table)) }
   private copiesOf(thing: ThingNode) {
     return new Copies(this.card.store, this.card.meshes(thing.shape.corners), thing, thing.each && this.rowsOf(thing.each))
   }
@@ -328,24 +339,28 @@ export class Frame {
         return { resource: () => this.numbers.buffer, changed: () => this.numbers.changed(binds) }
       case "rows": {
         const rows = this.rowsOf(place.list)
-        return { resource: () => rows.room.buffer, changed: () => rows.changed }
+        return { resource: () => rows.buffer, changed: () => rows.changed }
       }
       case "past rows": {
-        const rows = this.rowsOf(place.list), { past } = rows
-        return { resource: () => past.buffer, changed: () => rows.caught }
+        const rows = this.rowsOf(place.list)
+        rows.keep()
+        return { resource: () => rows.past, changed: () => rows.caught }
       }
       case "cells": {
-        const { list } = place, cells = memo(this.cells, list, () => new Cells(this.card.store, list, this.rowsOf(list)))
+        const { list } = place, cells = memo(this.cells, list, () => new Cells(this.card.store, list, this.listOf(list)))
         return { resource: () => cells.room.buffer, changed: () => cells.rows.changed }
       }
-      case "table":
+      case "table": {
+        const table = this.tableOf(place.table)
+        return { resource: () => table.buffer, changed: () => table.changed }
+      }
       case "past table": {
-        const table = memo(this.tables, place.table, () => new Table(this.card.store, place.table)), now = place.of === "table"
-        const room = now ? table.room : table.past
-        return { resource: () => room.buffer, changed: () => now ? table.changed : table.caught }
+        const table = this.tableOf(place.table)
+        table.keep()
+        return { resource: () => table.past, changed: () => table.caught }
       }
       case "images": {
-        const rows = this.rowsOf(place.list), album = rows.albums.get(place.field)!
+        const rows = this.listOf(place.list), album = rows.albums.get(place.field)!
         return { resource: () => album.view, changed: () => rows.changed }
       }
       case "image": {
@@ -420,21 +435,24 @@ export class Frame {
     for (const [{ name }, table] of this.tables) table.give(cast(present(data, name)), now)
     for (const [image, poster] of this.posters) poster.show(cast<Pixels>(present(data, given.names.get(image)!)), now)
     for (const [eye, view] of this.views) view.look(cast<Look | null>(present(data, eye.name)), sizeOf(eye.options.size, screen), now)
+    for (const maker of this.makers) maker.prepare(now)
     for (const [{ shape }, copies] of this.copies) {
       copies.update(shape.from === "code" ? shape.data : shape.from === "view" ? cast<MeshData | null>(present(data, shape.name)) : null, now)
     }
     for (const stage of this.stages.values()) stage.prepare(now, screen)
   }
-  /** Things of which the card has to find out first what an eye sees. */
+  /** Rows that the card has to make first, each after what it reads. */
+  get makes() { return this.makers.filter(maker => maker.works) }
+  /** Things of which it has to find out then what an eye sees. */
   get culls() { return Array.from(this.stages.values()).flatMap(stage => stage.culls) }
   paint() { for (const stage of this.stages.values()) stage.paint() }
 
   /** After each picture. Room that has not been needed for long is given back. */
   rest() {
-    for (const held of [this.rows, this.cells, this.tables, this.copies, this.stages]) for (const one of held.values()) one.rest?.()
+    for (const held of [this.rows, this.made, this.cells, this.tables, this.copies, this.stages]) for (const one of held.values()) one.rest?.()
   }
   destroy() {
-    for (const held of [this.stages, this.rows, this.tables, this.posters, this.views, this.copies]) for (const one of held.values()) one.destroy()
+    for (const held of [this.stages, this.rows, this.made, this.tables, this.posters, this.views, this.copies]) for (const one of held.values()) one.destroy()
     for (const { room } of this.cells.values()) room.destroy()
     this.numbers.destroy()
   }

@@ -1,5 +1,6 @@
 import type {
-  Blend, Corners, Declared, EyeOptions, Fields, Group, ImageOptions, Kind, MeshData, PaintOptions, Row, Size, TableData, Wgsl
+  Blend, Corners, Declared, EyeOptions, Fields, Group, ImageOptions, Kind, MeshData, PaintOptions, Row, RowsOptions, Size, TableData,
+  Wgsl
 } from "./types.js"
 import { head } from "./cells.js"
 import { type Cell, cellOf, kinds, type Layout, layoutOf, tidy } from "./kinds.js"
@@ -24,11 +25,27 @@ export interface ListNode extends ListField {
   readonly layout: Layout
   readonly count: Emit
 }
+/** A number of `given`. */
+export interface NumberNode extends Emit { readonly kind: "number"; readonly cell: Cell; readonly given: GivenNode }
+/** Rows that a shader makes. */
+export interface MadeNode {
+  readonly kind: "rows"
+  readonly id: string
+  readonly name: string
+  readonly fields: Group
+  /** The numbers of a row, and behind them whether there is one, as 1 or 0. */
+  readonly layout: Layout
+  readonly there: Cell
+  readonly many: number | NumberNode
+  readonly make: Author
+  readonly read: Readonly<Record<string, Emit>>
+  readonly before: Readonly<Record<string, Emit>>
+}
 export interface TableNode extends TableField {
   readonly name: string
   /** Of a row. Its numbers do not lie together, see `tableNode`, so only the order and the size of its cells count. */
   readonly layout: Layout
-  readonly count: Emit
+  readonly count: NumberNode
   readonly read: Readonly<Record<string, Emit>>
 }
 export interface EyeNode extends EyeField, Emit {
@@ -64,7 +81,7 @@ interface GivenMesh { readonly kind: "given mesh"; readonly name: string; readon
 
 type Author = (use: never) => Wgsl
 export interface ThingNode {
-  readonly each: ListNode | undefined
+  readonly each: ListNode | MadeNode | undefined
   readonly shape: Shape
   readonly carry: Group
   readonly blend: Blend | undefined
@@ -124,35 +141,42 @@ function image(id: string, how: Sampling, place: Place, layer?: string) {
 const sampling = ({ pixels, tiles }: ImageOptions): Sampling => `${pixels ? "hard" : "soft"}${tiles ? " tiles" : ""}`
 
 /** What a shader calls the numbers and images of the row that it has in the variable `row`. */
-export function rowHandles(list: ListNode, row: string) {
+export function rowHandles(list: ListNode | MadeNode, row: string) {
   return Object.fromEntries(list.layout.cells.map(({ name, member }) => {
     const field = cast<Kind | ImageNode>(list.fields[name])
-    if (typeof field === "string") return [name, emit(() => `${row}.${member}`)]
+    if (list.kind === "rows" || typeof field === "string") return [name, emit(() => `${row}.${member}`)]
     return [name, image(`${list.id}_${member}`, sampling(field.options), { of: "images", list, field: name }, `${row}.${member}`)]
   }))
 }
 /** The type of the rows of a list and the array that they are in. */
-export function rowsIn(program: Program, list: ListNode) {
+export function rowsIn(program: Program, list: ListNode | MadeNode) {
   const type = program.struct(`Row_${list.id}`, list.layout.text)
   return [type, program.bind(`${list.id}_rows`, `var<storage, read> $: array<${type}>`, { of: "rows", list })] as const
+}
+
+function pastRowsIn(program: Program, list: ListNode | MadeNode) {
+  const type = program.struct(`Row_${list.id}`, list.layout.text)
+  return program.bind(`${list.id}_past`, `var<storage, read> $: array<${type}>`, { of: "past rows", list })
 }
 
 /**
  * `(number of a row) -> row`, for a shader with a past. A row has the same number in both pictures, and one that is new was
  * already there.
  */
-export const rowIn = (program: Program, list: ListNode) => program.help(`${list.id} row`, `${list.id}_row`, name => {
-  const [type, rows] = rowsIn(program, list)
-  const past = program.bind(`${list.id}_past`, `var<storage, read> $: array<${type}>`, { of: "past rows", list })
-  return `fn ${name}(i: u32) -> ${type} { if (past_ == 1u) { return ${past}[i]; } return ${rows}[i]; }`
+export const rowIn = (program: Program, list: ListNode | MadeNode) => program.help(`${list.id} row`, `${list.id}_row`, name => {
+  const [type, rows] = rowsIn(program, list), past = pastRowsIn(program, list)
+  const known = list.kind === "rows" ? ` && ${wasIn(past, list)}` : ""
+  return `fn ${name}(i: u32) -> ${type} { if (past_ == 1u${known}) { return ${past}[i]; } return ${rows}[i]; }`
 })
+/** Whether there was a row `i` in the last picture. */
+const wasIn = (past: string, { there }: MadeNode) => `i < arrayLength(&${past}) && ${past}[i].${there.member} > 0.`
 
 /** What a number or an eye is read as in a shader with a past. With `either` that is as in the picture that it runs for. */
 type When = "now" | "past" | "either"
 const both = (program: Program, name: string, space: string, type: string, place: Place, when: When) =>
   `${program.bind(name, `var<${space}> $: array<${type}, 2>`, place)}[${when === "now" ? 0 : when === "past" ? 1 : "past_"}]`
 
-function worldIn(program: Program, given: GivenNode, member: string, when: When = "either") {
+export function numberIn(program: Program, { given, cell: { member } }: NumberNode, when: When = "either") {
   const place = { of: "world", given } as const
   program.binds.numbers.add(member)
   program.struct("World_", given.layout.text)
@@ -286,15 +310,17 @@ function eyeNode({ options }: EyeField, name: string): EyeNode {
  * All tables of a shader would take up most of the buffers that a stage may read, so each is only one: all rows of the first
  * field, then all of the second. Where a field starts follows from how many rows there are.
  */
-function tableNode({ fields }: TableField, name: string, count: (program: Program, when?: When) => string): TableNode {
+function tableNode({ fields }: TableField, name: string, count: NumberNode): TableNode {
   const id = idOf(name), layout = layoutOf(fields)
   let before = 0
   const read = Object.fromEntries(layout.cells.map(({ name, member, kind, size }) => {
     const { wgsl } = kinds[kind], start = before
     before += size
     return [name, emit(program => program.help(`${id} ${name}`, `${id}_${member}`, name => {
-      const from = (of: "table" | "past table", many: string) => {
+      const from = (when: "past" | "now") => {
+        const of = when === "past" ? "past table" : "table"
         const numbers = program.bind(`${id}_${of.replace(" ", "_")}`, "var<storage, read> $: array<u32>", { of, table: node })
+        const many = numberIn(program, count, when)
         const four = (from: number) =>
           Array.from({ length: Math.min(size, 4) }, (_, i) => `${numbers}[at + ${from + i}u]`).join(", ")
         const value = size === 1 ? `bitcast<${wgsl}>(${four(0)})` : size <= 4 ? `bitcast<${wgsl}>(vec${size}u(${four(0)}))`
@@ -302,11 +328,11 @@ function tableNode({ fields }: TableField, name: string, count: (program: Progra
         return `if (i < ${many}) { let at = ${many} * ${start}u + i * ${size}u; return ${value}; }`
       }
       // A row that was not there has not moved.
-      const past = program.past ? `if (past_ == 1u) { ${from("past table", count(program, "past"))} }\n  ` : ""
-      return `fn ${name}(i: u32) -> ${wgsl} {\n  ${past}${from("table", count(program, "now"))}\n  return ${wgsl}();\n}`
+      const past = program.past ? `if (past_ == 1u) { ${from("past")} }\n  ` : ""
+      return `fn ${name}(i: u32) -> ${wgsl} {\n  ${past}${from("now")}\n  return ${wgsl}();\n}`
     }))]
   }))
-  const node: TableNode = { kind: "table", fields, name, layout, count: emit(program => count(program)), read }
+  const node: TableNode = { kind: "table", fields, name, layout, count, read }
   return node
 }
 
@@ -322,14 +348,13 @@ export function given(declared: Declared) {
   const kindsOf: Record<string, Kind> = {}
   const names = new Map<unknown, string>()
   const eyes: EyeNode[] = []
-  const member = (kind: Kind, from: typeof numbers[number]) => {
+  const number = (kind: Kind, from: typeof numbers[number]): NumberNode => {
     const key = `${numbers.push(from) - 1} ${from.of}${from.key === undefined ? "" : `_${from.key}`}`
     kindsOf[key] = kind
-    return (program: Program, when?: When) => worldIn(program, node, cellOf(node.layout, key)!.member, when)
-  }
-  const number = (kind: Kind, from: typeof numbers[number]) => {
-    const read = member(kind, from)
-    return emit(program => read(program))
+    const one: NumberNode = {
+      kind: "number", get cell() { return cellOf(node.layout, key)! }, get given() { return node }, emit: program => numberIn(program, one)
+    }
+    return one
   }
   const handles = Object.entries(declared).map(([name, value]): [string, unknown] => {
     if (typeof value === "string") return [name, number(value, { of: name })]
@@ -348,7 +373,7 @@ export function given(declared: Declared) {
       }
       case "table": {
         const counts = (data: unknown) => countOf(field, name, cast<TableData | null>(data))
-        const table = tableNode(field, name, member("u32", { of: name, counts }))
+        const table = tableNode(field, name, number("u32", { of: name, counts }))
         names.set(table, name)
         return [name, table]
       }
@@ -381,6 +406,33 @@ export function given(declared: Declared) {
 }
 
 export const list = (fields: Fields, from: ListField["from"] = thing => thing): ListField => ({ kind: "list", fields, from })
+
+/** What nobody can call a field. */
+const hidden = "\0there"
+/**
+ * Behind the last row its buffer is all 0, and so is a row that is not there. So whoever reads one only has to look out for
+ * the end of the buffer.
+ */
+export function rows({ name, fields, many, make }: RowsOptions<Fields & Group>): MadeNode {
+  const count = cast<number | NumberNode>(many), what = `The rows ${JSON.stringify(name)}`
+  if (typeof count === "number" ? !(Number.isInteger(count) && count >= 0) : count?.kind !== "number" || count.cell.kind !== "u32") {
+    throw new TypeError(`${what} need a whole number for \`many\`, or a "u32" out of \`given\``)
+  }
+  const id = idOf(name), layout = layoutOf({ ...fields, [hidden]: "f32" }), cells = layout.cells.slice(0, -1)
+  const reads = (what: string, write: (program: Program, member: string) => string) => Object.fromEntries(cells.map(({ name, member, kind }) =>
+    [name, emit(program => program.help(`${id} ${what} ${name}`, `${id}_${what}_${member}`, name =>
+      `fn ${name}(i: u32) -> ${kinds[kind].wgsl} { ${write(program, member)} return ${kinds[kind].wgsl}(); }`))]))
+  const from = (rows: string, member: string) => `if (i < arrayLength(&${rows})) { return ${rows}[i].${member}; }`
+  const node: MadeNode = {
+    kind: "rows", id, name, fields, layout, there: cellOf(layout, hidden)!, many: count, make,
+    read: reads("read", (program, member) => {
+      const past = program.past && pastRowsIn(program, node)
+      return `${past ? `if (past_ == 1u && ${wasIn(past, node)}) { return ${past}[i].${member}; } ` : ""}${from(rowsIn(program, node)[1], member)}`
+    }),
+    before: reads("before", (program, member) => from(pastRowsIn(program, node), member))
+  }
+  return node
+}
 
 export function mesh(corners: Corners, data?: MeshData): MeshNode {
   for (const [name, kind] of Object.entries(corners)) {
@@ -457,7 +509,7 @@ fn ${name}(${takes}) -> vec3f {
 export type ThingOptions = Partial<Omit<ThingNode, "shape" | "color">> & Pick<ThingNode, "color"> & {
   readonly shape: string | GivenMesh | MeshNode
 }
-function shapeOf(shape: ThingOptions["shape"], each: ListNode | undefined): Shape {
+function shapeOf(shape: ThingOptions["shape"], each: ThingNode["each"]): Shape {
   if (typeof shape === "string") {
     const { corners } = cast<MeshNode>(each?.fields[shape])
     return { from: "row", name: shape, corners }
@@ -467,6 +519,9 @@ function shapeOf(shape: ThingOptions["shape"], each: ListNode | undefined): Shap
   return { from: "code", corners: shape.corners, data: shape.data }
 }
 export function thing({ each, shape, carry = {}, blend, sides, moves = 0, corner, holes, color }: ThingOptions): ThingNode {
+  if (blend === "over" && each?.kind === "rows") {
+    throw new TypeError(`The rows ${JSON.stringify(each.name)} would have to be sorted far to near for "over". Use "add", or a list`)
+  }
   if (blend === "over" && typeof shape === "string") {
     throw new TypeError("A thing with \"over\" is painted far to near in one go, so it needs one mesh for all rows")
   }

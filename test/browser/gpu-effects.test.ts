@@ -5,7 +5,7 @@ import { Camera3D, Viewport } from "arcadekit/camera"
 import { Vec3 } from "arcadekit/math"
 import { Gpu } from "@arcadekit/gpu"
 import { services } from "../surfaces.ts"
-import { apart, census, fault, play, screen, type Shot } from "./gpu-pictures.ts"
+import { apart, below, bitmap, census, fault, play, refused, screen, type Shot, white } from "./gpu-pictures.ts"
 import { guard } from "./guard.ts"
 
 guard()
@@ -483,3 +483,213 @@ it.live("Gpu knows how far a skin has moved that follows a table", () => Effect.
   near(show({ bones: bones([2, 0.5, -0.5], [2, 9, 9], [2, 1, 0]) }), [0, 0, 1, 1], 1e-4)
   expect(game.errors).toEqual([])
 }).pipe(Effect.scoped, Effect.provide(services)))
+
+// ---- Rows that a shader makes
+
+const tilt = 0.25
+it.live("Gpu paints rows that a shader makes like a list with the same rows, with their shadows", () => Effect.gen(function*() {
+  const room = Gpu.given({
+    camera: Gpu.eye({ size: screen }), sun: Gpu.eye({ size: [256, 256] }), many: "u32", floor: Gpu.list({ at: "vec3f", size: "vec3f" }),
+    boxes: Gpu.list({ at: "vec3f", turn: "angle", size: "vec3f", color: "vec3f" })
+  })
+  // One makes the places, the other goes on from there and leaves out every third.
+  const places = Gpu.rows({
+    name: "places", many: room.many, fields: { p: "vec3f", big: "f32" },
+    make: ({ index, row }) => Gpu.wgsl`
+      ${row.p} = vec3f(f32(${index} % 12u) - 5.5, f32(${index} / 12u) - 2.5, 0.);
+      ${row.big} = .5 + f32(${index} % 4u) * .125;
+      return true;`
+  })
+  const made = Gpu.rows({
+    name: "boxes", many: room.many, fields: { at: "vec3f", turn: "angle", size: "vec3f", color: "vec3f" },
+    make: ({ index, row }) => Gpu.wgsl`
+      ${row.at} = ${places.read.p}(${index});
+      ${row.turn} = ${Gpu.constant(tilt)};
+      ${row.size} = vec3f(${places.read.big}(${index}), .5, .5);
+      ${row.color} = vec3f(f32(${index}) / 72., 1., .25);
+      return ${index} % 3u != 1u;`
+  })
+  const lit = (at: Gpu.Hole, normal: Gpu.Hole) => Gpu.wgsl`(.2 + ${room.sun.lit}(${at}, ${normal}))`
+  const wall = Gpu.thing({ each: room.floor, shape: Gpu.box(), color: ({ at, normal }) => Gpu.wgsl`vec3f(.5) * ${lit(at, normal)}` })
+  const [mine, theirs] = [
+    Gpu.thing({ each: made, shape: Gpu.box(), color: ({ each, at, normal }) => Gpu.wgsl`${each.color} * ${lit(at, normal)}` }),
+    Gpu.thing({ each: room.boxes, shape: Gpu.box(), color: ({ each, at, normal }) => Gpu.wgsl`${each.color} * ${lit(at, normal)}` })
+  ]
+  const see = (box: Gpu.Thing) => play(Gpu.picture({ given: room, sees: { camera: [wall, box], sun: [wall, box] }, show: room.camera }))
+  const all = census(), [one, two] = [yield* see(mine), yield* see(theirs)]
+  const data = (many: number): Gpu.Data<typeof room> => ({
+    camera: straight([1, 1, 12], lens), sun: { sun: [0.5, 0.7, 1], around: [0, 0, 0], reach: 9 }, many, floor: [{ at: [0, 0, -2], size: [16, 10, 1] }],
+    boxes: Array.from({ length: many }, (_, i) => ({
+      id: i, at: [i % 12 - 5.5, Math.floor(i / 12) - 2.5, 0] as const, turn: tilt, size: [0.5 + i % 4 * 0.125, 0.5, 0.5] as const, color: [i / 72, 1, 0.25] as const
+    })).filter((_, i) => i % 3 !== 1)
+  })
+  const blank = yield* one.ready(data(0))
+  expect(apart(blank, yield* two.ready(data(0)), 0)).toBe(0)
+  for (const many of [72, 1, 0, 65, 72, 7]) {
+    const shot = one.show(data(many))
+    expect(apart(shot, two.show(data(many)), 0)).toBe(0)
+    if (many > 60) expect(apart(shot, blank)).toBeGreaterThan(1000)
+  }
+  // What does not change is made once: both kinds of rows, and what each of two eyes sees of the boxes and of the wall.
+  one.show(data(7))
+  all.since()
+  one.show(data(7))
+  expect(all.since()).toMatchObject({ dispatches: 0, submits: 0 })
+  one.show({ ...data(7), camera: straight([1.5, 1, 12], lens) })
+  expect(all.since()).toMatchObject({ dispatches: 2, bundles: 0, maps: 0 })
+  // Both kinds of rows, what the camera sees of both things, and what the sun sees of the boxes. The wall stays in its shadow.
+  one.show(data(8))
+  expect(all.since().dispatches).toBe(2 + 2 + 1)
+  expect([...one.errors, ...two.errors]).toEqual([])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("Gpu goes on from what rows were before, and forgets those that are gone", () => Effect.gen(function*() {
+  const world = Gpu.given({ many: "u32", at: "vec4u", step: "f32" })
+  const ages = Gpu.rows({
+    name: "ages", many: world.many, fields: { n: "f32", place: "u32" },
+    make: ({ index, row, before }) => Gpu.wgsl`
+      ${row.n} = ${before.n}(${index}) + ${world.step};
+      ${row.place} = ${index} + 1000u * u32(${before.place}(${index}) != 0u && ${before.place}(${index}) % 1000u != ${index});
+      // Whoever is there for 200 pictures goes, and comes back as a new one.
+      return ${row.n} < 200.;`
+  })
+  const { n, place } = ages.read, at = world.at
+  const game = yield* play(Gpu.picture({
+    given: world, sees: {}, show: told(Gpu.wgsl`fn value(uv: vec2f) -> vec4f {
+      return select(vec4f(${n}(${at}.x), ${n}(${at}.y), ${n}(${at}.z), ${n}(${at}.w)),
+        vec4f(vec4u(${place}(${at}.x), ${place}(${at}.y), ${place}(${at}.z), ${place}(${at}.w))), uv.y > .5);
+    }`, 4096)
+  }), { size: four })
+  const all = census()
+  const born = new Map<number, number>()
+  let picture = 0
+  const next = (many: number, at: Four) => {
+    picture++
+    for (const row of born.keys()) if (row >= many) born.delete(row)
+    for (const row of at) if (row < many && !born.has(row)) throw new Error(`Row ${row} was not there from the start`)
+    const says = tells(game.show({ many, at, step: 1 }), 4096)
+    near(says(0.5, 0.2), at.map(row => row < many ? (picture - born.get(row)! + 1) % 200 : 0), 1e-2)
+    near(says(0.5, 0.8), at.map(row => row < many && (picture - born.get(row)! + 1) % 200 ? row : 0), 1e-2)
+  }
+  const grow = (many: number) => { for (let row = 0; row < many; row++) if (!born.has(row)) born.set(row, picture + 1) }
+  yield* game.ready({ many: 0, at: [0, 0, 0, 0], step: 1 })
+  grow(10)
+  for (let i = 0; i < 5; i++) next(10, [0, 4, 9, 10])
+  // Fewer, and as many again: the first ones went on all the time, and the others begin anew.
+  for (let i = 0; i < 3; i++) next(5, [0, 4, 5, 9])
+  grow(10)
+  for (let i = 0; i < 3; i++) next(10, [0, 4, 5, 9])
+  // One picture is enough to forget them.
+  next(3, [0, 2, 3, 9])
+  grow(12)
+  next(12, [2, 3, 9, 11])
+  // So many that they need another buffer, and what the first ones were goes along.
+  grow(1000)
+  for (let i = 0; i < 3; i++) next(1000, [2, 3, 11, 999])
+  const large = all.bytes
+  // After a while they get a smaller one again.
+  for (let i = 0; i < 130; i++) next(12, [0, 3, 11, 12])
+  expect(all.bytes).toBeLessThan(large)
+  all.since()
+  for (let i = 0; i < 10; i++) next(12, [0, 3, 11, 0xffffffff])
+  expect(all.since()).toMatchObject({ dispatches: 10, submits: 10, groups: 0, made: 0 })
+  // Until the first of them are 200 pictures old.
+  for (let i = 0; i < 60; i++) next(12, [0, 3, 11, 12])
+  expect(game.errors).toEqual([])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("Gpu makes rows only when something that they read has changed, and knows how far they have moved", () => Effect.gen(function*() {
+  const world = Gpu.given({
+    camera: Gpu.eye({ edges: "hard", size: screen }), many: "u32", wind: "f32", land: Gpu.table({ x: "f32", y: "f32", stands: "u32" }),
+    hue: Gpu.image({ size: [2, 1], pixels: true })
+  })
+  const { x, y, stands } = world.land.read
+  const tiles = Gpu.rows({
+    name: "tiles", many: world.many, fields: { at: "vec3f", red: "f32" },
+    make: ({ index, row }) => Gpu.wgsl`
+      ${row.at} = vec3f(${x}(${index}), ${y}(${index}), 0.);
+      ${row.red} = ${world.hue}(vec2f(.75, .5)).r;
+      return ${stands}(${index}) == 1u;`
+  })
+  const tile = Gpu.thing({
+    each: tiles, shape: Gpu.box(), moves: 4, color: ({ each }) => Gpu.wgsl`vec3f(${each.red})`,
+    corner: ({ mesh, place }) => Gpu.wgsl`${place}(${mesh.position}) + vec3f(${world.wind}, 0., 0.)`
+  })
+  const all = census(), game = yield* play(Gpu.picture({
+    given: world, sees: { camera: [tile] }, show: told(drift(world.camera), 64, world.camera)
+  }), { size: four })
+  const land = (...rows: readonly (readonly [x: number, y: number, stands: number])[]) => ({
+    x: Float32Array.from(rows, row => row[0]), y: Float32Array.from(rows, row => row[1]), stands: Uint32Array.from(rows, row => row[2])
+  })
+  const hue = bitmap(2, 1, x => x ? white : 0), dark = bitmap(2, 1, x => x ? 0 : white)
+  let data: Gpu.Data<typeof world> = { camera: plain(), many: 2, wind: 0, hue, land: land([-1.5, 0, 1], [1.5, 0, 1]) }
+  yield* game.ready(data)
+  /** The tile that stands at the left, the one at the right, and whether they are made again. Gives how much was painted. */
+  const show = (next: Partial<typeof data>, left: Four, right: Four, made: boolean) => {
+    all.since()
+    const at = tells(game.show(data = { ...data, ...next }), 64)
+    near([...at(0.5 - 1.5 / 12, 0.5), ...at(0.5 + 1.5 / 12, 0.5)], [...left, ...right], 5e-3)
+    const { passes, dispatches } = all.since()
+    // Whenever the camera is painted, a shader finds out first what it sees.
+    expect(dispatches - (passes ? 1 : 0)).toBe(made ? 1 : 0)
+    return passes
+  }
+  const none = [0, 0, 0, 0] as const, still = [0, 0, 1, 1] as const
+  /** What moved is painted once more, then nothing. */
+  const calm = (left: Four, right: Four) => {
+    expect(show({}, left, right, false)).toBeGreaterThan(0)
+    expect(show({}, left, right, false)).toBe(0)
+  }
+  show({}, still, still, false)
+  show({ land: land([-1.25, 0, 1], [1.5, -0.25, 1]) }, [2, 0, 1, 1], [0, 2, 1, 1], true)
+  calm(still, still)
+  // A number that only a corner reads moves them too, but they are the same rows.
+  show({ wind: 0.25 }, [2, 0, 1, 1], [2, 0, 1, 1], false)
+  calm(still, still)
+  // Both at once.
+  show({ wind: 0, land: land([-1.5, 0, 1], [1.5, 0, 1]) }, [-4, 0, 1, 1], [-2, -2, 1, 1], true)
+  calm(still, still)
+  // One goes, and comes back somewhere else. It has not moved.
+  show({ land: land([-1.5, 0, 1], [1.5, 0, 0]) }, still, none, true)
+  show({ land: land([-1.5, 0, 1], [1.25, 0, 1]) }, still, still, true)
+  // The same with fewer rows.
+  show({ many: 1 }, still, none, true)
+  show({ many: 2 }, still, still, true)
+  calm(still, still)
+  // An image that they read.
+  show({ hue: dark }, [0, 0, 1, 0], [0, 0, 1, 0], true)
+  show({ hue }, still, still, true)
+  // Now there are many for a moment. The memory for them goes after a while, and the rows that stand still go along.
+  show({ many: 5000 }, still, still, true)
+  const large = all.bytes
+  show({ many: 2 }, still, still, true)
+  show({ land: land([-1.5, 0, 1], [1.5, 0, 1]) }, still, [2, 0, 1, 1], true)
+  for (let i = 0; i < 70; i++) show({}, still, still, false)
+  expect(all.bytes).toBeLessThan(large - 5000 * 20)
+  show({ wind: 0.25 }, [2, 0, 1, 1], [2, 0, 1, 1], false)
+  show({ land: land([-1.75, 0, 1], [1.25, 0, 1]) }, [-2, 0, 1, 1], [-2, 0, 1, 1], true)
+  calm(still, still)
+  expect(game.errors).toEqual([])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("Gpu names the rows and the line of a shader that is wrong", () => Effect.gen(function*() {
+  const room = Gpu.given({ camera: Gpu.eye() })
+  let where = ""
+  const rows = Gpu.rows({
+    name: "tufts", many: 3, fields: { at: "vec3f" },
+    make: ({ row }) => {
+      where = below(3)
+      return Gpu.wgsl`
+        ${row.at} = vec3f(1.);
+        ${row.at} += nothing;
+        return true;`
+    }
+  })
+  const says = yield* refused(Gpu.picture({
+    given: room, sees: { camera: [Gpu.thing({ each: rows, shape: Gpu.box(), color: () => Gpu.wgsl`vec3f(1.)` })] }, show: room.camera
+  }))
+  expect(says).toContain('The rows "tufts"')
+  expect(says).toContain("unresolved value 'nothing'")
+  expect(says).toMatch(/gpu-effects\.test\.ts/)
+  expect(says).toContain(where)
+}))

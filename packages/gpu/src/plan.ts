@@ -1,11 +1,11 @@
 import type { Wgsl } from "./types.js"
 import {
-  behindIn, type BlurNode, cast, type EyeNode, type GivenNode, isShifting, isSmooth, type ListNode, lookIn, motionIn,
+  behindIn, type BlurNode, cast, type EyeNode, type GivenNode, isShifting, isSmooth, lookIn, type MadeNode, motionIn, numberIn,
   type PaintNode, type PictureNode, rowHandles, rowIn, rowsIn, shiftIn, type SourceNode, type ThingNode
 } from "./declare.js"
 import { cellOf, isWhole, kinds, layoutOf } from "./kinds.js"
 import type { Paper } from "./memory.js"
-import { Binds, cover, emit, type Piece, type Place, Program, type Shader } from "./wgsl.js"
+import { Binds, cover, emit, group, type Piece, type Place, Program, type Shader, side } from "./wgsl.js"
 
 /** A shader with all that it reads. */
 export interface Drawing {
@@ -17,6 +17,13 @@ export interface Drawing {
   readonly binds: Binds
 }
 export interface ThingDrawing extends Drawing { readonly thing: ThingNode }
+/** The shader that makes rows. */
+export interface Making {
+  readonly what: string
+  readonly rows: MadeNode
+  readonly shader: Shader
+  readonly binds: Binds
+}
 /** What has to be painted for a picture. */
 export type Step =
   | { readonly kind: "eye"; readonly eye: EyeNode; readonly paper: Paper; readonly draws: readonly ThingDrawing[] }
@@ -26,7 +33,8 @@ export type Step =
 /** A picture as the card has to do it, on whatever device. */
 export interface Plan {
   readonly given: GivenNode
-  /** Each comes after what it reads. */
+  /** Each comes after what it reads, and all rows are made before anything is painted. */
+  readonly makes: readonly Making[]
   readonly steps: readonly Step[]
   readonly show: SourceNode
 }
@@ -35,7 +43,7 @@ const body = (program: Program, write: (use: never) => Wgsl, use: object) => pro
 const name = (text: string) => emit(() => text)
 const list = (parts: readonly string[]) => parts.join(", ")
 
-function turned(each: ListNode | undefined) {
+function turned(each: ThingNode["each"]) {
   const cell = (name: string) => each && cellOf(each.layout, name)
   const at = cell("at"), turn = cell("turn"), size = cell("size")
   const angle = `let c = cos(row_.${turn?.member}); let s = sin(row_.${turn?.member});
@@ -190,6 +198,28 @@ fn color_() -> vec4f { ${color} }
   }
 }
 
+function drawRows(rows: MadeNode): Making {
+  const { layout, there, many, before, make, id } = rows
+  const binds = new Binds(), program = new Program(binds, "compute"), what = `The rows ${JSON.stringify(rows.name)}`
+  const cells = layout.cells.filter(cell => cell !== there), type = program.struct(`Row_${id}`, layout.text)
+  const made = body(program, make, {
+    index: name("index_"), row: Object.fromEntries(cells.map(({ name: field, member }) => [field, name(`row_.${member}`)])), before
+  })
+  const count = typeof many === "number" ? `${many}u` : numberIn(program, many)
+  const all = program.bind("rows_", `var<storage, read_write> $: array<${type}>`, { of: "own" })
+  return {
+    what, rows, binds, shader: program.finish(`var<private> index_: u32;
+var<private> row_: ${type};
+fn make_() -> bool { ${made} }
+@compute @workgroup_size(${group}) fn main_(@builtin(global_invocation_id) id: vec3u) {
+  index_ = id.x + id.y * ${group * side}u;
+  if (index_ >= ${count}) { return; }
+  if (make_()) { row_.${there.member} = 1.; } else { row_ = ${type}(); }
+  ${all}[index_] = row_;
+}`)
+  }
+}
+
 const reads = ({ binds }: Drawing, what: Place["of"]) => Array.from(binds.all.values()).some(({ place }) => place.of === what)
 const drawings = (step: Step) => step.kind === "eye" ? step.draws : step.kind === "paint" ? [step.draw] : []
 const places = (step: Step): readonly Place[] =>
@@ -202,6 +232,7 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
   const begun = new Map<SourceNode, boolean>()
   /** Eyes of which somebody reads how far away things are, and how far they have moved. */
   const deep = new Set<EyeNode>(), moving = new Set<EyeNode>()
+  const makes = new Map<MadeNode, Making>(), making = new Set<MadeNode>()
   const nameOf = (source: SourceNode) =>
     JSON.stringify(source.kind === "eye" ? source.name : source.kind === "paint" ? source.options.name : "glow")
 
@@ -251,54 +282,77 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
     }
     begun.set(source, map)
     const step = write(source, map)
-    for (const place of places(step)) {
-      switch (place.of) {
-        case "world":
-          if (place.given !== given) throw foreign("a number")
-          break
-        case "rows":
-        case "past rows":
-        case "cells":
-        case "images":
+    for (const place of places(step)) need(place, source)
+    steps.set(source, step)
+  }
+  function make(rows: MadeNode) {
+    if (makes.has(rows)) return
+    if (making.has(rows)) {
+      const open = [...making].filter(one => !makes.has(one)), circle = open.slice(open.indexOf(rows)).map(one => JSON.stringify(one.name))
+      throw new TypeError(circle.length > 1 ? `The rows ${circle.join(" and ")} read each other, so none of them can be made first`
+        : `The rows ${circle[0]} read themselves. What they were in the last picture is in \`before\``)
+    }
+    making.add(rows)
+    const job = drawRows(rows)
+    for (const { place } of job.binds.all.values()) need(place, rows)
+    makes.set(rows, job)
+  }
+  /** See to it that what a shader reads is there before it runs. */
+  function need(place: Place, by: SourceNode | MadeNode) {
+    if (by.kind === "rows" && pictures.has(place.of)) {
+      throw new TypeError(`The rows ${JSON.stringify(by.name)} read an image that this picture paints, and all rows are made before that. ` +
+        "They can read what the view gives, and other rows")
+    }
+    switch (place.of) {
+      case "world":
+        if (place.given !== given) throw foreign("a number")
+        break
+      case "rows":
+      case "past rows":
+        if (place.list.kind === "list") {
           if (!given.names.has(place.list)) throw foreign(`the list ${JSON.stringify(place.list.name)}`)
-          break
-        case "table":
-        case "past table":
-          if (!given.names.has(place.table)) throw foreign(`the table ${JSON.stringify(place.table.name)}`)
-          break
-        case "image":
-          if (!given.names.has(place.image)) throw foreign("an image")
-          break
-        case "look":
-        case "back":
-          if (!given.names.has(place.eye)) throw foreign(`the eye ${JSON.stringify(place.eye.name)}`)
-          break
-        case "still":
-        case "moving":
-          visit(place.eye, true)
-          break
-        case "depth":
-        case "motion":
-          visit(place.eye, false, place.of)
-          ;(place.of === "depth" ? deep : moving).add(place.eye)
-          break
-        case "source":
-          visit(place.source, false)
-          break
-        case "before":
-          if (place.source !== source) throw new TypeError(`Only ${nameOf(place.source)} itself can read what it was before`)
-          break
-        case "sampler":
-        case "behind":
-        case "own":
-          break
-        default: {
-          const never: never = place
-          throw new TypeError(`Unknown place ${JSON.stringify(never)}`)
-        }
+        } else if (place.of === "rows" || by.kind !== "rows") make(place.list)
+        else if (by !== place.list) throw new TypeError(`Only the rows ${JSON.stringify(place.list.name)} themselves can read what they were before`)
+        break
+      case "cells":
+      case "images":
+        if (!given.names.has(place.list)) throw foreign(`the list ${JSON.stringify(place.list.name)}`)
+        break
+      case "table":
+      case "past table":
+        if (!given.names.has(place.table)) throw foreign(`the table ${JSON.stringify(place.table.name)}`)
+        break
+      case "image":
+        if (!given.names.has(place.image)) throw foreign("an image")
+        break
+      case "look":
+      case "back":
+        if (!given.names.has(place.eye)) throw foreign(`the eye ${JSON.stringify(place.eye.name)}`)
+        break
+      case "still":
+      case "moving":
+        visit(place.eye, true)
+        break
+      case "depth":
+      case "motion":
+        visit(place.eye, false, place.of)
+        ;(place.of === "depth" ? deep : moving).add(place.eye)
+        break
+      case "source":
+        visit(place.source, false)
+        break
+      case "before":
+        if (place.source !== by) throw new TypeError(`Only ${nameOf(place.source)} itself can read what it was before`)
+        break
+      case "sampler":
+      case "behind":
+      case "own":
+        break
+      default: {
+        const never: never = place
+        throw new TypeError(`Unknown place ${JSON.stringify(never)}`)
       }
     }
-    steps.set(source, step)
   }
   visit(show, false)
   // Who reads an eye is written before it, but only when all are written is it known what of it has to be kept.
@@ -306,6 +360,8 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
     if (step.kind !== "eye" || !(deep.has(step.eye) || moving.has(step.eye))) return step
     return writeEye(step.eye, !step.paper.colors, moving.has(step.eye))
   })
-  return { given, steps: whole, show }
+  return { given, makes: Array.from(makes.values()), steps: whole, show }
 }
+/** Where a shader finds what the renderer has painted. */
+const pictures: ReadonlySet<Place["of"]> = new Set(["still", "moving", "depth", "motion", "behind", "source", "before"])
 const foreign = (what: string) => new TypeError(`A picture uses ${what} of another \`given\` than its own`)
