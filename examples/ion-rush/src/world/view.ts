@@ -1,7 +1,10 @@
 import { Three } from "@arcadekit/three"
 import { Quality } from "arcadekit/quality"
+import { Effect } from "effect"
 import * as T from "three"
-import { boostSpeed, cruiseSpeed, impactTicks, RaceLogic } from "../race/race.ts"
+import { type Craft, Race } from "../race/craft.ts"
+import { boostSpeed, cruiseSpeed, impactTicks, Pilot } from "../race/pilot.ts"
+import { Rival } from "../race/rival.ts"
 import { length } from "../race/course.ts"
 import { effects } from "./effects.ts"
 import { createShip } from "./ship.ts"
@@ -24,6 +27,13 @@ function shadow() {
     geometry: new T.PlaneGeometry(6, 8).rotateX(-Math.PI / 2)
   }
 }
+
+const mix = (a: number, b: number, alpha: number) => a + alpha * (b - a)
+const between = (a: Craft, b: Craft, alpha: number): Craft => ({
+  distance: mix(a.distance, b.distance, alpha),
+  x: mix(a.x, b.x, alpha),
+  speed: mix(a.speed, b.speed, alpha)
+})
 
 // Created once per mount. Arcade Kit owns the renderer and reconciles keyed
 // nodes. The application owns the geometry, textures and materials it supplies.
@@ -51,46 +61,66 @@ export function createWorld() {
     }
   })
 
-  const view = renderer.scene(RaceLogic).make({
+  // Everything a craft shows, wherever it is on the track.
+  function craft(h: Three.Draw, id: number, time: number, at: Craft, lean: number) {
+    const pose = frame(at.distance)
+    const rotation = pose.rotation
+      .clone()
+      .multiply(
+        new T.Quaternion().setFromEuler(new T.Euler(0.018 * Math.sin(time * 5 + id), -lean * 0.18, -lean * 0.38))
+      )
+    return [
+      h.mesh("shadow", shade.geometry, shade.material, {
+        position: pose.at(at.x, 0.1).toArray(),
+        quaternion: pose.rotation.toArray()
+      }),
+      h.group(
+        "ship",
+        {
+          position: pose.at(at.x, 1.06 + 0.08 * Math.sin(time * 5 + id)).toArray(),
+          quaternion: rotation.toArray()
+        },
+        ...ships[id]!.draw(h, at.speed / cruiseSpeed, time)
+      )
+    ]
+  }
+  const seconds = Effect.flatMap(Race, race => Effect.map(race.clock, ticks => ticks / 60))
+
+  const rival = renderer.node(
+    Rival,
+    (h, { slot }) =>
+    Effect.gen(function* () {
+      const at = h.between(rival => rival.craft, between)
+      const ahead = h.lerp(() => Effect.flatMap(Race, race => Effect.map(race.pilot, pilot => at.distance - pilot.distance)))
+      const delta = ((ahead % length) + length) % length
+      if (delta > 440 && delta < length - 8) return []
+      return craft(h, slot + 1, yield* seconds, at, 0)
+    })
+  )
+  const pilot = renderer.node(
+    Pilot,
+    (h) =>
+    Effect.gen(function* () {
+      const at = h.between(pilot => pilot.flight, between)
+      return craft(h, 0, yield* seconds, at, h.lerp(pilot => Effect.map(pilot.flight, now => now.lean)))
+    })
+  )
+
+  const view = renderer.node(Race, {
     size: [1440, 810],
-    view(h, m) {
-      const d = h.lerp(s => s.distance),
-        x = h.lerp(s => s.x)
-      const time = m.ticks / 60,
-        speed = h.lerp(s => s.speed)
-      const f = frame(d)
+    view: (h, race) =>
+    Effect.gen(function* () {
+      const { hit } = yield* race.pilot
+      const { distance, x, speed } = h.between(race => race.pilot, between)
+      const time = (yield* race.clock) / 60
+      const f = frame(distance)
       const boost = Math.max(0, (speed - cruiseSpeed) / (boostSpeed - cruiseSpeed))
-      const shake = m.hit / impactTicks
+      const shake = hit / impactTicks
       const eye = f
         .at(0.84 * x + shake * 0.16 * Math.sin(time * 121), 4.55 + shake * 0.18 * Math.cos(time * 85))
         .addScaledVector(f.forward, -10.4)
-      const target = frame(d + 21).at(0.75 * x, 0.75)
+      const target = frame(distance + 21).at(0.75 * x, 0.75)
       const camera = new T.Quaternion().setFromRotationMatrix(new T.Matrix4().lookAt(eye, target, f.up))
-
-      function racer(id: number, progress: number, lane: number, power: number, lean: number) {
-        const pose = frame(progress)
-        const rotation = pose.rotation
-          .clone()
-          .multiply(
-            new T.Quaternion().setFromEuler(
-              new T.Euler(0.018 * Math.sin(time * 5 + id), -lean * 0.18, -lean * 0.38)
-            )
-          )
-        return [
-          h.mesh("shadow" + id, shade.geometry, shade.material, {
-            position: pose.at(lane, 0.1).toArray(),
-            quaternion: pose.rotation.toArray()
-          }),
-          h.group(
-            "ship" + id,
-            {
-              position: pose.at(lane, 1.06 + 0.08 * Math.sin(time * 5 + id)).toArray(),
-              quaternion: rotation.toArray()
-            },
-            ...ships[id]!.draw(h, power, time)
-          )
-        ]
-      }
       return [
         h.camera("chase", {
           position: eye.toArray(),
@@ -105,27 +135,11 @@ export function createWorld() {
         ...batches.map(({ geometry, material, matrices }, i) =>
           h.instances("batch" + i, geometry, material, matrices.length, (matrix, j) => matrix.copy(matrices[j]!))
         ),
-        ...m.rivals.flatMap((r, i) => {
-          const delta = (((r.distance - d) % length) + length) % length
-          if (delta > 440 && delta < length - 8) return []
-          return racer(
-            i + 1,
-            h.lerp(s => s.rivals[i]!.distance),
-            h.lerp(s => s.rivals[i]!.x),
-            r.speed / cruiseSpeed,
-            0
-          )
-        }),
-        particles.draw(h, f, x, m.hit, boost, d),
-        ...racer(
-          0,
-          d,
-          x,
-          speed / cruiseSpeed,
-          h.lerp(s => s.lean)
-        )
+        ...h.nodes(rival),
+        particles.draw(h, f, x, hit, boost, distance),
+        ...h.nodes(pilot)
       ]
-    }
+    })
   })
 
   function dispose() {

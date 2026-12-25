@@ -1,6 +1,7 @@
-import { Input, Scene, Session } from "arcadekit"
-import { Schema, type Effect } from "effect"
-import { Race, RaceLogic } from "../race/race.ts"
+import { Input, Node } from "arcadekit"
+import { Effect } from "effect"
+import { Platform } from "./platform.ts"
+import { Run } from "./run.ts"
 
 export const Menu = Input.actions("Menu", {
   Confirm: Input.button([Input.key("Enter"), Input.pad("South")]),
@@ -12,90 +13,103 @@ export const Menu = Input.actions("Menu", {
   Fullscreen: Input.button()
 })
 
-export const Game = Scene.local({
-  name: "IonRush",
-  model: Schema.Struct({
-    screen: Schema.Literals(["title", "race", "pause", "results"]),
-    controls: Schema.Boolean,
-    muted: Schema.Boolean,
-    attempt: Schema.Int,
-    best: Schema.NullOr(Schema.Int),
-    record: Schema.Boolean
-  }),
-  input: Menu
-})
+// The page. Without a run it shows the title.
+export class IonRush extends Node.Service<IonRush>()("IonRush", {
+  make: Effect.fnUntraced(function* () {
+    const { best: saved } = yield* Platform
+    const controls = yield* Node.state(false)
+    const muted = yield* Node.state(false)
+    const best = yield* Node.state(saved)
+    const record = yield* Node.state(false)
+    const audio = (action: "start" | "pause" | "resume" | "stop") =>
+      Node.fork(Platform.use(platform => platform.raceAudio(action)))
 
-export interface Services {
-  readonly best: number | null
-  readonly save: (ticks: number) => Effect.Effect<void>
-  readonly mute: (muted: boolean) => Effect.Effect<void>
-  readonly raceAudio: (action: "start" | "pause" | "resume" | "stop") => Effect.Effect<void>
-  readonly sound: (name: "rush" | "signal" | "impact", rate?: number) => Effect.Effect<void>
-}
-
-// Local effects see confirmed commits. Neither the audio device nor the
-// player's saved time becomes part of the deterministic race.
-export function gameLogic(services: Services) {
-  return Game.logic({
-    uses: [Scene.optional(Race)],
-    init: () => ({
-      screen: "title",
-      controls: false,
-      muted: false,
-      attempt: 0,
-      best: services.best,
-      record: false
-    }),
-    children: ({ model }) => ({
-      race:
-        model.screen !== "title" &&
-        Session.local(RaceLogic, {
-          key: String(model.attempt),
-          frozen: model.screen !== "race"
+    const runs = yield* Node.group("Runs", Run, ({ finished }) =>
+      Node.connect(
+        finished,
+        Effect.fnUntraced(function* (ticks) {
+          yield* audio("stop")
+          const before = yield* best.get
+          if (before !== null && ticks >= before) return
+          yield* record.set(true)
+          yield* best.set(ticks)
+          yield* Node.fork(Platform.use(platform => platform.save(ticks)))
         })
-    }),
-    on: {
-      Confirm: $ => {
-        if ($.model.controls) return $.evolve({ controls: false })
-        if ($.model.screen === "race") return $
-        const resume = $.model.screen === "pause"
-        return $.evolve({ screen: "race", attempt: n => (resume ? n : n + 1), record: false }).run(
-          services.raceAudio(resume ? "resume" : "start")
-        )
-      },
-      Pause: $ => {
-        if ($.model.controls) return $.evolve({ controls: false })
-        switch ($.model.screen) {
-          case "title":
-            return $
-          case "results":
-            return $.evolve({ screen: "title" })
-          case "pause":
-            return $.evolve({ screen: "race" }).run(services.raceAudio("resume"))
-          case "race":
-            return $.evolve({ screen: "pause" }).run(services.raceAudio("pause"))
-        }
-      },
-      Restart: $ =>
-        $.model.screen === "title" || $.model.controls
-          ? $
-          : $.evolve({ screen: "race", attempt: n => n + 1, record: false }).run(services.raceAudio("start")),
-      Leave: $ => $.evolve({ screen: "title", controls: false }).run(services.raceAudio("stop")),
-      Controls: $ => ($.model.screen === "race" ? $ : $.evolve({ controls: value => !value })),
-      Sound: $ => $.evolve({ muted: !$.model.muted }).run(services.mute(!$.model.muted)),
-      Fullscreen: $ => $,
-      Race: {
-        Boosted: $ => $.run(services.sound("rush")),
-        Impact: $ => $.run(services.sound("impact")),
-        Countdown: ($, { seconds }) => $.run(services.sound("signal", seconds === 0 ? 1.5 : 1)),
-        Finished: ($, { ticks }) => {
-          const record = $.model.best === null || ticks < $.model.best
-          const end = $.evolve({ screen: "results", record })
-            .run(services.raceAudio("stop"))
-            .run(services.sound("signal", 1.5))
-          return record ? end.evolve({ best: ticks }).run(services.save(ticks)) : end
-        }
-      }
-    }
+      )
+    )
+    const run = Effect.map(runs.all, ([run]) => run)
+    const screen = Effect.flatMap(run, run => run?.phase ?? Effect.succeed("title" as const))
+    const start = Effect.gen(function* () {
+      yield* runs.free(() => true)
+      yield* record.set(false)
+      yield* runs.spawn()
+      yield* audio("start")
+    })
+    const leave = Effect.gen(function* () {
+      yield* runs.free(() => true)
+      yield* controls.set(false)
+      yield* audio("stop")
+    })
+    const resume = Effect.gen(function* () {
+      yield* (yield* run)?.resume ?? Effect.void
+      yield* audio("resume")
+    })
+    // A panel in front of the menu takes the button that would close the menu.
+    const unless = <E, R>(effect: Effect.Effect<void, E, R>) =>
+      Effect.flatMap(controls.get, open => (open ? controls.set(false) : effect))
+
+    yield* Node.connect(Node.pressed(Menu.Confirm), () =>
+      unless(
+        Effect.gen(function* () {
+          const now = yield* screen
+          if (now === "pause") yield* resume
+          else if (now !== "race") yield* start
+        })
+      )
+    )
+    yield* Node.connect(Node.pressed(Menu.Pause), () =>
+      unless(
+        Effect.gen(function* () {
+          const now = yield* screen
+          switch (now) {
+            case "title":
+              return
+            case "results":
+              return yield* runs.free(() => true)
+            case "pause":
+              return yield* resume
+            case "race":
+              yield* (yield* run)!.pause
+              return yield* audio("pause")
+            default: {
+              const never: never = now
+              return never
+            }
+          }
+        })
+      )
+    )
+    yield* Node.connect(
+      Node.pressed(Menu.Restart),
+      Effect.fnUntraced(function* () {
+        if ((yield* screen) !== "title" && !(yield* controls.get)) yield* start
+      })
+    )
+    yield* Node.connect(Node.pressed(Menu.Leave), () => leave)
+    yield* Node.connect(
+      Node.pressed(Menu.Controls),
+      Effect.fnUntraced(function* () {
+        if ((yield* screen) !== "race") yield* controls.update(open => !open)
+      })
+    )
+    yield* Node.connect(
+      Node.pressed(Menu.Sound),
+      Effect.fnUntraced(function* () {
+        yield* muted.update(now => !now)
+        const silent = yield* muted.get
+        yield* Node.fork(Platform.use(platform => platform.mute(silent)))
+      })
+    )
+    return { screen, run, controls: controls.get, muted: muted.get, best: best.get, record: record.get }
   })
-}
+}) {}

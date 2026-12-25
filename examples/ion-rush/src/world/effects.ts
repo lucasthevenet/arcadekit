@@ -2,7 +2,7 @@ import type { Three } from "@arcadekit/three"
 import { Particles } from "arcadekit/particles"
 import * as T from "three"
 import { halfWidth } from "../race/course.ts"
-import { impactTicks } from "../race/race.ts"
+import { impactTicks } from "../race/pilot.ts"
 import type { frame } from "./track.ts"
 
 // Pre-sample a short impact burst. Indexing by the simulation's remaining

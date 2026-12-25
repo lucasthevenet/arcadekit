@@ -1,16 +1,27 @@
 import { Browser } from "arcadekit/browser"
-import { gameLogic, Menu, type Services } from "../game/game.ts"
+import { Effect, Option } from "effect"
+import { IonRush, Menu } from "../game/game.ts"
+import { Run } from "../game/run.ts"
 import { laps } from "../race/course.ts"
-import { Race, place } from "../race/race.ts"
 import type { createWorld } from "../world/view.ts"
 import { outline, raceScreen, time } from "./hud.ts"
 
-export function screen(services: Services, world: ReturnType<typeof createWorld>) {
+export function screen(world: ReturnType<typeof createWorld>) {
   const racing = raceScreen(world)
-  return Browser.scene(gameLogic(services)).make({
-    view(h, m) {
-      const race = h.get(Race)
-      const results = m.screen === "results"
+  const running = Browser.node(Run, (h, { race }) => h.div.class("run").children(h.session(race, racing)))
+  return Browser.node(
+    IonRush,
+    Effect.fnUntraced(function* (h, game) {
+      const now = yield* game.screen
+      const muted = yield* game.muted
+      const best = yield* game.best
+      const record = yield* game.record
+      const open = yield* game.controls
+      const run = yield* game.run
+      const race = run && Option.getOrUndefined(
+        yield* run.race.predicted(({ pilot, clock, place, rivals }) => Effect.all({ pilot, clock, place, rivals }))
+      )
+      const results = now === "results"
       const icon = (name: string) =>
         h.svg.attrs({ class: "icon", "aria-hidden": "true" }).children(h.use.attr("href", "#" + name))
       const button = (action: (typeof Menu)[keyof typeof Menu], label: string, glyph = "", primary = false) =>
@@ -28,7 +39,7 @@ export function screen(services: Services, world: ReturnType<typeof createWorld>
       }
 
       function titleScreen() {
-        return h.div.attrs({ class: "title", inert: m.controls ? "" : undefined }).children(
+        return h.div.attrs({ class: "title", inert: open ? "" : undefined }).children(
           h.div.class("brand").children(
             h.img.attrs({ src: "./arcadekit.svg", alt: "" }),
             h.div(h.small("Made with"), "Arcadekit")
@@ -55,23 +66,23 @@ export function screen(services: Services, world: ReturnType<typeof createWorld>
             ),
             h.div
               .class("best")
-              .children(icon("cup"), h.div(h.small("Best time"), h.strong(m.best ? time(m.best) : "––:––.––")))
+              .children(icon("cup"), h.div(h.small("Best time"), h.strong(best ? time(best) : "––:––.––")))
           )
         )
       }
 
       function toolbar() {
-        return h.nav.attrs({ inert: m.controls || results || m.screen === "pause" ? "" : undefined }).children(
-          m.screen === "race"
+        return h.nav.attrs({ inert: open || results || now === "pause" ? "" : undefined }).children(
+          now === "race"
             ? h.button
                 .attrs({ "aria-label": "Pause", title: "Pause (Esc)" })
                 .on("click", Menu.Pause)
                 .children(icon("pause"))
             : null,
           h.button
-            .attrs({ "aria-label": m.muted ? "Unmute" : "Mute", title: "Sound (M)" })
+            .attrs({ "aria-label": muted ? "Unmute" : "Mute", title: "Sound (M)" })
             .on("click", Menu.Sound)
-            .children(icon(m.muted ? "muted" : "sound")),
+            .children(icon(muted ? "muted" : "sound")),
           document.fullscreenEnabled
             ? h.button
                 .attrs({ "aria-label": "Toggle fullscreen", title: "Fullscreen" })
@@ -106,20 +117,20 @@ export function screen(services: Services, world: ReturnType<typeof createWorld>
       }
 
       function raceMenu() {
-        if (!race || m.screen === "race") return null
+        if (!race || now === "race") return null
         return h.div
           .class("veil")
           .children(
             h.section(
               h.small("Solstice Canyon"),
-              h.h2(results ? (place(race) === 1 ? "Victory" : "Race complete") : "Paused"),
+              h.h2(results ? (race.place === 1 ? "Victory" : "Race complete") : "Paused"),
               results
                 ? h.div
                     .class("times")
                     .children(
-                      control("Position", place(race) + " / " + (race.rivals.length + 1)),
-                      ...race.splits.map((split, i) => control("Lap " + (i + 1), time(split))),
-                      control(m.record ? "New best" : "Race time", time(race.ticks))
+                      control("Position", race.place + " / " + (race.rivals.length + 1)),
+                      ...race.pilot.splits.map((split, i) => control("Lap " + (i + 1), time(split))),
+                      control(record ? "New best" : "Race time", time(race.clock))
                     )
                 : null,
               button(Menu.Confirm, results ? "Race again" : "Resume", "go", true),
@@ -131,13 +142,13 @@ export function screen(services: Services, world: ReturnType<typeof createWorld>
       }
 
       return h.main
-        .attr("data-screen", m.screen)
+        .attr("data-screen", now)
         .children(
-          h.children.race(racing),
-          m.screen === "title" ? titleScreen() : null,
+          ...h.nodes(running),
+          now === "title" ? titleScreen() : null,
           toolbar(),
-          m.controls ? controls() : raceMenu()
+          open ? controls() : raceMenu()
         )
-    }
-  })
+    })
+  )
 }
