@@ -1,33 +1,40 @@
 import { Input } from "arcadekit"
+import { bottom, stick, thumbs, top } from "./thumbs.ts"
 
 type PadButton = Parameters<typeof Input.pad>[0]
-/** A button for both seats: the key of seat 0, then the keys of seat 1. Everybody's pad has the same layout. */
-const button = (pad: PadButton, key: string, ...rival: readonly string[]) =>
-  Input.button([Input.key(key), Input.pad(pad)], { seats: { 1: [...rival.map(Input.key), Input.pad(pad)] } })
+/**
+ * A button for both seats: the key of seat 0 and its place on a touchscreen, then the keys of seat 1. Everybody's pad
+ * has the same layout.
+ */
+const button = (pad: PadButton, key: string, zone: Input.Zone, ...rival: readonly string[]) =>
+  Input.button([Input.key(key), Input.pad(pad), Input.press({ device: "touch", zone })], {
+    seats: { 1: [...rival.map(Input.key), Input.pad(pad)] }
+  })
 /** One step makes a stick count from halfway out. A worn one stays at rest, and a corner is both directions. */
-const stick = Input.padAxis("LeftX")
+const lean = Input.padAxis("LeftX")
 
 /**
  * What a duellist's hands can do. Seat 0 has the left of the keyboard and seat 1 the right, with a second set of keys
- * for a keyboard without a number pad. Against the CPU both sets belong to the one who plays.
+ * for a keyboard without a number pad. Against the CPU both sets belong to the one who plays. On a touchscreen seat 0
+ * plays with its thumbs.
  */
 export const Duelist = Input.actions("Duelist", {
-  Move: Input.axis([Input.keys("KeyA", "KeyD"), stick], {
-    steps: 1, seats: { 1: [Input.keys("ArrowLeft", "ArrowRight"), stick] }
+  Move: Input.axis([Input.keys("KeyA", "KeyD"), lean, Input.pointer("x", { zone: stick, hover: false })], {
+    steps: 1, seats: { 1: [Input.keys("ArrowLeft", "ArrowRight"), lean] }
   }),
-  Up: button("Up", "KeyW", "ArrowUp"),
-  Down: button("Down", "KeyS", "ArrowDown"),
+  Up: button("Up", "KeyW", top, "ArrowUp"),
+  Down: button("Down", "KeyS", bottom, "ArrowDown"),
   /** The rest of the D-pad, and the rest of the stick. A thumb does everything with one or the other. */
   Left: Input.button([Input.pad("Left")]),
   Right: Input.button([Input.pad("Right")]),
   Lean: Input.axis([Input.padAxis("LeftY")], { steps: 1 }),
-  Light: button("West", "KeyJ", "Numpad4", "Comma"),
-  Heavy: button("North", "KeyK", "Numpad5", "Period"),
-  Special: button("East", "KeyL", "Numpad6", "Slash"),
-  Mend: button("South", "KeyI", "Numpad8", "Quote"),
-  Grab: button("LeftBumper", "KeyU", "Numpad7", "Semicolon"),
-  Art: button("RightTrigger", "KeyO", "Numpad9", "BracketLeft"),
-  Dash: button("RightBumper", "Space", "Numpad0", "BracketRight")
+  Light: button("West", "KeyJ", thumbs.Light, "Numpad4", "Comma"),
+  Heavy: button("North", "KeyK", thumbs.Heavy, "Numpad5", "Period"),
+  Special: button("East", "KeyL", thumbs.Special, "Numpad6", "Slash"),
+  Mend: button("South", "KeyI", thumbs.Mend, "Numpad8", "Quote"),
+  Grab: button("LeftBumper", "KeyU", thumbs.Grab, "Numpad7", "Semicolon"),
+  Art: button("RightTrigger", "KeyO", thumbs.Art, "Numpad9", "BracketLeft"),
+  Dash: button("RightBumper", "Space", thumbs.Dash, "Numpad0", "BracketRight")
 })
 
 /**

@@ -42,7 +42,7 @@ Mend is the heart of the game. The first instant of it parries. Held longer, it 
 ## Follow a blow through the game
 
 1. [Controls](src/fight/controls.ts) turn keys and pad buttons into the bits of one integer per tick. The machine in [cpu.ts](src/fight/cpu.ts) makes the same integer, so the rules can't tell them apart.
-2. [Duel](src/fight/duel.ts) reads both players with one ECS system, because `$.input` in a shared scene merges everybody's controls and a system's `seats` do not. The [rules](src/fight/rules.ts) are plain functions from one state to the next. Their numbers are data in [moves.ts](src/fight/moves.ts).
+2. [Duel](src/fight/duel.ts) reads the controls of both players from `$.seats` in one step, so two blows on the same tick both land. The [rules](src/fight/rules.ts) are plain functions from one state to the next. Their numbers are data in [moves.ts](src/fight/moves.ts).
 3. A blow that lands adds a wound to the state: a place on the body, a seed and a strength. That is all the simulation says about cracks, and enough for every machine to draw the same ones.
 4. [Game](src/game/game.ts) holds menus, pause and scores, and opens each match as a session. In the lab it opens an online session instead, and nothing else changes. The far end is [a real session host](src/net/room.ts) in the same page, behind [a slow cable](src/net/link.ts).
 5. [The rig](src/rig/puppet.ts) poses 24 pieces of a body from the state alone, with springs for cloth and cords. [The film](src/view/film.ts) adds the camera, the weather and the sparks, and hands the renderer one [shot](src/render/shot.ts) per frame.
@@ -75,7 +75,7 @@ Arcadekit carried the rules, sessions, rollback, input, menus and sound. These l
 | Arcadekit does not measure the time the graphics card needs. `h.cost` is time on the processor. vgpu's `timer` can, on a device opened with `timestamp-query`. [#903](https://github.com/lucasthevenet/arcadekit/issues/903) | [screen.ts](src/render/screen.ts) times the queue and feeds `Quality.adaptive`. |
 | Only a local session can be frozen. [#908](https://github.com/lucasthevenet/arcadekit/issues/908) | In the lab, the pause menu says that the far end does not wait. |
 | There is no WebRTC transport. [#909](https://github.com/lucasthevenet/arcadekit/issues/909) | Kintsugi has no online matches between two homes, only the lab. |
-| Checking, copying and freezing the model costs about 0.1 ms a tick here. The rules need less than 0.02 ms, and a rollback pays for every tick again. [#913](https://github.com/lucasthevenet/arcadekit/issues/913) | The state holds only what the rules read, with a cap on every list. |
+| A tick costs about 0.04 ms in Node, and the rules are only a tenth of that. Most of the rest checks, copies and freezes the model, and a rollback pays for every tick again. [#913](https://github.com/lucasthevenet/arcadekit/issues/913) | The state holds only what the rules read, with a cap on every list. |
 
 Two limits belong to WebGPU and vgpu. Hardware ray tracing is out of reach, and a WGSL module may not declare bindings, so [vite.config.ts](vite.config.ts) pastes the shader files together instead.
 

@@ -3,6 +3,7 @@ import { Effect } from "effect"
 import { Input } from "arcadekit"
 import { Property, Story } from "arcadekit/testing"
 import { Duelist } from "../src/fight/controls.ts"
+import { stick as pad, thumbs } from "../src/fight/thumbs.ts"
 import { Duel, DuelLogic } from "../src/fight/duel.ts"
 import {
   arena, entrance, mark, maxCombo, maxHealth, maxImpacts, maxWounds, phaseTicks, type DuelProps
@@ -59,6 +60,27 @@ it("reads both directions in the corners of a stick, and nothing from a worn one
   expect(stick(0.7, 0.7)).toEqual({ [Duelist.Move.id]: 1, [Duelist.Lean.id]: 1 })
   expect(stick(-0.95, -0.2)).toEqual({ [Duelist.Move.id]: -1 })
   expect(stick(0.25, -0.3)).toEqual({})
+})
+
+it("plays the first seat with two thumbs, and ignores a mouse that rests on their places", () => {
+  const [one, two] = [0, 1].map(seat => Input.sampler({ actions: [Duelist], seat })) as [Input.Sampler, Input.Sampler]
+  const point = (event: Input.Pointer) => [one, two].forEach(seat => seat.pointer(event))
+  const middle = ({ height, width, x, y }: Input.Zone) => ({ x: x + width / 2, y: y + height / 2 })
+  const left = { ...middle(pad), x: pad.x + 0.01 }
+  point({ type: "move", id: 1, device: "mouse", ...left, buttons: 0 })
+  expect(one.sample().actions).toEqual({})
+  // The left thumb slides from one side to the other while the right one hits every button.
+  point({ type: "down", id: 2, device: "touch", ...left, buttons: 1 })
+  expect(one.sample().actions).toEqual({ [Duelist.Move.id]: -1 })
+  point({ type: "move", id: 2, device: "touch", ...left, x: pad.x + pad.width, buttons: 1 })
+  for (const [name, zone] of Object.entries(thumbs)) {
+    point({ type: "down", id: 3, device: "touch", ...middle(zone), buttons: 1 })
+    expect(one.sample().actions)
+      .toEqual({ [Duelist.Move.id]: 1, [Duelist[name as keyof typeof thumbs].id]: { held: true, pressed: true } })
+    point({ type: "up", id: 3, device: "touch", ...middle(zone), buttons: 0 })
+    one.sample()
+  }
+  expect(two.sample().actions).toEqual({})
 })
 
 it("gives the second player of a keyboard without a number pad every attack", () => {

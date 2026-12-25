@@ -501,12 +501,9 @@ duel("the first touch puts the thumbs on the screen without taking the keys away
     yield* page.key("KeyJ")
     yield* page.tick(3)
     expect((yield* page.duel).fighters[0].action).toBe("jab")
-    const thumbs = Effect.map(page.model(Input.Bindings), model => JSON.stringify(model).includes("PointerDown"))
-    expect(yield* thumbs).toBe(true)
     yield* page.click(Game, Menu.Mouse)
     yield* page.tick(2)
     expect(yield* page.game).toMatchObject({ touch: false })
-    expect(yield* thumbs).toBe(false)
   }))
 
 duel("a throw counts as one blow", () =>

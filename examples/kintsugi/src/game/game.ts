@@ -1,4 +1,4 @@
-import { Input, Scene, Session } from "arcadekit"
+import { Scene, Session } from "arcadekit"
 import type { Effect } from "effect"
 import { other } from "../fight/bout.ts"
 import { Duelist } from "../fight/controls.ts"
@@ -9,7 +9,6 @@ import { thunderBetween } from "./storm.ts"
 import { TheatreLogic } from "./theatre.ts"
 import { drilled, undrilled } from "./drill.ts"
 import { StickLogic } from "./stick.ts"
-import { thumbBindings } from "./thumbs.ts"
 import {
   blank, focused, GameModel, Menu, neighbour, type Settings, type Tally, usualDelay
 } from "./menu.ts"
@@ -87,7 +86,7 @@ type Turn = Scene.Context<typeof Game extends Scene.Contract<infer S> ? S : neve
 
 export function gameLogic(services: Services) {
   return Game.logic({
-    uses: [Scene.optional(Duel), Input.Bindings],
+    uses: [Scene.optional(Duel)],
     init: () => ({
       screen: "title", mode: "cpu", panel: null, page: 0, at: "", looks: [0, 1], level: 1,
       attempt: 0, settings: services.settings, boxes: false, delay: usualDelay, behind: "duel", winner: -1,
@@ -158,11 +157,8 @@ export function gameLogic(services: Services) {
       Leave: $ =>
         $.evolve({ screen: "title", panel: null, at: $.model.mode })
           .run(services.call("back")).run(services.music("title")),
-      Touch: $ => $.model.touch ? $ : thumbBindings.reduce(
-        (all, binding) => all.send(Input.Bindings, new Input.Rebind({ seat: 0, binding })), $.evolve({ touch: true })
-      ),
-      Mouse: $ => $.model.touch
-        ? $.evolve({ touch: false }).send(Input.Bindings, new Input.ResetBindings({ seat: 0 })) : $,
+      Touch: $ => $.evolve({ touch: true }),
+      Mouse: $ => $.evolve({ touch: false }),
       Photo($) {
         const { behind, panel, screen } = $.model
         if (panel || settled($.model)) return $
