@@ -273,7 +273,8 @@ export class Sight {
       if (known?.group === group && known.orders === orders) return known.bundle
       const { colors, depth, samples } = paperOf(this.paper)
       const pass = device.createRenderBundleEncoder({
-        label: "a thing", colorFormats: colors, sampleCount: samples, ...depth && { depthStencilFormat: depth }
+        label: "a thing", colorFormats: colors, sampleCount: samples, ...depth && { depthStencilFormat: depth },
+        ...thing.blend && { depthReadOnly: true }
       })
       pass.setPipeline(this.made.pipeline)
       pass.setBindGroup(0, group)

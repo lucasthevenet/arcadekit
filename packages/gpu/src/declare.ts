@@ -29,6 +29,8 @@ export interface EyeNode extends EyeField, Emit {
   readonly size: Emit
   readonly toward: Emit
   readonly project: Emit
+  readonly away: Emit
+  readonly point: Emit
   readonly lit: Emit
 }
 export interface PaintNode extends Emit { readonly kind: "paint"; readonly id: string; readonly options: PaintOptions }
@@ -119,6 +121,34 @@ export function lookIn(program: Program, eye: EyeNode) {
   return program.bind(`${eye.id}_look`, "var<uniform> $: Eye_", { of: "look", eye })
 }
 
+/** Whether an image has four places in each pixel. What it knows of a pixel besides the color is that of the first one. */
+export const isSmooth = ({ options }: EyeField) => (options.edges ?? "smooth") === "smooth"
+
+/**
+ * `(middle of a pixel) -> vec3f`, the way from an eye to what it sees there. It is worked out around the eye, because far
+ * from the origin a place in the world is too rough for that.
+ */
+function seenIn(program: Program, eye: EyeNode, of: "depth" | "behind") {
+  return program.help(`${eye.id} ${of}`, `${eye.id}_seen`, name => {
+    const look = lookIn(program, eye), back = program.bind(`${eye.id}_back`, "var<uniform> $: mat4x4f", { of: "back", eye })
+    const depth = program.bind(`${eye.id}_${of}`, `var $: texture_depth_${isSmooth(eye) ? "multisampled_" : ""}2d`, { of, eye })
+    return `fn ${name}(middle: vec2f) -> vec3f {
+  let lens = middle / ${look}.size.xy * vec2f(2., -2.) + vec2f(-1., 1.); let depth = textureLoad(${depth}, vec2i(middle), 0);
+  if (depth < 1.) { let q = ${back} * vec4f(lens, depth, 1.); return q.xyz / q.w; }
+  let near = ${back} * vec4f(lens, 0., 1.); let far = ${back} * vec4f(lens, 1., 1.);
+  return near.xyz / near.w + 1e9 * normalize(far.xyz * near.w - near.xyz * far.w);
+}`
+  })
+}
+/** `(uv) -> vec2f`, the middle of the pixel that it lies in. */
+const middleIn = (program: Program, eye: EyeNode) => program.help(`${eye.id} middle`, `${eye.id}_middle`, name =>
+  `fn ${name}(uv: vec2f) -> vec2f { let size = ${lookIn(program, eye)}.size.xy; return clamp(floor(uv * size), vec2f(0.), size - 1.) + .5; }`)
+/** `(uv, point) -> f32`, how far behind a point the eye sees the next thing that lets nothing through. */
+export const behindIn = (program: Program, eye: EyeNode) => program.help(`${eye.id} how far behind`, `${eye.id}_far`, name =>
+  `fn ${name}(uv: vec2f, p: vec3f) -> f32 {
+  return distance(${seenIn(program, eye, "behind")}(${middleIn(program, eye)}(uv)), p - ${lookIn(program, eye)}.at.xyz);
+}`)
+
 function eyeNode({ options }: EyeField, name: string): EyeNode {
   const id = idOf(name)
   const helper = (what: string, write: (look: string, program: Program) => string) => emit(program =>
@@ -134,6 +164,10 @@ function eyeNode({ options }: EyeField, name: string): EyeNode {
   let q = ${look}.clip * vec4f(p, 1.);
   return vec3f(q.xy / q.w * vec2f(.5, -.5) + .5, distance(p, ${look}.at.xyz));
 }`),
+    away: helper("away", (_, program) =>
+      `(uv: vec2f) -> f32 { return length(${seenIn(program, node, "depth")}(${middleIn(program, node)}(uv))); }`),
+    point: helper("point", (look, program) =>
+      `(uv: vec2f) -> vec3f { return ${look}.at.xyz + ${seenIn(program, node, "depth")}(${middleIn(program, node)}(uv)); }`),
     // What stands still and what moves are in two maps. Gathered before they are smoothed, they look like one.
     lit: helper("lit", (look, program) => {
       const [still, moving] = (["still", "moving"] as const).map(of =>

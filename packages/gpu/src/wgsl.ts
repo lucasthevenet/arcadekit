@@ -53,7 +53,9 @@ export function constant(value: number | readonly number[]) {
 export type Place =
   | { readonly of: "world"; readonly given: GivenNode }
   | { readonly of: "rows" | "cells"; readonly list: ListNode }
-  | { readonly of: "look" | "still" | "moving"; readonly eye: EyeNode }
+  | { readonly of: "look" | "back" | "still" | "moving" | "depth"; readonly eye: EyeNode }
+  /** The depth that an eye has of all that lets nothing through, for something that it sees itself. */
+  | { readonly of: "behind"; readonly eye: EyeNode }
   | { readonly of: "source"; readonly source: SourceNode }
   | { readonly of: "image"; readonly image: ImageNode }
   | { readonly of: "images"; readonly list: ListNode; readonly field: string }
@@ -67,7 +69,7 @@ const stages = { vertex: 1, fragment: 2 }
 export type Stage = keyof typeof stages
 
 type Entry = Omit<GPUBindGroupLayoutEntry, "binding" | "visibility">
-interface Bind { readonly place: Place; readonly code: string; readonly entry: Entry; visibility: number }
+interface Bind { readonly place: Place; readonly entry: Entry; visibility: number }
 /** What both stages of a shader read. They share one group, so a thing is bound once. */
 export class Binds {
   readonly all = new Map<string, Bind>()
@@ -83,9 +85,11 @@ function entryOf(code: string): Entry {
   if (code.startsWith("var<uniform>")) return { buffer: { type: "uniform" } }
   if (code.startsWith("var<storage")) return { buffer: { type: "read-only-storage" } }
   if (code.includes("sampler")) return { sampler: { type: code.includes("comparison") ? "comparison" : "filtering" } }
+  const multisampled = code.includes("multisampled")
   return {
     texture: {
-      sampleType: code.includes("depth") ? "depth" : "float", viewDimension: code.includes("array") ? "2d-array" : "2d"
+      sampleType: code.includes("depth") ? "depth" : multisampled ? "unfilterable-float" : "float",
+      viewDimension: code.includes("array") ? "2d-array" : "2d", ...multisampled && { multisampled }
     }
   }
 }
@@ -100,7 +104,8 @@ export interface Shader {
 export class Program {
   private readonly structs = new Map<string, string>()
   private readonly helpers = new Map<unknown, { readonly name: string; text: string }>()
-  private readonly bound = new Set<string>()
+  /** How this stage declares what it binds. */
+  private readonly bound = new Map<string, string>()
   private readonly sites: (Site | undefined)[] = []
 
   constructor(readonly binds: Binds, readonly stage: Stage) {}
@@ -143,10 +148,10 @@ export class Program {
 
   /** `code` declares it, with `$` where the name belongs. */
   bind(name: string, code: string, place: Place) {
-    const known = this.binds.all.get(name) ?? { place, code: code.replace("$", name), entry: entryOf(code), visibility: 0 }
+    const known = this.binds.all.get(name) ?? { place, entry: entryOf(code), visibility: 0 }
     known.visibility |= stages[this.stage]
     this.binds.all.set(name, known)
-    this.bound.add(name)
+    this.bound.set(name, code.replace("$", name))
     return name
   }
 
@@ -165,7 +170,8 @@ export class Program {
       // Otherwise an image that is read inside of an `if` is an error. `Image` says what to look out for.
       "diagnostic(off, derivative_uniformity);",
       ...Array.from(this.structs, ([name, text]) => `struct ${name} { ${text} }`),
-      ...[...this.binds.all].flatMap(([name, { code }], i) => this.bound.has(name) ? `@group(0) @binding(${i}) ${code};` : []),
+      ...Array.from(this.binds.all.keys(), (name, i) => ({ code: this.bound.get(name), i }))
+        .flatMap(({ code, i }) => code ? `@group(0) @binding(${i}) ${code};` : []),
       ...parts,
       ...Array.from(this.helpers.values(), helper => helper.text)
     ].join("\n")

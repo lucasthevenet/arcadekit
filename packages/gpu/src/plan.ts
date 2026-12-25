@@ -1,9 +1,10 @@
 import type { Wgsl } from "./types.js"
 import {
-  type BlurNode, cast, type EyeNode, type GivenNode, type ListNode, lookIn, type PaintNode, type PictureNode, rowHandles, rowsIn,
-  type SourceNode, type ThingNode
+  behindIn, type BlurNode, cast, type EyeNode, type GivenNode, isSmooth, type ListNode, lookIn, type PaintNode, type PictureNode,
+  rowHandles, rowsIn, type SourceNode, type ThingNode
 } from "./declare.js"
 import { cellOf, kinds, layoutOf } from "./kinds.js"
+import type { Paper } from "./memory.js"
 import { Binds, cover, emit, type Piece, type Place, Program, type Shader } from "./wgsl.js"
 
 /** A shader with all that it reads. */
@@ -18,7 +19,7 @@ export interface Drawing {
 export interface ThingDrawing extends Drawing { readonly thing: ThingNode }
 /** What has to be painted for a picture. */
 export type Step =
-  | { readonly kind: "eye"; readonly eye: EyeNode; readonly map: boolean; readonly draws: readonly ThingDrawing[] }
+  | { readonly kind: "eye"; readonly eye: EyeNode; readonly paper: Paper; readonly draws: readonly ThingDrawing[] }
   | { readonly kind: "paint"; readonly paint: PaintNode; readonly draw: Drawing }
   | { readonly kind: "blur"; readonly blur: BlurNode }
 /** A picture as the card has to do it, on whatever device. */
@@ -77,9 +78,10 @@ function drawThing(thing: ThingNode, eye: EyeNode, colored: boolean, what: strin
     normal: emit(() => { bends = true; return "normal_" }),
     mesh: Object.fromEntries(mesh.cells.map(cell => [cell.name, name(`mesh_.${cell.member}`)]))
   }
+  const inColor = { ...inPixel, ...blend && { behind: emit(program => `${behindIn(program, eye)}(uv_, at_)`) } }
   const paints = [
     ...thing.holes ? [`fn holes_() -> bool { ${body(fragment, thing.holes, inPixel)} }`] : [],
-    ...colored ? [`fn color_() -> ${blend ? "vec4f" : "vec3f"} { ${body(fragment, thing.color, inPixel)} }`] : []
+    ...colored ? [`fn color_() -> ${blend ? "vec4f" : "vec3f"} { ${body(fragment, thing.color, inColor)} }`] : []
   ]
   const corner = thing.corner ? body(vertex, thing.corner, inCorner) : `return place_(mesh_.${cellOf(mesh, "position")!.member});`
 
@@ -175,6 +177,8 @@ const places = (step: Step): readonly Place[] =>
 export function planOf({ given, sees, show }: PictureNode): Plan {
   const steps = new Map<SourceNode, Step>()
   const begun = new Map<SourceNode, boolean>()
+  /** Eyes of which somebody reads how far away things are. */
+  const deep = new Set<EyeNode>()
   const nameOf = (source: SourceNode) =>
     JSON.stringify(source.kind === "eye" ? source.name : source.kind === "paint" ? source.options.name : "glow")
 
@@ -190,7 +194,8 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
           const each = thing.each ? `for each of ${JSON.stringify(thing.each.name)}` : "of which there is one"
           return drawThing(thing, source, !map, `Thing ${things.indexOf(thing) + 1} that ${JSON.stringify(source.name)} sees, ${each},`)
         })
-        return { kind: "eye", eye: source, map, draws }
+        const behind = draws.some(({ binds }) => Array.from(binds.all.values()).some(({ place }) => place.of === "behind"))
+        return { kind: "eye", eye: source, draws, paper: { colors: !map, samples: !map && isSmooth(source) ? 4 : 1, depth: map ? "kept" : "thrown", behind } }
       }
       case "paint":
         return { kind: "paint", paint: source, draw: drawPaint(source) }
@@ -202,7 +207,7 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
       }
     }
   }
-  function visit(source: SourceNode, map: boolean) {
+  function visit(source: SourceNode, map: boolean, of?: Place["of"]) {
     if (source.kind === "eye" && !given.names.has(source)) throw foreign(`the eye ${nameOf(source)}`)
     const before = begun.get(source)
     if (before !== undefined && before !== map) {
@@ -212,9 +217,9 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
     if (before !== undefined) {
       const open = [...begun.keys()].filter(one => !steps.has(one))
       const circle = open.slice(open.indexOf(source)).map(nameOf)
-      throw new TypeError(circle.length > 1
-        ? `${circle.join(" and ")} read each other's image. Declare two eyes, one that is read and one that reads`
-        : `${circle[0]} reads its own image. Declare two eyes, one that is read and one that reads`)
+      const says = circle.length > 1 ? `${circle.join(" and ")} read each other's image` : `${circle[0]} reads its own image`
+      const hint = of === "depth" ? ". What lets light through can ask with `behind` how far away the rest is" : ""
+      throw new TypeError(`${says}. Declare two eyes, one that is read and one that reads${hint}`)
     }
     begun.set(source, map)
     const step = write(source, map)
@@ -232,16 +237,22 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
           if (!given.names.has(place.image)) throw foreign("an image")
           break
         case "look":
+        case "back":
           if (!given.names.has(place.eye)) throw foreign(`the eye ${JSON.stringify(place.eye.name)}`)
           break
         case "still":
         case "moving":
           visit(place.eye, true)
           break
+        case "depth":
+          visit(place.eye, false, place.of)
+          deep.add(place.eye)
+          break
         case "source":
           visit(place.source, false)
           break
         case "sampler":
+        case "behind":
         case "own":
           break
         default: {
@@ -253,6 +264,9 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
     steps.set(source, step)
   }
   visit(show, false)
-  return { given, steps: [...steps.values()], show }
+  // Who reads an eye is written after it, so only now it is known what of it has to be kept.
+  const whole = Array.from(steps.values(), (step): Step =>
+    step.kind === "eye" && deep.has(step.eye) ? { ...step, paper: { ...step.paper, depth: "kept" } } : step)
+  return { given, steps: whole, show }
 }
 const foreign = (what: string) => new TypeError(`A picture uses ${what} of another \`given\` than its own`)

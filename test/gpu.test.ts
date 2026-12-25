@@ -242,3 +242,22 @@ it("finds for a sum every row that reaches a point, and few that do not", () => 
     expect(Array.from(cells.subarray(6, 9))).toEqual([0, 0, 0])
   }
 })
+
+it("refuses a picture whose images need each other, and says what helps", () => {
+  const room = Gpu.given({ camera: Gpu.eye(), sun: Gpu.eye() })
+  const seen = (color: Gpu.Wgsl) => Gpu.thing({ shape: Gpu.box(), color: () => color })
+  const plan = (thing: Gpu.Thing, show: Gpu.Image = room.camera) => () => planOf(cast<PictureNode>(Gpu.picture({
+    given: room, sees: { camera: [thing], sun: [] }, show
+  })))
+  expect(plan(seen(Gpu.wgsl`vec3f(${room.sun.away}(vec2f(.5)))`))).not.toThrow()
+  for (const read of [room.camera.away, room.camera.point]) {
+    expect(plan(seen(Gpu.wgsl`vec3f(${read}(vec2f(.5)).x)`))).toThrow(/"camera" reads its own image.*`behind`/)
+  }
+  const fog = Gpu.paint({ name: "fog", color: ({ uv }) => Gpu.wgsl`vec4f(${room.camera.away}(${uv}))` })
+  expect(plan(seen(Gpu.wgsl`${fog}(vec2f(.5)).rgb`))).toThrow(/"camera" and "fog" read each other's image.*`behind`/)
+  expect(plan(seen(Gpu.wgsl`${room.camera}(vec2f(.5)).rgb`))).toThrow(/"camera" reads its own image\. Declare two eyes, one that is read and one that reads$/)
+  // A map of shadows is no image that anybody looks at.
+  const dark = seen(Gpu.wgsl`vec3f(${room.sun.lit}(vec3f(0.), vec3f(0.)))`)
+  expect(plan(dark, Gpu.paint({ name: "deep", color: ({ uv }) => Gpu.wgsl`${room.camera}(${uv}) + ${room.sun.away}(${uv})` })))
+    .toThrow('The eye "sun" is asked for light and also shown as an image. Declare two eyes')
+})

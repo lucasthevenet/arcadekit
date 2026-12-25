@@ -5,7 +5,7 @@ import type { Card, Ready } from "./device.js"
 import { View } from "./eyes.js"
 import { Blur } from "./glow.js"
 import { cellOf, present, type Values } from "./kinds.js"
-import { Poster, Room, type Store, type Target, target, usage } from "./memory.js"
+import { flat, type Paper, Poster, Room, type Store, type Target, target, usage } from "./memory.js"
 import type { Plan, Step } from "./plan.js"
 import { Rows } from "./rows.js"
 import { Copies, Group, type Link, newest, Sight } from "./sets.js"
@@ -110,15 +110,15 @@ class Seen implements Stage {
 
   constructor(
     private readonly store: Store, private readonly eye: EyeNode, private readonly look: View,
-    private readonly sights: readonly Sight[], private readonly map: boolean
+    private readonly sights: readonly Sight[], private readonly paper: Paper
   ) {
-    this.parts = Array.from({ length: map ? 2 : 1 }, () => ({ target: undefined, members: [], paint: false }))
+    this.parts = Array.from({ length: paper.colors ? 1 : 2 }, () => ({ target: undefined, members: [], paint: false }))
   }
   get view() { return this.parts[0]!.target!.view }
   get size() { return this.look.size }
 
   prepare(now: number) {
-    const { look, sights, changed: before, eye, map, store } = this, { size } = look
+    const { look, sights, changed: before, eye, paper, store } = this, { size } = look, map = !paper.colors
     this.culls = []
     const moved = look.changed > before
     const changes = sights.map(sight => sight.changed)
@@ -136,7 +136,6 @@ class Seen implements Stage {
       if (!part.target || !same(part.target.size, room)) {
         if (part.target) store.later(part.target)
         part.target = undefined
-        const paper = map ? "map" : eye.options.edges === "hard" ? "hard" : "smooth"
         part.target = target(store, `What ${JSON.stringify(eye.name)} sees`, room, paper)
       }
       return members.filter(sight => sight.prepare(look))
@@ -146,9 +145,13 @@ class Seen implements Stage {
     for (const part of this.parts) {
       if (!part.paint) continue
       part.paint = false
-      const pass = this.store.encoder.beginRenderPass(part.target!.pass), bundles = part.members.flatMap(sight => sight.drawn())
-      if (bundles.length) pass.executeBundles(bundles)
-      pass.end()
+      const { passes } = part.target!
+      for (const [i, descriptor] of passes.entries()) {
+        const members = passes.length > 1 ? part.members.filter(({ copies: { thing } }) => !thing.blend === !i) : part.members
+        const pass = this.store.encoder.beginRenderPass(descriptor), bundles = members.flatMap(sight => sight.drawn())
+        if (bundles.length) pass.executeBundles(bundles)
+        pass.end()
+      }
     }
   }
   rest() { for (const sight of this.sights) sight.rest() }
@@ -190,13 +193,13 @@ class Painted implements Stage {
     if (!other) return
     if (this.target) store.later(this.target)
     this.target = undefined
-    this.target = target(store, draw.what, size, "flat")
+    this.target = target(store, draw.what, size, flat)
     store.device.queue.writeBuffer(this.settings, 0, new Float32Array([...size, 0, 0]))
   }
   paint() {
     if (!this.due) return
     this.due = false
-    const pass = this.store.encoder.beginRenderPass(this.target!.pass)
+    const pass = this.store.encoder.beginRenderPass(this.target!.passes[0]!)
     pass.setPipeline(this.pipeline)
     pass.setBindGroup(0, this.group.get())
     pass.draw(3)
@@ -255,12 +258,12 @@ export class Frame {
     for (const step of steps) {
       switch (step.kind) {
         case "eye": {
-          const { eye, map, draws } = step
+          const { eye, paper, draws } = step
           const sights = draws.map(draw => new Sight(
-            store, card.cull, eye, map ? "map" : eye.options.edges === "hard" ? "hard" : "smooth", ready.get(draw)!,
-            memo(this.copies, draw.thing, () => this.copiesOf(draw.thing)), draw.binds, this.links
+            store, card.cull, eye, paper, ready.get(draw)!, memo(this.copies, draw.thing, () => this.copiesOf(draw.thing)), draw.binds,
+            this.links
           ))
-          this.stages.set(eye, new Seen(store, eye, this.views.get(eye)!, sights, map))
+          this.stages.set(eye, new Seen(store, eye, this.views.get(eye)!, sights, paper))
           break
         }
         case "paint":
@@ -310,13 +313,22 @@ export class Frame {
         const view = this.views.get(place.eye)!
         return { resource: () => view.buffer, changed: () => view.changed }
       }
+      case "back": {
+        const view = this.views.get(place.eye)!, { back } = view
+        return { resource: () => back, changed: () => view.changed }
+      }
       case "still":
       case "moving": {
-        const seen = this.stages.get(place.eye)
-        if (!(seen instanceof Seen)) throw new TypeError(`The eye ${JSON.stringify(place.eye.name)} has no map`)
-        const part = seen.parts[place.of === "still" ? 0 : 1]!
+        const seen = this.seen(place.eye), part = seen.parts[place.of === "still" ? 0 : 1]!
         return { resource: () => part.target!.view, changed: () => seen.changed }
       }
+      case "depth": {
+        const seen = this.seen(place.eye)
+        return { resource: () => seen.parts[0]!.target!.depth!, changed: () => seen.changed }
+      }
+      case "behind":
+        // The eye is not there yet when the first of its things asks, and whatever changes this paints the thing anyway.
+        return { resource: () => this.seen(place.eye).parts[0]!.target!.depth!, changed: () => 0 }
       case "source": {
         const stage = this.stages.get(place.source)!
         return { resource: () => stage.view, changed: () => stage.changed }
@@ -330,6 +342,12 @@ export class Frame {
         throw new TypeError(`Unknown place ${JSON.stringify(never)}`)
       }
     }
+  }
+
+  private seen(eye: EyeNode) {
+    const seen = this.stages.get(eye)
+    if (!(seen instanceof Seen)) throw new TypeError(`The eye ${JSON.stringify(eye.name)} is not painted`)
+    return seen
   }
 
   /** What the panel shows, and the picture in which that was last painted. */

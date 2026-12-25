@@ -1,4 +1,7 @@
+import * as Option from "effect/Option"
+import { Mat4 } from "arcadekit/math"
 import type { Look, Size, Sun, Three } from "./types.js"
+import { cast } from "./declare.js"
 import { type Store, usage } from "./memory.js"
 
 const three = (v: Three) => "x" in v ? [v.x, v.y, v.z] as const : v
@@ -57,16 +60,30 @@ function planesOf(clip: Float32Array) {
   }))
 }
 
+/**
+ * From a place in the lens to the way there from the eye. The numbers are the rounded ones that the card painted with, so
+ * what it finds is where that has put things.
+ */
+function backOf(numbers: Float32Array) {
+  const [x, y, z] = numbers.subarray(16, 19), clip = cast<Mat4.Mat4>(Array.from(numbers.subarray(0, 16)))
+  return Option.getOrThrow(Mat4.inverse(Mat4.multiply(clip, Mat4.translation({ x: x!, y: y!, z: z! }))))
+}
+
 /** Where an eye looks from and what it can see, as the view last gave it. */
 export class View {
   changed = 0
   readonly buffer: GPUBuffer
+  private way: GPUBuffer | undefined
   numbers = new Float32Array(28)
   planes = new Float32Array(24)
   size: Size = [1, 1]
 
   constructor(private readonly store: Store, name: string) {
     this.buffer = store.device.createBuffer({ label: `The eye ${JSON.stringify(name)}`, size: 112, usage: usage.settings })
+  }
+  /** Whoever asks for this before the first picture has it in every picture. */
+  get back() {
+    return this.way ??= this.store.device.createBuffer({ label: "What an eye has seen", size: 64, usage: usage.settings })
   }
   look(look: Look | null, size: Size, now: number) {
     const next = numbersOf(look, size)
@@ -76,6 +93,10 @@ export class View {
     this.planes = planesOf(next)
     this.changed = now
     this.store.device.queue.writeBuffer(this.buffer, 0, next)
+    if (this.way) this.store.device.queue.writeBuffer(this.way, 0, new Float32Array(backOf(next)))
   }
-  destroy() { this.buffer.destroy() }
+  destroy() {
+    this.buffer.destroy()
+    this.way?.destroy()
+  }
 }

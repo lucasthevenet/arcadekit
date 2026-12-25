@@ -276,19 +276,30 @@ export class Album {
 
 // ---- Images that the renderer paints
 
-/** What one pass paints into. */
+/** What an image is painted on. */
+export interface Paper {
+  /** A map of shadows has no colors. */
+  readonly colors: boolean
+  readonly samples: 1 | 4
+  /** Whether it has a depth, and whether somebody reads that later. */
+  readonly depth: "none" | "thrown" | "kept"
+  /** Whether what lets light through reads the depth of the rest. It is then painted in a second pass, which cannot change it. */
+  readonly behind: boolean
+}
+export const flat: Paper = { colors: true, samples: 1, depth: "none", behind: false }
+
 export interface Target extends Held {
   readonly size: Size
   /** The image, or the depths of a map of shadows. */
   readonly view: GPUTextureView
-  readonly pass: GPURenderPassDescriptor
+  readonly depth: GPUTextureView | undefined
+  /** One pass, or a second one for what lets light through. */
+  readonly passes: readonly GPURenderPassDescriptor[]
 }
 /** What every painted image is made of: light without an upper end, already multiplied by how much is covered. */
 export const painted: GPUTextureFormat = "rgba16float"
 const depths: GPUTextureFormat = "depth32float"
-export type Paper = "map" | "flat" | "smooth" | "hard"
 
-/** `flat` has no depth, `smooth` has four places in each pixel, and `map` has nothing but depth. */
 export function target({ device }: Store, label: string, size: Size, paper: Paper): Target {
   const most = device.limits.maxTextureDimension2D
   if (max(...size) > most) throw new RangeError(`${label} is ${size[0]} by ${size[1]} pixels, and this graphics card paints ${most}`)
@@ -298,26 +309,27 @@ export function target({ device }: Store, label: string, size: Size, paper: Pape
     made.push(texture)
     return texture.createView()
   }
-  const samples = paper === "smooth" ? 4 : 1
-  const color = paper === "map" ? undefined : make(painted, images.painted)
+  const { samples, behind } = paper, reads = paper.depth === "kept" || behind
+  const color = paper.colors ? make(painted, images.painted) : undefined
   const many = color && samples > 1 ? make(painted, images.thrown, samples) : undefined
-  const depth = paper === "flat" ? undefined : make(depths, paper === "map" ? images.painted : images.thrown, samples)
+  const depth = paper.depth === "none" ? undefined : make(depths, reads ? images.painted : images.thrown, samples)
+  const pass = (loadOp: GPULoadOp, last: boolean): GPURenderPassDescriptor => ({
+    label,
+    colorAttachments: color ? [{
+      view: many ?? color, ...many && last && { resolveTarget: color }, clearValue: [0, 0, 0, 0],
+      loadOp, storeOp: many && last ? "discard" : "store"
+    }] : [],
+    ...depth && {
+      depthStencilAttachment: loadOp === "load" ? { view: depth, depthReadOnly: true }
+        : { view: depth, depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: reads ? "store" : "discard" }
+    }
+  })
   return {
-    size, view: color ?? depth!,
-    pass: {
-      label,
-      colorAttachments: color ? [{
-        view: many ?? color, ...many && { resolveTarget: color }, clearValue: [0, 0, 0, 0],
-        loadOp: "clear", storeOp: many ? "discard" : "store"
-      }] : [],
-      ...depth && {
-        depthStencilAttachment: { view: depth, depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: color ? "discard" : "store" }
-      }
-    },
+    size, view: color ?? depth!, depth, passes: behind ? [pass("clear", false), pass("load", true)] : [pass("clear", true)],
     destroy() { for (const texture of made) texture.destroy() }
   }
 }
 /** How a pipeline and a bundle have to be made for a target like that. */
-export const paperOf = (paper: Paper) => ({
-  colors: paper === "map" ? [] : [painted], depth: paper === "flat" ? undefined : depths, samples: paper === "smooth" ? 4 : 1
+export const paperOf = ({ colors, depth, samples }: Paper) => ({
+  colors: colors ? [painted] : [], depth: depth === "none" ? undefined : depths, samples
 })

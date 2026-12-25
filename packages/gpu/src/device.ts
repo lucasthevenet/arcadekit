@@ -82,7 +82,7 @@ function thing({ store: { device }, meshes }: Card, drawing: ThingDrawing, paper
     ...fragment && {
       fragment: {
         module: fragment, entryPoint: "main_",
-        targets: paper === "map" ? [] : [{ format: painted, ...blend && { blend: blends[blend] } }]
+        targets: paper.colors ? [{ format: painted, ...blend && { blend: blends[blend] } }] : []
       }
     },
     primitive: { cullMode: sides === "both" ? "none" : "back" },
@@ -99,10 +99,8 @@ const paint = ({ store: { device } }: Card, drawing: Drawing) => make(device, dr
 export async function getReady(card: Card, plan: Plan) {
   const jobs = plan.steps.flatMap(step => {
     switch (step.kind) {
-      case "eye": {
-        const paper = step.map ? "map" : step.eye.options.edges === "hard" ? "hard" : "smooth"
-        return step.draws.map(async drawing => [drawing, await thing(card, drawing, paper)] as const)
-      }
+      case "eye":
+        return step.draws.map(async drawing => [drawing, await thing(card, drawing, step.paper)] as const)
       case "paint":
         return [paint(card, step.draw).then(made => [step.draw, made] as const)]
       case "blur":
