@@ -23,16 +23,35 @@ function ramp(ctx: AudioContext, param: AudioParam, value: number, ms: number) {
   else param.linearRampToValueAtTime(value, now + ms / 1000)
 }
 
-/** Moves a filter or a send from where it is right now, also when its last change was long ago. */
-function glide(ctx: AudioContext, param: AudioParam, value: number, ms: number, curve: "linear" | "exponential") {
-  const now = ctx.currentTime
-  const current = param.value
-  param.cancelScheduledValues(now)
-  // `ramp` leaves this out while nothing moves. A new ramp then counts from the last change and starts with a jump.
-  param.setValueAtTime(current, now)
-  if (ms === 0) param.setValueAtTime(value, now)
-  else if (curve === "linear") param.linearRampToValueAtTime(value, now + ms / 1000)
-  else param.exponentialRampToValueAtTime(value, now + ms / 1000)
+/** Fades a filter or a send, each time from where it is at that moment. */
+function fader(ctx: AudioContext, param: AudioParam, curve: "linear" | "exponential") {
+  // Remember the last fade, because `param.value` lags behind changes the device has not rendered yet.
+  let from = param.value
+  let to = from
+  let start = 0
+  let end = 0
+  const ramp = (value: number, at: number) => curve === "linear"
+    ? param.linearRampToValueAtTime(value, at)
+    : param.exponentialRampToValueAtTime(value, at)
+  return (value: number, ms: number) => {
+    const now = ctx.currentTime
+    if (now < end) {
+      const done = (now - start) / (end - start)
+      from = curve === "linear" ? from + (to - from) * done : from * (to / from) ** done
+      // End the running fade here with a ramp. After a set, Chromium can play the fade's first value for one sample.
+      ramp(from, now)
+      param.cancelScheduledValues(end)
+    } else {
+      from = to
+      // A ramp counts from the event before it. Without one at this moment that is the last change, and the ramp jumps.
+      param.setValueAtTime(from, now)
+    }
+    to = value
+    start = now
+    end = now + ms / 1000
+    if (ms === 0) param.setValueAtTime(value, now)
+    else ramp(value, end)
+  }
 }
 
 function move(ctx: AudioContext, node: AudioListener | PannerNode, point: Audio.Position) {
@@ -47,13 +66,18 @@ const deviceError = (cause: unknown) => new Audio.AudioError({ reason: "device",
 const playbackError = (cause: unknown) => new Audio.AudioError({ reason: "play", cause })
 
 /** input (compressor, reverb) -> gain -> low-pass filter -> master and sends. Without effects all of it is `gain`. */
+interface Faded<T extends AudioNode> {
+  readonly node: T
+  readonly fade: ReturnType<typeof fader>
+}
+
 interface Bus {
   readonly gain: GainNode
-  readonly sends: Map<string, GainNode>
+  readonly sends: Map<string, Faded<GainNode>>
   input: AudioNode
   output: AudioNode
   convolver?: ConvolverNode
-  filter?: BiquadFilterNode
+  filter?: Faded<BiquadFilterNode>
 }
 
 function device(ctx: AudioContext) {
@@ -127,30 +151,32 @@ function device(ctx: AudioContext) {
       const highest = ctx.sampleRate / 2
       let { filter } = item
       if (!filter) {
-        filter = ctx.createBiquadFilter()
-        filter.type = "lowpass"
+        const node = ctx.createBiquadFilter()
+        node.type = "lowpass"
         // At half the sample rate it changes nothing, so it can join a bus that is playing.
-        filter.frequency.value = highest
-        filter.connect(parent(name))
-        for (const send of item.sends.values()) filter.connect(send)
+        node.frequency.value = highest
+        node.connect(parent(name))
+        for (const send of item.sends.values()) node.connect(send.node)
         item.gain.disconnect()
-        item.gain.connect(filter)
-        item.filter = item.output = filter
+        item.gain.connect(node)
+        item.output = node
+        // The ear hears pitch by ratio. A linear ramp would do all of the muffling in its last moments.
+        item.filter = filter = { node, fade: fader(ctx, node.frequency, "exponential") }
       }
-      // The ear hears pitch by ratio. A linear ramp would do all of the muffling in its last moments.
-      glide(ctx, filter.frequency, Math.min(frequency, highest), ms, "exponential")
+      filter.fade(Math.min(frequency, highest), ms)
     },
     send: (name, to, value, ms) => {
       const item = bus(name)
       let send = item.sends.get(to)
       if (!send) {
-        send = ctx.createGain()
-        send.gain.value = 0
-        send.connect(bus(to).input)
-        item.output.connect(send)
+        const node = ctx.createGain()
+        node.gain.value = 0
+        node.connect(bus(to).input)
+        item.output.connect(node)
+        send = { node, fade: fader(ctx, node.gain, "linear") }
         item.sends.set(to, send)
       }
-      glide(ctx, send.gain, value, ms, "linear")
+      send.fade(value, ms)
     },
     impulse: (name, data) => Effect.flatMap(decode(data), buffer => Effect.try({
       try: () => {

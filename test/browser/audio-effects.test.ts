@@ -78,6 +78,17 @@ it.live("a filter fades from where it is, however long ago it last moved, and op
     const fade = levels(left.slice(muffled - sampleRate / 20, opened), sampleRate)
     const steps = fade.slice(1).map((level, i) => fade[i]! - level)
     expect(Math.max(...steps)).toBeLessThan(0.15)
+
+    // Half way down, a second fade to the same place carries on. It doesn't open the filter again.
+    yield* Audio.bus("music").lowpass(500, 400)
+    yield* Effect.sleep(200)
+    const again = left.length
+    yield* Audio.bus("music").lowpass(500, 400)
+    yield* Effect.sleep(600)
+    // From 50 ms before it. Until then the tone gets a little louder, because a low-pass boosts what is at its cutoff.
+    const down = levels(left.slice(again - sampleRate / 20), sampleRate)
+    expect(Math.max(...down.slice(1).map((level, i) => level - down[i]!))).toBeLessThan(0.02)
+    expect(down.at(-1)).toBeLessThan(0.02)
   })
 ))
 
@@ -151,3 +162,37 @@ it.live("a compressor brings a loud and a quiet sound closer together", () => wi
     expect(loud / quiet).toBeLessThan(4)
   })
 ))
+
+it.live("a send fades from where it is, also right after it was set or in the middle of another fade", () => withDevice(
+  { music: { gain: 1 }, side: {} }, rate => ({ "/clip.wav": new Int16Array(rate / 10).fill(32767) }),
+  ({ context, left }) => Effect.gen(function*() {
+    const music = Audio.bus("music")
+    /** The clip is a constant 1 and reaches the output twice, so this is what the send lets through. */
+    const sent = (from: number) => left.slice(from).map(sample => sample - 1)
+    /** A fade that misses the block being rendered catches up in one step, smaller than this. */
+    const step = 0.05
+    const jump = (gain: readonly number[]) =>
+      gain.slice(1).reduce((most, x, i) => Math.max(most, Math.abs(x - gain[i]!)), 0)
+    yield* music.send("side", 1)
+    yield* Audio.play(clip, { bus: "music", loop: true, pan: -1 })
+    yield* Effect.sleep(500)
+
+    let from = left.length
+    yield* Effect.andThen(music.send("side", 0), music.send("side", 1, 200))
+    yield* Effect.sleep(400)
+    const set = sent(from)
+    const low = set.findIndex(gain => gain < 0.1)
+    expect(low).toBeGreaterThan(-1)
+    expect(set[low + context.sampleRate / 10]).toBeCloseTo(0.5, 1)
+    expect(set.at(-1)).toBeCloseTo(1, 3)
+
+    // Far enough into each fade that its first value is a jump away, and often enough to meet a click that is rare.
+    from = left.length
+    for (let i = 0; i < 60; i++) {
+      yield* music.send("side", i % 2 ? 1 : 0.2, 150)
+      yield* Effect.sleep(90 + i % 7)
+    }
+    yield* Effect.sleep(200)
+    expect(jump(sent(from))).toBeLessThan(step)
+  })
+), 20_000)
