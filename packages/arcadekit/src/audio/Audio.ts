@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer"
 import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import type { Asset } from "../assets/index.js"
-import type { AudioError, Clip, Options, Position, Service, Voice } from "./driver.js"
+import type { AudioError, Clip, Options, Part, Position, Service, Voice } from "./driver.js"
 import { makeSilent, type SilentSettings } from "./silent.js"
 
 export * from "./driver.js"
@@ -20,6 +20,42 @@ export const suspend = Effect.flatMap(Mixer, mixer => mixer.suspend)
 export const prepare = (clip: Clip) => Effect.flatMap(Mixer, mixer => mixer.prepare(clip))
 export const listener = (position: Position) => Effect.flatMap(Mixer, mixer => mixer.listener(position))
 export const play = (clip: Clip, options?: Options) => Effect.flatMap(Mixer, mixer => mixer.play(clip, options))
+
+/**
+ * Start several clips on the same sample, such as the layers of adaptive music, which must stay in step.
+ *
+ * Nothing sounds until every clip is loaded and decoded. All of them start or none does:
+ *
+ * - While the device is locked or suspended this fails with reason `"suspended"`, before it loads anything.
+ * - When one clip fails to load, this fails with its error and releases the others. To play without a layer that is
+ *   missing, `prepare` each clip first and leave out the ones that fail.
+ * - When the voice limits leave no room for all of them, this fails with reason `"limit"` and stops no other voice. As
+ *   for `play`, room is what is free and what voices of the same or a lower priority hold.
+ *
+ * The voices are independent once they play. Loops stay in step as long as they have the same rate and length.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Asset } from "arcadekit/assets"
+ * import { Audio } from "arcadekit/audio"
+ *
+ * const layer = { bus: "music", loop: true, priority: 10 }
+ *
+ * export const duel = Effect.gen(function*() {
+ *   const [calm, fight] = yield* Audio.playTogether([
+ *     { clip: Asset.sound("/calm.ogg"), ...layer },
+ *     { clip: Asset.sound("/fight.ogg"), ...layer, gain: 0 }
+ *   ])
+ *   return { calm, fight }
+ * })
+ * ```
+ *
+ * @category Playback
+ * @since 1.0.0-alpha.3
+ */
+export const playTogether = <const T extends readonly Part[]>(parts: T) =>
+  Effect.flatMap(Mixer, mixer => mixer.playTogether(parts))
 export const stream = (url: string, options?: Options) => Effect.flatMap(Mixer, mixer => mixer.stream(url, options))
 
 export function bus(name: string) {
