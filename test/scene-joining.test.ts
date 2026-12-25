@@ -1,5 +1,6 @@
 /**
- * What a tree asks its room for and what it makes of the answer: which room it is in as its child names another one.
+ * What a tree asks its room for and what it makes of the answer: which room it is in as its child names another one, and
+ * how far ahead the room lets it predict.
  *
  * `scene-link.test.ts` covers one room and its link. Here every room has a match of its own.
  */
@@ -9,7 +10,7 @@ import { Input, Message, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Replica } from "arcadekit/replication"
 import { SessionHost } from "arcadekit/server"
-import { Story } from "arcadekit/testing"
+import { Story, TestNetwork } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 
 const signature = "joining/1"
@@ -183,5 +184,67 @@ describe("a child that names another room", () => {
       }
       expect(rooms.asked).toEqual(["harbor", "reef", "harbor"])
     })).pipe(Effect.provide(rooms.layer)))
+  })
+})
+
+describe("the prediction window a room names", () => {
+  /** A room on a link that takes nine ticks each way. The host has one window, and the page is told another or none. */
+  const far = (host: number, told?: number) => {
+    let match: SessionHost.Host | undefined, step: Effect.Effect<void> = Effect.void
+    const layer = Layer.succeed(Session.Transport)(Session.Transport.of({
+      join: room => Effect.gen(function*() {
+        const link = yield* TestNetwork.pair({ latency: 9 })
+        const opened = match = yield* SessionHost.host(
+          Session.online(RaceLogic, { room, seats: 2, props: { course: room } }),
+          { match: room, signature, authority: "1", maxPrediction: host }
+        )
+        yield* opened.serve("0", link.server)
+        step = Effect.gen(function*() {
+          link.advance()
+          // Both ends read in fibers of their own.
+          for (let i = 0; i < 5; i++) yield* Effect.yieldNow
+          yield* Effect.orDie(opened.advance({ "1": Input.neutral }))
+        })
+        return {
+          connection: link.client, member: "0", signature, ...(told !== undefined && { maxPrediction: told })
+        }
+      })
+    }))
+    return Effect.scoped(Effect.gen(function*() {
+      const story = yield* Story.run(playing(), { actions: [] })
+      for (let i = 0; i < 150; i++) {
+        yield* story.tick()
+        yield* Effect.suspend(() => step)
+        yield* Effect.yieldNow
+      }
+      const race = yield* story.view(Race), link = yield* linkOf(story)
+      const confirmed = race?.confirmed?.model as { readonly ticks: number } | undefined
+      return {
+        link,
+        ahead: ((race?.model as typeof confirmed)?.ticks ?? 0) - (confirmed?.ticks ?? 0),
+        /** Whether the host has the frames of the page before it confirms their ticks. */
+        inTime: match!.peers.some(({ heard }) => heard >= match!.session.confirmed.tick)
+      }
+    })).pipe(Effect.provide(layer), Effect.runPromise)
+  }
+
+  it("is how far the page predicts, so that its frames arrive in time on a slow link", async () => {
+    const wide = await far(24, 24)
+    expect(wide.link).toMatchObject({ status: "live" })
+    // The round trip and the two ticks of margin fit into this window, and not into the one of twelve ticks.
+    expect(wide.ahead).toBeGreaterThanOrEqual(18)
+    expect(wide.ahead).toBeLessThanOrEqual(24)
+    expect(wide.inTime).toBe(true)
+    const usual = await far(12)
+    expect(usual.link).toMatchObject({ status: "live" })
+    expect(usual.ahead).toBeLessThanOrEqual(12)
+    expect(usual.inTime).toBe(false)
+  })
+
+  it("is refused when it is not the window of the host, and the link says so", async () => {
+    expect((await far(12, 24)).link)
+      .toMatchObject({ status: "lost", reason: expect.stringContaining("Expected maxPrediction 24, not 12") })
+    expect((await far(24)).link)
+      .toMatchObject({ status: "lost", reason: expect.stringContaining("Expected maxPrediction 12, not 24") })
   })
 })

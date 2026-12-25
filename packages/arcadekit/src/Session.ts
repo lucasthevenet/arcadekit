@@ -124,6 +124,11 @@ export interface Joined {
   readonly signature?: string
   /** How many members the match holds, when the room knows before the host says. */
   readonly maxPlayers?: number
+  /**
+   * How many ticks this machine may predict ahead of the confirmed one. Twelve by default. It is the `maxPrediction` of
+   * the host: a machine that is told another value is refused, and its link says so. A replica predicts nothing.
+   */
+  readonly maxPrediction?: number
 }
 
 /**

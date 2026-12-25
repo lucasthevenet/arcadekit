@@ -398,6 +398,7 @@ export function shell<E = never, R = never>(
         player: given.member,
         signature: given.signature ?? "",
         ...(given.maxPlayers !== undefined && { maxPlayers: given.maxPlayers }),
+        ...(given.maxPrediction !== undefined && { maxPrediction: given.maxPrediction }),
         record: keep,
         ...(dt !== undefined && { dt }),
         ...(policies.length > 0 && { policies })

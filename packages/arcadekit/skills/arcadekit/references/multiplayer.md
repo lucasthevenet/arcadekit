@@ -40,7 +40,7 @@ export const online = (room: string, course: CourseId) =>
 One machine is the authority. It confirms each tick when the frames of all members are in, or after `confirmationDelay` ticks without them. Every other machine predicts ahead and rolls back when a confirmed tick differs.
 
 1. Select the `Session.online` child from a local scene, as the campaign selects its local run. Deselecting it leaves the room. Naming another `room` leaves the old one and joins the new one, with or without a `key`.
-2. Provide `Session.Transport` to the page. Its `join(room, { seats })` returns the `connection` and the `member` the server assigned, with `null` for a spectator.
+2. Provide `Session.Transport` to the page. Its `join(room, { seats })` returns the `connection` and the `member` the server assigned, with `null` for a spectator. Return `signature` and `maxPrediction` of `wire` beside them. A page whose values differ from the host's is refused, and `reason` on its link names the difference.
 3. Read `h.links.<name>.status` in the view. It is `connecting`, `live`, `lost` or `desynced`. The simulation is not mounted until it is `live`. Nothing reconnects by itself. Select the child again, or give it another `key`, to join afresh.
 4. Handle a one-shot request in `on`, as a button or an `Input.choice`. One that reaches the authority late happens in the next open tick, once. There is no receipt, so read the outcome from the model or from what the session emits.
 5. Show a score, a winner or a result from the **confirmed** state, which no correction takes back. That is what `get` and `all` read in a local scene. A view inside the match draws the **prediction** and finds the confirmed state in `h.confirmed`. In a local scene, read `$.predicted.get(Run)` or `h.predicted.get(Run)` for what follows the picture, such as a camera. Start no sound, save or scene from it.
@@ -124,6 +124,7 @@ Read [Prediction and rollback](https://arcadekit.dev/guides/multiplayer/).
 
 - **Private state.** Every machine of a rollback session holds the whole state. For hidden hands or private objectives declare a view with `Replica.define` from `arcadekit/replication`, list the choices a member may make in its `input`, project it with `.project(logic, { shared, owner })` and pass it to `SessionHost.host` as `replication`. The client shows it with `Session.replica(definition.scene, { room })`. Test the packets each member receives.
 - **Connections and lobbies.** `Transport` from `arcadekit/transport` supplies WebSocket, worker and in-memory links with bounded queues. Use `SessionAuth` from `arcadekit/rooms` to verify a caller. Keep matchmaking, invitations and reconnect policy in the application, as the rooms example does.
+- **Slow links.** A client predicts `maxPrediction` ticks ahead at most, 12 by default. When a round trip takes longer, its input arrives late. Raise the value in `wire`, so that the host and the page's `join` both have it.
 - **Versions.** `signature` names the rules and the content. Peers that disagree on it, on `dt` or on `maxPrediction` are refused before the first tick.
 
 Read [Dedicated servers](https://arcadekit.dev/guides/server/), [Rooms](https://arcadekit.dev/guides/rooms/) and [State replication](https://arcadekit.dev/guides/replication/).

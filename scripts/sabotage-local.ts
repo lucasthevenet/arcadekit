@@ -52,7 +52,7 @@ const rules: readonly Sabotage[] = [
     breaks: "shows the chart its member was sent", file: "internal/kernel/local.ts",
     edits: [["seats: shown.peer.player === null ? [] : [{ seat: talking.get(path) ?? 0, player: shown.peer.player }]", "seats: []"]] },
 
-  // The room a child names is part of what the child is
+  // What a tree asks its room for, and what it takes from the answer
   { rule: "a child that names another room stays in the old one", breaks: "leaves the old room and joins the new one",
     file: "internal/kernel/contract.ts",
     edits: [["        ...(child.session?.room !== undefined && { room: child.session.room })\n", ""]] },
@@ -61,6 +61,9 @@ const rules: readonly Sabotage[] = [
   { rule: "a new match is drawn as moving on from the last one in its room",
     breaks: "starts afresh in a room it comes back to", file: "internal/kernel/local.ts",
     edits: [["    previous.delete(path)\n", ""]] },
+  { rule: "a page predicts twelve ticks whatever its room says", breaks: "is how far the page predicts",
+    file: "internal/kernel/local.ts",
+    edits: [["        ...(given.maxPrediction !== undefined && { maxPrediction: given.maxPrediction }),\n", ""]] },
 
   // Views
   { rule: "inertness is decided by place instead of by having a view", breaks: "rebinds one seat",

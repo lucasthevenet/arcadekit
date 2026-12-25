@@ -206,7 +206,25 @@ The lead never exceeds `maxPrediction`, 12 ticks by default. When a round trip t
 - Presses, choices and turns of the wheel still happen, later than the player made them.
 - When confirmations stop arriving, the client predicts to the end of its window and waits there.
 
-Raise `maxPrediction` on the host and on every client to give the player more room. The values must be equal. A larger window also lets one correction re-run more ticks.
+Raise `maxPrediction` on the host and on every client to give the player more room. A larger window also lets one correction re-run more ticks. In a scene tree the room tells the client, next to the signature:
+
+```ts
+/** What both ends must agree on. */
+const far = { signature: "race/1", maxPrediction: 24 }
+
+// On the server
+const open = (room: string) =>
+  SessionHost.host(Session.online(TrackLogic, { room, seats: 2 }), { match: room, ...far })
+
+// In the page
+const FarRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
+  join: room => Effect.map(Transport.connect("wss://example.com/" + room), connection => ({
+    connection, member: "0", ...far
+  }))
+}))
+```
+
+`SessionHost.join` takes the same option. The values must be equal. A client with another one is refused, and its link is `lost` with a reason such as `Expected maxPrediction 12, not 24`: its own value, then the one of the host.
 
 ## Transport and recovery
 
