@@ -60,7 +60,9 @@ const rules: readonly Sabotage[] = [
     file: "internal/kernel/program.ts", edits: [["room.replace(/[%/@]/g, encodeURIComponent)", "room"]] },
   { rule: "a new match is drawn as moving on from the last one in its room",
     breaks: "starts afresh in a room it comes back to", file: "internal/kernel/local.ts",
-    edits: [["    previous.delete(path)\n", ""]] },
+    edits: [["      sessions: new Map([...sessions.keys(), ...replicas.keys()].map(path => [path, newest(path)!]))",
+      "      sessions: new Map([...latest.sessions, ...[...sessions.keys(), ...replicas.keys()]\n" +
+        "        .map(path => [path, newest(path)!] as const)])"]] },
   { rule: "a room is given the props as the page holds them", breaks: "is the name of the scene, and its props",
     file: "internal/kernel/local.ts",
     edits: [["Schema.encodeUnknownSync(Schema.toCodecJson(props))(session.props)",

@@ -231,6 +231,53 @@ Browser.scene(CourseView.logic).make({ view: h => h.p(String(h.confirmed.model.f
 Browser.scene(BoatLogic).make({ view: h => h.p(String(h.predicted.get(Course)?.laps)) })
 // @ts-expect-error A local scene is never predicted, so its model is the confirmed one.
 Browser.scene(HudLogic).make({ view: h => h.p(String(h.confirmed.model)) })
+
+// A renderer view blends its own model, and every scene it reads by naming it as `get` does.
+const Lane = Scene.simulation({ name: "Lane", model: Schema.Struct({ x: Schema.Finite }), shares: ({ model }) => model })
+const Car = Scene.simulation({
+  name: "Car", key: Player.Id, model: Schema.Struct({ x: Schema.Finite }), shares: ({ model }) => ({ at: model.x })
+})
+const LaneLogic = Lane.logic({ uses: [Course, Car], init: () => ({ x: 0 }) })
+const Booth = Scene.local({ name: "Booth", model: Schema.Struct({ pan: Schema.Finite }) })
+const BoothLogic = Booth.logic({
+  uses: [Scene.optional(Lane), Scene.optional(Car), Scene.optional(Eye)], init: () => ({ pan: 0 })
+})
+Canvas.scene(LaneLogic).make({
+  view: h => {
+    const sure: number[] = [h.lerp(m => m.x), h.lerp(Course, c => c.laps)]
+    const maybe: (number | undefined)[] = [
+      h.lerp(Car, player, c => c.at), h.confirmed.lerp(m => m.x), h.confirmed.lerp(Course, c => c.laps),
+      h.confirmed.lerp(Car, player, c => c.at)
+    ]
+    return void [sure, maybe], null
+  }
+})
+Canvas.scene(BoothLogic).make({
+  view: h => {
+    const own: number = h.lerp(m => m.pan)
+    const maybe: (number | undefined)[] = [
+      h.lerp(Lane, l => l.x), h.lerp(Car, player, c => c.at),
+      h.predicted.lerp(Lane, l => l.x), h.predicted.lerp(Car, player, c => c.at)
+    ]
+    return void [own, maybe], null
+  }
+})
+// @ts-expect-error The session may not be there, so there may be nothing to blend.
+Canvas.scene(BoothLogic).make({ view: h => (h.lerp(Lane, l => l.x).toFixed(), null) })
+// @ts-expect-error Nothing may be confirmed yet.
+Canvas.scene(LaneLogic).make({ view: h => (h.confirmed.lerp(m => m.x).toFixed(), null) })
+// @ts-expect-error Which car?
+Canvas.scene(BoothLogic).make({ view: h => (h.lerp(Car, c => c.at), null) })
+// @ts-expect-error A lane is no collection, so it has no key.
+Canvas.scene(BoothLogic).make({ view: h => (h.lerp(Lane, player, l => l.x), null) })
+// @ts-expect-error The model of a car has an x, and what it shares has none.
+Canvas.scene(BoothLogic).make({ view: h => (h.lerp(Car, player, c => c.x), null) })
+// @ts-expect-error The view did not say it reads Course.
+Canvas.scene(BoothLogic).make({ view: h => (h.lerp(Course, c => c.laps), null) })
+// @ts-expect-error A local scene is never predicted.
+Canvas.scene(BoothLogic).make({ view: h => (h.predicted.lerp(Eye, e => Number(e.overhead)), null) })
+// @ts-expect-error An HTML view is drawn once per commit, so it has nothing to blend.
+Browser.scene(BoothLogic).make({ view: h => h.p(String(h.lerp(m => m.pan))) })
 // @ts-expect-error A view of a simulation scene cannot be a tree's root.
 Story.run(CourseView)
 Story.run(AppView)
