@@ -9,7 +9,9 @@ import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import { type Frame, merge } from "../input/frame.js"
 import { fit } from "../internal/input.js"
+import type { Paused } from "../internal/kernel/records.js"
 import { sessionProtocol } from "../internal/kernel/wire.js"
+import { wishes } from "../server/pause.js"
 import type * as Transport from "../transport/Transport.js"
 import { Failure, type Contract, type View } from "./model.js"
 import { receiver } from "./receiver.js"
@@ -40,9 +42,14 @@ export interface Peer<S, V, O> {
   readonly player: string | null
   /** The newest view received. A peer is only handed out once its first view has arrived. */
   readonly latest: () => View<S, V, O>
+  /** Ask the host to pause the match for everybody, or let go of it. The next `send` says so to the host. */
+  readonly freeze: (frozen: boolean) => void
+  /** The pause that holds, from the moment the host announced it. */
+  readonly paused: Paused | undefined
   /**
    * Send this machine's frame for the next tick the authority still has open. A spectator sends nothing, and a peer
    * that holds folds the frame into the next one it sends, so a press or a turn of the wheel is late but never lost.
+   * While the match stands still it sends no frame and forgets what the player does.
    */
   readonly send: (frame: Frame) => Effect.Effect<void, Transport.Failure>
   /** Read projections until the link ends. The caller runs this in the scope that owns the link. */
@@ -68,16 +75,28 @@ export function receive<S, V, O>(
     let sent = 0
     /** What the ticks this peer held for would have sent, and what a wheel turned beyond the step one frame takes. */
     let carried: Frame | undefined
+    const pause = wishes(player, Math.max(1, Math.round(1 / (options.dt ?? 1 / 60))))
 
     /** One packet: apply it, then answer the publisher, which is what keeps the deltas flowing. */
     const read = Effect.gen(function*() {
       const packet = yield* connection.receive
       const update = yield* Effect.try({
-        try: () => decoder.receive(packet),
+        try: () => {
+          const said = wire.receivePause(match, packet)
+          if (said === undefined) return decoder.receive(packet)
+          pause.hear(said.pause)
+          return undefined
+        },
         catch: cause => cause instanceof Failure ? cause : new Failure({ reason: "malformed", cause })
       })
+      if (update === undefined) return
       view = decoder.latest ?? view
       yield* connection.send(update.reply)
+    })
+
+    const say = Effect.suspend(() => {
+      const ask = pause.beat()
+      return ask === undefined ? Effect.void : connection.send(wire.ask(match, ask))
     })
 
     // The first view is the one that says this peer exists at all: before it there is no tick to aim a frame at.
@@ -86,11 +105,19 @@ export function receive<S, V, O>(
     return {
       player,
       latest: () => view!,
+      freeze: pause.want,
+      get paused() { return pause.paused },
       send: frame =>
-        Effect.suspend(() => {
+        Effect.andThen(say, Effect.suspend(() => {
           // The authority is the only end that holds a seat, and it waits for every tick of one: no frame may be
           // skipped, so this counts up from the first view's tick and holds when it has run far enough ahead.
           if (player === null) return Effect.void
+          const tick = Math.max(sent + 1, view!.tick + 1)
+          if (tick > pause.at) {
+            // The match stands still here. What the player does meanwhile must not happen when it goes on.
+            carried = undefined
+            return Effect.void
+          }
           const next = carried === undefined ? frame : merge(carried, frame)
           if (sent !== 0 && sent - view!.tick >= lead) {
             carried = next
@@ -98,9 +125,9 @@ export function receive<S, V, O>(
           }
           const [now, left] = fit(next)
           carried = left
-          sent = Math.max(sent + 1, view!.tick + 1)
+          sent = tick
           return connection.send(wire.input(match, player, sent, now))
-        }),
+        })),
       run: Effect.forever(read)
     }
   })

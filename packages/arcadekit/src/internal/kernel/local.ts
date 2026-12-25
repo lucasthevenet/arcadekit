@@ -27,7 +27,7 @@ import { compiledOf, recordOf } from "./contract.js"
 import { foresee } from "./graft.js"
 import { program, type ProgramOptions } from "./program.js"
 import type {
-  Fact, Foreign, Inside, Input, Link, Live, Node, Note, Probe, Record_, Seat, Source, State
+  Fact, Foreign, Inside, Input, Link, Live, Node, Note, Paused, Probe, Record_, Seat, Source, State
 } from "./records.js"
 import { receive, shownBy, type Peer } from "../../replication/peer.js"
 import { inside, sameSource } from "./records.js"
@@ -334,9 +334,11 @@ export function shell<E = never, R = never>(
       plans.set(path, child.session)
       // Another life of the same path is another session: the old one goes before the new one opens.
       if (life.get(path) === mounted) {
-        // `frozen` is a live part of a plan, so a tree can stop the clock of its own game.
+        // `frozen` is a live part of a plan. A tree stops the clock of its own game, and asks the room of a match that
+        // others share to pause it for everybody.
         const running = sessions.get(path)
         if (running?.plan.mode === "local") running.freeze(child.session.frozen)
+        else (clients.get(path) ?? replicas.get(path)?.peer)?.freeze(child.session.frozen)
         continue
       }
       release(path)
@@ -370,10 +372,16 @@ export function shell<E = never, R = never>(
     }
   }
 
+  /** Copy the pause of a match to its link, which is where the views read it. */
+  function tell(path: string, paused: Paused | undefined) {
+    const { paused: told, ...link } = links.get(path)!
+    if (paused !== told) links.set(path, { ...link, ...(paused && { paused }) })
+  }
+
   /** Mark a link as ended and take its session out of the tree, which unmounts the subtree below it. */
   function ended(path: string, status: "lost" | "desynced", reason: string) {
     const link = links.get(path)
-    if (link) links.set(path, { ...link, status, reason })
+    if (link) links.set(path, { room: link.room, status, member: link.member, reason })
     sessions.delete(path)
     clients.delete(path)
     replicas.delete(path)
@@ -518,6 +526,7 @@ export function shell<E = never, R = never>(
             ended(path, error?._tag === "Desync" ? "desynced" : "lost", String(error))
             continue
           }
+          tell(path, client.paused)
         }
         confirmed.push(...running.drain())
       }
@@ -526,9 +535,8 @@ export function shell<E = never, R = never>(
         const seat = seats[talking.get(path) ?? 0] ?? seats[0]!
         shown.view = shown.peer.latest()
         const outcome = yield* Effect.exit(shown.peer.send(parts.get(path)?.[seat] ?? neutral))
-        if (Exit.isFailure(outcome)) {
-          ended(path, "lost", String(Cause.squash(outcome.cause)))
-        }
+        if (Exit.isFailure(outcome)) ended(path, "lost", String(Cause.squash(outcome.cause)))
+        else tell(path, shown.peer.paused)
       }
       const started: { readonly seat: string; readonly node: Node; readonly effect: unknown }[] = []
       const feeds: { readonly seat: string; readonly node: Node; readonly key: string; readonly stream: unknown }[] = []
