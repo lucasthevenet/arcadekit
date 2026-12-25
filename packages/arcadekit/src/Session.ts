@@ -1,5 +1,6 @@
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import type * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type { Mapping } from "./input/map.js"
 import { InvalidCheckpoint } from "./internal/errors.js"
@@ -108,6 +109,25 @@ export function local<S extends Root, U, B, R>(
 }
 
 /**
+ * What a tree asks a room for: the child it selected, as far as another machine can read it.
+ *
+ * A server that opens a match for its first player learns from `scene` and `props` which one to open. They come from a
+ * client, so the server checks both before it uses them. Once a match runs, its host's own props are the props of every
+ * machine in it, whatever a machine asked for.
+ *
+ * @category Sessions
+ * @since 1.0.0-alpha.3
+ */
+export interface Asked {
+  /** Stations of this machine that want to play. A replicated child may ask for none, to be shown the match only. */
+  readonly seats: number
+  /** The name of the scene of that child. For `Session.replica` it is the name of the view. */
+  readonly scene: string
+  /** The props of that child as JSON, encoded with the schema of the scene. `{}` when the scene declares none. */
+  readonly props: Schema.Json
+}
+
+/**
  * What a room gave one machine: the link it speaks on and the roster member it plays.
  *
  * @category Sessions
@@ -135,6 +155,7 @@ export interface Joined {
  * Joins a room and exchanges player frames. Provided by a Layer: a WebSocket, WebRTC or a test network.
  *
  * A tree with a `Session.online` child asks for the room the child named, and asks again when the child names another.
+ * It says which scene it wants to play there and with which props. A room that needs neither ignores them.
  * Until the room answers, the session's subtree is not mounted and `h.links` reports it as `connecting`. A link that
  * is lost or disagrees with its peers unmounts the subtree again and leaves the reason on the link.
  *
@@ -143,7 +164,7 @@ export interface Joined {
  */
 export class Transport extends Context.Service<Transport, {
   readonly join: (
-    room: string, options: { readonly seats: number }
+    room: string, options: Asked
   ) => Effect.Effect<Joined, Failure, Scope.Scope>
 }>()("arcadekit/Session/Transport") {}
 

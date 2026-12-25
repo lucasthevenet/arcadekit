@@ -1,10 +1,10 @@
 /**
- * What a tree asks its room for and what it makes of the answer: which room it is in as its child names another one, and
- * how far ahead the room lets it predict.
+ * What a tree asks its room for and what it makes of the answer: which room it is in as its child names another one,
+ * which scene and props it asks the room to play, and how far ahead the room lets it predict.
  *
  * `scene-link.test.ts` covers one room and its link. Here every room has a match of its own.
  */
-import { Deferred, Effect, Layer, Schema } from "effect"
+import { Deferred, Effect, Layer, Schema, Scope } from "effect"
 import { describe, expect, it } from "vitest"
 import { Input, Message, Scene, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
@@ -184,6 +184,102 @@ describe("a child that names another room", () => {
       }
       expect(rooms.asked).toEqual(["harbor", "reef", "harbor"])
     })).pipe(Effect.provide(rooms.layer)))
+  })
+})
+
+describe("what a room is told of the child that joins it", () => {
+  const Page = Scene.local({ name: "Page" })
+  /** Run a page in a room that keeps what it was asked for and never answers. */
+  const ask = <E>(page: Effect.Effect<Story.Local, E, Scope.Scope | Session.Transport>) => {
+    const asked: Session.Asked[] = []
+    return Effect.scoped(Effect.gen(function*() {
+      const story = yield* page
+      yield* story.tick()
+      for (let i = 0; i < 10; i++) yield* Effect.yieldNow
+      yield* story.tick()
+      return { asked, link: (yield* story.view(Page))?.links.get("match") }
+    })).pipe(
+      Effect.provideService(Session.Transport, {
+        join: (_, wanted) => Effect.suspend(() => {
+          asked.push(wanted)
+          return Effect.never
+        })
+      }),
+      Effect.runPromise
+    )
+  }
+
+  it("is the name of the scene, and its props as the schema of the scene writes them", async () => {
+    const Stakes = Schema.Struct({ prize: Schema.BigInt, limit: Schema.Number, laps: Schema.optionalKey(Schema.Int) })
+    const Sprint = Scene.simulation({ name: "Sprint", props: Stakes })
+    // Neither is a value JSON has.
+    const props = { prize: 9007199254740993n, limit: Infinity }
+    const { asked, link } = await ask(Story.run(Browser.scene(Page.logic({
+      children: () => ({ match: Session.online(Sprint.logic({}), { room: "reef", props }) })
+    })).make({ view: h => h.div() }), { actions: [], seats: 2 }))
+    expect(asked).toEqual([{ seats: 2, scene: "Sprint", props: { prize: "9007199254740993", limit: "Infinity" } }])
+    // A server reads back what the child was given.
+    expect(Schema.decodeUnknownSync(Schema.toCodecJson(Stakes))(JSON.parse(JSON.stringify(asked[0]!.props)))).toEqual(props)
+    expect(link).toMatchObject({ status: "connecting" })
+  })
+
+  it("is the name of the view when the child is a replica, which has no props", async () => {
+    expect((await ask(Story.run(Browser.scene(Page.logic({
+      children: () => ({ match: Session.replica(Board.scene, { room: "reef", seats: 0 }) })
+    })).make({ view: h => h.div() }), { actions: [] }))).asked).toEqual([{ seats: 0, scene: "Board", props: {} }])
+  })
+
+  it("is never sent props that do not fit the scene, and the link says why", async () => {
+    const { asked, link } = await ask(Story.run(Browser.scene(Page.logic({
+      children: () => ({ match: Session.online(RaceLogic, { room: "reef", props: { course: 7 as unknown as string } }) })
+    })).make({ view: h => h.div() }), { actions: [] }))
+    expect(asked).toEqual([])
+    expect(link).toMatchObject({ status: "lost", reason: expect.stringContaining('["course"]') })
+  })
+
+  it("lets a server open the match its first player asks for, and nobody after that changes it", () => {
+    // What a page may ask this server for.
+    const Wanted = Schema.fromJsonString(Schema.toCodecJson(
+      Schema.Struct({ scene: Schema.Literal("Race"), props: Schema.Struct({ course: Schema.Literals(["harbor", "reef"]) }) })
+    ))
+    return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const server = yield* Effect.scope
+      let match: SessionHost.Host | undefined
+      const enter = (room: string, connection: Transport.Connection) => Effect.gen(function*() {
+        const { props } = yield* Schema.decodeUnknownEffect(Wanted)(yield* connection.receive)
+        match ??= yield* SessionHost.host(Session.online(RaceLogic, { room, seats: 2, props }), {
+          match: room, signature, authority: "server"
+        }).pipe(Scope.provide(server))
+        const seat = yield* match.admit()
+        yield* connection.send(seat.player)
+        yield* seat.serve(connection)
+      }).pipe(Effect.onError(() => connection.close))
+      const layer = Layer.succeed(Session.Transport)(Session.Transport.of({
+        join: (room, { scene, props }) => Effect.gen(function*() {
+          const [here, there] = yield* Transport.pair()
+          yield* Effect.forkIn(Effect.provideService(enter(room, there), Scope.Scope, server), server)
+          yield* here.send(JSON.stringify({ scene, props }))
+          return { connection: here, member: yield* here.receive, signature }
+        })
+      }))
+      /** A page whose child names this course, two of its ticks after the server has answered it. */
+      const page = (course: string) => Effect.gen(function*() {
+        const story = yield* Story.run(Browser.scene(Page.logic({
+          children: () => ({ match: Session.online(RaceLogic, { room: "practice", props: { course } }) })
+        })).make({ view: h => h.div() }), { actions: [] })
+        yield* story.tick()
+        for (let i = 0; i < 50; i++) yield* Effect.yieldNow
+        yield* story.tick(2)
+        return { course: yield* courseOf(story), link: (yield* story.view(Page))?.links.get("match") }
+      }).pipe(Effect.provide(layer))
+
+      // A client can send anything, so a course this server does not have opens nothing.
+      expect(yield* page("moon")).toMatchObject({ course: undefined, link: { status: "lost" } })
+      expect(match).toBeUndefined()
+      expect(yield* page("reef")).toMatchObject({ course: "reef", link: { status: "live", member: "0" } })
+      // The match is there already, and its own props are what every machine plays with.
+      expect(yield* page("harbor")).toMatchObject({ course: "reef", link: { status: "live", member: "1" } })
+    })))
   })
 })
 

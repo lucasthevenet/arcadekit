@@ -89,6 +89,74 @@ The room answers with the connection and the member this machine plays. It decid
 
 The room answers between ticks. Until then the simulation is not mounted, `$.get(Track)` is `undefined`, and `h.links.race.status` is `"connecting"` in a view. The status becomes `"live"` when the match runs. It becomes `"lost"` when the link ends and `"desynced"` when this machine disagrees with the authority about a confirmed tick. `reason` says why. Nothing retries by itself. Give the child another `key`, or deselect it and select it again, to join afresh.
 
+## Open a match for its first player
+
+A server can open a match when the first player arrives. It then has to know which match to open. `join` is also told the `scene` the child selects and the `props` it gives that scene. `scene` is a name. `props` is JSON, encoded with the schema of the scene. Send both over the new link, and let the server answer with the member:
+
+```ts
+const Course = Schema.Struct({ map: Schema.Literals(["harbor", "reef"]) })
+const Rally = Scene.simulation({
+  name: "Rally", props: Course, model: Schema.Struct({ map: Schema.String })
+})
+const RallyLogic = Rally.logic({ init: ({ props }) => ({ map: props.map }) })
+
+const RallyRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
+  join: (room, { scene, props }) => Effect.gen(function*() {
+    const connection = yield* Transport.connect("wss://example.com/" + room)
+    yield* connection.send(JSON.stringify({ scene, props }))
+    return { connection, member: yield* connection.receive, signature: "rally/1" }
+  })
+}))
+```
+
+Both come from a client, and a client can send anything. The server must validate them before it uses them. Decode them with a schema that names only the scenes and the props this server allows:
+
+```ts
+import { Scope, Semaphore } from "effect"
+
+/** What a page may ask for. Nothing else decodes. */
+const Wanted = Schema.fromJsonString(Schema.toCodecJson(
+  Schema.Struct({ scene: Schema.Literal("Rally"), props: Course })
+))
+
+const rallies = Effect.gen(function*() {
+  const server = yield* Effect.scope
+  // One page at a time, so two pages that arrive together share a match.
+  const turn = yield* Semaphore.make(1)
+  const matches = new Map<string, SessionHost.Host>()
+
+  const open = (room: string, props: typeof Course.Type) => Effect.gen(function*() {
+    const running = matches.get(room)
+    if (running) return running
+    const host = yield* SessionHost.host(
+      Session.online(RallyLogic, { room, seats: 2, props }), { match: room, signature: "rally/1" }
+    )
+    matches.set(room, host)
+    yield* Effect.forkScoped(SessionHost.pace(host))
+    return host
+  }).pipe(Scope.provide(server), turn.withPermit)
+
+  /** Run this for each authenticated socket, in a scope that lives as long as the socket. */
+  const enter = (room: string, connection: Transport.Connection) => Effect.gen(function*() {
+    const wanted = yield* Schema.decodeUnknownEffect(Wanted)(yield* connection.receive)
+    const host = yield* open(room, wanted.props)
+    const seat = yield* host.admit()
+    yield* connection.send(seat.player)
+    yield* seat.serve(connection)
+  }).pipe(Effect.onError(() => connection.close))
+
+  return { enter }
+})
+```
+
+- **The host's props win.** Every machine plays a match with the props its host opened it with. A player who asks for `reef` and arrives in a match on `harbor` plays on `harbor`. Show the map from the model of the match, not from what the page asked for.
+- **A schema checks the form only.** Check the rest yourself, such as whether this player owns the map.
+- **A refused page** sees its link become `lost`.
+- **A replica** asks with the name of its view and `{}`, because a view has no props.
+- **A match stays open** in this example until the server stops. A real server also closes the ones that everybody has left.
+
+A transport for matches that are already open ignores both fields, as `Room` does above.
+
 ## Show what is confirmed or predicted
 
 A page in a match knows two states of it. The **confirmed** state is what every machine agrees on, and nothing takes it back. The **predicted** state is a few ticks ahead and is what the player sees. A correction can change it.

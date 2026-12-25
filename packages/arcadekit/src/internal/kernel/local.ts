@@ -13,6 +13,7 @@ import * as Cause from "effect/Cause"
 import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import * as Schema from "effect/Schema"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import * as Command from "../../commands/Command.js"
@@ -22,7 +23,7 @@ import type * as Policy from "../../Policy.js"
 import { TickFailed } from "../errors.js"
 import { isChosen, pressable } from "../input.js"
 import { Id as PlayerId } from "../../Player.js"
-import { recordOf } from "./contract.js"
+import { compiledOf, recordOf } from "./contract.js"
 import { foresee } from "./graft.js"
 import { program } from "./program.js"
 import type {
@@ -34,13 +35,19 @@ import { route, strongest } from "./routing.js"
 import { type AnyScreen, type Snapshot, snapshots, type Taken } from "./screen.js"
 import { open, type Running } from "./session.js"
 import { readsOf, sharing } from "./turn.js"
-import { Transport } from "../../Session.js"
+import { type Asked, Transport } from "../../Session.js"
 import { join as joinMatch, type Client } from "../../server/SessionHost.js"
 
 /** A session some scene of the tree selected as its child. */
 type Selected = Parameters<typeof open>[0]
 
 const seatIds = (count: number) => Array.from({ length: count }, (_, slot) => PlayerId.make(String(slot)) as string)
+
+/** What a room is told of the child that wants to join it. */
+function asked({ logic, session }: Selected, seats: number): Asked {
+  const { name, props } = compiledOf(logic.contract)!.options
+  return { seats, scene: name, props: props ? Schema.encodeUnknownSync(Schema.toCodecJson(props))(session.props) : {} }
+}
 
 /** What a command or a feed hands back: the message, the seat whose frame carries it, and what it came from. */
 interface Reply {
@@ -369,7 +376,7 @@ export function shell<E = never, R = never>(
       const transport = yield* Transport
       const room = child.session.room ?? ""
       // A replicated child says how many stations of this machine want to play, and none of them is a spectator.
-      const given = yield* transport.join(room, { seats: child.session.seats })
+      const given = yield* transport.join(room, asked(child, child.session.seats))
       const peer = yield* receive(contract, given.connection, {
         match: room,
         player: given.member,
@@ -392,7 +399,7 @@ export function shell<E = never, R = never>(
       if (child.session.mode === "replica") return yield* joinReplica(path, mounted, child)
       const transport = yield* Transport
       const room = child.session.room ?? ""
-      const given = yield* transport.join(room, { seats: count })
+      const given = yield* transport.join(room, asked(child, count))
       const client = yield* joinMatch<E, R>(child.logic, given.connection, {
         match: room,
         player: given.member,

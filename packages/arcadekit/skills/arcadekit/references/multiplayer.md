@@ -40,7 +40,7 @@ export const online = (room: string, course: CourseId) =>
 One machine is the authority. It confirms each tick when the frames of all members are in, or after `confirmationDelay` ticks without them. Every other machine predicts ahead and rolls back when a confirmed tick differs.
 
 1. Select the `Session.online` child from a local scene, as the campaign selects its local run. Deselecting it leaves the room. Naming another `room` leaves the old one and joins the new one, with or without a `key`.
-2. Provide `Session.Transport` to the page. Its `join(room, { seats })` returns the `connection` and the `member` the server assigned, with `null` for a spectator. Return `signature` and `maxPrediction` of `wire` beside them. A page whose values differ from the host's is refused, and `reason` on its link names the difference.
+2. Provide `Session.Transport` to the page. Its `join(room, { seats, scene, props })` returns the `connection` and the `member` the server assigned, with `null` for a spectator. Return `signature` and `maxPrediction` of `wire` beside them. A page whose values differ from the host's is refused, and `reason` on its link names the difference.
 3. Read `h.links.<name>.status` in the view. It is `connecting`, `live`, `lost` or `desynced`. The simulation is not mounted until it is `live`. Nothing reconnects by itself. Select the child again, or give it another `key`, to join afresh.
 4. Handle a one-shot request in `on`, as a button or an `Input.choice`. One that reaches the authority late happens in the next open tick, once. There is no receipt, so read the outcome from the model or from what the session emits.
 5. Show a score, a winner or a result from the **confirmed** state, which no correction takes back. That is what `get` and `all` read in a local scene. A view inside the match draws the **prediction** and finds the confirmed state in `h.confirmed`. In a local scene, read `$.predicted.get(Run)` or `h.predicted.get(Run)` for what follows the picture, such as a camera. Start no sound, save or scene from it.
@@ -62,6 +62,8 @@ export const startMatch = (match: string, course: CourseId) =>
     return host
   })
 ```
+
+A server that opens a match for its first player learns the course from `props` in `join`. Send `scene` and `props` over the new connection before the match starts. They are the name of the scene and its props as JSON, encoded with the schema of the scene. They come from a client, so the server must decode them with a schema of what it allows before it calls `startMatch`. Once the match runs, the host's own props win on every machine.
 
 Authenticate a connection first. Then take a seat with `yield* host.admit()` and attach the link with `yield* seat.serve(connection)`. The seat lives as long as the scope that admitted it, so a player reconnects by serving a new connection on the same seat. `host.serve(null, connection)` attaches a spectator. Give `SessionHost.host` the `policies` of the match. They run on the authority alone.
 
