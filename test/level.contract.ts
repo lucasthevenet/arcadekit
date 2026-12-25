@@ -16,7 +16,7 @@ Region.load(area, ["tower"])
 // @ts-expect-error only named editor formats are supported
 Level.decode(LevelData, "tmx", {})
 const Points = Component.value("Points", Schema.Int)
-const coin = Entity.make("Coin", { has: { points: Points } })
+const coin = Entity.make("Coin", { has: [Points] })
 const world = World.make({ entities: [coin] })
 declare const plan: typeof LevelData.schema.Type
 world.initial(writer => {

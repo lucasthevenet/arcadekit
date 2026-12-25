@@ -44,8 +44,7 @@ export type CharacterMotion = Physics.CharacterMotion<Vector>
 export type Frame = Physics.Frame<Vector, Pose, Shape.Shape>
 
 const bodies = Query.make({
-  read: { body: Body.Config },
-  write: { pose: Body.Pose, velocity: Body.Velocity, impulse: Body.Impulse }
+  read: [Body.Config], write: [Body.Pose, Body.Velocity, Body.Impulse]
 })
 /** The bodies of a world as a solver reads and writes them, in entity order. */
 export type Rows = Query.Rows<typeof bodies>
@@ -80,6 +79,7 @@ interface Known extends Facts {
   readonly changes: never
   readonly after: never
   readonly before: never
+  readonly suspends: never
   readonly hears: false
   readonly holds: FrameResource
 }
@@ -94,7 +94,8 @@ export interface Definition extends Settings, System.System<"Physics2D", Known, 
 /**
  * Describe the physics of a scene, without choosing a solver. It is a system, so list it in `systems`.
  *
- * It runs in the phase `physics`, on every entity with `Body.parts`. The program that runs the scene provides the solver
+ * It runs in the phase `physics`, on every entity with `Body.parts`. A behavior runs before it unless it says otherwise,
+ * so a velocity it writes counts in the same tick. The program that runs the scene provides the solver
  * once, as a layer. Without one, the program does not compile.
  *
  * @example
@@ -126,7 +127,7 @@ export function define({ gravity = { x: 0, y: -9.81 }, substeps = 1 }: Options =
     name: "Physics2D.Frame", dimension: 2, engine: Engine, settings, body: Body.schema
   })
   const system = System.make("Physics2D", {
-    phase: "physics", queries: { bodies }, write: { frame },
+    phase: "physics", queries: { bodies }, write: [frame],
     step: $ => { $.frame = step($, $.frame, $.queries.bodies, $.dt) }
   })
   return withContacts(system, { ...settings, frame, engine: "2d" }, frame, Contact, Touch) as unknown as Definition

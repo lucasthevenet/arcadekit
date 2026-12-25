@@ -10,9 +10,9 @@ import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
 const Position = Component.make("Position", { x: Field.f32() })
-const Mover = Entity.make("Mover", { has: { position: Position } })
-const movers = Query.make({ write: { position: Position } })
-const seen = Query.make({ read: { position: Position } })
+const Mover = Entity.make("Mover", { has: [Position] })
+const movers = Query.make({ write: [Position] })
+const seen = Query.make({ read: [Position] })
 
 const Pad = Input.actions("WorldRollback", {
   Push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }),
@@ -25,7 +25,7 @@ const push = (value: number): Input.Frame => ({ actions: { [Pad.Push.id]: value 
 /** Counts its own runs, so a tick that runs twice is visible from outside the simulation. */
 const runs = { count: 0 }
 const Drift = System.make("Drift", {
-  phase: "motion", queries: { movers }, input: { Push: Pad.Push },
+  phase: "act", queries: { movers }, input: { Push: Pad.Push },
   step: ({ queries, seats }) => {
     runs.count++
     const total = seats.reduce((sum, seat) => sum + seat.input.Push, 0)
@@ -167,7 +167,7 @@ describe("restoring a world", () => {
     const checkpoint = story.checkpoint()
 
     const Extra = System.make("Extra", {
-      phase: "cleanup", queries: { movers }, step: ({ queries }) => queries.movers.forEach(row => { row.position.x += 0 })
+      queries: { movers }, step: ({ queries }) => queries.movers.forEach(row => { row.position.x += 0 })
     })
     const Later = Scene.simulation({
       name: "Patch", entities: [Mover], systems: [Drift, Extra], input: { Push: Pad.Push }, model: Schema.Struct({ far: Schema.Finite })

@@ -20,7 +20,7 @@ const breeze = (strength: number) =>
     capabilities,
     systems: [
       System.make("Breeze", {
-        phase: "intent", write: { wind: Wind }, step: $ => { $.wind = strength * Scalar.sin($.tick / 46) }
+        phase: "decide", write: [Wind], step: $ => { $.wind = strength * Scalar.sin($.tick / 46) }
       })
     ]
   })
@@ -32,7 +32,7 @@ const KitePlugin = Plugin.define({
   capabilities,
   systems: [
     System.make("Sail", {
-      phase: "motion", read: { wind: Wind }, write: { height: Height },
+      phase: "act", read: [Wind], write: [Height],
       step: $ => { $.height += (155 - $.height) * .045 - $.wind }
     })
   ]
@@ -44,7 +44,7 @@ it.effect("dependency order, schedules, configuration and checkpoints are stable
   const other = Plugin.assemble([breeze(2), KitePlugin])
   assert.equal(plan.build, other.build)
   assert.deepEqual(plan.manifest.map(p => p.id), ["weather", "kite"])
-  assert.deepEqual(World.make(plan.world).plan, ["Breeze", "Sail"])
+  assert.deepEqual(World.make(plan.world).plan.map(step => step.name), ["Breeze", "Sail"])
   const play = ({ world }: typeof plan) =>
     Story.simulate(Scene.simulation({ name: "Festival", ...world }).logic({ init: () => ({}) }))
   const story = yield* play(plan), same = yield* play(other), stronger = yield* play(festival(3))

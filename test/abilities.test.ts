@@ -195,8 +195,8 @@ it("invalid definitions, impossible timers, unsafe numbers and malformed targets
 
 it.effect("ECS actors keep separate timers and typed targets in checkpoint and durable save codecs", () => Effect.gen(function*() {
   const powers = Component.value("Powers", Kit.schema)
-  const player = Entity.make("Player", { has: { powers } })
-  const actors = Query.make({ read: { powers } })
+  const player = Entity.make("Player", { has: [powers] })
+  const actors = Query.make({ read: [powers] })
   const Formation = Scene.simulation({
     name: "Formation", model: Schema.Int, entities: [player]
   })

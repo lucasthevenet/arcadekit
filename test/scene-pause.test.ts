@@ -42,9 +42,9 @@ const FuseLogic = Fuse.logic({
 })
 /** A body that moves a unit every tick. */
 const Place = Component.make("Place", { x: Field.f32() })
-const Buoy = Entity.make("Buoy", { has: { at: Place }, step: ({ at }) => { at.x += 1 } })
+const Buoy = Entity.make("Buoy", { has: [Place], step: ({ place }) => { place.x += 1 } })
 const Sea = Scene.simulation({ name: "Sea", entities: [Buoy] })
-const SeaLogic = Sea.logic({ init: ({ world }) => { world.spawn(Buoy, { at: { x: 0 } }) } })
+const SeaLogic = Sea.logic({ init: ({ world }) => { world.spawn(Buoy, { place: { x: 0 } }) } })
 const Track = Scene.simulation({ name: "Track" })
 const TrackLogic = Track.logic({
   children: ({ players }) => ({
@@ -66,7 +66,7 @@ const wire = { match: "track", signature: "pause/1" }
 const car = (session: Session.Running, player: string) =>
   Session.at(session.confirmed).model(Car, Player.Id.make(player))
 const drift = (session: Session.Running) =>
-  Session.at(session.confirmed).world(Sea)!.rows(Buoy)[0]!.at.x
+  Session.at(session.confirmed).world(Sea)!.rows(Buoy)[0]!.place.x
 /** Where a machine stands: what it has confirmed and what it has predicted. */
 const ticks = ({ session }: { readonly session: Session.Running }): readonly [confirmed: number, predicted: number] => {
   const { confirmed, predicted } = session.progress()

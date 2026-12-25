@@ -2,15 +2,14 @@ import type * as Context from "effect/Context"
 import { type Frame, type Geometry, PhysicsDebug, type Plan, type Transaction } from "../../internal/world.js"
 import type * as Component from "../Component.js"
 import type { Id } from "../Id.js"
-import type * as Query from "../Query.js"
-import { compiled } from "../Query.js"
+import { compiled, type Query } from "../Query.js"
 import type * as Resource from "../Resource.js"
 import { asking, doing } from "./actor.js"
-import { catalog, type Entry, type Kind } from "./catalog.js"
+import { catalog, type Kind, type Running } from "./catalog.js"
 import { checkpoints } from "./checkpoint.js"
 import { count, ranges, snapshots, synchronous } from "./rows.js"
 import { runner } from "./run.js"
-import { isComponent, isRelation, type Kinded, type Ruled } from "./spec.js"
+import { hasRule, isComponent, isKind, type Kinded, type Ruled } from "./spec.js"
 import { codec, Draft, empty, read, related, type Store, table } from "./storage.js"
 import { freeze } from "../../internal/data.js"
 
@@ -22,32 +21,16 @@ export interface Members {
 export type Reader = ReturnType<typeof reading>
 export type Writer = ReturnType<typeof writing>
 
-/** What an entity has of one part of its kind. */
-function held(store: Store, id: Id, { part }: Entry): unknown {
-  if (isRelation(part)) {
-    const targets = related(store, id, part, "forward")
-    return part.kind === "many" ? targets : targets[0]
-  }
-  const data = table(store, part)
-  return data.present[id.index] ? read(data, part, id.index) : undefined
-}
-
-function whole(store: Store, id: Id, { definition, has, can }: Kind): object {
-  return Object.freeze({
-    ...Object.fromEntries([...has, ...can].map(entry => [entry.name, held(store, id, entry)])),
-    ...definition.kind === "Struct" && { state: read(table(store, definition), definition, id.index) },
-    entity: id
-  })
-}
-
-const isDefinition = (value: Query.Query | Kinded): value is Kinded => "kind" in value
-
 /** Look into a world. A finished one is a value that never changes. */
 function reading(draft: () => Draft | { readonly store: Store; readonly here: Draft["here"]; readonly gone: Draft["gone"] }, kinds: ReadonlyMap<unknown, Kind>) {
   const now = () => draft().store
   const asks = asking(draft as () => Draft)
   const listed = (component: Component.Any) => {
     if (!now().tables.has(component)) throw new TypeError(`Nothing in this world has ${component.name}`)
+  }
+  const find = (query: Query | Kinded) => {
+    if (hasRule(query) && isKind(query) && !kinds.has(query)) throw new TypeError(`This scene has no ${query.name}. Add it to entities`)
+    return compiled(query)
   }
   return {
     get size() { return now().roster.size },
@@ -63,24 +46,23 @@ function reading(draft: () => Draft | { readonly store: Store; readonly here: Dr
       if (!resources.has(resource)) throw new TypeError(`No rule of this world reads ${resource.name}`)
       return resources.get(resource)
     },
-    count: (query: Query.Query) => count(ranges(now(), compiled(query))),
-    rows(query: Query.Query | Kinded): readonly object[] {
-      const store = now()
-      if (!isDefinition(query)) return snapshots(store, compiled(query))
-      const kind = kinds.get(query)
-      if (!kind) throw new TypeError(`This scene has no ${query.name}`)
-      return Object.freeze(store.roster.ids.flatMap((id, index) =>
-        id && store.roster.kinds[index] === kind ? [whole(store, id, kind)] : []))
-    }
+    count: (query: Query | Kinded) => count(ranges(now(), find(query))),
+    rows: (query: Query | Kinded): readonly object[] => snapshots(now(), find(query))
   }
 }
 
-function writing(draft: () => Draft, kinds: ReadonlyMap<unknown, Kind>) {
-  const base = reading(draft, kinds)
+function writing(draft: () => Draft, kinds: ReadonlyMap<unknown, Kind>, hears: (tag: string) => boolean) {
+  const base = reading(draft, kinds), does = doing(draft)
   return Object.freeze({
     ...base,
     get size() { return base.size },
-    ...doing(draft),
+    ...does,
+    send(to: Id | Component.Any, message: { readonly _tag: string }): undefined {
+      if (!hears(message._tag)) {
+        throw new TypeError(`No entity of this scene accepts ${message._tag}. Add it to accepts of one that should`)
+      }
+      does.send(to, message)
+    },
     set: (entity: Id, component: Component.Any, value: unknown) => draft().set(entity, component, value),
     setResource: (resource: Resource.Any, value: unknown) => draft().setResource(resource, value)
   })
@@ -90,6 +72,18 @@ const none: ReadonlySet<number> = new Set()
 /** The solver a part or a message comes from, or that a system is. */
 const engineOf = (one: object) => (one as { readonly engine?: string }).engine
 
+/** One step of the plan, with the names of what it touches on its own entity and on the ones it looks for. */
+function stepOf({ name, spec }: Running) {
+  const queries = Object.values(spec.queries)
+  const names = (parts: readonly { readonly name: string }[]) => Object.freeze([...new Set(parts.map(part => part.name))])
+  return Object.freeze({
+    name, phase: spec.phase, every: spec.every,
+    reads: names([...spec.read, ...queries.flatMap(({ read, may, links }) => [...read, ...may, ...links])]),
+    writes: names([...spec.write, ...queries.flatMap(({ write }) => write)]),
+    changes: names([...spec.change, ...queries.flatMap(({ change }) => change)])
+  })
+}
+
 /** Work out the rules of a scene and their order once. Each world that opens has its own rows. */
 export function build({ entities = [], systems = [], version = 1 }: Members) {
   const parts = catalog(entities, systems)
@@ -97,6 +91,7 @@ export function build({ entities = [], systems = [], version = 1 }: Members) {
   const kinds = new Map<unknown, Kind>(parts.kinds.map(kind => [kind.definition, kind]))
   const run = runner(parts, systems)
   const checkpoint = checkpoints(version, parts, run.plan)
+  const steps = Object.freeze(run.plan.map(stepOf))
   const stores = new WeakMap<object, Store>()
 
   function publish(store: Store): Reader {
@@ -125,7 +120,7 @@ export function build({ entities = [], systems = [], version = 1 }: Members) {
       draft.check()
       return draft
     }
-    return { draft, reader: Object.freeze(reading(guarded, kinds)), writer: writing(guarded, kinds) }
+    return { draft, reader: Object.freeze(reading(guarded, kinds)), writer: writing(guarded, kinds, run.hears) }
   }
 
   function begin(previous: unknown): Transaction<Reader, Writer> {
@@ -159,6 +154,7 @@ export function build({ entities = [], systems = [], version = 1 }: Members) {
     wants: {
       actions: [...new Set(rules.flatMap(({ spec }) => Object.values(spec.input)))],
       tells: rules.flatMap(({ name, spec }) => spec.emits.map(message => ({ rule: name, message }))),
+      unheard: rules.flatMap(({ name, spec }) => spec.sends.filter(({ tag }) => !run.hears(tag)).map(message => ({ rule: name, message }))),
       solvers: [
         ...parts.kinds.flatMap(({ name, has, can }) => [...has, ...can].map(({ part }) => ({ holder: name, needs: part }))),
         ...rules.flatMap(({ name, spec }) => spec.accepts.map(message => ({ holder: name, needs: message })))
@@ -202,10 +198,10 @@ export function build({ entities = [], systems = [], version = 1 }: Members) {
         previous: find(Math.min(position - 1, ids.length - 1), -1)?.index,
         next: find(position + 1, 1)?.index,
         resources: Object.fromEntries(resources.map(r => [r.name, store.resources.get(r)])),
-        systems: run.plan.map(({ name, spec }) => ({ name, phase: spec.phase, every: spec.every }))
+        plan: steps
       }
     }
   }
-  return { plan, lookup, open, run, publish }
+  return { plan, steps, lookup, open, run, publish }
 }
 export type Built = ReturnType<typeof build>

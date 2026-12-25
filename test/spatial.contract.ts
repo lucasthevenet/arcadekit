@@ -17,7 +17,7 @@ Mat4.multiply(Mat3.identity, Mat4.identity)
 point.x = 5
 // @ts-expect-error immutable matrices
 Mat4.identity[0] = 3
-const Ship = Entity.make("Ship", { has: { local: Transform2D.Local, parent: Transform2D.Parent } })
+const Ship = Entity.make("Ship", { has: [Transform2D.Local, Transform2D.Parent] })
 const plan = World.make({ entities: [Ship] })
 const view = plan.initial()
 const transforms: Transform2D.Hierarchy = Transform2D.hierarchy(view)
@@ -37,7 +37,7 @@ plan.edit(view, writer => {
   // @ts-expect-error the value must match its component
   writer.set(id, Transform2D.Local, { x: "2" })
 })
-System.make("Scan", { phase: "contacts", queries: { places: Transform2D.query }, step: ({ queries, targets }) => {
+System.make("Scan", { queries: { places: Transform2D.query }, step: ({ queries, targets }) => {
   Transform2D.hierarchy({ rows: queries.places, targets })
   // @ts-expect-error a hierarchy needs to know whom an entity hangs from
   Transform2D.hierarchy({ rows: queries.places })

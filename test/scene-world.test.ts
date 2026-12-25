@@ -6,8 +6,8 @@ import { Behavior, Component, Entity, Field, Input, Message, Player, Query, Reso
 import { Story } from "arcadekit/testing"
 
 const Position = Component.make("Position", { x: Field.f32() })
-const movers = Query.make({ write: { position: Position } })
-const seen = Query.make({ read: { position: Position } })
+const movers = Query.make({ write: [Position] })
+const seen = Query.make({ read: [Position] })
 const Clicks = Resource.make("Clicks", Schema.Int, () => 0)
 
 const Pad = Input.actions("Drive", {
@@ -21,13 +21,13 @@ class Moved extends Message.make("Moved", { far: Schema.Finite }) {}
 class Counted extends Message.make("Counted", { total: Schema.Int }) {}
 
 const Drift = Behavior.make("Drift", {
-  write: { position: Position }, phase: "motion", step: ({ position }) => { position.x += 1 }
+  write: [Position], step: ({ position }) => { position.x += 1 }
 })
-const Mover = Entity.make("Mover", { has: { position: Position, drift: Drift } })
+const Mover = Entity.make("Mover", { has: [Position, Drift] })
 
 /** One entry per roster slot: a system reads each member's own actions. */
 const Push = System.make("Push", {
-  phase: "intent", queries: { movers }, input: { Push: Pad.Push },
+  phase: "decide", queries: { movers }, input: { Push: Pad.Push },
   step: ({ queries, seats }) => {
     const total = seats.reduce((sum, seat) => sum + seat.input.Push, 0)
     queries.movers.forEach(row => { row.position.x += total })
@@ -35,7 +35,7 @@ const Push = System.make("Push", {
 })
 
 const Tally = System.make("Tally", {
-  phase: "cleanup", write: { clicks: Clicks }, emits: [Counted],
+  write: [Clicks], emits: [Counted],
   step: $ => {
     $.clicks += 1
     $.emit(new Counted({ total: $.clicks }))
@@ -136,9 +136,9 @@ describe("the entities of a simulation scene", () => {
   it.effect("saves what JSON cannot hold as it is, in its components and its resources", () => Effect.gen(function*() {
     const Purse = Component.value("Purse", Schema.Struct({ coins: Schema.BigInt, limit: Schema.NullOr(Schema.Number) }))
     const Bank = Resource.make("Bank", Schema.Struct({ coins: Schema.BigInt, rate: Schema.Number }), () => ({ coins: 5n, rate: Infinity }))
-    const Holder = Entity.make("Holder", { has: { purse: Purse } })
+    const Holder = Entity.make("Holder", { has: [Purse] })
     const Pay = System.make("Pay", {
-      write: { bank: Bank }, step: $ => { $.bank = { ...$.bank, coins: $.bank.coins + 1n } }
+      write: [Bank], step: $ => { $.bank = { ...$.bank, coins: $.bank.coins + 1n } }
     })
     const Town = Scene.simulation({ name: "Town", entities: [Holder], systems: [Pay] })
     const TownLogic = Town.logic({

@@ -10,7 +10,9 @@ import type * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
 import type * as Command from "../../commands/Command.js"
 import type * as Entity from "../../ecs/Entity.js"
-import type { Emits, Holding, NameOf as NameOfRule, NamesIn, Needs } from "../../ecs/internal/facts.js"
+import type {
+  Accepts, Emits, Holding, Layout, NameOf as NameOfRule, Needs, Sends, Unwrapped
+} from "../../ecs/internal/facts.js"
 import type * as System from "../../ecs/System.js"
 import type { Builder, View, Writer } from "../../ecs/World.js"
 import type { build } from "../../ecs/internal/build.js"
@@ -1068,6 +1070,9 @@ const declare = <T extends Tier>(tier: T) => (options: Options & { readonly shar
       throw new TypeError(`${rule} emits ${tag}. List it in accepts of ${options.name} to handle it, or in emits to pass it on`)
     }
   }
+  for (const { rule, message: { tag } } of world?.["~arcadekit/World"].wants.unheard ?? []) {
+    throw new TypeError(`${rule} sends ${tag}, and no entity of this scene accepts it. Add it to accepts of one that should`)
+  }
   const compiled: Compiled = Object.freeze({
     options,
     tier,
@@ -1107,18 +1112,25 @@ type Solved<O> = Listed<O, "systems"> extends infer Y ? Y extends { readonly eng
 type Told<O> = Tagged<Accepted<O>> | Tagged<Emitted<O>>
 
 /** The names of all that an entity of this scene can have. */
-type Worn<K> = K extends { readonly name: infer N; readonly has: infer L; readonly can: infer C } ? N | NamesIn<L> | NamesIn<C> : never
+type Worn<K> = K extends { readonly name: infer N; readonly has: infer L extends Layout; readonly can: infer C extends Layout }
+  ? N | NameOfRule<Unwrapped<L[number] | C[number]>> : never
 /** What a system looks for and no entity has. */
 type Absent<O, D> = D extends { readonly "~arcadekit/Asks"?: infer A } ? Exclude<NameOfRule<A>, Worn<Extract<Held<O>, Entity.Any>>> : never
+/** What a rule tells entities and no entity of the scene accepts. */
+type Unheard<O, D> = Exclude<Extract<Holding<D>, Sends>["tag"], Extract<Held<O>, Accepts>["tag"]>
+type Untold<O, D> = Exclude<TagsOf<Holding<D>>, Told<O>>
+type Unsolved<O, D> = Exclude<EngineIn<Holding<D>>, Solved<O>>
 
 /** Why a rule does not fit the scene that lists it, as a type at the entity or system that brings it. */
 type Unfit<O, D> =
-  [Exclude<TagsOf<Holding<D>>, Told<O>>] extends [never]
-    ? [Exclude<EngineIn<Holding<D>>, Solved<O>>] extends [never]
-      ? [Absent<O, D>] extends [never] ? unknown
+  [Untold<O, D>] extends [never]
+    ? [Unsolved<O, D>] extends [never]
+      ? [Absent<O, D>] extends [never]
+        ? [Unheard<O, D>] extends [never] ? unknown
+          : `${NameOfRule<D>} sends ${Unheard<O, D> & string}, and no entity of this scene accepts it. Add it to accepts of one that should`
         : `${NameOfRule<D>} looks for ${Absent<O, D> & string}, which no entity of this scene has`
-      : `${NameOfRule<D>} needs a Physics${Uppercase<Exclude<EngineIn<Holding<D>>, Solved<O>>>} in systems`
-    : `${NameOfRule<D>} emits ${Exclude<TagsOf<Holding<D>>, Told<O>> & string}. List it in accepts of this scene to handle it, or in emits to pass it on`
+      : `${NameOfRule<D>} needs a Physics${Uppercase<Unsolved<O, D>>} in systems`
+    : `${NameOfRule<D>} emits ${Untold<O, D> & string}. List it in accepts of this scene to handle it, or in emits to pass it on`
 type Fits<O> =
   & (O extends { readonly entities: infer D } ? { readonly entities: { readonly [I in keyof D]: Unfit<O, D[I]> } } : unknown)
   & (O extends { readonly systems: infer D } ? { readonly systems: { readonly [I in keyof D]: Unfit<O, D[I]> } } : unknown)

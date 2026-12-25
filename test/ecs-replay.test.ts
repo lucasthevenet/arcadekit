@@ -9,12 +9,12 @@ const you = Player.Id.make("0")
 const Point = Component.make("Point", { x: Field.i32(), y: Field.f64() })
 const Score = Component.value("Score", Schema.NumberFromString)
 const Rounds = Resource.make("Rounds", Schema.NumberFromString, () => 0)
-const All = Query.make({ read: { score: Score, point: Point } })
+const All = Query.make({ read: [Score, Point] })
 const Scatter = Behavior.make("Scatter", {
-  write: { p: Point }, phase: "motion", step: ({ p, random }) => { p.x++; p.y = random() }
+  write: [Point], step: ({ point, random }) => { point.x++; point.y = random() }
 })
-const Round = System.make("Round", { write: { rounds: Rounds }, step: $ => { $.rounds++ } })
-const Scout = Entity.make("Scout", { has: { point: Point, score: Score, scatter: Scatter } })
+const Round = System.make("Round", { write: [Rounds], step: $ => { $.rounds++ } })
+const Scout = Entity.make("Scout", { has: [Point, Score, Scatter] })
 const members = { entities: [Scout], systems: [Round] } as const
 const Scouts = Scene.simulation({ name: "Scouts", ...members })
 const ScoutsLogic = Scouts.logic({
@@ -99,7 +99,7 @@ it.effect("branching from the same state shares no writes, commands or cached qu
   const a = yield* branch(3)
   const b = yield* branch(8)
   assert.equal(base.world(Couriers)!.count(Movers), 0)
-  assert.equal(a.world(Couriers)!.rows(Movers)[0]!.p.x, 3)
-  assert.equal(b.world(Couriers)!.rows(Movers)[0]!.p.x, 8)
+  assert.equal(a.world(Couriers)!.rows(Movers)[0]!.position.x, 3)
+  assert.equal(b.world(Couriers)!.rows(Movers)[0]!.position.x, 8)
   assert.equal((yield* branch(3)).checkpoint(), a.checkpoint())
 }))

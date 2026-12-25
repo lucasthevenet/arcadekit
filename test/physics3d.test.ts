@@ -186,23 +186,23 @@ it.effect("direct edits, angular velocity and linear and torque impulses cross t
     const physics = Physics3D.define(zero)
     const turn = Quat.fromAxisAngle(Vec3.unitZ, Math.PI / 2)
     const Move = Behavior.make("Move", {
-      write: { p: Body.Pose, v: Body.Velocity, i: Body.Impulse }, phase: "motion",
-      step: ({ tick, p, v, i }) => {
+      write: [Body.Pose, Body.Velocity, Body.Impulse],
+      step: ({ tick, pose, velocity, impulse }) => {
         if (tick === 1) {
-          v.z = 1
-          i.z = 2
-          i.angularY = 0.5
+          velocity.z = 1
+          impulse.z = 2
+          impulse.angularY = 0.5
         }
         if (tick === 3) {
-          p.z = 5
-          p.qx = p.qy = 0
-          p.qz = turn.z
-          p.qw = turn.w
-          v.z = v.angularY = 0
+          pose.z = 5
+          pose.qx = pose.qy = 0
+          pose.qz = turn.z
+          pose.qw = turn.w
+          velocity.z = velocity.angularY = 0
         }
       }
     })
-    const Mover = Entity.make("Mover", { has: { ...Body.parts(), move: Move } })
+    const Mover = Entity.make("Mover", { has: [...Body.parts(), Move] })
     const Studio = Scene.simulation({ name: "Studio", entities: [Mover], systems: [physics] })
     const StudioLogic = Studio.logic({
       init({ world }) {
@@ -232,7 +232,7 @@ it.effect("3D body changes and recycled entity slots end old contacts before sta
     const ball = at3(Body.dynamic({ shape: Shape.sphere(0.3) }), Vec3.zero)
     const seen: [number, string, number][] = []
     const Read = System.make("Read", {
-      phase: "contacts", read: { frame: physics.frame },
+      read: [physics.frame],
       step: ({ frame, tick }) => { for (const e of frame.contacts) seen.push([tick, e.phase, e.b.generation]) }
     })
     const Studio = Scene.simulation({ name: "Studio", entities: [Block3], systems: [Read, physics] })
@@ -271,15 +271,15 @@ it.effect("bad rotations, illegal impulses and a later system failure leave the 
       Fail: Input.button([Input.key("KeyF")])
     })
     const Edit = System.make("Edit", {
-      phase: "intent", input: { Spin: Keys.Spin, Broken: Keys.Broken },
-      queries: { bodies: { write: { p: Body.Pose, i: Body.Impulse } } },
-      step: ({ input, queries }) => queries.bodies.forEach(({ p, i }) => {
-        if (input.Spin) i.angularZ = 1
-        if (input.Broken) p.qw = 0
+      phase: "decide", input: { Spin: Keys.Spin, Broken: Keys.Broken },
+      queries: { bodies: { write: [Body.Pose, Body.Impulse] } },
+      step: ({ input, queries }) => queries.bodies.forEach(({ pose, impulse }) => {
+        if (input.Spin) impulse.angularZ = 1
+        if (input.Broken) pose.qw = 0
       })
     })
     const Fail = System.make("Fail", {
-      phase: "cleanup", input: { Fail: Keys.Fail }, step: ({ input }) => { if (input.Fail) throw new Error("After physics") }
+      input: { Fail: Keys.Fail }, step: ({ input }) => { if (input.Fail) throw new Error("After physics") }
     })
     const Studio = Scene.simulation({ name: "Studio", entities: [Block3], systems: [Edit, physics, Fail] })
     const StudioLogic = Studio.logic({

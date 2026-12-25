@@ -20,7 +20,7 @@ class Spawned extends Message.make("Spawned", { n: Schema.Int }) {}
 
 /** Pushed by everybody at once, whoever that is in this tick. */
 const Drift = System.make("Drift", {
-  phase: "motion", queries: { movers: { write: { position: Position } } }, input: { Push: Pad.Push },
+  phase: "act", queries: { movers: { write: [Position] } }, input: { Push: Pad.Push },
   step: ({ queries, seats }) => {
     const total = seats.reduce((sum, seat) => sum + seat.input.Push, 0)
     queries.movers.forEach(row => { row.position.x += total })
@@ -28,32 +28,34 @@ const Drift = System.make("Drift", {
 })
 
 class Worn extends Message.make("Worn", { n: Schema.Int }) {}
-class Wear extends Message.make("Wear") {}
 /** Everything a rule can hold besides fields: a timer, its own state, random numbers, a part that comes and goes. */
 const Aging = Behavior.make("Aging", {
-  state: { age: Field.u8(0), luck: Field.f64(0) }, accepts: [Wear], emits: [Worn], spawns: [],
-  init: ({ after, random }) => after("wear", 1 + Math.floor(random() * 5), new Wear()),
+  state: { age: Field.u8(0), luck: Field.f64(0), wear: Field.timer(1) }, emits: [Worn], spawns: [],
+  init: ({ state, random }) => { state.wear = 1 + Math.floor(random() * 5) },
   on: {
-    Wear: ({ state, after, attach, has, detach, random, despawn, emit, entity }) => {
+    wear: ({ state, attach, has, detach, random, despawn, emit, entity }) => {
       state.age++
       state.luck = random()
       if (has(Slow)) detach(Slow)
       else attach(Slow)
-      if (state.age < 4) return after("wear", 1 + Math.floor(random() * 5), new Wear())
+      if (state.age < 4) {
+        state.wear = 1 + Math.floor(random() * 5)
+        return
+      }
       emit(new Worn({ n: entity.index }))
       despawn()
     }
   }
 })
-const Slow = Behavior.make("Slow", { write: { position: Position }, step: ({ position }) => { position.x /= 2 } })
+const Slow = Behavior.make("Slow", { change: [Position], step: ({ position }) => { position.x /= 2 } })
 /** Moves for its own player, and jumps on a press. */
 const Walk = Behavior.make("Walk", {
-  write: { position: Position }, input: Pad, phase: "intent",
+  write: [Position], input: Pad, phase: "decide",
   on: { Spawn: ({ position }, { n }) => { position.x += n } },
   step: ({ position, input }) => { position.x += input.Push }
 })
-const Mover = Entity.make("Mover", { has: { position: Position, aging: Aging }, can: { slow: Slow } })
-const Walker = Entity.make("Walker", { has: { position: Position, walk: Walk } })
+const Mover = Entity.make("Mover", { has: [Position, Aging], can: [Slow] })
+const Walker = Entity.make("Walker", { has: [Position, Walk] })
 
 const Patch = Scene.simulation({
   name: "Patch",
@@ -66,7 +68,7 @@ const Patch = Scene.simulation({
 const PatchLogic = Patch.logic({
   init: ({ world }) => {
     world.spawn(Mover, { position: { x: 0 } })
-    for (const player of ["0", "1", "2"]) world.spawn(Walker, { player: Player.Id.make(player), position: { x: 0 } })
+    for (const player of ["0", "1", "2"]) world.spawn(Walker, { owner: Player.Id.make(player), position: { x: 0 } })
     return { spawned: 0, roll: 0 }
   },
   on: {

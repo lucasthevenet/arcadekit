@@ -1,4 +1,6 @@
 import * as Schema from "effect/Schema"
+import type { Choosing, Value } from "../../ecs/Component.js"
+import { callable } from "../../ecs/internal/part.js"
 import { freeze } from "../../internal/data.js"
 
 const scalar = Schema.Finite.check(Schema.makeFilter(n => Number.isFinite(Math.fround(n))))
@@ -36,7 +38,8 @@ export function validate(gravity: readonly number[], substeps: number) {
   }
 }
 
-/** Mark a component as one that only a solver of this kind can do anything with. */
-export function solved<C extends object, const E extends string>(component: C, engine: E): C & { readonly engine: E } {
-  return Object.freeze({ ...component, engine })
+/** A component that only a solver of one kind can do anything with. */
+export function solved<const N extends string, S extends Schema.Codec<any, any>, const E extends string>(name: N, schema: S, engine: E) {
+  return Object.freeze(Object.assign(callable({ kind: "Value", name, schema }), { engine })) as unknown as
+    Value<N, S> & Choosing<S> & { readonly engine: E }
 }

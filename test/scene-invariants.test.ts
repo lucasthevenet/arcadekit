@@ -153,7 +153,7 @@ describe("scene invariants", () => {
 
   it.effect("judges the world, which no other scene can see", () => Effect.gen(function*() {
     const Position = Component.make("Position", { x: Field.i32() })
-    const Van = Entity.make("Van", { has: { position: Position }, step: ({ position }) => { position.x += 1 } })
+    const Van = Entity.make("Van", { has: [Position], step: ({ position }) => { position.x += 1 } })
     const Road = Scene.simulation({
       name: "Road", entities: [Van],
       invariants: { BeforeTheLine: ({ world }) => world.rows(Van).every(row => row.position.x < 3) }

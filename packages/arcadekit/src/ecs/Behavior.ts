@@ -1,43 +1,53 @@
 import type * as Input from "../input/actions.js"
 import type * as Component from "./Component.js"
-import { stored } from "./Component.js"
 import type {
-  Announced, Asked, Asking, Being, ComponentNames, Doing, Earlier, Facts, Finding, Free, Handling, Hearing, Holding, Known,
-  Later, Messages, Moment, Nothing, PartNames, Phase, Queries, Readable, Reads, Ruled, Ruling, Spawned, State, Told, Timing, Writable,
-  Writes
+  Acting, Announced, Asked, Asking, Being, ComponentNames, Distinct, Doing, Earlier, Facts, Finding, Handling, Hearing, Holding, Known,
+  Later, Messages, Moment, NameOf, Nothing, PartNames, Phase, Queries, Readable, Reads, Ruled, Ruling, Sent, Spawned, State, Told,
+  Writable, Writes
 } from "./internal/facts.js"
-import type * as Query from "./Query.js"
+import { type Free, named } from "./internal/names.js"
+import { stored } from "./internal/part.js"
 import { ruled } from "./internal/rule.js"
+import type * as Query from "./Query.js"
 
 /** A component with a rule. Whatever takes a component takes a behavior, and reads its `state`. */
-export type Behavior<N extends string = string, F extends Component.Fields = Component.Fields, I extends Facts = Facts> =
-  & (keyof F extends never ? Component.Tag<N> : Component.Struct<N, F>)
+export type Behavior<N extends string, F extends Component.Fields, I extends Facts> =
+  & (keyof F extends never ? Component.Tag<N> : Component.Struct<N, F> & Component.Starting<F>)
   & Ruled<I>
+  & {
+    /** The same behavior under another name and with a state of its own, so that an entity can have both. */
+    readonly as: <const M extends string>(name: Free<M>) => Behavior<M, F, I>
+  }
 export type Any = Component.Any & Ruled
 
-/** `$` in a behavior: the entity it runs for, under the names the behavior gave its parts. */
-export type Context<F, R, W, C, Q, A, E, S, I> =
-  & Being & Doing<S, E> & Moment & Asking
-  & Reads<R> & Writes<W> & Writes<C> & State<F> & Hearing<I> & Finding<Q> & Timing<A>
+/** `$` in a behavior: the entity it runs for, with each part under its name. */
+export type Context<
+  F, R extends Readable, W extends Readable, Q, I, S extends readonly unknown[], E extends Messages, T extends Messages
+> = & Being & Doing<S, E, T> & Moment & Asking & Reads<R[number]> & Writes<W[number]> & State<F> & Hearing<I> & Finding<Q>
 
-type Options =
-  | "state" | "read" | "write" | "change" | "without" | "queries" | "input" | "accepts" | "emits" | "spawns" | "phase"
-  | "after" | "before" | "every" | "init" | "on" | "step" | "chunk"
+/** What a rule can do before anybody can hear it. */
+export type Beginning<$> = Omit<$, "send" | "emit" | "input">
 
 /** A packed run of entities. `$` has columns instead of values, and `length` says how many. */
-export type Packed<F, R, W, C> =
-  & Query.Chunk<{ readonly read: R; readonly write: W & C }> & Moment
-  & (keyof F extends never ? unknown : {
-    readonly state: Query.Columns<{ readonly state: Component.Struct<string, Extract<F, Component.Fields>> }, false>["state"]
-  })
+export type Packed<F, R extends Readable, W extends Readable> =
+  & Query.Chunk<{ readonly read: R; readonly write: W }> & Moment
+  & (keyof F extends never ? unknown : { readonly state: Query.Packed<F, false> })
+
+type Options =
+  | "state" | "read" | "write" | "change" | "suspends" | "queries" | "input" | "accepts" | "emits" | "sends" | "spawns"
+  | "phase" | "after" | "before" | "every" | "init" | "on" | "step" | "chunk"
 
 /**
  * Declare what an entity does, once for every kind of entity that does it. It is to an entity what a logic is to a scene:
  * `init` runs when it begins, `on` handles what happens, and `step` runs every tick.
  *
- * `state` is its own. `read`, `write` and `change` name the parts its entity must have, and `$` has them under those
- * names. `write` decides a value, and `change` adjusts what another rule wrote. The rule is on every entity that lists
- * the behavior in `has`, so an entity cannot have the state without the rule, and it does not compile without the parts.
+ * `state` is its own. `read`, `write` and `change` list the parts its entity must have. `$` has each one by its name with
+ * a small first letter. `write` decides a value, and `change` adjusts what another rule wrote. The rule is on every entity
+ * that lists the behavior in `has`, so an entity cannot have the state without the rule, and it does not compile without
+ * the parts.
+ *
+ * Whoever uses the behavior can give it other values to start from, as in `Spin({ rate: 3 })`. `Spin.as("Wobble")` is the
+ * same rule once more, with a name and a state of its own.
  *
  * Handlers set fields in place and return nothing. If one throws, the tick before it stands.
  *
@@ -49,14 +59,19 @@ export type Packed<F, R, W, C> =
  *
  * const Spin = Behavior.make("Spin", {
  *   state: { rate: Field.f32(1) },
- *   write: { heading: Heading },
+ *   write: [Heading],
  *   step: ({ state, heading, dt }) => { heading.angle += state.rate * dt }
  * })
  *
- * const Coin = Entity.make("Coin", { has: { heading: Heading, spin: Spin.with({ rate: 3 }) } })
+ * const Coin = Entity.make("Coin", { has: [Heading, Spin({ rate: 3 })] })
  *
  * const Purse = Scene.simulation({ name: "Purse", entities: [Coin] })
- * export const PurseLogic = Purse.logic({ init: $ => { $.world.spawn(Coin) } })
+ * export const PurseLogic = Purse.logic({
+ *   init: $ => {
+ *     $.world.spawn(Coin)
+ *     $.world.spawn(Coin, { spin: { rate: 6 } })
+ *   }
+ * })
  * ```
  *
  * @category Constructors
@@ -66,56 +81,61 @@ export function make<
   const N extends string,
   const K extends string,
   const F extends Component.Fields = {},
-  const R extends Readable = {},
-  const W extends Writable = {},
-  const C extends Writable = {},
-  const X extends readonly Component.Any[] = readonly [],
+  const R extends Readable = readonly [],
+  const W extends Writable = readonly [],
+  const C extends Writable = readonly [],
+  const X extends readonly Acting[] = readonly [],
   const Q extends Queries = {},
   const I extends Input.Group = {},
   const A extends Messages = readonly [],
   const E extends Messages = readonly [],
-  const S extends readonly (Component.Any & Ruled)[] = readonly [],
-  const P extends Phase = "gameplay",
+  const T extends Messages = readonly [],
+  const S extends readonly Acting[] = readonly [],
+  const P extends Phase = "act",
   const After extends readonly Ruled[] = readonly [],
   const Before extends readonly Ruled[] = readonly []
 >(
-  name: N,
+  name: Free<N>,
   options:
     & { readonly [_ in K]: unknown }
     & Known<NoInfer<K>, Options>
-    & Ruling<R, W, Q, E, S, P, Before, After>
+    & Ruling<Q, E, T, S, P, Before, After>
     & {
       /** What only this behavior holds, for each entity on its own. */
       readonly state?: F
+      /** Parts and resources it looks at. */
+      readonly read?: Distinct<R, R[number] | W[number] | C[number], W[number] | C[number]>
+      /** Parts and resources whose values it decides. */
+      readonly write?: Distinct<W, R[number] | W[number] | C[number], C[number]>
       /** Parts another rule writes in this phase and this one adjusts afterwards. */
-      readonly change?: C & Free<C>
-      /** The behavior sleeps while its entity has one of these. Its timers wait. */
-      readonly without?: X
+      readonly change?: Distinct<C, R[number] | W[number] | C[number]>
+      /** What sleeps while an entity has this behavior: its steps, its handlers and its timers. */
+      readonly suspends?: X
       /** What this behavior hears of the player its entity belongs to. */
       readonly input?: I
-      /** What an entity, the scene or its own timers may tell it. `on` handles every one of them. */
+      /** What an entity or the scene may tell it. `on` handles every one of them. */
       readonly accepts?: A
       /** Runs once, when the entity is spawned or the behavior attached. */
-      readonly init?: ($: NoInfer<Omit<Context<F, R, W, C, Q, A, E, S, I>, "send" | "emit" | "input">>) => Nothing
+      readonly init?: ($: NoInfer<Beginning<Context<F, R, readonly [...W, ...C], Q, I, S, E, T>>>) => Nothing
       /** Runs once per tick, after everything in `on`. */
-      readonly step?: ($: NoInfer<Context<F, R, W, C, Q, A, E, S, I>>) => Nothing
+      readonly step?: ($: NoInfer<Context<F, R, readonly [...W, ...C], Q, I, S, E, T>>) => Nothing
       /** In place of `step`, for thousands of entities: whole columns at a time. */
-      readonly chunk?: ($: NoInfer<Packed<F, R, W, C>>) => Nothing
+      readonly chunk?: ($: NoInfer<Packed<F, R, readonly [...W, ...C]>>) => Nothing
     }
-    & Handling<NoInfer<Context<F, R, W, C, Q, A, E, S, I>>, NoInfer<A>, NoInfer<I>>
+    & Handling<NoInfer<Context<F, R, readonly [...W, ...C], Q, I, S, E, T>>, NoInfer<F>, NoInfer<A>, NoInfer<I>>
 ): Behavior<N, F, {
-  readonly needs: PartNames<R> | PartNames<W> | PartNames<C>
+  readonly needs: PartNames<R[number] | W[number] | C[number]>
   readonly phase: P
   readonly steps: Extract<K, "step" | "chunk"> extends never ? false : true
-  readonly writes: ComponentNames<W>
-  readonly changes: ComponentNames<C>
+  readonly writes: ComponentNames<W[number]>
+  readonly changes: ComponentNames<C[number]>
   readonly after: Earlier<After>
   readonly before: Later<Before>
+  readonly suspends: NameOf<X[number]>
   readonly hears: keyof I extends never ? false : true
-  readonly holds:
-    | Holding<R[keyof R]> | Holding<W[keyof W]> | Holding<C[keyof C]> | X[number] | Asked<Q> | Spawned<S>
-    | Announced<E> | Told<A>
+  readonly holds: Holding<R[number] | W[number] | C[number]> | Asked<Q> | Spawned<S> | Announced<E> | Sent<T> | Told<A>
 }> {
   const { state = {}, ...rest } = options as { readonly state?: Component.Fields }
-  return Object.freeze(ruled(stored(name, state), "behavior", rest)) as never
+  const made = ruled(stored(named(name, "A behavior"), state), "behavior", rest)
+  return Object.freeze(Object.assign(made, { as: (other: string) => make(other as "Other", options as never) })) as never
 }

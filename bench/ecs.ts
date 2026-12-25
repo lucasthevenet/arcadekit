@@ -12,50 +12,50 @@ import { Behavior, Component, Entity, Field, Query, Scene, Session, System } fro
 
 const Position = Component.make("Position", { x: Field.i32(), y: Field.i32() })
 const Velocity = Component.make("Velocity", { x: Field.i32(), y: Field.i32() })
-const Frozen = Component.make("Frozen")
 
 /** One entity at a time. */
 const Drift = Behavior.make("Drift", {
-  write: { p: Position }, read: { v: Velocity }, without: [Frozen], phase: "motion",
-  step: ({ p, v }) => {
-    p.x += v.x
-    p.y += v.y
+  write: [Position], read: [Velocity],
+  step: ({ position, velocity }) => {
+    position.x += velocity.x
+    position.y += velocity.y
   }
 })
 /** Whole columns at a time. */
 const Bulk = Behavior.make("Bulk", {
-  write: { p: Position }, read: { v: Velocity }, without: [Frozen], phase: "motion",
-  chunk: ({ p, v, length }) => {
+  write: [Position], read: [Velocity],
+  chunk: ({ position, velocity, length }) => {
     for (let i = 0; i < length; i++) {
-      p.x[i] = p.x[i]! + v.x[i]!
-      p.y[i] = p.y[i]! + v.y[i]!
+      position.x[i] = position.x[i]! + velocity.x[i]!
+      position.y[i] = position.y[i]! + velocity.y[i]!
     }
   }
 })
-const Movers = Query.make({ read: { v: Velocity }, write: { p: Position }, without: [Frozen] })
+const Frozen = Behavior.make("Frozen", { suspends: [Drift, Bulk] })
+const Movers = Query.make({ read: [Velocity], write: [Position], without: [Frozen] })
 /** The same rule over a collection. */
 const Sweep = System.make("Sweep", {
-  queries: { movers: Movers }, phase: "motion",
-  step: ({ queries }) => queries.movers.forEach(({ p, v }) => {
-    p.x += v.x
-    p.y += v.y
+  queries: { movers: Movers }, phase: "act",
+  step: ({ queries }) => queries.movers.forEach(({ position, velocity }) => {
+    position.x += velocity.x
+    position.y += velocity.y
   })
 })
 
 const at = (i: number) => ({ p: { x: i % 101, y: i % 113 }, v: { x: i % 11 - 5, y: i % 13 - 6 } })
-const seen = Query.make({ read: { p: Position } })
+const seen = Query.make({ read: [Position] })
 
 interface Path {
   readonly name: string
   /** Its positions stay where they were. */
   readonly still?: boolean
   readonly tick: () => void
-  readonly rows: () => readonly { readonly p: { readonly x: number; readonly y: number } }[]
+  readonly rows: () => readonly { readonly position: { readonly x: number; readonly y: number } }[]
 }
 
-const parts = { p: Position, v: Velocity }
-const Drifter = Entity.make("Drifter", { has: { ...parts, drift: Drift } })
-const Bulky = Entity.make("Bulky", { has: { ...parts, bulk: Bulk } })
+const parts = [Position, Velocity]
+const Drifter = Entity.make("Drifter", { has: [...parts, Drift] })
+const Bulky = Entity.make("Bulky", { has: [...parts, Bulk] })
 const Swept = Entity.make("Swept", { has: parts })
 
 function drift(count: number): Path {
@@ -86,21 +86,21 @@ function sweep(count: number): Path {
  */
 const kinds = ["i32", "f32", "f64", "i16"] as const
 function crowd(count: number): Path {
-  const has: Record<string, Entity.Any | Component.Any> = { p: Position }
+  const has: Component.Any[] = [Position]
   for (let n = 0; n < 8; n++) {
     const field = Field[kinds[n % 4]!]
+    const to = `a${n}`, from = `b${n}`
     const a = Component.make(`A${n}`, { x: field(0), y: field(0) }), b = Component.make(`B${n}`, { x: field(1), y: field(-1) })
-    has[`a${n}`] = a
-    has[`b${n}`] = b
-    has[`r${n}`] = Behavior.make(`R${n}`, {
-      write: { a }, read: { b },
-      step: ({ a, b }) => {
-        a.x += b.x
-        a.y += b.y
+    has.push(a, b, Behavior.make(`R${n}`, {
+      write: [a], read: [b],
+      step: $ => {
+        const { [to]: a, [from]: b } = $ as unknown as Readonly<Record<string, { x: number; y: number }>>
+        a!.x += b!.x
+        a!.y += b!.y
       }
-    })
+    }))
   }
-  const Thing = Entity.make("Thing", { has } as { has: { p: typeof Position } })
+  const Thing = Entity.make("Thing", { has } as unknown as { has: [typeof Position] })
   const Crowded = Scene.simulation({ name: "Crowded", entities: [Thing] })
   const session = Effect.runSync(Session.run(Session.local(Crowded.logic({
     init: ({ world }) => { for (let i = 0; i < count; i++) world.spawn(Thing, { p: at(i).p }) }
@@ -194,9 +194,9 @@ for (const count of [10_000, 100_000]) {
     for (const { rows, still } of running) {
       const all = rows(), moved = still ? 0 : warm + ticks
       assert.equal(all.length, count)
-      all.forEach(({ p }, i) => {
-        assert.equal(p.x, i % 101 + moved * (i % 11 - 5))
-        assert.equal(p.y, i % 113 + moved * (i % 13 - 6))
+      all.forEach(({ position }, i) => {
+        assert.equal(position.x, i % 101 + moved * (i % 11 - 5))
+        assert.equal(position.y, i % 113 + moved * (i % 13 - 6))
       })
     }
     console.table(running.toSorted((a, b) => a.name < b.name ? 1 : -1).map(({ name, times }) =>

@@ -194,7 +194,7 @@ it.effect("a scene can branch and resume an in-flight search stored as a resourc
   const route = Resource.make("Route", Nav.searchSchema, () => Nav.start(map, Vec2.zero, p(0, 2)))
   const Patrol = Scene.simulation({
     name: "Patrol",
-    systems: [System.make("Search", { write: { route }, step: $ => { $.route = Nav.advance($.route, 2) } })]
+    systems: [System.make("Search", { write: [route], step: $ => { $.route = Nav.advance($.route, 2) } })]
   })
   const PatrolLogic = Patrol.logic({})
   const live = yield* Story.simulate(PatrolLogic)

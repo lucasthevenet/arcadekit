@@ -14,13 +14,13 @@ export const Yard = Input.actions("Yard", {
 })
 
 export const Fly = Behavior.make("Fly", {
-  read: { velocity: Velocity }, write: { at: Position }, phase: "motion",
-  step: ({ at, velocity }) => { at.x += velocity.x }
+  read: [Velocity], write: [Position],
+  step: ({ position, velocity }) => { position.x += velocity.x }
 })
 
 /** Clears what `Splat` wore down, in a later phase. */
 export const Collapse = Behavior.make("Collapse", {
-  read: { strength: Strength }, phase: "cleanup", emits: [Toppled],
+  read: [Strength], phase: "resolve", emits: [Toppled],
   step: ({ strength, despawn, emit, tick }) => {
     if (strength.left > 0) return
     despawn()
@@ -28,19 +28,19 @@ export const Collapse = Behavior.make("Collapse", {
   }
 })
 
-export const Snowball = Entity.make("Snowball", { has: { at: Position, velocity: Velocity, fly: Fly } })
-export const Wall = Entity.make("Wall", { has: { at: Position, strength: Strength, collapse: Collapse } })
+export const Snowball = Entity.make("Snowball", { has: [Position, Velocity, Fly] })
+export const Wall = Entity.make("Wall", { has: [Position, Strength, Collapse] })
 
-export const Balls = Query.make({ read: { at: Position }, with: [Velocity] })
-export const Walls = Query.make({ read: { at: Position }, write: { strength: Strength } })
+export const Balls = Query.make({ read: [Position], with: [Velocity] })
+export const Walls = Query.make({ read: [Position], write: [Strength] })
 
 /** Each ball finds the walls as the ball before it left them. */
 export const Splat = System.make("Splat", {
-  phase: "contacts", queries: { balls: Balls, walls: Walls },
+  queries: { balls: Balls, walls: Walls },
   step: ({ queries, despawn }) => queries.balls.forEach(ball => {
-    let spent = ball.at.x < 0 || ball.at.x > width
+    let spent = ball.position.x < 0 || ball.position.x > width
     queries.walls.forEach(wall => {
-      if (spent || wall.strength.left === 0 || wall.at.x !== ball.at.x) return
+      if (spent || wall.strength.left === 0 || wall.position.x !== ball.position.x) return
       wall.strength.left--
       spent = true
     })
@@ -58,13 +58,13 @@ export const Snowballs = Scene.simulation({
 
 export const SnowballsLogic = Snowballs.logic({
   init({ world }) {
-    world.spawn(Wall, { at: { x: width / 2 }, strength: { left: 2 } })
+    world.spawn(Wall, { position: { x: width / 2 }, strength: { left: 2 } })
   },
   on: {
     Toss: ($, { from }) => $.write(world => {
       world.spawn(Snowball, from === "left"
-        ? { at: { x: 0 }, velocity: { x: 3 } }
-        : { at: { x: width }, velocity: { x: -3 } })
+        ? { position: { x: 0 }, velocity: { x: 3 } }
+        : { position: { x: width }, velocity: { x: -3 } })
     })
   }
 })

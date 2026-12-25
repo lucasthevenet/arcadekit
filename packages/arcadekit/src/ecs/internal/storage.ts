@@ -11,13 +11,6 @@ import { type Entry, type Kind, Owner } from "./catalog.js"
 import { emptyGraph, graph, link, Links, neighbors, unlink, type Graphs } from "./links.js"
 import { isRelation, type Kinded } from "./spec.js"
 
-/** A message a rule sends its own entity later. */
-export interface Timer {
-  readonly key: string
-  readonly due: number
-  readonly message: { readonly _tag: string }
-}
-
 /** A field that is not a number is kept in an ordinary array, beside the packed columns. */
 export type Cells = Column | unknown[]
 
@@ -25,8 +18,8 @@ export interface Table {
   readonly present: Uint8Array
   readonly columns: Record<string, Cells>
   readonly values: Map<number, unknown>
-  /** The timers of a rule, by the entity it set them for. Each list is in key order. */
-  readonly timers: Map<number, readonly Timer[]>
+  /** The timers that ended in this tick and were not told yet, by field. Setting one again takes it out. */
+  due?: ReadonlyMap<string, Set<number>> | undefined
 }
 
 export interface Roster {
@@ -75,7 +68,7 @@ export function checkKeys(value: unknown, names: readonly string[]): asserts val
 
 const limits = {
   i8: [-0x80, 0x7f], u8: [0, 0xff], i16: [-0x8000, 0x7fff], u16: [0, 0xffff], i32: [-0x80000000, 0x7fffffff],
-  u32: [0, 0xffffffff]
+  u32: [0, 0xffffffff], timer: [0, 0xffffffff]
 } as const
 
 /** A number as its column keeps it. What does not fit is an error, and not another number. */
@@ -87,6 +80,7 @@ export function numeric(kind: Exclude<FieldKind, "bool" | "value">, value: unkno
     if (!Number.isFinite(rounded)) throw new RangeError("Value exceeds f32")
     return rounded
   }
+  if (kind === "timer" && !Number.isInteger(value)) throw new RangeError(`A timer counts whole ticks, not ${value}`)
   const [lower, upper] = limits[kind]
   if (!Number.isInteger(value) || value < lower || value > upper) throw new RangeError(`${value} is no ${kind}`)
   return value
@@ -152,7 +146,7 @@ export function allocate(component: Component.Any, length: number): Table {
       columns[name] = kind === "value" ? new Array<unknown>(length).fill(undefined) : new (arrayOf(kind))(length)
     }
   }
-  return { present: new Uint8Array(length), columns, values: new Map(), timers: new Map() }
+  return { present: new Uint8Array(length), columns, values: new Map() }
 }
 
 export function empty(components: readonly Component.Any[], relations: readonly Relation.Any[]): Store {
@@ -188,7 +182,7 @@ export function put(data: Table, component: Component.Any, index: number, cells:
 function clear(data: Table, component: Component.Any, index: number) {
   data.present[index] = 0
   data.values.delete(index)
-  data.timers.delete(index)
+  for (const due of data.due?.values() ?? []) due.delete(index)
   if (component.kind !== "Struct") return
   for (const column of Object.values(data.columns)) if (Array.isArray(column)) column[index] = undefined
 }
@@ -204,6 +198,12 @@ export function related(store: Store, id: Id, relation: Relation.Any, direction:
   const index = graph(store.graphs, relation)[direction]
   if (!alive(store, id)) return []
   return Object.freeze(neighbors(index, id.index).map(i => store.roster.ids[i]!))
+}
+
+/** What an entity holds of a relation: the one it points at, or all of them. */
+export function pointed(store: Store, id: Id, relation: Relation.Any): readonly Id[] | Id | undefined {
+  const ids = related(store, id, relation, "forward")
+  return relation.kind === "many" ? ids : ids[0]
 }
 
 type Change =
@@ -274,7 +274,7 @@ export class Draft {
       else (copy as Column).set(column)
     }
     for (const [index, value] of prior.values) next.values.set(index, value)
-    for (const [index, timers] of prior.timers) next.timers.set(index, timers)
+    if (prior.due) next.due = prior.due
     this.store.tables.set(component, next)
     this.owned.add(component)
     return next
@@ -302,13 +302,16 @@ export class Draft {
   set(id: Id, component: Component.Any, value: unknown): undefined {
     this.check()
     if (!holds(this.store, id, component)) throw new Error(`Entity ${id.index} has no ${component.name}`)
-    put(this.write(component), component, id.index, cellsOf(component, value, read(table(this.store, component), component, id.index)))
+    const cells = cellsOf(component, value, read(table(this.store, component), component, id.index))
+    const data = this.write(component)
+    put(data, component, id.index, cells)
+    if (component.kind === "Struct") for (const name of Object.keys(value as object)) data.due?.get(name)?.delete(id.index)
   }
 
   spawn(definition: Kinded, props: unknown): Id {
     this.check()
     const kind = this.kinds.get(definition)
-    if (!kind) throw new TypeError(`This scene has no ${definition.name}. Add it to entities, or to spawns of the rule`)
+    if (!kind) throw new TypeError(`This scene has no ${definition.name}. Add it to entities`)
     const given = { ...props as Readonly<Record<string, unknown>> }
     const take = (name: string) => {
       const value = given[name]
@@ -332,9 +335,9 @@ export class Draft {
       if (value !== undefined) add(entry, value)
     }
     if (kind.hears) {
-      const player = take("player")
-      if (player === undefined) throw new TypeError(`${definition.name} hears a player. Spawn it with player, which may be "anyone"`)
-      rows.push([Owner, cellsOf(Owner, player)])
+      const owner = take("owner")
+      if (owner === undefined) throw new TypeError(`${definition.name} hears a player. Spawn it with owner, which may be "anyone"`)
+      rows.push([Owner, cellsOf(Owner, owner)])
     }
     const [unknown] = Object.keys(given)
     if (unknown !== undefined) throw new TypeError(`${definition.name} has no part ${unknown}`)
@@ -370,13 +373,6 @@ export class Draft {
     this.check()
     graph(this.store.graphs, relation)
     this.changes.push({ kind, id, relation, target })
-  }
-
-  timers(holder: Component.Any, index: number, change: (timers: readonly Timer[]) => readonly Timer[]) {
-    const data = this.write(holder)
-    const next = change(data.timers.get(index) ?? [])
-    if (next.length === 0) data.timers.delete(index)
-    else data.timers.set(index, next)
   }
 
   /**

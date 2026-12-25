@@ -19,7 +19,7 @@ export type Reparent<C extends Component.Struct, P extends Parent> = (
   writer: Writer<C, P>, child: Id, parent: Id | undefined, options?: { readonly keepWorld?: boolean }
 ) => undefined
 
-export type Locals<C extends Component.Struct> = { readonly read: { readonly local: C } }
+export type Locals<C extends Component.Struct> = { readonly read: readonly [C] }
 export type Source<C extends Component.Struct, P extends Parent> = Pick<Reader<C, P>, "targets"> & {
   readonly rows: ((query: Locals<C>) => readonly Query.Snapshot<Locals<C>>[]) | Pick<Query.Rows<Locals<C>>, "forEach">
 }
@@ -40,7 +40,7 @@ export function transforms<C extends Component.Struct, P extends Parent, M exten
     readonly transform: (box: B, m: M) => B
   }
 ) {
-  const query = Query.make({ read: { local: Local } })
+  const query: Locals<C> = Query.make({ read: [Local] as const } as never)
   const missing = (entity: Id) => new TypeError(`Missing ${Local.name} for entity ${entity.index}:${entity.generation}`)
 
   function read(view: Reader<C, P>, entity: Id) {
@@ -89,7 +89,9 @@ export function transforms<C extends Component.Struct, P extends Parent, M exten
       matrix?: M
     }
     const nodes = new Map<number, Node>()
-    const collect = ({ entity, local }: Query.Snapshot<Locals<C>>): undefined => {
+    const collect = (row: Query.Snapshot<Locals<C>>): undefined => {
+      // The name of `C` ends in `Local` for both dimensions, which its type does not say here.
+      const { entity, local } = row as { readonly entity: Id } as { readonly entity: Id; readonly local: Component.Data<C> }
       nodes.set(entity.index, { entity, local: ops.matrix(local), parent: source.targets(entity, Parent)[0] })
     }
     if (typeof source.rows === "function") source.rows(query).forEach(collect)

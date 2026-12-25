@@ -10,7 +10,7 @@ import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 
 const Push = Behavior.make("Push", {
-  write: { impulse: Body.Impulse }, phase: "intent",
+  write: [Body.Impulse], phase: "decide",
   step: ({ entity, impulse, tick }) => {
     if (tick % 15 !== 0 || entity.index !== 1 + (tick / 15) % 16) return
     impulse.x = 0.01
@@ -20,10 +20,10 @@ const Push = Behavior.make("Push", {
 
 const Floor = Entity.make("Floor", { has: Body.parts(Body.fixed({ shape: Shape.box(200, 1) })) })
 const Ball = Entity.make("Ball", {
-  has: {
+  has: [
     ...Body.parts(Body.dynamic({ shape: Shape.circle(0.4), restitution: 0.15, canSleep: false })),
-    push: Push
-  }
+    Push
+  ]
 })
 const physics = Physics2D.define()
 const Stack = Scene.simulation({ name: "Stack", entities: [Floor, Ball], systems: [physics] })

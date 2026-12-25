@@ -8,7 +8,7 @@ const Parent = Relation.parent("Parent", { onDelete: "cascade" })
 const Follows = Relation.one("Follows")
 const Team = Relation.many("Team")
 const Locked = Relation.one("Locked", { onDelete: "restrict" })
-const Unit = Entity.make("Unit", { has: { parent: Parent, follows: Follows, team: Team, locked: Locked } })
+const Unit = Entity.make("Unit", { has: [Parent, Follows, Team, Locked] })
 const free = { parent: null, follows: null, team: [], locked: null }
 const tree = World.make({ entities: [Unit] })
 const Tree = Scene.simulation({ name: "Tree", entities: [Unit] })
@@ -81,16 +81,16 @@ it.effect("relation checkpoints restore every link and reject cycles or absent e
 it.effect("a rule reads whom its entity points at, and a link it makes is there from the next phase on", () => Effect.gen(function*() {
   const report: unknown[] = []
   const Link = Behavior.make("Link", {
-    read: { team: Team }, phase: "motion",
+    read: [Team],
     step: ({ entity, team, relate, sources }) => {
       if (team.length === 0) relate(entity, Team, entity)
       report.push(["motion", team.length, sources(entity, Team).length])
     }
   })
   const Check = Behavior.make("Check", {
-    read: { team: Team }, phase: "contacts", step: ({ team, entity }) => { report.push(["contacts", Entity.same(team[0]!, entity)]) }
+    read: [Team], phase: "resolve", step: ({ team, entity }) => { report.push(["contacts", Entity.same(team[0]!, entity)]) }
   })
-  const Loner = Entity.make("Loner", { has: { team: Team, link: Link, check: Check } })
+  const Loner = Entity.make("Loner", { has: [Team, Link, Check] })
   const Links = Scene.simulation({ name: "Links", entities: [Loner] })
   const story = yield* Story.simulate(Links.logic({ init: ({ world }) => { world.spawn(Loner, { team: [] }) } }))
   story.tick()

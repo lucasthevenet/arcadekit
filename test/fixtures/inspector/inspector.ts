@@ -51,9 +51,9 @@ export const CourierPanel = Canvas.scene(CouriersLogic).make({
       )
       for (let j = 0; j < 16; j++) nodes.push(rect(name + j, 36 + j * 32, y + 11, 15, 2, "#40536a"))
     }
-    for (const { at, cargo, entity } of h.world.rows(Packages)) {
+    for (const { position, cargo, entity } of h.world.rows(Packages)) {
       const key = "parcel-" + entity.index
-      const x = 36 + at.x
+      const x = 36 + position.x
       const fast = cargo.parcel === "express"
       const y = fast ? 166 : 82
       nodes.push(

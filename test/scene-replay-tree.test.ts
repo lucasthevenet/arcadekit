@@ -179,7 +179,7 @@ describe("what a replay says when it differs", () => {
     for (let tick = 1; tick <= 7; tick++) yield* game.tick()
     const tape = game.recording()!
     const before = yield* Replay.run(CouriersLogic, tape, { at: 4 })
-    expect(before.world(Couriers)!.rows(Packages)[0]!.at.x).toBe(8)
+    expect(before.world(Couriers)!.rows(Packages)[0]!.position.x).toBe(8)
     const end = yield* Replay.verify(CouriersLogic, tape)
     expect(end.model(Couriers)).toEqual({ delivered: 1 })
     expect(end.world(Couriers)!.size).toBe(0)

@@ -102,6 +102,8 @@ export interface Wants {
   readonly actions: readonly Action[]
   /** What its rules tell the scene, by the rule that says it. */
   readonly tells: readonly { readonly rule: string; readonly message: Message.Any }[]
+  /** What its rules send and no rule of it accepts, by the rule that sends it. */
+  readonly unheard: readonly { readonly rule: string; readonly message: Message.Any }[]
   /** Who has a body or listens for a touch while no system here is the solver for it, such as `"2d"`. */
   readonly solvers: readonly { readonly holder: string; readonly engine: string }[]
 }
@@ -115,7 +117,7 @@ export interface Plan<V = unknown, W = unknown> {
     readonly begin: (previous: unknown) => Transaction<V, W>
     /** Fill a world from nothing. */
     readonly initial: (now: Pick<Frame, "tick" | "dt" | "random" | "services">, build: (writer: W) => undefined) => V
-  readonly encode: (view: unknown) => unknown
+    readonly encode: (view: unknown) => unknown
     readonly decode: (data: unknown, services: Context.Context<never>) => V
     readonly metrics?: (view: unknown) => {
       readonly entities: number
@@ -131,7 +133,14 @@ export interface Plan<V = unknown, W = unknown> {
       readonly components: Readonly<Record<string, unknown>>
       readonly relations: Readonly<Record<string, unknown>>
       readonly resources: Readonly<Record<string, unknown>>
-      readonly systems: readonly { readonly name: string; readonly phase: string; readonly every: number }[]
+      readonly plan: readonly {
+        readonly name: string
+        readonly phase: string
+        readonly every: number
+        readonly reads: readonly string[]
+        readonly writes: readonly string[]
+        readonly changes: readonly string[]
+      }[]
     }
   }
 }

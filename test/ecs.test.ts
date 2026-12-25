@@ -26,11 +26,11 @@ it.effect("the scene spawns before motion, and what an entity tells drives the m
   story.raise(you, order)
   assert.deepEqual(run(), [new Dispatched({ parcel: "a", speed: 3 })])
   const [parcel] = story.world(Couriers)!.rows(Packages)
-  assert.equal(parcel!.at.x, 3)
+  assert.equal(parcel!.position.x, 3)
   assert.deepEqual(run(3), [new Delivered({ parcel: "a", tick: 5 })])
   assert.deepEqual(story.model(Couriers), { delivered: 1 })
   assert.equal(story.world(Couriers)!.size, 0)
-  assert.equal(parcel!.at.x, 3)
+  assert.equal(parcel!.position.x, 3)
   assert.ok(Object.isFrozen(parcel!.cargo))
 }))
 
@@ -98,7 +98,7 @@ it("an id is data, safe across generations and good in every snapshot", () => {
   assert.deepEqual(changes.added.map(r => r.entity), [b])
   assert.deepEqual(changes.removed.map(r => r.entity), [a])
   assert.equal(changes.changed.length, 0)
-  assert.equal(World.diff(start, active, Movers).changed[0]!.p.x, 55)
+  assert.equal(World.diff(start, active, Movers).changed[0]!.position.x, 55)
   assert.equal(World.diff(start, start, Movers).changed.length, 0)
 })
 
@@ -106,11 +106,11 @@ it.effect("parts come and go at the end of a phase, and later phases see it", ()
   const observed: number[] = []
   const Active = Query.make({ with: [Position, Velocity], without: [Frozen] })
   const Mark = System.make("Mark", {
-    phase: "intent", queries: { active: Active },
+    phase: "decide", queries: { active: Active },
     step: ({ queries, attach }) => queries.active.forEach(({ entity }) => { attach(entity, Frozen) })
   })
   const Check = System.make("Check", {
-    phase: "intent", queries: { active: Active }, step: ({ queries }) => { observed.push(queries.active.count) }
+    phase: "decide", queries: { active: Active }, step: ({ queries }) => { observed.push(queries.active.count) }
   })
   const Test = Scene.simulation({ name: "Test", entities: [Courier], systems: [Mark, Check], emits: [RecordDelivery] })
   const story = yield* Story.simulate(Test.logic({
@@ -119,7 +119,7 @@ it.effect("parts come and go at the end of a phase, and later phases see it", ()
   }))
   story.tick()
   assert.deepEqual(observed, [1, 0])
-  assert.equal(story.world(Test)!.rows(Packages)[0]!.at.x, 0)
+  assert.equal(story.world(Test)!.rows(Packages)[0]!.position.x, 0)
   assert.equal(story.world(Test)!.count(Movers), 0)
 }))
 
@@ -127,18 +127,18 @@ it.effect("resources, whole values, input, frequency and order are explicit", ()
   const Total = Resource.make("Total", Schema.Int, () => 0)
   const Pad = Input.actions("Ecs", { Boost: Input.button([Input.key("Space")]) })
   const Count = System.make("Count", {
-    phase: "motion", input: { Boost: Pad.Boost }, write: { total: Total }, read: { line: FinishLine },
-    step: $ => { $.total += $.input.Boost ? $.line : 1 }
+    phase: "act", input: { Boost: Pad.Boost }, write: [Total], read: [FinishLine],
+    step: $ => { $.total += $.input.Boost ? $.finishLine : 1 }
   })
   const Multiply = System.make("Multiply", {
-    phase: "motion", after: [Count], every: 2, write: { total: Total }, queries: { all: { write: { package: Cargo } } },
+    phase: "act", after: [Count], every: 2, write: [Total], queries: { all: { write: [Cargo] } },
     step: $ => {
       $.total *= 2
-      if ($.tick <= 2) $.queries.all.forEach(row => { row.package = { parcel: row.package.parcel + "!" } })
+      if ($.tick <= 2) $.queries.all.forEach(row => { row.cargo = { parcel: row.cargo.parcel + "!" } })
     }
   })
   const members = { entities: [Courier], systems: [Multiply, Count] } as const
-  assert.deepEqual(World.make(members).plan, ["Drift", "Count", "Multiply", "Delivery"])
+  assert.deepEqual(World.make(members).plan.map(step => step.name), ["Drift", "Count", "Multiply", "Delivery"])
   const Test = Scene.simulation({ name: "Test", ...members, emits: [RecordDelivery] })
   const story = yield* Story.simulate(Test.logic({
     init: ({ world }) => { world.spawn(Courier, payload()) }

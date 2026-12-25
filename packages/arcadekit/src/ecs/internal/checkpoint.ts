@@ -1,15 +1,10 @@
 import type * as Context from "effect/Context"
-import type * as Schema from "effect/Schema"
 import { freeze } from "../../internal/data.js"
-import { jsonOf } from "../../internal/json.js"
-import { byText } from "../../internal/kernel/records.js"
 import { type Load, PhysicsLoad } from "../../internal/world.js"
 import type * as Component from "../Component.js"
 import type { Catalog, Kind, Running } from "./catalog.js"
 import { graph, link, neighbors } from "./links.js"
-import { allocate, cell, checkKeys, codec, empty, handle, put, type Store, type Table, table, type Timer, uncell } from "./storage.js"
-
-type Codec = { readonly encode: (value: unknown) => unknown; readonly decode: (data: unknown) => unknown }
+import { allocate, cell, checkKeys, codec, empty, handle, put, type Store, type Table, table, uncell } from "./storage.js"
 
 /** How one row of a component is written. A field that is not a number goes through its own schema. */
 function rowCodec(component: Component.Any) {
@@ -44,7 +39,7 @@ function rowCodec(component: Component.Any) {
 }
 
 /** Serialize live rows, not spare capacity, borrowed buffers or cached query ranges. */
-export function checkpoints(version: number, { components, resources, relations, kinds, rules }: Catalog, plan: readonly Running[]) {
+export function checkpoints(version: number, { components, resources, relations, kinds }: Catalog, plan: readonly Running[]) {
   if (!Number.isSafeInteger(version) || version < 1) throw new RangeError("Invalid world version")
   const layout = freeze([
     version,
@@ -57,11 +52,6 @@ export function checkpoints(version: number, { components, resources, relations,
   ])
   const signature = JSON.stringify(layout)
   const rows_ = components.map(rowCodec)
-  /** The rules with timers, and the messages that these carry. */
-  const timed = rules.flatMap(({ name, holder, spec }) => holder && spec.accepts.length > 0 ? [{
-    name, holder,
-    messages: new Map(spec.accepts.map(type => [type.tag, jsonOf(type as unknown as Schema.ConstraintCodec<unknown, unknown>) as Codec]))
-  }] : [])
 
   function encode(store: Store) {
     const { generations, free } = store.roster
@@ -76,23 +66,19 @@ export function checkpoints(version: number, { components, resources, relations,
       return [...forward.keys()].sort((a, b) => a - b)
         .flatMap(from => neighbors(forward, from).map(to => [from, to]))
     })
-    const timers = timed.map(({ holder, messages }) => [...table(store, holder).timers].sort(([a], [b]) => a - b)
-      .map(([index, list]) => [index, list.map(({ key, due, message }) =>
-        [key, due, message._tag, messages.get(message._tag)!.encode(message)])]))
     return {
-      layout, generations: generations.slice(), free: free.slice(), rows, links, timers,
+      layout, generations: generations.slice(), free: free.slice(), rows, links,
       resources: resources.map(r => codec(r).encode(store.resources.get(r)))
     }
   }
 
   function decode(raw: unknown, services: Context.Context<never>): Store {
-    checkKeys(raw, ["layout", "generations", "free", "rows", "resources", "links", "timers"])
-    const { generations, free, rows, resources: values, links, timers } = raw
+    checkKeys(raw, ["layout", "generations", "free", "rows", "resources", "links"])
+    const { generations, free, rows, resources: values, links } = raw
     if (JSON.stringify(raw.layout) !== signature) throw new TypeError("World layout or version mismatch")
     if (!Array.isArray(generations) || !Array.isArray(free) ||
         !Array.isArray(links) || links.length !== relations.length ||
         !Array.isArray(rows) || rows.length !== components.length ||
-        !Array.isArray(timers) || timers.length !== timed.length ||
         !Array.isArray(values) || values.length !== resources.length) {
       throw new TypeError("Invalid world checkpoint")
     }
@@ -138,24 +124,6 @@ export function checkpoints(version: number, { components, resources, relations,
           throw new TypeError("Invalid relation endpoint")
         }
         link(graph(store.graphs, relation), relation, pair[0], pair[1])
-      }
-    })
-    timed.forEach(({ name, holder, messages }, i) => {
-      const data = table(store, holder)
-      let previous = -1
-      for (const [index, list] of timers[i] as readonly [number, readonly unknown[]][]) {
-        if (!(index > previous) || !data.present[index] || !Array.isArray(list) || list.length === 0) {
-          throw new TypeError(`Invalid timers of ${name}`)
-        }
-        previous = index
-        const set = list.map((timer: unknown): Timer => {
-          const [key, due, tag, body] = timer as readonly unknown[]
-          const message = messages.get(tag as string)
-          if (typeof key !== "string" || !Number.isSafeInteger(due) || !message) throw new TypeError(`Invalid timer of ${name}`)
-          return { key, due: due as number, message: freeze(message.decode(body)) as Timer["message"] }
-        })
-        if (set.some((timer, n) => n > 0 && byText(set[n - 1]!.key, timer.key) >= 0)) throw new TypeError(`Invalid timers of ${name}`)
-        data.timers.set(index, set)
       }
     })
     return store

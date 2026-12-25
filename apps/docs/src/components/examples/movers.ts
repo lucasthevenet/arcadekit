@@ -6,10 +6,10 @@ const Velocity = Component.make("Velocity", { x: Field.i32(), y: Field.i32() })
 const Frozen = Component.make("Frozen")
 const Name = Component.value("Name", Schema.String)
 const Courier = Entity.make("Courier", {
-  has: { name: Name, position: Position }, can: { velocity: Velocity, frozen: Frozen }
+  has: [Name, Position], can: [Velocity, Frozen]
 })
 const Course = World.make({ entities: [Courier] })
-const Movers = Query.make({ read: { v: Velocity }, write: { p: Position }, without: [Frozen] })
+const Movers = Query.make({ read: [Velocity], write: [Position], without: [Frozen] })
 
 const velocity = { x: 1, y: 0 }
 export const initial = Course.initial(world => {

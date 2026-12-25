@@ -2,16 +2,17 @@ import * as Schema from "effect/Schema"
 import * as PlayerId from "../../Player.js"
 import * as Component from "../Component.js"
 import type { Compiled } from "../Query.js"
+import { keyOf } from "./names.js"
 import type * as Relation from "../Relation.js"
 import type * as Resource from "../Resource.js"
 import {
-  hasRule, isComponent, isKind, isRelation, type Kinded, type Layout, type Ruled, Rule, type Source, type Spec
+  hasRule, isComponent, isKind, isRelation, type Kinded, type Layout, partOf, type Ruled, Rule, type Source, type Spec
 } from "./spec.js"
 
-/** Who an entity belongs to. Each entity whose rules hear a player has one, and a spawn calls it `player`. */
-export const Owner = Component.value("arcadekit/Player", Schema.Union([Schema.Literal("anyone"), PlayerId.Id]))
+/** Whose an entity is. Each entity whose rules hear a player has one, and a spawn calls it `owner`. */
+export const Owner = Component.value("arcadekit/Owner", Schema.Union([Schema.Literal("anyone"), PlayerId.Id]))
 
-/** One part of a kind of entity, under the name the kind gave it. */
+/** One part of a kind of entity, under its name in a spawn. */
 export interface Entry {
   readonly name: string
   readonly part: Component.Any | Relation.Any
@@ -49,21 +50,25 @@ export interface Catalog {
   readonly rules: readonly Running[]
 }
 
-const entries = (layout: Layout): readonly Entry[] =>
-  Object.entries(layout).map(([name, given]) => given.kind === "Preset"
-    ? { name, part: given.component, preset: given.values } : { name, part: given, preset: undefined })
+const entries = (layout: Layout): readonly Entry[] => layout.map(given => {
+  const part = partOf(given)
+  return { name: keyOf(part.name), part, preset: given.kind === "Preset" ? given.values : undefined }
+})
 
 /** What an own rule may touch: all its entity has. A relation can only be read there. */
 function own(kind: Kinded): Spec {
-  const spec = kind[Rule]
-  const parts = entries(kind.has)
-  const pick = (test: (part: Source) => boolean) =>
-    Object.fromEntries(parts.filter(({ part }) => test(part)).map(({ name, part }) => [name, part]))
+  const spec = kind[Rule], parts = kind.has.map(partOf)
   return {
     ...spec,
-    read: { ...pick(part => isRelation(part)), ...spec.read },
-    write: { ...pick(part => part.kind === "Struct" || part.kind === "Value"), ...spec.write }
+    read: [...parts.filter(isRelation), ...spec.read],
+    write: [...parts.filter(part => part.kind === "Struct" || part.kind === "Value"), ...spec.write]
   }
+}
+
+/** The entities that have all of these parts. */
+const onto = (parts: readonly Component.Any[]): Compiled => {
+  const needs = [...new Set(parts)]
+  return { read: [], write: [], change: [], with: needs, without: [], may: [], links: [], needs }
 }
 
 /** Walk from the entities and systems of a scene to everything they use. Nothing has to be registered by hand. */
@@ -94,16 +99,12 @@ export function catalog(entities: readonly Kinded[], systems: readonly Ruled[]):
   }
 
   function follow(rule: Ruled, spec: Spec, holder: Component.Any | undefined) {
-    const { read, write, change, without, queries, spawns } = spec
-    const sources = [...Object.values(read), ...Object.values(write), ...Object.values(change)]
-    const query = holder && {
-      read: {}, write: {}, without,
-      with: [...new Set([holder, ...sources.filter(isComponent)])]
-    }
-    rules.push({ name: rule.name, spec, holder, query })
-    for (const source of [...sources, ...without]) visit(source)
-    for (const q of Object.values(queries)) {
-      for (const component of [...Object.values(q.read), ...Object.values(q.write), ...q.with, ...q.without]) visit(component)
+    const { read, write, change, queries, spawns } = spec
+    const sources = [...read, ...write, ...change]
+    rules.push({ name: rule.name, spec, holder, query: holder && onto([holder, ...sources.filter(isComponent)]) })
+    for (const source of sources) visit(source)
+    for (const query of Object.values(queries)) {
+      for (const source of [...query.needs, ...query.without, ...query.may, ...query.links]) visit(source)
     }
     for (const kind of spawns) visit(kind)
   }
@@ -112,24 +113,12 @@ export function catalog(entities: readonly Kinded[], systems: readonly Ruled[]):
     found.components.push(definition)
     const has = entries(definition.has), can = entries(definition.can)
     const parts = [...has, ...can].map(entry => entry.part)
-    for (const { name } of parts) {
-      if (parts.filter(part => part.name === name).length > 1) throw new TypeError(`${definition.name} has ${name} twice`)
-    }
     for (const part of parts) visit(part)
     const hears = [definition, ...parts].some(part => hasRule(part) && Object.keys(part[Rule].input).length > 0)
     if (hears) visit(Owner)
     const always = new Set<Component.Any>([
       definition, ...has.map(({ part }) => part).filter(isComponent), ...hears ? [Owner] : []
     ])
-    for (const part of [...parts, definition]) {
-      if (!hasRule(part)) continue
-      const { read, write, change } = part[Rule]
-      for (const { name, kind } of [...Object.values(read), ...Object.values(write), ...Object.values(change)]) {
-        if (kind !== "Resource" && !has.some(entry => entry.part.name === name) && name !== part.name) {
-          throw new TypeError(`${part.name} needs ${name}. Add it to has of ${definition.name}`)
-        }
-      }
-    }
     kinds.push({
       name: definition.name, definition, has, can, hears, always,
       possible: new Set([...always, ...can.map(({ part }) => part).filter(isComponent)])
@@ -142,10 +131,17 @@ export function catalog(entities: readonly Kinded[], systems: readonly Ruled[]):
     if (!fresh(system.name, system)) throw new TypeError(`${system.name} is listed twice`)
     follow(system, system[Rule], undefined)
   }
-  return { kinds, rules, ...found }
+  return { kinds, rules: rules.map(rule => sleeping(rule, rules)), ...found }
+}
+
+/** A rule does not find an entity that has something which suspends it. What suspends it may sleep itself. */
+function sleeping(rule: Running, rules: readonly Running[]): Running {
+  const { query, holder } = rule
+  if (!query) return rule
+  const without = rules.flatMap(other => other.holder && other.spec.suspends.some(one => one === holder) ? [other.holder] : [])
+  return { ...rule, query: { ...query, without } }
 }
 
 /** The kinds of entity a query can find. */
-export const findable = (kinds: readonly Kind[], { read, write, with: marks, without }: Compiled) => kinds.filter(kind =>
-  [...Object.values(read), ...Object.values(write), ...marks].every(component => kind.possible.has(component)) &&
-  !without.some(component => kind.always.has(component)))
+export const findable = (kinds: readonly Kind[], { needs, without }: Compiled) => kinds.filter(kind =>
+  needs.every(component => kind.possible.has(component)) && !without.some(component => kind.always.has(component)))

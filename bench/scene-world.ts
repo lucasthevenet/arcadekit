@@ -14,13 +14,13 @@ const Position = Component.make("Position", { x: Field.f32(), y: Field.f32() })
 const Velocity = Component.make("Velocity", { x: Field.f32(), y: Field.f32() })
 
 const Drift = Behavior.make("Drift", {
-  read: { velocity: Velocity }, write: { position: Position }, phase: "motion",
+  read: [Velocity], write: [Position],
   step: ({ position, velocity, dt }) => {
     position.x += velocity.x * dt
     position.y += velocity.y * dt
   }
 })
-const Mote = Entity.make("Mote", { has: { position: Position, velocity: Velocity, drift: Drift } })
+const Mote = Entity.make("Mote", { has: [Position, Velocity, Drift] })
 
 const Swarm = Scene.simulation({ name: "Swarm", entities: [Mote], model: Schema.Struct({ size: Schema.Int }) })
 

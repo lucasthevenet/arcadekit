@@ -4,7 +4,6 @@ import { Behavior, Component, Entity, Field, Input, Message, Query, Resource, Sc
 export const Position = Component.make("Position", { x: Field.i32(), y: Field.i32() })
 export const Velocity = Component.make("Velocity", { x: Field.i32(), y: Field.i32() })
 export const Cargo = Component.value("Cargo", Schema.Struct({ parcel: Schema.String }))
-export const Frozen = Component.make("Frozen")
 export const FinishLine = Resource.make("FinishLine", Schema.Int, () => 12)
 
 export class Dispatched extends Message.make("Dispatched", { parcel: Schema.String, speed: Schema.Int }) {}
@@ -16,28 +15,29 @@ export const Orders = Input.actions("Orders", {
   Dispatch: Input.choice({ parcel: Schema.String, speed: Schema.Int })
 })
 
-export const Movers = Query.make({ read: { v: Velocity }, write: { p: Position }, without: [Frozen] })
 export const Drift = Behavior.make("Drift", {
-  read: { v: Velocity }, write: { p: Position }, without: [Frozen], phase: "motion",
-  step: ({ p, v }) => {
-    p.x += v.x
-    p.y += v.y
+  read: [Velocity], write: [Position],
+  step: ({ position, velocity }) => {
+    position.x += velocity.x
+    position.y += velocity.y
   }
 })
+export const Frozen = Behavior.make("Frozen", { suspends: [Drift] })
+export const Movers = Query.make({ read: [Velocity], write: [Position], without: [Frozen] })
 
-export const Packages = Query.make({ read: { at: Position, cargo: Cargo } })
+export const Packages = Query.make({ read: [Position, Cargo] })
 const Delivery = Behavior.make("Delivery", {
-  read: { at: Position, cargo: Cargo, line: FinishLine }, phase: "contacts", emits: [RecordDelivery],
-  step: ({ at, cargo, line, emit, despawn }) => {
-    if (at.x < line) return
+  read: [Position, Cargo, FinishLine], phase: "resolve", emits: [RecordDelivery],
+  step: ({ position, cargo, finishLine, emit, despawn }) => {
+    if (position.x < finishLine) return
     emit(new RecordDelivery({ parcel: cargo.parcel }))
     despawn()
   }
 })
 
 export const Courier = Entity.make("Courier", {
-  has: { position: Position, velocity: Velocity, cargo: Cargo, drift: Drift, delivery: Delivery },
-  can: { frozen: Frozen }
+  has: [Position, Velocity, Cargo, Drift, Delivery],
+  can: [Frozen]
 })
 
 export const Couriers = Scene.simulation({
@@ -49,7 +49,7 @@ export const Couriers = Scene.simulation({
   accepts: [RecordDelivery],
   emits: [Dispatched, InvalidSpeed, Delivered],
   invariants: {
-    NoMissedDeliveries: ({ world }) => world.rows(Packages).every(row => row.at.x < world.resource(FinishLine))
+    NoMissedDeliveries: ({ world }) => world.rows(Packages).every(row => row.position.x < world.resource(FinishLine))
   }
 })
 

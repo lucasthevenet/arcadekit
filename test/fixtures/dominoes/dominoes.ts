@@ -15,8 +15,8 @@ const Board = Entity.make("Board", {
 const tap = Vec3.make(0.0015, 0, 0)
 const push = Body.motion(tap, Vec3.cross(Vec3.make(0, 0.02, 0), tap))
 const Order = Component.make("Order", { index: Field.u8() })
-const Domino = Entity.make("Domino", { has: { ...Body.parts(tile), order: Order } })
-export const tiles = Query.make({ read: { pose: Body.Pose, order: Order } })
+const Domino = Entity.make("Domino", { has: [...Body.parts(tile), Order] })
+export const tiles = Query.make({ read: [Body.Pose, Order] })
 
 // Three straights joined by two semicircles. Local X points down the track.
 function track() {

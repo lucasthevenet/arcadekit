@@ -24,11 +24,11 @@ const Station = Component.value("Station", Schema.Struct({ ...place, name: Schem
 const Mail = Component.value("Mail", Schema.Struct(place))
 /** The part of the map an object came with, and goes with. */
 const Section = Component.value("Section", Schema.String)
-const Depot = Entity.make("Depot", { has: { section: Section, station: Station } })
-const Letter = Entity.make("Letter", { has: { section: Section, mail: Mail } })
-const placed = Query.make({ read: { section: Section } })
-export const stations = Query.make({ read: { station: Station } })
-export const letters = Query.make({ read: { mail: Mail } })
+const Depot = Entity.make("Depot", { has: [Section, Station] })
+const Letter = Entity.make("Letter", { has: [Section, Mail] })
+const placed = Query.make({ read: [Section] })
+export const stations = Query.make({ read: [Station] })
+export const letters = Query.make({ read: [Mail] })
 const direction = Schema.Literals([-1, 0, 1])
 type Direction = typeof direction.Type
 const model = Schema.Struct({

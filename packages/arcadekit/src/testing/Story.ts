@@ -2,7 +2,8 @@ import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import * as Entity from "../ecs/Entity.js"
-import type { Holding } from "../ecs/internal/facts.js"
+import type { Accepts, Holding } from "../ecs/internal/facts.js"
+import type { Snapshot as Found } from "../ecs/Query.js"
 import type * as System from "../ecs/System.js"
 import type * as World from "../ecs/World.js"
 import type { Needs as Services } from "../internal/world.js"
@@ -290,10 +291,10 @@ export function simulate<S extends Scene.Shape, U, B, R>(
 /** One entity in a scene of its own, for a test of what it does. */
 export interface Alone<D extends Entity.Any> extends Omit<Story, "submit" | "model" | "world"> {
   readonly id: Entity.Id
-  /** What it has now, by the names of its definition. `undefined` once it is gone. */
-  readonly now: () => World.Snapshot<D> | undefined
+  /** What it has now, as a row of its definition. `undefined` once it is gone. */
+  readonly now: () => Found<D> | undefined
   /** Tell it something in the next tick, without running that. */
-  readonly send: (message: { readonly _tag: string }) => void
+  readonly send: (message: { readonly _tag: Extract<Holding<D>, Accepts>["tag"] }) => void
   /** The whole world, for what it spawned. */
   readonly world: () => World.View<WorldOf<D>>
 }
@@ -317,14 +318,14 @@ const Told = "Story.Told"
  *
  * const Position = Component.make("Position", { x: Field.f32(0) })
  * const Run = Behavior.make("Run", {
- *   write: { at: Position },
- *   step: ({ at, dt }) => { at.x += dt }
+ *   write: [Position],
+ *   step: ({ position, dt }) => { position.x += dt }
  * })
  *
  * export const test = Effect.gen(function*() {
- *   const runner = yield* Story.entity(Entity.make("Runner", { has: { at: Position, run: Run } }))
+ *   const runner = yield* Story.entity(Entity.make("Runner", { has: [Position, Run] }))
  *   runner.tick(60)
- *   return runner.now()?.at.x === 1
+ *   return runner.now()?.position.x === 1
  * })
  * ```
  *
@@ -344,7 +345,7 @@ export function entity<D extends Entity.Any, const S extends readonly System.Any
       name: "Alone", ...alone, authorized: [Told],
       update: { [Told]: $ => $.write((world: World.Writer<any>) => world.send(id!, $.body as never)) },
       init: ({ world }) => {
-        id = (world as World.Writer<any>).spawn(kind, ...[props] as never)
+        id = (world as { readonly spawn: (kind: Entity.Any, props: unknown) => Entity.Id }).spawn(kind, props)
         return {}
       }
     }, services, settings, [])

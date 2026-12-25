@@ -12,8 +12,8 @@ function close(a: readonly number[], b: readonly number[]) {
 
 const { Parent, Local, local } = Transform2D
 const Leaf = Component.make("Leaf")
-const Part = Entity.make("Part", { has: { local: Local, parent: Parent, leaf: Leaf } })
-const Joint = Entity.make("Joint", { has: { local: Local, parent: Parent } })
+const Part = Entity.make("Part", { has: [Local, Parent, Leaf] })
+const Joint = Entity.make("Joint", { has: [Local, Parent] })
 const tree = World.make({ entities: [Part, Joint] })
 function sceneGraph() {
   const view = tree.initial(w => {
@@ -98,12 +98,12 @@ it("deep child-first chains do not depend on the JS call stack", () => {
 
 it.effect("a rule reads the hierarchy after motion, and a restored graph is the same graph", () => Effect.gen(function*() {
   const Move = System.make("Move", {
-    phase: "motion", queries: { joints: { write: { local: Local }, without: [Leaf] } },
+    phase: "act", queries: { joints: { write: [Local], without: [Leaf] } },
     step: ({ queries }) => queries.joints.forEach(({ local }) => { local.x += 2 })
   })
   const seen: number[] = []
   const Scan = System.make("Scan", {
-    phase: "contacts", queries: { places: Transform2D.query },
+    queries: { places: Transform2D.query },
     step: ({ queries, targets }) => {
       const entries = Transform2D.hierarchy({ rows: queries.places, targets }).bounds(Bounds2.point(Vec2.zero))
       const hit = Option.getOrThrow(Spatial2D.bvh(entries).nearest(Vec2.make(100, 0)))
@@ -131,7 +131,7 @@ it.effect("a rule reads the hierarchy after motion, and a restored graph is the 
 
 it("3D reparenting retains rotations, reflections and nonuniform scales", () => {
   const { Local, Parent, local, world, reparent, hierarchy, query } = Transform3D
-  const Solid = Entity.make("Solid", { has: { local: Local, parent: Parent } })
+  const Solid = Entity.make("Solid", { has: [Local, Parent] })
   const plan = World.make({ entities: [Solid] })
   const initial = plan.initial(w => {
     const a = w.spawn(Solid, { local: local({ rotation: Quat.fromEuler(Vec3.one), scale: Vec3.make(1, 3, 4) }), parent: null })

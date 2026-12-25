@@ -10,7 +10,7 @@ import { Id } from "./Id.js"
 const arrays = {
   i8: Int8Array, u8: Uint8Array, i16: Int16Array, u16: Uint16Array,
   i32: Int32Array, u32: Uint32Array, f32: Float32Array, f64: Float64Array,
-  bool: Uint8Array
+  bool: Uint8Array, timer: Uint32Array
 } as const
 
 export type Packed = keyof typeof arrays
@@ -46,6 +46,37 @@ export const f32 = packed<"f32", number>("f32")
 export const f64 = packed<"f64", number>("f64")
 /** On or off. It is packed as one byte. */
 export const bool = packed<"bool", boolean>("bool")
+
+interface Timer {
+  (): Field<"timer", number, undefined>
+  (ticks: number): Field<"timer", number, number>
+}
+/**
+ * Ticks that are left, in the `state` of a behavior or an entity. It counts down by one on every tick. When it reaches 0,
+ * the handler of that name in `on` runs, if there is one. Set it to start or restart it, and set it to 0 to stop it.
+ *
+ * A timer that is set to 60 on some tick ends 60 ticks later, whoever sets it. `Field.timer(0)` waits until somebody
+ * does, and `Field.timer()` has to be given when the entity is spawned.
+ *
+ * @example
+ * ```ts
+ * import { Behavior, Field } from "arcadekit"
+ *
+ * export const Fuse = Behavior.make("Fuse", {
+ *   state: { left: Field.timer(120) },
+ *   on: { left: ({ despawn }) => despawn() }
+ * })
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.4
+ */
+export const timer = ((ticks?: number) => {
+  if (ticks !== undefined && (!Number.isSafeInteger(ticks) || ticks < 0)) {
+    throw new RangeError(`A timer counts whole ticks, not ${ticks}`)
+  }
+  return Object.freeze({ kind: "timer", initial: ticks })
+}) as Timer
 
 /**
  * What no number holds: a name, a mode, a list. The value is frozen, so replace it to change it. It is not packed, so a

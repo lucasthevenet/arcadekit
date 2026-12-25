@@ -125,8 +125,8 @@ it("glTF walks only the selected scene in source order and composes column-major
 
 it.effect("spawn bindings survive ECS restore and unloading never removes a recycled slot", () => Effect.gen(function*() {
   const points = Component.value("Points", Schema.Int)
-  const gem = Entity.make("Gem", { has: { points } })
-  const query = Query.make({ read: { points } })
+  const gem = Entity.make("Gem", { has: [points] })
+  const query = Query.make({ read: [points] })
   const Vault = Scene.simulation({
     name: "Vault", entities: [gem],
     props: things.schema, model: Schema.Struct({ links: Level.linksSchema })

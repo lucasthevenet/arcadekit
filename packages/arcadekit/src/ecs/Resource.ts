@@ -1,4 +1,5 @@
 import type * as Schema from "effect/Schema"
+import { type Free, named } from "./internal/names.js"
 
 export interface Any {
   readonly kind: "Resource"
@@ -24,8 +25,7 @@ export type Data<R> = R extends { readonly schema: infer S extends Schema.Constr
  * @since 1.0.0-alpha.0
  */
 export function make<const N extends string, S extends Schema.ConstraintCodec<unknown, unknown>>(
-  name: N, schema: S, initial: () => S["Type"]
+  name: Free<N>, schema: S, initial: () => S["Type"]
 ) {
-  if (!name.trim()) throw new TypeError("Expected a resource name")
-  return Object.freeze({ kind: "Resource" as const, name, schema, initial })
+  return Object.freeze({ kind: "Resource" as const, name: named(name, "A resource") as N, schema, initial })
 }

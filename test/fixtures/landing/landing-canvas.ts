@@ -12,7 +12,7 @@ export const Pad = Input.actions("Landing", {
   Again: Input.button([Input.key("Space"), Input.press()])
 })
 
-const visible = Query.make({ read: { pose: Body.Pose, body: Body.Config } })
+const visible = Query.make({ read: [Body.Pose, Body.Config] })
 
 export const Drop = Scene.local({
   name: "Drop",

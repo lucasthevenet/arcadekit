@@ -1,4 +1,5 @@
 import type { Id } from "./Id.js"
+import { type Free, named } from "./internal/names.js"
 
 export type Kind = "one" | "many" | "parent"
 export interface Options {
@@ -20,11 +21,10 @@ export interface Reader<L extends Any> {
 }
 
 function make<K extends Kind>(kind: K) {
-  return <const N extends string>(name: N, options: Options = {}) => {
-    if (!name.trim()) throw new TypeError("Expected a relation name")
+  return <const N extends string>(name: Free<N>, options: Options = {}) => {
     const onDelete = options.onDelete ?? "detach"
     if (!["detach", "cascade", "restrict"].includes(onDelete)) throw new TypeError("Unknown deletion policy")
-    return Object.freeze({ name, kind, onDelete })
+    return Object.freeze({ name: named(name, "A relation") as N, kind, onDelete })
   }
 }
 

@@ -147,8 +147,8 @@ it("definitions reject invalid quantities, malformed states and unknown items or
 
 it.effect("ECS owners and durable profiles preserve exact slots on restore", () => Effect.gen(function*() {
   const backpack = Component.value("Backpack", Bag.schema)
-  const owner = Entity.make("Owner", { has: { backpack } })
-  const query = Query.make({ read: { backpack } })
+  const owner = Entity.make("Trader", { has: [backpack] })
+  const query = Query.make({ read: [backpack] })
   const initial = ok(Bag.move(Bag.initial({ Clay: 3 }), 0, 3, 2))
   const Market = Scene.simulation({
     name: "Market", model: Schema.Int, entities: [owner]

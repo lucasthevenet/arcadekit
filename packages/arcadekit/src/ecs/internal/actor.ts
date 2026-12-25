@@ -1,14 +1,14 @@
 /** `$` of one rule, and what runs the rule with it. It is made once per world plan and aimed at each tick. */
 import type { Frame } from "../../internal/world.js"
 import { PhysicsServices } from "../../internal/world.js"
-import { byText, dueIn } from "../../internal/kernel/records.js"
 import { freeze } from "../../internal/data.js"
 import type * as Component from "../Component.js"
 import type { Id } from "../Id.js"
 import type * as Relation from "../Relation.js"
 import { Owner, type Running } from "./catalog.js"
-import { type Aim, define, part, type Place, seal } from "./lens.js"
-import { chunks, finds, lease, type Lease, present, ranges, rows, synchronous } from "./rows.js"
+import { type Aim, define, part, type Place, pointer, seal } from "./lens.js"
+import { keyOf } from "./names.js"
+import { chunks, finds, lease, type Lease, present, ranges, rows, strips, synchronous } from "./rows.js"
 import { isComponent, isRelation, isResource, type Kinded, type Source } from "./spec.js"
 import { type Draft, read, related, table } from "./storage.js"
 
@@ -70,35 +70,24 @@ export function actor({ name, spec, holder, query }: Running) {
     return draft().store.roster.ids[place.index]!
   }
 
-  // What it reads and writes, under the names the rule chose
+  // What it reads and writes, each under its name
   const aims: (readonly [Component.Any, Aim])[] = []
-  function bind(alias: string, source: Source, writable: boolean) {
+  function bind(source: Source, writable: boolean) {
     if (isResource(source)) {
-      return void define(prototype, alias, {
+      return void define(prototype, keyOf(source.name), {
         get: () => draft().store.resources.get(source),
         set: writable ? value => { draft().setResource(source, value) }
           : () => { throw new TypeError(`Cannot set ${source.name}, which ${name} only reads. List it in write`) }
       })
     }
-    if (isRelation(source)) {
-      return void define(prototype, alias, {
-        get: () => {
-          const ids = related(draft().store, self(), source, "forward")
-          return source.kind === "many" ? ids : ids[0]
-        }
-      })
-    }
-    aims.push([source, part(prototype, alias, source, place, writable)])
+    if (isRelation(source)) return pointer(prototype, source, place, () => draft().store)
+    aims.push([source, part(prototype, source, place, writable)])
   }
-  for (const [alias, source] of Object.entries(spec.read)) bind(alias, source, false)
-  for (const group of [spec.write, spec.change]) {
-    for (const [alias, source] of Object.entries(group)) bind(alias, source, true)
-  }
-  if (holder?.kind === "Struct") bind("state", holder, true)
-  const written = new Set([
-    ...[...Object.values(spec.write), ...Object.values(spec.change)].filter(isComponent),
-    ...holder?.kind === "Struct" ? [holder] : []
-  ])
+  const set = [...spec.write, ...spec.change]
+  for (const source of spec.read) bind(source, false)
+  for (const source of set) bind(source, true)
+  if (holder?.kind === "Struct") aims.push([holder, part(prototype, holder, place, true, { name: "state" })])
+  const written = new Set([...set.filter(isComponent), ...holder?.kind === "Struct" ? [holder] : []])
 
   const queries = Object.entries(spec.queries).map(([alias, q]) => [alias, q, rows(q)] as const)
   if (queries.length > 0) {
@@ -126,7 +115,7 @@ export function actor({ name, spec, holder, query }: Running) {
     [alias, control._tag === "Axis" ? values[id] ?? 0 : (values[id] ?? 0) !== 0])))
   let held = new Map<string, object>()
   if (Object.keys(spec.input).length > 0) {
-    const playerOf = () => table(draft().store, Owner).values.get(self().index) as string
+    const ownerOf = () => table(draft().store, Owner).values.get(self().index) as string
     const inputOf = (player: string) => {
       let values = held.get(player)
       if (!values) {
@@ -136,8 +125,8 @@ export function actor({ name, spec, holder, query }: Running) {
       }
       return values
     }
-    if (holder) define(prototype, "player", { get: playerOf })
-    define(prototype, "input", { get: () => inputOf(holder ? playerOf() : "anyone") })
+    if (holder) define(prototype, "owner", { get: ownerOf })
+    define(prototype, "input", { get: () => inputOf(holder ? ownerOf() : "anyone") })
     if (!holder) {
       define(prototype, "seats", {
         get: () => (now().now.seats ?? []).map(({ slot, player }) => ({ slot, player, input: inputOf(player) }))
@@ -149,12 +138,13 @@ export function actor({ name, spec, holder, query }: Running) {
   const { has, get, targets, sources } = asking(draft)
   const does = doing(draft)
   const heard = (what: string) => {
-    if (beginning) throw new TypeError(`${name} cannot ${what} in init, before anybody can hear it. Set a timer with after`)
+    if (beginning) throw new TypeError(`${name} cannot ${what} in init, before anybody can hear it. Set a timer in its state`)
   }
   const methods = {
     get, targets, sources, spawn: does.spawn, relate: does.relate, unrelate: does.unrelate,
     send(to: Id | Component.Any, message: { readonly _tag: string }): undefined {
       heard("send")
+      if (!spec.sends.some(({ tag }) => tag === message._tag)) throw new TypeError(`${name} does not list ${message._tag} in sends`)
       does.send(to, message)
     },
     emit(message: { readonly _tag: string }): undefined {
@@ -168,17 +158,6 @@ export function actor({ name, spec, holder, query }: Running) {
       attach: (a: Id | Component.Any, b?: unknown, c?: unknown) =>
         isId(a) ? does.attach(a, b as Component.Any, c) : does.attach(self(), a, b),
       detach: (a: Id | Component.Any = holder, b?: Component.Any) => isId(a) ? does.detach(a, b!) : does.detach(self(), a)
-    }),
-    ...(holder !== undefined && spec.accepts.length > 0 && {
-      after(key: string, ticks: number, message: { readonly _tag: string }): undefined {
-        if (!spec.accepts.some(({ tag }) => tag === message._tag)) throw new TypeError(`${name} does not list ${message._tag} in accepts`)
-        const timer = { key, due: dueIn(now().now.tick, ticks), message: freeze(message) }
-        draft().timers(holder, self().index, timers =>
-          [...timers.filter(one => one.key !== key), timer].sort((a, b) => byText(a.key, b.key)))
-      },
-      cancel(key: string): undefined {
-        draft().timers(holder, self().index, timers => timers.filter(timer => timer.key !== key))
-      }
     })
   }
   for (const [method, value] of Object.entries(methods)) define(prototype, method, { value })
@@ -201,15 +180,10 @@ export function actor({ name, spec, holder, query }: Running) {
     for (const [, , found] of queries) found.use(undefined)
   }
 
-  const packed = query && {
-    ...query,
-    read: Object.fromEntries(Object.entries(spec.read).filter((entry): entry is [string, Component.Any] => isComponent(entry[1]))),
-    write: {
-      ...Object.fromEntries([...Object.entries(spec.write), ...Object.entries(spec.change)]
-        .filter((entry): entry is [string, Component.Struct | Component.Value] => isComponent(entry[1]))),
-      ...holder?.kind === "Struct" && { state: holder }
-    }
-  }
+  const packed = [
+    ...strips({ read: spec.read.filter(isComponent), write: spec.write.filter(isComponent), change: spec.change.filter(isComponent) }),
+    ...holder?.kind === "Struct" ? [{ as: "state", component: holder, write: true }] : []
+  ]
   const { step, chunk, on, init } = spec
 
   return {
@@ -226,7 +200,7 @@ export function actor({ name, spec, holder, query }: Running) {
       if (runs.length === 0) return
       open(at)
       try {
-        if (chunk && packed) return chunks(at.draft, packed, present(at.draft, query), { tick, dt, random }, chunk)
+        if (chunk) return chunks(at.draft, packed, present(at.draft, query), { tick, dt, random }, chunk)
         if (!step) return
         for (const { start, end } of runs) {
           for (let index = start; index < end; index++) {

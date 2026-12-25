@@ -43,19 +43,19 @@ frame.raycast({ x: 0, y: 0 }, { y: 1 }, 2)
 Body.fixed({ shape: { kind: "sphere", radius: 1 } })
 
 System.make("Steer", {
-  queries: { bodies: { write: { v: Body.Velocity }, read: { pose: Body.Pose } } }, phase: "motion", read: { last: physics.frame },
+  queries: { bodies: { write: [Body.Velocity], read: [Body.Pose] } }, phase: "act", read: [physics.frame],
   step: $ => {
-    $.queries.bodies.forEach(({ v, pose }) => {
-      v.x = pose.y
+    $.queries.bodies.forEach(({ velocity, pose }) => {
+      velocity.x = pose.y
       // @ts-expect-error read-only pose
       pose.angle++
     })
-    $.queries.bodies.chunks(({ v }) => {
-      const x: Float32Array = v.x
+    $.queries.bodies.chunks(({ velocity }) => {
+      const x: Float32Array = velocity.x
       x.fill(1)
     })
     // @ts-expect-error the last contact frame is read-only
-    $.last = frame
+    $.frame = frame
   }
 })
 
@@ -63,7 +63,7 @@ System.make("Steer", {
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
 type Runs<R> = Effect.Effect<unknown, unknown, R>
 const Mine = Resource.make("Mine", Schema.Int, () => 0)
-const Dig = System.make("Dig", { write: { mine: Mine }, step: $ => { $.mine++ } })
+const Dig = System.make("Dig", { write: [Mine], step: $ => { $.mine++ } })
 const Drop = Scene.simulation({ name: "Drop", entities: [Orb], systems: [physics] })
 const DropLogic = Drop.logic({ step: $ => $.write(world => void world.size) })
 const solver: Equal<Scene.ServicesOf<typeof DropLogic>, Physics2D.Engine> = true

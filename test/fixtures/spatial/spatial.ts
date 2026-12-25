@@ -35,17 +35,17 @@ const Clock = Resource.make("Clock", Schema.Struct({ elapsed: Schema.Int, paused
   elapsed: 0, paused: false
 }))
 const Pass = System.make("Pass", {
-  phase: "intent", write: { clock: Clock },
+  phase: "decide", write: [Clock],
   step: $ => { if (!$.clock.paused) $.clock = { ...$.clock, elapsed: $.clock.elapsed + 1 } }
 })
 /** Goes round what its transform hangs from. */
 const Orbit = Behavior.make("Orbit", {
   state: { speed: Field.f64(), offset: Field.f64(), radius: Field.f64() },
-  read: { clock: Clock }, write: { at: Local }, phase: "motion",
-  step: ({ state, clock, at, dt }) => { Object.assign(at, orbitAt(state, clock.elapsed * dt)) }
+  read: [Clock], write: [Local],
+  step: ({ state, clock, local, dt }) => { Object.assign(local, orbitAt(state, clock.elapsed * dt)) }
 })
-const Center = Entity.make("Center", { has: { local: Local, parent: Parent } })
-const Satellite = Entity.make("Satellite", { has: { local: Local, parent: Parent, orbit: Orbit } })
+const Center = Entity.make("Center", { has: [Local, Parent] })
+const Satellite = Entity.make("Satellite", { has: [Local, Parent, Orbit] })
 
 export const Survey = Scene.simulation({
   name: "OrbitSurvey", entities: [Center, Satellite], systems: [Pass], input: Scanner, emits: [Changed, Selected],

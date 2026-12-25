@@ -1,18 +1,21 @@
 /**
  * One tick of a world.
  *
- * The scene goes first. Then the timers and the input of the entities, and after them the steps, phase by phase. What a
- * rule sends is delivered once that rule is through, so no handler runs in the middle of another. Entities and parts
- * come and go at the end of a phase, and only then do their rules begin.
+ * Every timer that runs loses a tick. Then the scene goes first. After it the timers that ended and the input of the
+ * entities are told, and then the steps run, phase by phase. So a timer that is set to n on some tick ends n ticks later,
+ * wherever in the tick it was set. What a rule sends is delivered once that rule is through, so no handler runs in the
+ * middle of another. Entities and parts come and go at the end of a phase, and only then do their rules begin.
  */
 import type * as Message from "../../Message.js"
 import { MaxRounds } from "../../internal/kernel/records.js"
 import { type ContactSource, type Frame, PhysicsContacts, type Press } from "../../internal/world.js"
 import type * as Component from "../Component.js"
+import type { Column } from "../Field.js"
 import { type Actor, actor, type Now, type Turn } from "./actor.js"
 import { type Catalog, Owner, type Running } from "./catalog.js"
 import { ordered } from "./order.js"
-import { phases, type Ruled } from "./spec.js"
+import { ranges } from "./rows.js"
+import { phases, type Ruled, timersOf } from "./spec.js"
 import { alive, type Draft, table } from "./storage.js"
 
 interface Player {
@@ -44,17 +47,22 @@ export function runner(catalog: Catalog, systems: readonly Ruled[]) {
 
   /** Who begins with a component, who hears a message, and who hears an action. */
   const beginning = new Map(all.flatMap(one => one.rule.holder && one.rule.spec.init ? [[one.rule.holder, one] as const] : []))
-  const hearing = grouped(all.flatMap(one => one.rule.spec.accepts.map(({ tag }) => [tag, one] as const)))
+  const hearing = grouped(all.flatMap(one => one.rule.spec.accepts.map(type => [type.tag, { type, one }] as const)))
   const pressing = grouped(all.flatMap(one => Object.entries(one.rule.spec.input).flatMap(([name, { id }]) =>
     one.rule.spec.on[name] ? [[id, { name, one }] as const] : [])))
   const solvers = systems.flatMap(system => {
     const source = (system as { readonly [PhysicsContacts]?: ContactSource })[PhysicsContacts]
     return source ? [source] : []
   })
+  const clocks = all.flatMap(({ rule: { holder, query, spec }, actor }) => {
+    const timers = holder ? timersOf(holder) : []
+    return timers.length > 0 ? [{ actor, holder: holder!, query: query!, timers, told: timers.filter(timer => spec.on[timer]) }] : []
+  })
 
-  /** Hand a message to every rule of one entity that accepts it. */
-  function tell(at: Turn, index: number, message: { readonly _tag: string }) {
-    for (const one of hearing.get(message._tag) ?? []) {
+  /** Hand a message to every rule of one entity that accepts it. The touches of two solvers have one tag and two types. */
+  function tell(at: Turn, index: number, message: { readonly _tag: string }, from?: Message.Any) {
+    for (const { type, one } of hearing.get(message._tag) ?? []) {
+      if (from !== undefined && type !== from) continue
       if (table(at.draft.store, one.rule.holder!).present[index]) one.actor.handle(at, index, message._tag, message)
     }
   }
@@ -98,20 +106,45 @@ export function runner(catalog: Catalog, systems: readonly Ruled[]) {
     }
   }
 
-  /** Timers that are due, rule by rule and entity by entity. One that belongs to a sleeping rule waits. */
-  function timers(at: Turn) {
-    for (const { rule, actor } of all) {
-      if (!rule.holder || rule.spec.accepts.length === 0) continue
-      const due = [...table(at.draft.store, rule.holder).timers.keys()].sort((a, b) => a - b)
-      for (const index of due) {
-        const now = () => table(at.draft.store, rule.holder!).timers.get(index) ?? []
-        for (const { key } of now()) {
-          const timer = now().find(one => one.key === key && one.due <= at.now.tick)
-          if (!timer || !actor.awake(at, index)) continue // An earlier handler of this tick replaced it, or it sleeps.
-          at.draft.timers(rule.holder, index, list => list.filter(one => one !== timer))
-          actor.handle(at, index, timer.message._tag, timer.message)
+  /** Take a tick off every timer that runs. The timers of a rule that sleeps stand still. */
+  function count({ draft }: Turn) {
+    for (const { holder, query, timers, told } of clocks) {
+      const runs = ranges(draft.store, query)
+      const due = new Map<string, Set<number>>()
+      for (const name of timers) {
+        let column = table(draft.store, holder).columns[name] as Column, owned = false
+        const ended = new Set<number>()
+        for (const { start, end } of runs) {
+          for (let index = start; index < end; index++) {
+            if (column[index] === 0) continue
+            if (!owned) {
+              column = draft.write(holder).columns[name] as Column
+              owned = true
+            }
+            if (--column[index]! === 0) ended.add(index)
+          }
+        }
+        if (ended.size > 0 && told.includes(name)) due.set(name, ended)
+      }
+      if (due.size > 0) draft.write(holder).due = due
+    }
+  }
+
+  /** Tell the timers that ended, rule by rule and entity by entity, unless an earlier handler of this tick set them again. */
+  function ring(at: Turn) {
+    for (const { actor, holder, told } of clocks) {
+      const { due } = table(at.draft.store, holder)
+      if (!due) continue
+      const indices = new Set([...due.values()].flatMap(ended => [...ended]))
+      for (const index of [...indices].sort((a, b) => a - b)) {
+        for (const name of told) {
+          if (!due.get(name)?.delete(index)) continue
+          if (actor.awake(at, index)) actor.handle(at, index, name)
+          // It fell asleep in this tick, so its last tick is still to come.
+          else if (!at.draft.gone.has(index)) (at.draft.write(holder).columns[name] as Column)[index] = 1
         }
       }
+      at.draft.write(holder).due = undefined
     }
   }
 
@@ -126,10 +159,10 @@ export function runner(catalog: Catalog, systems: readonly Ruled[]) {
   }
 
   function contacts(at: Turn, scene: Pick<Frame, "tell" | "accepts">) {
-    for (const { contact, resource, read } of solvers) {
+    for (const { contact, touch, resource, read } of solvers) {
       const met = read(at.draft.store.resources.get(resource))
       for (const { touches } of met) {
-        for (const { to, message } of touches) if (at.draft.here(to)) tell(at, to.index, message)
+        for (const { to, message } of touches) if (at.draft.here(to)) tell(at, to.index, message, touch)
       }
       if (scene.accepts(contact.tag)) for (const meeting of met) scene.tell(meeting.contact)
     }
@@ -137,15 +170,18 @@ export function runner(catalog: Catalog, systems: readonly Ruled[]) {
 
   return {
     plan,
+    /** Whether a rule of this world hears a message. */
+    hears: (tag: string) => hearing.has(tag),
     produces: (type: Message.Any) => solvers.some(({ contact, touch }) => contact === type || touch === type),
     /** Let in what `init` of a scene spawned. */
     populate: (draft: Draft, now: Now) => settle({ draft, now }, nobody),
     settle: (draft: Draft, frame: Frame) => settle({ draft, now: frame }, frame),
     execute(draft: Draft, frame: Frame, handlers: () => void, step: () => void) {
       const at: Turn = { draft, now: frame }
+      count(at)
       handlers()
       settle(at, frame)
-      timers(at)
+      ring(at)
       settle(at, frame)
       for (const one of frame.presses) press(at, one)
       settle(at, frame)

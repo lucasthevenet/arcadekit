@@ -220,13 +220,13 @@ it.effect("agents sharing a tree keep independent ECS cursors after checkpoint a
   const Brain = Component.value("Brain", work.schema)
   const Mode = Component.value("Mode", duty.schema)
   const Decide = Behavior.make("Decide", {
-    write: { brain: Brain, mode: Mode }, phase: "intent",
+    write: [Brain, Mode], phase: "decide",
     step: $ => {
       $.brain = work.step($.brain, $.entity.index % 2 === 0 && $.tick < 4).state
       $.mode = duty.step($.mode).state
     }
   })
-  const Worker = Entity.make("Worker", { has: { brain: Brain, mode: Mode, decide: Decide } })
+  const Worker = Entity.make("Worker", { has: [Brain, Mode, Decide] })
   const Factory = Scene.simulation({
     name: "Factory", entities: [Worker]
   })

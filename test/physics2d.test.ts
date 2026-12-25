@@ -160,17 +160,17 @@ it.effect("direct component writes reach the solver, impulses last one tick and 
   Effect.gen(function*() {
     const physics = Physics2D.define({ ...zero, substeps: 4 })
     const Steer = Behavior.make("Steer", {
-      write: { p: Body.Pose, v: Body.Velocity, impulse: Body.Impulse }, phase: "motion",
-      step: ({ p, v, impulse, tick }) => {
-        if (tick === 1) { v.x = 1; impulse.x = 2 }
-        if (tick === 3) { p.x = 4; v.x = 0 }
+      write: [Body.Pose, Body.Velocity, Body.Impulse],
+      step: ({ pose, velocity, impulse, tick }) => {
+        if (tick === 1) { velocity.x = 1; impulse.x = 2 }
+        if (tick === 3) { pose.x = 4; velocity.x = 0 }
       }
     })
-    const Boat = Entity.make("Boat", { has: { ...Body.parts(), steer: Steer } })
+    const Boat = Entity.make("Boat", { has: [...Body.parts(), Steer] })
     const seen: string[] = []
     const Sense = System.make("Sense", {
-      phase: "contacts", read: { physics: physics.frame },
-      step: ({ physics }) => { for (const c of physics.contacts) seen.push(c.phase) }
+      read: [physics.frame],
+      step: ({ frame }) => { for (const c of frame.contacts) seen.push(c.phase) }
     })
     const Studio = Scene.simulation({ name: "Physics", entities: [Boat, Block2], systems: [Sense, physics] })
     const StudioLogic = Studio.logic({
@@ -244,11 +244,11 @@ it.effect("a failed solver input or later system cannot advance the last publish
       Fail: Input.button([Input.key("KeyF")])
     })
     const Edit = System.make("Edit", {
-      phase: "motion", input: { Bad: Keys.Bad }, queries: { bodies: { write: { impulse: Body.Impulse } } },
+      phase: "act", input: { Bad: Keys.Bad }, queries: { bodies: { write: [Body.Impulse] } },
       step: ({ queries, input }) => { if (input.Bad) queries.bodies.forEach(({ impulse }) => { impulse.y = 1 }) }
     })
     const Fail = System.make("Fail", {
-      phase: "cleanup", input: { Fail: Keys.Fail }, step: ({ input }) => { if (input.Fail) throw new Error("After physics") }
+      input: { Fail: Keys.Fail }, step: ({ input }) => { if (input.Fail) throw new Error("After physics") }
     })
     const Studio = Scene.simulation({ name: "Physics", entities: [Block2], systems: [Edit, physics, Fail] })
     const StudioLogic = Studio.logic({

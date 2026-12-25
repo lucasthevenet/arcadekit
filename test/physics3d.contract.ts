@@ -54,8 +54,8 @@ Shape.box(3, 4)
 frame.contacts[0]!.phase = "stay"
 
 System.make("Spin", {
-  queries: { bodies: { write: { velocity: Body.Velocity }, read: { pose: Body.Pose } } },
-  phase: "motion", read: { last: physics.frame },
+  queries: { bodies: { write: [Body.Velocity], read: [Body.Pose] } },
+  phase: "act", read: [physics.frame],
   step: $ => {
     $.queries.bodies.forEach(({ pose, velocity }) => {
       velocity.angularY = Body.rotation(pose).w
@@ -67,6 +67,6 @@ System.make("Spin", {
       z.fill(0)
     })
     // @ts-expect-error the previous frame is read-only
-    $.last = frame
+    $.frame = frame
   }
 })

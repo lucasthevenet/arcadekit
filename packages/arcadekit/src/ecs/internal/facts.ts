@@ -14,32 +14,30 @@ import type * as Query from "../Query.js"
 import type * as Relation from "../Relation.js"
 import type * as Resource from "../Resource.js"
 import type { Random } from "../../internal/world.js"
+import type { KeyOf } from "./names.js"
 
 /**
  * When the step of a rule runs. The phases of a tick run in this order. In one phase, what writes a component runs
- * before what reads it.
+ * before what changes it, and that runs before what reads it.
  */
 export type Phase =
-  /** Decide what an entity wants, from a player or a bot. */
-  | "intent"
-  /** Turn what it wants into velocities and places. */
-  | "motion"
-  /** The solver moves the bodies. */
+  /** What an entity wants, from a player or a bot. */
+  | "decide"
+  /** What it does about it. A behavior and an entity run here unless they say otherwise. */
+  | "act"
+  /** The solver moves the bodies, and then those that touched are told. */
   | "physics"
-  /** Who met whom. */
-  | "contacts"
-  /** Everything else, and what a rule gets that names no phase. */
-  | "gameplay"
-  /** Remove what is used up. */
-  | "cleanup"
+  /** What came of it, once everything is in its place. A system runs here unless it says otherwise. */
+  | "resolve"
 
 /** What an entity can hold. */
 export type Part = Component.Any | Relation.Any
-export type Layout = Readonly<Record<string, Part | Component.Preset>>
+export type Layout = readonly (Part | Component.Preset)[]
 /** What a rule can read: parts of its own entity, and resources of the world. */
-export type Readable = Readonly<Record<string, Part | Resource.Any>>
-export type Writable = Readonly<Record<string, Component.Struct | Component.Value | Resource.Any>>
-export type Queries = Readonly<Record<string, Query.Query>>
+export type Readable = readonly (Part | Resource.Any)[]
+export type Writable = readonly (Component.Struct | Component.Value | Resource.Any)[]
+export type Resources = readonly Resource.Any[]
+export type Queries = Readonly<Record<string, Query.Any>>
 export type Messages = readonly Message.Any[]
 
 export interface Facts {
@@ -52,6 +50,8 @@ export interface Facts {
   readonly changes: string
   readonly after: string
   readonly before: string
+  /** The rules that sleep while an entity has this one. */
+  readonly suspends: string
   /** Whether it hears the player of its entity. */
   readonly hears: boolean
   /** Everything a world with this rule has: components, resources, relations, entities, messages and engines. */
@@ -63,9 +63,21 @@ export interface Ruled<F extends Facts = Facts> {
   readonly name: string
   readonly "~arcadekit/Facts": F
 }
+/** A component with a rule: a behavior, or the definition of an entity. */
+export type Acting = Component.Any & Ruled
+/** The definition of an entity. */
+export type Kind = Acting & { readonly has: Layout; readonly can: Layout }
 
 export interface Emits<T extends string = string> {
   readonly kind: "Emits"
+  readonly tag: T
+}
+export interface Sends<T extends string = string> {
+  readonly kind: "Sends"
+  readonly tag: T
+}
+export interface Accepts<T extends string = string> {
+  readonly kind: "Accepts"
   readonly tag: T
 }
 /** A solver a world needs, by the name of the physics that runs it. */
@@ -77,74 +89,83 @@ export interface Needs<E extends string = string> {
 export type FactsOf<T> = T extends { readonly "~arcadekit/Facts": infer F extends Facts } ? F : never
 export type Unwrapped<P> = P extends Component.Preset<infer C> ? C : P
 /** Each member of a union by itself. A test on `never` as a whole would answer with any name there is. */
-export type NameOf<P> = P extends Component.Preset<infer C> ? C["name"] : P extends { readonly name: infer N extends string } ? N : never
-export type NamesIn<L> = { [K in keyof L]: NameOf<L[K]> }[keyof L]
+export type NameOf<P> = P extends Component.Preset<infer C> ? NameOf<C> : P extends { readonly name: infer N extends string } ? N : never
+type KeyIn<P> = P extends unknown ? KeyOf<NameOf<P>> : never
 export type Flat<T> = { [K in keyof T]: T[K] }
 
 /** The solver a component or a message comes from. */
 type EngineOf<P> = P extends { readonly engine: infer E extends string } ? Needs<E> : never
-export type Told<A> = A extends Messages ? EngineOf<A[number]> : never
-type Announcing<M> = M extends { readonly tag: infer T extends string } ? Emits<T> : never
-export type Announced<E> = E extends Messages ? Announcing<E[number]> : never
+type Emitted<M> = M extends { readonly tag: infer T extends string } ? Emits<T> : never
+type Mailed<M> = M extends { readonly tag: infer T extends string } ? Sends<T> : never
+type Heard<M> = M extends { readonly tag: infer T extends string } ? Accepts<T> | EngineOf<M> : never
+export type Announced<E extends Messages> = Emitted<E[number]>
+export type Sent<T extends Messages> = Mailed<T[number]>
+export type Told<A extends Messages> = Heard<A[number]>
 
 /** What a rule brings. One that lost its type, as in a list of any systems, says nothing and hides nothing. */
 type Brought<P> = unknown extends FactsOf<P>["holds"] ? never : FactsOf<P>["holds"]
 /** A part, and what comes with it when it is a rule. */
-export type Holding<P> = P | EngineOf<P> | Brought<P>
-export type HeldBy<L> = { [K in keyof L]: Holding<Unwrapped<L[K]>> }[keyof L]
-export type Asked<Q> = { [K in keyof Q]: Query.Named<Q[K]> | Query.Excluded<Q[K]> }[keyof Q]
-export type Spawned<S> = S extends readonly (infer D)[] ? Holding<D> : never
+export type Holding<P> = P extends unknown ? P | EngineOf<P> | Brought<P> : never
+export type HeldBy<L extends Layout> = Holding<Unwrapped<L[number]>>
+export type Asked<Q> = { [K in keyof Q]: Holding<Query.Named<Q[K]> | Query.Excluded<Q[K]>> }[keyof Q]
+export type Spawned<S extends readonly unknown[]> = Holding<S[number]>
 
 /** The rules a rule comes after, and those they come after. */
-export type Earlier<A> = A extends readonly (infer R)[] ? NameOf<R> | FactsOf<R>["after"] : never
-export type Later<B> = B extends readonly (infer R)[] ? NameOf<R> | FactsOf<R>["before"] : never
-export type PartNames<L> = { [K in keyof L]: L[K] extends Resource.Any ? never : NameOf<L[K]> }[keyof L]
-export type ComponentNames<L> = { [K in keyof L]: L[K] extends Component.Any ? NameOf<L[K]> : never }[keyof L]
+export type Earlier<A extends readonly unknown[]> = NameOf<A[number]> | FactsOf<A[number]>["after"]
+export type Later<B extends readonly unknown[]> = NameOf<B[number]> | FactsOf<B[number]>["before"]
+/** The names of the parts in a list, without its resources. */
+export type PartNames<P> = NameOf<Exclude<P, Resource.Any>>
+export type ComponentNames<P> = NameOf<Extract<P, Component.Any>>
 
 // ---------------------------------------------------------------------------------------------------------------------
 // What a definition gets wrong
 // ---------------------------------------------------------------------------------------------------------------------
 
-type Missing<P, L> = Exclude<FactsOf<P>["needs"], NamesIn<L> | NameOf<P>>
+/** Another part of a definition that would have the name of this one on `$`. */
+type Twin<P, All> = All extends unknown ? NameOf<All> extends NameOf<P> ? never : KeyIn<All> extends KeyIn<P> ? NameOf<All> : never : never
+type Clash<P, All> = [Twin<P, All>] extends [never] ? never
+  : `${NameOf<P>} and ${Twin<P, All>} are both ${KeyIn<P>} here. Rename one of them`
+
+/** A list in which every part has a name of its own. A part that does not stands there with what is wrong. */
+export type Distinct<L extends readonly unknown[], All, Before = never> = {
+  readonly [I in keyof L]: Doubtful<L[I], All, Before> extends infer X ? [X] extends [never] ? L[I] : X : never
+}
+type Doubtful<P, All, Before> = P extends unknown
+  ? NameOf<P> extends NameOf<Before> ? `${NameOf<P>} is listed twice. A rule can read what it writes`
+    : Clash<P, All>
+  : never
+type Listed<Q> = Query.Named<Omit<Q, "with">>
+type Muddled<Q> = Listed<Q> extends infer All ? All extends unknown ? Clash<All, Listed<Q>> : never : never
+/** What is wrong with the names in a query, where it reads. */
+export type Clear<Q> = Q extends Kind ? unknown : [Muddled<Q>] extends [never] ? unknown : { readonly read: Muddled<Q> }
+export type AllClear<Q> = { readonly [K in keyof Q]: Clear<Q[K]> }
+
+type Missing<P, L> = Exclude<FactsOf<P>["needs"], NameOf<L> | NameOf<P>>
 
 type Ordered<A extends Facts, AN, B extends Facts, BN> =
-  | (BN & (A["after"] | A["before"])) | (AN & (B["after"] | B["before"]))
+  | (BN & (A["after"] | A["before"] | A["suspends"])) | (AN & (B["after"] | B["before"] | B["suspends"]))
   | (A["before"] & B["after"]) | (A["after"] & B["before"])
 type Contested<A extends Facts, AN, B extends Facts, BN> =
   A["steps"] extends true ? B["steps"] extends true ? A["phase"] extends B["phase"]
     ? [Ordered<A, AN, B, BN>] extends [never] ? (A["writes"] & B["writes"]) | (A["changes"] & B["changes"]) : never
     : never : never : never
-/** The other rules of an entity that set the same component in the same phase, with no order between them. */
-type Rivals<P, All> = {
-  [K in keyof All]: NameOf<All[K]> extends NameOf<P> ? never
-    : Contested<FactsOf<P>, NameOf<P>, FactsOf<Unwrapped<All[K]>>, NameOf<All[K]>> extends infer X
-      ? [X] extends [never] ? never : NameOf<All[K]> : never
-}[keyof All]
-type Disputed<P, All> = {
-  [K in keyof All]: NameOf<All[K]> extends NameOf<P> ? never
-    : Contested<FactsOf<P>, NameOf<P>, FactsOf<Unwrapped<All[K]>>, NameOf<All[K]>>
-}[keyof All]
+/** What this rule and another one of the entity both set in one phase, with no order between them. */
+type Disputed<P, Other> = NameOf<Other> extends NameOf<P> ? never
+  : [FactsOf<Other>] extends [never] ? never : Contested<FactsOf<P>, NameOf<P>, FactsOf<Other>, NameOf<Other>>
+type Rivalry<P, All> = All extends unknown ? [Disputed<P, All>] extends [never] ? never
+  : `${NameOf<P>} and ${NameOf<All>} both write ${Disputed<P, All> & string}. Use change in the one that adjusts it, or order them with after`
+  : never
 
-type FlawOf<P, Has, All> =
-  [FactsOf<P>] extends [never] ? unknown
-    : [Missing<P, Has>] extends [never]
-      ? [Rivals<P, All>] extends [never] ? unknown
-        : `${NameOf<P>} and ${Rivals<P, All>} both write ${Disputed<P, All> & string}. Use change in the one that adjusts it, or order them with after`
-      : `${NameOf<P>} needs ${Missing<P, Has>}. Add it to has`
-/** Say what is wrong at the part that is wrong. */
-export type Fitting<L, Has, All> = {
-  readonly [K in keyof L]: K extends Reserved ? `${K & string} is a name of $. Call this part something else`
-    : FlawOf<Unwrapped<L[K]>, Has, All>
-}
-
-/** The names `$` has of its own, which a part cannot take. */
-export type Reserved =
-  | "entity" | "state" | "player" | "tick" | "dt" | "random" | "input" | "seats" | "queries" | "send" | "emit" | "after"
-  | "cancel" | "spawn" | "despawn" | "attach" | "detach" | "relate" | "unrelate" | "has" | "get" | "targets" | "sources"
-  | "length"
-/** Refuse a name `$` already has, where it is written. */
-export type Free<L> = {
-  readonly [K in keyof L]: K extends Reserved ? `${K & string} is a name of $. Call this part something else` : unknown
+type Flaw<P, Has, All> = P extends unknown
+  ? [Clash<P, All>] extends [never]
+    ? [FactsOf<P>] extends [never] ? never
+      : [Missing<P, Has>] extends [never] ? Rivalry<P, All>
+        : `${NameOf<P>} needs ${Missing<P, Has>}. Add it to has`
+    : Clash<P, All>
+  : never
+/** The parts of an entity as they were listed, or what is wrong in place of the part that is wrong. */
+export type Fitting<L extends Layout, Has, All> = {
+  readonly [I in keyof L]: Flaw<Unwrapped<L[I]>, Unwrapped<Has>, Unwrapped<All>> extends infer X ? [X] extends [never] ? L[I] : X : never
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -159,7 +180,7 @@ type ValuesFor<F extends Component.Fields, Given> = Flat<
   & { readonly [K in Unset<F, Given>]: Field.Data<F[K]> }
   & { readonly [K in Exclude<keyof F, Unset<F, Given>>]?: Field.Data<F[K]> }
 >
-type GivenIn<P> = P extends Component.Preset<Component.Any, infer G> ? G : never
+type GivenIn<P> = P extends Component.Preset<unknown, infer G> ? G : never
 /** What a spawn may say about one part. */
 type Say<P> =
   Unwrapped<P> extends infer C
@@ -180,13 +201,13 @@ type IsMark<P> = Unwrapped<P> extends Component.Tag ? true : false
 /** An optional part is `true`, when it has nothing to say, or its values. */
 type Maybe<P> = IsMark<P> extends true ? true : Must<P> extends true ? Say<P> : Say<P> | true
 
-export type Props<D> = D extends { readonly has: infer L; readonly can: infer O } ? Flat<
-  & { readonly [K in keyof L as Must<L[K]> extends true ? K : never]: Say<L[K]> }
-  & { readonly [K in keyof L as IsMark<L[K]> extends true ? never : Must<L[K]> extends true ? never : K]?: Say<L[K]> }
-  & { readonly [K in keyof O]?: Maybe<O[K]> }
+export type Props<D> = D extends { readonly has: infer L extends Layout; readonly can: infer O extends Layout } ? Flat<
+  & { readonly [P in L[number] as Must<P> extends true ? KeyIn<P> : never]: Say<P> }
+  & { readonly [P in L[number] as IsMark<P> extends true ? never : Must<P> extends true ? never : KeyIn<P>]?: Say<P> }
+  & { readonly [P in O[number] as KeyIn<P>]?: Maybe<P> }
   & (FactsOf<D>["hears"] extends true ? {
-    /** Who this entity belongs to. Its rules hear that player's input, and `"anyone"` hears them all. */
-    readonly player: Player.Id | "anyone"
+    /** Whose entity this is. Its rules hear that player's input, and `"anyone"` hears them all. */
+    readonly owner: Player.Id | "anyone"
   } : {})
   & (keyof FieldsOf<D> extends never ? {}
     : [Unset<FieldsOf<D>, never>] extends [never] ? { readonly state?: ValuesFor<FieldsOf<D>, never> }
@@ -198,25 +219,27 @@ export type SpawnArgs<D> = {} extends Props<D> ? [props?: Props<D>] : [props: Pr
 // What a rule sees
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** What `$` has under the names in `read`. */
-export type Reads<L> = {
-  readonly [K in keyof L]: L[K] extends Relation.Any ? Relation.Data<L[K]>
-    : L[K] extends Resource.Any ? Resource.Data<L[K]> : Component.Data<L[K]>
-}
-/** What `$` has under the names in `write` and `change`. */
-export type Writes<L> = {
-  readonly [K in keyof L as L[K] extends Component.Struct ? K : never]:
-    { -readonly [F in keyof Component.Data<L[K]>]: Component.Data<L[K]>[F] }
-} & {
-  -readonly [K in keyof L as L[K] extends Component.Struct ? never : K]:
-    L[K] extends Resource.Any ? Resource.Data<L[K]> : Component.Data<L[K]>
-}
+type DataOf<P> = P extends Relation.Any ? Relation.Data<P> : P extends Resource.Any ? Resource.Data<P> : Component.Data<P>
+/** One entity of a kind, with every part under its name, and what only its kind holds under the name of the kind. */
+export type Whole<D> = D extends { readonly has: infer L extends Layout; readonly can: infer O extends Layout } ? Flat<
+  & { readonly entity: Id }
+  & { readonly [P in Unwrapped<L[number]> as KeyIn<P>]: DataOf<P> }
+  & { readonly [P in Unwrapped<O[number]> as KeyIn<P>]: DataOf<P> | undefined }
+  & (D extends Component.Struct ? { readonly [_ in KeyIn<D>]: Component.Data<D> } : {})
+> : never
+
+/** What `$` has of the parts in `read`. */
+export type Reads<P> = { readonly [One in P as KeyIn<One>]: DataOf<One> }
+/** What `$` has of the parts in `write` and `change`. */
+export type Writes<P> =
+  & { readonly [One in Extract<P, Component.Struct> as KeyIn<One>]: { -readonly [F in keyof Component.Data<One>]: Component.Data<One>[F] } }
+  & { -readonly [One in Exclude<P, Component.Struct> as KeyIn<One>]: DataOf<One> }
 export type State<F> = keyof F extends never ? unknown
   : { readonly state: { -readonly [K in keyof F]: F[K] extends Field.Field ? Field.Data<F[K]> : never } }
 export type Hearing<I> = keyof I extends never ? unknown : {
   /** What the player of this entity holds. */
   readonly input: Input.Values<I>
-  readonly player: Player.Id | "anyone"
+  readonly owner: Player.Id | "anyone"
 }
 export type Finding<Q> = keyof Q extends never ? unknown : { readonly queries: { readonly [K in keyof Q]: Query.Rows<Q[K]> } }
 
@@ -224,13 +247,16 @@ export type MessageOf<A> = A extends Messages ? A[number]["Type"] : never
 /** What a rule returns. A promise does not fit, and a rule that ends in a `forEach` of an array does. */
 export type Nothing = undefined | void
 type Tagged<A> = A extends { readonly _tag: infer T extends string } ? T : never
+type TimersOf<F> = { [K in keyof F]: F[K] extends { readonly kind: "timer" } ? K : never }[keyof F]
 
-/** Everything that can happen to an entity, by name: each message in `accepts`, and what its player does. */
-export type On<$, A, I> =
+/** Everything that can happen to an entity, by name: a message in `accepts`, what its player does, and a timer that ends. */
+export type On<$, F, A, I> =
   & { readonly [T in Tagged<MessageOf<A>>]: ($: $, message: Extract<MessageOf<A>, { readonly _tag: T }>) => Nothing }
   & { readonly [K in Input.Buttons<I>]?: ($: $) => Nothing }
   & { readonly [K in Input.Choices<I>]?: ($: $, data: Input.DataOf<I[K]>) => Nothing }
-export type Handling<$, A, I> = [MessageOf<A>] extends [never] ? { readonly on?: On<$, A, I> } : { readonly on: On<$, A, I> }
+  & { readonly [K in TimersOf<F>]?: ($: $) => Nothing }
+export type Handling<$, F, A, I> =
+  [MessageOf<A>] extends [never] ? { readonly on?: On<$, F, A, I> } : { readonly on: On<$, F, A, I> }
 
 /** Values for a component that is added while the world runs. */
 export type Added<C> = C extends Component.Struct
@@ -254,15 +280,20 @@ export interface Asking {
   readonly sources: (entity: Id, relation: Relation.Any) => readonly Id[]
 }
 
+export interface Said {
+  readonly _tag: string
+}
 /** What a rule does to the world. Entities and parts come and go at the end of the phase, except that a despawned entity is out of every rule at once. */
-export interface Doing<S, E> {
-  /** Tell an entity something. What it has that lists the message in `accepts` handles it once this rule is through. */
-  readonly send: (to: Id | Component.Any, message: { readonly _tag: string }) => undefined
-  /** Tell the scene, which lists the message in `accepts` to handle it itself or in `emits` to pass it to other scenes. */
-  readonly emit: (message: [MessageOf<E>] extends [never] ? "List the message in emits of this rule" : MessageOf<E>) => undefined
+export interface Doing<S extends readonly unknown[], E extends Messages, T extends Messages> {
+  /** Tell an entity a message in `sends`. What it has that accepts the message handles it once this rule is through. */
+  readonly send: <const M extends Said>(
+    to: Id | Component.Any, message: (M & MessageOf<T>) | `List ${M["_tag"]} in sends of this rule`
+  ) => undefined
+  /** Tell the scene a message in `emits`. The scene accepts it to handle it, or emits it to pass it to other scenes. */
+  readonly emit: <const M extends Said>(message: (M & MessageOf<E>) | `List ${M["_tag"]} in emits of this rule`) => undefined
   /** Make an entity of a kind in `spawns`. Its id is good at once. Rules meet it from the next phase on. */
-  readonly spawn: <D extends S extends readonly (infer One)[] ? One : never>(
-    kind: [S] extends [readonly []] ? "List the entity in spawns of this rule" : D, ...props: SpawnArgs<D>
+  readonly spawn: <D extends Kind>(
+    kind: (D & S[number]) | `List ${NameOf<D>} in spawns of this rule`, ...props: SpawnArgs<D>
   ) => Id
   readonly relate: (source: Id, relation: Relation.Any, target: Id) => undefined
   readonly unrelate: (source: Id, relation: Relation.Any, target: Id) => undefined
@@ -280,27 +311,22 @@ export interface Being {
   /** Give an entity a part it lists in `can`. One it has already starts afresh. */
   attach<C extends Component.Any>(part: C, ...values: Added<C>): undefined
   attach<C extends Component.Any>(entity: Id, part: C, ...values: Added<C>): undefined
-  /** Take such a part away. Its timers go with it. Without a part, a behavior takes itself away. */
+  /** Take such a part away, and its timers with it. Without a part, a behavior takes itself away. */
   detach(part?: Component.Any): undefined
   detach(entity: Id, part: Component.Any): undefined
 }
 
-/** The timers of a rule that accepts a message. */
-export type Timing<A> = [MessageOf<A>] extends [never] ? unknown : {
-  /** Send this rule a message in `ticks` ticks, at least one. The same key again replaces the timer. */
-  readonly after: (key: string, ticks: number, message: MessageOf<A>) => undefined
-  readonly cancel: (key: string) => undefined
-}
-
 /** The options every rule takes. */
-export interface Ruling<R, W, Q, E, S, P, Before, After> {
-  /** Entities a rule looks for beside its own. Each is a query, under the name the rule visits it by. */
-  readonly queries?: Q
+export interface Ruling<Q, E, T, S, P, Before, After> {
+  /** Entities a rule looks for beside its own. Each is a query, or the definition of an entity, under a name of its own. */
+  readonly queries?: Q & AllClear<Q>
   /** What this rule tells the scene. */
   readonly emits?: E
+  /** What this rule tells entities. */
+  readonly sends?: T
   /** The kinds of entity this rule makes. A scene with the rule has them too. */
   readonly spawns?: S
-  /** When `step` runs in a tick. Without one it is `gameplay`. */
+  /** When `step` runs in a tick. */
   readonly phase?: P
   /** Rules of the same phase that run first. One the scene does not have is left out. */
   readonly after?: After
@@ -308,8 +334,6 @@ export interface Ruling<R, W, Q, E, S, P, Before, After> {
   readonly before?: Before
   /** Step on every nth tick only. */
   readonly every?: number
-  readonly read?: R & Free<R>
-  readonly write?: W & Free<W>
 }
 
 export type Known<K, All extends string> = Exclude<K, All> extends never ? unknown

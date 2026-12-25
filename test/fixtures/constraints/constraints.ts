@@ -18,21 +18,21 @@ const start = { x: 1, y: .46 }
 
 const physics = Physics2D.define({ substeps: 2 })
 const Walk = Behavior.make("Walk", {
-  read: { frame: physics.frame, steering: Steering, pose: Body.Pose }, write: { v: Body.Velocity },
-  input: { Walk: Hike.Walk }, phase: "motion",
-  step({ entity, pose, v, frame, steering, input, dt }) {
+  read: [physics.frame, Steering, Body.Pose], write: [Body.Velocity],
+  input: { Walk: Hike.Walk },
+  step({ entity, pose, velocity, frame, steering, input, dt }) {
     const x = Math.min(9.6 - pose.x, Math.max(.4 - pose.x, (input.Walk || steering) * 3.5 * dt))
     // The controller follows the steps. The velocity-driven body can still push the bell.
     const move = frame.moveCharacter(entity, { x, y: -.04 }, {
       groups: Groups.make(1, 1), step: { height: .25, width: .15 }, snap: .3
     })
     if (Option.isSome(move)) {
-      v.x = move.value.movement.x / dt
-      v.y = move.value.movement.y / dt
+      velocity.x = move.value.movement.x / dt
+      velocity.y = move.value.movement.y / dt
     }
   }
 })
-const Hiker = Entity.make("Hiker", { has: { ...Body.parts(Body.kinematic({ shape: Shape.box(.58, .9) })), walk: Walk } })
+const Hiker = Entity.make("Hiker", { has: [...Body.parts(Body.kinematic({ shape: Shape.box(.58, .9) })), Walk] })
 const Bell = Entity.make("Bell", { has: Body.parts() })
 /** Whatever stands still: the ground and the pin the bell hangs from. */
 const Fixture = Entity.make("Fixture", { has: Body.parts() })
@@ -55,7 +55,7 @@ export const BellWalkLogic = BellWalk.logic({
       joints: [Joint.revolute({ parent, anchor: { x: 0, y: 2 } })]
     })
     world.spawn(Bell, { body: bell, pose: { x: pin.x, y: pin.y - 2 } })
-    world.spawn(Hiker, { player: "anyone", pose: start })
+    world.spawn(Hiker, { owner: "anyone", pose: start })
     return { rings: 0, hero: { ...start, angle: 0 }, bell: { x: pin.x, y: pin.y - 2, angle: 0 } }
   },
   on: {

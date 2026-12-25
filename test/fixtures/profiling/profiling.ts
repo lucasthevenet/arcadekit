@@ -27,7 +27,7 @@ export const Feed = Input.actions("Feed", { Drop: Input.choice({ x: Schema.Numbe
 /** Counts once it is in a bin, and is gone after eight seconds in any case. */
 const Falling = Behavior.make("Falling", {
   state: { ticks: Field.u16(0) },
-  read: { pose: Body.Pose }, phase: "contacts", emits: [AddScore],
+  read: [Body.Pose], phase: "resolve", emits: [AddScore],
   step({ state, pose, despawn, emit }) {
     state.ticks++
     if (pose.y >= 7.78) {
@@ -38,15 +38,15 @@ const Falling = Behavior.make("Falling", {
   }
 })
 const Marble = Entity.make("Marble", {
-  has: {
-    ...Body.parts(Body.dynamic({ shape: Shape.circle(.17), restitution: .54, friction: .08, ccd: true })), falling: Falling
-  }
+  has: [
+    ...Body.parts(Body.dynamic({ shape: Shape.circle(.17), restitution: .54, friction: .08, ccd: true })), Falling
+  ]
 })
-export const marbles = Query.make({ read: { pose: Body.Pose }, with: [Marble] })
+export const marbles = Query.make({ read: [Body.Pose], with: [Marble] })
 
 // A slow feed keeps the profiler busy between player drops.
 const Feeder = System.make("Feeder", {
-  phase: "intent", every: 42, spawns: [Marble],
+  phase: "decide", every: 42, spawns: [Marble],
   step: ({ spawn, random }) => {
     spawn(Marble, { pose: { x: 1 + random() * 9.2, y: .36 }, velocity: { x: random() - .5 } })
   }

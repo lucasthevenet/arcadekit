@@ -139,7 +139,7 @@ export function views(doc: Document, render: () => void, select: (tick: number) 
       entityIndex = undefined
     }
     const seen = inspect(current.world, entityIndex)
-    const { entity, size, components, relations, resources, systems } = seen
+    const { entity, size, components, relations, resources, plan } = seen
     const step = (title: "previous" | "next") => {
       const index = seen[title]
       const control = button(title, "icon", () => {
@@ -172,9 +172,13 @@ export function views(doc: Document, render: () => void, select: (tick: number) 
       if (Object.keys(relations).length) content.append(tree("Relations", relations, undefined, true))
     }
     if (Object.keys(resources).length) content.append(tree("Resources", resources, undefined, true))
-    if (systems.length) {
-      const plan = Object.fromEntries(systems.map(s => [s.name, s.phase + (s.every > 1 ? " / " + s.every : "")]))
-      content.append(tree("Systems", plan, undefined, true))
+    if (plan.length) {
+      const steps = Object.fromEntries(plan.map(({ name, phase, every, reads, writes, changes }) => [name, {
+        phase, ...every > 1 && { every },
+        ...reads.length > 0 && { reads: reads.join(", ") }, ...writes.length > 0 && { writes: writes.join(", ") },
+        ...changes.length > 0 && { changes: changes.join(", ") }
+      }]))
+      content.append(tree("Plan", steps, undefined, true))
     }
   }
 
