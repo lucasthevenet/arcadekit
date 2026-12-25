@@ -3,14 +3,16 @@ import { engine } from "../src/world/engine.ts"
 import { connect } from "../src/world/gpu.ts"
 import type { Stand } from "../src/world/camera.ts"
 import type { CarState, PropState, RiderState, SceneState } from "../src/world/scene.ts"
+import { stopwatch } from "./stopwatch.ts"
 
-// Draws one moment of a ride without its rules. `shot.mjs` drives it and lists the options.
+// Draws one moment of a ride without its rules. `shot.mjs` and `time.mjs` drive it, and `shot.mjs` lists the options.
 let options = new URLSearchParams(location.search)
 const number = (name: string, otherwise: number) => Number(options.get(name) ?? otherwise)
 const list = <T>(name: string): readonly T[] => JSON.parse(options.get(name) ?? "[]") as T[]
 
 const canvas = document.querySelector("canvas")!
 const course = courses[(options.get("course") ?? "coast") as CourseId]
+const read = options.has("time") ? stopwatch("picture") : undefined
 const kit = await connect()
 const errors: string[] = []
 kit.device.addEventListener("uncapturederror", event => errors.push((event as GPUUncapturedErrorEvent).error.message))
@@ -62,8 +64,10 @@ function moment(time: number): SceneState & { readonly stand?: Stand } {
 }
 
 let clock = 100
-async function draw(time: number) {
+const paint = (time: number) =>
   world.draw(context, moment(time), clock + time, canvas.width, canvas.height, number("share", 1))
+async function draw(time: number) {
+  paint(time)
   await kit.device.queue.onSubmittedWorkDone()
 }
 /** Ride up to the moment that `query` describes. */
@@ -72,5 +76,31 @@ async function show(query: string) {
   clock += 100
   for (let i = -number("warm", 24); i <= 0; i++) await draw(i / number("fps", 60))
 }
+
+/** Ride on for some seconds as a player would see it, and give the middle time of every pass in milliseconds. */
+async function time(query: string, seconds: number) {
+  if (!read) throw new Error("Open the bench with time=1")
+  await show(query)
+  await read()
+  const own: Record<string, number>[] = []
+  const start = await new Promise(requestAnimationFrame)
+  for (let last = start; last < start + seconds * 1000; ) {
+    const now = await new Promise(requestAnimationFrame)
+    const before = performance.now()
+    paint((now - start) / 1000)
+    own.push({ interval: now - last, script: performance.now() - before })
+    last = now
+  }
+  const middle: Record<string, number> = {}
+  for (const pictures of [own.slice(1), await read()]) {
+    for (const name of Object.keys(pictures[0] ?? {})) {
+      const all = pictures.map(picture => picture[name] ?? 0).sort((a, b) => a - b)
+      middle[name] = all[all.length >> 1]!
+    }
+  }
+  return middle
+}
+
 await show(location.search)
-Object.assign(window, { bench: { errors, draw, show } })
+const { vendor, architecture, description } = kit.device.adapterInfo
+Object.assign(window, { bench: { errors, draw, show, time, adapter: `${vendor} ${architecture} ${description}` } })

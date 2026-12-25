@@ -202,7 +202,8 @@ export async function engine(
   /** `width` and `height` are the pixels shown, and `share` how many of them along each side are drawn. */
   function draw(context: GPUCanvasContext, state: SceneState, time: number, width: number, height: number, share: number) {
     const cut = last === undefined || last.ride !== state.ride || time - last.time > 0.5 || time < last.time
-    const real = cut ? 1 / 60 : Math.max(1e-4, time - last!.time)
+    // A picture that comes late must not hand cloth and smoke one huge step.
+    const real = cut ? 1 / 60 : Math.min(0.1, Math.max(1e-4, time - last!.time))
     const dt = real * state.pace
     clock += dt
     const { road } = course

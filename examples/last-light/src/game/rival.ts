@@ -9,7 +9,7 @@ interface Pace {
 }
 
 export const paces: Readonly<Record<CourseId, Pace>> = {
-  coast: { first: 52.5, fastest: 47, slowest: 57 }
+  coast: { first: 52, fastest: 45.8, slowest: 54.5 }
 }
 
 /** The rival means to be a little faster than your best ride. The better you are, the smaller the next step. */
