@@ -68,7 +68,8 @@ fn fs_main(@builtin(position) pixel: vec4f) -> Out {
   var leg = EYE; var ro = eye; var rd = look;
   var near = 0.05; var far = min(water, 400.0); var steps = 48;
   var t = 400.0;                  // to the first thing in the way
-  var was = eye + look * 1000.0;  // where that was on the last frame
+  var here = eye + look * 1000.0; // where that is
+  var was = here;                 // and where it was on the last frame
   var c = vec3f(0.0);
   var kept = vec3f(0.0); var gain = vec3f(0.0); // the light without the armour's reflection, and how strong that is
   var ripple = vec3f(0.0);
@@ -84,7 +85,7 @@ fn fs_main(@builtin(position) pixel: vec4f) -> Out {
         continue;
       }
       c = skyColor(rd, 0.0); far = 400.0;
-      if (leg == LAKE) { was = ro + rd * 1000.0; }
+      if (leg == LAKE) { here = ro + rd * 1000.0; was = here; }
       break;
     }
     let at = resolve(hit, ro, rd, leg == EYE);
@@ -94,7 +95,7 @@ fn fs_main(@builtin(position) pixel: vec4f) -> Out {
       c = kept + gain * (m.glow + m.albedo * (ambient + scene.sunColor.rgb * sat(dot(n, scene.sun.xyz)) * 0.18));
       break;
     }
-    was = wasAt(hit, ro + rd * hit.t); far = hit.t;
+    here = ro + rd * hit.t; was = wasAt(hit, here); far = hit.t;
     let first = leg == EYE;
     if (first) { t = hit.t; }
     let v = -rd; let p = at.p + at.face * 0.002;
@@ -123,9 +124,11 @@ fn fs_main(@builtin(position) pixel: vec4f) -> Out {
   }
   if (leg == LAKE) {
     c = lake(eye + look * water, ripple, look, air(c, rd, ro, far), water);
-    was.y = 2.0 * scene.stage.w - was.y;
+    // Waves bend the mirror image away from where a still lake shows it. Only what moved since the last frame may count,
+    // or calm water would be smeared.
+    here.y = 2.0 * scene.stage.w - here.y; was.y = 2.0 * scene.stage.w - was.y;
   }
   c = air(c, look, eye, t);
-  let there = screen(scene.before, was);
-  return Out(vec4f(min(c, vec3f(60.0)), min(t, 400.0)), vec4f(there - uv, 0.0, 1.0));
+  let moved = screen(scene.before, was) - screen(cam, here);
+  return Out(vec4f(min(c, vec3f(60.0)), min(t, 400.0)), vec4f(moved, 0.0, 1.0));
 }

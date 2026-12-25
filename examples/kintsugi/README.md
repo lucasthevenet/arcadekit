@@ -59,9 +59,9 @@ Mend is the heart of the game. The first instant of it parries. Held longer, it 
 5. Depth of field, motion blur, shafts of light, bloom and film grain finish the frame.
 6. [Photo mode](src/render/shaders/path.wgsl) adds a path tracer with real bounces and area lights to these steps, collects a thousand paths per pixel and fades over to the result.
 
-WebGPU gives a page no access to the ray tracing units of a graphics card, so all of this is written as ordinary shaders. When last measured, a GeForce RTX 5090 needed about 1.5 ms for a frame at 1080p and 6 to 8 ms at 4K, tracing every pixel. The game itself stops at 1440 lines. Slower cards have not been measured. The automatic setting lowers the traced resolution for them, and Settings has fixed steps too.
+WebGPU gives a page no access to the ray tracing units of a graphics card, so all of this is written as ordinary shaders. When last measured, a GeForce RTX 5090 needed about 1.5 ms for a frame at 1080p and 5 to 7 ms at 4K, tracing every pixel. The game itself stops at 1440 lines. Slower cards have not been measured. The automatic setting lowers the traced resolution for them, and Settings has fixed steps too.
 
-The browser compiles the shaders on the first visit, which took 11 to 13 seconds on that computer. It keeps them for the next one.
+The browser compiles the shaders on the first visit, which took about 8 seconds on that computer. It keeps them for the next one.
 
 ## Where the library ended
 
