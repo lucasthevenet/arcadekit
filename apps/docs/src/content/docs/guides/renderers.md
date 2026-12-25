@@ -90,6 +90,7 @@ To combine different renderers or HTML controls, write a [`Browser` view](/guide
 - `Pixi` draws `rect`, `circle`, `text`, `sprite` and `batch` nodes inside containers. Register a bitmap with `Pixi.scene(RinkLogic).withAssets({ car: Asset.texture("/car.png") })` and draw `h.sprite("car", h.assets.car, { frame: [0, 0, 24, 16] })`. The asset store owns the bitmap. Use `Pixi.configure({ scaleMode: "nearest" })` for pixel art. Native Pixi textures retain their own sampling and ownership.
 - `Three` supports one perspective or orthographic camera per panel, defaulting to a perspective camera at `[0, 0, 5]`. For a depth-aware effect, [bind a render graph to the camera](/guides/lighting/#outline-a-world-and-leave-the-hud-alone). Boxes, planes and spheres have unit dimensions and use unlit materials unless `lit: true`. Add ambient, directional or point lights as needed. Supply your own geometry and material to `h.mesh` or `h.instances` and dispose them after their last use.
 - `Three.gltf("/car.glb")` loads a self-contained GLB or embedded glTF with the asset store. Use it in `withAssets` and pass `h.assets.car` to `h.model`. Instances have separate transforms and skeletons. The store releases shared geometry, materials and textures on eviction. External image and buffer URLs fail at decode. The store accounts for the encoded byte length. GPU memory and decoded model sizes are outside that estimate.
+- `h.model` plays the clips of a glTF model. [Animate a model](#animate-a-model) shows how.
 - [`Vgpu`](../../../../../../packages/vgpu/README.md) submits one WebGPU frame with panels in scene order. It batches adjacent rectangles, circles and sprites sharing an image. Use `h.batch(key, image, count, write)` for explicit instance data, with `null` as the image for solid rectangles. Use `h.effect` for a prepared WGSL fragment shader, `h.draw(key, options, bindings, call)` for a custom vgpu draw, or `h.frame(key, run)` to [run passes of your own](#run-compute-and-offscreen-passes-in-vgpu) before the canvas is drawn. Prepare a shader with `prepareShader` from `@vgpu/wgsl/prepare`. The built-in shapes require no shader loader. `Vgpu.configure` takes the `format`, `colorSpace` and `alphaMode` of the canvas, for a float format, Display P3 or a canvas that shows the page behind it.
 - For large groups in PixiJS and Three.js, write directly into retained particles with `h.batch(key, image, count, (particle, i) => { ... })` or instance transforms with `h.instances(key, geometry, material, count, (matrix, i) => { ... })`. Write all changing particle fields each frame. The instance callback gets a scratch matrix reset to identity for each index.
 
@@ -100,6 +101,38 @@ WebGL and WebGPU startup failures use `Renderer.Unavailable` from `arcadekit/bro
 Run `pnpm run test:renderers` with Playwright Chromium, `/usr/bin/chromium` or a binary selected by `CHROMIUM_PATH`. The browser checks movement, cleared pixels, object reuse, a changing resolution, an element that changes its size, five forced losses per renderer and a second mount in the same element. For vgpu it also checks passes with depth, resources that two panels share, and a return to a panel that compiles nothing again.
 
 PixiJS 8.23's bitmap font declarations and vgpu 0.6's optional depth declarations conflict with `exactOptionalPropertyTypes`. The wgpu-matrix declarations also contain extensionless ESM imports. If you encounter these dependency errors, enable `skipLibCheck` in your TypeScript configuration.
+
+## Animate a model
+
+A model from `Three.gltf` brings its animations as clips. Give `h.model` the clips that make up the pose now, each with a time in seconds and a weight:
+
+```ts
+import { Three } from "@arcadekit/three"
+import { HikerLogic } from "../game/Hiker.ts"
+
+/** Meters the feet cover in one second of each clip. */
+const walking = 1.4, running = 4
+
+export const HikerView = Three.scene(HikerLogic).withAssets({ hiker: Three.gltf("/hiker.glb") }).make({
+  view: (h, model) => {
+    const distance = h.lerp(m => m.distance)
+    const run = Math.min(1, model.speed / running)
+    return h.model("hiker", h.assets.hiker, {
+      position: [distance, 0, 0],
+      clips: model.jump === null
+        ? [{ name: "Walk", time: distance / walking, weight: 1 - run }, { name: "Run", time: distance / running, weight: run }]
+        : [{ name: "Jump", time: (h.tick - model.jump) / 60, loop: false }]
+    })
+  }
+})
+```
+
+- **The game keeps the time.** Nothing plays on its own, so a pause, a replay and a rollback show the right pose without extra code. A time that follows the distance keeps the feet from sliding, and one that counts ticks suits a jump.
+- A clip starts over at its end. `loop: false` holds the last pose.
+- Weights blend. A sum above 1 is scaled down. Below 1 the rest comes from the pose the model has without clips. To fade from one jump into the next, list the clip twice with two times.
+- `h.assets.hiker.animations` has the `name` and the `duration` of every clip. A name the model lacks fails the frame with the names it has.
+- Clips can move morph targets too. A weight in `morphs` wins over them.
+- A model with a skeleton is drawn also when it is out of the picture once it plays a clip, because its size changes with the pose. Leave out a distant character yourself if there are many.
 
 ## Run compute and offscreen passes in vgpu
 
