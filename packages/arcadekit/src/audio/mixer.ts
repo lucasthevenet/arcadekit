@@ -4,8 +4,8 @@ import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
 import { Asset } from "../assets/index.js"
 import {
-  AudioError, type Channel, type Driver, type End, type Media, type Options,
-  type Playback, type Position, type Service, type Settings, type Voice
+  AudioError, type Channel, type Driver, type End, type Media, type Options, type Part,
+  type Playback, type Position, type Service, type Settings, type Voice, type Voices
 } from "./driver.js"
 
 interface Bus {
@@ -71,86 +71,118 @@ export function make(driver: Driver, settings: Settings = {}): Effect.Effect<Ser
       if (!closed) driver.gain(item.name, effective(item), ms)
     }
 
-    function victim(group: Bus) {
-      const voices = Array.from(active.values())
-      const same = voices.filter(v => v.options.bus === group.name)
-      const candidates = same.length >= group.limit ? same : voices.length >= capacity ? voices : []
-      let first: Active | undefined
-      for (const v of candidates) {
-        if (!first || v.options.priority < first.options.priority) first = v
+    /** The voices that make room for all of these, or nothing when one of these would find no room. */
+    function victims(group: readonly Playback[]) {
+      const playing = new Set(Array.from(active.values(), voice => voice.options))
+      const stolen: Active[] = []
+      for (const options of group) {
+        const voices = Array.from(playing)
+        const same = voices.filter(v => v.bus === options.bus)
+        const candidates = same.length >= bus(options.bus).limit ? same : voices.length >= capacity ? voices : []
+        if (candidates.length) {
+          let first: Playback | undefined
+          for (const v of candidates) {
+            // The group itself takes up room, but is not active yet and never makes room.
+            if (active.has(v.id) && (!first || v.priority < first.priority)) first = v
+          }
+          if (!first || first.priority > options.priority) return undefined
+          stolen.push(active.get(first.id)!)
+          playing.delete(first)
+        }
+        playing.add(options)
       }
-      return first
+      return stolen
     }
 
+    function configure(options: Options): Playback {
+      return Object.freeze({
+        id: ++nextId, bus: bus(options.bus ?? "effects").name, loop: options.loop ?? false,
+        priority: number(options.priority ?? 0, "priority", -Infinity),
+        gain: number(options.gain ?? 1, "gain"), pan: number(options.pan ?? 0, "pan", -1, 1),
+        rate: number(options.rate ?? 1, "rate", Number.MIN_VALUE),
+        ...(options.position && { position: point(options.position) })
+      })
+    }
+
+    /** One voice in a scope of its own: `open` loads the sound and allocates its nodes, `start` lets it sound. */
+    function allocate<E, R>(load: Effect.Effect<Media, E, R>, config: Playback, scope: Scope.Closeable) {
+      const { id } = config
+      const done = Deferred.makeUnsafe<End>()
+      let reason: End = "released"
+      let channel: Channel | undefined
+      const unavailable = () => closed || scope.state._tag === "Closed"
+      const finish = (end: End) => Effect.uninterruptible(Effect.suspend(() => {
+        if (!active.delete(id)) return Effect.void
+        reason = end
+        return Scope.close(scope, Exit.void)
+      }))
+      const open = Effect.gen(function*() {
+        if (unavailable()) return yield* Effect.fail(new AudioError({ reason: "closed" }))
+        // Register completion first so awaitEnd observes the released lease and disconnected nodes.
+        yield* Effect.addFinalizer(() => Effect.sync(() => {
+          active.delete(id)
+          channel = undefined
+          Deferred.doneUnsafe(done, Effect.succeed(reason))
+        }))
+        const media = yield* load
+        if (unavailable()) return yield* Effect.fail(new AudioError({ reason: "closed" }))
+        channel = yield* driver.channel(media, config)
+      }).pipe(Scope.provide(scope))
+      const start = (at?: number) => Effect.gen(function*() {
+        if (!channel) return yield* Effect.fail(new AudioError({ reason: "closed" }))
+        yield* channel.start(() => {
+          if (active.has(id)) Effect.runFork(finish("ended"))
+        }, at)
+        const voice: Voice = {
+          id, bus: config.bus, awaitEnd: Deferred.await(done), stop: finish("stopped"),
+          fade: (gain, ms) => Effect.sync(() => channel?.gain(number(gain, "gain"), number(ms, "duration"))),
+          pan: pan => Effect.sync(() => channel?.pan(number(pan, "pan", -1, 1))),
+          spatial: position => Effect.sync(() => channel?.spatial(point(position)))
+        }
+        return Object.freeze(voice)
+      }).pipe(Scope.provide(scope))
+      return { config, scope, unavailable, finish, open, start }
+    }
+
+    /** All of these sounds or none of them. */
     function play<E, R>(
-      load: Effect.Effect<Media, E, R>, options: Options = {}
-    ): Effect.Effect<Voice, E | AudioError, R | Scope.Scope> {
+      sounds: readonly { readonly load: Effect.Effect<Media, E, R>; readonly options?: Options | undefined }[]
+    ): Effect.Effect<readonly Voice[], E | AudioError, R | Scope.Scope> {
       return Effect.gen(function*() {
         if (closed || driver.state() === "closed") return yield* Effect.fail(new AudioError({ reason: "closed" }))
         if (driver.state() !== "running") return yield* Effect.fail(new AudioError({ reason: "suspended" }))
-        if (pending.size >= maxPending) return yield* Effect.fail(new AudioError({ reason: "limit" }))
-        const group = bus(options.bus ?? "effects")
-        const config: Playback = Object.freeze({
-          id: ++nextId, bus: group.name, loop: options.loop ?? false,
-          priority: number(options.priority ?? 0, "priority", -Infinity),
-          gain: number(options.gain ?? 1, "gain"), pan: number(options.pan ?? 0, "pan", -1, 1),
-          rate: number(options.rate ?? 1, "rate", Number.MIN_VALUE),
-          ...(options.position && { position: point(options.position) })
-        })
-        const id = config.id
-        const scope = Scope.forkUnsafe(yield* Effect.scope)
-        const unavailable = () => closed || scope.state._tag === "Closed"
-        const done = Deferred.makeUnsafe<End>()
-        let reason: End = "released"
-        let channel: Channel | undefined
-        const finish = (end: End) => Effect.uninterruptible(Effect.suspend(() => {
-          if (!active.delete(id)) return Effect.void
-          reason = end
-          return Scope.close(scope, Exit.void)
-        }))
+        if (pending.size + sounds.length > maxPending) return yield* Effect.fail(new AudioError({ reason: "limit" }))
+        const configs = sounds.map(({ options = {} }) => configure(options))
+        const owner = yield* Effect.scope
+        const voices = sounds.map(({ load }, i) => allocate(load, configs[i]!, Scope.forkUnsafe(owner)))
 
         const start = Effect.gen(function*() {
-          if (unavailable()) return yield* Effect.fail(new AudioError({ reason: "closed" }))
-          pending.add(scope)
-          // Register completion first so awaitEnd observes the released lease and disconnected nodes.
-          yield* Effect.addFinalizer(() => Effect.sync(() => {
-            active.delete(id)
-            channel = undefined
-            Deferred.doneUnsafe(done, Effect.succeed(reason))
-          }))
-          const media = yield* load
-          if (unavailable()) return yield* Effect.fail(new AudioError({ reason: "closed" }))
-          const node = yield* driver.channel(media, config)
-          pending.delete(scope)
-          if (unavailable()) return yield* Effect.fail(new AudioError({ reason: "closed" }))
+          for (const { scope } of voices) pending.add(scope)
+          yield* Effect.forEach(voices, voice => voice.open, { concurrency: voices.length, discard: true })
+          for (const { scope } of voices) pending.delete(scope)
+          if (voices.some(voice => voice.unavailable())) return yield* Effect.fail(new AudioError({ reason: "closed" }))
           if (driver.state() !== "running") return yield* Effect.fail(new AudioError({ reason: "suspended" }))
 
-          // Decode first, then reserve the slot before any asynchronous device work.
-          const prior = victim(group)
-          if (prior && prior.options.priority > config.priority) {
-            return yield* Effect.fail(new AudioError({ reason: "limit" }))
+          // Decode first, then reserve the slots before any asynchronous device work.
+          const stolen = victims(configs)
+          if (!stolen) return yield* Effect.fail(new AudioError({ reason: "limit" }))
+          for (const { config, finish } of voices) active.set(config.id, { options: config, finish })
+          for (const prior of stolen) yield* prior.finish("stolen")
+          if (!configs.every(({ id }) => active.has(id))) {
+            return yield* Effect.fail(new AudioError({ reason: "closed" }))
           }
-          channel = node
-          active.set(id, { options: config, finish })
-          if (prior) yield* prior.finish("stolen")
-          if (!active.has(id)) return yield* Effect.fail(new AudioError({ reason: "closed" }))
-          yield* node.start(() => {
-            if (active.has(id)) Effect.runFork(finish("ended"))
-          })
-          const voice: Voice = {
-            id, bus: config.bus, awaitEnd: Deferred.await(done), stop: finish("stopped"),
-            fade: (gain, ms) => Effect.sync(() => channel?.gain(number(gain, "gain"), number(ms, "duration"))),
-            pan: pan => Effect.sync(() => channel?.pan(number(pan, "pan", -1, 1))),
-            spatial: position => Effect.sync(() => channel?.spatial(point(position)))
-          }
-          return Object.freeze(voice)
+          // A sound on its own has no other to meet and need not wait.
+          const at = voices.length > 1 ? driver.nextStart() : undefined
+          return yield* Effect.forEach(voices, voice => voice.start(at))
         })
-        return yield* start.pipe(Scope.provide(scope), Effect.onError(cause => {
+        return yield* start.pipe(Effect.onError(cause => Effect.forEach(voices, ({ scope }) => {
           pending.delete(scope)
           return Scope.close(scope, Exit.failCause(cause))
-        }))
+        }, { discard: true })))
       })
     }
+    const playOne = <E, R>(load: Effect.Effect<Media, E, R>, options?: Options) =>
+      Effect.map(play([{ load, options }]), voices => voices[0]!)
 
     yield* Effect.addFinalizer(() => Effect.gen(function*() {
       closed = true
@@ -171,8 +203,12 @@ export function make(driver: Driver, settings: Settings = {}): Effect.Effect<Ser
           Scope.provide(scope), Effect.onError(cause => Scope.close(scope, Exit.failCause(cause)))
         )
       })),
-      play: (ref, options) => play(Asset.acquire(ref), options),
-      stream: (url, options) => play(Effect.succeed({ kind: "stream", url }), options),
+      play: (ref, options) => playOne(Asset.acquire(ref), options),
+      playTogether: <const T extends readonly Part[]>(parts: T) => Effect.map(
+        play(parts.map(({ clip, ...options }) => ({ load: Asset.acquire(clip), options }))),
+        voices => voices as Voices<T>
+      ),
+      stream: (url, options) => playOne(Effect.succeed({ kind: "stream", url }), options),
       listener: p => Effect.sync(() => { if (!closed) driver.listener(point(p)) }),
       fade: (name, gain, ms) => Effect.sync(() => {
         const item = bus(name)

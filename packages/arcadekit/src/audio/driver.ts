@@ -35,6 +35,10 @@ export interface Options {
   readonly rate?: number
   readonly position?: Position
 }
+/** One sound of a group that starts together. */
+export interface Part extends Options {
+  readonly clip: Clip
+}
 export interface Playback extends Required<Omit<Options, "position">> {
   readonly id: number
   readonly position?: Position
@@ -45,12 +49,15 @@ export interface Controls {
   readonly spatial: (position: Position) => void
 }
 export interface Channel extends Controls {
-  readonly start: (ended: () => void) => Effect.Effect<void, AudioError, Scope.Scope>
+  /** `at` is a time from `Driver.nextStart`. Without it the sound starts as soon as it can. Streams never get one. */
+  readonly start: (ended: () => void, at?: number) => Effect.Effect<void, AudioError, Scope.Scope>
 }
 
 /** Drivers allocate scoped nodes. The mixer owns admission, routing and the asset leases. */
 export interface Driver {
   readonly state: () => State
+  /** The earliest time on the clock of the device, in seconds, that all channels started right now can still meet. */
+  readonly nextStart: () => number
   readonly unlock: Effect.Effect<void, AudioError>
   readonly suspend: Effect.Effect<void, AudioError>
   readonly listener: (position: Position) => void
@@ -69,6 +76,8 @@ export interface Voice {
   readonly spatial: (position: Position) => Effect.Effect<void>
 }
 
+export type Voices<T extends readonly Part[]> = { readonly [K in keyof T]: Voice }
+
 export interface Stats {
   readonly state: State
   readonly pending: number
@@ -78,6 +87,9 @@ export interface Stats {
 
 export interface Service {
   readonly play: (ref: Clip, options?: Options) => Effect.Effect<Voice, Asset.LoadError | AudioError, Scope.Scope | Asset.Store>
+  readonly playTogether: <const T extends readonly Part[]>(
+    parts: T
+  ) => Effect.Effect<Voices<T>, Asset.LoadError | AudioError, Scope.Scope | Asset.Store>
   readonly stream: (url: string, options?: Options) => Effect.Effect<Voice, AudioError, Scope.Scope>
   readonly prepare: (ref: Clip) => Effect.Effect<void, Asset.LoadError | AudioError, Scope.Scope | Asset.Store>
   readonly stats: Effect.Effect<Stats>

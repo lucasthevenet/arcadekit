@@ -64,6 +64,33 @@ If the device already runs, `ready` completes at once. If the scope closes befor
 
 `Audio.prepare` fetches and decodes a clip ahead of its first use, also while the device is suspended. Here the game opens once the finish sound is ready. Use `WebAudio.layer({ context })` to share an existing `AudioContext`. The owner of a supplied context closes it.
 
+## Start sounds together
+
+Adaptive music is often a set of loops of one length, faded up and down while they play. A few milliseconds between them are audible, so start them with `Audio.playTogether`. It loads and decodes every clip first, then starts all of them on the same sample.
+
+```ts
+const layer = { bus: "music", loop: true, priority: 10 }
+
+export const raceMusic = Effect.gen(function*() {
+  const [calm, chase] = yield* Audio.playTogether([
+    { clip: Asset.sound("/calm.ogg"), ...layer },
+    { clip: Asset.sound("/chase.ogg"), ...layer, gain: 0 }
+  ])
+  const heat = (on: boolean) => Effect.andThen(calm.fade(on ? 0.3 : 1, 700), chase.fade(on ? 1 : 0, 700))
+  return { heat }
+})
+```
+
+Each part takes a clip and the options of `Audio.play`. The voices come back in the same order and are independent from then on. Loops stay in step while they have the same length and `rate`, also after the device was suspended. Streams have no exact start, so `playTogether` takes clips only.
+
+All sounds of a group start, or none does:
+
+| When | Result |
+| --- | --- |
+| The device is locked or suspended | It fails with reason `"suspended"` and loads nothing. Wait for the effect `WebAudio.unlockOn` yields, then start the group. |
+| A clip fails to load | It fails with the error of that clip and releases the others. To play without a missing layer, run `Audio.prepare` on each clip first and leave out the ones that fail. |
+| The voice limits have no room for all | It fails with reason `"limit"` and stops no other voice. As for a single sound, voices of the same or a lower priority make room. |
+
 ## Control what plays
 
 | API | Behavior |
