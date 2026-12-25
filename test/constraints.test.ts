@@ -265,6 +265,7 @@ const space = (options: Physics3D.Options, items: readonly ReturnType<typeof B3.
   })
   return Effect.map(Story.simulate(logic), story => ({
     story, logic,
+    rows: () => story.world(Rig)!.rows(poses),
     body: (index: number) => at(story.world(Rig)!.rows(poses), index),
     contacts: () => story.world(Rig)!.resource(physics.frame).contacts
   }))
@@ -847,26 +848,99 @@ it.effect("a rollback over changed muscles and limits ends in the same solver", 
   assert.equal(slow.checkpoint(), clean.checkpoint())
 }).pipe(Effect.provide(Rapier3D.layer)))
 
+/** A match in this world that a player joins after `late` ticks. It fails as soon as the two disagree on a digest. */
+const joinLate = (logic: Effect.Success<ReturnType<typeof space>>["logic"], late: number) => Effect.gen(function*() {
+  const match = { match: "rig", signature: "rig/1", checkpointInterval: 5 }
+  const host = yield* SessionHost.host(Session.online(logic, { room: "rig", seats: 1 }), match)
+  for (let i = 0; i < late; i++) yield* host.advance({})
+  const [here, there] = yield* Transport.pair({ capacity: 4096 })
+  yield* host.serve("0", there)
+  const guest = yield* SessionHost.join(logic, here, { ...match, player: "0" })
+  for (let i = 0; i < 60; i++) {
+    yield* guest.tick()
+    const { tick } = host.session.confirmed
+    for (let wait = 0; wait < 50 && host.session.confirmed.tick === tick; wait++) {
+      yield* Effect.sleep("1 millis")
+      yield* host.advance()
+    }
+    yield* guest.settle
+  }
+  assert.ok(guest.session.confirmed.tick > late + 40)
+}).pipe(Effect.scoped)
+
 it.live("a player who joins late stays in step with changing joints", () => Effect.gen(function*() {
   const { items, change } = busy(0)
   const { logic } = yield* space({ substeps: 2 }, items, change)
-  for (const late of [30, 58]) {
-    const match = { match: "arm", signature: "arm/1" }
-    const host = yield* SessionHost.host(Session.online(logic, { room: "arm", seats: 1 }), match)
-    for (let i = 0; i < late; i++) yield* host.advance({})
-    const [here, there] = yield* Transport.pair({ capacity: 4096 })
-    yield* host.serve("0", there)
-    const guest = yield* SessionHost.join(logic, here, { ...match, player: "0" })
-    for (let i = 0; i < 60; i++) {
-      yield* guest.tick()
-      const { tick } = host.session.confirmed
-      for (let wait = 0; wait < 50 && host.session.confirmed.tick === tick; wait++) {
-        yield* Effect.sleep("1 millis")
-        yield* host.advance()
+  for (const late of [30, 58]) yield* joinLate(logic, late)
+}).pipe(Effect.provide(Rapier3D.layer)))
+
+/** Ten capsules, 1.8 m tall and about 60 kg, with the feet at `feet`. The torso is body 1. Every joint has limits and a muscle. */
+const figure = (feet: Vec3.Vec3) => {
+  const bend = (angle: number) => Quat.fromAxisAngle(Vec3.unitX, angle)
+  const part = (length: number, radius: number, x: number, y: number, joint?: J3.Definition) => B3.at(B3.dynamic({
+    shape: S3.capsule(length, radius), density: 1000, friction: .6, ...(joint && { joints: [joint] })
+  }), Vec3.add(feet, Vec3.make(x, y, 0)))
+  const ball = (x: number, y: number, top: number, swing: number, angle: number, strength: number) => J3.spherical({
+    parent: { index: 1, generation: 1 }, parentAnchor: Vec3.make(x, y, 0), anchor: Vec3.make(0, top, 0),
+    limits: { swing, twist: [-.5, .5] }, motor: { target: bend(angle), strength }
+  })
+  const hinge = (index: number, limits: readonly [number, number], target: number, strength: number) => J3.revolute({
+    parent: { index, generation: 1 }, parentAnchor: Vec3.make(0, -.2, 0), anchor: Vec3.make(0, .2, 0),
+    axis: Vec3.unitX, limits, motor: { target, strength }
+  })
+  return [
+    part(.3, .14, 0, 1.2), part(.03, .1, 0, 1.63, ball(0, .3, -.13, .7, 0, 45)),
+    ...[-1, 1].flatMap((side, i) => [
+      part(.3, .045, .22 * side, 1.2, ball(.22 * side, .2, .2, 1.5, -1, 85)),
+      part(.3, .04, .22 * side, .8, hinge(3 + 4 * i, [-2.4, 0], -1, 55)),
+      part(.3, .07, .1 * side, .75, ball(.1 * side, -.25, .2, 1, -.8, 280)),
+      part(.3, .05, .1 * side, .35, hinge(5 + 4 * i, [0, 2.4], 1.2, 180))
+    ])
+  ]
+}
+
+it.live("a ragdoll with muscles falls on a hill in one piece, in step with its saves and a player who joins late", () =>
+  Effect.gen(function*() {
+    const height = (x: number, z: number) => Scalar.sin(x / 2) + .3 * z
+    const hill = S3.heightfield({ width: 16, depth: 16, columns: 16, rows: 16, height })
+    const { story, logic, rows, contacts } = yield* space({ substeps: 4 }, [
+      B3.at(B3.fixed({ shape: hill, friction: .6 }), Vec3.zero), ...figure(Vec3.make(0, 1, 0))
+    ], (world, tick) => {
+      // One arm waves, and its elbow gets stiff on the way.
+      set3(world, 3, body => B3.drive(body, { target: Quat.fromAxisAngle(Vec3.unitX, Scalar.sin(tick / 10) / 2 - 1), strength: 85 }))
+      if (tick === 45) set3(world, 4, body => ({ ...body, joints: [{ ...body.joints![0]!, limits: [-1, -1] } as J3.Definition] }))
+    })
+    const place = ({ pose }: { readonly pose: B3.Pose }, anchor: Vec3.Vec3) => Vec3.add(pose, Quat.rotate(B3.rotation(pose), anchor))
+    const saves: Record<number, string> = {}, down = new Set<number>()
+    for (let tick = 1; tick <= 110; tick++) {
+      story.tick()
+      if (tick % 10 === 0) saves[tick] = story.checkpoint()
+      for (const { a, b } of contacts()) if (a.index === 0) down.add(b.index)
+      const parts = new Map(rows().map(row => [row.entity.index, row]))
+      for (const [index, part] of parts) for (const { parent, anchor, parentAnchor } of part.body.joints ?? []) {
+        const gap = Vec3.distance(place(part, anchor!), place(parts.get(parent.index)!, parentAnchor!))
+        assert.ok(gap < .03, `tick ${tick}: the joint of body ${index} is ${gap} m apart`)
       }
-      // A desync fails here.
-      yield* guest.settle
     }
-    assert.ok(guest.session.confirmed.tick > late + 40)
-  }
-}).pipe(Effect.scoped, Effect.provide(Rapier3D.layer)))
+    assert.ok(down.size > 5)
+    const parts = rows().slice(1)
+    for (const { entity, pose, body: { joints: [joint] = [] } } of parts) {
+      const y = pose.y - height(pose.x, pose.z)
+      assert.ok(y > .03 && y < 1, `body ${entity.index} is ${y} m above the hill`)
+      if (joint?.kind !== "spherical" && joint?.kind !== "revolute") continue
+      // The muscles still hold the pose.
+      const { target } = joint.motor as { readonly target: number | Quat.Quat }
+      const turn = Quat.multiply(Quat.inverse(B3.rotation(parts[joint.parent.index - 1]!.pose)), B3.rotation(pose))
+      const off = apart(typeof target === "number" ? Quat.fromAxisAngle(Vec3.unitX, target) : target, turn)
+      assert.ok(off < .2, `the muscle of body ${entity.index} is ${off} rad off`)
+    }
+    for (const from of [20, 70]) {
+      const restored = yield* Story.simulate(logic)
+      restored.restore(saves[from]!)
+      for (const then of [10, 20]) {
+        restored.tick(10)
+        assert.equal(restored.checkpoint(), saves[from + then], `saved at ${from}, ${then} ticks later`)
+      }
+    }
+    yield* joinLate(logic, 40)
+  }).pipe(Effect.provide(Rapier3D.layer)))
