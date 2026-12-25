@@ -34,7 +34,7 @@ export const Menu = Input.actions("Menu", {
 })
 ```
 
-A pointer axis reads the position inside its zone. Zones are fractions of the surface. Read [Input and local players](https://arcadekit.dev/guides/input/).
+A pointer axis reads the position inside its zone. It follows a resting mouse too, so give an on-screen stick `hover: false`. Zones are fractions of the surface. Read [Input and local players](https://arcadekit.dev/guides/input/).
 
 ## Declare the contract
 
