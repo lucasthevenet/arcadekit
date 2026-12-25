@@ -63,7 +63,9 @@ function panel(gpu: V.Gpu, pool: ReturnType<typeof quads>) {
 }
 
 function surface(gpu: V.Gpu, canvas: HTMLCanvasElement, initial: Renderer.Size, settings: Settings) {
-  const color = settings.background ?? 0
+  const { background: color = 0, format, colorSpace, alphaMode } = settings
+  // Only a game that asks for alpha and names no background wants to see the page behind the canvas.
+  const clear = alphaMode === "premultiplied" && settings.background === undefined ? 0 : 1
   let ratio = Renderer.pixelRatio(settings)
   function physical([width, height]: Renderer.Size): Renderer.Size {
     const size = [Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(height * ratio))] as const
@@ -72,9 +74,10 @@ function surface(gpu: V.Gpu, canvas: HTMLCanvasElement, initial: Renderer.Size, 
   }
   const target = V.surface(gpu, canvas, {
     size: physical(initial), autoResize: false, dpr: ratio, msaa: settings.antialias ?? false,
-    clearColor: [((color >>> 16) & 255) / 255, ((color >>> 8) & 255) / 255, (color & 255) / 255, 1]
+    clearColor: [((color >>> 16) & 255) / 255, ((color >>> 8) & 255) / 255, (color & 255) / 255, clear],
+    ...(format && { format }), ...(colorSpace && { colorSpace }), ...(alphaMode && { alphaMode })
   })
-  const pool = quads(gpu, settings.scaleMode ?? "linear")
+  const pool = quads(gpu, settings.scaleMode ?? "linear", colorSpace ?? "srgb")
   const layers = Retained.layers<Node, ReturnType<typeof panel>>(() => panel(gpu, pool))
   return {
     lost: gpu.lost,

@@ -43,4 +43,15 @@ const RinkView = Vgpu.scene(RinkLogic).make({
 
 `Vgpu.configure` accepts `init` options for vgpu, `background`, `pixelRatio`, `antialias`, `scaleMode`, `onError` and `beforeRender(gpu, surface)`. The adapter requests a fresh device on loss and rebuilds from the latest frame and leased images. Recreate any caller-owned GPU resources for a new device. Closing the scope disposes the surface, pipelines, textures, buffer and device.
 
+Three more settings describe the canvas itself. Shapes, sprites, effects and custom draws work with any combination of them.
+
+```ts
+const vivid = Vgpu.configure({ format: "rgba16float", colorSpace: "display-p3" })
+const overlay = Vgpu.configure({ alphaMode: "premultiplied" })
+```
+
+- `format` is the pixel format, by default the one the browser prefers. `"rgba16float"` keeps values that 8 bits would round or clamp.
+- `colorSpace` is `"srgb"` or `"display-p3"`. Fills, tints, the background and shader output are numbers in that space. Images are converted to it and keep their colors.
+- `alphaMode: "premultiplied"` without a `background` lets the page show through wherever nothing is drawn. The canvas is otherwise cleared to the background, which is opaque.
+
 If startup fails, `Browser.run` fails with the `Renderer.Unavailable` of the panel. You can choose another adapter explicitly. Use a fresh canvas when switching context types. TypeScript projects using NodeNext or exact optional properties may need `skipLibCheck` for vgpu 0.6 and wgpu-matrix.

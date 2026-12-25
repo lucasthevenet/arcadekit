@@ -7,6 +7,21 @@ export type { Draw, Node, Rect, Circle, Sprite, Instance, Bindings } from "./nod
 
 export interface Settings extends Renderer.Resolution {
   readonly init?: V.InitOptions
+  /**
+   * Pixel format of the canvas. Defaults to the one the browser prefers. With `"rgba16float"`, an effect or a custom
+   * draw keeps the values that 8 bits would round or clamp.
+   */
+  readonly format?: GPUTextureFormat
+  /**
+   * The color space of what is drawn. Defaults to `"srgb"`. Fills, tints, the background and the output of a shader are
+   * numbers in this space. Images are converted to it, so they keep their colors.
+   */
+  readonly colorSpace?: PredefinedColorSpace
+  /**
+   * How the page blends the canvas. Defaults to an opaque background. Set `"premultiplied"` without a `background` to
+   * let the page show through wherever nothing is drawn, or `"opaque"` to ignore alpha.
+   */
+  readonly alphaMode?: GPUCanvasAlphaMode
   readonly background?: number
   readonly antialias?: boolean
   readonly scaleMode?: "nearest" | "linear"
