@@ -3,14 +3,15 @@ import { clamp, smooth } from "../road/road.ts"
 import { random } from "../world/noise.ts"
 import { collide, force, trips } from "./contact.ts"
 import {
-  Advised, Bumped, Cleared, Crashed, Finished, Overtook, Passed, Ride, Warned, type Cause, type Rider, type RideState
+  Advised, Bumped, Cleared, Crashed, Finished, Overtook, Passed, Ride, Warned, type Car, type Cause, type Rider, type RideState
 } from "./contract.ts"
+import { forget, meet, shoved } from "./crash.ts"
 import { pilot, type Obstacle } from "./pilot.ts"
 import { planOf } from "./plans.ts"
 import { effortOf, lane, skater, study } from "./rival.ts"
 import { bonus, chained, early, link, passed, slidden } from "./score.ts"
-import { brink, coast, fall, gripOf, skate, tumble, type Hands } from "./skate.ts"
-import { carBody, draw, drive, enter, riderBody, stays, touches } from "./traffic.ts"
+import { brink, coast, fall, gripOf, restOf, skate, tumble, type Hands } from "./skate.ts"
+import { carBody, draw, drive, enter, riderBody, stays } from "./traffic.ts"
 import { begins, obstaclesOf, prepare, strike, tidy } from "./works.ts"
 
 /** Ticks a fall is shown before the picture stands still. */
@@ -28,6 +29,18 @@ type News = InstanceType<
 
 /** A rider as the others see him. */
 const body = (r: Rider): Obstacle => ({ s: r.s, u: r.u, v: r.v, half: r.fallen ? 1 : 0.9, long: 1, soft: !r.fallen })
+
+/**
+ * What the driver of a car sees of a rider. Nobody drives past somebody who fell, on either side of the road, and who
+ * comes the other way may still slide a long way.
+ */
+function hindrance(r: Rider, car: Car): Obstacle {
+  if (!r.fallen) return { ...body(r), half: 1.3 }
+  // Whoever hit somebody stops, no matter where he lies now.
+  if (r.fallen.met?.car === car.id) return { s: car.s + car.direction * carBody.long, u: car.u, v: 0, half: 1, long: 0 }
+  const meets = car.direction < 0 && car.s > r.s
+  return { s: meets ? restOf(r) : r.s, u: r.u, v: meets ? 0 : r.v, half: 2 * brink, long: 2 }
+}
 
 /** The bend that this pose will not hold is over at this metre, or null while there is none within a second. */
 function trouble(course: Course, r: Rider, warned: number) {
@@ -114,7 +127,7 @@ export const RideLogic = Ride.logic({
       .map(car => {
         const others = inside.filter(c => c.id !== car.id && c.direction === car.direction)
           .map(c => ({ s: c.s, u: c.u, v: c.v * c.direction, half: 1.2, long: carBody.long }))
-        const riders = [m.player, m.rival].map(r => ({ ...body(r), half: r.fallen ? 2.6 : 1.3 }))
+        const riders = [hindrance(m.player, car), hindrance(m.rival, car)]
         return drive(road, car, m.player, [...others, ...riders, ...(car.direction > 0 ? closed : [])], dt)
       })
       .filter(car => stays(car, m.player))
@@ -147,7 +160,7 @@ export const RideLogic = Ride.logic({
       a: move(m.player, hands, course.stop, resting.player, help),
       b: move(m.rival, follow, course.stop + resting.apart, resting.rival, 0)
     }
-    const contact = collide(moved.a, moved.b)
+    const contact = collide(forget(moved.a), forget(moved.b))
     // Nobody is brought down from behind by the rival.
     const unfair = m.rival.s < m.player.s
     const down = contact.hard >= force.fall && !unfair
@@ -155,9 +168,19 @@ export const RideLogic = Ride.logic({
 
     const mine = strike(loose, contact.a, m.player)
     const both = strike(mine.props, contact.b, m.rival)
-    const end = (r: Rider, before: Rider, stone: boolean, other: Rider): Rider => {
-      if (r.fallen || r.finished !== null) return r
-      if (cars.some(car => touches(car, r))) return fall(r, "car")
+    /** The cars that the player touches in this tick. */
+    const scraped = new Set<number>()
+    const end = (moving: Rider, before: Rider, stone: boolean, other: Rider): Rider => {
+      if (moving.fallen || moving.finished !== null) return shoved(moving, cars)
+      let r = moving
+      for (const car of cars) {
+        const blow = meet(before, r, m.cars.find(c => c.id === car.id) ?? car, car, dt)
+        if (!blow) continue
+        if (before === m.player) scraped.add(car.id)
+        if (blow.rider.fallen) return blow.rider
+        if (before === m.player && blow.fresh) news.push(new Bumped({ force: blow.hard * force.fall, by: "car" }))
+        r = blow.rider
+      }
       if (stone) return fall(r, "rock")
       if (down || trips(r, other)) return fall(r, "rider")
       if (Math.abs(r.u) > brink) return fall(r, "edge")
@@ -175,19 +198,21 @@ export const RideLogic = Ride.logic({
       pace,
       player,
       rival,
-      cars,
+      // A car that he has touched is no near miss any more, and the row of them ends.
+      cars: cars.map(car => (scraped.has(car.id) ? { ...car, passed: true } : car)),
       ahead,
       event,
       props: both.props,
-      linked: Math.max(0, m.linked - 1),
-      chain: m.linked > 1 ? m.chain : 1,
+      linked: scraped.size > 0 ? 0 : Math.max(0, m.linked - 1),
+      chain: m.linked > 1 && scraped.size === 0 ? m.chain : 1,
       topSpeed: riding ? Math.max(m.topSpeed, player.v) : m.topSpeed,
       glass: glide
     }
     const scored = riding ? judge(course, m, next, news) : next
     if (player.fallen && !m.player.fallen) {
-      const { cause } = player.fallen
-      news.push(new Crashed({ cause, advice: adviceOf(course, player, cause) }))
+      const { cause, met } = player.fallen
+      const how = met && { met: { face: met.face, speed: met.speed } }
+      news.push(new Crashed({ cause, advice: adviceOf(course, player, cause), ...how }))
     }
     if (riding && props.beginner) {
       const crosses = (metre: number) => m.player.s < metre && player.s >= metre
@@ -210,7 +235,8 @@ function judge(course: Course, m: RideState, now: RideState, news: News[]): Ride
   }
 
   const cars = now.cars.map(car => {
-    if (car.passed || car.s > player.s) return car
+    // Its whole length has to be behind him: until then he can still touch it.
+    if (car.passed || player.s - car.s < carBody.long + riderBody.long) return car
     if (car.cruise > 0) {
       const side = car.u - player.u
       const room = Math.max(0, Math.abs(side) - carBody.wide - riderBody.wide)

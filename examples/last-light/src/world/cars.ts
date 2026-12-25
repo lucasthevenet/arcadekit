@@ -1,5 +1,6 @@
 import type { Course } from "../road/courses.ts"
 import { clamp, crown, place } from "../road/road.ts"
+import { garage, parked } from "./car/garage.ts"
 import type { Model } from "./car/model.ts"
 import { pickup } from "./car/pickup.ts"
 import { pack } from "./car/shape.ts"
@@ -17,17 +18,6 @@ import { beforeLayout, copyLayout, moving, type Copy, type SolidPipelines } from
 const most = 4
 const lampFloats = 12
 type Placed = Copy & { readonly id: number }
-
-/** What people drove here for thirty years. `paint` counts through this list. */
-const garage = [
-  { model: "woody", color: [0.23, 0.25, 0.17] },
-  { model: "pickup", color: [0.05, 0.2, 0.22] },
-  { model: "van", color: [0.33, 0.1, 0.025] },
-  { model: "wagon", color: [0.07, 0.13, 0.2] },
-  { model: "pickup", color: [0.27, 0.035, 0.022] },
-  { model: "van", color: [0.09, 0.17, 0.13] },
-  { model: "wagon", color: [0.17, 0.09, 0.05] }
-] as const satisfies readonly { readonly model: string; readonly color: Vec }[]
 
 /** Cars that come up the road or roll down it. */
 export async function cars(base: Base, course: Course, solid: SolidPipelines): Promise<Layer> {
@@ -94,7 +84,7 @@ export async function cars(base: Base, course: Course, solid: SolidPipelines): P
     const next: typeof sprung = new Map()
     lampCount = 0
     const placed = shown.map(car => {
-      const { model: name, color } = garage[((car.paint % garage.length) + garage.length) % garage.length]!
+      const { model: name, color } = parked(car.paint)
       const model = models[name]
       const known = cut ? undefined : sprung.get(car.id)
       const springs = known ?? rest()

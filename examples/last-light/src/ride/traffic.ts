@@ -5,9 +5,9 @@ import type { RidePlan } from "./plans.ts"
 
 /** The middle of either lane. */
 export const laneOf = (direction: number) => 1.88 * direction
-/** Half of a car, and half of a rider beside it. */
-export const carBody = { long: 2.15, wide: 0.88 }
-export const riderBody = { long: 0.35, wide: 0.25 }
+/** Half of a car with its bumpers, and half of a rider with his board. */
+export const carBody = { long: 2.3, wide: 0.88 }
+export const riderBody = { long: 0.45, wide: 0.25 }
 const paints = 6
 const most = 3
 /** Cars enter the road this far away or before the ride begins, and leave it this far behind. */
@@ -107,13 +107,10 @@ export function drive(road: Road, car: Car, player: Rider, others: readonly Obst
       urgent = true
     }
   }
-  const v = Math.max(0, car.v + clamp(speed - car.v, -(urgent ? 8 : 4) * dt, 2.6 * dt))
+  const v = Math.max(0, car.v + clamp(speed - car.v, -(urgent ? 9 : 4) * dt, 2.6 * dt))
   const slowing = Math.max(0, (car.v - v) / dt)
   const brake = car.brake + (slowing - car.brake) * Math.min(1, 9 * dt)
   return { ...car, v, s: car.s + v * car.direction * dt, brake }
 }
 
 export const stays = (car: Car, player: Rider) => car.s > player.s - behind && car.s > 2
-
-export const touches = (car: Car, r: Rider) =>
-  Math.abs(car.s - r.s) < carBody.long + riderBody.long && Math.abs(car.u - r.u) < carBody.wide + riderBody.wide

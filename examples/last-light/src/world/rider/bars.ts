@@ -8,17 +8,17 @@ import { turned } from "./turn.ts"
  * bone each, and a radius.
  */
 const list: readonly (readonly [bone: Bone, from: Vec, bone: Bone, to: Vec, radius: number])[] = [
-  ["pelvis", [0, 0.93, 0.02], "waist", [0, 1.08, 0.01], 0.14],
-  ["ribs", [0, 1.17, 0.01], "chest", [0, 1.36, 0.01], 0.145],
-  ["head", [0, 1.62, 0], "head", [0, 1.68, 0], 0.125],
+  ["pelvis", [0, 0.965, 0.01], "waist", [0, 1.11, 0.005], 0.135],
+  ["ribs", [0, 1.2, 0], "chest", [0, 1.39, 0], 0.14],
+  ["head", [0, 1.68, -0.055], "head", [0, 1.71, -0.05], 0.12],
   ...(["L", "R"] as const).flatMap(side => [
     [`upper${side}`, rest[`upper${side}`], `fore${side}`, rest[`fore${side}`], 0.05] as const,
     [`fore${side}`, rest[`fore${side}`], `hand${side}`, rest[`hand${side}`], 0.036] as const,
-    [`thigh${side}`, rest[`thigh${side}`], `shin${side}`, rest[`shin${side}`], 0.078] as const,
-    [`shin${side}`, rest[`shin${side}`], `foot${side}`, rest[`foot${side}`], 0.058] as const,
+    [`thigh${side}`, rest[`thigh${side}`], `shin${side}`, rest[`shin${side}`], 0.08] as const,
+    [`shin${side}`, rest[`shin${side}`], `foot${side}`, rest[`foot${side}`], 0.066] as const,
     [
-      `foot${side}`, [rest[`foot${side}`][0], 0.035, 0.05],
-      `toes${side}`, [rest[`toes${side}`][0], 0.03, -0.15],
+      `foot${side}`, [rest[`foot${side}`][0], 0.036, 0.045],
+      `toes${side}`, [rest[`toes${side}`][0], 0.034, -0.175],
       0.036
     ] as const
   ]),

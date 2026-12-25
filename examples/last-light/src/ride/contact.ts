@@ -6,7 +6,8 @@ export const force = { brush: 0.9, fall: 4.7 }
 
 /** Half of the room a rider takes, along the road and across it. A sliding board lies across. */
 const reach = (r: Rider) => ({ along: mix(0.46, 0.27, r.slide), across: mix(0.24, 0.42, r.slide) })
-const frailty = (r: Rider) => 1 + 0.25 * r.tuck + 0.3 * r.slide + 0.5 * r.strain
+/** A folded rider and one who slides go down more easily. */
+export const frailty = (r: Rider) => 1 + 0.25 * r.tuck + 0.3 * r.slide + 0.5 * r.strain
 
 /** Two riders who touch push each other away as equal weights. `hard` is how hard it was, or 0 without a touch. */
 export function collide(a: Rider, b: Rider): { readonly a: Rider; readonly b: Rider; readonly hard: number } {

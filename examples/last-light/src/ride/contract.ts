@@ -5,6 +5,9 @@ import { Skater } from "./controls.ts"
 
 export const Cause = Schema.Literals(["edge", "car", "rock", "rider"])
 export type Cause = typeof Cause.Type
+/** The part of a car that a rider met. */
+export const Face = Schema.Literals(["front", "back", "side"])
+export type Face = typeof Face.Type
 
 /** One skater. The player and the rival are the same machine with different hands on the controls. */
 const Rider = Schema.Struct({
@@ -25,11 +28,20 @@ const Rider = Schema.Struct({
   carve: Schema.Finite,
   /** How near the wheels are to letting go, 0 to 1. */
   strain: Schema.Finite,
-  /** What is left of a knock by the other rider, 0 to 1, and the side it pushes to. */
+  /** What is left of a knock by the other rider or a car, 0 to 1, and the side it pushes to. */
   sway: Schema.Finite,
   pushed: Schema.Finite,
+  /** The car he leaned on last and the ticks since then. It is gone once he has been clear of it for a while. */
+  leaned: Schema.optionalKey(Schema.Struct({ car: Schema.Int, since: Schema.Int })),
   /** Ticks since the fall, or null while riding. The pose stays as it was at the fall, and the speed dies away. */
-  fallen: Schema.NullOr(Schema.Struct({ ticks: Schema.Int, cause: Cause })),
+  fallen: Schema.NullOr(Schema.Struct({
+    ticks: Schema.Int,
+    cause: Cause,
+    /** The car that did it, how fast they met, and what it left of the rider's speed, all in m/s. */
+    met: Schema.optionalKey(Schema.Struct({
+      car: Schema.Int, face: Face, speed: Schema.Finite, left: Schema.Finite
+    }))
+  })),
   /** Seconds on the clock at the line, worked out between two ticks. */
   finished: Schema.NullOr(Schema.Finite)
 })
@@ -48,6 +60,7 @@ const Car = Schema.Struct({
   /** The metre of road where it should meet the rider, whatever the rider's speed. */
   meet: Schema.Finite,
   brake: Schema.Finite,
+  /** Whether the player has gone by it, or touched it on the way, which pays nothing. */
   passed: Schema.Boolean
 })
 export type Car = typeof Car.Type
@@ -141,10 +154,18 @@ export class Cleared extends Message.make("Cleared", {
 export class Warned extends Message.make("Warned") {}
 /** What a beginner should try next. */
 export class Advised extends Message.make("Advised", { what: Schema.Literals(["tuck", "slide"]) }) {}
-export class Bumped extends Message.make("Bumped", { force: Schema.Finite }) {}
-/** `advice` says what went wrong at an edge: the bend was taken too fast, or its inside was cut. */
+/** A knock that the rider stays up through. `by` is there when a car gave it and not the rival. */
+export class Bumped extends Message.make("Bumped", {
+  force: Schema.Finite, by: Schema.optionalKey(Schema.Literal("car"))
+}) {}
+/**
+ * `advice` says what went wrong at an edge: the bend was taken too fast, or its inside was cut. `met` says how a rider
+ * and a car came together, with their speed against each other in m/s.
+ */
 export class Crashed extends Message.make("Crashed", {
-  cause: Cause, advice: Schema.Literals(["fast", "cut", "none"])
+  cause: Cause,
+  advice: Schema.Literals(["fast", "cut", "none"]),
+  met: Schema.optionalKey(Schema.Struct({ face: Face, speed: Schema.Finite }))
 }) {}
 export class Finished extends Message.make("Finished", {
   time: Schema.Finite,

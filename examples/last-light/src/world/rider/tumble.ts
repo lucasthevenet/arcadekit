@@ -1,389 +1,647 @@
 import type { Ground } from "../../road/ground.ts"
-import { halfWidth, smooth } from "../../road/road.ts"
+import { clamp, mix, smooth } from "../../road/road.ts"
 import { add, cross, dot, scale, sub, unit, type Vec } from "../mesh.ts"
 import { random } from "../noise.ts"
 import type { RiderState } from "../scene.ts"
-import { axle, boneIndex, bones, rest, track, wheelRadius, type Bone } from "./bones.ts"
+import { bodies } from "./bodies.ts"
+import { axle, boneIndex, bones, deckHeight, rest, track, wheelRadius, type Bone, type Side } from "./bones.ts"
+import { joints, type Joint, type Wish } from "./joints.ts"
 import type { Frame, Moment } from "./motion.ts"
 import { lay, limbRest, sides, wristTurn, type Skeleton } from "./pose.ts"
-import { after, align, beside, blend, still, swing, turned, undo, type Turn } from "./turn.ts"
+import { moved, type Solid } from "./solids.ts"
+import { apart, touching, type Flesh, type Hit } from "./touch.ts"
+import { after, blend, facing, still, swing, turned, undo, type Turn } from "./turn.ts"
 
-// A fall is display only: the rules have already ended the ride. The body is a handful of heavy points held together
-// by rods, which is enough to throw it, roll it and let it slide to rest on the real ground.
+// A fall is display only: the rules have already ended the ride. Every part of the body is a stiff piece with a weight,
+// joints that go no further than a person's, and muscles that let go after half a second.
 
-const pointNames = [
-  "thighL", "thighR", "upperL", "upperR", "neck", "crown", "foreL", "foreR", "handL", "handR",
-  "shinL", "shinR", "footL", "footR", "tipL", "tipR"
-] as const
-type Name = (typeof pointNames)[number]
-const index = Object.fromEntries(pointNames.map((name, i) => [name, i])) as Record<Name, number>
+const degree = Math.PI / 180
+const up: Vec = [0, 1, 0]
 
-/** Where a point sits on the resting body, on which bone, how far its flesh reaches, and its weight. */
-const points: Record<Name, readonly [bone: Bone, at: Vec, radius: number, mass: number]> = {
-  thighL: ["pelvis", rest.thighL, 0.105, 11],
-  thighR: ["pelvis", rest.thighR, 0.105, 11],
-  upperL: ["chest", rest.upperL, 0.085, 9],
-  upperR: ["chest", rest.upperR, 0.085, 9],
-  neck: ["chest", rest.neck, 0.085, 7],
-  crown: ["head", [0, 1.665, 0], 0.132, 5.5],
-  foreL: ["foreL", rest.foreL, 0.045, 2],
-  foreR: ["foreR", rest.foreR, 0.045, 2],
-  handL: ["handL", rest.handL, 0.04, 1.4],
-  handR: ["handR", rest.handR, 0.04, 1.4],
-  shinL: ["shinL", rest.shinL, 0.066, 5],
-  shinR: ["shinR", rest.shinR, 0.066, 5],
-  footL: ["footL", rest.footL, 0.052, 2.5],
-  footR: ["footR", rest.footR, 0.052, 2.5],
-  tipL: ["footL", [rest.toesL[0], 0.03, -0.12], 0.034, 0.8],
-  tipR: ["footR", [rest.toesR[0], 0.03, -0.12], 0.034, 0.8]
+type Piece =
+  | "pelvis" | "waist" | "ribs" | "chest" | "neck" | "head"
+  | `${"upper" | "fore" | "hand" | "thigh" | "shin" | "foot"}${Side}`
+interface Part {
+  readonly mass: number
+  /** The bar its flesh fills, in the resting body, and how well it holds on to asphalt. */
+  readonly from: Vec
+  readonly to: Vec
+  readonly radius: number
+  readonly grip: number
 }
 
-/** Two points stay between `least` and `most` of the distance they have in the resting body. */
-type Rod = readonly [a: Name, b: Name, least: number, most: number]
-const rods: readonly Rod[] = [
-  ["thighL", "thighR", 1, 1],
-  ["upperL", "upperR", 1, 1],
-  ["upperL", "neck", 1, 1],
-  ["upperR", "neck", 1, 1],
-  ["neck", "crown", 1, 1],
-  ["thighL", "neck", 0.8, 1.01],
-  ["thighR", "neck", 0.8, 1.01],
-  ["thighL", "upperL", 0.72, 1.06],
-  ["thighR", "upperR", 0.72, 1.06],
-  ["thighL", "upperR", 0.76, 1.05],
-  ["thighR", "upperL", 0.76, 1.05],
-  ["crown", "upperL", 0.8, 1.14],
-  ["crown", "upperR", 0.8, 1.14],
-  ["crown", "thighL", 0.74, 1.02],
-  ["crown", "thighR", 0.74, 1.02],
-  ...sides.flatMap((s): readonly Rod[] => [
-    [`upper${s}`, `fore${s}`, 1, 1],
-    [`fore${s}`, `hand${s}`, 1, 1],
-    [`thigh${s}`, `shin${s}`, 1, 1],
-    [`shin${s}`, `foot${s}`, 1, 1],
-    [`foot${s}`, `tip${s}`, 1, 1],
-    [`shin${s}`, `tip${s}`, 0.9, 1.08],
-    [`upper${s}`, `hand${s}`, 0.32, 0.99],
-    [`thigh${s}`, `foot${s}`, 0.4, 0.99],
-    [`shin${s}`, `upper${s}`, 0.24, 1.08],
-    [`crown`, `hand${s}`, 0.42, 9],
-    [`crown`, `shin${s}`, 0.26, 9]
-  ]),
-  ["shinL", "shinR", 0.7, 3.6],
-  ["footL", "footR", 0.6, 4.4],
-  ["handL", "handR", 0.12, 9],
-  ["handL", "thighL", 0.35, 9],
-  ["handR", "thighR", 0.35, 9]
-]
+const near = (bone: Bone, x: number, y: number, z: number): Vec => add(rest[bone], [x, y, z])
+const across = (bone: Bone, half: number, y: number, z: number) =>
+  ({ from: near(bone, -half, y, z), to: near(bone, half, y, z) })
+const parts = {
+  pelvis: { mass: 12, ...across("pelvis", 0.065, -0.02, -0.03), radius: 0.13, grip: 0.62 },
+  waist: { mass: 8, ...across("waist", 0.06, 0.05, -0.044), radius: 0.128, grip: 0.62 },
+  ribs: { mass: 9, ...across("ribs", 0.06, 0.05, -0.05), radius: 0.128, grip: 0.62 },
+  chest: { mass: 14, ...across("chest", 0.075, 0.03, -0.053), radius: 0.128, grip: 0.62 },
+  neck: { mass: 3, from: rest.neck, to: near("head", 0, 0, 0), radius: 0.06, grip: 0.5 },
+  head: { mass: 5.5, from: near("head", 0, 0.045, -0.03), to: near("head", 0, 0.065, -0.005), radius: 0.132, grip: 0.4 },
+  ...Object.fromEntries(sides.flatMap(side => {
+    const out = side === "L" ? -1 : 1
+    const toes = rest[`toes${side}`]
+    return Object.entries({
+      upper: { mass: 2.4, from: rest[`upper${side}`], to: rest[`fore${side}`], radius: 0.07, grip: 0.6 },
+      fore: { mass: 1.6, from: rest[`fore${side}`], to: rest[`hand${side}`], radius: 0.036, grip: 0.5 },
+      // The pucks in the gloves are made to slide.
+      hand: {
+        mass: 0.9, radius: 0.043, grip: 0.35,
+        from: near(`hand${side}`, 0.018 * out, -0.05, -0.018), to: near(`fingers${side}`, -0.042 * out, -0.046, -0.016)
+      },
+      thigh: { mass: 8, from: rest[`thigh${side}`], to: rest[`shin${side}`], radius: 0.092, grip: 0.62 },
+      shin: { mass: 3.8, from: rest[`shin${side}`], to: rest[`foot${side}`], radius: 0.072, grip: 0.62 },
+      foot: { mass: 1.6, from: [toes[0], 0.038, 0.035], to: [toes[0], 0.036, -0.21], radius: 0.036, grip: 0.75 }
+    } satisfies Record<string, Part>).map(([name, part]) => [name + side, part])
+  }))
+} as Record<Piece, Part>
+const names = Object.keys(parts) as readonly Piece[]
+const index = Object.fromEntries(names.map((name, i) => [name, i])) as Record<Piece, number>
+const trunk: readonly Piece[] = ["pelvis", "waist", "ribs", "chest"]
 
-/** What a frightened body reaches for at first: arms round the head, knees up. Shares of the resting distance. */
-const brace: readonly (readonly [a: Name, b: Name, share: number])[] = [
-  ["crown", "handL", 0.42], ["crown", "handR", 0.42],
-  ["upperL", "shinL", 0.62], ["upperR", "shinR", 0.55],
-  ["thighL", "footL", 0.62], ["thighR", "footR", 0.72]
-]
-
+const list = names.map(name => {
+  const { mass, from, to, radius } = parts[name]
+  const long = Math.hypot(...sub(from, to)) + radius
+  // Flesh and cloth hold a limb back long before its bones would.
+  const fastest = trunk.includes(name) ? 11 : /neck|head|hand/.test(name) ? 14 : 18
+  const inertia = 1.4 * mass * ((long * long) / 12 + (radius * radius) / 4) + 0.004
+  return { name, middle: scale(add(from, to), 0.5), weight: { mass, inertia, fastest } }
+})
+const total = list.reduce((sum, { weight }) => sum + weight.mass, 0)
 const boardBones = ["deck", "nose", "tail", "wheel0", "wheel1", "wheel2", "wheel3"] as const
-/** The board tumbles as its wheels and its two ends. */
-const plankPoints: readonly Vec[] = [
-  [-track, 0, -axle], [track, 0, -axle], [-track, 0, axle], [track, 0, axle], [0, 0.125, -0.47], [0, 0.125, 0.47]
+const board = names.length
+const boardMiddle: Vec = [0, 0.08, 0]
+const weights = [...list.map(({ weight }) => weight), { mass: 3.4, inertia: 0.16, fastest: 17 }]
+
+const flesh = names.map((name, body): Flesh => {
+  const { from, to, radius, grip } = parts[name]
+  return { body, from: sub(from, list[body]!.middle), to: sub(to, list[body]!.middle), radius, grip }
+})
+const bar = (from: Vec, to: Vec, radius: number, grip: number): Flesh =>
+  ({ body: board, from: sub(from, boardMiddle), to: sub(to, boardMiddle), radius, grip })
+const plank = bar([0, deckHeight - 0.02, -0.36], [0, deckHeight - 0.02, 0.36], 0.07, 0)
+const planks: readonly Flesh[] = [
+  ...[-axle, axle].map(z => bar([-track, wheelRadius, z], [track, wheelRadius, z], wheelRadius, 0.2)),
+  bar([0, deckHeight + 0.02, -0.465], [0, deckHeight + 0.02, 0.465], 0.02, 0.45),
+  // All around the deck, or the corner of a car would cut into it.
+  ...[-1, 1].flatMap(side => {
+    const edge = (x: number, y: number, z: number): Vec => [x * side, deckHeight + y, z]
+    const wide = [edge(0.1, -0.002, -0.3), edge(0.1, -0.002, 0.3)] as const
+    return [
+      bar(...wide, 0.018, 0.45),
+      bar(edge(0.035, 0.015, -0.465), wide[0], 0.015, 0.45),
+      bar(wide[1], edge(0.035, 0.015, 0.465), 0.015, 0.45)
+    ]
+  })
 ]
 
-/** A knee folds forward and an elbow back. */
-const limbs = [["thigh", "shin", "foot", 1], ["upper", "fore", "hand", -1]] as const
+/** What must not run through what. */
+const pairs = [
+  ...sides.flatMap((side): [Piece, Piece][] => {
+    const others = ["pelvis", "waist", "ribs", "chest", "head", "thighL", "thighR"] as const
+    return ([`fore${side}`, `hand${side}`] as const).flatMap(arm => others.map((other): [Piece, Piece] => [arm, other]))
+  }),
+  ...sides.map((side): [Piece, Piece] => [`thigh${side}`, "ribs"]),
+  ["thighL", "thighR"], ["shinL", "shinR"], ["footL", "footR"], ["shinL", "footR"], ["shinR", "footL"], ["shinL", "thighR"],
+  ["shinR", "thighL"], ["foreL", "foreR"], ["handL", "handR"], ["handL", "foreR"], ["handR", "foreL"]
+] as readonly (readonly [Piece, Piece])[]
 
-interface Cloud {
-  readonly place: Vec[]
-  readonly speed: Vec[]
+/** What must not lie in the board. */
+const underfoot: readonly Piece[] = ["pelvis", "waist", "chest", "head", "thighL", "thighR", "shinL", "shinR", "foreL", "foreR"]
+
+/** How a joint is held: newton metres for each radian and at most, once by a frightened rider and once by a limp one. */
+interface Tone {
+  readonly goal: readonly [fright: Turn | number, limp: Turn | number]
+  readonly force: readonly [fright: number, limp: number]
+  readonly most: number
+}
+interface Knot {
+  readonly joint: Joint
+  readonly tone: Tone
+}
+
+/**
+ * The joints of a body. `start` tells how the pins of knees and elbows lie before anything has moved, and `luck` picks
+ * how he comes to lie: nobody lies there with both legs and both arms the same.
+ */
+function anatomy(start: Skeleton, luck: () => number): readonly Knot[] {
+  const link = (first: Piece, second: Piece, bone: Bone, flesh: number) => {
+    const [a, b] = [index[first], index[second]]
+    return { a, b, on: sub(rest[bone], list[a]!.middle), to: sub(rest[bone], list[b]!.middle), flesh }
+  }
+  const spine = (
+    first: Piece, second: Piece, cone: number, twist: number, curl: number, force: Tone["force"], flesh: number
+  ): Knot => ({
+    joint: {
+      kind: "ball", ...link(first, second, second as Bone, flesh), along: up,
+      middle: unit([0, 1, -Math.tan(curl * 0.4 * degree)]), cone: cone * degree, twist: twist * degree
+    },
+    tone: { goal: [facing(0, curl * degree, 0), facing(0, curl * 0.35 * degree, 0)], force, most: force[0] }
+  })
+  const back = [220, 45] as const
+  /** The side whose leg stays drawn up. */
+  const drawnUp: Side = luck() < 0.5 ? "L" : "R"
+  const legs = (side: Side): readonly Knot[] => {
+    const out = side === "L" ? -1 : 1
+    const lax = side === drawnUp ? 0.6 + 0.4 * luck() : 0.4 * luck()
+    const at = limbRest[side]
+    const thigh = (bent: number, wide: number) =>
+      lay(at.thigh, unit([wide * out, -Math.cos(bent * degree), -Math.sin(bent * degree)]), [0.25 * out, 0, -1])
+    return [
+      {
+        joint: {
+          kind: "ball", ...link("pelvis", `thigh${side}`, `thigh${side}`, 5), along: at.thigh.along,
+          middle: unit([0.2 * out, -0.68, -0.7]), cone: 66 * degree, twist: 38 * degree
+        },
+        tone: { goal: [thigh(62, 0.12), thigh(mix(14, 58, lax), mix(0.16, 0.5, luck()))], force: [170, 16], most: 110 }
+      },
+      {
+        joint: hinge(`thigh${side}`, `shin${side}`, 4, 148),
+        tone: { goal: [78 * degree, mix(22, 88, lax) * degree], force: [120, 12], most: 90 }
+      },
+      {
+        joint: {
+          kind: "ball", ...link(`shin${side}`, `foot${side}`, `foot${side}`, 0.7), along: up,
+          middle: up, cone: 42 * degree, twist: 18 * degree
+        },
+        tone: { goal: [still, facing(0, 22 * degree, 0)], force: [30, 5], most: 25 }
+      }
+    ]
+  }
+  const arms = (side: Side): readonly Knot[] => {
+    const out = side === "L" ? -1 : 1
+    const at = limbRest[side]
+    const guard = lay(at.upper, unit([0.2 * out, 0.12, -1]), unit([0.9 * out, -0.75, 0]))
+    const loose = lay(at.upper, unit([0.62 * out, -0.7, -0.3]), unit([0.5 * out, -0.2, 0.85]))
+    return [
+      {
+        joint: {
+          kind: "ball", ...link("chest", `upper${side}`, `upper${side}`, 1.1), along: at.upper.along,
+          middle: unit([0.6 * out, -0.25, -0.75]), cone: 96 * degree, twist: 85 * degree
+        },
+        tone: { goal: [guard, loose], force: [75, 2.5], most: 55 }
+      },
+      {
+        joint: hinge(`upper${side}`, `fore${side}`, 0.6, 146),
+        tone: { goal: [112 * degree, 32 * degree], force: [45, 1.6], most: 35 }
+      },
+      {
+        joint: {
+          kind: "ball", ...link(`fore${side}`, `hand${side}`, `hand${side}`, 0.16), along: at.fore.along,
+          middle: at.fore.along, cone: 62 * degree, twist: 80 * degree
+        },
+        tone: { goal: [still, still], force: [9, 0.8], most: 9 }
+      }
+    ]
+  }
+  function hinge(first: Piece, second: Piece, flesh: number, high: number): Joint {
+    const side = first.slice(-1) as Side
+    const [one, two] = (["thigh", "shin", "upper", "fore"] as const)
+      .filter(name => first === name + side || second === name + side)
+    const [a, b] = [limbRest[side][one!], limbRest[side][two!]]
+    const pin = cross(a.along, a.fold)
+    // The two pins may lie a degree apart in the ride, and stay as they are.
+    const other = turned(undo(start.turns[boneIndex[second]]!), turned(start.turns[boneIndex[first]]!, pin))
+    return {
+      kind: "hinge", ...link(first, second, second as Bone, flesh), pins: [pin, other],
+      lines: [a.along, unit(cross(other, cross(b.along, other)))],
+      low: 1 * degree, high: high * degree
+    }
+  }
+  return [
+    spine("pelvis", "waist", 17, 9, 9, back, 9),
+    spine("waist", "ribs", 17, 9, 9, back, 9),
+    spine("ribs", "chest", 17, 9, 9, back, 9),
+    spine("chest", "neck", 26, 24, 12, [40, 5], 1.6),
+    spine("neck", "head", 26, 32, 14, [40, 5], 1.6),
+    ...sides.flatMap(legs),
+    ...sides.flatMap(arms)
+  ]
 }
 
 export interface Tumble {
-  /** Move on by `dt` seconds. The bones come back in the last frame of the ride, which goes along with the body. */
-  readonly step: (dt: number) => Moment
+  /**
+   * Move on by `dt` seconds. `solids` is what stands or drives near the body at the end of that time. The bones come
+   * back in the last frame of the ride, which goes along with the body.
+   */
+  readonly step: (dt: number, solids?: readonly Solid[]) => Moment
   /** The middle of the body, and how fast it moves. */
   readonly middle: () => Vec
   readonly speed: () => Vec
   readonly way: Vec
 }
 
-export function tumble(ground: Ground, start: Skeleton, frame: Frame, rider: RiderState): Tumble {
+/** Seconds between two states of a fall. A picture shows a blend of the two around it, so every screen sees the same. */
+const beat = 1 / 240
+const steps = 2
+const h = beat / steps
+/** Seconds in which the first jolt reaches the body. */
+const jolt = 0.1
+
+export function tumble(
+  ground: Ground, start: Skeleton, frame: Frame, rider: RiderState, solids: readonly Solid[] = []
+): Tumble {
   const pick = random(Math.round(rider.s * 100) + 17)
   const spread = () => pick() * 2 - 1
-  const carried = (s: Skeleton, bone: Bone, p: Vec): Vec =>
-    add(s.places[boneIndex[bone]]!, turned(s.turns[boneIndex[bone]]!, sub(p, rest[bone])))
+  const startTurn = (bone: Bone) => start.turns[boneIndex[bone]]!
+  const started = (bone: Bone, p: Vec): Vec => add(start.places[boneIndex[bone]]!, turned(startTurn(bone), sub(p, rest[bone])))
   const way = turned(frame.turn, [0, 0, -1])
   const right = turned(frame.turn, [1, 0, 0])
-  const up: Vec = [0, 1, 0]
-  const ride = add(scale(way, rider.v), scale(right, rider.vu))
+  // The frame already looks the way he goes, and not along the road.
+  const ride = scale(way, Math.hypot(rider.v, rider.vu))
 
-  // ---- how it begins: the feet stop first, so the body goes over them
-  const kicks = {
-    edge: { keep: 0.92, trip: 0.5, lift: 1.3, aside: 0.5 },
-    rock: { keep: 0.86, trip: 0.7, lift: 2.1, aside: 0.4 },
-    car: { keep: 0.3, trip: -0.5, lift: 3.4, aside: 1.6 },
-    rider: { keep: 0.94, trip: 0.3, lift: 0.9, aside: 2.2 }
-  } as const
-  const kick = kicks[rider.cause ?? "edge"]
-  const lean = spread() * kick.aside + rider.vu * 0.3
-  const names = pointNames.map(name => points[name])
-  const body: Cloud = {
-    place: names.map(([bone, at]) => carried(start, bone, at)),
-    speed: names.map(([bone, at]) => {
-      const high = sub(carried(start, bone, at), frame.at)[1]
-      const pace = kick.keep + kick.trip * 0.4 * (high - 0.55)
-      return add(add(scale(ride, pace), scale(up, kick.lift * (0.7 + 0.5 * pick()))), scale(right, lean * (0.4 + high)))
-    })
+  const world = bodies(weights)
+  const { at, turn, speed, spin, pastAt, pastTurn } = world
+  list.forEach(({ name, middle }, i) => world.set(i, started(name, middle), startTurn(name)))
+  world.set(board, started("deck", boardMiddle), startTurn("deck"))
+  for (let i = 0; i < speed.length; i++) speed[i] = ride[i % 3]!
+
+  const knots = anatomy(start, random(Math.round(rider.s * 100) + 18))
+  const bent = joints(world, knots.map(({ joint }) => joint))
+  const skin = touching(world, [...flesh, ...planks], ground)
+  const inner = apart(world, [
+    ...pairs.map(([a, b]) => [flesh[index[a]]!, flesh[index[b]]!] as const),
+    ...underfoot.map(name => [flesh[index[name]]!, plank] as const)
+  ])
+
+  // ---- how it begins
+  const forward = cross(up, way)
+  const jolts = begin()
+  function begin(): { readonly shove: Vec; readonly twist: Vec; readonly plank: Vec; readonly whirl: Vec } {
+    /** Tip over `ahead` and to the `aside`, turn about the upright, all in radians a second. */
+    const twist = (ahead: number, aside: number, about: number) =>
+      add(add(scale(forward, ahead), scale(cross(up, right), aside)), scale(up, -about))
+    const chance = pick() < 0.5 ? -1 : 1
+    switch (rider.cause) {
+      case "rock":
+        return {
+          shove: add(scale(way, -0.06 * rider.v), add(scale(up, 1.5), scale(right, 0.5 * spread()))),
+          twist: twist(3.6, 0.9 * chance, 0.8 * chance),
+          plank: add(scale(ride, -0.85), scale(up, 1.8)), whirl: twist(9, 2 * spread(), 3 * spread())
+        }
+      case "rider": {
+        const side = Math.abs(rider.vu) > 0.3 ? Math.sign(rider.vu) : chance
+        return {
+          shove: add(scale(right, 1.3 * side), scale(up, 0.4)), twist: twist(-0.8, 2.9 * side, 1.6 * side),
+          plank: add(scale(right, -1.6 * side), scale(up, 0.6)), whirl: twist(0, -5 * side, 5 * spread())
+        }
+      }
+      case "car": {
+        // A car beside him pushes him over to the other side. One in front of him does the rest by itself.
+        const chest = started("chest", rest.chest)
+        const beside = solids.find(solid =>
+          solid.kind === "box" && Math.abs(dot(sub(chest, solid.at), solid.axes[2])) < solid.half[2] &&
+          Math.abs(dot(sub(chest, solid.at), solid.axes[0])) < solid.half[0] + 1)
+        if (beside?.kind === "box") {
+          const side = Math.sign(dot(sub(frame.at, beside.at), right)) || chance
+          return {
+            shove: add(scale(right, 1.5 * side), scale(up, 0.5)), twist: twist(0.5, 3 * side, 1.4 * side),
+            plank: add(scale(right, 0.6 * side), scale(way, 1)), whirl: twist(0, 3 * side, 4 * spread())
+          }
+        }
+        return { shove: [0, 0, 0], twist: twist(1, 0.6 * chance, 0.6 * chance), plank: [0, 0, 0], whirl: [0, 0, 0] }
+      }
+      case "edge":
+      case null: {
+        const side = Math.sign(rider.u) || chance
+        return {
+          shove: add(scale(right, 0.5 * side), scale(way, -0.03 * rider.v)), twist: twist(2, 2.7 * side, 1.6 * side),
+          plank: add(scale(ride, -0.3), scale(up, 0.7 + pick())), whirl: twist(4 * pick(), 6 * side, 5 * spread())
+        }
+      }
+      default:
+        return rider.cause satisfies never
+    }
   }
-  const spin = spread()
-  const plank: Cloud = {
-    place: plankPoints.map(p => carried(start, "deck", p)),
-    speed: plankPoints.map(p => {
-      const climb = 0.3 + 0.9 * pick() + (p[0] > 0 ? 1.3 * spin : 0)
-      return add(add(scale(ride, 0.9 + 0.04 * spread()), scale(up, climb)), scale(right, p[2] * 3 * spin - lean * 0.8))
-    })
+  /** What a car leaves of the way over its bonnet: until when, over which height, and which way. */
+  let over: { readonly until: number; readonly top: number; readonly way: Vec; readonly speed: Vec } | null = null
+
+  /**
+   * Something stops the body dead. All of it loses its speed at once, or the limbs would fly off, but what is above
+   * the thing goes on over it.
+   */
+  function struck(body: number, p: Vec, out: Vec, closing: number, by: Hit | null) {
+    const { solid, speed: came } = by ?? { solid: null, speed: [0, 0, 0] as const }
+    const [sx, sy, sz] = came
+    if (body === board) {
+      const k = closing + 1.5
+      for (let i = 0; i < 3; i++) speed[board * 3 + i]! += out[i]! * k
+      speed[board * 3 + 1]! += 0.6
+      return
+    }
+    const top = solid?.kind === "box" ? solid.at[1] + solid.half[1] : Infinity
+    const low = solid?.kind === "box" && !!solid.over && dot(out, solid.over) > 0.7 && top - ground.height(p[0], p[2]) < 1.25
+    const lift = low ? clamp(0.12 * closing, 0.8, 4) : 0
+    // He turns onto one side on his way over it, or he would come down on his head and stand there.
+    const roll = add(scale(cross(out, up), 2.5), scale(out, pick() < 0.5 ? -6 : 6))
+    for (let b = 0; b < board; b++) {
+      const i = b * 3
+      const [x, y, z] = [speed[i]! - sx, speed[i + 1]! - sy, speed[i + 2]! - sz]
+      const into = -(x * out[0] + y * out[1] + z * out[2])
+      const above = low ? Math.max(0, at[i + 1]! - top + 0.1) : 0
+      // A wall of tin throws him back a little, or he would stay leaning on it.
+      const keeps = above > 0 ? Math.min(closing, 1.5 + 4 * above) : low || solid === null ? 0.3 : -Math.min(1.8, 0.1 * closing)
+      const lost = Math.max(0, into - keeps)
+      const [tx, ty, tz] = [x + out[0] * into, y + out[1] * into, z + out[2] * into]
+      const k = Math.max(0, 1 - (0.6 * lost) / (Math.hypot(tx, ty, tz) || 1))
+      speed[i] = sx + tx * k - out[0] * (into - lost)
+      speed[i + 1] = sy + ty * k - out[1] * (into - lost) + lift
+      speed[i + 2] = sz + tz * k - out[2] * (into - lost)
+      for (let n = 0; n < 3; n++) spin[i + n] = 0.3 * spin[i + n]! + (above > 0 ? roll[n]! : 0)
+    }
+    if (low && closing > 8) over = { until: clock + 0.35, top, way: scale(out, -1), speed: came }
   }
-  const bodyRods = rods.map(([a, b, least, most]) => {
-    const size = Math.hypot(...sub(points[a][1], points[b][1]))
-    // The pose it starts from may already go past a limit. That limit opens as far as it must.
-    const now = Math.hypot(...sub(body.place[index[a]]!, body.place[index[b]]!))
-    const free = least !== most
-    const [short, long] = free ? [Math.min(size * least, now), Math.max(size * most, now)] : [size, size]
-    return [index[a], index[b], short, long] as const
-  })
-  const bracing = brace.map(([a, b, share]) => {
-    const size = Math.hypot(...sub(points[a][1], points[b][1]))
-    return [index[a], index[b], size * share] as const
-  })
-  const plankRods = plankPoints.flatMap((p, a) =>
-    plankPoints.slice(a + 1).map((q, i) => {
-      const size = Math.hypot(...sub(p, q))
-      return [a, a + 1 + i, size, size] as const
-    })
-  )
-  const masses = names.map(([, , , mass]) => mass)
-  const radii = names.map(([, , radius]) => radius)
-  const center = (list: readonly Vec[]) =>
-    scale(add(add(list[index.thighL]!, list[index.thighR]!), scale(list[index.neck]!, 2)), 0.25)
-  const middle = () => center(body.place)
-  const begun = middle()
+
+  // ---- the course of a fall
   let clock = 0
+  let shown = 0
+  let quiet = 0
+  let asleep = false
+  /** What was solid in the picture before. */
+  let known = solids
+  /** How much of its weight the body has laid down on the land, and whether it lies at all: a standing one does not. */
+  let weight = 0
+  let low = 0
+  const oldAt = at.slice()
+  const oldTurn = turn.slice()
 
-  /** The ground below each point as a plane, looked up once for a picture. */
-  const floors = (cloud: Cloud) =>
-    cloud.place.map(([x, , z]) => {
-      const e = 0.12
-      const y = ground.height(x, z)
-      const normal = unit([(y - ground.height(x + e, z)) / e, 1, (y - ground.height(x, z + e)) / e])
-      return { at: [x, y, z] as Vec, normal, road: Math.abs(ground.near(x, z).u) < halfWidth }
-    })
-
-  type Rod = readonly [a: number, b: number, short: number, long: number]
-  function hold(cloud: Cloud, rods: readonly Rod[], weigh: (i: number) => number) {
-    for (const [a, b, least, most] of rods) {
-      const [p, q] = [cloud.place[a]!, cloud.place[b]!]
-      const line = sub(q, p)
-      const d = Math.hypot(...line) || 1e-6
-      const over = d - Math.min(most, Math.max(least, d))
-      if (over === 0) continue
-      const [wa, wb] = [1 / weigh(a), 1 / weigh(b)]
-      const k = over / d / (wa + wb)
-      cloud.place[a] = add(p, scale(line, k * wa))
-      cloud.place[b] = sub(q, scale(line, k * wb))
-    }
+  /** What the muscles want now: first to save the head, then nothing much, and nothing at all once he lies. */
+  function wishes(): readonly Wish[] {
+    const fright = smooth(0, 0.09, clock) * (1 - smooth(0.42, 1.1, clock))
+    const awake = 1 - 0.95 * smooth(1.6, 2.6, clock)
+    return knots.map(({ tone: { goal: [guard, limp], force, most } }) => ({
+      goal: typeof guard === "number" ? mix(limp as number, guard, fright) : blend(limp as Turn, guard, fright),
+      force: mix(force[1], force[0], fright) * awake,
+      most
+    }))
   }
 
-  function advance(
-    cloud: Cloud,
-    planes: ReturnType<typeof floors>,
-    h: number,
-    weigh: (i: number) => number,
-    reach: (i: number) => number,
-    grip: (road: boolean) => number,
-    tie: () => void
-  ) {
-    const past = cloud.place.slice()
-    const energy = () => cloud.speed.reduce((sum, v, i) => sum + dot(v, v) * weigh(i), 0)
-    cloud.speed.forEach((v, i) => {
-      cloud.speed[i] = add(scale(v, 1 - 0.05 * h - 0.004 * Math.hypot(...v) * h), [0, -9.81 * h, 0])
-      cloud.place[i] = add(cloud.place[i]!, scale(cloud.speed[i]!, h))
-    })
-    const most = energy()
-    for (let round = 0; round < 3; round++) {
-      tie()
-      planes.forEach(({ at, normal, road }, i) => {
-        const p = cloud.place[i]!
-        const depth = reach(i) - dot(sub(p, at), normal)
-        if (depth <= 0) return
-        const lifted = add(p, scale(normal, depth))
-        const moved = sub(lifted, past[i]!)
-        const slide = sub(moved, scale(normal, dot(moved, normal)))
-        const length = Math.hypot(...slide)
-        const stop = length < 1e-7 ? 0 : Math.min(1, (grip(road) * depth) / length)
-        cloud.place[i] = sub(lifted, scale(slide, stop))
-      })
-    }
-    cloud.place.forEach((p, i) => {
-      cloud.speed[i] = scale(sub(p, past[i]!), 1 / h)
-    })
-    // Joints that fight each other or the ground may slow a body down, but they never throw it.
-    const calm = Math.sqrt(Math.min(1, most / (energy() || 1)))
-    if (calm < 1) cloud.speed.forEach((v, i) => { cloud.speed[i] = scale(v, calm) })
+  /** The shoulder goes up with the arm. */
+  const collars = Object.fromEntries(sides.map(side => {
+    const own = after(undo(startTurn("chest")), startTurn(`collar${side}`))
+    return [side, { off: after(undo(raised(side, startTurn("chest"), startTurn(`upper${side}`))), own), now: own }]
+  })) as Record<Side, { readonly off: Turn; now: Turn }>
+  function raised(side: Side, chest: Turn, upper: Turn): Turn {
+    const sign = side === "L" ? -1 : 1
+    const along = turned(after(undo(chest), upper), limbRest[side].upper.along)
+    const raise = Math.max(-0.12, along[1] * 0.42 + 0.1)
+    return after(facing(0, 0, -raise * sign), facing(along[2] * 0.22 * sign, 0, 0))
   }
-
-  /** A knee opens forward and an elbow back, whatever the ground does to them. */
-  function hinges(firm: number) {
-    const p = body.place
-    const across = unit(sub(p[index.thighR]!, p[index.thighL]!))
-    const tall = sub(p[index.neck]!, scale(add(p[index.thighL]!, p[index.thighR]!), 0.5))
-    const front = unit(cross(tall, across))
+  const turnOf = (b: number): Turn => [turn[b * 4]!, turn[b * 4 + 1]!, turn[b * 4 + 2]!, turn[b * 4 + 3]!]
+  function shrug() {
+    const kept = 1 - smooth(0, 0.6, clock)
     for (const side of sides) {
-      for (const [first, second, end, sign] of limbs) {
-        const [a, b, c] = [`${first}${side}`, `${second}${side}`, `${end}${side}`] as [Name, Name, Name]
-        const middle = scale(add(p[index[a]]!, p[index[c]]!), 0.5)
-        const off = dot(sub(p[index[b]]!, middle), front) * sign
-        if (off >= 0.01) continue
-        const [wa, wb, wc] = [1 / masses[index[a]]!, 1 / masses[index[b]]!, 1 / masses[index[c]]!]
-        const push = scale(front, ((0.01 - off) * firm * sign) / (wb + (wa + wc) / 4))
-        p[index[b]] = add(p[index[b]]!, scale(push, wb))
-        p[index[a]] = sub(p[index[a]]!, scale(push, wa / 2))
-        p[index[c]] = sub(p[index[c]]!, scale(push, wc / 2))
+      const collar = collars[side]
+      const goal = after(raised(side, turnOf(index.chest), turnOf(index[`upper${side}`])), blend(still, collar.off, kept))
+      collar.now = blend(collar.now, goal, 1 - Math.exp(-18 * beat))
+      const joint = knots.find(({ joint }) => joint.b === index[`upper${side}`])!.joint
+      const root = rest[`collar${side}`]
+      joint.on = sub(add(root, turned(collar.now, sub(rest[`upper${side}`], root))), list[index.chest]!.middle)
+    }
+  }
+
+  function advance(ago: number, wish: readonly Wish[]) {
+    // The first jolt comes over a tenth of a second and through the hips, so nothing jumps.
+    if (clock < jolt) {
+      const share = (h / jolt) * (1 - Math.cos((2 * Math.PI * (clock + h / 2)) / jolt))
+      const pivot = index.pelvis * 3
+      for (let b = 0; b <= board; b++) {
+        const i = b * 3
+        const { shove, twist, plank, whirl } = jolts
+        const arm: Vec = [at[i]! - at[pivot]!, at[i + 1]! - at[pivot + 1]!, at[i + 2]! - at[pivot + 2]!]
+        const [move, roll] = b === board ? [plank, whirl] : [add(shove, cross(twist, arm)), twist]
+        for (let n = 0; n < 3; n++) {
+          speed[i + n]! += move[n]! * share
+          spin[i + n]! += roll[n]! * share
+        }
       }
     }
+    if (over) {
+      if (clock > over.until) over = null
+      else {
+        const { top, way: on, speed: car } = over
+        for (let b = 0; b < board; b++) {
+          const i = b * 3
+          if (at[i + 1]! < top + 0.05) continue
+          const going = (speed[i]! - car[0]) * on[0] + (speed[i + 2]! - car[2]) * on[2]
+          const more = clamp(2.4 - going, 0, 30 * h)
+          speed[i]! += on[0] * more
+          speed[i + 2]! += on[2] * more
+        }
+      }
+    }
+    world.begin(h)
+    let hit = false
+    skin.find(ago, 5, (...blow) => {
+      hit = true
+      at.set(pastAt)
+      turn.set(pastTurn)
+      struck(...blow)
+    })
+    if (hit) {
+      world.begin(h)
+      skin.find(ago, Infinity, () => {})
+    }
+    // Whatever still slides after two seconds digs in, so that every fall ends in time.
+    const firm = 1 + 1.2 * smooth(1.6, 3, clock)
+    bent.strain(wish, h)
+    for (let round = 0; round < 2; round++) {
+      bent.limit()
+      inner.part(h)
+      bent.hold()
+      skin.part(h, firm)
+    }
+    world.end(h)
+    bent.calm(h)
+    settle()
   }
 
-  // ---- from points back to bones
-  const outs: Record<string, Vec> = {}
-  function read(): { readonly turns: Record<string, Turn>; readonly places: Record<string, Vec> } {
-    const p = (name: Name) => body.place[index[name]]!
-    const hips = scale(add(p("thighL"), p("thighR")), 0.5)
-    const yoke = scale(add(p("upperL"), p("upperR")), 0.5)
-    const spine = unit(sub(p("neck"), hips))
-    const stand = (across: Vec) => {
-      const x = unit(across)
-      return align([1, 0, 0], [0, 1, 0], x, beside(spine, x))
-    }
-    const pelvis = stand(sub(p("thighR"), p("thighL")))
-    const chest = stand(sub(p("upperR"), p("upperL")))
-    const tall = unit(sub(p("crown"), p("neck")))
-    const head = after(swing(turned(chest, unit(sub(points.crown[1], rest.neck))), tall), chest)
-    const turns: Record<string, Turn> = { pelvis, chest, head }
-    const places: Record<string, Vec> = {
-      pelvis: add(hips, turned(pelvis, sub(rest.pelvis, scale(add(rest.thighL, rest.thighR), 0.5)))),
-      chest: add(yoke, turned(chest, sub(rest.chest, scale(add(rest.upperL, rest.upperR), 0.5))))
-    }
-    const front = turned(blend(pelvis, chest, 0.5), [0, 0, -1])
-    for (const side of sides) {
-      const at = limbRest[side]
-      for (const [first, second, end, sign] of limbs) {
-        const [a, b, c] = [p(`${first}${side}`), p(`${second}${side}`), p(`${end}${side}`)]
-        const line = unit(sub(c, a))
-        const off = sub(b, scale(add(a, c), 0.5))
-        // A straight limb does not say which way it would fold, so it keeps what it last said.
-        const known = outs[first + side] ?? scale(front, sign)
-        const out = beside(add(off, scale(known, 0.03)), line)
-        outs[first + side] = out
-        turns[first + side] = lay(at[first], unit(sub(b, a)), out)
-        turns[second + side] = lay(at[second], unit(sub(c, b)), out)
-        places[first + side] = a
-        places[second + side] = b
-        places[end + side] = c
+  /** What air, cloth and flesh do to the speeds. */
+  function settle() {
+    const pressed = Math.min(1.5, skin.pressure(board, h) / (total * 9.81)) * low
+    weight += (pressed - weight) * Math.min(1, 25 * h)
+    const [sx, , sz] = motion()
+    const slides = Math.hypot(sx, sz)
+    // A body that slides gives way everywhere and not only where it touches, which slows it without rolling it over.
+    const cling = slides > 0.05 ? Math.min(1, (4.6 * weight * h) / slides) : 0
+    const slow = 1 - smooth(0.25, 1.4, slides)
+    // What lies comes to rest, while an arm that is still up falls as it should.
+    const calm = slow * Math.min(1, weight)
+    const late = 45 * smooth(1.8, 3, clock)
+    const last = 90 * smooth(2.5, 3, clock)
+    for (let b = 0; b <= board; b++) {
+      const i = b * 3
+      const mine = 0.3 + (b === board ? 0.5 : 1) * calm * (5 + late * skin.rests[b]! + last)
+      const k = 1 - mine * h
+      const turns = 1 - (mine + 0.6 + (b < trunk.length ? 1.8 * weight : 0)) * h
+      for (let n = i; n < i + 3; n++) {
+        speed[n]! *= k
+        spin[n]! *= turns
       }
-      turns[`hand${side}`] = turns[`fore${side}`]!
-      const [ankle, tip] = [p(`foot${side}`), p(`tip${side}`)]
-      const sole = unit(sub(points[`tip${side}`][1], rest[`foot${side}`]))
-      const shin = turns[`shin${side}`]!
-      turns[`foot${side}`] = after(swing(turned(shin, sole), unit(sub(tip, ankle))), shin)
+      if (b === board) continue
+      speed[i]! -= sx * cling
+      speed[i + 2]! -= sz * cling
     }
-    const [a, b, c, d] = plank.place as [Vec, Vec, Vec, Vec]
-    const across = unit(add(sub(b, a), sub(d, c)))
-    const ahead = beside(add(sub(a, c), sub(b, d)), across)
-    turns["deck"] = align([1, 0, 0], [0, 0, -1], across, ahead)
-    places["deck"] = scale(add(add(a, b), add(c, d)), 0.25)
-    return { turns, places }
   }
-  // The points know less than the pose did. What they miss at the start fades out while the body falls.
-  const first = read()
-  const missing = Object.fromEntries(
-    Object.entries(first.turns).map(([name, q]) => [name, after(undo(q), start.turns[boneIndex[name as Bone]]!)])
-  )
 
-  function skeleton(): Skeleton {
-    const { turns: seen, places } = read()
-    const fade = smooth(0, 0.7, clock)
-    const turn = (name: string) => {
-      return after(seen[name]!, name === "deck" ? missing[name]! : blend(missing[name]!, still, fade))
+  function doze() {
+    let most = 0
+    for (let i = 0; i < speed.length; i++) most = Math.max(most, Math.abs(speed[i]!), 0.2 * Math.abs(spin[i]!))
+    quiet = most < mix(0.05, 0.3, smooth(2, 3.6, clock)) ? quiet + beat : 0
+    if (clock > 1 && low > 0 && quiet > 0.2) {
+      asleep = true
+      speed.fill(0)
+      spin.fill(0)
+      oldAt.set(at)
+      oldTurn.set(turn)
     }
-    const out = { turns: bones.map(() => still), places: bones.map(name => rest[name]) }
-    const set = (name: Bone, q: Turn, at: Vec) => {
-      out.turns[boneIndex[name]] = q
-      out.places[boneIndex[name]] = at
+  }
+
+  function step(dt: number, solids: readonly Solid[] = []) {
+    shown += dt
+    if (asleep) {
+      // Only something close to him or his board that still moves wakes them up again, be it a car whose nose comes up
+      // after it has stopped.
+      if (solids.some(solid => nearBy(solid) && stirs(solid))) {
+        asleep = false
+        quiet = 0
+      } else clock = Math.max(clock, shown)
     }
-    const pelvis = turn("pelvis")
-    const chest = turn("chest")
-    set("pelvis", pelvis, places["pelvis"]!)
-    set("waist", blend(pelvis, chest, 0.3), carried(out, "pelvis", rest.waist))
-    set("ribs", blend(pelvis, chest, 0.68), carried(out, "waist", rest.ribs))
-    set("chest", chest, places["chest"]!)
-    const head = turn("head")
-    set("neck", blend(chest, head, 0.42), body.place[index.neck]!)
-    set("head", head, carried(out, "neck", rest.head))
-    for (const side of sides) {
-      const limb = (name: "upper" | "fore" | "hand" | "thigh" | "shin" | "foot") => {
-        set(`${name}${side}`, turn(name + side), places[name + side]!)
-        return out.turns[boneIndex[`${name}${side}`]]!
+    if (!asleep && dt > 0) skin.gather(known, solids, dt)
+    known = solids
+    while (!asleep && clock < shown - 1e-9) {
+      oldAt.set(at)
+      oldTurn.set(turn)
+      const wish = wishes()
+      shrug()
+      const [x, , z] = center(at)
+      const top = Math.max(at[index.pelvis * 3 + 1]!, at[index.chest * 3 + 1]!)
+      low = 1 - smooth(0.42, 0.62, top - ground.height(x, z))
+      for (let n = 0; n < steps; n++) {
+        advance(shown - clock - h, wish)
+        clock += h
       }
-      const [upper, fore, hand] = [limb("upper"), limb("fore"), limb("hand")]
-      const [thigh, shin, foot] = [limb("thigh"), limb("shin"), limb("foot")]
-      const at = (name: string) => places[name + side]!
-      set(`collar${side}`, chest, carried(out, "chest", rest[`collar${side}`]))
-      set(`shoulder${side}`, blend(chest, upper, 0.5), at("upper"))
-      set(`elbow${side}`, blend(upper, fore, 0.5), at("fore"))
-      set(`wrist${side}`, wristTurn(side, fore, hand), at("hand"))
-      set(`fingers${side}`, hand, carried(out, `hand${side}`, rest[`fingers${side}`]))
-      set(`hip${side}`, blend(pelvis, thigh, 0.5), at("thigh"))
-      set(`knee${side}`, blend(thigh, shin, 0.5), at("shin"))
-      set(`toes${side}`, foot, carried(out, `foot${side}`, rest[`toes${side}`]))
+      doze()
     }
-    const deck = turn("deck")
-    for (const name of boardBones) set(name, deck, places["deck"]!)
+    return picture(asleep ? 1 : 1 - (clock - shown) / beat)
+  }
+  function stirs(solid: Solid) {
+    const then = known.find(({ id }) => id === solid.id)
+    return then !== undefined && Math.hypot(...moved(then, solid, middle())) > 2e-4
+  }
+  function nearBy(solid: Solid) {
+    const from = solid.kind === "box" ? solid.at : scale(add(solid.from, solid.to), 0.5)
+    const size = solid.kind === "box" ? Math.hypot(...solid.half) : Math.hypot(...sub(solid.from, solid.to)) + solid.radius
+    const lies: Vec = [at[board * 3]!, at[board * 3 + 1]!, at[board * 3 + 2]!]
+    return [middle(), lies].some(p => Math.hypot(...sub(p, from)) < size + 1.2)
+  }
+
+  // ---- from bodies back to bones
+  /** Half of the way from rest to the middle of what each limb can do. */
+  const usual = new Map(knots.flatMap(({ joint }) =>
+    joint.kind === "ball" ? [[names[joint.b]!, blend(still, swing(joint.along, joint.middle), 0.5)] as const] : []))
+  const drawn = new Map<Piece, Turn>()
+  let drawnAt = 0
+  /**
+   * Halfway to a limb. Of the two ways there it is the one by the middle. An arm that lies far behind the back may have
+   * to change to the other, and skin takes its time for that.
+   */
+  function half(before: Turn, limb: Piece, now: Turn): Turn {
+    const start = usual.get(limb) ?? still
+    const goal = after(start, blend(still, after(undo(after(start, start)), after(undo(before), now)), 0.5))
+    const last = drawn.get(limb) ?? goal
+    const far = 2 * Math.acos(Math.min(1, Math.abs(goal.reduce((sum, n, i) => sum + n * last[i]!, 0))))
+    const near = blend(last, goal, Math.min(1, (14 * (shown - drawnAt)) / Math.max(far, 1e-6)))
+    drawn.set(limb, near)
+    return after(before, near)
+  }
+  /** The bones that only follow others, as the ride draws them. */
+  const followers = (out: Skeleton): readonly (readonly [Bone, Turn])[] => {
+    const q = (bone: Bone) => out.turns[boneIndex[bone]]!
+    return sides.flatMap((side): readonly (readonly [Bone, Turn])[] => [
+      [`shoulder${side}`, half(q(`collar${side}`), `upper${side}`, q(`upper${side}`))],
+      [`elbow${side}`, half(q(`upper${side}`), `fore${side}`, q(`fore${side}`))],
+      [`wrist${side}`, wristTurn(side, q(`fore${side}`), q(`hand${side}`))],
+      [`fingers${side}`, q(`hand${side}`)],
+      [`hip${side}`, half(q("pelvis"), `thigh${side}`, q(`thigh${side}`))],
+      [`knee${side}`, half(q(`thigh${side}`), `shin${side}`, q(`shin${side}`))],
+      [`toes${side}`, q(`foot${side}`)]
+    ])
+  }
+  const chain: readonly (readonly [bone: Bone, under: Bone])[] = [
+    ["waist", "pelvis"], ["ribs", "waist"], ["chest", "ribs"], ["neck", "chest"], ["head", "neck"],
+    ...sides.flatMap((side): readonly (readonly [Bone, Bone])[] => [
+      [`collar${side}`, "chest"], [`shoulder${side}`, `collar${side}`], [`upper${side}`, `collar${side}`],
+      [`elbow${side}`, `upper${side}`], [`fore${side}`, `upper${side}`], [`wrist${side}`, `fore${side}`],
+      [`hand${side}`, `fore${side}`], [`fingers${side}`, `hand${side}`], [`hip${side}`, "pelvis"],
+      [`thigh${side}`, "pelvis"], [`knee${side}`, `thigh${side}`], [`shin${side}`, `thigh${side}`],
+      [`foot${side}`, `shin${side}`], [`toes${side}`, `foot${side}`]
+    ])
+  ]
+
+  // The ride draws the toes of a raised heel elsewhere, for one. Such differences fade out while the body falls.
+  const spare = new Map(followers(start).map(([bone, q]) => [bone, after(undo(q), startTurn(bone))]))
+  const aside = chain.map(([bone, under]) =>
+    turned(undo(startTurn(under)), sub(start.places[boneIndex[bone]]!, started(under, rest[bone]))))
+  const fixed = boardBones.map(name => {
+    const back = undo(startTurn("deck"))
+    const place = turned(back, sub(start.places[boneIndex[name]]!, start.places[boneIndex.deck]!))
+    return { name, turn: after(back, startTurn(name)), place }
+  })
+
+  function skeleton(share: number): Skeleton {
+    const out: Skeleton = { turns: bones.map(() => still), places: bones.map(name => rest[name]) }
+    const placed = (b: number): Vec => {
+      const i = b * 3
+      return [mix(oldAt[i]!, at[i]!, share), mix(oldAt[i + 1]!, at[i + 1]!, share), mix(oldAt[i + 2]!, at[i + 2]!, share)]
+    }
+    const lies = (b: number) => {
+      const i = b * 4
+      return blend([oldTurn[i]!, oldTurn[i + 1]!, oldTurn[i + 2]!, oldTurn[i + 3]!], turnOf(b), share)
+    }
+    names.forEach((name, i) => { out.turns[boneIndex[name]] = lies(i) })
+    const chest = out.turns[boneIndex.chest]!
+    for (const side of sides) out.turns[boneIndex[`collar${side}`]] = after(chest, collars[side].now)
+    const kept = 1 - smooth(0, 0.6, shown)
+    for (const [bone, q] of followers(out)) out.turns[boneIndex[bone]] = after(q, blend(still, spare.get(bone)!, kept))
+    drawnAt = shown
+    const base = out.turns[boneIndex.pelvis]!
+    out.places[boneIndex.pelvis] = add(placed(index.pelvis), turned(base, sub(rest.pelvis, list[index.pelvis]!.middle)))
+    chain.forEach(([bone, under], n) => {
+      const i = boneIndex[under]
+      const from = add(sub(rest[bone], rest[under]), scale(aside[n]!, kept))
+      out.places[boneIndex[bone]] = add(out.places[i]!, turned(out.turns[i]!, from))
+    })
+    const deck = lies(board)
+    const root = sub(placed(board), turned(deck, boardMiddle))
+    for (const { name, turn, place } of fixed) {
+      out.turns[boneIndex[name]] = after(deck, turn)
+      out.places[boneIndex[name]] = add(root, turned(deck, place))
+    }
     return out
   }
 
-  function step(dt: number) {
-    if (dt > 0) {
-      const [floor, lane] = [floors(body), floors(plank)]
-      const count = Math.max(1, Math.ceil(dt * 420))
-      const h = dt / count
-      // Whatever still slides after three seconds digs in, so that every fall ends in time.
-      const late = smooth(1.4, 3.6, clock)
-      // A folded body must not snap open, so the joints find their proper side bit by bit.
-      const firm = 0.004 + 0.25 * smooth(0.1, 0.8, clock)
-      const tight = 0.016 * (1 - smooth(0.5, 1.6, clock))
-      for (let n = 0; n < count; n++) {
-        advance(body, floor, h, i => masses[i]!, i => radii[i]!, road => (road ? 0.62 : 0.85) + late * 0.7, () => {
-          for (const [a, b, size] of bracing) {
-            const line = sub(body.place[b]!, body.place[a]!)
-            const d = Math.hypot(...line) || 1e-6
-            const [wa, wb] = [1 / masses[a]!, 1 / masses[b]!]
-            const pull = scale(line, (tight * (d - size)) / d / (wa + wb))
-            body.place[a] = add(body.place[a]!, scale(pull, wa))
-            body.place[b] = sub(body.place[b]!, scale(pull, wb))
-          }
-          hold(body, bodyRods, i => masses[i]!)
-          hinges(firm)
-        })
-        const rolling = (road: boolean) => (road ? 0.22 : 0.5) + late * 0.8
-        advance(plank, lane, h, () => 1, () => wheelRadius, rolling, () => hold(plank, plankRods, () => 1))
-      }
-      clock += dt
-    }
-    const { turns, places } = skeleton()
-    const at = add(frame.at, sub(middle(), begun))
+  const center = (values: Float64Array): Vec => {
+    const sum = [0, 0, 0]
+    for (const name of trunk) for (let n = 0; n < 3; n++) sum[n]! += values[index[name] * 3 + n]! / trunk.length
+    return sum as unknown as Vec
+  }
+  const motion = () => center(speed)
+  let held = center(at)
+  const begun = held
+  const middle = () => held
+
+  function picture(share: number): Moment {
+    held = add(scale(center(oldAt), 1 - share), scale(center(at), share))
+    const { turns, places } = skeleton(share)
+    const root = add(frame.at, sub(held, begun))
     const back = undo(frame.turn)
     return {
-      frame: { at, turn: frame.turn },
-      skeleton: { turns: turns.map(q => after(back, q)), places: places.map(p => turned(back, sub(p, at))) }
+      frame: { at: root, turn: frame.turn },
+      skeleton: { turns: turns.map(q => after(back, q)), places: places.map(p => turned(back, sub(p, root))) }
     }
   }
-  return { step, middle, speed: () => center(body.speed), way }
+  return { step, middle, speed: motion, way }
 }

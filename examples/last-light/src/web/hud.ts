@@ -40,7 +40,9 @@ export const words: Readonly<Record<Kind, Words>> = {
   wide: { title: "Carried wide", help: "Slide sooner, before the road turns" },
   cut: { title: "Cut too deep", help: "Leave some road on the inside" },
   edge: { title: "Off the road", help: "Keep the wheels on the asphalt" },
-  car: { title: "Met a car" },
+  front: { title: "Head-on", help: "Stay on your side of the yellow line" },
+  back: { title: "Into the back of a car", help: "Slide to slow down, or go around it" },
+  side: { title: "Into the side of a car", help: "Leave it more room when you pass" },
   rock: { title: "Hit a rock" },
   rider: { title: "Tangled with Remy" }
 }

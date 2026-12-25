@@ -29,7 +29,8 @@ export const tapTicks = 24
 export const slideSpeed = 7
 /** The middle of the rider may be this far from the middle of the road. */
 export const brink = halfWidth + 0.2
-const slowest = 3
+/** Nobody who is still up rolls slower than this. */
+export const slowest = 3
 
 /** The grip of a pose in a bend that needs `need` m/s². `help` keeps the wheels of a beginner from letting go. */
 export function gripOf(tuck: number, slide: number, need: number, help = 0) {
@@ -125,11 +126,21 @@ export function coast(road: Road, r: Rider, stop: number, lane: number, dt: numb
 
 export const fall = (r: Rider, cause: Cause): Rider => ({ ...r, fallen: { ticks: 0, cause } })
 
+/** What a body loses of its speed while it slides, in m/s². */
+const scrape = 11
+/** A car takes a rider's speed away only after this many ticks: a slow screen needs them to see how fast he came. */
+export const seen = 3
+/** Where a fallen rider will lie if nothing else happens to him. */
+export function restOf(r: Rider) {
+  const { ticks, met } = r.fallen ?? { ticks: 0 }
+  return r.s + (met && ticks <= seen ? met.left : r.v) ** 2 / (2 * scrape)
+}
+
 /** The rules only keep track of where a fallen rider ends up. The picture works out how the body gets there. */
 export function tumble(r: Rider, dt: number): Rider {
   if (!r.fallen) return r
-  const friction = r.fallen.cause === "car" ? 38 : 9
-  const v = Math.max(0, r.v - friction * dt)
+  const { ticks, met } = r.fallen
+  const v = Math.max(0, (ticks === seen && met ? met.left : r.v) - scrape * dt)
   const vu = r.vu * Math.max(0, 1 - 2.2 * dt)
-  return { ...r, v, vu, s: r.s + v * dt, u: r.u + vu * dt, fallen: { ...r.fallen, ticks: r.fallen.ticks + 1 } }
+  return { ...r, v, vu, s: r.s + v * dt, u: r.u + vu * dt, fallen: { ...r.fallen, ticks: ticks + 1 } }
 }

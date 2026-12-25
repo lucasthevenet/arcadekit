@@ -90,14 +90,15 @@ export function reach(root: Vec, goal: Vec, pole: Vec, first: number, second: nu
 export const lay = (at: { readonly along: Vec; readonly fold: Vec }, along: Vec, out: Vec) =>
   align(at.along, at.fold, along, beside(scale(out, -1), along))
 
-function arm(side: Side, { hand, elbow, palm = [0, 0] }: Reach): Arm {
+export function arm(side: Side, { hand, elbow, palm = [0, 0] }: Reach): Arm {
   const outward = side === "L" ? flip : (v: Vec) => v
   const { joint, end, out } = reach([0, 0, 0], outward(hand), outward(elbow), lengths.upper, lengths.fore)
   const at = limbRest[side]
   const [first, second] = [unit(joint), unit(sub(end, joint))]
   const turn = around(at.fore.along, palm[0] * degree * (side === "L" ? -1 : 1))
   const bend = around(cross(at.fore.along, wristFold(side)), palm[1] * degree)
-  return { upper: lay(at.upper, first, out), elbow: Math.acos(Math.min(1, dot(first, second))), hand: after(turn, bend) }
+  const fold = Math.acos(Math.min(1, dot(first, second)))
+  return { upper: lay(at.upper, first, out), elbow: fold, hand: after(turn, bend) }
 }
 /** The end of a forearm turns with the hand but does not bend with it. */
 export const wristTurn = (side: Side, fore: Turn, hand: Turn): Turn =>
@@ -105,7 +106,7 @@ export const wristTurn = (side: Side, fore: Turn, hand: Turn): Turn =>
 
 /** The way a palm looks at rest. */
 const wristFold = (side: Side): Vec => {
-  const v = unit([-0.72, -0.66, -0.2])
+  const v = unit([-0.779, -0.624, -0.058])
   return side === "L" ? flip(v) : v
 }
 
@@ -166,8 +167,53 @@ export interface Ride {
   readonly plant: { readonly side: Side; readonly at: Vec; readonly way: Vec; readonly hold: number } | null
   /** How much the hands are held on the small of the back. */
   readonly rest: number
+  /** How far the body keeps each hand from where its pose wants it, in metres. `pose` changes it, and who draws many
+   * frames keeps it from one to the next, so that a hand goes round a limb on the side where it met it. */
+  readonly aside?: Record<Side, Vec>
+  /** The most by which that may grow in one frame. */
+  readonly shove?: number
 }
 export type Swing = readonly [up: number, back: number, bend: number]
+
+/** The trunk and the legs as round bars: a bone, the two ends at rest and the radius at each. Arms stay out of them. */
+const flesh: readonly (readonly [bone: Bone, from: Vec, to: Vec, first: number, second: number])[] = [
+  ["pelvis", [-0.055, 0.93, 0.002], [0.055, 0.93, 0.002], 0.122, 0.122],
+  ["waist", [-0.045, 1.1, -0.01], [0.045, 1.1, -0.01], 0.108, 0.108],
+  ["ribs", [-0.05, 1.21, -0.012], [0.05, 1.21, -0.012], 0.112, 0.112],
+  ["chest", [-0.055, 1.33, -0.012], [0.055, 1.33, -0.012], 0.12, 0.12],
+  ["thighL", rest.thighL, rest.shinL, 0.086, 0.066],
+  ["thighR", rest.thighR, rest.shinR, 0.086, 0.066],
+  ["shinL", rest.shinL, rest.footL, 0.062, 0.052],
+  ["shinR", rest.shinR, rest.footR, 0.062, 0.052]
+]
+type Bar = readonly [from: Vec, to: Vec, first: number, second: number]
+/** The nearest place to `p` where a ball of this radius is clear of all bars. */
+function clear(bars: readonly Bar[], p: Vec, radius: number): Vec {
+  let [x, y, z] = p
+  for (const [a, b, first, second] of bars) {
+    const [dx, dy, dz] = [b[0] - a[0], b[1] - a[1], b[2] - a[2]]
+    const along = ((x - a[0]) * dx + (y - a[1]) * dy + (z - a[2]) * dz) / (dx * dx + dy * dy + dz * dz)
+    const t = Math.min(1, Math.max(0, along))
+    const [ox, oy, oz] = [x - a[0] - dx * t, y - a[1] - dy * t, z - a[2] - dz * t]
+    const far = Math.sqrt(ox * ox + oy * oy + oz * oz)
+    const deep = first + (second - first) * t + radius - far
+    if (deep <= 0 || far === 0) continue
+    x += (ox / far) * deep
+    y += (oy / far) * deep
+    z += (oz / far) * deep
+  }
+  return [x, y, z]
+}
+/**
+ * Hands on the small of the back, seen by the waist at rest: the wrist, and the way of the fingers. Palms look away from
+ * the back, where nobody can turn them in, and the left hand lies in the right one.
+ */
+const clasp: Readonly<Record<Side, { readonly at: Vec; readonly fingers: Vec }>> = {
+  L: { at: [-0.09, 1.04, 0.158], fingers: [0.95, -0.24, -0.06] },
+  R: { at: [0.085, 1.05, 0.108], fingers: [-0.95, -0.22, 0.05] }
+}
+/** From the wrist to the middle of the palm at rest, on the right. */
+const palmAt: Vec = [0.045, -0.055, -0.004]
 
 const pivot: Vec = [0, 0.1, 0]
 /** From the road up to the wrist, with the puck in between. */
@@ -221,7 +267,7 @@ export function pose(s: Stance, ride: Ride): Skeleton {
     const ball: Vec = [rest[`toes${side}`][0], 0, rest[`toes${side}`][2]]
     const raised = after(flat, around([1, 0, 0], -heel))
     // The heel comes up around the ball of the foot, which keeps its place on the grip.
-    const middle: Vec = [rest[`foot${side}`][0], 0, -0.045]
+    const middle: Vec = [rest[`foot${side}`][0], 0, rest[`foot${side}`][2] - 0.072]
     const base: Vec = [across, deckHeight + 0.004, -ahead]
     const ballAt = add(base, turned(flat, sub(ball, middle)))
     const foot = add(ballAt, turned(raised, sub(rest[`foot${side}`], ball)))
@@ -234,28 +280,39 @@ export function pose(s: Stance, ride: Ride): Skeleton {
     toward[side] = turned(facing(knee * out, 0, 0), add(scale(sole, 0.55), scale(belly, 0.45)))
   })
   const longest = (lengths.thigh + lengths.shin) * 0.985
-  const spine = [["waist", 0.3, "pelvis"], ["ribs", 0.68, "waist"], ["chest", 1, "ribs"]] as const
+  const spine = ([["waist", 0.3, "pelvis"], ["ribs", 0.68, "waist"], ["chest", 1, "ribs"]] as const)
+    .map(([name, share, under]) => [name, blend(pelvis, chest, share), under] as const)
+  const straighten = () => {
+    set("pelvis", pelvis, hips)
+    for (const [name, turn, under] of spine) set(name, turn, carried(under, rest[name]))
+  }
+  straighten()
   const { plant } = ride
   const palm = plant && add(plant.at, [0, palmHeight, 0])
+  // Only the hips move from here on, and the rest of the trunk with them.
+  const toShoulder = plant && sub(carried("chest", rest[`upper${plant.side}`]), hips)
   let pulled = 0
-  for (let round = 0; round < 4; round++) {
+  for (let round = 0, moved = true; round < 4 && moved; round++) {
+    moved = false
     for (const side of sides) {
       const hip = add(hips, turned(pelvis, sub(rest[`thigh${side}`], rest.pelvis)))
       const leg = sub(ankles[side], hip)
       const over = Math.hypot(...leg) - longest
-      if (over > 0) hips = add(hips, scale(unit(leg), over))
+      if (over <= 0) continue
+      hips = add(hips, scale(unit(leg), over))
+      moved = true
     }
-    set("pelvis", pelvis, hips)
-    for (const [name, share, under] of spine) set(name, blend(pelvis, chest, share), carried(under, rest[name]))
-    if (!plant || !palm || round === 3) continue
+    if (!plant || !palm || !toShoulder || round === 3) continue
     // A hand on the road pulls the body down to it, but not a body that is already on its way up.
-    const arm = sub(palm, carried("chest", rest[`upper${plant.side}`]))
+    const arm = sub(palm, add(hips, toShoulder))
     const over = Math.hypot(...arm) - (lengths.upper + lengths.fore) * 0.96
     const pull = Math.min(over, 0.13 * plant.hold - pulled)
     if (pull <= 0) continue
     hips = add(hips, scale(unit(arm), pull))
     pulled += pull
+    moved = true
   }
+  straighten()
   set("neck", blend(chest, head, 0.42), carried("chest", rest.neck))
   set("head", head, carried("neck", rest.head))
 
@@ -265,8 +322,11 @@ export function pose(s: Stance, ride: Ride): Skeleton {
     const hip = carried("pelvis", rest[`thigh${side}`])
     const { joint, out } = reach(hip, ankles[side], add(toward[side], lift), lengths.thigh, lengths.shin)
     const at = limbRest[side]
-    const thigh = lay(at.thigh, unit(sub(joint, hip)), out)
-    const shin = lay(at.shin, unit(sub(ankles[side], joint)), out)
+    // Both bones turn about one pin, also in a squat so deep that the thigh points away from `out`.
+    const pin = cross(unit(sub(ankles[side], hip)), out)
+    const [down, back] = [unit(sub(joint, hip)), unit(sub(ankles[side], joint))]
+    const thigh = lay(at.thigh, down, cross(pin, down))
+    const shin = lay(at.shin, back, cross(pin, back))
     set(`thigh${side}`, thigh, hip)
     set(`hip${side}`, blend(pelvis, thigh, 0.5), hip)
     set(`shin${side}`, shin, joint)
@@ -274,6 +334,7 @@ export function pose(s: Stance, ride: Ride): Skeleton {
   }
 
   // ---- arms
+  const body = flesh.map(([bone, from, to, ...thick]): Bar => [carried(bone, from), carried(bone, to), ...thick])
   for (const side of sides) {
     const own = side === "L" ? s.left : s.right
     const [up, back, bend] = ride.arms[side]
@@ -282,9 +343,9 @@ export function pose(s: Stance, ride: Ride): Skeleton {
     const swung = after(around([0, 0, 1], up * sign), after(around([1, 0, 0], back), own.upper))
     let upper = after(chest, swung)
     // A raised arm takes the shoulder up with it.
-    const along = turned(swung, at.upper.along)
-    const raise = Math.max(-0.12, along[1] * 0.42 + 0.1)
-    const collar = after(chest, after(around([0, 0, 1], raise * sign), around([0, 1, 0], -along[2] * 0.22 * sign)))
+    const [, high, behind] = turned(swung, at.upper.along)
+    const raise = 0.17 + high * (0.3 + 0.13 * high)
+    const collar = after(chest, after(around([0, 0, 1], raise * sign), around([0, 1, 0], -behind * 0.36 * sign)))
     set(`collar${side}`, collar, carried("chest", rest[`collar${side}`]))
     const shoulder = carried(`collar${side}`, rest[`shoulder${side}`])
     const hinge = unit(cross(at.upper.along, at.upper.fold))
@@ -305,16 +366,37 @@ export function pose(s: Stance, ride: Ride): Skeleton {
       hand = palm ? blend(loose, palm, share) : after(foreTurn, after(undo(fore), loose))
       fore = foreTurn
     }
+    const palmDown = beside(wristFold(side), at.fore.along)
     if (ride.rest > 0.01) {
-      const small = carried("pelvis", [0.05 * sign, 1.02, 0.165])
-      hold(small, ride.rest)
+      const { at: goal, fingers } = clasp[side]
+      const along = unit(fingers)
+      const flat = align(at.fore.along, palmDown, along, beside([0, 0, 1], along))
+      hold(carried("waist", goal), ride.rest, after(turns[boneIndex.waist]!, flat))
     }
     if (plant && palm && plant.side === side && plant.hold > 0.001) {
       const { way, hold: share } = plant
       const fingers = beside(add(way, scale(sub(palm, shoulder), 0.6)), [0, 1, 0])
-      const flat = align(at.fore.along, beside(wristFold(side), at.fore.along), fingers, [0, -1, 0])
+      const flat = align(at.fore.along, palmDown, fingers, [0, -1, 0])
       hold(palm, share, flat)
     }
+    // Whatever the mix of poses asks for, a hand goes round the body and not through it.
+    const wanted = wrist
+    const { aside, shove = 1 } = ride
+    const before = aside?.[side]
+    if (before && Math.hypot(...before) > 0.001) hold(add(wrist, before), 1)
+    // A hand that rests on the back lies flat on it.
+    const thick = 0.034 - 0.022 * ride.rest
+    for (let round = 0; round < 2; round++) {
+      const middle = add(wrist, turned(hand, side === "L" ? flip(palmAt) : palmAt))
+      const half = mixVec(elbow, wrist, 0.5)
+      const off = add(sub(clear(body, middle, thick), middle), scale(sub(clear(body, half, 0.034), half), 1.4))
+      const bent = clear(body, elbow, 0.044)
+      const far = Math.hypot(...off)
+      if (far + Math.hypot(...sub(bent, elbow)) < 0.001) break
+      elbow = bent
+      hold(add(wrist, scale(off, Math.min(1, shove / (far + 1e-6)))), 1)
+    }
+    if (aside) aside[side] = sub(wrist, wanted)
     set(`upper${side}`, upper, shoulder)
     set(`shoulder${side}`, blend(collar, upper, 0.5), shoulder)
     set(`fore${side}`, fore, elbow)

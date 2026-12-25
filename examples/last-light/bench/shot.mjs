@@ -3,6 +3,7 @@
 // another course may follow, and each change of course takes as long as a load.
 // Options: course s u v vu steer tuck slide side carve strain sway fallen finished, the same with `rival.` in front
 // (the rival shows with gap=metres), props=[...],
+// cause=edge|car|rock|rider for a fall, fallen=-0.2 to ride on for so long before it, halt=9 to make the cars brake then,
 // cars=[{"id":1,"s":330,"u":-1.88,"v":14,"direction":-1,"paint":0,"brake":0}],
 // eye=2,1,-3&target=0,.7,0&fov=.7 to look from somewhere else (metres to the player's right, up, ahead; radians),
 // warm=frames drawn before the picture, share=resolution share, fps, hide=plants,sea,... to leave parts out.

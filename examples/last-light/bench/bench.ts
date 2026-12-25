@@ -48,9 +48,18 @@ function rider(prefix: string, s: number, time: number): RiderState {
     strain: get("strain", 0),
     sway: get("sway", 0),
     fallen: fallen !== null && fallen >= 0 ? fallen : null,
-    cause: fallen !== null && fallen >= 0 ? "edge" : null,
+    cause: fallen !== null && fallen >= 0 ? ((options.get(prefix + "cause") ?? "edge") as RiderState["cause"]) : null,
     finished: options.has(prefix + "finished") ? get("finished", 0) + time : null
   }
+}
+
+/** Drive on for `time` seconds. Once the rider is down, a car stops as hard as `halt` says. */
+function driven(car: CarState, time: number): CarState {
+  const [halt, since] = [number("halt", 0), time + number("fallen", -Infinity)]
+  const braking = halt > 0 ? Math.min(Math.max(0, since), car.v / halt) : 0
+  const v = car.v - halt * braking
+  const way = car.v * time - (halt * braking * braking) / 2 - (halt > 0 ? car.v * Math.max(0, since - braking) : 0)
+  return { ...car, v, s: car.s + way * car.direction, brake: braking > 0 && v > 0 ? halt : car.brake }
 }
 
 const spot = (name: string) => options.get(name)!.split(",").map(Number) as unknown as Stand["eye"]
@@ -64,17 +73,17 @@ function moment(time: number): SceneState & { readonly stand?: Stand } {
     ride: options.toString(),
     player: rider("", end, time),
     rival: options.has("gap") ? rider("rival.", end + number("gap", 10), time) : null,
-    cars: list<CarState>("cars").map(car => ({ ...car, s: car.s + car.v * car.direction * time })),
+    cars: list<CarState>("cars").map(car => driven(car, time)),
     props: list<PropState>("props"),
     pace: 1
   }
 }
 
 let clock = 100
-const paint = (time: number) =>
-  world.draw(context, moment(time), clock + time, canvas.width, canvas.height, number("share", 1))
-async function draw(time: number) {
-  paint(time)
+const paint = (time: number, share = number("share", 1)) =>
+  world.draw(context, moment(time), clock + time, canvas.width, canvas.height, share)
+async function draw(time: number, share?: number) {
+  paint(time, share)
   await kit.device.queue.onSubmittedWorkDone()
 }
 /** Ride up to the moment that `query` describes. */

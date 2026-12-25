@@ -28,7 +28,7 @@ export async function landscape(
   const ground = survey(course)
   const site: Site = { course, ground, verge: verge(course, theme.roadside) }
   const solid = await solidPipelines(base)
-  const people = await riders(base, course, ground)
+  const people = await riders(base, site)
   const growth = hidden.includes("plants") ? [] : theme.plants(site)
   const parts: Readonly<Record<string, () => Promise<Layer> | null>> = {
     land: () => land(base, site, theme),

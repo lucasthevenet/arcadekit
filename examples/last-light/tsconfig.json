@@ -4,8 +4,8 @@
     "composite": false,
     "allowImportingTsExtensions": true,
     "noEmit": true,
-    "types": ["vite/client", "@webgpu/types"],
+    "types": ["node", "vite/client", "@webgpu/types"],
     "skipLibCheck": true
   },
-  "include": ["src", "test", "bench"]
+  "include": ["src", "test", "bench", "tools"]
 }

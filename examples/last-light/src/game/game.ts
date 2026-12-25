@@ -1,7 +1,7 @@
 import { Input, Message, Scene, Session } from "arcadekit"
 import { Effect, Schema, type Stream } from "effect"
 import { force } from "../ride/contact.ts"
-import { Ride, type Cause, type Crashed, type RideState } from "../ride/contract.ts"
+import { Ride, type Crashed, type RideState } from "../ride/contract.ts"
 import { Skater } from "../ride/controls.ts"
 import { planOf } from "../ride/plans.ts"
 import { RideLogic } from "../ride/ride.ts"
@@ -36,7 +36,7 @@ export type Records = typeof Records.Type
 const Kind = Schema.Literals([
   "close", "between", "overtook", "rocks", "works",
   "bend", "tuck", "slide",
-  "wide", "cut", "edge", "car", "rock", "rider"
+  "wide", "cut", "edge", "front", "back", "side", "rock", "rider"
 ])
 export type Kind = typeof Kind.Type
 
@@ -139,7 +139,9 @@ const watched = { fall: 160, demo: 240 }
 /** A press this soon after a fall or the line was still meant for the ride. */
 const reflex = 24
 /** These lines matter more than points, so no other line takes their place. */
-const firm: ReadonlySet<Kind> = new Set(["bend", "tuck", "slide", "wide", "cut", "edge", "car", "rock", "rider"])
+const firm: ReadonlySet<Kind> = new Set([
+  "bend", "tuck", "slide", "wide", "cut", "edge", "front", "back", "side", "rock", "rider"
+])
 const still = { mph: 0, points: 0, gap: 0 }
 
 function read(ride: RideState) {
@@ -195,8 +197,9 @@ function say(model: GameState, id: number, kind: Kind, points = 0): GameState {
   return { ...model, notice: { id, kind, points, left: firm.has(kind) ? 120 : 80 } }
 }
 
-/** What to call a fall. The rules know why the wheels let go, and the player should hear it. */
-function fall(cause: Cause, advice: Crashed["advice"]): Kind {
+/** What to call a fall. The rules know why the wheels let go or which part of a car he met, and the player should hear it. */
+function fall({ cause, advice, met }: Crashed): Kind {
+  if (cause === "car") return met?.face ?? "front"
   if (cause !== "edge") return cause
   return advice === "fast" ? "wide" : advice === "cut" ? "cut" : "edge"
 }
@@ -317,9 +320,9 @@ export function gameLogic(services: Services) {
         Warned: $ => $.set(say($.model, $.tick, "bend")).run(cue($.model, "warning")),
         Advised: ($, { what }) => $.set(say($.model, $.tick, what)),
         Bumped: ($, { force: hard }) => $.run(cue($.model, "bump", { force: Math.min(1, hard / force.fall) })),
-        Crashed: ($, { cause, advice }) =>
+        Crashed: ($, crash) =>
           // A new ride may be on its way already.
-          $.set({ ...say($.model, $.tick, fall(cause, advice)), next: $.model.next || fade + watched.fall }).run(
+          $.set({ ...say($.model, $.tick, fall(crash)), next: $.model.next || fade + watched.fall }).run(
             cue($.model, "crash")
           ),
         Finished: ($, { time, points, won, margin, topSpeed, closest }) => {

@@ -1,8 +1,9 @@
 import { clamp, crown, halfWidth, place, smooth, type Road } from "../../road/road.ts"
 import { pull, spring, type Spring } from "../math.ts"
-import { add, type Vec } from "../mesh.ts"
+import { add, scale, type Vec } from "../mesh.ts"
 import { noise } from "../noise.ts"
 import type { RiderState } from "../scene.ts"
+import type { Side } from "./bones.ts"
 import { mixArm, mixStance, pose, type Arm, type Ride, type Skeleton, type Stance } from "./pose.ts"
 import * as poses from "./poses.ts"
 import { after, facing, turned, type Turn } from "./turn.ts"
@@ -14,13 +15,25 @@ export interface Style {
   readonly lean: number
   readonly sink: number
   readonly loose: number
+  /** Whether the arms trail beside the hips in a tuck. Otherwise the hands rest on the small of the back. */
+  readonly trails?: boolean
+  /** Radians by which the arms are held further from the body, and degrees by which the chest is more side-on. */
+  readonly open?: number
+  readonly shy?: number
+  /** What the arms do behind the line. */
+  readonly glad?: keyof typeof poses.glad
 }
+
+export const styles = {
+  player: { seed: 3, lean: 1, sink: 1, loose: 1 },
+  rival: { seed: 11, lean: 0.93, sink: 1.2, loose: 1.15, trails: true, open: 0.14, shy: 9, glad: "hand" }
+} as const satisfies Record<string, Style>
 
 /** Every spring: how often it swings in a second and how soon it settles. The hips lead, shoulders and arms follow. */
 const springs = {
   bank: [1.9, 0.9],
-  hips: [2.2, 0.72],
-  top: [1.5, 0.58],
+  hips: [1.8, 0.78],
+  top: [1.35, 0.62],
   tilt: [3.4, 0.6],
   height: [1.7, 0.4],
   nod: [1.2, 0.46],
@@ -32,8 +45,10 @@ const springs = {
   toe: [2.2, 0.78],
   wind: [2.4, 0.9],
   touch: [3.4, 1],
+  behind: [2, 1],
   wide: [1.8, 0.7],
   tall: [0.7, 0.9],
+  glad: [1.1, 0.75],
   armUpL: [1.45, 0.5],
   armUpR: [1.6, 0.5],
   armBackL: [1.15, 0.45],
@@ -77,7 +92,9 @@ export function mover(road: Road, style: Style) {
   let speed = 0
   /** The arms on their way to where the stance wants them, twice, so that they start and stop softly. */
   let arms: readonly (readonly [left: Arm, right: Arm])[] = []
-  let hand: { side: "L" | "R"; at: Vec } = { side: "L", at: [0, 0, 0] }
+  /** The hand that goes down to the road. It has to be up again before the other one takes its turn. */
+  let lowered: Side = "L"
+  const aside: Record<Side, Vec> = { L: [0, 0, 0], R: [0, 0, 0] }
 
   /** Smooth wandering between -1 and 1, different for every channel. */
   const wander = (channel: number, rate: number) => {
@@ -103,8 +120,8 @@ export function mover(road: Road, style: Style) {
       return dt > 0 ? pull(own, goal, springs[name][0], springs[name][1], dt) : own.value
     }
 
-    const done = finished === null ? 0 : smooth(0.2, 1.8, finished)
-    const push = clamp(Math.atan(rider.carve / 9.81), -0.62, 0.62) * (1 - 0.8 * slide) * style.lean
+    const done = finished === null ? 0 : smooth(0.1, 1.4, finished)
+    const push = clamp(Math.atan(rider.carve / 7.6), -0.7, 0.7) * (1 - 0.8 * slide) * style.lean
     const bank = to("bank", push)
     const hips = to("hips", push)
     const top = to("top", push)
@@ -132,26 +149,39 @@ export function mover(road: Road, style: Style) {
     const sliding = Math.max(heel, toe)
     // The shoulders turn against a slide just before the board comes round.
     const rising = clamp(slide - sliding, 0, 1) * 2.2
-    const wind = to("wind", rising * (1 - slide))
+    const wind = to("wind", side * rising * (1 - slide))
     const wide = to("wide", Math.max(smooth(0.45, 1, strain) * (1 - slide), sway * 0.8))
     const tall = to("tall", done)
+    const glad = to("glad", finished !== null && finished > 0.35 && finished < 2.3 ? 1 : 0)
 
     const turning = smooth(0.1, 0.42, Math.abs(hips))
     let s: Stance = mixStance(poses.cruise, hips < 0 ? poses.heelside : poses.toeside, turning)
     s = mixStance(s, poses.wobble, clamp(wide, 0, 1) * 0.9)
-    const fold = clamp(folded, 0, 1) * (1 - 0.3 * turning) * (1 - 0.35 * wide)
-    s = mixStance(s, poses.tuck, fold, smooth(0.4, 0.95, fold))
-    s = mixStance(s, poses.windUp, clamp(wind, 0, 1) * 0.8)
+    const calm = 1 - 0.35 * clamp(wide, 0, 1)
+    s = mixStance(s, poses.tuck, clamp(folded, 0, 1) * (1 - 0.12 * turning) * calm, 0)
+    s = mixStance(s, wind < 0 ? poses.windHeel : poses.windToe, Math.min(1, Math.abs(wind)) * 0.8)
     s = mixStance(s, poses.heelSlide, clamp(heel, 0, 1.04))
     s = mixStance(s, poses.toeSlide, clamp(toe, 0, 1.04))
     s = mixStance(s, poses.ease, clamp(tall, 0, 1))
+    if (glad > 0) {
+      const { left, right } = poses.glad[style.glad ?? "arms"]
+      s = { ...s, left: mixArm(s.left, left, Math.min(1, glad)), right: mixArm(s.right, right, Math.min(1, glad)) }
+    }
 
     if (cut) arms = [[s.left, s.right], [s.left, s.right]]
     const share = 1 - Math.exp(-15 * dt)
     let goal: readonly [left: Arm, right: Arm] = [s.left, s.right]
     arms = arms.map(([left, right]) => (goal = [mixArm(left, goal[0], share), mixArm(right, goal[1], share)]))
-    const [left, right] = goal
-    s = { ...s, left, right }
+    // On their way behind the back the arms swing out and round the hips. The body follows them down.
+    const away = 1 - smooth(0.02, 0.4, Math.max(slide, sliding))
+    const behind = clamp(to("behind", smooth(0.08, 0.62, folded) * calm * away), 0, 1)
+    const goals = style.trails ? poses.trailing : poses.tuck
+    if (behind > 0.001) {
+      const round = (from: Arm, by: Arm, end: Arm) =>
+        behind > 0.999 ? end : mixArm(mixArm(from, by, behind), mixArm(by, end, behind), behind)
+      goal = [round(goal[0], poses.swept.left, goals.left), round(goal[1], poses.swept.right, goals.right)]
+    }
+    s = { ...s, left: goal[0], right: goal[1] }
 
     // Look through the bend, sooner than the body goes there.
     const here = road.at(rider.s)
@@ -163,34 +193,34 @@ export function mover(road: Road, style: Style) {
 
     // Nobody stands still on a rolling board.
     const free = (1 - 0.6 * folded) * style.loose
-    const breath = Math.sin(clock * (1.7 + 0.8 * quick)) * (0.5 + 0.5 * quick)
+    const breath = Math.sin(clock * (1.7 + 0.8 * quick)) * (0.5 + 0.5 * quick + tall)
     const against = quick * 6 * (1 - folded) * (1 - sliding)
     const chestPitch = nod * 6 + breath * 0.7 + wander(1, 0.7) * 1.6 * free + surge * 7 + against
     const lateral = clamp(rider.carve / 9.81, -1, 1)
     const late = top - hips
     const arm = (sign: 1 | -1, up: Name, back: Name) =>
       [
-        to(up, 0) + (wander(sign + 4, 0.55) * 0.09 + Math.abs(late) * 0.9 - sign * late * 0.7) * free + wide * 0.12,
+        to(up, 0) + (wander(sign + 4, 0.55) * 0.09 + Math.abs(late) * 0.9 - sign * late * 0.7) * free + wide * 0.12 +
+          breath * 0.012 + (style.open ?? 0) * (1 - folded) * (1 - sliding),
         to(back, quick * 0.16 * (1 - folded) - surge * 0.3) + wander(sign + 8, 0.6) * 0.1 * free,
         wander(sign + 12, 0.5) * 0.12 * free + shake * 2
       ] as const
 
-    const lean = hips * (1 - 0.25 * folded)
-    const sunk = (0.03 + 0.03 * quick) * style.sink * (1 - folded) * (1 - tall) + Math.abs(hips) * 0.05
-    const upright = (1 - turning * 0.5) * (1 - clamp(sliding * 2, 0, 1)) * (1 - clamp(wide, 0, 1))
+    const lean = hips * (1 - 0.12 * folded)
+    const sunk = (0.03 + 0.03 * quick) * style.sink * (1 - folded) * (1 - tall) * (1 - sliding)
     const rideNow: Ride = {
       board: { yaw: side * slide * acrossRoad + shake * 0.6 + rider.steer * 0.03, tilt, rolled },
       lean,
       top: late * 0.9 + shake * 0.5,
       hips: [
         (hips - bank) * 0.25 + wander(2, 0.6) * 0.012 * free + sway * 0.08 * Math.sin(clock * 9),
-        bump * 0.05 - sunk + breath * 0.002 + wander(3, 0.8) * 0.008 * free,
+        bump * 0.7 - sunk + breath * 0.002 + wander(3, 0.8) * 0.008 * free,
         surge * 0.05
       ],
       pelvis: [yaw * 25 + wander(5, 0.5) * 2 * free, nod * 2, 0],
       chest: [
-        yaw * 45 + gaze * 14 * (1 - sliding) + wander(6, 0.45) * 2.5 * free,
-        chestPitch,
+        yaw * 45 + wander(6, 0.45) * 2.5 * free + (gaze * 14 + (style.shy ?? 0) * (1 - folded)) * (1 - sliding),
+        chestPitch - glad * 7,
         wander(7, 0.6) * 1.2 * free
       ],
       head: [
@@ -200,16 +230,24 @@ export function mover(road: Road, style: Style) {
       ],
       arms: { L: arm(-1, "armUpL", "armBackL"), R: arm(1, "armUpR", "armBackR") },
       plant: null,
-      rest: clamp(folded * 1.25 - 0.25, 0, 1) * upright
+      rest: style.trails ? 0 : smooth(0.3, 1, behind)
     }
 
     // The lowered hand glides over the road just beside the shoulder, and trails a little.
-    const down = to("touch", smooth(0.45, 0.85, Math.max(heel, toe)) * (slide > 0.3 ? 1 : 0))
-    if (slide > 0.05) hand = { side: side < 0 ? "L" : "R", at: side < 0 ? [-0.68, 0, 0.08] : [0.52, 0, 0.32] }
-    const at: Vec = [hand.at[0] + wander(14, 0.9) * 0.03, wander(15, 2.1) * 0.004, hand.at[2] + wander(16, 0.8) * 0.04]
-    const way: Vec = hand.side === "L" ? [-0.8, 0, -0.6] : [0.35, 0, 0.95]
-    const plant = { side: hand.side, at, way, hold: clamp(down, 0, 1) }
-    return { skeleton: pose(s, { ...rideNow, plant }), frame: frameOf(road, rider) }
+    const near = side < 0 ? "L" : "R"
+    if (cut || all.touch.value < 0.02) lowered = near
+    const down = to("touch", lowered === near && slide > 0.3 ? smooth(0.45, 0.85, sliding) : 0)
+    const [x, z] = lowered === "L" ? [-0.68, 0.08] : [0.52, 0.32]
+    const plant: Ride["plant"] = {
+      side: lowered,
+      at: [x + wander(14, 0.9) * 0.03, wander(15, 2.1) * 0.004, z + wander(16, 0.8) * 0.04],
+      way: lowered === "L" ? [-0.8, 0, -0.6] : [0.35, 0, 0.95],
+      hold: clamp(down, 0, 1)
+    }
+    const fade = cut ? 0 : Math.exp(-8 * dt)
+    aside.L = scale(aside.L, fade)
+    aside.R = scale(aside.R, fade)
+    return { skeleton: pose(s, { ...rideNow, plant, aside, shove: cut ? 1 : 1.5 * dt }), frame: frameOf(road, rider) }
   }
   return { step }
 }

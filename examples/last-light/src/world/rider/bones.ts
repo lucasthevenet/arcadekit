@@ -1,34 +1,35 @@
 import type { Vec } from "../mesh.ts"
 
 /**
- * Where every joint is while the body stands with its arms held out and down. It is 1.75 m tall, faces -Z and has its
- * right hand at +X. Limbs are listed for the right side. A part named after a joint (shoulder, elbow, hip, knee) turns
- * half as far as the limb beyond it, which keeps the flesh of a sharp bend from collapsing. The wrist only twists.
+ * Where every joint is while the body stands with its arms held out and down. It is 1.8 m tall with its shoes on, faces
+ * -Z and has its right hand at +X. Limbs are listed for the right side. A part named after a joint (shoulder, elbow,
+ * hip, knee) turns half as far as the limb beyond it, which keeps the flesh of a sharp bend from collapsing. The wrist
+ * only twists. tools/rider/body.py brings the body to these places.
  */
 const trunk = {
-  pelvis: [0, 0.95, 0.005],
-  waist: [0, 1.045, 0.012],
-  ribs: [0, 1.17, 0.018],
-  chest: [0, 1.3, 0.012],
-  neck: [0, 1.475, 0.018],
-  head: [0, 1.565, 0]
+  pelvis: [0, 0.986, 0.004],
+  waist: [0, 1.071, 0.016],
+  ribs: [0, 1.193, 0.022],
+  chest: [0, 1.333, 0.026],
+  neck: [0, 1.512, 0.014],
+  head: [0, 1.636, -0.012]
 } as const satisfies Record<string, Vec>
 
 const limbs = {
-  collar: [0.025, 1.42, 0.005],
-  shoulder: [0.184, 1.4, 0.012],
-  upper: [0.184, 1.4, 0.012],
-  elbow: [0.383, 1.201, 0.02],
-  fore: [0.383, 1.201, 0.02],
-  wrist: [0.564, 1.02, 0],
-  hand: [0.564, 1.02, 0],
-  fingers: [0.632, 0.952, -0.008],
-  hip: [0.093, 0.925, 0.005],
-  thigh: [0.093, 0.925, 0.005],
-  knee: [0.108, 0.505, -0.005],
-  shin: [0.108, 0.505, -0.005],
-  foot: [0.116, 0.078, 0.025],
-  toes: [0.124, 0.03, -0.105]
+  collar: [0.025, 1.472, -0.006],
+  shoulder: [0.188, 1.438, -0.01],
+  upper: [0.188, 1.438, -0.01],
+  elbow: [0.375, 1.249, -0.016],
+  fore: [0.375, 1.249, -0.016],
+  wrist: [0.568, 1.054, -0.022],
+  hand: [0.568, 1.054, -0.022],
+  fingers: [0.649, 0.972, -0.025],
+  hip: [0.095, 0.963, 0.003],
+  thigh: [0.095, 0.963, 0.003],
+  knee: [0.107, 0.548, -0.016],
+  shin: [0.107, 0.548, -0.016],
+  foot: [0.113, 0.097, 0.009],
+  toes: [0.117, 0.053, -0.133]
 } as const satisfies Record<string, Vec>
 
 const board = {
