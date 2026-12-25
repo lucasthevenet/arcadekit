@@ -87,6 +87,8 @@ export interface Link<B> {
   readonly config: B
   readonly body: number
   readonly collider: number
+  /** The handles of each joint, in the order of `config.joints`. Empty while its parent is not there. */
+  readonly joints?: readonly (readonly number[])[]
 }
 
 /** A solver's state after one tick, as plain data. It holds everything the next tick depends on. */

@@ -297,7 +297,7 @@ it.effect("restore rejects corrupted snapshots, incompatible settings and invali
     const saved = story.checkpoint()
     const json = JSON.parse(saved)
     const frame = json.nodes[0].world.resources[0]
-    assert.equal(frame.solver, "rapier2d/0.21.0/1")
+    assert.equal(frame.solver, "rapier2d/0.21.0/2")
     for (const patch of [
       { solver: "old" }, { solver: undefined }, { checksum: -1 }, { bytes: "broken" }, { unexpected: true },
       { links: [] }, { links: [{ ...frame.links[0], body: 99 }] },
@@ -383,7 +383,7 @@ it.effect("a session keeps the solver of the program that opened it, whichever p
   }))
 
 it.effect("a solver of another version refuses a save and a frame it did not write", () => Effect.gen(function*() {
-  const refusal = /saved by rapier2d\/0\.21\.0\/1, and this program runs next/
+  const refusal = /saved by rapier2d\/0\.21\.0\/2, and this program runs next/
   const { frame, save } = yield* Effect.gen(function*() {
     const story = yield* Story.simulate(FallingLogic)
     story.tick()

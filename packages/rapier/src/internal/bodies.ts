@@ -1,4 +1,3 @@
-import * as Equal from "effect/Equal"
 import type { Entity } from "arcadekit/ecs"
 import type { Physics } from "arcadekit/physics"
 
@@ -6,6 +5,7 @@ import type { Physics } from "arcadekit/physics"
 export interface Material {
   readonly sensor?: boolean
   readonly groups?: number
+  readonly joints?: readonly { readonly parent: Entity.Ref; readonly motor?: unknown }[]
 }
 
 export type Binding<B extends Material = Material> = Physics.Link<B>
@@ -20,7 +20,24 @@ interface Rows<Row> {
   readonly forEach: (f: (row: Row) => undefined) => undefined
 }
 
-/** Remove stale bodies before creating replacements, always in ECS slot order. */
+type Data = Readonly<Record<string, unknown>>
+
+/**
+ * Whether two values of plain data are equal, leaving out one key of the outer record. A world copies what is written to
+ * it, so this runs for a moving target on every tick. `Equal` of Effect takes five times as long for records this small.
+ */
+export function alike(a: unknown, b: unknown, except?: string): boolean {
+  if (a === b) return true
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false
+  for (const key in a) if (key !== except && !alike((a as Data)[key], (b as Data)[key])) return false
+  for (const key in b) if (key !== except && !(key in a)) return false
+  return true
+}
+
+/**
+ * Remove stale bodies before creating replacements, always in ECS slot order. A body whose joints alone changed stays,
+ * and so do its contacts.
+ */
 export function reconcile<B extends Material, Row extends { readonly entity: Entity.Entity; readonly body: B }>(
   previous: readonly Binding<B>[], rows: Rows<Row>,
   remove: (link: Binding<B>) => void,
@@ -30,7 +47,7 @@ export function reconcile<B extends Material, Row extends { readonly entity: Ent
   const retired = new Set(prior.keys())
   if (prior.size) rows.forEach(({ entity, body }) => {
     const link = prior.get(entity.index)
-    if (link && link.entity.generation === entity.generation && Equal.equals(link.config, body)) {
+    if (link && link.entity.generation === entity.generation && alike(link.config, body, "joints")) {
       retired.delete(entity.index)
     }
   })
@@ -40,11 +57,9 @@ export function reconcile<B extends Material, Row extends { readonly entity: Ent
   }
 
   const links: Binding<B>[] = []
-  const colliders = new Map<number, Binding<B>>()
   rows.forEach(row => {
-    const link = update(row, prior.get(row.entity.index))
-    links.push(link)
-    colliders.set(link.collider, link)
+    const link = prior.get(row.entity.index)
+    links.push(update(row, link && { ...link, config: row.body }))
   })
-  return { links, colliders, retired }
+  return { links, retired }
 }

@@ -35,7 +35,6 @@ export interface Native<
   readonly step: (world: W, queue: Q) => void
   readonly synchronize: (world: W, previous: readonly Binding<B>[], rows: Rows) => {
     readonly links: readonly Binding<B>[]
-    readonly colliders: ReadonlyMap<number, Binding<B>>
     readonly retired: ReadonlySet<number>
   }
   readonly publish: (world: W, links: readonly Binding<B>[], rows: Rows) => void
@@ -51,7 +50,7 @@ export function open<
   readonly close: () => void
 } {
   type Snapshot = Physics.Snapshot<B>
-  const version = `rapier${native.dimension}d/${release}/1`
+  const version = `rapier${native.dimension}d/${release}/2`
   const queue = native.queue()
   // A native world is only a cache of the snapshot it was read from or stepped to, least recently used first. A step
   // moves it on to the next snapshot, so matches that tick in turn each keep theirs. A branch, a rollback or a query on
@@ -97,7 +96,8 @@ export function open<
         const world = previous ? take(previous) : native.create(settings)
         try {
           const { substeps } = settings
-          const { links, colliders, retired } = native.synchronize(world, previous?.links ?? [], rows)
+          const { links, retired } = native.synchronize(world, previous?.links ?? [], rows)
+          const colliders = new Map(links.map(link => [link.collider, link]))
           const batch = collect(previous?.contacts ?? [], colliders, retired)
           world.timestep = dt / substeps
           for (let i = 0; i < substeps; i++) {

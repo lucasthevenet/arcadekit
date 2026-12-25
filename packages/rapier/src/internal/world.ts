@@ -1,4 +1,5 @@
 import type { Binding, Live, Material } from "./bodies.js"
+import { type Joints, verify } from "./joints.js"
 
 /** The part of a native world both dimensions share. */
 export interface World {
@@ -12,6 +13,7 @@ export interface World {
       collisionGroups(): number
     } | null
   }
+  readonly impulseJoints: Joints
   timestep: number
   takeSnapshot(): Uint8Array
   free(): void
@@ -41,6 +43,7 @@ export function restore<W extends World, B extends Material>(
       index = entity.index
       colliders.set(collider, binding)
     }
+    verify(world.impulseJoints, links)
     return { world, colliders }
   } catch (error) {
     world.free()

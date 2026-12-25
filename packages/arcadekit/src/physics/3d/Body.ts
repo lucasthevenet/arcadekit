@@ -3,6 +3,7 @@ import * as Component from "../../ecs/Component.js"
 import * as Field from "../../ecs/Field.js"
 import * as Prefab from "../../ecs/Prefab.js"
 import { bodySchema, builders } from "../internal/definition.js"
+import { driver, motor, muscle } from "../internal/joints.js"
 import * as Quat from "../../math/Quat.js"
 import * as Vec3 from "../../math/Vec3.js"
 import * as Shape from "./Shape.js"
@@ -51,6 +52,26 @@ export const fixed: (options: FixedOptions) => Definition = make.fixed
  * @since 1.0.0-alpha.0
  */
 export const kinematic: (options: Options) => Definition = make.kinematic
+
+/**
+ * Give one joint of a body another motor, for example to move the target of a muscle on every tick. `joint` is its place
+ * in `joints`. The body keeps its contacts. It throws when the body has no such joint, or the motor does not fit it.
+ *
+ * @example
+ * ```ts
+ * import { Quat, Vec3 } from "arcadekit/math"
+ * import { Body } from "arcadekit/physics/3d"
+ *
+ * export const swing = (arm: Body.Definition, angle: number) =>
+ *   Body.drive(arm, { target: Quat.fromAxisAngle(Vec3.unitX, angle), strength: 85 })
+ * ```
+ *
+ * @category Combinators
+ * @since 1.0.0-alpha.3
+ */
+export const drive: (body: Definition, motor: Joint.Motor, joint?: number) => Definition = driver<Joint.Motor>({
+  revolute: motor, prismatic: motor, spherical: muscle(Quat.schema)
+})
 
 const xyz = { x: Field.f32(), y: Field.f32(), z: Field.f32() }
 const motionFields = { ...xyz, angularX: Field.f32(), angularY: Field.f32(), angularZ: Field.f32() }
