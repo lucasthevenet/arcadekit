@@ -50,15 +50,22 @@ it.live("surface tint samples the configured background in linear color", () =>
     })
   })), 20_000)
 
-/** A lamp post. Both lights hang two units up, and shine along -z as every glTF light does. */
+const lit = (name: string, light: number, children?: readonly number[]) =>
+  ({ name, children, extensions: { KHR_lights_punctual: { light } } })
+
+/** A lamp post. All lights hang two units up, and shine along -z as every glTF light does. */
 const lamp = model({
   asset: { version: "2.0" }, extensionsUsed: ["KHR_lights_punctual"],
-  extensions: { KHR_lights_punctual: { lights: [{ name: "Spot", type: "spot", spot: {} }, { name: "Sun", type: "directional" }] } },
+  extensions: { KHR_lights_punctual: { lights: [
+    { type: "spot", spot: {} }, { type: "directional" }, { type: "spot", spot: {} }, { type: "directional" }
+  ] } },
   scene: 0, scenes: [{ nodes: [0] }],
   nodes: [
-    { name: "Post", translation: [0, 2, 0], children: [1, 2] },
-    { extensions: { KHR_lights_punctual: { light: 0 } } },
-    { extensions: { KHR_lights_punctual: { light: 1 } } }
+    { name: "Post", translation: [0, 2, 0], children: [1, 2, 3, 4, 5, 6] },
+    lit("Spot", 0), lit("Sun", 1),
+    // Two nodes share one light. One of them carries another node as well.
+    lit("LeftSpot", 2), lit("RightSpot", 2, [7]), lit("LeftSun", 3), lit("RightSun", 3, [8]),
+    { translation: [0, 1, 0] }, { translation: [0, 1, 0] }
   ]
 })
 
@@ -72,7 +79,7 @@ it.live("the lights of a glTF model turn and move with each copy", () => Effect.
   const handle = yield* Browser.attach(Browser.game(View), yield* stage)
   yield* presentUntil(handle, () => scene !== undefined)
   const shines = (copy: string, from: Three.Vec3, along: Three.Vec3) => {
-    for (const name of ["Spot", "Sun"]) {
+    for (const name of ["Spot", "Sun", "LeftSpot", "RightSpot", "LeftSun", "RightSun"]) {
       const light = scene?.getObjectByName(copy)?.getObjectByName(name)
       if (!(light instanceof T.SpotLight || light instanceof T.DirectionalLight)) throw new Error(`No ${name} in ${copy}`)
       // The renderer aims a light with these two matrices, as the last frame left them.
