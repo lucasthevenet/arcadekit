@@ -213,6 +213,55 @@ type OtherState<S extends Shape, U> = S["tier"] extends "local" ? Predicting<U> 
 export type Reading<S extends Shape, U, Also> = ReadingOf<S, U | { readonly [I in keyof Also]: Optional<Also[I]> }>
 type ReadingOf<S extends Shape, U> = Reader<U> & OtherState<S, U>
 
+/** A scene with a key, which stands for many. A read of it names one member. */
+type Collection = Contract<Shape & { readonly key: {} }>
+
+/** Blend one number of a model. Without a scene before it, `read` is given the model of the view's own scene. */
+interface LerpOwn<S extends Shape, A> {
+  (read: (model: S["model"]) => number): A
+}
+
+/** Blend one number of what a scene shares, read as `get` beside it reads that scene. */
+interface LerpUsed<U> {
+  <C extends Exclude<Readable<Used<U>>, Collection>>(scene: C, read: (shared: ShapeIn<C>["shares"]) => number):
+    C extends Mandatory<U> ? number : number | undefined
+  <C extends Extract<Readable<Used<U>>, Collection>>(
+    scene: C, key: ShapeIn<C>["key"], read: (shared: ShapeIn<C>["shares"]) => number
+  ): number | undefined
+}
+
+/** The same for the state of a session that this view does not read by itself. */
+interface LerpSession<U> {
+  <C extends Exclude<Extract<Readable<Used<U>>, Visible<"simulation">>, Collection>>(
+    scene: C, read: (shared: ShapeIn<C>["shares"]) => number
+  ): number | undefined
+  <C extends Extract<Readable<Used<U>>, Visible<"simulation"> & Collection>>(
+    scene: C, key: ShapeIn<C>["key"], read: (shared: ShapeIn<C>["shares"]) => number
+  ): number | undefined
+}
+
+/**
+ * `lerp` beside every read of a view that is drawn between two ticks, which is a renderer's. An HTML view is drawn once
+ * per commit and has nothing to blend.
+ */
+export type Blending<S extends Shape, U, Also> =
+  BlendingOf<S, U | { readonly [I in keyof Also]: Optional<Also[I]> }>
+type BlendingOf<S extends Shape, U> = {
+  /**
+   * One number at `alpha` between the previous tick and this one, for smooth motion on any display.
+   *
+   * `h.lerp(m => m.x)` reads this scene's model. `h.lerp(Duel, m => m.x)` reads what a scene in `uses` shares, as
+   * `h.get(Duel)` does, and `h.lerp(Boat, key, m => m.x)` one member of a collection. It is `undefined` where `get` is.
+   *
+   * The previous model is the one this read gave at the last tick, **as it was shown then**. A rollback does not
+   * rewrite it, so a correction is one glide from what the player saw to what is right. When a session runs no tick,
+   * the two are the same and the scene stands still. A scene that was not there is shown where it is.
+   */
+  readonly lerp: LerpOwn<S, number> & LerpUsed<U>
+} & (S["tier"] extends "local"
+  ? { readonly predicted: { readonly lerp: LerpSession<U> } }
+  : { readonly confirmed: { readonly lerp: LerpOwn<S, number | undefined> & LerpSession<U> } })
+
 /** What one scene may send another. From outside, only a player's input reaches a simulation. */
 type Sendable<From extends Tier, C> = From extends "local"
   ? ShapeIn<C>["tier"] extends "local" ? ShapeIn<C>["accepts"]
