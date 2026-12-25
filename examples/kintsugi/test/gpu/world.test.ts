@@ -31,7 +31,7 @@ afterEach(() => {
 const duel = { ...begin({ looks: [0, 1], cpu: [null, null], training: false, quick: true }), phase: "fight" as const }
 const size: readonly [number, number] = [1000, 500]
 
-/** A page on a display of 60 Hz, whose graphics card works for `cost` milliseconds on every frame. */
+/** A page on a display of 60 Hz. Every frame takes the graphics card `card` milliseconds and the processor `cpu`. */
 function page() {
   const log: string[] = []
   let time = 1000
@@ -40,6 +40,9 @@ function page() {
   const world = createWorld({ onReady: () => log.push("ready"), onFail: () => log.push("failed") })
   const scene = world.view as unknown as { readonly view: (h: unknown, lens: unknown) => readonly [Run, unknown] }
   const made = new Map<V.Gpu, ReturnType<Resource["make"]>>()
+  let cost = 0
+  /** The card reports three frames late. */
+  const reports: (number | undefined)[] = [undefined, undefined, undefined]
   return {
     log, world,
     /** Take a device away, and what was made on it first. */
@@ -48,40 +51,30 @@ function page() {
       gpu.dispose()
     },
     /** The last tick took both fighters `from` one place `to` another, in metres from their marks. The frame begins it. */
-    async frame({ gpu }: Awaited<ReturnType<typeof darkroom>>, { cost = 0, screen = "duel", from = 0, to = 0, element = size } = {}) {
+    async frame({ gpu }: Awaited<ReturnType<typeof darkroom>>, { card = 1, cpu = 1, screen = "duel", from = 0, to = 0, element = size } = {}) {
       tick++
       const [a, b] = duel.fighters
       const at = (x: number): DuelState => ({ ...duel, tick, fighters: [{ ...a, x: a.x + x }, { ...b, x: b.x + x }] })
       const then = at(from), now = at(to)
-      const view = (alpha: number) => {
+      const view = (alpha: number, spent: { readonly cost: number; readonly gpuCost: number | undefined }) => {
         const lerp = (_: unknown, read: (duel: DuelState) => number) => read(then) + alpha * (read(now) - read(then))
         return scene.view({
           props: { match: "1", screen, shake: true, flashes: true }, predicted: { get: () => now, lerp },
-          tick, alpha, size: element, effect: () => undefined, frame: (_: string, run: Run) => run
+          tick, alpha, ...spent, size: element, effect: () => undefined, frame: (_: string, run: Run) => run
         }, { yaw: 0, pitch: 0, distance: 3, aperture: 0 })
       }
       // Arcade Kit asks a view once when a tick is committed, and nothing is drawn then. The frame comes after it.
-      view(1)
-      const [run] = view(0)
-      const drawn = time + cost
-      let submitted = false
-      // The queue answers for what it was given so far. Asked before the frame is submitted, it has nothing to wait for.
-      gpu.gpu.queue.onSubmittedWorkDone = async () => {
-        if (!submitted) return undefined
-        for (let i = 0; i < 4; i++) await Promise.resolve()
-        time = drawn
-        return undefined
-      }
+      view(1, { cost: 0, gpuCost: undefined })
+      const [run] = view(0, { cost, gpuCost: reports.shift() })
       const open = V.frame(gpu)
       const use = (resource: Resource) => {
         if (!made.has(gpu)) made.set(gpu, resource.make(gpu))
         return made.get(gpu)
       }
       run({ frame: open, gpu, surface: { size } as unknown as V.Surface, use })
-      submitted = true
       open.submit()
-      // Let the queue report, then wait for the display.
-      for (let i = 0; i < 12; i++) await Promise.resolve()
+      cost = cpu
+      reports.push(card)
       time = 1000 + tick * 1000 / 60
     }
   }
@@ -95,8 +88,8 @@ describe("the automatic picture quality", () => {
       await frame(card)
       await new Promise(done => setTimeout(done))
     }
-    const width = async (count: number, cost: number, screen = "duel") => {
-      for (let i = 0; i < count; i++) await frame(card, { cost, screen })
+    const width = async (count: number, spent: number, screen = "duel", cpu = 1) => {
+      for (let i = 0; i < count; i++) await frame(card, { card: spent, cpu, screen })
       return card.size("traced")![0]
     }
     // The large sky is for a card that has shown it can take it.
@@ -105,20 +98,22 @@ describe("the automatic picture quality", () => {
     expect(card.size("sky")).toEqual([4096, 2048])
     // A photograph takes long, and says nothing about the game.
     expect(await width(100, 40, "photo")).toBe(850)
+    expect(await width(100, 6)).toBe(850)
     expect(await width(200, 30)).toBe(380)
     expect(await width(300, 6)).toBe(850)
+    expect(await width(200, 6, "duel", 30)).toBe(380)
   })
 
   it("does not take the speed of a plain picture for its own", async () => {
     const card = await darkroom()
     const { frame, log, world } = page()
     while (!log.includes("ready")) {
-      await frame(card, { cost: 30 })
+      await frame(card, { card: 30 })
       await new Promise(done => setTimeout(done))
     }
-    for (const [picture, cost, sky] of [["low", 5, [1024, 512]], ["auto", 30, [2048, 1024]]] as const) {
+    for (const [picture, spent, sky] of [["low", 5, [1024, 512]], ["auto", 30, [2048, 1024]]] as const) {
       world.picture = picture
-      for (let i = 0; i < 100; i++) await frame(card, { cost })
+      for (let i = 0; i < 100; i++) await frame(card, { card: spent })
       expect(card.size("sky")).toEqual(sky)
     }
   })

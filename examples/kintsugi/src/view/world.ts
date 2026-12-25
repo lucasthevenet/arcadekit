@@ -20,8 +20,8 @@ const tiers = {
 } satisfies Record<string, Detail & { readonly lines: number }>
 
 /**
- * The scale of the `auto` setting. It is fed with the milliseconds that the graphics card worked on a frame, and not
- * with the time between two frames: that one is never shorter than the display allows, so it would never go up again.
+ * The scale of the `auto` setting. It is fed with the milliseconds of work on a frame, and not with the time between
+ * two frames: that one is never shorter than the display allows, so it would never go up again.
  * The budget leaves the browser a part of the sixtieth of a second.
  */
 const budget = { scales: [0.38, 0.46, 0.55, 0.64, 0.72, 0.85], window: 20, budgetMs: 14 }

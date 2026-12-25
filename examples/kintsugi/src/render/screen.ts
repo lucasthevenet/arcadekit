@@ -12,18 +12,20 @@ export interface Picture {
   readonly photo?: Exposure
 }
 
+/** What a view of this screen is given: how to draw, and what a recent draw took. */
+type View = Vgpu.Draw & { readonly cost: number; readonly gpuCost: number | undefined }
+
 /** The bridge between Arcade Kit's painter and the ray tracer. */
 export function createScreen(options: Panel.Resolution & {
   readonly quality: () => Quality
   readonly onError?: V.GpuErrorListener
   readonly onReady?: () => void
   readonly onFail?: (cause: unknown) => void
-  /** Milliseconds from the start of a frame until the graphics card had drawn it. Photographs are not measured. */
+  /** Milliseconds that a frame took, on the processor or on the graphics card, whichever was slower. Not for photographs. */
   readonly onCost?: (ms: number) => void
 }) {
   let picture: Picture | undefined
   let exposed = 0
-  let measuring = false
   const builder = Vgpu.configure({
     init: { powerPreference: "high-performance" },
     ...(options.pixelRatio && { pixelRatio: options.pixelRatio }),
@@ -38,34 +40,22 @@ export function createScreen(options: Panel.Resolution & {
     })
     return renderer
   })
-  /** One frame at a time, or the time spent waiting behind other frames would count as well. */
-  function measure(gpu: V.Gpu, began: number) {
-    if (measuring || !options.onCost) return
-    measuring = true
-    // The painter submits the frame after its last node, so the queue is asked a moment later.
-    Promise.resolve().then(() => gpu.gpu.queue.onSubmittedWorkDone())
-      .then(() => options.onCost?.(performance.now() - began), () => {})
-      .finally(() => {
-        measuring = false
-      })
-  }
   return {
     builder,
     /**
      * What a view returns to show a picture. Arcade Kit also runs a view after every tick, and draws nothing then. A
      * film that moved on there would lose its cuts and splashes, so `develop` is called once per frame that is drawn.
      */
-    show: (h: Vgpu.Draw, develop: () => Picture | undefined) => [
-      h.frame("trace", ({ frame, gpu, surface, use }) => {
+    show: (h: View, develop: () => Picture | undefined) => [
+      h.frame("trace", ({ frame, surface, use }) => {
         const renderer = use(tracer)
         renderer.quality = options.quality()
         if (!renderer.live) return
-        const began = performance.now()
         picture = develop() ?? picture
         if (!picture) return
         renderer.render(frame, picture.shot, surface, picture.photo)
         exposed = renderer.exposed
-        if (!picture.photo) measure(gpu, began)
+        if (!picture.photo) options.onCost?.(Math.max(h.cost, h.gpuCost ?? 0))
       }),
       h.effect("present", presentShader, use => use(tracer).output)
     ],
