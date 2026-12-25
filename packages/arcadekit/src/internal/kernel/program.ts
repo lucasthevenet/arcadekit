@@ -805,7 +805,8 @@ export function program(root: Record_, {
       readonly from?: string | null
       readonly body?: unknown
     } = {}) {
-      if (!handler) return
+      // A scene that has freed itself is over, though its node stays until the commit. It hears nothing more.
+      if (!handler || freed.has(live)) return
       const own = desk.get(live)!
       const { cause = null, player = null, from = null, body = null } = given
       // The same body runs again when a rollback repeats this tick.

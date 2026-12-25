@@ -357,6 +357,8 @@ const rules: readonly Sabotage[] = [
     file: "internal/kernel/program.ts", edits: [["grouped(ordered(births), birth", "grouped(births, birth"]] },
   { rule: "a collection that closes keeps its members", breaks: "belongs to the scene that holds it",
     file: "internal/kernel/program.ts", edits: [["live.filter(one => names.includes(one.slot))", "live"]] },
+  { rule: "a scene that freed itself still hears what is sent to it", breaks: "hears nothing after it has freed itself",
+    file: "internal/kernel/program.ts", edits: [["if (!handler || freed.has(live)) return", "if (!handler) return"]] },
   { rule: "any scene may end itself", breaks: "ends only what was spawned",
     file: "internal/kernel/program.ts", edits: [["if (!spawnedIn(live)) {", "if (!spawnedIn(live) && live.node.path === \"\") {"]] },
   { rule: "a delay that is no number of ticks is taken", breaks: "refuses a delay that is not a whole number of ticks",

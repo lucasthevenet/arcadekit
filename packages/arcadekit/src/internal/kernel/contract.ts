@@ -421,7 +421,8 @@ interface Spawning<S extends Shape, U, R> {
     scene: C, ...props: {} extends ShapeIn<C>["props"] ? [props?: ShapeIn<C>["props"]] : [props: ShapeIn<C>["props"]]
   ) => Step<S, U, R>
   /**
-   * End this scene at the commit of this tick, with everything below it. Only a scene that was spawned can. Any other
+   * End this scene at the commit of this tick, with everything below it. It hears nothing more until then, so what ends
+   * it happens once. Only a scene that was spawned can. Any other
    * one is there because `children` of the scene above it says so, and that is where it ends.
    */
   readonly free: () => Step<S, U, R>

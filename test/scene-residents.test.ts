@@ -296,6 +296,22 @@ describe("a collection", () => {
     expect(alive()).toEqual(["Room/Spark:4", "Room/Spark:5"])
   }))
 
+  it.effect("hears nothing after it has freed itself, so it ends once", () => Effect.gen(function*() {
+    class Hit extends Message.make("Hit") {}
+    class Gone extends Message.make("Gone") {}
+    const Egg = Scene.simulation({ name: "Egg", key: Schema.Int, accepts: [Hit], emits: [Gone] })
+    const EggLogic = Egg.logic({ on: { Hit: $ => $.emit(new Gone()).free() } })
+    const Nest = Scene.simulation({ name: "Nest", model: Schema.Struct({ gone: Schema.Int }) })
+    const story = yield* Story.simulate(Nest.logic({
+      uses: [Egg], init: () => ({ gone: 0 }), children: () => ({ eggs: Scene.many(EggLogic, { start: [{}, {}] }) }),
+      on: { Egg: { Gone: $ => $.evolve({ gone: n => n + 1 }) } },
+      step: $ => $.tick === 1 ? $.send(Egg, new Hit(), 2).send(Egg, new Hit(), 2) : $
+    }))
+    story.tick()
+    expect(story.model(Nest)).toEqual({ gone: 1 })
+    expect(paths(story)).toEqual(["Nest", "Nest/Egg:1"])
+  }))
+
   it.effect("ends only what was spawned", () => Effect.gen(function*() {
     const Fixed = Scene.simulation({ name: "Fixed" })
     const story = yield* Story.simulate(Fixed.logic({ step: $ => $.free() }))

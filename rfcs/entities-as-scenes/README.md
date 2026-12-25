@@ -33,7 +33,7 @@ A Godot scene is a tree of nodes that is saved, instanced and nested like a clas
 | Every body below a viewport shares one physics space, wherever its node is | `within: space`. The nearest scene above that owns that world is the host. |
 | A script changes its own body before the physics step | `$.put` in `step`. The systems and the solver run after all entities had their turn. |
 | `add_child(shell)`, usually on a common ancestor and not on the shooter | `$.spawn(Shell, props)`, which adds to the nearest collection above |
-| `queue_free()` ends a node at the end of the frame | `$.free()` ends a scene at the commit |
+| `queue_free()` ends a node at the end of the frame | `$.free()` ends a scene at the commit. It hears nothing more until then, so it cannot die twice in one tick. |
 | Nodes placed in the editor can free themselves like any other | `Scene.many(CrateLogic, { start })` |
 | `body_entered(body)` on the node itself | `Physics2D.Contact` in `accepts`, heard by both sides |
 | `if body.has_method("damage"): body.damage(1)` | `$.tell(b, new Damage({ points: 1 }))` |

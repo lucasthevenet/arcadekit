@@ -178,6 +178,7 @@ const DerbyLogic = Derby.logic({
 
 - `$.spawn(Shell, props)` adds to the nearest collection of that scene, in this scene or one above it. The shell belongs to the match, so it flies on when the kart that fired it is gone.
 - A member needs `key: Schema.Int` in its contract. The kernel gives each member the next number, so a number never names two of them.
+- `$.free()` ends a member when the tick is over. It hears nothing more until then, so two shells that hit in one tick break a crate once.
 - `start` lists the members a collection has from the beginning, such as the crates of a level. It counts once.
 - Members are saved, rolled back and replayed with the match.
 - TypeScript checks the tree. A match without `shells` does not compile, because a kart fires them.
