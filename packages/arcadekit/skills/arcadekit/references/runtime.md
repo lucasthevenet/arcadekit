@@ -138,7 +138,7 @@ export const PauseMenuLogic = PauseMenu.logic({
 })
 ```
 
-The capture is one rule and `frozen` is another. A chat box captures and lets the race go on. In an online match nobody may stop the clock, so the pause menu only captures. A key that was down when a capture began has to be released before it counts again.
+The capture is one rule and `frozen` is another. A chat box captures and lets the race go on. In an online match `frozen` on `Session.online` [asks the room for a pause](./multiplayer.md). Without one the pause menu only captures. A key that was down when a capture began has to be released before it counts again.
 
 ## Call services
 

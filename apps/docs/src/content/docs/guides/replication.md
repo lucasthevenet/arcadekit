@@ -98,6 +98,7 @@ The room answers as it does for `Session.online`, through a `Session.Transport` 
 - Buttons and axes travel to the authority with each tick, as in a rollback session. The scenes of the simulation handle them as usual.
 - List the choices a view may make in `input`. This machine never sees the scenes of the simulation, so it cannot look up what they listen to. A choice you leave out stays here. Buttons and axes need no entry.
 - A replicated client does not predict. A player sees their own move after one round trip. The outcome arrives in a later view, and there is no receipt.
+- `frozen` asks for a [pause](/guides/multiplayer/#pause-a-match-together) as on `Session.online`, and `h.links.table.paused` tells about one.
 - `lead` is how many ticks ahead of the newest view the client numbers its frames, eight by default. Give a slower link more. At the limit the client folds its frames together, so a press or a turn of the wheel is late and not lost.
 
 ## Send rows and only the ones in reach

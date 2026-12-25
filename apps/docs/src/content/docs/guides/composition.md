@@ -150,7 +150,7 @@ const OverlayLogic = Overlay.logic({
 
 `captures: "all"` takes every control. List actions or groups to take only those. An action declared `global: true`, such as a screenshot, reaches everyone and cannot be captured.
 
-This menu blocks the controls and lets the race run on behind it, which is the only choice in a match other people are playing. To stop a solo game as well, keep the open flag where the session is selected and pass `frozen` to `Session.local`.
+This menu blocks the controls and lets the race run on behind it. To stop the race as well, keep the open flag where the session is selected and pass it as `frozen`. `Session.local` stops at once. `Session.online` asks the room to [pause the match for everybody](/guides/multiplayer/#pause-a-match-together).
 
 ## Place scenes that only a view needs
 
