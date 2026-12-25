@@ -24,13 +24,19 @@ export function geometry(shape: Shape.Shape | Shape.Heightfield): R.Shape {
     case "heightfield": return heightfield(shape)
     default: {
       const never: never = shape
-      return never
+      throw new TypeError(`Unknown shape ${JSON.stringify(never)}`)
     }
   }
 }
 
 export const isField = ({ shape }: Body.Definition) => shape.kind === "heightfield"
 export const hasParts = (config: Body.Definition) => config.shape.kind === "compound" || isField(config)
+
+/** Whether a body slips through a height field less often when it looks ahead. A box slips more often then. */
+function slips({ kind, shape }: Body.Definition) {
+  const parts = shape.kind === "compound" ? shape.parts.map(p => p.shape) : [shape]
+  return kind === "dynamic" && parts.some(({ kind }) => kind === "cylinder" || kind === "cone")
+}
 
 const angular = (v: Body.Motion) => ({ x: v.angularX, y: v.angularY, z: v.angularZ })
 
@@ -46,8 +52,8 @@ function create(world: R.World, { entity, body: config, pose, velocity }: Physic
   }
   if (config.lockRotation) desc.lockRotations()
   const rb = world.createRigidBody(desc)
-  const { x, y, z } = isField(config) ? aside : Vec3.zero
-  const collider = world.createCollider(new R.ColliderDesc(geometry(config.shape)).setTranslation(x, y, z)
+  const { shape } = config, { x, y, z } = shape.kind === "heightfield" ? aside(shape, pose) : Vec3.zero
+  const collider = world.createCollider(new R.ColliderDesc(geometry(shape)).setTranslation(x, y, z)
     .setDensity(config.density ?? 1).setSensor(config.sensor ?? false)
     .setRestitution(config.restitution ?? 0).setFriction(config.friction ?? 0.5)
     .setCollisionGroups(config.groups ?? Groups.all)
@@ -75,10 +81,17 @@ function push(rb: R.RigidBody, { pose, velocity, body }: Physics3D.Row) {
 }
 
 export function synchronize(world: R.World, previous: readonly Binding[], rows: Physics3D.Rows) {
+  // How far a body that slips has to look ahead in a step, which is farther than any moves. It can then bump into an edge
+  // it would just have missed, so only worlds with a height field ask for it.
+  let ahead = 0
+  rows.forEach(({ body }) => {
+    if (isField(body)) ahead = 1000
+  })
   const result = reconcile(previous, rows, link => world.removeRigidBody(world.getRigidBody(link.body)), (row, old) => {
     const link = old ?? create(world, row)
     const rb = world.getRigidBody(link.body)
     if (old) push(rb, row)
+    if (slips(row.body) && rb.softCcdPrediction() !== ahead) rb.setSoftCcdPrediction(ahead)
     const { impulse } = row
     const linear = impulse.x || impulse.y || impulse.z
     const torque = impulse.angularX || impulse.angularY || impulse.angularZ

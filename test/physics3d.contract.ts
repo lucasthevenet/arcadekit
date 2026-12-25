@@ -59,6 +59,10 @@ Body.fixed({ shape: hills, sensor: true })
 Body.dynamic({ shape: hills })
 // @ts-expect-error hills do not move
 Body.kinematic({ shape: hills })
+declare const anyBody: Body.Definition
+void ({ ...anyBody, joints: [] } satisfies Body.Definition)
+// @ts-expect-error a finished body can be a height field, so spread it instead
+Body.dynamic(anyBody)
 // @ts-expect-error a height field cannot be a part
 Shape.compound([{ shape: hills }])
 // @ts-expect-error a query takes no height field

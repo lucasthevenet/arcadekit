@@ -1,20 +1,22 @@
 import * as Schema from "effect/Schema"
-import { anchors, builder, drive, type motor, muscle, positive, scalar, spring as elastic } from "../internal/joints.js"
+import { anchors, builder, type motor, muscle, oneAxis, positive, scalar, spring as elastic } from "../internal/joints.js"
 import * as Quat from "../../math/Quat.js"
 
 const vector = Schema.Struct({ x: scalar, y: scalar, z: scalar })
-const axis = vector.check(Schema.makeFilter(v => Object.values(v).some(n => Math.fround(n) !== 0)))
+const axis = vector.check(Schema.makeFilter(v =>
+  Object.values(v).some(n => Math.fround(n) !== 0) || "Expected an axis that is not 0"))
 const common = anchors(vector)
 const ball = muscle(Quat.schema)
 // Rapier rounds to f32 and drops a limit that leaves half a turn or more to each side.
 const half = (n: number) => Math.fround(n) < Math.fround(Math.PI)
-const swing = scalar.check(Schema.makeFilter(n => n >= 0 && half(n)))
+const swing = scalar.check(Schema.makeFilter(n => (n >= 0 && half(n)) || "Expected radians from 0 to below π"))
 const twist = Schema.Tuple([scalar, scalar]).check(Schema.makeFilter(([lo, hi]) =>
-  lo <= hi && lo >= -Math.PI && hi <= Math.PI && half((hi - lo) / 2)))
+  (lo <= hi && lo >= -Math.PI && hi <= Math.PI && half((hi - lo) / 2)) ||
+  "Expected [lowest, highest] in radians within -π and π, less than a full turn apart"))
 export const schema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("fixed"), ...common, rotation: Schema.optionalKey(Quat.schema) }),
-  Schema.Struct({ kind: Schema.Literal("revolute"), ...common, axis, ...drive }),
-  Schema.Struct({ kind: Schema.Literal("prismatic"), ...common, axis, ...drive }),
+  Schema.Struct({ kind: Schema.Literal("revolute"), ...common, axis, ...oneAxis }),
+  Schema.Struct({ kind: Schema.Literal("prismatic"), ...common, axis, ...oneAxis }),
   Schema.Struct({
     kind: Schema.Literal("spherical"), ...common, axis: Schema.optionalKey(axis), rotation: Schema.optionalKey(Quat.schema),
     limits: Schema.optionalKey(Schema.Struct({ swing: Schema.optionalKey(swing), twist: Schema.optionalKey(twist) })),
@@ -56,6 +58,9 @@ export const fixed = make("fixed")
 /**
  * A hinge about `axis`. `limits` are the lowest and the highest angle in radians, `motor` turns it.
  *
+ * `axis` is the same direction in the space of both bodies, so at an angle of 0 both are turned alike. To put a wheel on
+ * its axle, turn the cylinder as a part of a compound and leave the body as it is.
+ *
  * A muscle takes the short way round. With limits that leave more than half a turn, that way can lead into a limit.
  *
  * @category Constructors
@@ -63,7 +68,8 @@ export const fixed = make("fixed")
  */
 export const revolute = make("revolute")
 /**
- * A slider along `axis`. `limits` are the lowest and the highest position in metres, `motor` moves it.
+ * A slider along `axis`, which is the same direction in the space of both bodies. They stay turned alike. `limits` are
+ * the lowest and the highest position in metres, `motor` moves it.
  *
  * @category Constructors
  * @since 1.0.0-alpha.0
@@ -74,10 +80,13 @@ export const prismatic = make("prismatic")
  * - `axis`: the direction of the limb in the space of the body itself. Left out it is `Vec3.unitY`, as a capsule lies.
  * - `rotation`: the rotation of the body in the space of its parent at rest, as in `Joint.fixed`.
  * - `limits.swing`: how far the limb can tilt from rest in radians, from 0 to below π. It counts for the two axes across
- *   the limb on their own. Between them the limb reaches further: 41° for a swing of 30°, 79° for 60° and 110° for 90°.
- * - `limits.twist`: the lowest and the highest turn about `axis` in radians, within -π and π. Leave out one of the two
- *   and it is free. A limb that is twisted far tilts less than `swing`, so limit both.
+ *   the limb on their own. Between them the limb reaches further: 42° for a swing of 30°, 78° for 60° and 109° for 90°.
+ * - `limits.twist`: the lowest and the highest turn about `axis` in radians, within -π and π.
  * - `motor`: a muscle that holds a pose. A strong one can need two or four `substeps` in `Physics3D.define`.
+ *
+ * Set both limits. One that is left out is free, and a limb that is twisted far tilts less than `swing`. With a free
+ * twist and a small `swing`, a muscle trembles when it aims at more than a quarter turn of twist. For a joint that turns
+ * about one axis only, use `revolute`.
  *
  * @example
  * ```ts

@@ -7,9 +7,14 @@ import type { Live } from "../../internal/bodies.js"
 
 /**
  * Where the collider of a field sits in its body. A ball or a ray exactly on the line between two cells can slip through,
- * and games often place things at whole numbers. A tenth of a millimetre off, the lines miss them.
+ * and games often place things at whole numbers. A tenth of a millimetre off, the lines miss them. More than 128 m from
+ * the origin it takes more, at least 8 steps of an f32.
  */
-export const aside = Vec3.make(2 ** -13, 0, 1.7 * 2 ** -13)
+export function aside({ width, depth }: Shape.Heightfield, { x, y, z }: Vec3.Vec3) {
+  const farthest = Math.max(width, depth) / 2 + Math.max(Math.abs(x), Math.abs(y), Math.abs(z))
+  const shift = Math.max(2 ** -13, farthest * 2 ** -20)
+  return Vec3.make(shift, 0, 1.7 * shift)
+}
 
 /** One height per corner, row by row. */
 function decode({ heights }: Shape.Heightfield) {

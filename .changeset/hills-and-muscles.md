@@ -15,7 +15,7 @@ const hills = Shape.heightfield({
 const ground = Body.fixed({ shape: hills })
 ```
 
-`body.shape` can now be a height field. Code that passes the shape of a body on to `castShape`, `overlap` or `Shape.compound` has to check `kind` first.
+`body.shape` can now be a height field. Code that passes the shape of a body on to `castShape`, `overlap` or `Shape.compound` has to check `kind` first. A whole 3D body no longer goes through `Body.dynamic`, `Body.kinematic` or `Body.fixed`. Write `{ ...body, joints }` instead of `Body.dynamic({ ...body, joints })`.
 
 **Limits and muscles.** `Joint.spherical` takes `limits: { swing, twist }`, an `axis` along the limb and a `rotation` at rest. Its `motor`, and that of a hinge or a slider in 2D and 3D, can be a muscle with a `target` and a largest `strength`. `Body.drive` gives a joint another motor, so a game can move the target on every tick.
 
@@ -25,6 +25,6 @@ row.body = Body.drive(row.body, { target: Quat.fromAxisAngle(Vec3.unitX, -1), st
 
 **Joints no longer rebuild bodies.** A body whose `joints` change stays where it is and keeps its contacts. Until now it was made again, and everything it touched sent another `begin`.
 
-**Compound shapes.** A player who joins late no longer desyncs in a world with compound shapes, in 2D and in 3D. `manifolds` now also has the points where several parts of a 3D compound touch.
+**Compound shapes.** A player who joins late no longer desyncs in a 3D world with compound shapes. Such a world now loads its own save on every tick, which takes about 0.2 ms with 10 bodies and 1 ms with 300. `manifolds` now also has the points where several parts of a compound touch.
 
 The version of both solvers has changed. Checkpoints and recordings of a scene with physics from earlier versions do not load. Those of other scenes do.

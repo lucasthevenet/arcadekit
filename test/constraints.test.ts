@@ -53,6 +53,35 @@ it("limits and muscles that a solver cannot hold are refused", () => {
   }
 })
 
+it("an error says what is wrong with a limit or a motor, and nothing about the other kind of motor", () => {
+  const axis = Vec3.unitX, ball = J3.spherical({ parent })
+  const [knee, arm, flipper] = [
+    B3.dynamic({ shape: S3.sphere(1), joints: [J3.revolute({ parent, axis })] }), B3.dynamic({ shape: S3.sphere(1), joints: [ball] }),
+    Body.dynamic({ shape: Shape.circle(1), joints: [Joint.revolute({ parent })] })
+  ]
+  const wrong: readonly [string, (motor: never) => unknown, unknown][] = [
+    ["strength", motor => J3.revolute({ parent, axis, motor }), { target: 1, strength: -5 }],
+    ["strength", motor => Joint.prismatic({ parent, axis: { x: 1, y: 0 }, motor }), { target: 1 }],
+    ["strength", motor => B3.drive(knee, motor), { target: 1, strength: -5 }],
+    ["strength", motor => Body.drive(flipper, motor), { target: 1 }],
+    ["strength", motor => B3.drive(arm, motor), { target: Quat.identity, strength: -5 }],
+    ["target", motor => B3.drive(knee, motor), { target: NaN, strength: 5 }],
+    ["factor", motor => B3.drive(knee, motor), { speed: 1, factor: 0 }],
+    ["factor", motor => Joint.revolute({ parent, motor }), { speed: 1 }]
+  ]
+  for (const [key, make, motor] of wrong) assert.throws(() => make(motor as never), (error: Error) => {
+    assert.deepEqual(error.message.match(/"[a-z]+"(?=\])/g), [`"${key}"`], error.message)
+    return true
+  })
+  for (const [make, message] of [
+    [() => J3.spherical({ parent, limits: { swing: 60 } }), /radians from 0 to below π/],
+    [() => J3.spherical({ parent, limits: { twist: [-45, 45] } }), /\[lowest, highest\] in radians within -π and π/],
+    [() => J3.revolute({ parent, axis, limits: [1, -1] }), /\[lowest, highest\]/],
+    [() => J3.revolute({ parent, axis: Vec3.zero }), /axis that is not 0/],
+    [() => Joint.prismatic({ parent, axis: { x: 0, y: 0 } }), /axis that is not 0/]
+  ] as const) assert.throws(make, message)
+})
+
 it("drive replaces the motor of one joint and leaves the body it got alone", () => {
   const hinge = J3.revolute({ parent, axis: Vec3.unitX, limits: [-1, 1] }), rope = J3.rope({ parent, length: 1 })
   const ball = J3.spherical({ parent, limits: { swing: 1 }, motor: { target: Quat.identity, strength: 1 } })
@@ -525,7 +554,8 @@ it.effect("a muscle in a ball joint reaches poses all over the sphere and rests 
 it.effect("a muscle in a ball joint that aims past the limits rests on them", () => Effect.gen(function*() {
   const some = turns(5), swing = .6, twist = [-.4, .8] as const
   const joints = Array.from({ length: 24 }, (_, i) => ({ axis: axes[i % axes.length]!, rotation: some(), limits: { swing, twist } }))
-  const goals = joints.map((_, i) => i < 8 ? Quat.fromAxisAngle(joints[i]!.axis, i % 2 ? 2 : -2) : some())
+  // The one after the first eight is exactly half a turn.
+  const goals = joints.map((_, i) => i < 8 ? Quat.fromAxisAngle(joints[i]!.axis, i % 2 ? 2 : -2) : i === 8 ? Quat.make(0, 0, 1, 0) : some())
   const rig = yield* sockets(joints, undefined, i => ({ target: goals[i]!, strength: 200 }))
   rig.story.tick(240)
   const rest = joints.map((_, i) => rig.turn(i))
@@ -619,9 +649,36 @@ it.effect("the target of a hinge may be any number of turns, and one past the li
   }
 }).pipe(Effect.provide(Rapier2D.layer), Effect.provide(Rapier3D.layer)))
 
-it.effect("a muscle moves a slider to its target and never past the limits", () => Effect.gen(function*() {
-  for (const [target, y, limits] of [[1.5, 1.5], [-7, -7], [2, .5, [-1, .5]], [-2, -1, [-1, .5]]] as const) {
-    const motor = { target, strength: 4000 }
+it.effect("the limits of a hinge stop it, also when it gets them during the game", () => Effect.gen(function*() {
+  const limits = [-.5, 1] as const
+  const late2 = (world: Flat, tick: number) => {
+    if (tick === 5) set2(world, 1, ({ joints, ...body }) => ({ ...body, joints: [{ ...joints![0]!, limits } as Joint.Definition] }))
+  }
+  const late3 = (world: Space, tick: number) => {
+    if (tick === 5) set3(world, 1, ({ joints, ...body }) => ({ ...body, joints: [{ ...joints![0]!, limits } as J3.Definition] }))
+  }
+  const planes = [yield* flat({ substeps: 4 }, [hook2, arm2(undefined, limits)]), yield* flat({ substeps: 4 }, [hook2, arm2()], late2)]
+  const rooms = [yield* space({ substeps: 4 }, [hook3, hinge3(undefined, limits)]), yield* space({ substeps: 4 }, [hook3, hinge3()], late3)]
+  for (const { story } of [...planes, ...rooms]) story.tick(120)
+  for (const { body } of planes) near(body(1).pose.angle, -.5, .01)
+  for (const { body } of rooms) near(angle3(body(1).pose), -.5, .01)
+}).pipe(Effect.provide(Rapier2D.layer), Effect.provide(Rapier3D.layer)))
+
+it.effect("two joined bodies touch only when their joint allows contacts, with a muscle as well", () => Effect.gen(function*() {
+  // The arm starts inside the hook.
+  for (const motor of [undefined, { target: Quat.identity, strength: 5 }]) for (const contacts of [false, true]) {
+    const joint = J3.spherical({ ...shoulder, contacts, ...(motor && { motor }) })
+    const room = yield* space({ gravity: Vec3.zero }, [hook3, limb3(joint)])
+    room.story.tick(3)
+    assert.equal(room.contacts().length, Number(contacts))
+  }
+}).pipe(Effect.provide(Rapier3D.layer)))
+
+it.effect("a muscle moves a slider to its target and never past the limits, however strong it is", () => Effect.gen(function*() {
+  for (const [target, y, limits, strength = 4000] of [
+    [1.5, 1.5], [-7, -7], [2, .5, [-1, .5]], [-2, -1, [-1, .5]], [1.5, 1.5, undefined, 3.4e38]
+  ] as const) {
+    const motor = { target, strength }
     const plane = yield* flat({}, [hook2, rail2(motor, limits)]), room = yield* space({}, [hook3, rail3(motor, limits)])
     for (const { story, body } of [plane, room]) {
       let furthest = 0

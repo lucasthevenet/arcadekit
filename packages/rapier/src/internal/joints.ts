@@ -115,10 +115,12 @@ export function limit({ raw }: Joints, handle: number, axis: number, limits: Ran
 
 /** Pull one axis towards a position in N, N m and radians. Sets all there is to a motor, whatever it was before. */
 export function pull({ raw }: Joints, handle: number, axis: number, target: number, motor: Pull) {
-  const { strength, stiffness = 5 * strength, damping = stiffness / 20 } = motor
+  const { strength } = motor
+  // Rapier takes a motor with neither stiffness nor damping for a rigid brake. The damping follows from the clamped
+  // stiffness, or it would hold back a muscle of enormous strength for good.
+  const stiffness = Scalar.clamp(motor.stiffness ?? 5 * strength, 1e-9, 1e30)
   raw.jointConfigureMotorModel(handle, axis, force)
-  // Rapier takes a motor with neither stiffness nor damping for a rigid brake.
-  raw.jointConfigureMotor(handle, axis, target, 0, Scalar.clamp(stiffness, 1e-9, 1e30), damping)
+  raw.jointConfigureMotor(handle, axis, target, 0, stiffness, motor.damping ?? stiffness / 20)
   raw.jointSetMotorMaxForce(handle, axis, strength)
 }
 

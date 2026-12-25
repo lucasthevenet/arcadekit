@@ -100,12 +100,13 @@ const HikeLogic = Hike.logic({
 
 - **Spawn everything above the ground.** It is a surface without an inside. A body that starts below it falls out of the world.
 - **Use one field for the whole ground.** Bodies bump over the seam between two fields side by side.
-- **Choose cells about as large as the bodies on them, or larger.** On smaller ones a box can creep along and never sleep, and every save gets larger.
+- **Choose cells about as large as the bodies on them, or larger.** On smaller ones a box can creep along and never sleep, and every save gets larger. A box of 20 m on cells of 25 cm can take over 40 ms a tick and make a save of 8 MiB.
+- **Let fast things be spheres or capsules.** They stay on the ground up to about 50 metres per second. A box or a cylinder now and then falls through from about 40, and a cone or anything as thin as a coin already after a drop of a few metres. `ccd` does not change that. Up to 20 metres per second, more `substeps` make it rarer. In a world with a height field, a cylinder or a cone can also bump into an edge that it would only just have missed.
 - **Only `Body.fixed` takes a height field.** It cannot be a sensor, a part of a compound or the shape of a sweep or an overlap.
 - **Sensors see it only when they are balls.** Any other sensor on the ground gets no contact with it, and `point` never finds it. Rays, sweeps, overlaps and characters do. To ask whether something touches the ground, use `overlap`.
 - **It reports no `impulse`.** `manifolds` has the points and the normal of a contact with it, but an impulse of 0. To tell how hard a body landed, use the speed it had one tick earlier.
 
-To change the ground during a game, give the body another field. What rests on it wakes up and settles again.
+To change the ground during a game, give the body another field. What rests on it wakes up and settles again. When the ground rises, move the bodies on it up in the same tick. One that ends up deep in the ground stays stuck there or falls out of the world.
 
 ### Draw the same triangles
 

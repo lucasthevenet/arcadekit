@@ -64,7 +64,7 @@ export const fixedSchema = Schema.Union([...primitive.members, compoundSchema, h
 
 const check = Schema.decodeUnknownSync(primitive)
 const checkParts = Schema.decodeUnknownSync(compoundSchema, { onExcessProperty: "error" })
-const checkGrid = Schema.decodeUnknownSync(Schema.Struct(grid).check(Schema.makeFilter(fits)))
+const checkGrid = Schema.decodeUnknownSync(Schema.Struct(grid).check(Schema.makeFilter(fits)), { onExcessProperty: "error" })
 const checkHeightfield = Schema.decodeUnknownSync(heightfieldSchema)
 
 export const sphere = (radius: number): Primitive => freeze(check({ kind: "sphere", radius }))
@@ -100,6 +100,8 @@ export interface HeightfieldOptions {
  * not several side by side, because bodies bump over the seam.
  *
  * The ground is a surface without an inside. It holds up what comes from above, and a body that starts below it falls.
+ * A cone or anything very thin that hits it fast now and then falls through, and a box or a cylinder that hits it very
+ * fast. `ccd` does not change that. Spheres and capsules hold best.
  * `point` never finds it, and of the sensors only one with a sphere does.
  *
  * There can be up to 65,536 cells. Every tick saves them all, and a player who joins an online match receives them. With

@@ -240,6 +240,93 @@ it.effect("balls and boxes come to rest on a height field, also exactly on its g
     }
   }).pipe(Effect.provide(Rapier3D.layer)))
 
+it.effect("balls and rays find the corners of a wide field, and of one far from the origin", () =>
+  Effect.gen(function*() {
+    const spots = [-6, -3, -1, 0, 2, 5].flatMap(i => [-4, 0, 1, 7].map(j => [i, j] as const))
+    for (const [width, cells, x] of [[2000, 200, 0], [5000, 200, 0], [100_000, 50, 0], [40, 20, 3000], [40, 20, -20_000]] as const) {
+      const physics = Physics3D.define(), cell = width / cells
+      const field = Shape.heightfield({ width, depth: width, columns: cells, rows: cells, height: () => 0 })
+      const { Studio, StudioLogic } = arena(physics,
+        Body.at(Body.fixed({ shape: field }), { x, y: 0, z: 0 }),
+        ...spots.map(([i, j]) => Body.at(Body.dynamic({ shape: Shape.sphere(0.25) }), { x: x + i * cell, y: 0.4, z: j * cell }))
+      )
+      const story = yield* Story.simulate(StudioLogic)
+      story.tick(60)
+      const world = story.world(Studio)!, frame = world.resource(physics.frame)
+      for (const { pose } of world.rows(inspect).slice(1)) close(pose.y, 0.25, 0.01)
+      for (let i = -9; i < 10; i++) {
+        for (let j = -9; j < 10; j++) {
+          const hit = frame.raycast({ x: x + i * cell, y: 5, z: j * cell }, down, 4.9 + 1)
+          assert.ok(Option.isSome(hit), `${width} m at ${x}, corner ${i}, ${j}`)
+        }
+      }
+    }
+  }).pipe(Effect.provide(Rapier3D.layer)))
+
+/** Turns that look random and are the same on every run. */
+const turn = (i: number) => Quat.make(Scalar.sin(i * 7), Scalar.sin(i * 11 + 1), Scalar.sin(i * 13 + 2), Scalar.sin(i * 17 + 3))
+
+it.effect("cylinders and cones that hit a height field fast stay on it, also in a compound", () =>
+  Effect.gen(function*() {
+    const cylinder = Shape.cylinder(0.2, 0.1), cone = Shape.cone(0.2, 0.1)
+    const pair = Shape.compound([{ shape: cylinder }, { shape: cylinder, position: Vec3.make(0.2, 0, 0) }])
+    const shapes = [Shape.cylinder(0.12, 0.035), cylinder, pair, cone], each = 24
+    const bumps = { width: 30, depth: 30, columns: 30, rows: 30, height: (x: number, z: number) => Scalar.sin(x / 4) + 0.5 * Scalar.cos(z / 5) }
+    const groups = Groups.make(2, 1), ground = Body.at(Body.fixed({ shape: Shape.heightfield(bumps), groups: Groups.make(1, 2) }), Vec3.zero)
+    const Studio = Scene.simulation({ name: "Studio", world: World.define(Physics3D.define()) })
+    const StudioLogic = Studio.logic({
+      init({ world }) {
+        for (const [s, shape] of shapes.entries()) {
+          for (let i = 0; i < each; i++) {
+            const x = i % 8 * 1.7 - 6 + s / 5, z = Math.floor(i / 8) * 1.9 - 5 + s / 3
+            world.spawn(Body.prefab, Body.at(Body.dynamic({ shape, groups }), {
+              x, y: surface(bumps, x, z) + 2 + i / 100, z, vy: -12, rotation: turn(s * each + i)
+            }))
+          }
+        }
+        return {}
+      },
+      // The ground comes later than the bodies.
+      step: $ => $.write(world => {
+        if ($.tick === 3) world.spawn(Body.prefab, ground)
+      })
+    })
+    const story = yield* Story.simulate(StudioLogic)
+    story.tick(9)
+    const joined = yield* Story.simulate(StudioLogic)
+    joined.restore(story.checkpoint())
+    for (const { tick } of [story, joined]) tick(45)
+    assert.equal(joined.checkpoint(), story.checkpoint())
+    const lost = shapes.map(() => 0)
+    story.world(Studio)!.rows(inspect).slice(0, -1).forEach(({ pose: { x, y, z } }, i) => {
+      if (y < surface(bumps, x, z) - 0.2) lost[Math.floor(i / each)]!++
+    })
+    // One can still slip through now and then. Without help it is up to every second one.
+    for (const n of lost) assert.ok(n <= 1, `lost ${lost}`)
+  }).pipe(Effect.provide(Rapier3D.layer)))
+
+it.effect("a cylinder that flies past the edge of a box keeps its course", () =>
+  Effect.gen(function*() {
+    const physics = Physics3D.define(zero)
+    const v = { x: 15 * Scalar.cos(0.6), y: -15 * Scalar.sin(0.6) }, room = 0.3
+    const { Studio, StudioLogic } = arena(physics,
+      Body.at(Body.fixed({ shape: Shape.box(4, 4, 4) }), { x: -2, y: -2, z: 0 }),
+      ...Array.from({ length: 6 }, (_, i) => Body.at(Body.dynamic({ shape: Shape.cylinder(0.3, 0.25) }), {
+        x: (room * -v.y - v.x * (1 + i / 100)) / 15, y: (room * v.x - v.y * (1 + i / 100)) / 15, z: i * 0.6 - 1.5,
+        vx: v.x, vy: v.y, rotation: Quat.fromAxisAngle(Vec3.unitX, Math.PI / 2)
+      }))
+    )
+    const story = yield* Story.simulate(StudioLogic)
+    for (let i = 0; i < 30; i++) {
+      story.tick()
+      assert.deepEqual(story.world(Studio)!.resource(physics.frame).contacts, [])
+    }
+    for (const { velocity } of story.world(Studio)!.rows(inspect).slice(1)) {
+      close(velocity.x, v.x)
+      close(velocity.y, v.y)
+    }
+  }).pipe(Effect.provide(Rapier3D.layer)))
+
 it.effect("a box slides over the cells of flat ground without a hop", () =>
   Effect.gen(function*() {
     const flat = Shape.heightfield({ width: 20, depth: 6, columns: 20, rows: 6, height: () => 0 })
@@ -492,6 +579,7 @@ it.effect("a height field refuses bad sizes, heights and uses, also from a chang
       bad({ rows: count })
     }
     bad({ columns: 257, rows: 256 })
+    bad({ hight: 1 } as never)
     for (const height of [NaN, Infinity, 1e60, 1e20]) bad({ height: (x, z) => x > 5 && z > 3 ? height : 0 })
 
     // What a caller without types can do. The casts are the mistakes under test.

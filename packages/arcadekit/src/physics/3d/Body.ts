@@ -3,7 +3,7 @@ import * as Component from "../../ecs/Component.js"
 import * as Field from "../../ecs/Field.js"
 import * as Prefab from "../../ecs/Prefab.js"
 import { bodySchema, builders } from "../internal/definition.js"
-import { driver, motor, muscle } from "../internal/joints.js"
+import { checkMotor, driver, muscle, strict } from "../internal/joints.js"
 import * as Quat from "../../math/Quat.js"
 import * as Vec3 from "../../math/Vec3.js"
 import * as Shape from "./Shape.js"
@@ -70,7 +70,7 @@ export const kinematic: (options: Options) => Definition = make.kinematic
  * @since 1.0.0-alpha.3
  */
 export const drive: (body: Definition, motor: Joint.Motor, joint?: number) => Definition = driver<Joint.Motor>({
-  revolute: motor, prismatic: motor, spherical: muscle(Quat.schema)
+  revolute: checkMotor, prismatic: checkMotor, spherical: Schema.decodeUnknownSync(muscle(Quat.schema), strict)
 })
 
 const xyz = { x: Field.f32(), y: Field.f32(), z: Field.f32() }

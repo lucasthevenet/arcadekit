@@ -1,13 +1,14 @@
 import * as Schema from "effect/Schema"
-import { anchors, builder, drive, type motor, positive, scalar, spring as elastic } from "../internal/joints.js"
+import { anchors, builder, type motor, oneAxis, positive, scalar, spring as elastic } from "../internal/joints.js"
 
 const vector = Schema.Struct({ x: scalar, y: scalar })
-const axis = vector.check(Schema.makeFilter(v => Object.values(v).some(n => Math.fround(n) !== 0)))
+const axis = vector.check(Schema.makeFilter(v =>
+  Object.values(v).some(n => Math.fround(n) !== 0) || "Expected an axis that is not 0"))
 const common = anchors(vector)
 export const schema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("fixed"), ...common, rotation: Schema.optionalKey(scalar) }),
-  Schema.Struct({ kind: Schema.Literal("revolute"), ...common, ...drive }),
-  Schema.Struct({ kind: Schema.Literal("prismatic"), ...common, axis, ...drive }),
+  Schema.Struct({ kind: Schema.Literal("revolute"), ...common, ...oneAxis }),
+  Schema.Struct({ kind: Schema.Literal("prismatic"), ...common, axis, ...oneAxis }),
   Schema.Struct({ kind: Schema.Literal("rope"), ...common, length: positive }),
   Schema.Struct({ kind: Schema.Literal("spring"), ...common, ...elastic })
 ])

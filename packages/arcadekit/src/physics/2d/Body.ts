@@ -2,7 +2,7 @@ import * as Component from "../../ecs/Component.js"
 import * as Field from "../../ecs/Field.js"
 import * as Prefab from "../../ecs/Prefab.js"
 import { bodySchema, builders } from "../internal/definition.js"
-import { driver, motor } from "../internal/joints.js"
+import { checkMotor, driver } from "../internal/joints.js"
 import * as Shape from "./Shape.js"
 import * as Joint from "./Joint.js"
 
@@ -56,7 +56,7 @@ export const kinematic: (options: Options) => Definition = make.kinematic
  * @since 1.0.0-alpha.3
  */
 export const drive: (body: Definition, motor: Joint.Motor, joint?: number) => Definition = driver({
-  revolute: motor, prismatic: motor
+  revolute: checkMotor, prismatic: checkMotor
 })
 
 export const Config = Component.value("Physics2D.Body", schema)
