@@ -3,7 +3,7 @@ title: "Dialogue and quests"
 topics: [dialogue, quests]
 ---
 
-Use either module independently. For a quest giver, keep the conversation and journal in the scene model. Pass the current quest status to the conversation each time you display or answer a line.
+Use either module independently. A quest giver is a node that keeps the conversation and the journal. Pass the current quest status to the conversation each time you display or answer a line.
 
 ```ts
 import { Result, Schema } from "effect"
@@ -60,8 +60,43 @@ Use `Captain.reply` as a field of an [`Input.choice`](/guides/input/#put-a-butto
 | `Watch.abandon(log, "Lights")` | Clear an active or ready quest and its progress. It can be accepted again. |
 | `Watch.claim(log, "Lights")` | Mark a ready quest completed and unlock dependents. A second claim returns `AlreadyCompleted`. |
 
-Each change returns an Effect `Result`. Use `Watch.objective` for a typed quest and objective pair, and `Watch.failure` or `Captain.failure` for blocked attempts. In the handler of the reply, validate both changes before applying the reward. Emit the claim alongside the updated model. Run external work from a confirmed policy so a predicted reward can be rolled back.
+Each change returns an Effect `Result`. Use `Watch.objective` for a typed quest and objective pair, and `Watch.failure` or `Captain.failure` for blocked attempts. ## Keep both in a node
 
-Store `Captain.schema` and `Watch.schema` in a model, ECS value component or save profile. They preserve the conversation position, used choices and quest progress. Keep IDs stable and migrate saved data when changing the graph or objectives.
+```ts
+import { Effect } from "effect"
+import { Input, Message, Node } from "arcadekit"
 
-Run `pnpm run test:dialogue` to check both ferry routes and compare a Node replay against Chromium. `pnpm run bench:dialogue` measures 64 headless ferry scenes over 330 turns, then repeats the trips from checkpoints and compares claims and final states.
+const Talk = Input.actions("Talk", { Reply: Input.choice({ reply: Captain.reply }) })
+class Rewarded extends Message.make("Rewarded", { quest: Watch.id }) {}
+
+class Moss extends Node.Service<Moss>()("Moss", {
+  make: Effect.fnUntraced(function*() {
+    const talk = yield* Node.state(Captain.initial())
+    const journal = yield* Node.state(started)
+    const context = Effect.map(journal.get, log => ({ ready: Watch.status(log, "Lights") === "Ready" }))
+
+    yield* Node.connect(Node.pressed(Talk.Reply), Effect.fnUntraced(function*({ data: { reply } }) {
+      const next = Captain.respond(yield* talk.get, reply, yield* context)
+      if (Result.isFailure(next)) return
+      if (next.success.node === "sail") {
+        const claimed = Watch.claim(yield* journal.get, "Lights")
+        if (Result.isFailure(claimed)) return
+        yield* journal.set(claimed.success)
+        yield* Node.announce(new Rewarded({ quest: "Lights" }))
+      }
+      yield* talk.set(next.success)
+    }))
+    return {
+      line: Effect.flatMap(talk.get, now => Effect.map(context, facts => Captain.view(now, facts))),
+      light: journal.update(log =>
+        Result.getOrElse(Watch.advance(log, { quest: "Lights", objective: "lanterns" }), () => log))
+    }
+  })
+}) {}
+```
+
+A lantern calls `light` when somebody lights it. A view shows `line` and answers with `Talk.Reply({ reply })`. The handler checks the reply and the claim before it changes anything. Do external work, such as writing the reward to an account, in a [policy](/guides/messages/#ask-a-service) that runs when the message is confirmed, so a predicted reward can be rolled back.
+
+The conversation and the journal are plain data. Use `Captain.schema` and `Watch.schema` for the props of a node, an ECS value component or a save profile. They preserve the conversation position, used choices and quest progress. Keep IDs stable and migrate saved data when changing the graph or objectives.
+
+Run `pnpm run test:dialogue` to check both ferry routes and compare a Node replay against Chromium. `pnpm run bench:dialogue` measures 64 headless ferry games over 330 turns, then repeats the trips from checkpoints and compares claims and final states.

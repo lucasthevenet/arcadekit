@@ -1,13 +1,7 @@
-import { islands, type Island, type Model } from "./abilities.ts"
+import { islands, type Garden, type Island } from "./abilities.ts"
 
 type Brush = CanvasRenderingContext2D
 type Paint = string | CanvasGradient
-/** What the art needs of the commit it draws: the garden, and where the display is between two ticks. */
-interface Frame {
-  readonly model: Model
-  readonly tick: number
-  readonly alpha: number
-}
 export const width = 1080, height = 650
 const tau = Math.PI * 2
 const positions = [[192, 360], [540, 310], [888, 360]] as const
@@ -252,11 +246,12 @@ function sunbeam(c: Brush, t: number) {
 export function garden() {
   const back = cache(width, height, sky)
   const ledges = islands.map(id => cache(316,210,c => island(c, id)))
-  return (c: Brush, model: Frame["model"], { tick, alpha }: Pick<Frame, "tick" | "alpha">, selected: Island, reduced: boolean) => {
-    const time = tick + alpha
+  /** `alpha` is where the display is between two ticks. */
+  return (c: Brush, { clock, spells, trees, bloomedAt }: Garden, alpha: number, selected: Island, reduced: boolean) => {
+    const time = clock + alpha
     const t = reduced ? 27 : time
-    const active = model.spells.active?.request
-    const age = model.bloomedAt === null ? -1 : time - model.bloomedAt
+    const active = spells.active?.request
+    const age = bloomedAt === null ? -1 : time - bloomedAt
     c.drawImage(back, 0, 0, width, height)
     for (let i=0;i<35;i++) {
       const x = (i*239 + t*.22)%width, y = 88 + i*67%406 + 13*Math.sin(i + t/49)
@@ -264,7 +259,7 @@ export function garden() {
     }
     for (const id of islands) {
       const [x,y] = positions[id]
-      const plot = model.trees[id]
+      const plot = trees[id]!
       const chosen = id === selected && age < 0 && active?._tag !== "Bloom"
       const watering = plot.wateredAt === null ? -1 : time - plot.wateredAt
       const growing = plot.grewAt === null ? -1 : time - plot.grewAt

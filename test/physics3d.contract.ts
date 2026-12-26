@@ -1,5 +1,5 @@
-import type { Effect, Layer } from "effect"
-import { Scene } from "arcadekit"
+import { Effect, type Layer } from "effect"
+import { Node } from "arcadekit"
 import { Entity, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Quat, Vec2, Vec3 } from "arcadekit/math"
 import type { Physics2D } from "arcadekit/physics/2d"
@@ -15,12 +15,15 @@ void running
 const infallible: Layer.Layer<Physics3D.Engine> = Rapier3D.layer
 // @ts-expect-error the options belong to the definition
 Rapier3D.layer({ lengthUnit: 2 })
-const DropLogic = Scene.simulation({ name: "Drop", world: World.define(physics) }).logic({})
-void (Story.simulate(DropLogic) satisfies Effect.Effect<unknown, never, Physics3D.Engine>)
+class Drop extends Node.Service<Drop>()("Drop", {
+  make: () => Effect.map(World.add("World", World.define(physics)), held => held.view)
+}) {}
+const DropGame = Node.simulation(Drop)
+void (Story.simulate(DropGame) satisfies Effect.Effect<unknown, never, Physics3D.Engine>)
 // @ts-expect-error a story steps the physics
-void (Story.simulate(DropLogic) satisfies Effect.Effect<unknown>)
+void (Story.simulate(DropGame) satisfies Effect.Effect<unknown>)
 // @ts-expect-error a 2D solver does not run a 3D world
-void (Story.simulate(DropLogic) satisfies Effect.Effect<unknown, never, Physics2D.Engine>)
+void (Story.simulate(DropGame) satisfies Effect.Effect<unknown, never, Physics2D.Engine>)
 const rotation = Quat.fromAxisAngle(Vec3.unitZ, 0.6)
 const block = Body.dynamic({
   shape: Shape.compound([

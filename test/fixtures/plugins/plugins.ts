@@ -1,50 +1,45 @@
-import { Schema } from "effect"
-import { Scene } from "arcadekit"
+import { Effect } from "effect"
+import { Node } from "arcadekit"
 import { Scalar } from "arcadekit/math"
 
 /**
- * A plugin here is a module: a scene with its own model, world and actions, and whatever it needs
- * from the scenes around it. There is no plugin API here, because a tree already selects scenes, `uses` already
- * declares what a scene depends on, and a checkpoint already describes the tree it came from.
+ * A plugin here is a module: a node with its own state and actions, and whatever it needs from the nodes above it.
+ * There is no plugin API here, because a tree already selects nodes, a node already declares what it asks for with
+ * `yield*`, and a checkpoint already describes the tree it came from.
  */
-export const Weather = Scene.simulation({
-  name: "Weather",
-  props: Schema.Struct({ strength: Schema.Finite }),
-  model: Schema.Struct({ wind: Schema.Finite }),
-  shares: ({ model }) => model.wind
-})
-export const WeatherLogic = Weather.logic({
-  init: () => ({ wind: 0 }),
-  step: $ => $.evolve({ wind: () => $.props.strength * Scalar.sin($.tick / 46) })
-})
+export class Weather extends Node.Service<Weather>()("Weather", {
+  make: Effect.fnUntraced(function*({ strength }: { readonly strength: number }) {
+    const ticks = yield* Node.state(0)
+    yield* Node.process(ticks.update(n => n + 1))
+    return { wind: Effect.map(ticks.get, n => strength * Scalar.sin(n / 46)) }
+  })
+}) {}
 
-/** The kite needs weather, which is one line instead of a version range. Without it this scene cannot mount. */
-export const Kite = Scene.simulation({
-  name: "Kite",
-  model: Schema.Struct({ height: Schema.Finite }),
-  shares: ({ model }) => model.height
-})
-export const KiteLogic = Kite.logic({
-  uses: [Weather],
-  init: () => ({ height: 140 }),
-  step: $ => $.evolve({ height: h => h + (155 - h) * .045 - $.get(Weather) })
-})
+/** What a festival offers to everything that takes part in it. */
+export class Festival extends Node.Contract<Festival, { readonly wind: Effect.Effect<number> }>()("Festival") {}
 
-export const Festival = Scene.simulation({
-  name: "Festival", props: Schema.Struct({ strength: Schema.Finite })
-})
+/** The kite needs a festival, which is one line instead of a version range. A game without one does not compile. */
+export class Kite extends Node.Service<Kite>()("Kite", {
+  make: Effect.fnUntraced(function*() {
+    const height = yield* Node.state(140)
+    yield* Node.process(Effect.gen(function*() {
+      const { wind } = yield* Festival, now = yield* wind
+      yield* height.update(h => h + (155 - h) * .045 - now)
+    }))
+    return { height: height.get }
+  })
+}) {}
 
 /**
- * One build of the game. The tree names the scenes this build has, so a save made with the kite does not follow
- * from a build without it: the session refuses the checkpoint instead of restoring half of it.
+ * One build of the game. The tree names the nodes this build has, so a save made with the kite does not follow from a
+ * build without it: the session refuses the checkpoint instead of restoring half of it.
  */
-export const festival = (options: { readonly kite: boolean }) => Festival.logic({
-  uses: [Weather, Scene.optional(Kite)],
-  children: ({ props }) => ({
-    weather: Scene.child(WeatherLogic, { props: { strength: props.strength } }),
-    kite: options.kite && Scene.child(KiteLogic)
+const festival = (options: { readonly kite: boolean }) => Node.simulation(Node.implement(Festival, {
+  make: Effect.fnUntraced(function*({ strength }: { readonly strength: number }) {
+    const { wind } = yield* Weather.add("Weather", { strength })
+    if (options.kite) yield* Kite.add("Kite")
+    return { wind }
   })
-})
+}))
 
-/** Built once, because a tree selects a child by the logic it is given. */
 export const builds = { full: festival({ kite: true }), bare: festival({ kite: false }) } as const

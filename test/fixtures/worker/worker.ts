@@ -1,11 +1,11 @@
 /**
  * Little Current: one simulation, hosted by a worker thread and drawn by the page.
  *
- * The scene holds the head of the shoal. Every fish behind it is a pure function of that head, so the page draws 96
- * of them from the model it already has and nothing but input and confirmed commits crosses the port.
+ * The node holds the head of the shoal. Every fish behind it is a pure function of that head, so the page draws 96
+ * of them from the match it already runs and nothing but input and confirmed commits crosses the port.
  */
-import { Schema } from "effect"
-import { Input, Message, Scene } from "arcadekit"
+import { Effect, Schema } from "effect"
+import { Input, Message, Node } from "arcadekit"
 import { Scalar } from "arcadekit/math"
 
 /** The thread is the room. Both ends name the same match and sign with the same build. */
@@ -22,50 +22,49 @@ export const Pad = Input.actions("Current", {
 
 export class Turned extends Message.make("Turned") {}
 
-const shoal = Schema.Struct({
-  x: Schema.Finite,
-  y: Schema.Finite,
-  direction: Schema.Int,
-  turns: Schema.Int,
+export interface Head {
+  readonly x: number
+  readonly y: number
+  readonly direction: number
+  readonly turns: number
   /** Ticks the shoal has actually swum. It is what the page counts, so pausing stops the count. */
-  steps: Schema.Int,
-  /** Which way the on-screen buttons are steering, between their press and their release. */
-  steering: Schema.Int,
-  running: Schema.Boolean
-})
-export type Model = typeof shoal.Type
+  readonly steps: number
+}
 
-export const Current = Scene.simulation({
-  name: "LittleCurrent",
-  model: shoal,
-  emits: [Turned],
-  input: Pad,
-  shares: ({ model }) => model
-})
+export class Shoal extends Node.Service<Shoal>()("Shoal", {
+  make: Effect.fnUntraced(function*() {
+    const head = yield* Node.state<Head>({ x: 330, y: 208, direction: 1, turns: 0, steps: 0 })
+    /** Which way the on-screen buttons are steering, between their press and their release. */
+    const steering = yield* Node.state(0)
+    const running = yield* Node.state(true)
 
-export const CurrentLogic = Current.logic({
-  init: () => ({ x: 330, y: 208, direction: 1, turns: 0, steps: 0, steering: 0, running: true }),
-  on: {
-    Turn: $ => $.evolve({ direction: d => -d, turns: n => n + 1 }).emit(new Turned()),
-    Pause: $ => $.evolve({ running: on => !on }),
-    Steer: ($, { by }) => $.evolve({ steering: Scalar.clamp(by, -1, 1) })
-  },
-  step: $ => $.model.running
-    ? $.evolve({
-      x: x => Scalar.wrap(x + $.model.direction * 2, 0, 800),
-      y: y => Scalar.clamp(y + ($.input.Dive + $.model.steering) * 4, 60, 334),
-      steps: n => n + 1
-    })
-    : $
-})
+    yield* Node.connect(Node.pressed(Pad.Turn), Effect.fnUntraced(function*() {
+      yield* head.update(at => ({ ...at, direction: -at.direction, turns: at.turns + 1 }))
+      yield* Node.announce(new Turned())
+    }))
+    yield* Node.connect(Node.pressed(Pad.Pause), () => running.update(on => !on))
+    yield* Node.connect(Node.pressed(Pad.Steer), ({ data }) => steering.set(Scalar.clamp(data.by, -1, 1)))
+    yield* Node.process(Effect.gen(function*() {
+      const [skipper] = yield* Node.players
+      if (skipper === undefined || !(yield* running.get)) return
+      const { Dive } = yield* Node.input(Pad, skipper), dive = (Dive + (yield* steering.get)) * 4
+      yield* head.update(({ x, y, direction, turns, steps }) => ({
+        x: Scalar.wrap(x + direction * 2, 0, 800), y: Scalar.clamp(y + dive, 60, 334), direction, turns, steps: steps + 1
+      }))
+    }))
+    return { head: head.get, running: running.get }
+  })
+}) {}
+
+export const ShoalGame = Node.simulation(Shoal, { input: [Pad], emits: [Turned] })
 
 const count = 96
 /** Where every fish is, from the head of the shoal. The page's view calls this; nothing sends it over the port. */
-export function project(model: Model, reuse?: ArrayBuffer) {
+export function project(head: Head, reuse?: ArrayBuffer) {
   const bytes = (2 + count * 3) * 4
   const buffer = reuse?.byteLength === bytes ? reuse : new ArrayBuffer(bytes)
   const rows = new Float32Array(buffer)
-  const { x, y, direction, turns, steps } = model
+  const { x, y, direction, turns, steps } = head
   rows[0] = direction
   rows[1] = turns
   for (let i = 0; i < count; i++) {

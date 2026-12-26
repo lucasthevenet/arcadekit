@@ -1,0 +1,58 @@
+/** What a node holds and offers: its state, its signals and a reference to it. */
+import * as Effect from "effect/Effect"
+import { freeze, freezeState } from "../data.js"
+import { type Channel, type Codec, type Live, pathOf, reach, touch } from "./tree.js"
+
+/** A value a node owns. */
+export interface State<in out A> {
+  readonly get: Effect.Effect<A>
+  readonly set: (value: A) => Effect.Effect<void>
+  readonly update: (change: (value: A) => A) => Effect.Effect<void>
+}
+
+/** Declare a cell of the node that is being made. What it holds is frozen, also when it comes from a checkpoint. */
+export function cellOf<A>(node: Live, initial: A, codec?: Codec): State<A> & { readonly at: number } {
+  if (node.shape) throw new TypeError(`${pathOf(node)} is made, so it cannot declare more state`)
+  // A page is never saved, so its state may be anything, such as a loaded picture.
+  const kept = node.tree.page ? (value: A) => value : freezeState
+  const at = node.cells.push(kept(initial)) - 1
+  node.codecs.push(codec && { encode: codec.encode, decode: (json, services) => freeze(codec.decode(json, services)) })
+  const put = (value: A) => {
+    if (Object.is(value, node.cells[at])) return
+    touch(node)
+    node.cells[at] = kept(value)
+  }
+  const now = () => {
+    reach(node)
+    return node.cells[at] as A
+  }
+  const get = Effect.sync(now)
+  node.reads[at] = get
+  return {
+    at,
+    get,
+    set: value => Effect.sync(() => put(value)),
+    update: change => Effect.sync(() => put(change(now())))
+  }
+}
+
+/** Something that happens to a node, for whoever listens. */
+export interface Heard<out A> {
+  readonly "~arcadekit/Node/Signal": Channel<A>
+}
+
+/** Something that happens to a node, which others can hear. */
+export interface Signal<in out A> extends Heard<A> {
+  /** Tell everyone who listens. All of them have run when this is done. */
+  readonly emit: (value: A) => Effect.Effect<void>
+}
+
+export const signalOf = <A>(channel: Channel<A>): Signal<A> => ({
+  emit: value => Effect.suspend(() => channel.tell(value) as Effect.Effect<void>), "~arcadekit/Node/Signal": channel
+})
+
+/** A node, as data. Keep one in `Node.state` to remember a target. A node that is gone is found nowhere. */
+export interface Ref {
+  readonly node: number
+}
+export const refOf = (node: Live): Ref => Object.freeze({ node: node.id })

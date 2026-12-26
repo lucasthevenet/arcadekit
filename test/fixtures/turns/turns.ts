@@ -1,12 +1,12 @@
 /**
- * Orchard Draft on the scene tree: a turn-based simulation with a bot, under the local scene that shows it.
+ * Orchard Draft: a turn-based game against a bot, and the page that shows it.
  *
- * `Orchard` is the replicated draft. It is the authority on whose turn it is, plays the Hare in `step` and emits what
- * happened. `Table` is this machine's screen: it turns a key into the choice a tapped card makes, keeps the harvest
- * screen it shows between rounds, and deals a new draft by changing the session's key.
+ * `Orchard` is the draft. It is the authority on whose turn it is and announces each harvest. `Hare` is the bot below
+ * it. `Table` is this machine's screen: it turns a key into the choice a tapped card makes, and keeps the harvest screen
+ * it shows between rounds. `Parlor` deals a new draft as a new table.
  */
-import { Result, Schema } from "effect"
-import { Input, Message, Scene, Session } from "arcadekit"
+import { Effect, Option, Result, Schema } from "effect"
+import { Input, Message, Node, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Turns } from "arcadekit/turns"
 
@@ -18,21 +18,21 @@ export const Draft = Turns.define({
   phases: [{ id: "Predict", mode: "simultaneous" }, { id: "Pick" }],
   decision: Fruit
 })
-const pair = Schema.Struct({ Fox: Schema.NullOr(Fruit), Hare: Schema.NullOr(Fruit) })
-const model = Schema.Struct({
-  turns: Draft.schema, guesses: pair, picks: pair, left: Schema.NullOr(Fruit),
-  scores: Schema.Struct({ Fox: Schema.Int, Hare: Schema.Int })
-})
-export type Model = typeof model.Type
-type Choice = typeof Draft.submission.Type
-const empty = { Fox: null, Hare: null }
+type Seat = typeof Draft.player.Type
+type Pair = Readonly<Record<Seat, Fruit | null>>
+/** All there is to see of a draft. */
+export interface Model {
+  readonly turns: typeof Draft.schema.Type
+  readonly guesses: Pair
+  readonly picks: Pair
+  readonly left: Fruit | null
+  readonly scores: Readonly<Record<Seat, number>>
+}
+const empty: Pair = { Fox: null, Hare: null }
 export const prices = [
   { Apple: 3, Pear: 2, Plum: 1 }, { Apple: 1, Pear: 3, Plum: 2 }, { Apple: 2, Pear: 1, Plum: 3 }
 ] as const
 export const bonus = 4
-const start = (): Model => ({
-  turns: Draft.initial(), guesses: empty, picks: empty, left: null, scores: { Fox: 0, Hare: 0 }
-})
 class Submitted extends Message.make("Submitted", { choice: Draft.submission }) {}
 class Unavailable extends Message.make("Unavailable") {}
 class Denied extends Message.make("Denied", { reason: Draft.failure }) {}
@@ -54,84 +54,6 @@ export const Keys = Input.actions("Orchard", {
   Restart: Input.button([Input.key("KeyR")])
 })
 
-/** What one submission did: the state it left, and the fruit nobody took when it closed a round. */
-interface Played {
-  readonly model: Model
-  readonly harvest: Fruit | null
-}
-
-function apply(m: Model, choice: Choice, result: Result.Result.Success<ReturnType<typeof Draft.submit>>): Played {
-  const { state: turns, resolved } = result
-  if (!resolved) return { model: { ...m, turns }, harvest: null }
-  if (resolved.phase === "Predict") {
-    const guesses: { Fox: Fruit | null; Hare: Fruit | null } = { ...empty }
-    for (const answer of resolved.answers) guesses[answer.player] = answer.decision
-    return { model: { ...m, turns, guesses, picks: empty, left: null }, harvest: null }
-  }
-  const picks = { ...m.picks, [choice.player]: choice.decision }
-  const scores = { ...m.scores }
-  scores[choice.player] += prices[resolved.round - 1]![choice.decision]
-  if (!picks.Fox || !picks.Hare) return { model: { ...m, turns, picks, scores }, harvest: null }
-  const left = fruit.find(f => f !== picks.Fox && f !== picks.Hare)!
-  for (const player of Draft.players) if (m.guesses[player] === left) scores[player] += bonus
-  // Set next round's order before committing the last pick. Ties alternate the lead.
-  const { Fox, Hare } = scores
-  const first = Fox === Hare ? (resolved.round % 2 ? "Hare" : "Fox") : Fox < Hare ? "Fox" : "Hare"
-  const ordered = Draft.initiative(m.turns, { [first]: 1 })
-  return {
-    model: { ...m, turns: Result.getOrThrow(Draft.submit(ordered, choice)).state, picks, scores, left },
-    harvest: left
-  }
-}
-
-/** Play one decision for one player, or nothing when the draft refuses it. */
-const played = (m: Model, player: typeof Draft.player.Type, decision: Fruit): Played | Turns.Failure => {
-  const result = Draft.submit(m.turns, { turn: Draft.view(m.turns).turn, player, decision })
-  return Result.isFailure(result)
-    ? result.failure
-    : apply(m, { turn: Draft.view(m.turns).turn, player, decision }, result.success)
-}
-
-export const Orchard = Scene.simulation({
-  name: "OrchardDraft",
-  model,
-  input: Draw,
-  emits: [Submitted, Denied, Unavailable, Harvested],
-  shares: ({ model }) => model
-})
-
-export const OrchardLogic = Orchard.logic({
-  init: start,
-  on: {
-    Choose($, { decision }) {
-      const m = $.model
-      const view = Draft.view(m.turns)
-      if (view.phase === "Pick" && Object.values(m.picks).includes(decision)) return $.emit(new Unavailable())
-      const out = played(m, "Fox", decision)
-      if ("_tag" in out) return $.emit(new Denied({ reason: out }))
-      const settled = $.set(out.model).emit(new Submitted({
-        choice: { turn: view.turn, player: "Fox", decision }
-      }))
-      return out.harvest === null ? settled : settled.emit(new Harvested({ left: out.harvest }))
-    }
-  },
-  // The Hare answers as soon as the draft waits for it, which in a simultaneous phase is before the Fox decides.
-  step: $ => {
-    let m = $.model
-    const harvests: Fruit[] = []
-    while (Draft.view(m.turns).pending.includes("Hare")) {
-      const out = played(m, "Hare", hare(m))
-      if ("_tag" in out) break
-      m = out.model
-      if (out.harvest !== null) harvests.push(out.harvest)
-    }
-    if (m === $.model) return $
-    let next = $.set(m)
-    for (const left of harvests) next = next.emit(new Harvested({ left }))
-    return next
-  }
-})
-
 /** The bot uses only its own prediction, the visible picks and this round's prices. */
 export function hare(m: Model): Fruit {
   const { phase, round } = Draft.view(m.turns)
@@ -140,37 +62,121 @@ export function hare(m: Model): Fruit {
     fruit.filter(f => f !== m.picks.Fox && f !== m.guesses.Hare).sort((a, b) => pricesNow[b] - pricesNow[a])[0]!
 }
 
-const shell = Schema.Struct({ dealt: Schema.Int, summary: Schema.Boolean })
-export type Shell = typeof shell.Type
+/** What the Hare asks of the draft it plays in. */
+export class Orchard extends Node.Contract<Orchard, {
+  readonly draft: Effect.Effect<Model>
+  /** Play one decision for one player, and say why when the draft refuses it. */
+  readonly play: (player: Seat, decision: Fruit) => Effect.Effect<Option.Option<Turns.Failure>>
+}>()("OrchardDraft") {}
 
-export const Table = Scene.local({ name: "OrchardTable", model: shell, input: Keys })
+/** The Hare answers as soon as the draft waits for it, which in a simultaneous phase is before the Fox decides. */
+class Hare extends Node.Service<Hare>()("Hare", {
+  make: () => Node.process(Effect.gen(function*() {
+    const orchard = yield* Orchard
+    let now = yield* orchard.draft
+    while (Draft.view(now.turns).pending.includes("Hare")) {
+      if (Option.isSome(yield* orchard.play("Hare", hare(now)))) return
+      now = yield* orchard.draft
+    }
+  }))
+}) {}
 
-/** Leaving the harvest screen deals a new draft once this one is over. */
-const after = (seen: Shell, draft: Model | undefined): Shell =>
-  draft !== undefined && Draft.view(draft.turns).finished
-    ? { dealt: seen.dealt + 1, summary: false }
-    : { ...seen, summary: false }
+export const OrchardDraft = Node.implement(Orchard, {
+  make: Effect.fnUntraced(function*() {
+    const turns = yield* Node.state(Draft.initial())
+    const guesses = yield* Node.state(empty)
+    const picks = yield* Node.state(empty)
+    const left = yield* Node.state<Fruit | null>(null)
+    const scores = yield* Node.state<Model["scores"]>({ Fox: 0, Hare: 0 })
+    const harvested = yield* Node.signal<Fruit>()
+    const draft = Effect.all({
+      turns: turns.get, guesses: guesses.get, picks: picks.get, left: left.get, scores: scores.get
+    })
+    const reward = (player: Seat, points: number) => scores.update(now => ({ ...now, [player]: now[player] + points }))
 
-export const TableLogic = Table.logic({
-  uses: [Scene.optional(Orchard)],
-  init: () => ({ dealt: 0, summary: false }),
-  // A new draft is a new session, so its key carries the count of the ones before it.
-  children: ({ model }) => ({ draft: Session.local(OrchardLogic, { key: String(model.dealt) }) }),
-  on: {
-    // The draft refuses a fruit that is taken or a turn that is not the Fox's; the shell only covers the cards.
-    Apple: $ => $.model.summary ? $ : $.press(Draw.Choose({ decision: "Apple" })),
-    Pear: $ => $.model.summary ? $ : $.press(Draw.Choose({ decision: "Pear" })),
-    Plum: $ => $.model.summary ? $ : $.press(Draw.Choose({ decision: "Plum" })),
-    Next: $ => $.model.summary ? $.set(after($.model, $.get(Orchard))) : $,
-    Restart: $ => $.set({ dealt: $.model.dealt + 1, summary: false }),
-    // The harvest screen opens once the draft has confirmed the round, so no round is summarized twice.
-    OrchardDraft: { Harvested: $ => $.evolve({ summary: true }) }
-  }
+    const play = Effect.fnUntraced(function*(player: Seat, decision: Fruit) {
+      const before = yield* turns.get, choice = { turn: Draft.view(before).turn, player, decision }
+      const result = Draft.submit(before, choice)
+      if (Result.isFailure(result)) return Option.some(result.failure)
+      const { state, resolved } = result.success
+      yield* turns.set(state)
+      if (!resolved) return Option.none()
+      if (resolved.phase === "Predict") {
+        const answers = { ...empty }
+        for (const answer of resolved.answers) answers[answer.player] = answer.decision
+        yield* guesses.set(answers)
+        yield* picks.set(empty)
+        yield* left.set(null)
+        return Option.none()
+      }
+      yield* picks.update(now => ({ ...now, [player]: decision }))
+      yield* reward(player, prices[resolved.round - 1]![decision])
+      const taken = yield* picks.get
+      if (!taken.Fox || !taken.Hare) return Option.none()
+      const rest = fruit.find(f => f !== taken.Fox && f !== taken.Hare)!
+      const guessed = yield* guesses.get
+      for (const who of Draft.players) if (guessed[who] === rest) yield* reward(who, bonus)
+      // Set next round's order before committing the last pick. Ties alternate the lead.
+      const { Fox, Hare } = yield* scores.get
+      const first = Fox === Hare ? (resolved.round % 2 ? "Hare" : "Fox") : Fox < Hare ? "Fox" : "Hare"
+      yield* turns.set(Result.getOrThrow(Draft.submit(Draft.initiative(before, { [first]: 1 }), choice)).state)
+      yield* left.set(rest)
+      yield* harvested.emit(rest)
+      return Option.none()
+    })
+
+    yield* Hare.add("Hare")
+    yield* Node.connect(harvested, rest => Node.announce(new Harvested({ left: rest })))
+    yield* Node.connect(Node.pressed(Draw.Choose), Effect.fnUntraced(function*({ data: { decision } }) {
+      const now = yield* draft, { phase, turn } = Draft.view(now.turns)
+      if (phase === "Pick" && Object.values(now.picks).includes(decision)) return yield* Node.announce(new Unavailable())
+      const refused = yield* play("Fox", decision)
+      if (Option.isSome(refused)) return yield* Node.announce(new Denied({ reason: refused.value }))
+      yield* Node.announce(new Submitted({ choice: { turn, player: "Fox", decision } }))
+    }))
+    return { draft, play }
+  })
 })
 
+export const OrchardGame = Node.simulation(OrchardDraft, {
+  input: [Draw], emits: [Submitted, Denied, Unavailable, Harvested]
+})
+
+export class Table extends Node.Service<Table>()("Table", {
+  make: Effect.fnUntraced(function*() {
+    const match = yield* Session.add("Draft", Session.local(OrchardGame))
+    const summary = yield* Node.state(false)
+
+    // The draft refuses a fruit that is taken or a turn that is not the Fox's. The table only covers the cards.
+    for (const decision of fruit) {
+      yield* Node.connect(Node.pressed(Keys[decision]), Effect.fnUntraced(function*() {
+        if (!(yield* summary.get)) yield* Node.press(Draw.Choose({ decision }))
+      }))
+    }
+    // Leaving the harvest screen deals a new draft once this one is over.
+    yield* Node.connect(Node.pressed(Keys.Next), Effect.fnUntraced(function*() {
+      if (!(yield* summary.get)) return
+      const { turns } = Option.getOrThrow(yield* match.read(orchard => orchard.draft))
+      if (Draft.view(turns).finished) yield* Node.press(Keys.Restart)
+      else yield* summary.set(false)
+    }))
+    // The harvest screen opens once the draft has confirmed the round, so no round is summarized twice.
+    yield* Node.connect(match.heard(Harvested), () => summary.set(true))
+    return { match, summary: summary.get }
+  })
+}) {}
+
+export class Parlor extends Node.Service<Parlor>()("Parlor", {
+  make: Effect.fnUntraced(function*() {
+    const tables = yield* Node.group("Tables", Table)
+    yield* tables.spawn()
+    yield* Node.connect(Node.pressed(Keys.Restart), () => Effect.andThen(tables.free(), tables.spawn()))
+  })
+}) {}
+
 // ---------------------------------------------------------------------------------------------------------------------
-// The screen. One HTML view of the local scene, which reads the draft it owns through `shares`. The cards are buttons
-// that make the draft's choice, and three keys on the scene make the same one, so a tap and a keypress do the same thing.
+// The screen. One HTML view of the table, which reads the draft it holds. The cards are buttons that make the draft's
+// choice, and three keys of the table make the same one, so a tap and a keypress do the same thing.
 // ---------------------------------------------------------------------------------------------------------------------
 
 const ink = "#392d28"
@@ -186,134 +192,133 @@ const pelts = {
     "M25 24Q11 1 22 11L29 24M55 24Q69 1 58 11L51 24"]
 } as const
 
-export const TableView = Browser.scene(TableLogic).make({
-  view: (h, seen) => {
-    /** One fruit, drawn from its silhouette: a body, a shadow clipped to it, a stalk, a leaf and a face. */
-    const fruitArt = (at: number) => {
-      const [base, shadow, shape] = skins[at]!
-      return h.svg.attrs({ viewBox: "0 0 180 180", "aria-hidden": "true" }).children(
-        h.defs(h.clipPath.attrs({ id: "shape" + at }).children(h.path.attrs({ d: shape }))),
-        h.ellipse.attrs({ cx: "90", cy: "155", rx: "51", ry: "8", fill: "#502610", opacity: ".16" }),
-        h.g.attrs({
-          stroke: ink, "stroke-width": "4", "stroke-linecap": "round", "stroke-linejoin": "round"
-        }).children(
-          h.path.attrs({ fill: base, d: shape }),
-          h.path.attrs({
-            fill: shadow, stroke: "none", "clip-path": `url(#shape${at})`,
-            d: "M134 40C148 136 63 158 14 104V170H170V40"
-          }),
-          h.path.attrs({ fill: "none", d: shape }),
-          h.path.attrs({ fill: "none", "stroke-width": "6", d: `M90 ${at === 1 ? 42 : 59}Q93 29 79 17` }),
-          h.path.attrs({ fill: "#498c52", d: "M90 38Q98 7 136 15Q124 46 90 38Z" }),
-          h.path.attrs({
-            fill: "none", stroke: "#fffce8", "stroke-width": "8", opacity: ".65",
-            d: at === 1 ? "M86 51L81 65" : "M51 82 Q54 68 67 66"
-          }),
-          h.ellipse.attrs({ fill: ink, cx: "67", cy: "106", rx: "2", ry: "5" }),
-          h.ellipse.attrs({ fill: ink, cx: "112", cy: "106", rx: "2", ry: "5" }),
-          h.path.attrs({ fill: "none", d: "M83 111Q90 120 97 111" })
-        ),
-        h.path.attrs({ fill: "#fff", d: "M139 30l4 10 10 4-10 4-4 11-4-11-10-4 10-4z" })
-      )
-    }
-
-    /** The head beside a score. The Fox is the player; the Hare is the bot inside the draft. */
-    const pelt = (who: "Fox" | "Hare") => {
-      const [coat, inner, head, mark] = pelts[who]
-      return h.svg.attrs({ viewBox: "0 0 80 80", "aria-hidden": "true" }).children(
-        h.g.attrs({ stroke: "#412c20", "stroke-width": "3.2", "stroke-linejoin": "round", fill: coat }).children(
-          h.path.attrs({ d: head }),
-          h.path.attrs({ fill: inner, stroke: "none", d: mark }),
-          h.path.attrs({
-            d: "M36 51h8l-4 4zM26 40v5M54 40v5", "stroke-width": "4", "stroke-linecap": "round", fill: "#412c20"
-          })
-        )
-      )
-    }
-
-    const draft = h.get(Orchard)
-    if (draft === undefined) return h.main(h.header(h.h1("Orchard ", h.em("Draft"))))
-    const { guesses, left, picks, scores, turns } = draft
-    const { finished, phase, round } = Draft.view(turns)
-    const { summary } = seen
-    const shown = summary && !finished ? round - 1 : round
-    const predict = phase === "Predict" && !summary
-
-    const player = (who: "Fox" | "Hare") => {
-      const guess = guesses[who]
-      return h.div.attrs({ class: "player " + who.toLowerCase() }).children(
-        pelt(who),
-        h.div(
-          h.strong(who === "Fox" ? "You · Fox" : "Hare"),
-          h.span.attrs({ id: who + "Guess" }).children(
-            predict ? "Thinking…" : "Predicted " + guess + (summary && left === guess ? " +" + bonus : "")
-          )
-        ),
-        h.b.attrs({ id: who }).children(String(scores[who]))
-      )
-    }
-
-    const card = (at: number) => {
-      const f = fruit[at]!
-      const owner = predict ? null : picks.Fox === f ? "You" : picks.Hare === f ? "Hare" : null
-      return h.button.key(f)
-        .attrs({ id: f, class: owner === null ? "card" : "card taken" })
-        .disabled(summary || owner !== null)
-        .on("click", Draw.Choose({ decision: f }))
-        .children(
-          h.b.attrs({ id: f + "Price" }).children("+" + prices[shown - 1]![f]),
-          fruitArt(at),
-          h.strong(f),
-          h.span.attrs({ id: f + "Note" }).children(
-            owner !== null ? owner + " picked" : summary ? "Left over" : predict ? "Predict" : "Pick"
-          )
-        )
-    }
-
-    return h.main(
-      h.header(
-        h.h1("Orchard ", h.em("Draft")),
-        h.button.attrs({ id: "reset" }).on("click", Keys.Restart).children("↻ Restart")
+export const TableView = Browser.node(Table, Effect.fnUntraced(function*(h, table) {
+  /** One fruit, drawn from its silhouette: a body, a shadow clipped to it, a stalk, a leaf and a face. */
+  const fruitArt = (at: number) => {
+    const [base, shadow, shape] = skins[at]!
+    return h.svg.attrs({ viewBox: "0 0 180 180", "aria-hidden": "true" }).children(
+      h.defs(h.clipPath.attrs({ id: "shape" + at }).children(h.path.attrs({ d: shape }))),
+      h.ellipse.attrs({ cx: "90", cy: "155", rx: "51", ry: "8", fill: "#502610", opacity: ".16" }),
+      h.g.attrs({
+        stroke: ink, "stroke-width": "4", "stroke-linecap": "round", "stroke-linejoin": "round"
+      }).children(
+        h.path.attrs({ fill: base, d: shape }),
+        h.path.attrs({
+          fill: shadow, stroke: "none", "clip-path": `url(#shape${at})`,
+          d: "M134 40C148 136 63 158 14 104V170H170V40"
+        }),
+        h.path.attrs({ fill: "none", d: shape }),
+        h.path.attrs({ fill: "none", "stroke-width": "6", d: `M90 ${at === 1 ? 42 : 59}Q93 29 79 17` }),
+        h.path.attrs({ fill: "#498c52", d: "M90 38Q98 7 136 15Q124 46 90 38Z" }),
+        h.path.attrs({
+          fill: "none", stroke: "#fffce8", "stroke-width": "8", opacity: ".65",
+          d: at === 1 ? "M86 51L81 65" : "M51 82 Q54 68 67 66"
+        }),
+        h.ellipse.attrs({ fill: ink, cx: "67", cy: "106", rx: "2", ry: "5" }),
+        h.ellipse.attrs({ fill: ink, cx: "112", cy: "106", rx: "2", ry: "5" }),
+        h.path.attrs({ fill: "none", d: "M83 111Q90 120 97 111" })
       ),
-      h.section(
-        h.div.attrs({ class: "scores" }).children(player("Fox"), player("Hare")),
-        h.div.attrs({ role: "status" }).children(
-          h.p.attrs({ class: "stage" }).children(
-            h.span.attrs({ id: "round" }).children("Round " + shown + " of 3"),
-            " · ",
-            h.span.attrs({ id: "phase" }).children(
-              finished ? "Results" : summary ? "Harvest" : predict ? "Predict" : "Pick"
-            )
-          ),
-          h.h2.attrs({ id: "prompt" }).children(
-            finished
-              ? scores.Fox > scores.Hare ? "You win!" : scores.Hare > scores.Fox ? "Hare wins!" : "A perfect tie!"
-              : summary
-              ? "The " + left!.toLowerCase() + " stayed behind"
-              : predict
-              ? "Which fruit will be left?"
-              : "Pick one fruit to keep"
-          ),
-          h.p.attrs({ id: "hint" }).children(
-            summary
-              ? "Correct predictions earn " + bonus + " bonus points."
-              : predict
-              ? "Both players predict before either picks. Guess right for +" + bonus + " points."
-              : turns.order[0] === "Fox"
-              ? "You pick first. Hare will take one of the other two."
-              : "Hare picked first. Choose from the two remaining fruits."
-          )
-        ),
-        h.div.attrs({ class: "cards" }).children(card(0), card(1), card(2)),
-        h.footer(
-          summary && h.button.attrs({ id: "next" })
-            .on("click", finished ? Keys.Restart : Keys.Next)
-            .children(finished ? "Play again" : "Next round →"),
-          !summary && h.p.attrs({ id: "keys" }).children(
-            "Tap a fruit or press ", h.kbd("1"), " ", h.kbd("2"), " ", h.kbd("3")
-          )
-        )
+      h.path.attrs({ fill: "#fff", d: "M139 30l4 10 10 4-10 4-4 11-4-11-10-4 10-4z" })
+    )
+  }
+
+  /** The head beside a score. The Fox is the player; the Hare is the bot inside the draft. */
+  const pelt = (who: "Fox" | "Hare") => {
+    const [coat, inner, head, mark] = pelts[who]
+    return h.svg.attrs({ viewBox: "0 0 80 80", "aria-hidden": "true" }).children(
+      h.g.attrs({ stroke: "#412c20", "stroke-width": "3.2", "stroke-linejoin": "round", fill: coat }).children(
+        h.path.attrs({ d: head }),
+        h.path.attrs({ fill: inner, stroke: "none", d: mark }),
+        h.path.attrs({
+          d: "M36 51h8l-4 4zM26 40v5M54 40v5", "stroke-width": "4", "stroke-linecap": "round", fill: "#412c20"
+        })
       )
     )
   }
-})
+
+  const draft = Option.getOrUndefined(yield* table.match.predicted(orchard => orchard.draft)), summary = yield* table.summary
+  if (draft === undefined) return h.main(h.header(h.h1("Orchard ", h.em("Draft"))))
+  const { guesses, left, picks, scores, turns } = draft
+  const { finished, phase, round } = Draft.view(turns)
+  const shown = summary && !finished ? round - 1 : round
+  const predict = phase === "Predict" && !summary
+
+  const player = (who: "Fox" | "Hare") => {
+    const guess = guesses[who]
+    return h.div.attrs({ class: "player " + who.toLowerCase() }).children(
+      pelt(who),
+      h.div(
+        h.strong(who === "Fox" ? "You · Fox" : "Hare"),
+        h.span.attrs({ id: who + "Guess" }).children(
+          predict ? "Thinking…" : "Predicted " + guess + (summary && left === guess ? " +" + bonus : "")
+        )
+      ),
+      h.b.attrs({ id: who }).children(String(scores[who]))
+    )
+  }
+
+  const card = (at: number) => {
+    const f = fruit[at]!
+    const owner = predict ? null : picks.Fox === f ? "You" : picks.Hare === f ? "Hare" : null
+    return h.button.key(f)
+      .attrs({ id: f, class: owner === null ? "card" : "card taken" })
+      .disabled(summary || owner !== null)
+      .on("click", Draw.Choose({ decision: f }))
+      .children(
+        h.b.attrs({ id: f + "Price" }).children("+" + prices[shown - 1]![f]),
+        fruitArt(at),
+        h.strong(f),
+        h.span.attrs({ id: f + "Note" }).children(
+          owner !== null ? owner + " picked" : summary ? "Left over" : predict ? "Predict" : "Pick"
+        )
+      )
+  }
+
+  return h.main(
+    h.header(
+      h.h1("Orchard ", h.em("Draft")),
+      h.button.attrs({ id: "reset" }).on("click", Keys.Restart).children("↻ Restart")
+    ),
+    h.section(
+      h.div.attrs({ class: "scores" }).children(player("Fox"), player("Hare")),
+      h.div.attrs({ role: "status" }).children(
+        h.p.attrs({ class: "stage" }).children(
+          h.span.attrs({ id: "round" }).children("Round " + shown + " of 3"),
+          " · ",
+          h.span.attrs({ id: "phase" }).children(
+            finished ? "Results" : summary ? "Harvest" : predict ? "Predict" : "Pick"
+          )
+        ),
+        h.h2.attrs({ id: "prompt" }).children(
+          finished
+            ? scores.Fox > scores.Hare ? "You win!" : scores.Hare > scores.Fox ? "Hare wins!" : "A perfect tie!"
+            : summary
+            ? "The " + left!.toLowerCase() + " stayed behind"
+            : predict
+            ? "Which fruit will be left?"
+            : "Pick one fruit to keep"
+        ),
+        h.p.attrs({ id: "hint" }).children(
+          summary
+            ? "Correct predictions earn " + bonus + " bonus points."
+            : predict
+            ? "Both players predict before either picks. Guess right for +" + bonus + " points."
+            : turns.order[0] === "Fox"
+            ? "You pick first. Hare will take one of the other two."
+            : "Hare picked first. Choose from the two remaining fruits."
+        )
+      ),
+      h.div.attrs({ class: "cards" }).children(card(0), card(1), card(2)),
+      h.footer(
+        summary && h.button.attrs({ id: "next" })
+          .on("click", finished ? Keys.Restart : Keys.Next)
+          .children(finished ? "Play again" : "Next round →"),
+        !summary && h.p.attrs({ id: "keys" }).children(
+          "Tap a fruit or press ", h.kbd("1"), " ", h.kbd("2"), " ", h.kbd("3")
+        )
+      )
+    )
+  )
+}))
+
+export const ParlorView = Browser.node(Parlor, h => h.div(...h.nodes(TableView)))

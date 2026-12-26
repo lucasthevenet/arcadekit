@@ -4,28 +4,87 @@
 
 | Requirement | Start with |
 | --- | --- |
-| A single range test or a handful of static shapes | Pure math in the scene. `arcadekit/math` provides vectors, matrices, bounds and quaternions. |
-| Many similar objects sharing behavior | Components, queries, systems and a world from `arcadekit/ecs` |
+| A single range test or a handful of static shapes | Pure math in the node. `arcadekit/math` provides vectors, matrices, bounds and quaternions. |
+| Things that fall, push, hit or notice each other | `Body2D` or `Body3D`, which make a node a body |
 | Nearby objects, picking or visibility | `Spatial2D` or `Spatial3D` from `arcadekit/spatial` for overlap, nearest, radius and ray queries |
-| Collision response, joints or character movement | A physics world with a scoped solver. Choose the dimension independently of the renderer. |
+| Hundreds of equal things with one rule | An ECS world in one node, with `World.add` from `arcadekit/ecs` |
 
-## Add an ECS world to a scene
+## Make a node a body
 
-Use a world for entities that share data and behavior. Keep match-wide state in the model. Let one field own each object's position and derive presentation from committed snapshots.
+| Dimension | Import | Solver layer and its peer |
+| --- | --- | --- |
+| 2D | `Body`, `Body2D`, `Shape`, `Joint` from `arcadekit/physics/2d` | `Rapier2D.layer` from `@arcadekit/rapier/2d` with `@dimforge/rapier2d-compat` |
+| 3D | `Body`, `Body3D`, `Shape`, `Joint` from `arcadekit/physics/3d` | `Rapier3D.layer` from `@arcadekit/rapier/3d` with `@dimforge/rapier3d-compat` |
+
+- `yield* Body2D.make(definition, { x, y })` in `make` turns this node into a body. It returns `pose`, a way to push or move it, and the signals `entered` and `exited`, which say what it touches.
+- `yield* Body2D.area({ shape }, at)` makes a trigger. It notices bodies, stops none and goes where its parent goes.
+- `yield* Body2D.setup({ gravity })` in the root says how the physics works. Without it gravity is 9.81 downwards.
+- `Body2D.raycast`, `castShape`, `overlap` and `point` ask questions in a handler.
+- `Node.part(other, Health)` finds out what was hit.
+
+Install `@arcadekit/rapier` at the core version and the solver peer for your dimension. Check its required version in the adapter manifest. The nodes name no solver. Provide `Rapier2D.layer` or `Rapier3D.layer` once, where the program runs. The layers take no options. A program without the layer does not compile.
+
+Use metres, seconds and radians. `Shape.box` takes full dimensions. Push bodies in `Node.process`. The solver moves them after every node has run, and contacts are heard then. A checkpoint opens only with the same solver version and settings.
+
+The optional dock editor previews how long a ferry takes to reach a pier.
+
+```ts
+// src/editor/dock-preview.ts
+import { Effect } from "effect"
+import { Node } from "arcadekit"
+import { Body, Body2D, Shape } from "arcadekit/physics/2d"
+import { Story } from "arcadekit/testing"
+import { Rapier2D } from "@arcadekit/rapier/2d"
+
+const pier = Body.fixed({ shape: Shape.box(1, 8) })
+const hull = Body.dynamic({ shape: Shape.box(2, 1) })
+
+class Pier extends Node.Service<Pier>()("Pier", {
+  make: () => Body2D.make(pier, { x: 6, y: 0 })
+}) {}
+
+class Ferry extends Node.Service<Ferry>()("Ferry", {
+  make: () => Body2D.make(hull, { x: 0, y: 0, vx: 3 })
+}) {}
+
+class Dock extends Node.Service<Dock>()("Dock", {
+  make: Effect.fnUntraced(function*() {
+    yield* Body2D.setup({ gravity: { x: 0, y: 0 } })
+    const touched = yield* Node.state(false)
+    yield* Pier.add("Pier")
+    const ferry = yield* Ferry.add("Ferry")
+    yield* Node.connect(ferry.entered, () => touched.set(true))
+    return { touched: touched.get }
+  })
+}) {}
+
+export const preview = Effect.gen(function*() {
+  const story = yield* Story.simulate(Node.simulation(Dock))
+  for (let tick = 1; tick <= 180; tick++) {
+    story.tick()
+    if (story.read(dock => dock.touched)) return tick
+  }
+}).pipe(Effect.provide(Rapier2D.layer))
+```
+
+Read [2D physics](https://arcadekit.dev/guides/physics2d/), [3D physics](https://arcadekit.dev/guides/physics3d/) and [Constraints](https://arcadekit.dev/guides/constraints/).
+
+## Put a crowd in an ECS world
+
+A node costs more than a row of numbers. Around 1,000 nodes that each do something take one or two milliseconds per tick. Use a world for more, or for particles that matter to the rules. The player, the match and the boss stay nodes.
 
 1. Declare components with `Component.struct` for packed numeric fields, `Component.tag` for membership and `Component.value` for schema-backed values replaced as a whole. Use `Resource.make` for a value shared by systems in one world.
 2. Group the components of a spawnable entity with `Prefab.make`. Declare read and write access with `Query.make`. Include resource access on the system.
 3. Use `System.define(name, { phase, query }).make(handler)`. Write only declared writable fields inside a row or chunk callback. Cursors can be reused. Retain values or entity references. For a rule between two kinds of entities, declare `queries: { shots, targets }` and visit `queries.targets` inside `queries.shots`. A second shot then finds the health that the first one left.
-4. Pass a `World.define` plan with the components and systems to the contract's `world` field. Only a simulation has one. Spawn initial entities in `init` with `$.world.spawn(prefab, values)`.
-5. In later handlers read `$.world` and edit it with `$.write(world => { ... })`, which is part of the transition you return. Read committed data with `h.world` in a renderer view and `story.world(Scene)` in a test. To keep a reference across a restore, save `Entity.ref(id)` and call `resolve(ref)` on the restored world. Handle `Option.none` if the entity has despawned. A reused index belongs to a new generation.
+4. Pass components and systems to `World.define`, and the result to `yield* World.add("Bay", Bay, setup)` in `make`. `setup` spawns the first entities.
+5. In handlers read `yield* bay.view` and edit with `bay.change(world => { ... })`. To keep a reference across a restore, save `Entity.ref(id)` and call `resolve(ref)` on the restored world. Handle `Option.none` if the entity has despawned.
 
-No other scene can read a world. Put what they need, such as a count, in the model and in `shares`.
-
-The [harbor](./runtime.md) has a busy bay behind the course selector. Every ferry follows the same traffic rule. The player's boat in `Run` still uses a single position and a range check. Traffic is a simulation of its own, so its random numbers cannot change a run.
+The harbor has a busy bay behind the course selector. Every ferry follows the same rule. It is a session of its own, so its random numbers cannot change a run.
 
 ```ts
-// src/harbor/Traffic.ts
-import { Scene } from "arcadekit"
+// src/harbor/traffic.ts
+import { Effect, Random } from "effect"
+import { Node } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 
 const Position = Component.struct("Position", { x: Field.f32() })
@@ -40,89 +99,39 @@ const Sail = System.define("Sail", { phase: Phase.motion, query: ferries })
     })
   })
 
-export const Traffic = Scene.simulation({
-  name: "Traffic",
-  world: World.define({ components: [Position, Speed], systems: [Sail] })
-})
+const Bay = World.define({ components: [Position, Speed], systems: [Sail] })
 
-export const TrafficLogic = Traffic.logic({
-  init: $ => {
-    for (let i = 0; i < 12; i++) {
-      $.world.spawn(Ferry, {
-        position: { x: $.random() * 320 },
-        speed: { value: 8 + $.random() * 12 }
+export class Traffic extends Node.Service<Traffic>()("Traffic", {
+  make: Effect.fnUntraced(function*() {
+    const places = yield* Effect.replicateEffect(Random.next, 12)
+    const speeds = yield* Effect.replicateEffect(Random.next, 12)
+    const bay = yield* World.add("Bay", Bay, world => {
+      places.forEach((place, i) => {
+        world.spawn(Ferry, { position: { x: place * 320 }, speed: { value: 8 + speeds[i]! * 12 } })
       })
-    }
-    return {}
-  }
-})
+    })
+    return { bay: bay.view }
+  })
+}) {}
+
+export const TrafficGame = Node.simulation(Traffic)
 ```
 
-## Order changes within a tick
-
-The phases run in order from `input` through `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. The scene's [due timers, messages and input](./building-blocks.md) are handled after the `input` systems and before `decisions`. Its `step` runs after `gameplay`.
+The systems run when the world has its turn among the nodes, in the phases `input`, `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`.
 
 - Order competing writers in one phase explicitly with `System.before`, `System.after` or `System.group`. Field writes are visible at once, to every query of the system and to the next system. Structural commands inside a system require `commands: true` and become visible at phase boundaries. Until then a despawned entity still matches, so despawn it once.
-- To change the scene's model from a system, list a message in the system's `sends` and the scene's `accepts`, and call `send(message)`. The scene handles it when the system returns. To announce something to other scenes, list a message in `emits` of both and call `emit(message)`.
+- To tell the node something, list a message in the system's `sends` and call `send(message)`. The node connects to `bay.heard(Message)` and hears it before the next system runs. To tell the page, list a message in `emits` of the system and of the game, and call `emit(message)`.
 - List the controls a system reads in its `actions`. `input` holds their values and `seats` has one entry per member with that member's own. `random.for(key)` draws a stream that starts again each tick.
+- Bodies of a crowd belong in the world too. Pass `Physics2D.define` or `Physics3D.define` to `World.define`, and connect to `bay.heard(Physics2D.Contact)`.
 - For modules that contribute related systems and resources, `Plugin.assemble` from `arcadekit/plugins` composes declarations and Layers.
 
 Read [ECS](https://arcadekit.dev/guides/ecs/) and [Plugins](https://arcadekit.dev/guides/plugins/).
 
 ## Load maps and move agents
 
-1. Decode authored map data with `Level` from `arcadekit/level`. Validate simulation data before initialization. Use `Partition` and `Region` for streaming when the whole level cannot stay active.
-2. Resolve parent transforms with `Transform2D` or `Transform3D` before building a spatial index. Query stable snapshots. Keep gameplay coordinates independent of screen pixels.
-3. Use `Nav.findPath` from `arcadekit/navigation` for an immediate route. For large searches, store the search state and call `Nav.advance` with a fixed budget per tick. Restart an affected search after a map edit. Use `Steering` for movement along a path.
-4. Use `Statechart` from `arcadekit/ai` for modes and `Behavior` for message selection. Share definitions, keep one state per actor and step in a stable order.
+1. Decode authored map data with `Level` from `arcadekit/level`. Validate it before the game starts and pass it as a prop. Use `Partition` and `Region` for streaming when the whole level cannot stay active.
+2. Resolve parent transforms of entities with `Transform2D` or `Transform3D` before building a spatial index. Keep gameplay coordinates independent of screen pixels.
+3. Use `Nav.findPath` from `arcadekit/navigation` for an immediate route. For large searches, keep the search in a `Node.state` and call `Nav.advance` with a fixed budget per tick. Restart an affected search after a map edit. Use `Steering` for movement along a path.
+4. Use `Statechart` from `arcadekit/ai` for modes and `Behavior` for decisions. Share definitions and keep one state per actor, in its node.
 
 Read [Levels](https://arcadekit.dev/guides/level/), [Math and spatial queries](https://arcadekit.dev/guides/math/), [Navigation](https://arcadekit.dev/guides/navigation/) and [AI](https://arcadekit.dev/guides/ai/).
-
-## Add a physics solver
-
-| Dimension | Core definitions | Solver layer and its peer |
-| --- | --- | --- |
-| 2D | `Body`, `Shape`, `Joint`, `Physics2D` from `arcadekit/physics/2d` | `Rapier2D.layer` from `@arcadekit/rapier/2d` with `@dimforge/rapier2d-compat` |
-| 3D | `Body`, `Shape`, `Joint`, `Physics3D` from `arcadekit/physics/3d` | `Rapier3D.layer` from `@arcadekit/rapier/3d` with `@dimforge/rapier3d-compat` |
-
-Install `@arcadekit/rapier` at the core version and the solver peer for your dimension. Check its required version in the adapter manifest. Describe the physics with `Physics2D.define` or `Physics3D.define` and pass the result to `World.define`. The definition names no solver, so declare it, the scenes and the views at the top of a module. Provide `Rapier2D.layer` or `Rapier3D.layer` once, where the program runs. The layers take no options. A program without the layer does not compile. Spawn bodies with `Body.prefab` and `Body.at`. Read the resulting frame with `world.resource(physics.frame)`.
-
-Use metres, seconds and radians. `Shape.box` takes full dimensions. Apply controls in intent or motion and let the physics phase integrate bodies. Directly setting `Body.Pose` teleports a body. Read contacts after physics. For one reward per contact use the `begin` phase and account for sensors. A persisting overlap can produce `stay` every tick.
-
-The optional harbor editor previews how far a ferry can approach a pier before contact. The solver loads when the editor runs `preview` and closes with it. The preview uses metres and a top-down view, independent of the race's logical screen coordinates.
-
-```ts
-// src/editor/DockPreview.ts
-import { Effect } from "effect"
-import { Scene } from "arcadekit"
-import { World } from "arcadekit/ecs"
-import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
-import { Story } from "arcadekit/testing"
-import { Rapier2D } from "@arcadekit/rapier/2d"
-
-const physics = Physics2D.define({ gravity: { x: 0, y: 0 } })
-const pier = Body.fixed({ shape: Shape.box(1, 8) })
-const hull = Body.dynamic({ shape: Shape.box(2, 1) })
-
-const Preview = Scene.simulation({ name: "DockPreview", world: World.define(physics) })
-const PreviewLogic = Preview.logic({
-  init: ({ world }) => {
-    world.spawn(Body.prefab, Body.at(pier, { x: 6, y: 0 }))
-    world.spawn(Body.prefab, Body.at(hull, { x: 0, y: 0, vx: 3 }))
-    return {}
-  }
-})
-
-export const preview = Effect.gen(function*() {
-  const story = yield* Story.simulate(PreviewLogic)
-  for (let tick = 1; tick <= 180; tick++) {
-    story.tick()
-    const frame = story.world(Preview)!.resource(physics.frame)
-    if (frame.contacts.some(contact => contact.phase === "begin")) return tick
-  }
-}).pipe(Effect.provide(Rapier2D.layer))
-```
-
-To handle contacts in the scene, list `Physics2D.Contact` or `Physics3D.Contact` in the contract's `accepts` and write a `Contact` handler in `on`. Emit a message of your own for other scenes and policies. Keep the solver alive for queries, restored branches and replay. A checkpoint opens only with the same solver version and settings.
-
-Read [2D physics](https://arcadekit.dev/guides/physics2d/), [3D physics](https://arcadekit.dev/guides/physics3d/) and [Constraints](https://arcadekit.dev/guides/constraints/).

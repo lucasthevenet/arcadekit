@@ -1,0 +1,248 @@
+/**
+ * The page of one machine: a tree of nodes that belongs to it alone, and the sessions that nodes of it hold.
+ *
+ * One beat samples the devices, routes the raw frames over the tree, advances every session with what is left, and then
+ * runs the nodes on what those sessions announced. So a page hears an announcement in the beat that confirmed it, and
+ * acts only on what no rollback takes back.
+ */
+import * as Cause from "effect/Cause"
+import * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
+import * as Scheduler from "effect/Scheduler"
+import type * as Scope from "effect/Scope"
+import type { Pressable } from "../../input/actions.js"
+import { type Frame, neutral, raise } from "../../input/frame.js"
+import type { Bound } from "../../input/rebinding.js"
+import { Id as PlayerId } from "../../Player.js"
+import type * as Policy from "../../Policy.js"
+import { TickFailed } from "../errors.js"
+import { isChosen, isPress, level } from "../input.js"
+import type { Seat, State, SystemClock } from "../kernel/records.js"
+import { inside, route } from "../node/routing.js"
+import { contextOf, type Kind, type Live, pathOf, type Page as Host, type Start, Tree, View, within } from "../node/tree.js"
+import { Followers } from "./follow.js"
+import { type Held, held, Matches, type MatchHost, type Opened, type Shown } from "./match.js"
+import type { Raised } from "./screen.js"
+import type { Frame as Drawn } from "./views.js"
+
+export interface Options<E = never, R = never> {
+  /** Stations on this machine. Station n plays slot n of a session. */
+  readonly seats?: number
+  /** Seconds one beat stands for. */
+  readonly dt?: number
+  /** Record every session. */
+  readonly record?: boolean
+  /**
+   * Policies of every session this page opens. A policy runs on the session's authority for what the game announced in a
+   * confirmed tick, and answers with `Message.authority`, which enters the next frame and is recorded with it.
+   */
+  readonly policies?: readonly Policy.Authority<E, R>[]
+}
+
+interface Given<E, R> extends Options<E, R> {
+  readonly globals: ReadonlySet<string>
+}
+
+/** The commit of each session to show in place of the newest, by the path of its node. */
+export type Commits = ReadonlyMap<string, State>
+
+export interface Page<E = never, R = never> {
+  readonly tree: Tree
+  /** The node the program gave, below the one that holds the bindings. */
+  readonly root: Live
+  readonly bindings: Bound
+  readonly tick: number
+  readonly seats: readonly Seat<PlayerId>[]
+  readonly sessions: ReadonlyMap<string, Held<E, R>>
+  /** Ask the root something, as of the last beat. */
+  readonly read: <A>(what: (root: never) => A | Effect.Effect<A, never, any>) => A
+  /** One beat from the raw frame of each station. */
+  readonly beat: (raw: Readonly<Record<string, Frame>>) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
+  /** Do what a view asked for, unless something in front of that view holds everything back. */
+  readonly raise: (raised: Raised) => void
+  /** What the nodes do before each displayed frame, this many seconds after the last one. */
+  readonly display: (seconds: number) => void
+  /** The page and all its sessions, for the views. */
+  readonly frame: (past?: Commits) => Drawn
+  /** Watch the next beats of the page itself. A session has its own watcher, because it has a clock of its own. */
+  readonly watch: (timer: (() => SystemClock | undefined) | undefined) => void
+  readonly close: Effect.Effect<void>
+}
+
+export function page<E = never, R = never>(
+  kind: Kind, props: unknown, services: Context.Context<never>, options: Given<E, R>
+): Page<E, R> {
+  const { seats: count = 1, dt = 1 / 60, globals } = options
+  if (!Number.isSafeInteger(count) || count < 1) throw new RangeError("Expected at least one seat")
+  const players = Array.from({ length: count }, (_, seat) => PlayerId.make(String(seat)))
+  const stations: readonly Seat<PlayerId>[] = players.map((player, seat) => Object.freeze({ seat, player }))
+  const pressed = new Map<string, Pressable[]>()
+  const waiting: (() => void)[] = []
+  /** What has to be over before the next beat ends: the fibers and the links of nodes that are gone. */
+  const closing: Effect.Effect<unknown>[] = []
+  let tick = 0
+  let timer: (() => SystemClock | undefined) | undefined
+  /** Why something a view asked for went wrong. The next beat fails with it. */
+  let broken: { readonly cause: unknown } | undefined
+  let last: Readonly<Record<string, Frame>> = {}
+
+  const press = (input: Pressable, player: string = players[0]!) => {
+    if (!players.includes(player as PlayerId)) throw new TypeError(`No player ${player} sits at this machine`)
+    pressed.set(player, [...pressed.get(player) ?? [], input])
+  }
+
+  /** A node's own context, with the time and the scheduler of the program instead of those of a beat. */
+  const outside = (node: Live) => Context.mergeAll(
+    contextOf(node) as Context.Context<any>,
+    Context.make(Scheduler.Scheduler, Context.getOrElse(services, Scheduler.Scheduler as never, () => new Scheduler.MixedScheduler())),
+    Context.make(Scheduler.PreventSchedulerYield, false)
+  )
+
+  function fork(node: Live, effect: Effect.Effect<unknown, unknown, any>) {
+    let stopped = false, end = () => {}
+    // It starts once the page is whole again, because it may look at anything.
+    waiting.push(() => {
+      if (node.freed || stopped) return
+      const fiber = Effect.runForkWith(outside(node) as Context.Context<any>)(Effect.scoped(effect).pipe(
+        Effect.catchCause(cause => Cause.hasInterruptsOnly(cause) ? Effect.void
+          : Effect.logError(`What ${pathOf(node)} started has failed`, cause))
+      ))
+      // It hears of its end at once, so it says nothing more. The next beat only waits until it has let go of everything.
+      const stop = () => {
+        fiber.interruptUnsafe()
+        closing.push(Fiber.await(fiber))
+      }
+      end = stop
+      node.undo.push(stop)
+      fiber.addObserver(() => {
+        const at = node.undo.indexOf(stop)
+        if (at >= 0) node.undo.splice(at, 1)
+        end = () => {}
+      })
+    })
+    if (!tree.busy) settled()
+    return () => {
+      stopped = true
+      end()
+    }
+  }
+
+  function settled() {
+    for (let next = waiting.shift(); next; next = waiting.shift()) next()
+  }
+
+  const matches = new Matches<E, R>()
+  const host: MatchHost<E, R> = {
+    services, dt, policies: options.policies ?? [], record: options.record === true, stations, fork, matches,
+    closing: effect => void closing.push(effect)
+  }
+  const followers = new Followers(matches, fork)
+  const open: Host = { fork, press, settled, follow: followers.add, hold: (node, session, live) => held(host, node, session as Opened, live as never) }
+  const start: Start = { dt, globals, page: open, tick: 0, random: 0 }
+  const tree = new Tree(services, start)
+  tree.root = tree.now(tree.mount(kind, "Page", props, undefined))
+  const root = tree.root.children[0]!
+  const bindings = tree.root.shape!.of as Bound
+
+  /** What a session is sent of one station's raw frame: what reaches its node, and no choice only the page listens to. */
+  function passed(match: Held<E, R>, player: string, frame: Frame): Frame {
+    const open = (action: string) => tree.hears(match.node, player, action)
+    const { actions, turned, groups } = frame
+    return match.steer({
+      actions: Object.fromEntries(Object.entries(actions).filter(([action, entry]) =>
+        open(action) && (!isChosen(entry) || match.listens.has(action)))),
+      ...(turned && { turned: Object.fromEntries(Object.entries(turned).filter(([action]) => open(action))) }),
+      groups: groups.map(group => group.filter(open)).filter(group => group.length > 1),
+      messages: []
+    }, players.indexOf(player as PlayerId))
+  }
+
+  const failed = (cause: unknown) => cause instanceof TickFailed ? cause : new TickFailed({ tick: tick + 1, cause })
+
+  const beat: Page<E, R>["beat"] = sampled => Effect.gen(function*() {
+    if (broken) return yield* Effect.fail(failed(broken.cause))
+    // A click joins the raw frame before it is routed, so what holds a key back holds it back too.
+    const raw = Object.fromEntries(players.map(player =>
+      [player, raise(sampled[player] ?? neutral, ...pressed.get(player) ?? [])]))
+    pressed.clear()
+    last = raw
+    const heard: Effect.Effect<void>[] = []
+    try {
+      tree.routing = route(tree, raw, tree.spent, globals)
+      for (const match of matches.all()) {
+        match.follow()
+        match.given = Object.fromEntries(players.map(player => [player, passed(match, player, raw[player]!)]))
+      }
+    } catch (cause) {
+      return yield* Effect.fail(failed(cause))
+    }
+    for (const match of matches.all()) heard.push(...yield* match.advance)
+    try {
+      tree.run({
+        tick: tick + 1, roster: players, frames: raw, timer: timer?.(),
+        level: (player, action) => level(raw[player]?.actions[action]),
+        events: players.flatMap(player => Object.entries(raw[player]!.actions).flatMap(([action, entry]) =>
+          isChosen(entry) ? entry.map(data => ({ player, action, data }))
+            : isPress(entry) && entry.pressed ? [{ player, action }] : [])),
+        announce(message) {
+          throw new TypeError(`A page announces nothing, and ${message._tag} is for a game. Emit a signal`)
+        }
+      }, Effect.andThen(followers.beat, Effect.forEach(heard, tell => tell, { discard: true })))
+    } catch (cause) {
+      return yield* Effect.fail(failed(cause))
+    }
+    tick++
+    tree.keep()
+    yield* closed
+  })
+
+  /** Leave nothing behind of what has ended: each fiber and each link is gone when this is done. */
+  const closed = Effect.suspend(() => Effect.forEach(closing.splice(0), one => one, { discard: true }))
+
+  return {
+    tree, root, bindings, seats: stations, sessions: matches.byPath,
+    get tick() { return tick },
+    read: what => tree.read(root, what as never) as never,
+    beat,
+    raise({ source, node: id, doing }) {
+      const match = matches.byPath.get(source), node = source === "" ? tree.byId.get(id) : match?.node
+      if (!node || node.freed) return
+      const { modal } = route(tree, last, tree.spent, globals)
+      if (modal && !inside(node, modal)) return
+      if (!Effect.isEffect(doing)) return press(doing as Pressable, match?.speaker())
+      if (source !== "") throw new TypeError("A view inside a session can press a button or make a choice, and nothing else")
+      try {
+        tree.now(within(node, () => doing as Effect.Effect<void>))
+      } catch (cause) {
+        broken ??= { cause }
+      }
+    },
+    display: seconds => tree.now(Effect.forEach(tree.nodes().filter(node => node.frames.length > 0), node =>
+      Effect.forEach(node.frames, frame => within(node, () => frame(seconds)), { discard: true }), { discard: true })),
+    frame(past) {
+      const { modal } = route(tree, last, tree.spent, globals)
+      const now = { tick, model: undefined, game: new View<unknown>(tree, tree.image) }
+      const then = tree.before && { tick: tick - 1, model: undefined, game: new View<unknown>(tree, tree.before) }
+      const sources = new Map<string, Shown>([["", {
+        seats: stations, now, confirmed: now, ...(then && { before: { now: then, confirmed: then } })
+      }]])
+      for (const [path, match] of matches.byPath) {
+        const shown = match.shown(past?.get(path))
+        if (shown) sources.set(path, shown)
+      }
+      return {
+        sources,
+        inert(source, id) {
+          const node = source === "" ? tree.byId.get(id) : matches.byPath.get(source)?.node
+          return modal !== undefined && node !== undefined && !inside(node, modal)
+        }
+      }
+    },
+    watch: next => { timer = next },
+    close: Effect.suspend(() => {
+      tree.close()
+      return closed
+    })
+  }
+}

@@ -6,7 +6,7 @@ import { Browser } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
 import { Three } from "@arcadekit/three"
 import { Art } from "./fixtures/assets/assets.ts"
-import { Pad, RinkLogic } from "./fixtures/rink/rink.ts"
+import { Pad, Rink, RinkGame } from "./fixtures/rink/rink.ts"
 import { present, presentUntil, services, stage } from "./surfaces.ts"
 import { model, triangle } from "./triangle.ts"
 
@@ -48,7 +48,7 @@ const checkKeys = <N, E, PR>(
     /Duplicate render key/.test(failed.cause.message), "duplicate siblings")
 })
 
-/** One panel through movement, scaling, repeated context loss, a teardown and a second mount. */
+/** One surface through movement, scaling, repeated context loss, a teardown and a second mount. */
 export function run(name: "Pixi" | "Three") {
   const size = [320, 180] as const
   const geometry = new T.BoxGeometry()
@@ -58,6 +58,8 @@ export function run(name: "Pixi" | "Three") {
   let disposed = 0
   let device: T.WebGLRenderer | undefined
   let presentations = 0
+  /** Where the skater was in the last draw. */
+  let x = 0
   let count = 2, scale = 1
 
   const dust = Particles.make({ capacity: 3, lifetime: [8, 10], speed: [0, 0], direction: 0, spread: 0,
@@ -74,15 +76,15 @@ export function run(name: "Pixi" | "Three") {
       check(rendered.particleChildren[0]?.x === 43 && rendered.particleChildren[0]?.tint === 0xffff00, "particle writer")
       batch = sparks.particleChildren[0]
     }
-  }).scene(RinkLogic).withAssets({ car: Art.car }).make({
-    size,
-    view: (h, model) => h.container("track",
-      h.rect("marker", { x: model.x - 2, y: 88, width: 4, height: 4, fill: 0xff0000 }),
+  }).node(Rink, { size, assets: { car: Art.car } }, Effect.fnUntraced(function*(h, rink) {
+    x = yield* rink.x
+    return h.container("track",
+      h.rect("marker", { x: x - 2, y: 88, width: 4, height: 4, fill: 0xff0000 }),
       h.sprite("car", h.assets.car, { x: 10, y: 20, frame: [0, 0, 12, 8] }),
       h.text("score", String(h.tick), { x: 50 }),
       h.batch("dust", h.assets.car, dust.count, dust.sprite(24, 16)),
       h.batch("sparks", h.assets.car, count, (p, i) => { p.x = 64 + i * 30; p.y = 12 }))
-  })
+  }))
   const three = Three.configure({
     preserveDrawingBuffer: true, resolution: () => scale,
     beforeRender(scene, camera, renderer) {
@@ -99,24 +101,22 @@ export function run(name: "Pixi" | "Three") {
       check(sparks instanceof T.InstancedMesh && sparks.count === count, "instance count")
       batch = sparks.instanceMatrix
     }
-  }).scene(RinkLogic).withAssets({ triangle: model(triangle) }).make({
-    size,
-    view: (h, model) => h.group("track",
+  }).node(Rink, { size, assets: { triangle: model(triangle) } }, Effect.fnUntraced(function*(h, rink) {
+    x = yield* rink.x
+    return h.group("track",
       h.group("orientation", { quaternion: [0, Math.SQRT1_2, 0, Math.SQRT1_2] }),
       h.camera("camera", { projection: "orthographic", height: h.size[1] }),
-      h.plane("marker", { position: [model.x - h.size[0] / 2, h.size[1] / 2 - 90, 0], scale: 4, color: 0xff0000 }),
+      h.plane("marker", { position: [x - h.size[0] / 2, h.size[1] / 2 - 90, 0], scale: 4, color: 0xff0000 }),
       h.model("triangle", h.assets.triangle, { position: [-60, 60, 0], scale: 12 }),
       h.instances("sparks", geometry, material, count, (m, i) => { m.makeTranslation(40 + i, 40, 0) }))
-  })
+  }))
 
   const mount = (element: Element) =>
-    Browser.attach(Browser.game(name === "Pixi" ? pixi : three), element, { actions: [Pad] })
-  const xOf = (handle: { readonly shell: { readonly sessions: ReadonlyMap<string, { readonly state: { readonly nodes: readonly { readonly model: unknown }[] } }> } }) =>
-    ([...handle.shell.sessions.values()][0]!.state.nodes[0]!.model as { readonly x: number }).x
+    Browser.attach(Browser.game(RinkGame, name === "Pixi" ? pixi : three), element, { actions: [Pad] })
 
   return Effect.gen(function*() {
     const cycles = 5
-    const x = yield* Effect.scoped(Effect.gen(function*() {
+    const reached = yield* Effect.scoped(Effect.gen(function*() {
       const element = yield* stage
       const handle = yield* mount(element)
       yield* presentUntil(handle, () => presentations > 0)
@@ -135,7 +135,6 @@ export function run(name: "Pixi" | "Three") {
       for (let i = 0; i < 4; i++) yield* handle.tick
       element.dispatchEvent(new KeyboardEvent("keyup", { code: "ArrowLeft", bubbles: true }))
       present(handle)
-      const x = xOf(handle)
       check(x === 152 && red(x) && !red(160), "movement and clearing")
       check(marker === first && batch === buffer, "object and buffer reuse")
 
@@ -152,14 +151,14 @@ export function run(name: "Pixi" | "Three") {
         const ext = gl.getExtension("WEBGL_lose_context")!
         const previous: typeof marker = marker
         const before = presentations
-        const tick = handle.shell.state.tick
+        const tick = handle.page.tick
         const lost = event(canvas, "webglcontextlost")
         ext.loseContext()
         yield* Effect.promise(() => lost.then(() => wait(80)))
         yield* handle.tick
         present(handle)
         check(gl.isContextLost() && presentations === before, "present while lost")
-        check(handle.shell.state.tick === tick + 1, "clock stopped during context loss")
+        check(handle.page.tick === tick + 1, "clock stopped during context loss")
         const restored = event(canvas, "webglcontextrestored")
         ext.restoreContext()
         yield* Effect.promise(() => restored.then(() => wait(80)))
@@ -188,22 +187,24 @@ export function run(name: "Pixi" | "Three") {
       const element = yield* stage
       if (name === "Pixi") {
         let children: readonly P.Container[] = [], nodes: readonly Pixi.Node[] = []
-        const keyed = Pixi.configure({ beforeRender(stage) { children = stage.children[0]?.children ?? [] } })
-          .scene(RinkLogic).make({ size, view: () => nodes })
-        const handle = yield* Browser.attach(Browser.game(keyed), element)
-        const h = keyed.draw
+        let h: Pixi.Draw | undefined
+        const keyed = Pixi.configure({ beforeRender(stage) { children = stage.children } })
+          .node(Rink, { size }, draw => { h = draw; return nodes })
+        const handle = yield* Browser.attach(Browser.game(RinkGame, keyed), element)
+        yield* presentUntil(handle, () => h !== undefined)
         yield* checkKeys(handle, (...next: Pixi.Node[]) => { nodes = next },
-          h.container("a"), h.container("b"), h.circle("a", { radius: 4, fill: 0xff0000 }), () => children)
+          h!.container("a"), h!.container("b"), h!.circle("a", { radius: 4, fill: 0xff0000 }), () => children)
       } else {
         let children: readonly T.Object3D[] = [], nodes: readonly Three.Node[] = []
+        let h: Three.Draw | undefined
         const keyed = Three.configure({ beforeRender(scene) { children = scene.children } })
-          .scene(RinkLogic).make({ size, view: () => nodes })
-        const handle = yield* Browser.attach(Browser.game(keyed), element)
-        const h = keyed.draw
+          .node(Rink, { size }, draw => { h = draw; return nodes })
+        const handle = yield* Browser.attach(Browser.game(RinkGame, keyed), element)
+        yield* presentUntil(handle, () => h !== undefined)
         yield* checkKeys(handle, (...next: Three.Node[]) => { nodes = next },
-          h.group("a"), h.group("b"), h.box("a"), () => children)
+          h!.group("a"), h!.group("b"), h!.box("a"), () => children)
       }
     }))
-    return { x, cycles }
+    return { x: reached, cycles }
   }).pipe(Effect.provide(services), Effect.timeout("20 seconds"))
 }

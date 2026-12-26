@@ -1,3 +1,4 @@
+import type { Node3D } from "arcadekit"
 import * as T from "three"
 import { center, halfWidth, length, padHalfWidth, pads, turn } from "../race/course.ts"
 
@@ -12,6 +13,13 @@ export function frame(distance: number) {
   )
   const at = (x: number, y: number) => origin.clone().addScaledVector(right, x).addScaledVector(up, y)
   return { origin, right, up, forward, rotation, at }
+}
+
+// Where a node stands on the track, this far to the right of its centre line.
+export function pose(distance: number, x: number): Node3D.At {
+  const { at, rotation } = frame(distance)
+  const point = at(x, 0)
+  return { x: point.x, y: point.y, z: point.z, rotation }
 }
 
 export function texture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void) {

@@ -1,9 +1,9 @@
 /**
- * The Last Ferry on the scene tree: one simulation scene holding a conversation and a quest journal, and the
- * keeper's desk around it, which turns keys into answers and explains the ones the captain refused.
+ * The Last Ferry: a game that holds a conversation and a quest journal, and the keeper's desk on the page around it,
+ * which turns keys into answers and explains the ones the captain refused.
  */
-import { Result, Schema } from "effect"
-import { Input, Message, Scene, Session } from "arcadekit"
+import { Effect, Option, Result, Schema } from "effect"
+import { Input, Message, Node, Session } from "arcadekit"
 import { Dialogue } from "arcadekit/dialogue"
 import { Quest } from "arcadekit/quests"
 
@@ -61,20 +61,20 @@ export const Radio = Dialogue.define({
   }
 })
 
-export const model = Schema.Struct({ radio: Radio.schema, log: Log.schema, badges: Schema.Int })
-export type Model = typeof model.Type
-const start = (): Model => ({ radio: Radio.initial(), log: Log.initial(), badges: 0 })
-export const context = (m: Model) => ({
+/** What the game shows of a night, which is also all a save needs. */
+export const night = Schema.Struct({ radio: Radio.schema, log: Log.schema, badges: Schema.Int })
+export type Night = typeof night.Type
+export const context = (m: Night) => ({
   lit: Log.status(m.log, "Beacons") === "Ready",
   dock: Log.status(m.log, "Crossing") === "Ready"
 })
-export function route(m: Model): readonly Lamp[] | undefined {
+export function route(m: Night): readonly Lamp[] | undefined {
   switch (m.radio.node) {
     case "cove": case "coveEnd": return ["B", "A", "C"]
     case "village": case "villageEnd": return ["C", "B", "A"]
   }
 }
-export const signals = (m: Model) => Log.view(m.log, "Crossing").objectives[0]!.current
+export const signals = (m: Night) => Log.view(m.log, "Crossing").objectives[0]!.current
 
 class Answered extends Message.make("Answered", { reply: Radio.reply }) {}
 class Accepted extends Message.make("Accepted", { quest: Log.id }) {}
@@ -93,62 +93,69 @@ export const Watch = Input.actions("Watch", {
   Restart: Input.button([Input.key("KeyR")])
 })
 
-export const Ferry = Scene.simulation({
-  name: "LastFerry", model, input: Watch,
-  emits: [
-    Answered, Accepted, Claimed, RadioBlocked, QuestBlocked, Flashed, WaitForOrders,
-    WrongSignal, Restarted
-  ],
-  shares: ({ model }) => model,
-  invariants: {
-    "One badge per claimed quest": ({ model: m }) =>
-      m.badges === Log.ids.filter(quest => Log.status(m.log, quest) === "Completed").length
-  }
-})
+export class Ferry extends Node.Service<Ferry>()("LastFerry", {
+  make: Effect.fnUntraced(function*() {
+    const radio = yield* Node.state(Radio.initial())
+    const log = yield* Node.state(Log.initial())
+    const badges = yield* Node.state(0)
+    const night = Effect.all({ radio: radio.get, log: log.get, badges: badges.get })
 
-export const FerryLogic = Ferry.logic({
-  init: start,
-  on: {
-    Answer($, { reply }) {
-      const { model } = $
-      const response = Radio.respond(model.radio, reply, context(model))
-      if (Result.isFailure(response)) return $.emit(new RadioBlocked({ reason: response.failure }))
-      // Built in the branch that keeps it: a transition the handler makes and drops is a tick failure.
-      const answered = () => $.evolve({ radio: response.success }).emit(new Answered({ reply }))
+    yield* Node.connect(Node.pressed(Watch.Answer), Effect.fnUntraced(function*({ data: { reply } }) {
+      const now = yield* night
+      const response = Radio.respond(now.radio, reply, context(now))
+      if (Result.isFailure(response)) return yield* Node.announce(new RadioBlocked({ reason: response.failure }))
+      const answered = Effect.andThen(radio.set(response.success), Node.announce(new Answered({ reply })))
       // A rejected journal edit leaves the conversation at the original line.
-      const accept = (quest: typeof Log.id.Type) => Result.match(Log.accept(model.log, quest), {
-        onFailure: reason => $.emit(new QuestBlocked({ reason })),
-        onSuccess: log => answered().evolve({ log }).emit(new Accepted({ quest }))
+      const accept = Effect.fnUntraced(function*(quest: typeof Log.id.Type) {
+        const edit = Log.accept(now.log, quest)
+        if (Result.isFailure(edit)) return yield* Node.announce(new QuestBlocked({ reason: edit.failure }))
+        yield* answered
+        yield* log.set(edit.success)
+        yield* Node.announce(new Accepted({ quest }))
       })
-      const claim = (quest: typeof Log.id.Type) => Result.match(Log.claim(model.log, quest), {
-        onFailure: reason => $.emit(new QuestBlocked({ reason })),
-        onSuccess: log => answered().evolve({ log, badges: n => n + 1 }).emit(new Claimed({ quest }))
+      const claim = Effect.fnUntraced(function*(quest: typeof Log.id.Type) {
+        const edit = Log.claim(now.log, quest)
+        if (Result.isFailure(edit)) return yield* Node.announce(new QuestBlocked({ reason: edit.failure }))
+        yield* answered
+        yield* log.set(edit.success)
+        yield* badges.update(n => n + 1)
+        yield* Node.announce(new Claimed({ quest }))
       })
       switch (reply.choice) {
-        case "help": return accept("Beacons")
-        case "bell": return claim("Beacons")
-        case "village": case "cove": return accept("Crossing")
-        case "dock": return claim("Crossing")
-        default: return answered()
+        case "help": return yield* accept("Beacons")
+        case "bell": return yield* claim("Beacons")
+        case "village": case "cove": return yield* accept("Crossing")
+        case "dock": return yield* claim("Crossing")
+        default: return yield* answered
       }
-    },
-    Signal($, { lamp }) {
-      const { model } = $
-      const lighting = Log.status(model.log, "Beacons") === "Active"
-      const path = route(model)
+    }))
+    yield* Node.connect(Node.pressed(Watch.Signal), Effect.fnUntraced(function*({ data: { lamp } }) {
+      const now = yield* night
+      const lighting = Log.status(now.log, "Beacons") === "Active"
+      const path = route(now)
       if (!lighting) {
-        if (!path || Log.status(model.log, "Crossing") !== "Active") return $.emit(new WaitForOrders())
-        const expected = path[signals(model)]!
-        if (lamp !== expected) return $.emit(new WrongSignal({ expected }))
+        if (!path || Log.status(now.log, "Crossing") !== "Active") return yield* Node.announce(new WaitForOrders())
+        const expected = path[signals(now)]!
+        if (lamp !== expected) return yield* Node.announce(new WrongSignal({ expected }))
       }
       const target = lighting ? { quest: "Beacons", objective: lamp } as const :
         { quest: "Crossing", objective: "signals" } as const
-      const result = Log.advance(model.log, target)
-      return Result.isFailure(result) ? $.emit(new QuestBlocked({ reason: result.failure }))
-        : $.evolve({ log: result.success }).emit(new Flashed({ lamp, target }))
-    },
-    Restart: $ => $.set(start()).emit(new Restarted())
-  }
+      const result = Log.advance(now.log, target)
+      if (Result.isFailure(result)) return yield* Node.announce(new QuestBlocked({ reason: result.failure }))
+      yield* log.set(result.success)
+      yield* Node.announce(new Flashed({ lamp, target }))
+    }))
+    yield* Node.connect(Node.pressed(Watch.Restart), () => Effect.andThen(
+      Effect.all([radio.set(Radio.initial()), log.set(Log.initial()), badges.set(0)]), Node.announce(new Restarted())
+    ))
+    return { night }
+  })
+}) {}
+
+export const FerryGame = Node.simulation(Ferry, {
+  input: [Watch],
+  emits: [Answered, Accepted, Claimed, RadioBlocked, QuestBlocked, Flashed, WaitForOrders, WrongSignal, Restarted],
+  shows: { model: night, read: ferry => ferry.night }
 })
 
 export const Keys = Input.actions("Keeper", {
@@ -160,7 +167,7 @@ export const Keys = Input.actions("Keeper", {
 })
 
 /** What the keeper can say now, in the order the page and the number keys offer it. */
-export function answers(m: Model) {
+export function answers(m: Night) {
   const { choices, next, ended } = Radio.view(m.radio, context(m))
   return [
     ...choices.map(({ reply, text, enabled }) => ({ id: reply.choice!, text, enabled, input: Watch.Answer({ reply }) })),
@@ -169,49 +176,37 @@ export function answers(m: Model) {
   ]
 }
 /** Whether a buoy can be tapped: a dark one while lighting, any of them while guiding the ferry in. */
-export function ringable(m: Model, lamp: Lamp) {
+export function ringable(m: Night, lamp: Lamp) {
   const { status, objectives } = Log.view(m.log, "Beacons")
   return Log.status(m.log, "Crossing") === "Active" ||
     status === "Active" && objectives.find(o => o.id === lamp)!.current === 0
 }
 
-export const Desk = Scene.local({
-  name: "Desk",
-  /** Why the last answer or signal was turned down, until one is taken. */
-  model: Schema.Struct({ refusal: Schema.String }),
-  input: Keys
-})
-export const DeskLogic = Desk.logic({
-  uses: [Scene.optional(Ferry)],
-  children: () => ({ ferry: Session.local(FerryLogic) }),
-  init: () => ({ refusal: "" }),
-  on: {
-    First: $ => {
-      const answer = said($.get(Ferry), 0)
-      return answer ? $.press(answer) : $
-    },
-    Second: $ => {
-      const answer = said($.get(Ferry), 1)
-      return answer ? $.press(answer) : $
-    },
-    A: $ => rung($.get(Ferry), "A") ? $.press(Watch.Signal({ lamp: "A" })) : $,
-    B: $ => rung($.get(Ferry), "B") ? $.press(Watch.Signal({ lamp: "B" })) : $,
-    C: $ => rung($.get(Ferry), "C") ? $.press(Watch.Signal({ lamp: "C" })) : $,
-    LastFerry: {
-      Answered: $ => $.set({ refusal: "" }),
-      Flashed: $ => $.set({ refusal: "" }),
-      Restarted: $ => $.set({ refusal: "" }),
-      RadioBlocked: $ => $.set({ refusal: confused }),
-      QuestBlocked: $ => $.set({ refusal: confused }),
-      WaitForOrders: $ => $.set({ refusal: confused }),
-      WrongSignal: ($, { expected }) =>
-        $.set({ refusal: "Try buoy " + expected + " next. Follow the chart from left to right." })
-    }
-  }
-})
 const confused = "Check the captain’s latest instructions."
-function said(m: Model | undefined, at: number) {
-  const answer = m && answers(m)[at]
-  return answer?.enabled ? answer.input : undefined
-}
-const rung = (m: Model | undefined, lamp: Lamp) => m !== undefined && ringable(m, lamp)
+
+export class Desk extends Node.Service<Desk>()("Desk", {
+  make: Effect.fnUntraced(function*() {
+    const match = yield* Session.add("Ferry", Session.local(FerryGame))
+    /** Why the last answer or signal was turned down, until one is taken. */
+    const refusal = yield* Node.state("")
+
+    for (const [at, key] of [Keys.First, Keys.Second].entries()) {
+      yield* Node.connect(Node.pressed(key), Effect.fnUntraced(function*() {
+        const answer = Option.map(yield* match.model, now => answers(now)[at])
+        if (Option.isSome(answer) && answer.value?.enabled) yield* Node.press(answer.value.input)
+      }))
+    }
+    for (const lamp of lamps) {
+      yield* Node.connect(Node.pressed(Keys[lamp]), Effect.fnUntraced(function*() {
+        if (Option.exists(yield* match.model, now => ringable(now, lamp))) yield* Node.press(Watch.Signal({ lamp }))
+      }))
+    }
+    for (const taken of [Answered, Flashed, Restarted]) yield* Node.connect(match.heard(taken), () => refusal.set(""))
+    for (const refused of [RadioBlocked, QuestBlocked, WaitForOrders]) {
+      yield* Node.connect(match.heard(refused), () => refusal.set(confused))
+    }
+    yield* Node.connect(match.heard(WrongSignal), ({ expected }) =>
+      refusal.set("Try buoy " + expected + " next. Follow the chart from left to right."))
+    return { match, refusal: refusal.get }
+  })
+}) {}

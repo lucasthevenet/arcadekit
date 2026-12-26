@@ -56,7 +56,7 @@ button:disabled{cursor:default}
 .pips i{height:16px;width:10px;background:#e2e6d9;border-radius:3px}
 .pips i.lit{background:linear-gradient(#ffdf60,#ffac26);box-shadow:inset 0 -2px #e39b2c}
 main{display:grid;grid-template-columns:minmax(0,1fr);--radius:26px}
-#ui,.hud{display:contents}
+#ui,.visits,.hud{display:contents}
 canvas,.islands{grid-area:2/1;border-radius:var(--radius) var(--radius) 0 0}
 .message,.spells{background:#fffef9}
 .spells{border-radius:0 0 var(--radius) var(--radius);box-shadow:0 12px 32px #28574b1a,0 2px 4px #28574b12}

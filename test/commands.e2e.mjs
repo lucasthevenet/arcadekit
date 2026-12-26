@@ -7,7 +7,7 @@ browserTest("commands", async open => {
   await text("Marsh").click()
   await page.getByRole("button", { name: "Ridge" }).click()
   await text("Clear skies · 19 °C").waitFor()
-  // A controlled checkbox reflects the scene after the next committed tick.
+  // A controlled checkbox reflects the node once the page is drawn again.
   const feed = page.getByRole("checkbox", { name: "Radio feed" })
   assert.equal(await feed.isChecked(), true)
   await feed.click()

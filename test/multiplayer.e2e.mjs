@@ -9,7 +9,7 @@ import { Effect, Exit, Queue, Scope } from "effect"
 import { Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Replay } from "arcadekit/replay"
-import { TrackLogic } from "./fixtures/multiplayer/multiplayer.ts"
+import { TrackGame } from "./fixtures/multiplayer/multiplayer.ts"
 
 const wire = { match: "browser", signature: "race/1", maxPlayers: 2 }
 const players = ["0", "1"]
@@ -20,7 +20,7 @@ test("two clients reconcile out-of-order input with the authority and replay", a
   })
   const scope = Scope.makeUnsafe()
   const run = effect => Effect.runPromise(effect.pipe(Scope.provide(scope)))
-  const host = await run(SessionHost.host(Session.online(TrackLogic, { room: "browser", seats: 2, seed: 2026 }), {
+  const host = await run(SessionHost.host(Session.online(TrackGame, { room: "browser", seats: 2, seed: 2026 }), {
     ...wire, record: true
   }))
   const links = new Map()
@@ -89,7 +89,7 @@ test("two clients reconcile out-of-order input with the authority and replay", a
       assert.equal(result.checkpoint, expected)
       const tape = await Effect.runPromise(Replay.decode(result.replay))
       assert.equal(Replay.diff(recorded, tape), undefined)
-      await Effect.runPromise(Replay.verify(TrackLogic, tape))
+      await Effect.runPromise(Replay.verify(TrackGame, tape))
     }
   } finally {
     server.close()

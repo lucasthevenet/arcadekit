@@ -19,6 +19,10 @@ function unique(list: readonly { readonly name: string }[], kind: string) {
   if (new Set(list.map(item => item.name)).size !== list.length) throw new TypeError(`Duplicate ${kind} name`)
 }
 
+interface Names {
+  readonly has: (name: string) => boolean
+}
+
 export function schedule(
   components: readonly Component.Any[], resources: readonly Resource.Any[],
   relations: readonly Relation.Any[], systems: readonly System.System[]
@@ -51,37 +55,25 @@ export function schedule(
 
   return {
     plan,
-    produces: (type: Message.Any) => plan.some(system => producer(system)?.type === type),
-    scene(declared: {
-      readonly actions: readonly string[]
-      readonly accepts: readonly string[]
-      readonly emits: readonly string[]
-    }): readonly string[] {
+    sends: (type: Message.Any) => plan.some(system =>
+      producer(system)?.type === type || system.spec.sends?.some(it => it === type) === true),
+    actions(lists: { readonly actions: Names; readonly emits: Names } | undefined): readonly string[] {
       const needed = new Set<string>()
       for (const { name, spec } of plan) {
         for (const action of Object.values(spec.actions ?? {})) {
-          if (!declared.actions.includes(action.id)) {
-            throw new TypeError(`The scene does not list ${action.id}, which ${name} reads`)
+          if (lists && !lists.actions.has(action.id)) {
+            throw new TypeError(`The game does not list ${action.id} in input, which ${name} reads`)
           }
           needed.add(action.id)
         }
-        for (const { source, tag } of spec.sends ?? []) {
-          if (source !== undefined) throw new TypeError(`${name} cannot send ${tag}, which only the ${source} sends`)
-          if (!declared.accepts.includes(tag)) {
-            throw new TypeError(`The scene does not list ${tag} in accepts, which ${name} sends`)
-          }
-        }
         for (const { tag } of spec.emits ?? []) {
-          if (!declared.emits.includes(tag)) {
-            throw new TypeError(`The scene does not list ${tag} in emits, which ${name} emits`)
-          }
+          if (lists && !lists.emits.has(tag)) throw new TypeError(`The game does not list ${tag} in emits, which ${name} emits`)
         }
       }
       return Object.freeze([...needed])
     },
-    execute(draft: Draft, frame: Frame, handlers: () => void, step: () => void) {
+    execute(draft: Draft, frame: Frame) {
       for (const group of phases) {
-        if (group.phase === Phase.decisions) handlers()
         for (const system of group.systems) {
           if (frame.tick % (system.spec.every ?? 1)) continue
           if (system.spec.when) {
@@ -95,7 +87,6 @@ export function schedule(
             frame.timer.system(system.name, group.phase, start, frame.timer.now())
           } else run(system, draft, frame)
         }
-        if (group.phase === Phase.gameplay) step()
         draft.flush()
       }
     }
@@ -137,7 +128,7 @@ function run(system: System.System, draft: Draft, frame: Frame) {
     if (!spec.emits?.some(({ tag }) => tag === message._tag)) {
       throw new TypeError(`${system.name} does not list ${message._tag} in emits`)
     }
-    outputs.push({ deliver: frame.record, value: message })
+    outputs.push({ deliver: frame.announce, value: message })
   }
   const read = (values: Readonly<Record<string, number>>) =>
     Object.freeze(Object.fromEntries(Object.entries(spec.actions ?? {}).map(([name, action]) =>

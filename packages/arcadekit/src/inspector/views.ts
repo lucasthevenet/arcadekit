@@ -1,21 +1,32 @@
 /**
- * The tree, world and activity panels of the inspector.
+ * The node, world and activity panels of the inspector.
  *
- * Values are read as own data properties only: a model's getters never run, and nothing is stringified whole.
+ * Values are read as own data properties only: a value's getters never run, and nothing is stringified whole.
  */
 import * as Redacted from "effect/Redacted"
-import type { Shown } from "./source.js"
+import type { Link } from "../internal/kernel/records.js"
+import type { Inspected } from "../internal/node/look.js"
 import { icon } from "./icons.js"
 import type { Entry, Item } from "./tracking.js"
 
-export type Tab = "scenes" | "activity" | "world"
+export type Tab = "nodes" | "activity" | "world"
 
-/** What the panel hands each draw: the nodes of the selected tick and how to reach the one before it. */
+/** What the panel hands each draw: one part of the game at the selected tick. A part is the page, or a session. */
 export interface Frame {
-  readonly tick: number
-  readonly nodes: readonly Shown[]
-  /** The model one tick earlier, by `at` and path, for the fields that changed. */
-  readonly before: ReadonlyMap<string, unknown>
+  /** The path of the node that holds the session. The page and a bare session are at the empty path. */
+  readonly at: string
+  /** Asked for only by a tab that shows nodes, because a commit of the past has to be restored for it. */
+  readonly nodes: () => readonly Inspected[]
+  /** The same node one tick earlier, for the fields that changed. A page does not remember it. */
+  readonly before: (node: number) => Inspected | undefined
+  /** How the session of a node stands with its room. The root of a session answers for all of it. */
+  readonly link: (path: string) => Link | undefined
+  /** What belongs to the whole part and to no node, shown with the root. */
+  readonly whole: Readonly<Record<string, unknown>>
+  /** What to know about these nodes before reading them. */
+  readonly note: string | undefined
+  /** Why there may be no nodes. */
+  readonly missing: string
   readonly entries: readonly Entry[]
 }
 
@@ -34,8 +45,6 @@ function format(value: unknown): string {
   if (typeof value === "function") return "ƒ"
   return String(value)
 }
-
-export const keyOf = (node: Pick<Shown, "at" | "path">) => node.at + "|" + node.path
 
 export function views(doc: Document, render: () => void, select: (tick: number) => void) {
   const content = doc.getElementById("content")!
@@ -72,7 +81,7 @@ export function views(doc: Document, render: () => void, select: (tick: number) 
   const empty = (title: string, hint: string) =>
     node("div", "empty", node("strong", "", title), node("p", "", hint))
 
-  // Read only own data properties. Never run a model's getters or stringify an entire subtree.
+  // Read only own data properties. Never run a getter or stringify an entire subtree.
   function tree(name: string, value: unknown, prior?: unknown, open = false, path = "", depth = 0): HTMLElement {
     const key = path + "/" + encodeURIComponent(name)
     const label = node("span", "key", name)
@@ -106,39 +115,44 @@ export function views(doc: Document, render: () => void, select: (tick: number) 
     return group
   }
 
-  /** The node list, and the one node the other tabs read. */
-  function stack(frame: Frame): Shown | undefined {
-    if (!frame.nodes.some(it => keyOf(it) === chosen)) chosen = undefined
-    const current = frame.nodes.find(it => keyOf(it) === chosen) ?? frame.nodes[0]
+  /** The rows of a list of nodes, with what the selected one holds right below its own. */
+  function stack(
+    { at, link }: Frame, nodes: readonly Inspected[], nested: boolean, held: (node: Inspected) => readonly HTMLElement[]
+  ) {
+    const keyOf = ({ id }: Inspected) => at + "#" + id
+    const found = nodes.findIndex(it => keyOf(it) === chosen), current = nodes[Math.max(0, found)]
+    const shown = Math.max(limit, found + 1)
     const list = node("div", "stack")
-    for (const it of frame.nodes) {
-      const key = keyOf(it)
-      const row = button("node" + key, "scene", () => {
+    for (const it of nodes.slice(0, shown)) {
+      const key = keyOf(it), names = it.path.split("/"), name = nested ? names.at(-1)! : it.path
+      const row = button("node" + key, "node", () => {
         chosen = key
         render()
-      }, node("span", "lamp " + (it.tier === "local" ? "" : "active"), ""), node("strong", "", it.name),
-      node("span", "muted", it.key === null ? it.path : ":" + it.key),
-      node("span", "status", it.link ? it.link.status : it.tier),
-      node("span", "muted", "t " + it.mounted))
-      row.setAttribute("aria-pressed", String(current !== undefined && keyOf(current) === key))
+      }, node("strong", "", it.type), node("span", "muted", name === it.type ? "" : name),
+      node("span", "status", link(it.path)?.status ?? ""), node("span", "muted", "#" + it.id))
+      row.setAttribute("aria-pressed", String(it === current))
       row.title = it.path
+      if (nested) row.style.marginLeft = Math.min(names.length - 1, 8) * 12 + "px"
       list.append(row)
+      if (it === current) list.append(node("div", "held", ...held(it)))
     }
     content.append(list)
-    return current
+    if (nodes.length > shown) more("Show more nodes")
   }
 
-  function world(current: Shown) {
-    const inspect = current.plan?.["~arcadekit/World"].inspect
-    if (!inspect || current.world === undefined) {
-      content.append(empty("No ECS world", "Select a scene with a world to inspect entities and systems."))
-      return
-    }
-    if (worldOf !== keyOf(current)) {
-      worldOf = keyOf(current)
+  const more = (label: string) => content.append(button("more", "more", () => {
+    limit += 80
+    render()
+  }, label))
+
+  function world(key: string, held: NonNullable<Inspected["world"]>): readonly HTMLElement[] {
+    const inspect = held.plan["~arcadekit/World"].inspect
+    if (!inspect) return []
+    if (worldOf !== key) {
+      worldOf = key
       entityIndex = undefined
     }
-    const seen = inspect(current.world, entityIndex)
+    const seen = inspect(held.view, entityIndex)
     const { entity, size, components, relations, resources, systems } = seen
     const step = (title: "previous" | "next") => {
       const index = seen[title]
@@ -164,28 +178,30 @@ export function views(doc: Document, render: () => void, select: (tick: number) 
       render()
     }
     jump.onkeydown = event => { if (event.key === "Enter") jump.blur() }
-    content.append(node("div", "entities", node("strong", "", "Entity #"), jump,
+    const shown: HTMLElement[] = [node("div", "entities", node("strong", "", "Entity #"), jump,
       node("span", "muted", entity ? "gen " + entity.generation : "not live"),
-      node("span", "total", String(size) + " live"), step("previous"), step("next")))
+      node("span", "total", String(size) + " live"), step("previous"), step("next"))]
     if (entity) {
-      for (const [name, fields] of Object.entries(components)) content.append(tree(name, fields, undefined, true, "component"))
-      if (Object.keys(relations).length) content.append(tree("Relations", relations, undefined, true))
+      for (const [name, fields] of Object.entries(components)) shown.push(tree(name, fields, undefined, true, "component"))
+      if (Object.keys(relations).length) shown.push(tree("Relations", relations, undefined, true))
     }
-    if (Object.keys(resources).length) content.append(tree("Resources", resources, undefined, true))
+    if (Object.keys(resources).length) shown.push(tree("Resources", resources, undefined, true))
     if (systems.length) {
       const plan = Object.fromEntries(systems.map(s => [s.name, s.phase + (s.every > 1 ? " / " + s.every : "")]))
-      content.append(tree("Systems", plan, undefined, true))
+      shown.push(tree("Systems", plan, undefined, true))
     }
+    return shown
   }
 
-  function scene(frame: Frame, current: Shown) {
-    content.append(tree("Model", current.model, frame.before.get(keyOf(current)), true))
-    if (Object.keys(current.props).length) content.append(tree("Props", current.props))
-    if (current.timers.length) {
-      content.append(tree("Timers", Object.fromEntries(current.timers.map(t => [t.key, t.tag + " at " + t.due]))))
-    }
-    if (current.link) content.append(tree("Link", current.link))
-    content.append(tree("Random state", current.random))
+  /** What a node holds. A state goes by the name the node offers it under. */
+  function holds(frame: Frame, it: Inspected, root: boolean): readonly HTMLElement[] {
+    const { path, pose, props, state } = it, was = frame.before(it.id), link = frame.link(path)
+    const shown = state.map(({ name, value }, at) => tree(name, value, was?.state[at]?.value, true))
+    if (pose !== undefined) shown.push(tree("Pose", pose, was?.pose, true))
+    if (!record(props) || Object.keys(props).length) shown.push(tree("Props", props))
+    if (link) shown.push(tree("Link", link))
+    if (root) for (const [name, value] of Object.entries(frame.whole)) shown.push(tree(name, value))
+    return shown.length ? shown : [node("p", "muted", it.world ? "Its entities are under World." : "Holds no state.")]
   }
 
   function activity(frame: Frame) {
@@ -197,20 +213,14 @@ export function views(doc: Document, render: () => void, select: (tick: number) 
       for (const [j, item] of entry.rows.entries()) {
         any = true
         if (kind.value && item.kind !== kind.value) continue
-        if (search && !(item.name + " " + item.scene).toLowerCase().includes(search)) continue
-        if (shown++ === limit) {
-          content.append(button("more", "more", () => {
-            limit += 80
-            render()
-          }, "Show older activity"))
-          return
-        }
+        if (search && !(item.name + " " + item.from).toLowerCase().includes(search)) continue
+        if (shown++ === limit) return more("Show older activity")
         const key = item.tick + "-" + j
         const control = button(key, "log", () => {
           selected = selected === key ? undefined : key
           select(item.tick)
         }, node("span", "muted", "t " + item.tick), node("span", "badge " + item.kind, item.kind),
-        node("strong", "", item.name), node("span", "muted", item.scene))
+        node("strong", "", item.name), node("span", "muted", item.from))
         control.setAttribute("aria-expanded", String(key === selected))
         content.append(control)
         if (key === selected) content.append(tree(item.kind, item.value, undefined, true, "log"))
@@ -230,10 +240,14 @@ export function views(doc: Document, render: () => void, select: (tick: number) 
     try {
       if (tab === "activity") activity(frame)
       else {
-        const current = stack(frame)
-        if (!current) content.append(empty("No nodes", "The tree has not committed a tick yet."))
-        else if (tab === "world") world(current)
-        else scene(frame, current)
+        const nodes = frame.nodes(), worlds = nodes.filter(it => it.world), link = frame.link("")
+        if (frame.note) content.append(node("p", "muted", frame.note))
+        if (!nodes.length) {
+          content.append(empty("No nodes", frame.missing))
+          if (link) content.append(tree("Link", link, undefined, true))
+        } else if (tab === "nodes") stack(frame, nodes, true, it => holds(frame, it, it === nodes[0]))
+        else if (worlds.length) stack(frame, worlds, false, it => world(frame.at + "#" + it.id, it.world!))
+        else content.append(empty("No ECS world", "No node here holds one."))
       }
     } catch {
       content.replaceChildren(empty("Cannot display this value", "Try another tick or export a checkpoint."))
@@ -245,14 +259,12 @@ export function views(doc: Document, render: () => void, select: (tick: number) 
     content.scrollTop = top
   }
 
-  /** The item rows of one entry, for the timeline marks. */
+  /** The kind of the mark that one entry leaves on the timeline. */
   const marker = (rows: readonly Item[]) => rows.at(-1)?.kind
 
   return {
     draw,
     marker,
-    /** The node the other panels read, so the collision overlay follows the selection. */
-    get chosen() { return chosen },
     reset() {
       selected = undefined
       limit = 80

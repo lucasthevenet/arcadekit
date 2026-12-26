@@ -2,22 +2,22 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, References, Schema } from "effect"
-import { Input, Player, Scene, Session } from "arcadekit"
+import { Input, Node, Player, Session } from "arcadekit"
 import { Interest, Replica } from "arcadekit/replication"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 
 const match = "final", signature = "race/1"
 const racers = ["coral", "mint"] as const
-const Track = Scene.simulation({
-  name: "Track",
-  model: Schema.Struct({
-    coral: Schema.Finite, mint: Schema.Finite, ready: Schema.Struct({ coral: Schema.Int, mint: Schema.Int })
-  })
+const Cars = Schema.Struct({
+  coral: Schema.Finite, mint: Schema.Finite, ready: Schema.Struct({ coral: Schema.Int, mint: Schema.Int })
 })
-const TrackLogic = Track.logic({ init: () => ({ coral: 0, mint: 0, ready: { coral: 0, mint: 0 } }) })
+class Track extends Node.Service<Track>()("Track", {
+  make: () => Effect.map(Node.state<typeof Cars.Type>({ coral: 0, mint: 0, ready: { coral: 0, mint: 0 } }), cars => cars.get)
+}) {}
+const TrackGame = Node.simulation(Track, { shows: { model: Cars, read: cars => cars } })
 const roster = racers.map(id => Player.Id.make(id))
-const session = Effect.runSync(Session.run(Session.online(TrackLogic, { room: match, seats: 2 })))
+const session = Effect.runSync(Session.run(Session.online(TrackGame, { room: match, seats: 2 })))
 const initial = { ...session.confirmed, roster }
 
 const contract = Replica.define({
@@ -26,7 +26,7 @@ const contract = Replica.define({
   entity: Schema.Struct({ x: Schema.Finite })
 })
 const projection = (options: Replica.Limits & { every?: number; keyframeEvery?: number } = {}) =>
-  contract.project(TrackLogic, {
+  contract.project(TrackGame, {
     ...options,
     shared: () => "cup",
     owner: ({ model }, { member }) => ({ secret: member + "-only", ready: model.ready[member as string as "coral"] ?? 0 }),
@@ -36,10 +36,10 @@ const projection = (options: Replica.Limits & { every?: number; keyframeEvery?: 
       Interest.radius({ x: model[player as string as "coral"] ?? 0, y: 0 }, { enter: 4, exit: 6 }),
     entity: car => ({ x: car.x })
   })
-const setup = (options?: Parameters<typeof projection>[0]) => projection(options).bind(session.program, signature)
+const setup = (options?: Parameters<typeof projection>[0]) => projection(options).bind(signature)
 /** A commit at any tick with the cars wherever the test wants them. */
 const state = (tick: number, coral = tick, mint = 0, ready = { coral: 0, mint: 0 }): typeof initial =>
-  ({ ...initial, tick, nodes: initial.nodes.map(node => ({ ...node, model: { coral, mint, ready } })) })
+  ({ ...initial, tick, model: { coral, mint, ready } })
 const decoder = (history = 32) => Replica.receiver(contract, { player: "coral", match, signature, history })
 const failure = (reason: Replica.Failure["reason"]) => (e: unknown) => e instanceof Replica.Failure && e.reason === reason
 
@@ -158,10 +158,10 @@ it("cross-session, forged or malformed messages cannot mutate a view or select a
 
 it("projections reject excess fields, duplicate IDs and oversized packets before publication", () => {
   const plain = Replica.define({ name: "x", version: 1, shared: Schema.Int, entity: Schema.Struct({ x: Schema.Int }) })
-  const publish = (extra: boolean) => plain.project(TrackLogic, {
+  const publish = (extra: boolean) => plain.project(TrackGame, {
     entities: () => [1, 2], interest: () => () => true, id: () => "repeat",
     shared: () => 0, entity: x => extra ? { x, leak: "unexpected" } : { x }
-  }).bind(session.program, signature).open(match, null)
+  }).bind(signature).open(match, null)
   for (const extra of [true, false]) assert.throws(() => publish(extra).snapshot(initial), failure("projection"))
   assert.throws(() => setup({ maxEntities: 1 }).open(match, null).snapshot(initial), failure("limit"))
   assert.throws(() => setup({ maxPacketBytes: 5 }).open(match, null).snapshot(initial), failure("limit"))
@@ -181,13 +181,13 @@ const connect = (host: SessionHost.Host, player: string | null) => Effect.gen(fu
 const run = (host: SessionHost.Host) => host.advance({ "0": Input.neutral, "1": Input.neutral })
 /** A match of the members "0" and "1", which is how a host names the seats it opened with. */
 const open = (replication?: ReturnType<typeof projection>) =>
-  SessionHost.host(Session.online(TrackLogic, { room: match, seats: 2 }), {
+  SessionHost.host(Session.online(TrackGame, { room: match, seats: 2 }), {
     match, signature, ...(replication && { replication })
   })
 
 it.live("a view that cannot be made closes that peer alone and never falls back to the checkpoint", () =>
   Effect.gen(function*() {
-    const host = yield* open(contract.project(TrackLogic, {
+    const host = yield* open(contract.project(TrackGame, {
       entities: () => [], interest: () => () => false, id: () => "", entity: () => ({ x: 0 }), shared: () => "cup",
         owner(commit, { member }) {
           if (member === "1" || commit.tick > 2) throw new Error("projection")

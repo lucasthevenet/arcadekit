@@ -1,6 +1,5 @@
-import { Effect, Schema } from "effect"
-import { Input, Message, Scene, Session } from "arcadekit"
-import { Component, type Entity, Prefab, Query, Resource, World } from "arcadekit/ecs"
+import { Effect, Option, Schema } from "effect"
+import { Input, Node, Session } from "arcadekit"
 import { Level, Partition, Region } from "arcadekit/level"
 import { Bounds2, Vec2 } from "arcadekit/math"
 
@@ -20,46 +19,6 @@ export function catalog(sources: readonly string[]) {
   })))
 }
 
-const place = { id: Schema.String, x: Schema.Finite, y: Schema.Finite }
-const Station = Component.value("Station", Schema.Struct({ ...place, name: Schema.String, roof }))
-const Mail = Component.value("Mail", Schema.Struct(place))
-const Depot = Prefab.make("Depot", { station: Station })
-const Letter = Prefab.make("Letter", { mail: Mail })
-export const stations = Query.make({ read: { station: Station } })
-export const letters = Query.make({ read: { mail: Mail } })
-const direction = Schema.Literals([-1, 0, 1])
-type Direction = typeof direction.Type
-const model = Schema.Struct({
-  regions: Region.schema(Stops.schema),
-  collected: Schema.Array(Schema.String), x: Schema.Finite, direction, left: Schema.Boolean, restart: Schema.Int
-})
-export type Model = typeof model.Type
-const initial = (): Model => ({
-  regions: Region.initial<MapData>(), collected: [], x: 190, direction: 0, left: false, restart: 0
-})
-
-/** A constant area around the train. Camera settings only affect drawing. */
-export function request(m: Model) {
-  const area = Bounds2.fromCenter(Vec2.make(m.x, 200), Vec2.make(960, 400))
-  return Region.diff(m.regions, Partition.interest(index, [area]))
-}
-
-class Announced extends Message.make("Announced", { change: Region.changeSchema(Stops.schema) }) {}
-class Departed extends Message.make("Departed", { direction }) {}
-class Restarted extends Message.make("Restarted") {}
-
-/** Which objects each loaded section spawned. They point at entities, so they live with the world, not the model. */
-const Sections = Resource.make(
-  "Sections", Schema.Array(Schema.Struct({ id: Schema.String, objects: Level.linksSchema })), () => []
-)
-export const world = World.define({ components: [Station, Mail], resources: [Sections] })
-/** What the painter needs from the panel it draws in. */
-export interface Stage {
-  readonly tick: number
-  readonly lerp: (read: (model: Model) => number) => number
-  readonly world: ReturnType<typeof world.initial>
-}
-
 /** The driving keys. The buttons of the page raise them too. */
 export const Controls = Input.actions("Alpine", {
   West: Input.button([Input.key("ArrowLeft")]),
@@ -69,98 +28,141 @@ export const Controls = Input.actions("Alpine", {
 })
 
 const chunks = Schema.Array(Schema.Struct({ id: Schema.String, value: Stops.schema }))
-/** The sections this machine has loaded. They come from outside the simulation, as every other input does. */
+/** The sections this machine has loaded. They come from outside the game, as every other input does. */
 export const Freight = Input.actions("Freight", { Ready: Input.choice({ chunks }) })
-const heading = (m: Model, direction: Direction) =>
-  ({ direction, left: direction === 0 ? m.left : direction === -1 })
+/** What the train and the letters ask of the route they are on. */
+export class Route extends Node.Contract<Route, {
+  readonly train: { readonly x: Effect.Effect<number> }
+  /** Whether the map of a section is there to drive on. */
+  readonly isOpen: (section: string) => Effect.Effect<boolean>
+  readonly collect: (section: string) => Effect.Effect<void>
+}>()("Route") {}
 
-export const Alpine = Scene.simulation({
-  name: "AlpinePost", model, input: { ...Controls, ...Freight },
-  emits: [Departed, Announced, Restarted],
-  world,
-  // What the dispatcher of this machine must fetch next, and which run it belongs to.
-  shares: ({ model }) => ({ ...request(model), restart: model.restart })
-})
-export const AlpineLogic = Alpine.logic({
-  init: initial,
-  on: {
-    Ready($, { chunks }) {
-      const { enter, leave } = request($.model)
+export class Train extends Node.Service<Train>()("Train", {
+  make: Effect.fnUntraced(function*() {
+    const x = yield* Node.state(190)
+    const direction = yield* Node.state<-1 | 0 | 1>(0)
+    const left = yield* Node.state(false)
+
+    yield* Node.connect(Node.pressed(Controls.West), () => Effect.andThen(direction.set(-1), left.set(true)))
+    yield* Node.connect(Node.pressed(Controls.East), () => Effect.andThen(direction.set(1), left.set(false)))
+    yield* Node.connect(Node.pressed(Controls.Stop), () => direction.set(0))
+    yield* Node.connect(Node.pressed(Controls.Restart), () => Effect.all([x.set(190), direction.set(0), left.set(false)]))
+    yield* Node.process(Effect.gen(function*() {
+      const route = yield* Route, from = yield* x.get
+      const to = Math.max(110, Math.min(sections.length * length - 85, from + 4 * (yield* direction.get)))
+      if (to === from) return yield* direction.set(0)
+      // The train waits at the border of a section that is not there yet.
+      if (yield* route.isOpen(sections[Math.floor(to / length)]!)) yield* x.set(to)
+    }))
+    return { x: x.get, direction: direction.get, left: left.get }
+  })
+}) {}
+
+interface Placed {
+  readonly section: string
+  readonly x: number
+  readonly y: number
+}
+
+export class Depot extends Node.Service<Depot>()("Depot", {
+  make: (depot: Placed & { readonly name: string; readonly roof: typeof roof.Type }) => Effect.succeed(depot)
+}) {}
+
+/** A letter hangs beside the track until the train passes. */
+export class Letter extends Node.Service<Letter>()("Letter", {
+  make: Effect.fnUntraced(function*(letter: Placed) {
+    yield* Node.process(Effect.gen(function*() {
+      const route = yield* Route
+      if (Math.abs(letter.x - (yield* route.train.x)) > 23) return
+      yield* route.collect(letter.section)
+      yield* Node.free
+    }))
+    return letter
+  })
+}) {}
+
+/** The route holds what the loaded sections placed on it. A section that is unloaded takes its nodes along. */
+export const AlpineRoute = Node.implement(Route, {
+  make: Effect.fnUntraced(function*() {
+    const regions = yield* Node.state(Region.initial<MapData>(), { schema: Region.schema(Stops.schema) })
+    const collected = yield* Node.state<readonly string[]>([])
+    const run = yield* Node.state(0)
+    const train = yield* Train.add("Train")
+    const depots = yield* Node.group("Depots", Depot)
+    const letters = yield* Node.group("Letters", Letter)
+
+    /** What to load and unload for a constant area around the train. Camera settings only affect drawing. */
+    const wanted = Effect.gen(function*() {
+      const area = Bounds2.fromCenter(Vec2.make(yield* train.x, 200), Vec2.make(960, 400))
+      return Region.diff(yield* regions.get, Partition.interest(index, [area]))
+    })
+
+    yield* Node.connect(Node.pressed(Freight.Ready), Effect.fnUntraced(function*({ data: { chunks } }) {
+      const { enter, leave } = yield* wanted
       // Discard completions made obsolete by a change of direction.
-      if (!enter.length && !leave.length) return $.model
-      if (chunks.length !== enter.length || chunks.some((chunk, i) => chunk.id !== enter[i])) return $.model
-      const change = { tick: $.tick + 24, enter: chunks, leave }
-      return $.evolve({ regions: r => Region.schedule(r, change) }).emit(new Announced({ change }))
-    },
-    West: $ => $.evolve(heading($.model, -1)).emit(new Departed({ direction: -1 })),
-    East: $ => $.evolve(heading($.model, 1)).emit(new Departed({ direction: 1 })),
-    Stop: $ => $.evolve(heading($.model, 0)).emit(new Departed({ direction: 0 })),
-    Restart: $ => $.write(world => {
-      for (const links of world.resource(Sections)) Level.despawn(world, links.objects)
-      world.setResource(Sections, [])
-    }).set({ ...initial(), restart: $.tick }).emit(new Restarted())
-  },
-  step($) {
-    const m = $.model
-    const { state: regions, entered, exited } = Region.activate(m.regions, $.tick)
-    const next = Math.max(110, Math.min(sections.length * length - 85, m.x + m.direction * 4))
-    const region = sections[Math.floor(next / length)]
-    const x = regions.active.some(c => c.id === region) ? next : m.x
-    const collected = [...m.collected]
-    const delivered: Entity.Entity[] = []
-    // `$.world` shows the start of the tick, and the edits below land once this transition is the one kept.
-    for (const { entity, mail } of $.world.rows(letters)) {
-      if (mail.id === region && Math.abs(mail.x - x) <= 23 && !collected.includes(mail.id)) {
-        delivered.push(entity)
-        collected.push(mail.id)
+      if (!enter.length && !leave.length) return
+      if (chunks.length !== enter.length || chunks.some((chunk, i) => chunk.id !== enter[i])) return
+      yield* regions.update(now => Region.schedule(now, { tick: now.tick + 25, enter: chunks, leave }))
+    }))
+    yield* Node.connect(Node.pressed(Controls.Restart), () => Effect.all([
+      depots.free(), letters.free(), regions.set(Region.initial()), collected.set([]), run.update(n => n + 1)
+    ]))
+    yield* Node.process(Effect.gen(function*() {
+      const now = yield* regions.get
+      const { state, entered, exited } = Region.activate(now, now.tick + 1)
+      yield* regions.set(state)
+      for (const { id } of exited) {
+        yield* depots.free(({ section }) => section === id)
+        yield* letters.free(({ section }) => section === id)
       }
-    }
-    return $.write(world => {
-      const links = world.resource(Sections).filter(link => {
-        if (!exited.some(chunk => chunk.id === link.id)) return true
-        Level.despawn(world, link.objects)
-        return false
-      })
-      for (const entity of delivered) world.despawn(entity)
       for (const { id, value } of entered) {
-        const place = (item: Level.Placement) => {
-          const { x: left, y } = Level.position(item)
-          return { id, x: origin(id) + left, y }
+        for (const item of value.spawns) {
+          const { x, y } = Level.position(item), placed = { section: id, x: origin(id) + x, y }
+          switch (item._tag) {
+            case "Station":
+              yield* depots.spawn({ ...placed, name: item.name, roof: item.props.roof })
+              break
+            case "Mail":
+              if (!(yield* collected.get).includes(id)) yield* letters.spawn(placed)
+              break
+            default: {
+              const never: never = item
+              throw new Error(`Unknown object ${JSON.stringify(never)}`)
+            }
+          }
         }
-        const objects = Level.spawn(value, {
-          Station: item => world.spawn(Depot, { station: { ...place(item), name: item.name, roof: item.props.roof } }),
-          Mail: item => m.collected.includes(id) ? undefined : world.spawn(Letter, { mail: place(item) })
-        })
-        links.push({ id, objects })
       }
-      world.setResource(Sections, links)
-    }).set({ ...m, x, regions, collected, direction: next === m.x ? 0 : m.direction })
-  }
+    }))
+    return {
+      train, wanted, run: run.get, regions: regions.get, collected: collected.get, depots: depots.all, letters: letters.all,
+      isOpen: section => Effect.map(regions.get, ({ active }) => active.some(chunk => chunk.id === section)),
+      collect: section => collected.update(ids => [...ids, section])
+    }
+  })
 })
 
-export class Loaded extends Message.make("Loaded", { chunks }) {}
+export const AlpineGame = Node.simulation(AlpineRoute, { input: [Controls, Freight] })
 
 /**
- * The dispatcher of this machine. Loading maps is work outside simulation time, so a local scene owns the session and
- * fetches what the train asks for, then hands the plans over as `Freight.Ready`. That is input, which a session records,
- * so replays and restores never need the editor files again.
+ * The dispatcher of this machine. Loading maps is work outside simulation time, so a node of the page holds the session
+ * and fetches what the train asks for, then hands the plans over as `Freight.Ready`. That is input, which a session
+ * records, so replays and restores never need the editor files again.
  */
-export const Dispatcher = Scene.local({
-  name: "Dispatcher", model: Schema.Struct({ asked: Schema.String }), accepts: [Loaded]
-})
-export const dispatcher = (maps: ReturnType<typeof catalog>) => Dispatcher.logic({
-  uses: [Scene.optional(Alpine)],
-  children: () => ({ route: Session.local(AlpineLogic) }),
-  init: () => ({ asked: "" }),
-  on: { Loaded: ($, { chunks }) => $.press(Freight.Ready({ chunks })) },
-  step($) {
-    const wanted = $.get(Alpine)
-    if (wanted === undefined || !wanted.enter.length) return $.model
-    const asked = wanted.restart + ":" + wanted.enter.join()
-    if (asked === $.model.asked) return $.model
-    // A map that cannot be read is a broken build, not a state this game plays on.
-    return $.evolve({ asked }).run(Effect.scoped(Effect.map(
-      Effect.orDie(Region.load(maps, wanted.enter)), chunks => new Loaded({ chunks })
-    )))
-  }
-})
+export class Dispatcher extends Node.Service<Dispatcher>()("Dispatcher", {
+  make: Effect.fnUntraced(function*({ maps }: { readonly maps: ReturnType<typeof catalog> }) {
+    const match = yield* Session.add("Route", Session.local(AlpineGame))
+    const asked = yield* Node.state("")
+    yield* Node.process(Effect.gen(function*() {
+      const route = yield* match.read(({ wanted, run }) => Effect.all({ wanted, run }))
+      if (Option.isNone(route)) return
+      const { wanted: { enter }, run } = route.value, key = run + ":" + enter.join()
+      if (!enter.length || key === (yield* asked.get)) return
+      yield* asked.set(key)
+      // A map that cannot be read is a broken build, not a state this game plays on.
+      const load = Effect.scoped(Effect.orDie(Region.load(maps, enter)))
+      yield* Node.fork(Effect.flatMap(load, chunks => Node.press(Freight.Ready({ chunks }))))
+    }))
+    return { match }
+  })
+}) {}

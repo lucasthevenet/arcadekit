@@ -1,21 +1,21 @@
 import assert from "node:assert/strict"
 import { Effect, Schema } from "effect"
-import { Scene, Session } from "arcadekit"
+import { Node, Session } from "arcadekit"
 import { Interest, Replica } from "arcadekit/replication"
 
-const Grid = Scene.simulation({ name: "Grid" })
-const GridLogic = Grid.logic({})
+class Grid extends Node.Service<Grid>()("Grid", { make: () => Effect.void }) {}
+const GridGame = Node.simulation(Grid)
 const contract = Replica.define({
   name: "grid", version: 1, shared: Schema.Int, entity: Schema.Struct({ x: Schema.Int, y: Schema.Int })
 })
 const grid = Array.from({ length: 1024 }, (_, i) => ({ id: String(i), x: i % 32, y: i >> 5 }))
 const visible = Interest.box({ x: 0, y: 0 }, { x: 15, y: 15 })
-const projector = contract.project(GridLogic, {
+const projector = contract.project(GridGame, {
   shared: () => 42, entities: () => grid, interest: () => visible, id: item => item.id,
   entity: ({ x, y }, state) => ({ x: x + (y === 0 ? state.tick % 20 : 0), y })
 })
-const session = Effect.runSync(Session.run(Session.local(GridLogic, { seats: 2 })))
-const plan = projector.bind(session.program, "bench/1")
+const session = Effect.runSync(Session.run(Session.local(GridGame, { seats: 2 })))
+const plan = projector.bind("bench/1")
 const count = 1000
 const publisher = plan.open("bench", "1"), full = plan.open("bench", "1")
 const peer = { player: "1", match: "bench", signature: "bench/1" }

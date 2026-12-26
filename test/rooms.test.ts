@@ -1,14 +1,14 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
-import { Effect, Exit, Fiber, Schema, Scope, Stream } from "effect"
+import { Effect, Exit, Fiber, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { Message, Policy, Scene, Session } from "arcadekit"
+import { Message, Node, Policy, Session } from "arcadekit"
 import { SessionAuth } from "arcadekit/rooms"
 import * as Rooms from "./fixtures/rooms/directory.ts"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { CourseLogic, Pad } from "./fixtures/rooms/rooms.ts"
-import { RaceLogic } from "./fixtures/harbor/index.ts"
+import { CupGame, Pad } from "./fixtures/rooms/rooms.ts"
+import { RaceGame } from "./fixtures/harbor/index.ts"
 
 /** Every peer of a room's match is hosted at this rate and signs its packets with this. */
 const wire = { signature: "cup/test", dt: 1 / 30 } as const
@@ -16,7 +16,7 @@ const setup = Effect.gen(function*() {
   const guests = yield* SessionAuth.guests()
   const names = ["Alba", "Bea", "Casey", "Drew"] as const
   const [a, b, c, d] = yield* Effect.forEach(names, name => Effect.map(guests.issue(name), ticket => ticket.credential))
-  const rooms = yield* Rooms.open(at => Session.online(CourseLogic, at), {
+  const rooms = yield* Rooms.open(at => Session.online(CupGame, at), {
     teams: ["sun", "sea"], authenticate: guests.authenticate, maxRooms: 3, maxSpectators: 1,
     maxInvites: 2, inviteMs: 200, graceMs: 500, server: { ...wire }
   })
@@ -157,15 +157,15 @@ it.effect("reconnect is account-bound, rotates secrets and fences stale handles 
 it.live("a spectator receives the committed timeline and the input it injects is ignored", () =>
   Effect.scoped(Effect.gen(function*() {
     const match = "spectate"
-    const host = yield* SessionHost.host(Session.online(CourseLogic, { room: match, seats: 1 }), { ...wire, match })
+    const host = yield* SessionHost.host(Session.online(CupGame, { room: match, seats: 1 }), { ...wire, match })
     const seat = yield* host.admit({ player: "0" })
     const [mine, theirs] = yield* Transport.pair()
     yield* seat.serve(theirs)
-    const client = yield* SessionHost.join(CourseLogic, mine, { ...wire, match, player: seat.player })
+    const client = yield* SessionHost.join(CupGame, mine, { ...wire, match, player: seat.player })
     // A spectator has no member of its own, so it never submits a frame.
     const [link, watching] = yield* Transport.pair()
     yield* host.serve(null, watching)
-    const viewer = yield* SessionHost.join(CourseLogic, link, { ...wire, match, player: null })
+    const viewer = yield* SessionHost.join(CupGame, link, { ...wire, match, player: null })
     assert.equal(viewer.player, null)
     for (let at = 0; at < 8; at++) {
       yield* client.tick()
@@ -186,7 +186,7 @@ it.live("a spectator receives the committed timeline and the input it injects is
     yield* Effect.yieldNow
     yield* Effect.orDie(host.advance())
     assert.deepEqual(host.peers.map(peer => peer.player), ["0", null])
-    assert.equal(host.session.confirmed.nodes.filter(node => node.path.includes("Skipper")).length, 1)
+    assert.deepEqual(host.session.confirmed.roster, ["0"])
   })), 5000)
 
 it.effect("rejoining during play holds the seat and resumes on the same match", () =>
@@ -203,10 +203,10 @@ it.effect("rejoining during play holds the seat and resumes on the same match", 
     const match = owner.room
     const [seats, watch] = yield* Transport.pair()
     yield* Effect.forkScoped(spectator.serve(watch))
-    const mirror = yield* SessionHost.join(CourseLogic, seats, { ...wire, match, player: null })
+    const mirror = yield* SessionHost.join(CupGame, seats, { ...wire, match, player: null })
     const [first, link] = yield* Transport.pair()
     yield* Effect.forkScoped(owner.serve(link))
-    const client = yield* SessionHost.join(CourseLogic, first, { ...wire, match, player: "0" })
+    const client = yield* SessionHost.join(CupGame, first, { ...wire, match, player: "0" })
     yield* TestClock.adjust(17)
     // One link per membership: a second one is refused and closed without disturbing the first.
     const [ignored, duplicate] = yield* Transport.pair()
@@ -220,7 +220,7 @@ it.effect("rejoining during play holds the seat and resumes on the same match", 
     const resumed = yield* rooms.reconnect(a, owner.resumeToken)
     const [second, next] = yield* Transport.pair()
     yield* Effect.forkScoped(resumed.serve(next))
-    const returned = yield* SessionHost.join(CourseLogic, second, { ...wire, match, player: "0" })
+    const returned = yield* SessionHost.join(CupGame, second, { ...wire, match, player: "0" })
     // The seat was held, so the match is the same one and the peer resumes from where it had got to.
     assert.ok(returned.session.confirmed.tick >= before)
     yield* TestClock.adjust(102)
@@ -239,18 +239,17 @@ it.effect("rejoining during play holds the seat and resumes on the same match", 
 
 // A fixture with one confirmed event, so a policy that fails has exactly one tick to fail on.
 class Ping extends Message.make("Ping") {}
-const Beacon = Scene.simulation({ name: "Beacon", model: Schema.Struct({ pings: Schema.Int }), emits: [Ping] })
-const BeaconLogic = Beacon.logic({
-  init: () => ({ pings: 0 }),
-  step: $ => $.tick === 1 ? $.evolve({ pings: n => n + 1 }).emit(new Ping()) : $
-})
+class Beacon extends Node.Service<Beacon>()("Beacon", {
+  make: () => Effect.asVoid(Node.after("1 millis", Node.announce(new Ping())))
+}) {}
+const BeaconGame = Node.simulation(Beacon, { emits: [Ping] })
 
 it.effect("host policy failure closes the room, releases the roster and reaches the member's typed exit", () =>
   Effect.gen(function*() {
     const guests = yield* SessionAuth.guests()
     const a = yield* guests.issue("Alba"), b = yield* guests.issue("Bea")
-    const policy = Policy.onConfirmed(Beacon, Ping).make(() => Effect.fail("service down"))
-    const rooms = yield* Rooms.open(at => Session.online(BeaconLogic, at), {
+    const policy = Policy.onConfirmed(BeaconGame, Ping, () => Effect.fail("service down"))
+    const rooms = yield* Rooms.open(at => Session.online(BeaconGame, at), {
       teams: ["sun", "sea"], authenticate: guests.authenticate, server: { ...wire, policies: [policy] }
     })
     const owner = yield* rooms.create(a.credential)
@@ -288,7 +287,7 @@ it.effect("room administration and directory scope close all admissions and acti
 it.effect("idle reservations wake at their deadline and preempt a later invitation without polling", () =>
   Effect.gen(function*() {
     const guests = yield* SessionAuth.guests()
-    const rooms = yield* Rooms.open(at => Session.online(CourseLogic, at), {
+    const rooms = yield* Rooms.open(at => Session.online(CupGame, at), {
       teams: ["sun", "sea"], authenticate: guests.authenticate, graceMs: 75, inviteMs: 1000, server: { ...wire }
     })
     const owner = yield* rooms.create((yield* guests.issue("Owner")).credential)
@@ -306,7 +305,7 @@ it.effect("idle reservations wake at their deadline and preempt a later invitati
 it.effect("larger teams balance by roster order, protect reserved seats and transfer leadership", () =>
   Effect.gen(function*() {
     const guests = yield* SessionAuth.guests()
-    const rooms = yield* Rooms.open(at => Session.online(CourseLogic, at), {
+    const rooms = yield* Rooms.open(at => Session.online(CupGame, at), {
       teams: ["red", "red", "blue", "blue"], authenticate: guests.authenticate, server: { ...wire }
     })
     const enter = (name: string) => Effect.flatMap(guests.issue(name), t => rooms.matchmake(t.credential))
@@ -355,13 +354,13 @@ it.live("a room admits an authenticated guest to a kernel session and refuses a 
     assert.equal(identity.name, "Alba")
 
     const server = yield* SessionHost.host(
-      Session.online(RaceLogic, { room: "harbor", seats: 1, props: { laps: 1 } }),
+      Session.online(RaceGame, { room: "harbor", seats: 1, props: { laps: 1 } }),
       { match: "harbor", signature: "harbor/1" }
     )
     const [link, remote] = yield* Transport.pair()
     // The room decides who may play; the host only moves packets.
     yield* server.serve("0", remote)
-    const client = yield* SessionHost.join(RaceLogic, link, {
+    const client = yield* SessionHost.join(RaceGame, link, {
       match: "harbor", signature: "harbor/1", player: "0"
     })
     for (let at = 0; at < 6; at++) {
@@ -376,7 +375,7 @@ it.live("a room admits an authenticated guest to a kernel session and refuses a 
       yield* Effect.sleep("1 millis")
       yield* client.settle
     }
-    assert.deepEqual(client.session.confirmed, server.session.confirmed)
+    assert.equal(client.session.checkpoint(), server.session.checkpoint())
     assert.equal(client.session.confirmed.tick, 6)
 
     yield* guests.revoke(ticket.credential)

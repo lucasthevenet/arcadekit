@@ -1,6 +1,6 @@
 import { standalone } from "../shared/standalone.mjs"
 
-// The whole page is the local scene's view, so the file around it is a mount point and a stylesheet.
+// The whole page is one view, so the file around it is a mount point and a stylesheet.
 await standalone("turns", "Orchard Draft", `<div id="game"></div>`, `
 body{background:radial-gradient(#42816a 1px,transparent 1.5px) 0 0/18px 18px,#286654;color:#372a24;
 min-height:100svh;font:550 16px system-ui,sans-serif;display:grid;place-items:center}

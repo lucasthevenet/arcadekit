@@ -1,0 +1,117 @@
+---
+title: "A first node"
+topics: [core, browser]
+sidebar: { attrs: { data-interactive: "true", title: Includes an interactive example } }
+---
+
+import { Code } from "@astrojs/starlight/components"
+import rink from "../../../components/examples/rink.ts?raw"
+import NodeStep from "../../../components/examples/NodeStep.astro"
+
+A game advances one tick at a time. Choose **Right** and step once. At 60 ticks per second, a speed of 120 pixels per second moves the skater two pixels. Choose **Still** to advance the clock without moving.
+
+<NodeStep />
+
+<Code code={rink} lang="ts" title="rink.ts" />
+
+A **node** is one part of a game, with state of its own and things it does. The rink is a game with a single node.
+
+- `Input.actions` names the controls. They have no player yet, because two players can share a machine.
+- `make` runs once, when the node joins the game. It sets up the node.
+- `Node.state(160)` keeps a value. Read it with `x.get`, and change it with `x.set` or `x.update`.
+- `Node.process` runs an Effect on every tick. `Node.input` is what a player holds in that tick, and `Node.delta` is the length of a tick in seconds. An axis is a number from -1 to 1. A button is true while it is held.
+- What `make` returns is what everybody else can use. Here that is the position, and only to read it.
+- `Node.simulation` turns the node into a game and lists the controls it reads.
+
+## Read the Effect in it
+
+Arcadekit is written with [Effect](https://effect.website/). You need little of it to start. An **Effect** is a description of something to do, such as "read `x`". It does nothing until something runs it.
+
+`Effect.gen(function*() { ... })` puts several Effects in a row. Inside it, `yield*` does one of them and gives you its result. `Effect.fnUntraced(function*(props) { ... })` is the same for a function with arguments.
+
+If you forget a `yield*`, nothing happens. `x.set(3)` on a line of its own only describes the change.
+
+## Keep the rules repeatable
+
+A saved game, a replay and every machine in a match run the same rules, and all have to end up in the same place. So the same input must always give the same game.
+
+- Keep everything that changes in `Node.state`. A plain `let` is not saved.
+- Take chance from Effect's `Random` and time from `Node.delta` or `Node.after`. `Math.random` and `Date.now` differ between machines.
+- Load files and call servers outside of the rules. A tick cannot wait for them.
+
+State is plain data and frozen. Set a new value instead of changing the old one in place.
+
+## Step it by hand
+
+A **story** plays a game without a browser. `Story.simulate` is an Effect that opens one. After that, every call on the story is plain and synchronous. Time moves only when you call `tick`.
+
+```ts
+import { Effect } from "effect"
+import { Story } from "arcadekit/testing"
+import { Pad, RinkGame, you } from "./rink"
+
+const glide = Effect.gen(function*() {
+  const story = yield* Story.simulate(RinkGame, { roster: [you] })
+  story.hold(you, Pad.Steer, 1)
+  story.tick()
+  return story.read(rink => rink.x)
+})
+console.log(Effect.runSync(glide)) // 162
+```
+
+`story.read` is given what `make` returned.
+
+## Draw the rink
+
+A view says how one class of nodes looks. The rules never import it, so a test or a server does not load a renderer.
+
+```ts
+import { Fiber } from "effect"
+import { Browser, Canvas } from "arcadekit/browser"
+import { Rink } from "./rink"
+
+const RinkView = Canvas.node(Rink, { size: [320, 180] }, h =>
+  h.circle("skater", { x: h.lerp(rink => rink.x), y: 90, radius: 8, fill: "#137c72" }))
+
+export function mount(element: HTMLElement) {
+  const fiber = Effect.runFork(Effect.scoped(
+    Browser.run(Browser.game(RinkGame, RinkView), element, { actions: [Pad] })
+  ))
+  return () => Effect.runPromise(Fiber.interrupt(fiber))
+}
+```
+
+`h` draws. The first argument of a shape is a key that is unique in the view. `h.lerp` gives a number between the last two ticks, so movement looks smooth on a display that is faster than the game. The second argument of a view is the node, for everything that needs no smoothing.
+
+`Browser.game` makes a page that is one game. `Browser.run` runs it in an element. List the controls the page uses in `actions` so that it knows what to listen to. Interrupting the fiber stops the clock and releases the canvas and its listeners.
+
+### A view only reads
+
+A view runs once for each displayed frame, and once more in a frame that resizes a canvas which [fills its element](/guides/renderers/#fill-the-window). A 144 Hz display runs it more often than the game ticks, and a hidden page does not run it at all.
+
+So a view reads and returns, and it cannot change the game. What has to happen on each tick belongs in `Node.process`.
+
+## Put HTML around the canvas
+
+A node can have more than one view. `Browser.node` gives the same rink a view of HTML, and `h.viewport` puts the canvas inside it.
+
+```ts
+const RinkScreen = Browser.node(Rink, Effect.fnUntraced(function*(h, rink) {
+  return h.div(
+    h.viewport(RinkView, { label: "The rink. Steer with the arrow keys." }),
+    h.output(`${Math.round(yield* rink.x)} px`)
+  )
+}))
+
+export const page = Browser.game(RinkGame, RinkScreen)
+```
+
+Give each canvas a label. A screen reader finds nothing else in it.
+
+A view that reads something is an Effect, so write it as a generator and `yield*` what you read.
+
+## How time works
+
+`Browser.run` runs 60 ticks per second, whatever the display does. Pass `{ clock: Tick.fixed(30) }` to change that. After a slow frame it runs up to five ticks to catch up and drops the rest. A hidden page stops its clock.
+
+A game with a car, a turret and shells has a node for each of them. [Build bigger games with nodes](/guides/nodes/) shows how they fit together.

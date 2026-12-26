@@ -1,58 +1,99 @@
 ---
-title: "Schedule messages and use random numbers"
+title: "Timers and random numbers"
 topics: [core]
 ---
 
-A simulation reads no clock and calls no `Math.random`. It counts ticks and draws from a seeded stream, so every machine and every replay sees the same run.
+Every machine in a match and every replay has to see the same run. So a node takes time and chance from the match, not from the machine. Timers count ticks, and random numbers come from a seed.
 
-## Schedule a message
+## Do something later
 
-`$.after(key, ticks, message)` delivers a message to the same scene later. A garden that grows once a second for five seconds:
+This garden grows once a second until it is five high, and then blooms.
 
 ```ts
-import { Effect, Schema } from "effect"
-import { Message, Scene } from "arcadekit"
+import { Effect, Random } from "effect"
+import { Node } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
-class Grew extends Message.make("Grew") {}
-class Grow extends Message.make("Grow") {}
+class Garden extends Node.Service<Garden>()("Garden", {
+  make: Effect.fnUntraced(function*() {
+    const height = yield* Node.state(0), blooming = yield* Node.state(false)
+    const bloom = yield* Node.timer("2 seconds", blooming.set(true))
+    const season: Node.Timer = yield* Node.every("1 second", Effect.gen(function*() {
+      const grown = yield* Random.nextIntBetween(1, 3)
+      yield* height.update(height => height + grown)
+      if ((yield* height.get) < 5) return
+      yield* season.stop
+      yield* bloom.start()
+    }))
+    return { height: height.get, blooming: blooming.get, untilBloom: bloom.left }
+  })
+}) {}
 
-const Garden = Scene.simulation({
-  name: "Garden", model: Schema.Struct({ height: Schema.Int }), accepts: [Grow], emits: [Grew]
+const summer = Effect.gen(function*() {
+  const story = yield* Story.simulate(Node.simulation(Garden), { seed: 7 })
+  story.tick(8 * 60)
+  return story.read(garden => Effect.all([garden.height, garden.blooming]))
 })
-const GardenLogic = Garden.logic({
-  init: $ => {
-    $.after("season", 60, new Grow())
-    return { height: 0 }
-  },
-  on: {
-    Grow: $ => {
-      const height = $.model.height + 1 + Math.floor($.random() * 2)
-      const grown = $.set({ height }).emit(new Grew())
-      return height < 5 ? grown.after("season", 60, new Grow()) : grown
-    }
-  }
-})
-
-const season = Effect.gen(function*() {
-  const story = yield* Story.simulate(GardenLogic, { seed: 7 })
-  story.tick(60)
-  return story.model(Garden)!.height
-})
-console.log(Effect.runSync(season) > 0) // true
+console.log(Effect.runSync(summer)) // [6, true]
 ```
 
-- A delay is a whole number of ticks, at least one. Ticks run 60 times a second unless the host sets another `clock`. `$.dt` is the length of one tick in seconds.
-- The key names one pending timer. Scheduling the same key again replaces it, and `$.cancel(key)` removes it.
-- Outside `init`, `after` and `cancel` are part of the transition like `set`, so return the result. To repeat, let the handler schedule the next one.
-- Due timers run at the start of a tick, before input, in the order of their keys.
-- Timers belong to the scene. They end when it unmounts, stop while its session is frozen or [paused](/guides/multiplayer/#pause-a-match-together) and are saved in its [checkpoint](/guides/save/).
-- `$.tick` is the session's tick, not the scene's age. A scene that needs its own time counts `ticks` in its model.
+| Declare in `make` | What it does |
+| --- | --- |
+| `Node.after("3 seconds", effect)` | Runs once, that long after the node joined |
+| `Node.every("1 second", effect)` | Runs again and again, that long apart. The first time is one such stretch after the node joined |
+| `Node.timer("250 millis", effect)` | Waits until it is started. Leave the effect out for a timer you only ask how much is left |
+| `Node.process(effect)` | Runs on every tick |
+
+The first three return a timer.
+
+- `timer.start()` starts it, or starts it over. `timer.start("5 seconds")` takes another time.
+- `timer.stop` stops it.
+- `timer.left` is the time that is left in seconds, and zero when it is stopped. A weapon that loads is a timer: it may fire while `left` is zero.
+
+A timer that stops itself, like `season`, needs its type written out as `Node.Timer`. TypeScript cannot work out a type that depends on itself.
+
+A time is rounded to whole ticks, and it is at least one tick. It counts from the tick after the one that started the timer. The game runs 60 ticks per second unless the page sets another `clock`. Timers run before `Node.process` in a tick.
+
+A timer belongs to its node and ends with it. It stands still while the match is [paused](/guides/page/#pause-a-match), and a [checkpoint](/guides/save/) keeps it.
+
+For something that changes all the time, such as a position, use `Node.process` and multiply a speed per second by `Node.delta`. The game then plays at the same speed with any `clock`.
+
+`yield* Node.tick` is the number of this tick, and the first one is 1. Use it to remember when something happened, or to do something on every third tick. A page counts its own ticks.
+
+`Clock` of Effect gives the time of the match too. `yield* Clock.currentTimeMillis` is the number of milliseconds the match has run. `Effect.sleep` does not work in a node of a game, because a tick has to end.
 
 ## Draw random numbers
 
-`$.random()` returns a number from zero up to one. Each scene has a stream of its own, derived from the session's seed and the scene's place in the tree. A draw in one scene never changes the numbers another scene gets, so put a rule that needs independent luck in a child scene. A cosmetic scene can draw as often as it likes without moving the enemies.
+Use `Random` of Effect. Every draw is part of the match, so a replay rolls the same dice.
 
-The seed is an option of the session, as in `Session.local(GardenLogic, { seed: 7 })`. A checkpoint keeps the position of every stream.
+| Write | Get |
+| --- | --- |
+| `yield* Random.next` | A number from 0 up to 1 |
+| `yield* Random.nextBetween(2, 5)` | A number from 2 up to 5 |
+| `yield* Random.nextIntBetween(1, 7)` | A whole number from 1 to 6 |
+| `yield* Random.nextBoolean` | `true` or `false` |
+| `yield* Random.choice(["fox", "hare"])` | One of a list |
+| `yield* Random.shuffle(deck)` | The list in another order |
 
-[Entity systems](/guides/ecs/) draw from the same stream with `random()`. They can also call `random.for("sparks")` for a stream derived from the seed, the scene, the tick and that name. It starts fresh on every tick.
+The seed is an option of the match, as in `Session.local(Game, { seed: 7 })`. The same seed and the same input give the same game. Without one the seed is 1, so give every match its own if it should not repeat the last one.
+
+All nodes of a match draw from one row of numbers. One more draw somewhere changes every number after it. Nothing is wrong with that, but a test that expects certain numbers has to be adjusted when you add a draw.
+
+[Entity systems](/guides/ecs/) draw from the same numbers with `random()`. They can also call `random.for("sparks")`, which gives numbers that depend only on the seed, the node of the world, the tick and that name. It starts over on every tick and changes nobody else's numbers.
+
+A view cannot draw from the match. Sparks and leaves that only decorate the picture belong to [particles](/guides/particles/), which have a seed of their own.
+
+On a page, `Random` and `Clock` are those of the machine. That is the place to choose a new seed.
+
+```ts
+import { Session } from "arcadekit"
+
+const GardenGame = Node.simulation(Garden)
+
+export class Visit extends Node.Service<Visit>()("Visit", {
+  make: Effect.fnUntraced(function*() {
+    const seed = yield* Random.nextIntBetween(1, 1_000_000)
+    return { match: yield* Session.add("Match", Session.local(GardenGame, { seed })) }
+  })
+}) {}
+```

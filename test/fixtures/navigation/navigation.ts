@@ -1,5 +1,5 @@
-import { Schema } from "effect"
-import { Input, Message, Scene, Session } from "arcadekit"
+import { Effect, Schema } from "effect"
+import { Input, Node, Session } from "arcadekit"
 import { Vec2 } from "arcadekit/math"
 import { Nav, Steering } from "arcadekit/navigation"
 
@@ -23,17 +23,10 @@ const cell = (v: Vec2.Vec2) => Vec2.make(Math.round(v.x), Math.round(v.y))
 const same = (a: Vec2.Vec2, b: Vec2.Vec2) => a.x === b.x && a.y === b.y
 const budget = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8 }))
 const tool = Schema.Literals(["buoy", "flag"])
-const model = Schema.Struct({
-  map: Nav.gridSchema, route: Nav.searchSchema, position: Vec2.schema, goal: Vec2.schema,
-  next: Schema.Int, sailing: Schema.Boolean, budget, heading: Schema.Finite,
-  /** The cell the next edit lands on: the arrow keys walk it and a tap moves it. */
-  cursor: Vec2.schema, tool
-})
-export type Model = typeof model.Type
 export type Tool = typeof tool.Type
 
 /**
- * The pilot's controls, declared beside the scene that reads them.
+ * The pilot's controls, declared beside the game that reads them.
  *
  * The chart is a canvas inside the page, so the pointer reads that surface instead of the whole mounted element: a
  * click on the buttons around it is not a click on the water.
@@ -53,97 +46,113 @@ export const Controls = Input.actions("Pilot", {
   Down: Input.button([Input.key("ArrowDown")], { repeat: true })
 })
 
-class Edited extends Message.make("Edited", { x: Schema.Int, y: Schema.Int, tool }) {}
-class Toggled extends Message.make("Toggled") {}
-class Cleared extends Message.make("Cleared") {}
-class BudgetChanged extends Message.make("BudgetChanged", { budget }) {}
-
-export const arrived = (m: Model) => same(m.position, m.goal)
-
-function depart(map: Nav.Grid, goal: Vec2.Vec2, budget: number, sailing: boolean, pilot?: Model): Model {
-  return {
-    map, route: Nav.start(map, port, goal), position: port, goal, next: 0, heading: 0, sailing, budget,
-    cursor: pilot?.cursor ?? port, tool: pilot?.tool ?? "buoy"
-  }
-}
-const initial = () => depart(chart, destination, 2, false)
-
 /** Where a point of the chart surface, from -1 to 1 on each axis, falls on the grid. */
 const under = (x: number, y: number) => Vec2.make(
   Math.min(chart.width - 1, Math.floor((x + 1) / 2 * chart.width)),
   Math.min(chart.height - 1, Math.floor((y + 1) / 2 * chart.height))
 )
 
-/** What dropping a buoy or moving the flag changes, or `undefined` when the cell refuses the edit. */
-function edited(m: Model, point: Vec2.Vec2, tool: Tool) {
-  if (!Nav.walkable(chart, point) || same(point, port) || same(point, cell(m.position))) return undefined
-  if (tool === "buoy" ? same(point, m.goal) : !Nav.walkable(m.map, point)) return undefined
-  const goal = tool === "flag" ? point : m.goal
-  const map = tool === "flag" ? m.map : Nav.update(m.map, [
-    { x: point.x, y: point.y, cost: m.map.rows[point.y]![point.x] ? 0 : chart.rows[point.y]![point.x]! }
-  ])
-  return { map, goal, route: Nav.start(map, cell(m.position), goal), next: 0 }
-}
+/** What the boat asks of the waters it is in. */
+export class Waters extends Node.Contract<Waters, {
+  readonly map: Effect.Effect<Nav.Grid>
+  /** How many cells a tick the search for a route may look at. */
+  readonly budget: Effect.Effect<number>
+}>()("Waters") {}
 
-/** Setting sail, pausing, or leaving the port again once the boat has arrived. `undefined` while no route exists. */
-const underway = (m: Model): Model | undefined =>
-  m.route._tag === "Unreachable" ? undefined
-    : arrived(m) ? depart(m.map, m.goal, m.budget, true, m) : { ...m, sailing: !m.sailing }
+/** The boat plots its own route, a few cells a tick, and sails along it. */
+export class Boat extends Node.Service<Boat>()("Boat", {
+  make: Effect.fnUntraced(function*() {
+    const position = yield* Node.state(port)
+    const heading = yield* Node.state(0)
+    const sailing = yield* Node.state(false)
+    const route = yield* Node.state<Nav.Search>(Nav.start(chart, port, destination), { schema: Nav.searchSchema })
+    const next = yield* Node.state(0)
+    const plot = (map: Nav.Grid, goal: Vec2.Vec2) => Effect.flatMap(position.get, from =>
+      Effect.andThen(route.set(Nav.start(map, cell(from), goal)), next.set(0)))
 
-/** The cursor moved by one cell, kept inside the chart. */
-const walk = (m: Model, dx: number, dy: number) => Vec2.make(
-  Math.max(0, Math.min(chart.width - 1, m.cursor.x + dx)),
-  Math.max(0, Math.min(chart.height - 1, m.cursor.y + dy))
-)
+    yield* Node.process(Effect.gen(function*() {
+      const waters = yield* Waters
+      yield* route.set(Nav.advance(yield* route.get, yield* waters.budget))
+      const found = yield* route.get
+      if (found._tag !== "Found" || !(yield* sailing.get)) return
+      const from = yield* position.get, passed = yield* next.get
+      const at = passed === 0 && same(from, found.path[0]) && found.path.length > 1 ? 1 : passed
+      const target = found.path[at]!, map = yield* waters.map
+      const move = Steering.follow(from, found.path, at, 4 * (yield* Node.delta) / map.rows[target.y]![target.x]!)
+      yield* heading.set(Vec2.angle(Vec2.subtract(move.position, from)))
+      yield* position.set(move.position)
+      yield* next.set(move.next)
+      yield* sailing.set(!move.arrived)
+    }))
+    return {
+      position: position.get, heading: heading.get, sailing: sailing.get, route: route.get, next: next.get, plot,
+      toggle: sailing.update(on => !on),
+      /** Start again from the port. */
+      depart: (map: Nav.Grid, goal: Vec2.Vec2, under: boolean) =>
+        Effect.andThen(Effect.all([position.set(port), heading.set(0), sailing.set(under)]), plot(map, goal))
+    }
+  })
+}) {}
 
-export const Harbor = Scene.simulation({
-  name: "HarborPilot", model, input: Controls,
-  emits: [Edited, Toggled, Cleared, BudgetChanged]
+export const Harbor = Node.implement(Waters, {
+  make: Effect.fnUntraced(function*() {
+    const map = yield* Node.state<Nav.Grid>(chart, { schema: Nav.gridSchema })
+    const goal = yield* Node.state(destination)
+    const budget = yield* Node.state(2)
+    // The cell the next edit lands on: the arrow keys walk it and a tap moves it.
+    const cursor = yield* Node.state(port)
+    const tool = yield* Node.state<Tool>("buoy")
+    const boat = yield* Boat.add("Boat")
+    const arrived = Effect.zipWith(boat.position, goal.get, same)
+
+    /** Drop a buoy, take one away or move the flag. Some cells refuse the edit. */
+    const edit = Effect.fnUntraced(function*(point: Vec2.Vec2) {
+      const now = yield* map.get, flag = yield* goal.get
+      if (!Nav.walkable(chart, point) || same(point, port) || same(point, cell(yield* boat.position))) return
+      if ((yield* tool.get) === "flag") {
+        if (!Nav.walkable(now, point)) return
+        yield* goal.set(point)
+      } else {
+        if (same(point, flag)) return
+        const cost = now.rows[point.y]![point.x] ? 0 : chart.rows[point.y]![point.x]!
+        yield* map.set(Nav.update(now, [{ x: point.x, y: point.y, cost }]))
+      }
+      yield* boat.plot(yield* map.get, yield* goal.get)
+    })
+    /** Move the cursor by one cell, inside the chart. */
+    const walk = (dx: number, dy: number) => cursor.update(({ x, y }) => Vec2.make(
+      Math.max(0, Math.min(chart.width - 1, x + dx)), Math.max(0, Math.min(chart.height - 1, y + dy))
+    ))
+
+    // A tap on the chart leaves the cursor there for the keys to carry on from.
+    yield* Node.connect(Node.pressed(Controls.Tap), Effect.fnUntraced(function*({ player }) {
+      const { X, Y } = yield* Node.input(Controls, player), point = under(X, Y)
+      yield* cursor.set(point)
+      yield* edit(point)
+    }))
+    yield* Node.connect(Node.pressed(Controls.Place), () => Effect.flatMap(cursor.get, edit))
+    yield* Node.connect(Node.pressed(Controls.Pick), ({ data }) => tool.set(data.tool))
+    yield* Node.connect(Node.pressed(Controls.Sail), Effect.fnUntraced(function*() {
+      if ((yield* boat.route)._tag === "Unreachable") return
+      if (yield* arrived) yield* boat.depart(yield* map.get, yield* goal.get, true)
+      else yield* boat.toggle
+    }))
+    yield* Node.connect(Node.pressed(Controls.Budget), ({ data }) => budget.set(data.budget))
+    yield* Node.connect(Node.pressed(Controls.Clear), () => Effect.andThen(
+      Effect.all([map.set(chart), goal.set(destination), budget.set(2), cursor.set(port), tool.set("buoy")]),
+      boat.depart(chart, destination, false)
+    ))
+    yield* Node.connect(Node.pressed(Controls.Left), () => walk(-1, 0))
+    yield* Node.connect(Node.pressed(Controls.Right), () => walk(1, 0))
+    yield* Node.connect(Node.pressed(Controls.Up), () => walk(0, -1))
+    yield* Node.connect(Node.pressed(Controls.Down), () => walk(0, 1))
+    return { boat, arrived, map: map.get, goal: goal.get, budget: budget.get, cursor: cursor.get, tool: tool.get }
+  })
 })
 
-export const HarborLogic = Harbor.logic({
-  init: initial,
-  on: {
-    // A tap on the chart edits the cell under the pointer and leaves the cursor there for the keys to carry on from.
-    Tap($) {
-      const { tool } = $.model
-      const point = under($.input.X, $.input.Y)
-      const change = edited($.model, point, tool)
-      return change === undefined ? $.evolve({ cursor: point })
-        : $.evolve({ ...change, cursor: point }).emit(new Edited({ x: point.x, y: point.y, tool }))
-    },
-    Place($) {
-      const { cursor, tool } = $.model
-      const change = edited($.model, cursor, tool)
-      return change === undefined ? $ : $.evolve(change).emit(new Edited({ x: cursor.x, y: cursor.y, tool }))
-    },
-    Pick: ($, { tool }) => $.evolve({ tool }),
-    Sail($) {
-      const next = underway($.model)
-      return next === undefined ? $ : $.set(next).emit(new Toggled())
-    },
-    Budget: ($, { budget }) => $.evolve({ budget }).emit(new BudgetChanged({ budget })),
-    Clear: $ => $.set(initial()).emit(new Cleared()),
-    Left: $ => $.evolve({ cursor: walk($.model, -1, 0) }),
-    Right: $ => $.evolve({ cursor: walk($.model, 1, 0) }),
-    Up: $ => $.evolve({ cursor: walk($.model, 0, -1) }),
-    Down: $ => $.evolve({ cursor: walk($.model, 0, 1) })
-  },
-  step({ model: m, dt }) {
-    const route = Nav.advance(m.route, m.budget)
-    if (route._tag !== "Found" || !m.sailing) return route === m.route ? m : { ...m, route }
-    const next = m.next === 0 && same(m.position, route.path[0]) && route.path.length > 1 ? 1 : m.next
-    const target = route.path[next]!
-    const distance = 4 * dt / m.map.rows[target.y]![target.x]!
-    const move = Steering.follow(m.position, route.path, next, distance)
-    const heading = Vec2.angle(Vec2.subtract(move.position, m.position))
-    return { ...m, route, position: move.position, heading, next: move.next, sailing: !move.arrived }
-  }
-})
+export const HarborGame = Node.simulation(Harbor, { input: [Controls] })
 
-/**
- * This machine's root. A screen mounts a local scene and opens the simulation beneath it, so the page is one tree:
- * the chart session, the canvas that draws it and the controls around it.
- */
-export const Pilot = Scene.local({ name: "Pilot" })
-export const PilotLogic = Pilot.logic({ children: () => ({ chart: Session.local(HarborLogic) }) })
+/** This machine's page. It holds the chart session. */
+export class Pilot extends Node.Service<Pilot>()("Pilot", {
+  make: () => Effect.map(Session.add("Chart", Session.local(HarborGame)), match => ({ match }))
+}) {}

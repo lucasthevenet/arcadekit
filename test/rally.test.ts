@@ -1,23 +1,24 @@
 /**
- * Slipstream on the scene tree: the practice match that stays up while the queue searches, the online match it hands
+ * The page of Slipstream: the practice match that stays up while the queue searches, the online match it hands
  * over to, and what cancel, leave and a lost link each release.
  */
-import { Deferred, Effect, Layer, Stream } from "effect"
+import { Deferred, Effect, Layer, Option, Stream } from "effect"
 import { expect, it } from "vitest"
 import { Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import {
-  ArenaLogic, Found, Lounge, Matchmaking, Pad, Parted, Party, Rally
-} from "./fixtures/rally/rally.ts"
+import { ArenaGame, Matchmaking, type News, Pad, Party, Rally } from "./fixtures/rally/rally.ts"
 import { WebRally } from "./fixtures/rally/rally-track.ts"
+
+/** The page of the game, running without a display. */
+type Page = Story.Local<typeof Rally.Service>
 
 const signature = "slipstream/1"
 
 /**
  * A queue that answers only when the case says so, and a room on an in-process pair. The search holds its
- * reservation, so cancelling the feed is what gives the room back; the match ends when the tree lets go of the link.
+ * reservation, so canceling it is what gives the room back; the match ends when the page lets go of the link.
  */
 function queueing() {
   const counts = { searches: 0, released: 0, parties: 0 }
@@ -29,6 +30,8 @@ function queueing() {
   let asked: Deferred.Deferred<{ readonly bad: boolean }> | undefined
   let served: SessionHost.Host | undefined
   let theirs: Transport.Connection | undefined
+  /** A refused room is reported once the case has looked at the link, because the page lets go of the race then. */
+  const refused = Deferred.makeUnsafe<void>()
   let sequence = 0
 
   const layers = Layer.mergeAll(
@@ -56,7 +59,7 @@ function queueing() {
             yield* Effect.orDie(other.send("not a start packet"))
           } else {
             const host = yield* SessionHost.host(
-              Session.online(ArenaLogic, { props: { map: "circuit" }, room, seats: 2 }),
+              Session.online(ArenaGame, { props: { map: "circuit" }, room, seats: 2 }),
               { match: room, signature, maxPlayers: 2, confirmationDelay: 2 }
             )
             const seat = yield* Effect.orDie(host.admit())
@@ -65,8 +68,12 @@ function queueing() {
             served = host
           }
           // The search is also how the page hears that its match is over, and whether there was one.
-          return Stream.make(new Found({ room })).pipe(
-            Stream.concat(Stream.fromEffect(Effect.as(Deferred.await(over), new Parted({ played: !bad }))))
+          return Stream.make<News[]>({ _tag: "Found", room }).pipe(
+            Stream.concat(Stream.fromEffect(Effect.gen(function*() {
+              yield* Deferred.await(over)
+              if (bad) yield* Deferred.await(refused)
+              return { _tag: "Parted", played: !bad } as const
+            })))
           )
         }))
     }),
@@ -87,9 +94,11 @@ function queueing() {
     released: () => counts.released,
     parties: () => counts.parties,
     host: () => served,
-    /** Hand the waiting search a room. `bad` answers the tree's join with nonsense instead of a start packet. */
+    /** Hand the waiting search a room. `bad` answers the page's join with nonsense instead of a start packet. */
     offer: (bad = false) =>
       Effect.suspend(() => asked === undefined ? Effect.void : Effect.asVoid(Deferred.succeed(asked, { bad }))),
+    /** Say that the room refused the page. */
+    refuse: Effect.asVoid(Deferred.succeed(refused, undefined)),
     /** Break the link from the room's side, the way a socket drops. */
     cut: Effect.suspend(() => theirs === undefined ? Effect.void : theirs.close)
   }
@@ -98,7 +107,7 @@ function queueing() {
 type Queue = ReturnType<typeof queueing>
 
 /** One tick of the page and one of the room it is talking to. */
-const beat = (story: Story.Local, queue: Queue) =>
+const beat = (story: Page, queue: Queue) =>
   Effect.gen(function*() {
     yield* story.tick()
     const host = queue.host()
@@ -107,19 +116,19 @@ const beat = (story: Story.Local, queue: Queue) =>
   })
 
 /** Beat until the condition holds. The room answers off the clock, so nothing here sleeps a set time and asserts. */
-const until = (story: Story.Local, queue: Queue, holds: () => boolean) =>
+const until = (story: Page, queue: Queue, holds: () => boolean) =>
   Effect.gen(function*() {
     for (let at = 0; at < 300 && !holds(); at++) yield* beat(story, queue)
     expect(holds()).toBe(true)
   })
 
 /** Beat a set number of times, for the rules that are about what has not changed. */
-const settle = Effect.fnUntraced(function*(story: Story.Local, queue: Queue, times: number) {
+const settle = Effect.fnUntraced(function*(story: Page, queue: Queue, times: number) {
   for (let at = 0; at < times; at++) yield* beat(story, queue)
 })
 
 /** Beat until what the page reads passes, and answer with what it read. */
-const awaits = <A>(story: Story.Local, queue: Queue, read: Effect.Effect<A>, done: (seen: A) => boolean) =>
+const awaits = <A>(story: Page, queue: Queue, read: Effect.Effect<A>, done: (seen: A) => boolean) =>
   Effect.gen(function*() {
     let seen = yield* read
     for (let at = 0; at < 300 && !done(seen); at++) {
@@ -129,39 +138,49 @@ const awaits = <A>(story: Story.Local, queue: Queue, read: Effect.Effect<A>, don
     return seen
   })
 
+/** One of the two matches the page holds, practice or race. */
+const matchOf = (rally: typeof Rally.Service, slot: "practice" | "race") =>
+  Effect.map(slot === "practice" ? rally.practice : rally.race, held => held?.match)
+
+const status = (story: Page, slot: "practice" | "race") =>
+  story.read(Effect.fnUntraced(function*(rally) {
+    const match = yield* matchOf(rally, slot)
+    return match && (yield* match.link).status
+  }))
+
 /** Beat until the race's link reads one of these statuses, and answer with what it read. */
-const reaches = (story: Story.Local, queue: Queue, wanted: ReadonlySet<string>) =>
+const reaches = (story: Page, queue: Queue, wanted: ReadonlySet<string>) =>
   awaits(story, queue, status(story, "race"), seen => seen !== undefined && wanted.has(seen))
 
-/** Beat until the page is back in practice with no room of its own. */
-const alone = (story: Story.Local, queue: Queue) =>
-  awaits(story, queue, Effect.map(story.model(Rally), model => model?.room), room => room === null)
+/** What the page says of itself: the room of its match, whether it searches, and the matches it came back from. */
+const state = (story: Page) =>
+  story.read(rally => Effect.all({
+    room: Effect.map(rally.race, race => race?.room ?? null), searching: rally.searching, runs: rally.runs
+  }))
 
-const play = Effect.fnUntraced(function*(story: Story.Local, queue: Queue) {
-  yield* story.click(Rally, Lounge.Play({ playlist: "race" }))
+/** Beat until the page is back in practice with no room of its own. */
+const alone = (story: Page, queue: Queue) =>
+  awaits(story, queue, Effect.map(state(story), ({ room }) => room), room => room === null)
+
+const play = Effect.fnUntraced(function*(story: Page, queue: Queue) {
+  yield* story.click(Rally, rally => rally.play)
   yield* until(story, queue, () => queue.searches() > 0)
 })
 
-/** What the page sees of one of its two sessions, practice or race. */
-const seen = (story: Story.Local, slot: "practice" | "race") =>
-  Effect.map(story.view(Rally), view => view?.children.get(slot)?.[0])
-
-const status = (story: Story.Local, slot: "practice" | "race") =>
-  Effect.map(story.view(Rally), view => view?.links.get(slot)?.status)
-
-/** A session child hands its models back untyped, so the case names the one field it reads. */
-const boostsOf = (lane: unknown): number | undefined =>
-  typeof lane === "object" && lane !== null && "boosts" in lane && typeof lane.boosts === "number"
-    ? lane.boosts
-    : undefined
+/** The track of a match and the racers on it, or nothing before the link is live. */
+const seen = (story: Page, slot: "practice" | "race") =>
+  story.read(Effect.fnUntraced(function*(rally) {
+    const match = yield* matchOf(rally, slot)
+    if (!match) return undefined
+    const [me] = yield* match.seats
+    const track = yield* match.predicted(({ map, lanes }) => Effect.map(lanes, lanes => ({ map, lanes })))
+    return Option.getOrUndefined(Option.map(track, track => ({
+      ...track, boosts: track.lanes.find(({ player }) => player === me?.player)?.boosts
+    })))
+  }))
 
 /** The boosts of the one racer the page drives in that session. */
-const boosts = Effect.fnUntraced(function*(story: Story.Local, slot: "practice" | "race") {
-  const view = yield* seen(story, slot)
-  const mine = view?.seats[0]?.player
-  if (view === undefined || mine === undefined) return undefined
-  return boostsOf(view.all("Racer").get(mine))
-})
+const boosts = (story: Page, slot: "practice" | "race") => Effect.map(seen(story, slot), track => track?.boosts)
 
 it("keeps practice playable through a search, and a cancel hands the reservation back", () => {
   const queue = queueing()
@@ -178,9 +197,9 @@ it("keeps practice playable through a search, and a cancel hands the reservation
     expect(yield* boosts(story, "practice")).toBe(1)
     expect(yield* status(story, "race")).toBeUndefined()
 
-    yield* story.click(Rally, Lounge.CancelSearch)
+    yield* story.click(Rally, rally => rally.cancel)
     yield* until(story, queue, () => queue.released() === 1)
-    expect(yield* story.model(Rally)).toEqual({ room: null, searching: false, runs: 0 })
+    expect(yield* state(story)).toEqual({ room: null, searching: false, runs: 0 })
     // The same practice is still there, with the boost it was given.
     expect(yield* boosts(story, "practice")).toBe(1)
     expect(queue.searches()).toBe(1)
@@ -200,11 +219,12 @@ it("plays the match once its link is live and brings a fresh practice back when 
     yield* until(story, queue, () => true)
 
     expect(yield* reaches(story, queue, new Set(["live"]))).toBe("live")
-    const race = yield* seen(story, "race")
-    expect((yield* story.model(Rally))?.room).toBe("race-1")
+    // A racer joins in the first tick that its member plays.
+    const race = yield* awaits(story, queue, seen(story, "race"), track => track?.lanes.length === 2)
+    expect((yield* state(story)).room).toBe("race-1")
     // The match is the circuit, with two members on it; practice holds its last frame beside it.
-    expect(race?.props).toEqual({ map: "circuit" })
-    expect(race?.all("Racer").size).toBe(2)
+    expect(race?.map).toBe("circuit")
+    expect(race?.lanes.length).toBe(2)
     const held = yield* boosts(story, "practice")
     expect(held).toBe(1)
 
@@ -218,7 +238,7 @@ it("plays the match once its link is live and brings a fresh practice back when 
     yield* alone(story, queue)
     yield* settle(story, queue, 2)
     // A lost link ends the match, and the practice that comes back has started over.
-    expect(yield* story.model(Rally)).toEqual({ room: null, searching: false, runs: 1 })
+    expect(yield* state(story)).toEqual({ room: null, searching: false, runs: 1 })
     expect(yield* status(story, "race")).toBeUndefined()
     expect(yield* boosts(story, "practice")).toBe(0)
     expect(queue.parties()).toBe(1)
@@ -231,13 +251,13 @@ it("stays in practice when a room arrives after the search was called off", () =
     const story = yield* Story.run(WebRally, { actions: [Pad], seats: 1 })
     yield* beat(story, queue)
     yield* play(story, queue)
-    yield* story.click(Rally, Lounge.CancelSearch)
+    yield* story.click(Rally, rally => rally.cancel)
     yield* until(story, queue, () => queue.released() === 1)
 
     // A room that arrives once the page has stopped searching is nobody's, so the page does not take it.
-    yield* story.send(Rally, new Found({ room: "race-late" }))
+    yield* queue.offer()
     yield* settle(story, queue, 4)
-    expect((yield* story.model(Rally))?.room).toBeNull()
+    expect((yield* state(story)).room).toBeNull()
     expect(yield* status(story, "race")).toBeUndefined()
     expect(yield* status(story, "practice")).toBe("live")
   })).pipe(Effect.provide(queue.layers)))
@@ -257,13 +277,14 @@ it("keeps practice when the room refuses the page, and reports the break on the 
     // The page takes the room, the room answers with nonsense, and the link says so rather than throwing.
     const broken = yield* reaches(story, queue, new Set(["lost", "rejected", "desynced"]))
     expect(broken).toBe("lost")
-    expect((yield* seen(story, "race"))).toBeUndefined()
+    expect(yield* seen(story, "race")).toBeUndefined()
+    yield* queue.refuse
 
     yield* alone(story, queue)
     expect(queue.released()).toBe(1)
     expect(yield* status(story, "practice")).toBe("live")
     // A room the page never reached was no match, so it is the same practice, with the boost it had.
-    expect(yield* story.model(Rally)).toEqual({ room: null, searching: false, runs: 0 })
+    expect(yield* state(story)).toEqual({ room: null, searching: false, runs: 0 })
     expect(yield* boosts(story, "practice")).toBe(1)
     yield* story.press(0, Pad.Boost)
     yield* settle(story, queue, 3)
@@ -284,12 +305,12 @@ it("gives the room and the party back when the page leaves and then goes away", 
       expect(yield* reaches(story, queue, new Set(["live"]))).toBe("live")
 
       // Leaving is the page's own doing: it starts a practice over and keeps the party it came in with.
-      yield* story.click(Rally, Lounge.Leave)
+      yield* story.click(Rally, rally => rally.leave)
       yield* alone(story, queue)
       yield* until(story, queue, () => queue.released() === 1)
       // The search also says that the match is over, but the page has left it, and one practice is all it starts.
       yield* settle(story, queue, 3)
-      expect(yield* story.model(Rally)).toEqual({ room: null, searching: false, runs: 1 })
+      expect(yield* state(story)).toEqual({ room: null, searching: false, runs: 1 })
       expect(yield* status(story, "practice")).toBe("live")
       expect(queue.parties()).toBe(1)
     }).pipe(Effect.provide(queue.layers)))

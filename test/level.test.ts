@@ -2,14 +2,14 @@ import { strict as assert } from "node:assert"
 import { readFileSync } from "node:fs"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Input, Player, Scene, Session } from "arcadekit"
+import { Input, Node, Player, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Level, Partition, Region } from "arcadekit/level"
 import { Bounds2, Bounds3, Mat4, Vec2, Vec3 } from "arcadekit/math"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
-import { Alpine, AlpineLogic, Controls, Freight, length, request, Stops } from "./fixtures/level/level.ts"
+import { AlpineGame, Controls, Freight, length, Stops } from "./fixtures/level/level.ts"
 
 const things = Level.define({ Gem: Schema.Struct({ points: Schema.FiniteFromString }), Start: Schema.Struct({}) })
 const markers = [
@@ -128,30 +128,37 @@ it.effect("spawn bindings survive ECS restore and unloading never removes a recy
   const points = Component.value("Points", Schema.Int)
   const gem = Prefab.make("Gem", { points })
   const query = Query.make({ read: { points } })
-  const Vault = Scene.simulation({
-    name: "Vault", world: World.define({ components: [points] }),
-    props: things.schema, model: Schema.Struct({ links: Level.linksSchema })
-  })
-  const VaultLogic = Vault.logic({
-    init: ({ world, props }) => ({
-      links: Level.spawn(props, { Gem: s => world.spawn(gem, s.props), Start: () => undefined })
-    }),
-    step($) {
-      const links = $.model.links
-      if ($.tick === 1 || $.tick === 3) return $.write(world => void Level.despawn(world, links))
-      if ($.tick === 2) return $.write(world => void world.spawn(gem, { points: 100 }))
-      return $
-    }
-  })
-  const first = yield* Story.simulate(VaultLogic, { props: plan })
-  assert.equal(first.world(Vault)!.rows(query)[0]!.points, 7)
-  const links = first.model(Vault)!.links
-  const story = yield* Story.simulate(VaultLogic, { props: plan })
+  const Shelf = World.define({ components: [points] })
+  class Vault extends Node.Service<Vault>()("Vault", {
+    props: things.schema,
+    make: Effect.fnUntraced(function*(room: typeof things.schema.Type) {
+      let links: Level.Links = []
+      const shelf = yield* World.add("Shelf", Shelf, world => {
+        links = Level.spawn(room, { Gem: s => world.spawn(gem, s.props), Start: () => undefined })
+      })
+      const placed = yield* Node.state(links)
+      const ticks = yield* Node.state(0)
+      yield* Node.process(Effect.gen(function*() {
+        yield* ticks.update(n => n + 1)
+        const tick = yield* ticks.get, links = yield* placed.get
+        yield* shelf.change(world => {
+          if (tick === 1 || tick === 3) Level.despawn(world, links)
+          if (tick === 2) world.spawn(gem, { points: 100 })
+        })
+      }))
+      return { shelf: shelf.view, links: placed.get }
+    })
+  }) {}
+  const Game = Node.simulation(Vault)
+  const first = yield* Story.simulate(Game, { props: plan })
+  assert.equal(first.read(vault => vault.shelf).rows(query)[0]!.points, 7)
+  const links = first.read(vault => vault.links)
+  const story = yield* Story.simulate(Game, { props: plan })
   story.restore(first.checkpoint())
   story.tick()
-  assert.equal(story.world(Vault)!.size, 0)
+  assert.equal(story.read(vault => vault.shelf).size, 0)
   story.tick(2)
-  const second = story.world(Vault)!.rows(query)[0]!
+  const second = story.read(vault => vault.shelf).rows(query)[0]!
   assert.equal(second.points, 100)
   assert.equal(second.entity.index, links[0]!.entity.index)
   assert.notEqual(second.entity.generation, links[0]!.entity.generation)
@@ -168,22 +175,22 @@ it.effect("Alpine Post waits at inactive boundaries, ignores stale loads and cle
   const ready = (id: string) => Freight.Ready({ chunks: [section(id)] })
   const { East: east, West: west } = Controls
   const driver = Player.Id.make("0")
-  const story = yield* Story.simulate(AlpineLogic, { roster: [driver] })
-  const model = () => story.model(Alpine)!
+  const story = yield* Story.simulate(AlpineGame, { roster: [driver] })
+  const model = () => story.read(route =>
+    Effect.all({ x: route.train.x, regions: route.regions, collected: route.collected, wanted: route.wanted }))
   const advance = (n: number, ...inputs: Input.Pressable[]) => {
     for (const input of inputs) story.raise(driver, input)
     story.tick(n)
   }
   advance(60, east)
   assert.equal(model().x, 190)
-  // The world a scene owns is its own, so the chunk it spawned from shows in the regions it reports.
   advance(24, ready("1"))
   assert.deepEqual(model().regions.active, [])
   assert.equal(model().regions.pending.length, 1)
   advance(1)
   assert.deepEqual(model().regions.active.map(c => c.id), ["1"])
   advance(160)
-  assert.deepEqual(request(model()).enter, ["2"])
+  assert.deepEqual(model().wanted.enter, ["2"])
   assert.ok(model().x < length && model().x >= length - 4)
   advance(125, west)
   advance(1, ready("2"))
@@ -192,7 +199,7 @@ it.effect("Alpine Post waits at inactive boundaries, ignores stale loads and cle
   advance(1, ready("2"))
   assert.equal(model().regions.pending.length, 1)
   advance(25, Controls.Restart)
-  assert.deepEqual(request(model()), { enter: ["1"], leave: [] })
+  assert.deepEqual(model().wanted, { enter: ["1"], leave: [] })
   assert.deepEqual(model().regions.active, [])
   assert.equal(model().collected.length, 0)
 }))
@@ -202,7 +209,7 @@ it.effect("a late announcement rolls a predicted section back and replays to the
     // The dispatcher's machine is the authority and the driver's frames reach it; the window is wider than the
     // stretch below, so the authority waits for the driver instead of confirming its own prediction.
     const dispatch = Player.Id.make("0"), driver = Player.Id.make("1")
-    const game = yield* Session.run(Session.online(AlpineLogic, { room: "alpine", seats: 2 }), {
+    const game = yield* Session.run(Session.online(AlpineGame, { room: "alpine", seats: 2 }), {
       role: "authority", authority: dispatch, record: true, checkpointInterval: 1,
       maxPrediction: 48, confirmationDelay: 36
     })
@@ -212,11 +219,11 @@ it.effect("a late announcement rolls a predicted section back and replays to the
       yield* game.tick(both)
       yield* game.confirm(tick)
     }
-    assert.deepEqual(request(game.model(Alpine)!), { enter: ["1"], leave: [] })
+    assert.deepEqual(game.read(route => route.wanted), { enter: ["1"], leave: [] })
 
     // Thirty ticks neither machine has acknowledged, so the empty route below is a prediction.
     for (let i = 0; i < 30; i++) yield* game.tick()
-    assert.deepEqual(game.model(Alpine)!.regions.active, [])
+    assert.deepEqual(game.read(route => route.regions).active, [])
     assert.deepEqual(game.progress().missing, [dispatch, driver])
 
     // The section the dispatcher announced on the first of them arrives late, and it activates inside the re-run.
@@ -228,11 +235,11 @@ it.effect("a late announcement rolls a predicted section back and replays to the
     assert.deepEqual(game.progress(), {
       confirmed: 134, predicted: 134, rollbacks: 1, mispredicted: 1, corrected: { tick: 105, depth: 30 }, missing: []
     })
-    assert.deepEqual(game.model(Alpine)!.regions.active.map(c => c.id), ["1"])
+    assert.deepEqual(game.read(route => route.regions).active.map(c => c.id), ["1"])
 
     // The recording carries the announced plans, so a replay never needs the editor files.
     const tape = yield* Replay.decode(Replay.encode(game.recording()!))
-    const end = yield* Replay.run(AlpineLogic, tape)
+    const end = yield* Replay.run(AlpineGame, tape)
     assert.deepEqual(end.diverged, [])
     assert.equal(end.checkpoint, game.checkpoint())
   }))
@@ -240,7 +247,7 @@ it.effect("a late announcement rolls a predicted section back and replays to the
 it.effect("the authority drops a peer's unreadable announcement and keeps the match running", () => Effect.gen(function*() {
   // A choice crosses the network as data, and a peer can send one that does not fit the schema it claims.
   const dispatch = Player.Id.make("0"), driver = Player.Id.make("1")
-  const game = yield* Session.run(Session.online(AlpineLogic, { room: "alpine", seats: 2 }), {
+  const game = yield* Session.run(Session.online(AlpineGame, { room: "alpine", seats: 2 }), {
     role: "authority", authority: dispatch, checkpointInterval: 1, maxPrediction: 48, confirmationDelay: 2
   })
   game.line.enroll(1, [dispatch, driver])
@@ -251,13 +258,13 @@ it.effect("the authority drops a peer's unreadable announcement and keeps the ma
     yield* game.confirm(tick)
   }
   assert.equal(game.progress().confirmed, 4)
-  assert.deepEqual(game.model(Alpine)!.regions.pending, [])
-  assert.deepEqual(request(game.model(Alpine)!), { enter: ["1"], leave: [] })
+  assert.deepEqual(game.read(route => route.regions).pending, [])
+  assert.deepEqual(game.read(route => route.wanted), { enter: ["1"], leave: [] })
 
-  // An announcement the scene can read is still heard, in the frame right after the one it dropped.
+  // An announcement the game can read is still heard, in the frame right after the one it dropped.
   game.press(dispatch, Freight.Ready({ chunks: [section("1")] }))
   yield* game.tick(both)
-  assert.equal(game.model(Alpine)!.regions.pending.length, 1)
+  assert.equal(game.read(route => route.regions).pending.length, 1)
 }))
 
 it("2D and 3D interest includes shared boundaries and is independent of player and region order", () => {

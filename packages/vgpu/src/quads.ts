@@ -1,15 +1,30 @@
 import * as V from "vgpu"
-import type { Asset } from "arcadekit/assets"
 import type { Renderer } from "arcadekit/browser"
-import type { Instance, Node } from "./nodes.js"
+import type { Instance, Node, Placed } from "./nodes.js"
+import { changes, type Image, painter, sizeOf, stepOf, type Color, type Raster, type Text } from "./pictures.js"
 import type { Holder, Store } from "./resources.js"
 import shader from "./shader.js"
 
-type Image = Asset.Texture | null
-type Shape = Exclude<Node, { _tag: "Effect" | "Draw" | "Frame" }>
+/** A shape, its place on the surface, and the keys of the groups around it. */
+export interface Leaf {
+  readonly node: Exclude<Node, { readonly _tag: "Group" }>
+  readonly at: Placed
+  readonly path: string
+}
+type Shape = Exclude<Leaf["node"], { readonly _tag: "Effect" | "Draw" | "Frame" }>
+/** An image, or one white pixel for `null`. A text is named by all that it is made of. */
+type Source = Image | string | null
+interface Picture {
+  /** Missing for a text without any ink. */
+  readonly texture?: V.Texture
+  /** Where a text is from where it is written. */
+  readonly raster?: Omit<Raster, "canvas">
+}
 interface Sheet {
   readonly held: Holder
-  readonly texture: V.Texture
+  readonly picture: Picture
+  readonly width: number
+  readonly height: number
   draw?: V.Draw
   used: boolean
 }
@@ -22,19 +37,13 @@ const layout: GPUVertexBufferLayout = {
   attributes: [0, 1, 2, 3].map(shaderLocation => ({ shaderLocation, offset: shaderLocation * 16, format: "float32x4" }))
 }
 
-function upload(gpu: V.Gpu, image: Image, colorSpace: PredefinedColorSpace) {
-  const size = [image?.width ?? 1, image?.height ?? 1] as const
+function upload(gpu: V.Gpu, image: Image | null, [width, height]: readonly [number, number], colorSpace: PredefinedColorSpace) {
   const texture = V.texture(gpu, {
-    kind: "2d", size, format: "rgba8unorm", usage: ["copy_dst", "texture_binding", "render_attachment"]
+    kind: "2d", size: [width, height], format: "rgba8unorm", usage: ["copy_dst", "texture_binding", "render_attachment"]
   })
   try {
-    const target = { texture: texture.gpu }
-    if (image) {
-      // Asset.texture is structurally typed so the headless core has no DOM dependency.
-      gpu.gpu.queue.copyExternalImageToTexture({ source: image as ImageBitmap }, { ...target, colorSpace }, size)
-    } else {
-      gpu.gpu.queue.writeTexture(target, new Uint8Array([255, 255, 255, 255]), {}, size)
-    }
+    if (image) copy(gpu, image, texture, [width, height], colorSpace)
+    else gpu.gpu.queue.writeTexture({ texture: texture.gpu }, new Uint8Array([255, 255, 255, 255]), {}, [1, 1])
     return texture
   } catch (cause) {
     texture.destroy()
@@ -42,25 +51,35 @@ function upload(gpu: V.Gpu, image: Image, colorSpace: PredefinedColorSpace) {
   }
 }
 
+function copy(gpu: V.Gpu, image: Image, texture: V.Texture, size: readonly [number, number], colorSpace: PredefinedColorSpace) {
+  // Asset.texture is structurally typed so the headless core has no DOM dependency.
+  const source = image as ImageBitmap
+  gpu.gpu.queue.copyExternalImageToTexture({ source }, { texture: texture.gpu, colorSpace, premultipliedAlpha: true }, size)
+}
+
 /**
  * One growing instance buffer for the entire mount. Adjacent rows with the same image share a draw. The textures are in
- * the store, so panels that draw one image upload it once.
+ * the store, so canvases that draw one image upload it once.
  */
 export function quads(
-  gpu: V.Gpu, resources: Store, filter: "nearest" | "linear", colorSpace: PredefinedColorSpace
+  gpu: V.Gpu, resources: Store, typeface: { readonly loaded: number }, filter: "nearest" | "linear",
+  colorSpace: PredefinedColorSpace, smooth: boolean
 ) {
-  const sheets = new Map<Image, Sheet>()
+  const sheets = new Map<Source, Sheet>()
   const row: Instance = { x: 0, y: 0, width: 1, height: 1, tint: 0xffffff, alpha: 1, rotation: 0 }
+  const { ink, write: letter } = painter(colorSpace)
   let data = new Float32Array(0)
   let buffer: V.Buffer | undefined
   let viewport: Renderer.Size
-  let image: Image = null
+  let ratio = 1
+  let source: Source = null
+  let sheet: Sheet | undefined
   let count = 0
   let first = 0
 
-  function begin(size: Renderer.Size, batches: readonly Renderer.Batch<Node>[]) {
+  function begin(size: Renderer.Size, pixels: number, leaves: readonly Leaf[]) {
     let required = 0
-    for (const batch of batches) for (const node of batch.nodes) {
+    for (const { node } of leaves) {
       if (node._tag === "Effect" || node._tag === "Draw" || node._tag === "Frame") continue
       required += node._tag === "Batch" ? node.count : 1
     }
@@ -77,92 +96,154 @@ export function quads(
       buffer = gpu.device.createBuffer({ size: data.byteLength, usage: ["copy_dst", "vertex"] })
     }
     viewport = size
+    ratio = pixels
     first = count = 0
+    sheet = undefined
     for (const sheet of sheets.values()) sheet.used = false
   }
 
-  function write(x: number, y: number, width: number, height: number, color: number, alpha = 1,
-    rotation = 0, circle = false, frame?: readonly [number, number, number, number]) {
+  /** `round` is how far a circle fills its quad, and 0 for anything else. */
+  function write({ x: left, y: top, angle, scale }: Placed, x: number, y: number, width: number, height: number,
+    color: Color, alpha = 1, rotation = 0, round = 0, frame?: readonly [number, number, number, number]) {
     const i = count++ * floats
-    data[i] = x
-    data[i + 1] = y
-    data[i + 2] = width
-    data[i + 3] = height
-    data[i + 4] = frame ? frame[0] / image!.width : 0
-    data[i + 5] = frame ? frame[1] / image!.height : 0
-    data[i + 6] = frame ? frame[2] / image!.width : 1
-    data[i + 7] = frame ? frame[3] / image!.height : 1
-    data[i + 8] = ((color >>> 16) & 255) / 255
-    data[i + 9] = ((color >>> 8) & 255) / 255
-    data[i + 10] = (color & 255) / 255
-    data[i + 11] = alpha
-    data[i + 12] = Math.cos(rotation)
-    data[i + 13] = Math.sin(rotation)
-    data[i + 14] = Number(circle)
+    const { rgb, alpha: own } = typeof color === "string" ? ink(color) : { rgb: color, alpha: 1 }
+    const c = Math.cos(angle) * scale, s = Math.sin(angle) * scale
+    const middle = x + 0.5 * width, center = y + 0.5 * height
+    data[i] = left + c * middle - s * center - 0.5 * scale * width
+    data[i + 1] = top + s * middle + c * center - 0.5 * scale * height
+    data[i + 2] = scale * width
+    data[i + 3] = scale * height
+    data[i + 4] = frame ? frame[0] / sheet!.width : 0
+    data[i + 5] = frame ? frame[1] / sheet!.height : 0
+    data[i + 6] = frame ? frame[2] / sheet!.width : 1
+    data[i + 7] = frame ? frame[3] / sheet!.height : 1
+    data[i + 8] = ((rgb >>> 16) & 255) / 255
+    data[i + 9] = ((rgb >>> 8) & 255) / 255
+    data[i + 10] = (rgb & 255) / 255
+    data[i + 11] = alpha * own
+    data[i + 12] = Math.cos(angle + rotation)
+    data[i + 13] = Math.sin(angle + rotation)
+    data[i + 14] = round
+    data[i + 15] = Number(smooth && round > 0)
   }
 
   function flush(pass: V.FramePass) {
     if (count === first) return
-    let sheet = sheets.get(image)
-    if (!sheet) {
-      const held = resources.holder()
-      const source = image
-      const texture = held.take(source, {
-        make: () => upload(gpu, source, colorSpace),
-        release: texture => texture.destroy()
-      })
-      sheet = { held, texture, used: false }
-      sheets.set(image, sheet)
-    }
-    if (!sheet.draw) {
-      sheet.draw = V.draw(gpu, {
-        shader, vertices: 6, blend: "alpha",
-        geometry: { vertexBuffers: [buffer!.gpu], vertexBufferLayouts: [layout] },
-        set: { image: sheet.texture, filtering: V.sampler(gpu, { minFilter: filter, magFilter: filter }) }
-      })
-    }
-    if (!sheet.used) sheet.draw.set({ viewport })
-    sheet.used = true
-    pass.draw(sheet.draw, { firstInstance: first, instances: count - first })
+    const { picture, used, draw } = sheet!
+    const program = draw ?? (sheet!.draw = V.draw(gpu, {
+      shader, vertices: 6, blend: "premultiplied",
+      geometry: { vertexBuffers: [buffer!.gpu], vertexBufferLayouts: [layout] },
+      set: { image: picture.texture, filtering: sampling(picture) }
+    }))
+    if (!used) program.set({ viewport })
+    sheet!.used = true
+    pass.draw(program, { firstInstance: first, instances: count - first })
     first = count
   }
+  /** A text is made larger than it is seen, so it is always smoothed. */
+  function sampling({ raster }: Picture) {
+    const how = raster ? "linear" : filter
+    return V.sampler(gpu, { minFilter: how, magFilter: how })
+  }
 
-  function push(pass: V.FramePass, node: Shape) {
-    if (node._tag === "Batch" && !node.count) return
-    const next = "image" in node ? node.image : null
-    if (image !== next) flush(pass)
-    image = next
+  function open(key: Source, make: () => Picture, [width, height]: readonly [number, number], shared: boolean): Sheet {
+    const held = resources.holder()
+    // What can change is uploaded for each canvas that draws it, at the size it has then.
+    const picture = held.take(shared ? key : {}, { make, release: ({ texture }: Picture) => { texture?.destroy() } })
+    const sheet = { held, picture, width, height, used: false }
+    sheets.set(key, sheet)
+    return sheet
+  }
+  function select(pass: V.FramePass, next: Image | null) {
+    if (sheet && source === next) return
+    flush(pass)
+    source = next
+    let known = sheets.get(next)
+    const live = next !== null && changes(next)
+    if (known && (!live || known.used)) {
+      sheet = known
+      return
+    }
+    const size = next ? sizeOf(next) : [1, 1] as const
+    if (known && live) {
+      if (known.width === size[0] && known.height === size[1]) copy(gpu, next, known.picture.texture!, size, colorSpace)
+      else {
+        release(next, known)
+        known = undefined
+      }
+    }
+    sheet = known ?? open(next, () => ({ texture: upload(gpu, next, size, colorSpace) }), size, !live)
+  }
+  /** Give the picture of a text, for the size it is seen at. */
+  function written(pass: V.FramePass, { value, font, fill }: Text, scale: number) {
+    const step = stepOf(scale), color = typeof fill === "string" ? fill : `#${(fill & 0xffffff).toString(16).padStart(6, "0")}`
+    const key = `${typeface.loaded}\0${ratio * step}\0${ratio}\0${font}\0${color}\0${value}`
+    if (!sheet || source !== key) {
+      flush(pass)
+      source = key
+      sheet = sheets.get(key) ?? open(key, () => {
+        // A canvas keeps the color it had when it cannot read the next one, so read it first.
+        ink(color)
+        const made = letter({ value, font, fill: color }, step, ratio, gpu.device.limits.maxTextureDimension2D)
+        if (!made) return {}
+        const { canvas, ...raster } = made
+        return { texture: upload(gpu, canvas, [canvas.width, canvas.height], colorSpace), raster }
+      }, [1, 1], true)
+    }
+    sheet.used ||= !sheet.picture.texture
+    return sheet.picture.raster
+  }
+
+  function push(pass: V.FramePass, node: Shape, at: Placed) {
     switch (node._tag) {
       case "Rect": {
         const { x, y, width, height, fill, alpha, rotation } = node.props
-        write(x, y, width, height, fill, alpha, rotation)
+        select(pass, null)
+        write(at, x, y, width, height, fill, alpha, rotation)
         break
       }
       case "Circle": {
-        const { x, y, radius: r, fill, alpha } = node.props
-        write(x - r, y - r, 2 * r, 2 * r, fill, alpha, 0, true)
+        const { x, y, radius, fill, alpha } = node.props
+        // A smooth edge reaches half a pixel out.
+        const r = smooth ? radius + 1 / (at.scale * ratio) : radius
+        select(pass, null)
+        if (radius !== 0) write(at, x - r, y - r, 2 * r, 2 * r, fill, alpha, 0, r / radius)
         break
       }
       case "Sprite": {
         const { x, y, width, height, frame, tint = 0xffffff, alpha, rotation } = node.props
-        write(x, y, width ?? frame?.[2] ?? node.image.width, height ?? frame?.[3] ?? node.image.height,
-          tint, alpha, rotation, false, frame)
+        select(pass, node.image)
+        write(at, x, y, width ?? frame?.[2] ?? sheet!.width, height ?? frame?.[3] ?? sheet!.height,
+          tint, alpha, rotation, 0, frame)
+        break
+      }
+      case "Text": {
+        const { x, y, alpha } = node.props, raster = written(pass, node.props, at.scale)
+        // Its picture has the color.
+        if (raster) write(at, x + raster.x, y + raster.y, raster.width, raster.height, 0xffffff, alpha)
         break
       }
       case "Batch":
+        if (!node.count) break
+        select(pass, node.image)
         for (let i = 0; i < node.count; i++) {
           row.x = row.y = row.rotation = 0
-          row.width = image?.width ?? 1
-          row.height = image?.height ?? 1
+          row.width = sheet!.width
+          row.height = sheet!.height
           row.tint = 0xffffff
           row.alpha = 1
           node.write(row, i)
-          write(row.x, row.y, row.width, row.height, row.tint, row.alpha, row.rotation)
+          write(at, row.x, row.y, row.width, row.height, row.tint, row.alpha, row.rotation)
         }
+        break
+      default: {
+        const never: never = node
+        throw new TypeError(`Unknown shape ${JSON.stringify(never)}`)
+      }
     }
   }
 
-  function release(key: Image, sheet: Sheet) {
+  function release(key: Source, sheet: Sheet) {
     sheets.delete(key)
     sheet.draw?.dispose()
     sheet.held.drop()
@@ -172,7 +253,6 @@ export function quads(
     end() {
       if (count) buffer!.write(data.subarray(0, count * floats))
       for (const [key, sheet] of sheets) if (!sheet.used) release(key, sheet)
-      image = null
     },
     destroy() {
       for (const [key, sheet] of sheets) release(key, sheet)

@@ -2,7 +2,7 @@ import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
-import { map, Pad, shown, surface, TwinTrailsLogic, type Rover } from "./camera.ts"
+import { map, Pad, surface, type Trail, TwinTrails } from "./camera.ts"
 
 const forest = document.createElement("canvas")
 forest.width = 1920
@@ -45,12 +45,12 @@ for (let i = 0; i < 800; i++) {
   dot(g, x - r * .3, y - r * .58, r * .39, "#6dbd57")
 }
 
-function paint(ctx: CanvasRenderingContext2D, rovers: readonly Rover[]) {
+function paint(ctx: CanvasRenderingContext2D, trails: readonly Trail[]) {
   ctx.fillStyle = "#142f2d"
   ctx.fillRect(0, 0, 960, 480)
-  for (const { camera } of rovers) Canvas.withCamera(ctx, camera, () => {
+  for (const { camera } of trails) Canvas.withCamera(ctx, camera, () => {
     ctx.drawImage(forest, 0, 0)
-    for (const { goal, color, at, heading } of rovers) {
+    for (const { goal, color, at, heading } of trails) {
       dot(ctx, goal.x, goal.y, 11, "#fff")
       dot(ctx, goal.x, goal.y, 8, color)
       ctx.save()
@@ -71,7 +71,7 @@ function paint(ctx: CanvasRenderingContext2D, rovers: readonly Rover[]) {
   ctx.fillStyle = "#142f2d"
   ctx.fillRect(365, 345, 230, 120)
   Canvas.withCamera(ctx, map, () => { ctx.drawImage(forest, 0, 0) })
-  for (const { camera, color, at } of rovers) {
+  for (const { camera, color, at } of trails) {
     const p = map.worldToScreen(at)
     const a = map.worldToScreen(camera.visible.min), b = map.worldToScreen(camera.visible.max)
     ctx.strokeStyle = color
@@ -82,30 +82,29 @@ function paint(ctx: CanvasRenderingContext2D, rovers: readonly Rover[]) {
   }
 }
 
-export const Park = Canvas.scene(TwinTrailsLogic).make({
-  size: [surface.width, surface.height],
-  view: (h, model) => h.paint("park", ctx => paint(ctx, shown(model)))
-})
+export const Park = Canvas.node(TwinTrails, { size: [surface.width, surface.height] }, Effect.fnUntraced(function*(h, page) {
+  const trails = yield* page.trails
+  return h.paint("park", ctx => paint(ctx, trails))
+}))
 
-export const TwinTrailsView = Browser.scene(TwinTrailsLogic).make({
-  view(h, { rovers, active, zoom }) {
-    const { at } = rovers[active]!
-    return h.main(
-      h.header(
-        h.h1("Twin Trails"),
-        h.output(`${active ? "Blue" : "Red"} · ${Math.round(at.x)}, ${Math.round(at.y)}`)
-      ),
-      h.viewport(Park, { label: "Park with two rovers and a shared map" }),
-      h.nav(
-        h.button.attr("id", "mode").on("click", Pad.Split).children(rovers.length === 1 ? "Split view" : "Solo view"),
-        h.button.attr("id", "shake").on("click", Pad.Shake).children("Shake camera"),
-        h.label("Zoom ", h.input.attrs({ type: "range", min: "0.6", max: "2", step: "0.1" }).value(String(zoom))
-          .on("input", ({ value }) => Pad.Zoom({ zoom: Number(value) })))
-      ),
-      h.p("Tap a trail to drive. Tap the map to send the selected rover farther away.")
-    )
-  }
-})
+export const TwinTrailsView = Browser.node(TwinTrails, Effect.fnUntraced(function*(h, page) {
+  const trails = yield* page.trails, active = yield* page.active
+  const { at } = trails[active]!
+  return h.main(
+    h.header(
+      h.h1("Twin Trails"),
+      h.output(`${active ? "Blue" : "Red"} · ${Math.round(at.x)}, ${Math.round(at.y)}`)
+    ),
+    h.viewport(Park, { label: "Park with two rovers and a shared map" }),
+    h.nav(
+      h.button.attr("id", "mode").on("click", Pad.Split).children(trails.length === 1 ? "Split view" : "Solo view"),
+      h.button.attr("id", "shake").on("click", Pad.Shake).children("Shake camera"),
+      h.label("Zoom ", h.input.attrs({ type: "range", min: "0.6", max: "2", step: "0.1" }).value(String(yield* page.zoom))
+        .on("input", ({ value }) => Pad.Zoom({ zoom: Number(value) })))
+    ),
+    h.p("Tap a trail to drive. Tap the map to send the selected rover farther away.")
+  )
+}))
 
 const bindings = Layer.provide(Input.layerBindings({ key: "camera" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(

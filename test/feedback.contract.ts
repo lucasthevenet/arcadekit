@@ -15,8 +15,8 @@ const shot = Audio.play(Cues.boost)
 const streamed = Audio.stream("music.ogg")
 const device = WebAudio.make()
 export type Checks = [
-  // A tree that cues sound carries the device and the asset store, and its cues never fail the host. A host fails
-  // only for an asset its store could not load or a surface that could not open, whether or not this tree has one.
+  // A page that cues sound carries the device and the asset store, and its cues never fail the host. A host fails
+  // only for an asset its store could not load or a surface that could not open, whether or not this page has one.
   Check<Equal<Effect.Services<typeof opening>, Asset.Store | Audio.Mixer | Scope.Scope>>,
   Check<Equal<Effect.Error<typeof opening>, Asset.LoadError | Renderer.Unavailable>>,
   Check<Equal<Effect.Services<typeof shot>, Asset.Store | Audio.Mixer | Scope.Scope>>,

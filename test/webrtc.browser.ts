@@ -1,10 +1,10 @@
 import { Effect, Layer, type Scope } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Player, Scene, Session } from "arcadekit"
+import { Input, Node, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { CarLogic, Pad, TrackLogic } from "./fixtures/multiplayer/multiplayer.ts"
+import { Car, Pad, Track, TrackGame } from "./fixtures/multiplayer/multiplayer.ts"
 
 declare global {
   function exchange(invite: string): Promise<string>
@@ -14,7 +14,7 @@ declare global {
 
 const room = "duel"
 const signature = "duel/1"
-const match = Session.online(TrackLogic, { room, seats: 2 })
+const match = Session.online(TrackGame, { room, seats: 2 })
 
 const invite = (options?: Transport.PeerOptions) =>
   Transport.invite(text => Effect.promise(() => exchange(text)), options)
@@ -22,18 +22,15 @@ const accept = (options?: Transport.PeerOptions) =>
   Effect.flatMap(Effect.promise(() => invited()), text =>
     Transport.accept(text, answer => Effect.promise(() => reply(answer)), options))
 
-const CarScreen = Browser.scene(CarLogic).make({
-  view: h => h.output.attr("id", "car-" + h.key).children(String(h.confirmed.model?.x))
-})
-const TrackScreen = Browser.scene(TrackLogic).make({
-  view: h => h.section(["0", "1"].map(key => h.children.cars(CarScreen, { key: Player.Id.make(key) })))
-})
+const CarScreen = Browser.node(Car, (h, { player }) =>
+  h.output.attr("id", "car-" + player).children(String(h.confirmed(car => car.x))))
+const TrackScreen = Browser.node(Track, h => h.section(h.nodes(CarScreen)))
 
-const Page = Scene.local({ name: "Page" })
-const PageLogic = Page.logic({ children: () => ({ match }) })
-const PageView = Browser.scene(PageLogic).make({
-  view: h => h.main(h.p.attr("id", "link").children(h.links.match?.status ?? "none"), h.children.match(TrackScreen))
-})
+class Page extends Node.Service<Page>()("Page", {
+  make: () => Effect.map(Session.add("Match", match), match => ({ match }))
+}) {}
+const PageView = Browser.node(Page, (h, { match }) => Effect.map(match.link, ({ status }) =>
+  h.main(h.p.attr("id", "link").children(status), h.session(match, TrackScreen))))
 
 const hosted = Effect.gen(function*() {
   const host = yield* SessionHost.host(match, { match: room, signature })

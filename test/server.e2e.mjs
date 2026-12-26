@@ -5,12 +5,12 @@ import { Effect, Exit, Scope } from "effect"
 import { Replay } from "arcadekit/replay"
 import { browserTest, test } from "./example-browser.mjs"
 import { listen, onlinePage } from "./fixtures/server/server-node.ts"
-import { CourtLogic } from "./fixtures/server/server.ts"
+import { CourtGame } from "./fixtures/server/server.ts"
 
 browserTest("server", async open => {
   const page = await open(385, true)
   await page.waitForSelector("#link[data-ready=true]")
-  // With no server in the page's meta tag the root picks a local session, so the match runs here alone.
+  // With no server in the page's meta tag the page picks a local session, so the match runs here alone.
   assert.equal(await page.locator("#link").textContent(), "On this page")
   const frame = () => page.locator("canvas").evaluate(canvas => canvas.toDataURL())
   const initial = await frame()
@@ -25,10 +25,10 @@ browserTest("server", async open => {
   await page.waitForFunction(() => document.querySelector("#start").textContent.startsWith("Rally"))
 })
 
-/** Poll until the match satisfies `ready`, the way a browser test waits for the DOM. */
+/** Poll until the confirmed match satisfies `ready`, the way a browser test waits for the DOM. */
 const until = async (host, ready, what) => {
   for (let i = 0; i < 120; i++) {
-    if (ready(host.session.confirmed.nodes.find(node => node.path === "RallyBay").model)) return
+    if (host.session.confirmed.game.read(court => ready(court))) return
     await new Promise(resolve => setTimeout(resolve, 50))
   }
   assert.fail(what)
@@ -88,7 +88,9 @@ test("two pages share one court over a WebSocket", async ({ browser }) => {
     for (const { page } of [left, right]) {
       await page.waitForFunction(() => document.querySelector("#start").textContent.startsWith("Rally"))
     }
-    await until(host, court => court.coral.y < 200 && court.blue.y > 200, "both pages moved their own paddle")
+    const apart = court => Effect.map(Effect.all([court.paddle("coral"), court.paddle("blue")]), ([coral, blue]) =>
+      coral < 200 && blue > 200)
+    await until(host, apart, "both pages moved their own paddle")
     await left.page.keyboard.up("ArrowUp")
     await right.page.keyboard.up("ArrowDown")
     assert.deepEqual(host.session.confirmed.roster, ["0", "1"])
@@ -148,7 +150,7 @@ test("two pages share one court over a WebSocket", async ({ browser }) => {
 
     // The whole match replays from the server's own recording, down to the fingerprint of its last commit.
     const tape = host.session.recording()
-    const end = await Effect.runPromise(Replay.run(CourtLogic, tape))
+    const end = await Effect.runPromise(Replay.run(CourtGame, tape))
     assert.deepEqual(end.diverged, [])
     assert.equal(end.tick, host.session.confirmed.tick)
     assert.equal(end.checkpoint, host.session.checkpoint())

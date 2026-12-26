@@ -8,7 +8,7 @@ const lens = Camera3D.make({
   projection: { kind: "perspective", fov: 1 }
 })
 declare const draw: Canvas.Draw
-draw.camera("scene", camera, draw.rect("sky", { x: 0, y: 0, width: 100, height: 100, fill: "blue" }))
+draw.camera("view", camera, draw.rect("sky", { x: 0, y: 0, width: 100, height: 100, fill: "blue" }))
 // @ts-expect-error Canvas requires an affine 2D view
 draw.camera("bad", lens)
 // @ts-expect-error 3D screen coordinates need a depth

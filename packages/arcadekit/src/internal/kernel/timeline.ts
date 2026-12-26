@@ -27,7 +27,7 @@ interface Entered {
   readonly over: ReadonlyMap<string, Frame>
 }
 
-/** One tick: what entered it, the commit it produced, and what its scenes emitted. */
+/** One tick: what entered it, the commit it produced, and what its nodes announced. */
 interface Step extends Entered {
   readonly state: State
   /** Collected while the tick runs, so confirming a prediction that still holds needs no second run. */
@@ -49,7 +49,7 @@ export interface Confirmed {
   readonly input: Input
   /** The fingerprint of the checkpoint, on the ticks `hashInterval` covers. */
   readonly hash: string | undefined
-  /** What scenes emitted in this tick, in round then tree order. A local scene hears each of them once. */
+  /** What the game announced in this tick, in order. A page hears each of them once. */
   readonly facts: readonly Fact[]
   /** Whether the prediction of this tick did not hold. */
   readonly corrected: boolean
@@ -101,6 +101,8 @@ export interface Timeline {
   readonly confirmed: State
   /** The tip of the predicted run, which is what the player is shown. */
   readonly predicted: State
+  /** Every predicted commit after the confirmed one, in tick order. */
+  readonly tail: readonly State[]
   readonly progress: () => Progress
   /** What a member actually sent for a tick. Late, early and repeated submissions are all accepted. */
   readonly submit: (tick: number, player: string, frame: Frame) => void
@@ -278,6 +280,7 @@ export function sessionTimeline(program: Program, start: State, options: Options
   return {
     get confirmed() { return base.state },
     get predicted() { return tip().state },
+    get tail() { return tail.map(({ state }) => state) },
     confirmedInputs: confirmedInputs as readonly Input[],
     inputAt: tick => confirmedInputs[tick - oldest],
     arrived: tick => [...(sent.get(tick)?.frames.keys() ?? [])],

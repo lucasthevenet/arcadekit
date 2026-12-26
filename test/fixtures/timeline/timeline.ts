@@ -1,5 +1,5 @@
-import { Schema } from "effect"
-import { Input, Scene } from "arcadekit"
+import { Effect, Schema } from "effect"
+import { Input, Node } from "arcadekit"
 import { Timeline, Tween } from "arcadekit/timeline"
 
 const { sequence, parallel, cue, wait } = Timeline
@@ -28,27 +28,29 @@ export const Controls = Input.actions("Theater", {
   Seek: Input.choice({ tick: Schema.Int })
 })
 
-/** The cutscene is presentation, so its cursor lives in a local scene. `cue` is the caption in the header. */
-const viewing = Schema.Struct({ playback: Crossing.schema, cue: Schema.String })
-type Viewing = typeof viewing.Type
-export const Theater = Scene.local({ name: "Moonrise", model: viewing, input: Controls })
-
-const opening = (): Viewing => ({ playback: Crossing.initial(), cue: "Departure" })
-const played = (was: Viewing, { state, cues }: ReturnType<typeof Crossing.advance>): Viewing =>
-  ({ playback: state, cue: cues.at(-1) ?? was.cue })
-
-export const TheaterLogic = Theater.logic({
-  init: opening,
-  on: {
-    Toggle($) {
-      const { playback } = $.model
-      if (playback.status === "Finished") return $.set(opening())
-      return $.evolve({ playback: playback.status === "Running" ? Crossing.pause : Crossing.resume })
-    },
-    Replay: $ => $.set(opening()),
-    Skip: $ => $.set(played($.model, Crossing.skip($.model.playback))),
-    Seek: ($, { tick }) => $.set({ playback: Crossing.pause(Crossing.seek($.model.playback, tick)), cue: "Preview" })
-  },
-  // A paused or finished timeline does not move, so the step asks it on every tick.
-  step: $ => $.set(played($.model, Crossing.advance($.model.playback)))
-})
+/** The cutscene is presentation, so it is a node of the page. `cue` is the caption in the header. */
+export class Theater extends Node.Service<Theater>()("Moonrise", {
+  make: Effect.fnUntraced(function*() {
+    const playback = yield* Node.state(Crossing.initial())
+    const cue = yield* Node.state("Departure")
+    const replay = Effect.andThen(playback.set(Crossing.initial()), cue.set("Departure"))
+    const show = Effect.fnUntraced(function*({ state, cues }: ReturnType<typeof Crossing.advance>) {
+      yield* playback.set(state)
+      if (cues.length > 0) yield* cue.set(cues.at(-1)!)
+    })
+    yield* Node.connect(Node.pressed(Controls.Toggle), Effect.fnUntraced(function*() {
+      const { status } = yield* playback.get
+      if (status === "Finished") return yield* replay
+      yield* playback.update(status === "Running" ? Crossing.pause : Crossing.resume)
+    }))
+    yield* Node.connect(Node.pressed(Controls.Replay), () => replay)
+    yield* Node.connect(Node.pressed(Controls.Skip), () => Effect.flatMap(playback.get, now => show(Crossing.skip(now))))
+    yield* Node.connect(Node.pressed(Controls.Seek), Effect.fnUntraced(function*({ data }) {
+      yield* playback.update(now => Crossing.pause(Crossing.seek(now, data.tick)))
+      yield* cue.set("Preview")
+    }))
+    // A paused or finished timeline does not move, so the node asks it on every tick.
+    yield* Node.process(Effect.flatMap(playback.get, now => show(Crossing.advance(now))))
+    return { playback: playback.get, cue: cue.get }
+  })
+}) {}

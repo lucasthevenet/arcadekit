@@ -3,11 +3,11 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { SessionAuth } from "arcadekit/rooms"
 import * as Rooms from "../test/fixtures/rooms/directory.ts"
-import { CourseLogic } from "../test/fixtures/rooms/rooms.ts"
+import { CupGame } from "../test/fixtures/rooms/rooms.ts"
 
 await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const guests = yield* SessionAuth.guests()
-  const directory = yield* Rooms.open(at => Session.online(CourseLogic, at), {
+  const directory = yield* Rooms.open(at => Session.online(CupGame, at), {
     teams: ["Coral", "Azure"], authenticate: guests.authenticate, server: { signature: "bench", dt: 1 / 30 }
   })
   const host = yield* guests.issue("Host"), guest = yield* guests.issue("Guest")

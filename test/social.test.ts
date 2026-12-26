@@ -1,4 +1,4 @@
-/** The chat panel: what a party feed under a key starts and stops, and how a refused post reads. */
+/** The chat panel: what joining and leaving a party starts and stops, and how a refused post reads. */
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Stream } from "effect"
@@ -6,7 +6,7 @@ import { RpcTest } from "effect/rpc"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { party } from "./fixtures/social/party.ts"
-import { Chat, ChatPanel, makePanel, Social } from "./fixtures/social/social.ts"
+import { ChatPanel, Social } from "./fixtures/social/social.ts"
 
 /** Tick until a counter reaches this many, so no case sleeps a set time and then asserts. */
 const counted = (story: Story.Local, read: () => number, wanted: number) =>
@@ -55,13 +55,17 @@ it.live("revoked party members and spectators cannot receive queued chat through
     ])
   }))
 
-type Client = Parameters<typeof makePanel>[0]
+type Client = Parameters<typeof ChatPanel.make>[0]["client"]
 
-/** A one-node page: the panel, under a screen that paints nothing. */
-const page = (client: Client) =>
-  Browser.scene(makePanel(client)).make({ view: (h, model) => h.p().children(model.party ?? "no party") })
+/** A page of one node: the panel, under a view that paints nothing. */
+const Page = Browser.node(ChatPanel, h => h.text(""))
 
-/** Count the inbox subscriptions the panel opens and retires, which is what a feed under a key decides. */
+const last = (story: Story.Local) => story.look(ChatPanel, ({ inbox }) =>
+  Effect.flatMap(inbox, inbox => inbox ? inbox.last : Effect.succeed(null)))
+const joined = (story: Story.Local) => story.look(ChatPanel, ({ inbox }) => Effect.map(inbox, inbox => inbox?.party))
+const failure = (story: Story.Local) => story.look(ChatPanel, panel => panel.failure)
+
+/** Count the inbox subscriptions the panel opens and retires, which is what the party it is in decides. */
 const counting = (client: Client) => {
   const feeds = { open: 0, closed: 0 }
   const listen = () =>
@@ -82,66 +86,65 @@ it.live("runs one party feed at a time, and retires it when the panel joins anot
     const join = party()
     const member = yield* join({ author: "Ada", active: () => true, muted: () => false })
     const { client, feeds } = counting(yield* RpcTest.makeClient(Social).pipe(Effect.provide(member.handlers)))
-    const story = yield* Story.run(page(client))
-    const last = () => Effect.map(story.model(ChatPanel), model => model?.last)
+    const story = yield* Story.run(Page, { props: { client } })
     yield* story.tick()
     assert.deepEqual(feeds, { open: 0, closed: 0 })
 
-    yield* story.click(ChatPanel, Chat.Join({ party: "alpha" }))
+    yield* story.click(ChatPanel, panel => panel.join("alpha"))
     assert.equal(yield* counted(story, () => feeds.open, 1), 1)
     member.invite("alpha", "Grace")
-    yield* waitFor(story, last, 20)
-    assert.deepEqual(yield* last(), { _tag: "PartyInvite", partyId: "alpha", invitedBy: "Grace" })
+    yield* waitFor(story, () => last(story), 20)
+    assert.deepEqual(yield* last(story), { _tag: "PartyInvite", partyId: "alpha", invitedBy: "Grace" })
 
     // Joining the party it is already in is the feed that is already running, and keeps what it has shown.
-    yield* story.click(ChatPanel, Chat.Join({ party: "alpha" }))
+    yield* story.click(ChatPanel, panel => panel.join("alpha"))
     yield* story.tick(4)
     assert.deepEqual(feeds, { open: 1, closed: 0 })
-    assert.deepEqual(yield* last(), { _tag: "PartyInvite", partyId: "alpha", invitedBy: "Grace" })
+    assert.deepEqual(yield* last(story), { _tag: "PartyInvite", partyId: "alpha", invitedBy: "Grace" })
 
-    // Another party is another key: the first feed is retired and a second one starts in its place.
-    yield* story.click(ChatPanel, Chat.Join({ party: "beta" }))
+    // Another party is another inbox: the first feed is retired and a second one starts in its place.
+    yield* story.click(ChatPanel, panel => panel.join("beta"))
     assert.equal(yield* counted(story, () => feeds.open, 2), 2)
     assert.equal(yield* counted(story, () => feeds.closed, 1), 1)
-    assert.equal((yield* story.model(ChatPanel))?.party, "beta")
-    assert.equal(yield* last(), null)
+    assert.equal(yield* joined(story), "beta")
+    assert.equal(yield* last(story), null)
 
     // Leaving retires that one too, and what the party says afterwards reaches nobody.
-    yield* story.click(ChatPanel, Chat.Leave)
+    yield* story.click(ChatPanel, panel => panel.leave)
     assert.equal(yield* counted(story, () => feeds.closed, 2), 2)
     member.invite("beta", "Grace")
-    yield* waitFor(story, last, 20)
-    assert.equal(yield* last(), null)
-    assert.equal((yield* story.model(ChatPanel))?.party, null)
+    yield* waitFor(story, () => last(story), 20)
+    assert.equal(yield* last(story), null)
+    assert.equal(yield* joined(story), undefined)
     assert.equal(feeds.open, 2)
 
     // Coming back is a third feed, and it is handed what the party kept for this member.
-    yield* story.click(ChatPanel, Chat.Join({ party: "beta" }))
+    yield* story.click(ChatPanel, panel => panel.join("beta"))
     assert.equal(yield* counted(story, () => feeds.open, 3), 3)
-    yield* waitFor(story, last, 20)
-    assert.deepEqual(yield* last(), { _tag: "PartyInvite", partyId: "beta", invitedBy: "Grace" })
+    yield* waitFor(story, () => last(story), 20)
+    assert.deepEqual(yield* last(story), { _tag: "PartyInvite", partyId: "beta", invitedBy: "Grace" })
   })), 15000)
 
-it.live("posts a chat line through its own command lane and keeps a refusal on the model", () =>
+it.live("posts a chat line and says why one was refused", () =>
   Effect.scoped(Effect.gen(function*() {
     const join = party()
     let muted = false
     const member = yield* join({ author: "Ada", active: () => true, muted: () => muted })
     const client = yield* RpcTest.makeClient(Social).pipe(Effect.provide(member.handlers))
-    const story = yield* Story.run(page(client))
+    const story = yield* Story.run(Page, { props: { client } })
     yield* story.tick()
-    yield* story.click(ChatPanel, Chat.Join({ party: "alpha" }))
+    yield* story.click(ChatPanel, panel => panel.join("alpha"))
     yield* story.tick(4)
 
-    yield* story.click(ChatPanel, Chat.Say({ text: "first lap" }))
-    yield* waitFor(story, () => Effect.map(story.model(ChatPanel), model => model?.last), 20)
-    assert.deepEqual((yield* story.model(ChatPanel))?.last, {
+    yield* story.click(ChatPanel, panel => panel.say("first lap"))
+    yield* waitFor(story, () => last(story), 20)
+    assert.deepEqual(yield* last(story), {
       _tag: "ChatLine", author: "Ada", id: "1", text: "first lap"
     })
-    assert.equal((yield* story.model(ChatPanel))?.failure, null)
+    assert.equal(yield* failure(story), null)
 
     muted = true
-    yield* story.click(ChatPanel, Chat.Say({ text: "second lap" }))
-    yield* waitFor(story, () => Effect.map(story.model(ChatPanel), model => model?.failure), 20)
-    assert.equal((yield* story.model(ChatPanel))?.failure, "Muted")
+    yield* story.click(ChatPanel, panel => panel.say("second lap"))
+    yield* waitFor(story, () => failure(story), 20)
+    assert.equal(yield* failure(story), "Muted")
   })), 15000)

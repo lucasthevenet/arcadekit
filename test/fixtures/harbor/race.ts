@@ -1,30 +1,48 @@
-import { Schema } from "effect"
-import { Message, Player, Scene } from "arcadekit"
-import { BoatLogic } from "./boat.ts"
-import { Countdown, CountdownLogic } from "./countdown.ts"
-import { Course, CourseLogic } from "./course.ts"
-import { ScoreboardLogic } from "./scoreboard.ts"
+import { Effect } from "effect"
+import { Message, Node, Player } from "arcadekit"
+import { Boat, LapCompleted } from "./boat.ts"
+import { Race } from "./contracts.ts"
+import { Sail, Ui } from "./controls.ts"
+import { Countdown } from "./countdown.ts"
+import { Course } from "./course.ts"
+import { Scoreboard } from "./scoreboard.ts"
 
 export class RaceOver extends Message.make("RaceOver", { winner: Player.Id }) {}
 
-export const Race = Scene.simulation({
-  name: "Race",
-  props: Schema.Struct({ laps: Schema.Int }),
-  model: Schema.Struct({ phase: Schema.Literals(["Start", "Racing", "Over"]) }),
-  emits: [RaceOver]
+export const RaceScene = Node.implement(Race, {
+  make: Effect.fnUntraced(function*({ laps }: { readonly laps: number }) {
+    const phase = yield* Node.state<"Start" | "Racing" | "Over">("Start")
+    const finished = yield* Node.state<readonly Player.Id[]>([])
+    const countdown = yield* Countdown.add("Countdown")
+    const course = yield* Course.add("Course")
+    const scoreboard = yield* Scoreboard.add("Scoreboard")
+
+    const finish = Effect.fnUntraced(function*(player: Player.Id) {
+      const before = yield* finished.get
+      if (before.includes(player)) return
+      yield* finished.set([...before, player])
+      if (before.length > 0) return
+      yield* phase.set("Over")
+      yield* Node.announce(new RaceOver({ winner: player }))
+    })
+    const boats = yield* Node.group("Boats", Boat, ({ lap, player }) =>
+      Node.connect(lap, Effect.fnUntraced(function*(count) {
+        yield* scoreboard.done(player, count)
+        if (count === laps) yield* finish(player)
+      })))
+
+    yield* Node.connect(countdown.go, () => phase.set("Racing"))
+    yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
+      yield* boats.spawn({ player, lane: (yield* Node.players).indexOf(player) })
+    }))
+    yield* Node.connect(Node.left, player => boats.free(boat => boat.player === player))
+
+    return {
+      phase: phase.get, finished: finished.get, laps, lapOf: course.lapOf,
+      next: count => Effect.sync(() => course.next(count)),
+      fleet: Effect.flatMap(boats.all, Effect.forEach(boat => boat.sailing))
+    }
+  })
 })
 
-export const RaceLogic = Race.logic({
-  uses: [Course, Scene.optional(Countdown)],
-  children: ({ model, players, props }) => ({
-    countdown: model.phase === "Start" && Scene.child(CountdownLogic),
-    course: Scene.child(CourseLogic, { props: { laps: props.laps } }),
-    boats: players.map((key, lane) => Scene.child(BoatLogic, { key, props: { lane } })),
-    scoreboard: Scene.child(ScoreboardLogic)
-  }),
-  init: () => ({ phase: "Start" as const }),
-  on: {
-    Countdown: { Go: $ => $.set({ phase: "Racing" }) },
-    Course: { Won: ($, { player }) => $.set({ phase: "Over" }).emit(new RaceOver({ winner: player })) }
-  }
-})
+export const RaceGame = Node.simulation(RaceScene, { input: [Sail, Ui], emits: [RaceOver, LapCompleted] })

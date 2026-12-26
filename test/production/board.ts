@@ -1,7 +1,7 @@
-import { Schema } from "effect"
-import { Input, Message, Scene, Session } from "arcadekit"
+import { Effect } from "effect"
+import { Input, Node, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
-import { Feed, marbles, PegDrop, PegDropLogic, pegs, scale, scores } from "../fixtures/profiling/profiling.ts"
+import { Feed, PegDrop, PegDropGame, pegs, Released, scale, scores } from "../fixtures/profiling/profiling.ts"
 
 const accents = ["#74aaff", "#a699fc", "#63ddcd", "#ffd669", "#63ddcd", "#a699fc", "#74aaff"]
 const width = 560, height = 420
@@ -68,48 +68,39 @@ export const Pad = Input.actions("Trial", {
   Middle: Input.button([Input.key("Space")])
 })
 
-/** Asked by the trial itself, on its own schedule. */
-export class Burst extends Message.make("Burst") {}
+/** A page that goes on with a saved board. The counters say how many drops the board itself reported. */
+export class Trial extends Node.Service<Trial>()("Trial", {
+  make: Effect.fnUntraced(function*({ resume }: { readonly resume: string }) {
+    const match = yield* Session.add("Board", Session.local(PegDropGame, { resume, seats: 1 }))
+    const inputs = yield* Node.state(0), bursts = yield* Node.state(0)
+    yield* Node.connect(Node.pressed(Pad.Tap), Effect.fnUntraced(function*({ player }) {
+      const { Aim } = yield* Node.input(Pad, player)
+      yield* Node.press(Feed.Drop({ x: (Aim + 1) * 5.6, burst: false }))
+    }))
+    yield* Node.connect(Node.pressed(Pad.Middle), () => Node.press(Feed.Drop({ x: 5.6, burst: false })))
+    // The trial keeps the board full by itself, whatever the player does. The first burst comes soon after the start.
+    const burst = Node.press(Feed.Drop({ x: 5.6, burst: true }))
+    yield* Node.after("50 millis", burst)
+    yield* Node.every("1.5 seconds", burst)
+    yield* Node.connect(match.heard(Released), ({ burst }) => (burst ? bursts : inputs).update(n => n + 1))
+    return { match, inputs: inputs.get, bursts: bursts.get }
+  })
+}) {}
 
-const Trial = Scene.local({
-  name: "Trial",
-  model: Schema.Struct({ inputs: Schema.Int, bursts: Schema.Int }),
-  input: Pad,
-  accepts: [Burst]
-})
-
-/** A page that carries on with a saved board. The counters say how many drops the board itself reported. */
-export function board(image: HTMLCanvasElement, resume: string) {
-  const Board = Canvas.configure({ pixelRatio: 2 }).scene(PegDropLogic).make({
-    size: [width, height],
-    view(h) {
-      const nodes = [h.image("board", { image, x: 0, y: 0, width, height })]
-      for (const { entity, pose } of h.world.rows(marbles)) {
+export function board(image: HTMLCanvasElement) {
+  const Board = Canvas.configure({ pixelRatio: 2 }).node(PegDrop, { size: [width, height] }, (h, game) =>
+    Effect.map(game.marbles, marbles => [
+      h.image("board", { image, x: 0, y: 0, width, height }),
+      ...marbles.flatMap(({ entity, pose }) => {
         const x = pose.x * scale, y = pose.y * scale
         const key = String(entity.index)
         const color = ["#69efd2", "#ffad6a", "#ffe572"][entity.index % 3]!
-        nodes.push(
+        return [
           h.circle("halo" + key, { x, y, radius: 15, fill: color + "21" }),
           h.circle("ball" + key, { x, y, radius: 8.5, fill: color }),
           h.circle("glint" + key, { x: x - 2.5, y: y - 3, radius: 2.5, fill: "#ffffffcc" })
-        )
-      }
-      return nodes
-    }
-  })
-  const Stage = Browser.scene(PegDropLogic).make({ view: h => h.viewport(Board, { label: "Pegboard" }) })
-  const TrialLogic = Trial.logic({
-    uses: [Scene.optional(PegDrop)],
-    children: () => ({ board: Session.local(PegDropLogic, { resume, seats: 1 }) }),
-    init: () => ({ inputs: 0, bursts: 0 }),
-    on: {
-      Burst: $ => $.press(Feed.Drop({ x: 5.6, burst: true })),
-      Tap: $ => $.press(Feed.Drop({ x: ($.input.Aim + 1) * 5.6, burst: false })),
-      Middle: $ => $.press(Feed.Drop({ x: 5.6, burst: false })),
-      PegDrop: {
-        Released: ($, { burst }) => burst ? $.evolve({ bursts: n => n + 1 }) : $.evolve({ inputs: n => n + 1 })
-      }
-    }
-  })
-  return Browser.scene(TrialLogic).make({ view: h => h.div(h.children.board(Stage)) })
+        ]
+      })
+    ]))
+  return Browser.node(Trial, (h, { match }) => h.div(h.session(match, Board, { label: "Pegboard" })))
 }

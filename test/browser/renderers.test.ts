@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
-import { Message, Scene } from "arcadekit"
+import { Effect } from "effect"
+import { Node } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
@@ -72,31 +72,29 @@ const looks: readonly {
     effect: [1, .25, 0, 1], sprite: red, empty: [0, 0, 1, 1]
   }
 ]
+class Swatch extends Node.Service<Swatch>()("Swatch", { make: () => Effect.succeed({}) }) {}
+
 it.live.each(looks)(
   "Vgpu draws shapes, images and shaders with $name", ({ settings, effect, sprite, empty }) =>
     Effect.gen(function*() {
       const failures: string[] = []
       let surface: Surface | undefined
-      const Swatch = Scene.local({ name: "Swatch" })
-      const Panel = Vgpu.configure({
+      const View = Vgpu.configure({
         ...settings,
         onError: error => { failures.push(error.message) },
         beforeRender: (_gpu, target) => { surface = target }
-      }).scene(Swatch.logic({})).withAssets({ image: Asset.texture(swatch("#ff0000")) }).make({
-        size: [40, 8],
-        view: h => [
-          h.effect("glow", glow),
-          h.rect("rect", { x: 8, y: 0, width: 8, height: 8, fill: 0x00ff00 }),
-          h.sprite("sprite", h.assets.image, { x: 16, y: 0, width: 8, height: 8 }),
-          h.batch("batch", null, 1, out => {
-            out.x = 24
-            out.width = out.height = 8
-            out.tint = 0xff00ff
-          })
-        ]
-      })
+      }).node(Swatch, { size: [40, 8], assets: { image: Asset.texture(swatch("#ff0000")) } }, h => [
+        h.effect("glow", glow),
+        h.rect("rect", { x: 8, y: 0, width: 8, height: 8, fill: 0x00ff00 }),
+        h.sprite("sprite", h.assets.image, { x: 16, y: 0, width: 8, height: 8 }),
+        h.batch("batch", null, 1, out => {
+          out.x = 24
+          out.width = out.height = 8
+          out.tint = 0xff00ff
+        })
+      ])
       const element = yield* stage
-      const handle = yield* Browser.attach(Panel, element)
+      const handle = yield* Browser.attach(View, element)
       yield* presentUntil(handle, () => surface !== undefined)
       present(handle)
       const { width } = surface!.canvas
@@ -117,103 +115,121 @@ it.live.each(looks)(
       expect(failures).toEqual([])
     }).pipe(Effect.scoped, Effect.provide(services)))
 
-it.live("all GPU hosts paint two instances of one scene in placement order on the root device", () =>
+class Tile extends Node.Service<Tile>()("Tile", {
+  make: ({ x }: { readonly x: number }) => Effect.succeed({ x })
+}) {}
+class Pair extends Node.Service<Pair>()("Pair", {
+  make: Effect.fnUntraced(function*() {
+    yield* Tile.add("Right", { x: 24 })
+    yield* Tile.add("Left", { x: 0 })
+  })
+}) {}
+
+it.live("all GPU hosts paint two nodes of one class in tree order on the surface of the view that draws them", () =>
   Effect.gen(function*() {
-    const Tile = Scene.local({ name: "Tile", key: Schema.String, props: Schema.Struct({ x: Schema.Int }) })
-    const TileLogic = Tile.logic({})
-    const Pair = Scene.local({ name: "Pair" })
-    const PairLogic = Pair.logic({
-      children: () => ({
-        left: Scene.child(TileLogic, { key: "left", props: { x: 0 } }),
-        right: Scene.child(TileLogic, { key: "right", props: { x: 24 } })
-      })
-    })
     const order: number[] = []
     const seen = (x: number) => {
       order.push(x)
       return x
     }
-    const pixi = Pixi.scene(TileLogic).make({
-      view: h => h.rect("tile", { x: seen(h.props.x), y: 0, width: 24, height: 48, fill: 0x0088ff })
-    })
-    const three = Three.scene(TileLogic).make({
-      view: h => h.plane("tile", { position: [seen(h.props.x) - 12, 0, 0], scale: 10, color: 0x0088ff })
-    })
-    const gpu = Vgpu.scene(TileLogic).make({
-      view: h => h.rect("tile", { x: seen(h.props.x), y: 0, width: 24, height: 48, fill: 0x0088ff })
-    })
+    const pixi = Pixi.node(Tile, (h, { x }) => h.rect("tile", { x: seen(x), y: 0, width: 24, height: 48, fill: 0x0088ff }))
+    const three = Three.node(Tile, (h, { x }) => h.plane("tile", { position: [seen(x) - 12, 0, 0], scale: 10, color: 0x0088ff }))
+    const gpu = Vgpu.node(Tile, (h, { x }) => h.rect("tile", { x: seen(x), y: 0, width: 24, height: 48, fill: 0x0088ff }))
     const size = [48, 48] as const
     const screens = {
-      Pixi: Pixi.scene(PairLogic).make({
-        size, view: h => [
-          h.children.right(pixi),
-          h.rect("divider", { x: 24, y: 0, width: 1, height: 48, fill: 0xffffff }),
-          h.children.left(pixi)
-        ]
-      }),
-      Three: Three.scene(PairLogic).make({
-        size, view: h => [
-          h.children.right(three),
-          h.group("divider", h.camera("eye", { projection: "orthographic", height: 48 })),
-          h.children.left(three)
-        ]
-      }),
-      Vgpu: Vgpu.scene(PairLogic).make({
-        size, view: h => [
-          h.children.right(gpu),
-          h.rect("divider", { x: 24, y: 0, width: 1, height: 48, fill: 0xffffff }),
-          h.children.left(gpu)
-        ]
-      })
+      Pixi: Pixi.node(Pair, { size }, h => [
+        h.rect("divider", { x: 24, y: 0, width: 1, height: 48, fill: 0xffffff }), ...h.nodes(pixi)
+      ]),
+      Three: Three.node(Pair, { size }, h => [h.camera("eye", { projection: "orthographic", height: 48 }), ...h.nodes(three)]),
+      Vgpu: Vgpu.node(Pair, { size }, h => [
+        h.rect("divider", { x: 24, y: 0, width: 1, height: 48, fill: 0xffffff }), ...h.nodes(gpu)
+      ])
     }
     for (const [name, screen] of Object.entries(screens)) {
       yield* Effect.scoped(Effect.gen(function*() {
         const element = yield* stage
         const handle = yield* Browser.attach(screen, element)
-        order.length = 0
         yield* presentUntil(handle, () => order.length > 0)
-        // Only the draw is counted: the commit asked the views for their children before this.
         order.length = 0
         present(handle)
         expect(order, name).toEqual([24, 0])
         expect(element.querySelectorAll("canvas").length, name).toBe(1)
-        expect(handle.shell.state.nodes.map(node => node.path), name).toContain("Host/Pair/Tile:left")
+        order.length = 0
       }))
     }
   }).pipe(Effect.provide(services)))
 
+it.live.each(["Pixi", "Three"] as const)("%s keeps the objects of one view while another comes and goes before it", name =>
+  Effect.gen(function*() {
+    let shadows = true, twice = false
+    let children: readonly object[] = []
+    const size = [48, 48] as const
+    const screens = {
+      Pixi: () => {
+        const { node } = Pixi.configure({ beforeRender: stage => { children = [...stage.children] } })
+        const shadow = node(Tile, (h, { x }) => h.rect("tile", { x, y: 4, width: 24, height: 44, fill: 0x222222 }))
+        const tile = node(Tile, (h, { x }) => h.rect("tile", { x, y: 0, width: 24, height: 44, fill: 0x0088ff }))
+        return node(Pair, { size }, h =>
+          [...(shadows ? h.nodes(shadow) : []), ...h.nodes(tile), ...(twice ? h.nodes(tile) : [])])
+      },
+      Three: () => {
+        const { node } = Three.configure({ beforeRender: scene => { children = [...scene.children] } })
+        const shadow = node(Tile, (h, { x }) => h.plane("tile", { position: [x, -4, -1], color: 0x222222 }))
+        const tile = node(Tile, (h, { x }) => h.plane("tile", { position: [x, 0, 0], color: 0x0088ff }))
+        return node(Pair, { size }, h =>
+          [...(shadows ? h.nodes(shadow) : []), ...h.nodes(tile), ...(twice ? h.nodes(tile) : [])])
+      }
+    }
+    const handle = yield* Browser.attach(screens[name](), yield* stage)
+    const drawn = () => {
+      present(handle)
+      return children
+    }
+    yield* presentUntil(handle, () => children.length === 4)
+    const [under, , right, left] = children
+    shadows = false
+    const alone = drawn()
+    expect(alone.length).toBe(2)
+    expect(alone[0]).toBe(right)
+    expect(alone[1]).toBe(left)
+    shadows = true
+    const back = drawn()
+    expect(back[0]).not.toBe(under)
+    expect(back[2]).toBe(right)
+    expect(back[3]).toBe(left)
+    // The same view once more draws the same two nodes again, with objects of their own.
+    twice = true
+    const [, , first, second, third, fourth] = drawn()
+    expect(first).toBe(right)
+    expect(second).toBe(left)
+    expect(new Set([first, second, third, fourth]).size).toBe(4)
+  }).pipe(Effect.scoped, Effect.provide(services)))
+
 it.live("a child can switch from Three to Canvas without replacing its parallel overview", () =>
   Effect.gen(function*() {
-    class Switch extends Message.make("Switch") {}
     let starts = 0
-    const Table = Scene.local({ name: "Table", model: Schema.Struct({ start: Schema.Int }) })
-    const TableLogic = Table.logic({ init: () => ({ start: ++starts }) })
-    const Lobby = Scene.local({ name: "Lobby", accepts: [Switch], model: Schema.Struct({ flat: Schema.Boolean }) })
-    const LobbyLogic = Lobby.logic({
-      init: () => ({ flat: false }),
-      children: () => ({ table: Scene.child(TableLogic) }),
-      on: { Switch: $ => $.set({ flat: true }) }
-    })
-    const Board = Three.configure({ preserveDrawingBuffer: true }).scene(TableLogic).make({
-      size: [96, 48],
-      view: h => h.group("board",
-        h.camera("eye", { projection: "orthographic", height: 48 }),
-        h.plane("tile", { scale: 12, color: 0xff0000 }))
-    })
-    const flat = (name: string) => Canvas.scene(TableLogic).make({
-      size: [96, 48],
-      view: h => h.paint("table", ctx => {
-        ctx.canvas.dataset["name"] = name
-        ctx.canvas.dataset["tick"] = String(h.tick)
+    class Table extends Node.Service<Table>()("Table", { make: () => Effect.sync(() => ({ start: ++starts })) }) {}
+    class Lobby extends Node.Service<Lobby>()("Lobby", {
+      make: Effect.fnUntraced(function*() {
+        const flat = yield* Node.state(false)
+        yield* Table.add("Table")
+        return { flat: flat.get, flatten: flat.set(true) }
       })
-    })
+    }) {}
+    const Board = Three.configure({ preserveDrawingBuffer: true }).node(Table, { size: [96, 48] }, h => h.group("board",
+      h.camera("eye", { projection: "orthographic", height: 48 }),
+      h.plane("tile", { scale: 12, color: 0xff0000 })))
+    const flat = (name: string) => Canvas.node(Table, { size: [96, 48] }, h => h.paint("table", ctx => {
+      ctx.canvas.dataset["name"] = name
+      ctx.canvas.dataset["tick"] = String(h.tick)
+    }))
     const Flat = flat("board"), Overview = flat("overview")
-    const LobbyView = Browser.scene(LobbyLogic).make({
-      view: (h, model) => h.main(
-        h.children.table(model.flat ? Flat : Board),
-        h.children.table(Overview),
-        h.button.on("click", new Switch()).children("Switch"))
-    })
+    const LobbyView = Browser.node(Lobby, Effect.fnUntraced(function*(h, lobby) {
+      return h.main(
+        ...h.nodes((yield* lobby.flat) ? Flat : Board),
+        ...h.nodes(Overview),
+        h.button.on("click", lobby.flatten).children("Switch"))
+    }))
     const element = yield* stage
     const handle = yield* Browser.attach(LobbyView, element)
     const canvases = () => Array.from(element.querySelectorAll("canvas"))
@@ -225,7 +241,7 @@ it.live("a child can switch from Three to Canvas without replacing its parallel 
     }
     yield* presentUntil(handle, () => canvases()[1]?.dataset["tick"] !== undefined && red(canvases()[0]!))
     const [first, overview] = canvases()
-    expect(overview!.dataset["tick"]).toBe(String(handle.shell.state.tick))
+    expect(overview!.dataset["tick"]).toBe(String(handle.page.tick))
     element.querySelector("button")!.click()
     yield* handle.tick
     yield* presentUntil(handle, () => canvases()[0]?.dataset["name"] === "board")

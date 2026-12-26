@@ -1,40 +1,16 @@
-import { Schema } from "effect"
-import { Message, Player, Scene } from "arcadekit"
+import { Effect, Random } from "effect"
+import { Node } from "arcadekit"
+import type { Vec } from "./contracts.ts"
 
-export const Buoy = Schema.Struct({ x: Schema.Finite, y: Schema.Finite })
-
-/** A boat completed its last lap. */
-export class Finish extends Message.make("Finish", { player: Player.Id }) {}
-
-/** The first boat is home. */
-export class Won extends Message.make("Won", { player: Player.Id }) {}
-
-export const Course = Scene.simulation({
-  name: "Course",
-  props: Schema.Struct({ laps: Schema.Int }),
-  model: Schema.Struct({ buoys: Schema.NonEmptyArray(Buoy), finished: Schema.Array(Player.Id) }),
-  accepts: [Finish],
-  emits: [Won],
-  shares: ({ model, props }) => ({
-    laps: props.laps,
-    finished: model.finished,
-    /** The next buoy of a boat that has rounded `count` so far. */
-    next: (count: number) => model.buoys[count % model.buoys.length] ?? model.buoys[0],
-    lapOf: (count: number) => Math.floor(count / model.buoys.length)
-  })
-})
-
-export const CourseLogic = Course.logic({
-  init: $ => ({
-    buoys: [{ x: 20, y: 10 }, { x: 60 + $.random() * 20, y: 40 }, { x: 25, y: 70 }] as const,
-    finished: []
-  }),
-  on: {
-    Finish: ($, { player }) => {
-      const { finished } = $.model
-      if (finished.includes(player)) return $
-      const next = $.evolve({ finished: [...finished, player] })
-      return finished.length === 0 ? next.emit(new Won({ player })) : next
+/** Three buoys. One of them is somewhere else in every race. */
+export class Course extends Node.Service<Course>()("Course", {
+  make: Effect.fnUntraced(function*() {
+    const far = yield* Random.nextBetween(60, 80)
+    const buoys: readonly [Vec, ...Vec[]] = [{ x: 20, y: 10 }, { x: far, y: 40 }, { x: 25, y: 70 }]
+    return {
+      buoys,
+      next: (count: number) => buoys[count % buoys.length] ?? buoys[0],
+      lapOf: (count: number) => Math.floor(count / buoys.length)
     }
-  }
-})
+  })
+}) {}

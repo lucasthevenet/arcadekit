@@ -5,7 +5,7 @@ import { WebSocketServer } from "ws"
 import { Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { CourtLogic, room } from "./server.ts"
+import { CourtGame, room } from "./server.ts"
 
 export async function onlinePage() {
   const file = await readFile("dist/server.html", "utf8")
@@ -22,7 +22,7 @@ const signature = "rally-bay/1"
  */
 export const listen = (http: Server) =>
   Effect.gen(function*() {
-    const host = yield* SessionHost.host(Session.online(CourtLogic, { room, seats: 1 }), {
+    const host = yield* SessionHost.host(Session.online(CourtGame, { room, seats: 1 }), {
       match: room, signature, authority: "bay", maxPlayers: 2, dt: 1 / 30, confirmationDelay: 2, record: true
     })
     yield* Effect.forkScoped(Effect.orDie(SessionHost.pace(host)))

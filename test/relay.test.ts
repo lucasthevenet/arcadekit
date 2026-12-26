@@ -1,29 +1,40 @@
 /** Wind Relay: menus around a session, a pause that stops its clock, and a save that brings it back. */
-import { Effect, type Scope } from "effect"
+import { Effect, Option, type Scope } from "effect"
 import { describe, expect, it } from "vitest"
 import { Story } from "arcadekit/testing"
 import { Pad, Race } from "./fixtures/race/race.ts"
 import { RelayScreen } from "./fixtures/relay/relay-canvas.ts"
-import { Keys, Lobby, PauseMenu, Results, Resume, WindRelay } from "./fixtures/relay/relay.ts"
+import { Keys, Lobby, PauseMenu, Racing, Results, WindRelay } from "./fixtures/relay/relay.ts"
 
 const open = Story.run(RelayScreen, { actions: [Keys, Pad] })
 const run = <A, E>(body: Effect.Effect<A, E, Scope.Scope>) => Effect.runPromise(Effect.scoped(body))
+type Page = Story.Local<typeof WindRelay.Service>
+
+const race = (story: Page) => story.look(Race, race => race.now)
+const checkpoint = (story: Page) =>
+  Effect.map(story.look(Racing, ({ match }) => match.checkpoint), saved => Option.getOrThrow(saved!))
+/** Which screens are on. */
+const screens = (story: Page) => Effect.map(Effect.all({
+  lobby: story.look(Lobby, () => true), race: story.look(Racing, () => true), pause: story.look(PauseMenu, () => true),
+  results: story.look(Results, () => true)
+}), on => Object.entries(on).flatMap(([name, on]) => on ? [name] : []))
 
 describe("Wind Relay", () => {
   it("goes from the lobby through a race to its result and back", () =>
     run(Effect.gen(function*() {
       const story = yield* open
+      expect(yield* screens(story)).toEqual(["lobby"])
       yield* story.press(0, Keys.Confirm)
-      expect(yield* story.model(Lobby)).toBeUndefined()
+      expect(yield* screens(story)).toEqual(["race"])
       yield* story.press(0, Pad.Boost)
-      expect((yield* story.model(Race))!.charges).toBe(1)
-      for (let race = yield* story.model(Race); race; race = yield* story.model(Race)) yield* story.tick()
-      expect(yield* story.model(WindRelay)).toEqual({ _tag: "Results", runId: "practice", ticks: 88 })
+      expect((yield* race(story))!.charges).toBe(1)
+      while (yield* race(story)) yield* story.tick()
+      expect(yield* story.look(Results, ({ ticks }) => ticks)).toBe(88)
       // The race is gone, so its key does nothing and the result's does.
       yield* story.press(0, Pad.Boost)
-      expect(yield* story.view(Results)).toBeDefined()
+      expect(yield* screens(story)).toEqual(["results"])
       yield* story.press(0, Keys.Confirm)
-      expect(yield* story.model(WindRelay)).toEqual({ _tag: "Lobby" })
+      expect(yield* screens(story)).toEqual(["lobby"])
     })))
 
   it("stops the race's clock while paused and lets no key through the menu", () =>
@@ -32,15 +43,16 @@ describe("Wind Relay", () => {
       yield* story.press(0, Keys.Confirm)
       yield* story.tick(5)
       yield* story.press(0, Keys.Pause)
-      const held = yield* story.model(Race)
-      expect(yield* story.model(PauseMenu)).toBeDefined()
+      const held = yield* race(story)
+      expect(yield* screens(story)).toEqual(["race", "pause"])
       yield* story.press(0, Pad.Boost)
       yield* story.press(0, Keys.Pause)
       yield* story.tick(30)
-      expect(yield* story.model(Race)).toEqual(held)
+      expect(yield* race(story)).toEqual(held)
       yield* story.press(0, Keys.Confirm)
       yield* story.tick(3)
-      const after = (yield* story.model(Race))!
+      expect(yield* screens(story)).toEqual(["race"])
+      const after = (yield* race(story))!
       expect(after.ticks).toBeGreaterThan(held!.ticks)
       // The press made while paused never reached the race, then or now.
       expect(after.charges).toBe(2)
@@ -53,13 +65,13 @@ describe("Wind Relay", () => {
       yield* first.press(0, Pad.Boost)
       yield* first.tick(4)
       yield* first.press(0, Keys.Pause)
-      const checkpoint = (yield* first.checkpoint(Race))!
+      const saved = yield* checkpoint(first)
       const second = yield* open
-      yield* second.send(WindRelay, new Resume({ runId: "practice", checkpoint }))
+      yield* second.click(WindRelay, relay => relay.resume({ runId: "practice", checkpoint: saved }))
       yield* second.tick(10)
-      expect(yield* second.checkpoint(Race)).toBe(checkpoint)
+      expect(yield* checkpoint(second)).toBe(saved)
       yield* second.press(0, Keys.Confirm)
       yield* second.tick()
-      expect((yield* second.model(Race))!.ticks).toBeGreaterThan((yield* first.model(Race))!.ticks)
+      expect((yield* race(second))!.ticks).toBeGreaterThan((yield* race(first))!.ticks)
     })))
 })

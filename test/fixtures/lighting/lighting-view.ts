@@ -2,15 +2,16 @@ import { Cause, Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import { Controls, HillsideLogic } from "./lighting.ts"
+import { Controls, Hillside } from "./lighting.ts"
 import { detail, island } from "./lighting-three.ts"
 
 const panel = document.getElementById("ui")!
 const Island = island()
 
 /** The page: a sky toggle and a camera distance, which change the renderer and never the mill. */
-export const LanternHill = Browser.scene(HillsideLogic).make({
-  view: (h, { night, distance }) => h.div(
+export const LanternHill = Browser.node(Hillside, Effect.fnUntraced(function*(h, hillside) {
+  const night = yield* hillside.night, distance = yield* hillside.distance
+  return h.div(
     h.h1("Lantern Hill"),
     h.viewport(Island, { label: "Windmill on a floating island" }),
     h.nav(
@@ -20,7 +21,7 @@ export const LanternHill = Browser.scene(HillsideLogic).make({
       h.output((night ? "Night" : "Day") + " · " + detail(distance) + " detail")
     )
   )
-})
+}))
 
 const play = Browser.run(LanternHill, panel).pipe(
   Effect.scoped,

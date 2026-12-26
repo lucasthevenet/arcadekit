@@ -29,11 +29,11 @@ export interface Spec<C extends Component.Any = Component.Any, R extends Resourc
   readonly write?: Readonly<Record<string, R>>
   readonly commands?: boolean
   readonly relations?: readonly L[]
-  /** What this system sends its own scene, which handles it before the next system runs. The scene accepts each one. */
+  /** What this system tells the node that holds the world, which hears it before the next system runs. */
   readonly sends?: readonly (Message.Any & { readonly source?: never })[]
-  /** What this system emits for the scenes and policies that listen to its scene. The scene emits each one. */
+  /** What this system announces to the page around the game, and to policies. The game lists each one in `emits`. */
   readonly emits?: readonly Message.Any[]
-  /** The axes and buttons this system reads, under the names it reads them by. The scene lists each one in `input`. */
+  /** The axes and buttons this system reads, under the names it reads them by. The game lists each one in `input`. */
   readonly actions?: Readonly<Record<string, Input.Action<string, Input.Axis | Input.Button>>>
   readonly after?: readonly string[]
   readonly before?: readonly string[]

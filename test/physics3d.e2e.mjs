@@ -5,16 +5,16 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Replay } from "arcadekit/replay"
-import { count, DominoRun, DominoRunLogic, Tabletop } from "./fixtures/dominoes/dominoes.ts"
+import { count, DominoRunGame, Tabletop } from "./fixtures/dominoes/dominoes.ts"
 
 test("the domino chain matches 300 Rapier ticks and renders in Three", async ({ browser }) => {
   const run = await Effect.runPromise(Effect.gen(function*() {
-    const match = yield* Session.run(Session.local(DominoRunLogic), { record: true, checkpointInterval: 60 })
+    const match = yield* Session.run(Session.local(DominoRunGame), { record: true, checkpointInterval: 60 })
     match.press("0", Tabletop.Push)
     for (let i = 0; i < 300; i++) yield* match.tick()
     return {
       json: Replay.encode(match.recording()), checkpoint: match.checkpoint(),
-      fallen: match.model(DominoRun).fallen
+      fallen: match.read(({ run }) => run).fallen
     }
   }).pipe(Effect.provide(Rapier3D.layer)))
 
@@ -24,10 +24,10 @@ test("the domino chain matches 300 Rapier ticks and renders in Three", async ({ 
         import { Session } from "arcadekit"
         import { Rapier3D } from "@arcadekit/rapier/3d"
         import { Replay } from "arcadekit/replay"
-        import { DominoRunLogic } from "./test/fixtures/dominoes/dominoes.ts"
+        import { DominoRunGame } from "./test/fixtures/dominoes/dominoes.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
-          const result = yield* Replay.run(DominoRunLogic, tape)
+          const result = yield* Replay.run(DominoRunGame, tape)
           if (result.diverged.length > 0) throw new Error("Diverged at " + result.diverged.join())
           return result.checkpoint
         }).pipe(Effect.provide(Rapier3D.layer)))`,

@@ -8,11 +8,9 @@ import type { Binding, ButtonSource, Source } from "../../input/actions.js"
 import { key as keyOf, pad as padOf, sourcesOf } from "../../input/actions.js"
 import type { Action, Group } from "../../input/actions.js"
 import { type Frame, neutral } from "../../input/frame.js"
-import { Rebind } from "../../input/rebinding.js"
 import { type Sampler, sampler } from "../../input/sampler.js"
 import type { GamepadState } from "../../input/Devices.js"
 import { sampled } from "../input.js"
-import type { Shell } from "./local.js"
 
 export interface Options {
   /** Stations on this machine. */
@@ -36,13 +34,13 @@ export interface Stations {
   readonly drives: (code: string) => boolean
   /** Which seat waits for a binding, if one does. */
   readonly listening: () => { readonly seat: number; readonly action: string } | null
-  /** The path of the built-in bindings scene the host mounted above the root. */
-  readonly path: string
 }
 
-interface Bound {
-  readonly listening: { readonly seat: number; readonly action: string } | null
-  readonly sources: readonly Binding[]
+/** What the stations need of the node that owns the bindings. */
+export interface Bound {
+  readonly listening: () => { readonly seat: number; readonly action: string } | null
+  readonly changed: () => readonly Binding[]
+  readonly rebind: (seat: number, binding: Binding) => void
 }
 
 /**
@@ -67,13 +65,12 @@ export function padPresses() {
 
 export const keyDown = keyOf
 
-export function stations(tree: Pick<Shell, "snapshots" | "raise">, options: Options = {}): Stations {
+export function stations({ listening, changed, rebind }: Bound, options: Options = {}): Stations {
   const count = options.seats ?? 1
   const own = sampled(options.actions)
-  const path = [...tree.snapshots().keys()].find(at => at.endsWith("/Bindings"))
-  if (path === undefined) throw new TypeError("The host did not mount Bindings above the root")
-  const model = () => tree.snapshots().get(path)?.model as Bound | undefined
-  let bindings = model()?.sources ?? []
+  let bindings = changed()
+  /** Seats whose last press answered a rebind. It does nothing else, though its binding counts from now on. */
+  const answered = new Set<number>()
   const seats = Array.from({ length: count }, (_, seat) =>
     sampler({
       actions: own,
@@ -83,35 +80,31 @@ export function stations(tree: Pick<Shell, "snapshots" | "raise">, options: Opti
     }))
 
   return {
-    path,
     seats,
     drives: code => seats.some((_, seat) => own.some(action => sourcesOf(action, seat, bindings).some(source =>
       source._tag === "Key" ? source.code === code
         : source._tag === "Keys" && (source.negative === code || source.positive === code)))),
-    listening: () => model()?.listening ?? null,
+    listening,
     frames(pads) {
-      const waiting = model()?.listening
+      const waiting = listening()
       const frames: Record<string, Frame> = {}
       for (const [seat, station] of seats.entries()) {
         const frame = station.sample(pads)
-        frames[String(seat)] = waiting?.seat === seat ? neutral : frame
+        frames[String(seat)] = answered.delete(seat) || waiting?.seat === seat ? neutral : frame
       }
       return frames
     },
     refresh() {
-      const now = model()?.sources ?? bindings
+      const now = changed()
       if (now === bindings) return
       bindings = now
       for (const seat of seats) seat.rebind(bindings)
     },
     tap(seat, source) {
-      const waiting = model()?.listening
+      const waiting = listening()
       if (!waiting || waiting.seat !== seat) return false
-      tree.raise({
-        path,
-        seat,
-        message: new Rebind({ seat, binding: { action: waiting.action, sources: [source as Source], seat } })
-      })
+      answered.add(seat)
+      rebind(seat, { action: waiting.action, sources: [source as Source], seat })
       return true
     }
   }

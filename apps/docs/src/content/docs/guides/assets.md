@@ -3,11 +3,11 @@ title: "Load assets"
 topics: [assets]
 ---
 
-Declare references once and reuse them across scenes. Declaring a reference, bundle or manifest does no I/O.
+Declare references once and reuse them everywhere. Declaring a reference, bundle or manifest does no I/O.
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Message, Scene, Session } from "arcadekit"
+import { Node, Session } from "arcadekit"
 import { Asset, Manifest } from "arcadekit/assets"
 
 const Course = Schema.Struct({ start: Schema.Int, speed: Schema.Int })
@@ -18,77 +18,67 @@ const Art = Asset.bundle("sprint", {
 })
 const manifest = Manifest.version("1", Art)
 
-const Sprint = Scene.simulation({
-  name: "Sprint",
+class Sprint extends Node.Service<Sprint>()("Sprint", {
   props: Schema.Struct({ course: Course }),
-  model: Schema.Struct({ x: Schema.Int })
-})
-
-const SprintLogic = Sprint.logic({
-  init: $ => ({ x: $.props.course.start }),
-  step: $ => $.evolve({ x: x => x + $.props.course.speed })
-})
-
-class Ready extends Message.make("Ready", { course: Course }) {}
-class Failed extends Message.make("Failed") {}
-
-const Garage = Scene.local({
-  name: "Garage", accepts: [Ready, Failed],
-  model: Schema.Struct({
-    status: Schema.Literals(["idle", "loading", "ready", "failed"]),
-    course: Schema.NullOr(Course)
+  make: Effect.fnUntraced(function*({ course }) {
+    const x = yield* Node.state(course.start)
+    yield* Node.process(x.update(x => x + course.speed))
+    return { x: x.get }
   })
-})
-
-const GarageLogic = Garage.logic({
-  init: () => ({ status: "idle", course: null }),
-  on: {
-    Ready: ($, { course }) => $.evolve({ status: "ready", course }),
-    Failed: $ => $.evolve({ status: "failed" })
-  },
-  step: $ =>
-    $.model.status !== "idle" ? $ : $.evolve({ status: "loading" }).run(
-      Effect.match(Asset.acquire(Art.course), {
-        onSuccess: course => new Ready({ course }),
-        onFailure: () => new Failed()
-      })
-    ),
-  children: ({ model }) => ({
-    sprint: model.course !== null && Session.local(SprintLogic, { props: { course: model.course } })
-  })
-})
+}) {}
+const SprintGame = Node.simulation(Sprint)
 ```
 
-`$.run` loads the course outside the tick and sends `Ready` or `Failed` back to the local scene. Once the course is ready, `children` starts the simulation with the course in `props`. That keeps the simulation synchronous and makes loading errors visible to the player.
-
-## Give each panel its own assets
+A tick cannot wait, so a game never loads anything itself. A node of the page does, with `Node.fork`, and starts the game when it has what it needs.
 
 ```ts
-import { Canvas, Browser } from "arcadekit/browser"
-
-const track = Canvas.scene(SprintLogic).withAssets({ car: Art.car }).make({
-  size: [480, 160],
-  view: h => h.image("car", {
-    image: h.assets.car, x: h.lerp(m => m.x), y: 68, width: 48, height: 32
+class Run extends Node.Service<Run>()("Run", {
+  make: Effect.fnUntraced(function*({ course }: { readonly course: typeof Course.Type }) {
+    return { match: yield* Session.add("Match", Session.local(SprintGame, { props: { course } })) }
   })
-})
+}) {}
 
-const sprint = Browser.scene(SprintLogic).make({ view: h => h.div(h.viewport(track, { label: "Race track" })) })
-const screen = Browser.scene(GarageLogic).make({
-  view: (h, model) => h.main(model.status === "failed" ? "Course unavailable" : h.children.sprint(sprint))
-})
-
-const play = (element: HTMLElement) =>
-  Browser.run(screen, element).pipe(Effect.provide(Asset.layer({ retries: 2 })))
+class Garage extends Node.Service<Garage>()("Garage", {
+  make: Effect.fnUntraced(function*() {
+    const failed = yield* Node.state(false)
+    const runs = yield* Node.group("Runs", Run)
+    yield* Node.fork(Effect.matchEffect(Asset.acquire(Art.course), {
+      onSuccess: course => runs.spawn({ course }),
+      onFailure: () => failed.set(true)
+    }))
+    return { failed: failed.get }
+  })
+}) {}
 ```
 
-`withAssets` adds `Asset.Store` to the panel's requirements, not to the scene's, and it reaches `Browser.run` through every view that draws the panel. `h.assets` holds each loaded value under its own name.
+The course arrives in the game as props. That keeps the simulation synchronous, and the player sees a loading error instead of a stuck game. The forked Effect has a scope of its own, so it gives the lease back when it is done. To hold assets for as long as the node lives, end it with `Effect.never`.
 
-**The surface owns the lease, not the scene.** A panel with a `size` of its own acquires its manifest in that surface's scope before the first draw, so its first frame is never blank, and the lease ends when the surface closes. A panel without a size is drawn inside another panel's surface: that surface acquires the manifest the first time it draws the panel, the panel draws nothing until the values are in hand, and its siblings keep drawing meanwhile. The surface checks its leases at the first draw of each commit and gives back the lease of every panel it did not draw during the previous commit, so a panel that blinks for one commit keeps its manifest and one that leaves the tree gives it back. The store's idle cache usually answers the next acquisition at once.
+## Give each view its own assets
 
-**The placement pass has no assets.** The commit asks a view which children it places before anything is loaded, so `h.assets` holds no values there and a view must not decide its children from them. Read the model, the props, the tick or an action instead.
+```ts
+import { Browser, Canvas } from "arcadekit/browser"
 
-If a panel asset such as the car texture fails to load, `Browser.run` fails with `Asset.LoadError`. Provide the layer around the whole host so the store outlives its leases.
+const Track = Canvas.node(Sprint, { size: [480, 160], assets: { car: Art.car } }, h =>
+  h.image("car", {
+    image: h.assets.car, x: h.lerp(sprint => sprint.x), y: 68, width: 48, height: 32
+  }))
+
+const RunView = Browser.node(Run, (h, { match }) =>
+  h.div(h.session(match, Track, { label: "Race track" })))
+
+const GarageView = Browser.node(Garage, Effect.fnUntraced(function*(h, garage) {
+  return h.main((yield* garage.failed) ? "Course unavailable" : h.nodes(RunView))
+}))
+
+const play = (element: HTMLElement) =>
+  Browser.run(GarageView, element).pipe(Effect.provide(Asset.layer({ retries: 2 })))
+```
+
+A view with `assets` needs an `Asset.Store`, and so does every view that draws it, up to `Browser.run`. The game itself needs none. `h.assets` holds each loaded value under its own name.
+
+**The canvas owns the lease, not the game.** A view with a `size` loads its assets before the first draw, so its first frame is never blank, and the lease ends when the canvas goes away. A view without a size is drawn on the canvas of another view. That canvas loads the assets the first time it draws the node. The node shows nothing until they are there, and everything else keeps drawing meanwhile. Once per tick of the page, the canvas gives back the leases of nodes it has not drawn since the last check. A node that blinks for one tick keeps its assets, and one that is freed gives them back. The store's idle cache usually answers the next acquisition at once.
+
+If an asset of a view, such as the car texture, fails to load, `Browser.run` fails with `Asset.LoadError`. Provide the layer around the whole `Browser.run` so the store outlives its leases.
 
 ## Loading and lifetime
 

@@ -16,20 +16,20 @@ import { Transport } from "arcadekit/transport"
 const room = "practice"
 const wire = { match: room, signature: "race/1", maxPlayers: 2, dt: 1 / 30 }
 const play = Effect.scoped(Effect.gen(function*() {
-  const host = yield* SessionHost.host(Session.online(TrackLogic, { room, seats: 1 }), {
+  const host = yield* SessionHost.host(Session.online(TrackGame, { room, seats: 1 }), {
     ...wire, authority: "server", confirmationDelay: 2
   })
   const seat = yield* host.admit()
   const [local, remote] = yield* Transport.pair()
   yield* seat.serve(remote)
-  const client = yield* SessionHost.join(TrackLogic, local, { ...wire, player: seat.player })
+  const client = yield* SessionHost.join(TrackGame, local, { ...wire, player: seat.player })
   yield* client.advance()
   yield* host.advance()
   return yield* client.settle
 }))
 ```
 
-A page does none of this by hand. Its tree selects `Session.online` and a `Session.Transport` layer answers with the connection and the member the room gave it. See [join from a scene tree](/guides/multiplayer/#join-from-a-scene-tree).
+A page does none of this by hand. A node adds `Session.online` with `Session.add`, and a `Session.Transport` layer answers with the connection and the member the room gave it. See [join from a page](/guides/multiplayer/#join-from-a-page).
 
 ## Hold a member before the first link arrives
 
@@ -37,7 +37,7 @@ A page does none of this by hand. Its tree selects `Session.online` and a `Sessi
 
 ```ts
 const lobby = Effect.scoped(Effect.gen(function*() {
-  const host = yield* SessionHost.host(Session.online(TrackLogic, { room, seats: 2 }), {
+  const host = yield* SessionHost.host(Session.online(TrackGame, { room, seats: 2 }), {
     ...wire, authority: "server"
   })
   yield* Effect.forkScoped(Effect.orDie(SessionHost.pace(host)))
@@ -52,7 +52,7 @@ A link closing leaves the seat intact, and serving a new connection on the same 
 
 ## Own the clock and the connections
 
-- **Clock.** `SessionHost.pace(host)` advances the match at its own rate until its scope closes. Its options take `maxSteps` and `backlog` to control catch-up. For a shared clock or a test, run `yield* host.advance()` once per tick instead. Set `dt` to the scene's seconds per tick on the host and on every client. A client at another rate is refused.
+- **Clock.** `SessionHost.pace(host)` advances the match at its own rate until its scope closes. Its options take `maxSteps` and `backlog` to control catch-up. For a shared clock or a test, run `yield* host.advance()` once per tick instead. Set `dt` to the seconds one tick stands for, on the host and on every client. A client at another rate is refused.
 - **Failure.** A rule or a policy that fails ends the match. `pace` logs the cause and the host closes every link, so each client learns that the match is over. The host takes no new connection after that. `pace` then fails with the same cause, for a server that restarts the match or reports it elsewhere.
 - **Confirmation.** The host confirms a tick when the frame of every member is in. `confirmationDelay` is the number of ticks it waits for a late one, half of `maxPrediction` by default. A smaller delay confirms sooner and leaves less time for a slow link.
 - **Pause.** `pause: { seconds: 30 }` lets each member [pause the match](/guides/multiplayer/#pause-a-match-together) for 30 seconds in total. Without it nobody can. Keep the clock running during a pause, because `host.advance` counts the allowance and starts the match again. `host.paused` names the member and the seconds left.
@@ -60,38 +60,38 @@ A link closing leaves the seat intact, and serving a new connection on the same 
 - **Authority.** `authority` is the name this machine goes by in the match, and the room unless you set it. It need not be a member, because a server plays nobody. Name a member only when this machine plays one.
 - **Spectators.** `host.serve(null, connection)` attaches a peer that watches. It holds no member and submits nothing.
 - **Load.** `host.peers` reports each link. `queued` is the number of packets waiting for it, `heard` is the newest tick it sent a frame for, and `live` turns false once the host has given it up.
-- **State.** `host.session` is the running session. `Session.at(host.session.confirmed)` reads the confirmed commit by contract. `host.session.press(player, input)` acts for a member, and `host.session.submit(Scene, message)` sends a `Message.authority` without a policy. Pass `record: true` to `SessionHost.host` and call `host.session.recording()` for a tape that `Replay.run` accepts.
+- **State.** `host.session` is the running session. `host.session.confirmed.game.read(track => track.car(player))` asks the root node something as of the newest confirmed tick. `host.session.press(player, input)` acts for a member, and `host.session.submit(message)` sends a `Message.authority` without a policy. Pass `record: true` to `SessionHost.host` and call `host.session.recording()` for a tape that `Replay.run` accepts.
 
 A peer that sends nonsense, floods the host or stops reading loses its own link. The match goes on without it.
 
 ## Run the services on the authority
 
-Give the host the [policies](/guides/messages/#ask-a-service) of the match. They run once for each confirmed message, on this machine only. A policy that answers with a message puts it into the authority's frame, so every peer and every replay sees the same answer. The answer reaches the scene it names whichever member owns that scene.
+Give the host the [policies](/guides/messages/#ask-a-service) of the match. They run once for each confirmed message, on this machine only. A policy that answers with a message puts it into the authority's frame, so every peer and every replay sees the same answer. A node hears it with `Node.told`.
 
 ```ts
 import { Context, Schema } from "effect"
-import { Message, Policy, Scene } from "arcadekit"
+import { Message, Node, Policy } from "arcadekit"
 
 class Finished extends Message.make("Finished", { ticks: Schema.Int }) {}
-const Sprint = Scene.simulation({
-  name: "Sprint", model: Schema.Struct({ ticks: Schema.Int }), emits: [Finished]
-})
-const SprintLogic = Sprint.logic({
-  init: () => ({ ticks: 0 }),
-  step($) {
-    const next = $.evolve({ ticks: n => n + 1 })
-    return $.model.ticks === 99 ? next.emit(new Finished({ ticks: 100 })) : next
-  }
-})
+class Sprint extends Node.Service<Sprint>()("Sprint", {
+  make: Effect.fnUntraced(function*() {
+    const ticks = yield* Node.state(0)
+    yield* Node.process(Effect.gen(function*() {
+      yield* ticks.update(n => n + 1)
+      if ((yield* ticks.get) === 100) yield* Node.announce(new Finished({ ticks: 100 }))
+    }))
+  })
+}) {}
+const SprintGame = Node.simulation(Sprint, { emits: [Finished] })
 
 class Scores extends Context.Service<Scores, { readonly save: (ticks: number) => Effect.Effect<void> }>()("Scores") {}
-const saving = Policy.onConfirmed(Sprint, Finished).make(({ message }) =>
+const saving = Policy.onConfirmed(SprintGame, Finished, ({ message }) =>
   Effect.gen(function*() {
     yield* (yield* Scores).save(message.ticks)
     return []
   }))
 
-const ranked = SessionHost.host(Session.online(SprintLogic, { room: "sprint-1", seats: 2 }), {
+const ranked = SessionHost.host(Session.online(SprintGame, { room: "sprint-1", seats: 2 }), {
   match: "sprint-1", signature: "sprint/1", authority: "sprint", policies: [saving]
 })
 ```
@@ -100,7 +100,7 @@ A policy runs beside the ticks, so a slow service does not hold up the match. Wh
 
 ## When a link ends
 
-`client.advance` and `client.settle` first apply everything the host had confirmed and then fail with the `Transport.Failure` that ended the link. In a scene tree the link reports `lost` or `desynced`, and the scene above it decides what to show and when to ask the room again.
+`client.advance` and `client.settle` first apply everything the host had confirmed and then fail with the `Transport.Failure` that ended the link. On a page `match.link` reports `lost` or `desynced`, and the node that added the match decides what to show and when to ask the room again.
 
 To measure the traffic of a link, wrap the connection with `Profiler.traffic()` before you hand it over, as in [measure a transport](/guides/profiling/#measure-a-transport).
 

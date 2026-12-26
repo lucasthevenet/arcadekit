@@ -1,4 +1,4 @@
-/** Capture the last presented bitmap. A fade never retains the outgoing scene or runs its view. */
+/** Capture the last presented bitmap. A fade never retains the outgoing node or runs its view. */
 export function crossfade(canvas: HTMLCanvasElement, duration: number) {
   let from: HTMLCanvasElement | undefined
   let started = 0
@@ -21,7 +21,7 @@ export function crossfade(canvas: HTMLCanvasElement, duration: number) {
         from = undefined
         return
       }
-      // Weight both premultiplied colors, including the alpha of transparent scenes.
+      // Weight both premultiplied colors, including the alpha of a transparent picture.
       ctx.save()
       try {
         ctx.globalAlpha = remaining
@@ -29,7 +29,7 @@ export function crossfade(canvas: HTMLCanvasElement, duration: number) {
         ctx.fillStyle = "black"
         ctx.fillRect(0, 0, canvas.width, canvas.height)
         ctx.globalCompositeOperation = "lighter"
-        // The canvas may have changed its size since, so the outgoing scene covers what it is now.
+        // The canvas may have changed its size since, so the outgoing picture covers what it is now.
         ctx.drawImage(from, 0, 0, canvas.width, canvas.height)
       } finally {
         ctx.restore()

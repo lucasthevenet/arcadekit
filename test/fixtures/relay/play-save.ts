@@ -3,9 +3,9 @@ import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
 import { Pad, Race } from "../race/race.ts"
 import { RelayScreen } from "./relay-canvas.ts"
-import { Keys, Results, Resume, WindRelay } from "./relay.ts"
+import { Keys, Racing, Results, WindRelay } from "./relay.ts"
 
-// The race is the only part worth keeping. The menus around it are rebuilt from the model.
+// The race is the only part worth keeping. The menus around it are made again.
 const Run = Save.define("run", {
   version: 1, schema: Schema.Struct({ runId: Schema.String, checkpoint: Schema.String })
 })
@@ -16,24 +16,24 @@ const pause = Effect.gen(function*() {
   yield* story.press(0, Keys.Confirm)
   yield* story.press(0, Pad.Boost)
   yield* story.press(0, Keys.Pause)
-  yield* Console.log("Paused at race tick", (yield* story.model(Race))!.ticks)
-  const checkpoint = (yield* story.checkpoint(Race))!
+  yield* Console.log("Paused at race tick", (yield* story.look(Race, race => race.now))!.ticks)
+  const checkpoint = Option.getOrThrow((yield* story.look(Racing, ({ match }) => match.checkpoint))!)
   return yield* Run.write({ slot, value: { runId: "practice", checkpoint }, expectedRevision: 0 })
 })
 
 const resume = Effect.gen(function*() {
   const saved = Option.getOrThrow(yield* Run.read(slot))
   const story = yield* Story.run(RelayScreen, { actions: [Keys, Pad] })
-  yield* story.send(WindRelay, new Resume(saved.value))
+  yield* story.click(WindRelay, relay => relay.resume(saved.value))
   yield* story.tick(3)
-  yield* Console.log("Restored at race tick", (yield* story.model(Race))!.ticks)
+  const race = story.look(Race, race => race.now)
+  yield* Console.log("Restored at race tick", (yield* race)!.ticks)
   yield* story.press(0, Keys.Confirm)
-  for (let race = yield* story.model(Race); race; race = yield* story.model(Race)) {
-    if (race.ticks === 40) yield* story.press(0, Pad.Boost)
+  for (let now = yield* race; now; now = yield* race) {
+    if (now.ticks === 40) yield* story.press(0, Pad.Boost)
     else yield* story.tick()
   }
-  const { ticks } = (yield* story.view(Results))!.props as { readonly ticks: number }
-  yield* Console.log("Finished in", ticks, "race ticks")
+  yield* Console.log("Finished in", yield* story.look(Results, ({ ticks }) => ticks), "race ticks")
 })
 
 // Each game closes before the next begins. The store spans both scopes.
