@@ -1,5 +1,5 @@
 /**
- * A session that predicts has two states: what the player sees and what nothing takes back. Which of the two a view, a
+ * A session that predicts has two states: what the player sees and what nothing takes back. Which of the two a drawing, a
  * node of the page and a save read, and what the page does while the two differ.
  */
 import { Context, Effect, Option, Schema } from "effect"
@@ -75,19 +75,26 @@ const race = <Root>({ story, beat, host }: Room<Root, typeof arena>, each: Effec
   })
 
 describe("reading a session that predicts", () => {
-  it("draws a node of the session as it is predicted, with what is confirmed beside it", () =>
-    inRoom(arena, inLobby, room => Effect.gen(function*() {
-      const drawn: string[] = []
-      const ArenaPanel = Canvas.node(Arena, { size: [10, 10] }, (h, arena) => Effect.map(arena.owner, owner => {
-        const agreed = h.confirmed(arena => arena.owner)
-        drawn.push(`${owner}/${agreed}`)
+  it("draws a node of the session as it is predicted, with what is confirmed beside it", () => {
+    const drawn: string[] = []
+    class ArenaView extends Node.Service<ArenaView>()("ArenaView", {
+      make: ({ owner, coins }: Node.Observed<typeof Arena>) => Canvas.paint(Effect.fnUntraced(function*() {
+        const agreed = yield* Node.confirmed(owner)
+        drawn.push(`${yield* owner}/${agreed}`)
         // The coin is gone from the prediction and still there in the other state, which never contradicts itself.
-        expect(h.confirmed(arena => arena.coins)).toEqual(agreed === null ? [5] : [])
-        return []
+        expect(yield* Node.confirmed(coins)).toEqual(agreed === null ? [5] : [])
+        return null
       }))
-      yield* race(room, Effect.sync(() => void room.story.paint(ArenaPanel)))
+    }) {}
+    class Page extends Node.Service<Page>()("Page", {
+      make: Effect.fnUntraced(function*() { yield* Node.follow(Arena, ArenaView, { in: yield* Session.add("Arena", arena) }) })
+    }) {}
+    const view = Browser.surface(Page, { size: [10, 10] })
+    return inRoom(arena, Story.run(view, { actions: [Pad] }).pipe(Effect.provide(Canvas.layer)), room => Effect.gen(function*() {
+      yield* race(room, Effect.sync(() => void room.story.paint(view)))
       expect(changes(drawn)).toEqual(["0/null", "1/1"])
-    })))
+    }))
+  })
 
   it("tells a node of the page what is confirmed, and what is predicted when it asks for that", () =>
     inRoom(arena, inLobby, room => Effect.gen(function*() {
@@ -132,18 +139,24 @@ describe("reading a session that predicts", () => {
     class Mid extends Node.Service<Mid>()("Mid", { make: () => Effect.asVoid(Leaf.add("Leaf")) }) {}
     class Root extends Node.Service<Root>()("Root", { make: () => Effect.tap(counted, Mid.add("Mid")) }) {}
     const match = Session.online(Node.simulation(Root), { room: "room", seats: 2 })
-    class Page extends Node.Service<Page>()("Page", {
-      make: () => Effect.map(Session.add("Match", match), match => ({ match }))
+    const seen: { readonly now: number; readonly agreed: number | undefined }[] = []
+    class LeafView extends Node.Service<LeafView>()("LeafView", {
+      make: ({ n }: Node.Observed<typeof Leaf>) => Canvas.paint(() =>
+        Effect.map(Effect.all({ now: n, agreed: Node.confirmed(n) }), both => (seen.push(both), null)))
     }) {}
-    return inRoom(match, Story.run(Browser.node(Page, h => h.div())), ({ story }) => Effect.gen(function*() {
-      const seen: { readonly tick: number; readonly now: number; readonly agreed: number }[] = []
-      story.paint(Canvas.node(Leaf, { size: [10, 10] }, (h, leaf) => Effect.map(leaf.n, now => {
-        seen.push({ tick: h.tick, now, agreed: h.confirmed(leaf => leaf.n)! })
-        return []
-      })))
-      const { tick, now, agreed } = seen[0]!
-      expect(now).toBe(tick)
-      expect(agreed).toBeLessThan(tick)
+    class Page extends Node.Service<Page>()("Page", {
+      make: Effect.fnUntraced(function*() {
+        const here = yield* Session.add("Match", match)
+        yield* Node.follow(Leaf, LeafView, { in: here })
+        return { match: here }
+      })
+    }) {}
+    const view = Browser.surface(Page, { size: [10, 10] })
+    return inRoom(match, Story.run(view).pipe(Effect.provide(Canvas.layer)), ({ story }) => Effect.gen(function*() {
+      story.paint(view)
+      const { now, agreed } = seen[0]!
+      expect(agreed).toBeLessThan(now)
+      expect(yield* story.read(page => page.match.predicted(() => Node.tick))).toEqual(Option.some(now))
       expect(yield* story.read(page => page.match.predicted(root => root.n))).toEqual(Option.some(now))
       expect(yield* story.read(page => page.match.read(root => root.n))).toEqual(Option.some(agreed))
       expect(yield* story.read(page => page.match.tick)).toBe(agreed)

@@ -8,7 +8,6 @@ import { sabotage, type Sabotage } from "./sabotage.ts"
 
 const page = "internal/page/page.ts"
 const match = "internal/page/match.ts"
-const paint = "internal/page/paint.ts"
 const painting = "internal/page/painting.ts"
 const poses = "internal/page/poses.ts"
 const follow = "internal/page/follow.ts"
@@ -76,7 +75,8 @@ const rules: readonly Sabotage[] = [
     edits: [["predicted: read(\"now\")", "predicted: read(\"confirmed\")"]] },
   { rule: "a player is shown what a session has confirmed", breaks: beside, file: match,
     edits: [["latest = { now: running.state, confirmed", "latest = { now: running.confirmed, confirmed"]] },
-  { rule: "a view takes the prediction of its session for confirmed", breaks: beside, file: "internal/page/views.ts",
+  { rule: "a view takes the prediction of its session for confirmed",
+    breaks: "paints a guess before the room answers and then its correction", page: true, file: "internal/page/views.ts",
     edits: [["find(shown.confirmed.game, node)", "find(shown.now.game, node)"]] },
   { rule: "an earlier tick is shown with the newest commit of its session",
     breaks: "shows a tool an earlier tick of a session as it was kept",
@@ -195,17 +195,12 @@ const rules: readonly Sabotage[] = [
       "          return at === undefined ? 0 : mouse[source.axis]"]] },
 
   // What is drawn
-  { rule: "a node is drawn without what carries it", breaks: "draws every node that has a view, in tree order", file: poses,
-    edits: [["space.compose(carried.pose, own)", "space.compose(space.identity, own)"]] },
-  { rule: "a node is drawn where the tick left it", breaks: "draws every node that has a view, in tree order", file: paint,
-    edits: [["how.space.lerp(then.pose, here.pose, alpha)", "how.space.lerp(then.pose, here.pose, alpha && 1)"]] },
-  { rule: "a view drawn inside another reads no surface", breaks: "a view drawn inside another reads the size of that surface",
-    file: paint,
-    edits: [["tick: now.tick, seats, alpha, size, confirmed",
-      "tick: now.tick, seats, alpha, size: surface ? size : [0, 0], confirmed"]] },
-  { rule: "a view inside a session is told the tick of the page",
-    breaks: "a view inside a session is told the tick of that session",
-    file: paint, edits: [["tick: now.tick, seats, alpha,", "tick: frame.sources.get(\"\")!.now.tick, seats, alpha,"]] },
+  { rule: "a node is drawn without what carries it", breaks: "draws each part where the game has it", file: poses,
+    edits: [["space.compose(carried, own)", "own"]] },
+  { rule: "a node is drawn where the tick left it", breaks: "draws in the order the page says it, each node where it is", file: follow,
+    edits: [["then?.type === type ? space.lerp(then.pose, here.pose, alpha)", "then?.type === type ? space.lerp(then.pose, here.pose, alpha && 1)"]] },
+  { rule: "a node does not know how large its surface is", breaks: "tells a node how large the surface is", file: "internal/page/surface.ts",
+    edits: [["{ alpha, size }, { size,", "{ alpha, size: [0, 0] }, { size,"]] },
 
   // Nodes of a page that follow the nodes of a game
   { rule: "a node of the game is known by its number", breaks: renumbered, file: follow,
@@ -303,10 +298,6 @@ const rules: readonly Sabotage[] = [
   { rule: "a particle is there before it is born", breaks: "a particle is drawn on its way between two ticks", file: "particles/pool.ts",
     edits: [["out.size = born ? small + (large - small) * t : 0", "out.size = small + (large - small) * t"]] },
 
-  { rule: "a view of a node that is nowhere is drawn", breaks: "is drawn, or not, in a view of the canvas too", file: paint,
-    edits: [["?.nowhere) return []", "?.nowhere && size[0] < 0) return []"]] },
-  { rule: "what a node that is nowhere carries is drawn", breaks: "is drawn, or not, in a view of the canvas too", file: poses,
-    edits: [["nowhere: carried.nowhere || own === undefined", "nowhere: own === undefined"]] },
   { rule: "a node of a game is where an effect says", breaks: placedOnce, file: "internal/node/place.ts",
     edits: [["    pageOf(node)\n    open(node)\n", "    if (node.tree.page) pageOf(node)\n    open(node)\n"]] },
   { rule: "a node has two places", breaks: placedOnce, file: "internal/node/place.ts",
@@ -353,25 +344,27 @@ const rules: readonly Sabotage[] = [
     edits: [["target.closest<HTMLElement>(\"[data-arcadekit-surface]\") ?? target.closest(\"canvas\")",
       "target.closest(\"[data-arcadekit-surface]\") ? null : target.closest(\"canvas\")"]] },
   { rule: "a missing renderer is a bug of the game", breaks: "a renderer the machine does not have", page: true, file: painting,
-    edits: [["yield* Effect.mapError(open, cause =>\n    cause instanceof Unavailable ? cause : new Unavailable({ backend: name, cause }))", "yield* open"]] },
+    edits: [["reason instanceof Asset.LoadError || reason instanceof Unavailable", "reason instanceof Asset.LoadError"]] },
   { rule: "a view shows the first of its nodes only", breaks: "two nodes of one class hear only their own player", page: true,
     file: "internal/page/screen.ts",
-    edits: [["placed(found.tree, found.live, views, true).map(",
-      "placed(found.tree, found.live, views, true).slice(0, 1).map("]] },
-  { rule: "a frame draws the commit before its own tick", breaks: "a frame draws the commit its own tick just made",
+    edits: [["placed(found.live, views).map(",
+      "placed(found.live, views).slice(0, 1).map("]] },
+  { rule: "a frame draws the earlier tick that a tool showed before", breaks: "draws the game as it was, for a tool",
     page: true, file: painting, edits: [["spot.node)) frame = latest\n", "spot.node)) void latest\n"]] },
   { rule: "what the surfaces of a game share goes before them",
-    breaks: "an adapter keeps what its surfaces share until the last one has closed",
+    breaks: "a renderer keeps what its surfaces share until the last one has closed",
     page: true, file: "browser/Browser.ts",
     edits: [["const shared = yield* Scope.fork(yield* Effect.scope)", "const shared = yield* Effect.scope"]] },
   { rule: "a time of the card that its clock rounds to zero says nothing was drawn",
     breaks: "a draw too short for the clock of the card still counts", page: true, file: painting,
-    edits: [["Math.max(spent, leastCost)", "spent"]] }
+    edits: [["Math.max(spent, leastCost)", "spent"]] },
+  { rule: "a picture that cannot be loaded is a bug of the game", breaks: "ends the page with the error of the store", page: true,
+    file: painting, edits: [["cause instanceof NodeFailed ? cause.cause : cause", "cause instanceof NodeFailed ? cause : cause"]] }
 ]
 
 const suites = [
   "test/harbor-page.test.ts", "test/page-nodes.test.ts", "test/page-confirmed.test.ts", "test/page-steering.test.ts",
-  "test/page-feeds.test.ts", "test/page-paint.test.ts", "test/page-pause.test.ts", "test/node-drawing.test.ts",
+  "test/page-feeds.test.ts", "test/node-between.test.ts", "test/page-pause.test.ts", "test/node-drawing.test.ts",
   "test/node-follow.test.ts", "test/node-follow3d.test.ts", "test/node-bind.test.ts", "test/node-surface.test.ts", "test/node-reading.test.ts",
   "test/node-particles.test.ts", "test/particles.test.ts",
   "test/session-joining.test.ts", "test/session-link.test.ts", "test/session-memory.test.ts", "test/session-online.test.ts",
@@ -381,7 +374,8 @@ const suites = [
 
 const pages = [
   "test/browser/input.test.ts", "test/browser/page-renderers.test.ts", "test/browser/gpu-cost.test.ts",
-  "test/browser/surface.test.ts"
+  "test/browser/surface.test.ts", "test/browser/page-assets.test.ts",
+  "test/browser/confirmed.test.ts"
 ]
 
 sabotage({ name: "page", rules, suites, pages })

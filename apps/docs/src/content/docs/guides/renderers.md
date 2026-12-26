@@ -271,11 +271,14 @@ export class HikerView extends Node.Service<HikerView>()("HikerView", {
 
 ## Run compute and offscreen passes in vgpu
 
-`Vgpu.layer` draws into one pass on the canvas. For anything that has to happen before that pass, such as a simulation on the GPU or a picture with depth, write a view with `Vgpu.node` and return an `h.frame`. A view says how one class of nodes looks on a canvas of its own. It runs before each displayed frame, and `h.lerp` does in it what `Node.between` does in a node. This one lets snow fall over the rink:
+`Vgpu.layer` draws into one pass on the canvas. For anything that has to happen before that pass, such as a simulation on the GPU or a picture with depth, return an `h.frame` from [`Vgpu.paint`](#draw-by-hand). This node lets snow fall over the rink:
 
 ```ts
 import * as V from "vgpu"
 import { prepareShader } from "@vgpu/wgsl/prepare"
+import { Effect } from "effect"
+import { Node } from "arcadekit"
+import { Draw2D } from "arcadekit/browser"
 import { Vgpu } from "@arcadekit/vgpu"
 
 const count = 512
@@ -312,29 +315,36 @@ const falling = Vgpu.resource((gpu, use) => V.compute(gpu, fall, { set: { flakes
 const drawing = Vgpu.resource((gpu, use) =>
   V.draw(gpu, { shader: snow, vertices: 3, instances: count, set: { flakes: use(flakes) } }))
 
-const snowy = Vgpu.node(Rink, { size: [320, 180] }, h => [
-  h.circle("skater", { x: h.lerp(rink => rink.x), y: 90, radius: 8, fill: 0x52dfc4 }),
-  h.frame("snow", ({ frame, use, surface }) => {
-    use(picture).resize(surface.size)
-    use(falling).set({ time: h.tick + h.alpha })
-    frame.computePass(pass => pass.dispatch(use(falling), count / 64))
-    frame.pass(use(picture), use(drawing))
-  }),
-  h.effect("show", show, { picture })
-])
+class SnowyRink extends Node.Service<SnowyRink>()("SnowyRink", {
+  make: Effect.fnUntraced(function*({ x }: Node.Observed<typeof Rink>) {
+    yield* Draw2D.Circle.add("Skater", { x: Node.between(x), y: 90, radius: 8, fill: "#52dfc4" })
+    yield* Vgpu.paint(Effect.fnUntraced(function*(h) {
+      const time = (yield* Node.tick) + h.alpha
+      return [
+        h.frame("snow", ({ frame, use, surface }) => {
+          use(picture).resize(surface.size)
+          use(falling).set({ time })
+          frame.computePass(pass => pass.dispatch(use(falling), count / 64))
+          frame.pass(use(picture), use(drawing))
+        }),
+        h.effect("show", show, { picture })
+      ]
+    }))
+  })
+}) {}
 ```
 
-Pass it to `Browser.game(RinkGame, snowy)`. It needs no layer. A node can return an `h.frame` from `Vgpu.paint` too, and that one does.
+Show it with `Browser.game(RinkGame, SnowyRink, { size: [320, 180] })`, and provide `Vgpu.layer`.
 
-`Vgpu.resource(make)` describes something that lives on the GPU. Create it once, outside the view. The adapter calls `make` when a view first uses the resource, and hands the same value to every view after that.
+`Vgpu.resource(make)` describes something that lives on the GPU. Create it once, outside the node. The layer calls `make` when a paint first uses the resource, and hands the same value to every paint after that.
 
-- **Use it in a frame.** `use(picture)` in the callback of `h.frame` is the target itself. The callback also gets the open vgpu `frame`, the `gpu` and the `surface` of the canvas. It can read what the view has read, `h.tick` and `h.alpha`.
+- **Use it in a frame.** `use(picture)` in the callback of `h.frame` is the target itself. The callback also gets the open vgpu `frame`, the `gpu` and the `surface` of the canvas. It can use what the paint has read, such as `time` above.
 - **Bind it to a shader.** Pass the resource itself in the bindings of `h.effect` and `h.draw`, as in `{ picture }`. When you need a part of a resource, or a value that an `h.frame` has just computed, pass a function instead, as in `use => ({ picture: use(history).newest })`. It runs after every `h.frame`.
 - **Build it from others.** `make` receives `use` as its second argument.
 
-The callbacks run in the order of the view, and all of them run before the canvas is drawn. So an `h.frame` may come before or after the shapes that show its result. A callback runs each time the canvas is drawn, and never in `story.paint`. Keep what the rules of the game depend on in the state of its nodes.
+The callbacks run in the order of the shapes, and all of them run before the canvas is drawn. So an `h.frame` may come before or after the shapes that show its result. A callback runs each time the canvas is drawn, and never in `story.paint`. Keep what the rules of the game depend on in the state of its nodes.
 
-**Lifetime.** An `h.frame`, `h.effect` or `h.draw` keeps every resource it has used until the view stops returning it. The adapter then releases the ones that nothing on any canvas keeps, at the end of the next frame it draws. It calls `dispose` or `destroy` on the value. For a value that has neither, such as an object with several targets, pass a function that releases it:
+**Lifetime.** An `h.frame`, `h.effect` or `h.draw` keeps every resource it has used until the paint stops returning it. The layer then releases the ones that nothing on any canvas keeps, at the end of the next frame it draws. It calls `dispose` or `destroy` on the value. For a value that has neither, such as an object with several targets, pass a function that releases it:
 
 ```ts
 const history = Vgpu.resource(gpu => ({
@@ -348,10 +358,10 @@ const history = Vgpu.resource(gpu => ({
 
 While there is no canvas, such as in an HTML menu after a match, the resources and images of the last one stay in GPU memory. The next one can then take them over.
 
-After the GPU device is lost, the adapter calls `make` again on the new one. Do not keep a value outside the callback, because it belongs to one device.
+After the GPU device is lost, the layer calls `make` again on the new one. Do not keep a value outside the callback, because it belongs to one device.
 
 ### Share one device between canvases
 
 Every canvas of one `Vgpu.configure` draws with the same device, from the first one until the game leaves the page. A game that goes from its title to a match and back compiles each pipeline once. Two canvases on the page at the same time share the resources they both use, and an image that both draw is uploaded once.
 
-Call `Vgpu.configure` once for a game and use its `layer` and its `node` everywhere. Each call has a device of its own. The `clock` of vgpu counts the frames of every canvas on a device, so take the time from `h.tick` and `h.alpha`. Views of `Vgpu.node` share the device of the default settings.
+Call `Vgpu.configure` once for a game and provide its `layer` around the whole page. Each call has a device of its own. The `clock` of vgpu counts the frames of every canvas on a device, so take the time from `Node.tick` and `h.alpha`.

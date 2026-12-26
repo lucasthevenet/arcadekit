@@ -12,11 +12,17 @@ import { Html } from "effect/ui/html"
 import type { PanelSize, Size } from "../../browser/Renderer.js"
 import { hold } from "../canvas.js"
 import type { Live } from "../node/tree.js"
-import type { Surfaced } from "./paint.js"
 import { checked, control, failing, opened, type Shows, surfaced, type Timing } from "./painting.js"
 import { type Sheet, sheets } from "./scene.js"
-import { type Labelled, Props, Raised, type Showing } from "./screen.js"
+import { type HtmlView, type Labelled, Props, Raised, type Showing } from "./screen.js"
 import { type Drawable, find, type Frame, nameOf, type Offered, type Spot } from "./views.js"
+
+/** A view of the page that is a surface. */
+export interface Surfaced<out N, out R = never> extends HtmlView<R> {
+  readonly size: PanelSize
+  /** What it draws at one moment, without a surface, for a test. */
+  readonly paint: (frame: Frame, spot: Spot, at?: Partial<Timing>, size?: Size) => readonly N[]
+}
 
 export interface SurfaceOptions<in Shape = never> extends Labelled {
   /**

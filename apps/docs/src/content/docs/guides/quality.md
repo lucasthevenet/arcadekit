@@ -33,7 +33,7 @@ The controller averages the cost of `window` draws. An average above the budget 
 
 ## Where the cost comes from
 
-`cost` is the time a draw of this surface took on the processor, and `gpuCost` is the time one took on the graphics card. In a view of [`Vgpu`](/guides/renderers/#run-compute-and-offscreen-passes-in-vgpu) they are `h.cost` and `h.gpuCost`. Both are in milliseconds. The processor and the card work at the same time, so the slower of the two limits the frame rate. Pass the larger number to `sample`, and a game that is limited by its shaders lowers its resolution too.
+`cost` is the time a draw of this surface took on the processor, and `gpuCost` is the time one took on the graphics card. Both are in milliseconds. The processor and the card work at the same time, so the slower of the two limits the frame rate. Pass the larger number to `sample`, and a game that is limited by its shaders lowers its resolution too.
 
 - **`cost` belongs to the previous draw.** The host reads the clock before it asks the nodes what they draw and again once the renderer has been handed the result. A GPU renderer only hands over its commands in that time. A heavy shader can miss every frame while `cost` stays low.
 - **`gpuCost` belongs to a draw a few frames back.** The card reports when it has finished, and the adapter times one draw at a time. The number stays the same until the next one is in. What other canvases draw is not in it, even when they share a device.

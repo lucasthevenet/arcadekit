@@ -77,8 +77,7 @@ const games = {
   Canvas: (at: Element) => Effect.provide(Browser.attach(flat, at, options), Canvas.layer),
   Pixi: (at: Element) => Effect.provide(Browser.attach(flat, at, options), Pixi.layer),
   Three: (at: Element) => Effect.provide(Browser.attach(Browser.surface(Space, { size }), at, options), Three.layer),
-  Vgpu: (at: Element) => Browser.attach(Browser.game(Flat, Vgpu.node(Arm, { size }, h => h.nodes(Vgpu.node(Lamp, h =>
-    h.rect("box", { x: h.pose.x - 4, y: h.pose.y - 4, width: 8, height: 8, fill: green }))))), at, options)
+  Vgpu: (at: Element) => Effect.provide(Browser.attach(flat, at, options), Vgpu.layer)
 }
 
 /** The middle of whatever is green. */
@@ -103,7 +102,10 @@ it.live.each(["Canvas", "Pixi", "Three", "Vgpu"] as const)("%s draws a child whe
     const element = yield* stage
     const handle = yield* games[name](element)
     for (let i = 0; i < 3; i++) yield* handle.tick
-    yield* presentUntil(handle, () => middle(element.querySelector("canvas")!) !== undefined)
+    yield* presentUntil(handle, () => {
+      const canvas = element.querySelector("canvas")
+      return canvas !== null && middle(canvas) !== undefined
+    })
     const at = middle(element.querySelector("canvas")!)!
     expect(Math.abs(at.x - 32)).toBeLessThan(2)
     expect(Math.abs(at.y - 52)).toBeLessThan(2)

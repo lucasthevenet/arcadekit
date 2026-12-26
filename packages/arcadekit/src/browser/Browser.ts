@@ -20,8 +20,7 @@ import { Current, type Kind, type Live, pageOf, type Screen } from "../internal/
 import { type Options as PageOptions, page as open, type Page } from "../internal/page/page.js"
 import { type Failure, painting, Painting, type Timing } from "../internal/page/painting.js"
 import { type HtmlView, htmlViews, type Labelled, type Props, type Raised, type Showing } from "../internal/page/screen.js"
-import type { Surfaced } from "../internal/page/paint.js"
-import { surface as drawn, type SurfaceOptions } from "../internal/page/surface.js"
+import { surface as drawn, type Surfaced, type SurfaceOptions } from "../internal/page/surface.js"
 import type { Commits, Frame, Offered } from "../internal/page/views.js"
 import type { Asset } from "../assets/index.js"
 import * as Node from "../Node.js"
@@ -66,11 +65,14 @@ export const node = htmlViews(Html.component as never)
 
 /**
  * Show everything that a node of a page and the nodes below it draw, in the plane with `Draw2D` and in space with a
- * renderer such as `@arcadekit/three`. The page shows it like any HTML view.
+ * renderer such as `@arcadekit/three`. The page shows it like a view in HTML.
  *
  * The plane always lies over what is in space, so a score needs nothing to be on top of a world. A renderer that draws
  * both, such as `@arcadekit/gpu`, does so on one canvas. Otherwise the surface has a canvas for each, which opens at the
  * first drawing that needs it.
+ *
+ * Make a surface once, outside the view that shows it. One that is made in a view is another surface each time the view
+ * runs, with a new canvas.
  *
  * @example
  * ```ts
@@ -288,8 +290,8 @@ export interface Handle<E = never, PR = never, out Shape = unknown> {
   /**
    * Paint every mounted renderer surface once, between host ticks. `run` does this on every animation frame.
    *
-   * A view that threw while drawing is a bug in the game and comes back as `PaintFailed`. A manifest a panel could
-   * not load comes back as the store's own `Asset.LoadError`, and a surface that could not open as
+   * A node that threw while it was drawn is a bug in the game and comes back as `PaintFailed`. A picture of `Node.load`
+   * that could not be loaded comes back as its own `Asset.LoadError`, and a surface that could not open as
    * `Renderer.Unavailable`. `run` fails with either.
    */
   readonly draw: (at: Timing, time: number) => Failure | undefined
@@ -485,7 +487,7 @@ export function drive<E, PR>(
       const timing = clock.advance(time)
       for (let step = 0; step < timing.steps; step++) yield* Effect.orDie(handle.tick)
       const failed = handle.draw(timing, time)
-      // A view that throws while drawing is a bug in the game, so it ends the run instead of failing every frame.
+      // A node that throws while it draws is a bug in the game, so it ends the run instead of failing every frame.
       // A missing asset or a machine without the renderer is not: it ends the run with its own error.
       if (failed) return yield* failed._tag === "PaintFailed" ? Effect.die(failed) : Effect.fail(failed)
     }))

@@ -1,9 +1,9 @@
 /** Surfaces that fill their element: the size one is drawn at, its pixels, the pointer over it and what the page gives. */
 import { afterEach, expect, it, vi } from "@effect/vitest"
-import { Effect, Scope } from "effect"
+import { Effect, Layer, Scope } from "effect"
 import { cdp } from "vitest/browser"
 import { Input, Node, Player, Session } from "arcadekit"
-import { Browser, Canvas, Renderer } from "arcadekit/browser"
+import { Browser, Canvas, Draw2D, Renderer } from "arcadekit/browser"
 import { Gpu } from "@arcadekit/gpu"
 import { Pixi } from "@arcadekit/pixi"
 import { Draw3D, Three } from "@arcadekit/three"
@@ -84,14 +84,19 @@ const boards = {
     }) {}
     return { view: Browser.surface(ThreeBoard, { size: "fill" }), layer: Three.configure(settings).layer }
   },
-  Vgpu: (settings: Renderer.Resolution, seen: Seen) => ({
-    view: Vgpu.configure(settings).node(Board, { size: "fill" }, h => {
-      seen(h.size)
-      const { ground, corner } = flat(h.size, 0x00ff00, 0xff0000)
-      return [h.rect("ground", ground), h.rect("corner", corner)]
-    }),
-    layer: Gpu.layer
-  })
+  Vgpu(settings: Renderer.Resolution, seen: Seen) {
+    class VgpuBoard extends Node.Service<VgpuBoard>()("VgpuBoard", {
+      make: Effect.fnUntraced(function*() {
+        yield* Vgpu.paint(h => {
+          seen(h.size)
+          const { ground, corner } = flat(h.size, 0x00ff00, 0xff0000)
+          return [h.rect("ground", ground), h.rect("corner", corner)]
+        })
+        return yield* Board.add("Board")
+      })
+    }) {}
+    return { view: Browser.surface(VgpuBoard, { size: "fill" }), layer: Vgpu.configure(settings).layer }
+  }
 }
 
 const world = Gpu.given({ camera: Gpu.eye(), sheets: Gpu.list({ at: "vec3f", size: "vec3f", color: "color" }) })
@@ -516,14 +521,19 @@ it.live("Vgpu comes back at the size of its element on a new device", () => Effe
 }).pipe(Effect.scoped, Effect.provide(services)))
 
 it.live("a renderer that cannot follow its element says so", () => Effect.gen(function*() {
-  const Fixed = Renderer.define({ draw: {}, open: () => Effect.succeed({ present() {} }) })
+  const fixed = Layer.effect(Draw2D.Renderer2D, Effect.map(Draw2D.Renderer2D, one => ({
+    ...one, open: () => Effect.succeed({ present() {} })
+  }))).pipe(Layer.provide(Canvas.layer))
+  class Mat extends Node.Service<Mat>()("Mat", {
+    make: () => Draw2D.Rect.add("Mat", { x: 0, y: 0, width: 10, height: 10, fill: "red" })
+  }) {}
   const element = yield* mount()
-  const run = (size: Size | "fill") => Browser.run(Fixed.node(Floor, { size }, () => null), element)
+  const run = (size: Size | "fill") => Browser.run(Browser.surface(Mat, { size }), element).pipe(Effect.provide(fixed))
   const failed = yield* Effect.flip(run("fill"))
   expect(failed).toBeInstanceOf(Renderer.Unavailable)
   expect(failed.message).toBe(
-    "Unable to initialize Floor: This renderer cannot follow the size of its element. " +
-    "Give the view a fixed size, such as [1280, 720]"
+    "Unable to initialize Mat: This renderer cannot follow the size of its element. " +
+    "Give the surface a fixed size, such as [1280, 720]"
   )
   // A fixed size asks nothing new of it.
   expect(yield* Effect.timeoutOption(run([48, 48]), "200 millis")).toMatchObject({ _tag: "None" })

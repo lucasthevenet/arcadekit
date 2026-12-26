@@ -13,7 +13,7 @@ import { Html } from "effect/ui/html"
 import { Asset } from "../../assets/index.js"
 import type { Device, PanelSize, Size } from "../../browser/Renderer.js"
 import { fill } from "../canvas.js"
-import { Unavailable } from "../errors.js"
+import { NodeFailed, Unavailable } from "../errors.js"
 import { Props, Raised } from "./screen.js"
 import { find, type Frame } from "./views.js"
 
@@ -41,16 +41,16 @@ export const control = (name: string) =>
   Html.component({ name, model: Schema.Struct({}), props: Props, message: Raised, events: Raised })
     .logic({ init: () => ({}), update: ($, message) => $.emit(message) })
 
-/** The least a draw costs. A browser rounds its clock, and zero is what a view reads when nothing was drawn. */
+/** The least a draw costs. A browser rounds its clock, and zero is what a node reads when nothing was drawn. */
 export const leastCost = 0.001
 
-/** A painted view threw while drawing. The host stops rather than failing again on every frame. */
+/** A node threw while a surface drew it. The host stops rather than failing again on every frame. */
 export class PaintFailed extends Data.TaggedError("PaintFailed")<{
-  /** The class of the node whose view it was. */
+  /** The class of the node whose surface it was. */
   readonly node: string
   readonly cause: unknown
 }> {
-  override get message() { return `The view of ${this.node} failed while drawing` }
+  override get message() { return `The surface of ${this.node} failed while drawing` }
 }
 
 /** Why a host stops drawing. Only `PaintFailed` is a bug in the game. */
@@ -64,13 +64,13 @@ export interface Surface {
 }
 
 /**
- * The surfaces of one host. A view registers itself here when its element is mounted, and the host draws
+ * The surfaces of one host. A surface registers itself here when its element is mounted, and the host draws
  * every registered surface once per animation frame.
  */
 export class Painting extends Context.Service<Painting, {
   readonly add: (surface: Surface) => Effect.Effect<void, never, Scope.Scope>
   readonly fail: (error: Failure) => void
-  /** Closes after every surface of this host. An adapter keeps what its surfaces share in it. */
+  /** Closes after every surface of this host. A renderer keeps what its surfaces share in it. */
   readonly host: Scope.Scope
   /** Follow a surface that fills the element around it, for as long as the scope lives. */
   readonly fill: (
@@ -79,7 +79,7 @@ export class Painting extends Context.Service<Painting, {
 }>()("arcadekit/Painting") {}
 
 /**
- * Open a registry for one host. `draw` paints every mounted surface in mount order. `resized` hears that a view that
+ * Open a registry for one host. `draw` paints every mounted surface in mount order. `resized` hears that one that
  * fills its element has another size, before it is drawn at that size.
  */
 export function painting(resized: () => void, host: Scope.Scope) {
@@ -156,11 +156,11 @@ export const surfaced = <E, R>(
     // A finger that drags on a game must not scroll the page under it, unless the page says otherwise.
     if (getComputedStyle(element).touchAction === "auto") element.style.touchAction = "none"
     const filled = size === "fill" ? yield* registry.fill(element) : undefined
-    // A device needs a size to start with, and a view that nobody can see has nothing to draw.
+    // A device needs a size to start with, and a surface that nobody can see has nothing to draw.
     if (filled && !filled.size()) yield* Effect.promise(() => filled.shown)
     const sized = () => filled ? filled.size()! : size as Size
     const draw = yield* open({ registry, sized }, { frame, spot })
-    // What the previous draw of this surface cost, so that a view can feed `Quality.adaptive` a real number.
+    // What the previous draw of this surface cost, so that a node can feed `Quality.adaptive` a real number.
     let cost = 0
     yield* registry.add({
       element,
@@ -173,7 +173,7 @@ export const surfaced = <E, R>(
         try {
           draw({ frame, spot, at: { ...at, cost }, size: sized(), time })
         } catch (cause) {
-          registry.fail(new PaintFailed({ node: name, cause }))
+          registry.fail(failureOf(name, cause))
         } finally {
           cost = Math.max(performance.now() - started, leastCost)
         }
@@ -187,23 +187,25 @@ export const surfaced = <E, R>(
 /** End the page with the reason why a surface cannot go on. */
 export function failing(registry: Painting["Service"], name: string, cause: Cause.Cause<unknown>) {
   if (Cause.hasInterruptsOnly(cause)) return Effect.void
-  const error = Cause.squash(cause)
-  return Effect.sync(() => registry.fail(
-    error instanceof Asset.LoadError || error instanceof Unavailable ? error : new PaintFailed({ node: name, cause: error })
-  ))
+  return Effect.sync(() => registry.fail(failureOf(name, Cause.squash(cause))))
+}
+/** A picture that could not be loaded and a machine without the renderer are no bugs, so they keep their own errors. */
+function failureOf(name: string, cause: unknown): Failure {
+  // A node that asks for what it could not load fails like any other, so the reason is inside.
+  const reason = cause instanceof NodeFailed ? cause.cause : cause
+  return reason instanceof Asset.LoadError || reason instanceof Unavailable ? reason : new PaintFailed({ node: name, cause })
 }
 
 /** Open the device of one canvas. One that fills its element needs a device that can take another size. */
 export const opened = <N, R>(
   canvas: HTMLCanvasElement, { type: name, size }: { readonly type: string; readonly size: PanelSize },
-  open: Effect.Effect<Device<N>, unknown, R>
+  open: Effect.Effect<Device<N>, Unavailable, R>
 ) => Effect.gen(function*() {
-  const device = yield* Effect.mapError(open, cause =>
-    cause instanceof Unavailable ? cause : new Unavailable({ backend: name, cause }))
+  const device = yield* open
   if (size === "fill" && !device.resize) {
     return yield* new Unavailable({
       backend: name,
-      cause: new Error("This renderer cannot follow the size of its element. Give the view a fixed size, such as [1280, 720]")
+      cause: new Error("This renderer cannot follow the size of its element. Give the surface a fixed size, such as [1280, 720]")
     })
   }
   /**

@@ -1,9 +1,8 @@
-/** What a view of a game made of nodes draws: every node where it is, between two ticks, and nothing that changes the game. */
+/** What the nodes of a page draw of a game: each where it is between two ticks, in order, and without changing anything. */
 import { Effect } from "effect"
 import { expect, it } from "vitest"
 import { Node, Node2D, Session } from "arcadekit"
-import { Asset } from "arcadekit/assets"
-import { Renderer } from "arcadekit/browser"
+import { Browser, Canvas, Draw2D, type Renderer } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
 class Wheel extends Node.Service<Wheel>()("Wheel", {
@@ -17,151 +16,142 @@ class Car extends Node.Service<Car>()("Car", {
     const place = yield* Node2D.place({ x: 0, y: 0, angle: 3 })
     yield* Wheel.add("Front", { at: { x: 1, y: 0 } })
     yield* Node.process(place.update(pose => ({ x: pose.x + 10, y: 0, angle: pose.angle + 0.4 })))
-    const honk = yield* Node.signal()
-    return { me: yield* Node.self, honks: honk, drive: place.set({ x: 0, y: 0, angle: 0 }) }
+    return { x: Effect.map(place.get, ({ x }) => x) }
   })
 }) {}
 class Road extends Node.Service<Road>()("Road", { make: () => Car.add("Car") }) {}
 const Game = Node.simulation(Road)
 
-/** The vocabulary of a renderer that only keeps what it is told. */
-interface Item { readonly key: string; readonly text: string; readonly inside?: readonly Item[]; readonly at?: Node2D.Pose }
-const draw = { text: (key: string, text: string): Item => ({ key, text }) }
-const placing = { space: Node2D.space, place: (key: string, at: Node2D.Pose, inside: readonly Item[]): Item => ({ key, text: "", at, inside }) }
-const Paper = Renderer.define<typeof draw, Item, never, Node2D.Pose>({ draw, nodes: placing, open: () => Effect.die("no page") })
 const size = [100, 100] as const
+const run = <A>(test: Effect.Effect<A, unknown, any>) =>
+  Effect.runPromise(test.pipe(Effect.provide(Canvas.layer), Effect.scoped) as Effect.Effect<A>)
+const dot = (name: string, fill: string) => Draw2D.Circle.add(name, { x: 0, y: 0, radius: 1, fill })
 
-/** Draw the second tick, `alpha` of the way from the first, as a page would. */
-const drawn = (alpha: number, view: Renderer.SurfaceView<never, Item, unknown>) => Effect.map(Story.simulate(Game), story => {
-  story.tick(2)
-  return story.paint(view, { alpha })
-})
+interface Spot { readonly key: string; readonly fill: string; readonly x: number; readonly y: number; readonly angle: number }
+/** Every dot that is drawn, in order, with its place on the surface and the name its renderer knows it by. */
+const spots = (nodes: readonly Canvas.Node[], above: Node2D.Pose = { x: 0, y: 0, angle: 0 }, names = ""): readonly Spot[] =>
+  nodes.flatMap(node => {
+    const key = `${names}/${node.key}`
+    if (node._tag === "Circle") return [{ key, fill: String(node.fill), ...above }]
+    if (node._tag !== "Group") throw new Error(`Expected dots and groups, and there is a ${node._tag}`)
+    const m = node.transform
+    return spots(node.children, m ? Node2D.compose(above, { x: m[6], y: m[7], angle: Math.atan2(m[1], m[0]) }) : above, key)
+  })
+const drawn = <R>(story: Story.Local<any>, view: Renderer.Surfaced<any, R>, at?: Story.PaintOptions) =>
+  spots(story.paint(view, at) as readonly Canvas.Node[])
 
-it("draws every node that has a view, in tree order, where it is between two ticks", () => Effect.runPromise(Effect.gen(function*() {
-  const body = Paper.node(Car, h => [h.text("body", "car"), null])
-  const wheel = Paper.node(Wheel, Effect.fnUntraced(function*(h, { size }) {
-    const { me } = yield* Car
-    return h.text("tyre", `${size} on ${h.poseOf(me)!.x}`)
-  }))
-  const items = yield* drawn(0.5, Paper.node(Road, { size }, (h, car) => [
-    ...h.nodes(wheel, body),
-    // A second layer, and two views of one node, have keys of their own.
-    ...h.nodes(body, body),
-    h.text("follow", String(h.poseOf(car.me)?.x)),
-    h.text("nobody", String(h.poseOf({ node: 99 })))
-  ]))
-  const [car, front] = items
-  expect(car!.inside).toEqual([{ key: "body", text: "car" }])
-  expect(car!.at!.x).toBe(15)
+class CarView extends Node.Service<CarView>()("CarView", {
+  make: Effect.fnUntraced(function*(_: Node.Observed<typeof Car>) {
+    yield* dot("Body", "red")
+    yield* Node.follow(Wheel, WheelView)
+  })
+}) {}
+class WheelView extends Node.Service<WheelView>()("WheelView", {
+  make: (_: Node.Observed<typeof Wheel>) => dot("Tyre", "black")
+}) {}
+class Shade extends Node.Service<Shade>()("Shade", {
+  make: (_: Node.Observed<typeof Car>) => dot("Shade", "gray")
+}) {}
+
+it("draws in the order the page says it, each node where it is between two ticks", () => run(Effect.gen(function*() {
+  class RoadView extends Node.Service<RoadView>()("RoadView", {
+    make: Effect.fnUntraced(function*(_: Node.Observed<typeof Road>) {
+      // Two nodes of the page may follow one of the game.
+      yield* Node.follow(Car, Shade)
+      yield* Node.follow(Car, CarView)
+      yield* dot("Sign", "white")
+    })
+  }) {}
+  const view = Browser.game(Game, RoadView, { size }), story = yield* Story.run(view)
+  yield* story.tick(2)
+  const all = drawn(story, view, { alpha: 0.5 })
+  expect(all.map(({ fill }) => fill)).toEqual(["gray", "red", "black", "white"])
+  const [shade, body, tyre, sign] = all as [Spot, Spot, Spot, Spot]
   // From 3.4 to 3.8, and not the long way round.
-  expect(car!.at!.angle).toBeCloseTo(3.6)
-  expect(front!.inside).toEqual([{ key: "tyre", text: "2 on 15" }])
-  expect(front!.at!.x).toBeCloseTo(15 + (Math.cos(3.4) + Math.cos(3.8)) / 2)
-  expect(new Set(items.map(item => item.key)).size).toBe(6)
-  expect(items.slice(4).map(item => item.text)).toEqual(["15", "undefined"])
+  const angle = expect.closeTo(3.6 - 2 * Math.PI, 6)
+  expect([shade, body]).toMatchObject([{ x: 15, y: 0, angle }, { x: 15, y: 0, angle }])
+  expect(tyre.x).toBeCloseTo(15 + (Math.cos(3.4) + Math.cos(3.8)) / 2)
+  expect([sign.x, sign.y]).toEqual([0, 0])
 })))
 
-const Flat = Renderer.define<typeof draw, Item, never, Node2D.Pose>({
-  draw, nodes: { space: Node2D.space }, open: () => Effect.die("no page")
-})
-
-it("draws at h.pose with a renderer that has no groups", () => Effect.runPromise(Effect.gen(function*() {
-  const body = Flat.node(Car, h => h.text("body", String(h.pose.x)))
-  expect(yield* drawn(0, Flat.node(Road, { size }, h => h.nodes(body)))).toEqual([
-    { key: expect.stringMatching(/^\d+\/2\/body$/), text: "10" }
-  ])
+it("names what it draws by the node, whatever else is drawn", () => run(Effect.gen(function*() {
+  class Layers extends Node.Service<Layers>()("Layers", {
+    make: Effect.fnUntraced(function*() {
+      const under = yield* Node.group("Under", Tint), over = yield* Node.group("Over", Tint)
+      yield* under.spawn({ fill: "gray" })
+      yield* dot("Body", "red")
+      yield* dot("Tyre", "black")
+      return { clear: under.free(), add: Effect.asVoid(over.spawn({ fill: "blue" })) }
+    })
+  }) {}
+  class Tint extends Node.Service<Tint>()("Tint", { make: ({ fill }: { readonly fill: string }) => dot("Dot", fill) }) {}
+  const view = Browser.surface(Layers, { size }), story = yield* Story.run(view)
+  const keys = () => new Map(drawn(story, view).map(({ fill, key }) => [fill, key]))
+  const first = keys()
+  expect([...first.keys()].sort()).toEqual(["black", "gray", "red"])
+  expect(new Set(first.values()).size).toBe(3)
+  yield* story.click(Layers, layers => layers.clear)
+  yield* story.click(Layers, layers => layers.add)
+  yield* story.tick()
+  const later = keys()
+  expect([...later.keys()].sort()).toEqual(["black", "blue", "red"])
+  expect([later.get("red"), later.get("black")]).toEqual([first.get("red"), first.get("black")])
+  expect([...first.values()]).not.toContain(later.get("blue"))
 })))
 
-it("names what it draws by the view and the node, whatever else is drawn", () => Effect.runPromise(Effect.gen(function*() {
-  const shadow = Paper.node(Car, h => h.text("shadow", "")), body = Paper.node(Car, h => h.text("body", ""))
-  const wheel = Paper.node(Wheel, h => h.text("tyre", ""))
-  let show: { readonly shadows: boolean; readonly twice: boolean } = { shadows: true, twice: false }
-  const road = Paper.node(Road, { size }, h => [
-    ...(show.shadows ? h.nodes(shadow) : []), ...h.nodes(body, wheel), ...(show.twice ? h.nodes(body) : [])
-  ])
-  const story = yield* Story.simulate(Game)
-  story.tick(1)
-  const keys = (next: typeof show) => {
-    show = next
-    return story.paint(road).map(item => item.key)
-  }
-  const [under, car, tyre] = keys({ shadows: true, twice: false })
-  expect(new Set([under, car, tyre]).size).toBe(3)
-  expect(keys({ shadows: false, twice: false })).toEqual([car, tyre])
-  // The second use of a view gets names of its own, and the first one keeps its names.
-  const [first, second, third] = keys({ shadows: false, twice: true })
-  expect([first, second]).toEqual([car, tyre])
-  expect([car, tyre]).not.toContain(third)
-})))
-
-it("draws a view that is made inside another one, unless it loads assets", () => Effect.runPromise(Effect.gen(function*() {
-  const inline = Paper.node(Road, { size }, h => h.nodes(Paper.node(Car, h => h.text("body", "car"))))
-  const story = yield* Story.simulate(Game)
-  story.tick(1)
-  const [first] = story.paint(inline)
-  expect(first!.inside).toEqual([{ key: "body", text: "car" }])
-  expect(story.paint(inline)[0]!.key).toBe(first!.key)
-  const loads = Paper.node(Road, { size }, h =>
-    h.nodes(Paper.node(Car, { assets: { name: Asset.text("/name.txt") } }, h => h.text("body", h.assets.name))))
-  const fault = yield* Effect.flip(Effect.try({ try: () => story.paint(loads), catch: cause => cause }))
-  expect(fault).toMatchObject({ cause: expect.any(TypeError) })
-  expect(String(fault)).toContain("The view of Car was made while another view draws")
-  expect(String(fault)).toContain("Define it outside of that view")
-})))
-
-/** Two places of one page, each with a match of its own. The one on the right stands still. */
+/** Two places of one page, each with a match of its own. */
 class Track extends Node.Service<Track>()("Track", {
-  make: Effect.fnUntraced(function*({ at, late }: { readonly at: Node2D.At; readonly late: boolean }) {
+  make: Effect.fnUntraced(function*({ at, frozen = false }: { readonly at: Node2D.At; readonly frozen?: boolean }) {
     yield* Node2D.place(at)
-    return { match: yield* Session.add("Match", Session.local(Game), { frozen: Effect.succeed(late) }) }
+    const match = yield* Session.add("Match", Session.local(Game), { frozen: Effect.succeed(frozen) })
+    yield* Node.follow(Car, CarNumber, { in: match })
   })
 }) {}
-class Hall extends Node.Service<Hall>()("Hall", {
-  make: Effect.fnUntraced(function*() {
-    yield* Track.add("Left", { at: { x: 100, y: 0 }, late: false })
-    yield* Track.add("Right", { at: { x: 500, y: 40 }, late: true })
+class CarNumber extends Node.Service<CarNumber>()("CarNumber", {
+  make: (car: Node.Observed<typeof Car>) => Draw2D.Circle.add("Body", {
+    x: 0, y: 0, radius: 1, fill: Effect.map(Node.between(car.x), String)
   })
 }) {}
 
-it("draws the match that each node of a page holds where that node is", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-  const car = Paper.node(Car, h => h.text("body", String(h.pose.x)))
-  const track = Paper.node(Track, (h, { match }) => [
-    h.text("lane", "lane"), ...h.session(match, road), ...h.session(match, road)
-  ])
-  const road = Paper.node(Road, { size }, h => h.nodes(car))
-  const hall = Paper.node(Hall, { size }, h => h.nodes(track))
-  const story = yield* Story.run(hall)
-  yield* story.tick(3)
-  const [left, right, ...rest] = story.paint(hall)
-  expect(rest).toEqual([])
-  expect([left!.at, right!.at]).toMatchObject([{ x: 100, y: 0 }, { x: 500, y: 40 }])
-  expect(left!.key).not.toBe(right!.key)
-  for (const [place, x] of [[left, "30"], [right, "0"]] as const) {
-    const [lane, once, twice] = place!.inside!
-    expect(lane).toEqual({ key: "lane", text: "lane" })
-    // The match has places of its own, and what draws it is around it.
-    expect([once!.inside, twice!.inside]).toEqual([[{ key: "body", text: x }], [{ key: "body", text: x }]])
-    expect(once!.key).not.toBe(twice!.key)
-  }
-  // Without groups, a pose in a match is already where the node that holds it puts it.
-  const flatCar = Flat.node(Car, h => h.text("body", `${h.pose.x},${h.pose.y}`))
-  const flatRoad = Flat.node(Road, { size }, h => h.nodes(flatCar))
-  const flat = Flat.node(Hall, { size }, h => h.nodes(Flat.node(Track, (h, { match }) => h.session(match, flatRoad))))
-  const items = story.paint(flat)
-  expect(items.map(item => item.text)).toEqual(["130,0", "500,40"])
-  expect(new Set(items.map(item => item.key)).size).toBe(2)
-}))))
+it("draws the match that each node of a page holds where that node is, between the last two ticks of that match", () =>
+  run(Effect.gen(function*() {
+    class Hall extends Node.Service<Hall>()("Hall", {
+      make: Effect.fnUntraced(function*() {
+        const tracks = yield* Node.group("Tracks", Track)
+        yield* tracks.spawn({ at: { x: 100, y: 0 } })
+        yield* tracks.spawn({ at: { x: 500, y: 40 }, frozen: true })
+        // This one opens three ticks after the page, so its clock is another one.
+        yield* Node.after(`${3 / 60} seconds`, tracks.spawn({ at: { x: 0, y: 90 } }))
+      })
+    }) {}
+    const view = Browser.surface(Hall, { size }), story = yield* Story.run(view)
+    yield* story.tick(6)
+    const all = drawn(story, view, { alpha: 0.5 })
+    expect(all).toMatchObject([{ x: 155, y: 0, fill: "55" }, { x: 500, y: 40, fill: "0" }, { x: 25, y: 90, fill: "25" }])
+    expect(new Set(all.map(({ key }) => key)).size).toBe(3)
+  })))
 
-it("does not let a view change the game", () => Effect.runPromise(Effect.gen(function*() {
-  const bad = Paper.node(Car, (h, car) => Effect.as(car.drive, h.text("x", "x")))
-  const exit = yield* Effect.exit(drawn(1, Paper.node(Road, { size }, h => h.nodes(bad))))
-  expect(String(exit)).toContain("A view reads the game")
+it("does not let a drawing change the page", () => run(Effect.gen(function*() {
+  class Counter extends Node.Service<Counter>()("Counter", {
+    make: Effect.fnUntraced(function*() {
+      const draws = yield* Node.state(0)
+      yield* Canvas.paint(() => Effect.as(draws.update(n => n + 1), null))
+      return { draws: draws.get }
+    })
+  }) {}
+  const view = Browser.surface(Counter, { size }), story = yield* Story.run(view)
+  expect(() => story.paint(view)).toThrow("A view reads the game")
+  expect(yield* story.read(counter => counter.draws)).toBe(0)
 })))
 
-it("draws a view that was made with other settings of the renderer, and none of another renderer", () => Effect.runPromise(Effect.gen(function*() {
-  const make = (words: typeof draw) =>
-    Renderer.define<typeof draw, Item, never, Node2D.Pose>({ draw: words, nodes: placing, open: () => Effect.die("no page") })
-  const on = (paper: typeof Paper) => drawn(1, Paper.node(Road, { size }, h => h.nodes(paper.node(Car, h => h.text("body", "car")))))
-  expect((yield* on(make(draw)))[0]!.inside).toEqual([{ key: "body", text: "car" }])
-  expect(String(yield* Effect.exit(on(make({ ...draw }))))).toContain("The view of Car is made for another renderer")
+it("tells a node how large the surface is that it is on, wherever the node is", () => run(Effect.gen(function*() {
+  class Badge extends Node.Service<Badge>()("Badge", {
+    make: () => Canvas.paint(({ circle, size: [width, height] }) => circle("dot", { x: 0, y: 0, radius: 1, fill: `${width} by ${height}` }))
+  }) {}
+  class Frame extends Node.Service<Frame>()("Frame", { make: () => Badge.add("Badge") }) {}
+  const fixed = Browser.surface(Frame, { size: [320, 180] }), filled = Browser.surface(Frame, { size: "fill" })
+  const story = yield* Story.run(fixed)
+  expect(drawn(story, fixed)).toMatchObject([{ fill: "320 by 180" }])
+  // A surface that fills its element has the size of that element.
+  expect(drawn(story, filled, { size: [64, 48] })).toMatchObject([{ fill: "64 by 48" }])
 })))

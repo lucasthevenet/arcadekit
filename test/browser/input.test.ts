@@ -95,8 +95,18 @@ it.live("two thumbs keep their own sticks until they lift", () => Effect.gen(fun
   expect(yield* frame).toMatchObject({ Near: -0.5, Far: 0.5 })
   yield* touch("touchMove", { x: 250, y: 80, id: 1 }, { x: 250, y: 150, id: 2 })
   expect(yield* frame).toMatchObject({ Near: 1, Far: -0.5 })
+  // Chromium answers before the page has heard that both are gone.
+  const gone = new Promise<void>(resolve => {
+    let down = 2
+    const heard = () => {
+      if (--down > 0) return
+      window.removeEventListener("pointercancel", heard)
+      setTimeout(resolve)
+    }
+    window.addEventListener("pointercancel", heard)
+  })
   yield* touch("touchCancel")
-  yield* frame
+  yield* Effect.promise(() => gone)
   expect(yield* frame).toMatchObject({ Near: 0, Far: 0 })
 }))
 

@@ -2,7 +2,7 @@
 "arcadekit": minor
 ---
 
-Nodes that draw themselves can ask for all that a view of `Canvas.node` or `Three.node` is given:
+Nodes that draw themselves can ask for all that a view of a canvas used to be given:
 
 | In a view | In a node |
 | --- | --- |

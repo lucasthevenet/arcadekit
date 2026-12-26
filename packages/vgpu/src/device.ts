@@ -10,7 +10,7 @@ import { isResource, type Holder, type Store, type Use } from "./resources.js"
 import type { Shared, sharing } from "./shared.js"
 import { stopwatch } from "./stopwatch.js"
 
-/** What the host asks for: a logical size, and the pixel ratio of the display once a view fills its element. */
+/** What the host asks for: a logical size, and the pixel ratio of the display once a surface fills its element. */
 interface Extent {
   readonly size: Renderer.Size
   readonly display?: number
@@ -216,7 +216,7 @@ export function open(
 ): Effect.Effect<Renderer.Device<Node>, Renderer.Unavailable, Scope.Scope> {
   const fail = (cause: unknown) => new Renderer.Unavailable({ backend: "vgpu", cause })
   try { Renderer.pixelRatio(settings) } catch (cause) { return Effect.fail(fail(cause)) }
-  if (fade > 0) return Effect.fail(fail("Crossfades require the Canvas 2D adapter"))
+  if (fade > 0) return Effect.fail(fail("Crossfades require Canvas.layer"))
   return Effect.gen(function*() {
     let current: ReturnType<typeof surface>
     let extent: Extent = { size }

@@ -18,18 +18,18 @@ import type { Fact, Input, Note, State } from "../internal/kernel/records.js"
 import { type Options as StationOptions, stations } from "../internal/kernel/station.js"
 import type { Kind } from "../internal/node/tree.js"
 import { type Options as PageOptions, page as open } from "../internal/page/page.js"
-import type { Surfaced } from "../internal/page/paint.js"
 import type { Painting, Timing } from "../internal/page/painting.js"
-import { type Drawable, type Frame as Shown, nameOf, type Offered } from "../internal/page/views.js"
+import type { Surfaced } from "../internal/page/surface.js"
+import { type Drawable, nameOf, type Offered } from "../internal/page/views.js"
 import type * as Player from "../Player.js"
 import { Id as PlayerId } from "../Player.js"
 
-/** How a surface is drawn without one: where the display is between two ticks, and how large a view with `"fill"` is. */
+/** How a surface is drawn without one: where the display is between two ticks, and how large one with `"fill"` is. */
 export interface PaintOptions extends Partial<Timing> {
   readonly size?: Size
 }
 
-/** What a renderer's view draws now, for every node it is a view of, in tree order. */
+/** What a surface draws now, for every node of its class, in tree order. */
 export type Paint = <N>(view: Surfaced<N, unknown>, options?: PaintOptions) => readonly N[]
 
 /** Virtual input plus a read-only look at the game. Time moves only through `tick`. */
@@ -53,7 +53,6 @@ export interface Story<out S extends Shape = Shape> {
   readonly emitted: readonly Fact[]
   /** The frames of every tick so far, which is what a replay needs. */
   readonly recording: readonly Input[]
-  readonly paint: Paint
   readonly checkpoint: () => string
   readonly restore: (checkpoint: string) => void
 }
@@ -62,13 +61,6 @@ export interface Settings {
   readonly seed?: number
   /** Members of the first tick, in slot order. Two players by default. */
   readonly roster?: readonly Player.Id[]
-}
-
-const painter = (frame: () => Shown): Paint => (view, { size, ...at } = {}) => {
-  const found = frame()
-  return [...found.sources].flatMap(([source, { now }]) =>
-    (now.game?.tree.lease(now.game).nodes() ?? []).filter(node => node.kind.key === view.type).map(node => node.id)
-      .flatMap(node => view.paint(found, { source, node }, at, size)))
 }
 
 /**
@@ -111,7 +103,6 @@ function telling(
   const { accepts } = compiledOf(of), game = program(of, { services, props })
   let members = roster ?? [PlayerId.make("0"), PlayerId.make("1")]
   let state = game.start(members, seed)
-  let before: State | undefined
   const actions = new Map<string, Map<string, number | Press>>()
   const pressed = new Map<string, Pressable[]>()
   let notes: readonly Note[] = []
@@ -148,7 +139,6 @@ function telling(
         pressed.clear()
         notes = []
         const next = game.tick(state, input, { emitted: fact => emitted.push(fact) })
-        before = state
         state = next
         for (const values of actions.values()) {
           for (const [action, value] of values) {
@@ -189,17 +179,9 @@ function telling(
     roster(next) {
       members = next
     },
-    paint: painter(() => ({
-      inert: () => false,
-      sources: new Map([["", {
-        seats: members.map((player, seat) => ({ seat, player })), now: state, confirmed: state,
-        ...(before && { before: { now: before, confirmed: before } })
-      }]])
-    })),
     checkpoint: () => save(game, state),
     restore(checkpoint) {
       state = load(game, checkpoint)
-      before = undefined
     }
   }
 }
@@ -367,7 +349,11 @@ export function run<const V extends Browser.Root<unknown>, E = never, PR = never
           yield* step
         }),
       display: seconds => Effect.sync(() => page.display(seconds)),
-      paint: painter(() => page.frame())
+      paint(view, { size, ...at } = {}) {
+        const frame = page.frame()
+        return tree.nodes().filter(({ kind }) => kind.key === view.type)
+          .flatMap(({ id }) => view.paint(frame, { source: "", node: id }, at, size))
+      }
     } satisfies Local<unknown, E, PR>
   }) as never
 }

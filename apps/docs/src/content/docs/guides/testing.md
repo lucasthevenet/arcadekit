@@ -123,7 +123,7 @@ Every method returns an Effect here, because a node of a page may start work tha
 | `hold(seat, action, value)`, `press(seat, input)` | Drive an action, whatever it is bound to. Seats count from zero. |
 | `tap(seat, source)` | Press a physical key or pad button, so it goes through the player's bindings. |
 | `click(Class, input)` | Do what a click in the view of that node would. Give a button, a choice, or a function that takes the node and returns what to do, such as `hud => hud.close`. |
-| `paint(surface)` | What a surface or a view of `Vgpu` draws now, as data. A surface needs its layer, such as `Canvas.layer`. |
+| `paint(surface)` | What a surface draws now, as data. It needs its layer, such as `Canvas.layer`. |
 
 Provide test layers around the Effect. Work that a node starts with `Node.fork` runs beside the page. If it has to wait for something, give it a turn with `yield* Effect.yieldNow` before you check what it did.
 

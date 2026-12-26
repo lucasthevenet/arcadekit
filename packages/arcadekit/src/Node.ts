@@ -634,8 +634,8 @@ type Forked<R> = R extends OnPage | Scope.Scope ? never : Deferred<R>
  * Load an asset, and keep it for as long as this node lives. What it gives is undefined until the asset is there, and a
  * shape that is bound to it is not drawn before. Nodes that load the same asset share it.
  *
- * Asking for one that could not be loaded fails with the reason. To do something else then, load it with
- * `Asset.acquire` in {@link fork}.
+ * Asking for one that could not be loaded stops the page. When it is asked for in a drawing, `Browser.run` fails with the
+ * `Asset.LoadError`. To do something else then, load it with `Asset.acquire` in {@link fork}.
  *
  * @example
  * ```ts

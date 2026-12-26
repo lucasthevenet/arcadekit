@@ -2,17 +2,19 @@
 "arcadekit": minor
 ---
 
-A renderer view can blend any value between two ticks, not only one number. `h.between(read, mix)` reads the node as `h.lerp` does. It gives `mix` the value the last tick showed, the value now and how far the display is between them, and returns what `mix` returns.
+A node that draws can blend any value between two ticks, not only one number. `Node.between(value, mix)` gives `mix` the value the last tick showed, the value now and how far the display is between them, and returns what `mix` returns.
 
 ```ts
 import { Quat, Vec3 } from "arcadekit/math"
 
-const DroneView = Three.node(Drone, h => {
-  // A rotation turns the short way round.
-  const facing = h.between(drone => drone.facing, Quat.slerp)
-  const at = h.between(drone => drone.at, Vec3.lerp)
-  return h.box("drone", { position: [at.x, at.y, at.z], quaternion: [facing.x, facing.y, facing.z, facing.w] })
-})
+class DroneView extends Node.Service<DroneView>()("DroneView", {
+  make: Effect.fnUntraced(function*(drone: Node.Observed<typeof Drone>) {
+    // A rotation turns the short way round.
+    const rotation = Node.between(drone.facing, Quat.slerp), at = Node.between(drone.at, Vec3.lerp)
+    yield* Node3D.bind(Effect.map(Effect.all({ at, rotation }), ({ at, rotation }) => ({ ...at, rotation })))
+    yield* Draw3D.Box.add("Body", {})
+  })
+}) {}
 ```
 
 `mix` sees both values, so it can also return `now` when a thing was put somewhere else.

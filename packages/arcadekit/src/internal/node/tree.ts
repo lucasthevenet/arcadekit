@@ -728,9 +728,8 @@ export class Tree {
   // Commits
   // -------------------------------------------------------------------------------------------------------------------
 
-  /** What a page showed at its last tick and at this one, as far as a renderer interpolates between the two. */
-  image: Image = Object.freeze({}) as Image
-  before: Image | undefined
+  /** Stands for the commit of a page, which has none. It is always at its newest tick. */
+  readonly image = Object.freeze({}) as Image
   /** How far the display is from the last tick to this one, while a page is drawn. Between two frames it shows this one. */
   alpha = 1
   /** The surface that is drawn right now. */
@@ -741,11 +740,6 @@ export class Tree {
   earlier = false
   /** Whether a page is asked for what every machine agrees on, and not for what it predicts. */
   agreed = false
-  /** A page takes one step on, and forgets how it stood. */
-  keep() {
-    this.before = this.image
-    this.image = Object.freeze({}) as Image
-  }
 
   /** The servers in use, in an order that does not depend on which one was needed first. */
   private serving() {
@@ -953,10 +947,6 @@ function plain(value: unknown) {
   if (isJson(value)) return value
   throw new TypeError("JSON does not hold this value. Give Node.state a `schema`, or the node a schema for its `props`")
 }
-
-/** Every node, or this one and those below it. */
-export const inOrder = (tree: Tree, part: Live | undefined): readonly Live[] =>
-  part ? tree.nodes().filter(node => inside(node, part)) : tree.nodes()
 
 /** Build a tree from nothing. */
 export function opened(

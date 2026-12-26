@@ -190,7 +190,6 @@ export function page<E = never, R = never>(
       return yield* Effect.fail(failed(cause))
     }
     tick++
-    tree.keep()
     yield* closed
   })
 
@@ -220,10 +219,7 @@ export function page<E = never, R = never>(
     frame(past) {
       const { modal } = route(tree, last, tree.spent, globals)
       const now = { tick, model: undefined, game: new View<unknown>(tree, tree.image) }
-      const then = tree.before && { tick: tick - 1, model: undefined, game: new View<unknown>(tree, tree.before) }
-      const sources = new Map<string, Shown>([["", {
-        seats: stations, now, confirmed: now, ...(then && { before: { now: then, confirmed: then } })
-      }]])
+      const sources = new Map<string, Shown>([["", { seats: stations, now, confirmed: now }]])
       for (const [path, match] of matches.byPath) {
         const shown = match.shown(past?.get(path))
         if (shown) sources.set(path, shown)

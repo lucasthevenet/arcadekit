@@ -178,5 +178,7 @@ it.live("draws a model once it is loaded", () => Effect.gen(function*() {
 
 it.live("ends the page with the reason when a model that is drawn cannot be loaded", () => Effect.gen(function*() {
   const exit = yield* Effect.exit(show("bad", yield* element))
-  expect(Exit.isFailure(exit) && String((Cause.squash(exit.cause) as Error).cause)).toMatch(/Asset fetch failed for data:broken/)
+  const failed = Exit.isFailure(exit) && Cause.squash(exit.cause)
+  expect(failed).toMatchObject({ _tag: "AssetLoadError", stage: "fetch" })
+  expect(String(failed)).toMatch(/Asset fetch failed for data:broken/)
 }).pipe(Effect.scoped, Effect.timeout("5 seconds")))
