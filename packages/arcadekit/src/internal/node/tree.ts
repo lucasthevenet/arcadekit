@@ -157,6 +157,8 @@ export interface Control<P = any> {
   readonly arranges: boolean
   /** Where the last layout put it, from what holds it. Nothing, while it is not shown. */
   at: P | undefined
+  /** Whether what it is scrolled in shows nothing of it, so that it need not be drawn. */
+  away?: boolean
 }
 
 export interface Clocked {
@@ -214,8 +216,10 @@ export class Live {
   ) {}
 }
 
-/** What one node of a page adds to a surface: shapes, the camera that looks at them, that they are a picture of their own, or how much is seen of them. */
+/** What one node of a page adds to a surface: shapes, the camera that looks at them, that they are a picture of their own, how much is seen of them, or what is around them. */
 export type Drawing = { readonly by: By } & (
+  /** Draws something around the shapes of all that is below the node, such as what cuts them. */
+  | { readonly _tag: "Around"; readonly around: (key: string, shapes: readonly any[]) => readonly unknown[] }
   /** What `stays` is drawn from the origin of the picture, whatever carries the node. */
   | { readonly _tag: "Shapes"; readonly stays: boolean; readonly draw: (at: Seen) => unknown }
   | { readonly _tag: "Camera"; readonly look: (at: Seen) => unknown }

@@ -24,6 +24,13 @@ const follows = "goes with the game node it follows, between two ticks, and has 
 const broken = "breaks between words, inside one that is too long, and between signs"
 const cuts = "ends in an ellipsis when it is too long or too high"
 const picture = "has the whole surface in a picture of its own, whatever carries that"
+const shows = "shows a part, says what is in sight, and stops at both ends"
+const cutting = "cuts what it draws, leaves out what is not in sight, and shows how far it is"
+const kept = "keeps what has the focus in sight, until the player scrolls away"
+const chained = "scrolls what is around it once it is at its end, and sideways with a wheel that only goes down"
+const items = "come and go with their items, stand where these do, and keep what they hold"
+const wheels = "a wheel over a list scrolls it, and not the page or the game"
+const finger = "a finger scrolls a list and does not press what it began on, and the list comes to rest"
 const outside = "does nothing outside of what captures everything"
 const moves = "starts at the first control of what holds the keys, and moves to the nearest one that way"
 const alone = "is not moved by keys when nothing holds them, and what has it takes them from the game"
@@ -123,11 +130,54 @@ const rules: readonly Sabotage[] = [
     edits: [[".toPrecision(12))", ".toPrecision(17))"]] },
   { rule: "a slider forgets how wide its knob is", breaks: "goes to where a pointer presses", file: ui,
     edits: [["(part * width - knob.width / 2) / room", "part * width / room"]] },
+  // What scrolls
+  { rule: "a list scrolls beyond its end", breaks: "goes back when what is in it gets shorter", file: layout,
+    edits: [["Math.max(0, Math.min(by.offset[axis], most))", "Math.max(0 * most, by.offset[axis])"]] },
+  { rule: "what scrolls is squeezed like in a stack", breaks: shows, file: layout,
+    edits: [["by.along[axis] ? Math.max(free, largest(inside.map(one => outer(one, axis)))[1]) : free", "by.along[axis] && free < 0 ? 0 : free"]] },
+  { rule: "a list needs all of its length", breaks: "has no more than it needs, and nothing to scroll then", file: layout,
+    edits: [["flow.by.along[axis] ? [0, largest(needs)[1]] as const", "flow.by.along[axis] ? [0, 0 * largest(needs)[1]] as const"]] },
+  { rule: "what is out of sight is drawn", breaks: cutting, file: layout,
+    edits: [["control.away = left === undefined", "control.away = false && left === undefined"]] },
+  { rule: "a list draws over its edge", breaks: cutting, file: ui,
+    edits: [["draw.clip(key, { x: 0, y: 0, width, height }, shapes)", "draw.clip(key, { x: 0, y: 0, width, height: 9 * height }, shapes)"]] },
+  { rule: "the focus goes out of sight", breaks: kept, file: layout,
+    edits: [["?.at && reveal(keep)) place(true)", "?.at && width < 0 && reveal(keep)) place(true)"]] },
+  { rule: "the focus pulls a list back that a player scrolls", breaks: kept, file: hands,
+    edits: [["      this.follows = false\n      return true", "      return true"]] },
+  { rule: "keys reach what is cut off from outside", breaks: kept, file: hands,
+    edits: [["left = left && meet(left, rect)", "left = left && (rect.width < 0 ? meet(left, rect) : left)"]] },
+  { rule: "keys leave a list before its end", breaks: kept, file: hands,
+    edits: [["for (const around of [...scrollers(from, find), undefined])", "for (const around of [...scrollers(from, find), undefined].slice(-1))"]] },
+  { rule: "keys cannot scroll a text", breaks: "can have the focus itself when nothing in it can, and keys scroll it", file: hands,
+    edits: [["this.scrolls(one) && !served.has(one.node)", "this.scrolls(one) && served.has(one.node)"]] },
+  { rule: "a list at its end holds the wheel", breaks: chained, file: hands,
+    edits: [["if (next.x === offset.x && next.y === offset.y) continue", "if (next.x === offset.x && next.y === offset.y) return false"]] },
+  { rule: "a wheel that goes down does not scroll sideways", breaks: chained, file: hands,
+    edits: [["near(\"x\", flat ? y : x)", "near(\"x\", flat ? x : x)"]] },
+  { rule: "a row does not get the newest item", breaks: items, file: "Node.ts", edits: [["          known.item = item\n", ""]] },
+  { rule: "rows stay in the order they came", breaks: items, file: "Node.ts",
+    edits: [["tree.arrange(holder, (a, b) => place(a) - place(b))", "tree.arrange(holder, (a, b) => 0 * place(a) - 0 * place(b))"]] },
+  { rule: "a row stays when its item is gone", breaks: items, file: "Node.ts", edits: [["if (live) tree.free(live)", "if (live && !tree) return Effect.void"]] },
   // On a page
+  { rule: "the game hears a wheel over a list", breaks: wheels, file: devices, page: true,
+    edits: [["return event.preventDefault()", "event.preventDefault()"]] },
+  { rule: "the page scrolls with a list", breaks: wheels, file: devices, page: true,
+    edits: [["return event.preventDefault()", "return"]] },
+  { rule: "a finger that scrolls presses", breaks: finger, file: hands, page: true,
+    edits: [["this.gliding.set(was!.pan.by, was!.pan.speed)", "this.gliding.set(was!.pan.by, was!.pan.speed)\n        this.use(held)"]] },
+  { rule: "a list stops where a finger lets go", breaks: finger, file: hands, page: true,
+    edits: [["this.gliding.set(was!.pan.by, was!.pan.speed)", "this.gliding.delete(was!.pan.by)"]] },
+  { rule: "a list never comes to rest", breaks: finger, file: hands, page: true,
+    edits: [["Math.exp(-3 * dt)", "Math.exp(0 * dt)"]] },
+  { rule: "the browser scrolls what stands for a list", breaks: "Tab brings a control into sight", file: elements, page: true,
+    edits: [["position:absolute;overflow:clip;", "position:absolute;overflow:hidden;"]] },
+  { rule: "a screen reader finds what is cut off under a finger", breaks: "Tab brings a control into sight", file: elements, page: true,
+    edits: [["const cut = one.scrolled && one.seen", "const cut = one.scrolled && one.seen && size[0] < 0 && one.seen"]] },
   { rule: "a press that ends beside a button uses it", breaks: mouse, file: hands, page: true,
     edits: [["was!.first && over?.node === held)", "was!.first)"]] },
   { rule: "a press that began on the game becomes one on a button", breaks: mouse, file: hands, page: true,
-    edits: [["on: over?.node ?? null, first }", "on: over?.node, first }"]] },
+    edits: [["on: over?.node ?? null, first, pan }", "on: over?.node, first, pan }"]] },
   { rule: "the game does not see the mouse over a button", breaks: mouse, file: devices, page: true,
     edits: [["if (type !== \"cancel\") return each(reader => reader.pointer({ ...sample, type: \"move\", buttons: 0 }))", "if (type !== \"cancel\") return"]] },
   { rule: "a finger on a button is one on the game", breaks: "a finger on a button does not fire", file: devices, page: true,
@@ -157,5 +207,5 @@ const rules: readonly Sabotage[] = [
 ]
 
 sabotage({
-  name: "ui", rules, suites: ["test/ui-layout.test.ts", "test/ui-input.test.ts"], pages: ["test/browser/ui-input.test.ts"]
+  name: "ui", rules, suites: ["test/ui-layout.test.ts", "test/ui-input.test.ts", "test/ui-scroll.test.ts"], pages: ["test/browser/ui-input.test.ts"]
 })

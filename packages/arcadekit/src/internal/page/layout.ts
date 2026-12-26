@@ -21,6 +21,17 @@ export type Flow =
   | { readonly _tag: "Line"; readonly along: Axis; readonly gap: number }
   | { readonly _tag: "Grid"; readonly columns: number; readonly gap: number }
   | { readonly _tag: "Stack" }
+  /** What is in it is as large as it wants to be, and is moved in it. */
+  | { readonly _tag: "Scroll"; readonly by: Scrolled }
+
+/** How far something is scrolled. The container keeps it, and each layout sees that it is no farther than there is. */
+export interface Scrolled {
+  readonly along: Both<boolean>
+  offset: Both<number>
+  /** The farthest it goes, and how much is shown at a time. */
+  most: Both<number>
+  room: Both<number>
+}
 
 /** What a control says at one moment. */
 export interface Asked {
@@ -67,6 +78,7 @@ export interface Laid extends Control<Node2D.Pose> {
   readonly about: () => About
   /** Nothing, for one that only shows something. */
   readonly acts?: Acts | undefined
+  readonly scrolled?: Scrolled | undefined
   size: Dimensions
 }
 export interface Dimensions {
@@ -82,7 +94,16 @@ export interface Settled extends About {
   readonly within: Live | undefined
   readonly order: number
   /** In units of the surface. */
-  readonly rect: Dimensions & { readonly x: number; readonly y: number }
+  readonly rect: Rect
+  /** The part of it that is not cut by what it is scrolled in, if any is left. */
+  readonly seen: Rect | undefined
+  /** The nearest control around it that scrolls, and how far this one is scrolled if it does so itself. */
+  readonly scroller: Live | undefined
+  readonly scrolled: Scrolled | undefined
+}
+export interface Rect extends Dimensions {
+  readonly x: number
+  readonly y: number
 }
 
 type Ask = <A>(node: Live, what: (at: Seen) => unknown) => A
@@ -126,6 +147,7 @@ function measure(item: Item, axis: Axis): Need {
   const held = !flow || inside.length === 0 ? nothing
     : flow._tag === "Line" && flow.along === axis ? add(needs, flow.gap * (needs.length - 1))
     : flow._tag === "Grid" ? tracks(lanes(inside, flow.columns, axis), axis, flow.gap)
+    : flow._tag === "Scroll" && flow.by.along[axis] ? [0, largest(needs)[1]] as const
     : largest(needs)
   const own = asked.content(axis, control.size.width), padding = sum(asked.padding[axis])
   const bounded = (i: 0 | 1) => Math.min(asked.most[axis], Math.max(asked.least[axis], own[i], held[i] + padding))
@@ -173,6 +195,15 @@ function put({ control, asked, inside, need }: Item, axis: Axis, start: number, 
       break
     case "Grid": return line(lanes(inside, flow.columns, axis), flow.gap)
     case "Stack": break
+    case "Scroll": {
+      const { by } = flow, all = by.along[axis] ? Math.max(free, largest(inside.map(one => outer(one, axis)))[1]) : free
+      const most = all - free, offset = Math.max(0, Math.min(by.offset[axis], most))
+      by.room = { ...by.room, [axis]: free }
+      by.most = { ...by.most, [axis]: most }
+      by.offset = { ...by.offset, [axis]: offset }
+      for (const one of inside) put(one, axis, from - offset, all)
+      return
+    }
     default: {
       const unknown: never = flow
       throw new TypeError(`Unknown flow ${String(unknown)}`)
@@ -198,8 +229,40 @@ function wayTo(node: Live, end: Live | undefined, root: Live, ask: Ask): "cell" 
   return carried ? "point" : "cell"
 }
 
-/** Work out where every control of a node and all below it goes. */
-export function lay(root: Live, [width, height]: Size, ask: Ask) {
+/** How much stays free between a control that is brought into sight and the edge that cut it. */
+const clear = 8
+
+/** Scroll whatever a control is in, so that it is in sight. It is true if anything had to move. */
+function reveal(node: Live): boolean {
+  let own = node.control as Laid, moved = false
+  const { width, height } = own.size, at = { x: 0, y: 0 }, long = { x: width, y: height }
+  // A picture of its own lies over what is around it, and is not scrolled with that.
+  for (let one = node; one.parent && !layerOf(space, one); one = one.parent) {
+    const next = one.parent.control as Laid | undefined
+    if (!next) continue
+    at.x += own.at!.x
+    at.y += own.at!.y
+    own = next
+    const { scrolled } = next
+    if (!next.at) break
+    if (!scrolled) continue
+    for (const axis of ["x", "y"] as const) {
+      if (!scrolled.along[axis]) continue
+      // The edge that is nearer to what is in it is the one that it is scrolled to.
+      const start = at[axis], over = start + long[axis] - next.size[axis === "x" ? "width" : "height"]
+      const by = start < 0 ? start - clear : over > 0 ? Math.min(start, over + clear) : 0
+      const offset = Math.max(0, Math.min(scrolled.offset[axis] + by, scrolled.most[axis])), went = offset - scrolled.offset[axis]
+      if (Math.abs(went) < 1e-6) continue
+      scrolled.offset = { ...scrolled.offset, [axis]: offset }
+      at[axis] -= went
+      moved = true
+    }
+  }
+  return moved
+}
+
+/** Work out where every control of a node and all below it goes, with one of them in sight if there is one to `keep` there. */
+export function lay(root: Live, [width, height]: Size, ask: Ask, keep?: Live) {
   refresh()
   const tops: Top[] = []
   const visit = (node: Live, above: { readonly item: Item; readonly node: Live } | undefined) => {
@@ -220,47 +283,64 @@ export function lay(root: Live, [width, height]: Size, ask: Ask) {
   }
   visit(root, undefined)
   // A control is before what lies in it, so its size is known by then.
-  for (const { item, point, on } of tops) for (const axis of ["x", "y"] as const) {
-    measure(item, axis)
-    const cell = on?.size ?? { width, height }
-    put(item, axis, 0, point ? 0 : axis === "x" ? cell.width : cell.height, point)
+  const place = (known: boolean) => {
+    for (const { item, point, on } of tops) for (const axis of ["x", "y"] as const) {
+      if (!known) measure(item, axis)
+      const cell = on?.size ?? { width, height }
+      put(item, axis, 0, point ? 0 : axis === "x" ? cell.width : cell.height, point)
+    }
   }
+  place(false)
+  if (keep && !keep.freed && (keep.control as Laid | undefined)?.at && reveal(keep)) place(true)
+}
+
+/** The part of one that is in the other. */
+export const meet = (a: Rect, b: Rect): Rect | undefined => {
+  const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y)
+  const width = Math.min(a.x + a.width, b.x + b.width) - x, height = Math.min(a.y + a.height, b.y + b.height) - y
+  return width >= 0 && height >= 0 ? { x, y, width, height } : undefined
 }
 
 /** Every control that the last layout shows, back to front, with where it is on the surface. */
 export function settled(root: Live, { alpha, size: [width, height] }: Seen, ask: Ask): readonly Settled[] {
   interface Picture {
     camera?: { readonly pose: Node2D.Pose; readonly zoom: number }
-    readonly found: (Pick<Settled, "node" | "within" | "order"> & { readonly control: Laid; readonly here: Node2D.Pose })[]
+    readonly found: (Pick<Settled, "node" | "within" | "order" | "scroller"> & { readonly control: Laid; readonly here: Node2D.Pose })[]
   }
   const pictures: Picture[] = [{ found: [] }]
   let order = 0
-  const visit = (node: Live, above: Standing<Node2D.Pose>, outer: Picture, within: Live | undefined) => {
+  const visit = (node: Live, above: Standing<Node2D.Pose>, outer: Picture, within: Live | undefined, around: Live | undefined) => {
     const control = node.control as Laid | undefined
     if (node.freed || control && control.at === undefined) return
     const own = stand(space, node, above, alpha, node === root)
     if (!own) return
-    const picture: Picture = layerOf(space, node) ? { found: [] } : outer
+    const picture: Picture = layerOf(space, node) ? { found: [] } : outer, scroller = picture === outer ? around : undefined
     if (picture !== outer) pictures.push(picture)
     for (const drawing of node.drawings) {
       if (drawing._tag !== "Camera" || drawing.by.renderer.stage.space !== space) continue
       picture.camera ??= { pose: own.here, zoom: ask<{ readonly zoom?: number }>(node, drawing.look).zoom ?? 1 }
     }
-    if (control) picture.found.push({ node, control, here: own.here, within, order: order++ })
-    for (const child of node.children) visit(child, own, picture, control ? node : within)
+    if (control) picture.found.push({ node, control, here: own.here, within, scroller, order: order++ })
+    for (const child of node.children) visit(child, own, picture, control ? node : within, control?.scrolled ? node : scroller)
   }
-  visit(root, outside(space), pictures[0]!, undefined)
-  return pictures.flatMap(({ camera, found }) => found.map(({ node, control, here, within, order }) => {
-    const { size } = control, corners = [[0, 0], [size.width, 0], [0, size.height], [size.width, size.height]].map(([x, y]) => {
+  visit(root, outside(space), pictures[0]!, undefined, undefined)
+  const sights = new Map<Live, Rect | undefined>()
+  return pictures.flatMap(({ camera, found }) => found.map(({ node, control, here, within, scroller, order }) => {
+    const { size } = control, flat = here.angle === 0
+    // One that is not turned is known by two of its corners, and nearly all of them are not.
+    const corners = [[0, 0], [size.width, size.height], ...flat ? [] : [[size.width, 0], [0, size.height]]].map(([x, y]) => {
       const at = Node2D.compose(here, { x: x!, y: y! })
       return camera
         ? { x: (at.x - camera.pose.x) * camera.zoom + width / 2, y: (at.y - camera.pose.y) * camera.zoom + height / 2 } : at
     })
     const x = Math.min(...corners.map(at => at.x)), y = Math.min(...corners.map(at => at.y))
-    return {
-      node, within, order, acts: control.acts, ...control.about(), rect: {
-        x, y, width: Math.max(...corners.map(at => at.x)) - x, height: Math.max(...corners.map(at => at.y)) - y
-      }
-    }
+    const rect = { x, y, width: Math.max(...corners.map(at => at.x)) - x, height: Math.max(...corners.map(at => at.y)) - y }
+    // What scrolls is before all that it scrolls.
+    const cut = scroller && sights.get(scroller), left = scroller ? cut && meet(rect, cut) : rect
+    // Something without a size of its own can still draw where it is.
+    const seen = left && left.width > 0 && left.height > 0 ? left : undefined
+    if (control.scrolled) sights.set(node, seen)
+    control.away = left === undefined
+    return { node, within, scroller, order, acts: control.acts, scrolled: control.scrolled, ...control.about(), rect, seen }
   }))
 }

@@ -89,6 +89,39 @@ class Scores extends Node.Service<Scores>()("Scores", {
 - **When there is no room**, texts that wrap and pictures get smaller. Everything else keeps the size it needs.
 - **`skin`** paints something behind the container: a colour with `radius` and `stroke`, a picture whose borders keep their size, or `"panel"` for the one of the theme.
 
+## Show a long list
+
+`UI.Scroll` shows a part of what is in it, and scrolls the rest into it with a wheel, a finger or the focus. `Node.each` keeps one child for each item of a list. A child stays as long as its key does, and reads the newest item from its props.
+
+```ts
+interface Room { readonly id: string; readonly name: string; readonly players: number }
+
+class RoomRow extends Node.Service<RoomRow>()("RoomRow", {
+  make: Effect.fnUntraced(function*(room: Node.Reading<Room>) {
+    const label = Effect.map(room, ({ name, players }) => `${name} (${players} of 4)`)
+    const join = yield* UI.Button.add("Join", { label, disabled: Effect.map(room, ({ players }) => players === 4) })
+    yield* Node.connect(join.pressed, () => Effect.flatMap(room, ({ id }) => Effect.log(`Join ${id}`)))
+  })
+}) {}
+
+class Rooms extends Node.Service<Rooms>()("Rooms", {
+  make: Effect.fnUntraced(function*() {
+    const rooms = yield* Node.state<readonly Room[]>([])
+    yield* UI.Scroll.add("List", { label: "Rooms", margin: 24 },
+      UI.Column.add("Rows", { gap: 4 }, Node.each("Room", RoomRow, rooms.get, room => room.id)))
+    return { rooms }
+  })
+}) {}
+```
+
+- **Give it a size from outside**, such as its cell, `grow` in a column or `maxHeight`. Otherwise it is as large as what is in it.
+- **`axis`** is `"y"`, `"x"` or `"both"`.
+- **What has the focus stays in sight** until the player scrolls away from it. The arrows leave the list at its end.
+- **A text without buttons** gets the focus itself, so that arrows scroll it.
+- **Each row is laid out in each frame**, also those out of sight. That is fine for some hundreds. Show a part of a longer list, such as one page of it.
+
+For the nodes of a game, use `Node.follow` in the list instead of `Node.each`.
+
 ## The controls
 
 | Control | What it is |
@@ -175,6 +208,6 @@ it.effect("shows the hull at the lower left", () => Effect.gen(function*() {
 }).pipe(Effect.provide(Canvas.layer), Effect.scoped))
 ```
 
-The control that `find` gives has a `tap`, which presses it as a pointer does and dies when something else lies over it. Press `UI.Keys` with `story.press`, and read what has the focus with `story.ui(view).focused`.
+The control that `find` gives has a `wheel({ y })` and a `tap`, which presses it as a pointer does and dies when something else lies over it. Press `UI.Keys` with `story.press`, and read what has the focus with `story.ui(view).focused`.
 
 `story.ui(view).all` gives every control with its `role`, `name`, `value` and `rect`, from back to front.

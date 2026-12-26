@@ -91,10 +91,17 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands) {
       ? `left:${percent(rect.x, size[0])};top:${percent(rect.y, size[1])};width:${percent(rect.width, size[0])};height:${percent(rect.height, size[1])}`
       // The place of an element is that in the surface, so what others are in is as large as that.
       : "inset:0"
-    say("style", `all:initial;pointer-events:none;position:absolute;overflow:hidden;white-space:pre;${place}`)
-    const usable = one.acts !== undefined
-    if (usable) say("tabindex", hands.scope && !inside(one.node, hands.scope) ? "-1" : "0")
-    if (usable) say("disabled", one.disabled ? "" : undefined)
+    // The browser would scroll what is `hidden` to the element that gets its focus, and the control is what scrolls.
+    // A finger that explores the screen finds nothing that is scrolled out of sight.
+    const cut = one.scrolled && one.seen
+    const clip = !cut ? "" : `;clip-path:inset(${[
+      percent(cut.y, size[1]), percent(size[0] - cut.x - cut.width, size[0]),
+      percent(size[1] - cut.y - cut.height, size[1]), percent(cut.x, size[0])
+    ].join(" ")})`
+    say("style", `all:initial;pointer-events:none;position:absolute;overflow:clip;white-space:pre;${place}${clip}`)
+    const usable = one.acts !== undefined || hands.scrolling.has(one.node)
+    say("tabindex", !usable ? undefined : hands.scope && !inside(one.node, hands.scope) ? "-1" : "0")
+    if (one.acts) say("disabled", one.disabled ? "" : undefined)
     // What the modal node is in cannot be left out with everything else that is not in it.
     say("inert", hands.inert(one.node) && !inside(hands.modal!, one.node) ? "" : undefined)
     if (role === "text" || role === "heading") {

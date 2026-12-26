@@ -788,6 +788,86 @@ export const follow = <T extends Context.Service<any, any>, Self, Offered, Shape
 }) as never
 
 /**
+ * Keep one child of this node for each item of a list, such as the rows of a table or the rooms of a lobby. A child stays
+ * for as long as an item with its key is there, reads the newest one from its props, and stands where the list has it. The
+ * list is read again on every tick.
+ *
+ * For what is in a game, use {@link follow}. For what a node adds and ends itself, use {@link group}.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { UI } from "arcadekit/ui"
+ *
+ * interface Room { readonly id: string; readonly players: number }
+ *
+ * class RoomRow extends Node.Service<RoomRow>()("RoomRow", {
+ *   make: (room: Node.Reading<Room>) =>
+ *     UI.Label.add("Text", { text: Effect.map(room, ({ id, players }) => `${id}: ${players} of 4`) })
+ * }) {}
+ *
+ * export class Rooms extends Node.Service<Rooms>()("Rooms", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const rooms = yield* Node.state<readonly Room[]>([])
+ *     yield* UI.column({ gap: 4 })
+ *     yield* Node.each("Room", RoomRow, rooms.get, room => room.id)
+ *     return { rooms }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const each = <A, Self, Offered, Shape extends Offered, R, R2 = never>(
+  name: string, type: Class<Self, Offered, Reading<A>, R, string, Shape>,
+  items: Effect.Effect<readonly A[], never, R2>, key: (item: A) => string
+): Effect.Effect<void, never, Current | Making | OnPage | Exclude<Open<Self, R>, OnPage> | Deferred<R2>> => Effect.flatMap(Making, parent => {
+  pageOf(parent)
+  const kind = kindOf(type), { tree } = parent
+  interface Member { item: A; live: Live | undefined }
+  const make = () => Effect.flatMap(Making, holder => {
+    const members = new Map<string, Member>()
+    let last: readonly A[] | undefined
+    const compare: Effect.Effect<void, never, any> = Effect.flatMap(within(parent, () => items as Effect.Effect<readonly A[]>), all => {
+      if (!all || all === last) return Effect.void
+      last = all
+      const order = new Map<string, number>()
+      for (const item of all) {
+        const own = key(item)
+        if (order.has(own)) throw new TypeError(`Two items of ${JSON.stringify(name)} have the key ${JSON.stringify(own)}`)
+        order.set(own, order.size)
+      }
+      for (const [own, { live }] of members) if (!order.has(own)) {
+        members.delete(own)
+        if (live) tree.free(live)
+      }
+      return Effect.andThen(Effect.forEach(all, item => {
+        const own = key(item), known = members.get(own)
+        if (known) {
+          known.item = item
+          return Effect.void
+        }
+        const member: Member = { item, live: undefined }
+        members.set(own, member)
+        return Effect.map(holder.join!(Effect.sync(() => member.item)), live => { member.live = live })
+      }, { discard: true }), Effect.sync(() => {
+        const at = new Map([...members].map(([own, { live }]) => [live, order.get(own)!])), place = (node: Live) => at.get(node) ?? -1
+        if (holder.children.some((node, i) => i > 0 && place(holder.children[i - 1]!) > place(node))) {
+          tree.arrange(holder, (a, b) => place(a) - place(b))
+        }
+      }))
+    })
+    holder.join = props => tree.mount(kind, "#", props, holder)
+    holder.processes.push(compare)
+    // The node that has the list is ready then.
+    return tree.later(() => compare)
+  })
+  return adopt<void>({ key: `Each/${type.key}`, make, of: kind }, name, {})
+}) as never
+
+/**
  * What this node still does when the game node it follows is gone, such as playing an explosion. It ends when that is
  * done. When a rollback brings the game node back, this is interrupted, and the node goes on as if nothing had happened.
  *
