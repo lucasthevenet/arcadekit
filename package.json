@@ -118,7 +118,7 @@
     "esbuild": "0.28.2",
     "pixi.js": "8.23.0",
     "pkg-pr-new": "0.0.95",
-    "playwright": "1.62.1",
+    "playwright": "1.65.2",
     "three": "0.187.0",
     "typescript": "7.0.2",
     "vgpu": "0.6.0",
