@@ -8,9 +8,8 @@ import { Effect, Schema } from "effect"
 import { Input, Message, Node, Player } from "arcadekit"
 import { Scalar } from "arcadekit/math"
 
-/** The thread is the room. Both ends name the same match and sign with the same build. */
+/** The room that the thread opens and the page asks for. */
 export const room = "little-current"
-export const signature = "little-current/1"
 
 export const Pad = Input.actions("Current", {
   Dive: Input.axis([Input.keys("ArrowUp", "ArrowDown"), Input.padAxis("LeftY")], { steps: 127 }),
@@ -55,7 +54,7 @@ export class Shoal extends Node.Service<Shoal>()("Shoal", {
   })
 }) {}
 
-export const ShoalGame = Node.simulation(Shoal, { input: [Pad], emits: [Turned], players: 1 })
+export const ShoalGame = Node.simulation(Shoal, { input: [Pad], emits: [Turned], players: 1, rate: 30 })
 
 const count = 96
 /** Where every fish is, from the head of the shoal. The page's view calls this; nothing sends it over the port. */

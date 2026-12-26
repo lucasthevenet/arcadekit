@@ -1,7 +1,7 @@
 /**
  * Lantern Reef: a survey two pilots dive, where neither page is ever told the whole reef.
  *
- * The simulation runs on the authority alone. Every peer selects `Session.replica`, so what reaches it is a
+ * The simulation runs in the room alone. Every page opens it with `Session.watch`, so what reaches it is a
  * projection of the committed game made for its own member: the public scores, the submarines, the specimens inside
  * its own sonar ring, and its own next order. A pilot's order and its progress toward a set never leave the host for
  * anyone else, and a spectator is told nothing of either pilot's orders at all.
@@ -10,9 +10,8 @@ import { Effect, Random, Schema } from "effect"
 import { Input, Node, Node2D, Player } from "arcadekit"
 import { Interest, Replica } from "arcadekit/replication"
 
-/** The room both ends name. A session takes its match id from the room its page asked for. */
+/** The room that the server opens and the page asks for. */
 export const room = "reef"
-export const signature = "lantern-reef/1"
 export const width = 960, height = 480, range = 210, hz = 30
 
 const kinds = ["Starfish", "Scallop", "Pearl"] as const
@@ -96,7 +95,7 @@ export class Reef extends Node.Service<Reef>()("LanternReef", {
   })
 }) {}
 
-export const ReefGame = Node.simulation(Reef, { input: [Dive] })
+export const ReefGame = Node.simulation(Reef, { input: [Dive], players: 2, rate: hz })
 
 // ---------------------------------------------------------------------------------------------------------------------
 // What a peer is allowed to know, and nothing besides.

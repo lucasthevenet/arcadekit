@@ -4,3 +4,5 @@ export const checkpoint = 7
 export const replay = 12
 /** Frames, who comes and goes, which seats of a machine play, authority messages and pauses. */
 export const wire = 13
+/** What a room saves: a checkpoint and whose its players are. */
+export const room = 1

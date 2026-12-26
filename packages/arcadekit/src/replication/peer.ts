@@ -12,8 +12,9 @@ import { type Frame, merge, neutral } from "../input/frame.js"
 import { Refused } from "../internal/errors.js"
 import { fit } from "../internal/input.js"
 import type { Paused } from "../internal/kernel/records.js"
-import { type Mine, sessionProtocol } from "../internal/kernel/wire.js"
+import { type Mine, receiveRefusal, sessionProtocol } from "../internal/kernel/wire.js"
 import { wishes } from "../server/pause.js"
+import { say } from "../transport/connection.js"
 import type * as Transport from "../transport/Transport.js"
 import { Failure, type Contract, type View } from "./model.js"
 import { receiver, type Receiver } from "./receiver.js"
@@ -104,6 +105,8 @@ export function receive<S, V, O>(
       const packet = yield* connection.receive
       const reply = yield* Effect.try({
         try: () => {
+          const no = receiveRefusal(packet)
+          if (no !== undefined) throw no
           const said = wire.receiveLink(match, packet)
           if (said !== undefined) {
             // Whoever plays somebody already keeps that player, whatever the host calls the seat.
@@ -142,12 +145,12 @@ export function receive<S, V, O>(
         catch: cause => cause instanceof Failure || cause instanceof Refused ? cause as Failure
           : new Failure({ reason: "malformed", cause })
       })
-      if (reply !== undefined) yield* connection.send(reply)
+      if (reply !== undefined) yield* say(connection, reply)
     })
 
-    const say = Effect.suspend(() => {
+    const tell = Effect.suspend(() => {
       const ask = wish.beat()
-      return ask === undefined ? Effect.void : connection.send(wire.ask(match, ask))
+      return ask === undefined ? Effect.void : say(connection, wire.ask(match, ask))
     })
 
     // The first view is the one that says this peer exists at all: before it there is no tick to aim a frame at.
@@ -160,7 +163,7 @@ export function receive<S, V, O>(
       play: wish.play,
       get paused() { return wish.paused },
       send: given =>
-        Effect.andThen(say, Effect.suspend(() => {
+        Effect.andThen(tell, Effect.suspend(() => {
           // The authority is the only end that holds a seat, and it waits for every tick of one: no frame may be
           // skipped, so this counts up from the first view's tick and holds when it has run far enough ahead.
           const { mine } = wish
@@ -183,7 +186,7 @@ export function receive<S, V, O>(
           carried = later
           if (holds) return Effect.void
           sent = tick
-          return connection.send(wire.input(match, sent, frames))
+          return say(connection, wire.input(match, sent, frames))
         })),
       run: Effect.forever(read)
     }

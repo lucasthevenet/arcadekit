@@ -78,6 +78,20 @@ it.live("a socket that the other end closes still delivers what had arrived", ()
     assert.equal((yield* Effect.flip(link.receive)).reason, "closed")
   }), 5000)
 
+it.live("a pair whose other end closes still delivers what had arrived, and the end that closed reads nothing more", () =>
+  Effect.gen(function*() {
+    const [a, b] = yield* Transport.pair()
+    yield* a.send("one")
+    yield* a.send("two")
+    yield* b.send("unread")
+    yield* a.close
+    assert.equal((yield* Effect.flip(a.receive)).reason, "closed")
+    assert.equal((yield* Effect.flip(b.send("late"))).reason, "closed")
+    assert.equal(yield* b.receive, "one")
+    assert.equal(yield* b.receive, "two")
+    assert.equal((yield* Effect.flip(b.receive)).reason, "closed")
+  }), 5000)
+
 it.effect("WebSocket writes wait for native buffer space, bound concurrency and time out without a late write", () =>
   Effect.gen(function*() {
     const socket = new SocketStub()

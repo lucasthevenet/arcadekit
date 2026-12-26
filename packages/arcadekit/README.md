@@ -118,7 +118,7 @@ Use [`RenderGraph`](https://arcadekit.dev/guides/lighting/) from `@arcadekit/thr
 
 A plugin is a module that exports a node. What it needs of the game around it is a `Node.Contract`, so a missing one is a type error.
 
-Run a match on a dedicated worker with `Transport.port` and `SessionHost`. The page joins it like any other room and draws from its own prediction.
+Run a match on a dedicated worker with `Transport.port` and `Room`. The page joins it like any other room and draws from its own prediction.
 
 `Outbox.make` from `arcadekit/outbox` gives a policy a `box.commit` that stores a result and a delivery request together. The module provides SQLite, IndexedDB and memory stores.
 
@@ -215,11 +215,11 @@ Open the match `at: Session.room("harbor")` and give the page a `Session.Transpo
 
 What follows the game draws what the page predicts. The page around it reads what the match has confirmed, so a score or a winner is never taken back. `match.predicted` reads what the player sees, for a speedometer. In a node that follows the game, `Node.confirmed` reads what the match has confirmed.
 
-`SessionHost.host` from `arcadekit/server` runs the authority, `host.admit` hands out members and `SessionHost.pace` is its clock. `Transport` from `arcadekit/transport` has bounded WebSocket, WebRTC, worker and in-memory connections. Over WebRTC, one player's page can [host the match without a server](https://arcadekit.dev/guides/multiplayer/#connect-two-browsers-without-a-server). Run `pnpm run bench:rollback` for [capacity measurements](https://github.com/lucasthevenet/arcadekit/blob/main/bench/rollback.md).
+`Room.open` from `arcadekit/server` runs the match on your server and `Room.pace` is its clock. `Room.greet` reads who is at the other end of a link, and `room.admit` lets them in. With a `key` and some `grace`, somebody who drops gets the same player back. `Transport` from `arcadekit/transport` has bounded WebSocket, WebRTC, worker and in-memory connections. Over WebRTC, one player's page can [host the match without a server](https://arcadekit.dev/guides/multiplayer/#connect-two-browsers-without-a-server). Run `pnpm run bench:rollback` for [capacity measurements](https://github.com/lucasthevenet/arcadekit/blob/main/bench/rollback.md).
 
-Use `SessionAuth` from `arcadekit/rooms` to verify sessions. Implement matchmaking, invitations and reconnect policy in application code using `SessionHost.host` and `host.admit`, which hold one member of the match per membership.
+Use `SessionAuth` from `arcadekit/rooms` to verify sessions. Implement matchmaking and invitations in application code, and open a `Room` for each lobby that starts. `reserve` gives everybody the place they had in the lobby.
 
-Use `Replica` and `Interest` from `arcadekit/replication` to send each connection a filtered view of confirmed state. Pass the projection to `SessionHost` as `replication`, which then serves every connection a view of its own member and never the committed tree. Show what arrives with `Session.watch`, which also plays the game at home behind the same view.
+Use `Replica` and `Interest` from `arcadekit/replication` to send each connection a filtered view of confirmed state. Give the projection to `Room.open` as `shows`. Every link then gets the view of its own players and never the game itself. Show what arrives with `Session.watch`, which also plays the game at home behind the same view.
 
 Import `Story`, `Property`, `TestDevices`, `TestNetwork` and `Leaks` from `arcadekit/testing` to write assertions about a game, shrink generated inputs, simulate device events and packet faults, and verify cleanup after scope exit.
 

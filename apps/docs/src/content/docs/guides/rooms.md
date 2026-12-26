@@ -3,7 +3,7 @@ title: "Rooms and matchmaking"
 topics: [rooms]
 ---
 
-Your server decides which players share a room, how to balance teams and when to start. Use `SessionAuth` to identify guests and [`SessionHost`](/guides/server/) to run one authoritative session per active room.
+Your server decides which players share a room, how to balance teams and when to start. Use `SessionAuth` to identify guests and [`Room`](/guides/server/) to run the match of each lobby that has started.
 
 ## Admission and team selection
 
@@ -25,27 +25,30 @@ Guest credentials live in memory and expire after one hour by default. `guests.r
 
 Keep a list of open lobbies for each game mode. Match a player to the oldest lobby with a free seat on their requested team, or create a lobby if none fits. For private rooms, verify an invitation before revealing the roster. Reserve a seat for each player and check that everyone is connected and ready before starting.
 
-## Match handoff and recovery
+## Start the match
 
-Open the host in the room's scope. Keep the seats there too, so disconnecting a socket leaves its seat available for the same player. This two-player room uses `TrackGame` from [Multiplayer prediction and rollback](/guides/multiplayer/).
+Open a room in the scope of the lobby, and give it the keys of the people in the lobby. `reserve` has them by slot, so everybody gets the place that the lobby gave them, whoever connects first. This lobby of two uses `TrackGame` from [Multiplayer prediction and rollback](/guides/multiplayer/).
 
 ```ts
-import { Session } from "arcadekit"
-import { SessionHost } from "arcadekit/server"
+import { Room } from "arcadekit/server"
+import type { Transport } from "arcadekit/transport"
 
-const startRoom = (room: string) => Effect.gen(function*() {
-  const host = yield* SessionHost.host(Session.online(TrackGame, { room, seats: 2 }), {
-    match: room, signature: "race/1", dt: 1 / 30
-  })
-  const first = yield* host.admit({ player: "0" })
-  const second = yield* host.admit({ player: "1" })
-  yield* Effect.forkScoped(Effect.orDie(SessionHost.pace(host)))
-  return { host, first, second }
+const start = Effect.fn(function*(lobby: string, accounts: readonly string[]) {
+  const room = yield* Room.open(TrackGame, { name: lobby, fill: 2, reserve: accounts, grace: 30 })
+  yield* Effect.forkScoped(Room.pace(room))
+  return room
+})
+
+/** Run this for each link of a person whom the server has authenticated. It returns when the link ends. */
+const play = Effect.fn(function*(room: Room.Room, account: string | null, link: Transport.Connection) {
+  const caller = yield* Room.greet(link)
+  // Somebody without a place in the lobby may watch.
+  yield* account === null ? room.admit(caller, { players: 0 }) : room.admit(caller, { key: account, players: 1 })
 })
 ```
 
-1. Associate each authenticated account with its seat on the server. Send the client the room ID and its assigned `seat.player`. Keep the seat handle private.
-2. Attach the player's connection with `yield* seat.serve(connection)`. The start packet carries the current checkpoint. For a spectator, use `yield* host.serve(null, connection)` without assigning a seat.
-3. On disconnect, keep the seat for a grace period of your choice. Reauthenticate a returning player and attach the new connection to that same seat. Decide how the match should handle a player who never returns.
+1. The page opens the match with `Session.add("Match", TrackGame, { at: Session.room(lobby) })`. It greets the room on the link that its `Session.Transport` gives, which can be the one that the lobby has used so far.
+2. When a link breaks, the players of that key wait for `grace`. Authenticate a person who returns, and call `play` again. They have the same player as before.
+3. When the `grace` is over, the player leaves. With `fill`, a new one takes the place, and a bot of the game can play it. Decide in the lobby whether the match goes on.
 
-Route each room's connections to the process that owns its host. Close the room scope when the match ends to release the clock, seats and connections.
+Route each link to the process that runs its room. `room.save` and `resume` [move a match](/guides/server/#save-a-match-and-go-on-later) to another one. Close the scope of the room when the match ends, and everybody is told.

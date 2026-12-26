@@ -135,6 +135,26 @@ it.effect("scope exit drops pending packets, wakes readers and prevents writes",
     assert.equal((yield* Effect.flip(Fiber.join(reader))).reason, "closed")
   }), 4000)
 
+it.effect("what one end sent before it closed is still on its way to the other", () => Effect.gen(function*() {
+  const link = yield* TestNetwork.pair({ latency: 3 })
+  yield* link.server.send("first")
+  link.advance(1)
+  yield* link.server.send("last words")
+  yield* link.server.close
+  assert.ok(link.closed)
+  assert.equal((yield* Effect.flip(link.server.send("more"))).reason, "closed")
+  link.advance(2)
+  assert.deepEqual(yield* link.client.drain, ["first"])
+  // This end does not know yet, so what it sends goes nowhere.
+  yield* link.client.send("hello?")
+  link.advance(1)
+  assert.equal(yield* link.client.receive, "last words")
+  assert.equal((yield* Effect.flip(link.client.receive)).reason, "closed")
+  assert.equal((yield* Effect.flip(link.client.drain)).reason, "closed")
+  assert.equal((yield* Effect.flip(link.client.send("hello?"))).reason, "closed")
+  assert.deepEqual([link.downstream.queued, link.downstream.pendingBytes, link.upstream.sent], [0, 0, 0])
+}))
+
 it.effect("bad network settings are rejected before endpoints are exposed", () => Effect.gen(function*() {
   for (const invalid of [{ loss: -0.1 }, { duplicate: 1.1 }, { jitter: NaN }, { seed: -1 },
     { latency: 0.5 }, { upstream: { loss: Infinity } }, { capacity: 0 }]) {

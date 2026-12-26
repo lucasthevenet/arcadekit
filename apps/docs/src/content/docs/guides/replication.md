@@ -14,8 +14,8 @@ import { Effect, Option, Random, Schema } from "effect"
 import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Interest, Replica } from "arcadekit/replication"
-import { SessionHost } from "arcadekit/server"
-import { Transport } from "arcadekit/transport"
+import { Room } from "arcadekit/server"
+import type { Transport } from "arcadekit/transport"
 
 const Cards = Input.actions("Cards", { Play: Input.choice({ card: Schema.String }) })
 
@@ -37,7 +37,7 @@ class Duel extends Node.Service<Duel>()("Duel", {
     return { hands: hands.all, of: hands.of }
   })
 }) {}
-const DuelGame = Node.simulation(Duel, { input: [Cards] })
+const DuelGame = Node.simulation(Duel, { input: [Cards], players: 2 })
 
 const DuelView = Replica.define({
   name: "Duel", version: 1, input: Cards,
@@ -66,18 +66,18 @@ A projection reads a `Replica.Commit`. `read` asks the root node something, priv
 
 ## Host the projection
 
-Pass the projection to `SessionHost.host` as `replication`. Every connection of that host then receives a projection and nothing else. Seats, spectators, policies, recordings and `SessionHost.pace` work as they do for any [host](/guides/server/).
+Give the projection to `Room.open` as `shows`. Every link of that room then receives a projection and nothing else, and a page that wants to run the game itself is refused. Everything else works as in any [room](/guides/server/).
 
 ```ts
 const table = Effect.gen(function*() {
-  const host = yield* SessionHost.host(Session.online(DuelGame, { room: "table-1", seats: 2 }), {
-    match: "table-1", signature: "duel/1", replication: dealt
-  })
-  const seat = yield* host.admit()
-  const [client, connection] = yield* Transport.pair()
-  yield* seat.serve(connection)
-  yield* host.advance()
-  return yield* client.receive // The first view of this member, as a packet.
+  const room = yield* Room.open(DuelGame, { name: "table-1", shows: dealt, grace: 60 })
+  yield* Effect.forkScoped(Room.pace(room))
+  return room
+})
+
+/** Run this for each link whose account the server knows. */
+const sit = Effect.fn(function*(room: Room.Room, account: string, link: Transport.Connection) {
+  yield* room.admit(yield* Room.greet(link), { key: account, players: 1 })
 })
 ```
 
@@ -207,6 +207,6 @@ Each connection starts with a full snapshot. Later packets are deltas against a 
 | `maxEntities` | 10,000 | Visible rows per snapshot |
 | `maxPacketBytes` | 1 MiB | Encoded view size on each side, in addition to transport limits |
 
-A projection that throws, or a view over a limit, ends that peer's link. The match goes on. The host counts acknowledgements and refresh requests in the peer's [`inputBudget`](/guides/server/#bound-network-work).
+A projection that throws, or a view over a limit, ends that peer's link. The match goes on. Acknowledgements and refresh requests count as [packets of the link](/guides/server/#bound-network-work).
 
 Run `pnpm run test:replication` for touch controls, two players and a spectator over WebSockets. `pnpm run bench:replication` compares acknowledged deltas with full snapshots for 256 visible entities and checks every reconstructed view.

@@ -33,8 +33,7 @@ beacon-run/
                   voyage.ts, pause-menu.ts, results.ts    the screens around a run
     web/          views.ts, main.ts           the HTML, and the entry
     profile/      best-times.ts               versioned local records
-    crew/         online.ts                   the same run over a network
-    server/       matches.ts                  the authority of an online match
+    server/       matches.ts                  the room of an online run, and who may come in
     editor/       dock-preview.ts             a tool that uses physics
   test/           run, property, resume, campaign and crew tests
 ```

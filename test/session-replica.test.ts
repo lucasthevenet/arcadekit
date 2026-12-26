@@ -11,8 +11,9 @@ import { Replica } from "arcadekit/replication"
 import { SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { type Chart, ChartView, Dive, Pilot, ReefGame, room, signature, survey } from "./fixtures/replication/replication.ts"
+import { type Chart, ChartView, Dive, Pilot, ReefGame, room, survey } from "./fixtures/replication/replication.ts"
 
+const signature = "lantern-reef/1"
 const steering = (x: number): Input.Frame => ({ actions: { [Dive.X.id]: x }, groups: [] })
 
 /** One connection, with every packet the host sent down it. */

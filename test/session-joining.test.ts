@@ -346,6 +346,8 @@ describe("the prediction window a room names", () => {
     expect(wide.ahead).toBeGreaterThanOrEqual(18)
     expect(wide.ahead).toBeLessThanOrEqual(24)
     expect(wide.inTime).toBe(true)
+    // Nobody has to tell it, because the host says so itself.
+    expect((await far(24)).ahead).toBe(wide.ahead)
     const usual = await far(12)
     expect(usual.link).toMatchObject({ status: "live" })
     expect(usual.ahead).toBeLessThanOrEqual(12)
@@ -355,7 +357,5 @@ describe("the prediction window a room names", () => {
   it("is refused when it is not the window of the host, and the link says so", async () => {
     expect((await far(12, 24)).link)
       .toMatchObject({ status: "refused", reason: "version", detail: "Expected maxPrediction 24, not 12" })
-    expect((await far(24)).link)
-      .toMatchObject({ status: "refused", reason: "version", detail: "Expected maxPrediction 12, not 24" })
   })
 })

@@ -94,9 +94,7 @@ const endpoint = document.querySelector<HTMLMetaElement>('meta[name="rally-serve
 
 const BayPage = Node.implement(Bay, {
   make: Effect.fnUntraced(function*() {
-    const match = endpoint === undefined
-      ? yield* Session.add("Court", Session.local(CourtGame))
-      : yield* Session.add("Court", Session.online(CourtGame, { room }))
+    const match = yield* Session.add("Court", CourtGame, { at: endpoint === undefined ? Session.here() : Session.room(room) })
     yield* Node.follow(RallyBay, CourtView, { in: match })
     return { match }
   })
@@ -139,28 +137,18 @@ const BayView = Browser.node(BayPage, Effect.fnUntraced(function*(h, { match }) 
   )
 }))
 
-/** The room reached over a WebSocket. It tells the page which member it plays before the match starts. */
-const served = (at: string) =>
-  Layer.succeed(Session.Transport)(Session.Transport.of({
-    join: () =>
-      Effect.gen(function*() {
-        const url = new URL(at, location.href)
-        url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
-        const connection = yield* Transport.connect(url)
-        const seated: { readonly player?: unknown; readonly signature?: unknown } = JSON.parse(yield* connection.receive)
-        return {
-          connection,
-          // A court with both paddles taken seats the page as a spectator, which has no member of its own.
-          member: typeof seated.player === "string" ? seated.player : null,
-          signature: typeof seated.signature === "string" ? seated.signature : "",
-          maxPlayers: 2
-        }
-      })
-  }))
+/** The way to the room, which is a WebSocket. The page says there what it wants to play, and the room answers. */
+const served = Layer.succeed(Session.Transport, {
+  connect: () => {
+    const url = new URL(endpoint!, location.href)
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
+    return Transport.connect(url)
+  }
+})
 
 const bindings = Layer.provide(Input.layerBindings({ key: "rally" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
   Effect.scoped(Browser.run(BayView, document.getElementById("game")!, { input: [Pad], clock: Tick.fixed(30) }))
-    .pipe(Effect.provide([bindings, served(endpoint ?? ""), Canvas.layer]))
+    .pipe(Effect.provide([bindings, served, Canvas.layer]))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

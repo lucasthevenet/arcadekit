@@ -145,28 +145,48 @@ export interface Joined {
   /** How many members the match holds, when the room knows before the host says. */
   readonly maxPlayers?: number
   /**
-   * How many ticks this machine may predict ahead of the confirmed one. Twelve by default. It is the `maxPrediction` of
-   * the host: a machine that is told another value is refused, and its link says so. A replica predicts nothing.
+   * How many ticks this machine may predict ahead of the confirmed one. The host says it, so leave it out. A machine that
+   * is told another value than that of its host is refused, and its link says so. A replica predicts nothing.
    */
   readonly maxPrediction?: number
 }
 
+/** Opens the link to a `Room` of `arcadekit/server`. */
+export interface Connects {
+  /**
+   * Open a link to whoever runs this room. The scope is that of the match, so close the link with it. The match greets the
+   * room on it, with what it wants to play and its `pass`, so there is no first message to write. Fail with
+   * `Session.Refused` to say no before there is a link.
+   */
+  readonly connect: (room: string) => Effect.Effect<Connection, Failure | Refused, Scope.Scope>
+}
+
+/** Joins a match of `SessionHost`, which knows nobody but whom its server attaches. */
+export interface Joins {
+  readonly join: (room: string, options: Asked) => Effect.Effect<Joined, Failure | Refused, Scope.Scope>
+}
+
 /**
- * Joins a room and exchanges player frames. Provided by a Layer: a WebSocket, WebRTC or a test network.
+ * The way to a room. Provided by a Layer: a WebSocket, WebRTC, a worker or a test network.
  *
- * A match in a `Session.room` asks for the room it names, and says which game the page wants to play there and with
- * which props. A room that needs neither ignores them. Until the room answers, the link of the session is `connecting`
- * and there is no game to read. A link that is lost, or that disagrees with its peers, says why. A room that does not
- * want this machine fails with `Session.Refused`, and the link then has that reason.
+ * Until the room answers, the link of the match is `connecting` and there is no game to read. A link that is lost, or
+ * that disagrees with its peers, says why. One that the room does not want is `refused`, with the reason.
+ *
+ * @example
+ * ```ts
+ * import { Layer } from "effect"
+ * import { Session } from "arcadekit"
+ * import { Transport } from "arcadekit/transport"
+ *
+ * export const Rooms = Layer.succeed(Session.Transport, {
+ *   connect: room => Transport.connect(`wss://play.example/rooms/${encodeURIComponent(room)}`)
+ * })
+ * ```
  *
  * @category Sessions
  * @since 1.0.0-alpha.3
  */
-export class Transport extends Context.Service<Transport, {
-  readonly join: (
-    room: string, options: Asked
-  ) => Effect.Effect<Joined, Failure | Refused, Scope.Scope>
-}>()("arcadekit/Session/Transport") {}
+export class Transport extends Context.Service<Transport, Connects | Joins>()("arcadekit/Session/Transport") {}
 
 /**
  * A match that several machines run, predicted here and corrected by rollback when the frames of the others arrive.

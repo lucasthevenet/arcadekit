@@ -257,7 +257,7 @@ The canvas is now inside a `<span data-arcadekit-surface>`, so CSS that gave `ca
 | `story.submit(player, …)`, `story.events` | `story.raise(player, Pad.Boost)`, `story.emitted` |
 | `body` of an entry in `story.emitted` | `message` |
 | `Replay.record`, `Replay.branch` | `record: true` on `Session.run`, then `Replay.run` with `at` and `seek` |
-| `Scene.withPolicy`, `Game.withPolicy` | `policies` on `Browser.run`, `Session.run` or `SessionHost.host` |
+| `Scene.withPolicy`, `Game.withPolicy` | `policies` on `Browser.run`, `Session.run` or `Room.open` |
 | `Policy.onConfirmed(Race, Finished).make(({ message, key }) => …)` | `Policy.onConfirmed(RaceGame, Finished, ({ message }) => …)`. There is no `key` |
 | `post` and `maxMessages` of `Property` | `choice` and `maxChoices` |
 
@@ -318,13 +318,17 @@ The same steps apply to 3D. These names changed as well.
 
 | Before | Now |
 | --- | --- |
-| `Multiplayer.rollback`, `Multiplayer.define`, `ServerHost.open` | `SessionHost.host(Session.online(RaceGame, { room, seats }), { match, signature })` |
-| `ServerHost.start` | The same host with `SessionHost.pace(host)` |
-| `Seats.make`, `server.claim`, `member.serve` | `host.admit({ player })` and `seat.serve(connection)` |
-| `ClientHost` in a page, `arena.join(effect)` | `Session.add` with `Session.online`, and a `Session.Transport` layer |
+| `Multiplayer.rollback`, `Multiplayer.define`, `ServerHost.open` | [`Room.open(RaceGame, { name, fill })`](/guides/server/) |
+| `ServerHost.start` | `Room.pace(room)` |
+| `Seats.make`, `server.claim`, `member.serve` | `Room.greet(link)`, then `room.admit(caller, { key })` |
+| `ClientHost` in a page, `arena.join(effect)` | `Session.add` with `at: Session.room(name)`, and a `Session.Transport` layer |
 | `ClientHost` without a page | `SessionHost.join(RaceGame, connection, { match, signature, player })` |
 | `prediction` and `lead` on a client host | `match.link` on a page and `session.progress()` on a session |
-| `scene` in what `Session.Transport` passes to `join` | `game` |
+| `join` of `Session.Transport`, with `connection`, `member` and `signature` | `connect`, which gives the link and nothing else. The library writes the first messages |
+| `scene` in what `Session.Transport` passes to `join` | `game` of the caller that `Room.greet` reads |
+| A message of your own that says who joins | `pass` of `Session.room`, which the server reads as `caller.pass` |
+| A seat that you keep for somebody who comes back | `grace` of `Room.open`, and the same `key` in `room.admit` |
+| `signature` | `version` of `Node.simulation` |
 | `Player.RosterChanged`, `Roster` | `Player.joined`, `Player.left` and `Player.all` |
 | `(yield* Node.players).indexOf(player)` for a lane or a side | `slot` of `Player.Me` or [`Player.all`](/guides/multiplayer/#know-who-is-in-the-match), which stays when somebody else leaves |
 | A `Node.group` that spawns on `Node.joined` and frees on `Node.left` | [`Player.each`](/guides/nodes/#give-each-player-a-branch) |
@@ -355,7 +359,7 @@ The same steps apply to 3D. These names changed as well.
 | `client.advance(frame)` for one player | The same. A client with several players takes one frame for each seat, in a list |
 | `wire.input(match, player, tick, frame)` | `wire.input(match, tick, { [player]: frame })` |
 | `Session.run(Session.local(Race, { seats: 2 }), { policies, record })` | `Session.run(Race, { people: 2, policies, record })` |
-| `WorkerHost` | A session host in the worker. See [worker simulation](/guides/worker/). |
+| `WorkerHost` | A room in the worker. See [worker simulation](/guides/worker/). |
 
 The imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and `arcadekit/ui` are gone.
 
@@ -374,7 +378,7 @@ The imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and 
 
 | Alpha 2 | Now |
 | --- | --- |
-| `clock` on the scene | `clock` on `Browser.run`, or `dt` on `Session.run` and `SessionHost.host` |
+| `clock` on the scene | `clock` on `Browser.run`, or `dt` on `Session.run`. A room runs at the `rate` of its game |
 | `Event.make("Finished", { ticks })` | `Message.make("Finished", { ticks })` |
 | `Message.make("Slow", { input: { ticks } })` | `Message.make("Slow", { ticks })`, and `Message.authority` alike |
 | `update`, or `decide` and `evolve`, on the logic | One handler of `Node.connect` changes the state and announces what happened |

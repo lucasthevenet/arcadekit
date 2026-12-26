@@ -8,7 +8,7 @@ import { project, type Source } from "./publisher.js"
 
 /**
  * What a view selects out of one commit of a session, for one member of the match. The authority projects a commit and
- * `SessionHost` sends that instead of the game itself.
+ * sends that instead of the game itself.
  */
 export type SessionProjection<G extends Shape, X, S, V, O> = Projection<Commit<G>, Player.Id, X, S, V, O>
 

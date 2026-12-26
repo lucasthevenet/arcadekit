@@ -439,7 +439,7 @@ const rules: readonly Sabotage[] = [
     edits: [["link = error instanceof Refused ?",
       "link = error instanceof Refused && error.reason === \"checkpoint\" ?"]] },
   { rule: "a room is not given the pass", breaks: "has the seats that play, the pass", file: "internal/page/match.ts",
-    edits: [["...(plan.pass !== undefined && { pass: plan.pass })",
+    edits: [["...(pass !== undefined && { pass })",
       ""]] }
 ]
 

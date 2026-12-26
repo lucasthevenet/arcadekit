@@ -1,15 +1,14 @@
 /**
  * The page of Little Current: the picture of the shoal, the controls and the root that joins the worker's match.
  *
- * `Session.Transport` hands the page a port to a worker thread. The page predicts, the thread confirms, and the only
- * thing the page knows about its member is what the thread told it when the port opened.
+ * `Session.Transport` hands the page a port to a worker thread. The page predicts and the thread confirms.
  */
 import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Session, Tick } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Transport } from "arcadekit/transport"
-import { draw, Pad, project, room, Shoal, ShoalGame, signature } from "./worker.ts"
+import { draw, Pad, project, room, Shoal, ShoalGame } from "./worker.ts"
 
 declare const WORKER_SOURCE: string
 
@@ -22,7 +21,7 @@ class ShoalView extends Node.Service<ShoalView>()("ShoalView", {
 /** The page's own root. What it holds is the match the worker thread hosts, and the picture that follows it. */
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Current", Session.online(ShoalGame, { room, seats: 1 }))
+    const match = yield* Session.add("Current", ShoalGame, { at: Session.room(room) })
     yield* Node.follow(Shoal, ShoalView, { in: match })
     return { match }
   })
@@ -56,9 +55,9 @@ const PageView = Browser.node(Page, (h, { match }) =>
     )
   }))
 
-/** The room is a worker thread, reached over its port. It says which member this page plays. */
-const threaded = Layer.succeed(Session.Transport)(Session.Transport.of({
-  join: () =>
+/** The room is a worker thread, reached over its port. */
+const threaded = Layer.succeed(Session.Transport, {
+  connect: () =>
     Effect.gen(function*() {
       const url = URL.createObjectURL(new Blob([WORKER_SOURCE], { type: "text/javascript" }))
       const worker = new Worker(url)
@@ -66,16 +65,9 @@ const threaded = Layer.succeed(Session.Transport)(Session.Transport.of({
         worker.terminate()
         URL.revokeObjectURL(url)
       }))
-      const connection = yield* Transport.port(worker)
-      const seated: { readonly player?: unknown; readonly signature?: unknown } = JSON.parse(yield* connection.receive)
-      return {
-        connection,
-        member: typeof seated.player === "string" ? seated.player : null,
-        signature: typeof seated.signature === "string" ? seated.signature : signature,
-        maxPlayers: 1
-      }
+      return yield* Transport.port(worker)
     })
-}))
+})
 
 const bindings = Layer.provide(Input.layerBindings({ key: "current" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(

@@ -7,10 +7,7 @@
 import { Effect, Random, Schema } from "effect"
 import { Input, Message, Node, Node2D, Player } from "arcadekit"
 
-/**
- * The room both ends name. A session takes the match id from the room its page asked for, so the page and the
- * server have to agree on it: the signature tells two builds apart, not the name.
- */
+/** The room that the server opens and the page asks for. */
 export const room = "bay"
 
 /** The playfield inside the surface, in fractions of it, so a finger dragged over the court aims a paddle. */
@@ -155,4 +152,4 @@ export const RallyBay = Node.implement(Court, {
   })
 })
 
-export const CourtGame = Node.simulation(RallyBay, { input: [Pad], emits: [Served] })
+export const CourtGame = Node.simulation(RallyBay, { input: [Pad], emits: [Served], players: 2, rate: 30 })

@@ -5,20 +5,29 @@ import { TestClock } from "effect/testing"
 import { Input, Message, Node, Policy, Session } from "arcadekit"
 import { SessionAuth } from "arcadekit/rooms"
 import * as Rooms from "./fixtures/rooms/directory.ts"
-import { SessionHost } from "arcadekit/server"
+import { Room, SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { CupGame, Pad } from "./fixtures/rooms/rooms.ts"
+import { greeting } from "./fixtures/greeting.ts"
 import { RaceGame } from "./fixtures/harbor/index.ts"
 
-/** Every peer of a room's match is hosted at this rate and signs its packets with this. */
+/** How the hosts of these tests that no directory opened sign their packets. */
 const wire = { signature: "cup/test", dt: 1 / 30 } as const
+/** A machine that joins the match of a member over a link of its own. It watches when it has no seat that plays. */
+const aboard = (member: { readonly room: string; readonly serve: (link: Transport.Connection) => Effect.Effect<void, unknown> }, playing = true) =>
+  Effect.gen(function*() {
+    const [mine, theirs] = yield* Transport.pair()
+    yield* mine.send(greeting(CupGame, member.room, { seats: playing ? [0] : [] }))
+    yield* Effect.forkScoped(member.serve(theirs))
+    return { link: mine, client: yield* SessionHost.join(CupGame, mine, { match: member.room }) }
+  })
 const setup = Effect.gen(function*() {
   const guests = yield* SessionAuth.guests()
   const names = ["Alba", "Bea", "Casey", "Drew"] as const
   const [a, b, c, d] = yield* Effect.forEach(names, name => Effect.map(guests.issue(name), ticket => ticket.credential))
-  const rooms = yield* Rooms.open(at => Session.online(CupGame, at), {
+  const rooms = yield* Rooms.open(plan => Room.open(CupGame, plan), {
     teams: ["sun", "sea"], authenticate: guests.authenticate, maxRooms: 3, maxSpectators: 1,
-    maxInvites: 2, inviteMs: 200, graceMs: 500, server: { ...wire }
+    maxInvites: 2, inviteMs: 200, graceMs: 500
   })
   return { guests, rooms, a: a!, b: b!, c: c!, d: d! }
 })
@@ -200,13 +209,11 @@ it.effect("rejoining during play holds the seat and resumes on the same match", 
     const spectator = yield* rooms.spectate(c, owner.room)
     assert.equal((yield* Effect.flip(rooms.spectate(d, owner.room))).reason, "full")
     assert.equal((yield* Effect.flip(rooms.join(d, owner.room))).reason, "started")
-    const match = owner.room
-    const [seats, watch] = yield* Transport.pair()
-    yield* Effect.forkScoped(spectator.serve(watch))
-    const mirror = yield* SessionHost.join(CupGame, seats, { ...wire, match, player: null })
-    const [first, link] = yield* Transport.pair()
-    yield* Effect.forkScoped(owner.serve(link))
-    const client = yield* SessionHost.join(CupGame, first, { ...wire, match, player: "0" })
+    const { client: mirror, link: seats } = yield* aboard(spectator, false)
+    // The seat that the lobby gave somebody is their slot in the match, whoever comes first.
+    const { client: guest } = yield* aboard(other)
+    const { client } = yield* aboard(owner)
+    assert.deepEqual([client, guest, mirror].map(({ mine }) => mine.map(({ player }) => player)), [["0"], ["1"], []])
     yield* TestClock.adjust(17)
     // One link per membership: a second one is refused and closed without disturbing the first.
     const [ignored, duplicate] = yield* Transport.pair()
@@ -218,10 +225,9 @@ it.effect("rejoining during play holds the seat and resumes on the same match", 
     const before = client.session.confirmed.tick
     yield* owner.disconnect
     const resumed = yield* rooms.reconnect(a, owner.resumeToken)
-    const [second, next] = yield* Transport.pair()
-    yield* Effect.forkScoped(resumed.serve(next))
-    const returned = yield* SessionHost.join(CupGame, second, { ...wire, match, player: "0" })
+    const { client: returned, link: second } = yield* aboard(resumed)
     // The seat was held, so the match is the same one and the peer resumes from where it had got to.
+    assert.deepEqual(returned.mine.map(({ player }) => player), ["0"])
     assert.ok(returned.session.confirmed.tick >= before)
     yield* TestClock.adjust(102)
     yield* returned.settle
@@ -249,8 +255,8 @@ it.effect("host policy failure closes the room, releases the roster and reaches 
     const guests = yield* SessionAuth.guests()
     const a = yield* guests.issue("Alba"), b = yield* guests.issue("Bea")
     const policy = Policy.onConfirmed(BeaconGame, Ping, () => Effect.fail("service down"))
-    const rooms = yield* Rooms.open(at => Session.online(BeaconGame, at), {
-      teams: ["sun", "sea"], authenticate: guests.authenticate, server: { ...wire, policies: [policy] }
+    const rooms = yield* Rooms.open(plan => Room.open(BeaconGame, { ...plan, policies: [policy] }), {
+      teams: ["sun", "sea"], authenticate: guests.authenticate
     })
     const owner = yield* rooms.create(a.credential)
     const other = yield* rooms.join(b.credential, owner.room)
@@ -276,6 +282,7 @@ it.effect("room administration and directory scope close all admissions and acti
     yield* other.setReady(true)
     yield* owner.start
     const [link, remote] = yield* Transport.pair()
+    yield* link.send(greeting(CupGame, other.room))
     yield* Effect.forkScoped(other.serve(remote))
     yield* TestClock.adjust(17)
     yield* link.receive
@@ -287,8 +294,8 @@ it.effect("room administration and directory scope close all admissions and acti
 it.effect("idle reservations wake at their deadline and preempt a later invitation without polling", () =>
   Effect.gen(function*() {
     const guests = yield* SessionAuth.guests()
-    const rooms = yield* Rooms.open(at => Session.online(CupGame, at), {
-      teams: ["sun", "sea"], authenticate: guests.authenticate, graceMs: 75, inviteMs: 1000, server: { ...wire }
+    const rooms = yield* Rooms.open(plan => Room.open(CupGame, plan), {
+      teams: ["sun", "sea"], authenticate: guests.authenticate, graceMs: 75, inviteMs: 1000
     })
     const owner = yield* rooms.create((yield* guests.issue("Owner")).credential)
     yield* owner.invite()
@@ -305,8 +312,8 @@ it.effect("idle reservations wake at their deadline and preempt a later invitati
 it.effect("larger teams balance by roster order, protect reserved seats and transfer leadership", () =>
   Effect.gen(function*() {
     const guests = yield* SessionAuth.guests()
-    const rooms = yield* Rooms.open(at => Session.online(CupGame, at), {
-      teams: ["red", "red", "blue", "blue"], authenticate: guests.authenticate, server: { ...wire }
+    const rooms = yield* Rooms.open(plan => Room.open(CupGame, plan), {
+      teams: ["red", "red", "blue", "blue"], authenticate: guests.authenticate
     })
     const enter = (name: string) => Effect.flatMap(guests.issue(name), t => rooms.matchmake(t.credential))
     const owner = yield* enter("First")
@@ -392,11 +399,7 @@ it.effect("a private room can start alone, and the game plays for whoever is mis
     assert.equal((yield* Effect.flip(owner.start)).reason, "notReady")
     yield* owner.setReady(true)
     yield* owner.start
-    const [mine, theirs] = yield* Transport.pair()
-    yield* Effect.forkScoped(owner.serve(theirs))
-    const joining = yield* Effect.forkScoped(SessionHost.join(CupGame, mine, { ...wire, match: owner.room, player: "0" }))
-    yield* TestClock.adjust(100)
-    const client = yield* Fiber.join(joining)
+    const { client } = yield* aboard(owner)
     for (let i = 0; i < 200; i++) {
       yield* client.advance(Input.neutral)
       yield* TestClock.adjust(1000 / 30)

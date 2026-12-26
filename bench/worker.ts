@@ -3,9 +3,9 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Pad, project, room, ShoalGame, signature } from "../test/fixtures/worker/worker.ts"
+import { Pad, project, room, ShoalGame } from "../test/fixtures/worker/worker.ts"
 
-const wire = { match: room, signature, maxPlayers: 1, dt: 1 / 30 }
+const wire = { match: room, signature: "bench", maxPlayers: 1, dt: 1 / 30 }
 
 await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const { port1, port2 } = new MessageChannel()

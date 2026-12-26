@@ -3,11 +3,12 @@ import { it } from "@effect/vitest"
 import { describe, expect, it as test } from "@effect/vitest"
 import { Effect } from "effect"
 import { Player, Session } from "arcadekit"
-import { SessionHost } from "arcadekit/server"
+import { Room, SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
+import { greeting } from "./fixtures/greeting.ts"
 import { RaceGame } from "./fixtures/harbor/index.ts"
-import { Pad, project, room, ShoalGame, signature } from "./fixtures/worker/worker.ts"
+import { Pad, project, room, ShoalGame } from "./fixtures/worker/worker.ts"
 
 // Little Current: the page's controls, and what the thread confirms.
 
@@ -89,37 +90,32 @@ it.live("a worker thread hosts the match over its port and the page plays the me
     }))
     const inside = yield* Transport.port(port1)
     const outside = yield* Transport.port(port2)
-    const host = yield* SessionHost.host(Session.online(ShoalGame, { room, seats: 1 }), {
-      match: room, signature, dt: 1 / 30
-    })
-    // What `test/fixtures/worker/worker-thread.ts` does: the thread holds the member and greets the page with its name.
-    const seat = yield* host.admit({ player: "0" })
-    yield* inside.send(JSON.stringify({ player: seat.player, signature }))
-    yield* seat.serve(inside)
-    const greeting: { readonly player: string } = JSON.parse(yield* outside.receive)
-    assert.equal(greeting.player, "0")
-    const client = yield* SessionHost.join(ShoalGame, outside, {
-      match: room, signature, player: greeting.player, dt: 1 / 30
-    })
+    // What `test/fixtures/worker/worker-thread.ts` does: the thread lets in whoever is at the other end of its port.
+    const current = yield* Room.open(ShoalGame, { name: room })
+    yield* outside.send(greeting(ShoalGame, room))
+    yield* Effect.forkScoped(Effect.flatMap(Room.greet(inside), caller => current.admit(caller)))
+    const client = yield* SessionHost.join(ShoalGame, outside, { match: room })
+    assert.deepEqual(client.mine, [{ seat: 0, player: "0" }])
+    const steps = Effect.map(current.read(shoal => shoal.head), head => head.steps)
 
     for (let at = 0; at < 12; at++) {
-      const before = host.session.confirmed.tick
+      const before = yield* steps
       yield* client.tick({ actions: { [Pad.Dive.id]: 1 }, groups: [] })
       // A port delivers on the next turn of the event loop, so the host confirms a moment later.
-      for (let tries = 0; tries < 100 && host.session.confirmed.tick === before; tries++) {
+      for (let tries = 0; tries < 100 && (yield* steps) === before; tries++) {
         yield* Effect.sleep("1 millis")
-        yield* Effect.orDie(host.advance())
+        yield* Effect.orDie(current.advance)
       }
     }
     for (let tries = 0; tries < 100 && client.session.confirmed.tick < 12; tries++) {
       yield* Effect.sleep("1 millis")
       yield* client.settle
     }
-    assert.equal(host.session.confirmed.tick, 12)
+    assert.equal(yield* steps, 12)
     assert.equal(client.session.confirmed.tick, 12)
-    assert.equal(client.session.checkpoint(), host.session.checkpoint())
+    assert.equal(client.session.checkpoint(), JSON.parse(yield* current.save).checkpoint)
     // The dive the page held is in what the thread confirmed, so the shoal really swam on the other side.
-    assert.ok(host.session.confirmed.game.read(shoal => shoal.head).y > 208)
+    assert.ok((yield* current.read(shoal => shoal.head)).y > 208)
   }))
 
 it.live("a worker hosts a kernel session and its client converges over the port", () =>

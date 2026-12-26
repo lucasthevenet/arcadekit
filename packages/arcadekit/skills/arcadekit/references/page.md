@@ -18,7 +18,7 @@ The page is a tree of nodes too. It runs on one machine, so its nodes may wait, 
 | A headless run with policies or a recording | `yield* Session.run(Game, options)` | The caller, with `yield* session.tick()` |
 | Play in a browser | `Session.add("Match", Game, options)` in a node, under `Browser.run(view, element)` | The browser host |
 | Network play | `Session.add("Match", Game, { at: Session.room("cove"), ...options })` | The client, ahead of the server. See [Multiplayer](./multiplayer.md). |
-| A dedicated server | `SessionHost` from `arcadekit/server` | The server |
+| A dedicated server | `Room` from `arcadekit/server` | The server |
 
 ## Switch screens
 

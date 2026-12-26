@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect"
-import { Session } from "arcadekit"
 import { SessionAuth } from "arcadekit/rooms"
+import { Room } from "arcadekit/server"
 import type { Transport } from "arcadekit/transport"
 import * as Rooms from "./directory.ts"
 import { CupGame } from "./rooms.ts"
@@ -32,14 +32,11 @@ export const Greeting = Schema.fromJsonString(Schema.Union([refused, Welcome]))
 export const Update = Schema.fromJsonString(Schema.Union([refused, Lobby]))
 type View = Rooms.View<"Coral" | "Azure">
 
-/** Every peer of the match is hosted at this rate and signs its packets with this. */
-export const wire = { signature: "windward-cup", dt: 1 / 30 } as const
-
 export const club = Effect.gen(function*() {
   const guests = yield* SessionAuth.guests()
-  const rooms = yield* Rooms.open(at => Session.online(CupGame, at), {
+  const rooms = yield* Rooms.open(plan => Room.open(CupGame, { ...plan, confirmationDelay: 2 }), {
     authenticate: guests.authenticate, teams: ["Coral", "Azure"],
-    graceMs: 30_000, inviteMs: 300_000, server: { ...wire, confirmationDelay: 2 }
+    graceMs: 30_000, inviteMs: 300_000
   })
 
   function seatOf(state: View, id: string) {
@@ -64,7 +61,7 @@ export const club = Effect.gen(function*() {
         watch: yield* member.invite({ role: "spectator" }),
         ...(state.phase === "lobby" && { invite: yield* member.invite() })
       } : {}
-      // The seat comes from the room, never from the page: it is what the peer may send input as.
+      // The seat comes from the room, never from the page.
       const welcome: Welcome = {
         id: member.id, credential, resumeToken: member.resumeToken, seat: seatOf(state, member.id), ...invites
       }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { once } from "node:events"
 import { createServer } from "node:http"
-import { Effect, Exit, Scope } from "effect"
+import { Effect, Exit, Option, Scope } from "effect"
 import { Replay } from "arcadekit/replay"
 import { browserTest, test } from "./example-browser.mjs"
 import { listen, onlinePage } from "./fixtures/server/server-node.ts"
@@ -26,13 +26,16 @@ browserTest("server", async open => {
 })
 
 /** Poll until the confirmed match satisfies `ready`, the way a browser test waits for the DOM. */
-const until = async (host, ready, what) => {
+const until = async (room, ready, what) => {
   for (let i = 0; i < 120; i++) {
-    if (host.session.confirmed.game.read(court => ready(court))) return
+    if (await Effect.runPromise(room.read(ready))) return
     await new Promise(resolve => setTimeout(resolve, 50))
   }
   assert.fail(what)
 }
+
+/** The players of the match who have somebody at the controls. */
+const here = async room => (await Effect.runPromise(room.members)).filter(({ here }) => here).map(({ id }) => id)
 
 /** The tick the page is showing, which stands still while the page is hidden. */
 const shown = page => page.locator("output").textContent().then(text => Number(text.match(/\d+$/)[0]))
@@ -41,7 +44,7 @@ test("two pages share one court over a WebSocket", async ({ browser }) => {
   const scope = Scope.makeUnsafe()
   const html = await onlinePage()
   const http = createServer((_, res) => res.writeHead(200, { "Content-Type": "text/html" }).end(html))
-  const host = await Effect.runPromise(listen(http).pipe(Scope.provide(scope)))
+  const room = await Effect.runPromise(listen(http).pipe(Scope.provide(scope)))
   const context = await browser.newContext({ viewport: { width: 1100, height: 820 } })
   try {
     http.listen(0, "127.0.0.1")
@@ -65,13 +68,15 @@ test("two pages share one court over a WebSocket", async ({ browser }) => {
     await left.page.waitForFunction(() => document.querySelector("#right").textContent === "Player 2")
     await right.page.waitForFunction(() => document.querySelector("#left").textContent === "Player 1")
     assert.equal(await right.page.textContent("#right"), "You")
-    assert.equal(JSON.parse(left.packets[0]).player, "0")
-    assert.equal(JSON.parse(right.packets[0]).player, "1")
+    // The first packet of a page is the match itself, with the player that each of its seats has.
+    const mine = ({ packets }) => JSON.parse(packets[0]).mine
+    assert.deepEqual(mine(left), [{ seat: 0, player: "0" }])
+    assert.deepEqual(mine(right), [{ seat: 0, player: "1" }])
 
     // A third page finds both paddles taken and watches the match instead.
     const extra = await open()
     assert.equal(await extra.page.textContent("#link"), "Watching")
-    assert.equal(JSON.parse(extra.packets[0]).player, null)
+    assert.deepEqual(mine(extra), [])
     await extra.page.close()
 
     // Each page has the arrows of its own paddle, the second player's included.
@@ -90,13 +95,10 @@ test("two pages share one court over a WebSocket", async ({ browser }) => {
     }
     const apart = court => Effect.map(Effect.all([court.paddle("coral"), court.paddle("blue")]), ([coral, blue]) =>
       coral < 200 && blue > 200)
-    await until(host, apart, "both pages moved their own paddle")
+    await until(room, apart, "both pages moved their own paddle")
     await left.page.keyboard.up("ArrowUp")
     await right.page.keyboard.up("ArrowDown")
-    assert.deepEqual(host.session.confirmed.roster, ["0", "1"])
-    assert.equal(host.peers.filter(peer => peer.live).length, 2)
-    // The second page may have joined only a few ticks ago, so give its traffic time to add up.
-    await until(host, () => host.peers.every(peer => peer.received > 20 && peer.sent > 20), "both pages traded frames")
+    assert.deepEqual(await here(room), ["0", "1"])
 
     // One page goes away for five seconds. Its clock stops, the room goes on, and the page is current when it returns.
     // The tick that was running when the page went away may still be drawn, so the clock is read two frames later.
@@ -118,14 +120,16 @@ test("two pages share one court over a WebSocket", async ({ browser }) => {
       scores = [await score(left.page), await score(right.page)]
     }
     assert.equal(scores[0], scores[1])
-    assert.equal(host.peers.filter(peer => peer.live).length, 2)
+    assert.deepEqual(await here(room), ["0", "1"])
 
     // Every commit either page received for the same tick is the same packet, because both read one match.
     const frames = ({ packets }) => {
-      assert.equal(JSON.parse(packets[1])._tag, "Start")
+      assert.equal(JSON.parse(packets[0])._tag, "Start")
       const received = new Map()
-      for (const packet of packets.slice(2)) {
+      for (const packet of packets.slice(1)) {
         const data = JSON.parse(packet)
+        // The room says on the link whom the seats play, whenever that changes.
+        if (data._tag === "Link") continue
         assert.equal(data._tag, "Commit")
         if (received.size) assert.ok(received.has(data.tick - 1), "a gap at tick " + data.tick)
         assert.ok(!received.has(data.tick))
@@ -146,14 +150,13 @@ test("two pages share one court over a WebSocket", async ({ browser }) => {
       before => Number(document.querySelector("output").textContent.match(/\d+$/)[0]) > before + 5,
       alone
     )
-    assert.deepEqual(host.session.confirmed.roster, ["0"])
+    assert.deepEqual(await here(room), ["0"])
 
     // The whole match replays from the server's own recording, down to the fingerprint of its last commit.
-    const tape = host.session.recording()
-    const end = await Effect.runPromise(Replay.run(CourtGame, tape))
+    const [tape, saved] = await Effect.runPromise(Effect.all([room.recording, room.save]))
+    const end = await Effect.runPromise(Replay.run(CourtGame, Option.getOrThrow(tape)))
     assert.deepEqual(end.diverged, [])
-    assert.equal(end.tick, host.session.confirmed.tick)
-    assert.equal(end.checkpoint, host.session.checkpoint())
+    assert.equal(end.checkpoint, JSON.parse(saved).checkpoint)
     assert.deepEqual(errors, [])
   } finally {
     await context.close()

@@ -89,4 +89,4 @@ export const WindwardCup = Node.implement(Cup, {
   })
 })
 
-export const CupGame = Node.simulation(WindwardCup, { input: [Pad], players: sides.length })
+export const CupGame = Node.simulation(WindwardCup, { input: [Pad], players: sides.length, rate: 30 })

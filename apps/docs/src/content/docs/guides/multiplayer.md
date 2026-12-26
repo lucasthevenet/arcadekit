@@ -92,18 +92,17 @@ class Lobby extends Node.Service<Lobby>()("Lobby", {
   })
 }) {}
 
-const Room = Layer.succeed(Session.Transport)(Session.Transport.of({
-  join: room => Effect.map(Transport.connect("wss://example.com/" + room), connection => ({
-    connection, member: "0", signature: "race/1"
-  }))
-}))
+/** The way to the server. */
+const Wire = Layer.succeed(Session.Transport, {
+  connect: room => Transport.connect("wss://example.com/" + room)
+})
 ```
 
 A place is plain JSON, so it is a prop like any other. The same `Online` with `at: Session.here({ fill: 2 })` is practice against a bot, and nothing else in it changes.
 
-Provide `Room` around `Browser.run`. The room answers with the connection and the member this machine plays. It decides the member after it has authenticated the caller. A `member` of `null` watches the match. Leave `member` out when [several people play at one machine](#play-with-several-people-at-one-machine).
+Provide `Wire` around `Browser.run`. `connect` gives the link and nothing else. The library greets the [room](/guides/server/) on it, with the game, its props and how many people want to play. The room answers with the match and with whom each of them plays.
 
-`Session.room("practice", { pass: { token } })` also takes what tells the server who this is. `join` gets it as `pass`. Send it over the new connection, and let the server check it.
+`Session.room("practice", { pass: { token } })` also takes what tells the server who this is. The library sends it along, and the server checks it before it lets the page in.
 
 The room answers between ticks. Until then there is no game: `match.read` gives nothing, `h.session` shows nothing, and the `status` of `match.link` is `"connecting"`. It becomes `"live"` when the match runs, `"lost"` when the link ends and `"desynced"` when this machine disagrees with the authority about a confirmed tick. `reason` says why. Nothing retries by itself. Free the node and spawn another to join afresh, as `join` does above.
 
@@ -113,27 +112,17 @@ The status is `"refused"` when the room does not want this machine, or this buil
 | --- | --- |
 | `full` | There is no place left |
 | `denied` | This person may not come in |
-| `closed` | The room takes nobody any more |
-| `game`, `version` | The host runs another game, or another version, `signature` or rate of it |
+| `closed` | The match is over, this is not the room you asked for, or the same person has joined from somewhere else |
+| `game`, `version` | The room runs another game, or another version or rate of it. Reload the page to get the new build. |
 | `checkpoint` | `resume` of `Session.here` does not belong to this game |
 
-The library says the last three. The others are yours. Fail in `join` with `new Session.Refused({ reason: "full" })`, and the page has it on its link.
+A [room](/guides/server/#let-a-machine-in) says all but the last, and your server decides who is `denied`. `connect` can say so too when your server answers before there is a link: fail in it with `new Session.Refused({ reason: "denied" })`.
 
 ## Play with several people at one machine
 
-Two people on a couch can join a room together. The page says which of its [seats](/guides/page/#give-each-person-a-part-of-the-page) play, and the host has a player for each of them.
+Two people on a couch can join a room together. The page says which of its [seats](/guides/page/#give-each-person-a-part-of-the-page) play, and the room has a player for each of them.
 
 ```ts
-/** On the server, for each authenticated socket. This machine may have up to two players. */
-const couch = (host: SessionHost.Host, connection: Transport.Connection) => host.link(connection, { players: 2 })
-
-// In the page. Nobody is named here, because the host says whom each seat plays.
-const CouchRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
-  join: room => Effect.map(Transport.connect("wss://example.com/" + room), connection => ({
-    connection, signature: "race/1"
-  }))
-}))
-
 const Chair = Input.actions("Chair", { Swap: Input.button([Input.key("KeyP"), Input.pad("Start")]) })
 
 class Couch extends Node.Service<Couch>()("Couch", {
@@ -149,80 +138,64 @@ class Couch extends Node.Service<Couch>()("Couch", {
 
 `playing` is read before every tick, at home and in a room. Every seat of the page plays when you leave it out, and `[]` watches.
 
-- **A seat that is added** gets a player who is new to the match. In a room that takes one trip to the host and back. The match does not wait meanwhile.
+- **A seat that is added** gets a player who is new to the match. In a room that takes one trip to the server and back. The match does not wait meanwhile.
 - **A seat that is taken out** gives its player back, who leaves the match. Coming back makes somebody new.
 - **`match.mine`** lists the seats that play and the `id` and `slot` of each one's player. `Seat.each` with `in: match` keeps a branch for each of them.
 - **A full match** gives the seat nobody. It gets a player when somebody leaves, and `match.mine` lacks it until then.
-- **`players` of `host.link`** is the most that one machine can have, whatever it asks for. All of them leave when the link closes.
+- **[`players` of `room.admit`](/guides/server/#let-a-machine-in)** is the most that one machine can have, whatever it asks for.
 
 ## Open a match for its first player
 
-A server can open a match when the first player arrives. It then has to know which match to open. `join` is also told the name of the `game` and the `props` the page gives it, as JSON that is encoded with the schema of the props. Send both over the new link, and let the server answer with the member:
+A server can open a match when the first player arrives. It then has to know which match to open. `Room.greet` tells it the `room`, the `game` and the `props` that the page would open the match with, as JSON.
+
+These come from a client, and a client can send anything. The server must validate them before it uses them. Decode them with a schema that names only the games and the props this server allows:
 
 ```ts
+import { Scope, Semaphore } from "effect"
+import { Room } from "arcadekit/server"
+
 const Course = Schema.Struct({ map: Schema.Literals(["harbor", "reef"]) })
 class Rally extends Node.Service<Rally>()("Rally", {
   props: Course,
   make: ({ map }: typeof Course.Type) => Effect.succeed({ map })
 }) {}
-const RallyGame = Node.simulation(Rally)
-
-const RallyRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
-  join: (room, { game, props }) => Effect.gen(function*() {
-    const connection = yield* Transport.connect("wss://example.com/" + room)
-    yield* connection.send(JSON.stringify({ game, props }))
-    return { connection, member: yield* connection.receive, signature: "rally/1" }
-  })
-}))
-```
-
-Both come from a client, and a client can send anything. The server must validate them before it uses them. Decode them with a schema that names only the games and the props this server allows:
-
-```ts
-import { Scope, Semaphore } from "effect"
+const RallyGame = Node.simulation(Rally, { players: 2 })
 
 /** What a page may ask for. Nothing else decodes. */
-const Wanted = Schema.fromJsonString(Schema.toCodecJson(
-  Schema.Struct({ game: Schema.Literal("Rally"), props: Course })
-))
+const Wanted = Schema.toCodecJson(Schema.Struct({ game: Schema.Literal("Rally"), props: Course }))
 
 const rallies = Effect.gen(function*() {
   const server = yield* Effect.scope
   // One page at a time, so two pages that arrive together share a match.
   const turn = yield* Semaphore.make(1)
-  const matches = new Map<string, SessionHost.Host>()
+  const rooms = new Map<string, Room.Room>()
 
-  const open = (room: string, props: typeof Course.Type) => Effect.gen(function*() {
-    const running = matches.get(room)
+  const open = (name: string, props: typeof Course.Type) => Effect.gen(function*() {
+    const running = rooms.get(name)
     if (running) return running
-    const host = yield* SessionHost.host(
-      Session.online(RallyGame, { room, seats: 2, props }), { match: room, signature: "rally/1" }
-    )
-    matches.set(room, host)
-    yield* Effect.forkScoped(SessionHost.pace(host))
-    return host
+    const room = yield* Room.open(RallyGame, { name, props })
+    rooms.set(name, room)
+    yield* Effect.forkScoped(Room.pace(room))
+    return room
   }).pipe(Scope.provide(server), turn.withPermit)
 
-  /** Run this for each authenticated socket, in a scope that lives as long as the socket. */
-  const enter = (room: string, connection: Transport.Connection) => Effect.gen(function*() {
-    const wanted = yield* Schema.decodeUnknownEffect(Wanted)(yield* connection.receive)
-    const host = yield* open(room, wanted.props)
-    const seat = yield* host.admit()
-    yield* connection.send(seat.player)
-    yield* seat.serve(connection)
-  }).pipe(Effect.onError(() => connection.close))
+  /** Run this for each link, in a scope that lives as long as the link. */
+  const enter = Effect.fn(function*(link: Transport.Connection) {
+    const caller = yield* Room.greet(link)
+    const wanted = yield* Effect.option(Schema.decodeUnknownEffect(Wanted)(caller))
+    if (Option.isNone(wanted)) return yield* caller.refuse("game")
+    const room = yield* open(caller.room, wanted.value.props)
+    yield* room.admit(caller)
+  })
 
   return { enter }
 })
 ```
 
-- **The host's props win.** Every machine plays a match with the props its host opened it with. A player who asks for `reef` and arrives in a match on `harbor` plays on `harbor`. Show the map that `match.read(rally => rally.map)` gives, not the one the page asked for.
+- **The props of the room win.** Every machine plays a match with the props its room was opened with. A player who asks for `reef` and arrives in a match on `harbor` plays on `harbor`. Show the map that `match.read(rally => rally.map)` gives, not the one the page asked for.
 - **A schema checks the form only.** Check the rest yourself, such as whether this player owns the map.
-- **A refused page** sees its link become `lost`. Let the server answer with the reason, and fail in `join` with `Session.Refused`, to tell the player more.
-- **A replica** asks with the name of its view and `{}`, because a view has no props.
+- **A page that only sees a view** asks with the name of its view and `{}`, because a view has no props.
 - **A match stays open** in this example until the server stops. A real server also closes the ones that everybody has left.
-
-A transport for matches that are already open ignores both fields, as `Room` does above.
 
 ## Show what is confirmed or predicted
 
@@ -429,7 +402,7 @@ const waiting = Effect.map(Player.all, all => all.filter(({ here }) => !here).le
 
 ## Play for whoever is missing
 
-A host opened with `seats: 4` has four players from its first tick. Put [a bot](/guides/input/#let-a-bot-play) in the branch of each, and it plays until somebody takes the place and again when their link is down.
+A room opened with `fill: 4` has four players from its first tick. Put [a bot](/guides/input/#let-a-bot-play) in the branch of each, and it plays until somebody takes the place and again when their link is down.
 
 ```ts
 class Autopilot extends Node.Service<Autopilot>()("Autopilot", {
@@ -448,9 +421,8 @@ A bot decides from what the game holds, and every machine holds all of it. So it
 
 - `players`, `rate` and `version` of `Node.simulation` say how many can play, how many ticks a second has and which rules these are. Every session of the game keeps to them. A peer with another `rate` or `version` is `refused`, and `detail` of its link says which.
 
-- `seats` is the number of players the match starts with. `maxPlayers` lets the room admit more. See [membership](#membership-changes).
 - Declare what a player can do as [input](/guides/input/), with an `Input.choice` for what carries data. That is all a client can send. It cannot call a method, emit a signal or send a message.
-- `signature` names a build, for what the `version` of the game does not tell apart. Both ends name the same one or none. The start packet also carries the name of the game, the tick rate and the prediction window. A peer that disagrees on any of them is refused before its first tick.
+- Raise the `version` whenever the rules change, also when only a table of numbers did. Two builds that disagree about the rules would drift apart otherwise.
 - Only the authority runs [policies](/guides/messages/#ask-a-service). Their answers are a `Message.authority` in the next tick and belong to no player, so every machine and every replay sees the same answer.
 - Every peer of a rollback match can run the whole game, so it holds the whole state. Use [replication](/guides/replication/) when a player must not know something.
 
@@ -472,7 +444,7 @@ There is no receipt for a choice. The game shows the outcome in its state, or an
 
 ## Drive the two clocks
 
-The browser host and [`SessionHost.pace`](/guides/server/) do this for you. Do it by hand for a shared clock or a test.
+The page and [`Room.pace`](/guides/server/#own-the-clock) do this for you. Do it by hand for a test, with a [host that has no room](/guides/server/#host-without-a-room).
 
 1. Call `host.advance(frames)` once per tick. `frames` holds the frames of the members this process plays itself, if any. The call runs one tick, confirms what it can and queues each confirmed tick for every peer.
 2. Call `client.advance(frame)` once per tick with the frame sampled from the device. It applies what the host confirmed. Then it predicts zero, one or two ticks to hold the measured lead. The frame of a skipped tick is folded into the next one, so no press and no turn of the wheel is lost. A doubled tick repeats what is held and neither of those.
@@ -510,35 +482,19 @@ The lead never exceeds `maxPrediction`, 12 ticks by default. When a round trip t
 - Presses, choices and turns of the wheel still happen, later than the player made them.
 - When confirmations stop arriving, the client predicts to the end of its window and waits there.
 
-Raise `maxPrediction` on the host and on every client to give the player more room. A larger window also lets one correction re-run more ticks. The room tells the page, next to the signature:
+Raise `maxPrediction` of the room to give the player more time. A larger window also lets one correction re-run more ticks. The room tells the pages, so there is nothing to set in them:
 
 ```ts
-/** What both ends must agree on. */
-const far = { signature: "race/1", maxPrediction: 24 }
-
-// On the server
-const open = (room: string) =>
-  SessionHost.host(Session.online(TrackGame, { room, seats: 2 }), { match: room, ...far })
-
-// In the page
-const FarRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
-  join: room => Effect.map(Transport.connect("wss://example.com/" + room), connection => ({
-    connection, member: "0", ...far
-  }))
-}))
+const far = Room.open(TrackGame, { name: "far-away", maxPrediction: 24 })
 ```
-
-`SessionHost.join` takes the same option. The values must be equal. A client with another one is `refused`, with the reason `version` and a detail such as `Expected maxPrediction 12, not 24`: its own value, then the one of the host.
 
 ## Pause a match together
 
-`frozen` asks the room of an online match to pause it for everybody. It is read before every tick, as for a local match, so one menu can pause a game offline and online. The host decides, and it allows no pause unless you give it one:
+`frozen` asks the room of an online match to pause it for everybody. It is read before every tick, as for a local match, so one menu can pause a game offline and online. The room decides, and it allows no pause unless you give it one:
 
 ```ts
 /** On the server. Each player may use 30 seconds over the whole match. */
-const pausable = SessionHost.host(Session.online(TrackGame, { room: "practice", seats: 2 }), {
-  match: "practice", signature: "race/1", pause: { seconds: 30 }
-})
+const pausable = Room.open(TrackGame, { name: "practice", pause: { seconds: 30 } })
 
 // In the page
 const Menu = Input.actions("Menu", { Pause: Input.button([Input.key("Escape")]) })
@@ -568,7 +524,7 @@ export const TableView = Browser.node(Table, Effect.fn(function*(h, table) {
 - **Every machine stops at the same tick.** The host names a tick one prediction window ahead, and everybody plays on to it. With the default window at 60 ticks a second, the match stops about 0.2 seconds after the request reaches the host. No rollback is needed to stop or to go on, and every client keeps its lead.
 - **The game does not notice.** Timers, `Node.process`, systems and physics stand still. A recording holds no trace of the pause.
 - **What a player does during the pause is dropped.** It does not happen when the match goes on.
-- **The allowance belongs to the player.** It runs from the moment the host announces the pause, so a player who pauses again and again uses it up as well. A new connection does not refill it. Several players at one machine use up theirs together. When it is used up, the match goes on and further requests have no effect.
+- **The allowance belongs to the player.** It runs from the moment the host announces the pause, so a player who pauses again and again uses it up as well. Coming back with the same `key` does not refill it. Several players at one machine use up theirs together. When it is used up, the match goes on and further requests have no effect.
 - **A player who leaves pauses nothing.** When the link of the player who paused closes, the match goes on.
 - **Two players can ask at once.** When the first one lets go, the match stays paused for the other and uses the other's allowance.
 - **A lost request is repeated.** A client asks again until the host says that it has heard it. A spectator cannot ask. Nor can a member the server plays itself through `advance(frames)`, because only a link carries a request.
@@ -579,11 +535,11 @@ Write the pause into the rules instead when the rules decide about it, such as a
 
 ## Transport and recovery
 
-- Authenticate the caller before you call `host.admit`. The host drops a frame that names another member. It ignores every message in a client's frame, and a choice that the game does not list or whose data does not fit.
+- Authenticate the caller before you call `room.admit`. The room drops a frame that names another member. It ignores every message in a client's frame, and a choice that the game does not list or whose data does not fit.
 - Commits from host to client need an ordered, reliable transport. Frames from client to host may arrive out of order or more than once. A frame that never arrives is gone, with the presses in it. A WebSocket satisfies both directions. So does a [direct link between two browsers](#connect-two-browsers-without-a-server), which has a channel for each.
 - A frame can take 65,536 characters. A host gives up a peer that sends too many packets between two ticks or whose link falls too far behind. The [limits](/guides/server/#bound-network-work) are listed with the server.
 - The host fingerprints the state every `checkpointInterval` ticks, 60 by default, and the client compares. A difference stops the client, and its link reports `desynced`. Join again to recover. A fingerprint detects drift. It does not authenticate anybody.
-- To reconnect, open a new connection and serve it on the same [seat](/guides/server/). The start packet carries the current checkpoint.
+- To reconnect, free the node of the match and spawn it again. The server finds [the same players](/guides/server/#keep-the-place-of-somebody-who-drops) by the `key` it gives to `room.admit`.
 
 Run `pnpm run test:multiplayer` for a Node host and two Chromium clients exchanging delayed, duplicated and reordered frames over HTTP. It also plays a match between two Chromium pages over WebRTC, without a server.
 
@@ -596,7 +552,7 @@ const socket = yield* Transport.connect(url)
 const { game, social } = yield* Transport.multiplex(socket, ["game", "social"])
 ```
 
-Pass `game` to `SessionHost` and `social` to the application. The ordered names must match. The version 1 handshake allows 4 KiB and five seconds. A successful send accepts a packet into the local queue. The writer takes one packet per active route in rotation. Each route has a reserved close signal. The physical connection still shares one ordered byte stream.
+Give `game` to `Room.greet` or to `connect` of the page, and `social` to the application. The ordered names must match. The version 1 handshake allows 4 KiB and five seconds. A successful send accepts a packet into the local queue. The writer takes one packet per active route in rotation. Each route has a reserved close signal. The physical connection still shares one ordered byte stream.
 
 Each direction allows 1 MiB of UTF-8 per framed packet, 64 pending packets or 2 MiB per route, and 256 packets or 8 MiB total. The underlying connection can impose tighter limits. Route overflow closes that route with `backpressure`. A malformed frame or physical failure ends the split. Closing a route is permanent. Use a fresh connection for a later match. Releasing the parent scope closes every endpoint.
 
@@ -622,34 +578,30 @@ interface Post {
 }
 declare const post: Post
 
-const duel = { signature: "race/1" }
 const link = { iceServers: [{ urls: "stun:stun.example.com:3478" }] }
 
-/** For the page that hosts. It plays member "0". */
-const HostRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
-  join: room => Effect.gen(function*() {
-    const host = yield* SessionHost.host(
-      Session.online(TrackGame, { room, seats: 2 }), { match: room, ...duel }
-    )
-    const [here, there] = yield* Transport.pair()
-    yield* host.serve("0", there)
+/** For the page that hosts. The room is in this page, and its own link to it is one in memory. */
+const HostRoom = Layer.succeed(Session.Transport, {
+  connect: name => Effect.gen(function*() {
     const guest = yield* Transport.invite(
       invite => Effect.andThen(post.send(invite), post.receive), link
     )
-    yield* host.serve("1", guest)
-    yield* Effect.forkScoped(SessionHost.pace(host))
-    return { connection: here, member: "0", ...duel }
+    const [here, there] = yield* Transport.pair()
+    // The hosting player has slot 0 and the guest slot 1, whoever greets the room first.
+    const room = yield* Effect.orDie(Room.open(TrackGame, { name, reserve: ["host", "guest"], grace: 30 }))
+    const enter = (link: Transport.Connection, key: string) =>
+      Effect.forkScoped(Effect.flatMap(Room.greet(link), caller => room.admit(caller, { key, players: 1 })))
+    yield* enter(there, "host")
+    yield* enter(guest, "guest")
+    yield* Effect.forkScoped(Room.pace(room))
+    return here
   })
-}))
+})
 
-/** For the page that joins. It plays member "1". */
-const GuestRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
-  join: () => Effect.gen(function*() {
-    const invite = yield* post.receive
-    const connection = yield* Transport.accept(invite, post.send, link)
-    return { connection, member: "1", ...duel }
-  })
-}))
+/** For the page that joins. */
+const GuestRoom = Layer.succeed(Session.Transport, {
+  connect: () => Effect.flatMap(post.receive, invite => Transport.accept(invite, post.send, link))
+})
 ```
 
 Give each page its layer. Both pages open the same game with the same `Session.room`, so the rest of the game does not know which page hosts.
@@ -688,18 +640,18 @@ Use a direct link for matches between friends. Run the host on [your own server]
 
 ### When a page leaves or is hidden
 
-- **The host leaves.** The match ends, and the guest's link becomes `lost`. If the host leaves the match or closes the page, that happens at once. If their browser crashes or their network fails, it takes longer, about 17 seconds in Chromium.
-- **The guest leaves.** The match goes on, and the guest's member plays neutral.
+- **The host leaves.** The match ends, and the guest's link becomes `refused` with the reason `closed`, or `lost`. If the host leaves the match or closes the page, that happens at once. If their browser crashes or their network fails, it takes longer, about 17 seconds in Chromium.
+- **The guest leaves.** The match goes on. The guest's player stands still for the `grace` and then leaves.
 - **The host hides the page.** Browsers slow the timers of a hidden page. In Chromium a match at 60 ticks a second falls to about 5, for both players. Ask the hosting player to keep the page in front.
 
 A packet can take 256 KiB. The first one holds the whole state of the match, so a very large world cannot start over a direct link.
 
 ## Membership changes
 
-`host.admit` hands out the members of a match. The members it was opened with stay in the match whoever holds them. A member admitted beyond them joins at the next tick and leaves when the seat closes. `Player.each` follows them, so `Track` above has a car for a player who joins and ends it when they leave. A node that has to do more connects to `Player.joined` and `Player.left`. The branches of a player are there when either is told, so a handler of `Player.left` can still read what the player had.
+A player joins at the next tick after `room.admit`, and leaves when their link ends and the `grace` is over. `Player.each` follows them, so `Track` above has a car for a player who joins and ends it when they leave. A node that has to do more connects to `Player.joined` and `Player.left`. The branches of a player are there when either is told, so a handler of `Player.left` can still read what the player had.
 
-State that belongs to a player lives in that player's branch and goes with it. Keep in the node above whatever must outlive a player. Somebody who drops and comes back to the same seat finds their car as it was. When an admitted member's seat closes and somebody else takes the same ID, that member is out of the match for one tick, so the newcomer starts with a fresh car. The opening members never leave, so whoever takes one of those plays on with its car.
+State that belongs to a player lives in that player's branch and goes with it. Keep in the node above whatever must outlive a player. Somebody who drops and comes back within the `grace` finds their car as it was. Whoever takes over a player of [`fill`](/guides/server/#fill-the-match) plays on with that car.
 
-`Player.Id` is a branded string schema. The members a match opens with are the slot numbers as strings. Use `Player.Id.make(value)` for an ID of your own.
+`Player.Id` is a branded string schema. A room never gives the same ID to two people in one match. A slot is free again for the next one.
 
 For a match with a minimum number of players, start a `Node.timer` when enough have joined and stop it when too many leave. Let the node above remember who was there when the round began. Whoever joins later gets a car that is not in that list, and can wait for the next round.

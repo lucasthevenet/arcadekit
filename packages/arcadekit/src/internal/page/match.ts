@@ -22,12 +22,13 @@ import type { Contract, View } from "../../replication/model.js"
 import { mirror } from "../../replication/mirror.js"
 import { receive } from "../../replication/peer.js"
 import type { Projector } from "../../replication/session.js"
-import { join as joinMatch } from "../../server/SessionHost.js"
-import { Transport } from "../../Session.js"
+import { join as joinMatch } from "../../server/client.js"
+import { type Joined, Transport } from "../../Session.js"
 import { Refused, type TickFailed } from "../errors.js"
 import { compiledOf, encodeProps, type Game, type Shape, stepOf } from "../kernel/game.js"
 import type { Link, Seat, State } from "../kernel/records.js"
 import { open, type Plan, type Running } from "../kernel/session.js"
+import { greeting } from "../kernel/wire.js"
 import { type Signal, signalOf } from "../node/cell.js"
 import { placeOf } from "../node/look.js"
 import { Channel, type Live, type View as Nodes } from "../node/tree.js"
@@ -245,12 +246,21 @@ export function held<E, R>(
 
   const joinRoom = Effect.scoped(Effect.gen(function*() {
     const transport = yield* Transport
-    const room = plan.room ?? "", seats = playing()
-    const given = yield* transport.join(room, {
-      seats: seats.length, playing: seats as readonly SeatId[], game: name,
-      props: game ? encodeProps(compiledOf(game), plan.props) : {},
-      ...(plan.pass !== undefined && { pass: plan.pass })
-    })
+    const room = plan.room ?? "", seats = playing(), { pass } = plan
+    const props = game ? encodeProps(compiledOf(game), plan.props) : {}
+    let given: Joined
+    if ("connect" in transport) {
+      given = { connection: yield* transport.connect(room) }
+      // Nothing else is said until the room answers, so a link that keeps no order cannot mix this up.
+      yield* given.connection.send(greeting({
+        room, game: name, view: game === undefined, rules: game ? compiledOf(game).version : view!.version, props,
+        pass: pass ?? null, seats
+      }))
+    } else {
+      given = yield* transport.join(room, {
+        seats: seats.length, playing: seats as readonly SeatId[], game: name, props, ...(pass !== undefined && { pass })
+      })
+    }
     const common = {
       match: room, ...(given.member !== undefined && { player: given.member }), signature: given.signature ?? ""
     }

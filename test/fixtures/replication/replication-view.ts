@@ -1,18 +1,16 @@
 /**
  * The page Lantern Reef runs: the sonar panel, the HTML around it, and the node that joins the room.
  *
- * A dive opens `Session.replica`, so this page never runs the survey. It draws the chart the authority sends for its own
- * member and sends its steering back. Asking to watch is another dive, one that wants no station in the match, so the
- * room seats the page afresh.
+ * With a `<meta name="reef-server">` the page dives in a room, and never runs the survey: it draws the chart that the room
+ * sends for its own pilot, and sends its steering back. Without one the same page runs the survey itself.
  */
 import { Effect, Fiber, Layer, Option } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Node, Session, Tick } from "arcadekit"
+import { Input, Node, Seat, Session, Tick } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
-import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { type Chart, ChartView, Dive as Controls, height, hz, ReefGame, room, signature, survey, width } from "./replication.ts"
+import { type Chart, ChartView, Dive as Controls, height, hz, room, survey, width } from "./replication.ts"
 import { ocean, type Point, specimen } from "./replication-art.ts"
 
 /** This peer's own submarine, which is the one entity it may interpolate between two charts. */
@@ -54,14 +52,22 @@ class Wanted extends Node.Service<Wanted>()("Wanted", {
 }) {}
 const wanted = Browser.surface(Wanted, { size: [40, 40], label: "Current specimen" })
 
-/** One stay in the room, to dive or to watch. Its session closes with it, and the room takes the seat back. */
+/** The room this page dives in, or none, which is a survey of its own. */
+const endpoint = document.querySelector<HTMLMetaElement>('meta[name="reef-server"]')?.content
+
 class Dive extends Node.Service<Dive>()("Dive", {
-  make: Effect.fnUntraced(function*({ watching }: { readonly watching: boolean }) {
-    const reef = yield* Session.add("Reef", Session.replica(ChartView, { room, seats: watching ? 0 : 1, lead: 7 }))
+  make: Effect.fnUntraced(function*() {
+    /** Somebody who watches has no station, so the seat of this page does not play. */
+    const watching = yield* Node.state(false)
+    const playing = Effect.map(watching.get, watching => watching ? [] : [Seat.first])
+    const reef = yield* endpoint === undefined
+      // The station stays while this page watches, so its pilot goes on from what they had found.
+      ? Session.watch("Reef", survey, { at: Session.here({ fill: 1 }), playing })
+      : Session.watch("Reef", ChartView, { at: Session.room(room), playing, lead: 7 })
     const chart = Effect.map(reef.model, Option.getOrUndefined)
     yield* Sonar.add("Sonar", { chart })
     yield* Wanted.add("Wanted", { chart })
-    return { watching, link: reef.link, chart }
+    return { watching: watching.get, change: watching.update(now => !now), link: reef.link, chart }
   })
 }) {}
 
@@ -102,22 +108,11 @@ const DiveScreen = Browser.node(Dive, Effect.fnUntraced(function*(h, dive) {
 }))
 
 class Deck extends Node.Service<Deck>()("Deck", {
-  make: Effect.fnUntraced(function*() {
-    const dives = yield* Node.group("Dives", Dive)
-    yield* dives.spawn({ watching: false })
-    const dive = Effect.map(dives.all, all => all[0]!)
-    /** Watch instead of dive, or dive instead of watch. Either one wants a different station, so the room is asked again. */
-    const change = Effect.gen(function*() {
-      const { watching } = yield* dive
-      yield* dives.free()
-      yield* dives.spawn({ watching: !watching })
-    })
-    return { dive, change }
-  })
+  make: Effect.gen(function*() { return { dive: yield* Dive.add("Dive") } })
 }) {}
 
-const DeckView = Browser.node(Deck, Effect.fnUntraced(function*(h, deck) {
-  const dive = yield* deck.dive, link = yield* dive.link, chart = yield* dive.chart, pilot = chart && own(chart)
+const DeckView = Browser.node(Deck, Effect.fnUntraced(function*(h, { dive }) {
+  const link = yield* dive.link, chart = yield* dive.chart, pilot = chart && own(chart)
   const state = link.status === "connecting" ? "Connecting"
     : link.status !== "live" ? "Disconnected"
     : pilot === undefined ? "Spectating"
@@ -137,52 +132,21 @@ const DeckView = Browser.node(Deck, Effect.fnUntraced(function*(h, deck) {
       ),
       h.div.class("session").children(
         h.span.attrs({ id: "status", role: "status", "data-ready": String(link.status === "live") }).children(state),
-        h.button.attr("id", "switch").disabled(chart === undefined).on("click", deck.change)
-          .children(dive.watching ? "Join dive" : "Spectate")
+        h.button.attr("id", "switch").disabled(chart === undefined).on("click", dive.change)
+          .children((yield* dive.watching) ? "Join dive" : "Spectate")
       )
     ),
     h.section(...h.nodes(DiveScreen))
   )
 }))
 
-/** The room this page plays in, or none, which hosts the survey on this page and dives against it. */
-const endpoint = document.querySelector<HTMLMetaElement>('meta[name="reef-server"]')?.content
-
-/**
- * One room per page. A host on this page outlives every join, so switching between diving and watching re-seats the
- * page in the same survey instead of starting another one.
- */
-const served = Layer.effect(Session.Transport)(Effect.gen(function*() {
-  const local = endpoint !== undefined ? undefined : yield* SessionHost.host(
-    Session.online(ReefGame, { room, seats: 1 }),
-    {
-      match: room, signature, maxPlayers: 2, dt: 1 / hz, confirmationDelay: 2,
-      replication: survey
-    }
-  )
-  if (local) yield* Effect.forkScoped(Effect.orDie(SessionHost.pace(local)))
-  return Session.Transport.of({
-    join: (_, { seats }) =>
-      Effect.gen(function*() {
-        if (local) {
-          const [here, there] = yield* Transport.pair()
-          const seat = seats === 0 ? undefined
-            : yield* local.admit().pipe(Effect.catchTag("SeatRejected", () => Effect.succeed(undefined)))
-          yield* seat === undefined ? local.serve(null, there) : seat.serve(there)
-          return { connection: here, member: seat?.player ?? null, signature }
-        }
-        const url = new URL(endpoint!, location.href)
-        url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
-        if (seats === 0) url.searchParams.set("watch", "1")
-        const connection = yield* Transport.connect(url)
-        const given: { readonly player?: unknown } = JSON.parse(yield* connection.receive)
-        return {
-          connection, signature, maxPlayers: 2,
-          member: typeof given.player === "string" ? given.player : null
-        }
-      })
-  })
-}))
+const served = Layer.succeed(Session.Transport, {
+  connect: () => {
+    const url = new URL(endpoint!, location.href)
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
+    return Transport.connect(url)
+  }
+})
 
 const bindings = Layer.provide(Input.layerBindings({ key: "reef" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(

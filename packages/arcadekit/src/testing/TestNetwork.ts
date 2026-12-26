@@ -77,6 +77,9 @@ function path(seed: number, queue: Queue.Queue<Packet, Transport.Failure>,
   const pending: Packet[] = []
   let sent = 0, lost = 0, duplicated = 0, delivered = 0, queued = 0, pendingBytes = 0
   let failure: Transport.Failure | undefined
+  /** The other end has closed. What it sent before is still on its way, and only then this path ends. */
+  let ending: Transport.Failure | undefined
+  let cut = false
   let profile = faults({})
   function stats(): Stats {
     return { sent, lost, duplicated, delivered, queued, pendingBytes, inFlight: pending.length }
@@ -119,10 +122,16 @@ function path(seed: number, queue: Queue.Queue<Packet, Transport.Failure>,
       Queue.offerUnsafe(queue, packet)
     }
     if (count) pending.splice(0, count)
+    if (ending && pending.length === 0) end(ending)
     return count
   }
+  function end(error: Transport.Failure) {
+    if (failure) return
+    failure = error
+    Queue.failCauseUnsafe(queue, Cause.fail(error))
+  }
   function consume(packet: Packet) {
-    if (!failure) {
+    if (!cut) {
       queued--
       pendingBytes -= packet.bytes
     }
@@ -134,25 +143,30 @@ function path(seed: number, queue: Queue.Queue<Packet, Transport.Failure>,
     shape(next: ReturnType<typeof faults>) { profile = next },
     receive: Effect.map(Queue.take(queue), consume),
     drain: Effect.suspend(() => {
-      if (failure) return Effect.fail(failure)
       const packets: string[] = []
       while (true) {
         const item = Queue.takeUnsafe(queue)
         if (!item || Exit.isFailure(item)) break
         packets.push(consume(item.value))
       }
-      return Effect.succeed(packets)
+      return failure && packets.length === 0 ? Effect.fail(failure) : Effect.succeed(packets)
     }),
     discard() {
       lost += pending.length
       for (const packet of pending) pendingBytes -= packet.bytes
       pending.length = 0
     },
+    /** The sender has closed, so this path ends behind the last packet on it. */
+    finish(error: Transport.Failure) {
+      if (pending.length === 0) end(error)
+      else ending ??= error
+    },
+    /** End the path now, with everything on it. */
     close(error: Transport.Failure) {
-      if (failure) return
-      failure = error
+      if (cut) return
+      cut = true
       pending.length = queued = pendingBytes = 0
-      Queue.failCauseUnsafe(queue, Cause.fail(error))
+      end(error)
       Queue.shutdownUnsafe(queue)
     }
   }
@@ -178,19 +192,25 @@ export function pair(options: Options = {}): Effect.Effect<Link, never, Scope.Sc
     }
     shape(options)
     let tick = 0, closed = false, partitioned = false
-    const close = Effect.sync(() => {
-      if (closed) return
+    const gone = () => new Transport.Failure({ reason: "closed" })
+    yield* Effect.addFinalizer(() => Effect.sync(() => {
       closed = true
-      const error = new Transport.Failure({ reason: "closed" })
-      up.close(error)
-      down.close(error)
-    })
-    yield* Effect.addFinalizer(() => close)
+      up.close(gone())
+      down.close(gone())
+    }))
     function endpoint(outgoing: typeof up, incoming: typeof up): Endpoint {
       return {
-        close, receive: incoming.receive, drain: incoming.drain,
+        receive: incoming.receive, drain: incoming.drain,
+        close: Effect.sync(() => {
+          if (incoming.failure) return
+          closed = true
+          incoming.close(gone())
+          outgoing.finish(gone())
+        }),
         send: text => Effect.suspend(() => {
           if (incoming.failure) return Effect.fail(incoming.failure)
+          // The other end has closed, and this one does not know it yet.
+          if (outgoing.failure) return Effect.void
           const error = outgoing.submit(text, tick, partitioned)
           if (!error) return Effect.void
           closed = true

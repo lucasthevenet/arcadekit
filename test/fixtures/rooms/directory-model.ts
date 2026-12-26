@@ -2,8 +2,8 @@ import * as Data from "effect/Data"
 import type * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
-import type { Session, Tick } from "arcadekit"
-import type { SessionHost } from "arcadekit/server"
+import type { Session } from "arcadekit"
+import type { Room } from "arcadekit/server"
 import type { Transport } from "arcadekit/transport"
 import type { SessionAuth } from "arcadekit/rooms"
 import type { Closed } from "./views.ts"
@@ -13,7 +13,7 @@ export class Failure extends Data.TaggedError("RoomFailure")<{
     "invitation" | "resume" | "stale" | "started" | "notReady" | "notPlaying" | "busy"
 }> {}
 
-export interface Options<T extends string, Proof, A, R, E = never, HR = never> {
+export interface Options<T extends string, Proof, A, R> {
   readonly authenticate: SessionAuth.Verify<Proof, A, R>
   /** One entry per member of the match, in seat order. Several seats can share a team. */
   readonly teams: readonly T[]
@@ -22,9 +22,10 @@ export interface Options<T extends string, Proof, A, R, E = never, HR = never> {
   readonly maxInvites?: number
   readonly inviteMs?: number
   readonly graceMs?: number
-  /** What the match is hosted with. The room names the match after itself, so `match` is not one of these. */
-  readonly server: Omit<SessionHost.Options<E, HR> & Tick.Options, "match" | "maxPlayers">
 }
+
+/** What the directory settles about the match of a room. The rest is up to the game. */
+export type Plan = Required<Pick<Room.Options, "name" | "fill" | "reserve" | "grace">>
 
 /** A seat of the match, by its place in the roster, or a watcher with no seat at all. */
 export type Role<T extends string> =
@@ -71,10 +72,10 @@ export interface Member<T extends string, E> {
   readonly revoke: (code: string) => Effect.Effect<boolean, Failure>
   readonly start: Effect.Effect<void, Failure>
   /** Run a single gameplay connection. Its end reserves this seat for the reconnect window. */
-  readonly serve: (connection: Transport.Connection) => Effect.Effect<void, Failure | Transport.Failure>
+  readonly serve: (connection: Transport.Connection) => Effect.Effect<void, Failure | Transport.Failure | Session.Refused>
   readonly disconnect: Effect.Effect<void>
   readonly leave: Effect.Effect<void>
-  readonly awaitEnd: Effect.Effect<void, E | Transport.Failure | Session.TickFailed>
+  readonly awaitEnd: Effect.Effect<void, E | Session.TickFailed>
 }
 
 /** A search result contains no names, player IDs, assignments or reservation details. */

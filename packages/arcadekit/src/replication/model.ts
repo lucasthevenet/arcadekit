@@ -75,8 +75,8 @@ export interface EntityProjection<T, P extends string, X, V> {
 /** Public view definition. Only server code needs to supply the projection. */
 export interface Definition<S, V, O, Id extends string = string> extends Contract<S, V, O, Id> {
   /**
-   * Project the commits of a session. `SessionHost.host(..., { replication })` installs the result, and from
-   * then on each peer of that host receives this view of its own member instead of the game.
+   * Project the commits of a match. Give the result to `Room.open` as `shows`, and every machine in that room receives
+   * this view of its own players instead of the game.
    */
   readonly project: <G extends Shape, R, X = never>(
     game: Game<G, R>, options: SessionProjection<G, X, S, V, O>

@@ -1,6 +1,9 @@
 /**
  * What two peers of a session exchange: frames, who comes and goes, authority messages and pauses.
  *
+ * A machine that joins a room greets it first, with what it wants to play and who it says it is. The room answers with the
+ * start of the match, or with why not. An app adds no packet of its own to that.
+ *
  * One link can speak for several players, one for each seat of its machine that plays. The machine asks for seats and the
  * host answers with the players it gave them, so nobody but the host decides who is in the match.
  *
@@ -14,7 +17,7 @@ import * as Schema from "effect/Schema"
 import { type Frame, Frame as FrameCodec } from "../../input/frame.js"
 import { wire as wireFormat } from "../formats.js"
 import { freeze } from "../data.js"
-import { Refused } from "../errors.js"
+import { type Refusal, Refused } from "../errors.js"
 import { hash } from "../../replay/values.js"
 import { Members } from "./players.js"
 import { Notes } from "./records.js"
@@ -56,6 +59,29 @@ const link = Schema.TaggedStruct("Link", { ...header, asked: horizon, mine, paus
 const ask = Schema.TaggedStruct("Ask", {
   ...header, order: tick, frozen: Schema.Boolean, seats: Schema.optionalKey(Schema.Array(seat))
 })
+/** The first packet of a link to a room. The room believes nothing of it. */
+const greet = Schema.TaggedStruct("Greet", {
+  version: Schema.Literal(wireFormat),
+  room: Schema.String,
+  /** The name of the game, or of the view by which the machine wants to be shown it. */
+  game: text,
+  view: Schema.Boolean,
+  /** The version of the game or of the view. */
+  rules: tick,
+  props: Schema.Json,
+  pass: Schema.NullOr(Schema.Json),
+  /** The seats of the machine that want to play. */
+  seats: Schema.Array(seat)
+})
+/**
+ * Why a machine is not in the match. This packet stays as it is in every version of the protocol, because it is what
+ * tells an old client that it is one.
+ */
+const refused = Schema.Struct({
+  _tag: Schema.Literal("Refused"),
+  reason: Schema.Literals(["full", "denied", "version", "game", "closed", "checkpoint"]),
+  detail: Schema.optionalKey(Schema.String)
+})
 /** What a joining peer needs before its first tick. */
 const start = Schema.TaggedStruct("Start", {
   ...header,
@@ -81,9 +107,12 @@ const readCommit = Schema.decodeUnknownSync(commit, strict)
 const readLink = Schema.decodeUnknownSync(link, strict)
 const readAsk = Schema.decodeUnknownSync(ask, strict)
 const readStart = Schema.decodeUnknownSync(start, strict)
+const readGreeting = Schema.decodeUnknownSync(greet, strict)
+const readRefused = Schema.decodeUnknownSync(refused)
 const readFrame = Schema.decodeUnknownSync(FrameCodec, strict)
 
 export type Input = typeof input.Type
+export type Greeting = Omit<typeof greet.Type, "_tag" | "version">
 export type Hold = typeof hold.Type
 export type Mine = typeof mine.Type
 export interface Told {
@@ -112,7 +141,38 @@ function bounded(packet: string, limit: number) {
 }
 
 /** Whether a packet says it is of this kind, from its first characters alone. The decoder of that kind has the last word. */
-const says = (packet: string, tag: "Ask" | "Link") => packet.startsWith(`{"_tag":"${tag}"`)
+const says = (packet: string, tag: "Ask" | "Link" | "Refused") => packet.startsWith(`{"_tag":"${tag}"`)
+
+/** Refuse a packet of another version, if it says which one it is of. */
+function sameVersion(packet: unknown) {
+  const theirs = (packet as { readonly version?: unknown } | null)?.version
+  if (typeof theirs === "number" && theirs !== wireFormat) {
+    throw new Refused({ reason: "version", detail: `Expected version ${wireFormat} of the protocol, not ${theirs}` })
+  }
+}
+
+/** The first packet of a machine that wants to join a room. */
+export const greeting = (greeting: Greeting): string =>
+  bounded(JSON.stringify({ _tag: "Greet", version: wireFormat, ...greeting }), maxInput)
+
+/** Read the first packet of a link. Throws `Refused` for a machine of another version. */
+export function receiveGreeting(packet: string): Greeting {
+  const raw: unknown = JSON.parse(bounded(packet, maxInput))
+  sameVersion(raw)
+  const { _tag: _tag, version: _version, ...greeting } = readGreeting(raw)
+  return freeze(greeting)
+}
+
+/** Tell a machine why it is not in the match. */
+export const refusal = ({ reason, detail }: { readonly reason: Refusal; readonly detail?: string | undefined }): string =>
+  JSON.stringify({ _tag: "Refused", reason, detail })
+
+/** Read why the room does not want this machine, or answer `undefined` for a packet of another kind. */
+export function receiveRefusal(packet: string): Refused | undefined {
+  if (!says(packet, "Refused")) return undefined
+  const { reason, detail } = readRefused(JSON.parse(bounded(packet, maxInput)))
+  return new Refused({ reason, ...(detail !== undefined && { detail }) })
+}
 
 export interface ProtocolOptions {
   /** The name of the game. A peer that runs another one is rejected at the first packet. */
@@ -123,6 +183,7 @@ export interface ProtocolOptions {
   readonly rules?: number
   /** Members of the session. The frame record of a commit may name no one else. */
   readonly maxPlayers?: number
+  /** Twelve by default for a host. A peer that states none goes by that of its host. */
   readonly maxPrediction?: number
   /** Seconds one tick stands for. A peer whose clock runs at another rate is refused at the first packet. */
   readonly dt?: number
@@ -217,11 +278,8 @@ export function sessionProtocol(options: ProtocolOptions) {
     /** Read the first packet. A machine that knows whom it plays names that player, or null when it only watches. */
     receiveStart(match: string, packet: string, player?: string | null) {
       const raw: unknown = JSON.parse(packet)
-      const theirs = (raw as { readonly version?: unknown } | null)?.version
       const refuse = (reason: "game" | "version", detail: string) => { throw new Refused({ reason, detail }) }
-      if (typeof theirs === "number" && theirs !== wireFormat) {
-        refuse("version", `Expected version ${wireFormat} of the protocol, not ${theirs}`)
-      }
+      sameVersion(raw)
       const { _tag: _tag, version: _version, digest: expected, ...data } = readStart(raw)
       if (hash(data as never) !== expected || data.match !== match ||
           player !== undefined && (data.mine[0]?.player ?? null) !== player) {
@@ -230,7 +288,7 @@ export function sessionProtocol(options: ProtocolOptions) {
       if (data.game !== game) refuse("game", `Expected ${game}, not ${data.game}`)
       if (data.signature !== signature) refuse("version", `Expected signature "${signature}", not "${data.signature}"`)
       if (data.rules !== rules) refuse("version", `Expected version ${rules} of ${game}, not ${data.rules}`)
-      if (data.maxPrediction !== maxPrediction) {
+      if (options.maxPrediction !== undefined && data.maxPrediction !== maxPrediction) {
         refuse("version", `Expected maxPrediction ${maxPrediction}, not ${data.maxPrediction}`)
       }
       // Two clocks that disagree run two different simulations, and no fingerprint would ever match again. A peer

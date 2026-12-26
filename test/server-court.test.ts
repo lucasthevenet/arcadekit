@@ -21,7 +21,7 @@ const bay = (roster: readonly Player.Id[] = [one, two]) => Effect.map(
     /** Put the ball in play, a third of a second after the serve. */
     rally() {
       story.raise(one, Pad.Serve)
-      story.tick(22)
+      story.tick(11)
     }
   }))
 
@@ -35,7 +35,7 @@ describe("the court of Rally Bay", () => {
     story.hold(one, Pad.Aim, -1)
     story.hold(two, Pad.Hold, true)
     story.hold(two, Pad.Aim, 1)
-    story.tick(4)
+    story.tick(2)
     // Each paddle goes where its own player asked for, and takes its time.
     const { coral, blue } = story.court()
     expect(coral.goal).toBe(48)
@@ -52,7 +52,7 @@ describe("the court of Rally Bay", () => {
     const now = story.court()
     // Nobody plays blue, so the court drifts it toward the ball at its own pace.
     expect(now.blue.player).toBeUndefined()
-    expect(Math.abs(now.blue.y - was.blue.y)).toBeLessThanOrEqual(4 * 3.5 + 1e-9)
+    expect(Math.abs(now.blue.y - was.blue.y)).toBeLessThanOrEqual(4 * 7 + 1e-9)
     expect(now.blue.y).not.toBe(was.blue.y)
   }))
 
