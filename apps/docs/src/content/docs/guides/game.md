@@ -186,4 +186,4 @@ console.log(await Effect.runPromise(run)) // 13
 | `checkpoint()` | The newest confirmed tick as a string, for [saving](/guides/save/). |
 | `recording()` | The recording so far, when the session was opened with `record: true`. |
 
-A rule that throws fails the tick with `Session.TickFailed`, and the last tick stays readable. Pass `policies` as the second argument of `Session.run` to act on what the game announces. A policy runs beside the ticks, and one that fails fails the next tick. The work it queued is in memory. For results that must survive a crash see [durable results and delivery](/guides/outbox/).
+A rule that throws fails the tick with `Session.TickFailed`, and the last tick stays readable. Its `cause` is a `Session.NodeFailed` that names the node. Write a helper with `Effect.fn("name")` to find it in the stack of that error, with its file and line. Pass `policies` as the second argument of `Session.run` to act on what the game announces. A policy runs beside the ticks, and one that fails fails the next tick. The work it queued is in memory. For results that must survive a crash see [durable results and delivery](/guides/outbox/).
