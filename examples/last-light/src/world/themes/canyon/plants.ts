@@ -118,19 +118,21 @@ export function plants(site: Site): readonly Crowd[] {
   const alive = [4, 9, 17].map(seed => levels(juniper(seed, true), evergreen, seed, 26, 80, 500))
   const dead = [5].map(seed => levels(juniper(seed, false), { ...evergreen, bark: [0.36, 0.325, 0.29] }, seed, 26, 80, 300))
   return [
-    ...crowds("tree", alive, trees.filter((_, i) => i % 7), { reach: { radius: 6, bin: 32 }, leafy: true }, spot =>
-      stand(spot, spot.luck() * 6.28, 0.75 + 0.6 * spot.luck(), 0.1)
+    ...crowds("tree", alive, trees.filter((_, i) => i % 7), spot =>
+      stand(spot, spot.luck() * 6.28, 0.75 + 0.6 * spot.luck(), 0.1),
+      true
     ),
-    ...crowds("dead tree", dead, trees.filter((_, i) => i % 7 === 0), { reach: { radius: 5, bin: 32 } }, spot =>
+    ...crowds("dead tree", dead, trees.filter((_, i) => i % 7 === 0), spot =>
       stand(spot, spot.luck() * 6.28, 0.6 + 0.4 * spot.luck(), 0.1)
     ),
-    ...crowds("scrub", bushes, brush, { reach: { radius: 1.6, bin: 16 }, leafy: true }, spot =>
-      stand(spot, spot.luck() * 6.28, 0.5 + 0.85 * spot.luck() ** 2, 0.05)
+    ...crowds("scrub", bushes, brush, spot =>
+      stand(spot, spot.luck() * 6.28, 0.5 + 0.85 * spot.luck() ** 2, 0.05),
+      true
     ),
-    ...crowds("bunch", [1, 2].map(bunches), grass, { reach: { radius: 0.9, bin: 12 } }, spot =>
+    ...crowds("bunch", [1, 2].map(bunches), grass, spot =>
       stand(spot, spot.luck() * 6.28, 0.6 + 0.7 * spot.luck())
     ),
-    ...crowds("rubble", small, rubble, { reach: { radius: 0.5, bin: 12 } }, spot => stone(spot, 0.06 + 0.2 * spot.luck() ** 2)),
-    ...crowds("block", broken, blocks, { reach: { radius: 1.9, bin: 16 } }, spot => stone(spot, 0.26 + 1.1 * spot.luck() ** 4))
+    ...crowds("rubble", small, rubble, spot => stone(spot, 0.06 + 0.2 * spot.luck() ** 2)),
+    ...crowds("block", broken, blocks, spot => stone(spot, 0.26 + 1.1 * spot.luck() ** 4))
   ]
 }

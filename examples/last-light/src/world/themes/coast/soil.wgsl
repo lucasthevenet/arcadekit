@@ -82,7 +82,7 @@ fn soil(q: Spot) -> Soil {
 }
 
 fn distant(q: Spot, eye: vec3f, far: f32, grass: f32, s: ptr<function, Surface>, seen: ptr<function, f32>) {
-  let dot_size = frame.right.w * far; let aside = abs(q.u);
+  let dot_size = dot_wide() * far; let aside = abs(q.u);
   let hills = ramp(260., 700., far); var hollow = .5;
   if (hills > 0.) {
     // Gullies too small for the drawn land, as the slope of a cloud of heights. Evening light brings them out.

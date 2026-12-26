@@ -1,6 +1,8 @@
+import { Gpu } from "@arcadekit/gpu"
 import { halfWidth, place, smooth } from "../road/road.ts"
 import type { Fallen } from "./camera.ts"
-import type { Base, Layer } from "./layer.ts"
+import { code, constants, library } from "./code.ts"
+import { world, type World } from "./given.ts"
 import { pull, spring } from "./math.ts"
 import { add, cross, scale, sub, unit, type Vec } from "./mesh.ts"
 import { bars as measure, limbs } from "./rider/bars.ts"
@@ -15,8 +17,10 @@ import { solidsOf, type Solid } from "./rider/solids.ts"
 import { tumble, type Tumble } from "./rider/tumble.ts"
 import { turned } from "./rider/turn.ts"
 import type { CarState, RiderState, SceneState } from "./scene.ts"
-import code from "./shaders/rider.wgsl?raw"
+import riderCode from "./shaders/rider.wgsl?raw"
+import creaseCode from "./shaders/rider-crease.wgsl?raw"
 import skinCode from "./shaders/rider-skin.wgsl?raw"
+import { scope, sun, surfaces } from "./shared.ts"
 import type { Site } from "./themes.ts"
 
 /** A body that has fallen, and how fast it moves in metres a second. */
@@ -34,7 +38,11 @@ export interface Placed {
   readonly fallen: { readonly player: Falling | null; readonly rival: Falling | null }
 }
 export interface Riders {
-  readonly layer: Layer
+  readonly thing: Gpu.Thing
+  /** What they wear. It stays as it is. */
+  readonly still: Pick<World, "outfit" | "folds" | "fans">
+  /** Both as they are drawn in the present picture, by somebody who looks from there. */
+  readonly rows: (eye: Vec) => Pick<World, "riders" | "bodies" | "bones" | "poses">
   /** Move both bodies on, before the camera and the other layers look at them. */
   readonly update: (state: SceneState, dt: number, cut: boolean) => void
   readonly now: () => Placed
@@ -50,7 +58,6 @@ interface Around {
 }
 
 interface Look extends Style {
-  readonly blur: number
   /** The share by which the body is taller than the one in the data, and the metres its trunk and limbs are thinner. */
   readonly tall: number
   readonly slim: number
@@ -64,7 +71,7 @@ interface Look extends Style {
   readonly line: Vec
 }
 const player: Look = {
-  ...styles.player, blur: 0, tall: 0, slim: 0, print: 1, thin: 0.6,
+  ...styles.player, tall: 0, slim: 0, print: 1, thin: 0.6,
   shirt: [0.72, 0.71, 0.68],
   jeans: [0.05, 0.073, 0.122],
   helmet: [0.012, 0.012, 0.014],
@@ -72,17 +79,17 @@ const player: Look = {
   line: [0.62, 0.11, 0.025]
 }
 const rival: Look = {
-  ...styles.rival, blur: 1, tall: 0.03, slim: 0.0045, print: 0, thin: 0.35,
+  ...styles.rival, tall: 0.03, slim: 0.0045, print: 0, thin: 0.35,
   shirt: [0.2, 0.018, 0.02],
   jeans: [0.022, 0.028, 0.045],
   helmet: [0.68, 0.67, 0.64],
   stripe: [0.05, 0.06, 0.08],
   line: [0.45, 0.03, 0.02]
 }
-const wheel: Vec = [0.52, 0.028, 0.018]
 
 const words = 8 // u32 for one vertex at rest
-const pointStride = 16
+/** Numbers in the table of poses for one rider: how much of each pose is in each part of the body. */
+const poseFloats = 15 * 4
 /** The parts of the board keep their size, whoever stands on it. */
 const boardBones = boneIndex.deck
 /** A thinner body has no thinner hands, feet or face: they would look like claws and a skull. */
@@ -190,74 +197,90 @@ function trail() {
   }
 }
 
-/** The two skaters: their bodies, clothes and boards. `beside` gives what they can fall against. */
-export async function riders(base: Base, { course, ground }: Site, beside: Beside): Promise<Riders> {
-  const { kit } = base
-  const { device } = kit
-  const moving = kit.layout("rider skin", ["uniform", "read", "read", "read", "read", "write"], true)
-  const own = kit.layout("rider", ["uniform"])
-  const buffers: readonly GPUVertexBufferLayout[] = [
-    {
-      arrayStride: pointStride,
-      attributes: [
-        { shaderLocation: 0, offset: 0, format: "float32x3" },
-        { shaderLocation: 1, offset: 12, format: "uint32" }
-      ]
-    },
-    { arrayStride: pointStride, attributes: [{ shaderLocation: 2, offset: 0, format: "float32x3" }] },
-    {
-      arrayStride: words * 4,
-      attributes: [
-        { shaderLocation: 3, offset: 0, format: "float32x3" },
-        { shaderLocation: 4, offset: 20, format: "snorm16x2" },
-        { shaderLocation: 5, offset: 24, format: "unorm8x4" }
-      ]
-    }
-  ]
-  const skinModule = kit.shader("rider skin", skinCode)
-  const compute = (entryPoint: string) =>
-    device.createComputePipelineAsync({
-      label: `rider ${entryPoint}`,
-      layout: kit.pipelineLayout(moving),
-      compute: { module: skinModule, entryPoint }
-    })
-  const [outfit, solid, shade, movePoints, turnNormals] = await Promise.all([
-    load(),
-    base.scene({ label: "rider", code, own, buffers, cull: "none" }),
-    base.shade({ label: "rider", code, own, buffers: [buffers[0]!] }),
-    compute("move_points"),
-    compute("turn_normals")
-  ])
+type Shape = NonNullable<NonNullable<World["riders"]>[number]["shape"]>
 
-  // Both riders wear the same data. A distant one is drawn with fewer faces over the same points.
-  const resting = kit.buffer("rider at rest", 128 | 32, pack(outfit))
-  const folds = kit.storage("rider folds", outfit.folds)
-  const around = kit.storage("rider fans", fans(outfit))
-  const faces = [outfit.near, outfit.far].map(list => ({ count: list.length, indices: kit.indices("rider", list) }))
-
-  /** Everything one rider keeps on the device. */
-  function person(look: Look) {
-    const uniform = kit.uniform(`rider ${look.seed}`, 8 * 16)
-    const drawn = kit.group("rider", own, [uniform])
-    const boneData = new Float32Array(bones.length * 8)
-    const boneBuffer = kit.storage("rider bones", boneData)
-    const sizes = kit.uniform("rider sizes", 20 * 16)
-    kit.write(sizes, new Uint32Array([outfit.points, outfit.cloth, outfit.poses.length]))
-    kit.write(sizes, new Float32Array([outfit.step]), 12)
-    const points = [0, 1].map(i => kit.buffer(`rider points ${i}`, 128 | 32, outfit.points * pointStride))
-    const groups = points.map(goal =>
-      kit.group("rider skin", moving, [sizes, resting, boneBuffer, folds, around, goal])
+/** Where every point of both bodies is, worked out anew for each picture, and how it looks. */
+function skaters({ points, cloth, poses, step }: Outfit) {
+  const counts = { POINTS: points, CLOTH: cloth, POSES: poses.length, BONES: bones.length }
+  const head = Object.entries(counts).map(([name, n]) => `const ${name} = ${n}u;\n`).join("") + constants({ FOLD_STEP: step })
+  const skin = library(`${head}${skinCode}`, scope)
+  const moved = Gpu.rows({
+    name: "rider points",
+    fields: { p: "vec3f", n: "u32" },
+    many: 2 * points,
+    make: ({ index, row }) => code(
+      `let rider = index / POINTS; if (tables.bodies.read.build(rider).y == 0.) { return false; }
+      let moved = move_point(rider, index % POINTS); row.p = moved.p; row.n = moved.n; return true;`,
+      { index, row, tables: scope.tables },
+      [skin]
     )
+  })
+  const crease = library(creaseCode, { ...scope, moved: moved.read }, skin)
+  const creased = Gpu.rows({
+    name: "rider cloth",
+    fields: { n: "u32" },
+    many: 2 * cloth,
+    make: ({ index, row }) => code(
+      `let rider = index / CLOTH; if (tables.bodies.read.build(rider).y == 0.) { return false; }
+      row.n = crease(rider, index % CLOTH); return true;`,
+      { index, row, tables: scope.tables },
+      [crease]
+    )
+  })
+  const paint = library(riderCode, scope, sun, surfaces)
+  return Gpu.thing({
+    each: world.riders,
+    shape: "shape",
+    sides: "both",
+    carry: { n: "vec3f", rest_n: "vec3f", traits: "vec3f" },
+    // A board can come to rest far away from its rider.
+    moves: 30,
+    corner: ({ each, mesh, normal, carry }) => code(
+      `let v = mesh.vertex; let first = each.who * ${points}u; var packed = points.n(first + v);
+      if (v < ${cloth}u) { packed = cloth.n(each.who * ${cloth}u + v); }
+      let e = vec2f(vec2u(packed, packed >> 12u) & vec2u(4095u)) / 2047.5 - 1.;
+      let traits = unpack4x8unorm(mesh.traits);
+      carry.n = open_direction(e); carry.rest_n = open_direction(unpack2x16snorm(mesh.facing)); normal = carry.n;
+      carry.traits = vec3f(f32(packed >> 24u) / 127.5 - 1., traits.y, traits.x * 255.);
+      return each.at + points.p(first + v);`,
+      { each, mesh, normal, carry, points: moved.read, cloth: creased.read },
+      [directions]
+    ),
+    color: ({ each, mesh, at, normal, uv, carry }) => code(
+      `at_pixel = uv * size;
+      wears = Clothes(each.who + 1u, each.thin, each.shirt, each.print, each.jeans, each.helmet, each.stripe, each.line);
+      return rider(Point(at, carry.n, dot(normal, carry.n) > 0., mesh.position, carry.rest_n, carry.traits.xy, u32(carry.traits.z + .5)));`,
+      { each, mesh, at, normal, uv, carry, size: world.camera.size },
+      [paint]
+    )
+  })
+}
+const directions = library(`fn open_direction(e: vec2f) -> vec3f {
+  let z = 1. - abs(e.x) - abs(e.y); let t = max(-z, 0.);
+  return normalize(vec3f(e.x - sign(e.x) * t, e.y - sign(e.y) * t, z));
+}`)
+
+/** The two skaters: their bodies, clothes and boards. `beside` gives what they can fall against. */
+export async function riders({ course, ground }: Pick<Site, "course" | "ground">, beside: Beside): Promise<Riders> {
+  const outfit = await load()
+  const packed = pack(outfit)
+  // A distant one is drawn with fewer faces over the same points.
+  const [near, far] = [outfit.near, outfit.far].map(indices => ({
+    position: Float32Array.from(outfit.places),
+    vertex: Uint32Array.from({ length: outfit.points }, (_, v) => v),
+    facing: Uint32Array.from({ length: outfit.points }, (_, v) => packed[v * words + 5]!),
+    traits: Uint32Array.from({ length: outfit.points }, (_, v) => packed[v * words + 6]!),
+    indices: Uint32Array.from(indices)
+  })) as [Shape, Shape]
+
+  /** One rider, whose body does as his `moment` says. */
+  function person(look: Look) {
     const drape = draper(outfit)
     const late = trail()
     const mind: Mover = mover(course.road, look)
     let now: { readonly bones: Skeleton; readonly moment: Moment } | undefined
     let fall: Tumble | undefined
-    let before: Vec | undefined
-    let flip = 0
-    let level = 0
-    let fresh = true
-    let shown = false
+    let level = near
     let air: Vec = [0, 0, 1]
     let lag: Vec = [0, 0, 0]
     let shares = new Float32Array()
@@ -277,7 +300,6 @@ export async function riders(base: Base, { course, ground }: Site, beside: Besid
       update(rider: RiderState, dt: number, cut: boolean, around: Around) {
         const { near, past } = around
         const first = cut || now === undefined
-        before = first ? undefined : now?.moment.frame.at
         if (rider.fallen === null) fall = undefined
         const last = first ? undefined : now
         const falls = rider.fallen !== null && !fall
@@ -305,69 +327,45 @@ export async function riders(base: Base, { course, ground }: Site, beside: Besid
       ahead: (dt: number) => scale(air, -dt),
       hide() {
         now = fall = undefined
-        shown = false
       },
-      prepare(distance: number, visible: boolean) {
-        const was = shown
-        shown = visible && now !== undefined
-        if (!shown || !now) return
-        level = distance < 9 ? 0 : distance > 10 ? 1 : level
-        fresh = before === undefined || !was
-        flip = 1 - flip
+      /** The row of this rider, and what its shaders read, or null while he is not there. */
+      drawn(eye: Vec) {
+        if (!now) return null
         const { at: root, turn } = now.moment.frame
+        const distance = Math.hypot(...sub(root, eye))
+        level = distance < 9 ? near : distance > 10 ? far : level
         const { turns, places } = now.bones
-        turns.forEach((q, i) => {
+        const move = turns.flatMap((q, i) => {
           const [x, y, z, w] = q
           const t = sub(sub(places[i]!, root), turned(q, rest[bones[i]!]))
-          boneData.set([
-            x, y, z, w,
+          return [
             0.5 * (t[0] * w + t[1] * z - t[2] * y),
             0.5 * (t[1] * w + t[2] * x - t[0] * z),
             0.5 * (t[2] * w + t[0] * y - t[1] * x),
             -0.5 * (t[0] * x + t[1] * y + t[2] * z)
-          ], i * 8)
+          ]
         })
-        kit.write(boneBuffer, boneData)
         const speed = Math.hypot(...air)
         const high = (fall ? 0.008 : 0.0055) * smooth(4, 26, speed)
         // A taller body grows from its feet, or from the lowest thing that a fallen one lies on.
         const lowest = fall ? places.reduce((a, b) => (b[1] < a[1] ? b : a)) : places[boneIndex.deck]!
         const from = fall ? lowest : add(lowest, turned(turns[boneIndex.deck]!, [0, deckHeight, 0]))
-        kit.write(sizes, new Float32Array([
-          ...unit(speed > 0.1 ? air : turned(turn, [0, 0, 1])), high,
-          ...lag, run,
-          ...sub(from, root), look.tall,
-          look.slim, 0, 0, 0,
-          ...shares
-        ]), 16)
-        kit.write(uniform, new Float32Array([
-          ...root, look.blur, ...(before ?? root), look.thin, ...look.shirt, look.print, ...look.jeans, 0,
-          ...look.helmet, 0, ...look.stripe, 0, ...look.line, 0, ...wheel, 0
-        ]))
-      },
-      compute(pass: GPUComputePassEncoder) {
-        if (!shown) return
-        pass.setBindGroup(0, groups[flip]!)
-        pass.setPipeline(movePoints)
-        pass.dispatchWorkgroups(Math.ceil(outfit.points / 64))
-        pass.setPipeline(turnNormals)
-        pass.dispatchWorkgroups(Math.ceil(outfit.cloth / 64))
-      },
-      draw(pass: GPURenderPassEncoder, light: boolean) {
-        if (!shown) return
-        const { indices, count } = faces[level]!
-        pass.setBindGroup(1, drawn)
-        pass.setVertexBuffer(0, points[flip]!)
-        if (!light) {
-          pass.setVertexBuffer(1, points[fresh ? flip : 1 - flip]!)
-          pass.setVertexBuffer(2, resting)
+        return {
+          at: root,
+          shape: level,
+          turn: turns.flat(),
+          move,
+          share: shares,
+          wind: [...unit(speed > 0.1 ? air : turned(turn, [0, 0, 1])), high],
+          lag: [...lag, run],
+          pivot: [...sub(from, root), look.tall],
+          build: [look.slim, 1, 0, 0]
         }
-        pass.setIndexBuffer(indices, "uint32")
-        pass.drawIndexed(count)
       }
     }
   }
 
+  const looks = [player, rival] as const
   const people = [person(player), person(rival)] as const
   const bars = new Float32Array(32 * 8)
   let placed: Placed = { bars, center: [0, 0, 0], fallen: { player: null, rival: null } }
@@ -376,26 +374,30 @@ export async function riders(base: Base, { course, ground }: Site, beside: Besid
   let ride: string | undefined
   return {
     now: () => placed,
-    layer: {
-      prepare({ lens, state, sees, casts, player: at }) {
-        const near = (p: Vec) => Math.hypot(...sub(p, lens.eye))
-        people[0].prepare(near(at), true)
-        if (!state.rival) return
-        const p = course.road.at(state.rival.s)
-        const seen = sees(p.x, p.y + 0.8, p.z, 5) || casts("near", p.x, p.y + 0.8, p.z, 2)
-        people[1].prepare(near([p.x, p.y, p.z]), seen)
-      },
-      compute: pass => {
-        for (const one of people) one.compute(pass)
-      },
-      cast: (pass, map) => {
-        if (map === "still") return
-        pass.setPipeline(shade)
-        for (const one of people) one.draw(pass, true)
-      },
-      solid: pass => {
-        pass.setPipeline(solid)
-        for (const one of people) one.draw(pass, false)
+    thing: skaters(outfit),
+    still: { outfit: { word: packed }, folds: { step: Uint32Array.from(outfit.folds) }, fans: { word: fans(outfit) } },
+    rows(eye) {
+      const drawn = people.map(one => one.drawn(eye))
+      /** One row of `size` numbers for each rider, all 0 for one who is not there. */
+      const table = (size: number, of: (one: NonNullable<(typeof drawn)[number]>) => ArrayLike<number>) => {
+        const data = new Float32Array(2 * size)
+        drawn.forEach((one, i) => { if (one) data.set(of(one), i * size) })
+        return data
+      }
+      return {
+        riders: drawn.flatMap((one, who) => {
+          if (!one) return []
+          const { thin, print, shirt, jeans, helmet, stripe, line } = looks[who]!
+          return [{ id: who, at: one.at, who, shape: one.shape, thin, print, shirt, jeans, helmet, stripe, line }]
+        }),
+        bones: { turn: table(bones.length * 4, one => one.turn), move: table(bones.length * 4, one => one.move) },
+        poses: { share: table(poseFloats, one => one.share) },
+        bodies: {
+          wind: table(4, one => one.wind),
+          lag: table(4, one => one.lag),
+          pivot: table(4, one => one.pivot),
+          build: table(4, one => one.build)
+        }
       }
     },
     update(state, time, cut) {

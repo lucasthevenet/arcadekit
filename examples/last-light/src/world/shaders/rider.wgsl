@@ -1,50 +1,30 @@
-struct Look {
-  root: vec4f,    // where the rider's own positions start. w: share of motion blur
-  before: vec4f,  // the same in the last picture. w: how much light comes through the shirt
-  shirt: vec4f,   // a: how much of the print shows
-  jeans: vec4f,
-  helmet: vec4f,
-  stripe: vec4f,
-  line: vec4f,
-  wheel: vec4f
+// The two riders: cloth, skin, leather and their boards. Follows sun.wgsl and surfaces.wgsl.
+struct Clothes {
+  whose: u32,
+  thin: f32,      // how much light comes through the shirt
+  shirt: vec3f,
+  print: f32,     // how much of it shows
+  jeans: vec3f,
+  helmet: vec3f,
+  stripe: vec3f,
+  line: vec3f
 }
-@group(1) @binding(0) var<uniform> look: Look;
+var<private> wears: Clothes;
+const WHEELS = vec3f(.52, .028, .018);
 
 const SHIRT = 0u; const JEANS = 1u; const SKIN = 2u; const GLOVE = 3u; const SHOE = 4u;
 const HELMET = 5u; const GRIP = 6u; const WOOD = 7u; const METAL = 8u; const WHEEL = 9u; const PUCK = 10u;
 const LACE = 11u; const LENS = 12u; const STRAP = 13u; const SOCK = 14u; const BUSHING = 15u;
 
-struct Vertex {
-  @location(0) p: vec3f,
-  @location(1) n: u32,       // as rider-skin.wgsl packs it
-  @location(2) was: vec3f,
-  @location(3) rest: vec3f,
-  @location(4) rest_n: vec2f,
-  @location(5) traits: vec4f // stuff / 255, how loose it hangs
-}
 struct Point {
-  @builtin(position) at: vec4f,
-  @location(0) p: vec3f,
-  @location(1) n: vec3f,
-  @location(2) rest: vec3f,
-  @location(3) rest_n: vec3f,
-  @location(4) traits: vec2f, // how it bends: -1 in a crease, 1 on a ridge. How loose it hangs
-  @location(5) @interpolate(flat) stuff: u32,
-  @location(6) now: vec4f,
-  @location(7) old: vec4f
+  p: vec3f,
+  n: vec3f,
+  front: bool,
+  rest: vec3f,
+  rest_n: vec3f,
+  traits: vec2f, // how it bends: -1 in a crease, 1 on a ridge. How loose it hangs
+  stuff: u32
 }
-fn open_normal(e: vec2f) -> vec3f {
-  let z = 1. - abs(e.x) - abs(e.y); let t = max(-z, 0.);
-  return normalize(vec3f(e.x - sign(e.x) * t, e.y - sign(e.y) * t, z));
-}
-@vertex fn vs(v: Vertex) -> Point {
-  let p = vec4f(v.p + look.root.xyz, 1.);
-  let n = open_normal(vec2f(vec2u(v.n, v.n >> 12u) & vec2u(4095u)) / 2047.5 - 1.);
-  let traits = vec2f(f32(v.n >> 24u) / 127.5 - 1., v.traits.y);
-  return Point(frame.clip * p, p.xyz, n, v.rest, open_normal(v.rest_n), traits, u32(v.traits.x * 255. + .5),
-    frame.steady * p, frame.before * vec4f(v.was + look.before.xyz, 1.));
-}
-@vertex fn shade(@location(0) p: vec3f) -> @builtin(position) vec4f { return frame.clip * vec4f(p + look.root.xyz, 1.); }
 
 // Tilt a normal by a slope given in the space of the resting body, which the picture has since bent and turned.
 fn dent(n: vec3f, slope: vec3f, px: vec3f, py: vec3f, rx: vec3f, ry: vec3f) -> vec3f {
@@ -56,9 +36,8 @@ fn dent(n: vec3f, slope: vec3f, px: vec3f, py: vec3f, rx: vec3f, ry: vec3f) -> v
 fn weave(layer: i32, rest: vec3f, n: vec3f, size: f32, rx: vec3f, ry: vec3f) -> array<vec4f, 2> {
   let flat = abs(n.z) > abs(n.x); let q = select(rest.zy, rest.xy, flat) / size;
   let dx = select(rx.zy, rx.xy, flat) / size; let dy = select(ry.zy, ry.xy, flat) / size;
-  let color = textureSampleGrad(materials, tiled, q, layer, dx, dy);
-  let relief = textureSampleGrad(reliefs, tiled, q, layer, dx, dy); let s = relief.rg * 2. - 1.;
-  return array(color, vec4f(select(vec3f(0., s.y, s.x), vec3f(s, 0.), flat), relief.a));
+  let l = look(layer, q, dx, dy); let relief = l.relief; let s = relief.rg * 2. - 1.;
+  return array(sqrt(l.color), vec4f(select(vec3f(0., s.y, s.x), vec3f(s, 0.), flat), relief.a));
 }
 // Small creases that the folds are too coarse for: the slope of soft ridges, in the space of the resting body.
 fn ridges(p: vec3f) -> f32 {
@@ -116,8 +95,8 @@ fn denim(r: vec3f, n: vec3f, bend: f32, wide: f32) -> vec4f {
   var worn = .5 * before * (1. - ramp(.05, .26, abs(r.y - .72))) + .42 * before * (1. - ramp(.03, .1, abs(r.y - .55)));
   worn += .42 * back * (1. - ramp(.02, .1, length(vec2f(x - .085, r.y - .9)))) + .3 * (1. - ramp(.0, .035, r.y - .066 + .22 * r.z));
   worn = clamp(worn * (.75 + .5 * mottle) + .75 * bend + .1 * (mottle - .5), -.45, 1.);
-  let faded = look.jeans.rgb * vec3f(2.7, 2.5, 2.1) + vec3f(.01);
-  var color = mix(look.jeans.rgb, faded, max(worn, 0.)) * (1. + .6 * min(worn, 0.));
+  let faded = wears.jeans * vec3f(2.7, 2.5, 2.1) + vec3f(.01);
+  var color = mix(wears.jeans, faded, max(worn, 0.)) * (1. + .6 * min(worn, 0.));
   // Seams stand up and wear pale beside a dark line: outside and inside the leg, and up the middle.
   let side = ramp(.55, .8, abs(n.x)) * step(r.y, .98);
   color *= 1. - side * (.5 * line(v, .0012, wide) - .2 * line(v - .0045, .0026, wide));
@@ -136,14 +115,14 @@ fn denim(r: vec3f, n: vec3f, bend: f32, wide: f32) -> vec4f {
   return vec4f(color, clamp(thread, 0., 1.));
 }
 
-@fragment fn fs(in: Point, @builtin(front_facing) front: bool) -> Pixel {
-  let eye = normalize(frame.eye.xyz - in.p);
+fn rider(in: Point) -> vec3f {
+  let eye = normalize(frame.eye - in.p);
   let px = dpdx(in.p); let py = dpdy(in.p); let rx = dpdx(in.rest); let ry = dpdy(in.rest);
   let art = printed(in.rest.xy - vec2f(0., 1.285));
   let r = in.rest; let rn = normalize(in.rest_n); let bend = in.traits.x;
   let wide = max(.0003, .7 * max(length(rx), length(ry)));
   // A big face of the distant rider may be folded over where the cloth itself is not: the way it bends tells which.
-  var n = normalize(in.n); let within = !front && dot(n, eye) < .1; if (within) { n = -n; }
+  var n = normalize(in.n); let within = !in.front && dot(n, eye) < .1; if (within) { n = -n; }
   var s = surface(vec3f(.5), n, .8);
   s.open = contact(in.p, n) * (1. - .75 * clamp(-bend, 0., 1.));
   // The inside of a sleeve or a hem sees little of the sky, but the bars in it are not really there.
@@ -152,8 +131,8 @@ fn denim(r: vec3f, n: vec3f, bend: f32, wide: f32) -> vec4f {
   switch in.stuff {
     case SHIRT: {
       let cloth = weave(COTTON, r, rn, .06, rx, ry);
-      s.albedo = look.shirt.rgb;
-      if (!within) { s.albedo = mix(s.albedo, art.rgb * .9 + .012, art.a * look.shirt.a * ramp(.05, .25, rn.z)); }
+      s.albedo = wears.shirt;
+      if (!within) { s.albedo = mix(s.albedo, art.rgb * .9 + .012, art.a * wears.print * ramp(.05, .25, rn.z)); }
       let collar = max((1.529 - r.y + .45 * (r.z + .008)) * .912, length(vec2f(r.x, r.z + .008)) - .1);
       let rib = inside(collar - .019, wide);
       let hem = r.y - .945 + .014 * sign(r.z) * ramp(0., .12, abs(r.z)); let cuff = .215 - along_arm(r);
@@ -192,7 +171,7 @@ fn denim(r: vec3f, n: vec3f, bend: f32, wide: f32) -> vec4f {
       let strap = inside(abs(t - .522) - .013, wide); let grain = noise2(r.xy * 700.);
       s.albedo = mix(vec3f(.02, .021, .023), vec3f(.034, .031, .028), palm) * (.7 + .6 * grain);
       s.albedo = mix(s.albedo, vec3f(.05, .048, .045) * (.8 + .4 * step(.5, fract(t * 420.))), strap);
-      let guard = (1. - palm) * inside(abs(t - .622) - .011, wide); s.albedo = mix(s.albedo, look.line.rgb * .8, guard * .8);
+      let guard = (1. - palm) * inside(abs(t - .622) - .011, wide); s.albedo = mix(s.albedo, wears.line * .8, guard * .8);
       s.albedo *= 1. - .5 * line(abs(t - .522) - .014, .001, wide); s.rough = mix(.72, .5, palm);
     }
     case SHOE: {
@@ -218,8 +197,8 @@ fn denim(r: vec3f, n: vec3f, bend: f32, wide: f32) -> vec4f {
     }
     case HELMET: {
       let x = abs(r.x); let w = max(.0003, abs(rx.x) + abs(ry.x)); let q = r - vec3f(0., 1.704, -.054);
-      s.albedo = mix(look.helmet.rgb, look.stripe.rgb, inside(abs(x - .021) - .0115, w));
-      s.albedo = mix(s.albedo, look.line.rgb, inside(abs(x - .042) - .0035, w)); s.rough = .16; s.f0 = .05;
+      s.albedo = mix(wears.helmet, wears.stripe, inside(abs(x - .021) - .0115, w));
+      s.albedo = mix(s.albedo, wears.line, inside(abs(x - .042) - .0035, w)); s.rough = .16; s.f0 = .05;
       let turn = abs(atan2(q.x, -q.z)); let rim = 1.745 - .113 * ramp(.66, 1.44, turn) - .012 * ramp(1.9, 3.1, turn);
       let rubber = inside(r.y - rim - .0045, wide);
       // Three vents over the brow, and two rows behind the crown.
@@ -257,8 +236,8 @@ fn denim(r: vec3f, n: vec3f, bend: f32, wide: f32) -> vec4f {
       // Pale letters round the outer face, so that one sees it turn.
       let letters = step(.35, fract(round * 4.2)) * step(0., sin(round));
       let word = step(.6, abs(rn.x)) * inside(abs(away - .0255) - .003, wide) * letters;
-      s.albedo = mix(look.wheel.rgb * mix(1., .72, ramp(.6, .2, abs(rn.x))), vec3f(.7, .62, .5), word * .85);
-      s.rough = .3; s.through = look.wheel.rgb * .8; thin = .4;
+      s.albedo = mix(WHEELS * mix(1., .72, ramp(.6, .2, abs(rn.x))), vec3f(.7, .62, .5), word * .85);
+      s.rough = .3; s.through = WHEELS * .8; thin = .4;
     }
     default: {
       // Dark plastic, scraped pale by the road.
@@ -266,20 +245,20 @@ fn denim(r: vec3f, n: vec3f, bend: f32, wide: f32) -> vec4f {
       s.albedo = mix(vec3f(.045, .046, .05), vec3f(.2, .19, .18), scraped); s.rough = .6;
     }
   }
-  let far = in.at.xy; let open = steady_sun(in.p, n, far);
+  let far = at_pixel; let open = steady_sun(in.p, n, far);
   var seen = open * body_shade(in.p, n, blue(far, vec2f(37., 5.)) * 2. * PI);
   // Light that only brushes a cloth would break into flecks and hard drips on its folds.
-  if (in.stuff <= JEANS) { seen *= ramp(0., .32, dot(n, frame.sun.xyz)); }
+  if (in.stuff <= JEANS) { seen *= ramp(0., .32, dot(n, frame.sun)); }
   let glow = s.through; s.through = vec3f(0.);
   var lit = light(s, seen, eye);
   // The sky alone lights the shade, and its full blue would make a white shirt look like a blue one.
   let sky = ambient(n); let paler = .35 * (luma(sky) - sky) * s.albedo * s.open;
   lit.color += shine + paler; lit.soft += shine + paler;
-  let nl = dot(n, frame.sun.xyz); let behind = clamp(-nl, 0., 1.);
+  let nl = dot(n, frame.sun); let behind = clamp(-nl, 0., 1.);
   // Light wanders under the skin and comes out red a little past the edge of the shade.
   let bled = clamp((nl + vec3f(.23, .1, .06)) / (1. + vec3f(.23, .1, .06)), vec3f(0.), vec3f(1.)) - max(nl, 0.);
   lit.color += soft * frame.sun_light.rgb * mix(seen, open, .25) * s.albedo / PI * bled;
   // Thin cloth lights up when the sun stands behind it, though the map of the bodies says that it is in the shade.
-  lit.color += frame.sun_light.rgb * open * glow / PI * thin * thin * behind * look.before.w;
-  return pixel(lit, in.p, in.now, in.old, -look.root.w);
+  lit.color += frame.sun_light.rgb * open * glow / PI * thin * thin * behind * wears.thin;
+  return pixel(lit, in.p, wears.whose);
 }

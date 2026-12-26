@@ -1,20 +1,19 @@
+import { Gpu } from "@arcadekit/gpu"
 import type { Course } from "../road/courses.ts"
 import { crown, halfWidth, mix, place, smooth } from "../road/road.ts"
-import { constants } from "./gpu.ts"
-import { colorFormat, depthFormat, type Base, type Layer, type Picture } from "./layer.ts"
+import { code, constants, library } from "./code.ts"
+import { world, type World } from "./given.ts"
 import { add, scale, type Vec } from "./mesh.ts"
 import { random } from "./noise.ts"
-import { behind } from "./post.ts"
 import { axle, track } from "./rider/bones.ts"
-import type { Falling, Riders } from "./riders.ts"
-import type { RiderState } from "./scene.ts"
-import airCode from "./shaders/air.wgsl?raw"
-import commonCode from "./shaders/common.wgsl?raw"
-import code from "./shaders/dust.wgsl?raw"
-import sunCode from "./shaders/sun.wgsl?raw"
+import type { Falling, Placed } from "./riders.ts"
+import type { RiderState, SceneState } from "./scene.ts"
+import dustCode from "./shaders/dust.wgsl?raw"
+import { air, scope, sun, surfaces } from "./shared.ts"
+
+type Row<Name extends "puffs" | "grit" | "marks"> = NonNullable<World[Name]>[number]
 
 const most = { puffs: 320, grit: 96, marks: 1024, motes: 110 }
-const floats = 12
 const wheels = [[axle, track], [axle, -track], [-axle, track], [-axle, -track]] as const
 /** How far across the road the board turns in a full slide, in radians. */
 const acrossRoad = 1.33
@@ -55,79 +54,113 @@ interface Puff {
   age?: number
 }
 
-/** What a ride leaves behind: skid marks, smoke from the wheels, dust and grit. Nothing here touches the rules. */
-export async function dust(base: Base, course: Course, color: Vec, riders: Riders): Promise<Layer> {
-  const { kit } = base
-  const { device } = kit
-  const { road, profile } = course
-  const module = kit.shader("dust", commonCode, sunCode, airCode, constants({ DUST: color }), code)
-  const layout = kit.pipelineLayout(base.frame, base.none, base.maps, kit.layout("behind", behind))
-  const instance: GPUVertexBufferLayout = {
-    arrayStride: floats * 4,
-    stepMode: "instance",
-    attributes: [0, 1, 2].map(i => ({ shaderLocation: i, offset: i * 16, format: "float32x4" as const }))
-  }
-  const over = (srcFactor: GPUBlendFactor, dstFactor: GPUBlendFactor): GPUBlendComponent => ({ srcFactor, dstFactor })
-  const wane = over("zero", "one-minus-src-alpha")
-  /**
-   * `adds` leaves the picture behind as bright as it was. `flies` is what moves on its own, and not with the road.
-   * Alpha keeps how far the past can be trusted at a pixel. How much of the motion may blur belongs to what is behind,
-   * because by that a rider is told from all else.
-   */
-  const sprite = (vertex: string, fragment: string, adds: boolean, flies: boolean, buffers = [instance]) =>
-    device.createRenderPipelineAsync({
-      label: vertex,
-      layout,
-      vertex: { module, entryPoint: vertex, buffers },
-      fragment: {
-        module,
-        entryPoint: fragment,
-        targets: [
-          { format: colorFormat, blend: { color: over("one", adds ? "one" : "one-minus-src-alpha"), alpha: wane } },
-          {
-            format: colorFormat,
-            blend: { color: over("one", "one-minus-src-alpha"), alpha: wane },
-            writeMask: flies ? GPUColorWrite.ALL & ~GPUColorWrite.BLUE : 0
-          }
-        ]
-      },
-      primitive: { topology: "triangle-strip" },
-      depthStencil: { format: depthFormat, depthWriteEnabled: false, depthCompare: "greater-equal" }
-    })
-  const [puffs, grit, motes, marks] = await Promise.all([
-    sprite("puff", "smoke", false, true),
-    sprite("grit", "glint", true, true),
-    sprite("mote", "glint", true, true, []),
-    sprite("mark", "rubber", false, false)
-  ])
+const square = Gpu.mesh({ position: "vec3f" }, {
+  position: new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]),
+  indices: new Uint16Array([0, 1, 2, 2, 1, 3])
+})
 
-  /** Slots that are filled in turn, so the oldest thing makes room for the newest. */
-  function ring(label: string, size: number) {
-    const data = new Float32Array(size * floats)
-    const buffer = kit.vertices(label, data)
-    let next = 0
-    let used = 0
-    return {
-      buffer,
-      used: () => used,
-      claim: () => {
-        const slot = next
-        next = (next + 1) % size
-        used = Math.max(used, slot + 1)
-        return slot
-      },
-      put(slot: number, ...values: readonly number[]) {
-        data.set(values, slot * floats)
-        kit.write(buffer, data.subarray(slot * floats, (slot + 1) * floats), slot * floats * 4)
-      },
-      empty() {
-        next = used = 0
-        kit.write(buffer, data.fill(0))
-      }
+/** Smoke, grit, specks in the air and rubber, in the order in which they are laid over the picture. */
+function sprites(color: Vec) {
+  const file = library(`${constants({ DUST: color, MARK_WIDTH: markWidth })}${dustCode}`, scope, sun, surfaces, air)
+  return [
+    Gpu.thing({
+      each: world.marks,
+      shape: square,
+      sides: "both",
+      blend: "over",
+      moves: 0.1,
+      carry: { q: "vec2f", dark: "f32" },
+      corner: ({ each, mesh, carry }) => code(
+        `let m = mark(mesh.position.xy, each.from, each.until, each.travel, MARK_WIDTH);
+        carry.q = vec2f(m.along, mesh.position.y); carry.dark = m.dark; return m.p;`,
+        { each, mesh, carry }, [file]
+      ),
+      // It lies on the road, so it counts as a little nearer than it is.
+      color: ({ at, uv, away, carry }) => code(
+        `if (carry.dark < .004 || away * .996 > view.away(uv)) { return vec4f(0.); }
+        return rubber(at, carry.q, carry.dark);`,
+        { at, uv, away, carry, view: world.camera }, [file]
+      )
+    }),
+    Gpu.thing({
+      each: world.puffs,
+      shape: square,
+      sides: "both",
+      blend: "over",
+      moves: "anywhere",
+      carry: { q: "vec2f", look: "vec4f", sun: "vec4f", light: "vec3f" },
+      corner: ({ each, mesh, carry }) => code(
+        `let one = puff(mesh.position.xy, each.at, each.born, each.speed, each.life, each.sizes, each.kind, each.opacity);
+        carry.q = mesh.position.xy; carry.look = one.look; carry.sun = one.sun; carry.light = one.light; return one.p;`,
+        { each, mesh, carry }, [file]
+      ),
+      color: ({ uv, away, carry }) => code(
+        "at_pixel = uv * view.size; return smoke(carry.q, away, view.away(uv), carry.look, carry.sun, carry.light);",
+        { uv, away, carry, view: world.camera }, [file]
+      )
+    }),
+    Gpu.thing({
+      each: world.grit,
+      shape: square,
+      sides: "both",
+      blend: "over",
+      moves: "anywhere",
+      carry: { q: "vec2f", light: "vec4f" },
+      corner: ({ each, mesh, carry }) => code(
+        `let one = grit(mesh.position.xy, each.at, each.born, each.speed, each.life, each.radius, each.bright);
+        carry.q = mesh.position.xy; carry.light = one.light; return one.p;`,
+        { each, mesh, carry }, [file]
+      ),
+      color: ({ uv, away, carry }) =>
+        code("return glint(carry.q, view.away(uv) - away, carry.light);", { uv, away, carry, view: world.camera }, [file])
+    }),
+    Gpu.thing({
+      each: world.motes,
+      shape: square,
+      sides: "both",
+      blend: "over",
+      moves: "anywhere",
+      carry: { q: "vec2f", light: "vec4f" },
+      corner: ({ each, mesh, carry }) => code(
+        "let one = mote(mesh.position.xy, each.number); carry.q = mesh.position.xy; carry.light = one.light; return one.p;",
+        { each, mesh, carry }, [file]
+      ),
+      color: ({ uv, away, carry }) =>
+        code("return glint(carry.q, view.away(uv) - away, carry.light);", { uv, away, carry, view: world.camera }, [file])
+    })
+  ]
+}
+
+/** Places that are filled in turn, so the oldest thing makes room for the newest. */
+function ring<Row>(size: number) {
+  const held = new Map<number, Row>()
+  let list: readonly Row[] | undefined
+  let next = 0
+  return {
+    /** The same list as long as nothing in it changes. */
+    list: () => (list ??= [...held.values()]),
+    claim: () => {
+      const slot = next
+      next = (next + 1) % size
+      return slot
+    },
+    put(slot: number, row: Row) {
+      held.set(slot, row)
+      list = undefined
+    },
+    empty() {
+      held.clear()
+      list = undefined
+      next = 0
     }
   }
-  const rings = { puffs: ring("puffs", most.puffs), grit: ring("grit", most.grit), marks: ring("marks", most.marks) }
-  let ends = { puffs: 0, grit: 0 }
+}
+const motes = Array.from({ length: most.motes }, (_, number) => ({ number }))
+
+/** What a ride leaves behind: skid marks, smoke from the wheels, dust and grit. Nothing here touches the rules. */
+export function dust(course: Course, color: Vec) {
+  const { road, profile } = course
+  const rings = { puffs: ring<Row<"puffs">>(most.puffs), grit: ring<Row<"grit">>(most.grit), marks: ring<Row<"marks">>(most.marks) }
   let clock = 0
   let next = random(11)
   const either = (size: number) => (next() * 2 - 1) * size
@@ -139,8 +172,7 @@ export async function dust(base: Base, course: Course, color: Vec, riders: Rider
 
   function puff({ at, speed, life, sizes, opacity, earth = false, age = 0 }: Puff) {
     const kind = (earth ? 1 : 0) + next() * 0.999
-    rings.puffs.put(rings.puffs.claim(), ...at, clock - age, ...speed, life, ...sizes, kind, opacity)
-    ends.puffs = Math.max(ends.puffs, clock + life)
+    rings.puffs.put(rings.puffs.claim(), { at, born: clock - age, speed, life, sizes, kind, opacity })
   }
 
   function leave(memory: Memory, rider: RiderState, fallen: Falling | null, dt: number) {
@@ -173,7 +205,13 @@ export async function dust(base: Base, course: Course, color: Vec, riders: Rider
         memory.traces[i] = null
         return
       }
-      rings.marks.put(memory.slots[i]!, ...trace.at, trace.strength, ...at, strength, trace.travel, markWidth, 0, 0)
+      rings.marks.put(memory.slots[i]!, {
+        at: scale(add(trace.at, at), 0.5),
+        size: long / 2 + markWidth,
+        from: [...trace.at, trace.strength],
+        until: [...at, strength],
+        travel: trace.travel
+      })
       if (strength === 0) memory.traces[i] = null
       else if (long > markLength) {
         memory.traces[i] = { at, strength, travel: trace.travel + long }
@@ -211,8 +249,7 @@ export async function dust(base: Base, course: Course, color: Vec, riders: Rider
       const speed = thrown(between(0.45, 0.95), 0.8, between(0.3, 1.7))
       const life = between(0.12, 0.35)
       const [radius, bright] = [between(0.0012, 0.0028), between(1.5, 4)]
-      rings.grit.put(rings.grit.claim(), ...at, clock - age, ...speed, life, radius, 0, 0, bright)
-      ends.grit = Math.max(ends.grit, clock + life)
+      rings.grit.put(rings.grit.claim(), { at, born: clock - age, speed, life, radius, bright })
       if (next() > 0.3) continue
       const sizes = [0.02, between(0.12, 0.24)] as const
       puff({ at, speed: scale(ahead, v * 0.35), life: between(0.3, 0.6), sizes, opacity: 0.22, age })
@@ -241,31 +278,23 @@ export async function dust(base: Base, course: Course, color: Vec, riders: Rider
     memory.fell = !riding
   }
 
+  /** What is still in the air. */
+  const alive = <One extends { readonly born: number; readonly life: number }>(list: readonly One[]) =>
+    list.filter(one => clock < one.born + one.life)
+
   return {
-    prepare({ state, time, dt, cut }: Picture) {
+    clear: sprites(color),
+    /** The present picture's, `time` seconds after the page opened. */
+    rows(state: SceneState, fallen: Placed["fallen"], time: number, dt: number, cut: boolean): Pick<World, "puffs" | "grit" | "marks" | "motes"> {
       clock = time
       if (cut) {
         for (const one of Object.values(rings)) one.empty()
-        ends = { puffs: 0, grit: 0 }
         Object.assign(memories, { player: fresh(), rival: fresh() })
         next = random(11)
       }
-      if (dt <= 0) return
-      const { player, rival } = riders.now().fallen
-      leave(memories.player, state.player, player, dt)
-      if (state.rival) leave(memories.rival, state.rival, rival, dt)
-    },
-    clear(pass) {
-      const draw = (pipeline: GPURenderPipeline, count: number, buffer?: GPUBuffer) => {
-        if (!count) return
-        pass.setPipeline(pipeline)
-        if (buffer) pass.setVertexBuffer(0, buffer)
-        pass.draw(4, count)
-      }
-      draw(marks, rings.marks.used(), rings.marks.buffer)
-      draw(puffs, ends.puffs > clock ? rings.puffs.used() : 0, rings.puffs.buffer)
-      draw(grit, ends.grit > clock ? rings.grit.used() : 0, rings.grit.buffer)
-      draw(motes, most.motes)
+      leave(memories.player, state.player, fallen.player, dt)
+      if (state.rival) leave(memories.rival, state.rival, fallen.rival, dt)
+      return { puffs: alive(rings.puffs.list()), grit: alive(rings.grit.list()), marks: rings.marks.list(), motes }
     }
   }
 }

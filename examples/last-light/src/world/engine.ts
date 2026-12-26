@@ -1,317 +1,201 @@
-import { place, smooth } from "../road/road.ts"
+import { Gpu } from "@arcadekit/gpu"
 import type { Course } from "../road/courses.ts"
+import { ground as survey } from "../road/ground.ts"
+import { place, smooth } from "../road/road.ts"
+import { bake } from "./bake.ts"
 import { blueNoise } from "./bluenoise.ts"
-import { chase, type Chase } from "./camera.ts"
-import { frameData } from "./frame.ts"
-import type { Toolkit } from "./gpu.ts"
-import { base, depthFormat, type Layer, type Picture, type SunMap } from "./layer.ts"
-import { materials } from "./materials.ts"
-import { projection, sight, sunlight, type Mat4 } from "./math.ts"
-import { add, dot, scale, type Vec } from "./mesh.ts"
-import { post } from "./post.ts"
+import { chase } from "./camera.ts"
+import { cars } from "./cars.ts"
+import { world, type World } from "./given.ts"
+import { dust } from "./dust.ts"
+import { grass } from "./grass.ts"
+import { blocks, land } from "./land.ts"
+import { loose } from "./loose.ts"
+import { markers } from "./markers.ts"
+import { projection, type Lens } from "./math.ts"
+import { add, scale, type Vec } from "./mesh.ts"
+import { film } from "./post.ts"
+import { beside } from "./rider/beside.ts"
 import type { SceneState } from "./scene.ts"
-import { landscape } from "./landscape.ts"
-import { skies } from "./sky.ts"
-import { themes } from "./themes.ts"
-import skyCode from "./shaders/sky.wgsl?raw"
+import { riders } from "./riders.ts"
+import { roadside } from "./roadside.ts"
+import { sea } from "./sea.ts"
+import { lightOf } from "./sky.ts"
+import { moving, standing } from "./solid.ts"
+import { themes, type Site } from "./themes.ts"
+import { verge } from "./verge.ts"
+import { strung, wires } from "./wires.ts"
 
-type Moving = Exclude<SunMap, "still">
-/** Metres each sun map covers, across the light, up along it, and in depth. */
-const reach: Record<Moving, Vec> = { body: [6, 3.4, 40], near: [44, 24, 160], wide: [170, 90, 420] }
-const texels = { body: 2048, near: 2048, wide: 2048, still: 4096 }
+/** Metres from the middle of each sun map to its rim. */
+const reach = { body: 3, near: 22, wide: 85 }
+/** Seconds that the shutter is open. */
 const shutter = 1 / 96
 
-function halton(index: number, radix: number) {
-  let [f, r, i] = [1, 0, index]
-  while (i > 0) {
-    f /= radix
-    r += f * (i % radix)
-    i = Math.floor(i / radix)
-  }
-  return r
+export interface Moment {
+  readonly state: SceneState
+  /** Seconds since the page opened. */
+  readonly time: number
+  /** How many times as wide as high the picture is. */
+  readonly aspect: number
 }
 
-/** Everything that draws one course on one device. Another course, or a lost device, means a new engine. */
-export async function engine(
-  kit: Toolkit,
-  course: Course,
-  format: GPUTextureFormat,
-  progress: (share: number) => void,
-  hidden: readonly string[] = []
-) {
-  const { device } = kit
-  const shared = base(kit)
-  const { evening } = course
+/**
+ * Everything that draws one course: a picture of `@arcadekit/gpu`, and what it is shown with at each moment. `hidden`
+ * leaves parts out while working on others.
+ */
+export async function engine(course: Course, progress: (share: number) => void, hidden: readonly string[] = []) {
+  const { road, evening } = course
   const theme = themes[course.id]
-  progress(0.05)
-
-  const dither = device.createTexture({ label: "dither", size: [64, 64], format: "r8unorm", usage: 4 | 2 })
-  kit.queue.writeTexture({ texture: dither }, blueNoise() as Uint8Array<ArrayBuffer>, { bytesPerRow: 64 }, [64, 64])
-  const clamped = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" })
-  const tiled = device.createSampler({
-    addressModeU: "repeat",
-    addressModeV: "repeat",
-    magFilter: "linear",
-    minFilter: "linear",
-    mipmapFilter: "linear",
-    maxAnisotropy: 8
-  })
-  const stuff = await materials(kit, theme.paints)
+  const ground = survey(course)
+  const site: Site = { course, ground, verge: verge(course, theme.roadside) }
+  const growth = theme.plants(site)
+  const rocks = theme.rocks?.(site) ?? []
+  const near = beside(site, growth, rocks)
+  const people = await riders(site, near)
+  progress(0.1)
+  const { surfaces, sky } = await bake(evening, theme.paints)
   progress(0.3)
 
-  const frame = frameData()
-  frame.set("sun_light", ...evening.sunlight, evening.shafts)
-  frame.set("zenith", ...evening.zenith, evening.shelter)
-  frame.set("horizon", ...evening.horizon, evening.haze)
-  frame.set("glow", ...evening.glow, evening.hazeDepth)
-  frame.set("ground", ...evening.ground, evening.hazeLevel)
-  frame.set("sun", ...evening.sun, 0)
+  const shown = (name: string) => !hidden.includes(name)
+  const built = roadside(site)
+  const things = standing([...(shown("plants") ? growth : []), ...(shown("roadside") ? built.crowds : [])])
+  const hung = shown("roadside") ? strung(built.wires) : []
+  const posts = markers(site)
+  const props = loose(course)
+  const water = shown("sea") && theme.sea ? sea(ground, theme.sea) : undefined
+  const turf = shown("grass") && theme.grass ? grass(course, ground, theme.grass) : undefined
+  const motors = cars(course)
+  const traces = dust(course, theme.dust)
+  const bodies = shown("riders") ? [people.thing] : []
+  const lands = shown("land") ? land(course, theme) : []
+  const picture = Gpu.picture({
+    given: world,
+    sees: {
+      camera: [...bodies, ...motors.solid, ...things.camera, moving.camera, ...(turf?.camera ?? []), ...lands, ...(water ? [water.camera] : [])],
+      clear: [wires, ...motors.clear, ...(shown("dust") ? traces.clear : [])],
+      body: bodies,
+      near: [...bodies, ...motors.solid, ...things.near, moving.shade, ...(turf ? [turf.shade] : []), ...lands],
+      wide: [...bodies, ...motors.solid, ...things.wide, moving.shade, ...lands],
+      still: [...things.still, ...lands]
+    },
+    show: film
+  })
 
-  /** The picture and each sun map see the world through a buffer of their own. */
-  const views = ["picture", "body", "near", "wide", "still"] as const
-  const buffers = Object.fromEntries(
-    views.map(name => [name, kit.uniform(`frame ${name}`, frame.data.byteLength)])
-  ) as Record<(typeof views)[number], GPUBuffer>
+  const [l0, l1, l2, l3, l4, l5, l6, l7, l8] = Array.from({ length: 9 }, (_, i) => four(sky.light, i * 4))
+  const still = {
+    evening: lightOf(evening),
+    light: { l0: l0!, l1: l1!, l2: l2!, l3: l3!, l4: l4!, l5: l5!, l6: l6!, l7: l7!, l8: l8! },
+    dither: { four: new Uint32Array(blueNoise().buffer) },
+    clouds: { texel: sky.clouds },
+    surroundings: { texel: sky.surroundings },
+    surfaces: surfaces.map(({ color, relief }, layer) => ({ at: [layer * 4, 0, 0] as const, reach: 1, color, relief })),
+    still: { sun: evening.sun, ...bounds(course) },
+    ...blocks(course, ground, theme, rocks),
+    ...things.fixed,
+    ...people.still,
+    wires: hung,
+    shore: water?.shore ?? { root: new Float32Array(1) },
+    models: motors.models,
+    ...(turf?.still ?? { meadow: { place: new Float32Array(4) }, meadow_line: { line: new Float32Array(4) } })
+  } satisfies Partial<World>
+  const camera = chase({ height: ground.height, near })
 
-  // Light that never changes.
-  kit.write(buffers.picture, frame.data)
-  const above = await skies(kit, evening, buffers.picture)
-
-  const groups = Object.fromEntries(
-    views.map(name => [
-      name,
-      kit.group(`frame ${name}`, shared.frame, [
-        buffers[name],
-        above.skyLight,
-        clamped,
-        tiled,
-        above.skyMap,
-        stuff.color.createView({ dimension: "2d-array" }),
-        stuff.relief.createView({ dimension: "2d-array" }),
-        dither
-      ])
-    ])
-  ) as Record<(typeof views)[number], GPUBindGroup>
-
-  // ---- the sun's depth maps
-  const depthMap = (label: string, size: number, layers = 1) =>
-    device.createTexture({
-      label,
-      size: [size, size, layers],
-      format: depthFormat,
-      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
-    })
-  const bodyMap = depthMap("sun body", texels.body)
-  const worldMaps = depthMap("sun world", texels.near, 2)
-  const stillMap = depthMap("sun still", texels.still)
-  const mapViews: Record<SunMap, GPUTextureView> = {
-    body: bodyMap.createView(),
-    near: worldMaps.createView({ dimension: "2d", baseArrayLayer: 0, arrayLayerCount: 1 }),
-    wide: worldMaps.createView({ dimension: "2d", baseArrayLayer: 1, arrayLayerCount: 1 }),
-    still: stillMap.createView()
-  }
-  const maps = kit.group("sun", shared.maps, [
-    device.createSampler({ compare: "less-equal", magFilter: "linear", minFilter: "linear" }),
-    mapViews.body,
-    worldMaps.createView({ dimension: "2d-array" }),
-    mapViews.still
-  ])
-
-  progress(0.35)
-  const world = await landscape(shared, course, theme, share => progress(0.35 + 0.5 * share), hidden)
-  const layers: readonly Layer[] = world.layers
-  const cloudy = kit.layout("sky", ["texture", "sampler"])
-  const sky = await shared.scene({ label: "sky", code: skyCode, own: cloudy, depth: { write: false } })
-  const clouds = kit.group("sky", cloudy, [above.cloudMap, above.endless])
-  const finish = await post(shared, format)
-  const camera: Chase = chase(world.surroundings)
-  progress(0.92)
-
-  // The land, the trees and everything else that stands still throws its shade once, over the whole course.
-  const box = bounds(course)
-  const stillMatrix = sunlight(evening.sun, box.center, box.size, texels.still)
-  frame.matrix("sun_still", stillMatrix)
-  {
-    frame.matrix("clip", stillMatrix)
-    kit.write(buffers.still, frame.data)
-    const encoder = device.createCommandEncoder({ label: "still shade" })
-    cast(encoder, "still")
-    device.queue.submit([encoder.finish()])
-  }
-
-  let last: { readonly steady: Mat4; readonly time: number; readonly ride: string } | undefined
+  let last: { readonly lens: Lens; readonly clip: Float32Array; readonly time: number; readonly ride: string } | undefined
   let count = 0
   let clock = 0
-  let wide: Mat4 | undefined
 
-  function cast(encoder: GPUCommandEncoder, map: SunMap) {
-    const pass = encoder.beginRenderPass({
-      label: `sun ${map}`,
-      colorAttachments: [],
-      depthStencilAttachment: { view: mapViews[map], depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: "store" }
-    })
-    pass.setBindGroup(0, groups[map])
-    pass.setBindGroup(1, shared.nothing)
-    for (const layer of layers) layer.cast?.(pass, map)
-    pass.end()
-  }
-
-  /** `width` and `height` are the pixels shown, and `share` how many of them along each side are drawn. */
-  function draw(context: GPUCanvasContext, state: SceneState, time: number, width: number, height: number, share: number) {
+  function draw({ state, time, aspect }: Moment): World {
     const wait = last?.ride === state.ride && time >= last.time ? time - last.time : Infinity
     const cut = wait > 0.5
     // A picture that comes late must not hand cloth and smoke one huge step.
     const real = wait === Infinity ? 1 / 60 : Math.min(0.1, Math.max(1e-4, wait))
     const dt = real * state.pace
     clock += dt
-    const { road } = course
-    const targets = finish.resize(width, height, share)
-
-    world.riders.update(state, dt, cut)
-    const riders = world.riders.now()
-    const lens = camera.follow(course, state, riders.fallen.player, dt, cut, width / height)
-    const jitter = [
-      ((halton((count % 16) + 1, 2) - 0.5) * 2) / targets.width,
-      ((halton((count % 16) + 1, 3) - 0.5) * 2) / targets.height
-    ] as const
-    const steady = projection(lens)
+    people.update(state, dt, cut)
+    const { bars, center, fallen } = people.now()
+    const lens = camera.follow(course, state, fallen.player, dt, cut, aspect)
+    const clip = projection(lens)
     const player = place(road, state.player.s, state.player.u)
-    const fallen = riders.fallen.player
-    const { forward, right, up, spread, eye } = lens
-
-    frame.matrix("clip", projection(lens, jitter))
-    frame.matrix("steady", steady)
-    frame.matrix("before", cut ? steady : last!.steady)
-    frame.set("eye", ...eye, clock)
-    frame.set("right", ...scale(right, spread[0]), (2 * spread[0]) / targets.width)
-    frame.set("up", ...scale(up, spread[1]), cut ? -1 : dt)
-    frame.set("forward", ...forward, cut ? 0 : Math.min(4, (shutter * state.pace) / Math.max(dt, 1e-4)))
-    frame.set("size", targets.width, targets.height, 1 / targets.width, 1 / targets.height)
-    frame.set("sun", ...evening.sun, count % 64)
     const gust = 0.5 + 0.5 * Math.sin(clock * 0.61) * Math.sin(clock * 1.13 + 1)
-    frame.set("wind", ...evening.wind, gust)
-
     const way = (s: number): Vec => {
       const p = road.at(s)
       return [Math.sin(p.heading), -p.grade, -Math.cos(p.heading)]
     }
-    frame.set("player", ...player, state.player.v)
-    frame.set("player_way", ...way(state.player.s), state.player.slide * state.player.side)
-    const other = state.rival
-    frame.set("rival", ...(other ? place(road, other.s, other.u) : ([0, -1e4, 0] as const)), other?.v ?? 0)
-    frame.set("rival_way", ...way(other?.s ?? 0), other ? other.slide * other.side : 0)
-    if (fallen) {
-      const [x, y, z] = fallen.at
-      const land = (dx: number, dz: number) => world.surroundings.height(x + dx, z + dz)
-      const here = land(0, 0)
-      frame.set("down", x, Math.max(here + 0.04, y - 0.4), z, smooth(0, 0.3, state.player.fallen ?? 0))
-      frame.set("down_land", land(1, 0) - here, land(-1, 0) - here, land(0, 1) - here, land(0, -1) - here)
-    } else frame.set("down", 0, 0, 0, 0)
-    frame.fill("bars", riders.bars)
-    const cars = new Float32Array(32)
-    state.cars.slice(0, 4).forEach((car, i) => {
-      const heading = scale(way(car.s), car.direction)
-      cars.set([...place(road, car.s, car.u), 1, ...heading, car.v], i * 8)
-    })
-    frame.fill("cars", cars)
-
-    // The maps sit a little ahead of the rider, where the camera looks.
-    const ahead = (metres: number): Vec => {
+    const { rival } = state
+    const [x, y, z] = center
+    const here = ground.height(x, z)
+    // What gives way so that one sees him lie there does so soon after the fall.
+    const down = [x, Math.max(here + 0.04, y - 0.4), z, smooth(0, 0.3, state.player.fallen ?? 0)] as const
+    const traffic = state.cars.slice(0, 4)
+    // The maps sit a little ahead of the rider, where the camera looks. They move in steps, so that what stands still is
+    // drawn into them once in a while only.
+    const ahead = (metres: number, up: number, step: number): Vec => {
       const p = road.at(state.player.s + metres)
-      return [p.x, p.y, p.z]
+      return add([p.x, p.y, p.z], [0, up, 0]).map(n => Math.round(n / step) * step) as unknown as Vec
     }
-    const centers = { body: riders.center, near: add(ahead(9), [0, 2, 0]), wide: add(ahead(52), [0, 8, 0]) }
-    // Far shade hardly changes from one picture to the next, so its map, the most work of the three, serves for two.
-    const due = cut || count % 2 === 0
-    const renewed: readonly Moving[] = due ? ["wide", "near", "body"] : ["near", "body"]
-    if (due || !wide) wide = sunlight(evening.sun, centers.wide, reach.wide, texels.wide)
-    const matrices = {
-      body: sunlight(evening.sun, centers.body, reach.body, texels.body),
-      near: sunlight(evening.sun, centers.near, reach.near, texels.near),
-      wide
+    const sees = { eye: lens.eye, target: add(lens.eye, lens.forward), up: lens.up, near: 0.1, far: 30000 }
+    const look = { ...sees, projection: { kind: "perspective", fov: 2 * Math.atan(lens.spread[1]) } } as const
+    const given: World = {
+      ...still,
+      ...people.rows(lens.eye),
+      ...things.rows(lens.eye),
+      ...motors.rows(shown("cars") ? state.cars : [], dt, cut),
+      ...traces.rows(state, fallen, clock, dt, cut),
+      sea: water?.rows(lens.eye) ?? [],
+      loose: moving.rows([
+        ...(shown("markers") ? posts(bars, dt, cut, state.player.s) : []),
+        ...(shown("loose") ? props(state, dt, cut) : [])
+      ]),
+      camera: look,
+      clear: look,
+      body: { sun: evening.sun, around: center, reach: reach.body },
+      near: { sun: evening.sun, around: ahead(9, 2, 2), reach: reach.near },
+      wide: { sun: evening.sun, around: ahead(52, 8, 8), reach: reach.wide },
+      frame: {
+        eye: lens.eye,
+        clock,
+        dt: cut ? -1 : dt,
+        open: cut ? 0 : Math.min(4, (shutter * state.pace) / Math.max(dt, 1e-4)),
+        count: count % 64,
+        spread: lens.spread,
+        right: lens.right,
+        up: lens.up,
+        was: cut ? clip : last!.clip,
+        wind: [...evening.wind, gust],
+        player: [...player, state.player.v],
+        player_way: [...way(state.player.s), state.player.slide * state.player.side],
+        rival: rival ? [...place(road, rival.s, rival.u), rival.v] : [0, -1e4, 0, 0],
+        rival_way: rival ? [...way(rival.s), rival.slide * rival.side] : [0, 0, 0, 0],
+        down,
+        down_land: ([[1, 0], [-1, 0], [0, 1], [0, -1]] as const).map(([dx, dz]) => ground.height(x + dx, z + dz) - here) as unknown as Four,
+        meadow: turf?.stretch(state.player.s) ?? [0, 0]
+      },
+      bars: { from: halves(bars, 0), to: halves(bars, 4) },
+      lain: turf?.pressed(bars, [fallen.player, fallen.rival]) ?? nowhere,
+      traffic: {
+        at: Float32Array.from(traffic.flatMap(car => [...place(road, car.s, car.u), 1])),
+        way: Float32Array.from(traffic.flatMap(car => [...scale(way(car.s), car.direction), car.v]))
+      }
     }
-    frame.matrix("sun_body", matrices.body)
-    frame.matrix("sun_near", matrices.near)
-    frame.matrix("sun_wide", matrices.wide)
-
-    const picture: Picture = {
-      state,
-      time: clock,
-      dt,
-      cut,
-      lens,
-      player,
-      sees: sight(lens),
-      casts: (map, x, y, z, radius) => map === "still" || touches(matrices[map], reach[map], [x, y, z], radius)
-    }
-    for (const layer of layers) layer.prepare?.(picture)
-
-    kit.write(buffers.picture, frame.data)
-    for (const map of renewed) {
-      frame.matrix("clip", matrices[map])
-      kit.write(buffers[map], frame.data)
-    }
-
-    const encoder = device.createCommandEncoder({ label: "picture" })
-    const work = encoder.beginComputePass({ label: "bodies" })
-    for (const layer of layers) {
-      work.setBindGroup(0, groups.picture)
-      layer.compute?.(work)
-    }
-    work.end()
-    for (const map of renewed) cast(encoder, map)
-
-    const pass = encoder.beginRenderPass({
-      label: "world",
-      colorAttachments: [
-        { view: targets.color, clearValue: [0, 0, 0, 1], loadOp: "clear", storeOp: "store" },
-        { view: targets.motion, clearValue: [0, 0, 0, 0], loadOp: "clear", storeOp: "store" }
-      ],
-      depthStencilAttachment: { view: targets.depth, depthClearValue: 0, depthLoadOp: "clear", depthStoreOp: "store" }
-    })
-    pass.setBindGroup(0, groups.picture)
-    pass.setBindGroup(1, shared.nothing)
-    pass.setBindGroup(2, maps)
-    for (const layer of layers) layer.solid?.(pass)
-    pass.setBindGroup(1, clouds)
-    pass.setPipeline(sky)
-    pass.draw(3)
-    pass.end()
-    finish.air(encoder, groups.picture, maps)
-
-    // Smoke fades out where it meets the world, so this pass can read the depth it is tested against.
-    const clear = encoder.beginRenderPass({
-      label: "clear",
-      colorAttachments: [
-        { view: targets.color, loadOp: "load", storeOp: "store" },
-        { view: targets.motion, loadOp: "load", storeOp: "store" }
-      ],
-      depthStencilAttachment: { view: targets.depth, depthReadOnly: true }
-    })
-    clear.setBindGroup(0, groups.picture)
-    clear.setBindGroup(1, shared.nothing)
-    clear.setBindGroup(2, maps)
-    clear.setBindGroup(3, targets.behind)
-    for (const layer of layers) layer.clear?.(clear)
-    clear.end()
-
-    finish.finish(encoder, groups.picture, maps, context.getCurrentTexture().createView())
-    device.queue.submit([encoder.finish()])
-    last = { steady, time, ride: state.ride }
+    last = { lens, clip, time, ride: state.ride }
     count++
+    return given
   }
-
-  // Compile and draw once before anybody looks.
-  await device.queue.onSubmittedWorkDone()
-  progress(1)
-  /** The bodies that have fallen, as the last picture showed them. */
-  const fallen = () => world.riders.now().fallen
-  return { draw, course, fallen }
+  progress(0.9)
+  return { picture, draw, course, fallen: () => people.now().fallen }
 }
 export type Engine = Awaited<ReturnType<typeof engine>>
 
-/** A box that holds the road and enough land around it to throw shade on it. */
-function bounds({ road, evening }: Course) {
+/** Where nobody lies. */
+const nowhere = { head: new Float32Array(4), hips: new Float32Array(4), feet: new Float32Array(4) }
+type Four = readonly [number, number, number, number]
+const four = (all: Float32Array, at: number): Four => [all[at]!, all[at + 1]!, all[at + 2]!, all[at + 3]!]
+/** Four of every eight numbers of the bars, from the one at `first` on. */
+const halves = (bars: Float32Array, first: number) =>
+  Float32Array.from({ length: bars.length / 2 }, (_, i) => bars[Math.floor(i / 4) * 8 + first + (i % 4)]!)
+
+/** A place and a reach that hold the road and enough land around it to throw shade on it. */
+function bounds({ road }: Course) {
   const low = [Infinity, Infinity, Infinity]
   const high = [-Infinity, -Infinity, -Infinity]
   for (let s = 0; s < road.length; s += 5) {
@@ -321,18 +205,8 @@ function bounds({ road, evening }: Course) {
       high[i] = Math.max(high[i]!, n)
     })
   }
-  const center = low.map((n, i) => (n + high[i]!) / 2) as unknown as Vec
-  const across = Math.hypot(high[0]! - low[0]!, high[2]! - low[2]!) + 240
-  // The higher the sun, the more of the box's floor lies across its light.
-  return { center, size: [across, high[1]! - low[1]! + across * (evening.sun[1] + 0.01) + 80, across + 600] as Vec }
+  return {
+    around: low.map((n, i) => (n + high[i]!) / 2) as unknown as Vec,
+    reach: Math.hypot(high[0]! - low[0]!, high[2]! - low[2]!) / 2 + 120
+  }
 }
-
-function touches(matrix: Mat4, size: Vec, p: Vec, radius: number) {
-  const at = (row: number) => dot([matrix[row]!, matrix[row + 4]!, matrix[row + 8]!], p) + matrix[row + 12]!
-  return (
-    Math.abs(at(0)) < 1 + (2 * radius) / size[0] &&
-    Math.abs(at(1)) < 1 + (2 * radius) / size[1] &&
-    Math.abs(at(2) - 0.5) < 0.5 + radius / size[2]
-  )
-}
-

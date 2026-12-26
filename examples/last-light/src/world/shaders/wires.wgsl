@@ -1,34 +1,23 @@
-struct Point {
-  @builtin(position) at: vec4f,
-  @location(0) p: vec3f,
-  @location(1) along: vec3f,
-  @location(2) across: f32,
-  @location(3) cover: f32,
-  @location(4) flat: vec4f
-}
-const SEGMENTS = 24.;
-
-@vertex fn vs(@builtin(vertex_index) i: u32, @location(0) start: vec4f, @location(1) end: vec4f) -> Point {
-  let t = f32(i / 2u) / SEGMENTS; let edge = f32(i & 1u) * 2. - 1.;
-  let span = end.xyz - start.xyz; let hang = end.w * 4. * t * (1. - t);
+// Wires that hang between two hooks.
+struct Hung { p: vec3f, along: vec3f, cover: f32 }
+fn hung(start: vec3f, end: vec3f, radius: f32, sag: f32, t: f32, edge: f32) -> Hung {
+  let span = end - start; let hang = sag * 4. * t * (1. - t);
   // The whole span swings a little, as heavy things do.
-  let swing = sin(frame.eye.w * 1.4 + start.x) * .05 * (.5 + frame.wind.w) * hang;
-  let p = start.xyz + span * t + vec3f(frame.wind.x * swing, -hang, frame.wind.y * swing);
-  let along = normalize(span + vec3f(0., -end.w * 4. * (1. - 2. * t), 0.));
-  let ray = frame.eye.xyz - p; let away = length(ray);
+  let swing = sin(frame.clock * 1.4 + start.x) * .05 * (.5 + frame.wind.w) * hang;
+  let p = start + span * t + vec3f(frame.wind.x * swing, -hang, frame.wind.y * swing);
+  let along = normalize(span + vec3f(0., -sag * 4. * (1. - 2. * t), 0.));
+  let ray = frame.eye - p; let away = length(ray);
   let side = normalize(cross(along, ray));
   // Never thinner than a pixel and a bit. What is drawn too wide lets more light through.
-  let half = max(start.w, .7 * frame.right.w * away);
-  let w = vec4f(p + side * edge * half, 1.);
-  return Point(frame.clip * w, w.xyz, along, edge, start.w / half, frame.steady * w);
+  let half = max(radius, .7 * dot_wide() * away);
+  return Hung(p + side * edge * half, along, radius / half);
 }
-@fragment fn fs(in: Point) -> Pixel {
-  let eye = normalize(frame.eye.xyz - in.p);
-  let side = normalize(cross(in.along, eye));
-  let n = normalize(eye * sqrt(max(1. - in.across * in.across, .04)) + side * in.across);
+fn wire(p: vec3f, way: vec3f, across: f32, share: f32) -> vec4f {
+  let along = normalize(way); let eye = normalize(frame.eye - p);
+  let side = normalize(cross(along, eye));
+  let n = normalize(eye * sqrt(max(1. - across * across, .04)) + side * across);
   var s = surface(vec3f(.045), n, .5);
-  let lit = pixel(light(s, 1., eye), in.p, in.flat, in.flat, 1.);
   // A single hair of shade is hard to see at dusk, so it keeps a little more than its share.
-  let cover = pow(in.cover, .7) * (1. - ramp(.45, 1., abs(in.across)) * (1. - in.cover * in.cover));
-  return Pixel(vec4f(lit.color.rgb * cover, cover), vec4f(0.));
+  let cover = pow(share, .7) * (1. - ramp(.45, 1., abs(across)) * (1. - share * share));
+  return vec4f(haze(light(s, 1., eye).color, p), cover);
 }

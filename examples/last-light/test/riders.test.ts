@@ -3,26 +3,18 @@ import { Effect } from "effect"
 import { sceneOf } from "../src/ride/moment.ts"
 import { courses } from "../src/road/courses.ts"
 import { ground } from "../src/road/ground.ts"
-import type { Base } from "../src/world/layer.ts"
 import { sub, type Vec } from "../src/world/mesh.ts"
 import file from "../src/world/rider/rider.bin?url&inline"
 import { riders } from "../src/world/riders.ts"
 import type { CarState, RiderState } from "../src/world/scene.ts"
-import { themes } from "../src/world/themes.ts"
-import { verge } from "../src/world/verge.ts"
 import { at, here, met, sharpest, type RideStory } from "./rides.ts"
 
-// Both bodies as the game moves them, on a graphics card that does nothing.
+// Both bodies as the game moves them.
 
 const course = courses.coast
 const land = ground(course)
 const data = await (await fetch(file)).arrayBuffer()
 vi.stubGlobal("fetch", async () => new Response(data))
-
-const device = { createComputePipelineAsync: async () => ({}) }
-const kit = new Proxy({}, { get: (_, name) => (name === "device" ? device : () => ({})) })
-const base = { kit, scene: async () => ({}), shade: async () => ({}) } as unknown as Base
-const site = { course, ground: land, verge: verge(course, themes.coast.roadside) }
 
 const skater = (s: number, u: number, v: number): RiderState => ({
   s, u, v, vu: 0, steer: 0, tuck: 0, slide: 0, side: 1, carve: 0, strain: 0, sway: 0,
@@ -37,7 +29,7 @@ const far = (a: Vec, b: Vec) => Math.hypot(...sub(a, b))
 
 /** Pictures of one ride, 60 in a second unless one takes longer. */
 async function open() {
-  const both = await riders(base, site, () => [])
+  const both = await riders({ course, ground: land }, () => [])
   return (player: RiderState, rival: RiderState | null, late = false, cars: readonly CarState[] = [], ride = "one") => {
     both.update({ course, ride, player, rival, cars, props: [], works: null, pace: 1 }, late ? 0.1 : 1 / 60, late)
     return both.now().fallen

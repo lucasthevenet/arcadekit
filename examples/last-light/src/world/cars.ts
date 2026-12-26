@@ -1,3 +1,4 @@
+import { Gpu } from "@arcadekit/gpu"
 import type { Course } from "../road/courses.ts"
 import { clamp, crown, place } from "../road/road.ts"
 import { garage, parked } from "./car/garage.ts"
@@ -6,84 +7,129 @@ import { pickup } from "./car/pickup.ts"
 import { pack } from "./car/shape.ts"
 import { van } from "./car/van.ts"
 import { wagon } from "./car/wagon.ts"
-import type { Base, Layer, Picture } from "./layer.ts"
+import { code, library } from "./code.ts"
+import { world } from "./given.ts"
 import { pull, spring } from "./math.ts"
-import { add, cross, layout, scale, sub, unit, type Vec } from "./mesh.ts"
+import { add, cross, scale, sub, unit, type Vec } from "./mesh.ts"
 import { noise } from "./noise.ts"
 import type { CarState } from "./scene.ts"
-import code from "./shaders/car.wgsl?raw"
+import carCode from "./shaders/car.wgsl?raw"
 import haloCode from "./shaders/carhalo.wgsl?raw"
-import { beforeLayout, copyLayout, moving, type Copy, type SolidPipelines } from "./solid.ts"
+import shapeCode from "./shaders/carshape.wgsl?raw"
+import { common, scope, sun, surfaces } from "./shared.ts"
+import { corners, rowOf, shapeOf, type Copy } from "./solid.ts"
 
 const most = 4
-const lampFloats = 12
-type Placed = Copy & { readonly id: number }
+
+const woody = wagon()
+const models: Record<(typeof garage)[number]["model"], Model> = {
+  woody,
+  wagon: { ...woody, shapes: woody.shapes.filter(({ style }) => style !== "wood") },
+  pickup: pickup(),
+  van: van()
+}
+const names = Object.keys(models) as (keyof typeof models)[]
+/** What car.wgsl reads of each model, one after the other, and at which line each begins. */
+const sheets = names.map(name => {
+  const { shapes, axles, tone, wipers } = models[name]
+  return [...tone, shapes.length, ...axles.flatMap(({ z, y, opening }) => [z, y, opening, 0]), ...wipers, ...pack(shapes)]
+})
+const starts = names.map((_, i) => sheets.slice(0, i).reduce((sum, sheet) => sum + sheet.length / 4, 0))
+
+/** The panes of all models in one mesh, since what one sees through has to be. A car leaves out those that are not its own. */
+const panes = (() => {
+  const all = names.map(name => shapeOf(models[name].glass))
+  const joined = (key: "position" | "facing" | "paint" | "traits" | "uv") => all.flatMap(shape => [...shape[key]])
+  let first = 0
+  return Gpu.mesh({ position: "vec3f", facing: "vec2u", paint: "u32", traits: "u32", uv: "u32", model: "u32" }, {
+    position: Float32Array.from(joined("position")),
+    facing: Uint32Array.from(joined("facing")),
+    paint: Uint32Array.from(joined("paint")),
+    traits: Uint32Array.from(joined("traits")),
+    uv: Uint32Array.from(joined("uv")),
+    model: Uint32Array.from(all.flatMap(({ uv }, i) => Array.from(uv, () => starts[i]!))),
+    indices: Uint32Array.from(all.flatMap(({ indices, uv }) => {
+      const from = first
+      first += uv.length
+      return Array.from(indices, i => i + from)
+    }))
+  })
+})()
+const square = Gpu.mesh({ position: "vec3f" }, {
+  position: Float32Array.of(-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0),
+  indices: Uint16Array.of(0, 1, 2, 2, 1, 3)
+})
+
+const shape = library(shapeCode, scope)
+const file = library(carCode, scope, corners, shape, sun, surfaces)
+const halo = library(haloCode, scope, common)
+const carry = { n: "vec3f", paint: "vec3f", traits: "vec4f", uv: "vec2f" } as const
+const corner = `let axes = Axes(each.x, each.y, each.z); let facing = vec3f(unpack2x16snorm(mesh.facing.x), unpack2x16snorm(mesh.facing.y).x);
+  let root = unpack4x8unorm(mesh.paint).rgb; carry.n = facing; carry.paint = root * root;
+  carry.traits = unpack4x8unorm(mesh.traits); carry.uv = unpack2x16unorm(mesh.uv); normal = normalize(along(axes, facing));`
+const point = `at_pixel = uv * size; model = each.model; let axes = Axes(each.x, each.y, each.z);
+  let in = Point(at, carry.n, mesh.position, dot(normal, along(axes, carry.n)) > 0., carry.paint, carry.traits, carry.uv,
+    each.tint, axes, each.road);`
+
+/** Bodies and wheels. */
+const coach = Gpu.thing({
+  each: world.cars,
+  shape: "shape",
+  sides: "both",
+  carry,
+  moves: 0.1,
+  corner: ({ each, mesh, normal, carry }) =>
+    code(`${corner} return each.at + along(axes, mesh.position);`, { each, mesh, normal, carry }, [corners]),
+  holes: ({ each, mesh, carry }) => code(
+    "model = each.model; return cut(mesh.position, carry.uv, u32(carry.traits.w * 255. + .5));", { each, mesh, carry }, [shape]
+  ),
+  color: ({ each, mesh, at, normal, uv, carry }) =>
+    code(`${point} return car(in);`, { each, mesh, at, normal, uv, carry, size: world.camera.size }, [file])
+})
+const glass = Gpu.thing({
+  each: world.glass,
+  shape: panes,
+  blend: "over",
+  carry,
+  moves: 0.1,
+  corner: ({ each, mesh, normal, carry }) => code(
+    `if (mesh.model != each.model) { return each.at; } ${corner} return each.at + along(axes, mesh.position);`,
+    { each, mesh, normal, carry }, [corners]
+  ),
+  color: ({ each, mesh, at, normal, uv, away, carry }) => code(
+    `if (away > view.away(uv)) { return vec4f(0.); } ${point} return pane(in);`,
+    { each, mesh, at, normal, uv, away, carry, size: world.camera.size, view: world.camera },
+    [file]
+  )
+})
+const halos = Gpu.thing({
+  each: world.lamps,
+  shape: square,
+  sides: "both",
+  blend: "add",
+  carry: { corner: "vec2f", color: "vec3f" },
+  // One far away is drawn larger than it is.
+  moves: "anywhere",
+  corner: ({ each, mesh, carry }) => code(
+    `let glow = halo(each.at, each.size, each.way, each.color, mesh.position.xy);
+    carry.corner = mesh.position.xy; carry.color = glow.color; return glow.p;`,
+    { each, mesh, carry },
+    [halo]
+  ),
+  color: ({ uv, away, carry }) => code(
+    "if (away > view.away(uv)) { return vec4f(0.); } return bloom(carry.corner, carry.color);",
+    { uv, away, carry, view: world.camera },
+    [halo]
+  )
+})
 
 /** Cars that come up the road or roll down it. */
-export async function cars(base: Base, course: Course, solid: SolidPipelines): Promise<Layer> {
-  const { kit } = base
-  const { road } = course
-  const own = kit.layout("car", ["read"])
-  const buffers = [layout, copyLayout, beforeLayout]
-  const [body, pane, shade, halo] = await Promise.all([
-    base.scene({ label: "car", code, own, buffers, cull: "none" }),
-    base.scene({
-      label: "car panes",
-      code,
-      own,
-      buffers,
-      fragment: "pane",
-      blend: {
-        color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" },
-        alpha: { srcFactor: "zero", dstFactor: "one" }
-      }
-    }),
-    base.shade({ label: "car", code, own, buffers: buffers.slice(0, 2), fragment: "cut" }),
-    base.scene({
-      label: "car lamps",
-      code: haloCode,
-      own,
-      topology: "triangle-strip",
-      cull: "none",
-      blend: { color: { srcFactor: "one", dstFactor: "one" }, alpha: { srcFactor: "zero", dstFactor: "one" } }
-    })
-  ])
-  const painted: SolidPipelines = { still: solid.still, moving: body, shade }
-  const glazed: SolidPipelines = { still: solid.still, moving: pane, shade }
-
-  const woody = wagon()
-  const models: Record<(typeof garage)[number]["model"], Model> = {
-    woody,
-    wagon: { ...woody, shapes: woody.shapes.filter(({ style }) => style !== "wood") },
-    pickup: pickup(),
-    van: van()
-  }
-  const kinds = Object.entries(models).map(([name, model]) => {
-    const { shapes, axles, tone, wipers } = model
-    const head = [...tone, shapes.length, ...axles.flatMap(({ z, y, opening }) => [z, y, opening, 0]), ...wipers]
-    const detail = kit.storage(name, new Float32Array([...head, ...pack(shapes)]))
-    return {
-      name,
-      model,
-      group: kit.group(name, own, [detail]),
-      body: moving(base, painted, `${name} body`, model.body, most, 3),
-      glass: moving(base, glazed, `${name} glass`, model.glass, most, 3),
-      wheels: moving(base, painted, `${name} wheels`, model.wheel, most * 4, 0.5)
-    }
-  })
-
-  const lamps = new Float32Array(most * 6 * lampFloats)
-  const lampBuffer = kit.storage("car lamps", lamps)
-  const lampGroup = kit.group("car lamps", own, [lampBuffer])
-  let lampCount = 0
+export function cars({ road }: Course) {
   let sprung = new Map<number, ReturnType<typeof rest>>()
 
-  function prepare(picture: Picture) {
-    const { state, dt, cut } = picture
-    const shown = state.cars.slice(0, most)
+  function rows(states: readonly CarState[], dt: number, cut: boolean) {
     const next: typeof sprung = new Map()
-    lampCount = 0
-    const placed = shown.map(car => {
+    const placed = states.slice(0, most).map(car => {
       const { model: name, color } = parked(car.paint)
       const model = models[name]
       const known = cut ? undefined : sprung.get(car.id)
@@ -92,60 +138,39 @@ export async function cars(base: Base, course: Course, solid: SolidPipelines): P
       const pose = stand(road, model, car, springs, dt, known === undefined)
       const braking = clamp(car.brake / 5, 0, 1)
       const [x, y, z] = pose.axes
-      const world = ([a, b, c]: Vec): Vec => add(pose.at, add(add(scale(x, a), scale(y, b)), scale(z, c)))
       const turn = ([a, b, c]: Vec): Vec => add(add(scale(x, a), scale(y, b)), scale(z, c))
-      const shine = (at: Vec, way: Vec, size: number, color: Vec) => {
-        for (const side of [-1, 1]) {
-          const data = [...world([at[0] * side, at[1], at[2]]), size, ...turn([way[0] * side, way[1], way[2]]), 0, ...color, 0]
-          lamps.set(data, lampCount++ * lampFloats)
-        }
+      const shine = (name: string, at: Vec, way: Vec, size: number, color: Vec) =>
+        [-1, 1].map(side => ({
+          id: `${car.id} ${name} ${side}`,
+          at: add(pose.at, turn([at[0] * side, at[1], at[2]])),
+          size,
+          way: turn([way[0] * side, way[1], way[2]]),
+          color
+        }))
+      const own = { model: starts[names.indexOf(name)]!, road: pose.at[1] }
+      const shell = { ...rowOf({ at: pose.at, x, y, z, tint: color, lamp: braking }), ...own, id: `${car.id}` }
+      return {
+        shell,
+        solid: [
+          { ...shell, shape: shapeOf(model.body) },
+          ...pose.wheels.map((wheel, i) => ({ ...rowOf(wheel), ...own, id: `${car.id} ${i}`, shape: shapeOf(model.wheel) }))
+        ],
+        lamps: [
+          ...model.lamps.flatMap(({ at, way }, i) => shine(`head ${i}`, at, way, 0.5, [2.3, 1.5, 0.75])),
+          ...(braking > 0.02
+            ? model.tails.flatMap((at, i) => shine(`tail ${i}`, at, [0, 0, 1], 0.36, scale([1.7, 0.09, 0.03], braking)))
+            : [])
+        ]
       }
-      for (const { at, way } of model.lamps) shine(at, way, 0.5, [2.3, 1.5, 0.75])
-      if (braking > 0.02) for (const at of model.tails) shine(at, [0, 0, 1], 0.36, scale([1.7, 0.09, 0.03], braking))
-      const shell: Placed = { id: car.id, at: pose.at, x, y, z, tint: color, lamp: braking }
-      return { name, shell, wheels: pose.wheels.map((wheel, i): Placed => ({ ...wheel, id: car.id * 4 + i })) }
     })
     sprung = next
-    if (lampCount) kit.write(lampBuffer, lamps)
-    for (const { name, body, glass, wheels } of kinds) {
-      const mine = placed.filter(car => car.name === name)
-      body.place(picture, mine.map(car => car.shell))
-      glass.place(picture, mine.map(car => car.shell))
-      wheels.place(picture, mine.flatMap(car => car.wheels))
+    return {
+      cars: placed.flatMap(car => car.solid),
+      glass: placed.map(car => car.shell),
+      lamps: placed.flatMap(car => car.lamps)
     }
   }
-
-  return {
-    prepare,
-    cast: (pass, map) => {
-      for (const { group, body, wheels } of kinds) {
-        pass.setBindGroup(1, group)
-        body.layer.cast!(pass, map)
-        wheels.layer.cast!(pass, map)
-      }
-      pass.setBindGroup(1, base.nothing)
-    },
-    solid: pass => {
-      for (const { group, body, wheels } of kinds) {
-        pass.setBindGroup(1, group)
-        body.layer.solid!(pass)
-        wheels.layer.solid!(pass)
-      }
-      pass.setBindGroup(1, base.nothing)
-    },
-    clear: pass => {
-      for (const { group, glass } of kinds) {
-        pass.setBindGroup(1, group)
-        glass.layer.solid!(pass)
-      }
-      if (lampCount) {
-        pass.setPipeline(halo)
-        pass.setBindGroup(1, lampGroup)
-        pass.draw(4, lampCount)
-      }
-      pass.setBindGroup(1, base.nothing)
-    }
-  }
+  return { solid: [coach], clear: [glass, halos], models: { line: Float32Array.from(sheets.flat()) }, rows }
 }
 
 const rest = () => ({ pitch: spring(), roll: spring(), lift: spring() })

@@ -1,27 +1,40 @@
 import { expect, it } from "@effect/vitest"
-import { random } from "../src/world/noise.ts"
-import { join, patches, upright } from "../src/world/solid.ts"
+import { builder, type Mesh, type Surface } from "../src/world/mesh.ts"
+import { standing, upright, type Crowd } from "../src/world/solid.ts"
 
-const luck = random(5)
-const copies = Array.from({ length: 400 }, () => upright([luck() * 240, 0, luck() * 240]))
-const { list } = patches(copies, 1, 24)
+const surface: Surface = { color: [1, 1, 1] }
+function block(size: number): Mesh {
+  const mesh = builder()
+  mesh.box([0, 0, 0], [size, size, size], surface)
+  return mesh.build()
+}
+// Each level is larger than the one before, so the mesh of a row tells which one it is.
+const detail = [{ mesh: block(1), until: 20 }, { mesh: block(2), until: 60 }, { mesh: block(3), until: 100 }]
+const crowd = (leafy: boolean): Crowd => ({ label: "blocks", copies: [upright([0, 0, 0])], detail, leafy })
 
-function joined(shown: readonly (typeof list)[number][]) {
-  const run: number[] = []
-  for (const { first, count } of shown) join(run, first, count)
-  return run
+/** The levels that show at some distance, each with where it starts and ends. */
+function shown(leafy: boolean) {
+  const { rows } = standing([crowd(leafy)])
+  return (away: number) => {
+    const { plain = [], leaves = [] } = rows([away, 0, 0])
+    return [...plain, ...leaves].flatMap(({ shape, from, until }) =>
+      shape ? [{ level: Math.max(...shape.position) * 2, from, until }] : [])
+  }
 }
 
-it("patches that follow each other are one draw", () => {
-  expect(joined(list)).toEqual([0, copies.length])
+it("a solid thing has the one model that is made for its distance, and none far away", () => {
+  const at = shown(false)
+  const levels = [5, 19, 25, 59, 65, 99, 105].map(away => at(away).map(({ level }) => level))
+  expect(levels).toEqual([[1], [1], [2], [2], [3], [3], []])
 })
 
-it("joined draws show each copy of the patches once, and none of a patch that was left out", () => {
-  for (let i = 0; i < 50; i++) {
-    const shown = list.filter(() => luck() < 0.6)
-    const run = joined(shown)
-    const drawn = run.flatMap((first, k) => (k % 2 ? [] : Array.from({ length: run[k + 1]! }, (_, n) => first + n)))
-    expect(drawn).toEqual(shown.flatMap(({ first, count }) => Array.from({ length: count }, (_, n) => first + n)))
-    expect(run.length / 2).toBe(shown.filter(patch => !shown.includes(list[list.indexOf(patch) - 1]!)).length)
+it("a plant keeps the next model ready before it melts into it, and never goes missing on the way", () => {
+  const at = shown(true)
+  for (let away = 0; away < 100; away += 0.5) {
+    const now = at(away)
+    expect(now.some(({ from, until }) => away >= from && away <= until), `${away} m`).toBe(true)
   }
+  expect(at(20).map(({ level }) => level).sort()).toEqual([1, 2])
+  expect(at(40).map(({ level }) => level)).toEqual([2])
+  expect(at(130)).toEqual([])
 })

@@ -12,15 +12,13 @@ import {
   warning
 } from "./furniture.ts"
 import type { Builder } from "./lettering.ts"
-import type { Base, Layer } from "./layer.ts"
 import { add, builder, Kind, scale, sub, unit, type Mesh, type Surface, type Vec } from "./mesh.ts"
 import { random } from "./noise.ts"
-import { standing, upright, type Copy, type SolidPipelines } from "./solid.ts"
-import { stack } from "./stack.ts"
+import { upright, type Copy, type Crowd } from "./solid.ts"
 import type { Site } from "./themes.ts"
 import { fenceStep, type Sign } from "./verge.ts"
 import { downwind } from "./wild.ts"
-import { wires, type Wire } from "./wires.ts"
+import type { Wire } from "./wires.ts"
 
 /** The section of a guard rail: how far it stands towards the road, and how high above its middle. */
 const wave = [
@@ -51,7 +49,7 @@ const meshOf = (sign: Sign): Mesh => {
 }
 
 /** What people put beside the road: poles and their wires, rails, signs and fences. */
-export async function roadside(base: Base, { course, ground, verge }: Site, solid: SolidPipelines): Promise<Layer> {
+export function roadside({ course, ground, verge }: Site): { readonly crowds: readonly Crowd[]; readonly wires: readonly Wire[] } {
   const { road, start, finish } = course
   const { rails, signs, poles, fences } = verge
   const hung: Wire[] = []
@@ -158,15 +156,15 @@ export async function roadside(base: Base, { course, ground, verge }: Site, soli
     }
   })
 
-  return stack([
-    ...[false, true].map(drum => {
-      const copies = masts.filter((_, i) => (i % 4 === 2) === drum)
-      return standing(base, solid, `pole ${drum}`, [{ mesh: pole(drum), until: 600 }], copies, { radius: 11 })
-    }),
-    ...[...blocks].map(([key, { at, mesh }]) => {
-      const detail = [{ mesh: mesh.build(), until: 500 }]
-      return standing(base, solid, `roadside ${key}`, detail, [upright(at)], { radius: block * 0.62 + 8 })
-    }),
-    await wires(base, hung)
-  ])
+  const poleOf = (drum: boolean): Crowd => ({
+    label: `pole ${drum}`,
+    detail: [{ mesh: pole(drum), until: 600 }],
+    copies: masts.filter((_, i) => (i % 4 === 2) === drum)
+  })
+  const crowds = [...blocks].map(([key, { at, mesh }]): Crowd => ({
+    label: `roadside ${key}`,
+    detail: [{ mesh: mesh.build(), until: 500 }],
+    copies: [upright(at)]
+  }))
+  return { crowds: [poleOf(false), poleOf(true), ...crowds], wires: hung }
 }

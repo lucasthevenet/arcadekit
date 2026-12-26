@@ -138,19 +138,19 @@ export function plants(site: Site): readonly Crowd[] {
   const tree = (spot: Spot) => stand(spot, lean + (spot.luck() - 0.5) * 0.7, 0.75 + 0.5 * spot.luck(), 0.05)
   const bush = (spot: Spot) => stand(spot, spot.luck() * 6.28, 0.6 + 0.8 * spot.luck(), 0.08)
   return [
-    ...crowds("tree", crowns, [...trees, ...groves], { reach: { radius: 7 }, leafy: true }, tree),
-    ...crowds("brush", bushes, brush, { reach: { radius: 2.4, bin: 16 }, leafy: true }, bush),
-    ...crowds("scrub", far, slopes, { reach: { radius: 2.4, bin: 32 }, leafy: true }, bush),
-    ...crowds("deadwood", branches, fallen, { reach: { radius: 2.6 } }, spot =>
+    ...crowds("tree", crowns, [...trees, ...groves], tree, true),
+    ...crowds("brush", bushes, brush, bush, true),
+    ...crowds("scrub", far, slopes, bush, true),
+    ...crowds("deadwood", branches, fallen, spot =>
       stand(spot, spot.luck() * 6.28, 0.6 + 0.7 * spot.luck(), 0.03)
     ),
-    ...crowds("stone", [1, 2, 3, 4].map(seed => rock(seed, 10)), stones, { reach: { radius: 1.6 } }, spot => {
+    ...crowds("stone", [1, 2, 3, 4].map(seed => rock(seed, 10)), stones, spot => {
       const out = beside(spot)
       const grown = (0.12 + 0.75 * spot.luck() ** 4) * (1 + 0.09 * Math.max(0, out - 1.35))
       const size = Math.min(1.5, 0.1 + 0.28 * out, grown)
       return weathered(stand(spot, spot.luck() * 6.28, size, size * 0.22))
     }),
-    ...crowds("slab", [5, 6, 7, 8].map(seed => rock(seed, 22)), slabs, { reach: { radius: 3 } }, spot => {
+    ...crowds("slab", [5, 6, 7, 8].map(seed => rock(seed, 22)), slabs, spot => {
       const size = Math.min(0.28 * beside(spot), 0.5 + 1.5 * spot.luck() ** 2)
       return weathered(stand(spot, spot.luck() * 6.28, size, size * 0.38))
     })

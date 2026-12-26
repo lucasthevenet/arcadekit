@@ -1,4 +1,3 @@
-import type { Toolkit } from "./gpu.ts"
 
 export type Vec = readonly [number, number, number]
 
@@ -7,16 +6,6 @@ export type Vec = readonly [number, number, number]
  * as unorm16x2. Every solid in the world shares this format, so one shader draws them all.
  */
 export const stride = 32
-export const layout: GPUVertexBufferLayout = {
-  arrayStride: stride,
-  attributes: [
-    { shaderLocation: 0, offset: 0, format: "float32x3" },
-    { shaderLocation: 1, offset: 12, format: "snorm16x4" },
-    { shaderLocation: 2, offset: 20, format: "unorm8x4" },
-    { shaderLocation: 3, offset: 24, format: "unorm8x4" },
-    { shaderLocation: 4, offset: 28, format: "unorm16x2" }
-  ]
-}
 
 /** How the solid shader treats a surface. The number, below 8, is stored in the vertex and read back in solid.wgsl. */
 export const Kind = { plain: 0, paint: 1, glass: 2, lamp: 3, leaf: 4, metal: 5, rock: 6, bark: 7 } as const
@@ -193,12 +182,3 @@ export function builder() {
     build: (): Mesh => ({ vertices: new Uint8Array(bytes.slice(0, count * stride)), indices: new Uint32Array(indices) })
   }
 }
-
-export function upload(kit: Toolkit, label: string, mesh: Mesh) {
-  return {
-    vertices: kit.vertices(label, mesh.vertices),
-    indices: kit.indices(label, mesh.indices),
-    count: mesh.indices.length
-  }
-}
-export type Uploaded = ReturnType<typeof upload>

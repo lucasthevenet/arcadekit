@@ -1,5 +1,5 @@
 // The clouds of one evening, painted once at load and seen from the road: a ray through a layer of vapour for every
-// point of a map of the sky, and from every step of it a look towards the sun. Follows common.wgsl and the numbers of
+// point of a map of the sky, and from every step of it a look towards the sun. Follows heaven.wgsl and the numbers of
 // the evening.
 @group(1) @binding(0) var grains: texture_3d<f32>; // r: billows, g: crumbs that eat at their edges
 @group(1) @binding(1) var endless: sampler;
@@ -30,7 +30,7 @@ fn vapour(p: vec3f, way: vec3f, far: f32, fine: bool) -> f32 {
   let weather = grain(vec3f(q / (SIZE * 7.), SEED)); let vigour = grain(vec3f(q / (SIZE * 3.1), SEED + .37)).r;
   var cover = mix(AWAY, TOWARD, ramp(-1.2, 1.2, dot(p.xz, sun) / (SIZE * 5.))) + (weather.r - .5) * 1.1;
   // The sun has burnt a hole where it stands.
-  cover -= .55 * exp(-dot(way - frame.sun.xyz, way - frame.sun.xyz) * 90.);
+  cover -= .55 * exp(-dot(way - frame.sun, way - frame.sun) * 90.);
   if (cover <= 0.) { return 0.; }
   let top = mix(.25, 1., ramp(.3, .75, vigour + (cover - .5) * .4));
   let body = cover * ramp(0., .12, high) * ramp(top, top * .35, high);
@@ -53,7 +53,7 @@ fn thrown(toward: f32, forward: f32) -> f32 {
 @fragment fn paint(in: Corner) -> @location(0) vec4f {
   let lift = 1. - in.uv.y; let height = lift * lift * .5 * PI; let turn = (in.uv.x - .5) * 2. * PI;
   let way = vec3f(sin(turn) * cos(height), sin(height), -cos(turn) * cos(height));
-  let sun = frame.sun.xyz; let toward = dot(way, sun); let light = pale(frame.sun_light.rgb, .85);
+  let sun = frame.sun; let toward = dot(way, sun); let light = pale(frame.sun_light.rgb, .85);
   let shade = pale(frame.zenith.rgb, .7) * 1.25; let below = frame.ground.rgb * .5 + frame.horizon.rgb * .2;
 
   // Light finds its way through a cloud on many paths. Three terms stand for them, each dimmer, wider and deeper.

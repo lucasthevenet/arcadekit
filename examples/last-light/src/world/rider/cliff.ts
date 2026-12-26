@@ -23,13 +23,13 @@ export function cliff({ course: { road }, ground }: Site, shapes: readonly Shape
   const columns = Math.ceil(road.length / grain) + 2
   const sides = [-1, 1].map(() => new Float32Array(columns * rows).fill(open)) as [Float32Array, Float32Array]
   let nearest = open
-  for (const { vertices, indices } of shapes) {
-    const data = new Float32Array(vertices.buffer, vertices.byteOffset, vertices.byteLength / 4)
-    const points = new Float32Array((data.length / 8) * 3)
-    for (let v = 0, k = 0; v < data.length; v += 8, k += 3) {
-      const { s, u } = ground.near(data[v]!, data[v + 2]!)
+  for (const { at, shape: { position, indices } } of shapes.flat()) {
+    const points = new Float32Array(position.length)
+    for (let k = 0; k < position.length; k += 3) {
+      const [x, y, z] = [at[0] + position[k]!, at[1] + position[k + 1]!, at[2] + position[k + 2]!]
+      const { s, u } = ground.near(x, z)
       points[k] = s / grain
-      points[k + 1] = (data[v + 1]! - road.at(s).y - low) / grain
+      points[k + 1] = (y - road.at(s).y - low) / grain
       points[k + 2] = u
     }
     for (let i = 0; i < indices.length; i += 3) {

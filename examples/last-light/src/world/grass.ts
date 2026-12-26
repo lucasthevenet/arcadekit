@@ -1,12 +1,17 @@
+import { Gpu } from "@arcadekit/gpu"
 import type { Course } from "../road/courses.ts"
 import type { Ground } from "../road/ground.ts"
 import { halfWidth } from "../road/road.ts"
-import { constants } from "./gpu.ts"
-import type { Base, Layer, Picture } from "./layer.ts"
+import { code, constants, library } from "./code.ts"
+import { world } from "./given.ts"
 import type { Vec } from "./mesh.ts"
-import type { Falling, Riders } from "./riders.ts"
-import drawing from "./shaders/plants.wgsl?raw"
-import sowing from "./shaders/tufts.wgsl?raw"
+import type { Falling } from "./riders.ts"
+import { heaven, maps, noise, scope, sight, sun } from "./shared.ts"
+import bladesCode from "./shaders/blades.wgsl?raw"
+import meadowCode from "./shaders/meadow.wgsl?raw"
+import plantsCode from "./shaders/plants.wgsl?raw"
+import tuftCode from "./shaders/tuft.wgsl?raw"
+import tuftsCode from "./shaders/tufts.wgsl?raw"
 
 /** A place where grass may grow. */
 export interface Turf {
@@ -53,8 +58,6 @@ const columnAt = (k: number) => 0.26 * k + 0.02 * k * k
 /** The stretch of road around the rider that is asked for tufts. */
 const [behind, ahead] = [22, 134]
 
-/** Numbers in `View` of tufts.wgsl before the places where bodies have been. */
-const viewFloats = 24
 /** How many places a body leaves behind it at most, as in tufts.wgsl, and how far it moves from one to the next. */
 const places = 48
 const stride = 0.35
@@ -63,19 +66,23 @@ const floats = 12
 /** Where the bars of a rider hold them: the first number of the skull, the pelvis, and the ends of both shins. */
 const ends = [[16], [0], [6 * 8 + 4, 11 * 8 + 4]]
 
-/** What a tuft is drawn with, by how far away it stands. Blades and segments repeat numbers in plants.wgsl. */
-const levels = [
-  { vertex: "near", blades: 16, segments: 4, most: 4000 },
-  { vertex: "middle", blades: 8, segments: 2, most: 14000 },
-  { vertex: "far", blades: 4, segments: 1, most: 20000 },
-  { vertex: "shade", blades: 5, segments: 2, most: 12000 }
-] as const
+/**
+ * What a tuft is drawn with, by how far away it stands, and for how many metres of road there are numbers. `thin` is the
+ * least width of a blade in pixels. Fewer blades are left between two distances, before the next level takes over.
+ */
+const levels = {
+  near: { level: 0, metres: 48, blades: 16, segments: 4, thin: 0.7, fewest: 8, start: 7, end: 13 },
+  middle: { level: 1, metres: 92, blades: 8, segments: 2, thin: 0.85, fewest: 4, start: 22, end: 40 },
+  far: { level: 2, metres: behind + ahead, blades: 4, segments: 1, thin: 1, fewest: 2, start: 90, end: 130 },
+  shade: { level: 3, metres: 72, blades: 5, segments: 2, thin: 0, fewest: 5, start: 50, end: 60 }
+} as const
 
-/** Two triangles for each segment of a blade, and a single one for its tip. */
-function bladeIndices(blades: number, segments: number) {
+/** Two triangles for each segment of a blade, and a single one for its tip. blades.wgsl finds out where they are. */
+function tuft(blades: number, segments: number) {
+  const each = segments * 2 + 1
   const indices: number[] = []
   for (let b = 0; b < blades; b++) {
-    const first = b * (segments * 2 + 1)
+    const first = b * each
     for (let i = 0; i < segments - 1; i++) {
       const a = first + i * 2
       indices.push(a, a + 1, a + 2, a + 2, a + 1, a + 3)
@@ -83,12 +90,18 @@ function bladeIndices(blades: number, segments: number) {
     const last = first + (segments - 1) * 2
     indices.push(last, last + 1, last + 2)
   }
-  return new Uint32Array(indices)
+  return Gpu.mesh({ position: "vec3f", blade: "u32", corner: "u32" }, {
+    // It is as high as it is said to be, so that a tuft out of sight is left out.
+    position: Float32Array.from({ length: blades * each * 3 }, (_, i) => (i % 3 === 1 ? (Math.floor(i / 3) % each) / (each - 1) : 0)),
+    blade: Uint32Array.from({ length: blades * each }, (_, i) => Math.floor(i / each)),
+    corner: Uint32Array.from({ length: blades * each }, (_, i) => i % each),
+    indices: Uint16Array.from(indices)
+  })
 }
 
 /**
  * Where grass may grow, as a table over the road: the height of the land, how dense and how long the grass is, and how
- * green. A dense meadow follows from it on the device, so not one tuft is stored.
+ * green. A dense meadow follows from it on the graphics card, so not one tuft is stored.
  */
 function meadow({ road }: Course, ground: Ground, grows: Grass["grows"]) {
   const rows = Math.floor(road.length / rowStep) + 1
@@ -117,7 +130,7 @@ function meadow({ road }: Course, ground: Ground, grows: Grass["grows"]) {
       }
     }
   }
-  return { rows, spine, land }
+  return { rows, line: { line: spine }, table: { place: land } }
 }
 
 /** Where a fallen body lies and has come along, written to `data`. The oldest places are forgotten first. */
@@ -145,48 +158,27 @@ export function trail(data: Float32Array) {
   }
 }
 
-/** Grass, sown anew on the device for every picture around the place where the camera is. */
-export async function grass(base: Base, course: Course, ground: Ground, look: Grass, people: Riders): Promise<Layer> {
-  const { kit } = base
-  const { perMetre, straw, foot } = look
-  const { rows, spine, land } = meadow(course, ground, look.grows)
-  const lists = levels.map(({ vertex, most }) => kit.storage(`grass ${vertex}`, most * 32))
-  const orders = kit.buffer("grass orders", 128 | 256, levels.length * 32)
-  const empty = new Uint32Array(levels.length * 8)
-  levels.forEach(({ blades, segments, most }, i) => empty.set([blades * (segments * 6 - 3), 0, 0, 0, 0, most], i * 8))
-  const indices = levels.map(level => kit.indices(`grass ${level.vertex}`, bladeIndices(level.blades, level.segments)))
+const each = {
+  at: "vec3f", size: "f32", twist: "f32", thick: "u32", look: "u32", slope: "u32"
+} as const
+const open = "let tuft = Tuft(each.at, each.size, each.twist, each.thick, each.look, each.slope);"
 
-  const view = new Float32Array(viewFloats + 2 * places * floats)
-  const trails = [0, 1].map(i => {
-    const first = viewFloats + i * places * floats
-    return trail(view.subarray(first, first + places * floats))
-  })
-  const viewBuffer = kit.uniform("grass view", view)
-  const sowLayout = kit.layout("sow", ["uniform", "read", "read", "write", "write", "write", "write", "write"], true)
-  const shape = {
+/** Grass, sown anew for every picture around the place where the camera is. */
+export function grass(course: Course, ground: Ground, look: Grass) {
+  const { perMetre, straw, foot } = look
+  const { rows, line, table } = meadow(course, ground, look.grows)
+  const shape = constants({
     TALL: look.tall,
     BUNCH: look.bunch,
     PULL: look.pull,
     GAPS: look.gaps ?? 0,
-    WIDTH: columnAt(columns - 1)
-  }
-  const sow = await kit.device.createComputePipelineAsync({
-    label: "sow",
-    layout: kit.pipelineLayout(sowLayout),
-    compute: {
-      module: kit.shader("sow", constants(shape), sowing),
-      entryPoint: "sow"
-    }
+    WIDTH: columnAt(columns - 1),
+    ROWS: rows,
+    COLUMNS: columns,
+    STEP: rowStep,
+    HALF_ROAD: halfWidth,
+    EACH: perMetre
   })
-  const sowGroup = kit.group("sow", sowLayout, [
-    viewBuffer,
-    kit.storage("spine", spine),
-    kit.storage("land", land),
-    orders,
-    ...lists
-  ])
-  const own = kit.layout("grass", ["read"])
-  const groups = lists.map((list, i) => kit.group(`grass ${levels[i]!.vertex}`, own, [list]))
   const colors = constants({
     STRAW_DARK: straw[0],
     STRAW_LIGHT: straw[1],
@@ -199,42 +191,81 @@ export async function grass(base: Base, course: Course, ground: Ground, look: Gr
     THROUGH: look.through,
     BOUNCED: look.bounced
   })
-  const options = { label: "grass", code: `${colors}${drawing}`, own, cull: "none" } as const
-  const [shade, ...scenes] = await Promise.all([
-    base.shade(options),
-    ...levels.slice(0, 3).map(({ vertex }) => base.scene({ ...options, vertex }))
-  ])
-  let slices = 0
+  const tuftOf = library(tuftCode)
+  const tufts = library(`${shape}${tuftsCode}`, scope, tuftOf)
+  const blades = library(bladesCode, scope, tuftOf, heaven, sight, noise)
+  const paints = library(colors)
+  const hue = library(plantsCode, scope, paints, blades, maps)
+  const light = library(meadowCode, scope, paints, sun)
 
-  const draw = (pass: GPURenderPassEncoder, pipeline: GPURenderPipeline, i: number) => {
-    pass.setPipeline(pipeline)
-    pass.setBindGroup(1, groups[i]!)
-    pass.setIndexBuffer(indices[i]!, "uint32")
-    pass.drawIndexedIndirect(orders, i * 32)
+  const sow = (name: keyof typeof levels) => {
+    const { level, metres } = levels[name]
+    return Gpu.rows({
+      name: `grass ${name}`,
+      fields: each,
+      many: metres * perMetre * 2,
+      make: ({ index, row }) => code(
+        `var tuft: Tuft; if (!grows(index, ${metres}u, ${level}u, &tuft)) { return false; }
+        row.at = tuft.root; row.size = tuft.tall; row.twist = tuft.turn; row.thick = tuft.thick; row.look = tuft.look;
+        row.slope = tuft.slope; return true;`,
+        { index, row },
+        [tufts]
+      )
+    })
   }
+  const bent = (name: keyof typeof levels, least: string) => {
+    const { blades, segments, fewest, start, end } = levels[name]
+    return `${open} let b = blade(tuft, mesh.blade, mesh.corner, ${segments}u, ${least}, ${blades}., ${fewest}., ${start}., ${end}.);`
+  }
+  const scene = (name: "near" | "middle" | "far") => {
+    const { blades: many, segments, thin } = levels[name]
+    return Gpu.thing({
+      each: sow(name),
+      shape: tuft(many, segments),
+      sides: "both",
+      carry: { n: "vec3f", color: "vec3f", light: "vec2f" },
+      moves: 0.8,
+      corner: ({ each, mesh, carry }) => code(
+        `${bent(name, `frame.spread.x / size.x * distance(each.at, frame.eye) * ${thin}`)}
+        let h = hue(tuft, b); carry.n = b.n; carry.color = h.color; carry.light = h.light; return b.p;`,
+        { each, mesh, carry, frame: scope.frame, size: world.camera.size },
+        [hue]
+      ),
+      color: ({ at, uv, carry }) => code(
+        "at_pixel = uv * size; return meadow(at, carry.n, carry.color, carry.light);",
+        { at, uv, carry, size: world.camera.size },
+        [light]
+      )
+    })
+  }
+  const trails = [0, 1].map(() => new Float32Array(places * floats))
+  const lay = trails.map(trail)
+  /** The same places as the shaders read them: all heads, then all hips, then all feet. */
+  const column = (k: number) =>
+    Float32Array.from({ length: 2 * places * 4 }, (_, i) => trails[Math.floor(i / 4 / places)]![(Math.floor(i / 4) % places) * floats + k * 4 + (i % 4)]!)
+  let lain = { head: column(0), hips: column(1), feet: column(2) }
 
   return {
-    prepare({ state, lens, player }: Picture) {
-      const first = Math.max(0, Math.floor(state.player.s) - behind)
-      slices = Math.max(0, Math.min(Math.floor(course.road.length) - 2, first + behind + ahead) - first)
-      const { eye, right, up, forward, spread } = lens
-      view.set([...eye, first, ...right, spread[0], ...up, spread[1], ...forward, perMetre], 0)
-      view.set([...player, slices, rows, columns, rowStep, halfWidth], 16)
-      const { bars, fallen } = people.now()
-      const fresh = [fallen.player, fallen.rival].map((body, i) => trails[i]!(bars.subarray(i * 128), body))
-      kit.write(viewBuffer, fresh.includes(true) ? view : view.subarray(0, viewFloats))
-      kit.write(orders, empty)
+    camera: [scene("near"), scene("middle"), scene("far")],
+    shade: Gpu.thing({
+      each: sow("shade"),
+      shape: tuft(levels.shade.blades, levels.shade.segments),
+      sides: "both",
+      moves: 0.8,
+      corner: ({ each, mesh }) => code(`${bent("shade", ".011")} return b.p;`, { each, mesh }, [blades]),
+      color: () => Gpu.wgsl`return vec3f(0.);`
+    }),
+    still: { meadow: table, meadow_line: line },
+    /** The stretch of road that has grass, from metre to metre. */
+    stretch(s: number) {
+      const first = Math.max(0, Math.floor(s) - behind)
+      return [first, Math.max(first, Math.min(Math.floor(course.road.length) - 2, first + behind + ahead))] as const
     },
-    compute(pass) {
-      pass.setPipeline(sow)
-      pass.setBindGroup(0, sowGroup)
-      pass.dispatchWorkgroups(Math.ceil((slices * perMetre * 2) / 64))
-    },
-    cast(pass, map) {
-      if (map === "near") draw(pass, shade, 3)
-    },
-    solid(pass) {
-      scenes.forEach((pipeline, i) => draw(pass, pipeline, i))
+    /** Where bodies have pressed it down. */
+    pressed(bars: Float32Array, fallen: readonly [player: Falling | null, rival: Falling | null]) {
+      const fresh = fallen.map((body, i) => lay[i]!(bars.subarray(i * 128), body))
+      if (fresh.includes(true)) lain = { head: column(0), hips: column(1), feet: column(2) }
+      return lain
     }
   }
 }

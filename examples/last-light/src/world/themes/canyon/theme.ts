@@ -1,4 +1,4 @@
-import { constants } from "../../gpu.ts"
+import { constants } from "../../code.ts"
 import type { Theme } from "../../themes.ts"
 import { plants } from "./plants.ts"
 import rock from "./rock.wgsl?raw"

@@ -60,9 +60,8 @@ describe.each(courseIds)("beside the road of the %s", id => {
         if (room(near(p), p) > 0.02) open++
       }
     }
-    for (const { vertices } of rocks) {
-      const data = new Float32Array(vertices.buffer, vertices.byteOffset, vertices.byteLength / 4)
-      look(Array.from({ length: data.length / 184 }, (_, i): Vec => [data[i * 184]!, data[i * 184 + 1]!, data[i * 184 + 2]!]))
+    for (const { at, shape: { position } } of rocks.flat()) {
+      look(Array.from({ length: position.length / 69 }, (_, i): Vec => add(at, [0, 1, 2].map(k => position[i * 69 + k]!) as unknown as Vec)))
     }
     for (const { detail, copies } of growth) {
       const { vertices } = detail[0]!.mesh

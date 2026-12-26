@@ -1,6 +1,10 @@
+import { Gpu } from "@arcadekit/gpu"
 import type { Ground } from "../road/ground.ts"
-import type { Base, Layer } from "./layer.ts"
-import code from "./shaders/sea.wgsl?raw"
+import { code, constants, library } from "./code.ts"
+import { world } from "./given.ts"
+import type { Vec } from "./mesh.ts"
+import { scope, sun, surfaces } from "./shared.ts"
+import seaCode from "./shaders/sea.wgsl?raw"
 
 /** A rock in the water: the middle of its foot and its radius. */
 export interface Footprint {
@@ -18,8 +22,21 @@ export interface Sea {
 // The map of the shore: how many metres each of its points covers, and how far out it counts.
 const cell = 4
 const most = 160
-// These two repeat in sea.wgsl as the shape of the disc.
-const [rings, spokes] = [27, 72]
+/** A disc that reaches past the horizon, in rings that widen outwards. */
+const [rings, spokes] = [24, 72]
+const disc = Gpu.mesh({ position: "vec3f" }, {
+  position: Float32Array.from({ length: (rings + 1) * (spokes + 1) * 3 }, (_, i) => {
+    const [ring, turn] = [Math.floor(i / 3 / (spokes + 1)), ((Math.floor(i / 3) % (spokes + 1)) / spokes) * 2 * Math.PI]
+    const radius = ring ? 12 * Math.exp(ring * 0.33) : 0
+    return [Math.sin(turn) * radius, 0, -Math.cos(turn) * radius][i % 3]!
+  }),
+  indices: Uint16Array.from({ length: rings * spokes * 6 }, (_, i) => {
+    const [ring, spoke] = [Math.floor(i / 6 / spokes), Math.floor(i / 6) % spokes]
+    return ring * (spokes + 1) + spoke + [0, 1, spokes + 1, spokes + 1, 1, spokes + 2][i % 6]!
+  })
+})
+/** Metres that the camera may move before the disc follows. If it always did, the water would seem to move along. */
+const step = 16
 
 /** How many metres lie between each point of the map and the nearest rock or beach. */
 function distances(ground: Ground, { window: { west, north, columns, rows }, rocks }: Sea) {
@@ -82,28 +99,20 @@ function distances(ground: Ground, { window: { west, north, columns, rows }, roc
 }
 
 /** Water from the cliffs to the horizon. */
-export async function sea(base: Base, ground: Ground, look: Sea): Promise<Layer> {
-  const { kit } = base
+export function sea(ground: Ground, look: Sea) {
   const { west, north, columns, rows } = look.window
-  const map = kit.device.createTexture({
-    label: "shore",
-    size: [columns, rows],
-    format: "r8unorm",
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
-  })
-  // The root keeps most of the 256 steps for the water next to the rocks.
-  const texels = Uint8Array.from(distances(ground, look), out => Math.round(Math.sqrt(Math.min(1, out / most)) * 255))
-  kit.queue.writeTexture({ texture: map }, texels, { bytesPerRow: columns }, [columns, rows])
-
-  const own = kit.layout("sea", ["texture", "uniform"])
-  const reach = kit.uniform("sea", new Float32Array([west, north, columns * cell, rows * cell, most, 0, 0, 0]))
-  const group = kit.group("sea", own, [map, reach])
-  const pipeline = await base.scene({ label: "sea", code, own })
+  const shape = { SHORE_FROM: [west, north], SHORE_SIZE: [columns, rows], SHORE_STEP: cell, SHORE_MOST: most }
+  const file = library(`${constants(shape)}${seaCode}`, scope, sun, surfaces)
   return {
-    solid(pass) {
-      pass.setPipeline(pipeline)
-      pass.setBindGroup(1, group)
-      pass.draw(rings * spokes * 6)
+    camera: Gpu.thing({
+      each: world.sea,
+      shape: disc,
+      color: ({ at, uv }) => code("at_pixel = uv * size; return sea(at);", { at, uv, size: world.camera.size }, [file])
+    }),
+    shore: { root: distances(ground, look).map(out => Math.sqrt(Math.min(1, out / most))) },
+    rows: ([x, , z]: Vec) => {
+      const at = [x, z].map(n => Math.round(n / step) * step) as [number, number]
+      return [{ id: at.join(), at: [at[0], 0, at[1]] as const }]
     }
   }
 }

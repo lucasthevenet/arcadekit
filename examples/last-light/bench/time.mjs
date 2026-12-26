@@ -10,14 +10,14 @@ const moment = s => {
 }
 
 await open(moment(places[0]), [Number(width), Number(height)], async page => {
-  console.log(await page.evaluate("window.bench.adapter"), `${width}x${height}`)
+  console.log(await page.evaluate(async () => (await navigator.gpu.requestAdapter()).info.description), `${width}x${height}`)
   const columns = []
   for (const s of places) {
     columns.push(await page.evaluate(([at, long]) => window.bench.time(at, long), [moment(s), Number(seconds)]))
   }
   const names = [...new Set(columns.flatMap(column => Object.keys(column)))]
-  console.log(["metre".padEnd(24), ...places.map(s => String(s).padStart(8))].join(""))
+  console.log(["metre".padEnd(28), ...places.map(s => String(s).padStart(10))].join(""))
   for (const name of names) {
-    console.log([name.padEnd(24), ...columns.map(column => (column[name] ?? 0).toFixed(3).padStart(8))].join(""))
+    console.log([name.padEnd(28), ...columns.map(column => (column[name] ?? 0).toFixed(3).padStart(10))].join(""))
   }
 })

@@ -1,12 +1,12 @@
-import type { Toolkit } from "./gpu.ts"
-import { shrink } from "./shrink.ts"
+import type { Gpu } from "@arcadekit/gpu"
+import { grain as size } from "./given.ts"
+import { pixelsOf, type Toolkit } from "./gpu.ts"
 import code from "./shaders/materials.wgsl?raw"
 
-/** The layers of `materials` and `reliefs`. common.wgsl names the first nine, road, land and sea read the others. */
+/** The surfaces that every course has, in the order of their numbers in common.wgsl. */
 export const layers = [
   "asphalt", "earth", "thatch", "rock", "gravel", "bark", "litter", "cotton", "denim", "streaks", "marks", "waves"
 ] as const
-const size = 1024
 
 /**
  * Surfaces a theme paints itself, by name. Each is the body of a WGSL function of `uv` that returns `stuff(...)`, written
@@ -24,8 +24,8 @@ export function own(paints: Paints = {}) {
 }
 
 /**
- * Paint every surface on the device at load. Nothing is downloaded, and a texture keeps far away what noise worked
- * out in each pixel would turn into flicker. Colours are stored with a square root: square them after reading.
+ * Paint every surface at load. Nothing is downloaded, and a picture keeps far away what noise worked out in each pixel
+ * would turn into flicker. Colours are stored with a square root: square them after reading.
  */
 export async function materials(kit: Toolkit, paints?: Paints) {
   const { device } = kit
@@ -33,20 +33,19 @@ export async function materials(kit: Toolkit, paints?: Paints) {
   const names = [...layers, ...themed.filter(({ layer }) => layer >= layers.length).map(({ name }) => name)]
   const cases = themed.map(({ code, layer }) => `case ${layer}u: {\n${code}\n}\n`)
   const theirs = `fn own(uv: vec2f) -> Stuff { switch layer { ${cases.join("")}default: { return paint(uv); } } }`
-  const target = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING
+  const target = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC
   const make = (label: string) =>
     device.createTexture({
       label,
       size: [size, size, names.length],
       format: "rgba8unorm",
-      mipLevelCount: Math.log2(size) + 1,
       usage: target
     })
   const color = make("materials")
   const relief = make("reliefs")
   const bumps = device.createTexture({ label: "bumps", size: [size, size], format: "rgba16float", usage: target })
-  const nothing = kit.layout("materials", [])
-  const looking = kit.layout("reliefs", ["texture"])
+  const nothing = kit.layout("materials", 0)
+  const looking = kit.layout("reliefs", 1)
   const module = kit.shader("materials", code, theirs)
   type Formats = readonly GPUTextureFormat[]
   const pipeline = (layer: number, layout: GPUBindGroupLayout, entryPoint: string, formats: Formats) =>
@@ -82,8 +81,11 @@ export async function materials(kit: Toolkit, paints?: Paints) {
     draw(carve, seen, [view(relief)])
   })
   device.queue.submit([encoder.finish()])
-  shrink(kit, color)
-  shrink(kit, relief)
   bumps.destroy()
-  return { color, relief }
+  const read = (texture: GPUTexture) => Promise.all(names.map((_, layer) => pixelsOf(kit, texture, layer)))
+  const [colors, reliefs] = await Promise.all([read(color), read(relief)])
+  return names.map((name, layer) => ({ name, color: bitmap(colors[layer]!), relief: bitmap(reliefs[layer]!) }))
 }
+export type Surfaces = Awaited<ReturnType<typeof materials>>
+
+const bitmap = (data: ArrayBuffer): Gpu.Bitmap => ({ width: size, height: size, data: new Uint8Array(data) })

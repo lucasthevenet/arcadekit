@@ -26,7 +26,7 @@ fn soil(q: Spot) -> Soil {
 fn distant(q: Spot, eye: vec3f, far: f32, grass: f32, s: ptr<function, Surface>, seen: ptr<function, f32>) {
   let there = ramp(80., 115., abs(q.u)) * ramp(50., 90., far);
   if (there <= 0.) { return; }
-  let fine = marks(q.p.xz / 7.1, q.px.xz / 7.1, q.py.xz / 7.1); let clear = ramp(1.2, .4, frame.right.w * far);
+  let fine = marks(q.p.xz / 7.1, q.px.xz / 7.1, q.py.xz / 7.1); let clear = ramp(1.2, .4, dot_wide() * far);
   let b = bushes(q.p, q.n, eye, 9., .95, fine.g); let cover = mix(.95, max(b.cover, .8), clear) * there;
   // Between the crowns one looks down into the dark, never onto the ground.
   let leaf = mix(vec3f(.012, .019, .008), vec3f(.05, .066, .022), fine.b * mix(1., b.cover, clear));

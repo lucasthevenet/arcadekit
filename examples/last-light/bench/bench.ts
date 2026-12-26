@@ -1,7 +1,11 @@
+import { Effect, Exit, Scope } from "effect"
+import { Node } from "arcadekit"
+import { Browser } from "arcadekit/browser"
+import { Gpu } from "@arcadekit/gpu"
 import { courses, type CourseId } from "../src/road/courses.ts"
 import { engine, type Engine } from "../src/world/engine.ts"
-import { connect } from "../src/world/gpu.ts"
 import type { Stand } from "../src/world/camera.ts"
+import { gives, type World } from "../src/world/given.ts"
 import type { CarState, PropState, RiderState, SceneState } from "../src/world/scene.ts"
 import { stopwatch } from "./stopwatch.ts"
 
@@ -10,24 +14,36 @@ let options = new URLSearchParams(location.search)
 const number = (name: string, otherwise: number) => Number(options.get(name) ?? otherwise)
 const list = <T>(name: string): readonly T[] => JSON.parse(options.get(name) ?? "[]") as T[]
 
-const canvas = document.querySelector("canvas")!
-const read = options.has("time") ? stopwatch("picture") : undefined
-const kit = await connect()
+const read = options.has("time") ? stopwatch() : undefined
 const errors: string[] = []
-kit.device.addEventListener("uncapturederror", event => errors.push((event as GPUUncapturedErrorEvent).error.message))
-const format = navigator.gpu.getPreferredCanvasFormat()
-const context = canvas.getContext("webgpu")!
-context.configure({ device: kit.device, format, alphaMode: "opaque" })
-canvas.width = innerWidth * devicePixelRatio
-canvas.height = innerHeight * devicePixelRatio
+const renderer = Gpu.configure({ pixelRatio: devicePixelRatio, onError: error => void errors.push(error.message) })
+const main = document.querySelector("main")!
 
 /** The engine for the course that the options name. It is built anew when they name another, or hide other parts. */
 let world: Engine
 let built: string | undefined
+let shown: World
+let present: (time: number) => void
+let scope: Scope.Closeable | undefined
 async function build() {
   const [id, hide] = [(options.get("course") ?? "coast") as CourseId, options.get("hide") ?? ""]
   if (built === `${id} ${hide}`) return
-  world = await engine(kit, courses[id], format, share => { document.title = String(share) }, hide.split(","))
+  world = await engine(courses[id], share => { document.title = String(share) }, hide.split(","))
+  const old = scope
+  const next = (scope = Effect.runSync(Scope.make()))
+  await Effect.runPromise(
+    Effect.gen(function* () {
+      const loaded = yield* renderer.load(world.picture)
+      class Picture extends Node.Service<Picture>()("Picture", { make: () => Gpu.show(loaded, gives(() => shown)) }) {}
+      main.replaceChildren()
+      const handle = yield* Browser.attach(Gpu.surface(Picture, { size: [innerWidth, innerHeight] }), main)
+      present = time => {
+        const failed = handle.draw({ alpha: 1, dropped: 0, backlog: 0 }, time)
+        if (failed) throw failed
+      }
+    }).pipe(Effect.provide(renderer.layer), Scope.provide(next))
+  )
+  if (old) await Effect.runPromise(Scope.close(old, Exit.void))
   built = `${id} ${hide}`
 }
 
@@ -83,11 +99,15 @@ function moment(time: number): SceneState & { readonly stand?: Stand } {
 }
 
 let clock = 100
-const paint = (time: number, share = number("share", 1)) =>
-  world.draw(context, moment(time), clock + time, canvas.width, canvas.height, share)
-async function draw(time: number, share?: number) {
-  paint(time, share)
-  await kit.device.queue.onSubmittedWorkDone()
+const at = (time: number) => ({ state: moment(time), time: clock + time, aspect: innerWidth / innerHeight })
+function paint(time: number) {
+  shown = world.draw(at(time))
+  present((clock + time) * 1000)
+}
+async function draw(time: number) {
+  paint(time)
+  // The picture is on the page once the browser has shown the canvas.
+  await new Promise(requestAnimationFrame)
 }
 /** Ride up to the moment that `query` describes. */
 async function show(query: string) {
@@ -122,5 +142,4 @@ async function time(query: string, seconds: number) {
 }
 
 await show(location.search)
-const { vendor, architecture, description } = kit.device.adapterInfo
-Object.assign(window, { bench: { errors, draw, show, time, adapter: `${vendor} ${architecture} ${description}` } })
+Object.assign(window, { bench: { errors, draw, show, time } })

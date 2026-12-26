@@ -4,32 +4,22 @@ import { clamp, crown, halfWidth, mix, smooth } from "../road/road.ts"
 import type { Vec } from "./mesh.ts"
 
 /**
- * One vertex is 32 bytes: position f32x3, normal snorm16x4 with the share of the sun that far hills leave in w, the
- * place beside the road f32x2, and unorm8x4 with openness to the sky, dampness and bare rock.
+ * Some triangles that lie close together, as a row of `land` or `road` in given.ts. A corner has its place around `at`, as
+ * snorm16 the way it faces and the share of the sun that far hills leave, its place beside the road, and as unorm8 how
+ * open it is to the sky, dampness and bare rock.
  */
-export const stride = 32
-export const layout: GPUVertexBufferLayout = {
-  arrayStride: stride,
-  attributes: [
-    { shaderLocation: 0, offset: 0, format: "float32x3" },
-    { shaderLocation: 1, offset: 12, format: "snorm16x4" },
-    { shaderLocation: 2, offset: 20, format: "float32x2" },
-    { shaderLocation: 3, offset: 28, format: "unorm8x4" }
-  ]
-}
-
-/** Some triangles that lie close together, and the ball around them. */
 export interface Block {
-  readonly first: number
-  readonly count: number
-  readonly middle: Vec
-  readonly radius: number
+  /** The middle of the box around them, so that they are near it and a small number says where. */
+  readonly at: Vec
+  readonly shape: {
+    readonly position: Float32Array<ArrayBuffer>
+    readonly facing: Uint32Array<ArrayBuffer>
+    readonly road: Float32Array<ArrayBuffer>
+    readonly traits: Uint32Array<ArrayBuffer>
+    readonly indices: Uint16Array<ArrayBuffer>
+  }
 }
-export interface Shape {
-  readonly vertices: Uint8Array
-  readonly indices: Uint32Array
-  readonly blocks: readonly Block[]
-}
+export type Shape = readonly Block[]
 
 /** Points and triangles before they are packed. The normal of a point comes from the triangles around it. */
 export function weave() {
@@ -75,48 +65,45 @@ export function weave() {
         normals[at + 2]! += nz
       }
     }
-    const bytes = new ArrayBuffer(count * stride)
-    const floats = new Float32Array(bytes)
-    const shorts = new Int16Array(bytes)
-    const octets = new Uint8Array(bytes)
+    const facing = new Uint32Array(count * 2)
+    const turned = new Int16Array(facing.buffer)
+    const packed = new Uint32Array(count)
+    const octets = new Uint8Array(packed.buffer)
     const byte = (x: number) => Math.round(clamp(x, 0, 1) * 255)
     for (let i = 0; i < count; i++) {
       const [x, y, z] = [normals[i * 3]!, normals[i * 3 + 1]!, normals[i * 3 + 2]!]
       const long = Math.sqrt(x * x + y * y + z * z) || 1
-      const [s, u, damp] = [traits[i * 6]!, traits[i * 6 + 1]!, traits[i * 6 + 2]!]
-      const [bare, sun, open] = [traits[i * 6 + 3]!, traits[i * 6 + 4]!, traits[i * 6 + 5]!]
+      const [damp, bare] = [traits[i * 6 + 2]!, traits[i * 6 + 3]!]
+      const [sun, open] = [traits[i * 6 + 4]!, traits[i * 6 + 5]!]
       const sunk = hollow[i]! / Math.max(1, links[i]!)
-      floats[i * 8] = points[i * 3]!
-      floats[i * 8 + 1] = points[i * 3 + 1]!
-      floats[i * 8 + 2] = points[i * 3 + 2]!
-      shorts[i * 16 + 6] = (x / long) * 32767
-      shorts[i * 16 + 7] = (y / long) * 32767
-      shorts[i * 16 + 8] = (z / long) * 32767
-      shorts[i * 16 + 9] = clamp(sun, 0, 1) * 32767
-      floats[i * 8 + 5] = s
-      floats[i * 8 + 6] = u
+      turned.set([x / long, y / long, z / long, clamp(sun, 0, 1)].map(n => n * 32767), i * 4)
       const seen = (0.55 + (0.45 * Math.max(0, y)) / long) * (1 - clamp(sunk * 1.6, -0.1, 0.5))
-      octets[i * 32 + 28] = byte(open < 0 ? seen : open)
-      octets[i * 32 + 29] = byte(open < 0 ? damp + sunk * 1.3 : damp)
-      octets[i * 32 + 30] = byte(bare)
+      octets[i * 4] = byte(open < 0 ? seen : open)
+      octets[i * 4 + 1] = byte(open < 0 ? damp + sunk * 1.3 : damp)
+      octets[i * 4 + 2] = byte(bare)
     }
-    const packed = new Uint32Array(indices)
-    const blocks = starts.flatMap((first, i): readonly Block[] => {
-      const end = starts[i + 1] ?? indices.length
-      if (end === first) return []
-      const low = [Infinity, Infinity, Infinity]
-      const high = [-Infinity, -Infinity, -Infinity]
-      for (let k = first; k < end; k++) {
-        for (let axis = 0; axis < 3; axis++) {
-          const n = points[packed[k]! * 3 + axis]!
-          if (n < low[axis]!) low[axis] = n
-          if (n > high[axis]!) high[axis] = n
+
+    return starts.flatMap((first, i): Shape => {
+      const own = indices.slice(first, starts[i + 1])
+      if (!own.length) return []
+      const corners = [...new Set(own)]
+      const place = new Map(corners.map((point, i) => [point, i]))
+      const span = [0, 1, 2].map(axis => {
+        const all = corners.map(point => points[point * 3 + axis]!)
+        return [Math.min(...all), Math.max(...all)] as const
+      })
+      const at = span.map(([low, high]) => Math.fround((low + high) / 2)) as unknown as Vec
+      return [{
+        at,
+        shape: {
+          position: Float32Array.from(corners.flatMap(point => at.map((n, axis) => points[point * 3 + axis]! - n))),
+          facing: Uint32Array.from(corners.flatMap(point => [facing[point * 2]!, facing[point * 2 + 1]!])),
+          road: Float32Array.from(corners.flatMap(point => [traits[point * 6]!, traits[point * 6 + 1]!])),
+          traits: Uint32Array.from(corners, point => packed[point]!),
+          indices: Uint16Array.from(own, point => place.get(point)!)
         }
-      }
-      const middle = low.map((n, axis) => (n + high[axis]!) / 2) as unknown as Vec
-      return [{ first, count: end - first, middle, radius: Math.hypot(...low.map((n, axis) => high[axis]! - n)) / 2 }]
+      }]
     })
-    return { vertices: new Uint8Array(bytes), indices: packed, blocks }
   }
   return { point, triangle, cut, build }
 }

@@ -40,19 +40,3 @@ export function fbm(x: number, y: number, octaves = 5, z = 0) {
   }
   return sum
 }
-
-/** Sharp crests: what wind and water leave of rock. */
-export function ridged(x: number, y: number, octaves = 5) {
-  let sum = 0,
-    weight = 0.5,
-    last = 1
-  for (let i = 0; i < octaves; i++) {
-    const n = (1 - Math.abs(noise(x, y))) ** 2 * last
-    sum += weight * n
-    last = n
-    x = x * 2.07 + 5.2
-    y = y * 2.07 + 1.3
-    weight *= 0.5
-  }
-  return sum
-}

@@ -119,14 +119,14 @@ fn distant(q: Spot, eye: vec3f, far: f32, grass: f32, s: ptr<function, Surface>,
     // The far wall stands in the sun and warms the shade of this one. damp holds how much of it a point sees.
     let across = normalize(vec3f(-frame.sun.x, .15, -frame.sun.z));
     let warm = THROWN * frame.sun_light.rgb / PI * q.damp * (.3 + 1.1 * max(dot((*s).normal, across), 0.));
-    *seen *= ramp(-.03, .1, dot(q.n, frame.sun.xyz));
+    *seen *= ramp(-.03, .1, dot(q.n, frame.sun));
     (*s).through = (*s).albedo * warm * 2. / max(ambient((*s).normal), vec3f(.02)) * (1. - *seen);
     return;
   }
   // Low scrub on the benches above, and beyond the last bush that was planted.
   let there = ramp(42., 58., abs(q.u)) * ramp(60., 120., far);
   if (there <= 0. || q.n.y < .75) { return; }
-  let fine = marks(q.p.xz / 7.1, q.px.xz / 7.1, q.py.xz / 7.1); let clear = ramp(1.2, .4, frame.right.w * far);
+  let fine = marks(q.p.xz / 7.1, q.px.xz / 7.1, q.py.xz / 7.1); let clear = ramp(1.2, .4, dot_wide() * far);
   let share = .22; let b = bushes(q.p, q.n, eye, 5.1, share, fine.g); let cover = mix(share * .4, b.cover, clear) * there;
   let leaf = mix(vec3f(.075, .068, .035), vec3f(.15, .13, .07), fine.b);
   *seen *= 1. - .75 * b.shade * clear * there * (1. - cover);

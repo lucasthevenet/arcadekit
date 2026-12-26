@@ -1,10 +1,8 @@
 import { mix, place } from "../road/road.ts"
 import { marker } from "./furniture.ts"
-import type { Base, Layer } from "./layer.ts"
 import { add, scale, unit, type Vec } from "./mesh.ts"
 import { turned, type Turn } from "./rider/turn.ts"
-import type { Riders } from "./riders.ts"
-import { moving, upright, type Copy, type SolidPipelines } from "./solid.ts"
+import { upright, type Copy, type Moving } from "./solid.ts"
 import type { Site } from "./themes.ts"
 
 /** Metres that a post stands out of the ground, and half of its width. */
@@ -106,14 +104,12 @@ export function toppling({ course: { road }, ground, verge }: Site) {
   }
 }
 
-export function markers(base: Base, site: Site, solid: SolidPipelines, people: Riders): Layer {
+/** The posts as things to draw. */
+export function markers(site: Site) {
   const posts = toppling(site)
-  const shape = moving(base, solid, "marker", marker(), site.verge.reflectors.length, 1)
-  return {
-    ...shape.layer,
-    prepare(picture) {
-      posts.step(people.now().bars, picture.dt, picture.cut)
-      shape.place(picture, posts.around(picture.state.player.s))
-    }
+  const mesh = marker()
+  return (bars: Float32Array, dt: number, cut: boolean, s: number): readonly Moving[] => {
+    posts.step(bars, dt, cut)
+    return posts.around(s).map(copy => ({ ...copy, id: `marker ${copy.id}`, mesh }))
   }
 }

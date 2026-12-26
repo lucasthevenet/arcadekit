@@ -2,7 +2,7 @@ import type { Course } from "../road/courses.ts"
 import { halfWidth, place } from "../road/road.ts"
 import type { Vec } from "./mesh.ts"
 import { random } from "./noise.ts"
-import type { Copy, Crowd, Detail, Reach } from "./solid.ts"
+import type { Copy, Crowd, Detail } from "./solid.ts"
 import type { Site } from "./themes.ts"
 
 /** A spot beside the road where something stands, with luck of its own to vary it. */
@@ -96,14 +96,14 @@ export const crowds = (
   label: string,
   details: readonly Detail[],
   spots: readonly Spot[],
-  options: { readonly reach: Reach; readonly leafy?: boolean },
-  copy: (spot: Spot) => Copy
+  copy: (spot: Spot) => Copy,
+  leafy = false
 ): readonly Crowd[] =>
   details.map((detail, i) => ({
     label: `${label} ${i}`,
     detail,
     copies: spots.filter((_, k) => k % details.length === i).map(copy),
-    ...options
+    leafy
   }))
 
 /** The heading of a thing whose +X points where the wind blows. */

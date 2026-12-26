@@ -138,4 +138,3 @@ export function chase({ height: land, near }: Surroundings) {
   }
   return { follow }
 }
-export type Chase = ReturnType<typeof chase>

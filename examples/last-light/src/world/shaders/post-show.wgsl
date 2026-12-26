@@ -1,9 +1,6 @@
 // The last step: lens, film and paper.
-@group(1) @binding(0) var picture: texture_2d<f32>;
-@group(1) @binding(1) var glow: texture_2d<f32>;
-@group(1) @binding(2) var eye_now: texture_2d<f32>;
 
-fn texel(at: vec2i) -> vec4f { return textureLoad(picture, clamp(at, vec2i(0), vec2i(textureDimensions(picture)) - 1), 0); }
+fn texel(at: vec2i) -> vec4f { return paints.mended.pixel(within(at)); }
 // Sharpen as far as the neighbours allow, so that no edge gets a halo.
 fn crisp(at: vec2i) -> vec3f {
   let here = texel(at);
@@ -18,9 +15,9 @@ fn crisp(at: vec2i) -> vec3f {
 // Light that the lens itself adds around the sun: a wide veil over all that lies near it, and faint rays from the
 // aperture, which show when something cuts into the disc.
 fn flare(uv: vec2f, seen: vec2f) -> vec3f {
-  let sun = frame.steady * vec4f(frame.sun.xyz, 0.);
-  if (sun.w <= 0. || seen.y < .002) { return vec3f(0.); }
-  let off = (uv - (sun.xy / sun.w * vec2f(.5, -.5) + .5)) * vec2f(frame.size.x * frame.size.w, 1.);
+  let sun = sun_at();
+  if (sun.z <= 0. || seen.y < .002) { return vec3f(0.); }
+  let off = (uv - sun.xy) * vec2f(view.size.x / view.size.y, 1.);
   let r = length(off); let turn = atan2(off.y, off.x);
   let veil = .006 / (1. + 5. * r * r) + .065 / (1. + 55. * r * r) + .8 / pow(1. + 500. * r * r, 1.5);
   // Seven blades give fourteen rays, no two of them alike.
@@ -44,16 +41,16 @@ fn develop(c: vec3f) -> vec3f {
   return mix(curve(c), hue * top, .25);
 }
 
-@fragment fn show(in: Corner) -> @location(0) vec4f {
-  let size = vec2f(textureDimensions(picture)); let eye = textureLoad(eye_now, vec2i(0), 0);
-  var c = crisp(vec2i(in.at.xy));
-  let around = textureSampleLevel(glow, clamped, in.uv, 0.).rgb;
-  c = mix(c, around, .055) + flare(in.uv, eye.yz);
+fn show(pixel: vec2f, uv: vec2f) -> vec4f {
+  let size = view.size; let eye = paints.opened.pixel(vec2u(0u));
+  var c = crisp(vec2i(pixel));
+  let around = paints.glow(uv).rgb;
+  c = mix(c, around, .055) + flare(uv, eye.yz);
   // The eye adapts to each part of a picture a little on its own, so the sky keeps its clouds and the shade its shapes.
   c *= eye.x * clamp(pow(luma(around) * eye.x * 3.3 + 1e-4, -.1), .7, 1.5);
   // It also takes the light of the evening for whiter than it is. Shade stays neutral, although blue sky lights it.
   c *= mix(vec3f(1., 1., .97), vec3f(.97, 1., 1.03), ramp(.03, .8, luma(c)));
-  let off = (in.uv - .5) * vec2f(size.x / size.y, 1.) * vec2f(.62, .9);
+  let off = (uv - .5) * vec2f(size.x / size.y, 1.) * vec2f(.62, .9);
   c *= 1. - .42 * ramp(.12, 1.1, dot(off, off) * 2.);
 
   var x = develop(c);
@@ -63,9 +60,11 @@ fn develop(c: vec3f) -> vec3f {
   x = select(1.055 * pow(x, vec3f(1. / 2.4)) - .055, x * 12.92, x < vec3f(.0031308));
 
   // Grain, then a triangle of noise as wide as one step of the display, which hides that there are steps.
-  let tick = f32(u32(frame.sun.w));
-  let grain = hash31(vec3f(in.at.xy, tick * 1.7)) + hash31(vec3f(in.at.yx, tick * 2.3 + 9.)) - 1.;
+  let tick = frame.count;
+  let grain = hash31(vec3f(pixel, tick * 1.7)) + hash31(vec3f(pixel.yx, tick * 2.3 + 9.)) - 1.;
   x += grain * .011 * (1. - .7 * grey) * sqrt(grey + .03) * 2.;
-  let a = blue(in.at.xy, vec2f(0.)); let b = blue(in.at.xy, vec2f(31., 17.));
-  return vec4f(x + (a - b) / 255., 1.);
+  let a = blue(pixel, vec2f(0.)); let b = blue(pixel, vec2f(31., 17.));
+  x = clamp(x + (a - b) / 255., vec3f(0.), vec3f(1.));
+  // `@arcadekit/gpu` puts the curve of a display on whatever it shows, so take that one away.
+  return vec4f(select(pow((x + .055) / 1.055, vec3f(2.4)), x / 12.92, x <= vec3f(.04045)), 1.);
 }

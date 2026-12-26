@@ -1,13 +1,14 @@
 import type { Course } from "../../../road/courses.ts"
 import { crown, halfWidth, mix } from "../../../road/road.ts"
-import { layers, own } from "../../materials.ts"
+import { own } from "../../materials.ts"
 import { builder, unit, type Vec } from "../../mesh.ts"
 import { noise, random } from "../../noise.ts"
-import type { Copy, Crowd, Detail, Reach, Skin } from "../../solid.ts"
+import type { Copy, Crowd, Detail, Skin } from "../../solid.ts"
 import type { Site } from "../../themes.ts"
 import { crowds, scatter, stand, type Spot } from "../../wild.ts"
 import bark from "./bark.wgsl?raw"
 import { conifer, fern, type Conifer } from "./boughs.ts"
+import cut from "./cut.wgsl?raw"
 import litter from "./litter.wgsl?raw"
 import sprays from "./sprays.wgsl?raw"
 import { trunkDetail, type Trunk } from "./trunk.ts"
@@ -15,11 +16,11 @@ import wood from "./wood.wgsl?raw"
 
 export const paints = { bark, litter, sprays }
 
-const layerOf = (name: keyof typeof paints) => own(paints).find(paint => paint.name === name)!.layer
-const code = `const SPRAYS = ${layerOf("sprays")}; const CLOUDS = ${layers.indexOf("marks")};\n${wood}`
-const trunkSkin: Skin = { code, fragment: "trunk" }
-const greenSkin: Skin = { code, fragment: "green", cut: "cut_green" }
-const strewnSkin: Skin = { code, fragment: "strewn" }
+const names = `const SPRAYS = ${own(paints).find(({ name }) => name === "sprays")!.layer};\n`
+const code = `${names}${wood}`
+const trunkSkin: Skin = { list: "trunks", code, paint: "trunk" }
+const greenSkin: Skin = { list: "greens", code, paint: "green", cut: { code: `${names}${cut}`, name: "cut_green" } }
+const strewnSkin: Skin = { list: "strewn", code, paint: "strewn" }
 
 const needles = { deep: [0.014, 0.024, 0.009], rim: [0.06, 0.1, 0.022] } as const
 const fresh = { deep: [0.02, 0.034, 0.01], rim: [0.085, 0.135, 0.026] } as const
@@ -86,7 +87,6 @@ function forestOf(
   label: string,
   trees: readonly Tree[],
   detail: (kind: number) => readonly [trunk: Detail, crown: Detail],
-  reach: Reach,
   dark: ((crown: Conifer, copy: Copy) => boolean) | null
 ): readonly Crowd[] {
   return giants.flatMap((_, kind) => {
@@ -97,13 +97,12 @@ function forestOf(
       label: `${label} crown ${kind}${shades ? " dark" : ""}`,
       detail: crown,
       copies: copies.filter((_, i) => black[i] === shades),
-      reach,
       skin: greenSkin,
       leafy: true,
       shades
     })
     return [
-      { label: `${label} trunk ${kind}`, detail: trunk, copies, reach, skin: trunkSkin, shades: !!dark },
+      { label: `${label} trunk ${kind}`, detail: trunk, copies, skin: trunkSkin, shades: !!dark },
       crowns(true),
       crowns(false)
     ].filter(({ copies }) => copies.length)
@@ -155,7 +154,7 @@ function strewn({ course: { road } }: Site): Crowd {
     }
   })
   const detail = [{ mesh: mesh.build(), until: 90 }]
-  return { label: "strewn", detail, copies, reach: { radius: 5 }, skin: strewnSkin, shades: false }
+  return { label: "strewn", detail, copies, skin: strewnSkin, shades: false }
 }
 
 /** Old trees as close to the road as they may stand and rank behind rank, young ones, ferns and fallen trunks. */
@@ -199,7 +198,6 @@ export function plants(site: Site): readonly Crowd[] {
       label: `young ${i}${shades ? " dark" : ""}`,
       detail,
       copies: copies.filter(copy => dark(kind, copy) === shades),
-      reach: { radius: kind.tall * 1.3 },
       shades
     }))
   })
@@ -209,7 +207,6 @@ export function plants(site: Site): readonly Crowd[] {
     "thicket",
     young.slice(1).map((kind, i) => conifer(kind, [0, 40 + 10 * i, 420]).slice(1)),
     scatter(site, 83, 5200, [24, 118], 5, () => true),
-    { reach: { radius: 28, bin: 48 } },
     spot => stand(spot, spot.luck() * 6.28, 0.9 + 0.8 * spot.luck(), 0.1)
   ).map((crowd): Crowd => ({ ...crowd, shades: false }))
 
@@ -220,7 +217,6 @@ export function plants(site: Site): readonly Crowd[] {
       const patch = noise(x * 0.13 + 9, z * 0.13) + 0.25 * noise(x * 0.5, z * 0.5)
       return clear(s, u, 0.8) && patch > 0.5 * luck() - 0.16
     }),
-    { reach: { radius: 1.6, bin: 16 } },
     spot => stand(spot, spot.luck() * 6.28, 0.7 + 0.6 * spot.luck(), 0.04)
   )
 
@@ -252,14 +248,13 @@ export function plants(site: Site): readonly Crowd[] {
     label: `log ${i}`,
     detail: trunkDetail(log, [30, 80, 300]),
     copies: fallen.filter((_, k) => k % 2 === i).map(lying(log.end, log.thick)).filter(cleared(log.end, log.thick)),
-    reach: { radius: 15 },
     skin: trunkSkin
   }))
 
   return [
     strewn(site),
-    ...forestOf("tree", [...front, ...ranks, ...last], kind => known[kind]!, { radius: 60, bin: 40 }, dark),
-    ...forestOf("back", back, kind => plain[kind]!, { radius: 60, bin: 96 }, null),
+    ...forestOf("tree", [...front, ...ranks, ...last], kind => known[kind]!, dark),
+    ...forestOf("back", back, kind => plain[kind]!, null),
     ...logs,
     ...[...growing, ...thicket, ...ferns].map((crowd): Crowd => ({ ...crowd, skin: greenSkin, leafy: true }))
   ]

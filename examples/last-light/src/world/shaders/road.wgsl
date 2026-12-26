@@ -6,26 +6,29 @@ fn stripe(x: f32, middle: f32, half: f32, slit: f32) -> f32 {
   return clamp((min(x + slit, middle + half) - max(x - slit, middle - half)) / (2. * slit), 0., 1.);
 }
 
-@fragment fn fs(in: Point) -> Pixel {
-  let ray = frame.eye.xyz - in.p; let far = length(ray); let eye = ray / far; let n = normalize(in.n);
-  let s = in.road.x; let u = in.road.y; let side = abs(u);
-  let rx = dpdx(in.road); let ry = dpdy(in.road); let px = dpdx(in.p); let py = dpdy(in.p);
+fn asphalt(p: vec3f, n: vec3f, road: vec2f, traits: vec4f) -> vec3f {
+  let ray = frame.eye - p; let far = length(ray); let eye = ray / far;
+  let s = road.x; let u = road.y; let side = abs(u);
+  let rx = dpdxCoarse(road); let ry = dpdyCoarse(road); let px = dpdxCoarse(p); let py = dpdyCoarse(p);
   let turn = rx.x * ry.y - rx.y * ry.x; let flip = select(-1., 1., turn > 0.);
   let ahead = normalize((px * ry.y - py * rx.y) * flip + vec3f(0., 1e-9, 0.));
   let right = normalize((py * rx.x - px * ry.x) * flip + vec3f(0., 1e-9, 0.));
 
   // The way the ground moved under this pixel while the shutter was open, along the road and across it.
-  let hop = moved(in.now, in.was) * frame.size.xy;
-  let open = frame.forward.w * mix(.6, 1., ramp(1., 6., distance(in.p, frame.player.xyz)));
+  let then = frame.was * vec4f(p, 1.);
+  let hop = (at_pixel / view.size - view.shift - (then.xy / then.w * vec2f(.5, -.5) + .5)) * view.size;
+  let open = frame.open * mix(.6, 1., ramp(1., 6., distance(p, frame.player.xyz)));
   let go = clamp((rx * hop.x + ry * hop.y) * open, vec2f(-3.), vec2f(3.));
   let slit = .5 * (abs(rx) + abs(ry) + abs(go)) + .0008;
   let fast = ramp(.02, .11, abs(go.x));
-  let at = in.road.yx; let dx = rx.yx; let dy = ry.yx + go.yx;
+  // Every pixel sees another point of that way in each picture, and the blend over time makes one streak of them.
+  let hurry = go.yx * (blue(floor(at_pixel * .5), vec2f(19., 51.)) - .5);
+  let at = road.yx + hurry; let dx = rx.yx; let dy = ry.yx;
 
   // ---- the stone: sharp while it stands still, drawn out to streaks at speed
   let drawn = vec2f(2., 32.); var tar = Look(vec4f(0.), vec4f(.5, .5, .7, 1.)); var line = tar;
-  if (fast < 1.) { tar = look(ASPHALT, at / 2., rx.yx / 2., ry.yx / 2.); }
-  if (fast > 0.) { line = look(STREAKS, at / drawn, rx.yx / drawn, ry.yx / drawn); }
+  if (fast < 1.) { tar = look(ASPHALT, road.yx / 2., rx.yx / 2., ry.yx / 2.); }
+  if (fast > 0.) { line = look(STREAKS, road.yx / drawn, rx.yx / drawn, ry.yx / drawn); }
   var albedo = mix(tar.color.rgb, line.color.rgb, fast); let grit = mix(tar.color.a, .35 + .3 * line.color.a, fast);
   let slope = mix(tar.relief.rg * 2. - 1., vec2f(line.relief.r * 2. - 1., 0.) * .28, fast) * (1. - ramp(6., 40., far));
   var rough = .7 - .06 * grit;
@@ -93,17 +96,17 @@ fn stripe(x: f32, middle: f32, half: f32, slit: f32) -> f32 {
   made.open = mix(mix(tar.relief.a, 1., fast), 1., ramp(4., 20., far)) * (1. - .3 * sealed);
   let off = ramp(-.035, .035, side - brink - (grit - .5) * .07);
   if (off > 0.) {
-    let ground = soil(Spot(in.p, n, px, py, s, u, in.traits.y, 0.));
+    let ground = soil(Spot(p, n, px, py, s, u, traits.y, 0.));
     made.albedo = mix(made.albedo, ground.albedo, off);
     made.normal = normalize(mix(made.normal, stalks(ground.normal, ground.grass), off));
     made.rough = mix(made.rough, ground.rough, off); made.open = mix(made.open, ground.open, off);
     // The slab ends a hand above the gravel and throws a line of shade on it.
     made.open *= 1. - .4 * off * (1. - ramp(0., .09, side - brink));
   }
-  made.open *= contact(in.p, n);
+  made.open *= contact(p, n);
 
   // Shade of standing things slides past with the ground. A rider's own shade keeps up with him and stays sharp.
-  let late = in.p + ahead * go.x * (blue(in.at.xy, vec2f(3., 17.)) - .5);
-  let seen = open_sun(late, n, in.at.xy) * body_shade(in.p, n, blue(in.at.xy, vec2f(37., 5.)) * 2. * PI);
-  return pixel(light(made, seen, eye), in.p, in.now, in.was, rushing(in.p));
+  let late = p + ahead * go.x * (blue(at_pixel, vec2f(3., 17.)) - .5);
+  let seen = open_sun(late, n, at_pixel) * body_shade(p, n, blue(at_pixel, vec2f(37., 5.)) * 2. * PI);
+  return pixel(light(made, seen, eye), p, LAND);
 }

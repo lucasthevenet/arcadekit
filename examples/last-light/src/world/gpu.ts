@@ -1,125 +1,60 @@
-/** What a binding holds. Every group in this renderer is a list of these, in binding order. */
-export type Slot =
-  | "uniform"
-  | "read"
-  | "write"
-  | "texture"
-  | "array"
-  | "depth"
-  | "depth-array"
-  | "sampler"
-  | "comparison"
-  | "unfiltered"
-  | { readonly storage: GPUTextureFormat }
-
-const both = 1 | 2 // GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT
-const computing = 4
-/** Who reads a group: the stages that draw, those that compute, or all of them. */
-const stages = { false: both, true: computing, too: both | computing } as const
-
-function entry(slot: Slot, binding: number, visibility: number): GPUBindGroupLayoutEntry {
-  if (typeof slot === "object") return { binding, visibility: computing, storageTexture: { format: slot.storage } }
-  switch (slot) {
-    case "uniform":
-      return { binding, visibility, buffer: { type: "uniform" } }
-    case "read":
-      return { binding, visibility, buffer: { type: "read-only-storage" } }
-    case "write":
-      return { binding, visibility: computing, buffer: { type: "storage" } }
-    case "texture":
-      return { binding, visibility, texture: {} }
-    case "array":
-      return { binding, visibility, texture: { viewDimension: "2d-array" } }
-    case "unfiltered":
-      return { binding, visibility, texture: { sampleType: "unfilterable-float" } }
-    case "depth":
-      return { binding, visibility, texture: { sampleType: "depth" } }
-    case "depth-array":
-      return { binding, visibility, texture: { sampleType: "depth", viewDimension: "2d-array" } }
-    case "sampler":
-      return { binding, visibility, sampler: {} }
-    case "comparison":
-      return { binding, visibility, sampler: { type: "comparison" } }
-    default:
-      return slot satisfies never
-  }
-}
-
-export type Resource = GPUBuffer | GPUTexture | GPUTextureView | GPUSampler
-
-/** Numbers and colours for the head of a shader, by their names in it. */
-export const constants = (values: Readonly<Record<string, number | readonly number[]>>) =>
-  Object.entries(values)
-    .map(([name, n]) => `const ${name} = ${typeof n === "number" ? `f32(${n})` : `vec${n.length}f(${n.join(", ")})`};\n`)
-    .join("")
-
-/** The few WebGPU calls every part of the picture repeats. All it makes dies with the device. */
+/** The few WebGPU calls that painting at load repeats. All it makes dies with the device. */
 export function toolkit(device: GPUDevice) {
   const { queue } = device
-
-  function buffer(label: string, usage: number, data: ArrayBufferView | number): GPUBuffer {
-    const bytes = typeof data === "number" ? data : data.byteLength
-    const made = device.createBuffer({ label, size: Math.max(16, Math.ceil(bytes / 4) * 4), usage: usage | 8 })
-    if (typeof data !== "number" && bytes > 0) {
-      queue.writeBuffer(made, 0, data.buffer as ArrayBuffer, data.byteOffset, Math.ceil(bytes / 4) * 4)
-    }
-    return made
-  }
-
-  function layout(label: string, slots: readonly Slot[], compute: boolean | "too" = false): GPUBindGroupLayout {
-    return device.createBindGroupLayout({
-      label,
-      entries: slots.map((slot, i) => entry(slot, i, stages[`${compute}`]))
-    })
-  }
-
-  function group(label: string, of: GPUBindGroupLayout, resources: readonly Resource[]): GPUBindGroup {
-    return device.createBindGroup({
-      label,
-      layout: of,
-      entries: resources.map((resource, binding) => ({
-        binding,
-        resource:
-          resource instanceof GPUBuffer
-            ? { buffer: resource }
-            : resource instanceof GPUTexture
-              ? resource.createView()
-              : resource
-      }))
-    })
-  }
-
   return {
     device,
-    queue,
-    buffer,
-    layout,
-    group,
-    /** GPUBufferUsage bits, named for what this renderer does with them. */
-    uniform: (label: string, data: ArrayBufferView | number) => buffer(label, 64, data),
-    storage: (label: string, data: ArrayBufferView | number) => buffer(label, 128, data),
-    vertices: (label: string, data: ArrayBufferView | number) => buffer(label, 32, data),
-    indices: (label: string, data: Uint32Array) => buffer(label, 16, data),
-    shader: (label: string, ...code: readonly string[]) =>
-      device.createShaderModule({ label, code: code.join("\n") }),
-    write: (target: GPUBuffer, data: ArrayBufferView, at = 0) =>
-      queue.writeBuffer(target, at, data.buffer as ArrayBuffer, data.byteOffset, data.byteLength),
-    pipelineLayout: (...groups: readonly GPUBindGroupLayout[]) =>
-      device.createPipelineLayout({ bindGroupLayouts: [...groups] })
+    uniform(label: string, data: Float32Array<ArrayBuffer>) {
+      const made = device.createBuffer({ label, size: data.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
+      queue.writeBuffer(made, 0, data)
+      return made
+    },
+    /** Of a group that holds so many textures. */
+    layout: (label: string, textures: number) =>
+      device.createBindGroupLayout({
+        label,
+        entries: Array.from({ length: textures }, (_, binding) => ({ binding, visibility: GPUShaderStage.FRAGMENT, texture: {} }))
+      }),
+    group: (label: string, layout: GPUBindGroupLayout, resources: readonly GPUBindingResource[]) =>
+      device.createBindGroup({ label, layout, entries: resources.map((resource, binding) => ({ binding, resource })) }),
+    shader: (label: string, ...code: readonly string[]) => device.createShaderModule({ label, code: code.join("\n") }),
+    pipelineLayout: (...groups: readonly GPUBindGroupLayout[]) => device.createPipelineLayout({ bindGroupLayouts: [...groups] })
   }
 }
 export type Toolkit = ReturnType<typeof toolkit>
 
-/** Ask the browser for a device of our own. Everything made with it dies when it is destroyed. */
+/** Fetch from the graphics card what `copy` puts into a buffer of so many bytes. */
+async function fetched({ device }: Toolkit, size: number, copy: (encoder: GPUCommandEncoder, to: GPUBuffer) => void) {
+  const to = device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST })
+  const encoder = device.createCommandEncoder()
+  copy(encoder, to)
+  device.queue.submit([encoder.finish()])
+  await to.mapAsync(GPUMapMode.READ)
+  const bytes = to.getMappedRange().slice(0)
+  to.destroy()
+  return bytes
+}
+export const numbersOf = (kit: Toolkit, from: GPUBuffer) =>
+  fetched(kit, from.size, (encoder, to) => encoder.copyBufferToBuffer(from, 0, to, 0, from.size))
+
+/** The pixels of one layer or one copy of a texture, without the gaps that WebGPU leaves between short rows. */
+export async function pixelsOf(kit: Toolkit, texture: GPUTexture, layer = 0, mipLevel = 0) {
+  const [width, height] = [texture.width >> mipLevel, texture.height >> mipLevel]
+  const row = width * (texture.format === "rgba16float" ? 8 : 4)
+  const bytesPerRow = Math.ceil(row / 256) * 256
+  const bytes = await fetched(kit, bytesPerRow * height, (encoder, buffer) =>
+    encoder.copyTextureToBuffer({ texture, mipLevel, origin: [0, 0, layer] }, { buffer, bytesPerRow }, [width, height])
+  )
+  if (row === bytesPerRow) return bytes
+  const close = new Uint8Array(row * height)
+  for (let y = 0; y < height; y++) close.set(new Uint8Array(bytes, y * bytesPerRow, row), y * row)
+  return close.buffer
+}
+
+/** Ask the browser for a device that only paints at load. */
 export async function connect(): Promise<Toolkit> {
   const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" })
   if (!adapter) throw new Error("This browser offers no WebGPU adapter")
-  const { maxStorageBuffersPerShaderStage } = adapter.limits
-  const device = await adapter.requestDevice({
-    label: "Last Light",
-    requiredFeatures: adapter.features.has("rg11b10ufloat-renderable") ? ["rg11b10ufloat-renderable"] : [],
-    requiredLimits: { maxStorageBuffersPerShaderStage: Math.min(10, maxStorageBuffersPerShaderStage) }
-  })
+  const device = await adapter.requestDevice({ label: "Last Light, surfaces and sky" })
   device.addEventListener("uncapturederror", event => console.error((event as GPUUncapturedErrorEvent).error.message))
   return toolkit(device)
 }

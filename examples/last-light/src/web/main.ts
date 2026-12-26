@@ -20,7 +20,8 @@ const play = Effect.gen(function* () {
   yield* WebAudio.pauseWhileHidden(document)
   const world = yield* makeWorld
   const sound = yield* makeSound
-  const handle = yield* Browser.attach(screen(world), app, { actions: [Menu, Skater] }).pipe(
+  const handle = yield* Browser.attach(screen, app, { actions: [Menu, Skater], props: { world } }).pipe(
+    Effect.provide(world.layer),
     Effect.provideService(Platform, services(world, sound))
   )
   handle.clock.watch({
