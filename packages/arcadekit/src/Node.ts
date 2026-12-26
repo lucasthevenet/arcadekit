@@ -61,7 +61,7 @@ import { jsonOf } from "./internal/json.js"
 import { type Game, gameOf, type InScope } from "./internal/kernel/game.js"
 import { cellOf, type Heard, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
 import {
-  adopt, pageOf, Channel, Countdown, Current, givenTo, type Kind, type Live, Making, reach, rest, type Tree,
+  adopt, pageOf, Channel, Countdown, Current, fill, givenTo, type Kind, type Live, Making, reach, rest, type Tree,
   Wiring, within
 } from "./internal/node/tree.js"
 import { acquire, type Store } from "./assets/Asset.js"
@@ -217,7 +217,7 @@ export function implement<Self, Shape, Id extends string, Made extends Shape, R,
 ): Class<Self, Shape, Props, R, Id, Made> {
   const type = Object.assign(Context.Service<Self, Shape>()(contract.key) as object, {
     make: options.make, ...(options.props && { props: options.props }),
-    add: (name: string, props?: Props) => Effect.flatMap(Making, parent => child(type, name, props ?? {}, parent))
+    add: (name: string, props?: Props) => adopt(kindOf(type), name, props ?? {})
   }) as unknown as Class<Self, Shape, Props, R, Id, Made>
   return type
 }
@@ -233,9 +233,6 @@ export const Service = <Self>() => <const Id extends string, Shape, R, Props = {
 ): Class<Self, Shape, Props, R, Id> => implement(Contract<Self, Shape>()(id), options)
 
 const kindOf = (type: unknown) => type as Kind
-
-const child = <Shape>(type: unknown, name: string, props: unknown, parent: Live) =>
-  adopt<Shape>(kindOf(type), name, props, parent)
 
 // ---------------------------------------------------------------------------------------------------------------------
 // State and signals
@@ -384,6 +381,9 @@ export const self: Effect.Effect<Ref, never, Current> = Effect.map(Current, refO
  */
 export const free: Effect.Effect<void, never, Current> = Effect.map(Current, node => node.tree.free(node))
 
+/** The children of a node. What is in a box is one of them, because the box belongs to the node. */
+const partsOf = (node: Live): readonly Live[] => node.children.flatMap(it => it.kind.box ? partsOf(it) : [it])
+
 /**
  * The part of a node that is of this class: the node itself, or a child of it. This is how a shell finds out whether what
  * it hit has health.
@@ -395,7 +395,7 @@ export const part = <Self, Shape>(
   ref: Ref, type: Context.Service<Self, Shape>
 ): Effect.Effect<Option.Option<Shape>, never, Current> => Effect.map(Current, asker => {
   const node = rest(asker).byId.get(ref.node)
-  const found = node && [node, ...node.children].find(it => it.kind.key === type.key && !it.freed)
+  const found = node && [node, ...partsOf(node)].find(it => it.kind.key === type.key && !it.freed)
   return found?.shape ? Option.some(found.shape.of as Shape) : Option.none()
 })
 
@@ -408,6 +408,40 @@ export const part = <Self, Shape>(
 export const all = <Self, Shape>(type: Context.Service<Self, Shape>): Effect.Effect<readonly Shape[], never, Current> =>
   Effect.map(Current, node =>
     rest(node).nodes().filter(it => it.kind.key === type.key && !it.freed).map(it => it.shape!.of as Shape))
+
+/**
+ * Put a part of this node into a box. `own` says what the box is, such as `Node2D.place`, `Draw2D.item` or
+ * `Draw2D.layer`, and `inside` adds what goes into it. Gives what `inside` gives.
+ *
+ * The box only holds. All that `inside` declares is of the node that writes it: its state, its handlers and timers,
+ * what it captures, and `Node.free`, which ends the whole node. Nobody needs a class for the box, or signals to get
+ * something out of it.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node2D } from "arcadekit"
+ * import { Draw2D } from "arcadekit/browser"
+ *
+ * export class Tank extends Node.Service<Tank>()("Tank", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const heat = yield* Node.state(1)
+ *     yield* Draw2D.Rect.add("Hull", { x: -12, y: -8, width: 24, height: 16, fill: "olive" })
+ *     yield* Node.box("Turret", Node2D.place({ x: 4, y: 0, angle: 0.3 }), Effect.gen(function*() {
+ *       yield* Draw2D.Rect.add("Barrel", { x: 0, y: -2, width: 18, height: 4, fill: "gray" })
+ *       yield* Draw2D.Circle.add("Glow", { x: 18, y: 0, radius: 3, fill: "red", opacity: heat.get })
+ *       yield* Node.process(heat.update(n => n * 0.95))
+ *     }))
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Tree
+ * @since 1.0.0-alpha.3
+ */
+export const box = <R, A, R2>(
+  name: string, own: Effect.Effect<unknown, never, R>, inside: Effect.Effect<A, never, R2>
+): Effect.Effect<A, never, Current | Making | Open<never, R> | R2> => fill(name, own as never, inside as never) as never
 
 /** Nodes of one class that come and go. */
 export interface Group<Props, Shape> {
@@ -456,7 +490,7 @@ export const group = <Self, Offered, Shape extends Offered, Props, R, R2 = never
         free: (test = () => true) => Effect.sync(() => those(test).forEach(it => tree.free(it)))
       }
     })
-    return child<Group<Props, Shape>>({ key: `Group/${type.key}`, make: () => make, of: kindOf(type) }, name, {}, parent)
+    return adopt<Group<Props, Shape>>({ key: `Group/${type.key}`, make: () => make, of: kindOf(type) }, name, {})
   }) as never
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -750,7 +784,7 @@ export const follow = <T extends Context.Service<any, any>, Self, Offered, Shape
     return page.follow({ holder, type: type.key, from: options.in?.["~arcadekit/Match"] })
   })
   const name = `${type.key}/${view.key}`.replaceAll("/", ".")
-  return child<void>({ key: `Follow/${view.key}`, make, of: kind }, name, {}, parent)
+  return adopt<void>({ key: `Follow/${view.key}`, make, of: kind }, name, {})
 }) as never
 
 /**

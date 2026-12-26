@@ -118,7 +118,7 @@ class BayView extends Node.Service<BayView>()("BayView", {
 
 `BuoyView` draws around its own origin, and the renderer puts it where the [`Node2D` pose](/guides/nodes/#draw-it) of its buoy is. The shapes of `Draw3D` go by the `Node3D` pose. What is added later is in front, so the water is behind the buoys and the name is in front of them. Every shape of `Draw2D` also takes `visible` and `opacity`.
 
-`Draw2D.item({ visible, opacity })` says the same for a node with all below it. It is an Effect, as `Node2D.place` is, and its props can be bound. The opacities of nodes in each other multiply. Each shape is faded by itself, so where two of them lie over each other both are seen. A hidden node goes on ticking, and what it draws is not asked for.
+`Draw2D.item({ visible, opacity })` says the same for a node with all below it. It is an Effect, as `Node2D.place` is, and its props can be bound. Give it to [`Node.box`](/guides/nodes/#put-a-part-of-a-node-into-a-box) to say it for a part of a node. The opacities of nodes in each other multiply. Each shape is faded by itself, so where two of them lie over each other both are seen. A hidden node goes on ticking, and what it draws is not asked for.
 
 `Draw2D.Rect` also takes a `radius` for its corners and a `stroke: { color, width }`, a line inside its edge. The fill ends where that line begins, so a line that lets light through shows what is behind the rectangle.
 

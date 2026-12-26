@@ -75,6 +75,8 @@ export interface Kind {
   readonly props?: Schema.ConstraintCodec<unknown, unknown>
   /** The class of the members, for a group. */
   readonly of?: Kind
+  /** Set for a node that only holds what another one puts in it. */
+  readonly box?: true
 }
 
 export interface Listener {
@@ -256,11 +258,14 @@ export class Current extends Context.Service<Current, Live>()("arcadekit/Node/Cu
 /** Present while `make` runs. State, children and handlers can only be declared there. */
 export class Making extends Context.Service<Making, Live>()("arcadekit/Node/Making") {}
 
+/** Where the children go that are added while `make` runs: to the node that is made, or into a box that it fills. */
+export class Into extends Context.Service<Into, Live>()("arcadekit/Node/Into") {}
+
 /** Present while handlers may be connected: in `make`, and for each member that joins a group. The handler ends with `owner`. */
 export class Wiring extends Context.Service<Wiring, { readonly owner: Live }>()("arcadekit/Node/Wiring") {}
 
 /** What a node was given, without what only the `make` had that added it. */
-export const givenTo = (node: Live) => Context.omit(Current, Making, Wiring)(node.services as Context.Context<any>)
+export const givenTo = (node: Live) => Context.omit(Current, Making, Into, Wiring)(node.services as Context.Context<any>)
 
 export const pathOf = (node: Live): string => node.parent ? `${pathOf(node.parent)}/${node.name}` : node.name
 
@@ -536,7 +541,7 @@ export class Tree {
       this.making++
       const context = Context.mergeAll(
         services as Context.Context<any>, Context.make(Current, node), Context.make(Making, node),
-        Context.make(Wiring, { owner: node })
+        Context.make(Into, node), Context.make(Wiring, { owner: node })
       )
       const made = Effect.provideContext(Effect.suspend(() => kind.make(node.props)), context)
       return Effect.flatMap(Effect.catchCause(made, cause => blame(node, cause)), shape => {
@@ -1011,13 +1016,20 @@ export function parse(json: unknown): Image {
 }
 
 /** Add a child under a name that no sibling has. */
-export function adopt<Shape>(kind: Kind, name: string, props: unknown, parent: Live): Run<Shape> {
+export const adopt = <Shape>(kind: Kind, name: string, props: unknown): Run<Shape> =>
+  Effect.map(join(kind, name, props), made => made.shape!.of as Shape)
+
+const join = (kind: Kind, name: string, props: unknown): Run<Live> => Effect.flatMap(Into, parent => {
   if (!name.trim() || name.includes("/") || name.startsWith("#")) {
     throw new TypeError("A node needs a name without a slash that does not start with #")
   }
   if (parent.children.some(it => it.name === name)) throw new TypeError(`${pathOf(parent)} has two children named ${name}`)
-  return Effect.map(parent.tree.mount(kind, name, props, parent), made => made.shape!.of as Shape)
-}
+  return parent.tree.mount(kind, name, props, parent)
+})
+
+/** Add a child that `own` makes, and let the node that is made fill it. What `inside` declares is of that node. */
+export const fill = <A>(name: string, own: Run<unknown>, inside: Run<A>): Run<A> =>
+  Effect.flatMap(join({ key: "Node.box", make: () => Effect.asVoid(own), box: true }, name, {}), box => Effect.provideService(inside, Into, box))
 
 /** What only a page can do. */
 export function pageOf(node: Live): Page {

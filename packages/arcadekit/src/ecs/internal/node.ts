@@ -115,5 +115,5 @@ export function hold<V, W>(
     }
   })
   const kind: Kind = { key: worldKey, make }
-  return Effect.flatMap(Making, parent => adopt(kind, name, {}, parent)) as never
+  return adopt(kind, name, {}) as never
 }
