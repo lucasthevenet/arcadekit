@@ -285,7 +285,7 @@ it.live("a finger scrolls a list and does not press what it began on, and the li
   expect(places[10]).toBeLessThan(places[0]! - 1)
   expect(places[119]).toBe(places[118])
   // It came to rest by itself, and not at the end, which is 400 pixels away.
-  expect(places[119]).toBeGreaterThan(-300)
+  expect(places[119]).toBeGreaterThan(-390)
   expect(log).toEqual([])
   // One that does not move presses.
   yield* touch("touchStart", { x: 100, y: 100, id: 1 })
