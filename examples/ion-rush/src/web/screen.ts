@@ -1,6 +1,7 @@
 import { Browser } from "arcadekit/browser"
 import { Effect, Option } from "effect"
-import { IonRush, Menu } from "../game/game.ts"
+import { IonRush } from "../game/game.ts"
+import { Menu } from "../game/menu.ts"
 import { Run } from "../game/run.ts"
 import { laps } from "../race/course.ts"
 import { hud, outline, time } from "./hud.ts"

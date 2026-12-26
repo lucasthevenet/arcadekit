@@ -79,6 +79,15 @@ export interface Kind {
   readonly of?: Kind
   /** Set for a node that only holds what another one puts in it. */
   readonly box?: true
+  /** Set for a mode. What it declares lasts as long as the mode does, and is of the node that has the mode. */
+  readonly mode?: true
+}
+
+/** The node itself, or the one that has it when it is a mode. */
+export function actor(node: Live): Live {
+  let at = node
+  if (at.kind.mode) while (at.kind.box && at.parent) at = at.parent
+  return at
 }
 
 export interface Listener {
@@ -479,6 +488,8 @@ export class Tree {
   /** Whether any node ever was a control, so that there is something to lay out. */
   controls = false
   focus: Focus | undefined
+  /** Whether nodes are made again for a commit. What a node does once, when it is new, has happened already. */
+  restoring = false
   /** How many nodes are being made, each inside the one before. */
   making = 0
   /** Set while signals are connected: the one node whose state is in reach, or null for none. */
@@ -585,7 +596,9 @@ export class Tree {
         services as Context.Context<any>, Context.make(Current, node), Context.make(Making, node),
         Context.make(Into, node), Context.make(Wiring, { owner: node })
       )
-      const made = Effect.provideContext(Effect.suspend(() => kind.make(node.props)), context)
+      const make = Effect.provideContext(Effect.suspend(() => kind.make(node.props)), context)
+      // A mode is written inside a node, whose state has moved on when the mode is made again.
+      const made = kind.mode ? this.connecting(node, make) : make
       return Effect.flatMap(Effect.catchCause(made, cause => blame(node, cause)), shape => {
         node.shape = { of: shape }
         // Nothing joins a node that has ended, but whoever asked for it still gets what it offers.
@@ -688,7 +701,7 @@ export class Tree {
   /** What is held back, by whom. */
   captors(): readonly (Capture & { readonly node: Live })[] {
     if (this.order && this.held) return this.held
-    return this.held = this.nodes().flatMap(node => node.captures.map(one => ({ ...one, node })))
+    return this.held = this.nodes().flatMap(node => node.captures.map(one => ({ ...one, node: actor(node) })))
   }
 
   /** Whether somebody in or below a node waits for this player to press a button. */
@@ -829,8 +842,13 @@ export class Tree {
     this.running = undefined
     this.depth = 0
     this.reading = false
-    if (decode || this.fits(this.root, image.root)) this.put(this.root, image.root, decode)
-    else this.now(this.again(undefined, this.root, image.root, false))
+    this.restoring = true
+    try {
+      if (decode || this.fits(this.root, image.root)) this.put(this.root, image.root, decode)
+      else this.now(this.again(undefined, this.root, image.root, false))
+    } finally {
+      this.restoring = false
+    }
     for (const [name, server] of this.servers) {
       const value = image.servers[name]
       server.value = value === undefined ? server.initial() : decode ? server.codec.decode(value, this.services) : value
@@ -985,8 +1003,8 @@ export class Tree {
 /** The children a commit holds. Members of a group are only there while they live. */
 const kept = (node: Live) => node.join ? node.children.filter(it => !it.freed) : node.children
 
-const onlyConnects = "What a group does for each member, and the search for a signal, run again after a rollback. " +
-  "So they can only connect signals. Read and change the rest of the game in a handler, or after `spawn`"
+const onlyConnects = "What a group does for each member, the search for a signal and the body of a mode run again after a rollback. " +
+  "So they can only connect signals and declare. Read and change the rest of the game in a handler, after `spawn` or in Mode.enter"
 
 const waits = "A node cannot wait, because a tick has to end and a rollback cannot save what waits. " +
   "Use Node.after, Node.every or Node.timer"

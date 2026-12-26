@@ -17,7 +17,7 @@ test("the garden simulation matches Node for 610 ticks and reacts to pointer and
       yield* session.tick()
       const model = session.read(Effect.all)
       if (tick === 388) {
-        assert.equal(model.sky.value, "Drizzle")
+        assert.equal(model.sky, "Drizzle")
         assert.equal(model.bee.active, "Shelter")
         assert.equal(model.bee.board.nectar, 0)
       }

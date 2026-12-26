@@ -1,6 +1,5 @@
 import { strict as assert } from "node:assert"
 import { browserTest, soon } from "./example-browser.mjs"
-import { Crossing } from "./fixtures/timeline/timeline.ts"
 
 browserTest("timeline", async open => {
   const page = await open(360, true)
@@ -16,7 +15,7 @@ browserTest("timeline", async open => {
   await page.waitForFunction(() => document.getElementById("cue").textContent === "Lanterns on")
   await page.tap("#skip")
   await page.waitForFunction(() => document.querySelector("#skip").disabled)
-  assert.equal(await position(), String(Crossing.duration))
+  assert.equal(await position(), await page.locator("#seek").getAttribute("max"))
   assert.equal(await page.innerText("#cue"), "Harbor reached")
   await page.tap("#reset")
   await page.waitForFunction(() => +document.querySelector("#seek").value < 30)

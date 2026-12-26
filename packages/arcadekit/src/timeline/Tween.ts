@@ -1,5 +1,35 @@
+/**
+ * A value that glides to where it is told to go, such as the light of a menu or the lean of a car. Each time it starts from
+ * where it is, so it can be sent elsewhere on its way without a jump.
+ *
+ * For a sequence that is known when you write it, use a `Timeline`.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Node } from "arcadekit"
+ * import { Tween } from "arcadekit/timeline"
+ *
+ * export const Pad = Input.actions("Pad", { Open: Input.button(), Close: Input.button() })
+ *
+ * export class Drawer extends Node.Service<Drawer>()("Drawer", {
+ *   make: Effect.gen(function*() {
+ *     const width = yield* Tween.make(0)
+ *     yield* Node.connect(Node.pressed(Pad.Open), () => width.to(240, "300 millis", "outCubic"))
+ *     yield* Node.connect(Node.pressed(Pad.Close), () => width.to(0, "200 millis"))
+ *     return { width: width.get }
+ *   })
+ * }) {}
+ * ```
+ */
+import type * as Duration from "effect/Duration"
+import * as Effect from "effect/Effect"
+import { cellOf, type Heard, signalOf } from "../internal/node/cell.js"
+import { ticksIn } from "../internal/node/time.js"
+import { Channel, Making } from "../internal/node/tree.js"
 import * as Scalar from "../math/Scalar.js"
 
+/** The curves that have a name. Each takes the part of the time that has passed, from 0 to 1. */
 export const curves = Object.freeze({
   linear: (t: number) => t,
   inQuad: (t: number) => t * t,
@@ -11,24 +41,18 @@ export const curves = Object.freeze({
   smooth: (t: number) => t * t * (3 - 2 * t),
   hold: (t: number) => t < 1 ? 0 : 1
 })
+/** How a value gets from one to the other: a curve by name, or the two inner points of a cubic Bézier curve. */
 export type Ease = keyof typeof curves | readonly [x1: number, y1: number, x2: number, y2: number]
-export interface To<K extends string> {
-  readonly _tag: "To"
-  readonly channel: K
-  readonly value: number
-  readonly ticks: number
-  readonly ease: Ease
-}
-
-export function duration(ticks: number) {
-  if (!Number.isSafeInteger(ticks) || ticks < 1) throw new RangeError("Expected a positive whole duration")
-  return ticks
-}
 function bezier(a: number, b: number, t: number) {
   const u = 1 - t
   return 3 * u * t * (u * a + t * b) + t ** 3
 }
 
+/**
+ * The function of an ease.
+ *
+ * @category Sampling
+ */
 export function curve(ease: Ease): (t: number) => number {
   if (typeof ease === "string") {
     if (!Object.hasOwn(curves, ease)) throw new TypeError("Unknown easing curve")
@@ -51,16 +75,66 @@ export function curve(ease: Ease): (t: number) => number {
   }
 }
 
+/**
+ * A number on its way between two others, without a node.
+ *
+ * @category Sampling
+ */
 export function sample(from: number, to: number, progress: number, ease: Ease = "linear") {
   if (!Number.isFinite(progress)) throw new RangeError("Expected finite progress")
   return Scalar.lerp(from, to, curve(ease)(Math.max(0, Math.min(progress, 1))))
 }
 
-export function to<const K extends string>(channel: K, value: number, ticks: number, ease: Ease = "linear"): To<K> {
-  if (!channel.trim() || !Number.isFinite(value)) throw new TypeError("Invalid tween target")
-  curve(ease)
-  return Object.freeze({
-    _tag: "To", channel, value, ticks: duration(ticks),
-    ease: typeof ease === "string" ? ease : Object.freeze([...ease] as const)
-  })
+/** A value in a node that glides. */
+export interface Tween<A> {
+  /** Where the value is. While a page is drawn it is on its way between two ticks. */
+  readonly get: Effect.Effect<A>
+  /** Put it somewhere at once. */
+  readonly set: (value: A) => Effect.Effect<void>
+  /** Send it somewhere from where it is now. This takes the place of the last place it was sent to. */
+  readonly to: (value: A, duration: Duration.Input, ease?: Ease) => Effect.Effect<void>
+  /** It came to where it was sent. */
+  readonly arrived: Heard<void>
 }
+
+/** On the way from one value to another since a tick. One that stands still takes no ticks. */
+interface Glide<A> {
+  readonly from: A
+  readonly to: A
+  readonly since: number
+  readonly ticks: number
+  readonly ease: Ease
+}
+
+/**
+ * Give this node a value that glides. A value that is not a number needs a function that mixes two of them, such as
+ * `Vec2.lerp`.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export const make: {
+  (initial: number): Effect.Effect<Tween<number>, never, Making>
+  <A>(initial: A, mix: (from: A, to: A, t: number) => A): Effect.Effect<Tween<A>, never, Making>
+} = <A>(initial: A, mix: (from: A, to: A, t: number) => A = Scalar.lerp as never): Effect.Effect<Tween<A>, never, Making> =>
+  Effect.map(Making, node => {
+    const { tree } = node
+    const still = (value: A): Glide<A> => ({ from: value, to: value, since: tree.tick, ticks: 0, ease: "linear" })
+    const cell = cellOf(node, still(initial))
+    const arrived = signalOf<void>(new Channel({ node, at: node.signals++ }))
+    const now = ({ from, to, since, ticks, ease }: Glide<A>) => {
+      const time = tree.tick - since - (1 - tree.alpha)
+      return time >= ticks ? to : time <= 0 ? from : mix(from, to, curve(ease)(time / ticks))
+    }
+    node.processes.push(Effect.suspend(() => {
+      const { since, ticks } = node.cells[cell.at] as Glide<A>
+      return ticks > 0 && tree.tick === since + ticks ? arrived.emit() : Effect.void
+    }))
+    return {
+      get: Effect.map(cell.get, now), set: value => Effect.suspend(() => cell.set(still(value))), arrived,
+      to: (value, duration, ease = "linear") => Effect.suspend(() => {
+        curve(ease)
+        return cell.update(last => ({ from: now(last), to: value, since: tree.tick, ticks: ticksIn(tree, duration), ease }))
+      })
+    }
+  })

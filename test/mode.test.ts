@@ -1,0 +1,175 @@
+import { Effect } from "effect"
+import { describe, expect, it } from "@effect/vitest"
+import { Input, Mode, Node, Node2D } from "arcadekit"
+import { Browser, Canvas } from "arcadekit/browser"
+import { Story } from "arcadekit/testing"
+import { does, everywhere, quiet, through, ticks } from "./everywhere.ts"
+
+const Pad = Input.actions("Pad", {
+  Seen: Input.button([Input.key("KeyA")]), Hit: Input.button([Input.key("KeyB")])
+})
+
+class Shield extends Node.Service<Shield>()("Shield", {
+  make: Effect.gen(function*() {
+    const age = yield* Node.state(0)
+    yield* Node.process(age.update(n => n + 1))
+  })
+}) {}
+
+const journal = Effect.map(Node.state<readonly string[]>([]), log => ({
+  log: log.get, say: (what: string) => log.update(all => [...all, what])
+}))
+
+class Guard extends Node.Service<Guard>()("Guard", {
+  make: Effect.gen(function*() {
+    const steps = yield* Node.state(0), { log, say } = yield* journal
+    const mood = yield* Mode.make<{ Calm: void; Chase: { readonly speed: number }; Stunned: void }>()("Mood", "Calm", mood => ({
+      Calm: Effect.gen(function*() {
+        yield* Mode.enter(say("calm"))
+        yield* Node.connect(Node.pressed(Pad.Seen), () => mood.go("Chase", { speed: 3 }))
+      }),
+      Chase: Effect.fn(function*({ speed }) {
+        yield* Shield.add("Shield")
+        yield* Node.process(steps.update(n => n + speed))
+        const gait = yield* Mode.make<{ Run: void; Rest: void }>()("Gait", "Run", gait => ({
+          Run: Effect.gen(function*() {
+            yield* Mode.enter(say("run"))
+            yield* Node.after(ticks(3), gait.go("Rest"))
+          }),
+          Rest: Effect.gen(function*() {
+            yield* Mode.enter(say("rest"))
+            yield* Node.after(ticks(2), gait.go("Run"))
+          })
+        }))
+        yield* Node.connect(gait.changed, ({ from, to }) => say(`${from}>${to}`))
+        yield* Node.connect(Node.pressed(Pad.Seen), () => mood.go("Chase", { speed: speed + 1 }))
+        yield* Node.connect(Node.pressed(Pad.Hit), () => mood.go("Stunned"))
+      }),
+      Stunned: Node.after(ticks(4), Effect.andThen(say("dizzy"), mood.go("Calm")))
+    }))
+    yield* Node.connect(mood.changed, ({ from, to }) => say(`${from}>${to}`))
+    return { mood: mood.now, steps: steps.get, log, shields: Effect.map(Node.all(Shield), all => all.length) }
+  })
+}) {}
+
+describe("a mode", () => {
+  const Game = Node.simulation(Guard, { input: [Pad] })
+  const script = [...quiet(1), does(Pad.Hit), does(Pad.Seen), ...quiet(7), does(Pad.Hit), ...quiet(3), does(Pad.Seen), ...quiet(4)]
+
+  it("has its handlers, timers and children only while it is on", () => {
+    const seen = through(Game, Guard, script, guard => Effect.all(guard))
+    expect(seen.map(it => it.mood).filter((mood, i, all) => mood !== all[i - 1])).toEqual(["Calm", "Chase", "Stunned", "Calm"])
+    expect(seen.map(it => it.shields)).toEqual(seen.map(it => it.mood === "Chase" ? 1 : 0))
+    expect(seen.at(-1)).toMatchObject({
+      steps: 21,
+      log: ["calm", "Calm>Chase", "run", "Run>Rest", "rest", "Rest>Run", "run", "Chase>Stunned", "dizzy", "Stunned>Calm", "calm"]
+    })
+  })
+
+  it("starts over when the node goes to it again", () => {
+    const seen = through(Game, Guard, [does(Pad.Seen), ...quiet(2), does(Pad.Seen), ...quiet(3)], guard => Effect.all(guard))
+    expect(seen.map(it => it.steps)).toEqual([0, 3, 6, 6, 10, 14, 18])
+    expect(seen.at(-1)!.log).toEqual(["calm", "Calm>Chase", "run", "Chase>Chase", "run", "Run>Rest", "rest"])
+  })
+
+  it("goes on the same from every checkpoint and after every rollback", () => everywhere(Game, script))
+
+  const refuses = (what: RegExp, make: Effect.Effect<unknown, never, any>) => {
+    class Bad extends Node.Service<Bad>()("Bad", { make: Effect.asVoid(make) }) {}
+    expect(() => through(Node.simulation(Bad, { input: [Pad] }), Bad, [does(Pad.Seen)], () => Effect.void)).toThrow(what)
+  }
+
+  it("cannot read the node in its body, which runs again when the node has moved on", () => refuses(/run again after a rollback/,
+    Effect.gen(function*() {
+      const hp = yield* Node.state(3)
+      yield* Mode.make<{ On: void }>()("Mode", "On", () => ({ On: Effect.flatMap(hp.get, hp => Node.after(ticks(hp), Effect.void)) }))
+    })))
+
+  it("takes data that can be saved, and nothing else", () => {
+    const given = (data: unknown) => Effect.gen(function*() {
+      const mode = yield* Mode.make<{ Off: void; On: { readonly by: unknown } }>()("Mode", "Off", () => ({ Off: Effect.void, On: () => Effect.void }))
+      yield* Node.connect(Node.pressed(Pad.Seen), () => mode.go("On", { by: data }))
+    })
+    refuses(/A state holds data/, given(() => 1))
+    refuses(/A state holds data/, given([Effect.void]))
+    refuses(/Mutable containers/, given(new Map()))
+  })
+
+  it("says what is wrong with how it is used", () => {
+    const one = (body: Effect.Effect<unknown, never, any>) => Mode.make<{ On: void }>()("Mode", "On", () => ({ On: body }))
+    refuses(/Mode.enter is for the body of one/, Mode.enter(Effect.void))
+    refuses(/Place the node itself/, one(Node2D.place({ x: 1, y: 1 })))
+    refuses(/no mode "Gone"/, Mode.make<{ On: void }>()("Mode", "Gone" as "On", () => ({ On: Effect.void })))
+    refuses(/changes while a node is made/, Effect.flatMap(one(Effect.void), mode => mode.go("On")))
+    refuses(/changes while a node is made/, Mode.make<{ On: void }>()("Mode", "On", mode => ({ On: mode.go("On") })))
+  })
+
+  it("frees the whole node with Node.free, and knows its self and its place", () => {
+    class Shell extends Node.Service<Shell>()("Shell", {
+      make: Effect.gen(function*() {
+        const { log, say } = yield* journal
+        const self = yield* Node.self
+        yield* Node2D.place({ x: 4, y: 2 })
+        yield* Mode.make<{ Fly: void; Burst: void }>()("Phase", "Fly", phase => ({
+          Fly: Effect.gen(function*() {
+            const inner = yield* Node.self
+            yield* Mode.enter(Effect.flatMap(Node2D.pose, ({ x }) => say(`${inner.node === self.node} ${x}`)))
+            yield* Node.after(ticks(2), phase.go("Burst"))
+          }),
+          Burst: Node.after(ticks(2), Node.free)
+        }))
+        return { log }
+      })
+    }) {}
+    class Field extends Node.Service<Field>()("Field", {
+      make: Effect.gen(function*() {
+        const shells = yield* Node.group("Shells", Shell)
+        yield* shells.spawn()
+        return { shells: Effect.flatMap(shells.all, all => Effect.forEach(all, it => it.log)) }
+      })
+    }) {}
+    const FieldGame = Node.simulation(Field)
+    const there = [["true 4"]]
+    expect(through(FieldGame, Field, quiet(6), field => field.shells)).toEqual([there, there, there, [], [], []])
+    everywhere(FieldGame, quiet(6))
+  })
+})
+
+const Menu = Input.actions("Menu", { Open: Input.button(), Close: Input.button() })
+
+it.effect("a page has screens as modes, and what one forks or captures ends with it", () => Effect.gen(function*() {
+  const heard: string[] = []
+  const lasting = (name: string) => Node.fork(Effect.onInterrupt(Effect.never, () => Effect.sync(() => heard.push(`${name} stopped`))))
+  class Page extends Node.Service<Page>()("Page", {
+    make: Effect.gen(function*() {
+      yield* Node.connect(Node.pressed(Menu.Close), () => Effect.sync(() => heard.push("page")))
+      const screen = yield* Mode.make<{ Title: void; Options: { readonly tab: string } }>()("Screen", "Title", screen => ({
+        Title: Effect.gen(function*() {
+          yield* lasting("title")
+          yield* Node.connect(Node.pressed(Menu.Open), () => screen.go("Options", { tab: "sound" }))
+        }),
+        Options: Effect.fn(function*({ tab }) {
+          yield* Node.capture("all")
+          yield* Mode.enter(Effect.sync(() => heard.push(tab)))
+          yield* Node.connect(Node.pressed(Menu.Open), () => lasting("options"))
+          yield* Node.connect(Node.pressed(Menu.Close), () => screen.go("Title"))
+        })
+      }))
+      return { screen: screen.now }
+    })
+  }) {}
+  const story = yield* Story.run(Browser.surface(Page, { size: [10, 10] }), { actions: [Menu] })
+  /** What was forked stops beside the tick. */
+  const press = (action: Input.Pressable) => Effect.gen(function*() {
+    heard.length = 0
+    yield* story.press(0, action)
+    yield* story.tick(1)
+    yield* Effect.promise(() => new Promise(done => setTimeout(done, 5)))
+    return [yield* story.read(page => page.screen), ...heard.toSorted()]
+  })
+  yield* story.tick(1)
+  expect(yield* press(Menu.Close)).toEqual(["Title", "page"])
+  expect(yield* press(Menu.Open)).toEqual(["Options", "sound", "title stopped"])
+  expect(yield* press(Menu.Open)).toEqual(["Options"])
+  expect(yield* press(Menu.Close)).toEqual(["Title", "options stopped", "page"])
+}).pipe(Effect.scoped, Effect.provide(Canvas.layer)))

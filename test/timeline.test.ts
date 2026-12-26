@@ -1,76 +1,260 @@
-import { strict as assert } from "node:assert"
-import { test } from "vitest"
-import { Schema } from "effect"
+import { Effect } from "effect"
+import { describe, expect, it } from "@effect/vitest"
+import { Input, Node } from "arcadekit"
+import { Browser, Canvas } from "arcadekit/browser"
+import { Vec2 } from "arcadekit/math"
+import { Story } from "arcadekit/testing"
 import { Timeline, Tween } from "arcadekit/timeline"
-import { Crossing } from "./fixtures/timeline/timeline.ts"
+import { does, everywhere, quiet, through, ticks } from "./everywhere.ts"
 
-const { parallel, sequence, wait, cue } = Timeline
-const { to } = Tween
-const t = Timeline.define({
-  name: "Gate", initial: { x: 0, y: 2 },
-  timeline: sequence(cue("Start"), parallel(
-    sequence(to("x", 10, 5), cue("Half"), wait(2), to("x", 20, 5)),
-    sequence(wait(5), cue("Sound"), to("y", 0, 2))
-  ), cue("Open", { onSkip: true }))
+const Pad = Input.actions("Pad", {
+  A: Input.button([Input.key("KeyA")]), B: Input.button([Input.key("KeyB")]), C: Input.button([Input.key("KeyC")]),
+  D: Input.button([Input.key("KeyD")]), E: Input.button([Input.key("KeyE")]), F: Input.button([Input.key("KeyF")])
 })
+class Ringer extends Node.Contract<Ringer, { readonly rung: Effect.Effect<number>; readonly ring: Effect.Effect<void> }>()("Ringer") {}
+const { call, during, parallel, repeat, sequence, to, wait } = Timeline
 
-test("parallel branches join at the longest duration with stable cue ordering", () => {
-  assert.equal(t.duration, 12)
-  assert.deepEqual(t.at(0), { x: 0, y: 2 })
-  assert.deepEqual(t.at(6), { x: 10, y: 1 })
-  assert.deepEqual(t.at(7.5), { x: 11, y: 0 })
-  assert.deepEqual(t.at(12), { x: 20, y: 0 })
-  const half = t.advance(t.initial(), 5)
-  assert.deepEqual(half.cues, ["Start", "Half", "Sound"])
-  const end = t.advance(half.state, 99)
-  assert.deepEqual(end.cues, ["Open"])
-  assert.ok(end.completed)
-  assert.deepEqual(t.advance(end.state), { state: end.state, cues: [], completed: false })
-})
-
-test("pause, resume, seek, skip and cancel keep cutscene cues explicit", () => {
-  const paused = t.pause(t.initial())
-  assert.equal(t.advance(paused).state, paused)
-  assert.deepEqual(t.sample(paused, .75), t.at(0))
-  const seek = t.seek(paused, 5)
-  assert.equal(seek.status, "Paused")
-  assert.deepEqual(t.sample(t.resume(seek), .5), t.at(5.5))
-  assert.deepEqual(t.advance(t.resume(seek)).cues, [])
-  const skipped = t.skip(paused)
-  assert.deepEqual(skipped.cues, ["Open"])
-  assert.deepEqual(t.skip(skipped.state).cues, [])
-  const cancelled = t.cancel(seek)
-  assert.equal(t.skip(cancelled).state, cancelled)
-  assert.equal(t.advance(t.resume(cancelled)).state, cancelled)
-  assert.throws(() => t.seek(seek, -1))
-  assert.throws(() => t.sample({ ...paused, status: "Finished" }))
-})
-
-test("all easing functions preserve endpoints and invert cubic Bézier time", () => {
-  for (const name of Object.keys(Tween.curves) as Array<keyof typeof Tween.curves>) {
-    assert.equal(Tween.sample(1, 10, -.5, name), 1)
-    assert.equal(Tween.sample(1, 10, 2, name), 10)
+/** A node that plays one timeline, says what happened and hears every button. */
+const player = <const K extends string>(
+  options: (say: (what: string) => Effect.Effect<void>) => Timeline.Options<K, never>
+) => {
+  class Player extends Node.Service<Player>()("Player", {
+    make: Effect.gen(function*() {
+      const log = yield* Node.state<readonly string[]>([])
+      const say = (what: string) => log.update(all => [...all, what])
+      const film = yield* Timeline.make(options(say))
+      yield* Node.connect(film.finished, () => say("finished"))
+      yield* Node.connect(Node.pressed(Pad.A), () => film.play)
+      yield* Node.connect(Node.pressed(Pad.B), () => film.pause)
+      yield* Node.connect(Node.pressed(Pad.C), () => film.resume)
+      yield* Node.connect(Node.pressed(Pad.D), () => film.skip)
+      yield* Node.connect(Node.pressed(Pad.E), () => film.seek(ticks(5)))
+      yield* Node.connect(Node.pressed(Pad.F), () => film.seek("1 hour"))
+      return { log: log.get, playing: film.playing, at: film.at, left: film.left, values: Effect.all(film.values as Readonly<Record<string, Effect.Effect<number>>>) }
+    })
+  }) {}
+  const Game = Node.simulation(Player, { input: [Pad] })
+  // One that comes later is made again when the game goes back.
+  class Late extends Node.Service<Late>()("Late", {
+    make: Effect.gen(function*() {
+      const players = yield* Node.group("Players", Player)
+      yield* Node.after(ticks(2), players.spawn())
+    })
+  }) {}
+  const LateGame = Node.simulation(Late, { input: [Pad] })
+  return {
+    see: (...script: Parameters<typeof everywhere>[1]) => {
+      everywhere(Game, script)
+      everywhere(LateGame, [...quiet(2), ...script])
+      return through(Game, Player, script, it => Effect.all(it)).map(({ at, left, ...rest }) =>
+        ({ ...rest, at: Math.round(at * 60), left: Math.round(left * 60) }))
+    },
+    open: () => through(Game, Player, [], () => Effect.void)
   }
-  assert.ok(Math.abs(Tween.sample(0, 1, .25, [0, 0, .5, .5]) - .25) < 1e-8)
-  assert.throws(() => to("x", 1, 0))
-  assert.throws(() => Tween.sample(0, 1, .5, [1.1, 0, .5, .5]))
-  assert.throws(() => Timeline.define({
-    name: "Bad", initial: { x: 0 }, timeline: parallel(to("x", 5, 8), sequence(wait(4), to("x", 0, 4)))
-  }), /Overlapping/)
+}
+
+describe("a timeline", () => {
+  const gate = player(say => ({
+    from: { x: 0, y: 2 },
+    play: sequence(
+      call(say("start")),
+      parallel(
+        sequence(to("x", 10, ticks(5)), call(say("half")), wait(ticks(2)), to("x", 20, ticks(5))),
+        sequence(wait(ticks(5)), call(say("sound")), to("y", 0, ticks(2)))
+      ),
+      call(say("open"), { onSkip: true })
+    )
+  }))
+
+  it("joins branches at the longest one, and runs calls in order", () => {
+    const seen = gate.see(does(Pad.A), ...quiet(13))
+    expect(seen.map(it => (it.values as { x: number }).x)).toEqual([0, 2, 4, 6, 8, 10, 10, 10, 12, 14, 16, 18, 20, 20])
+    expect(seen.map(it => (it.values as { y: number }).y)).toEqual([2, 2, 2, 2, 2, 2, 1, 0, 0, 0, 0, 0, 0, 0])
+    expect(seen.map(it => it.at)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 12])
+    expect(seen.map(it => it.left)).toEqual([12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 0])
+    expect(seen.map(it => it.playing)).toEqual([...Array(12).fill(true), false, false])
+    expect(seen.map(it => it.log.length)).toEqual([1, 1, 1, 1, 1, 3, 3, 3, 3, 3, 3, 3, 5, 5])
+    expect(seen.at(-1)!.log).toEqual(["start", "half", "sound", "open", "finished"])
+  })
+
+  it("waits for play, and plays again from the start", () => {
+    const seen = gate.see(...quiet(2), does(Pad.A), ...quiet(3), does(Pad.A), ...quiet(12), does(Pad.A), ...quiet(1))
+    expect(seen.map(it => it.at)).toEqual([0, 0, 0, 1, 2, 3, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 0, 1])
+    expect(seen[1]).toMatchObject({ playing: false, log: [] })
+    expect(seen.at(-1)!.log).toEqual(["start", "start", "half", "sound", "open", "finished", "start"])
+  })
+
+  it("stands still while it is paused, and runs each call once", () => {
+    const seen = gate.see(does(Pad.A), ...quiet(4), does(Pad.B), ...quiet(2), does(Pad.C), ...quiet(3))
+    expect(seen.map(it => it.at)).toEqual([0, 1, 2, 3, 4, 4, 4, 4, 4, 5, 6, 7])
+    expect(seen.at(-1)!.log).toEqual(["start", "half", "sound"])
+    // It cannot go on from its end, only play again.
+    expect(gate.see(does(Pad.A), ...quiet(12), does(Pad.C), ...quiet(2)).at(-1)).toMatchObject({ at: 12, playing: false })
+  })
+
+  it("runs nothing it was sought past, and only what is marked when it is skipped", () => {
+    const sought = gate.see(does(Pad.A), does(), does(Pad.E), ...quiet(8))
+    expect(sought.map(it => it.at)).toEqual([0, 1, 5, 6, 7, 8, 9, 10, 11, 12, 12])
+    expect(sought.at(-1)!.log).toEqual(["start", "open", "finished"])
+    expect(gate.see(does(Pad.E), ...quiet(2)).at(-1)).toMatchObject({ at: 5, playing: false, log: [] })
+    expect(gate.see(does(Pad.A), does(Pad.F), ...quiet(2)).at(-1)).toMatchObject({ at: 12, playing: false, log: ["start", "finished"] })
+    const skipped = gate.see(does(Pad.A), ...quiet(2), does(Pad.D), does(Pad.D), ...quiet(2))
+    expect(skipped[3]).toMatchObject({ at: 12, playing: false, values: { x: 20, y: 0 }, log: ["start", "open", "finished"] })
+    expect(skipped.at(-1)!.log).toHaveLength(3)
+  })
+
+  it("starts by itself, repeats parts and runs an effect all through a stretch", () => {
+    const drum = player(say => ({
+      autoplay: true,
+      play: sequence(repeat(2, sequence(call(say("hit")), wait(ticks(2)))), during(ticks(4), part => say(String(part))))
+    }))
+    const seen = drum.see(...quiet(9))
+    expect(seen.map(it => it.at)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 8])
+    expect(seen.at(-1)!.log).toEqual(["hit", "hit", "0.25", "0.5", "0.75", "1", "finished"])
+  })
+
+  it("runs what stands at its start once, also when a rollback makes its node again", () => {
+    class Tower extends Node.implement(Ringer, {
+      make: Effect.gen(function*() {
+        const rung = yield* Node.state(0), bells = yield* Node.group("Bells", Bell)
+        yield* Node.after(ticks(2), bells.spawn())
+        return { rung: rung.get, ring: rung.update(n => n + 1) }
+      })
+    }) {}
+    class Bell extends Node.Service<Bell>()("Bell", {
+      make: Effect.gen(function*() {
+        const swing = yield* Timeline.make({
+          autoplay: true, play: sequence(call(Effect.flatMap(Ringer, ringer => ringer.ring)), wait(ticks(3)))
+        })
+        yield* Node.connect(swing.finished, () => Node.free)
+      })
+    }) {}
+    const TowerGame = Node.simulation(Tower)
+    expect(through(TowerGame, Tower, quiet(8), tower => tower.rung)).toEqual([0, 1, 1, 1, 1, 1, 1, 1])
+    everywhere(TowerGame, quiet(8))
+  })
+
+  it("starts over in a loop without losing a tick", () => {
+    const lamp = player(say => ({
+      from: { glow: 0 }, autoplay: true, loop: true,
+      play: sequence(call(say("on")), to("glow", 3, ticks(3)), call(say("off")))
+    }))
+    const seen = lamp.see(...quiet(7))
+    expect(seen.map(it => it.at)).toEqual([1, 2, 0, 1, 2, 0, 1])
+    expect(seen.at(-1)!.log).toEqual(["on", "off", "on", "off", "on"])
+    expect(seen.every(it => it.playing)).toBe(true)
+    const stopped = lamp.see(...quiet(4), does(Pad.B), ...quiet(2), does(Pad.C), ...quiet(2), does(Pad.D), ...quiet(3))
+    expect(stopped.map(it => it.at)).toEqual([1, 2, 0, 1, 1, 1, 1, 1, 2, 0, 3, 3, 3, 3])
+    expect(stopped.at(-1)!.log).toEqual(["on", "off", "on", "off", "on", "finished"])
+  })
+
+  it("can wait for good", () => {
+    const hold = player(say => ({ autoplay: true, play: sequence(call(say("up")), wait("Infinity")) }))
+    expect(hold.see(...quiet(40)).at(-1)).toMatchObject({ playing: true, at: 40, left: Infinity, log: ["up"] })
+    expect(hold.see(...quiet(3), does(Pad.D), ...quiet(2)).at(-1)).toMatchObject({ playing: false, log: ["up", "finished"] })
+  })
+
+  it("can be over as soon as it starts", () => {
+    const blink = player(say => ({ play: call(say("blink")) }))
+    expect(blink.see(does(Pad.A), ...quiet(2)).at(-1)).toMatchObject({ playing: false, at: 0, log: ["blink", "finished"] })
+  })
+
+  it("lets its calls send it elsewhere", () => {
+    class Echo extends Node.Service<Echo>()("Echo", {
+      make: Effect.gen(function*() {
+        const times = yield* Node.state(0)
+        const film: Timeline.Timeline = yield* Timeline.make({
+          autoplay: true,
+          play: sequence(wait(ticks(2)), call(Effect.gen(function*() {
+            yield* times.update(n => n + 1)
+            if ((yield* times.get) < 3) yield* film.play
+          })), call(times.update(n => n + 10)), wait(ticks(2)))
+        })
+        return { times: times.get, playing: film.playing }
+      })
+    }) {}
+    const EchoGame = Node.simulation(Echo)
+    expect(through(EchoGame, Echo, quiet(9), echo => Effect.all(echo)).map(it => it.times)).toEqual([0, 1, 1, 2, 2, 13, 13, 13, 13])
+    everywhere(EchoGame, quiet(9))
+  })
+
+  it("says what is wrong with how it is written", () => {
+    const wrong = (what: RegExp, options: () => Timeline.Options<string, never>) => expect(() => player(options).open()).toThrow(what)
+    wrong(/move "x" at once/, () => ({ from: { x: 0 }, play: parallel(to("x", 5, ticks(8)), sequence(wait(ticks(4)), to("x", 0, ticks(4)))) }))
+    wrong(/moves "y", which has no value/, () => ({ from: { x: 0 }, play: to("y", 5, ticks(8)) }))
+    wrong(/starts from NaN/, () => ({ from: { x: NaN }, play: to("x", 5, ticks(8)) }))
+    wrong(/nothing can come after/, () => ({ play: sequence(wait("Infinity"), wait("1 second")) }))
+    wrong(/needs an end/, () => ({ from: { x: 0 }, play: to("x", 1, "Infinity") }))
+    wrong(/needs an end/, () => ({ loop: true, play: wait("Infinity") }))
+    wrong(/needs an end/, () => ({ loop: true, play: sequence() }))
+    expect(() => to("x", NaN, "1 second")).toThrow(/cannot move "x"/)
+    expect(() => to("x", 1, "1 second", "soft" as never)).toThrow(/Unknown easing/)
+    expect(() => repeat(0, wait("1 second"))).toThrow(/whole number/)
+  })
 })
 
-test("one large advance and an interrupted, restored crossing agree", () => {
-  const full = Crossing.advance(Crossing.initial(), Crossing.duration)
-  let s = Crossing.initial()
-  const all = []
-  for (let i = 0; i < Crossing.duration; i++) {
-    if (i === 166) s = Schema.decodeUnknownSync(Crossing.schema)(JSON.parse(JSON.stringify(s)))
-    const result = Crossing.advance(s)
-    all.push(...result.cues)
-    s = result.state
-  }
-  assert.deepEqual(s, full.state)
-  assert.deepEqual(all, ["At the dock", "Lanterns on", "Setting sail", "Harbor reached"])
-  assert.deepEqual(full.cues, all)
-  assert.deepEqual(Crossing.sample(s), Crossing.sample(Crossing.skip(Crossing.initial()).state))
+describe("a tween", () => {
+  class Lift extends Node.Service<Lift>()("Lift", {
+    make: Effect.gen(function*() {
+      const height = yield* Tween.make(0), spot = yield* Tween.make(Vec2.make(0, 0), Vec2.lerp)
+      const arrivals = yield* Node.state(0)
+      yield* Node.connect(height.arrived, () => arrivals.update(n => n + 1))
+      yield* Node.connect(Node.pressed(Pad.A), () => height.to(1, ticks(4)))
+      yield* Node.connect(Node.pressed(Pad.B), () => height.to(0, ticks(2)))
+      yield* Node.connect(Node.pressed(Pad.C), () => height.set(8))
+      yield* Node.connect(Node.pressed(Pad.D), () => spot.to(Vec2.make(4, 8), ticks(2), "inQuad"))
+      return { height: height.get, spot: spot.get, arrivals: arrivals.get }
+    })
+  }) {}
+  const LiftGame = Node.simulation(Lift, { input: [Pad] })
+
+  it("turns around from where it is, and says when it is there", () => {
+    const script = [does(Pad.A), ...quiet(2), does(Pad.B), ...quiet(3), does(Pad.C), does()]
+    const seen = through(LiftGame, Lift, script, lift => Effect.all(lift))
+    expect(seen.map(it => it.height)).toEqual([0, .25, .5, .75, .375, 0, 0, 8, 8])
+    expect(seen.map(it => it.arrivals)).toEqual([0, 0, 0, 0, 0, 1, 1, 1, 1])
+    everywhere(LiftGame, script)
+  })
+
+  it("glides anything that can be mixed", () => {
+    const seen = through(LiftGame, Lift, [does(Pad.D), ...quiet(2)], lift => lift.spot)
+    expect(seen).toEqual([{ x: 0, y: 0 }, { x: 1, y: 2 }, { x: 4, y: 8 }])
+  })
+
+  it("eases between its ends", () => {
+    for (const name of Object.keys(Tween.curves) as Array<keyof typeof Tween.curves>) {
+      expect(Tween.sample(1, 10, -.5, name)).toBe(1)
+      expect(Tween.sample(1, 10, 2, name)).toBe(10)
+    }
+    expect(Tween.sample(0, 1, .25, [0, 0, .5, .5])).toBeCloseTo(.25, 8)
+    expect(() => Tween.sample(0, 1, .5, [1.1, 0, .5, .5])).toThrow(/Bézier/)
+  })
 })
+
+it.effect("a page draws both on their way between two ticks", () => Effect.gen(function*() {
+  const drawn: number[][] = []
+  class Page extends Node.Service<Page>()("Page", {
+    make: Effect.gen(function*() {
+      const film = yield* Timeline.make({ from: { x: 0 }, autoplay: true, play: to("x", 40, ticks(4)) })
+      const fade = yield* Tween.make(0)
+      yield* Node.connect(Node.pressed(Pad.A), () => fade.to(40, ticks(4)))
+      yield* Canvas.paint(() => Effect.map(Effect.all([film.values.x, fade.get]), both => (drawn.push(both), null)))
+    })
+  }) {}
+  const view = Browser.surface(Page, { size: [10, 10] })
+  const story = yield* Story.run(view, { actions: [Pad] })
+  const paint = () => {
+    drawn.length = 0
+    for (const alpha of [0, .5, 1]) story.paint(view, { alpha })
+    return drawn.map(([x, fade]) => [Math.round(x!), Math.round(fade!)])
+  }
+  yield* story.tick(1)
+  expect(paint()).toEqual([[0, 0], [5, 0], [10, 0]])
+  // A press takes two ticks: the button goes down in one and up in the next.
+  yield* story.press(0, Pad.A)
+  expect(paint()).toEqual([[20, 0], [25, 5], [30, 10]])
+  yield* story.tick(1)
+  expect(paint()).toEqual([[30, 10], [35, 15], [40, 20]])
+  yield* story.tick(2)
+  expect(paint()).toEqual([[40, 30], [40, 35], [40, 40]])
+}).pipe(Effect.scoped, Effect.provide(Canvas.layer)))

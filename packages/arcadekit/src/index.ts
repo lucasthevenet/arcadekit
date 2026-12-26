@@ -6,6 +6,8 @@ export * as Player from "./Player.js"
 export * as Input from "./Input.js"
 /** Build a game as a tree of nodes, each an Effect service with its own state, children and signals. */
 export * as Node from "./Node.js"
+/** Give a node modes, such as calm and chasing, and end what belongs to one when the node leaves it. */
+export * as Mode from "./Mode.js"
 /** Place nodes in the plane, each relative to the one above it. */
 export * as Node2D from "./Node2D.js"
 /** Place nodes in space, each relative to the one above it. */
