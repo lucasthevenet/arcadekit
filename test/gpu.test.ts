@@ -6,6 +6,7 @@ import { cast, type PictureNode } from "../packages/gpu/src/declare.js"
 import { layoutOf, pack, tidy } from "../packages/gpu/src/kinds.js"
 import { space } from "../packages/gpu/src/meshes.js"
 import { type Drawing, planOf } from "../packages/gpu/src/plan.js"
+import { countOf } from "../packages/gpu/src/tables.js"
 import { siteOf } from "../packages/gpu/src/wgsl.js"
 
 const at = (fields: Parameters<typeof layoutOf>[0]) => {
@@ -24,7 +25,7 @@ it("lays out structs as WGSL does", () => {
   expect(at({})).toEqual({ stride: 4 })
 })
 
-it("packs what the view gives, however it is written", () => {
+it("packs what the page gives, however it is written", () => {
   const packed = (fields: Parameters<typeof layoutOf>[0], values: object) => {
     const { cells, stride } = layoutOf(fields), bytes = new ArrayBuffer(stride)
     const floats = new Float32Array(bytes), words = new Uint32Array(bytes)
@@ -241,4 +242,97 @@ it("finds for a sum every row that reaches a point, and few that do not", () => 
     const cells = cellsOf(rows, rows.length / wide, wide, 0, 4)
     expect(Array.from(cells.subarray(6, 9))).toEqual([0, 0, 0])
   }
+})
+
+it("refuses a picture whose images need each other, and says what helps", () => {
+  const room = Gpu.given({ camera: Gpu.eye(), sun: Gpu.eye() })
+  const seen = (color: Gpu.Wgsl) => Gpu.thing({ shape: Gpu.box(), color: () => color })
+  const plan = (thing: Gpu.Thing, show: Gpu.Image = room.camera) => () => planOf(cast<PictureNode>(Gpu.picture({
+    given: room, sees: { camera: [thing], sun: [] }, show
+  })))
+  expect(plan(seen(Gpu.wgsl`vec3f(${room.sun.away}(vec2f(.5)))`))).not.toThrow()
+  for (const read of [room.camera.away, room.camera.point, room.camera.moved]) {
+    expect(plan(seen(Gpu.wgsl`vec3f(${read}(vec2f(.5)).x)`))).toThrow(/"camera" reads its own image.*`behind`/)
+  }
+  const fog = Gpu.paint({ name: "fog", color: ({ uv }) => Gpu.wgsl`vec4f(${room.camera.away}(${uv}))` })
+  expect(plan(seen(Gpu.wgsl`${fog}(vec2f(.5)).rgb`))).toThrow(/"camera" and "fog" read each other's image.*`behind`/)
+  expect(plan(seen(Gpu.wgsl`${room.camera}(vec2f(.5)).rgb`))).toThrow(/"camera" reads its own image\. Declare two eyes, one that is read and one that reads$/)
+  // A map of shadows is no image that anybody looks at.
+  const dark = seen(Gpu.wgsl`vec3f(${room.sun.lit}(vec3f(0.), vec3f(0.)))`)
+  expect(plan(dark, Gpu.paint({ name: "deep", color: ({ uv }) => Gpu.wgsl`${room.camera}(${uv}) + ${room.sun.away}(${uv})` })))
+    .toThrow('The eye "sun" is asked for light and also shown as an image. Declare two eyes')
+})
+
+it("refuses a paint that wants to know what another one was before", () => {
+  const room = Gpu.given({ camera: Gpu.eye() })
+  let before!: Gpu.Image
+  const first = Gpu.paint({ name: "first", color: use => { before = use.before; return Gpu.wgsl`${before}(${use.uv})` } })
+  const plan = (show: Gpu.Image) => planOf(cast<PictureNode>(Gpu.picture({ given: room, sees: { camera: [] }, show })))
+  plan(first)
+  expect(() => plan(Gpu.paint({ name: "second", color: ({ uv }) => Gpu.wgsl`${before}(${uv})` })))
+    .toThrow('Only "first" itself can read what it was before')
+})
+
+it("counts the rows of a table, and says which field does not fit", () => {
+  const fields = { height: "f32", slope: "vec2f", tint: "color" } as const
+  const count = (height: number, slope: number, tint: number) => () => countOf({ kind: "table", fields }, "land", {
+    height: new Float32Array(height), slope: new Float32Array(slope), tint: new Uint32Array(tint)
+  })
+  expect(countOf({ kind: "table", fields }, "land", null)).toBe(0)
+  expect(count(0, 0, 0)()).toBe(0)
+  expect(count(3, 6, 3)()).toBe(3)
+  expect(count(3, 5, 3)).toThrow('The field "slope" of the table "land" has 5 numbers, and each row needs 2')
+  expect(count(3, 4, 3)).toThrow('The field "slope" of the table "land" has 2 rows, and "height" has 3')
+  expect(count(3, 6, 9)).toThrow('The field "tint" of the table "land" has 9 rows, and "height" has 3')
+  expect(() => countOf({ kind: "table", fields }, "land", cast({ height: new Float32Array(1) }))).toThrow('The field "slope" of the table "land" is missing')
+})
+
+it("refuses rows that cannot be made, and says why", () => {
+  const room = Gpu.given({ camera: Gpu.eye(), sun: Gpu.eye(), tries: "u32", time: "f32", land: Gpu.table({ x: "f32" }), dots: Gpu.list({ x: "f32" }) })
+  const give = (given: Gpu.Given<{}>, show: Gpu.Image) => planOf(cast<PictureNode>(Gpu.picture({ given: cast<typeof room>(given), sees: { camera: [], sun: [] }, show })))
+  const plan = (rows: { readonly read: { readonly x: Gpu.Hole } }, given: Gpu.Given<{}> = room) =>
+    give(given, Gpu.paint({ name: "show", color: () => Gpu.wgsl`vec4f(${rows.read.x}(0u))` }))
+  const rows = (name: string, code: () => Gpu.Hole, many: number | Gpu.Value<"u32"> = 8) => Gpu.rows({
+    name, many, fields: { x: "f32" }, make: ({ row }) => Gpu.wgsl`${row.x} = ${code()}; return true;`
+  })
+  const one = Gpu.wgsl`1.`
+
+  // How many there are is a number that the renderer has to know before.
+  for (const many of [0, 7, room.tries, room.land.count, room.dots.count]) expect(plan(rows("a", () => one, many)).makes).toHaveLength(1)
+  for (const many of [-1, 1.5, NaN, Infinity, room.time, Gpu.wgsl`8u`, null]) {
+    expect(() => rows("a", () => one, cast(many))).toThrow('The rows "a" need a whole number for `many`, or a "u32" out of `given`')
+  }
+  const other = Gpu.given({ tries: "u32", land: Gpu.table({ x: "f32" }) })
+  expect(() => plan(rows("a", () => one, other.tries))).toThrow("another `given`")
+  expect(() => plan(rows("a", () => Gpu.wgsl`${other.land.read.x}(0u)`))).toThrow('the table "land"')
+
+  // Each comes after what it reads, and once.
+  const base = rows("base", () => one), left = rows("left", () => Gpu.wgsl`${base.read.x}(0u)`)
+  const top = rows("top", () => Gpu.wgsl`${left.read.x}(0u) + ${base.read.x}(1u)`)
+  expect(plan(top).makes.map(make => make.rows.name)).toEqual(["base", "left", "top"])
+  const self: Gpu.Rows<{ readonly x: "f32" }> = rows("self", () => Gpu.wgsl`${self.read.x}(0u)`)
+  expect(() => plan(self)).toThrow('The rows "self" read themselves. What they were in the last picture is in `before`')
+  const a: Gpu.Rows<{ readonly x: "f32" }> = rows("a", () => Gpu.wgsl`${b.read.x}(0u)`), b = rows("b", () => Gpu.wgsl`${a.read.x}(0u)`)
+  expect(() => plan(a)).toThrow('The rows "a" and "b" read each other, so none of them can be made first')
+  let before!: { readonly x: Gpu.Hole }
+  const first = Gpu.rows({ name: "first", many: 1, fields: { x: "f32" }, make: use => { before = use.before; return Gpu.wgsl`return ${before.x}(0u) > 0.;` } })
+  plan(first)
+  expect(() => plan(rows("second", () => Gpu.wgsl`${before.x}(0u)`))).toThrow('Only the rows "first" themselves can read what they were before')
+
+  // They come before every image that this picture paints.
+  const paint = Gpu.paint({ name: "paint", color: () => Gpu.wgsl`vec4f(1.)` })
+  for (const read of [
+    Gpu.wgsl`${paint}(vec2f(.5)).x`, Gpu.wgsl`${room.camera}(vec2f(.5)).x`, Gpu.wgsl`${room.camera.away}(vec2f(.5))`,
+    Gpu.wgsl`${room.camera.moved}(vec2f(.5)).x`, Gpu.wgsl`${room.sun.lit}(vec3f(0.), vec3f(0.))`, Gpu.wgsl`${Gpu.glow(paint)}(vec2f(.5)).x`
+  ]) {
+    expect(() => plan(rows("late", () => read))).toThrow(
+      'The rows "late" read an image that this picture paints, and all rows are made before that. They can read what the page gives, and other rows')
+  }
+  expect(plan(rows("near", () => Gpu.wgsl`${room.camera.at}.x + ${room.camera.project}(vec3f(0.)).x`)).makes).toHaveLength(1)
+
+  // Nobody can sort what only the card knows.
+  const smoke = { each: base, shape: Gpu.box(), color: () => Gpu.wgsl`vec4f(1.)` } as const
+  Gpu.thing({ ...smoke, blend: "add" })
+  // @ts-expect-error The types say so too.
+  expect(() => Gpu.thing({ ...smoke, blend: "over" })).toThrow('The rows "base" would have to be sorted far to near for "over". Use "add", or a list')
 })

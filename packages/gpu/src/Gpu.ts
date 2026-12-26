@@ -8,7 +8,8 @@ import { Particles3D } from "arcadekit/particles"
 import type {
   Blend, Corners, Declared, Eye, EyeField, EyeOptions, Fields, FromNodes, Given, Gives, Group, Hole, Image,
   ImageField, ImageOptions, InSum, Lens, Lights, List, ListField, Loaded, Mesh, MeshData, MeshField,
-  PaintOptions, Picture, PictureOptions, Row, RowOf, Shapes, Size, Thing, ThingOptions, Three, Usual, Wgsl
+  PaintOptions, Picture, PictureOptions, Row, RowOf, Rows, RowsOptions, Shapes, Size, TableField, Thing,
+  ThingOptions, Three, Usual, Wgsl
 } from "./types.js"
 import * as Declare from "./declare.js"
 import { cloud, fromNodes as marker, type Said } from "./nodes.js"
@@ -19,8 +20,9 @@ import * as Shader from "./wgsl.js"
 const { cast } = Declare
 
 export type {
-  Bitmap, Camera, CameraLens, Data, Declared, Eye, Field, Fields, FromNodes, Given, Gives, Hole, Image, Kind, Kinds,
-  Lens, List, Loaded, Look, Mesh, MeshData, Picture, Pixels, Row, RowOf, Size, Sun, SunLens, Thing, Value, Wgsl
+  Bitmap, Camera, CameraLens, Data, Declared, Eye, Field, Fields, FromNodes, Given, Gives, Hole, Image, Kind,
+  Kinds, Lens, List, Loaded, Look, Mesh, MeshData, Picture, Pixels, Row, RowOf, Rows, Size, Sun, SunLens, Table,
+  TableData, Thing, Value, Wgsl
 } from "./types.js"
 export { Gpu3D } from "./panel.js"
 
@@ -54,6 +56,18 @@ export function list<const F extends Fields, T>(fields: F, from: (thing: T) => R
 export function list(fields: Fields, from?: (thing: never) => Row<Fields>): ListField {
   return cast(Declare.list(fields, from))
 }
+
+/**
+ * Numbers in bulk that a shader reads by their place, such as bones. Past its end everything is 0. The renderer knows each
+ * field by its array, so make a new array to change it. What `color` takes is one number each, as in `0xffd166`.
+ */
+export function table<const F extends Group>(fields: F): TableField<F> { return cast({ kind: "table", fields }) }
+
+/**
+ * Rows that the graphics card makes, for more things than a game wants to keep, or for what each picture works out anew:
+ * grass around the camera, sparks, the skin of a body. A thing can have one for `each`, and every shader can `read` them.
+ */
+export function rows<const F extends Fields & Group>(options: RowsOptions<F>): Rows<F> { return cast(Declare.rows(cast(options))) }
 
 /** Who looks. What an eye sees is an image. One that something asks for light with `lit` is a map of shadows instead. */
 export function eye(options: EyeOptions = {}): EyeField { return cast({ kind: "eye", options }) }
@@ -118,7 +132,7 @@ type Body = (use: never) => Wgsl
  * does not see, and paints everything of one thing at once.
  */
 export function thing<
-  L extends List | undefined = undefined, const S extends Shapes<L> = Mesh, const C extends Group = {},
+  L extends List | Rows | undefined = undefined, const S extends Shapes<L> = Mesh, const C extends Group = {},
   const B extends Blend | undefined = undefined
 >(options: ThingOptions<L, S, C, B>): Thing { return cast(Declare.thing(cast(options))) }
 

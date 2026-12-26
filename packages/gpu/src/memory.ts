@@ -4,7 +4,7 @@ import { cover, type Sampling } from "./wgsl.js"
 const { ceil, floor, log2, max, min, round } = Math
 /** `GPUBufferUsage` and `GPUTextureUsage` by what they are for here. Only a browser defines those names. */
 export const usage = {
-  rows: 0x80 | 0x08, orders: 0x80 | 0x100 | 0x08, settings: 0x40 | 0x08, corners: 0x20 | 0x08, indices: 0x10 | 0x08,
+  rows: 0x80 | 0x08, made: 0x80 | 0x08 | 0x04, orders: 0x80 | 0x100 | 0x08, settings: 0x40 | 0x08, corners: 0x20 | 0x08, indices: 0x10 | 0x08,
   stamps: 0x200 | 0x04, read: 0x01 | 0x08
 }
 const images = { painted: 0x10 | 0x04, held: 0x10 | 0x04 | 0x02 | 0x01, thrown: 0x10 }
@@ -104,9 +104,11 @@ export class Room {
     return this.held!
   }
   private make(size: number) {
-    if (this.held) this.store.later(this.held)
+    const before = this.held
+    if (before) this.store.later(before)
     this.held = this.store.device.createBuffer({ label: this.what, size, usage: this.use })
     this.calm = 0
+    return before
   }
 
   /** Make room for this many bytes. True if it is another buffer now, with nothing in it. */
@@ -122,17 +124,19 @@ export class Room {
     this.make(min(max(size * 2, ceil(bytes / least) * least), most))
     return true
   }
-  /** Once in each picture. True if it had been mostly empty for long, so it is another and smaller buffer now. */
-  rest() {
+  /**
+   * Once in each picture, with what is needed from now on. If it had been mostly empty for long, it is another and smaller
+   * buffer now. Then this gives the one before, which is there until the commands of this picture are on their way.
+   */
+  rest(bytes = this.need) {
+    this.need = bytes
     if (!this.held || this.need >= this.held.size / 4 || this.held.size <= least) this.calm = 0
-    else if (++this.calm >= this.store.patience) {
-      this.make(max(ceil(this.need * 2 / least) * least, least))
-      return true
-    }
-    return false
+    else if (++this.calm >= this.store.patience) return this.make(max(ceil(this.need * 2 / least) * least, least))
+    return undefined
   }
-  write(data: Float32Array | Uint32Array, from = 0, count = data.length - from) {
-    if (count) this.store.device.queue.writeBuffer(this.buffer, from * 4, data.buffer, data.byteOffset + from * 4, count * 4)
+  /** Everything counts in numbers. They go to the place where they are here, or to `to`. */
+  write(data: Float32Array | Uint32Array | Int32Array, from = 0, count = data.length - from, to = from) {
+    if (count) this.store.device.queue.writeBuffer(this.buffer, to * 4, data.buffer, data.byteOffset + from * 4, count * 4)
   }
   destroy() {
     this.held?.destroy()
@@ -276,19 +280,36 @@ export class Album {
 
 // ---- Images that the renderer paints
 
-/** What one pass paints into. */
+/** What an image is painted on. */
+export interface Paper {
+  /** A map of shadows has no colors. */
+  readonly colors: boolean
+  readonly samples: 1 | 4
+  /** Whether it has a depth, and whether somebody reads that later. */
+  readonly depth: "none" | "thrown" | "kept"
+  /** Whether what lets light through reads the depth of the rest. It is then painted in a second pass, which cannot change it. */
+  readonly behind: boolean
+  /** Whether it has a second image, of how far each thing has moved. */
+  readonly motion: boolean
+}
+export const flat: Paper = { colors: true, samples: 1, depth: "none", behind: false, motion: false }
+
 export interface Target extends Held {
   readonly size: Size
   /** The image, or the depths of a map of shadows. */
   readonly view: GPUTextureView
-  readonly pass: GPURenderPassDescriptor
+  readonly depth: GPUTextureView | undefined
+  /** With as many places in each pixel as it was painted with, because the middle between two motions is none. */
+  readonly motion: GPUTextureView | undefined
+  /** One pass, or a second one for what lets light through. */
+  readonly passes: readonly GPURenderPassDescriptor[]
 }
 /** What every painted image is made of: light without an upper end, already multiplied by how much is covered. */
 export const painted: GPUTextureFormat = "rgba16float"
 const depths: GPUTextureFormat = "depth32float"
-export type Paper = "map" | "flat" | "smooth" | "hard"
+/** How far something has moved, see `motionIn`. */
+export const motions: GPUTextureFormat = "rg16float"
 
-/** `flat` has no depth, `smooth` has four places in each pixel, and `map` has nothing but depth. */
 export function target({ device }: Store, label: string, size: Size, paper: Paper): Target {
   const most = device.limits.maxTextureDimension2D
   if (max(...size) > most) throw new RangeError(`${label} is ${size[0]} by ${size[1]} pixels, and this graphics card paints ${most}`)
@@ -298,26 +319,32 @@ export function target({ device }: Store, label: string, size: Size, paper: Pape
     made.push(texture)
     return texture.createView()
   }
-  const samples = paper === "smooth" ? 4 : 1
-  const color = paper === "map" ? undefined : make(painted, images.painted)
+  const { samples, behind } = paper, reads = paper.depth === "kept" || behind
+  const color = paper.colors ? make(painted, images.painted) : undefined
   const many = color && samples > 1 ? make(painted, images.thrown, samples) : undefined
-  const depth = paper === "flat" ? undefined : make(depths, paper === "map" ? images.painted : images.thrown, samples)
+  const depth = paper.depth === "none" ? undefined : make(depths, reads ? images.painted : images.thrown, samples)
+  const motion = paper.motion ? make(motions, images.painted, samples) : undefined
+  const pass = (loadOp: GPULoadOp, last: boolean): GPURenderPassDescriptor => ({
+    label,
+    colorAttachments: [
+      ...color ? [{
+        view: many ?? color, ...many && last && { resolveTarget: color }, clearValue: [0, 0, 0, 0],
+        loadOp, storeOp: many && last ? "discard" : "store"
+      } satisfies GPURenderPassColorAttachment] : [],
+      ...motion ? [{ view: motion, clearValue: [0, 0, 0, 0], loadOp, storeOp: "store" } satisfies GPURenderPassColorAttachment] : []
+    ],
+    ...depth && {
+      depthStencilAttachment: loadOp === "load" ? { view: depth, depthReadOnly: true }
+        : { view: depth, depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: reads ? "store" : "discard" }
+    }
+  })
   return {
-    size, view: color ?? depth!,
-    pass: {
-      label,
-      colorAttachments: color ? [{
-        view: many ?? color, ...many && { resolveTarget: color }, clearValue: [0, 0, 0, 0],
-        loadOp: "clear", storeOp: many ? "discard" : "store"
-      }] : [],
-      ...depth && {
-        depthStencilAttachment: { view: depth, depthClearValue: 1, depthLoadOp: "clear", depthStoreOp: color ? "discard" : "store" }
-      }
-    },
+    size, view: color ?? depth!, depth, motion,
+    passes: behind ? [pass("clear", false), pass("load", true)] : [pass("clear", true)],
     destroy() { for (const texture of made) texture.destroy() }
   }
 }
 /** How a pipeline and a bundle have to be made for a target like that. */
-export const paperOf = (paper: Paper) => ({
-  colors: paper === "map" ? [] : [painted], depth: paper === "flat" ? undefined : depths, samples: paper === "smooth" ? 4 : 1
+export const paperOf = ({ colors, depth, samples, motion }: Paper) => ({
+  colors: colors ? motion ? [painted, motions] : [painted] : [], depth: depth === "none" ? undefined : depths, samples
 })

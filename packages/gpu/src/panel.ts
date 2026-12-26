@@ -81,9 +81,10 @@ function surface(card: Card, canvas: HTMLCanvasElement, context: GPUCanvasContex
 
   function paint(shown: readonly Shown[], size: Size) {
     const gone = held.keep(shown), frames = held.prepare(shown, size)
-    const culls = frames.flatMap(frame => frame.culls)
-    if (culls.length) {
-      const pass = store.encoder.beginComputePass({ label: "cull" })
+    const makes = frames.flatMap(frame => frame.makes), culls = frames.flatMap(frame => frame.culls)
+    if (makes.length || culls.length) {
+      const pass = store.encoder.beginComputePass({ label: "rows" })
+      for (const make of makes) make.dispatch(pass)
       pass.setPipeline(card.cull.pipeline)
       for (const cull of culls) cull.dispatch(pass)
       pass.end()

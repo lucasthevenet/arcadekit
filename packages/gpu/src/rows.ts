@@ -1,5 +1,5 @@
 import type { MeshData } from "./types.js"
-import { cast, type ImageNode, type ListNode } from "./declare.js"
+import { besides, cast, type ImageNode, type ListNode } from "./declare.js"
 import { pack, present, type Values } from "./kinds.js"
 import { ReadyRow } from "./nodes.js"
 import { Album, Room, type Store, usage } from "./memory.js"
@@ -16,15 +16,90 @@ interface Row {
   round: number
 }
 
-/** The rows of a list on the card, one for each thing that the page gives. When one goes, the last one takes its place. */
-export class Rows {
-  /** The picture in which a row last became another. */
-  changed = 0
+/** Rows on the card, wherever they come from. */
+export interface RowSet {
+  readonly count: number
+  /** The picture in which a row last became another, and the one in which what it was in the picture before did. */
+  readonly changed: number
+  readonly caught: number
+  readonly buffer: GPUBuffer
+  /** The rows as they were in the last picture, each where it is now. */
+  readonly past: GPUBuffer
+  /** Before the first picture: somebody reads that. */
+  readonly keep: () => void
+}
+
+/** The numbers of rows, here and on the card. */
+class Sheet {
   readonly room: Room
-  /** The numbers of all rows, as they are on the card. */
   floats = new Float32Array(0)
+  words = new Uint32Array(0)
+  /** Rows that are not on the card yet. */
+  readonly waiting: number[] = []
+
+  constructor(store: Store, what: string, private readonly wide: number) { this.room = new Room(store, what, usage.rows) }
+
+  fit(row: number) {
+    const numbers = (row + 1) * this.wide
+    if (this.words.length < numbers) this.resize(Math.max(numbers, this.words.length * 2))
+  }
+  private resize(numbers: number) {
+    const words = new Uint32Array(numbers)
+    words.set(this.words.subarray(0, Math.min(numbers, this.words.length)))
+    this.words = words
+    this.floats = new Float32Array(words.buffer)
+  }
+
+  /** Whether that is something else than what was there. What a row that is gone has left behind does not count. */
+  put(row: number, from: Uint32Array, fresh = false) {
+    const { words, wide } = this, start = row * wide
+    let other = fresh
+    for (let i = 0; i < wide; i++) {
+      if (words[start + i] === from[i]) continue
+      words[start + i] = from[i]!
+      other = true
+    }
+    if (other) this.waiting.push(row)
+    return other
+  }
+  move(from: number, to: number) {
+    this.words.copyWithin(to * this.wide, from * this.wide, (from + 1) * this.wide)
+    this.waiting.push(to)
+  }
+
+  /** What has changed goes to the card. Rows that are close together go in one piece. */
+  send(count: number) {
+    const { room, wide, waiting } = this
+    if (room.fit(Math.max(count, 1) * wide * 4) || waiting.length > count / 2) room.write(this.words, 0, count * wide)
+    else if (waiting.length) {
+      const sorted = Uint32Array.from(waiting).sort()
+      for (let i = 0; i < sorted.length && sorted[i]! < count;) {
+        const from = sorted[i]!
+        let to = from
+        while (++i < sorted.length && sorted[i]! <= to + 4 && sorted[i]! < count) to = sorted[i]!
+        room.write(this.words, from * wide, (to - from + 1) * wide)
+      }
+    }
+    waiting.length = 0
+  }
+  rest(count: number) {
+    if (!this.room.rest()) return
+    this.resize(count * this.wide)
+    this.room.write(this.words)
+  }
+}
+
+/** The rows of a list on the card, one for each thing that the page gives. When one goes, the last one takes its place. */
+export class Rows implements RowSet {
+  changed = 0
+  caught = 0
   readonly albums: ReadonlyMap<string, Album>
-  private words = new Uint32Array(0)
+  private readonly sheet: Sheet
+  private was: Sheet | undefined
+  /** A row on its way into `was`, see `pastRowsIn`. */
+  private readonly before: Uint32Array
+  /** Rows whose past is not what they are now. */
+  private readonly late: number[] = []
   /** Its fields with something that is not a number. */
   private readonly things: readonly string[]
   private readonly wide: number
@@ -33,30 +108,39 @@ export class Rows {
   private readonly rows: Row[] = []
   private readonly named = new Map<Id, number>()
   private readonly placed = new Map<number, number>()
-  /** Rows that are not on the card yet. */
-  private readonly waiting: number[] = []
   private round = 0
   private last: readonly unknown[] | null | undefined
 
-  constructor(store: Store, private readonly list: ListNode) {
-    const what = `The list ${JSON.stringify(list.name)}`, { layout, fields } = list
-    this.room = new Room(store, what, usage.rows)
+  constructor(private readonly store: Store, private readonly list: ListNode) {
+    const { layout, fields } = list
     this.wide = layout.stride / 4
+    this.sheet = new Sheet(store, this.what, this.wide)
     this.things = Object.entries(fields).filter(([, field]) => typeof field === "object").map(([name]) => name)
     this.fresh = new Float32Array(this.wide)
     this.freshWords = new Uint32Array(this.fresh.buffer)
+    this.before = new Uint32Array(this.wide + besides)
     this.albums = new Map(Object.entries(cast<Record<string, ImageNode | string>>(fields)).flatMap(([name, field]) =>
       typeof field === "object" && field.kind === "image"
         ? [[name, new Album(store, `The image ${JSON.stringify(name)} of ${JSON.stringify(list.name)}`, field.size!, field.options)]] : []))
   }
 
+  private get what() { return `The list ${JSON.stringify(this.list.name)}` }
   get count() { return this.rows.length }
+  get buffer() { return this.sheet.room.buffer }
+  get past() { return this.was!.room.buffer }
+  keep() { this.was ??= new Sheet(this.store, this.what, this.before.length) }
+  /** The numbers of all rows, as they are on the card. */
+  get floats() { return this.sheet.floats }
   mesh(row: number, field: string) { return cast<MeshData | null>(this.rows[row]!.gives![field]) }
 
   give(things: readonly unknown[] | null, now: number) {
+    const { was, sheet, late } = this
+    for (const at of late) if (at < this.count && this.remember(at, true)) this.caught = now
+    late.length = 0
     if (things !== this.last || !things) this.sort(things ?? [], now)
     this.last = things
-    this.send()
+    sheet.send(this.count)
+    was?.send(this.count)
   }
 
   private sort(things: readonly unknown[], now: number) {
@@ -97,9 +181,12 @@ export class Rows {
   }
 
   private write(at: number, row: Row | undefined, thing: unknown, now: number) {
-    const { list: { layout, from }, wide, fresh, freshWords, things } = this
-    const gives = thing instanceof ReadyRow ? thing.gives : cast<Values>(from(cast(thing))), start = at * wide
-    if (this.floats.length < start + wide) this.resize(Math.max(start + wide, this.floats.length * 2))
+    const { list: { layout, from }, sheet, was, fresh, freshWords, things } = this
+    const gives = thing instanceof ReadyRow ? thing.gives : cast<Values>(from(cast(thing)))
+    if (!row) {
+      sheet.fit(at)
+      was?.fit(at)
+    }
     if (this.albums.size) {
       for (const { name, at, write } of layout.cells) {
         const value = present(gives, name), album = this.albums.get(name)
@@ -111,20 +198,23 @@ export class Rows {
         if (row) album.drop(cast(row.gives![name]))
       }
     } else pack(layout.cells, fresh, freshWords, gives)
-    const { words } = this
-    let other = !row
-    for (let i = 0; i < wide; i++) {
-      if (words[start + i] === freshWords[i]) continue
-      words[start + i] = freshWords[i]!
-      other = true
-    }
-    if (other) this.waiting.push(at)
+    const other = sheet.put(at, freshWords, !row)
+    if (was && !row) this.remember(at, false)
+    if (was && other) this.late.push(at)
     if (other || things.some(name => row!.gives![name] !== gives[name])) this.changed = now
     return things.length ? gives : undefined
   }
 
+  /** What this picture finds as the past of a row: its numbers as they still are, or that it was not there. */
+  private remember(at: number, there: boolean) {
+    const { before, sheet: { words }, was, wide } = this
+    before.set(words.subarray(at * wide, (at + 1) * wide))
+    before[wide] = there ? 1 : 0
+    return was!.put(at, before, !there)
+  }
+
   private remove(at: number, now: number) {
-    const { rows, wide } = this, row = rows[at]!, last = rows.pop()!
+    const { rows, sheet, was, late } = this, row = rows[at]!, last = rows.pop()!
     for (const [name, album] of this.albums) album.drop(cast(row.gives![name]))
     if (row.id === undefined) this.placed.delete(row.place)
     else this.named.delete(row.id)
@@ -132,44 +222,23 @@ export class Rows {
       rows[at] = last
       if (last.id === undefined) this.placed.set(last.place, at)
       else this.named.set(last.id, at)
-      this.words.copyWithin(at * wide, rows.length * wide, (rows.length + 1) * wide)
-      this.waiting.push(at)
+      sheet.move(rows.length, at)
+      if (was) {
+        was.move(rows.length, at)
+        late.push(at)
+      }
     }
     this.changed = now
   }
 
-  private resize(numbers: number) {
-    const words = new Uint32Array(numbers)
-    words.set(this.words.subarray(0, Math.min(numbers, this.words.length)))
-    this.words = words
-    this.floats = new Float32Array(words.buffer)
-  }
-
-  /** What has changed goes to the card. Rows that are close together go in one piece. */
-  private send() {
-    const { room, wide, count } = this, waiting = this.waiting
-    if (room.fit(Math.max(count, 1) * wide * 4) || waiting.length > count / 2) room.write(this.words, 0, count * wide)
-    else if (waiting.length) {
-      const sorted = Uint32Array.from(waiting).sort()
-      for (let i = 0; i < sorted.length && sorted[i]! < count;) {
-        const from = sorted[i]!
-        let to = from
-        while (++i < sorted.length && sorted[i]! <= to + 4 && sorted[i]! < count) to = sorted[i]!
-        room.write(this.words, from * wide, (to - from + 1) * wide)
-      }
-    }
-    waiting.length = 0
-  }
-
   rest() {
-    if (this.room.rest()) {
-      this.resize(this.count * this.wide)
-      this.room.write(this.words)
-    }
+    this.sheet.rest(this.count)
+    this.was?.rest(this.count)
     for (const album of this.albums.values()) album.rest()
   }
   destroy() {
-    this.room.destroy()
+    this.sheet.room.destroy()
+    this.was?.room.destroy()
     for (const album of this.albums.values()) album.destroy()
   }
 }

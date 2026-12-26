@@ -1,4 +1,4 @@
-import type { EyeNode, GivenNode, ImageNode, ListNode, SourceNode } from "./declare.js"
+import type { EyeNode, GivenNode, ImageNode, ListNode, MadeNode, SourceNode, TableNode } from "./declare.js"
 
 /** A part of a shader that knows what it needs, and tells the program that it stands in. */
 export interface Emit { readonly emit: (program: Program) => string }
@@ -52,27 +52,37 @@ export function constant(value: number | readonly number[]) {
 /** What a shader can read, wherever it is on the card. */
 export type Place =
   | { readonly of: "world"; readonly given: GivenNode }
-  | { readonly of: "rows" | "cells"; readonly list: ListNode }
-  | { readonly of: "look" | "still" | "moving"; readonly eye: EyeNode }
-  | { readonly of: "source"; readonly source: SourceNode }
+  | { readonly of: "rows" | "past rows"; readonly list: ListNode | MadeNode }
+  | { readonly of: "cells"; readonly list: ListNode }
+  | { readonly of: "table" | "past table"; readonly table: TableNode }
+  | { readonly of: "look" | "back" | "still" | "moving" | "depth" | "motion"; readonly eye: EyeNode }
+  /** The depth that an eye has of all that lets nothing through, for something that it sees itself. */
+  | { readonly of: "behind"; readonly eye: EyeNode }
+  /** An image that is painted, and as it was in the last picture. */
+  | { readonly of: "source" | "before"; readonly source: SourceNode }
   | { readonly of: "image"; readonly image: ImageNode }
   | { readonly of: "images"; readonly list: ListNode; readonly field: string }
   | { readonly of: "sampler"; readonly how: Sampling }
-  /** What each drawing has for itself: which rows an eye sees, or the size of a painted image. */
+  /** What each drawing has for itself: which rows an eye sees, the size of a painted image, or the rows that it makes. */
   | { readonly of: "own" }
 export type Sampling = "soft" | "hard" | "soft tiles" | "hard tiles" | "compare"
 
 /** `GPUShaderStage`, which only a browser defines. */
-const stages = { vertex: 1, fragment: 2 }
+const stages = { vertex: 1, fragment: 2, compute: 4 }
 export type Stage = keyof typeof stages
 
 type Entry = Omit<GPUBindGroupLayoutEntry, "binding" | "visibility">
-interface Bind { readonly place: Place; readonly code: string; readonly entry: Entry; visibility: number }
-/** What both stages of a shader read. They share one group, so a thing is bound once. */
+interface Bind { readonly place: Place; readonly entry: Entry; visibility: number }
+/** What all stages of a shader read. They share one group, so a thing is bound once. */
 export class Binds {
   readonly all = new Map<string, Bind>()
   /** The numbers of `given` that are read, by their cell. */
   readonly numbers = new Set<string>()
+  /** Of these numbers and of the eyes, those that are also read as they were in the last picture. */
+  readonly pastNumbers = new Set<string>()
+  readonly pastEyes = new Set<EyeNode>()
+  /** Eyes of which it is read how far their edges have shifted, which is another number in every picture. */
+  readonly shifts = new Set<EyeNode>()
 
   get entries(): GPUBindGroupLayoutEntry[] {
     return Array.from(this.all.values(), ({ entry, visibility }, binding) => ({ binding, visibility, ...entry }))
@@ -81,11 +91,13 @@ export class Binds {
 
 function entryOf(code: string): Entry {
   if (code.startsWith("var<uniform>")) return { buffer: { type: "uniform" } }
-  if (code.startsWith("var<storage")) return { buffer: { type: "read-only-storage" } }
+  if (code.startsWith("var<storage")) return { buffer: { type: code.includes("read_write") ? "storage" : "read-only-storage" } }
   if (code.includes("sampler")) return { sampler: { type: code.includes("comparison") ? "comparison" : "filtering" } }
+  const multisampled = code.includes("multisampled")
   return {
     texture: {
-      sampleType: code.includes("depth") ? "depth" : "float", viewDimension: code.includes("array") ? "2d-array" : "2d"
+      sampleType: code.includes("depth") ? "depth" : multisampled ? "unfilterable-float" : "float",
+      viewDimension: code.includes("array") ? "2d-array" : "2d", ...multisampled && { multisampled }
     }
   }
 }
@@ -100,10 +112,16 @@ export interface Shader {
 export class Program {
   private readonly structs = new Map<string, string>()
   private readonly helpers = new Map<unknown, { readonly name: string; text: string }>()
-  private readonly bound = new Set<string>()
+  /** How this stage declares what it binds. */
+  private readonly bound = new Map<string, string>()
   private readonly sites: (Site | undefined)[] = []
 
-  constructor(readonly binds: Binds, readonly stage: Stage) {}
+  /**
+   * With a `past`, it runs for the last picture and then for this one. The variable `past_` is 1 the first time and 0 the
+   * second, and the eyes follow it. Rows, tables and numbers follow `then_`, which is the same, but 0 both times for a row
+   * that is new. Images and sums are always those of this picture.
+   */
+  constructor(readonly binds: Binds, readonly stage: Stage, readonly past = false) {}
 
   /** The place in the author's file goes along in the text, between two characters that nobody writes. */
   private mark(site: Site | undefined) {
@@ -143,10 +161,10 @@ export class Program {
 
   /** `code` declares it, with `$` where the name belongs. */
   bind(name: string, code: string, place: Place) {
-    const known = this.binds.all.get(name) ?? { place, code: code.replace("$", name), entry: entryOf(code), visibility: 0 }
+    const known = this.binds.all.get(name) ?? { place, entry: entryOf(code), visibility: 0 }
     known.visibility |= stages[this.stage]
     this.binds.all.set(name, known)
-    this.bound.add(name)
+    this.bound.set(name, code.replace("$", name))
     return name
   }
 
@@ -165,7 +183,9 @@ export class Program {
       // Otherwise an image that is read inside of an `if` is an error. `Image` says what to look out for.
       "diagnostic(off, derivative_uniformity);",
       ...Array.from(this.structs, ([name, text]) => `struct ${name} { ${text} }`),
-      ...[...this.binds.all].flatMap(([name, { code }], i) => this.bound.has(name) ? `@group(0) @binding(${i}) ${code};` : []),
+      ...Array.from(this.binds.all.keys(), (name, i) => ({ code: this.bound.get(name), i }))
+        .flatMap(({ code, i }) => code ? `@group(0) @binding(${i}) ${code};` : []),
+      ...this.past ? ["var<private> past_: u32;", "var<private> then_: u32;"] : [],
       ...parts,
       ...Array.from(this.helpers.values(), helper => helper.text)
     ].join("\n")
@@ -187,6 +207,13 @@ export function siteOf({ code, marks }: Shader, offset: number) {
   const before = marks.findLast(mark => mark.at <= offset)
   if (before?.site) return at({ ...before.site, line: before.site.line + code.slice(before.at, offset).split("\n").length - 1 })
   return at(marks.find(mark => mark.at > offset && mark.site)?.site)
+}
+
+/** Rows go through a compute shader in groups. They lie along two sides, because one is too short for many. */
+export const group = 64, side = 65535
+export function dispatch(pass: GPUComputePassEncoder, rows: number) {
+  const groups = Math.ceil(rows / group)
+  pass.dispatchWorkgroups(Math.min(groups, side), Math.ceil(groups / side))
 }
 
 /** One triangle over the whole image. */

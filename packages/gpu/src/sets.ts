@@ -4,8 +4,8 @@ import type { View } from "./eyes.js"
 import { cellOf } from "./kinds.js"
 import { type Paper, paperOf, Room, type Store, usage } from "./memory.js"
 import { type Block, type Mesh, type Meshes, seats } from "./meshes.js"
-import type { Rows } from "./rows.js"
-import type { Binds } from "./wgsl.js"
+import { Rows, type RowSet } from "./rows.js"
+import { type Binds, dispatch, group, side } from "./wgsl.js"
 
 /** Something that a shader reads. `changed` is the picture in which what it holds last changed, be it the same object or not. */
 export interface Link {
@@ -14,31 +14,37 @@ export interface Link {
 }
 export const newest = (links: readonly Link[]) => links.reduce((most, link) => Math.max(most, link.changed()), 0)
 
+/** The last few things that were made of what changes back and forth, such as two images that swap. */
+class Recent<T> {
+  private readonly held: T[] = []
+  private next = 0
+  constructor(private readonly most = 4) {}
+  find(is: (one: T) => boolean) { return this.held.find(is) }
+  add(one: T) {
+    this.held[this.next] = one
+    this.next = (this.next + 1) % this.most
+    return one
+  }
+}
+
 /** What a shader reads, bound together. The group stays the same until one of its links has another object. */
 export class Group {
-  private bound: GPUBindGroup | undefined
-  private held: ReturnType<Link["resource"]>[] = []
+  private readonly bound = new Recent<{ readonly held: readonly ReturnType<Link["resource"]>[]; readonly group: GPUBindGroup }>()
 
   constructor(
     private readonly store: Store, private readonly layout: GPUBindGroupLayout, private readonly links: readonly Pick<Link, "resource">[]
   ) {}
 
   get() {
-    const { links, held } = this
-    let same = this.bound !== undefined
-    for (let i = 0; i < links.length; i++) {
-      const resource = links[i]!.resource()
-      if (held[i] === resource) continue
-      held[i] = resource
-      same = false
-    }
-    if (!same) {
-      this.bound = this.store.device.createBindGroup({
-        layout: this.layout,
-        entries: held.map((resource, binding) => ({ binding, resource: resource instanceof GPUBuffer ? { buffer: resource } : resource }))
-      })
-    }
-    return this.bound!
+    const { links, bound } = this
+    const known = bound.find(({ held }) => links.every((link, i) => link.resource() === held[i]))
+    if (known) return known.group
+    const held = links.map(link => link.resource())
+    const group = this.store.device.createBindGroup({
+      layout: this.layout,
+      entries: held.map((resource, binding) => ({ binding, resource: resource instanceof GPUBuffer ? { buffer: resource } : resource }))
+    })
+    return bound.add({ held, group }).group
   }
 }
 
@@ -58,8 +64,14 @@ export class Copies {
   private readonly mine: (Mesh | undefined)[] = []
   private made = -1
 
-  constructor(store: Store, readonly meshes: Meshes, readonly thing: ThingNode, readonly rows: Rows | undefined) {
+  constructor(store: Store, readonly meshes: Meshes, readonly thing: ThingNode, readonly rows: RowSet | undefined) {
     this.of = new Room(store, "The meshes of rows", usage.rows)
+  }
+
+  /** Rows that the page gives, of which more is known here than of others. */
+  get list() {
+    if (!(this.rows instanceof Rows)) throw new TypeError("Only the graphics card knows these rows")
+    return this.rows
   }
 
   /** `data` is the mesh that all copies have. */
@@ -68,7 +80,8 @@ export class Copies {
     if (shape.from === "row") {
       if (this.made >= rows!.changed) return
       this.made = now
-      if (!this.take(rows!.count, row => rows!.mesh(row, shape.name))) return
+      const { list } = this
+      if (!this.take(list.count, row => list.mesh(row, shape.name))) return
       this.assign()
     } else {
       if (!this.take(1, () => data ?? null)) return
@@ -129,9 +142,8 @@ export class Copies {
   }
 }
 
-const group = 64, side = 65535
 /** Lists for each mesh which rows with it an eye sees, and counts them. */
-const cullCode = `struct Task { planes: array<vec4f, 6>, count: u32, wide: u32, at: u32, size: u32, sizes: u32, apart: u32, moves: f32 }
+const cullCode = `struct Task { planes: array<vec4f, 6>, count: u32, wide: u32, at: u32, size: u32, sizes: u32, apart: u32, moves: f32, there: u32 }
 struct Order { indices: u32, copies: atomic<u32>, index: u32, corner: u32, start: u32, reach: f32 }
 @group(0) @binding(0) var<uniform> task: Task;
 @group(0) @binding(1) var<storage, read> rows: array<f32>;
@@ -145,6 +157,7 @@ struct Order { indices: u32, copies: atomic<u32>, index: u32, corner: u32, start
   if (task.apart == 1u) { mesh = meshes[row]; }
   if (mesh == ${none}u) { return; }
   let own = row * task.wide;
+  if (task.there != ${none}u && rows[own + task.there] == 0.) { return; }
   var at = vec3f(0.);
   if (task.at != ${none}u) { at = vec3f(rows[own + task.at], rows[own + task.at + 1], rows[own + task.at + 2]); }
   var size = 1.;
@@ -157,9 +170,8 @@ struct Order { indices: u32, copies: atomic<u32>, index: u32, corner: u32, start
   seen[orders[mesh].start + atomicAdd(&orders[mesh].copies, 1u)] = row;
 }`
 
-/** The one compute shader, which leaves out what an eye cannot see. */
-export interface Cull { readonly layout: GPUBindGroupLayout; readonly pipeline: GPUComputePipeline }
-export async function cullOn(device: GPUDevice): Promise<Cull> {
+/** The one shader that leaves out what an eye cannot see. */
+export async function cullOn(device: GPUDevice): Promise<Made<GPUComputePipeline>> {
   const types = ["uniform", "read-only-storage", "read-only-storage", "storage", "storage"] as const
   const layout = device.createBindGroupLayout({
     label: "cull", entries: types.map((type, binding) => ({ binding, visibility: 4, buffer: { type } }))
@@ -171,8 +183,8 @@ export async function cullOn(device: GPUDevice): Promise<Cull> {
   return { layout, pipeline }
 }
 
-/** What a drawing has become on a device. */
-export interface Made { readonly layout: GPUBindGroupLayout; readonly pipeline: GPURenderPipeline }
+/** What a shader has become on a device. */
+export interface Made<Pipeline = GPURenderPipeline> { readonly layout: GPUBindGroupLayout; readonly pipeline: Pipeline }
 
 /** One thing in one eye. */
 export class Sight {
@@ -184,13 +196,13 @@ export class Sight {
   private readonly read: readonly Link[]
   /** Far to near, for `"over"`. */
   private sorted: number[] = []
-  private readonly bundles = new Map<Block, {
+  private readonly bundles = new Map<Block, Recent<{
     readonly bundle: GPURenderBundle; readonly group: GPUBindGroup; readonly orders: GPUBuffer
-  }>()
+  }>>()
 
   /** `links` gives what its shaders read, where each drawing has its own list of the rows that it draws. */
   constructor(
-    private readonly store: Store, cull: Cull, eye: EyeNode, private readonly paper: Paper,
+    private readonly store: Store, cull: Made<GPUComputePipeline>, eye: EyeNode, private readonly paper: Paper,
     private readonly made: Made, readonly copies: Copies, binds: Binds,
     links: (binds: Binds, own: Link["resource"]) => readonly Link[]
   ) {
@@ -199,7 +211,7 @@ export class Sight {
     this.orders = new Room(store, "Orders to draw", usage.orders)
     if (rows && thing.blend !== "over") this.task = store.device.createBuffer({ label: "cull", size: 128, usage: usage.settings })
     this.culled = new Group(store, cull.layout, [
-      () => this.task!, () => rows!.room.buffer, () => copies.of.buffer, () => this.orders.buffer, () => this.seen.buffer
+      () => this.task!, () => rows!.buffer, () => copies.of.buffer, () => this.orders.buffer, () => this.seen.buffer
     ].map(resource => ({ resource })))
     const read = links(binds, () => this.seen.buffer), places = Array.from(binds.all.values(), bind => bind.place)
     this.group = new Group(store, made.layout, read)
@@ -224,24 +236,24 @@ export class Sight {
     }
     this.orders.write(orders)
     if (!count) return false
-    const { layout } = thing.each!, at = cellOf(layout, "at"), size = cellOf(layout, "size")
+    const each = thing.each!, { layout } = each, at = cellOf(layout, "at"), size = cellOf(layout, "size")
     const task = new Uint32Array(32), floats = new Float32Array(task.buffer)
     floats.set(view.planes)
     task.set([count, layout.stride / 4, at?.at ?? none, size?.at ?? 0, size?.size ?? 0, thing.shape.from === "row" ? 1 : 0], 24)
     floats[30] = thing.moves === "anywhere" ? 1e30 : thing.moves
+    task[31] = each.kind === "rows" ? each.there.at : none
     device.queue.writeBuffer(this.task, 0, task)
     return true
   }
 
   dispatch(pass: GPUComputePassEncoder) {
-    const groups = Math.ceil(this.copies.rows!.count / group)
     pass.setBindGroup(0, this.culled.get())
-    pass.dispatchWorkgroups(Math.min(groups, side), Math.ceil(groups / side))
+    dispatch(pass, this.copies.rows!.count)
   }
 
   /** List the rows that the eye sees, far to near. They are mostly in order already, which is what the sort is fast for. */
   private sort({ numbers: clip, planes }: View, count: number) {
-    const { rows, thing, orders } = this.copies, { floats } = rows!, { layout } = thing.each!
+    const { list: { floats }, thing, orders } = this.copies, { layout } = thing.each!
     const wide = layout.stride / 4, at = cellOf(layout, "at")?.at, size = cellOf(layout, "size")
     const reach = new Float32Array(orders.buffer)[5]!, moves = thing.moves === "anywhere" ? Infinity : thing.moves
     const depth = new Float32Array(count), hidden = new Uint8Array(count)
@@ -269,11 +281,14 @@ export class Sight {
     const group = this.group.get(), orders = this.orders.buffer
     for (const block of bundles.keys()) if (!blocks.has(block)) bundles.delete(block)
     return Array.from(blocks, block => {
-      const known = bundles.get(block)
-      if (known?.group === group && known.orders === orders) return known.bundle
+      let recent = bundles.get(block)
+      if (!recent) bundles.set(block, recent = new Recent())
+      const known = recent.find(one => one.group === group && one.orders === orders)
+      if (known) return known.bundle
       const { colors, depth, samples } = paperOf(this.paper)
       const pass = device.createRenderBundleEncoder({
-        label: "a thing", colorFormats: colors, sampleCount: samples, ...depth && { depthStencilFormat: depth }
+        label: "a thing", colorFormats: colors, sampleCount: samples, ...depth && { depthStencilFormat: depth },
+        ...thing.blend && { depthReadOnly: true }
       })
       pass.setPipeline(this.made.pipeline)
       pass.setBindGroup(0, group)
@@ -281,9 +296,7 @@ export class Sight {
       pass.setIndexBuffer(block.index, "uint32")
       const apart = thing.shape.from === "row", first = apart ? meshes.blocks.indexOf(block) * seats : 0
       for (let i = 0; i < (apart ? seats : length / order); i++) pass.drawIndexedIndirect(orders, (first + i) * order * 4)
-      const bundle = pass.finish()
-      bundles.set(block, { bundle, group, orders })
-      return bundle
+      return recent.add({ bundle: pass.finish(), group, orders }).bundle
     })
   }
 

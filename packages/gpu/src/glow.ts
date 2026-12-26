@@ -1,5 +1,5 @@
 import type { Size } from "./types.js"
-import { painted, premultiplied, type Store, type Target, target } from "./memory.js"
+import { flat, painted, premultiplied, type Store, type Target, target } from "./memory.js"
 import { cover } from "./wgsl.js"
 
 const code = `${cover}
@@ -50,7 +50,7 @@ export class Blur {
   constructor(private readonly store: Store, private readonly glow: Glow, [width, height]: Size) {
     const images: Target[] = []
     for (let part = 2; images.length < 7 && (!images.length || Math.min(width, height) / part >= 4); part *= 2) {
-      images.push(target(store, "glow", [Math.max(1, Math.round(width / part)), Math.max(1, Math.round(height / part))], "flat"))
+      images.push(target(store, "glow", [Math.max(1, Math.round(width / part)), Math.max(1, Math.round(height / part))], flat))
     }
     this.images = images
   }

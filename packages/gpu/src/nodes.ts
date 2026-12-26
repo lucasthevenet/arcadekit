@@ -54,11 +54,11 @@ function heading(name: string, { x, y, z, w }: Quat.Quat) {
 }
 
 /** A row for each particle that there is. */
-export function cloud(key: string, list: ListNode, { count, write }: Particles3D.Emitter, alpha: number, row: (one: Particles3D.Billboard) => unknown): Said {
+export function cloud(key: string, list: ListNode, { count, id, write }: Particles3D.Emitter, alpha: number, row: (one: Particles3D.Billboard) => unknown): Said {
   const rows = Array.from({ length: count }, (_, index) => {
     const one = { x: 0, y: 0, z: 0, size: 0, rotation: 0, tint: 0, alpha: 0 }
     write(one, index, alpha)
-    return new ReadyRow(`${key}/${index}`, cast(row(one)))
+    return new ReadyRow(`${key}/${id(index)}`, cast(row(one)))
   })
   return { _tag: "Cloud", list, rows }
 }

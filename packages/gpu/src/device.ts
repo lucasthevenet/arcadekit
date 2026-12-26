@@ -4,18 +4,21 @@ import * as RcRef from "effect/RcRef"
 import * as Scope from "effect/Scope"
 import type { Blend, Corners } from "./types.js"
 import { type Glow, glowOn } from "./glow.js"
-import { painted, type Paper, paperOf, premultiplied, scaled, Store } from "./memory.js"
+import { motions, painted, type Paper, paperOf, premultiplied, scaled, Store } from "./memory.js"
 import { Meshes } from "./meshes.js"
-import type { Drawing, Plan, ThingDrawing } from "./plan.js"
-import { type Cull, cullOn, type Made } from "./sets.js"
-import { type Shader, siteOf } from "./wgsl.js"
+import type { Drawing, Making, Plan, ThingDrawing } from "./plan.js"
+import { cullOn, type Made } from "./sets.js"
+import { type Binds, type Shader, siteOf } from "./wgsl.js"
 
-/** Every drawing of a picture, as a device has it. */
-export type Ready = ReadonlyMap<Drawing, Made>
+/** Every shader of a picture, as a device has it. */
+export interface Ready {
+  readonly drawings: ReadonlyMap<Drawing, Made>
+  readonly makings: ReadonlyMap<Making, Made<GPUComputePipeline>>
+}
 /** A device, with everything on it that the pictures of one `configure` share. */
 export interface Card {
   readonly store: Store
-  readonly cull: Cull
+  readonly cull: Made<GPUComputePipeline>
   readonly glow: Glow
   /** Of a canvas, and as what it takes linear light. */
   readonly format: GPUTextureFormat
@@ -52,20 +55,31 @@ async function moduleOf(device: GPUDevice, what: string, shader: Shader) {
 }
 const refusal = (what: string, shader: Shader, says: string) => new Error(`${what} is refused${siteOf(shader, 0)}\n${says}`)
 
-type Rest = (vertex: GPUShaderModule, fragment: GPUShaderModule | undefined) => Omit<GPURenderPipelineDescriptor, "layout">
-async function make(device: GPUDevice, drawing: Drawing, rest: Rest): Promise<Made> {
-  const { what, vertex, fragment, binds } = drawing
-  const [first, second] = await Promise.all([moduleOf(device, what, vertex), fragment && moduleOf(device, what, fragment)])
+/** Lay out what a shader reads, and have the browser compile it for that. */
+async function make<Pipeline>(
+  device: GPUDevice, { what, binds }: { readonly what: string; readonly binds: Binds }, last: Shader,
+  pipeline: (options: { readonly label: string; readonly layout: GPUPipelineLayout }) => Promise<Pipeline>
+): Promise<Made<Pipeline>> {
   device.pushErrorScope("validation")
   const layout = device.createBindGroupLayout({ label: what, entries: binds.entries })
   const whole = device.createPipelineLayout({ label: what, bindGroupLayouts: [layout] })
   const error = await device.popErrorScope()
-  if (error) throw refusal(what, fragment ?? vertex, error.message)
+  if (error) throw refusal(what, last, error.message)
   try {
-    return { layout, pipeline: await device.createRenderPipelineAsync({ label: what, layout: whole, ...rest(first, second) }) }
+    return { layout, pipeline: await pipeline({ label: what, layout: whole }) }
   } catch (cause) {
-    throw refusal(what, fragment ?? vertex, cause instanceof Error ? cause.message : String(cause))
+    throw refusal(what, last, cause instanceof Error ? cause.message : String(cause))
   }
+}
+type Rest = (vertex: GPUShaderModule, fragment: GPUShaderModule | undefined) => Omit<GPURenderPipelineDescriptor, "layout">
+async function draw(device: GPUDevice, drawing: Drawing, rest: Rest) {
+  const { what, vertex, fragment } = drawing
+  const [first, second] = await Promise.all([moduleOf(device, what, vertex), fragment && moduleOf(device, what, fragment)])
+  return make(device, drawing, fragment ?? vertex, options => device.createRenderPipelineAsync({ ...options, ...rest(first, second) }))
+}
+async function rows({ store: { device } }: Card, making: Making) {
+  const module = await moduleOf(device, making.what, making.shader)
+  return make(device, making, making.shader, options => device.createComputePipelineAsync({ ...options, compute: { module, entryPoint: "main_" } }))
 }
 
 const shines: GPUBlendComponent = { srcFactor: "zero", dstFactor: "one" }
@@ -77,20 +91,19 @@ const blends: { readonly [K in Blend]: GPUBlendState } = {
 
 function thing({ store: { device }, meshes }: Card, drawing: ThingDrawing, paper: Paper) {
   const { thing: { shape, sides, blend } } = drawing, { depth, samples } = paperOf(paper)
-  return make(device, drawing, (vertex, fragment) => ({
+  const colors: GPUColorTargetState[] = paper.colors ? [{ format: painted, ...blend && { blend: blends[blend] } }] : []
+  if (paper.motion) colors.push({ format: motions, ...blend && (blend === "over" ? { blend: premultiplied } : { writeMask: 0 }) })
+  return draw(device, drawing, (vertex, fragment) => ({
     vertex: { module: vertex, entryPoint: "main_", buffers: [meshes(shape.corners).layout] },
     ...fragment && {
-      fragment: {
-        module: fragment, entryPoint: "main_",
-        targets: paper === "map" ? [] : [{ format: painted, ...blend && { blend: blends[blend] } }]
-      }
+      fragment: { module: fragment, entryPoint: "main_", targets: colors }
     },
     primitive: { cullMode: sides === "both" ? "none" : "back" },
     depthStencil: { format: depth!, depthCompare: blend ? "less-equal" : "less", depthWriteEnabled: !blend },
     multisample: { count: samples }
   }))
 }
-const paint = ({ store: { device } }: Card, drawing: Drawing) => make(device, drawing, (vertex, fragment) => ({
+const paint = ({ store: { device } }: Card, drawing: Drawing) => draw(device, drawing, (vertex, fragment) => ({
   vertex: { module: vertex, entryPoint: "main_" },
   fragment: { module: fragment!, entryPoint: "main_", targets: [{ format: painted }] }
 }))
@@ -99,10 +112,8 @@ const paint = ({ store: { device } }: Card, drawing: Drawing) => make(device, dr
 export async function getReady(card: Card, plan: Plan) {
   const jobs = plan.steps.flatMap(step => {
     switch (step.kind) {
-      case "eye": {
-        const paper = step.map ? "map" : step.eye.options.edges === "hard" ? "hard" : "smooth"
-        return step.draws.map(async drawing => [drawing, await thing(card, drawing, paper)] as const)
-      }
+      case "eye":
+        return step.draws.map(async drawing => [drawing, await thing(card, drawing, step.paper)] as const)
       case "paint":
         return [paint(card, step.draw).then(made => [step.draw, made] as const)]
       case "blur":
@@ -113,7 +124,9 @@ export async function getReady(card: Card, plan: Plan) {
       }
     }
   })
-  card.plans.set(plan, new Map(await Promise.all(jobs)))
+  const making = plan.makes.map(async making => [making, await rows(card, making)] as const)
+  const [drawings, makings] = await Promise.all([Promise.all(jobs), Promise.all(making)])
+  card.plans.set(plan, { drawings: new Map(drawings), makings: new Map(makings) })
 }
 
 // ---- Devices

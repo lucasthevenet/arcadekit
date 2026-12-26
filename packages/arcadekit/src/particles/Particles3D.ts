@@ -47,6 +47,8 @@ export function make(config: Config) {
     get count() { return pool.count },
     get dropped() { return pool.dropped },
     burst: pool.burst,
+    /** A number that a particle keeps for as long as it lives, and that no other one ever has. Its index can change. */
+    id: pool.id,
     /** Take one step on. With a place, `rate` particles are born there. */
     step: pool.step,
     /** Write one particle. `alpha` is how far the display is from the last tick to this one. */

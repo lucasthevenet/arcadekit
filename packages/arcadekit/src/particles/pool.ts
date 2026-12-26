@@ -63,13 +63,16 @@ export function pool<At>(
     return rate
   }
   mean(usual)
-  let count = 0, dropped = 0, credit = 0, state = seed >>> 0
+  let count = 0, dropped = 0, credit = 0, births = 0, state = seed >>> 0
   const column = () => new Float64Array(capacity)
   const place = gravity.map(column), velocity = gravity.map(column)
-  const age = column(), life = column(), rotation = column(), spin = column(), tint = column()
-  const fields = [...place, ...velocity, age, life, rotation, spin, tint]
+  const age = column(), life = column(), rotation = column(), spin = column(), tint = column(), ids = column()
+  const fields = [...place, ...velocity, age, life, rotation, spin, tint, ids]
   const random = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296
   const way = gravity.map(() => 0)
+  function inside(index: number) {
+    if (!Number.isInteger(index) || index < 0 || index >= count) throw new RangeError("Inactive particle")
+  }
 
   function burst(at: At, amount: number) {
     const source = from(at), pick = aim(at)
@@ -84,6 +87,7 @@ export function pool<At>(
         velocity[axis]![i] = way[axis]! * speed
       }
       spin[i] = minSpin + (maxSpin - minSpin) * random()
+      ids[i] = births++
       age[i] = 0
       life[i] = short + Math.floor(random() * (long - short + 1))
       tint[i] = colors[Math.floor(random() * colors.length)]!
@@ -95,6 +99,11 @@ export function pool<At>(
     get count() { return count },
     get dropped() { return dropped },
     burst,
+    /** A number that a particle keeps for as long as it lives, and that no other one ever has. Its index can change. */
+    id(index: number) {
+      inside(index)
+      return ids[index]!
+    },
     step(at?: At, rate = usual) {
       mean(rate)
       if (at && !from(at).every(Number.isFinite)) throw new RangeError("Invalid emitter position")
@@ -126,7 +135,7 @@ export function pool<At>(
      * it is between two ticks is exact.
      */
     look(out: Look, index: number, alpha: number) {
-      if (!Number.isInteger(index) || index < 0 || index >= count) throw new RangeError("Inactive particle")
+      inside(index)
       const left = 1 - alpha, then = age[index]! - left, born = then >= 0, t = then / life[index]!
       // One that is born at this tick is not there before it.
       out.size = born ? small + (large - small) * t : 0

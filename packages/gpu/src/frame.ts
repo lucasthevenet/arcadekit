@@ -1,14 +1,19 @@
 import type { Look, MeshData, Pixels, Size } from "./types.js"
 import { cellsOf } from "./cells.js"
-import { cast, type EyeNode, type GivenNode, type ImageNode, type ListNode, type SourceNode, type ThingNode } from "./declare.js"
+import {
+  cast, type EyeNode, type GivenNode, type ImageNode, isShifting, type ListNode, type MadeNode, type NumberNode, type SourceNode,
+  type TableNode, type ThingNode
+} from "./declare.js"
 import type { Card, Ready } from "./device.js"
 import { View } from "./eyes.js"
 import { Blur } from "./glow.js"
 import { cellOf, present, type Values } from "./kinds.js"
-import { Poster, Room, type Store, type Target, target, usage } from "./memory.js"
+import { MadeRows, Maker } from "./made.js"
+import { flat, type Paper, Poster, Room, type Store, type Target, target, usage } from "./memory.js"
 import type { Plan, Step } from "./plan.js"
-import { Rows } from "./rows.js"
+import { Rows, type RowSet } from "./rows.js"
 import { Copies, Group, type Link, newest, Sight } from "./sets.js"
+import { Table } from "./tables.js"
 import type { Binds, Place } from "./wgsl.js"
 
 /** What lies still for so many pictures moves to the map of what stands still. */
@@ -28,41 +33,64 @@ function memo<K, V>(map: Map<K, V>, key: K, make: () => V) {
 
 /** The numbers of `given`, with the picture in which each last changed. */
 class Numbers {
-  readonly buffer: GPUBuffer
+  private held: GPUBuffer | undefined
   private readonly changes = new Map<string, number>()
+  /** The pictures in which their past last changed. */
+  private readonly catches = new Map<string, number>()
   private readonly words: Uint32Array
+  private readonly was: Uint32Array
   private readonly fresh: Uint32Array
   private readonly freshFloats: Float32Array
+  private keeps = false
+  private begun = false
 
   constructor(private readonly store: Store, private readonly given: GivenNode) {
     const { stride } = given.layout
-    this.buffer = store.device.createBuffer({ label: "The numbers of a picture", size: stride, usage: usage.rows })
     this.words = new Uint32Array(stride / 4)
+    this.was = new Uint32Array(stride / 4)
     this.fresh = new Uint32Array(stride / 4)
     this.freshFloats = new Float32Array(this.fresh.buffer)
   }
+  /** Before the first picture: somebody reads what they were in the last one. */
+  keep() { this.keeps = true }
+  get buffer() {
+    const size = this.given.layout.stride * (this.keeps ? 2 : 1)
+    return this.held ??= this.store.device.createBuffer({ label: "The numbers of a picture", size, usage: usage.rows })
+  }
   take(data: Values, now: number) {
-    const { fresh, freshFloats, words } = this
-    let changed = false
-    for (const { cell: { at, size, member, write }, of, key, counts } of this.given.numbers) {
+    const { fresh, freshFloats, words, was, given: { numbers, layout: { stride } }, store: { device: { queue } } } = this
+    for (const { cell: { at, write }, of, key, counts } of numbers) {
       const value = present(data, of)
-      if (counts) fresh[at] = cast<readonly unknown[] | null>(value)?.length ?? 0
+      if (counts) fresh[at] = counts(value)
       else write(freshFloats, fresh, at, key === undefined ? value : present(value, key))
+    }
+    // What the first picture shows has not moved.
+    if (this.keeps && this.copy(this.begun ? words : fresh, was, this.catches, now)) queue.writeBuffer(this.buffer, stride, was)
+    this.begun = true
+    if (this.copy(fresh, words, this.changes, now)) queue.writeBuffer(this.buffer, 0, words)
+  }
+  /** Whether there was something else before. */
+  private copy(from: Uint32Array, to: Uint32Array, changes: Map<string, number>, now: number) {
+    let changed = false
+    for (const { cell: { at, size, member } } of this.given.numbers) {
       for (let i = at; i < at + size; i++) {
-        if (fresh[i] === words[i]) continue
-        this.changes.set(member, now)
+        if (from[i] === to[i]) continue
+        to[i] = from[i]!
+        changes.set(member, now)
         changed = true
       }
     }
-    if (!changed) return
-    words.set(fresh)
-    this.store.device.queue.writeBuffer(this.buffer, 0, words)
+    return changed
   }
-  changed(members: Iterable<string>) {
+  /** A `"u32"` as the page gave it. */
+  readonly valueOf = ({ cell }: NumberNode) => this.words[cell.at]!
+  changed({ numbers, pastNumbers }: Binds) {
     let most = 0
-    for (const member of members) most = Math.max(most, this.changes.get(member) ?? 0)
+    for (const member of numbers) most = Math.max(most, this.changes.get(member) ?? 0)
+    for (const member of pastNumbers) most = Math.max(most, this.catches.get(member) ?? 0)
     return most
   }
+  destroy() { this.held?.destroy() }
 }
 
 /** Which rows of a list reach where. */
@@ -110,17 +138,17 @@ class Seen implements Stage {
 
   constructor(
     private readonly store: Store, private readonly eye: EyeNode, private readonly look: View,
-    private readonly sights: readonly Sight[], private readonly map: boolean
+    private readonly sights: readonly Sight[], private readonly paper: Paper
   ) {
-    this.parts = Array.from({ length: map ? 2 : 1 }, () => ({ target: undefined, members: [], paint: false }))
+    this.parts = Array.from({ length: paper.colors ? 1 : 2 }, () => ({ target: undefined, members: [], paint: false }))
   }
   get view() { return this.parts[0]!.target!.view }
   get size() { return this.look.size }
 
   prepare(now: number) {
-    const { look, sights, changed: before, eye, map, store } = this, { size } = look
+    const { look, sights, changed: before, eye, paper, store } = this, { size } = look, map = !paper.colors
     this.culls = []
-    const moved = look.changed > before
+    const moved = Math.max(look.shifts ? look.shifted : look.changed, paper.motion ? look.either : 0) > before
     const changes = sights.map(sight => sight.changed)
     if (!moved && !changes.some(change => change > before)) return
     this.changed = now
@@ -136,7 +164,6 @@ class Seen implements Stage {
       if (!part.target || !same(part.target.size, room)) {
         if (part.target) store.later(part.target)
         part.target = undefined
-        const paper = map ? "map" : eye.options.edges === "hard" ? "hard" : "smooth"
         part.target = target(store, `What ${JSON.stringify(eye.name)} sees`, room, paper)
       }
       return members.filter(sight => sight.prepare(look))
@@ -146,9 +173,13 @@ class Seen implements Stage {
     for (const part of this.parts) {
       if (!part.paint) continue
       part.paint = false
-      const pass = this.store.encoder.beginRenderPass(part.target!.pass), bundles = part.members.flatMap(sight => sight.drawn())
-      if (bundles.length) pass.executeBundles(bundles)
-      pass.end()
+      const { passes } = part.target!
+      for (const [i, descriptor] of passes.entries()) {
+        const members = passes.length > 1 ? part.members.filter(({ copies: { thing } }) => !thing.blend === !i) : part.members
+        const pass = this.store.encoder.beginRenderPass(descriptor), bundles = members.flatMap(sight => sight.drawn())
+        if (bundles.length) pass.executeBundles(bundles)
+        pass.end()
+      }
     }
   }
   rest() { for (const sight of this.sights) sight.rest() }
@@ -161,7 +192,8 @@ class Seen implements Stage {
 class Painted implements Stage {
   changed = -1
   readonly culls = []
-  private target: Target | undefined
+  /** One, or two that swap if it reads what it was before. The first one is the image of this picture. */
+  private targets: readonly Target[] = []
   private readonly settings: GPUBuffer
   private readonly links: readonly Link[]
   private readonly group: Group
@@ -172,38 +204,43 @@ class Painted implements Stage {
     private readonly store: Store, private readonly step: Extract<Step, { readonly kind: "paint" }>, ready: Ready,
     links: (binds: Binds, own: Link["resource"]) => readonly Link[]
   ) {
-    const { layout, pipeline } = ready.get(step.draw)!
+    const { layout, pipeline } = ready.drawings.get(step.draw)!
     this.settings = store.device.createBuffer({ label: step.draw.what, size: 16, usage: usage.settings })
     this.links = links(step.draw.binds, () => this.settings)
     this.group = new Group(store, layout, this.links)
     this.pipeline = pipeline
   }
-  get view() { return this.target!.view }
-  get size() { return this.target!.size }
+  get view() { return this.targets[0]!.view }
+  get before() { return this.targets[1]!.view }
+  get size() { return this.targets[0]!.size }
 
   prepare(now: number, screen: Size) {
-    const { store, step: { draw, paint } } = this, size = sizeOf(paint.options.size, screen)
-    const other = !this.target || !same(this.target.size, size)
-    if (!other && newest(this.links) <= this.changed) return
+    const { store, targets, step: { draw, paint, before } } = this, size = sizeOf(paint.options.size, screen)
+    const other = !targets.length || !same(this.size, size)
+    if (!other && !before && newest(this.links) <= this.changed) return
     this.changed = now
     this.due = true
-    if (!other) return
-    if (this.target) store.later(this.target)
-    this.target = undefined
-    this.target = target(store, draw.what, size, "flat")
+    if (!other) {
+      if (before) this.targets = [targets[1]!, targets[0]!]
+      return
+    }
+    for (const target of targets) store.later(target)
+    this.targets = []
+    // A new image is all 0, which is what it was before the first picture.
+    this.targets = Array.from({ length: before ? 2 : 1 }, () => target(store, draw.what, size, flat))
     store.device.queue.writeBuffer(this.settings, 0, new Float32Array([...size, 0, 0]))
   }
   paint() {
     if (!this.due) return
     this.due = false
-    const pass = this.store.encoder.beginRenderPass(this.target!.pass)
+    const pass = this.store.encoder.beginRenderPass(this.targets[0]!.passes[0]!)
     pass.setPipeline(this.pipeline)
     pass.setBindGroup(0, this.group.get())
     pass.draw(3)
     pass.end()
   }
   destroy() {
-    this.target?.destroy()
+    for (const target of this.targets) target.destroy()
     this.settings.destroy()
   }
 }
@@ -242,25 +279,33 @@ export class Frame {
   private now = 0
   private readonly numbers: Numbers
   private readonly rows = new Map<ListNode, Rows>()
+  private readonly made = new Map<MadeNode, MadeRows>()
+  private readonly makers: readonly Maker[]
   private readonly cells = new Map<ListNode, Cells>()
+  private readonly tables = new Map<TableNode, Table>()
   private readonly posters = new Map<ImageNode, Poster>()
   private readonly views = new Map<EyeNode, View>()
   private readonly copies = new Map<ThingNode, Copies>()
   private readonly stages = new Map<SourceNode, Stage>()
 
   constructor(private readonly card: Card, private readonly plan: Plan, ready: Ready) {
-    const { store } = card, { given, steps } = plan
+    const { store } = card, { given, makes, steps } = plan
     this.numbers = new Numbers(store, given)
     for (const eye of given.eyes) this.views.set(eye, new View(store, eye.name))
+    for (const { rows } of makes) this.made.set(rows, new MadeRows(store, rows))
+    this.makers = makes.map(making =>
+      new Maker(store, this.made.get(making.rows)!, making, ready.makings.get(making)!, this.links, this.numbers.valueOf))
     for (const step of steps) {
       switch (step.kind) {
         case "eye": {
-          const { eye, map, draws } = step
+          const { eye, paper, draws } = step
           const sights = draws.map(draw => new Sight(
-            store, card.cull, eye, map ? "map" : eye.options.edges === "hard" ? "hard" : "smooth", ready.get(draw)!,
-            memo(this.copies, draw.thing, () => this.copiesOf(draw.thing)), draw.binds, this.links
+            store, card.cull, eye, paper, ready.drawings.get(draw)!, memo(this.copies, draw.thing, () => this.copiesOf(draw.thing)), draw.binds,
+            this.links
           ))
-          this.stages.set(eye, new Seen(store, eye, this.views.get(eye)!, sights, map))
+          const view = this.views.get(eye)!
+          view.shifts = paper.colors && isShifting(eye)
+          this.stages.set(eye, new Seen(store, eye, view, sights, paper))
           break
         }
         case "paint":
@@ -277,7 +322,9 @@ export class Frame {
     }
   }
 
-  private rowsOf(list: ListNode) { return memo(this.rows, list, () => new Rows(this.card.store, list)) }
+  private listOf(list: ListNode) { return memo(this.rows, list, () => new Rows(this.card.store, list)) }
+  private rowsOf(rows: ListNode | MadeNode): RowSet { return rows.kind === "list" ? this.listOf(rows) : this.made.get(rows)! }
+  private tableOf(table: TableNode) { return memo(this.tables, table, () => new Table(this.card.store, table)) }
   private copiesOf(thing: ThingNode) {
     return new Copies(this.card.store, this.card.meshes(thing.shape.corners), thing, thing.each && this.rowsOf(thing.each))
   }
@@ -288,17 +335,32 @@ export class Frame {
   private link(place: Exclude<Place, { readonly of: "own" }>, binds: Binds): Link {
     switch (place.of) {
       case "world":
-        return { resource: () => this.numbers.buffer, changed: () => this.numbers.changed(binds.numbers) }
+        if (binds.pastNumbers.size) this.numbers.keep()
+        return { resource: () => this.numbers.buffer, changed: () => this.numbers.changed(binds) }
       case "rows": {
         const rows = this.rowsOf(place.list)
-        return { resource: () => rows.room.buffer, changed: () => rows.changed }
+        return { resource: () => rows.buffer, changed: () => rows.changed }
+      }
+      case "past rows": {
+        const rows = this.rowsOf(place.list)
+        rows.keep()
+        return { resource: () => rows.past, changed: () => rows.caught }
       }
       case "cells": {
-        const { list } = place, cells = memo(this.cells, list, () => new Cells(this.card.store, list, this.rowsOf(list)))
+        const { list } = place, cells = memo(this.cells, list, () => new Cells(this.card.store, list, this.listOf(list)))
         return { resource: () => cells.room.buffer, changed: () => cells.rows.changed }
       }
+      case "table": {
+        const table = this.tableOf(place.table)
+        return { resource: () => table.buffer, changed: () => table.changed }
+      }
+      case "past table": {
+        const table = this.tableOf(place.table)
+        table.keep()
+        return { resource: () => table.past, changed: () => table.caught }
+      }
       case "images": {
-        const rows = this.rowsOf(place.list), album = rows.albums.get(place.field)!
+        const rows = this.listOf(place.list), album = rows.albums.get(place.field)!
         return { resource: () => album.view, changed: () => rows.changed }
       }
       case "image": {
@@ -307,19 +369,40 @@ export class Frame {
         return { resource: () => poster.view!, changed: () => poster.changed }
       }
       case "look": {
-        const view = this.views.get(place.eye)!
-        return { resource: () => view.buffer, changed: () => view.changed }
+        const view = this.views.get(place.eye)!, past = binds.pastEyes.has(place.eye)
+        if (past) view.keep()
+        const shifts = binds.shifts.has(place.eye)
+        return { resource: () => view.buffer, changed: () => Math.max(past ? view.either : view.changed, shifts ? view.shifted : 0) }
+      }
+      case "back": {
+        const view = this.views.get(place.eye)!, { back } = view
+        return { resource: () => back, changed: () => view.either }
       }
       case "still":
       case "moving": {
-        const seen = this.stages.get(place.eye)
-        if (!(seen instanceof Seen)) throw new TypeError(`The eye ${JSON.stringify(place.eye.name)} has no map`)
-        const part = seen.parts[place.of === "still" ? 0 : 1]!
+        const seen = this.seen(place.eye), part = seen.parts[place.of === "still" ? 0 : 1]!
         return { resource: () => part.target!.view, changed: () => seen.changed }
       }
+      case "depth": {
+        const seen = this.seen(place.eye)
+        return { resource: () => seen.parts[0]!.target!.depth!, changed: () => seen.changed }
+      }
+      case "motion": {
+        const seen = this.seen(place.eye)
+        this.views.get(place.eye)!.keep()
+        return { resource: () => seen.parts[0]!.target!.motion!, changed: () => seen.changed }
+      }
+      case "behind":
+        // The eye is not there yet when the first of its things asks, and whatever changes this paints the thing anyway.
+        return { resource: () => this.seen(place.eye).parts[0]!.target!.depth!, changed: () => 0 }
       case "source": {
         const stage = this.stages.get(place.source)!
         return { resource: () => stage.view, changed: () => stage.changed }
+      }
+      case "before": {
+        // Whoever reads it is painted in every picture.
+        const painted = () => cast<Painted>(this.stages.get(place.source))
+        return { resource: () => painted().before, changed: () => 0 }
       }
       case "sampler": {
         const sampler = this.card.store.sampler(place.how)
@@ -330,6 +413,12 @@ export class Frame {
         throw new TypeError(`Unknown place ${JSON.stringify(never)}`)
       }
     }
+  }
+
+  private seen(eye: EyeNode) {
+    const seen = this.stages.get(eye)
+    if (!(seen instanceof Seen)) throw new TypeError(`The eye ${JSON.stringify(eye.name)} is not painted`)
+    return seen
   }
 
   /** The image that goes onto the canvas, and the picture in which it was last painted. */
@@ -343,24 +432,30 @@ export class Frame {
     this.numbers.take(data, now)
     for (const [list, rows] of this.rows) rows.give(cast(present(data, list.name)), now)
     for (const cells of this.cells.values()) cells.update(now)
+    for (const [{ name }, table] of this.tables) table.give(cast(present(data, name)), now)
     for (const [image, poster] of this.posters) poster.show(cast<Pixels>(present(data, given.names.get(image)!)), now)
     for (const [eye, view] of this.views) view.look(cast<Look | null>(present(data, eye.name)), sizeOf(eye.options.size, screen), now)
+    for (const maker of this.makers) maker.prepare(now)
     for (const [{ shape }, copies] of this.copies) {
       copies.update(shape.from === "code" ? shape.data : shape.from === "given" ? cast<MeshData | null>(present(data, shape.name)) : null, now)
     }
     for (const stage of this.stages.values()) stage.prepare(now, screen)
   }
-  /** Things of which the card has to find out first what an eye sees. */
+  /** Rows that the card has to make first, each after what it reads. */
+  get makes() { return this.makers.filter(maker => maker.works) }
+  /** Things of which it then has to find out what an eye sees. */
   get culls() { return Array.from(this.stages.values()).flatMap(stage => stage.culls) }
   paint() { for (const stage of this.stages.values()) stage.paint() }
 
   /** After each picture. Room that has not been needed for long is given back. */
   rest() {
-    for (const held of [this.rows, this.cells, this.copies, this.stages]) for (const one of held.values()) one.rest?.()
+    const { rows, made, cells, tables, copies, stages } = this
+    for (const held of [rows, made, cells, tables, copies, stages]) for (const one of held.values()) one.rest?.()
   }
   destroy() {
-    for (const held of [this.stages, this.rows, this.posters, this.views, this.copies]) for (const one of held.values()) one.destroy()
+    const { stages, rows, made, tables, posters, views, copies } = this
+    for (const held of [stages, rows, made, tables, posters, views, copies]) for (const one of held.values()) one.destroy()
     for (const { room } of this.cells.values()) room.destroy()
-    this.numbers.buffer.destroy()
+    this.numbers.destroy()
   }
 }

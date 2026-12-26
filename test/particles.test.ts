@@ -126,3 +126,27 @@ test("particles in space go all around, fall and are drawn between two ticks", (
   e.write(half, 7, .5)
   for (const axis of ["x", "y", "z"] as const) assert.ok(Math.abs(half[axis] - all[7]![axis] / 2) < 1e-12)
 })
+
+test("a particle keeps its number when others are gone, and nobody gets it again", () => {
+  const dots = Particles3D.make({ capacity: 40, lifetime: [1, 9], speed: [1, 2], size: [1, 1] })
+  const out = { x: 0, y: 0, z: 0, size: 0, rotation: 0, tint: 0, alpha: 0 }, gone = new Set<number>()
+  let known = new Map<number, number>()
+  for (let step = 0; step < 60; step++) {
+    if (step === 30) dots.reset()
+    dots.step({ x: step * 100, y: 0, z: 0 }, 3)
+    const now = new Map(Array.from({ length: dots.count }, (_, index) => {
+      dots.write(out, index)
+      return [dots.id(index), out.x] as const
+    }))
+    assert.equal(now.size, dots.count)
+    for (const [id, x] of now) {
+      assert.ok(!gone.has(id))
+      // It has gone on from where it was, and is not one that was born elsewhere.
+      if (known.has(id)) assert.ok(Math.abs(x - known.get(id)!) <= 2)
+    }
+    for (const id of known.keys()) if (!now.has(id)) gone.add(id)
+    known = now
+  }
+  assert.ok(gone.size > 50)
+  assert.throws(() => dots.id(dots.count), /Inactive particle/)
+})
