@@ -23,6 +23,8 @@ import type { Surfaced } from "../internal/page/surface.js"
 import { type Drawable, nameOf, type Offered } from "../internal/page/views.js"
 import type * as Player from "../Player.js"
 import { Id as PlayerId } from "../Player.js"
+import { settledOf } from "../ui/UI.js"
+import type * as UI from "../ui/UI.js"
 
 /** How a surface is drawn without one: where the display is between two ticks, and how large one with `"fill"` is. */
 export interface PaintOptions extends Partial<Timing> {
@@ -31,6 +33,14 @@ export interface PaintOptions extends Partial<Timing> {
 
 /** What a surface draws now, for every node of its class, in tree order. */
 export type Paint = <N>(view: Surfaced<N, unknown>, options?: PaintOptions) => readonly N[]
+
+/** The controls of a surface, for a test that finds them as a player does: by what they are and what they are called. */
+export interface Ui {
+  /** Every control that is shown now, back to front. */
+  readonly all: Effect.Effect<readonly UI.Settled[]>
+  /** The one with this role and this name. It dies when there is none, or more than one. */
+  readonly find: (role: UI.Settled["role"], name: string) => Effect.Effect<UI.Settled>
+}
 
 /** Virtual input plus a read-only look at the game. Time moves only through `tick`. */
 export interface Story<out S extends Shape = Shape> {
@@ -219,6 +229,31 @@ export interface Local<out Root = unknown, E = never, R = never> {
   /** Do what the nodes do before a displayed frame, this many seconds after the last one. */
   readonly display: (seconds: number) => Effect.Effect<void>
   readonly paint: Paint
+  /**
+   * The controls that a surface shows, laid out for its size. Without a browser there are no fonts, and each letter is half
+   * as wide as the font is high.
+   *
+   * @example
+   * ```ts
+   * import { Effect } from "effect"
+   * import { Node } from "arcadekit"
+   * import { Browser, Canvas } from "arcadekit/browser"
+   * import { Story } from "arcadekit/testing"
+   * import { UI } from "arcadekit/ui"
+   *
+   * class Page extends Node.Service<Page>()("Page", {
+   *   make: () => UI.Label.add("Title", { text: "Canyon", heading: 1, align: { x: "center", y: "start" } })
+   * }) {}
+   * const view = Browser.surface(Page, { size: "fill" })
+   *
+   * export const top = Effect.gen(function*() {
+   *   const story = yield* Story.run(view)
+   *   const { rect } = yield* story.ui(view, { size: [800, 600] }).find("heading", "Canyon")
+   *   return rect.y
+   * }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
+   * ```
+   */
+  readonly ui: (view: Surfaced<unknown, unknown>, options?: PaintOptions) => Ui
 }
 
 const padState = (button: number): GamepadState => ({
@@ -353,6 +388,22 @@ export function run<const V extends Browser.Root<unknown>, E = never, PR = never
         const frame = page.frame()
         return tree.nodes().filter(({ kind }) => kind.key === view.type)
           .flatMap(({ id }) => view.paint(frame, { source: "", node: id }, at, size))
+      },
+      ui(view, { size, ...at } = {}) {
+        const all = Effect.sync(() => {
+          const frame = page.frame()
+          return tree.nodes().filter(({ kind }) => kind.key === view.type)
+            .flatMap(({ id }) => view.controls(frame, { source: "", node: id }, at, size)).map(settledOf)
+        })
+        return {
+          all,
+          find: (role, name) => Effect.map(all, all => {
+            const [found, ...more] = all.filter(one => one.role === role && one.name === name)
+            if (found && more.length === 0) return found
+            const named = all.filter(one => one.name).map(one => `${one.role} ${JSON.stringify(one.name)}`).join(", ") || "nothing with a name"
+            throw new Error(`There ${found ? `are ${more.length + 1}` : "is no"} ${role} ${JSON.stringify(name)}. There is ${named}`)
+          })
+        }
       }
     } satisfies Local<unknown, E, PR>
   }) as never

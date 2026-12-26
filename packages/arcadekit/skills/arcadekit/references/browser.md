@@ -128,6 +128,37 @@ The hint on the screen asks the run for the same `target` that the lamp uses, so
 
 Read [GPU renderers](https://arcadekit.dev/guides/renderers/) and [HUDs](https://arcadekit.dev/guides/ui/).
 
+## Lay out a HUD
+
+Controls from `arcadekit/ui` are nodes of the page with a size. The same renderer draws them. Prefer them for a HUD on the canvas, and HTML for forms and text that is selected.
+
+```ts
+// src/web/run-status.ts
+import { Effect } from "effect"
+import { Node } from "arcadekit"
+import { UI } from "arcadekit/ui"
+
+/** Lies at the lower left of the surface, over the sea. */
+export class RunStatus extends Node.Service<RunStatus>()("RunStatus", {
+  make: Effect.fnUntraced(function*({ lit, beacons }: { readonly lit: Node.Reading<number>; readonly beacons: number }) {
+    yield* UI.column({ align: { x: "start", y: "end" }, margin: 8, gap: 2 })
+    yield* UI.Label.add("Text", { text: Effect.map(lit, lit => `${lit} of ${beacons} lit`), style: { font: "10px sans-serif" } })
+    yield* UI.ProgressBar.add("Bar", { label: "Beacons lit", value: lit, max: beacons, minWidth: 80, maxHeight: 6 })
+  })
+}) {}
+```
+
+| Need | Use |
+| --- | --- |
+| This node arranges what is below it | `yield* UI.column({ gap })`, `UI.row`, `UI.grid({ columns })`, `UI.stack` |
+| A part of this node does | `yield* UI.Row.add("Buttons", { gap }, inside)`. What `inside` declares is still of this node. |
+| Say how a control lies in its cell | `align: { x, y }` with `"fill"`, `"start"`, `"center"` or `"end"`, then `margin`, `grow` and `minWidth` and the like |
+| Something over a unit | A control below a node with a `Node2D` place, or one that follows it, is at that point |
+| A menu over the whole surface | `Draw2D.layer` and `UI.column({ align, skin: "panel" })` on the same node |
+| A control of your own | `const { size } = yield* UI.control({ role, label, size })`, then draw from 0, 0 to `size` |
+| Another look for a part of the page | `Effect.provideServiceEffect(UI.Theme, Effect.map(UI.Theme, theme => ({ ...theme, gap: 4 })))` around `add` |
+| Test it | `story.ui(view, { size }).find("progressbar", "Beacons lit")` gives its `rect` and `value` |
+
 ## Bind devices to player intent
 
 Bindings live on [the action](./nodes.md), so the rules and the view never name a key.

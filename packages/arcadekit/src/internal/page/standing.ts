@@ -13,6 +13,8 @@ export interface Standing<P> {
   /** Where the origin of that game is in the picture, as far as nothing on the page moves what follows it. */
   readonly origin: P
   readonly followed: Followed | undefined
+  /** Whether the nearest control above it says where controls go. What such a one holds does not go with a game node. */
+  readonly arranged: boolean
 }
 
 /** What makes a picture of its own out of what a node draws in one space. */
@@ -20,13 +22,15 @@ export const layerOf = (space: Space<any>, node: Live) =>
   node.drawings.find(({ _tag, by }) => _tag === "Layer" && by.renderer.stage.space === space)
 
 export const outside = <P>({ identity }: Space<P>): Standing<P> =>
-  ({ here: identity, moved: undefined, stands: identity, origin: identity, followed: undefined })
+  ({ here: identity, moved: undefined, stands: identity, origin: identity, followed: undefined, arranged: false })
 
 /** What following a game node changes for a node, whatever place it has itself. */
-function step<P>(space: Space<P>, own: Followed | undefined, { here, stands, origin, followed }: Standing<P>, alpha: number) {
+function step<P>(space: Space<P>, own: Followed | undefined, { here, stands, origin, followed, arranged }: Standing<P>, alpha: number) {
   if (!own) return { stands, origin, moved: undefined }
   const pose = own.pose(space, alpha), inside = followed?.match === own.match
-  return { stands: pose, origin: inside ? origin : here, moved: inside ? space.relative(stands, pose) : pose }
+  return {
+    stands: pose, origin: inside ? origin : here, moved: arranged ? undefined : inside ? space.relative(stands, pose) : pose
+  }
 }
 /** Where the origin of the game is in the picture of a node. A layer is a picture of its own. */
 const originOf = <P>(space: Space<P>, node: Live, { stands, origin }: Pick<Standing<P>, "stands" | "origin">) =>
@@ -43,10 +47,12 @@ export function stand<P>(space: Space<P>, node: Live, around: Standing<P>, alpha
     if (placed === undefined) return undefined
     moved = moved ? space.compose(moved, placed) : placed
   }
+  const layer = layerOf(space, node) !== undefined, control = node.control?.space === space ? node.control : undefined
   // Nothing carries a picture of its own, so its node is at the origin of it.
-  return layerOf(space, node)
-    ? { here: space.identity, moved: undefined, stands, origin, followed }
-    : { here: moved ? space.compose(around.here, moved) : around.here, moved, stands, origin, followed }
+  const above = layer ? space.identity : around.here, arranged = control?.arranges ?? (!layer && around.arranged)
+  if (layer) moved = undefined
+  if (control?.at !== undefined) moved = moved ? space.compose(moved, control.at) : control.at as P
+  return { here: moved ? space.compose(above, moved) : above, moved, stands, origin, followed, arranged }
 }
 
 /** What is around a node in one space, whatever places the nodes above it have in another one. */

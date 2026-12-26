@@ -4,6 +4,8 @@ import type { Space, View } from "../node/tree.js"
 export interface Stood<P> {
   readonly type: string
   readonly pose: P
+  /** Whether it, or what carries it, has a place. */
+  readonly placed: boolean
 }
 const stood = new WeakMap<object, Map<Space<any>, ReadonlyMap<number, Stood<any>>>>()
 
@@ -15,9 +17,9 @@ export function posesOf<P>(view: View<unknown>, space: Space<P>): ReadonlyMap<nu
   if (found) return found
   const poses = new Map<number, Stood<P>>()
   for (const { id, place, parent, kind } of view.tree.lease(view).nodes()) {
-    const carried = parent ? poses.get(parent.id)!.pose : space.identity
+    const above = parent && poses.get(parent.id)!, carried = above?.pose ?? space.identity
     const own = place?.space === space ? place.own() as P : undefined
-    poses.set(id, { type: kind.key, pose: own === undefined ? carried : place!.free ? own : space.compose(carried, own) })
+    poses.set(id, { type: kind.key, placed: own !== undefined || above?.placed === true, pose: own === undefined ? carried : place!.free ? own : space.compose(carried, own) })
   }
   known.set(space, poses)
   return poses

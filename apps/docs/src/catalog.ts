@@ -19,7 +19,7 @@ export const sections = {
     "ecs", "math", "physics2d", "physics3d", "constraints", "navigation", "ai", "level"
   ],
   "Rendering and sound": [
-    "renderers", "gpu", "assets", "sprites", "animation", "timeline", "camera", "lighting", "particles", "audio", "ui", "accessibility", "quality"
+    "renderers", "gpu", "assets", "sprites", "animation", "timeline", "camera", "lighting", "particles", "audio", "controls", "ui", "accessibility", "quality"
   ],
   "Gameplay": [
     "inventory", "abilities", "dialogue", "progression", "turns"

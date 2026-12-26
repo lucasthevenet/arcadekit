@@ -2,6 +2,7 @@
 import { Effect, Layer } from "effect"
 import { Node, Node2D } from "arcadekit"
 import { Browser, Canvas, Draw2D, Renderer } from "arcadekit/browser"
+import { UI } from "arcadekit/ui"
 import { presentUntil, services, stage } from "./surfaces.ts"
 
 export const size = [200, 160] as const
@@ -121,6 +122,19 @@ export const scenes = {
     // What is behind the line shows through the line, and not the fill.
     yield* Draw2D.Rect.add("Glass", { x: 76, y: 98, width: 50, height: 56, fill: "blue", radius: 10, stroke: { color: "rgba(255, 0, 0, 0.5)", width: 8 } })
     yield* Draw2D.Rect.add("Faded", { x: 140, y: 98, width: 50, height: 56, fill: "blue", radius: 10, opacity: 0.4, stroke: { color: "red", width: 8 } })
+  }),
+  "controls in containers": Effect.gen(function*() {
+    const image = tiles(), skin = { image, region: [0, 0, 16, 16], insets: [6, 6, 6, 6] } as const
+    yield* UI.column({ skin: "panel", margin: 4, padding: 10, gap: 6, label: "Craft" })
+    yield* UI.Label.add("Title", { text: "Canyon", heading: 2, align: { x: "center" } })
+    yield* UI.Row.add("Health", { gap: 8 }, Effect.gen(function*() {
+      yield* UI.Label.add("Name", { text: "Hull", style: { font: "bold 16px serif" } })
+      yield* UI.ProgressBar.add("Bar", { label: "Hull", value: 0.6, grow: 1, align: { y: "center" } })
+    }))
+    yield* UI.Row.add("Rest", { gap: 6, grow: 1 }, Effect.gen(function*() {
+      yield* UI.TextureRect.add("Logo", { image, label: null, minWidth: 40, fit: "cover" })
+      yield* UI.Column.add("Text", { skin, grow: 1 }, UI.Label.add("Said", { text: "One two three four", wrap: true, style: { color: "black" } }))
+    }))
   }),
   "what lies in a box, also in a turned one in another": Effect.gen(function*() {
     const image = tiles(), box = { x: 12, y: 12, width: 60, height: 50 }, far = { x: 0, y: 0, width: 100, height: 70 }

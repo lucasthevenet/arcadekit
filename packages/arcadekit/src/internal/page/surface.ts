@@ -11,9 +11,10 @@ import { Mount, type View as UiView } from "effect/ui"
 import { Html } from "effect/ui/html"
 import type { PanelSize, Size } from "../../browser/Renderer.js"
 import { hold } from "../canvas.js"
-import type { Live } from "../node/tree.js"
+import type { Live, Screen, Seen } from "../node/tree.js"
 import { checked, control, failing, opened, type Shows, surfaced, type Timing } from "./painting.js"
-import { type Sheet, sheets } from "./scene.js"
+import type { Settled } from "./layout.js"
+import { controls, type Sheet, sheets } from "./scene.js"
 import { type HtmlView, type Labelled, Props, Raised, type Showing } from "./screen.js"
 import { type Drawable, find, type Frame, nameOf, type Offered, type Spot } from "./views.js"
 
@@ -22,6 +23,8 @@ export interface Surfaced<out N, out R = never> extends HtmlView<R> {
   readonly size: PanelSize
   /** What it draws at one moment, without a surface, for a test. */
   readonly paint: (frame: Frame, spot: Spot, at?: Partial<Timing>, size?: Size) => readonly N[]
+  /** The controls it shows then, back to front. */
+  readonly controls: (frame: Frame, spot: Spot, at?: Partial<Timing>, size?: Size) => readonly Settled[]
 }
 
 export interface SurfaceOptions<in Shape = never> extends Labelled {
@@ -42,21 +45,27 @@ export interface SurfaceOptions<in Shape = never> extends Labelled {
   readonly until?: (node: Shape) => boolean | Effect.Effect<boolean, never, any>
 }
 
-/** What a surface shows of its node now. Nothing, once the node is gone. */
-function shown(
-  frame: Frame, { source, node }: Spot, { alpha = 1, cost = 0, gpuCost }: Partial<Timing>, size: Size, starts: (live: Live) => boolean
-): { readonly ready: boolean; readonly sheets: readonly Sheet[] } {
+/** Look at the node of a surface as it is now. Nothing, once the node is gone. */
+function looked<A>(
+  frame: Frame, { source, node }: Spot, { alpha = 1, cost = 0, gpuCost }: Partial<Timing>, size: Size,
+  what: (live: Live, at: Seen, screen: Screen) => A
+): A | undefined {
   const found = find(frame.sources.get(source)?.now.game, node)
-  if (!found) return { ready: true, sheets: [] }
+  if (!found) return undefined
   const { tree, live } = found
   tree.past = frame.past
   try {
-    const ready = starts(live)
-    return { ready, sheets: tree.read(live, () => sheets(live, { alpha, size }, { size, cost, gpuCost }, ready)) }
+    return what(live, { alpha, size }, { size, cost, gpuCost })
   } finally {
     tree.past = undefined
   }
 }
+
+const shown = (frame: Frame, spot: Spot, at: Partial<Timing>, size: Size, starts: (live: Live) => boolean) =>
+  looked(frame, spot, at, size, (live, at, screen) => {
+    const ready = starts(live)
+    return { ready, sheets: live.tree.read(live, () => sheets(live, at, screen, ready)) }
+  }) ?? { ready: true, sheets: [] }
 
 type Canvas = Effect.Success<ReturnType<typeof opened>>
 
@@ -121,9 +130,11 @@ export function surface<const T extends Drawable>(
         .onMount(Surface({ shown: h.props, options })) as unknown as UiView.Content<Raised, never>
     }
   })
+  const fixed: Size = size === "fill" ? [0, 0] : size
   return Object.freeze({
     type: type.key, kind: type, size, component,
-    paint: (frame: Frame, spot: Spot, at = {}, on: Size = size === "fill" ? [0, 0] : size) =>
-      shown(frame, spot, at, on, starts).sheets.flatMap(({ nodes }) => nodes)
+    paint: (frame: Frame, spot: Spot, at = {}, on = fixed) => shown(frame, spot, at, on, starts).sheets.flatMap(({ nodes }) => nodes),
+    controls: (frame: Frame, spot: Spot, at = {}, on = fixed) =>
+      looked(frame, spot, at, on, (live, at, screen) => live.tree.read(live, () => controls(live, at, screen))) ?? []
   })
 }
