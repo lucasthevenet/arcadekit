@@ -88,7 +88,8 @@ export interface Listing {
 
 export interface Directory<Proof, T extends string, A, E> {
   readonly list: Effect.Effect<readonly Listing[], Failure>
-  readonly create: (proof: Proof, options?: Search<T> & { readonly visibility?: "public" | "private" }) =>
+  /** With `alone` it starts without the players who are missing. The game plays for them. */
+  readonly create: (proof: Proof, options?: Search<T> & { readonly visibility?: "public" | "private"; readonly alone?: boolean }) =>
     Admission<T, A, E>
   readonly matchmake: (proof: Proof, search?: Search<T>) => Admission<T, A, E>
   readonly join: (proof: Proof, room: string, team?: T) => Admission<T, A, E>

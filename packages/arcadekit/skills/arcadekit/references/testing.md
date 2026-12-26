@@ -6,7 +6,7 @@ Import `it` and `expect` from `@effect/vitest` and write each test as `it.effect
 
 ## Specify behavior with a story
 
-`yield* Story.simulate(Game, { props, roster, seed })` starts a game at tick zero and moves only when told to.
+`yield* Story.simulate(Game, { props, roster, fill, seed })` starts a game at tick zero and moves only when told to. `fill: 4` adds players that nobody controls until there are four, for bots to play.
 
 | Method | What it does |
 | --- | --- |

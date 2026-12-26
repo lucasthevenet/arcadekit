@@ -161,6 +161,8 @@ const page = Effect.runFork(
 
 For two players on one machine pass `seats: 2` to the session and to the page and give an action other keys for seat 1. On the page, `Seat.each` gives each of them a branch with their own controls, such as a HUD, and `Input.bindings` in it lets them change their keys.
 
+For computer opponents pass `fill: 4` to the session, and play for whoever is not there with `Input.drive` in a node of their branch. See [Let a bot play](https://arcadekit.dev/guides/input/#let-a-bot-play).
+
 When the camera can turn, `Input.map` turns the stick before the rules, a recording or another machine gets it. Give the result to `Session.add` as `input`. See [Turn a stick by the camera](https://arcadekit.dev/guides/input/#turn-a-stick-by-the-camera).
 
 ## Save and resume

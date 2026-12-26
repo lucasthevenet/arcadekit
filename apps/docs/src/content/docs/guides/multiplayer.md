@@ -103,7 +103,7 @@ Provide `Room` around `Browser.run`. The room answers with the connection and th
 
 The room answers between ticks. Until then there is no game: `match.read` gives nothing, `h.session` shows nothing, and the `status` of `match.link` is `"connecting"`. It becomes `"live"` when the match runs, `"lost"` when the link ends and `"desynced"` when this machine disagrees with the authority about a confirmed tick. `reason` says why. Nothing retries by itself. Free the node and spawn another to join afresh, as `join` does above.
 
-`seats` of `Session.online` is one unless you set it. On a host it is the number of players the match starts with. On a page it is the number of players at this machine that the room is asked for.
+`seats` of `Session.online` is one unless you set it. On a host it is the number of players the match always has, whether or not somebody has taken their place. On a page it is the number of players at this machine that the room is asked for.
 
 ## Open a match for its first player
 
@@ -375,7 +375,24 @@ const waiting = Effect.map(Player.all, all => all.filter(({ here }) => !here).le
 
 - **`id`** is who somebody is in this match. A room never gives the id of a player who left to somebody else.
 - **`slot`** is the lowest place that was free when they joined, from 0. Use it for a lane, a side or a colour. It stays when somebody else leaves, and the next player to join takes the free one. The place in the list does change, so do not count with it.
-- **`here`** is `false` while a player holds a seat and their link is down. Use it to wait for them, to let a computer steer, or to show it. It changes in a tick, so every machine and every replay sees it at the same moment. In a session on this machine alone it is always `true`.
+- **`here`** is `false` while nobody is at the controls of a player: their link is down, or nobody has come yet. Use it to wait for them, to let [a bot](#play-for-whoever-is-missing) steer, or to show it. It changes in a tick, so every machine and every replay sees it at the same moment. In a session on this machine alone it is `false` only for the players that [`fill`](/guides/input/#let-a-bot-play) adds.
+
+## Play for whoever is missing
+
+A host opened with `seats: 4` has four players from its first tick. Put [a bot](/guides/input/#let-a-bot-play) in the branch of each, and it plays until somebody takes the place and again when their link is down.
+
+```ts
+class Autopilot extends Node.Service<Autopilot>()("Autopilot", {
+  make: Input.drive(Pad, Effect.gen(function*() {
+    if (yield* Player.here) return undefined
+    return { Move: 1, Dash: (yield* Node.tick) % 90 === 0 }
+  }))
+}) {}
+```
+
+Add it to the car with `yield* Autopilot.add("Autopilot")`. The bot is part of the game, so every machine runs it and predicts it. It needs no link, no seat and no process of its own on the server.
+
+A bot decides from what the game holds, and every machine holds all of it. So it can see what a person could not, such as an opponent behind a wall. Leave out in the bot what it should not know.
 
 ## Define the rules
 

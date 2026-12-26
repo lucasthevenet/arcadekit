@@ -352,6 +352,59 @@ The option `pads: { 0: 0, 1: 1 }` of `Browser.run` pairs seats with gamepads. An
 
 A page gives each seat a branch with `Seat.each`, such as [a HUD for each person](/guides/ui/) or [a menu of their own](/guides/page/#give-each-person-a-part-of-the-page).
 
+## Let a bot play
+
+A bot is a node that works the controls of the player whose branch it is in. The rest of the game cannot tell it from a person.
+
+```ts
+import { Effect } from "effect"
+import { Input, Node, Player, Session } from "arcadekit"
+
+const Wheel = Input.actions("Wheel", {
+  Steer: Input.axis([Input.keys("KeyA", "KeyD")]),
+  Boost: Input.button([Input.key("Space")])
+})
+
+class Kart extends Node.Contract<Kart, { readonly x: Effect.Effect<number> }>()("Kart") {}
+
+class Bot extends Node.Service<Bot>()("Bot", {
+  make: Input.drive(Wheel, Effect.gen(function*() {
+    if (yield* Player.here) return undefined
+    const x = yield* (yield* Kart).x
+    return { Steer: -Math.sign(x), Boost: Math.abs(x) < 1 }
+  }))
+}) {}
+
+const KartScene = Node.implement(Kart, {
+  make: Effect.gen(function*() {
+    const { slot } = yield* Player.Me
+    const x = yield* Node.state(slot * 20)
+    yield* Bot.add("Bot")
+    yield* Node.process(Effect.flatMap(Input.read(Wheel), ({ Steer }) => x.update(x => x + Steer)))
+    return { x: x.get }
+  })
+})
+
+class Karts extends Node.Service<Karts>()("Karts", { make: Player.each("Karts", KartScene) }) {}
+const KartGame = Node.simulation(Karts, { input: [Wheel] })
+
+/** One person at this machine and three bots. */
+const race = Session.local(KartGame, { fill: 4 })
+```
+
+`Input.drive` asks the bot at the start of every tick. The bot sees the game as the last tick left it.
+
+- **The answer takes the place of the whole group.** What it leaves out is let go, so `{}` keeps the hands off everything.
+- **`undefined` leaves the controls to the person.** This bot plays while nobody is there, and stops in the tick in which somebody is.
+- **A button that goes down is a press.** Say `true` for as long as the bot holds it. A choice such as `Buy: { item }` is made in every tick that names it.
+- **`Input.read` in the bot gives what the person does.** So a bot can also help, by steering a little less than the person asks for.
+- **Whatever holds back the player holds back the bot.** During a countdown that [captures](#decide-who-receives-input) `Wheel`, the bot waits like everybody else.
+- **Of two bots on one action, the one that joined last has it.** Add a bot for a moment to take over, and free it to give the controls back.
+
+`fill` of `Session.local` keeps at least that many players in the match. Nobody is at the controls of those without a seat, so `Player.here` is `false` for them. When `seats` goes up, the new seat takes over the next of them as it stands. With `{ seats: 0, fill: 4 }` the game plays itself, such as behind a title screen.
+
+A bot remembers with `Node.state`, and takes chances with `Random` from Effect. It can follow [a behavior tree](/guides/ai/). In an online match every machine runs the bots, so nothing is sent for them. See [Play for whoever is missing](/guides/multiplayer/#play-for-whoever-is-missing).
+
 ## Rebind controls
 
 `Input.bindings` holds which key does what for the [seat](/guides/page/#give-each-person-a-part-of-the-page) whose branch a node is in.

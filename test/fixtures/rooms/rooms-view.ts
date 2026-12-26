@@ -81,8 +81,8 @@ const course = Browser.surface(Race, {
 const RaceView = Browser.node(Race, Effect.fnUntraced(function*(h, { lobby, match, lanes, winner }) {
   const { member, status } = yield* match.link, won = yield* winner, all = yield* lanes
   const mine = all.find(lane => member !== null && lane.player === member)?.side
-  const label = ({ side, player, sailed }: Lane) =>
-    (player === undefined ? "CPU" : side === mine ? "You" : sailor(lobby, side)?.name ?? names[side])
+  const label = ({ side, sailed }: Lane) =>
+    (side === mine ? "You" : sailor(lobby, side)?.name ?? "CPU")
       + " · " + Math.min(100, Math.floor(100 * sailed)) + "%"
   return h.div.children(
     h.div.attr("id", "lanes").children(

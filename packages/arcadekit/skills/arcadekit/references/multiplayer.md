@@ -16,10 +16,33 @@ export const Helm = Input.actions("Helm", {
 
 Decide who a node listens to.
 
-- **One node per player.** `yield* Player.each("Cars", Car)` keeps a car for each player, from when they join until they leave. The car and every node below it are the branch of that player. There `Input.read(Drive)`, `Input.pressed(Drive.Fire)` and `Input.capture([Drive])` mean their controls, and `yield* Player.Me` gives `{ id, slot }`. Pass no player id from node to node. For a lane, a side or a colour, use the `slot`. It stays when somebody else leaves. `yield* Player.here` is `false` while the link of the player is down. A branch that frees itself stays away until `cars.renew(id)`.
+- **One node per player.** `yield* Player.each("Cars", Car)` keeps a car for each player, from when they join until they leave. The car and every node below it are the branch of that player. There `Input.read(Drive)`, `Input.pressed(Drive.Fire)` and `Input.capture([Drive])` mean their controls, and `yield* Player.Me` gives `{ id, slot }`. Pass no player id from node to node. For a lane, a side or a colour, use the `slot`. It stays when somebody else leaves. `yield* Player.here` is `false` while nobody is at the controls of the player. A branch that frees itself stays away until `cars.renew(id)`.
 - **One node per player, when you say so.** `yield* Player.group("Menus", Menu)`, then `menus.spawn(id)`.
 - **One node for everybody.** `Player.anyone.pressed(Helm.Lamp)` hears every member and brings `{ by, data }`. `Player.anyone.read(Helm)` gives the strongest of each control, as the [boat](./nodes.md) uses it. To compare players, read `Player.of(id)` for each of `yield* Player.all`.
 - **A game for one player.** With `players: 1` in `Node.simulation`, `Input` works in every node of it.
+
+## Let bots play
+
+`Input.drive(Drive, think)` in the branch of a player works the controls of that player. `think` runs at the start of each tick. Its answer takes the place of the whole group, and what it leaves out is let go. Give `undefined` to leave the controls to the devices.
+
+```ts
+import { Effect } from "effect"
+import { Input, Node, Player } from "arcadekit"
+import { Helm } from "../run/controls.ts"
+
+/** Steers while nobody is at the helm. */
+export class Autopilot extends Node.Service<Autopilot>()("Autopilot", {
+  make: Input.drive(Helm, Effect.gen(function*() {
+    if (yield* Player.here) return undefined
+    return { Steer: 1, Lamp: (yield* Node.tick) % 60 === 0 }
+  }))
+}) {}
+```
+
+- On one machine, `Session.local(Game, { fill: 4 })` keeps four players in the match. `Player.here` is `false` for those without a seat.
+- In a room, the `seats` of the host's `Session.online` are players from the first tick on, with `here` false until somebody takes the place. The bot plays again while a link is down.
+- Do not give a bot a connection or a clock of its own. Every machine runs it with the game, and a replay plays it again.
+- `true` for a button means that the bot holds it down. It has to let go before it can press again.
 
 ## Share the run between two machines
 

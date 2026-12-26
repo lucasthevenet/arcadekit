@@ -2,7 +2,8 @@
  * Windward Cup: two boats sail to the windward mark, and every machine in the room runs the course.
  *
  * Seat zero sails Coral and seat one Azure. A boat goes slowly by itself, and a pull on the sail sends it forward, much
- * further while the wind gusts. A boat the room has seated nobody on sails at that slow pace to the end.
+ * further while the wind gusts. While nobody is at the controls of a player, an autopilot trims the sail. A boat of no
+ * player at all sails at that slow pace to the end.
  */
 import { Effect } from "effect"
 import { Input, Node, Node2D, Player } from "arcadekit"
@@ -59,11 +60,20 @@ export class Boat extends Node.Service<Boat>()("Boat", {
   })
 }) {}
 
+/** Sails for a player who is not there: the opponent of a race alone, or a skipper who lost the link. */
+class Autopilot extends Node.Service<Autopilot>()("Autopilot", {
+  make: Input.drive(Pad, Effect.gen(function*() {
+    if (yield* Player.here) return undefined
+    return { Trim: (yield* Node.tick) % 38 === 0 }
+  }))
+}) {}
+
 export const WindwardCup = Node.implement(Cup, {
   make: Effect.fnUntraced(function*() {
     const time = yield* Node.state(0)
     const winner = yield* Node.state<"" | Side | "tie">("")
     const boats = yield* Effect.forEach(sides, (side, slot) => Boat.add(side, { side, slot }))
+    yield* Player.each("Autopilots", Autopilot)
 
     // The boats move after the race has looked at them, so both have made the same way when one of them has won.
     yield* Node.process(Effect.gen(function*() {

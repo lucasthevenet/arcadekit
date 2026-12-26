@@ -97,6 +97,7 @@ export function open<const T extends string, Proof, A, AuthR, E = never, HR = ne
       id: string
       pool: string
       visibility: "public" | "private"
+      alone: boolean
       owner: string
       members: Set<Person>
       invites: Map<string, { request: Invitation<T>; expires: number }>
@@ -120,7 +121,7 @@ export function open<const T extends string, Proof, A, AuthR, E = never, HR = ne
     function canStart(room: Room) {
       if (room.host) return false
       const players = Array.from(room.members).filter(p => p.assignment.role === "player")
-      return players.length === teams.length && players.every(p => p.ready && p.lease)
+      return players.length >= (room.alone ? 1 : teams.length) && players.every(p => p.ready && p.lease)
     }
 
     function view(room: Room): View<T> {
@@ -425,11 +426,11 @@ export function open<const T extends string, Proof, A, AuthR, E = never, HR = ne
       return attach(person)
     }
 
-    function create(identity: SessionAuth.Identity, pool: string, team: T | undefined, visibility: Room["visibility"]) {
+    function create(identity: SessionAuth.Identity, pool: string, team: T | undefined, visibility: Room["visibility"], alone = false) {
       if (visibility !== "public" && visibility !== "private") reject("invalid")
       if (rooms.size >= limit) reject("capacity")
       const room: Room = {
-        id: randomId(), pool: label(pool), visibility, owner: "", members: new Set(),
+        id: randomId(), pool: label(pool), visibility, alone, owner: "", members: new Set(),
         invites: new Map(), end: Deferred.makeUnsafe()
       }
       const member = admit(identity, room, team === undefined ? {} : { team })
@@ -460,8 +461,8 @@ export function open<const T extends string, Proof, A, AuthR, E = never, HR = ne
           occupied: Array.from(room.members).filter(p => p.assignment.role === "player").length,
           capacity: teams.length
         })]))),
-      create: (proof, { pool = "default", team, visibility = "public" } = {}) =>
-        enter(proof, identity => create(identity, pool, team, visibility)),
+      create: (proof, { pool = "default", team, visibility = "public", alone = false } = {}) =>
+        enter(proof, identity => create(identity, pool, team, visibility, alone)),
       matchmake: (proof, { pool = "default", team } = {}) => enter(proof, identity => {
         for (const room of rooms.values()) {
           if (room.visibility === "public" && room.pool === pool && !room.host && !room.launching && vacant(room, team) !== undefined) {

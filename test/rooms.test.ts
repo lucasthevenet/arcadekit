@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Exit, Fiber, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { Message, Node, Policy, Session } from "arcadekit"
+import { Input, Message, Node, Policy, Session } from "arcadekit"
 import { SessionAuth } from "arcadekit/rooms"
 import * as Rooms from "./fixtures/rooms/directory.ts"
 import { SessionHost } from "arcadekit/server"
@@ -381,3 +381,29 @@ it.live("a room admits an authenticated guest to a kernel session and refuses a 
     yield* guests.revoke(ticket.credential)
     assert.equal((yield* Effect.flip(guests.authenticate(ticket.credential))).reason, "invalid")
   }))
+
+it.effect("a private room can start alone, and the game plays for whoever is missing", () =>
+  Effect.gen(function*() {
+    const { rooms, a, b } = yield* setup
+    const waiting = yield* rooms.create(b, { visibility: "private" })
+    yield* waiting.setReady(true)
+    assert.equal((yield* Effect.flip(waiting.start)).reason, "notReady")
+    const owner = yield* rooms.create(a, { visibility: "private", alone: true })
+    assert.equal((yield* Effect.flip(owner.start)).reason, "notReady")
+    yield* owner.setReady(true)
+    yield* owner.start
+    const [mine, theirs] = yield* Transport.pair()
+    yield* Effect.forkScoped(owner.serve(theirs))
+    const joining = yield* Effect.forkScoped(SessionHost.join(CupGame, mine, { ...wire, match: owner.room, player: "0" }))
+    yield* TestClock.adjust(100)
+    const client = yield* Fiber.join(joining)
+    for (let i = 0; i < 200; i++) {
+      yield* client.advance(Input.neutral)
+      yield* TestClock.adjust(1000 / 30)
+    }
+    yield* client.settle
+    const { players, game } = client.session.confirmed
+    assert.deepEqual(players.map(({ here }) => here), [true, false])
+    const [red = 0, blue = 0] = game.read(({ boats }) => Effect.forEach(boats, boat => boat.sailed))
+    assert.ok(red > 0 && blue > red, `${red}, ${blue}`)
+  }), 10_000)

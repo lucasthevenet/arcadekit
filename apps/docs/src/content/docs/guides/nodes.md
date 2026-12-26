@@ -189,6 +189,7 @@ A node in a branch does not have to be told whose it is.
 | `yield* Input.read(Drive)` | What the player holds in this tick |
 | `Input.pressed(Drive.Fire)` | The signal of a press, or of a choice with its data |
 | `Input.capture([Drive])` | Holds the controls of this player [back](/guides/input/#decide-who-receives-input) from the rest of the game |
+| `Input.drive(Drive, think)` | Works the controls of this player, as [a bot](/guides/input/#let-a-bot-play) does |
 
 Use one of these in a node that is in no branch and the game does not compile. With `players: 1` in `Node.simulation` the whole game is one branch, so `Input` works everywhere in it.
 
@@ -250,12 +251,13 @@ It is read after each tick. A page finds it as [the `model` of the match](/guide
 
 ### What happens in one tick
 
-1. `Player.left` tells who left. Then their branches end, new players get theirs, and `Player.joined` tells who came.
-2. Nodes hear what the [authority of the match](/guides/messages/#ask-a-service) told them.
-3. Buttons that were pressed and choices that were made reach the nodes that listen, player by player.
-4. Timers that are due run.
-5. `Node.process` runs. A node runs before its children, and children run in the order they were added. Nodes that joined in this tick wait for the next one.
-6. The physics moves the bodies, and nodes hear what touched.
+1. [Bots](/guides/input/#let-a-bot-play) say what they do with their controls.
+2. `Player.left` tells who left. Then their branches end, new players get theirs, and `Player.joined` tells who came.
+3. Nodes hear what the [authority of the match](/guides/messages/#ask-a-service) told them.
+4. Buttons that were pressed and choices that were made reach the nodes that listen, player by player.
+5. Timers that are due run.
+6. `Node.process` runs. A node runs before its children, and children run in the order they were added. Nodes that joined in this tick wait for the next one.
+7. The physics moves the bodies, and nodes hear what touched.
 
 A signal is heard at once, inside the call that emits it. A node that was freed hears nothing more and leaves the tree at the end of the tick.
 

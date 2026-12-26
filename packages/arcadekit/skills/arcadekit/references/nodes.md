@@ -162,6 +162,7 @@ export const RunGame = Node.simulation(Run, { input: [Helm], emits: [BeaconLit, 
 | A press or a choice | `Node.connect(Input.pressed(Group.Fire), ...)` in the branch of a player. `Player.anyone.pressed(Group.Fire)` hears everybody and brings `{ by, data }`. |
 | Hear who comes and goes | `Node.connect(Player.joined, ({ id, slot }) => ...)`, and `Player.left`. The branches of the player are there in both. |
 | Hold back controls | `Input.capture([Drive])` for the player of the branch, `Player.anyone.capture([Drive])` for all, for as long as the node lives. A node of the page uses `Seat.anyone.capture`. |
+| A bot | `make: Input.drive(Drive, think)` in a node of the branch of a player. `think` gives `{ Steer: 1 }` in place of what the devices say, or `undefined` to leave them the controls. |
 | Tell the page or a policy | `Node.announce(message)`, listed in `emits` |
 | Hear an answer of the authority | `Node.connect(Node.told(Message), ...)`, listed in `accepts` |
 | A physics body, or a trigger | [`Body2D.make` or `Body2D.area`](./worlds.md), with `entered` and `exited` |
@@ -170,7 +171,7 @@ Signals go up and calls go down. A child never imports its parent. It emits a si
 
 ## Follow a tick in order
 
-1. `Player.left` is told, the branches of whoever left end, the branches of whoever joined are made, and `Player.joined` is told. Then comes what the authority sent.
+1. Bots say what they do with their controls. `Player.left` is told, the branches of whoever left end, the branches of whoever joined are made, and `Player.joined` is told. Then comes what the authority sent.
 2. Presses and choices, player by player in the order they were made.
 3. Timers that are due.
 4. `Node.process`, each node before its children, and children in the order they were added. A node that joined in this tick waits for the next one.

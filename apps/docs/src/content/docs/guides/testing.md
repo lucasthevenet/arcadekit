@@ -76,7 +76,7 @@ it.effect("boosts once, then waits until it is loaded", () => Effect.gen(functio
 | `emitted` | Every message the game announced so far, in order, as `{ tag, message }`. |
 | `checkpoint()`, `restore(json)` | Save the match and go back to it. |
 
-`props`, `roster` and `seed` start the game. There are two players, `"0"` and `"1"`, when you leave out `roster`. A game that asks for a service, such as the solver of [physics](/guides/physics2d/), needs it in the test too. End the test with `.pipe(Effect.provide(Rapier2D.layer))`.
+`props`, `roster`, `fill` and `seed` start the game. There are two players, `"0"` and `"1"`, when you leave out `roster`. `fill: 4` adds players that nobody controls until there are four, so [a bot](/guides/input/#let-a-bot-play) can play them. A game that asks for a service, such as the solver of [physics](/guides/physics2d/), needs it in the test too. End the test with `.pipe(Effect.provide(Rapier2D.layer))`.
 
 The test reads what the root returns from `make`. If a rule deep in the tree is hard to reach from there, [test that node by itself](/guides/nodes/#test-one-node-by-itself) instead of adding answers to the root that only a test uses.
 
