@@ -1,6 +1,6 @@
 import * as V from "vgpu"
 import { Pictures, type Renderer } from "arcadekit/browser"
-import type { Instance, Node, Placed } from "./nodes.js"
+import type { Box, Instance, Node, Placed } from "./nodes.js"
 import type { Holder, Store } from "./resources.js"
 import shader from "./shader.js"
 
@@ -15,6 +15,14 @@ export interface Leaf {
   readonly node: Exclude<Node, { readonly _tag: "Group" }>
   readonly at: Placed
   readonly path: string
+  readonly opacity: number
+  readonly clip: Clip | undefined
+}
+/** Only what lies in the box is shown, and in the one around it. */
+export interface Clip {
+  readonly box: Box
+  readonly at: Placed
+  readonly outer: Clip | undefined
 }
 type Shape = Exclude<Leaf["node"], { readonly _tag: "Effect" | "Draw" | "Frame" }>
 /** An image, or one white pixel for `null`. A text is named by all that it is made of. */
@@ -33,6 +41,11 @@ interface Sheet {
   draw?: V.Draw
   used: boolean
 }
+
+/** How a quad is drawn, as bits. What is above them is the number of its clip. */
+const adds = 1, soft = 2, disc = 4, boxed = 8, clips = 16
+// One row per clip, as the shader reads it. The first stands for none.
+const wide = 8
 
 // One row per quad. Attribute order matches vs_main in quads.wgsl.
 const floats = 16
@@ -75,6 +88,9 @@ export function quads(
   const { ink, write: letter } = painter(colorSpace)
   let data = new Float32Array(0)
   let buffer: V.Buffer | undefined
+  let cuts = new Float32Array(wide)
+  let cutting: V.Buffer | undefined, cuttable = 0
+  const cut = new Map<Clip | undefined, number>()
   let viewport: Renderer.Size
   let ratio = 1
   let source: Source = null
@@ -100,6 +116,19 @@ export function quads(
       buffer?.destroy()
       buffer = gpu.device.createBuffer({ size: data.byteLength, usage: ["copy_dst", "vertex"] })
     }
+    cut.clear()
+    cut.set(undefined, 0)
+    for (const { clip } of leaves) trim(clip)
+    if (!cutting || cuttable < cuts.length) {
+      for (const sheet of sheets.values()) {
+        sheet.draw?.dispose()
+        delete sheet.draw
+      }
+      cutting?.destroy()
+      cutting = gpu.device.createBuffer({ size: cuts.byteLength, usage: ["copy_dst", "storage"] })
+      cuttable = cuts.length
+    }
+    cutting.write(cuts)
     viewport = size
     ratio = pixels
     first = count = 0
@@ -107,9 +136,28 @@ export function quads(
     for (const sheet of sheets.values()) sheet.used = false
   }
 
-  /** `round` is how far a circle fills its quad, and 0 for anything else. `adds` is whether it only brightens. */
-  function write({ x: left, y: top, angle, scale }: Placed, x: number, y: number, width: number, height: number,
-    color: Color, alpha = 1, rotation = 0, round = 0, frame?: readonly [number, number, number, number], adds = false) {
+  /** Give the number of a clip, whose row is there from then on. */
+  function trim(clip: Clip | undefined): number {
+    const known = cut.get(clip)
+    if (known !== undefined) return known
+    const { box: { x, y, width, height }, at, outer } = clip!, around = trim(outer), index = cut.size
+    cut.set(clip, index)
+    if ((index + 1) * wide > cuts.length) {
+      const more = new Float32Array(cuts.length * 2)
+      more.set(cuts)
+      cuts = more
+    }
+    const c = Math.cos(at.angle) * at.scale, s = Math.sin(at.angle) * at.scale, middle = x + width / 2, center = y + height / 2
+    cuts.set([
+      at.x + c * middle - s * center, at.y + s * middle + c * center, at.scale * width / 2, at.scale * height / 2,
+      Math.cos(at.angle), Math.sin(at.angle), around, 0
+    ], index * wide)
+    return index
+  }
+
+  /** `round` is how far a circle fills its quad. */
+  function write({ at: { x: left, y: top, angle, scale }, opacity, clip }: Leaf, x: number, y: number, width: number, height: number,
+    color: Color, alpha = 1, rotation = 0, kind = 0, frame?: readonly [number, number, number, number], round = 0) {
     const i = count++ * floats
     const { rgb, alpha: own } = typeof color === "string" ? ink(color) : { rgb: color, alpha: 1 }
     const c = Math.cos(angle) * scale, s = Math.sin(angle) * scale
@@ -125,11 +173,12 @@ export function quads(
     data[i + 8] = ((rgb >>> 16) & 255) / 255
     data[i + 9] = ((rgb >>> 8) & 255) / 255
     data[i + 10] = (rgb & 255) / 255
-    data[i + 11] = alpha * own
+    data[i + 11] = opacity * alpha * own
     data[i + 12] = Math.cos(angle + rotation)
     data[i + 13] = Math.sin(angle + rotation)
     data[i + 14] = round
-    data[i + 15] = adds ? -1 : Number(smooth && round > 0)
+    data[i + 15] = kind | (smooth ? soft : 0) | cut.get(clip)! * clips
+    return i
   }
 
   function flush(pass: V.FramePass) {
@@ -138,9 +187,9 @@ export function quads(
     const program = draw ?? (sheet!.draw = V.draw(gpu, {
       shader, vertices: 6, blend: "premultiplied",
       geometry: { vertexBuffers: [buffer!.gpu], vertexBufferLayouts: [layout] },
-      set: { image: picture.texture, filtering: sampling(picture) }
+      set: { image: picture.texture, filtering: sampling(picture), clips: cutting! }
     }))
-    if (!used) program.set({ viewport })
+    if (!used) program.set({ screen: [...viewport, ratio] })
     sheet!.used = true
     pass.draw(program, { firstInstance: first, instances: count - first })
     first = count
@@ -199,12 +248,24 @@ export function quads(
     return sheet.picture.raster
   }
 
-  function push(pass: V.FramePass, node: Shape, at: Placed) {
+  function push(pass: V.FramePass, node: Shape, leaf: Leaf) {
+    const { at } = leaf
     switch (node._tag) {
       case "Rect": {
-        const { x, y, width, height, fill, alpha, rotation } = node.props
+        const { x, y, width, height, fill, alpha = 1, rotation, radius = 0, stroke } = node.props
         select(pass, null)
-        write(at, x, y, width, height, fill, alpha, rotation)
+        if (!(radius > 0 || stroke && stroke.width > 0)) {
+          write(leaf, x, y, width, height, fill, alpha, rotation)
+          break
+        }
+        const half = Math.min(width, height) / 2
+        // It has no picture, so what would be the part of that is how it looks.
+        const i = write(leaf, x, y, width, height, fill, alpha, rotation, boxed)
+        const { rgb, alpha: own } = typeof stroke?.color === "string" ? ink(stroke.color) : { rgb: stroke?.color ?? 0, alpha: 1 }
+        data[i + 4] = at.scale * Math.min(half, Math.max(0, radius))
+        data[i + 5] = at.scale * Math.min(half, Math.max(0, stroke?.width ?? 0))
+        data[i + 6] = rgb
+        data[i + 7] = leaf.opacity * alpha * own
         break
       }
       case "Circle": {
@@ -212,20 +273,20 @@ export function quads(
         // A smooth edge reaches half a pixel out.
         const r = smooth ? radius + 1 / (at.scale * ratio) : radius
         select(pass, null)
-        if (radius !== 0) write(at, x - r, y - r, 2 * r, 2 * r, fill, alpha, 0, r / radius)
+        if (radius !== 0) write(leaf, x - r, y - r, 2 * r, 2 * r, fill, alpha, 0, disc, undefined, r / radius)
         break
       }
       case "Sprite": {
         const { x, y, width, height, frame, tint = 0xffffff, alpha, rotation } = node.props
         select(pass, node.image)
-        write(at, x, y, width ?? frame?.[2] ?? sheet!.width, height ?? frame?.[3] ?? sheet!.height,
+        write(leaf, x, y, width ?? frame?.[2] ?? sheet!.width, height ?? frame?.[3] ?? sheet!.height,
           tint, alpha, rotation, 0, frame)
         break
       }
       case "Text": {
         const { x, y, alpha } = node.props, raster = written(pass, node.props, at.scale)
         // Its picture has the color.
-        if (raster) write(at, x + raster.x, y + raster.y, raster.width, raster.height, 0xffffff, alpha)
+        if (raster) write(leaf, x + raster.x, y + raster.y, raster.width, raster.height, 0xffffff, alpha)
         break
       }
       case "Batch":
@@ -238,7 +299,7 @@ export function quads(
           row.tint = 0xffffff
           row.alpha = 1
           node.write(row, i)
-          write(at, row.x, row.y, row.width, row.height, row.tint, row.alpha, row.rotation, 0, undefined, node.blend === "add")
+          write(leaf, row.x, row.y, row.width, row.height, row.tint, row.alpha, row.rotation, node.blend === "add" ? adds : 0)
         }
         break
       default: {
@@ -262,6 +323,7 @@ export function quads(
     destroy() {
       for (const [key, sheet] of sheets) release(key, sheet)
       buffer?.destroy()
+      cutting?.destroy()
     }
   }
 }

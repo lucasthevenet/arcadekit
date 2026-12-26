@@ -30,7 +30,7 @@ it("keeps the keys of a picture when the next camera takes over", () => Effect.r
   expect(none).toEqual([])
   expect(first).toMatchObject({
     _tag: "Group", at: { x: 160 - 20, y: 90, angle: 0, scale: 2 },
-    children: [{ _tag: "Circle", props: { x: 1, y: 2, radius: 3, fill: "red", alpha: 0.5 } }]
+    children: [{ _tag: "Group", opacity: 0.5, children: [{ _tag: "Circle", props: { x: 1, y: 2, radius: 3, fill: "red" } }] }]
   })
   yield* story.tick(12)
   const [second] = paint()

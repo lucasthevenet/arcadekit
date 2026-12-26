@@ -19,7 +19,8 @@ export type Flat =
   | { readonly _tag: "Text"; readonly props: Props<"text"> }
   | { readonly _tag: "Picture"; readonly props: Props<"image"> & Partial<Props<"sprite">> }
   | { readonly _tag: "Quads"; readonly props: Draw2D.Quads }
-  | { readonly _tag: "Group"; readonly at: Placed; readonly opacity: number; readonly shapes: readonly Flat[] }
+  | { readonly _tag: "Group"; readonly at: Placed; readonly opacity: number; readonly shapes: readonly Flat[]; readonly clip?: Box }
+type Box = Parameters<Draw["clip"]>[1]
 
 export const corner: Placed = { x: 0, y: 0, angle: 0, scale: 1 }
 const group = (at: Partial<Placed>, shapes: readonly Flat[], opacity = 1): Flat => ({ _tag: "Group", at: { ...corner, ...at }, opacity, shapes })
@@ -31,6 +32,7 @@ const draw: Draw2D.Vocabulary<Flat> = {
   image: (_, props) => ({ _tag: "Picture", props }),
   sprite: (_, props) => ({ _tag: "Picture", props }),
   quads: (_, props) => ({ _tag: "Quads", props }),
+  clip: (_, clip, shapes) => ({ _tag: "Group", at: corner, opacity: 1, shapes, clip }),
   fade: (_, opacity, shape) => group({}, [shape], opacity)
 }
 const stage: Renderer.Stage<Flat, Node2D.Pose> = {

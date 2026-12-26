@@ -24,6 +24,7 @@ const beside = "draws a node of the session as it is predicted, with what is con
 const station = "takes a click in the match as one of the station that plays its member"
 const window = "keeps only the retained window of confirmed input"
 const renumbered = "knows a node that a correction gave another number"
+const hides = "hides a node with all below it, or lets what is behind them through"
 const layered = "draws a layer over the rest, where the camera does not move it"
 const nowhere = "is not drawn while it is nowhere, with all that is below it"
 const placedOnce = "has one place, and is part of a page"
@@ -229,11 +230,20 @@ const rules: readonly Sabotage[] = [
     breaks: "draws each part where the game has it, and lets the chase camera ride along", file: standing,
     edits: [["inside ? space.relative(stands, pose) : pose", "pose"]] },
   { rule: "a layer is moved by what carries its node", breaks: layered, file: scene,
-    edits: [["    const inner = picture !== outer ? picture.nodes : moved ? [] : into\n",
-      "    const inner: unknown[] = picture !== outer || moved ? [] : into\n    if (picture !== outer) picture.nodes.push(stage.place(\"moved\", above.here, inner))\n"]] },
+    edits: [["    const inner = picture !== outer ? picture.nodes : moved ? [] : into, seen = seeing(node, around)\n",
+      "    const inner: unknown[] = picture !== outer || moved ? [] : into, seen = seeing(node, around)\n    if (picture !== outer) picture.nodes.push(stage.place(\"moved\", above.here, inner))\n"]] },
   { rule: "a layer is drawn where its node was added", breaks: "draws the small map in a picture of its own", file: scene,
     edits: [["    pictures.push(picture)\n", "    pictures.unshift(picture)\n"]] },
   { rule: "the last camera is used", breaks: layered, file: scene, edits: [["        if (picture.look) return\n", ""]] },
+  { rule: "the opacity of a node replaces that of what is around it", breaks: hides, file: scene,
+    edits: [["seen.opacity * own", "own"]] },
+  { rule: "a node in a hidden one is drawn", breaks: hides, file: scene,
+    edits: [["seen.opacity === undefined || own === undefined ? undefined : seen.opacity * own", "own === undefined ? undefined : (seen.opacity ?? 1) * own"]] },
+  { rule: "a node fades only what it says after that", breaks: hides, file: scene,
+    edits: [["seen = seeing(node, around)", "seen = seeing(node, around), first = around"],
+      ["picture, inner, seen))\n", "picture, inner, node.drawings.slice(0, i).some(({ _tag }) => _tag === \"Item\") ? seen : first))\n"]] },
+  { rule: "a hidden node is asked what it draws", breaks: hides, file: scene,
+    edits: [["        if (opacity === undefined) return\n", ""], ["opacity === 1 ? all : all.map(", "opacity === undefined ? [] : opacity === 1 ? all : all.map("]] },
   { rule: "what a match is asked jumps from tick to tick", breaks: "is on its way between two ticks, both when it is predicted", file: match,
     edits: [["(earlier && before ? before : latest)", "(earlier && !before ? before : latest)"]] },
   { rule: "a node does not know where it is drawn", breaks: "is where it is drawn, with what it follows", file: place,

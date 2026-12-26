@@ -37,7 +37,7 @@ const run = Effect.scoped(Browser.run(Browser.surface(Page, { size: [320, 180] }
 
 `Page` follows the buoys with `Node.follow(Buoy, BuoyView, { in: match })`. Edges are only smooth with `antialias`. A canvas or a video is uploaded before each frame because it can change, so use an `ImageBitmap` for one that does not.
 
-Use `Vgpu.paint` in a node to draw with the shapes below. Rectangles, circles, sprites and batches are drawn where the node is. `h.effect` and `h.draw` cover the whole surface. Their bindings can be a function that gets the place of the node, for a shader that follows it:
+Use `Vgpu.paint` in a node to draw with the shapes below. Rectangles, circles, sprites and batches are drawn where the node is. `h.effect` and `h.draw` cover the whole surface. Their bindings can be a function that gets the place of the node, for a shader that follows it. `Draw2D.item({ opacity })` does not fade what they draw:
 
 ```ts
 yield* Vgpu.paint(h => h.effect("glow", glow, (use, at) => ({ at: [at.x, at.y, at.angle, at.scale] })))
@@ -45,7 +45,7 @@ yield* Vgpu.paint(h => h.effect("glow", glow, (use, at) => ({ at: [at.x, at.y, a
 
 ## Shapes
 
-- `h.rect`, `h.circle` and `h.sprite` use logical pixels. A `fill` is a number or a CSS color. Circles use their center. Rectangles and sprites use their top-left corner, with rotation in radians about their center. Load a bitmap with `const car = yield* Node.load(Asset.texture("/car.png"))` and ask `yield* car` for it in the paint. Use `frame: [x, y, width, height]` for an atlas region.
+- `h.rect`, `h.circle` and `h.sprite` use logical pixels. A `fill` is a number or a CSS color. A rectangle can have a `radius` and a `stroke: { color, width }` inside its edge. Circles use their center. Rectangles and sprites use their top-left corner, with rotation in radians about their center. Load a bitmap with `const car = yield* Node.load(Asset.texture("/car.png"))` and ask `yield* car` for it in the paint. Use `frame: [x, y, width, height]` for an atlas region.
 - `h.batch(key, image, count, write)` writes into a reusable instance buffer. Pass `null` for colored rectangles. Each callback receives a reset scratch row and its index. Set `x`, `y`, `width`, `height`, `tint`, `alpha` and `rotation` directly. Do not hold onto the row.
 - `h.effect(key, shader, bindings, blend)` runs a fullscreen fragment shader. Use a prepared `vgpu.ShaderSource`. Blend defaults to `"alpha"`.
 - `h.draw(key, options, bindings, call)` uses native `vgpu.DrawOptions`. Keep the options object stable, update bindings per frame and supply call parameters such as `instances` in the final argument. The adapter owns the target. Custom GPU buffers and geometry remain caller-owned.

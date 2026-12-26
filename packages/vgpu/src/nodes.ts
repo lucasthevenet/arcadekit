@@ -26,6 +26,17 @@ export interface Rect extends Position {
   readonly height: number
   readonly fill: Color
   readonly rotation?: number
+  /** Rounds the corners, up to half of the shorter side. */
+  readonly radius?: number
+  /** A line inside the edge. The fill ends where it begins. */
+  readonly stroke?: { readonly color: Color; readonly width: number }
+}
+
+export interface Box {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
 }
 
 export interface Circle extends Position {
@@ -63,8 +74,17 @@ export interface FrameContext {
 
 /** At the corner of the surface, as large as it is. */
 export const origin: Placed = { x: 0, y: 0, angle: 0, scale: 1 }
-export const group = (key: string, at: Partial<Placed>, children: readonly Node[]): Node =>
-  ({ _tag: "Group", key, at: { ...origin, ...at }, children })
+export const group = (key: string, at: Partial<Placed>, children: readonly Node[], look: Pick<Group, "opacity" | "clip"> = {}): Node =>
+  ({ _tag: "Group", key, at: { ...origin, ...at }, children, ...look })
+/** Shapes that go together. */
+interface Group {
+  readonly at: Placed
+  readonly children: readonly Node[]
+  /** Lets through what is behind each of them. A shader of the game does as it likes. */
+  readonly opacity?: number
+  /** Only what lies in it is shown. A shader of the game covers the whole surface. */
+  readonly clip?: Box
+}
 
 type Write = (out: Instance, index: number) => void
 export type Bindings = Readonly<Record<string, unknown>>
@@ -81,7 +101,7 @@ export type Node = { readonly key: string } & (
   | { readonly _tag: "Effect"; readonly shader: V.ShaderSource; readonly set: Bound; readonly blend: V.BlendPreset }
   | { readonly _tag: "Draw"; readonly options: V.DrawOptions; readonly set: Bound; readonly call: Call }
   | { readonly _tag: "Frame"; readonly run: (context: FrameContext) => void }
-  | { readonly _tag: "Group"; readonly at: Placed; readonly children: readonly Node[] }
+  | { readonly _tag: "Group" } & Group
 )
 
 export interface Draw {

@@ -109,6 +109,8 @@ export const CampaignScreen = Browser.node(CampaignPage, h =>
 | `Node2D.pose`, `Node2D.poseOf(ref)` | Where this node or another one is drawn. `Node3D` has the same. |
 | `Node.confirmed(run.lit)` | The same question about the last tick every machine agrees on. See [Multiplayer](./multiplayer.md). |
 | `Draw2D.Camera.add("Camera", { zoom })` | Look at the place of the node that adds it. In the view of a car it goes with the car. |
+| `Draw2D.item({ visible, opacity })` | Hide this node with all below it, or let what is behind them through. Opacities of nodes in each other multiply. |
+| `Draw2D.Rect.add("Card", { ..., radius, stroke: { color, width } })` | Round the corners, and draw a line inside the edge |
 | `Draw2D.layer`, `Draw3D.layer` | Make this node a picture of its own over all others, such as a HUD or a held weapon |
 | `Browser.screen` | The `size` of the surface now, and the `cost` and `gpuCost` of an earlier draw in milliseconds. Feed `quality.sample(Math.max(cost, gpuCost ?? 0))` to `Quality.adaptive` in `Node.frame`. |
 

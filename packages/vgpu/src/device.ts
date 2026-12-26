@@ -5,7 +5,7 @@ import * as V from "vgpu"
 import { Renderer } from "arcadekit/browser"
 import type { Settings } from "./Vgpu.js"
 import { type FrameContext, type Node, origin, type Placed } from "./nodes.js"
-import { type Leaf, quads } from "./quads.js"
+import { type Clip, type Leaf, quads } from "./quads.js"
 import { isResource, type Holder, type Store, type Use } from "./resources.js"
 import type { Shared, sharing } from "./shared.js"
 import { stopwatch } from "./stopwatch.js"
@@ -32,13 +32,16 @@ interface Slot {
 }
 
 /** The shapes of a picture in paint order, each with its place on the surface. A key only has to differ from those beside it. */
-function flatten(nodes: readonly Node[], at: Placed = origin, path = "", into: Leaf[] = []) {
+function flatten(nodes: readonly Node[], at: Placed = origin, path = "", into: Leaf[] = [], opacity = 1, clip?: Clip) {
   const keys = new Set<string>()
   for (const node of nodes) {
     if (keys.has(node.key)) throw new TypeError(`Duplicate render key ${node.key}`)
     keys.add(node.key)
-    if (node._tag === "Group") flatten(node.children, compose(at, node.at), `${path}${node.key}\0`, into)
-    else into.push({ node, at, path })
+    if (node._tag === "Group") {
+      const inner = compose(at, node.at)
+      flatten(node.children, inner, `${path}${node.key}\0`, into, opacity * (node.opacity ?? 1),
+        node.clip ? { box: node.clip, at: inner, outer: clip } : clip)
+    } else into.push({ node, at, path, opacity, clip })
   }
   return into
 }
@@ -112,7 +115,7 @@ function programs(gpu: V.Gpu, resources: Store, pool: ReturnType<typeof quads>) 
           case "Sprite":
           case "Text":
           case "Batch":
-            pool.push(pass, node, at)
+            pool.push(pass, node, leaf)
             break
           case "Effect":
           case "Draw": {

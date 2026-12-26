@@ -6,7 +6,7 @@ import { type Node as Nodes, Node2D } from "arcadekit"
 import { Camera2D, Viewport } from "arcadekit/camera"
 import { Draw2D, Pictures, Renderer } from "arcadekit/browser"
 import { open } from "./device.js"
-import { draw, group, type Draw, type Node, type Sprite } from "./nodes.js"
+import { type Box, draw, group, type Draw, type Node, type Sprite } from "./nodes.js"
 import { sharing } from "./shared.js"
 
 export type { Draw, Node, Rect, Circle, Sprite, Instance, Bindings, FrameContext, Placed } from "./nodes.js"
@@ -51,22 +51,17 @@ interface Configured {
   readonly layer: Layer.Layer<Draw2D.Renderer2D | Vgpu2D>
 }
 
-interface Box {
-  readonly x: number
-  readonly y: number
-  readonly width: number
-  readonly height: number
-}
 /** What a canvas draws, in the shapes of this renderer. */
 const plane: Draw2D.Vocabulary<Node> = {
   circle: (key, props) => draw.circle(key, props),
-  rect: (key, { fill, ...box }) => draw.rect(key, { ...upright(box), fill }),
+  rect: (key, props) => draw.rect(key, { ...props, ...upright(props) }),
   text: (key, props) => ({ _tag: "Text", key, props }),
   image: (key, { image, ...box }) => picture(key, image, upright(box)),
   sprite: (key, { image, region, ...box }) => picture(key, image, { ...upright(box), frame: region }),
   quads: (key, { image, ...props }) => image && !here(image) ? group(key, {}, [])
     : { _tag: "Batch", key, image: image ?? null, ...props },
-  fade: (_, alpha, shape) => ({ ...shape, props: { ...(shape as Extract<Node, { readonly props: unknown }>).props, alpha } }) as Node
+  clip: (key, box, shapes) => group(key, {}, shapes, { clip: upright(box) }),
+  fade: (key, opacity, shape) => group(key, {}, [shape], { opacity })
 }
 /** A canvas draws one with a width below zero to the left, and does not mirror it. */
 const upright = ({ x, y, width, height }: Box): Box =>

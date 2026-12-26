@@ -20,6 +20,13 @@ interface Picture {
   look?: (nodes: readonly unknown[]) => readonly unknown[]
 }
 
+/** How much is seen of a node, or nothing for one that is hidden, and what fades a shape. */
+interface Seeing {
+  readonly opacity: number | undefined
+  readonly fade: Extract<Drawing, { readonly _tag: "Item" }>["fade"]
+}
+const whole: Seeing = { opacity: 1, fade: (_, __, shape) => shape }
+
 const flat = ({ renderer }: Painter) => renderer.stage.space === Node2D.space
 
 /** What draws the plane, and what draws a space, for as far as a node and those below it draw them. The plane is last. */
@@ -57,12 +64,25 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: 
     const made = draw(at)
     return Effect.isEffect(made) ? tree.read(node, () => made as Effect.Effect<unknown>) : made
   }
-  const said = (node: Live, drawing: Drawing, here: unknown, picture: Picture, into: unknown[]) => {
+  /** What a node says of itself multiplies with what is said around it. */
+  const seeing = (node: Live, around: Seeing) => {
+    let seen = around
+    for (const drawing of node.drawings) {
+      if (drawing._tag !== "Item" || drawing.by.renderer.stage !== stage) continue
+      const own = ask(node, drawing.opacity) as number | undefined
+      seen = { opacity: seen.opacity === undefined || own === undefined ? undefined : seen.opacity * own, fade: drawing.fade }
+    }
+    return seen
+  }
+  const said = (node: Live, drawing: Drawing, index: number, here: unknown, picture: Picture, into: unknown[], { opacity, fade }: Seeing) => {
     if (drawing.by.renderer.stage !== stage) return
     switch (drawing._tag) {
       case "Shapes": {
+        // A node that is hidden is not asked what it draws.
+        if (opacity === undefined) return
         const made = ask(node, drawing.draw) as Content<unknown> | undefined
-        const shapes = (Array.isArray(made) ? made as readonly unknown[] : [made]).filter(one => one !== null && one !== undefined)
+        const all = (Array.isArray(made) ? made as readonly unknown[] : [made]).filter(one => one !== null && one !== undefined)
+        const shapes = opacity === 1 ? all : all.map((shape, i) => fade(`${node.id}/item/${index}/${i}`, opacity, shape))
         if (shapes.length > 0) behind ??= node.id
         if (!drawing.stays) into.push(...shapes)
         else if (shapes.length > 0) {
@@ -78,25 +98,26 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: 
         picture.look = nodes => stage.camera(key, look, here, nodes, at.size)
         return
       }
-      case "Layer": return
+      case "Layer":
+      case "Item": return
       default: {
         const unknown: never = drawing
         throw new TypeError(`Unknown drawing ${String(unknown)}`)
       }
     }
   }
-  const visit = (node: Live, above: Standing<unknown>, outer: Picture, into: unknown[]) => {
+  const visit = (node: Live, above: Standing<unknown>, outer: Picture, into: unknown[], around: Seeing) => {
     if (node.freed) return
     const own = stand(space, node, above, at.alpha, node === root)
     if (!own) return
     const { here, moved } = own, picture = layerOf(space, node) ? open(String(node.id)) : outer
-    const inner = picture !== outer ? picture.nodes : moved ? [] : into
-    for (const drawing of node.drawings) said(node, drawing, here, picture, inner)
-    for (const child of node.children) visit(child, own, picture, inner)
+    const inner = picture !== outer ? picture.nodes : moved ? [] : into, seen = seeing(node, around)
+    node.drawings.forEach((drawing, i) => said(node, drawing, i, here, picture, inner, seen))
+    for (const child of node.children) visit(child, own, picture, inner, seen)
     if (moved && inner.length > 0) into.push(stage.place(String(node.id), moved, inner))
   }
   const base = open("")
-  visit(root, outside(space), base, base.nodes)
+  visit(root, outside(space), base, base.nodes, whole)
   const nodes = pictures.flatMap(picture => {
     const nodes = picture.look ? picture.look(picture.nodes) : picture.nodes
     if (picture !== base) return [stage.layer(over ? `layer/plane/${picture.key}` : `layer/${picture.key}`, nodes)]
@@ -185,6 +206,10 @@ export interface Nodes<I, S extends Pick<Drawer<any, any>, "stage">> {
   readonly camera: <P extends object>() => (props: Props<P>) => Effect.Effect<void, never, Making | OnPage | I>
   /** Make what this node and those below it draw a picture of its own, over what is drawn before. */
   readonly layer: Effect.Effect<void, never, Making | OnPage | I>
+  /** Say how much is seen of this node and those below it: a part of 1, or nothing to hide them. */
+  readonly item: <P extends object>(
+    opacity: (props: P) => number | undefined, fade: (renderer: S) => (key: string, opacity: number, shape: ShapeOf<S>) => ShapeOf<S>
+  ) => (props: Props<P>) => Effect.Effect<void, never, Making | OnPage | I>
 }
 type ShapeOf<S> = S extends { readonly stage: Stage<infer N, any> } ? N : never
 
@@ -207,6 +232,16 @@ export function nodes<I, S extends Drawer<any, any>>(service: Context.Service<I,
     },
     particles: particles(service) as Nodes<I, S>["particles"],
     camera: () => props => declare(by => ({ _tag: "Camera", by, look: reading(props) })),
-    layer: declare(by => ({ _tag: "Layer", by }))
+    layer: declare(by => ({ _tag: "Layer", by })),
+    item: (opacity, fade) => props => declare(by => {
+      const read = reading(props)
+      return {
+        _tag: "Item", by, fade: fade(by.renderer),
+        opacity() {
+          const now = read()
+          return Effect.isEffect(now) ? Effect.map(now as Effect.Effect<never>, opacity) : opacity(now)
+        }
+      }
+    })
   }
 }

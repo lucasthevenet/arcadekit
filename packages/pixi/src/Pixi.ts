@@ -39,8 +39,11 @@ export interface Sprite extends Transform {
 export interface Rect extends Transform {
   readonly width: number
   readonly height: number
+  /** Rounds the corners, up to half of the shorter side. */
   readonly radius?: number
   readonly fill: Color
+  /** A line inside the edge. The fill ends where it begins. */
+  readonly stroke?: { readonly color: Color; readonly width: number }
 }
 export interface Circle extends Transform {
   readonly radius: number
@@ -58,7 +61,11 @@ export interface Text extends Transform {
 
 type Write = (particle: P.Particle, index: number) => void
 export type Node = { readonly key: string } & (
-  | { readonly _tag: "Container"; readonly props: Transform; readonly children: readonly Node[] }
+  | {
+    readonly _tag: "Container"; readonly props: Transform; readonly children: readonly Node[]
+    /** Only what lies in it is shown. */
+    readonly clip?: Box
+  }
   | { readonly _tag: "Rect"; readonly props: Rect }
   | { readonly _tag: "Circle"; readonly props: Circle }
   | { readonly _tag: "Text"; readonly props: Text; readonly value: string }
@@ -210,7 +217,32 @@ interface Sized {
 type Shape = Extract<Node, { readonly _tag: "Rect" | "Circle" }>
 function same(a: Shape, b: Shape) {
   if (a.props.radius !== b.props.radius || a.props.fill !== b.props.fill) return false
-  return a._tag === "Circle" || (b._tag === "Rect" && a.props.width === b.props.width && a.props.height === b.props.height)
+  return a._tag === "Circle" || (b._tag === "Rect" && a.props.width === b.props.width && a.props.height === b.props.height
+    && a.props.stroke?.color === b.props.stroke?.color && a.props.stroke?.width === b.props.stroke?.width)
+}
+
+/** Draw a rectangle that is seen `size` times as large as it is. */
+function box(shape: P.Graphics, { width, height, radius = 0, fill, stroke }: Rect, size: number) {
+  const half = Math.min(width, height) / 2, round = Math.min(Math.max(0, radius), half), line = Math.min(Math.max(0, stroke?.width ?? 0), half)
+  const trace = (inset: number) => {
+    const r = Math.max(0, round - inset), right = width - inset, bottom = height - inset
+    if (r === 0) return shape.rect(inset, inset, right - inset, bottom - inset)
+    // Pixi gives a curve as many corners as its radius asks for, and cuts a hole without looking at how large it is drawn.
+    const steps = Math.ceil(3 * Math.sqrt(r * size)), points: number[] = []
+    for (const [quarter, [x, y]] of [[right - r, bottom - r], [inset + r, bottom - r], [inset + r, inset + r], [right - r, inset + r]].entries()) {
+      for (let i = 0; i <= steps; i++) {
+        const angle = (quarter + i / steps) * Math.PI / 2
+        points.push(x! + r * Math.cos(angle), y! + r * Math.sin(angle))
+      }
+    }
+    return shape.poly(points)
+  }
+  // The fill goes on for half a pixel under the line, so that nothing shines through between them.
+  const under = Math.min(line, 0.5 / size)
+  if (half > line - under) trace(line - under).fill(fill)
+  if (!stroke || line === 0) return
+  trace(0).fill(stroke.color)
+  if (line < half) trace(line).cut()
 }
 
 function item(node: Node, acquire: ReturnType<typeof textures>["acquire"], sized: Set<Sized>): Retained.Item<Node, P.Container> {
@@ -220,9 +252,30 @@ function item(node: Node, acquire: ReturnType<typeof textures>["acquire"], sized
   let update: Retained.Item<Node, P.Container>["update"] | undefined
   let fit: Sized["fit"] | undefined
   switch (node._tag) {
-    case "Container":
-      object = new P.Container()
+    case "Container": {
+      const group = new P.Container()
+      let mask: P.Graphics | undefined
+      object = group
+      update = (next, previous) => {
+        const clip = next._tag === "Container" ? next.clip : undefined, before = previous?._tag === "Container" ? previous.clip : undefined
+        if (!clip) {
+          group.mask = null
+          mask?.destroy()
+          mask = undefined
+          return
+        }
+        if (!mask) {
+          mask = new P.Graphics()
+          // It moves with the group. The children are put before it, one by one.
+          group.addChild(mask)
+          group.mask = mask
+        }
+        if (before && before.x === clip.x && before.y === clip.y && before.width === clip.width && before.height === clip.height) return
+        mask.clear().rect(clip.x, clip.y, clip.width, clip.height).fill(0xffffff)
+      }
+      release = () => mask?.destroy()
       break
+    }
     case "Rect":
     case "Circle": {
       const shape = new P.Graphics()
@@ -230,15 +283,15 @@ function item(node: Node, acquire: ReturnType<typeof textures>["acquire"], sized
       object = shape
       update = next => { if (next._tag === node._tag) now = next as typeof node }
       fit = step => {
-        const { radius = 0 } = now.props, next = radius > 0 ? within(step, radius) : 1
+        const { radius = 0 } = now.props, fine = radius > 0 || now._tag === "Rect" && now.props.stroke !== undefined
+        const next = fine ? within(step, radius) : 1
         if (made && same(made, now) && next === size) return
         made = now
         size = next
+        shape.clear()
         // Pixi gives a curve as many corners as its radius asks for, so it is built at about the size it is seen at.
-        shape.clear().scaleTransform(1 / size)
-        if (now._tag === "Circle") shape.circle(0, 0, now.props.radius * size)
-        else shape.roundRect(0, 0, now.props.width * size, now.props.height * size, radius * size)
-        shape.fill(now.props.fill)
+        if (now._tag === "Circle") shape.scaleTransform(1 / size).circle(0, 0, now.props.radius * size).fill(now.props.fill)
+        else box(shape, now.props, size)
       }
       break
     }
@@ -349,7 +402,7 @@ interface Box {
 /** What a canvas draws, in the shapes of Pixi. */
 const plane: Draw2D.Vocabulary<Node> = {
   circle: (key, props) => draw.circle(key, props),
-  rect: (key, { fill, ...box }) => draw.rect(key, { ...upright(box), fill }),
+  rect: (key, props) => draw.rect(key, { ...props, ...upright(props) }),
   // It has one line on a canvas, so a line break is a space.
   text: (key, { value, ...props }) => draw.text(key, value.replace(/[\t\n\f\r]/g, " "), { ...props, anchor: "baseline" }),
   image: (key, { image, ...box }) => picture(key, image, upright(box)),
@@ -369,7 +422,9 @@ const plane: Draw2D.Vocabulary<Node> = {
       particle.alpha = quad.alpha
     }, { blendMode: blend })
   },
-  fade: (_, alpha, shape) => ({ ...shape, props: { ...shape.props, alpha } }) as Node
+  clip: (key, box, children) => ({ _tag: "Container", key, props: {}, clip: upright(box), children }),
+  // The object of a shape stays the same when it begins to fade.
+  fade: (_, opacity, shape) => ({ ...shape, props: { ...shape.props, alpha: opacity * (shape.props.alpha ?? 1) } }) as Node
 }
 const quad: Particles.Quad = { x: 0, y: 0, width: 0, height: 0, rotation: 0, tint: 0, alpha: 0 }
 /** A canvas draws one with a width below zero to the left, and does not mirror it. */

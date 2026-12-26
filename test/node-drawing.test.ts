@@ -155,3 +155,65 @@ it("tells a node how large the surface is that it is on, wherever the node is", 
   // A surface that fills its element has the size of that element.
   expect(drawn(story, filled, { size: [64, 48] })).toMatchObject([{ fill: "64 by 48" }])
 })))
+
+/** Everything that is drawn, in order, with how much of it is seen. */
+const seen = (nodes: readonly Canvas.Node[], through = 1): readonly (readonly [fill: string, seen: number])[] => nodes.flatMap(node => {
+  if (node._tag === "Circle") return [[node.fill, through] as const]
+  if (node._tag === "Paint") return [["particles", through] as const]
+  if (node._tag === "Camera") return seen(node.children, through)
+  if (node._tag !== "Group") throw new Error(`Expected dots and groups, and there is a ${node._tag}`)
+  return seen(node.children, through * (node.opacity ?? 1))
+})
+
+it("hides a node with all below it, or lets what is behind them through", () => run(Effect.gen(function*() {
+  let shows = true, asked = 0
+  class Part extends Node.Service<Part>()("Part", {
+    make: Effect.fnUntraced(function*({ opacity, over }: { readonly opacity: number; readonly over: boolean }) {
+      if (over) yield* Draw2D.layer
+      yield* dot("Before", "red")
+      yield* Draw2D.item({ opacity })
+      yield* Draw2D.Circle.add("Own", { x: 0, y: 0, radius: 1, fill: "lime", opacity: 0.5 })
+    })
+  }) {}
+  class Whole extends Node.Service<Whole>()("Whole", {
+    make: Effect.fnUntraced(function*() {
+      yield* Node2D.place({ x: 5, y: 5 })
+      yield* Canvas.paint(h => {
+        asked++
+        return h.circle("hand", { x: 0, y: 0, radius: 1, fill: "blue" })
+      })
+      // It counts for the whole node, also for what was said before.
+      yield* Draw2D.item({ visible: Effect.sync(() => shows), opacity: 0.8 })
+      yield* Part.add("Half", { opacity: 0.5, over: false })
+      yield* Part.add("None", { opacity: 0, over: false })
+      yield* Part.add("Over", { opacity: 0.25, over: true })
+      const sparks = yield* Draw2D.Particles.add("Sparks", { capacity: 1, lifetime: [9, 9], speed: [0, 0], size: [1, 1], colors: [0] })
+      yield* sparks.burst(1)
+      yield* Draw2D.Camera.add("Camera", { zoom: 3 })
+    })
+  }) {}
+  class Page extends Node.Service<Page>()("Page", {
+    make: Effect.fnUntraced(function*() {
+      yield* dot("Outside", "white")
+      yield* Whole.add("Whole")
+    })
+  }) {}
+  const view = Browser.surface(Page, { size }), story = yield* Story.run(view)
+  const paint = () => story.paint(view) as readonly Canvas.Node[]
+  const near = (list: readonly (readonly [string, number])[]) => list.map(([fill, seen]) => [fill, expect.closeTo(seen, 6)])
+  expect(seen(paint())).toEqual(near([
+    ["white", 1], ["blue", 0.8], ["red", 0.4], ["lime", 0.2], ["red", 0], ["lime", 0], ["particles", 0.8], ["red", 0.2], ["lime", 0.1]
+  ]))
+  shows = false
+  asked = 0
+  // What is hidden is not asked what it draws, and its camera still looks.
+  expect(seen(paint())).toEqual([["white", 1]])
+  expect(asked).toBe(0)
+  expect(paint()[0]).toMatchObject({ _tag: "Camera", camera: { zoom: 3, center: { x: 5, y: 5 } } })
+})))
+
+it("refuses to show more of a node than all of it", () => run(Effect.gen(function*() {
+  class Ghost extends Node.Service<Ghost>()("Ghost", { make: () => Draw2D.item({ opacity: 1.5 }) }) {}
+  const view = Browser.surface(Ghost, { size }), story = yield* Story.run(view)
+  expect(() => story.paint(view)).toThrow("Invalid opacity 1.5")
+})))

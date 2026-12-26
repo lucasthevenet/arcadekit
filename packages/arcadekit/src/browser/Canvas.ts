@@ -22,8 +22,14 @@ export interface Shape {
   readonly fill: string
 }
 export interface Circle extends Shape { readonly radius: number }
-export interface Rect extends Shape { readonly width: number; readonly height: number }
-export interface Image extends Omit<Rect, "fill"> { readonly image: CanvasImageSource }
+export interface Box { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+export interface Rect extends Shape, Box {
+  /** Rounds the corners, up to half of the shorter side. */
+  readonly radius?: number
+  /** A line inside the edge. The fill ends where it begins. */
+  readonly stroke?: { readonly color: string; readonly width: number }
+}
+export interface Image extends Box { readonly image: CanvasImageSource }
 export interface Text extends Shape { readonly value: string; readonly font: string }
 
 export type { Sprite, Slice, Tilemap, BitmapText, Backdrop } from "./sprites.js"
@@ -40,6 +46,8 @@ export interface Path {
 export interface Group {
   readonly transform?: Mat3.Mat3
   readonly mask?: Path2D
+  /** Only what lies in it is shown. It needs no `Path2D`. */
+  readonly clip?: Box
   readonly opacity?: number
   readonly filter?: string
   readonly blend?: GlobalCompositeOperation
@@ -168,6 +176,7 @@ export function configure(options: Renderer.Resolution = {}) {
         open,
         draw: {
           ...draw, fade: (key, opacity, shape) => draw.group(key, { opacity }, shape as Node),
+          clip: (key, clip, shapes) => draw.group(key, { clip }, ...shapes as readonly Node[]),
           quads: (key, props) => draw.paint(key, ctx => quads(ctx, props))
         },
         stage
@@ -219,6 +228,27 @@ export function withCamera(ctx: CanvasRenderingContext2D, camera: Camera2D.Camer
   }
 }
 
+/** A rectangle with round corners, a line inside its edge, or both. */
+function rounded(ctx: CanvasRenderingContext2D, { x, y, width, height, radius = 0, stroke }: Rect) {
+  const half = Math.min(Math.abs(width), Math.abs(height)) / 2, round = Math.min(Math.max(radius, 0), half)
+  const line = Math.min(Math.max(stroke?.width ?? 0, 0), half)
+  const left = Math.min(x, x + width), top = Math.min(y, y + height)
+  const trace = (inset: number) => ctx.roundRect(
+    left + inset, top + inset, Math.abs(width) - 2 * inset, Math.abs(height) - 2 * inset, Math.max(0, round - inset)
+  )
+  // The fill goes on for half a pixel under the line, so that nothing shines through between them.
+  const { a, b } = ctx.getTransform(), under = Math.min(line, 0.5 / Math.hypot(a, b))
+  ctx.beginPath()
+  trace(line - under)
+  ctx.fill()
+  if (!stroke || line === 0) return
+  ctx.fillStyle = stroke.color
+  ctx.beginPath()
+  trace(0)
+  trace(line)
+  ctx.fill("evenodd")
+}
+
 /** Paint a sibling list without clearing the surface. */
 export function drawNodes(ctx: CanvasRenderingContext2D, nodes: readonly Node[]) {
   const keys = new Set<string>()
@@ -244,6 +274,12 @@ export function drawNodes(ctx: CanvasRenderingContext2D, nodes: readonly Node[])
         try {
           if (m) ctx.transform(m[0], m[1], m[3], m[4], m[6], m[7])
           if (node.mask) ctx.clip(node.mask)
+          if (node.clip) {
+            const { x, y, width, height } = node.clip
+            ctx.beginPath()
+            ctx.rect(x, y, width, height)
+            ctx.clip()
+          }
           if (node.filter !== undefined) ctx.filter = node.filter
           if (node.blend) ctx.globalCompositeOperation = node.blend
           if (node.smoothing !== undefined) ctx.imageSmoothingEnabled = node.smoothing
@@ -273,7 +309,8 @@ export function drawNodes(ctx: CanvasRenderingContext2D, nodes: readonly Node[])
         ctx.fill()
         break
       case "Rect":
-        ctx.fillRect(node.x, node.y, node.width, node.height)
+        if (node.radius || node.stroke) rounded(ctx, node)
+        else ctx.fillRect(node.x, node.y, node.width, node.height)
         break
       case "Text":
         ctx.font = node.font
