@@ -3,7 +3,7 @@ title: "Lay out a HUD"
 topics: [core, browser]
 ---
 
-Controls are nodes of a page that have a size. `arcadekit/ui` has labels, bars, pictures and the containers that arrange them. They are laid out by Arcadekit and drawn with whatever [renderer](/guides/renderers/) the page has, so a HUD looks the same over Canvas, PixiJS or WebGPU. [HTML](/guides/ui/) stays the better choice for text that a player selects or a form.
+Controls are nodes of a page that have a size. `arcadekit/ui` has labels, bars, pictures, buttons, sliders and the containers that arrange them. They are laid out by Arcadekit and drawn with whatever [renderer](/guides/renderers/) the page has, so a HUD looks the same over Canvas, PixiJS or WebGPU. [HTML](/guides/ui/) stays the better choice for text that a player selects or a form.
 
 ```ts
 import { Effect } from "effect"
@@ -95,6 +95,8 @@ class Scores extends Node.Service<Scores>()("Scores", {
 | --- | --- |
 | `UI.Label` | A text. `wrap` breaks it at the width it is given, `maxWidth` cuts it with an ellipsis, and `heading: 1` makes it a title |
 | `UI.ProgressBar` | How much there is of something, from 0 to `max` |
+| `UI.Button` | Something to use, with its `label` or what you put inside. It says when it was `pressed` |
+| `UI.Slider` | A number that the player sets, from `min` to `max` in steps of `step` |
 | `UI.TextureRect` | A picture. `fit` is `"contain"`, `"cover"` or `"stretch"`. `label` says what it shows, or is `null` when it only decorates |
 | `UI.control` | What makes a node of your own a control. Draw with `Draw2D` from 0, 0 to the `size` it gives |
 
@@ -107,6 +109,45 @@ class Lamp extends Node.Service<Lamp>()("Lamp", {
   })
 }) {}
 ```
+
+## Let a player use them
+
+A button is a part of its node, which hears that it was `pressed`. A slider shows and sets a `value` that you own, such as a `Node.state`.
+
+```ts
+class PauseMenu extends Node.Service<PauseMenu>()("PauseMenu", {
+  make: Effect.fnUntraced(function*() {
+    const volume = yield* Node.state(0.8)
+    yield* Node.capture("all")
+    yield* Draw2D.layer
+    yield* UI.column({ align: { x: "center", y: "center" }, skin: "panel", minWidth: 240, label: "Paused" })
+    yield* UI.Label.add("Title", { text: "Paused", heading: 1 })
+    yield* UI.Slider.add("Volume", { label: "Volume", value: volume, step: 0.1 })
+    const resume = yield* UI.Button.add("Resume", { label: "Go on" })
+    yield* Node.connect(resume.pressed, () => Node.free)
+  })
+}) {}
+
+const playWithKeys = (element: Element) =>
+  Effect.runFork(Browser.run(PageView, element, { actions: [UI.Keys] }).pipe(Effect.provide(Canvas.layer), Effect.scoped))
+```
+
+| A player has | What it does |
+| --- | --- |
+| A mouse or a finger | Presses a control and lets go on it. The game under it hears nothing of that press |
+| A gamepad, or arrows and Enter | Moves the focus to the next control that way and uses it, with the actions of `UI.Keys` |
+| Tab, or a screen reader | Goes through elements that lie where the controls are drawn, which nobody sees |
+
+List `UI.Keys` in the `actions` of the page. Its actions can be [rebound](/guides/input/#rebind-controls) like all others.
+
+- **A menu holds the focus while it holds back the keys.** Use `Node.capture("all")`, which also stops every press outside of it, or `Node.capture([UI.Keys])`. The first control gets the focus, or the one whose `focus` you yield in `make`. It is where it was before when the menu is gone.
+- **Without such a node, arrows belong to the game.** Only Tab, a screen reader or `focus` gives a control of a HUD the focus, and then `Enter` and `Space` use it and do not fire.
+- **What has a skin is not pressed through.** A container without one lets a press go on to what is behind it.
+- **`disabled`** takes a control out of all this, and dims it.
+- **`live: true`** on a label lets a screen reader say it each time it changes.
+- **Cancel is yours.** Connect `Node.pressed(UI.Keys.Cancel)` in the menu to close it.
+
+For a control of your own, `UI.control({ role: "button", label })` gives `pressed`, `focus` and `now`, which says whether it is `hovered`, `held`, `focused` or `disabled`. Without `now` it still gets the line around it when it has the focus.
 
 ## Change how they look
 
@@ -133,5 +174,7 @@ it.effect("shows the hull at the lower left", () => Effect.gen(function*() {
   expect(hull.rect).toEqual({ x: 16, y: 572, width: 180, height: 12 })
 }).pipe(Effect.provide(Canvas.layer), Effect.scoped))
 ```
+
+The control that `find` gives has a `tap`, which presses it as a pointer does and dies when something else lies over it. Press `UI.Keys` with `story.press`, and read what has the focus with `story.ui(view).focused`.
 
 `story.ui(view).all` gives every control with its `role`, `name`, `value` and `rect`, from back to front.

@@ -34,12 +34,23 @@ export interface PaintOptions extends Partial<Timing> {
 /** What a surface draws now, for every node of its class, in tree order. */
 export type Paint = <N>(view: Surfaced<N, unknown>, options?: PaintOptions) => readonly N[]
 
+/** A control that a test found. */
+export interface Found<out E = never, out R = never> extends UI.Settled {
+  /**
+   * Press it and let go in its middle, as a pointer does, and run the tick that hears it. It dies when something else is
+   * on top there, because a player could not do it either.
+   */
+  readonly tap: Effect.Effect<void, TickFailed | E, Scope.Scope | R>
+}
+
 /** The controls of a surface, for a test that finds them as a player does: by what they are and what they are called. */
-export interface Ui {
+export interface Ui<out E = never, out R = never> {
   /** Every control that is shown now, back to front. */
   readonly all: Effect.Effect<readonly UI.Settled[]>
   /** The one with this role and this name. It dies when there is none, or more than one. */
-  readonly find: (role: UI.Settled["role"], name: string) => Effect.Effect<UI.Settled>
+  readonly find: (role: UI.Settled["role"], name: string) => Effect.Effect<Found<E, R>>
+  /** What the control is called that has the focus. */
+  readonly focused: Effect.Effect<string | undefined>
 }
 
 /** Virtual input plus a read-only look at the game. Time moves only through `tick`. */
@@ -253,7 +264,7 @@ export interface Local<out Root = unknown, E = never, R = never> {
    * }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
    * ```
    */
-  readonly ui: (view: Surfaced<unknown, unknown>, options?: PaintOptions) => Ui
+  readonly ui: (view: Surfaced<unknown, unknown>, options?: PaintOptions) => Ui<E, R>
 }
 
 const padState = (button: number): GamepadState => ({
@@ -304,7 +315,15 @@ export function run<const V extends Browser.Root<unknown>, E = never, PR = never
       return undefined
     }
 
+    /** The surfaces that a test looked at, and how. A player acts on what is drawn, and here nothing is. */
+    const looked = new Map<Surfaced<unknown, unknown>, PaintOptions>("controls" in view ? [[view as unknown as Surfaced<unknown>, {}]] : [])
+    const layOut = (view: Surfaced<unknown, unknown>) => {
+      const { size, ...at } = looked.get(view)!, frame = page.frame()
+      return tree.nodes().filter(({ kind }) => kind.key === view.type)
+        .flatMap(live => view.controls(frame, { source: "", node: live.id }, at, size).map(one => ({ live, one })))
+    }
     const step = Effect.gen(function*() {
+      if (tree.controls) for (const view of looked.keys()) layOut(view)
       for (const source of down) {
         if (source._tag === "Key") seats.seats.forEach(seat => seat.key(source.code, true))
         else seats.seats.forEach(seat => seat.poll([padState(source.button)]))
@@ -389,18 +408,34 @@ export function run<const V extends Browser.Root<unknown>, E = never, PR = never
         return tree.nodes().filter(({ kind }) => kind.key === view.type)
           .flatMap(({ id }) => view.paint(frame, { source: "", node: id }, at, size))
       },
-      ui(view, { size, ...at } = {}) {
-        const all = Effect.sync(() => {
-          const frame = page.frame()
-          return tree.nodes().filter(({ kind }) => kind.key === view.type)
-            .flatMap(({ id }) => view.controls(frame, { source: "", node: id }, at, size)).map(settledOf)
+      ui(view, options = {}) {
+        looked.set(view, options)
+        const now = () => {
+          looked.set(view, options)
+          return layOut(view)
+        }
+        const called = ({ role, name }: Pick<UI.Settled, "role" | "name">) => `${role} ${JSON.stringify(name)}`
+        /** Press what is there as a pointer does, which is on the picture of the surface. */
+        const tapped = (id: number) => Effect.suspend(() => {
+          const found = now().find(({ one }) => one.node.id === id)
+          if (!found) throw new Error("It is not shown any more")
+          const { live, one } = found, { x, y, width, height } = one.rect, middle = { x: x + width / 2, y: y + height / 2 }
+          const over = page.hands.at(live, middle.x, middle.y)
+          if (over?.node !== one.node) throw new Error(`A press on ${called(one)} ${over ? `lands on ${called(over)}` : "goes through it"}`)
+          for (const type of ["down", "up"] as const) page.hands.move(live, { id: -1, type, device: "touch", buttons: 0, ...middle })
+          return step
         })
         return {
-          all,
-          find: (role, name) => Effect.map(all, all => {
+          all: Effect.sync(() => now().map(({ one }) => settledOf(one))),
+          focused: Effect.sync(() => {
+            const found = now().find(({ one }) => one.node === page.hands.focused)
+            return found?.one.name
+          }),
+          find: (role, name) => Effect.sync(() => {
+            const all = now().map(({ one }) => settledOf(one))
             const [found, ...more] = all.filter(one => one.role === role && one.name === name)
-            if (found && more.length === 0) return found
-            const named = all.filter(one => one.name).map(one => `${one.role} ${JSON.stringify(one.name)}`).join(", ") || "nothing with a name"
+            if (found && more.length === 0) return { ...found, tap: tapped(found.node.node) }
+            const named = all.filter(one => one.name).map(called).join(", ") || "nothing with a name"
             throw new Error(`There ${found ? `are ${more.length + 1}` : "is no"} ${role} ${JSON.stringify(name)}. There is ${named}`)
           })
         }

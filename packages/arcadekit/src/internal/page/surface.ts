@@ -13,6 +13,7 @@ import type { PanelSize, Size } from "../../browser/Renderer.js"
 import { hold } from "../canvas.js"
 import type { Live, Screen, Seen } from "../node/tree.js"
 import { checked, control, failing, opened, type Shows, surfaced, type Timing } from "./painting.js"
+import { elements } from "./elements.js"
 import type { Settled } from "./layout.js"
 import { controls, type Sheet, sheets } from "./scene.js"
 import { type HtmlView, type Labelled, Props, Raised, type Showing } from "./screen.js"
@@ -61,11 +62,17 @@ function looked<A>(
   }
 }
 
-const shown = (frame: Frame, spot: Spot, at: Partial<Timing>, size: Size, starts: (live: Live) => boolean) =>
+/** What a surface draws, for the canvases of `on`. Without a page to use its controls it is only drawn. */
+const shown = (frame: Frame, spot: Spot, at: Partial<Timing>, size: Size, starts: (live: Live) => boolean, on?: object) =>
   looked(frame, spot, at, size, (live, at, screen) => {
-    const ready = starts(live)
-    return { ready, sheets: live.tree.read(live, () => sheets(live, at, screen, ready)) }
-  }) ?? { ready: true, sheets: [] }
+    const ready = starts(live), hands = live.tree.page?.hands
+    let controls: readonly Settled[] = []
+    const placed = (all: readonly Settled[]) => {
+      controls = all
+      hands?.show(on ?? live, live, size, all)
+    }
+    return { ready, sheets: live.tree.read(live, () => sheets(live, at, screen, ready, placed)), controls, hands }
+  }) ?? { ready: true, sheets: [], controls: [], hands: undefined }
 
 type Canvas = Effect.Success<ReturnType<typeof opened>>
 
@@ -75,9 +82,11 @@ const Surface = Mount.make(
   { args: { shown: Schema.Unknown, options: Schema.Unknown } },
   (box: HTMLElement, args, changes) => {
     const { type, size, crossfadeMs, starts } = args.options as Made
-    const put = hold(box, size)
+    const { put, over } = hold(box, size)
     return surfaced(box, args.shown as Shows, Stream.map(changes, next => next.shown as Shows), { type, size }, ({ registry, sized }) =>
       Effect.gen(function*() {
+        let using: ReturnType<typeof elements> | undefined, end = () => {}
+        yield* Effect.addFinalizer(() => Effect.sync(() => end()))
         const canvases = new Map<Sheet["open"], Canvas | "opening">()
         const fork = yield* FiberSet.makeRuntime<Scope.Scope>()
         const add = ({ open, flat }: Sheet) => {
@@ -91,9 +100,17 @@ const Surface = Mount.make(
           const costs = [...canvases.values()].flatMap(one => one === "opening" ? [] : one.gpuCost() ?? [])
           // The canvases of one surface share the card, so together they took this long.
           const gpuCost = costs.length > 0 ? costs.reduce((all, one) => all + one) : undefined
-          const { ready, sheets } = shown(frame.frame, frame.spot, { ...frame.at, gpuCost }, frame.size, starts)
+          const { ready, sheets, controls, hands } = shown(frame.frame, frame.spot, { ...frame.at, gpuCost }, frame.size, starts, box)
           for (const sheet of sheets) if (!canvases.has(sheet.open)) add(sheet)
           if (!ready) return
+          if (hands && !using && controls.length > 0) {
+            const made = using = elements(over, box, hands)
+            end = () => {
+              made.close()
+              hands.hide(box)
+            }
+          }
+          using?.sync(controls, frame.size)
           for (const [open, canvas] of canvases) {
             if (canvas === "opening") continue
             const sheet = sheets.find(sheet => sheet.open === open)
@@ -135,6 +152,10 @@ export function surface<const T extends Drawable>(
     type: type.key, kind: type, size, component,
     paint: (frame: Frame, spot: Spot, at = {}, on = fixed) => shown(frame, spot, at, on, starts).sheets.flatMap(({ nodes }) => nodes),
     controls: (frame: Frame, spot: Spot, at = {}, on = fixed) =>
-      looked(frame, spot, at, on, (live, at, screen) => live.tree.read(live, () => controls(live, at, screen))) ?? []
+      looked(frame, spot, at, on, (live, at, screen) => {
+        const all = live.tree.read(live, () => controls(live, at, screen))
+        live.tree.page?.hands.show(live, live, on, all)
+        return all
+      }) ?? []
   })
 }

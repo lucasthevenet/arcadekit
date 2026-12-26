@@ -24,6 +24,7 @@ import { byText, draw } from "../kernel/records.js"
 import type { Pressable } from "../../input/actions.js"
 import type { Frame } from "../../input/frame.js"
 import type { State, SystemClock } from "../kernel/records.js"
+import type { Hands } from "../page/hands.js"
 import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
 
 export type Run<A = void> = Effect.Effect<A, never, any>
@@ -409,10 +410,24 @@ export interface Page {
   /** Keep the members of a group those nodes of a game that are of one class. */
   readonly follow: (follow: Follow) => Run
   readonly press: (input: Pressable, player: string | undefined) => void
+  /** What the players do with the controls. */
+  readonly hands: Hands
   /** Open a session that lives as long as the node. */
   readonly hold: (node: Live, child: unknown, live: unknown) => unknown
   /** Told when a change to the tree is done. */
   readonly settled: () => void
+}
+
+/** The control of a page that has the focus. */
+export interface Focus {
+  readonly node: Live
+  /** The player whose keys it hears. Without one it is everybody. */
+  readonly player: string | undefined
+  /** The node that the focus stays in, if one holds it. */
+  readonly scope: Live | undefined
+  /** The actions that the control takes, and those that move the focus in `scope`. */
+  readonly uses: ReadonlySet<string>
+  readonly moves: ReadonlySet<string>
 }
 
 export class Tree {
@@ -449,6 +464,7 @@ export class Tree {
   seq = 0
   /** Whether any node ever was a control, so that there is something to lay out. */
   controls = false
+  focus: Focus | undefined
   /** How many nodes are being made, each inside the one before. */
   making = 0
   /** Set while signals are connected: the one node whose state is in reach, or null for none. */
@@ -663,6 +679,8 @@ export class Tree {
 
   /** Whether somebody in or below a node waits for this player to press a button. */
   waits(node: Live, player: string, action: string) {
+    const { focus } = this
+    if (focus && (focus.node === node && focus.uses.has(action) || focus.scope === node && focus.moves.has(action))) return true
     return [`${action}/${player}`, `${action}/`].some(name => this.channels.get(name)?.heardIn(node) === true)
   }
 

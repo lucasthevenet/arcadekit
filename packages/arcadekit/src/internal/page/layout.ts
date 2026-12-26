@@ -4,7 +4,7 @@
  */
 import type { Size } from "../../browser/Renderer.js"
 import * as Node2D from "../../Node2D.js"
-import type { Control, Live, Seen } from "../node/tree.js"
+import type { Control, Live, Run, Seen } from "../node/tree.js"
 import { followedBy, followedOf } from "./follow.js"
 import { refresh } from "./letters.js"
 import { layerOf, outside, stand, type Standing } from "./standing.js"
@@ -38,14 +38,35 @@ export interface Asked {
 
 /** What a control is, for whoever does not see it. */
 export interface About {
-  readonly role: "group" | "image" | "none" | "text" | "heading" | "progressbar"
+  readonly role: "group" | "image" | "none" | "text" | "heading" | "progressbar" | "button" | "slider"
   readonly name: string
   readonly value?: number
+  readonly disabled?: boolean
+  /** Whether it keeps a pointer from what is behind it. One that can be used always does. */
+  readonly solid?: boolean
+  /** The level of a heading. */
+  readonly level?: 1 | 2 | 3
+  /** Whether a change of it is read out. */
+  readonly live?: boolean
+  readonly range?: { readonly min: number; readonly max: number; readonly step?: number | undefined }
+}
+
+/** What a player can do with a control. It runs in the node of the control. */
+export interface Acts {
+  readonly press: (player: string) => Run
+  readonly value?: {
+    readonly set: (value: number) => Run
+    /** A pointer is at this part of its width. */
+    readonly at: (part: number) => Run
+    readonly step: (by: 1 | -1) => Run
+  }
 }
 
 export interface Laid extends Control<Node2D.Pose> {
   readonly ask: () => unknown
   readonly about: () => About
+  /** Nothing, for one that only shows something. */
+  readonly acts?: Acts | undefined
   size: Dimensions
 }
 export interface Dimensions {
@@ -56,6 +77,10 @@ export interface Dimensions {
 /** One control where it is drawn. */
 export interface Settled extends About {
   readonly node: Live
+  readonly acts: Acts | undefined
+  /** The control around it, and its place in the order of the tree. */
+  readonly within: Live | undefined
+  readonly order: number
   /** In units of the surface. */
   readonly rect: Dimensions & { readonly x: number; readonly y: number }
 }
@@ -206,10 +231,11 @@ export function lay(root: Live, [width, height]: Size, ask: Ask) {
 export function settled(root: Live, { alpha, size: [width, height] }: Seen, ask: Ask): readonly Settled[] {
   interface Picture {
     camera?: { readonly pose: Node2D.Pose; readonly zoom: number }
-    readonly found: { readonly node: Live; readonly control: Laid; readonly here: Node2D.Pose }[]
+    readonly found: (Pick<Settled, "node" | "within" | "order"> & { readonly control: Laid; readonly here: Node2D.Pose })[]
   }
   const pictures: Picture[] = [{ found: [] }]
-  const visit = (node: Live, above: Standing<Node2D.Pose>, outer: Picture) => {
+  let order = 0
+  const visit = (node: Live, above: Standing<Node2D.Pose>, outer: Picture, within: Live | undefined) => {
     const control = node.control as Laid | undefined
     if (node.freed || control && control.at === undefined) return
     const own = stand(space, node, above, alpha, node === root)
@@ -220,11 +246,11 @@ export function settled(root: Live, { alpha, size: [width, height] }: Seen, ask:
       if (drawing._tag !== "Camera" || drawing.by.renderer.stage.space !== space) continue
       picture.camera ??= { pose: own.here, zoom: ask<{ readonly zoom?: number }>(node, drawing.look).zoom ?? 1 }
     }
-    if (control) picture.found.push({ node, control, here: own.here })
-    for (const child of node.children) visit(child, own, picture)
+    if (control) picture.found.push({ node, control, here: own.here, within, order: order++ })
+    for (const child of node.children) visit(child, own, picture, control ? node : within)
   }
-  visit(root, outside(space), pictures[0]!)
-  return pictures.flatMap(({ camera, found }) => found.map(({ node, control, here }) => {
+  visit(root, outside(space), pictures[0]!, undefined)
+  return pictures.flatMap(({ camera, found }) => found.map(({ node, control, here, within, order }) => {
     const { size } = control, corners = [[0, 0], [size.width, 0], [0, size.height], [size.width, size.height]].map(([x, y]) => {
       const at = Node2D.compose(here, { x: x!, y: y! })
       return camera
@@ -232,7 +258,7 @@ export function settled(root: Live, { alpha, size: [width, height] }: Seen, ask:
     })
     const x = Math.min(...corners.map(at => at.x)), y = Math.min(...corners.map(at => at.y))
     return {
-      node, ...control.about(), rect: {
+      node, within, order, acts: control.acts, ...control.about(), rect: {
         x, y, width: Math.max(...corners.map(at => at.x)) - x, height: Math.max(...corners.map(at => at.y)) - y
       }
     }

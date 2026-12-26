@@ -7,6 +7,7 @@
  */
 import type { Pointer, Receiver } from "../input/Devices.js"
 import { picture } from "../internal/canvas.js"
+import { elementOf } from "../internal/page/elements.js"
 
 export interface Options {
   /** Keys arrive wherever the focus is. Pass an element to take them only while it holds the focus. */
@@ -25,6 +26,11 @@ export interface Seats {
   readonly drives: (code: string) => boolean
   /** Whether a seat waits for a binding, which the next key answers whatever holds the focus. */
   readonly waiting: () => boolean
+  /** Whether a pointer belongs to a control that is drawn on this canvas. Then nothing else hears of it. */
+  readonly point?: (canvas: HTMLElement | null, sample: Pointer) => boolean
+  /** Whether the page has the keys of `UI.Keys`. Without them, the browser uses its own on the element of a control. */
+  readonly keyed?: () => boolean
+  readonly clear?: () => void
 }
 
 /** Text typed into a field of the page belongs to the field. A release still arrives, so no key sticks. */
@@ -34,8 +40,10 @@ const typing = (target: EventTarget | null) =>
 const control = (target: EventTarget | null) =>
   target instanceof Element ? target.closest("button, summary, a[href]") : null
 
-/** Whether the browser presses this control with this key. */
-const presses = (target: Element, key: string) => key === "Enter" || (key === " " && target.tagName !== "A")
+const turns: ReadonlySet<string> = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"])
+/** Whether the browser does something to this control with this key. */
+const presses = (target: Element, key: string) =>
+  target.tagName === "INPUT" ? turns.has(key) : key === "Enter" || (key === " " && target.tagName !== "A")
 
 /** The targets of a surface. A test replaces them; a browser passes its element. */
 export interface Target {
@@ -63,16 +71,22 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
     grabbed.clear()
     resting.clear()
     each(reader => reader.clear())
+    seats.clear?.()
   }
 
   const key = (event: KeyboardEvent, down: boolean) => {
-    if (down && (event.isComposing || event.defaultPrevented || typing(event.target))) return
+    const own = elementOf(event.target)
+    if (down && (event.isComposing || event.defaultPrevented || !own && typing(event.target))) return
+    // The keys of a control are those that its player bound, so the browser does not use it with others. Some browsers
+    // click a button when Space is let go.
+    const keyed = own !== null && seats.keyed?.() === true
+    if (keyed && presses(own, event.key)) event.preventDefault()
     if (!inside() || event.ctrlKey || event.metaKey || event.altKey) return
     if (down) {
       if (event.code === "Tab") clicked = null
       const waiting = seats.waiting()
-      const focused = control(event.target)
-      if (!waiting && focused !== null && focused !== clicked && presses(focused, event.key)) return
+      const focused = own ?? control(event.target)
+      if (!waiting && !keyed && focused !== null && focused !== clicked && presses(focused, event.key)) return
       if (waiting || (swallow ? swallow.has(event.code) : seats.drives(event.code))) event.preventDefault()
     }
     if (!down || !event.repeat) each(reader => reader.key(event.code, down)) // The kernel owns repeats.
@@ -107,7 +121,7 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
     pointerType === "mouse" ? "mouse" : pointerType === "pen" ? "pen" : "touch"
   const send = (event: PointerEvent, type: Pointer["type"], target: EventTarget | null, dx: number, dy: number) => {
     const rect = element.getBoundingClientRect()
-    const on = painted(event, target)
+    const on = painted(event, target), canvas = grabbed.has(event.pointerId) ? grabbed.get(event.pointerId)! : canvasAt(target)
     if (type === "up" || type === "cancel") grabbed.delete(event.pointerId)
     const sample: Pointer = {
       id: event.pointerId,
@@ -119,6 +133,11 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
       dx,
       dy,
       ...(on && { on })
+    }
+    if (seats.point?.(canvas, sample)) {
+      // A finger on a control is no finger to the game, and a mouse only moves over it.
+      if (sample.device === "touch") return
+      if (type !== "cancel") return each(reader => reader.pointer({ ...sample, type: "move", buttons: 0 }))
     }
     each(reader => reader.pointer(sample))
   }
@@ -143,6 +162,10 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
   for (const name of ["pointerdown", "pointermove", "pointerup", "pointercancel"] as const) {
     element.addEventListener(name, pointer as EventListener, { signal })
   }
+  element.addEventListener("pointerleave", event => {
+    const { pointerId } = event as PointerEvent
+    if (!grabbed.has(pointerId)) seats.point?.(null, { id: pointerId, type: "cancel", device: "mouse", buttons: 0, x: 0, y: 0 })
+  }, { signal })
   for (const name of ["pointermove", "pointerup", "pointercancel"] as const) {
     win.addEventListener(name, event => {
       if (grabbed.has(event.pointerId) && !event.composedPath().includes(element)) pointer(event)

@@ -23,10 +23,24 @@ export const mistakes = Effect.gen(function*() {
   yield* UI.Label.add("Text", { text: "Hi", anchor: "center" })
   // @ts-expect-error A stack has no gap.
   yield* UI.stack({ gap: 4 })
+  const text = yield* Node.state("loud"), loud = yield* Node.state(0.5)
+  // @ts-expect-error A slider sets a number.
+  yield* UI.Slider.add("Volume", { label: "Volume", value: text })
+  // @ts-expect-error A value that nothing can set belongs in a bar.
+  yield* UI.Slider.add("Volume", { label: "Volume", value: loud.get })
+  // @ts-expect-error What can be used has a name.
+  yield* UI.Button.add("Close", {})
+  // @ts-expect-error The same for one of your own.
+  yield* UI.control({ role: "button" })
+  // @ts-expect-error A container cannot be used, so it is never pressed.
+  yield* Effect.map(UI.column(), column => column.pressed)
+  yield* UI.Slider.add("Volume", { label: "Volume", value: loud })
+  const { pressed } = yield* UI.Button.add("Close", { label: "Close" }, UI.Label.add("Icon", { text: "x" }))
+  yield* Node.connect(pressed, player => loud.set(Number(player)))
   const three: number = yield* UI.Row.add("Three", {}, Effect.succeed(3))
   // @ts-expect-error A container gives what is inside it gives.
-  const text: string = yield* UI.Row.add("Four", {}, Effect.succeed(4))
-  return [three, text]
+  const words: string = yield* UI.Row.add("Four", {}, Effect.succeed(4))
+  return [three, words]
 })
 
 class Plain extends Node.Service<Plain>()("Plain", { make: () => UI.Label.add("Text", { text: "Hi" }) }) {}
