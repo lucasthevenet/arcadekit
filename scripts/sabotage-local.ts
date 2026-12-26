@@ -9,6 +9,7 @@ import { sabotage, type Sabotage } from "./sabotage.ts"
 const page = "internal/page/page.ts"
 const match = "internal/page/match.ts"
 const paint = "internal/page/paint.ts"
+const painting = "internal/page/painting.ts"
 const poses = "internal/page/poses.ts"
 const follow = "internal/page/follow.ts"
 const scene = "internal/page/scene.ts"
@@ -233,10 +234,21 @@ const rules: readonly Sabotage[] = [
     edits: [["holder && holder.match === own.match ? space.relative(stands, pose) : pose", "pose"]] },
   { rule: "a layer is moved by what carries its node", breaks: layered, file: scene,
     edits: [["    const inner = picture !== outer ? picture.nodes : moved ? [] : into\n",
-      "    const inner: N[] = picture !== outer || moved ? [] : into\n    if (picture !== outer) picture.nodes.push(stage.place(\"moved\", around.here, inner))\n"]] },
+      "    const inner: unknown[] = picture !== outer || moved ? [] : into\n    if (picture !== outer) picture.nodes.push(stage.place(\"moved\", above.here, inner))\n"]] },
   { rule: "a layer is drawn where its node was added", breaks: "draws the small map in a picture of its own", file: scene,
     edits: [["    pictures.push(picture)\n", "    pictures.unshift(picture)\n"]] },
   { rule: "the last camera is used", breaks: layered, file: scene, edits: [["        if (picture.look) return\n", ""]] },
+  { rule: "the layer of a space holds the plane as well", breaks: "does not move the plane with what stands in space", file: standing,
+    edits: [[" && by.renderer.stage.space === space)", " && by.renderer.stage.space !== undefined && space !== undefined)"]] },
+  { rule: "what is said first is behind, whether it is flat or not", breaks: "draws the plane over what is in space", file: scene,
+    edits: [[".sort((a, b) => Number(flat(a)) - Number(flat(b)))", ""]] },
+  { rule: "a plane hides the world without a word", breaks: "says so when the plane would hide the space", file: scene,
+    edits: [["if (below && !over && opaque) {", "if (below && !over && opaque === null) {"]] },
+  { rule: "two renderers draw one plane", breaks: "says so when two renderers draw the plane", file: scene,
+    edits: [["else if (other.by.renderer.stage !== stage) {", "else if (other.by === undefined) {"]] },
+  { rule: "the plane and the space of one canvas share their names",
+    breaks: "gives one renderer for both a single list", file: scene,
+    edits: [["over ? `layer/plane/${picture.key}` : `layer/${picture.key}`", "`layer/${picture.key}`"]] },
   { rule: "a number of the game jumps from tick to tick",
     breaks: "moves everything with the display between two ticks, also a number of the game", file: scene,
     edits: [["  tree.alpha = at.alpha\n", ""]] },
@@ -251,7 +263,7 @@ const rules: readonly Sabotage[] = [
     breaks: "are where they were on a surface that shows only a part of the page", file: scene,
     edits: [["const all = standing(space, node, at.alpha)", "const all = standing(space, node, at.alpha) && here"]] },
   { rule: "particles are in the picture around the layer of their node", breaks: "keep their place among what the others draw", file: standing,
-    edits: [["return layerOf(node) ? {", "return layerOf(node) && first ? {"]] },
+    edits: [["return layerOf(space, node) ? {", "return layerOf(space, node) && first ? {"]] },
   { rule: "a node that drains goes on emitting", breaks: "keep their node until the last of them is gone", file: particles,
     edits: [["rate !== 0 && !drained && waiting.size === 0", "rate !== 0 && !drained"]] },
   { rule: "a node that has drained emits again", breaks: "emit only bursts once their node has drained them", file: particles,
@@ -296,28 +308,37 @@ const rules: readonly Sabotage[] = [
   { rule: "a drag is lost at the edge of the game", breaks: "a drag that leaves the game still steers", page: true,
     file: "browser/surface.ts",
     edits: [["if (grabbed.has(event.pointerId) && !event.composedPath()", "if (grabbed.size < 0 && !event.composedPath()"]] },
-  { rule: "a missing renderer is a bug of the game", breaks: "a renderer the machine does not have", page: true, file: paint,
-    edits: [["yield* Effect.mapError(view.open(canvas, sized(), registry.host), cause =>\n          cause instanceof Unavailable ? cause : new Unavailable({ backend: name, cause }))",
-      "yield* view.open(canvas, sized(), registry.host)"]] },
+  { rule: "a surface never fades, because its own node is always behind", breaks: "fades when another node draws the back",
+    page: true, file: scene, edits: [["behind ??= node.id", "behind = root.id"]] },
+  { rule: "a world that comes late covers the plane", breaks: "puts a world that comes late behind", page: true,
+    file: "internal/page/surface.ts", edits: [["put(flat)", "put(flat || true)"]] },
+  { rule: "a canvas stays when its surface goes", breaks: "takes its canvases with it", page: true,
+    file: "internal/page/surface.ts", edits: [["one => Effect.sync(() => one.remove())", "() => Effect.void"]] },
+  { rule: "a pointer over the plane is over no picture", breaks: "is one thing to a keyboard, a pointer", page: true,
+    file: "browser/surface.ts",
+    edits: [["target.closest<HTMLElement>(\"[data-arcadekit-surface]\") ?? target.closest(\"canvas\")",
+      "target.closest(\"[data-arcadekit-surface]\") ? null : target.closest(\"canvas\")"]] },
+  { rule: "a missing renderer is a bug of the game", breaks: "a renderer the machine does not have", page: true, file: painting,
+    edits: [["yield* Effect.mapError(open, cause =>\n    cause instanceof Unavailable ? cause : new Unavailable({ backend: name, cause }))", "yield* open"]] },
   { rule: "a view shows the first of its nodes only", breaks: "two nodes of one class hear only their own player", page: true,
     file: "internal/page/screen.ts",
     edits: [["placed(found.tree, found.live, views, true).map(",
       "placed(found.tree, found.live, views, true).slice(0, 1).map("]] },
   { rule: "a frame draws the commit before its own tick", breaks: "a frame draws the commit its own tick just made",
-    page: true, file: paint, edits: [["spot.node)) frame = latest\n", "spot.node)) void latest\n"]] },
+    page: true, file: painting, edits: [["spot.node)) frame = latest\n", "spot.node)) void latest\n"]] },
   { rule: "what the surfaces of a game share goes before them",
     breaks: "an adapter keeps what its surfaces share until the last one has closed",
     page: true, file: "browser/Browser.ts",
     edits: [["const shared = yield* Scope.fork(yield* Effect.scope)", "const shared = yield* Effect.scope"]] },
   { rule: "a time of the card that its clock rounds to zero says nothing was drawn",
-    breaks: "a draw too short for the clock of the card still counts", page: true, file: paint,
+    breaks: "a draw too short for the clock of the card still counts", page: true, file: painting,
     edits: [["Math.max(spent, leastCost)", "spent"]] }
 ]
 
 const suites = [
   "test/harbor-page.test.ts", "test/page-nodes.test.ts", "test/page-confirmed.test.ts", "test/page-steering.test.ts",
   "test/page-feeds.test.ts", "test/page-paint.test.ts", "test/page-pause.test.ts", "test/node-drawing.test.ts",
-  "test/node-follow.test.ts", "test/node-follow3d.test.ts", "test/node-bind.test.ts",
+  "test/node-follow.test.ts", "test/node-follow3d.test.ts", "test/node-bind.test.ts", "test/node-surface.test.ts",
   "test/node-particles.test.ts", "test/particles.test.ts",
   "test/session-joining.test.ts", "test/session-link.test.ts", "test/session-memory.test.ts", "test/session-online.test.ts",
   "test/session-policy.test.ts", "test/session-replica.test.ts", "test/session-save.test.ts", "test/timers.test.ts",
@@ -325,7 +346,8 @@ const suites = [
 ]
 
 const pages = [
-  "test/browser/input.test.ts", "test/browser/page-renderers.test.ts", "test/browser/gpu-cost.test.ts"
+  "test/browser/input.test.ts", "test/browser/page-renderers.test.ts", "test/browser/gpu-cost.test.ts",
+  "test/browser/surface.test.ts"
 ]
 
 sabotage({ name: "page", rules, suites, pages })

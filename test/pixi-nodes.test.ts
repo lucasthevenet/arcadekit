@@ -2,7 +2,7 @@
 import { Effect } from "effect"
 import { expect, it } from "vitest"
 import { Node, Node2D } from "arcadekit"
-import { Draw2D } from "arcadekit/browser"
+import { Browser, Draw2D } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
 import { Story } from "arcadekit/testing"
 
@@ -24,7 +24,7 @@ class Scene extends Node.Service<Scene>()("Scene", {
 }) {}
 
 it("keeps the objects of a picture when the next camera takes over", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-  const SceneView = Draw2D.surface(Scene, { size })
+  const SceneView = Browser.surface(Scene, { size })
   const story = yield* Story.run(SceneView), paint = () => story.paint(SceneView) as readonly Pixi.Node[]
   const [first, ...none] = paint()
   expect(none).toEqual([])
@@ -41,6 +41,6 @@ it("refuses an opacity that is no part of one", () => Effect.runPromise(Effect.s
   class Ghost extends Node.Service<Ghost>()("Ghost", {
     make: () => Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 1, fill: "red", opacity: 1.5 })
   }) {}
-  const GhostView = Draw2D.surface(Ghost, { size }), story = yield* Story.run(GhostView)
+  const GhostView = Browser.surface(Ghost, { size }), story = yield* Story.run(GhostView)
   expect(() => story.paint(GhostView)).toThrow("Invalid opacity 1.5")
 })).pipe(Effect.provide(Pixi.layer))))

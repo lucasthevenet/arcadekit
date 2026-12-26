@@ -5,120 +5,28 @@
  * draws the nodes below its own with `h.nodes`. The host asks it once per displayed frame. The drawing itself is the
  * adapter's. This module adds the tree, where things are between two ticks, and the assets.
  */
-import * as Cause from "effect/Cause"
-import * as Context from "effect/Context"
-import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as FiberSet from "effect/FiberSet"
 import * as Schema from "effect/Schema"
-import * as Scope from "effect/Scope"
+import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import { Mount, type View as UiView } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Asset, type Manifest } from "../../assets/index.js"
 import type { Adapter, Child, Content, Device, PanelSize, Parent, Size } from "../../browser/Renderer.js"
 import type { View as Shared } from "../../replication/model.js"
-import { fill } from "../canvas.js"
-import { Unavailable } from "../errors.js"
 import { hash } from "../kernel/records.js"
 import type { Ref } from "../node/cell.js"
 import { placeOf } from "../node/look.js"
-import type { Live, Seen } from "../node/tree.js"
 import { leases, type Leases, type Values } from "./leases.js"
 import type { Match, Watched } from "./match.js"
+import { checked, control, opened, PaintFailed, type Shows, surfaced, type Timing } from "./painting.js"
 import { type HtmlView, Props, Raised, type Showing } from "./screen.js"
 import { posesOf } from "./poses.js"
 import {
   type AnyMatch, type Around, type Asked, type Drawable, draw, drawing, find, type Frame, nameOf, type Needing, type NeedsOf,
   type Offered, placed, rootOf, settledOf, type Spot
 } from "./views.js"
-
-/** Where the display is between the previous commit and the latest one. */
-export interface Timing {
-  readonly alpha: number
-  readonly dropped: number
-  readonly backlog: number
-  /** Milliseconds the previous draw of this surface took, which is what adaptive quality measures. Zero at first. */
-  readonly cost?: number
-  /** Milliseconds the graphics card needed for the newest draw of this surface that it has finished and timed. */
-  readonly gpuCost?: number | undefined
-}
-
-/** The least a draw costs. A browser rounds its clock, and zero is what a view reads when nothing was drawn. */
-const leastCost = 0.001
-
-/** A painted view threw while drawing. The host stops rather than failing again on every frame. */
-export class PaintFailed extends Data.TaggedError("PaintFailed")<{
-  /** The class of the node whose view it was. */
-  readonly node: string
-  readonly cause: unknown
-}> {
-  override get message() { return `The view of ${this.node} failed while drawing` }
-}
-
-/** Why a host stops drawing. Only `PaintFailed` is a bug in the game. */
-export type Failure = PaintFailed | Asset.LoadError | Unavailable
-
-/** One mounted surface of the tree. */
-export interface Surface {
-  readonly canvas: HTMLCanvasElement
-  /** Paint its node as the newest beat left it. */
-  readonly draw: (at: Timing, time: number, latest: Frame) => void
-}
-
-/**
- * The surfaces of one host. A view registers itself here when its canvas is mounted, and the host draws
- * every registered surface once per animation frame.
- */
-export class Painting extends Context.Service<Painting, {
-  readonly add: (surface: Surface) => Effect.Effect<void, never, Scope.Scope>
-  readonly fail: (error: Failure) => void
-  /** Closes after every surface of this host. An adapter keeps what its surfaces share in it. */
-  readonly host: Scope.Scope
-  /** Follow the canvas of a view that fills its element, for as long as the scope lives. */
-  readonly fill: (
-    canvas: HTMLCanvasElement
-  ) => Effect.Effect<Pick<ReturnType<typeof fill>, "size" | "shown">, never, Scope.Scope>
-}>()("arcadekit/Painting") {}
-
-/**
- * Open a registry for one host. `draw` paints every mounted surface in mount order. `resized` hears that a view that
- * fills its element has another size, before it is drawn at that size.
- */
-export function painting(resized: () => void, host: Scope.Scope) {
-  const surfaces = new Set<Surface>()
-  let failure: Failure | undefined
-  let newest: Parameters<Surface["draw"]> | undefined
-  const service = Painting.of({
-    fail: error => { failure ??= error },
-    host,
-    fill: canvas =>
-      Effect.acquireRelease(
-        Effect.sync(() => {
-          return fill(canvas, () => {
-            resized()
-            // The page is about to show this canvas at its new size, so draw the newest frame again at that size.
-            for (const surface of surfaces) if (newest && surface.canvas === canvas) surface.draw(...newest)
-          })
-        }),
-        one => Effect.sync(() => one.stop())
-      ),
-    add: surface =>
-      Effect.acquireRelease(
-        Effect.sync(() => void surfaces.add(surface)),
-        () => Effect.sync(() => void surfaces.delete(surface))
-      )
-  })
-  return {
-    service,
-    get failure() { return failure },
-    get mounted() { return surfaces.size },
-    draw(...frame: Parameters<Surface["draw"]>) {
-      newest = frame
-      for (const surface of surfaces) surface.draw(...frame)
-    }
-  }
-}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // What a view is given
@@ -206,16 +114,16 @@ export interface NodeView<in H, out N, out R = never> extends Needing<R> {
   readonly assets?: Manifest.Entries | undefined
   /** @internal */
   readonly adapter: Adapter<any, any, any, any>
-  /** Set on a surface that draws what the nodes of the page say themselves, in place of a view. @internal */
-  readonly contents?: ((live: Live, at: Seen) => readonly N[]) | undefined
 }
 
-/** A view with a surface of its own. It is a view of the page like any HTML one. */
-export interface SurfaceView<in H, out N, out R = never> extends NodeView<H, N, R>, HtmlView<R> {
+/** A view of the page that is a surface. */
+export interface Surfaced<out N, out R = never> extends HtmlView<R> {
   readonly size: PanelSize
   /** What it draws at one moment, without a surface, for a test. */
   readonly paint: (frame: Frame, spot: Spot, at?: Partial<Timing>, size?: Size, assets?: Leases) => readonly N[]
 }
+/** A view with a surface of its own. It is a view of the page like any HTML one. */
+export interface SurfaceView<in H, out N, out R = never> extends NodeView<H, N, R>, Surfaced<N, R> {}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // One drawing
@@ -258,7 +166,7 @@ function uses() {
  * game it is in stands, for a renderer that has no groups to put that game in.
  */
 function drawn<H, N, P>(
-  { adapter, view, type, id, assets: declared, contents, ...rest }: NodeView<H, N, unknown>, spot: Spot, on: Drawing,
+  { adapter, view, type, id, assets: declared, ...rest }: NodeView<H, N, unknown>, spot: Spot, on: Drawing,
   key: string | undefined, from?: P
 ): readonly N[] {
   const { frame, at, size, assets } = on, shown = frame.sources.get(spot.source), found = find(shown?.now.game, spot.node)
@@ -266,10 +174,6 @@ function drawn<H, N, P>(
   // Only a page has nodes that can be nowhere.
   const space = found.tree.page && adapter.nodes?.space
   if (space && posesOf(shown.now.game!, space).get(spot.node)?.nowhere) return []
-  if (contents) {
-    on.behind ??= nameOf(spot)
-    return found.tree.read(found.live, () => contents(found.live, { alpha: on.at.alpha, size: on.size }))
-  }
   let values: Values | undefined
   if (declared) {
     if (!assets) throw new TypeError(`The view of ${type} declares assets and no surface holds its lease`)
@@ -344,49 +248,16 @@ function drawn<H, N, P>(
 const Paint = Mount.make(
   "ArcadeKitPaint",
   { args: { shown: Schema.Unknown, view: Schema.Unknown } },
-  (canvas: HTMLCanvasElement, args, changes) =>
-    Effect.gen(function*() {
-      const registry = yield* Painting
-      const view = args.view as SurfaceView<unknown, unknown, unknown> & {
-        readonly open: (
-          canvas: HTMLCanvasElement, size: Size, host: Scope.Scope
-        ) => Effect.Effect<Device<unknown>, unknown, Scope.Scope>
-      }
-      const name = view.type
-      let { frame, spot } = args.shown as Shows
-      // The page hands new arguments over in a later task. A frame reads the newest beat itself, below.
-      yield* Effect.forkScoped(
-        Stream.runForEach(changes, next => Effect.sync(() => { ({ frame, spot } = next.shown as Shows) })),
-        { startImmediately: true }
-      )
-      yield* Effect.scoped(Effect.gen(function*() {
-        // A finger that drags on a game must not scroll the page under it, unless the page says otherwise.
-        if (getComputedStyle(canvas).touchAction === "auto") canvas.style.touchAction = "none"
-        const filled = view.size === "fill" ? yield* registry.fill(canvas) : undefined
-        // A device needs a size to start with, and a view that nobody can see has nothing to draw.
-        if (filled && !filled.size()) yield* Effect.promise(() => filled.shown)
-        const sized = () => filled ? filled.size()! : view.size as Size
-        const device = yield* Effect.mapError(view.open(canvas, sized(), registry.host), cause =>
-          cause instanceof Unavailable ? cause : new Unavailable({ backend: name, cause }))
-        if (filled && !device.resize) {
-          return yield* new Unavailable({
-            backend: name,
-            cause: new Error(
-              "This renderer cannot follow the size of its element. Give the view a fixed size, such as [1280, 720]"
-            )
-          })
-        }
-        /**
-         * What the drawing buffer was last made for. It changes right before a draw and never between two, because a
-         * buffer is blank until it is drawn on.
-         */
-        let made: { readonly size: Size; readonly display: number } | undefined
-        const fit = (size: Size) => {
-          const display = canvas.ownerDocument.defaultView?.devicePixelRatio || 1
-          if (made?.size === size && made.display === display) return
-          made = { size, display }
-          device.resize?.(size, display)
-        }
+  (canvas: HTMLCanvasElement, args, changes) => {
+    const view = args.view as SurfaceView<unknown, unknown, unknown> & {
+      readonly open: (
+        canvas: HTMLCanvasElement, size: Size, host: Scope.Scope
+      ) => Effect.Effect<Device<unknown>, unknown, Scope.Scope>
+    }
+    const name = view.type
+    return surfaced(canvas, args.shown as Shows, Stream.map(changes, next => next.shown as Shows), view, ({ registry, sized }, first) =>
+      Effect.gen(function*() {
+        const device = yield* opened(canvas, view, view.open(canvas, sized(), registry.host))
         // Every lease this surface holds lives in this scope, so closing the surface releases all of them at once.
         const fork = yield* FiberSet.makeRuntime<Asset.Store>()
         const held = leases({
@@ -397,54 +268,21 @@ const Paint = Mount.make(
           )
         })
         // The view that owns the surface acquires before the first draw, so its first frame is never blank.
-        if (view.assets) yield* held.hold(`${view.id}@${nameOf(spot)}`, view.assets)
-        // What the previous draw of this surface cost, so that a view can feed `Quality.adaptive` a real number.
-        let cost = 0
-        let settled = frame
-        yield* registry.add({
-          canvas,
-          draw: (at, time, latest) => {
-            const started = performance.now()
-            // A frame ticks and draws in one go, so the page has not passed the new beat down yet. A node that is gone
-            // keeps its last picture until the page drops it.
-            if (find(latest.sources.get(spot.source)?.now.game, spot.node)) frame = latest
-            else if (frame.sources.get(spot.source)?.now.game?.tree.page) return
-            try {
-              // Once per beat: a view this surface stopped drawing gives its lease back.
-              if (frame !== settled) {
-                settled = frame
-                held.settle()
-              }
-              const size = sized()
-              const spent = device.gpuCost?.()
-              const gpuCost = spent === undefined ? undefined : Math.max(spent, leastCost)
-              const on: Drawing = { frame, at: { ...at, cost, gpuCost }, size, assets: held }
-              const nodes = drawn(view, spot, on, undefined)
-              if (filled) fit(size)
-              device.present(nodes, hash(on.behind ?? nameOf(spot)), time)
-            } catch (cause) {
-              registry.fail(new PaintFailed({ node: name, cause }))
-            } finally {
-              cost = Math.max(performance.now() - started, leastCost)
-            }
+        if (view.assets) yield* held.hold(`${view.id}@${nameOf(first.spot)}`, view.assets)
+        let settled = first.frame
+        return ({ frame, spot, at, size, time }) => {
+          // Once per beat: a view this surface stopped drawing gives its lease back.
+          if (frame !== settled) {
+            settled = frame
+            held.settle()
           }
-        })
-        yield* Effect.never
-      })).pipe(Effect.catchCause(cause => {
-        if (Cause.hasInterruptsOnly(cause)) return Effect.void
-        const error = Cause.squash(cause)
-        return Effect.sync(() => registry.fail(
-          error instanceof Asset.LoadError || error instanceof Unavailable
-            ? error
-            : new PaintFailed({ node: name, cause: error })
-        ))
+          const on: Drawing = { frame, at: { ...at, gpuCost: device.gpuCost() }, size, assets: held }
+          const nodes = drawn(view, spot, on, undefined)
+          device.present(nodes, hash(on.behind ?? nameOf(spot)), { size, time })
+        }
       }))
-      return yield* Effect.never
-    })
+  }
 )
-
-/** What a surface mounts with: the beat, and the node in it. */
-type Shows = Pick<typeof Props.Type, "frame" | "spot">
 
 /** What a view may ask for beside the node it draws. */
 export interface ViewOptions {
@@ -487,7 +325,7 @@ let made = 0
 
 /** Build the view constructor of one renderer. Only the drawing vocabulary and the device differ between two of them. */
 export function painter<H, N, F, P = never>(
-  adapter: Adapter<H, N, F, P>, contents?: NodeView<H, N>["contents"]
+  adapter: Adapter<H, N, F, P>
 ): Painter<H, N, P> {
   type View = NodeView<H, N>["view"]
   return ((type: Drawable, ...given: [view: View] | [options: ViewOptions, view: View]) => {
@@ -498,24 +336,18 @@ export function painter<H, N, F, P = never>(
         + "Define it outside of that view"
       )
     }
-    if (size && size !== "fill" && (size.length !== 2 || !size.every(n => Number.isSafeInteger(n) && n > 0))) {
-      throw new RangeError("Invalid surface size")
-    }
-    if (!Number.isFinite(crossfadeMs) || crossfadeMs < 0) throw new RangeError("Expected a nonnegative crossfade duration")
+    checked(size, crossfadeMs)
     const plain: NodeView<H, N> = {
-      type: type.key, id: drawing() ? type.key : String(++made), view, adapter, contents, ...(assets && { assets })
+      type: type.key, id: drawing() ? type.key : String(++made), view, adapter, ...(assets && { assets })
     }
     if (!size) return Object.freeze(plain)
-    const control = Html.component({
-      name: type.key, model: Schema.Struct({}), props: Props, message: Raised, events: Raised
-    }).logic({ init: () => ({}), update: ($, message) => $.emit(message) })
     const sized: Omit<SurfaceView<H, N>, "component"> & { readonly open: unknown } = {
       ...plain, size,
       paint: (frame, spot, at = {}, on = size === "fill" ? [0, 0] : size, assets) =>
         drawn(sized as never, spot, { frame, at: { alpha: 1, dropped: 0, backlog: 0, ...at }, size: on, assets }, undefined),
       open: (canvas: HTMLCanvasElement, first: Size, host: Scope.Scope) => adapter.open(canvas, first, crossfadeMs, host)
     }
-    const component = Html.component(control).make({
+    const component = Html.component(control(type.key)).make({
       view: (h: UiView.WithTags<Raised, typeof Props.Type, Html.Elements>) => {
         const { spot, label } = h.props
         return h.canvas

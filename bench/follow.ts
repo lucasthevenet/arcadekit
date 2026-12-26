@@ -69,7 +69,7 @@ class Following extends Node.Service<Following>()("Following", {
     yield* Node.follow(Unit, UnitView, { in: match })
   })
 }) {}
-const FollowingView = Draw2D.surface(Following, { size: [640, 360] })
+const FollowingView = Browser.surface(Following, { size: [640, 360] })
 
 // One node for all of them, by hand.
 class FieldView extends Node.Service<FieldView>()("FieldView", {
@@ -82,7 +82,7 @@ class Painted extends Node.Service<Painted>()("Painted", {
     yield* Node.follow(Field, FieldView, { in: match })
   })
 }) {}
-const PaintedView = Draw2D.surface(Painted, { size: [640, 360] })
+const PaintedView = Browser.surface(Painted, { size: [640, 360] })
 
 const median = (times: number[]) => times.sort((a, b) => a - b)[times.length >> 1]!
 /** A tick of the page and the first frame after it, and a second frame of the same tick. */

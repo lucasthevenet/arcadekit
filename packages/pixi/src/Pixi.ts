@@ -400,6 +400,7 @@ const picture = (key: string, image: CanvasImageSource, props: Sprite): Node =>
  * @since 1.0.0-alpha.0
  */
 export function configure(settings: Settings = {}): Builder {
+  const opaque = settings.background !== undefined
   const place = (key: string, { x, y, angle }: Node2D.Pose, nodes: readonly Node[]) =>
     draw.container(key, { x, y, rotation: angle }, ...nodes)
   const adapter: Renderer.Adapter<Draw, Node, Renderer.Unavailable, Node2D.Pose> = {
@@ -416,7 +417,8 @@ export function configure(settings: Settings = {}): Builder {
       try {
         await renderer.init({
           canvas, width: size[0], height: size[1], resolution: ratio,
-          background: settings.background ?? 0, antialias: settings.antialias ?? false,
+          // Without a background it shows what is behind it, such as a world that another renderer draws.
+          background: settings.background ?? 0, backgroundAlpha: opaque ? 1 : 0, antialias: settings.antialias ?? false,
           preserveDrawingBuffer: settings.preserveDrawingBuffer ?? false
         })
       } catch (cause) {
@@ -456,12 +458,12 @@ export function configure(settings: Settings = {}): Builder {
     },
     layer: (key, nodes) => draw.container(key, ...nodes)
   }
-  const { open } = adapter
+  const drawer = { stage, open: adapter.open, opaque }
   return {
     ...Renderer.define(adapter),
     layer: Layer.mergeAll(
-      Layer.succeed(Draw2D.Renderer2D, { draw: plane as Draw2D.Vocabulary<unknown>, stage, open }),
-      Layer.succeed(Pixi2D, { draw, stage, open })
+      Layer.succeed(Draw2D.Renderer2D, { draw: plane as Draw2D.Vocabulary<unknown>, ...drawer }),
+      Layer.succeed(Pixi2D, { draw, ...drawer })
     )
   }
 }
@@ -502,7 +504,7 @@ export const node: Builder["node"] = defaults.node
 
 /**
  * Draws the nodes of `Draw2D` with PixiJS. Provide it to the program that runs the page. `Pixi.configure` gives one with
- * other settings, such as a background, which is black here.
+ * other settings, such as a background. There is none here, so the page or a world shows through.
  *
  * @example
  * ```ts
@@ -518,7 +520,7 @@ export const node: Builder["node"] = defaults.node
  *   })
  * }) {}
  *
- * export const program = Browser.run(Draw2D.surface(Buoy, { size: [320, 180] }), document.body).pipe(
+ * export const program = Browser.run(Browser.surface(Buoy, { size: [320, 180] }), document.body).pipe(
  *   Effect.provide(Pixi.layer), Effect.scoped
  * )
  * ```

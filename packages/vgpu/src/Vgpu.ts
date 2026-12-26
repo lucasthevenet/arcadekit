@@ -108,11 +108,14 @@ export function configure(settings: Settings = {}): Builder {
     },
     layer: (key, nodes) => group(key, {}, nodes)
   }
+  const drawer = {
+    stage, open: adapter.open, opaque: settings.alphaMode !== "premultiplied" || settings.background !== undefined
+  }
   return {
     ...Renderer.define(adapter),
     layer: Layer.mergeAll(
-      Layer.succeed(Draw2D.Renderer2D, { draw: plane as Draw2D.Vocabulary<unknown>, stage, open: adapter.open }),
-      Layer.succeed(Vgpu2D, { draw, stage, open: adapter.open })
+      Layer.succeed(Draw2D.Renderer2D, { draw: plane as Draw2D.Vocabulary<unknown>, ...drawer }),
+      Layer.succeed(Vgpu2D, { draw, ...drawer })
     )
   }
 }
@@ -169,7 +172,7 @@ export const node: Builder["node"] = defaults.node
  *   })
  * }) {}
  *
- * export const program = Browser.run(Draw2D.surface(Buoy, { size: [320, 180] }), document.body).pipe(
+ * export const program = Browser.run(Browser.surface(Buoy, { size: [320, 180] }), document.body).pipe(
  *   Effect.provide(Vgpu.layer), Effect.scoped
  * )
  * ```

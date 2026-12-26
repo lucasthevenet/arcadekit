@@ -13,8 +13,9 @@ export interface Standing<P> {
   readonly followed: Followed | undefined
 }
 
-/** What makes a picture of its own out of what a node draws. */
-export const layerOf = (node: Live) => node.drawings.find(({ _tag }) => _tag === "Layer")
+/** What makes a picture of its own out of what a node draws in one space. */
+export const layerOf = (space: Space<any>, node: Live) =>
+  node.drawings.find(({ _tag, by }) => _tag === "Layer" && by.renderer.stage.space === space)
 
 export const outside = <P>({ identity }: Space<P>): Standing<P> =>
   ({ here: identity, moved: undefined, stands: identity, followed: undefined })
@@ -34,7 +35,7 @@ export function stand<P>(space: Space<P>, node: Live, around: Standing<P>, alpha
     moved = moved ? space.compose(moved, placed) : placed
   }
   // Nothing carries a picture of its own, so its node is at the origin of it.
-  return layerOf(node) ? { here: space.identity, moved: undefined, stands, followed }
+  return layerOf(space, node) ? { here: space.identity, moved: undefined, stands, followed }
     : { here: moved ? space.compose(around.here, moved) : around.here, moved, stands, followed }
 }
 

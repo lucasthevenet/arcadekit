@@ -2,7 +2,7 @@
 import { Effect, Layer } from "effect"
 import { describe, expect, it, vi } from "vitest"
 import { Input, Node, Node2D, Node3D, Session } from "arcadekit"
-import { Draw2D, type Renderer } from "arcadekit/browser"
+import { Browser, Draw2D, type Renderer } from "arcadekit/browser"
 import { Quat, Vec3 } from "arcadekit/math"
 import type { Particles, Particles3D } from "arcadekit/particles"
 import { Draw3D, Three } from "@arcadekit/three"
@@ -48,7 +48,7 @@ const near = (...of: readonly (readonly [x: number, y: number])[]) =>
 const inPage = (page: any, test: (story: Story.Local<any>, seen: (alpha?: number) => readonly Spot[], shapes: () => readonly string[]) =>
   Effect.Effect<void, any, any>, options: any = {}) =>
   Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const view = Draw2D.surface(page, { size }) as any
+    const view = Browser.surface(page, { size }) as any
     const story = yield* Story.run(view, options) as unknown as Effect.Effect<Story.Local<any>>
     const all = (alpha = 1) => flat(story.paint(view, { alpha }) as readonly Shape[])
     yield* test(story, alpha => all(alpha).flatMap(([, spots]) => spots).filter(({ size }) => size > 0), () => all().map(([name]) => name))
@@ -205,7 +205,7 @@ describe("particles of a node", () => {
         yield* Torch.add("Torch")
       })
     }) {}
-    const Part = Draw2D.surface(Torch, { size })
+    const Part = Browser.surface(Torch, { size })
     return inPage(Hand, (story, seen) => Effect.gen(function*() {
       yield* story.tick(3)
       expect(seen()).toEqual(near([10, 7], [20, 7], [30, 7]))
@@ -328,7 +328,7 @@ it("goes on emitting when a rollback brings back the node of the game", () => {
       yield* Node.follow(Fuse, FuseView, { in: yield* Session.add("Arena", match) })
     })
   }) {}
-  const page = Effect.provide(Story.run(Draw2D.surface(Lobby, { size }), { actions: [Pad] }), paper)
+  const page = Effect.provide(Story.run(Browser.surface(Lobby, { size }), { actions: [Pad] }), paper)
   return inRoom(match as any, page as any, ({ story, beat }) => Effect.gen(function*() {
     const seen: { readonly count: number; readonly leaving: boolean }[] = []
     yield* story.hold(0, Pad.Fire, true)
@@ -356,7 +356,7 @@ it("are born in space where the node is and how it is turned, and stay there", (
       yield* Draw3D.Particles.add("Sparks", { ...still, speed: [3, 3], spread: 0, rate: 1, blend: "add" })
     })
   }) {}
-  const view = Draw3D.surface(Flame, { size })
+  const view = Browser.surface(Flame, { size })
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const story = yield* Story.run(view)
     yield* story.tick(3)

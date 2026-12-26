@@ -18,17 +18,19 @@ import { keyDown, padPresses, type Options as SeatOptions, stations } from "../i
 import { placeOf } from "../internal/node/look.js"
 import type { Kind } from "../internal/node/tree.js"
 import { type Commits, type Options as PageOptions, page as open, type Page } from "../internal/page/page.js"
-import { type Failure, painting, Painting, type Timing } from "../internal/page/paint.js"
+import { type Failure, painting, Painting, type Timing } from "../internal/page/painting.js"
 import { type HtmlView, htmlViews, type Labelled, type Props, type Raised, type Showing } from "../internal/page/screen.js"
+import { surface as drawn } from "../internal/page/surface.js"
 import type { Frame, Offered } from "../internal/page/views.js"
 import type { Asset } from "../assets/index.js"
 import * as Node from "../Node.js"
 import * as Session from "../Session.js"
 import * as Tick from "../Tick.js"
 import { live } from "./devices.js"
-import { type Options as SurfaceOptions, surface } from "./surface.js"
+import { type Options as InputOptions, surface as inputs } from "./surface.js"
 
 export type { HtmlHelper, HtmlView, Labelled } from "../internal/page/screen.js"
+export type { SurfaceOptions } from "../internal/page/surface.js"
 
 /**
  * Say how one class of nodes looks, in HTML. The view gets what the node offers and can ask for the nodes above it. A
@@ -59,6 +61,37 @@ export type { HtmlHelper, HtmlView, Labelled } from "../internal/page/screen.js"
  * @since 1.0.0-alpha.3
  */
 export const node = htmlViews(Html.component as never)
+
+/**
+ * Show everything that a node of a page and the nodes below it draw, in the plane with `Draw2D` and in space with a
+ * renderer such as `@arcadekit/three`. The page shows it like any HTML view.
+ *
+ * The plane always lies over what is in space, so a score needs nothing to be on top of a world. A renderer that draws
+ * both, such as `@arcadekit/gpu`, does so on one canvas. Otherwise the surface has a canvas for each, which opens at the
+ * first drawing that needs it.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Browser, Canvas, Draw2D } from "arcadekit/browser"
+ *
+ * class Page extends Node.Service<Page>()("Page", {
+ *   make: Effect.fnUntraced(function*() {
+ *     yield* Draw2D.Text.add("Title", { x: 20, y: 40, value: "Harbour", font: "24px sans-serif", fill: "white" })
+ *   })
+ * }) {}
+ *
+ * export const play = (element: Element) =>
+ *   Browser.run(Browser.surface(Page, { size: "fill", label: "Harbour" }), element).pipe(
+ *     Effect.provide(Canvas.layer), Effect.scoped
+ *   )
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export const surface = drawn
 
 /** How a page plays its one game. */
 export interface GameOptions extends Session.LocalOptions, Labelled {}
@@ -116,7 +149,7 @@ export type PropsOf<V> = V extends Showing<infer T>
 type Given<V, O> = {} extends PropsOf<V> ? [options?: O & PropsOf<V>] : [options: O & PropsOf<V>]
 
 export interface Options<E = never, PR = never>
-  extends Omit<PageOptions<E, PR>, "dt">, SeatOptions, SurfaceOptions
+  extends Omit<PageOptions<E, PR>, "dt">, SeatOptions, InputOptions
 {
   /** Simulation steps per second, whatever the display does. Defaults to 60. */
   readonly clock?: Tick.Fixed
@@ -238,7 +271,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
       found => found._tag === "Some" ? found.value : live(win)
     )
     // Gamepads come from the host's shared poll; keys and pointers from the element this tree is mounted on.
-    const keys = surface({ element, win }, { drives: seats.drives, waiting: () => seats.listening() !== null }, options)
+    const keys = inputs({ element, win }, { drives: seats.drives, waiting: () => seats.listening() !== null }, options)
     yield* Effect.addFinalizer(() => Effect.sync(() => keys.close()))
     const stop = seats.seats.flatMap(seat => [devices.listen(seat, { gamepad: true }), keys.listen(seat)])
     // While a seat waits for a binding it is mute, and the next source it drives becomes the binding.

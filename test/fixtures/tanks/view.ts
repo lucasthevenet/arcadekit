@@ -1,7 +1,7 @@
 /** How the tanks look: nodes of the page that follow the nodes of the match. Nothing here is saved or rolled back. */
 import { Effect } from "effect"
 import { Node, Node2D, Session } from "arcadekit"
-import { Canvas, Draw2D } from "arcadekit/browser"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { MatchScene, Shell, Tank, Tanks, Turret } from "./tanks.js"
 
 export class TurretView extends Node.Service<TurretView>()("TurretView", {
@@ -66,4 +66,4 @@ export class Page extends Node.Service<Page>()("Page", {
   })
 }) {}
 
-export const PageView = Draw2D.surface(Page, { size: [640, 360] })
+export const PageView = Browser.surface(Page, { size: [640, 360] })

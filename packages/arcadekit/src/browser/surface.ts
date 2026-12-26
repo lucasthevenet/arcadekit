@@ -77,16 +77,18 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
     }
     if (!down || !event.repeat) each(reader => reader.key(event.code, down)) // The kernel owns repeats.
   }
-  /** The canvas an event landed on, inside this mounted element. */
+  /** The canvas an event landed on, inside this mounted element. A surface of several is one of them. */
   const canvasAt = (target: EventTarget | null) => {
-    const canvas = target instanceof Element ? target.closest("canvas") : null
+    const canvas = target instanceof Element
+      ? target.closest<HTMLElement>("[data-arcadekit-surface]") ?? target.closest("canvas")
+      : null
     return canvas !== null && element.contains(canvas) ? canvas : null
   }
   /**
    * The pointers that went down here, with the canvas each one went down on. Until it lifts, a pointer keeps that
    * canvas and is heard wherever it goes, so a drag that ends outside the game still ends.
    */
-  const grabbed = new Map<number, HTMLCanvasElement | null>()
+  const grabbed = new Map<number, HTMLElement | null>()
   /** The last event of each pointer that is down or rests here, which says where it is until it moves again. */
   const resting = new Map<number, PointerEvent>()
   const painted = (event: PointerEvent, target: EventTarget | null) => {

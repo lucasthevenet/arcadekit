@@ -36,7 +36,7 @@ class Page extends Node.Service<Page>()("Page", {
     yield* Draw2D.Camera.add("Camera", { zoom: 2 })
   })
 }) {}
-const Water = Draw2D.surface(Page, { size: [100, 100] })
+const Water = Browser.surface(Page, { size: [100, 100] })
 const PageView = Browser.node(Page, h => h.main(h.viewport(Water, { label: "Water" })))
 
 it.live("draws what follows the game on a canvas, frame by frame", () => Effect.gen(function*() {

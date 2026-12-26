@@ -112,19 +112,19 @@ class PaintedPage extends Node.Service<PaintedPage>()("PaintedPage", {
 
 // What draws is a service like any other, so a page that forgets it does not compile.
 export const pages = [
-  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw2D.surface(Page, { size: "fill" })), Canvas.layer))),
+  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Browser.surface(Page, { size: "fill" })), Canvas.layer))),
   // @ts-expect-error nothing draws it
-  Effect.runPromise(Effect.scoped(Story.run(Draw2D.surface(Page, { size: "fill" })))),
+  Effect.runPromise(Effect.scoped(Story.run(Browser.surface(Page, { size: "fill" })))),
   // @ts-expect-error nothing draws it
-  Effect.runPromise(Effect.scoped(Browser.run(Draw2D.surface(Page, { size: "fill" }), document.body)))
+  Effect.runPromise(Effect.scoped(Browser.run(Browser.surface(Page, { size: "fill" }), document.body)))
 ]
 declare const pixels: Draw2D.Renderer2D["Service"]
 // Another renderer that draws shapes draws the shapes, and not what is painted for the canvas.
 const elsewhere = Layer.succeed(Draw2D.Renderer2D, pixels)
 export const elsewheres = [
-  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw2D.surface(Page, { size: "fill" })), elsewhere))),
+  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Browser.surface(Page, { size: "fill" })), elsewhere))),
   // @ts-expect-error only the canvas shows what is painted
-  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw2D.surface(PaintedPage, { size: "fill" })), elsewhere)))
+  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Browser.surface(PaintedPage, { size: "fill" })), elsewhere)))
 ]
 
 class Mixed extends Node.Service<Mixed>()("Mixed", {
@@ -153,9 +153,9 @@ class Inked extends Node.Service<Inked>()("Inked", {
   make: () => Effect.provideService(Dry.add("Dry"), Ink, { fill: "red" })
 }) {}
 export const inked = [
-  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw2D.surface(Inked, { size: "fill" })), Canvas.layer))),
+  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Browser.surface(Inked, { size: "fill" })), Canvas.layer))),
   // @ts-expect-error nobody says which ink
-  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw2D.surface(Dry, { size: "fill" })), Canvas.layer)))
+  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Browser.surface(Dry, { size: "fill" })), Canvas.layer)))
 ]
 class Bound extends Node.Service<Bound>()("Bound", { make: () => Node2D.bind(Effect.succeed({ x: 0, y: 0 })) }) {}
 // @ts-expect-error a game keeps where a node is as state, with `place`

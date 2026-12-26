@@ -42,7 +42,7 @@ class BuoyView extends Node.Service<BuoyView>()("BuoyView", {
   })
 }) {}
 
-const run = Effect.scoped(Browser.run(Draw2D.surface(Page, { size: [320, 180] }), element)).pipe(
+const run = Effect.scoped(Browser.run(Browser.surface(Page, { size: [320, 180] }), element)).pipe(
   Effect.provide(Vgpu.configure({ antialias: true }).layer))
 ```
 

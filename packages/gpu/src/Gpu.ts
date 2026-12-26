@@ -326,11 +326,3 @@ export const look = (eye: Eye, lens: Renderer.Props<Lens>): Showing =>
  * @since 1.0.0-alpha.3
  */
 export const fromNodes: FromNodes = cast(marker)
-
-/**
- * Show every picture of a node of a page and of the nodes below it. The page shows it like any HTML view.
- *
- * @category Constructors
- * @since 1.0.0-alpha.3
- */
-export const surface: Renderer.Nodes<Gpu3D, Gpu3D["Service"]>["surface"] = nodes.surface

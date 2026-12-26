@@ -5,47 +5,51 @@
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Node2D from "../../Node2D.js"
-import type { Adapter, Content, PanelSize, Props } from "../../browser/Renderer.js"
+import type { Content, Props } from "../../browser/Renderer.js"
 import type { Deferred, OnPage } from "../../Node.js"
-import type { Unavailable } from "../errors.js"
 import { type By, type Drawing, type Live, Making, pageOf, type Seen } from "../node/tree.js"
 import { type Drawer, drawing, reading, type Stage } from "./drawing.js"
-import { painter, type SurfaceView } from "./paint.js"
 import { type Emitter, type Emitting, type Flow, type Now, particles } from "./particles.js"
-import type { Showing } from "./screen.js"
-import { around, layerOf, outside, stand, standing, type Standing } from "./standing.js"
-import type { Drawable } from "./views.js"
+import { layerOf, outside, stand, standing, type Standing } from "./standing.js"
 
 /** A renderer. The shapes and poses are those that it alone knows. */
 type Painter = By<Drawer<unknown, unknown>>
 interface Picture {
   readonly key: string
-  /** What draws it. */
-  readonly by: Painter
   readonly nodes: unknown[]
   look?: (nodes: readonly unknown[]) => readonly unknown[]
 }
 
-/** What draws the layer of a node. A program can have a renderer for the plane and one for space, and one canvas for both. */
-function layered(node: Live, { by }: Drawing, outer: Painter): Painter {
-  if (by.renderer.stage === outer.renderer.stage || by.renderer.open === outer.renderer.open) return by
-  throw new TypeError(
-    `The layer of ${JSON.stringify(node.kind.key)} is drawn by ${by.name}, which cannot draw on a surface of ${outer.name}. Provide one renderer for both`
-  )
-}
-function check(node: Live, { by }: Drawing, { by: on }: Picture) {
-  if (by.name === on.name || by.renderer.stage === on.renderer.stage) return
-  const says = `${JSON.stringify(node.kind.key)} is drawn by ${by.name}, and the picture that it is in by ${on.name}.`
-  if (layerOf(node)) throw new TypeError(`${says} It is a layer itself, so give the layer to a node below it`)
-  const flat = by.renderer.stage.space === Node2D.space
-  throw new TypeError(`${says} ${flat ? "Put it on a Draw2D.surface or below a node with Draw2D.layer" : "Put it on a surface of its own kind"}`)
+const flat = ({ renderer }: Painter) => renderer.stage.space === Node2D.space
+
+/** What draws the plane, and what draws a space, for as far as a node and those below it draw them. The plane is last. */
+function painters(root: Live): readonly Painter[] {
+  const found = new Map<unknown, { readonly by: Painter; readonly node: Live }>()
+  const visit = (node: Live) => {
+    if (node.freed) return
+    for (const { by } of node.drawings) {
+      const { stage } = (by as Painter).renderer, other = found.get(stage.space)
+      if (!other) found.set(stage.space, { by, node })
+      else if (other.by.renderer.stage !== stage) {
+        const says = (one: Live, { name }: Painter) => `${JSON.stringify(one.kind.key)} is drawn by ${name}`
+        throw new TypeError(`${says(other.node, other.by)} and ${says(node, by)}, and one picture has one renderer. Provide one that draws both`)
+      }
+    }
+    node.children.forEach(visit)
+  }
+  visit(root)
+  return [...found.values()].map(({ by }) => by).sort((a, b) => Number(flat(a)) - Number(flat(b)))
 }
 
-/** The shapes of a node and all below it, back to front. The first camera of a picture looks at all of that picture. */
-function contents(painter: Painter, root: Live, at: Seen): readonly unknown[] {
-  const { tree } = root, pictures: Picture[] = []
-  const open = (key: string, by: Painter) => {
-    const picture: Picture = { key, by, nodes: [] }
+/**
+ * What one renderer draws of a node and all below it, back to front, and which node is at the back. The first camera of a
+ * picture looks at all of that picture. What is drawn in another space is not its concern, and neither is where that is.
+ */
+function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: boolean) {
+  const { tree } = root, { space } = stage, pictures: Picture[] = []
+  let behind: number | undefined
+  const open = (key: string) => {
+    const picture: Picture = { key, nodes: [] }
     pictures.push(picture)
     return picture
   }
@@ -54,12 +58,12 @@ function contents(painter: Painter, root: Live, at: Seen): readonly unknown[] {
     return Effect.isEffect(made) ? tree.read(node, () => made as Effect.Effect<unknown>) : made
   }
   const said = (node: Live, drawing: Drawing, here: unknown, picture: Picture, into: unknown[]) => {
-    const { stage } = picture.by.renderer, { space } = stage
-    check(node, drawing, picture)
+    if (drawing.by.renderer.stage !== stage) return
     switch (drawing._tag) {
       case "Shapes": {
         const made = ask(node, drawing.draw) as Content<unknown> | undefined
         const shapes = (Array.isArray(made) ? made as readonly unknown[] : [made]).filter(one => one !== null && one !== undefined)
+        if (shapes.length > 0) behind ??= node.id
         if (!drawing.stays) into.push(...shapes)
         else if (shapes.length > 0) {
           // It takes back what carries the node, and keeps its place among what the others draw.
@@ -83,28 +87,58 @@ function contents(painter: Painter, root: Live, at: Seen): readonly unknown[] {
   }
   const visit = (node: Live, above: Standing<unknown>, outer: Picture, into: unknown[]) => {
     if (node.freed) return
-    const layer = layerOf(node), by = layer ? layered(node, layer, outer.by) : outer.by, { stage } = by.renderer, { space } = stage
-    // A place in space says nothing about one in the plane.
-    const carries = space === outer.by.renderer.stage.space ? above : around(space, node, at.alpha)
-    const own = carries && stand(space, node, carries, at.alpha, node === root)
+    const own = stand(space, node, above, at.alpha, node === root)
     if (!own) return
-    const { here, moved } = own, picture = layer ? open(String(node.id), by) : outer
+    const { here, moved } = own, picture = layerOf(space, node) ? open(String(node.id)) : outer
     const inner = picture !== outer ? picture.nodes : moved ? [] : into
     for (const drawing of node.drawings) said(node, drawing, here, picture, inner)
     for (const child of node.children) visit(child, own, picture, inner)
     if (moved && inner.length > 0) into.push(stage.place(String(node.id), moved, inner))
   }
-  const base = open("", painter), { space } = painter.renderer.stage
+  const base = open("")
+  visit(root, outside(space), base, base.nodes)
+  const nodes = pictures.flatMap(picture => {
+    const nodes = picture.look ? picture.look(picture.nodes) : picture.nodes
+    if (picture !== base) return [stage.layer(over ? `layer/plane/${picture.key}` : `layer/${picture.key}`, nodes)]
+    // On one canvas with a space, the plane is a layer over that space.
+    return over && nodes.length > 0 ? [stage.layer("layer/plane", nodes)] : nodes
+  })
+  return { nodes, behind }
+}
+
+/** What one canvas shows. */
+export interface Sheet {
+  readonly open: Drawer<unknown, unknown>["open"]
+  /** Whether it shows the plane alone, which lies over what is in space. */
+  readonly flat: boolean
+  readonly nodes: readonly unknown[]
+  /** The node that is drawn first. Another one there is what a crossfade follows. */
+  readonly behind: number | undefined
+}
+
+/**
+ * What a node and all below it draw, for each canvas that it takes, back to front. There is one for what is in space and
+ * one for the plane over it, or a single one when one renderer can draw both.
+ */
+export function sheets(root: Live, at: Seen): readonly Sheet[] {
+  const { tree } = root, made: Sheet[] = []
   tree.alpha = at.alpha
   try {
-    visit(root, outside(space), base, base.nodes)
+    for (const painter of painters(root)) {
+      const { open, opaque } = painter.renderer, below = made[0], over = below?.open === open
+      if (below && !over && opaque) {
+        throw new TypeError(
+          `${painter.name} would hide what is drawn in space, because its canvas has a background. Provide a renderer for the plane whose canvas is transparent, such as Canvas.layer`
+        )
+      }
+      const { nodes, behind } = contents(painter, root, at, over)
+      if (over) made[0] = { open, flat: false, nodes: [...below!.nodes, ...nodes], behind: below!.behind ?? behind }
+      else made.push({ open, flat: flat(painter), nodes, behind })
+    }
   } finally {
     tree.alpha = 1
   }
-  return pictures.flatMap(picture => {
-    const nodes = picture.look ? picture.look(picture.nodes) : picture.nodes
-    return picture === base ? nodes : [picture.by.renderer.stage.layer(`layer/${picture.key}`, nodes)]
-  })
+  return made
 }
 
 /** Let a node draw by hand, with what `tools` takes from the renderer. Its keys are its own. */
@@ -148,9 +182,6 @@ export interface Nodes<I, S extends Pick<Drawer<any, any>, "stage">> {
   readonly camera: <P extends object>() => (props: Props<P>) => Effect.Effect<void, never, Making | OnPage | I>
   /** Make what this node and those below it draw a picture of its own, over what is drawn before. */
   readonly layer: Effect.Effect<void, never, Making | OnPage | I>
-  /** A surface that shows everything a node of a page and those below it draw. */
-  readonly surface: <const T extends Drawable>(type: T, options: { readonly size: PanelSize; readonly crossfadeMs?: number }) =>
-    SurfaceView<never, unknown, I> & Showing<T>
 }
 type ShapeOf<S> = S extends { readonly stage: Stage<infer N, any> } ? N : never
 
@@ -160,13 +191,6 @@ export function nodes<I, S extends Drawer<any, any>>(service: Context.Service<I,
     pageOf(node)
     node.drawings.push(drawing({ name: service.key, renderer }))
   }) as Effect.Effect<void, never, any>
-  const adapter: Adapter<object, unknown, Unavailable> = {
-    draw: {},
-    open: (canvas, size, fade, host) =>
-      Effect.flatMap(service, renderer => renderer.open(canvas, size, fade, host)) as ReturnType<Adapter<object, unknown, Unavailable>["open"]>
-  }
-  const surface = painter(adapter, (live, at) =>
-    contents({ name: service.key, renderer: Context.get(live.services as Context.Context<I>, service) }, live, at))
   const draw = drawing(service)
   return {
     draw,
@@ -180,7 +204,6 @@ export function nodes<I, S extends Drawer<any, any>>(service: Context.Service<I,
     },
     particles: particles(service) as Nodes<I, S>["particles"],
     camera: () => props => declare(by => ({ _tag: "Camera", by, look: reading(props) })),
-    layer: declare(by => ({ _tag: "Layer", by })),
-    surface: (type, options) => surface(type, options, () => null) as never
+    layer: declare(by => ({ _tag: "Layer", by }))
   }
 }

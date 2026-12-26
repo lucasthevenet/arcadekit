@@ -41,7 +41,7 @@ export const Raised = Schema.TaggedStruct("@arcadekit/raised", {
 export type Raised = typeof Raised.Type
 
 /** What the component of one view of one node is given. */
-interface Given {
+export interface Given {
   readonly frame: Frame
   readonly spot: Spot
   /** The path of the node, for a tool or a test that looks for it on the page. */

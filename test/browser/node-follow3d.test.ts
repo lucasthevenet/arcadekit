@@ -68,7 +68,7 @@ it.live("draws in space what follows the game, and keeps one object for as long 
   const { layer } = Three.configure({
     preserveDrawingBuffer: true, beforeRender: scene => { scenes.set(scene.name, scene) }
   })
-  yield* Effect.forkScoped(Effect.provide(Browser.run(Draw3D.surface(Page, { size: [100, 100] }), at, { actions: [Pad] }), Layer.merge(layer, services)))
+  yield* Effect.forkScoped(Effect.provide(Browser.run(Browser.surface(Page, { size: [100, 100] }), at, { actions: [Pad] }), Layer.merge(layer, services)))
   /** The picture is ten units wide, with its origin in the middle. */
   const color = (x: number, y: number) => {
     const gl = at.querySelector("canvas")!.getContext("webgl2")!, pixel = new Uint8Array(4)
@@ -135,7 +135,7 @@ it.live("puts fog between the camera and what is far away, and none into a layer
   })
   own.near = 1000
   own.far = 2000
-  yield* Effect.forkScoped(Effect.provide(Browser.run(Draw3D.surface(Moor, { size: [100, 100] }), at, { actions: [Pad] }), layer))
+  yield* Effect.forkScoped(Effect.provide(Browser.run(Browser.surface(Moor, { size: [100, 100] }), at, { actions: [Pad] }), layer))
   const colors = () => [[0, 0], [2, 2], [-3, 3]].map(([x, y]) => {
     const gl = at.querySelector("canvas")!.getContext("webgl2")!, pixel = new Uint8Array(4)
     gl.readPixels(50 + x! * 10, 50 + y! * 10, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
@@ -162,7 +162,7 @@ class Shelf extends Node.Service<Shelf>()("Shelf", {
     yield* Draw3D.Model.add("Thing", { model: thing, scale: 4 })
   })
 }) {}
-const ShelfView = Draw3D.surface(Shelf, { size: [100, 100] })
+const ShelfView = Browser.surface(Shelf, { size: [100, 100] })
 const show = (url: "good" | "bad", at: HTMLElement) => Browser.run(ShelfView, at, { props: { url } }).pipe(
   Effect.provide(Layer.merge(Three.configure({ preserveDrawingBuffer: true }).layer, services)))
 

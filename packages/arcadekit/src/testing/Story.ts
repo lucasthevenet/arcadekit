@@ -18,7 +18,8 @@ import type { Fact, Input, Note, State } from "../internal/kernel/records.js"
 import { type Options as StationOptions, stations } from "../internal/kernel/station.js"
 import type { Kind } from "../internal/node/tree.js"
 import { type Options as PageOptions, page as open } from "../internal/page/page.js"
-import type { Painting, SurfaceView, Timing } from "../internal/page/paint.js"
+import type { Surfaced } from "../internal/page/paint.js"
+import type { Painting, Timing } from "../internal/page/painting.js"
 import { type Drawable, type Frame as Shown, nameOf, type Offered } from "../internal/page/views.js"
 import type * as Player from "../Player.js"
 import { Id as PlayerId } from "../Player.js"
@@ -29,7 +30,7 @@ export interface PaintOptions extends Partial<Timing> {
 }
 
 /** What a renderer's view draws now, for every node it is a view of, in tree order. */
-export type Paint = <N>(view: SurfaceView<never, N, unknown>, options?: PaintOptions) => readonly N[]
+export type Paint = <N>(view: Surfaced<N, unknown>, options?: PaintOptions) => readonly N[]
 
 /** Virtual input plus a read-only look at the game. Time moves only through `tick`. */
 export interface Story<out S extends Shape = Shape> {

@@ -158,6 +158,29 @@ const Cockpit = Three.node(Rink, { size: [320, 180] }, h => {
 
 Each layer is a render pass of its own, so keep to a few. Buttons and text for a screen reader belong in [HTML around the canvas](/guides/first-node/#put-html-around-the-canvas).
 
+### Nodes that draw themselves
+
+A page whose nodes draw themselves needs no layer for that. `Browser.surface` shows what they draw in space with `Draw3D`, and over it what they draw in the plane with `Draw2D`:
+
+```ts
+import { Layer } from "effect"
+import { Draw2D } from "arcadekit/browser"
+import { Draw3D } from "@arcadekit/three"
+
+class Harbour extends Node.Service<Harbour>()("Harbour", {
+  make: Effect.fnUntraced(function*() {
+    yield* Draw3D.Box.add("Crate", { color: 0xeb796f })
+    yield* Draw2D.Text.add("Score", { x: 16, y: 36, value: "120", font: "bold 24px sans-serif", fill: "white" })
+  })
+}) {}
+
+export const harbour = Browser.run(Browser.surface(Harbour, { size: "fill", label: "Harbour" }), document.body).pipe(
+  Effect.provide(Layer.merge(Three.layer, Canvas.layer)), Effect.scoped
+)
+```
+
+Here Three.js and Canvas have a canvas each, one over the other in one element of the page. `Pixi.layer` can draw the plane too, as long as it has no `background`. With `Gpu.layer` alone both are on [one canvas](/guides/gpu/#put-a-score-over-the-world). A canvas opens at the first drawing that needs it. A node that says `Draw2D.layer` or `Draw3D.layer` still gets a picture with a camera of its own, among the others of its kind.
+
 ## Animate a model
 
 A model from `Three.gltf` brings its animations as clips. Give `h.model` the clips that make up the pose now, each with a time in seconds and a weight. This hiker walks and jumps:
