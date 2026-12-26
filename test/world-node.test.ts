@@ -33,11 +33,11 @@ const Push = System.define("Push", { phase: Phase.intent, query: movers, actions
     rows.forEach(row => { row.position.x += total })
   })
 
-const Tally = System.define("Tally", { phase: Phase.commit, write: { clicks: Clicks }, sends: [Counted], emits: [Moved] })
+const Tally = System.define("Tally", { phase: Phase.commit, write: { clicks: Clicks }, sends: [Counted, Moved] })
   .make($ => {
     $.resources.clicks += 1
     $.send(new Counted({ total: $.resources.clicks }))
-    $.emit(new Moved({ far: $.resources.clicks }))
+    $.send(new Moved({ far: $.resources.clicks }))
   })
 
 const Movers = World.define({ components: [Position], resources: [Clicks], systems: [Push, Drift, Tally] })
@@ -48,6 +48,7 @@ class Track extends Node.Service<Track>()("Track", {
     const world = yield* World.add("Movers", Movers, world => void world.spawn(Mover, { position: { x: 0 } }))
     const counted = yield* Node.state(0), sizes = yield* Node.state<readonly number[]>([])
     yield* Node.connect(world.heard(Counted), ({ total }) => counted.set(total))
+    yield* Node.connect(world.heard(Moved), Node.announce)
     yield* Node.connect(Node.pressed(Pad.Spawn), Effect.fnUntraced(function*() {
       yield* world.change(world => void world.spawn(Mover, { position: { x: 100 } }))
       const { size } = yield* world.view
@@ -174,11 +175,9 @@ describe("an ECS world in a node", () => {
       expect(session.progress().rollbacks).toBeGreaterThan(0)
     }))))
 
-  it.effect("refuses a system that reads or emits what the game does not list", () => Effect.gen(function*() {
+  it.effect("refuses a system that reads what the game does not list", () => Effect.gen(function*() {
     expect(String(yield* Effect.exit(Effect.suspend(() => Story.simulate(Node.simulation(Track, { emits: [Moved] }) as never)))))
       .toContain("The game does not list Drive.Push in input, which Push reads")
-    expect(String(yield* Effect.exit(Effect.suspend(() => Story.simulate(Node.simulation(Track, { input: [Pad] }) as never)))))
-      .toContain("The game does not list Moved in emits, which Tally emits")
   }))
 
   it("runs a solver of its own, and reports what it touches", () => Effect.runPromise(Effect.provide(Effect.gen(function*() {

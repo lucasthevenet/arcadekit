@@ -42,12 +42,12 @@ export const Splat = System.define("Splat", {
 
 /** Clears what `Splat` wore down, in a later phase. */
 export const Collapse = System.define("Collapse", {
-  phase: Phase.cleanup, query: Query.make({ read: { strength: Strength } }), commands: true, emits: [Toppled]
-}).make(({ rows, despawn, emit, tick }) => {
+  phase: Phase.cleanup, query: Query.make({ read: { strength: Strength } }), commands: true, sends: [Toppled]
+}).make(({ rows, despawn, send, tick }) => {
   rows.forEach(({ entity, strength }) => {
     if (strength.left > 0) return
     despawn(entity)
-    emit(new Toppled({ tick }))
+    send(new Toppled({ tick }))
   })
 })
 
@@ -61,6 +61,7 @@ export class Snowballs extends Node.Service<Snowballs>()("Snowballs", {
     yield* Node.connect(Node.pressed(Yard.Toss), ({ data: { from } }) => battle.change(world => void world.spawn(
       Snowball, from === "left" ? { at: { x: 0 }, velocity: { x: 3 } } : { at: { x: width }, velocity: { x: -3 } }
     )))
+    yield* Node.connect(battle.heard(Toppled), Node.announce)
     return { battle: battle.view }
   })
 }) {}

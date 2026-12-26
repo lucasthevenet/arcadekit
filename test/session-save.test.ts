@@ -80,6 +80,21 @@ describe("a session checkpoint taken from a page", () => {
       Save.memory
     ))))
 
+  it("names the node that a save has and this build does not", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const festival = (kite: boolean) => Node.simulation(Node.Service<{ readonly Festival: true }>()("Festival", {
+        make: () => kite ? Effect.asVoid(Sky.add("Kite")) : Effect.void
+      }))
+      const full = festival(true), bare = festival(false)
+      const flight = yield* Session.run(Session.local(full))
+      yield* flight.tick()
+      const resume = flight.checkpoint()
+      expect((yield* Session.run(Session.local(full, { resume }))).checkpoint()).toBe(resume)
+      const refused = yield* Effect.flip(Session.run(Session.local(bare, { resume })))
+      expect(refused._tag).toBe("InvalidCheckpoint")
+      expect(refused.message).toContain("Festival has no Kite")
+    }))))
+
   it("hands a stale revision back to the node instead of failing the tick", () =>
     Effect.runPromise(Effect.scoped(Effect.provide(
       Effect.gen(function*() {

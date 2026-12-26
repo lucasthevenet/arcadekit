@@ -3,7 +3,6 @@ import { Node, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Entity, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 import { Body, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
-import { Plugin } from "arcadekit/plugins"
 import { Replay } from "arcadekit/replay"
 import { SessionHost } from "arcadekit/server"
 import { Property, Story } from "arcadekit/testing"
@@ -79,11 +78,6 @@ const extended = Story.simulate(Node.simulation(Node.Service<{ readonly Extended
   make: () => Effect.asVoid(World.add("World", World.define({ ...physics, resources: [...physics.resources, Mine] })))
 })))
 const still: Equal<Asks<typeof extended>, Physics2D.Engine> = true
-const build = Plugin.assemble([Plugin.define({ id: "physics", version: 1, ...physics })])
-const plugged = Story.simulate(Node.simulation(Node.Service<{ readonly Plugged: true }>()("Plugged", {
-  make: () => Effect.asVoid(World.add("World", build.world))
-})))
-const kept: Equal<Asks<typeof plugged>, Physics2D.Engine> = true
 const above = Story.simulate(Node.simulation(Node.Service<{ readonly Above: true }>()("Above", {
   make: () => Effect.asVoid(Drop.add("Drop"))
 })))
@@ -94,7 +88,7 @@ class Plain extends Node.Service<Plain>()("Plain", {
 const PlainGame = Node.simulation(Plain)
 const plain = Story.simulate(PlainGame)
 const none: Equal<Asks<typeof plain>, never> = true
-void [solver, still, kept, inherited, none]
+void [solver, still, inherited, none]
 
 class Dropped extends Node.Service<Dropped>()("Dropped", {
   make: (_: Node.Observed<typeof Drop>) => Canvas.paint(() => null)

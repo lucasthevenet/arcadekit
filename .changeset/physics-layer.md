@@ -33,5 +33,3 @@ To move a game with physics:
 The same steps apply to 3D. `Physics.withContacts` and `Physics.withDiagnostics` are gone. `Physics2D.Engine` is now the contract that a solver implements, so a layer of your own can replace Rapier.
 
 **Sessions and stories.** This change is for every game. `Session.run(session)` and `Story.simulate(game)` return an Effect that opens the session or the story. Write `yield*` before the call, and turn a plain `it` test into `it.effect`. In a script with no Effect program, use `Effect.runSync(Story.simulate(game))`. The story you get stays synchronous. `Session.run` now fails with `Session.InvalidCheckpoint` for a bad `resume` or `checkpoint`. It used to throw.
-
-**Plugins.** `Plugin.contract`, `plan.capture`, `plan.restore` and `plan.digest` are gone. Save with `session.checkpoint()` and load with `resume`. In a test, use `story.checkpoint()` and `story.restore(checkpoint)`. A save still loads only under the plugin build that wrote it.

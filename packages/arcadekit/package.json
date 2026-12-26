@@ -99,14 +99,6 @@
       "types": "./dist/accessibility/index.d.ts",
       "import": "./dist/accessibility/index.js"
     },
-    "./commands": {
-      "types": "./dist/commands/index.d.ts",
-      "import": "./dist/commands/index.js"
-    },
-    "./plugins": {
-      "types": "./dist/plugins/index.d.ts",
-      "import": "./dist/plugins/index.js"
-    },
     "./outbox": {
       "types": "./dist/outbox/index.d.ts",
       "import": "./dist/outbox/index.js"

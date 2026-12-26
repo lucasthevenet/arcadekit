@@ -268,7 +268,7 @@ it.effect("a restored checkpoint goes on to visit the same rows in the same orde
         }))
       })
     })
-    const story = yield* Story.simulate(Node.simulation(Test, { emits: [Toppled] }), { seed: 3 })
+    const story = yield* Story.simulate(Node.simulation(Test), { seed: 3 })
     return { story, visits }
   })
   const live = yield* play

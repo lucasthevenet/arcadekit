@@ -256,7 +256,58 @@ Take a service in `make`, as in `const courses = yield* Courses`, when the node 
 
 If the player leaves the screen while the file loads, the node ends, the load is interrupted and no race starts.
 
-Provide the service where the page runs, as in `Browser.run(...).pipe(Effect.provide(layer))`. A program that lacks one does not compile. An Effect that fails in `Node.fork` is logged and changes nothing else, so handle a failure the player should see. [Commands](/guides/commands/) covers requests that replace or wait for each other.
+Provide the service where the page runs, as in `Browser.run(...).pipe(Effect.provide(layer))`. A program that lacks one does not compile. An Effect that fails in `Node.fork` is logged and changes nothing else, so handle a failure the player should see.
+
+To listen to a stream, run it in the same way, with `Node.fork(Stream.runForEach(stream, handler))`. It is heard as long as the node lives.
+
+### Decide what overlapping requests do
+
+A player can ask again before the first answer is there. Make each request a node. Who is in the group then decides which answers count.
+
+```ts
+class Forecast extends Context.Service<Forecast, {
+  readonly of: (route: string) => Effect.Effect<string, "Offline">
+}>()("guide/Forecast") {}
+
+const Dial = Input.actions("Dial", { Tune: Input.choice({ route: Schema.String }) })
+
+/** One request. It ends with its answer, or when somebody frees it before. */
+class Lookup extends Node.Service<Lookup>()("Lookup", {
+  make: Effect.fnUntraced(function*({ route }: { readonly route: string }) {
+    const answered = yield* Node.signal<string>()
+    yield* Node.fork(Effect.gen(function*() {
+      const forecast = yield* Forecast
+      yield* answered.emit(yield* forecast.of(route).pipe(Effect.catch(reason => Effect.succeed(reason))))
+      yield* Node.free
+    }))
+    return { answered }
+  })
+}) {}
+
+export class Radio extends Node.Service<Radio>()("Radio", {
+  make: Effect.fnUntraced(function*() {
+    const weather = yield* Node.state("")
+    const lookups = yield* Node.group("Lookups", Lookup, ({ answered }) => Node.connect(answered, weather.set))
+    yield* Node.connect(Node.pressed(Dial.Tune), Effect.fnUntraced(function*({ data: { route } }) {
+      yield* lookups.free()
+      yield* weather.set("Tuning…")
+      yield* lookups.spawn({ route })
+    }))
+    return { weather: weather.get }
+  })
+}) {}
+```
+
+| Rule | What the handler does |
+| --- | --- |
+| The newest wins | `lookups.free()`, then `spawn`. A slow old answer can never overwrite a fast new one |
+| Ignore a new one while one runs | Look at `lookups.all` first, and `spawn` only when it is empty |
+| Let them all run | Only `spawn` |
+| One for each route | `lookups.free(it => it.route === route)`, then `spawn` |
+
+A request that never overlaps needs no node. Call `Node.fork` in the handler.
+
+A replay starts none of this, because a recording holds only the game. When the rules themselves need an answer, use [a policy](/guides/messages/#ask-a-service).
 
 ## Draw the page and the match on one canvas
 

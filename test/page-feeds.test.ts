@@ -2,7 +2,6 @@
 import { Deferred, Effect, Layer, Queue, References, Stream } from "effect"
 import { describe, expect, it } from "vitest"
 import { Input, Node, Session } from "arcadekit"
-import { Command } from "arcadekit/commands"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
@@ -22,88 +21,11 @@ class Feed extends Node.Service<Feed>()("Feed", {
     Node.fork(Stream.runForEach(Stream.fromQueue(line), () => note(from)))
 }) {}
 
-/** Waits for one answer. Whoever wants another one frees it. */
+/** Waits for one answer and ends. Whoever wants another one sooner frees it. */
 class Request extends Node.Service<Request>()("Request", {
-  make: ({ answer, note }: { readonly answer: Effect.Effect<string>; readonly note: Note }) =>
-    Node.fork(Effect.flatMap(answer, note))
+  make: ({ answer, note }: { readonly answer: Effect.Effect<string>; readonly note: Note; readonly about?: string }) =>
+    Node.fork(Effect.andThen(Effect.flatMap(answer, note), Node.free))
 }) {}
-
-describe("requests with a schedule", () => {
-  /** A radio that notes what it hears. It asks what a case gives for a route, beside a feed. */
-  const radio = (asks: (route: string) => readonly Command.Request<string>[]) => Effect.gen(function*() {
-    const beats = yield* Queue.make<void>()
-    class Radio extends Node.Service<Radio>()("Radio", {
-      make: Effect.fnUntraced(function*() {
-        const { heard, note } = yield* notes, routes = yield* Queue.make<string>()
-        yield* Feed.add("Station", { from: "station", line: beats, note })
-        yield* Node.fork(Effect.gen(function*() {
-          const owner = yield* Command.open<string>(from => Effect.runSync(note(from)))
-          yield* Effect.forever(Effect.flatMap(Queue.take(routes), route =>
-            Effect.orDie(Effect.forEach(asks(route), request => owner.run(request)))))
-        }))
-        return { heard, tune: (route: string) => Queue.offer(routes, route) }
-      })
-    }) {}
-    const story = yield* Story.run(Browser.node(Radio, h => h.p.children("radio")))
-    return {
-      beats,
-      tick: story.tick,
-      tune: (route: string) => Effect.andThen(story.click(Radio, radio => radio.tune(route)), moment),
-      heard: story.read(radio => radio.heard)
-    }
-  })
-  const asking = (answer: Effect.Effect<string>, schedule = Command.latest("route")) =>
-    Command.make("ask", answer).pipe(schedule)
-
-  it("keep one lane per key, so a newer request replaces the answer of an older one and of no other", () =>
-    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const marsh = yield* Deferred.make<string>(), tide = yield* Deferred.make<string>()
-      const { beats, heard, tick, tune } = yield* radio(route => route === "Marsh"
-        ? [asking(Deferred.await(marsh)), asking(Deferred.await(tide), Command.latest("tide"))]
-        : [asking(Effect.succeed("clear"))])
-      yield* tune("Marsh")
-      yield* tick()
-      yield* tune("Ridge")
-      // The Marsh answer belongs to a lane that Ridge replaced, so the radio hears nothing of it.
-      yield* Deferred.succeed(marsh, "fog")
-      yield* Deferred.succeed(tide, "high tide")
-      yield* Queue.offer(beats, undefined)
-      yield* moment
-      yield* tick(2)
-      expect((yield* heard).toSorted()).toEqual(["clear", "high tide", "station"])
-    }))))
-
-  it("end on the newest of two answers that are there the moment they are asked for", () =>
-    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const { heard, tick, tune } = yield* radio(() => [
-        asking(Effect.succeed("high tide"), Command.latest("tide")),
-        asking(Effect.succeed("fog")),
-        asking(Effect.succeed("clear"))
-      ])
-      yield* tune("Marsh")
-      yield* tick(2)
-      expect((yield* heard).at(-1)).toBe("clear")
-      expect(yield* heard).toContain("high tide")
-    }))))
-
-  it.each([
-    ["serial", Command.serial("route")],
-    ["parallel", Command.parallel("route", { limit: 2 })],
-    ["dropWhileBusy", Command.dropWhileBusy("route")]
-  ])("hear an answer as well as the next one with %s", (_, schedule) =>
-    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const marsh = yield* Deferred.make<string>()
-      const { heard, tick, tune } = yield* radio(route =>
-        [asking(route === "Marsh" ? Deferred.await(marsh) : Effect.succeed("clear"), schedule)])
-      yield* tune("Marsh")
-      yield* tick()
-      yield* Deferred.succeed(marsh, "fog")
-      yield* moment
-      yield* tune("Ridge")
-      yield* tick(2)
-      expect(yield* heard).toEqual(["fog", "clear"])
-    }))))
-})
 
 describe("a request that is a node", () => {
   class Radio extends Node.Service<Radio>()("Radio", {
@@ -156,6 +78,42 @@ describe("a request that is a node", () => {
         }))
       }
     })))
+
+  it("follows the rule its group gives it, for each thing it is about", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      class Desk extends Node.Service<Desk>()("Desk", {
+        make: Effect.fnUntraced(function*() {
+          const { heard, note } = yield* notes, requests = yield* Node.group("Requests", Request)
+          const ask = (about: string, answer: Effect.Effect<string>) => requests.spawn({ about, answer, note })
+          return {
+            heard,
+            newest: (about: string, answer: Effect.Effect<string>) =>
+              Effect.andThen(requests.free(request => request.about === about), ask(about, answer)),
+            unlessBusy: (about: string, answer: Effect.Effect<string>) =>
+              Effect.flatMap(requests.all, all => all.length ? Effect.void : Effect.asVoid(ask(about, answer)))
+          }
+        })
+      }) {}
+      const story = yield* Story.run(Browser.node(Desk, h => h.p.children("desk")))
+      const heard = story.read(desk => desk.heard)
+      const fog = yield* Deferred.make<string>(), tide = yield* Deferred.make<string>()
+      yield* story.click(Desk, desk => desk.newest("route", Deferred.await(fog)))
+      yield* story.click(Desk, desk => desk.newest("tide", Deferred.await(tide)))
+      yield* story.tick()
+      yield* story.click(Desk, desk => desk.newest("route", Effect.succeed("clear")))
+      yield* story.click(Desk, desk => desk.unlessBusy("wind", Effect.succeed("dropped")))
+      yield* Deferred.succeed(fog, "fog")
+      yield* Deferred.succeed(tide, "high tide")
+      yield* moment
+      yield* story.tick(2)
+      expect((yield* heard).toSorted()).toEqual(["clear", "high tide"])
+
+      // Both requests have ended with their answers, so the next one is free to go.
+      yield* story.click(Desk, desk => desk.unlessBusy("wind", Effect.succeed("calm")))
+      yield* moment
+      yield* story.tick(2)
+      expect((yield* heard).at(-1)).toBe("calm")
+    }))))
 
   it("lets go of what it holds when it ends", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
