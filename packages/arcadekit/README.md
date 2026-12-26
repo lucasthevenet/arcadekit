@@ -98,7 +98,7 @@ Use `Turns.define` from `arcadekit/turns` for turn order, rounds, simultaneous c
 
 Both dimensions support constrained bodies through `Joint` and kinematic movement with `slide`.
 
-Use `Animation.define` from `arcadekit/animation` for frame timing, transitions, weighted blends and tick markers.
+[`Animation.add`](https://arcadekit.dev/guides/animation/) from `arcadekit/animation` is a node that plays the clips of a sprite sheet or a glTF model, with fades and a signal for each marker. `Draw2D.AnimatedSprite` and `Draw3D.Model` draw its pose.
 
 Use `Timeline.define` and `Tween.to` from `arcadekit/timeline` to compose sequences and parallel tracks.
 

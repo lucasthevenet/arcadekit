@@ -1,4 +1,4 @@
-import type { Region } from "../animation/Animation.js"
+import type { Region } from "../animation/clips.js"
 import type { Grid } from "../level/Level.js"
 import type { Bounds2 } from "../math/Bounds2.js"
 import type { Vec2 } from "../math/Vec2.js"

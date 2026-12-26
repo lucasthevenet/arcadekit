@@ -212,33 +212,40 @@ A surface shows a picture at once, also one with a model that is still loading. 
 
 ## Animate a model
 
-A model from `Three.gltf` brings its animations as clips. Give `Draw3D.Model` the clips that make up the pose now, each with a time in seconds and a weight. This hiker walks and jumps:
+A model from `Three.gltf` brings its animations as clips. A [player](/guides/animation/#play-it-in-a-node) in the game says which of them play, and `Draw3D.Model` shows that pose. This hiker walks and jumps:
 
 ```ts
 import { Input, Player } from "arcadekit"
-import { Scalar } from "arcadekit/math"
+import { Animation } from "arcadekit/animation"
 
 const Trail = Input.actions("Hike", {
   Walk: Input.axis([Input.keys("KeyA", "KeyD")]),
   Jump: Input.button([Input.key("Space")])
 })
 const you = Player.Id.make("0")
-/** Meters the feet cover in one second of the clip, and the ticks a jump takes. */
-const pace = 1.4, airborne = 42
+/** Meters the feet cover in one second of the walk. */
+const pace = 1.4
+/** How long the clips are in the model, in ticks. */
+const Hike = Animation.model({
+  initial: "Walk",
+  clips: { Walk: { ticks: 60, blend: 6 }, Jump: { ticks: 42, blend: 6, next: "Walk" } }
+})
 
 class Hiker extends Node.Service<Hiker>()("Hiker", {
   make: Effect.gen(function*() {
     const distance = yield* Node.state(0)
-    /** Ticks since the jump, or 0 on the ground. */
-    const air = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Trail.Jump, you), () => air.update(ticks => Math.max(1, ticks)))
+    const walk = yield* Node.state(0)
+    const legs = yield* Animation.add("Legs", Hike, {
+      speed: clip => clip === "Walk" ? Effect.map(walk.get, Math.abs) : 1
+    })
+    yield* Node.connect(Node.pressed(Trail.Jump, you), () => legs.play("Jump"))
     yield* Node.process(Effect.gen(function*() {
       const { Walk } = yield* Node.input(Trail, you)
       const step = Walk * pace * (yield* Node.delta)
+      yield* walk.set(Walk)
       yield* distance.update(x => x + step)
-      yield* air.update(ticks => ticks === 0 || ticks >= airborne ? 0 : ticks + 1)
     }))
-    return { distance: distance.get, air: air.get }
+    return { distance: distance.get, legs: legs.pose, walk: walk.get }
   })
 }) {}
 export const HikerGame = Node.simulation(Hiker, { input: [Trail] })
@@ -246,27 +253,23 @@ export const HikerGame = Node.simulation(Hiker, { input: [Trail] })
 export class HikerView extends Node.Service<HikerView>()("HikerView", {
   make: Effect.fn(function*(hiker: Node.Observed<typeof Hiker>) {
     const model = yield* Node.load(Three.gltf("/hiker.glb"))
-    const distance = Node.between(hiker.distance)
     yield* Draw3D.Camera.add("Eye")
     yield* Draw3D.Model.add("Hiker", {
-      model, position: Effect.map(distance, x => [x, -1, -5]),
-      clips: Effect.gen(function*() {
-        const jumped = yield* Node.between(hiker.air, (from, to, t) => to === 0 ? 0 : Scalar.lerp(from, to, t))
-        // Six ticks from the walk into the jump, and six ticks back.
-        const jump = Scalar.clamp(Math.min(jumped, airborne - jumped) / 6, 0, 1)
-        return [
-          { name: "Walk", time: (yield* distance) / pace, weight: 1 - jump },
-          { name: "Jump", time: jumped / 60, weight: jump, loop: false }
-        ]
-      })
+      model, position: Effect.map(Node.between(hiker.distance), x => [x, -1, -5]),
+      rotation: Effect.map(hiker.walk, walk => [0, walk * Math.PI / 2, 0]),
+      clips: Node.between(hiker.legs, Animation.mix)
     })
   })
 }) {}
 ```
 
-- **The game keeps the time.** Nothing plays on its own, so a pause, a replay and a rollback show the right pose without extra code. A time that follows the distance keeps the feet of a walk from sliding. One that counts ticks suits a jump, and `Node.between` makes it smooth.
+- **The game keeps the time.** Nothing plays on its own, so a pause, a replay and a rollback show the right pose without extra code. The speed of the walk is that of the hiker, so the feet do not slide.
+- **`ticks`** is the `duration` of the clip in the model times the ticks in a second. It need not be a whole number.
+
+`clips` is a list, so you can also make it yourself, each with a time in seconds and a weight. Do that for a clip that plays backwards, or to mix a walk and a run by the speed:
+
 - A clip starts over at its end. `loop: false` holds the last pose.
-- `weight` is 1 by default. It counts for each thing a clip moves, such as the rotation of one bone. Clips that move the same thing are scaled down when they add up to more than 1. Below 1 the rest comes from the model's own pose. To fade from one jump into the next, list the clip twice with two times.
+- `weight` is 1 by default. It counts for each thing a clip moves, such as the rotation of one bone. Clips that move the same thing are scaled down when they add up to more than 1. Below 1 the rest comes from the model's own pose. To fade from one jump into the next, list the clip twice with two times, as a player does.
 - To blend a walk into a run, show both at the same point of their stride, or the feet slide. Count the strides in the node and give each clip that count times its `duration`.
 - What `Node.load` gives has the `name` and the `duration` of every clip in its `animations`. A name the model lacks stops the game with an error that lists the names it has.
 - Clips can move morph targets too. A weight in `morphs` wins over them.

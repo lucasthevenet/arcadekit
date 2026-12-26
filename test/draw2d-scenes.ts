@@ -1,6 +1,7 @@
 /** What every renderer of `Draw2D` has to draw as a canvas does, and how to compare them. */
 import { Effect, Layer } from "effect"
 import { Node, Node2D } from "arcadekit"
+import { Animation } from "arcadekit/animation"
 import { Browser, Canvas, Draw2D, Renderer } from "arcadekit/browser"
 import { UI } from "arcadekit/ui"
 import { presentUntil, services, stage } from "./surfaces.ts"
@@ -208,6 +209,23 @@ export const scenes = {
     yield* Draw2D.Image.add("Backwards", { x: 110, y: 150, width: -48, height: -40, image })
     yield* Draw2D.Rect.add("Light", { x: 135, y: 10, width: 60, height: 120, fill: "white" })
     yield* Draw2D.Image.add("Clear", { x: 140, y: 20, width: 50, height: 100, image: spot() })
+  }),
+  "cells of an animation, also while one fades into another": Effect.gen(function*() {
+    const image = tiles()
+    const Lamp = Animation.sprites({
+      sheet: Animation.sheet({ width: 8, height: 8, columns: 2, rows: 2 }), initial: "Off",
+      clips: { Off: { frames: [0, 1], ticks: 2 }, On: { frames: [2], blend: 4 }, Out: { frames: [3], blend: 2 } }
+    })
+    const on = (state: typeof Lamp.initial) => Lamp.step(state).state
+    const fading = on(on(on(Lamp.play(on(on(Lamp.initial)), "On"))))
+    yield* Draw2D.Rect.add("Wall", { x: 0, y: 80, width: 200, height: 40, fill: "#406080" })
+    for (const [i, state] of [Lamp.initial, on(on(Lamp.initial)), fading, on(Lamp.play(fading, "Out"))].entries()) {
+      const at = { image, pose: Lamp.pose(state), x: 10 + 46 * i, width: 40, height: 40 }
+      yield* Draw2D.AnimatedSprite.add(`Whole${i}`, { ...at, y: 10 })
+      yield* Draw2D.AnimatedSprite.add(`Faint${i}`, { ...at, y: 80, opacity: 0.5 })
+    }
+    yield* Draw2D.AnimatedSprite.add("Hidden", { image, pose: Lamp.pose(fading), x: 0, y: 0, width: 200, height: 160, visible: false })
+    yield* Draw2D.AnimatedSprite.add("Loading", { image: undefined, pose: Lamp.pose(fading), x: 0, y: 0, width: 200, height: 160 })
   }),
   "a turned node under a camera, and a layer that the camera leaves alone": Effect.gen(function*() {
     class Ship extends Node.Service<Ship>()("Ship", {

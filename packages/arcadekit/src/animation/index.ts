@@ -1,2 +1,2 @@
-/** Define frame sequences, sprite sheets and the state needed to play a clip over time. */
+/** Define clips of sprites and models, and play them in a node. */
 export * as Animation from "./Animation.js"

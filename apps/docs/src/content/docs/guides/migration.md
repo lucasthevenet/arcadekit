@@ -9,7 +9,7 @@ Saves, recordings and network packets from earlier versions are refused, so fini
 
 The "before" columns hold names from `1.0.0-alpha.2` and from the snapshots of the main branch that came after it. Skip the rows you never used.
 
-The math, spatial, navigation, camera, animation, timeline, particle, inventory, dialogue, quest, progression and turn modules keep their data and functions. Only the place where you keep such a value changed, from the model of a scene to the state of a node.
+The math, spatial, navigation, camera, timeline, particle, inventory, dialogue, quest, progression and turn modules keep their data and functions. Only the place where you keep such a value changed, from the model of a scene to the state of a node. The animation module changed too, and has [a node that plays clips](#animation).
 
 ## From scenes to nodes
 
@@ -242,6 +242,26 @@ const CourtView = Canvas.node(Court, { size: [320, 180] }, h =>
 | `Story.simulate(RaceGame)` and `story.paint(RaceView)` | `Story.run(picture)` and `story.paint(picture)`, with the layer |
 
 The canvas is now inside a `<span data-arcadekit-surface>`, so CSS that gave `canvas` a size or a border belongs to `[data-arcadekit-surface]`.
+
+### Animation
+
+A node plays the clips now, so the state, the step and the signals for markers need no code of yours. [Clips and animation](/guides/animation/) shows how. `Animation.sheet` is the same.
+
+| Before | After |
+| --- | --- |
+| `Animation.define({ name, sheet, initial, clips })` | `Animation.sprites({ sheet, initial, clips })`. The sheet is required, and there is no `name`. |
+| `clips` with `on: { Jump: { to: "Fly", blend: 3 } }` and `Bird.send(state, "Jump")` | `body.play("Fly")` in the handler, with `blend: 3` on `Fly`. Ask `body.clip` first where only some clips let it. |
+| `next: { to: "Idle", blend: 2 }` | `next: "Idle"`, with `blend: 2` on `Idle`. A blend belongs to the clip that comes in. |
+| `markers: [{ tick: 6, name: "Peak" }]` | `markers: { Peak: 6 }`, or `{ Step: [15, 45] }` |
+| The state in `Node.state`, `Bird.step` in `Node.process` and a signal for each marker | `const body = yield* Animation.add("Body", Bird)`, `body.markers.Peak` and `body.ended` |
+| `Bird.sample(state, alpha)` and an `h.sprite` for each layer | `Draw2D.AnimatedSprite` with `pose: body.pose` |
+| `Bird.initial()`, `state.clip` | `Bird.initial`, `state[0].clip` |
+| `Bird.sample(state)`, layers with `clip` | `Bird.pose(state)`, layers with `name`, the newest first |
+| `completed` of a step | `ended`. The last tick of a clip that starts over is a marker. |
+| `Bird.finished(state)` | The signal `body.ended` |
+| `Bird.signal`, `Bird.marker` | `Bird.clip`, `Bird.marker` |
+
+The clip that fades out moves on, where it stood still before.
 
 ## Sessions and tests
 
