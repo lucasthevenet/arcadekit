@@ -36,9 +36,9 @@ export interface Info {
  * }) {}
  *
  * export class Race extends Node.Service<Race>()("Race", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const boats = yield* Node.group("Boats", Boat)
- *     yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
+ *     yield* Node.connect(Node.joined, Effect.fn(function*(player) {
  *       const slot = (yield* Player.all).find(({ id }) => id === player)!.slot
  *       yield* boats.spawn({ player, slot })
  *     }))
