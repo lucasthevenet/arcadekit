@@ -53,9 +53,13 @@ const crates = Gpu.thing({
     let light = .15 + facing * ${world.sun.lit}(${at}, ${normal});
     return ${each.color} * (light + 6. * ${each.heat});`
 })
+const floor = Gpu.thing({
+  shape: Gpu.box([24, 1, 18]),
+  color: ({ at, normal }) => Gpu.wgsl`vec3f(.3) * (.15 + ${world.sun.lit}(${at}, ${normal}))`
+})
 const picture = Gpu.picture({
   given: world,
-  sees: { camera: [crates], sun: [crates] },
+  sees: { camera: [floor, crates], sun: [floor, crates] },
   show: Gpu.glow(world.camera)
 })
 
