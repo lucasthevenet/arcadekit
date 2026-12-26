@@ -83,7 +83,8 @@ function contents<N, P>(stage: Stage<N, P>, root: Live, at: Seen): readonly N[] 
       stands = pose
     }
     if (node.place?.space === space) {
-      const placed = node.cells[node.place.cell] as P
+      const placed = node.place.own() as P | undefined
+      if (placed === undefined) return
       moved = moved ? space.compose(moved, placed) : placed
     }
     let picture = around, here = moved ? space.compose(above, moved) : above, inner: N[] = moved ? [] : into
@@ -183,7 +184,7 @@ export function nodes<I, S extends Drawer<any, any>>(service: Context.Service<I,
       Effect.flatMap(service, renderer => renderer.open(canvas, size, fade, host)) as ReturnType<Adapter<object, unknown, Unavailable>["open"]>
   }
   const surface = painter(adapter, (live, at) =>
-    contents(Context.get(live.tree.services as Context.Context<I>, service).stage, live, at))
+    contents(Context.get(live.services as Context.Context<I>, service).stage, live, at))
   const draw = drawing(service)
   return {
     draw,

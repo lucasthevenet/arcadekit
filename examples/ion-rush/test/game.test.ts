@@ -7,6 +7,7 @@ import { IonRush, Menu } from "../src/game/game.ts"
 import { Platform } from "../src/game/platform.ts"
 import { Pilot } from "../src/race/controls.ts"
 import { Race } from "../src/race/craft.ts"
+import { graphics } from "./art.ts"
 
 // Keep the real page and physical bindings. Only the display and the platform
 // are replaced, so the test needs neither WebGL nor storage.
@@ -22,7 +23,8 @@ function open(audio: string[]) {
           audio.push(action)
         }),
       sound: () => Effect.void
-    })
+    }),
+    Effect.provide(graphics)
   )
 }
 type Open = Effect.Success<ReturnType<typeof open>>

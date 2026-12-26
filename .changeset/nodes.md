@@ -10,7 +10,7 @@ Build a game as a tree of nodes. Nodes replace scenes, and every game needs edit
 
 Saves, recordings and packets from earlier versions are refused. Checkpoints use format 6, recordings use format 11 and peers speak wire version 11. Upgrade all peers together.
 
-**Nodes.** Each thing in a game owns its behavior. A node is an Effect service with its own state, children, signals and timers, and a scene is a node that adds other nodes. `yield* Match` in a car finds the match the car is in, and a game in which something is missing does not compile. [The guide](https://arcadekit.dev/guides/nodes/) builds a small game.
+**Nodes.** Each thing in a game owns its behavior. A node is an Effect service with its own state, children, signals and timers, and a scene is a node that adds other nodes. `yield* Match` in a car finds the match the car is in, and a game in which something is missing does not compile. `Effect.provideService` around a node gives a service to everything below it. [The guide](https://arcadekit.dev/guides/nodes/) builds a small game.
 
 ```ts
 class Car extends Node.Service<Car>()("Car", {
@@ -35,7 +35,7 @@ A node that joins during a tick processes from the next tick on, whatever spawne
 
 **Views.** `Browser.node`, `Canvas.node`, `Pixi.node`, `Three.node` and `Vgpu.node` say how one class of nodes looks. `h.nodes` draws the nodes below, and `h.session` shows a game. Run the page with `Browser.run`, or a single game with `Browser.game`. A page reads what an online match has confirmed, so a score is never taken back, and `match.predicted` reads what the player sees. A renderer of your own can say how it places nodes with `nodes` in `Renderer.define`.
 
-**Views as nodes, an early version for the canvas, PixiJS, vgpu and Three.js.** `Node.follow(Tank, TankView)` gives each tank a node of the page that comes and goes with it and keeps its own state through a rollback. It sees the tank as `Node.Observed<typeof Tank>`, hears each signal once, moves with the display through `Node.frame`, and plays its `Node.ending` when the tank is gone. `Node.between` gives a value of the game on its way between two ticks, and `Node.load` an asset for as long as the node lives.
+**Views as nodes, an early version for the canvas, PixiJS, vgpu and Three.js.** `Node.follow(Tank, TankView)` gives each tank a node of the page that comes and goes with it and keeps its own state through a rollback. It sees the tank as `Node.Observed<typeof Tank>`, hears each signal once, moves with the display through `Node.frame`, and plays its `Node.ending` when the tank is gone. `Node.between` gives a value of the game on its way between two ticks, and `Node.load` an asset for as long as the node lives. `Node2D.bind` and `Node3D.bind` put a view where its data says, for a game that has no places of its own.
 
 `Draw2D` has shapes and a camera to add, which `Canvas.layer` draws, or `Pixi.layer` from `@arcadekit/pixi` and `Vgpu.layer` from `@arcadekit/vgpu` with the same look. `Draw3D` from `@arcadekit/three` has shapes, meshes, models, lights and a camera, which `Three.layer` draws. Both have a `surface` that shows them and a `layer` for a HUD. `Canvas.paint`, `Pixi.paint`, `Vgpu.paint` and `Three.paint` are for drawing by hand. `Canvas.node`, `Pixi.node`, `Vgpu.node` and `Three.node` work beside them. `Renderer.nodes` makes such shapes for a renderer of your own.
 

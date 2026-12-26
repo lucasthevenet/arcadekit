@@ -1,6 +1,6 @@
 /** What the types of nodes that follow a game refuse. Checking the types is the test, as in `nodes.contract.ts`. */
-import { Effect, Layer, type Option } from "effect"
-import { Node, Session } from "arcadekit"
+import { Context, Effect, Layer, type Option } from "effect"
+import { Node, Node2D, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { MatchScene, Tank, Turret } from "./fixtures/tanks/tanks.ts"
@@ -92,3 +92,31 @@ class Mixed extends Node.Service<Mixed>()("Mixed", {
 }) {}
 // @ts-expect-error a game has no display frames
 export const mixed = Session.run(Session.local(Node.simulation(Mixed))).pipe(Effect.runPromise)
+
+/** A view that needs something of the page around it says so, and what is above it provides that. */
+class Ink extends Context.Service<Ink, { readonly fill: string }>()("Ink") {}
+class InkView extends Node.Service<InkView>()("InkView", {
+  make: Effect.fnUntraced(function*(box: Node.Observed<typeof Box>) {
+    const { fill } = yield* Ink
+    yield* Node2D.bind(Effect.map(box.open.get, open => open ? { x: 1, y: 2 } : undefined))
+    // @ts-expect-error a place in the plane has two coordinates
+    yield* Node2D.bind(Effect.succeed({ x: 1 }))
+    yield* Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 1, fill })
+  })
+}) {}
+class Dry extends Node.Service<Dry>()("Dry", {
+  make: Effect.fnUntraced(function*() {
+    yield* Node.follow(Box, InkView, { in: yield* Session.add("Match", Session.local(Game)) })
+  })
+}) {}
+class Inked extends Node.Service<Inked>()("Inked", {
+  make: () => Effect.provideService(Dry.add("Dry"), Ink, { fill: "red" })
+}) {}
+export const inked = [
+  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw2D.surface(Inked, { size: "fill" })), Canvas.layer))),
+  // @ts-expect-error nobody says which ink
+  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw2D.surface(Dry, { size: "fill" })), Canvas.layer)))
+]
+class Bound extends Node.Service<Bound>()("Bound", { make: () => Node2D.bind(Effect.succeed({ x: 0, y: 0 })) }) {}
+// @ts-expect-error a game keeps where a node is as state, with `place`
+export const bound = Session.run(Session.local(Node.simulation(Bound))).pipe(Effect.runPromise)

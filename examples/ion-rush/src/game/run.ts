@@ -2,6 +2,7 @@ import { Node, Session } from "arcadekit"
 import { Effect } from "effect"
 import { Boosted, Countdown, Finished, Impact } from "../race/craft.ts"
 import { RaceGame } from "../race/race.ts"
+import { World } from "../world/world.ts"
 import { Platform } from "./platform.ts"
 
 // One attempt at the race, from the grid to the results. A restart is a new one.
@@ -12,6 +13,7 @@ export class Run extends Node.Service<Run>()("Run", {
     const race = yield* Session.add("Race", Session.local(RaceGame), {
       frozen: Effect.map(phase.get, now => now !== "race")
     })
+    yield* World.add("World", { race })
     const finished = yield* Node.signal<number>()
     const cue = (name: "rush" | "signal" | "impact", rate?: number) =>
       Node.fork(Platform.use(platform => platform.sound(name, rate)))

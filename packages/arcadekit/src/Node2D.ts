@@ -15,10 +15,11 @@
  * }) {}
  * ```
  */
-import type * as Effect from "effect/Effect"
+import * as Effect from "effect/Effect"
 import type { State } from "./internal/node/cell.js"
 import { placed } from "./internal/node/place.js"
 import type { Current, Making, Space } from "./internal/node/tree.js"
+import type { Deferred, OnPage } from "./Node.js"
 import * as Scalar from "./math/Scalar.js"
 
 /** A position and a rotation in radians. */
@@ -80,6 +81,36 @@ const own = placed(space)
  * @since 1.0.0-alpha.3
  */
 export const place = (at: At): Effect.Effect<State<Pose>, never, Making> => own.place({ x: at.x, y: at.y, angle: at.angle ?? 0 })
+
+/**
+ * Put this node of a page where `pose` says. It is asked before each displayed frame, so it can follow what the game shows,
+ * with `Node.between`, or what moves with `Node.frame`. While it says nothing, the node and those below it are not drawn.
+ * What `Canvas.node` draws goes straight from its place at one tick to that at the next.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node2D } from "arcadekit"
+ *
+ * class Clock extends Node.Service<Clock>()("Clock", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const seconds = yield* Node.state(0)
+ *     yield* Node.process(seconds.update(n => n + 1 / 60))
+ *     return { seconds: seconds.get }
+ *   })
+ * }) {}
+ *
+ * export class Hand extends Node.Service<Hand>()("Hand", {
+ *   make: (clock: Node.Observed<typeof Clock>) =>
+ *     Node2D.bind(Effect.map(Node.between(clock.seconds), seconds => ({ x: 100, y: 100, angle: seconds * Math.PI / 30 })))
+ * }) {}
+ * ```
+ *
+ * @category Places
+ * @since 1.0.0-alpha.3
+ */
+export const bind = <R>(pose: Effect.Effect<At | undefined, never, R>): Effect.Effect<void, never, Making | OnPage | Deferred<R>> =>
+  own.bind(Effect.map(pose, at => at && { x: at.x, y: at.y, angle: at.angle ?? 0 }))
 
 /**
  * Where this node is in the game, with everything that carries it.

@@ -137,6 +137,8 @@ The contract is what the nodes below see. `cars` is not in it, so only the view 
 
 A game that lacks something does not compile. Put a `Turret` in a tree without a `Match` and the error says that `Match` is not in scope.
 
+A node can also provide a service that is not a node. `Effect.provideService(Car.add("Car", props), Surface, ice)` gives it to that car and everything below it. Around `Node.group` it is there for every member, also for one that joins later.
+
 ## Add and remove nodes while the game runs
 
 `Node.group` is a child that holds nodes which come and go. `Node.joined` and `Node.left` say who plays, and everybody who is there at the start joins on the first tick.

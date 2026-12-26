@@ -2,10 +2,11 @@
  * Nodes that are somewhere in space. A node is placed relative to the one above it, so a wheel goes where its car goes. A
  * body from `arcadekit/physics/3d` has a place of its own.
  */
-import type * as Effect from "effect/Effect"
+import * as Effect from "effect/Effect"
 import type { State } from "./internal/node/cell.js"
 import { placed } from "./internal/node/place.js"
 import type { Current, Making, Space } from "./internal/node/tree.js"
+import type { Deferred, OnPage } from "./Node.js"
 import * as Quat from "./math/Quat.js"
 import * as Vec3 from "./math/Vec3.js"
 
@@ -70,6 +71,37 @@ const own = placed(space)
  */
 export const place = (at: At): Effect.Effect<State<Pose>, never, Making> =>
   own.place({ x: at.x, y: at.y, z: at.z, rotation: at.rotation ?? Quat.identity })
+
+/**
+ * Put this node of a page where `pose` says. It is asked before each displayed frame, so it can follow what the game shows,
+ * with `Node.between`, or what moves with `Node.frame`. While it says nothing, the node and those below it are not drawn.
+ * What `Three.node` draws goes straight from its place at one tick to that at the next.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node3D } from "arcadekit"
+ *
+ * class Train extends Node.Service<Train>()("Train", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const distance = yield* Node.state(0)
+ *     yield* Node.process(distance.update(n => n + 0.1))
+ *     return { distance: distance.get }
+ *   })
+ * }) {}
+ *
+ * // It rides up a hill, and the tunnel hides it from 100 on.
+ * export class TrainView extends Node.Service<TrainView>()("TrainView", {
+ *   make: (train: Node.Observed<typeof Train>) =>
+ *     Node3D.bind(Effect.map(Node.between(train.distance), z => z < 100 ? { x: 0, y: 4 * Math.sin(z / 30), z } : undefined))
+ * }) {}
+ * ```
+ *
+ * @category Places
+ * @since 1.0.0-alpha.3
+ */
+export const bind = <R>(pose: Effect.Effect<At | undefined, never, R>): Effect.Effect<void, never, Making | OnPage | Deferred<R>> =>
+  own.bind(Effect.map(pose, at => at && { x: at.x, y: at.y, z: at.z, rotation: at.rotation ?? Quat.identity }))
 
 /**
  * Where this node is in the game, with everything that carries it.

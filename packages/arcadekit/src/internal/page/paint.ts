@@ -263,6 +263,9 @@ function drawn<H, N, P>(
 ): readonly N[] {
   const { frame, at, size, assets } = on, shown = frame.sources.get(spot.source), found = find(shown?.now.game, spot.node)
   if (!shown || !found) return []
+  // Only a page has nodes that can be nowhere.
+  const space = found.tree.page && adapter.nodes?.space
+  if (space && posesOf(shown.now.game!, space).get(spot.node)?.nowhere) return []
   if (contents) {
     on.behind ??= nameOf(spot)
     return found.tree.read(found.live, () => contents(found.live, { alpha: on.at.alpha, size: on.size }))

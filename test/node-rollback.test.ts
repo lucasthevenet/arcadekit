@@ -209,6 +209,58 @@ describe("what a group does for each member", () => {
   })
 })
 
+describe("a service that a node provides", () => {
+  class Ground extends Context.Service<Ground, { readonly grip: number }>()("Ground") {}
+  class Wheel extends Node.Service<Wheel>()("Wheel", {
+    make: Effect.fnUntraced(function*() {
+      const { grip } = yield* Ground, turns = yield* Node.state(0)
+      yield* Node.process(turns.update(n => n + grip))
+      return { turns: turns.get }
+    })
+  }) {}
+  class Kart extends Node.Service<Kart>()("Kart", {
+    make: Effect.fnUntraced(function*() {
+      const honked = yield* Node.signal<number>(), wheel = yield* Wheel.add("Wheel")
+      // A handler finds it too.
+      yield* Node.after("2 millis", Effect.flatMap(Ground, ({ grip }) => honked.emit(grip)))
+      return { honked, turns: wheel.turns }
+    })
+  }) {}
+  class Track extends Node.Service<Track>()("Track", {
+    make: Effect.fnUntraced(function*() {
+      const karts = yield* Node.group("Karts", Kart, kart => Effect.gen(function*() {
+        const { grip } = yield* Ground
+        yield* Node.connect(kart.honked, by => heard.update(n => n + 100 * by + grip))
+      }))
+      const heard = yield* Node.state(0)
+      yield* Node.connect(Node.pressed(Pad.Add), () => karts.spawn())
+      yield* Node.connect(Node.pressed(Pad.End), () => karts.free())
+      return { heard: heard.get, turns: Effect.flatMap(karts.all, all => Effect.forEach(all, kart => kart.turns)) }
+    })
+  }) {}
+  class Park extends Node.Service<Park>()("Park", {
+    make: Effect.fnUntraced(function*() {
+      const ice = yield* Effect.provideService(Track.add("Ice"), Ground, { grip: 1 })
+      return { ice, road: yield* Track.add("Road") }
+    })
+  }) {}
+  const game = Node.simulation(Park, { input: [Pad] })
+  const make = () => open(game, Context.make(Ground, { grip: 10 }))
+
+  it("is that of the nodes below, also of those that join later, and of no other node", () => {
+    const program = make(), state = run(program, program.start(["0"], 1), press("Add"), quiet, press("Add"), quiet, quiet)
+    const read = <A>(what: (park: Effect.Success<ReturnType<typeof Park.make>>) => Effect.Effect<A>) => state.game.read(what as never) as A
+    expect(read(park => park.ice.turns)).toEqual([4, 2])
+    expect(read(park => park.road.turns)).toEqual([40, 20])
+    expect(read(park => park.ice.heard)).toBe(202)
+    expect(read(park => park.road.heard)).toBe(2020)
+  })
+
+  it("is there again when a rollback or a checkpoint makes the nodes again", () => {
+    everywhere(make, [press("Add"), quiet, press("Add"), quiet, press("End"), press("Add"), quiet, quiet])
+  })
+})
+
 describe("a child that ended", () => {
   it("still offers what it was, and the same after a checkpoint", () => {
     class Inner extends Node.Service<Inner>()("Inner", {

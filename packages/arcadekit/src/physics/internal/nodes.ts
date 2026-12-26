@@ -171,7 +171,7 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
         rows.forEach(({ pose, velocity }, i) => {
           const node = nodes[i]!, part = partOf(node)!
           if (!part.velocity) return
-          put(node, node.place!.cell, posed(pose))
+          put(node, node.place!.cell!, posed(pose))
           put(node, part.velocity.at, velocity)
           put(node, part.impulse!.at, still)
         })

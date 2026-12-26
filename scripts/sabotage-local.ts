@@ -22,6 +22,8 @@ const station = "takes a click in the match as one of the station that plays its
 const window = "keeps only the retained window of confirmed input"
 const renumbered = "knows a node that a correction gave another number"
 const layered = "draws a layer over the rest, where the camera does not move it"
+const nowhere = "is not drawn while it is nowhere, with all that is below it"
+const placedOnce = "has one place, and is part of a page"
 const surface = "a surface pointer reads the canvas under it and ignores the page around it"
 
 const rules: readonly Sabotage[] = [
@@ -190,7 +192,7 @@ const rules: readonly Sabotage[] = [
 
   // What is drawn
   { rule: "a node is drawn without what carries it", breaks: "draws every node that has a view, in tree order", file: poses,
-    edits: [["space.compose(carried, cells[place.cell] as P)", "space.compose(space.identity, cells[place.cell] as P)"]] },
+    edits: [["space.compose(carried.pose, own)", "space.compose(space.identity, own)"]] },
   { rule: "a node is drawn where the tick left it", breaks: "draws every node that has a view, in tree order", file: paint,
     edits: [["how.space.lerp(then.pose, here.pose, alpha)", "how.space.lerp(then.pose, here.pose, alpha && 1)"]] },
   { rule: "a view drawn inside another reads no surface", breaks: "a view drawn inside another reads the size of that surface",
@@ -236,6 +238,19 @@ const rules: readonly Sabotage[] = [
   { rule: "a number of the game jumps from tick to tick",
     breaks: "moves everything with the display between two ticks, also a number of the game", file: scene,
     edits: [["  tree.alpha = at.alpha\n", ""]] },
+  { rule: "a node that is nowhere is drawn where its carrier is", breaks: nowhere, file: scene,
+    edits: [["if (placed === undefined) return\n      moved = moved ? space.compose(moved, placed) : placed",
+      "if (placed !== undefined) moved = moved ? space.compose(moved, placed) : placed"]] },
+  { rule: "a view of a node that is nowhere is drawn", breaks: "is drawn, or not, in a view of the canvas too", file: paint,
+    edits: [["?.nowhere) return []", "?.nowhere && size[0] < 0) return []"]] },
+  { rule: "what a node that is nowhere carries is drawn", breaks: "is drawn, or not, in a view of the canvas too", file: poses,
+    edits: [["nowhere: carried.nowhere || own === undefined", "nowhere: own === undefined"]] },
+  { rule: "a node of a game is where an effect says", breaks: placedOnce, file: "internal/node/place.ts",
+    edits: [["    pageOf(node)\n    open(node)\n", "    if (node.tree.page) pageOf(node)\n    open(node)\n"]] },
+  { rule: "a node has two places", breaks: placedOnce, file: "internal/node/place.ts",
+    edits: [["    pageOf(node)\n    open(node)\n", "    pageOf(node)\n"]] },
+  { rule: "a node that follows is not given what the page provides", breaks: nowhere, file: "internal/node/tree.ts",
+    edits: [["parent.join ? Effect.succeed(parent.services)", "parent.join ? Effect.succeed(this.services)"]] },
   { rule: "a node keeps what it loaded after its end",
     breaks: "gives back what a node loaded when the node ends", file: "Node.ts",
     edits: [["fork(node, Effect.flatMap(Effect.exit(acquire(ref))", "fork(node.tree.root, Effect.flatMap(Effect.exit(acquire(ref))"]] },
@@ -274,7 +289,7 @@ const rules: readonly Sabotage[] = [
 const suites = [
   "test/harbor-page.test.ts", "test/page-nodes.test.ts", "test/page-confirmed.test.ts", "test/page-steering.test.ts",
   "test/page-feeds.test.ts", "test/page-paint.test.ts", "test/page-pause.test.ts", "test/node-drawing.test.ts",
-  "test/node-follow.test.ts", "test/node-follow3d.test.ts",
+  "test/node-follow.test.ts", "test/node-follow3d.test.ts", "test/node-bind.test.ts",
   "test/session-joining.test.ts", "test/session-link.test.ts", "test/session-memory.test.ts", "test/session-online.test.ts",
   "test/session-policy.test.ts", "test/session-replica.test.ts", "test/session-save.test.ts", "test/timers.test.ts",
   "test/actions.test.ts"

@@ -7,6 +7,7 @@
 import { sabotage, type Sabotage } from "./sabotage.ts"
 
 const tree = "internal/node/tree.ts"
+const provided = "is that of the nodes below, also of those that join later, and of no other node"
 const routing = "internal/node/routing.ts"
 const cell = "internal/node/cell.ts"
 const program = "internal/kernel/program.ts"
@@ -328,7 +329,17 @@ const rules: readonly Sabotage[] = [
     edits: [["  ...jsonOf(data.schema)", "  ...jsonOf(data.schema),\n  encode: Schema.encodeUnknownSync(data.schema, strict)"]] },
   { rule: "a world reads the form of a bigint as the text it is", breaks: "saves what JSON cannot hold as it is",
     file: "ecs/internal/storage.ts",
-    edits: [["  ...jsonOf(data.schema)", "  ...jsonOf(data.schema),\n  decode: Schema.decodeUnknownSync(data.schema, strict)"]] }
+    edits: [["  ...jsonOf(data.schema)", "  ...jsonOf(data.schema),\n  decode: Schema.decodeUnknownSync(data.schema, strict)"]] },
+
+  // What a node provides to those below it
+  { rule: "a child is not given what the node above provides", breaks: provided, file: tree,
+    edits: [["Effect.succeed(parent.services) : Effect.context<never>()", "Effect.succeed(parent.services) : Effect.succeed(this.services)"]] },
+  { rule: "a member is not given what its group was given", breaks: provided, file: tree,
+    edits: [["parent.join ? Effect.succeed(parent.services)", "parent.join ? Effect.succeed(this.services)"]] },
+  { rule: "a handler finds what the program provides instead", breaks: provided, file: tree,
+    edits: [["    givenTo(node),\n", "    node.tree.services as Context.Context<any>,\n"]] },
+  { rule: "what a group does for a member finds what the program provides instead", breaks: provided, file: "Node.ts",
+    edits: [["givenTo(holder)", "givenTo(tree.root)"]] }
 ]
 
 sabotage({

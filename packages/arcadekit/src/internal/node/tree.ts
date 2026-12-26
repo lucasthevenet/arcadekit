@@ -139,7 +139,10 @@ export interface Space<P> {
 
 interface Place {
   readonly space: Space<any>
-  readonly cell: number
+  /** Where it is, relative to what carries it. Without an answer it is nowhere, and is not drawn. */
+  readonly own: () => any
+  /** The state that says so. A place that is worked out has none. */
+  readonly cell: number | undefined
   /** A body moves by itself, so what carries its node does not carry it. */
   readonly free: boolean
 }
@@ -190,7 +193,9 @@ export class Live {
   context: Context.Context<never> | undefined
   constructor(
     readonly tree: Tree, readonly kind: Kind, readonly name: string, readonly props: unknown,
-    readonly parent: Live | undefined, readonly id: number, readonly born: Born | undefined
+    readonly parent: Live | undefined, readonly id: number, readonly born: Born | undefined,
+    /** What was around it when it was added: the services of the program, and what a node above provides. */
+    readonly services: Context.Context<never>
   ) {}
 }
 
@@ -223,6 +228,9 @@ export class Making extends Context.Service<Making, Live>()("arcadekit/Node/Maki
 
 /** Present while handlers may be connected: in `make`, and for each member that joins a group. The handler ends with `owner`. */
 export class Wiring extends Context.Service<Wiring, { readonly owner: Live }>()("arcadekit/Node/Wiring") {}
+
+/** What a node was given, without what only the `make` had that added it. */
+export const givenTo = (node: Live) => Context.omit(Current, Making, Wiring)(node.services as Context.Context<any>)
 
 export const pathOf = (node: Live): string => node.parent ? `${pathOf(node.parent)}/${node.name}` : node.name
 
@@ -302,9 +310,9 @@ function blame(node: Live, cause: Cause.Cause<never>) {
 export function contextOf(node: Live): Context.Context<never> {
   if (node.context) return node.context
   if (!node.shape) throw new Error(`${pathOf(node)} is not ready yet`)
-  const above = node.parent ? contextOf(node.parent) : node.tree.services
   return node.context = Context.mergeAll(
-    above as Context.Context<any>,
+    ...node.parent ? [contextOf(node.parent) as Context.Context<any>] : [],
+    givenTo(node),
     Context.make(Context.Service<unknown, unknown>(node.kind.key), node.shape.of),
     Context.make(Current, node)
   ) as Context.Context<never>
@@ -477,7 +485,9 @@ export class Tree {
   // -------------------------------------------------------------------------------------------------------------------
 
   mount(kind: Kind, name: string, props: unknown, parent: Live | undefined): Run<Live> {
-    return Effect.suspend(() => {
+    // A member joins from a handler, or once more after a rollback. What it is given is what its group was.
+    const given = !parent ? Effect.succeed(this.services) : parent.join ? Effect.succeed(parent.services) : Effect.context<never>()
+    return Effect.flatMap(given, services => {
       if (this.reading) throw new TypeError("A view cannot add nodes")
       if (!this.busy) return Effect.sync(() => this.now(this.mount(kind, name, props, parent)))
       // Only a node that is saved with its props needs them to be data. A `make` may hand one child another one.
@@ -485,7 +495,7 @@ export class Tree {
       if (saved && !this.page && !kind.props) onlyData(kind, props)
       const node = new Live(
         this, kind, name, this.page || !saved ? props : freeze(props), parent, this.next++,
-        saved ? Object.freeze({ tick: this.tick, random: this.random }) : undefined
+        saved ? Object.freeze({ tick: this.tick, random: this.random }) : undefined, services
       )
       if (parent) {
         parent.children.push(node)
@@ -495,7 +505,7 @@ export class Tree {
       this.order = undefined
       this.making++
       const context = Context.mergeAll(
-        this.services as Context.Context<any>, Context.make(Current, node), Context.make(Making, node),
+        services as Context.Context<any>, Context.make(Current, node), Context.make(Making, node),
         Context.make(Wiring, { owner: node })
       )
       const made = Effect.provideContext(Effect.suspend(() => kind.make(node.props)), context)

@@ -87,6 +87,6 @@ function cellsOf(node: Live): readonly Cell[] {
 export const inspected = (tree: Tree): readonly Inspected[] => tree.nodes().map(node => ({
   id: node.id, path: placeOf(node), type: node.kind.key, props: node.props,
   state: worldOf(node) ? [] : cellsOf(node),
-  pose: node.place && node.cells[node.place.cell], world: worldOf(node)
+  pose: node.place?.own(), world: worldOf(node)
 }))
 

@@ -60,7 +60,7 @@ import { jsonOf } from "./internal/json.js"
 import { type Game, gameOf, type InScope } from "./internal/kernel/game.js"
 import { cellOf, type Heard, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
 import {
-  adopt, pageOf, Channel, Countdown, Current, type Kind, type Live, Making, reach, rest, type Tree,
+  adopt, pageOf, Channel, Countdown, Current, givenTo, type Kind, type Live, Making, reach, rest, type Tree,
   Wiring, within
 } from "./internal/node/tree.js"
 import { acquire, type Store } from "./assets/Asset.js"
@@ -440,7 +440,7 @@ export const group = <Self, Offered, Shape extends Offered, Props, R, R2 = never
       holder.join = props => Effect.tap(tree.mount(kindOf(type), "#", props, holder), member => {
         const wired = each?.(member.shape!.of as Shape, member.props as Props)
         return wired === undefined ? Effect.void : tree.connecting(member, Effect.provideContext(wired, Context.mergeAll(
-          tree.services as Context.Context<any>, Context.make(Current, parent), Context.make(Wiring, { owner: member })
+          givenTo(holder), Context.make(Current, parent), Context.make(Wiring, { owner: member })
         )))
       })
       const living = () => {
