@@ -11,7 +11,7 @@ export interface Placed {
   readonly scale: number
 }
 type Draw = Draw2D.Vocabulary<unknown>
-type Props<K extends keyof Draw> = Parameters<Draw[K]>[1]
+type Props<K extends keyof Draw> = Parameters<NonNullable<Draw[K]>>[1]
 /** A shape in the plane, in the logical units of the surface. */
 export type Flat =
   | { readonly _tag: "Circle"; readonly props: Props<"circle"> }

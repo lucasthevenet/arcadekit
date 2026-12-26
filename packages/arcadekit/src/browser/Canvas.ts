@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Camera2D from "../camera/Camera2D.js"
 import * as Viewport from "../camera/Viewport.js"
+import { drawsElements } from "../internal/canvas.js"
 import type { Making } from "../internal/node/tree.js"
 import type { Stage } from "../internal/page/drawing.js"
 import { painting } from "../internal/page/scene.js"
@@ -12,7 +13,7 @@ import * as Sprites from "./sprites.js"
 import * as Mat3 from "../math/Mat3.js"
 import * as Vec2 from "../math/Vec2.js"
 import * as Node2D from "../Node2D.js"
-import { Renderer2D } from "./Draw2D.js"
+import { type ElementShape, Renderer2D } from "./Draw2D.js"
 import * as Renderer from "./Renderer.js"
 import { crossfade } from "./crossfade.js"
 
@@ -69,6 +70,7 @@ export type Node =
   | (Rect & { readonly _tag: "Rect"; readonly key: string })
   | (Image & { readonly _tag: "Image"; readonly key: string })
   | (Text & { readonly _tag: "Text"; readonly key: string })
+  | (ElementShape & { readonly _tag: "Element"; readonly key: string })
 
 export interface Draw {
   /** Paint directly at this position in the display list. Canvas state is scoped to the callback. */
@@ -177,7 +179,8 @@ export function configure(options: Renderer.Resolution = {}) {
         draw: {
           ...draw, fade: (key, opacity, shape) => draw.group(key, { opacity }, shape as Node),
           clip: (key, clip, shapes) => draw.group(key, { clip }, ...shapes as readonly Node[]),
-          quads: (key, props) => draw.paint(key, ctx => quads(ctx, props))
+          quads: (key, props) => draw.paint(key, ctx => quads(ctx, props)),
+          ...drawsElements() && { element: (key: string, props: ElementShape): Node => ({ ...props, key, _tag: "Element" }) }
         },
         stage
       }),
@@ -250,6 +253,19 @@ function rounded(ctx: CanvasRenderingContext2D, { x, y, width, height, radius = 
 }
 
 /** Paint a sibling list without clearing the surface. */
+/** Its place for a pointer is not said here, because the page knows better what covers it. */
+function element(ctx: CanvasRenderingContext2D, { element, x, y, width, height }: ElementShape) {
+  try {
+    (ctx as unknown as Drawing).drawElementImage(element, x, y, width, height, { preserveElementGeometry: true })
+  } catch (cause) {
+    // The browser has not shown it yet.
+    if (!(cause instanceof DOMException && cause.name === "InvalidStateError")) throw cause
+  }
+}
+interface Drawing {
+  readonly drawElementImage: (element: Element, x: number, y: number, width: number, height: number, options: { readonly preserveElementGeometry: boolean }) => void
+}
+
 export function drawNodes(ctx: CanvasRenderingContext2D, nodes: readonly Node[]) {
   const keys = new Set<string>()
   for (const node of nodes) {
@@ -295,6 +311,7 @@ export function drawNodes(ctx: CanvasRenderingContext2D, nodes: readonly Node[])
       case "Tilemap": Sprites.tiles(ctx, node); continue
       case "BitmapText": Sprites.bitmap(ctx, node); continue
       case "Parallax": Sprites.backdrop(ctx, node); continue
+      case "Element": element(ctx, node); continue
       case "Sprite": ctx.drawImage(node.image, ...node.region, node.x, node.y, node.width, node.height); continue
     }
     if (node._tag === "Image") {

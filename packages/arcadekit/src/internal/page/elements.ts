@@ -5,10 +5,12 @@
  * of them is told to `Hands`.
  *
  * Two kinds are seen and take a pointer, because the browser does better there than a drawing: what a player writes in, and
- * HTML of the page.
+ * HTML of the page. Where a canvas can draw them they are in it, at their place among the controls. Everywhere else they lie
+ * over it, with holes where another control covers them.
  */
 import type { Live } from "../node/tree.js"
 import { inside } from "../node/routing.js"
+import type { Held } from "../canvas.js"
 import type { Hands } from "./hands.js"
 import { type Island, meet, type Rect, type Settled } from "./layout.js"
 
@@ -80,7 +82,9 @@ function without({ rect }: Settled, holes: readonly Rect[]): string {
 export function elements(over: HTMLElement, box: HTMLElement, hands: Hands, mounts: Mounts) {
   const entries = new Map<Live, Entry>(), nodes = new WeakMap<Element, Live>()
   const doc = over.ownerDocument, listeners = new AbortController(), { signal } = listeners
-  let syncing = false, composing: EventTarget | null = null, last: Live | undefined
+  let syncing = false, composing: EventTarget | null = null, last: Live | undefined, placed = ""
+  /** What takes a pointer where a control covers one of the elements that are in a canvas. */
+  const shields: HTMLElement[] = []
   const nodeAt = (target: EventTarget | null) => {
     const element = elementOf(target)
     return element ? nodes.get(element) : undefined
@@ -125,7 +129,7 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands, moun
     if (writing) element.setSelectionRange(selectionStart, selectionEnd)
   }
 
-  function write({ element, said }: Entry, one: Settled, size: readonly [number, number], modal: boolean, front: number, holes: readonly Rect[]) {
+  function write({ element, said }: Entry, one: Settled, size: readonly [number, number], modal: boolean, front: number, holes: readonly Rect[], held: Held | undefined) {
     const say = (name: string, value: string | undefined) => {
       if (said.get(name) === value) return
       if (value === undefined) {
@@ -150,13 +154,18 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands, moun
     ].join(" ")})`
     const base = `all:initial;position:absolute;box-sizing:border-box;${place}`
     if (text) {
-      const { zoom, opacity } = one, [left, right] = field?.padding.x ?? [0, 0], [top, bottom] = field?.padding.y ?? [0, 0]
+      const inner = field
+        ? `;padding:${field.padding.y[0]}px ${field.padding.x[1]}px ${field.padding.y[1]}px ${field.padding.x[0]}px;caret-color:${text.color}`
+        : ";display:block;overflow:auto;overscroll-behavior:contain;user-select:text"
+      const looks = `;font:${text.font};color:${text.color}${inner};pointer-events:${one.disabled ? "none" : "auto"}`
+      say("drawable", held && "")
+      const { zoom, opacity } = one
       // It has its size in the units of its own picture, and is then as large as the camera shows it.
       const scaled = zoom === 1 ? "" : `;width:${rect.width / zoom}px;height:${rect.height / zoom}px;transform:scale(${zoom});transform-origin:0 0`
-      say("style", `${base}${scaled};z-index:${front};font:${text.font};color:${text.color}` + (field
-        ? `;padding:${top}px ${right}px ${bottom}px ${left}px;caret-color:${text.color}`
-        : ";display:block;overflow:auto;overscroll-behavior:contain;user-select:text") +
-        `;pointer-events:${one.disabled ? "none" : "auto"}${opacity === 1 ? "" : `;opacity:${opacity}`}${without(one, holes)}`)
+      // In a canvas the renderer does all else, with the element as it is by itself.
+      say("style", held
+        ? `all:initial;position:absolute;box-sizing:border-box;left:0;top:0;width:${rect.width / zoom}px;height:${rect.height / zoom}px${looks}`
+        : `${base}${scaled};z-index:${front}${looks}${opacity === 1 ? "" : `;opacity:${opacity}`}${without(one, holes)}`)
     } else {
       // What is in a group can be seen, and the group itself draws nothing.
       const hidden = role === "group" ? "" : ";opacity:0"
@@ -207,6 +216,50 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands, moun
     }
   }
 
+  /** Tell the canvas where its elements are, from back to front, and what covers them. A click does not see what is drawn. */
+  function place(records: readonly Settled[], { canvas, across, down }: Held, moved: boolean) {
+    const under: Rect[] = [], all: { readonly on: HTMLElement | undefined; readonly id: number; readonly rect: Rect; readonly zoom: number; readonly seen: Rect | undefined }[] = []
+    for (const one of records) {
+      const { node, rect, zoom, seen } = one, part = seen && meet(seen, rect), there = part && part.width > 0 && part.height > 0 ? part : undefined
+      if (one.field || one.island) {
+        const on = entries.get(node)?.element
+        if (!on) continue
+        all.push({ on, id: node.id, rect, zoom, seen: there })
+        if (there) under.push(there)
+      } else if (seen && (one.solid || one.acts)) {
+        const covers = under.some(rect => {
+          const both = meet(rect, seen)
+          return both !== undefined && both.width > 0 && both.height > 0
+        })
+        if (covers) all.push({ on: undefined, id: 0, rect: seen, zoom: 1, seen })
+      }
+    }
+    const now = JSON.stringify([across, down, all.map(({ on: _, ...where }) => where)])
+    if (now === placed && !moved) return
+    placed = now
+    let used = 0
+    for (const { on, rect, zoom, seen } of all) {
+      const at = { e: rect.x * across, f: rect.y * down }
+      if (!on) {
+        const shield = shields[used++] ??= shielding()
+        canvas.updateElementGeometry(shield, { canvasTransform: { a: rect.width * across, d: rect.height * down, ...at } })
+      } else if (!seen) canvas.clearElementGeometry(on)
+      else {
+        const canvasClip = { x: (seen.x - rect.x) / zoom, y: (seen.y - rect.y) / zoom, width: seen.width / zoom, height: seen.height / zoom }
+        canvas.updateElementGeometry(on, { canvasTransform: { a: across * zoom, d: down * zoom, ...at }, canvasClip })
+      }
+    }
+    for (const shield of shields.splice(used)) shield.remove()
+  }
+  function shielding() {
+    const shield = doc.createElement("span")
+    shield.setAttribute("drawable", "")
+    shield.setAttribute("aria-hidden", "true")
+    shield.style.cssText = "all:initial;position:absolute;left:0;top:0;width:1px;height:1px;pointer-events:auto"
+    over.append(shield)
+    return shield
+  }
+
   /** Let the focus of the browser follow that of the page, and take it from nothing that is not ours. */
   function follow(had: boolean) {
     const now = active(), want = hands.focused && entries.get(hands.focused)?.element, moved = last !== hands.focused
@@ -224,8 +277,10 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands, moun
   }
 
   return {
+    element: (node: Live) => entries.get(node)?.element,
     /** Write what the controls of the surface are now. */
-    sync(records: readonly Settled[], size: readonly [number, number]) {
+    sync(records: readonly Settled[], size: readonly [number, number], held?: Held) {
+      let moved = false
       const solid = records.flatMap((one, front) => (one.solid || one.acts) && one.seen ? [{ front, seen: one.seen }] : [])
       const fronts = new Map(records.map((one, front) => [one.node, front]))
       const had = over.contains(active()), all = records.toSorted((a, b) => a.order - b.order)
@@ -260,14 +315,18 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands, moun
         }
         const front = fronts.get(one.node)!
         // A click goes to an element also where something is drawn over it, so there it has a hole.
-        const holes = one.field || one.island
+        const holes = !held && (one.field || one.island)
           ? solid.flatMap(other => other.front > front && one.seen && meet(one.seen, other.seen) || []).filter(({ width, height }) => width > 0 && height > 0) : []
-        write(entry, one, size, one === top, front, holes)
+        write(entry, one, size, one === top, front, holes, held)
         entry.island?.show()
         const into = parent ? entries.get(parent)!.element : over, at = next.get(into) ?? 0
-        if (into.children[at] !== entry.element) into.insertBefore(entry.element, into.children[at] ?? null)
+        if (into.children[at] !== entry.element) {
+          into.insertBefore(entry.element, into.children[at] ?? null)
+          moved = true
+        }
         next.set(into, at + 1)
       }
+      if (held) place(records, held, moved)
       syncing = false
       follow(had)
     },

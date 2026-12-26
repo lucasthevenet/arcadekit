@@ -14,7 +14,7 @@ import { type Emitter, type Emitting, type Flow, type Now, particles } from "./p
 import { layerOf, outside, stand, standing, type Standing } from "./standing.js"
 
 /** A renderer. The shapes and poses are those that it alone knows. */
-type Painter = By<Drawer<unknown, unknown>>
+type Painter = By<Drawer<unknown, unknown> & { readonly draw?: { readonly element?: unknown } }>
 interface Picture {
   readonly key: string
   readonly nodes: unknown[]
@@ -31,22 +31,23 @@ const whole: Seeing = { opacity: 1, fade: (_, __, shape) => shape }
 const flat = ({ renderer }: Painter) => renderer.stage.space === Node2D.space
 
 /** What draws the plane, and what draws a space, for as far as a node and those below it draw them. The plane is last. */
-function painters(root: Live): readonly Painter[] {
-  const found = new Map<unknown, { readonly by: Painter; readonly node: Live }>()
+function painters(root: Live): readonly (Painter & { readonly holds: boolean })[] {
+  const found = new Map<unknown, { readonly by: Painter; readonly node: Live; holds: boolean }>()
   const visit = (node: Live) => {
     if (node.freed) return
     for (const { by } of node.drawings) {
       const { stage } = (by as Painter).renderer, other = found.get(stage.space)
-      if (!other) found.set(stage.space, { by, node })
+      const holds = (by as Painter).renderer.draw?.element !== undefined
+      if (!other) found.set(stage.space, { by, node, holds })
       else if (other.by.renderer.stage !== stage) {
         const says = (one: Live, { name }: Painter) => `${JSON.stringify(one.kind.key)} is drawn by ${name}`
         throw new TypeError(`${says(other.node, other.by)} and ${says(node, by)}, and one picture has one renderer. Provide one that draws both`)
-      }
+      } else other.holds ||= holds
     }
     node.children.forEach(visit)
   }
   visit(root)
-  return [...found.values()].map(({ by }) => by).sort((a, b) => Number(flat(a)) - Number(flat(b)))
+  return [...found.values()].map(({ by, holds }) => ({ ...by, holds })).sort((a, b) => Number(flat(a)) - Number(flat(b)))
 }
 
 /** Ask a node something about this moment. */
@@ -141,6 +142,8 @@ export interface Sheet {
   readonly open: Drawer<unknown, unknown>["open"]
   /** Whether it shows the plane alone, which lies over what is in space. */
   readonly flat: boolean
+  /** Whether it draws elements that are in its canvas. */
+  readonly holds: boolean
   readonly nodes: readonly unknown[]
   /** The node that is drawn first. Another one there is what a crossfade follows. */
   readonly behind: number | undefined
@@ -149,22 +152,26 @@ export interface Sheet {
 /**
  * What a node and all below it draw, for each canvas that it takes, back to front. There is one for what is in space and
  * one for the plane over it, or a single one when one renderer can draw both. Before it is `ready` they are empty, and
- * nothing is asked what it draws. `placed` hears where the controls are before anything is drawn.
+ * nothing is asked what it draws. `placed` hears where the controls are before anything is drawn. `elements` gives that of
+ * a control, when the canvas holds it.
  */
-export function sheets(root: Live, at: Seen, screen: Screen, ready: boolean, placed: (all: readonly Settled[]) => void): readonly Sheet[] {
+export function sheets(
+  root: Live, at: Seen, screen: Screen, ready: boolean, placed: (all: readonly Settled[]) => void, elements?: Tree["elements"]
+): readonly Sheet[] {
   const made: Sheet[] = []
   return looking(root, at, screen, () => {
+    root.tree.elements = elements
     if (ready && root.tree.controls) placed(layOut(root, at))
     for (const painter of painters(root)) {
-      const { open, opaque } = painter.renderer, below = made[0], over = below?.open === open
+      const { holds } = painter, { open, opaque } = painter.renderer, below = made[0], over = below?.open === open
       if (below && !over && opaque) {
         throw new TypeError(
           `${painter.name} would hide what is drawn in space, because its canvas has a background. Provide a renderer for the plane whose canvas is transparent, such as Canvas.layer`
         )
       }
       const { nodes, behind } = ready ? contents(painter, root, at, over) : { nodes: [], behind: undefined }
-      if (over) made[0] = { open, flat: false, nodes: [...below!.nodes, ...nodes], behind: below!.behind ?? behind }
-      else made.push({ open, flat: flat(painter), nodes, behind })
+      if (over) made[0] = { open, flat: false, holds: holds || below!.holds, nodes: [...below!.nodes, ...nodes], behind: below!.behind ?? behind }
+      else made.push({ open, flat: flat(painter), holds, nodes, behind })
     }
     return made
   })
@@ -179,7 +186,7 @@ function looking<A>(root: Live, at: Seen, screen: Screen, what: () => A): A {
     return what()
   } finally {
     tree.alpha = 1
-    tree.screen = undefined
+    tree.screen = tree.elements = undefined
   }
 }
 

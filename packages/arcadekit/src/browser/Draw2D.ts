@@ -77,7 +77,15 @@ export interface Vocabulary<in out N> {
   readonly clip: (key: string, box: Box, shapes: readonly N[]) => N
   /** A shape that lets through what is behind it. One in another lets through more. */
   readonly fade: (key: string, opacity: number, shape: N) => N
+  /**
+   * Draw an element that is in the canvas, as the browser showed it last. Nothing, before it did. Leave this out when the
+   * renderer or the browser cannot do that. Fields and HTML then lie over the canvas.
+   */
+  readonly element?: (key: string, props: ElementShape) => N
 }
+
+/** An element that is drawn, and where. */
+export interface ElementShape extends Box { readonly element: HTMLElement }
 
 /** What draws the nodes of this module. The program provides it, as a Layer. */
 export class Renderer2D extends Context.Service<Renderer2D, Renderer.Drawer<any, Node2D.Pose> & {

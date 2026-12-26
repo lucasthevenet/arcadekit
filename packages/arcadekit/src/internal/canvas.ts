@@ -100,6 +100,28 @@ function loose(element: HTMLElement) {
   if (minHeight === "auto") style.minHeight = "0"
 }
 
+/** A canvas that can have elements in it, and draws them itself. Not every browser has it. */
+export interface Holding extends HTMLCanvasElement {
+  /** Say where an element is on the canvas for a pointer and for a screen reader. It is then before all others that are there. */
+  readonly updateElementGeometry: (element: Element, at: {
+    /** From the box of the element to CSS pixels of the canvas. */
+    readonly canvasTransform: Readonly<Record<"a" | "d" | "e" | "f", number>>
+    /** The part of it that takes a pointer, in its own pixels. */
+    readonly canvasClip?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+  }) => void
+  readonly clearElementGeometry: (element: Element) => void
+}
+/** Whether the 2D canvas of this browser draws elements that are in it. */
+export const drawsElements = () => typeof CanvasRenderingContext2D !== "undefined" &&
+  "drawElementImage" in CanvasRenderingContext2D.prototype && "updateElementGeometry" in HTMLCanvasElement.prototype
+
+/** The canvas that elements are in, and how many CSS pixels of it one unit takes. */
+export interface Held {
+  readonly canvas: Holding
+  readonly across: number
+  readonly down: number
+}
+
 /** Let an element hold canvases, each as large as the room inside it, and one over the other. */
 export function hold(box: HTMLElement, size: PanelSize) {
   if (size === "fill") loose(box)
@@ -111,6 +133,7 @@ export function hold(box: HTMLElement, size: PanelSize) {
   // What stands for the drawing to a screen reader, and what the browser draws over it. A pointer goes through the rest.
   const over = box.ownerDocument.createElement("span")
   over.style.cssText = "position:absolute;z-index:1;left:0;top:0;width:100%;height:100%;transform-origin:0 0;contain:strict;pointer-events:none;user-select:none"
+  let held: Held | undefined
   pile.append(over)
   box.append(pile)
   // It is as large as the drawing is in its own units, and is then scaled as a canvas is.
@@ -124,6 +147,10 @@ export function hold(box: HTMLElement, size: PanelSize) {
     over.style.width = `${size[0]}px`
     over.style.height = `${size[1]}px`
     const across = width / size[0], down = height / size[1]
+    if (held) {
+      held = { canvas: held.canvas, across, down }
+      return held.canvas.updateElementGeometry(over, { canvasTransform: { a: across, d: down, e: 0, f: 0 } })
+    }
     over.style.transform = across === 1 && down === 1 ? "" : `scale(${across}, ${down})`
   }
   fit()
@@ -135,6 +162,19 @@ export function hold(box: HTMLElement, size: PanelSize) {
   return {
     over,
     stop: () => observer?.disconnect(),
+    /** The canvas that `over` is in. */
+    held: () => held,
+    /** Put `over` into a canvas that draws what is in it, at its place among what else is drawn. */
+    into(canvas: HTMLCanvasElement) {
+      held = { canvas: canvas as Holding, across: 1, down: 1 }
+      canvas.setAttribute("content", "drawable")
+      over.setAttribute("drawable", "")
+      over.style.position = "relative"
+      over.style.transform = ""
+      canvas.append(over)
+      held.canvas.updateElementGeometry(over, { canvasTransform: { a: 1, d: 1, e: 0, f: 0 } })
+      fit()
+    },
     put(front: boolean) {
       const canvas = box.ownerDocument.createElement("canvas")
       canvas.style.cssText = "grid-area:1/1;display:block;width:100%;height:100%"
