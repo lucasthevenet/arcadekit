@@ -365,6 +365,32 @@ const failing = (handler: Effect.Effect<unknown>) => Effect.runPromise(Effect.ge
   return "nothing"
 }))
 
+it("makes a node without props from an Effect, anew each time", () => Effect.runPromise(Effect.gen(function*() {
+  class Lamp extends Node.Service<Lamp>()("Lamp", {
+    make: Effect.gen(function*() {
+      const lit = yield* Node.state(0)
+      yield* Node.process(lit.update(n => n + 1))
+      return { lit: lit.get, reset: lit.set(0) }
+    })
+  }) {}
+  class Street extends Node.Service<Street>()("Street", {
+    make: Effect.gen(function*() {
+      const near = yield* Lamp.add("Near"), far = yield* Lamp.add("Far")
+      yield* Node.after("0.05 seconds", near.reset)
+      return { lamps: Effect.all([near.lit, far.lit]) }
+    })
+  }) {}
+  const Game = Node.simulation(Street)
+  const story = yield* Story.simulate(Game)
+  story.tick(4)
+  expect(story.read(street => street.lamps)).toEqual([2, 4])
+  const other = yield* Story.simulate(Game)
+  other.tick()
+  expect(other.read(street => street.lamps)).toEqual([1, 1])
+  other.restore(story.checkpoint())
+  expect(other.read(street => street.lamps)).toEqual([2, 4])
+})))
+
 it("names the node that fails", async () => {
   expect(await failing(Effect.die(new Error("no fuel")))).toBe("Game/Child: no fuel")
   expect(await failing(Effect.sleep("1 second"))).toMatch(/^Game\/Child: A node cannot wait/)
