@@ -4,8 +4,9 @@ import { Particles } from "arcadekit/particles"
 import { Effect } from "effect"
 import * as T from "three"
 import { halfWidth } from "../race/course.ts"
-import type { Flight } from "../race/craft.ts"
-import { boostSpeed, cruiseSpeed, impactTicks } from "../race/pilot.ts"
+import { impactTicks } from "../race/contacts.ts"
+import { type Flight, Race } from "../race/craft.ts"
+import { boostSpeed, cruiseSpeed } from "../race/pilot.ts"
 import { Art } from "./art.ts"
 
 // Pre-sample a short impact burst. Indexing by the simulation's remaining
@@ -36,7 +37,33 @@ function burst() {
   })
 }
 
-const glow = (color: number, opacity: number) => ({
+// A glancing collision sprays hot fragments in both directions. Wind carries
+// them aft (+Z) as they fall. Orient each streak along its current velocity.
+function contactBurst() {
+  const axis = new T.Vector3(0, 0, 1)
+  return Array.from({ length: impactTicks }, (_, age) => {
+    const t = age + 1
+    const fade = 1 - age / impactTicks
+    return Array.from({ length: 22 }, (_, i) => {
+      const angle = i * Math.PI * (3 - Math.sqrt(5))
+      const speed = 0.075 + 0.11 * Math.sin(i * 4.6) ** 2
+      const vx = speed * Math.cos(angle)
+      const vy = speed * Math.sin(angle) + 0.09
+      const vz = 0.08 + (i % 7) * 0.024
+      const position = new T.Vector3(vx * t, vy * t - 0.005 * t * t, vz * t)
+      const direction = new T.Vector3(vx, vy - 0.01 * t, vz)
+      const width = 0.046 * fade
+      const scale = new T.Vector3(width, width, 1.8 * direction.length() * fade)
+      return new T.Matrix4().compose(
+        position,
+        new T.Quaternion().setFromUnitVectors(axis, direction.normalize()),
+        scale
+      )
+    })
+  })
+}
+
+const glow = (color: T.ColorRepresentation, opacity: number) => ({
   geometry: new T.BoxGeometry(),
   material: new T.MeshBasicMaterial({
     color,
@@ -47,6 +74,7 @@ const glow = (color: number, opacity: number) => ({
   })
 })
 export const sparks = () => ({ ...glow(0xffb23c, 1), ages: burst() })
+export const fragments = () => ({ ...glow(new T.Color(3.6, 1.45, 0.21), 1), ages: contactBurst() })
 export const air = () => ({
   ...glow(0x57cfff, 0.32),
   streaks: Array.from({ length: 60 }, (_, i) => ({
@@ -77,6 +105,41 @@ export class Sparks extends Node.Service<Sparks>()("Sparks", {
               scale: [-side, 1, 1]
             })
           : null
+      })
+    )
+  })
+}) {}
+
+// Only the first craft of a pair draws the burst. The parent follows the
+// banked road, so a positive distance along the course is local negative Z.
+export class Fragments extends Node.Service<Fragments>()("Fragments", {
+  make: Effect.fnUntraced(function* ({
+    slot,
+    height
+  }: {
+    readonly slot: number
+    readonly height: Node.Reading<number>
+  }) {
+    const { geometry, material, ages } = (yield* Art).fragments
+    const race = yield* Race
+    yield* Three.paint(h =>
+      Effect.flatMap(race.contacts, contacts => {
+        if (!contacts.length) return Effect.succeed(null)
+        const active = contacts.filter(hit => hit.a === slot && hit.ticks > 0)
+        if (!active.length) return Effect.succeed(null)
+        return Effect.map(height, y =>
+          active.map(hit => {
+            const age = ages[impactTicks - hit.ticks]!
+            return h.instances(
+              `contact-${hit.a}-${hit.b}`,
+              geometry,
+              material,
+              age.length,
+              (matrix, i) => matrix.copy(age[i]!),
+              { position: [hit.offsetX, y + 0.08, -hit.offsetD], scale: 0.58 + 0.42 * hit.strength }
+            )
+          })
+        )
       })
     )
   })

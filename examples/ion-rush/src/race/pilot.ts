@@ -1,14 +1,14 @@
 import { Node, type Player } from "arcadekit"
 import { Effect } from "effect"
 import { Pilot as Controls } from "./controls.ts"
-import { halfWidth, laps, length, padHalfWidth, pads, turn } from "./course.ts"
-import { approach, Boosted, Finished, type Flight, Impact, Race } from "./craft.ts"
+import { impactTicks, limit } from "./contacts.ts"
+import { laps, length, padHalfWidth, pads, turn } from "./course.ts"
+import { approach, Boosted, type Flight, Race } from "./craft.ts"
 
-const limit = halfWidth - 2
 const finish = laps * length
 export const cruiseSpeed = 110
 export const boostSpeed = 155
-export const impactTicks = 24
+export { impactTicks }
 const rechargeTicks = 8 * 60
 
 const grounded: Flight = {
@@ -19,6 +19,7 @@ const grounded: Flight = {
   charge: 1,
   boost: 0,
   hit: 0,
+  kick: 0,
   splits: [],
   finished: false
 }
@@ -36,11 +37,13 @@ function fly(craft: Flight, steer: number, brake: boolean, dt: number) {
   const slip = speed * speed * bend * 0.055
   // The rail deflects the craft toward the centre during the impact flash.
   const rebound = Math.sign(craft.x) * craft.hit * 0.35
-  let x = craft.x + (lean * 21 - slip - rebound) * dt
+  let x = craft.x + (lean * 21 - slip - rebound + craft.kick) * dt
+  let kick = approach(craft.kick, 0, 54 * dt)
   let hit = Math.max(0, craft.hit - 1)
   let boost = Math.max(0, craft.boost - 1)
   if (Math.abs(x) > limit) {
     x = Math.sign(x) * limit
+    kick = 0
     if (!hit) {
       hit = impactTicks
       lean = -Math.sign(x) * 0.85
@@ -49,21 +52,32 @@ function fly(craft: Flight, steer: number, brake: boolean, dt: number) {
     }
   }
 
-  // The inside of a turn is shorter. Check crossing of the pad centre once,
-  // rather than awarding energy on every tick spent above the same pad.
-  const distance = Math.min(finish, craft.distance + (speed * dt) / (1 - x * bend))
-  const lapStart = craft.splits.length * length
+  // The inside of a turn is shorter.
+  const distance = craft.distance + (speed * dt) / (1 - x * bend)
+  return { distance, speed, x, lean, boost, hit, kick }
+}
+
+// Count pad and lap crossings on the path corrected by the contact solver.
+function score(before: Flight, motion: ReturnType<typeof fly>, ticks: number): Flight {
+  const distance = Math.min(finish, motion.distance)
+  const lapStart = before.splits.length * length
   // Refill in whole ticks so full charge is reachable on the exact boundary.
-  let energy = Math.round(craft.charge * rechargeTicks) + (boosting ? 0 : 1)
+  let energy = Math.round(before.charge * rechargeTicks) + (before.boost > 0 ? 0 : 1)
+  let boost = motion.boost
   for (const pad of pads) {
     const line = lapStart + pad.distance
-    if (craft.distance < line && distance >= line && Math.abs(x - pad.x) <= padHalfWidth) {
+    if (before.distance < line && distance >= line && Math.abs(motion.x - pad.x) <= padHalfWidth) {
       boost = Math.max(boost, 42)
       energy += rechargeTicks / 4
     }
   }
   const charge = Math.min(1, energy / rechargeTicks)
-  return { distance, speed, x, lean, boost, charge, hit }
+  let splits = before.splits
+  if (distance >= (splits.length + 1) * length) {
+    const elapsed = splits.reduce((total, lap) => total + lap, 0)
+    splits = [...splits, ticks - elapsed]
+  }
+  return { ...motion, distance, boost, charge, splits, finished: splits.length === laps }
 }
 
 // The craft a player flies. It owns how it flies, its battery and its laps.
@@ -83,24 +97,14 @@ export class Pilot extends Node.Service<Pilot>()("Pilot", {
       })
     )
 
-    yield* Node.process(
-      Effect.gen(function* () {
-        const race = yield* Race
-        const ticks = yield* race.clock
-        const before = yield* flight.get
-        if (ticks <= 0 || before.finished) return
-        const { Steer, Left, Right, Brake } = yield* Node.input(Controls, player)
-        const next = fly(before, Number(Right) - Number(Left) || Steer, Brake, yield* Node.delta)
-        const lapped = next.distance >= (before.splits.length + 1) * length
-        const lapStart = before.splits.reduce((total, lap) => total + lap, 0)
-        const splits = lapped ? [...before.splits, ticks - lapStart] : before.splits
-        const finished = splits.length === laps
-        yield* flight.set({ ...next, splits, finished })
-        if (finished) yield* Node.announce(new Finished({ ticks, place: yield* race.place }))
-        else if (next.hit === impactTicks) yield* Node.announce(new Impact())
-        else if (next.boost > before.boost) yield* Node.announce(new Boosted())
-      })
-    )
-    return { flight: flight.get }
+    const steer = Effect.fnUntraced(function* (before: Flight, dt: number) {
+      const { Steer, Left, Right, Brake } = yield* Node.input(Controls, player)
+      return fly(before, Number(Right) - Number(Left) || Steer, Brake, dt)
+    })
+    const commit = (before: Flight, motion: ReturnType<typeof fly>, ticks: number) => {
+      const next = score(before, motion, ticks)
+      return Effect.as(flight.set(next), next)
+    }
+    return { flight: flight.get, steer, commit }
   })
 }) {}

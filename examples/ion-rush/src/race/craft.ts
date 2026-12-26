@@ -1,12 +1,15 @@
 import { Message, Node } from "arcadekit"
 import { Schema, type Effect } from "effect"
+import type { Contact } from "./contacts.ts"
 
 // Progress along the centre line is cumulative, including for lapped rivals.
-// Only the track lookup and renderer wrap it back to a point on the circuit.
+// Wrap only for proximity and rendering, never for the standings.
 export interface Craft {
   readonly distance: number
   readonly x: number
   readonly speed: number
+  // Sideways velocity left by a collision, in metres per second.
+  readonly kick: number
 }
 
 // What every craft can ask of the race it flies in.
@@ -17,6 +20,7 @@ export class Race extends Node.Contract<
     readonly clock: Effect.Effect<number>
     readonly pilot: Effect.Effect<Flight>
     readonly rivals: Effect.Effect<readonly Craft[]>
+    readonly contacts: Effect.Effect<readonly Contact[]>
     // The pilot's place, first is 1.
     readonly place: Effect.Effect<number>
   }

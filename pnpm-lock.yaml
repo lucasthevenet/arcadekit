@@ -171,6 +171,9 @@ importers:
       '@types/three':
         specifier: 0.187.0
         version: 0.187.0
+      '@webgpu/types':
+        specifier: 0.1.74
+        version: 0.1.74
       typescript:
         specifier: 7.0.2
         version: 7.0.2

@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Effect } from "effect"
+import { impactTicks } from "../src/race/contacts.ts"
 import { Pilot } from "../src/race/controls.ts"
 import { halfWidth, laps, length, pads } from "../src/race/course.ts"
 import { Finished } from "../src/race/craft.ts"
@@ -10,11 +11,17 @@ import { RaceGame } from "../src/race/race.ts"
 const pilot = Player.Id.make("0")
 const grid = Story.simulate(RaceGame, { roster: [pilot] })
 type Grid = Effect.Success<typeof grid>
-// The pilot's craft with the clock and the place, after the last tick.
+// Read all six craft and their contacts at the same committed tick.
 const look = (story: Grid) =>
   story.read(race =>
     Effect.gen(function* () {
-      return { ...(yield* race.pilot), ticks: yield* race.clock, place: yield* race.place }
+      return {
+        ...(yield* race.pilot),
+        ticks: yield* race.clock,
+        place: yield* race.place,
+        rivals: yield* race.rivals,
+        contacts: yield* race.contacts
+      }
     })
   )
 
@@ -85,6 +92,7 @@ it.effect("a pilot can beat all five rivals, finish once and restart on the grid
       const m = look(story)
       if (m.finished) break
       expect(Math.abs(m.x)).toBeLessThanOrEqual(halfWidth - 2)
+      for (const rival of m.rivals) expect(Math.abs(rival.x)).toBeLessThanOrEqual(halfWidth - 2)
       expect(m.charge).toBeGreaterThanOrEqual(0)
       expect(m.charge).toBeLessThanOrEqual(1)
       expect(m.splits.length).toBeLessThan(laps)
@@ -105,5 +113,51 @@ it.effect("a pilot can beat all five rivals, finish once and restart on the grid
     story.restore(start)
     expect(look(story)).toMatchObject({ ticks: -180, finished: false, splits: [], distance: 0 })
     expect(look(story).place).toBe(6)
+  })
+)
+
+it.effect("a boosted contact deflects both ships and replays from a checkpoint", () =>
+  Effect.gen(function* () {
+    const story = yield* grid
+    story.tick(180)
+    story.raise(pilot, Pilot.Boost)
+    story.tick(60)
+    const checkpoint = story.checkpoint()
+    for (let tick = 0; tick < 30 && !look(story).contacts.some(c => c.a === 0); tick++) story.tick()
+    const collision = look(story)
+    const contact = collision.contacts.find(c => c.a === 0)!
+    expect(contact).toMatchObject({ ticks: impactTicks })
+    expect(collision.kick * collision.rivals[contact.b - 1]!.kick).toBeLessThan(0)
+    expect(collision.boost).toBeGreaterThan(0)
+    expect(collision.hit).toBe(0)
+    expect(story.emitted.filter(e => e.tag === "Impact")).toHaveLength(1)
+    story.restore(checkpoint)
+    story.tick(collision.ticks - 60)
+    expect(look(story)).toEqual(collision)
+  })
+)
+
+it.effect("replays an active rival collision without giving the pilot an impact cue", () =>
+  Effect.gen(function* () {
+    const story = yield* grid
+    // On the hands-off opening lap, rivals 1 and 3 meet on tick 274.
+    story.tick(180 + 273)
+    const announced = story.emitted.length
+    story.tick()
+    const collision = look(story)
+    expect(collision.contacts).toMatchObject([{ a: 1, b: 3, ticks: impactTicks }])
+    expect(collision.rivals[0]!.kick).toBeLessThan(0)
+    expect(collision.rivals[2]!.kick).toBeGreaterThan(0)
+    expect(collision.kick).toBe(0)
+    expect(story.emitted.slice(announced).some(e => e.tag === "Impact")).toBe(false)
+
+    const checkpoint = story.checkpoint()
+    story.tick(12)
+    const later = look(story)
+    expect(later.contacts[0]!.ticks).toBe(impactTicks - 12)
+    story.restore(checkpoint)
+    expect(look(story)).toEqual(collision)
+    story.tick(12)
+    expect(look(story)).toEqual(later)
   })
 )

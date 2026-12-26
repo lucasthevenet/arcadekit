@@ -42,7 +42,7 @@ function flat(nodes: readonly Three.Node[], above = new T.Matrix4()): readonly F
 const spot = ({ at }: Found) => new T.Vector3().setFromMatrixPosition(at)
 
 const open = Effect.gen(function* () {
-  const { ships, sparks, air } = yield* Art
+  const { ships, sparks, fragments, air } = yield* Art
   const story = yield* Story.run(view, { actions: [Pilot] })
   yield* story.tick()
   const drawn = (alpha = 1) => flat(story.paint(view, { alpha }) as readonly Three.Node[])
@@ -54,13 +54,19 @@ const open = Effect.gen(function* () {
     pilot: (alpha?: number) => mesh(ships[0]!.hull.geometry, alpha),
     rivals: () => ships.slice(1).flatMap(({ hull }) => mesh(hull.geometry)),
     sparks: () => mesh(sparks.geometry),
+    fragments: () => mesh(fragments.geometry),
+    strips: () => drawn().find(({ shape }) => shape._tag === "Point")!.shape,
     air: () => mesh(air.geometry),
-    flight: () => Effect.map(story.look(Race, race => race.pilot), flight => flight!)
+    flight: () =>
+      Effect.map(
+        story.look(Race, race => race.pilot),
+        flight => flight!
+      )
   }
 })
 
 beforeEach(() => {
-  vi.stubGlobal("window", { innerWidth: 1440, innerHeight: 810 })
+  vi.stubGlobal("window", { innerWidth: 1440, innerHeight: 810, matchMedia: () => ({ matches: false }) })
 })
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -74,8 +80,9 @@ it.effect("chases the pilot, with the rivals ahead", () =>
     expect(rivals()).toHaveLength(5)
     // The camera looks along -z of its place.
     const seen = (one: Found) => spot(one).applyMatrix4(camera().at.clone().invert())
-    expect(seen(pilot()[0]!).z).toBeCloseTo(-10.8, 0)
-    for (const rival of rivals()) expect(seen(rival).z).toBeLessThan(-10.8)
+    const z = seen(pilot()[0]!).z
+    expect(z).toBeCloseTo(-9.4, 0)
+    for (const rival of rivals()) expect(seen(rival).z).toBeLessThan(z)
   }).pipe(Effect.provide(graphics))
 )
 
@@ -129,5 +136,36 @@ it.effect("streaks past in a boost, and sparks where the rail was hit", () =>
     yield* story.hold(0, Pilot.Left, false)
     yield* story.tick(now.hit)
     expect(sparks()).toHaveLength(0)
+  }).pipe(Effect.provide(graphics))
+)
+
+it.effect("shows one burst for a pilot collision and retires it as the ships separate", () =>
+  Effect.gen(function* () {
+    const { story, fragments, sparks } = yield* open
+    yield* story.tick(180)
+    yield* story.press(0, Pilot.Boost)
+    yield* story.tick(60)
+    expect(fragments()).toHaveLength(0)
+    for (let i = 0; i < 30 && !fragments().length; i++) yield* story.tick()
+    expect(fragments()).toHaveLength(1)
+    expect(sparks()).toHaveLength(0)
+    yield* story.tick(24)
+    expect(fragments()).toHaveLength(0)
+  }).pipe(Effect.provide(graphics))
+)
+
+it.effect("turns the strip lights on in the tunnel and off again at the exit", () =>
+  Effect.gen(function* () {
+    const { story, strips } = yield* open
+    const intensity = () => {
+      const light = strips()
+      if (light._tag !== "Point") throw new Error("Expected a point light")
+      return light.props.intensity
+    }
+    expect(intensity()).toBe(0)
+    yield* story.tick(180 + 510)
+    expect(intensity()).toBeGreaterThan(0)
+    yield* story.tick(120)
+    expect(intensity()).toBe(0)
   }).pipe(Effect.provide(graphics))
 )

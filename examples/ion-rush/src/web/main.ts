@@ -5,7 +5,8 @@ import { Asset } from "arcadekit/assets"
 import { Browser, WebAudio } from "arcadekit/browser"
 import { Menu } from "../game/game.ts"
 import { Pilot } from "../race/controls.ts"
-import { graphics, quality } from "./graphics.ts"
+import { Lens } from "../world/optics.ts"
+import { graphics } from "./graphics.ts"
 import { screen } from "./screen.ts"
 import { platform } from "./services.ts"
 import "@fontsource-variable/archivo/standard.css"
@@ -16,6 +17,7 @@ const app = document.getElementById("app")!
 const play = Effect.gen(function* () {
   yield* WebAudio.unlockOn(document)
   yield* WebAudio.pauseWhileHidden(document)
+  const { quality } = yield* Lens
   const handle = yield* Browser.attach(screen, app, { actions: [Menu, Pilot] })
   handle.clock.watch({
     drawn: frame => {
