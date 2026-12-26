@@ -1,6 +1,6 @@
 import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input } from "arcadekit"
+import { Input, Node } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { map, Pad, surface, type Trail, TwinTrails } from "./camera.ts"
 
@@ -82,12 +82,17 @@ function paint(ctx: CanvasRenderingContext2D, trails: readonly Trail[]) {
   }
 }
 
-export const Park = Canvas.node(TwinTrails, { size: [surface.width, surface.height] }, Effect.fnUntraced(function*(h, page) {
-  const trails = yield* page.trails
-  return h.paint("park", ctx => paint(ctx, trails))
-}))
+/** The page and its picture. Both cameras see both rovers, so one paint draws the park once for each camera. */
+class Park extends Node.Service<Park>()("Park", {
+  make: Effect.fnUntraced(function*() {
+    const page = yield* TwinTrails.add("Trails")
+    yield* Canvas.paint(h => Effect.map(page.trails, trails => h.paint("park", ctx => paint(ctx, trails))))
+    return page
+  })
+}) {}
+const picture = Browser.surface(Park, { size: [surface.width, surface.height], label: "Park with two rovers and a shared map" })
 
-export const TwinTrailsView = Browser.node(TwinTrails, Effect.fnUntraced(function*(h, page) {
+const ParkView = Browser.node(Park, Effect.fnUntraced(function*(h, page) {
   const trails = yield* page.trails, active = yield* page.active
   const { at } = trails[active]!
   return h.main(
@@ -95,7 +100,7 @@ export const TwinTrailsView = Browser.node(TwinTrails, Effect.fnUntraced(functio
       h.h1("Twin Trails"),
       h.output(`${active ? "Blue" : "Red"} · ${Math.round(at.x)}, ${Math.round(at.y)}`)
     ),
-    h.viewport(Park, { label: "Park with two rovers and a shared map" }),
+    h.viewport(picture),
     h.nav(
       h.button.attr("id", "mode").on("click", Pad.Split).children(trails.length === 1 ? "Split view" : "Solo view"),
       h.button.attr("id", "shake").on("click", Pad.Shake).children("Shake camera"),
@@ -108,7 +113,7 @@ export const TwinTrailsView = Browser.node(TwinTrails, Effect.fnUntraced(functio
 
 const bindings = Layer.provide(Input.layerBindings({ key: "camera" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Browser.run(TwinTrailsView, document.getElementById("game")!, { actions: [Pad], swallow: [] }))
-    .pipe(Effect.provide(bindings))
+  Effect.scoped(Browser.run(ParkView, document.getElementById("game")!, { actions: [Pad], swallow: [] }))
+    .pipe(Effect.provide([bindings, Canvas.layer]))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

@@ -4,11 +4,11 @@ import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { count, DominoRun, Tabletop } from "./dominoes.ts"
-import { boardView, DominoPage } from "./dominoes-three.ts"
+import { boardView, DominoPage, Pieces, renderer } from "./dominoes-three.ts"
 
 const panel = document.getElementById("ui")!
 // A click leaves the focus on its button, and the next Space would press that button instead of the first tile.
-const focus = () => panel.querySelector("canvas")?.focus({ preventScroll: true })
+const focus = () => panel.querySelector<HTMLElement>("[data-arcadekit-surface]")?.focus({ preventScroll: true })
 
 const ResetButton = Browser.node(DominoRun, h => h.button.attr("id", "reset").on("click", () => {
   focus()
@@ -37,31 +37,28 @@ const Score = Browser.node(DominoRun, (h, { run }) => Effect.map(run, ({ fallen,
     h.div(h.small("Impacts"), h.strong.attr("id", "hits").children(String(impacts)))
   )))
 
-const play = Effect.scoped(Effect.gen(function*() {
-  const Board = yield* boardView
-  const Page = Browser.node(DominoPage, (h, { match, overhead, turn }) => Effect.map(overhead, above =>
-    h.div(
-      h.header(
-        h.h1("Domino Run"),
-        h.nav.attr("aria-label", "Playback controls").children(
-          h.button.attr("id", "angle").on("click", () => {
-            focus()
-            return turn
-          }).children(above ? "Side view" : "Top view"),
-          h.session(match, ResetButton),
-          h.session(match, PushButton)
-        )
-      ),
-      h.div.class("table").children(
-        h.viewport(Board, { label: "A winding row of colored dominoes. Press Space to start and R to reset." }),
-        h.session(match, Timer)
-      ),
-      h.session(match, Score)
-    )))
+const Page = Browser.node(DominoPage, (h, { match, overhead, turn }) => Effect.map(overhead, above =>
+  h.div(
+    h.header(
+      h.h1("Domino Run"),
+      h.nav.attr("aria-label", "Playback controls").children(
+        h.button.attr("id", "angle").on("click", () => {
+          focus()
+          return turn
+        }).children(above ? "Side view" : "Top view"),
+        h.session(match, ResetButton),
+        h.session(match, PushButton)
+      )
+    ),
+    h.div.class("table").children(
+      h.viewport(boardView, { label: "A winding row of colored dominoes. Press Space to start and R to reset." }),
+      h.session(match, Timer)
+    ),
+    h.session(match, Score)
+  )))
 
-  yield* Browser.run(Page, panel, { actions: [Tabletop] })
-})).pipe(Effect.provide([
-  Rapier3D.layer,
+const play = Effect.scoped(Browser.run(Page, panel, { actions: [Tabletop] })).pipe(Effect.provide([
+  Rapier3D.layer, Pieces.layer, renderer,
   Layer.provide(Input.layerBindings({ key: "dominoes" }), KeyValueStore.layerMemory)
 ]))
 

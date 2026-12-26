@@ -63,47 +63,59 @@ console.log(Effect.runSync(glide)) // 162
 
 ## Draw the rink
 
-A view says how one class of nodes looks. The rules never import it, so a test or a server does not load a renderer.
+Nodes of the page draw the game. The rules never import them, so a test or a server does not load a renderer.
 
 ```ts
 import { Fiber } from "effect"
-import { Browser, Canvas } from "arcadekit/browser"
+import { Node } from "arcadekit"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Rink } from "./rink"
 
-const RinkView = Canvas.node(Rink, { size: [320, 180] }, h =>
-  h.circle("skater", { x: h.lerp(rink => rink.x), y: 90, radius: 8, fill: "#137c72" }))
+class RinkView extends Node.Service<RinkView>()("RinkView", {
+  make: (rink: Node.Observed<typeof Rink>) =>
+    Draw2D.Circle.add("Skater", { x: Node.between(rink.x), y: 90, radius: 8, fill: "#137c72" })
+}) {}
 
 export function mount(element: HTMLElement) {
-  const fiber = Effect.runFork(Effect.scoped(
-    Browser.run(Browser.game(RinkGame, RinkView), element, { actions: [Pad] })
+  const page = Browser.game(RinkGame, RinkView, { size: [320, 180] })
+  const fiber = Effect.runFork(Browser.run(page, element, { actions: [Pad] }).pipe(
+    Effect.provide(Canvas.layer), Effect.scoped
   ))
   return () => Effect.runPromise(Fiber.interrupt(fiber))
 }
 ```
 
-`h` draws. The first argument of a shape is a key that is unique in the view. `h.lerp` gives a number between the last two ticks, so movement looks smooth on a display that is faster than the game. The second argument of a view is the node, for everything that needs no smoothing.
+`RinkView` **follows** the rink: it gets what `make` returned and ends when the rink does. `Draw2D` has a node for each kind of shape. Each prop is a value or an Effect. `Node.between` gives a number between the last two ticks, so movement looks smooth on a display that is faster than the game.
 
-`Browser.game` makes a page that is one game. `Browser.run` runs it in an element. List the controls the page uses in `actions` so that it knows what to listen to. Interrupting the fiber stops the clock and releases the canvas and its listeners.
+`Browser.game` makes a page that is one game, on a canvas of that size. `Canvas.layer` says what draws it. `Browser.run` runs it in an element. List the controls the page uses in `actions` so that it knows what to listen to. Interrupting the fiber stops the clock and releases the canvas and its listeners.
 
-### A view only reads
+### A follower only reads
 
-A view runs once for each displayed frame, and once more in a frame that resizes a canvas which [fills its element](/guides/renderers/#fill-the-window). A 144 Hz display runs it more often than the game ticks, and a hidden page does not run it at all.
-
-So a view reads and returns, and it cannot change the game. What has to happen on each tick belongs in `Node.process`.
+`Node.Observed` leaves out whatever could change the game. An Effect in a prop runs once for each displayed frame. A 144 Hz display runs it more often than the game ticks, and a hidden page not at all. What has to happen on each tick belongs in `Node.process`.
 
 ## Put HTML around the canvas
 
-A node can have more than one view. `Browser.node` gives the same rink a view of HTML, and `h.viewport` puts the canvas inside it.
+When the page has more than a canvas, write the node that holds the match. `Browser.surface` shows what it and the nodes below it draw, and `Browser.node` says how a node looks in HTML.
 
 ```ts
-const RinkScreen = Browser.node(Rink, Effect.fnUntraced(function*(h, rink) {
-  return h.div(
-    h.viewport(RinkView, { label: "The rink. Steer with the arrow keys." }),
-    h.output(`${Math.round(yield* rink.x)} px`)
-  )
-}))
+import { Session } from "arcadekit"
 
-export const page = Browser.game(RinkGame, RinkScreen)
+class Page extends Node.Service<Page>()("Page", {
+  make: Effect.fnUntraced(function*() {
+    const match = yield* Session.add("Match", Session.local(RinkGame))
+    yield* Node.follow(Rink, RinkView, { in: match })
+    return { match }
+  })
+}) {}
+const picture = Browser.surface(Page, { size: [320, 180] })
+
+const Position = Browser.node(Rink, Effect.fnUntraced(function*(h, rink) {
+  return h.output(`${Math.round(yield* rink.x)} px`)
+}))
+export const page = Browser.node(Page, (h, { match }) => h.div(
+  h.viewport(picture, { label: "The rink. Steer with the arrow keys." }),
+  h.session(match, Position)
+))
 ```
 
 Give each canvas a label. A screen reader finds nothing else in it.

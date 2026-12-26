@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Input, Node, Session } from "arcadekit"
+import { Input, Node } from "arcadekit"
 import { Vec2 } from "arcadekit/math"
 import { Nav, Steering } from "arcadekit/navigation"
 
@@ -146,13 +146,10 @@ export const Harbor = Node.implement(Waters, {
     yield* Node.connect(Node.pressed(Controls.Right), () => walk(1, 0))
     yield* Node.connect(Node.pressed(Controls.Up), () => walk(0, -1))
     yield* Node.connect(Node.pressed(Controls.Down), () => walk(0, 1))
-    return { boat, arrived, map: map.get, goal: goal.get, budget: budget.get, cursor: cursor.get, tool: tool.get }
+    return {
+      boat, arrived, map: map.get, goal: goal.get, budget: budget.get, cursor: cursor.get, tool: tool.get, tick: Node.tick
+    }
   })
 })
 
 export const HarborGame = Node.simulation(Harbor, { input: [Controls] })
-
-/** This machine's page. It holds the chart session. */
-export class Pilot extends Node.Service<Pilot>()("Pilot", {
-  make: () => Effect.map(Session.add("Chart", Session.local(HarborGame)), match => ({ match }))
-}) {}

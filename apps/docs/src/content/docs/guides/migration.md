@@ -57,7 +57,7 @@ After, with nodes:
 ```ts title="after.ts"
 import { Effect } from "effect"
 import { Input, Node, Session } from "arcadekit"
-import { Browser, Canvas } from "arcadekit/browser"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 
 const Pad = Input.actions("Court", { Turn: Input.button([Input.key("Space"), Input.press()]) })
 const Keys = Input.actions("Page", { Pause: Input.button([Input.key("KeyP")]) })
@@ -74,26 +74,31 @@ class Court extends Node.Service<Court>()("Court", {
   })
 }) {}
 const CourtGame = Node.simulation(Court, { input: [Pad] })
-const CourtView = Canvas.node(Court, { size: [320, 180] }, h =>
-  h.rect("paddle", { x: 12, y: h.lerp(court => court.y) - 20, width: 6, height: 40, fill: "teal" }))
+class CourtView extends Node.Service<CourtView>()("CourtView", {
+  make: ({ y }: Node.Observed<typeof Court>) => Draw2D.Rect.add("Paddle", {
+    x: 12, y: Effect.map(Node.between(y), y => y - 20), width: 6, height: 40, fill: "teal"
+  })
+}) {}
 
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.fnUntraced(function*() {
     const paused = yield* Node.state(false)
     yield* Node.connect(Node.pressed(Keys.Pause), () => paused.update(paused => !paused))
     const match = yield* Session.add("Court", Session.local(CourtGame), { frozen: paused.get })
-    return { match, paused: paused.get }
+    yield* Node.follow(Court, CourtView, { in: match })
+    return { paused: paused.get }
   })
 }) {}
+const picture = Browser.surface(Page, { size: [320, 180] })
 const PageView = Browser.node(Page, Effect.fnUntraced(function*(h, page) {
   return h.main(
-    h.session(page.match, CourtView),
+    h.viewport(picture),
     h.button.on("click", Keys.Pause).children((yield* page.paused) ? "Go on" : "Pause")
   )
 }))
 
 export const play = (element: Element) =>
-  Effect.scoped(Browser.run(PageView, element, { actions: [Pad, Keys] }))
+  Browser.run(PageView, element, { actions: [Pad, Keys] }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
 ```
 
 ### Move one game
@@ -102,7 +107,7 @@ export const play = (element: Element) =>
 2. Turn the root into a game with `Node.simulation`, and list the input it hears and the messages it announces there.
 3. Replace messages between scenes with method calls and signals. Keep `Message` for what the page or a [policy](/guides/messages/#ask-a-service) has to hear.
 4. Write the menus, the HUD and the pause as [nodes of the page](/guides/page/), and open the match there with `Session.add`.
-5. Give each class of nodes a view, and draw the ones below with `h.nodes`.
+5. Write a node that [draws](/guides/nodes/#draw-it) for each class of nodes, and let it follow them with `Node.follow`.
 6. Move the tests to `story.read`.
 
 ### The rules of a game
@@ -149,7 +154,7 @@ export const play = (element: Element) =>
 | `$.run(effect)` | `Node.fork(effect)`. It is interrupted when its node ends |
 | `$.watch(key, stream)`, `$.unwatch(key)`, `subscriptions` | `Node.fork(Stream.runForEach(stream, …))` in a node that lives as long as the stream should |
 | `$.run(Command.latest(…)(request))` | [One node for each request](/guides/commands/#decide-what-overlapping-requests-do) |
-| `h.place(View)`, `h.local` | A node of the page, drawn with `h.nodes(View)` |
+| `h.place(View)`, `h.local` | A node of the page. It draws itself, or shows HTML with `h.nodes(View)` |
 
 ### What is gone
 
@@ -160,8 +165,8 @@ export const play = (element: Element) =>
 | `invariants` of a contract | `invariant` of [`Property.check`](/guides/advanced/#generate-and-replay-play) |
 | `Story.scene`, `Story.stub` | [Wrap the node](/guides/nodes/#test-one-node-by-itself) in a root that implements what it asks for |
 | `h.input`, `h.actions` in a view | Keep the value in a `Node.state` when the picture depends on it |
-| `h.props`, `h.model` | What `make` returns, as the second argument of the view |
-| A view inside a match that reads the page | Draw around the match in the view of the page, with [`h.session`](/guides/page/#draw-the-page-and-the-match-on-one-canvas) |
+| `h.props`, `h.model` | What `make` returns, which a follower and an HTML view are given |
+| A view inside a match that reads the page | A follower is a node of the page, so it can ask the [nodes above it](/guides/page/#draw-the-page-and-the-match-on-one-canvas) |
 | `Session.at(state).model(Race)` | `session.confirmed.game.read(race => …)` |
 
 ## Input
@@ -189,18 +194,52 @@ Names of controls and their groups are written in PascalCase. Nothing enforces i
 | `BrowserHost.run(view, props, element)` | `Browser.run(view, element, { props, actions, seats })` |
 | `BrowserHost.attach` | `Browser.attach`, whose handle also pauses and steps the clock |
 | `Browser.scene(Logic).make({ view: (h, model) => … })` | `Browser.node(Car, (h, car) => …)`. A view that reads something is an Effect |
-| `Canvas.scene(Logic).make({ size, view })` | `Canvas.node(Car, { size }, (h, car) => …)`, and the same for Pixi, Three and Vgpu |
-| `h.children.race(Track)` | `h.session(match, Track)` for a match, `h.nodes(…)` for the nodes below |
-| `h.children.boats.each(Boat)` | `h.nodes(BoatView)` |
-| A child that Three.js drew over another one, with its own camera | [`h.layer("hud", h.camera(…), …)`](/guides/renderers/#put-a-hud-or-a-weapon-over-a-3d-world) |
-| `h.viewport(Track)` inside HTML | Unchanged. It shows the same node with another view |
-| `h.lerp(m => m.x)` | `h.lerp(car => car.x)`. A node with a place is moved by the renderer |
-| `h.confirmed.get(Flag)` | `h.confirmed(flag => flag.owner)` |
+| `Canvas.scene(Logic).make({ size, view })`, and the same for Pixi and Three | A node that draws and follows the game, shown by a `Browser.surface` with the `size` |
+| `Vgpu.scene(Logic).make({ size, view })` | `Vgpu.node(Car, { size }, (h, car) => …)` |
+| `h.children.race(Track)` | `h.session(match, TrackHud)` for HTML, `Node.follow(Track, TrackView, { in: match })` for what is drawn |
+| `h.children.boats.each(Boat)` | `h.nodes(BoatRow)` for HTML, `Node.follow(Boat, BoatView)` for what is drawn |
+| A child that Three.js drew over another one, with its own camera | A node with [`Draw3D.layer`](/guides/renderers/#put-a-hud-or-a-weapon-over-a-3d-world) |
+| `h.viewport(Track)` inside HTML | `h.viewport(picture)`, with what `Browser.surface` returned |
+| `h.lerp(m => m.x)` | `Node.between(car.x)`. What follows a node with a place moves with it |
+| `h.confirmed.get(Flag)` | `Node.confirmed(flag.owner)` in a follower, `h.confirmed(flag => flag.owner)` in HTML |
 | `h.viewport(Track, { input: false })` | `pointer-events: none` in CSS |
 
-Canvas, Pixi, Three and Vgpu keep their drawing commands. They no longer take `profiles`. All canvases of one `Vgpu.configure` share a device, so what you create in its `beforeRender` no longer goes with its canvas. Use [`Vgpu.resource`](/guides/renderers/#run-compute-and-offscreen-passes-in-vgpu) for that.
+Canvas, Pixi, Three and Vgpu keep their drawing commands, in `Canvas.paint` and its siblings. They no longer take `profiles`. All canvases of one `Vgpu.configure` share a device, so what you create in its `beforeRender` no longer goes with its canvas. Use [`Vgpu.resource`](/guides/renderers/#run-compute-and-offscreen-passes-in-vgpu) for that.
 
-The `open` of a custom renderer receives the size, and `present` gets one list of shapes in place of `batches`. Its device needs a `resize` only for a view that [fills its element](/guides/renderers/#fill-the-window).
+The `open` of a custom renderer receives the size, and `present` gets one list of shapes in place of `batches`. Its device needs a `resize` only for a surface that [fills its element](/guides/renderers/#fill-the-window).
+
+### From `Canvas.node` to nodes that draw
+
+Snapshots of the main branch had views for canvases too: `Canvas.node`, `Pixi.node`, `Three.node` and the `node` of what `configure` returns. They still work, but they are on their way out, so do not write new ones. `Vgpu.node` and `Browser.node` stay. The `CourtView` above was this:
+
+```ts title="before.ts"
+const CourtView = Canvas.node(Court, { size: [320, 180] }, h =>
+  h.rect("paddle", { x: 12, y: h.lerp(court => court.y) - 20, width: 6, height: 40, fill: "teal" }))
+```
+
+1. Make each view a class of nodes. Its `make` gets the game node, which the view got as its second argument.
+2. Turn each shape into a node of `Draw2D` or `Draw3D`. Keep a long list of shapes as it is, in a [`Canvas.paint`](/guides/renderers/#draw-by-hand).
+3. Follow the root of the match in the node of the page that holds it, and the nodes below in the follower of the one above.
+4. Move `size` to a `Browser.surface` of that page node, and show it where the view was. Provide the layer around `Browser.run`.
+
+| In a view | In a node that draws |
+| --- | --- |
+| `h.nodes(CarView)` | `yield* Node.follow(Car, CarView)`. The order of these lines is the order of drawing |
+| `h.session(match, RaceView)` | `yield* Node.follow(Race, RaceView, { in: match })` |
+| `h.lerp(car => car.speed)`, `h.between(car => car.angle, mix)` | `Node.between(car.speed)`, `Node.between(car.angle, mix)` |
+| `h.pose`, `h.poseOf(ref)` | `Node2D.pose`, `Node2D.poseOf(ref)`, and the same of `Node3D` |
+| `assets: { car: Art.car }` and `h.assets.car` | [`yield* Node.load(Art.car)`](/guides/assets/#load-what-a-node-draws) |
+| `h.confirmed(flag => flag.owner)` | `Node.confirmed(flag.owner)` |
+| `h.size`, `h.cost`, `h.gpuCost` | `Browser.screen`. A paint has `h.size` too |
+| `h.tick`, `h.seats` | `tick: Node.tick` in what the game node returns, `match.seats` |
+| `h.camera(…)`, `h.layer(…)` | `Draw2D.Camera`, `Draw3D.Camera` and `Draw3D.layer`. A paint keeps `h.camera` |
+| `size`, `label` and `crossfadeMs` of a view | Options of `Browser.surface` and `Browser.game` |
+| `Pixi.configure({ … }).node` | `Effect.provide(Pixi.configure({ … }).layer)` |
+| `Browser.game(RaceGame, RaceView)` | `Browser.game(RaceGame, RaceView, { size })` |
+| `Renderer.define` | [A layer for `Draw2D.Renderer2D`](/guides/renderers/#draw-by-hand) |
+| `Story.simulate(RaceGame)` and `story.paint(RaceView)` | `Story.run(picture)` and `story.paint(picture)`, with the layer |
+
+The canvas is now inside a `<span data-arcadekit-surface>`, so CSS that gave `canvas` a size or a border belongs to `[data-arcadekit-surface]`.
 
 ## Sessions and tests
 
@@ -297,7 +336,7 @@ The imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and 
 - Rebinding an axis by listening for a key. Give the axis its new sources with [`rebind`](/guides/input/#rebind-controls).
 - Deadlines on a request. A press or a choice that reaches the authority late happens in the next open tick.
 - Drawing from a worker onto an `OffscreenCanvas`. The worker runs the match and the page draws it.
-- Interpolation settings of a replica. A view uses `h.lerp`.
+- Interpolation settings of a replica. Use `Node.between(table.model, mix)`.
 - One subtree that stops while its siblings go on. Freeze the whole match, or skip the work in `Node.process`.
 
 ## Names only alpha 2 had

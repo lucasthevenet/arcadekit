@@ -376,14 +376,18 @@ it("counts each notch of a wheel once however long a replicated peer holds", () 
 it("holds still on a tick that brought no news instead of moving again", () => {
   const reef = reefRoom()
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const drawn: (number | undefined)[] = []
-    const Chart = Canvas.node(Deck, { size: [10, 10] }, (h, { reef }) => {
-      drawn.push(h.lerp(reef, chart => chart.tick))
-      return []
-    })
-    const story = yield* Story.run(DeckView, { actions: [Dive], seats: 1 })
-    const at = Effect.map(story.read(deck => deck.chart), chart => chart?.tick)
-    /** The tick of the chart as a view draws it, this far from the last tick of the page to the newest. */
+    const drawn: number[] = []
+    class Plot extends Node.Service<Plot>()("Plot", {
+      make: Effect.fnUntraced(function*() {
+        const deck = yield* Deck.add("Deck", {}), tick = Effect.map(deck.chart, chart => chart?.tick ?? 0)
+        yield* Canvas.paint(() => Effect.map(Node.between(tick), tick => (drawn.push(tick), null)))
+        return { tick }
+      })
+    }) {}
+    const Chart = Browser.surface(Plot, { size: [10, 10] })
+    const story = yield* Story.run(Chart, { actions: [Dive], seats: 1 })
+    const at = story.read(plot => plot.tick)
+    /** The tick of the chart as it is drawn, this far from the last tick of the page to the newest. */
     const seen = (alpha: number) => {
       story.paint(Chart, { alpha })
       return drawn.at(-1)
@@ -392,7 +396,7 @@ it("holds still on a tick that brought no news instead of moving again", () => {
     yield* Effect.sleep("30 millis")
     // A view is one tick of the authority at least, so play until a tick of the page brings another one.
     let before = yield* at, now = before
-    for (let i = 0; i < 60 && (before === undefined || before === now); i++) {
+    for (let i = 0; i < 60 && (before === 0 || before === now); i++) {
       yield* reef.advance
       yield* Effect.sleep(1)
       yield* story.tick()
@@ -406,5 +410,5 @@ it("holds still on a tick that brought no news instead of moving again", () => {
     yield* story.tick()
     expect(yield* at).toBe(now)
     expect([seen(0), seen(0.5)]).toEqual([now, now])
-  })).pipe(Effect.provide(reef.layer)))
+  })).pipe(Effect.provide([reef.layer, Canvas.layer])))
 }, 20_000)

@@ -1,6 +1,7 @@
-import { RenderGraph, Three } from "@arcadekit/three"
-import { Effect } from "effect"
+import { Draw3D, RenderGraph, Three } from "@arcadekit/three"
+import { Effect, Option } from "effect"
 import { Color } from "three"
+import { Node, Node3D } from "arcadekit"
 import { Hillside } from "./lighting.ts"
 
 // Compare distances in world units, even when the projection or clip planes change.
@@ -54,14 +55,13 @@ const world = RenderGraph.panel()
 export const glow = world.pipe(outline({ ink: [0.05, 0.05, 0.2], threshold: 0.5 }), bloom)
 
 export const detail = (distance: number) => Three.lod(distance, [[0, "Full"], [10, "Low"]] as const)
-export function hill(h: Three.Draw, angle: number, night: boolean, distance: number): Three.Node[] {
+function hill(h: Three.Painting, angle: number, night: boolean, distance: number): Three.Node[] {
   const full = detail(distance) === "Full"
   const light = night ? 0xffbb42 : 0x9ad5cc
   const roof = 0xc54e3b
   const box = (key: string, position: Three.Vec3, scale: Three.Vec3, color: number) =>
     h.box(key, { position, scale, lit: true, color, castShadow: true, receiveShadow: true })
   return [
-    h.camera("eye", { panel: world, fov: 54, position: [distance * .36, distance * .43, distance * .78], lookAt: [0, 1.03, 0] }),
     h.ambientLight("sky", { color: night ? 0x91aeff : 0xfff5dd, intensity: night ? .95 : 1.7 }),
     h.directionalLight("sun", { position: [-3, 5, 2], color: night ? 0x6fa8fd : 0xffe0a6,
       intensity: night ? 1.2 : 3, castShadow: true, shadowBias: -.0006, shadowSize: 512 }),
@@ -89,19 +89,31 @@ export function hill(h: Three.Draw, angle: number, night: boolean, distance: num
   ]
 }
 
-/**
- * The island, drawn from the hillside's own settings and the angle its mill shows, between two ticks of the mill.
- *
- * A renderer asks for its background outside the view, so the view mirrors the chosen sky into `dark` for it.
- */
-export function island() {
-  const black = new Color(0x111834), blue = new Color(0x87c4d9)
-  let dark = false
-  return Three.configure({
-    graph: glow, shadows: true, preserveDrawingBuffer: true,
-    beforeRender(scene) { scene.background = dark ? black : blue }
-  }).node(Hillside, { size: [768, 432] }, Effect.fnUntraced(function*(h, { mill, night, distance }) {
-    dark = yield* night
-    return hill(h, h.lerp(mill, ({ angle }) => angle) ?? 0, dark, yield* distance)
-  }))
-}
+class Eye extends Node.Service<Eye>()("Eye", {
+  make: Effect.fnUntraced(function*({ distance }: { readonly distance: Node.Reading<number> }) {
+    yield* Node3D.bind(Effect.map(distance, away => ({ x: away * .36, y: away * .43, z: away * .78 })))
+    yield* Draw3D.Camera.add("Camera", { panel: world, fov: 54, lookAt: [0, 1.03, 0] })
+  })
+}) {}
+
+const black = new Color(0x111834), blue = new Color(0x87c4d9)
+
+/** The page: the hillside, and the island that shows its settings and its mill. */
+export class Island extends Node.Service<Island>()("Island", {
+  make: Effect.fnUntraced(function*() {
+    const hillside = yield* Hillside.add("Hillside")
+    const angle = Node.between(Effect.map(hillside.mill.predicted(mill => mill.angle), Option.getOrElse(() => 0)))
+    // A renderer asks for its background outside the tree, so the chosen sky is kept here for it.
+    let dark = false
+    const { layer } = Three.configure({
+      graph: glow, shadows: true, preserveDrawingBuffer: true,
+      beforeRender(scene) { scene.background = dark ? black : blue }
+    })
+    yield* Eye.add("Eye", hillside).pipe(Effect.provide(layer))
+    yield* Three.paint(Effect.fnUntraced(function*(h) {
+      dark = yield* hillside.night
+      return hill(h, yield* angle, dark, yield* hillside.distance)
+    })).pipe(Effect.provide(layer))
+    return hillside
+  })
+}) {}

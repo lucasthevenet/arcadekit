@@ -42,8 +42,14 @@ function shown(
 ): { readonly ready: boolean; readonly sheets: readonly Sheet[] } {
   const found = find(frame.sources.get(source)?.now.game, node)
   if (!found) return { ready: true, sheets: [] }
-  const { tree, live } = found, ready = starts(live)
-  return { ready, sheets: tree.read(live, () => sheets(live, { alpha, size }, { size, cost, gpuCost }, ready)) }
+  const { tree, live } = found
+  tree.past = frame.past
+  try {
+    const ready = starts(live)
+    return { ready, sheets: tree.read(live, () => sheets(live, { alpha, size }, { size, cost, gpuCost }, ready)) }
+  } finally {
+    tree.past = undefined
+  }
 }
 
 type Canvas = Effect.Success<ReturnType<typeof opened>>

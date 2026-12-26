@@ -16,7 +16,7 @@ h1{font:bold clamp(34px,6vw,56px)/1.08 Georgia;letter-spacing:-1px}
 output{font:bold 15px monospace;color:var(--accent)}nav{justify-content:center;margin-top:20px}
 button,select{border:0;border-radius:8px;background:var(--accent);color:var(--paper);padding:11px 20px;font:inherit;font-weight:bold}
 button:hover{filter:brightness(1.13)}button:focus-visible{outline-color:var(--ink)}
-button:disabled{opacity:.55}canvas{display:block;width:100%;border-radius:16px}
+button:disabled{opacity:.55}[data-arcadekit-surface]{display:block;width:100%;border-radius:16px}
 input{accent-color:var(--accent)}p{margin:18px auto;text-align:center;opacity:.85}
 @media(max-width:520px){main{margin:3vh auto}button,select{padding:10px 13px}nav{gap:8px}}
 ${css}`, undefined, define)

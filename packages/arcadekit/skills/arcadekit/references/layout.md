@@ -25,11 +25,13 @@ beacon-run/
     run/          run.ts                      the root node of the game
                   boat.ts, beacon.ts          the nodes in it
                   controls.ts, course.ts      actions and fixed data
-    harbor/       harbor.ts, traffic.ts       course selection, and the ferries behind it
+                  run-view.ts                 what draws the run
+    harbor/       harbor.ts                   course selection
+                  traffic.ts, traffic-view.ts the ferries behind it, and what draws them
     game/         campaign.ts                 what the screens may ask of the page
                   page.ts                     the root node of the page
                   voyage.ts, pause-menu.ts, results.ts    the screens around a run
-    web/          views.ts, main.ts           drawing, and the entry
+    web/          views.ts, main.ts           the HTML, and the entry
     profile/      best-times.ts               versioned local records
     crew/         online.ts                   the same run over a network
     server/       matches.ts                  the authority of an online match
@@ -41,14 +43,14 @@ The snippets use explicit `.ts` imports and `@effect/vitest`. Keep the target pr
 
 ## Keep imports flowing one way
 
-A node imports the nodes it adds. A child never imports its parent. When it needs something of a node above it, declare that as a `Node.Contract` in a file both can import, and let the parent implement it. Nothing imports a view except another view and the entry, so a server never loads a renderer.
+A node imports the nodes it adds. A child never imports its parent. When it needs something of a node above it, declare that as a `Node.Contract` in a file both can import, and let the parent implement it. Only the page and the entry import a view, so a server never loads a renderer.
 
 | Responsibility | Owns | May depend on |
 | --- | --- | --- |
 | Actions | Names, control kinds and default bindings | Nothing else in the game |
 | Contract | What a node offers to those below it | Types only |
 | Node | State, children, handlers, timers | The classes it adds, contracts above it, pure gameplay modules. On the page, services too. |
-| View | Drawing, layout and feedback | The class it draws, contracts it reads, the renderer |
+| View | Drawing, layout and feedback, in a follower or in HTML | The class it draws, contracts it reads, the renderer |
 | Entry | Startup, service Layers and shutdown | The root view and platform implementations |
 | Tests | Stories, properties, device sequences and replays | The narrowest boundary that exercises the behavior |
 
@@ -58,12 +60,12 @@ A multiplayer client and server share the game. Keep credentials, authorization 
 
 ## Wire services at the edge
 
-The entry supplies storage to the page. The same nodes run in a test without IndexedDB or a canvas. Call the returned cleanup when the page or component goes away.
+The entry supplies storage and a renderer. The same nodes run in a test without IndexedDB or a canvas. Call the returned cleanup when the page or component goes away.
 
 ```ts
 // src/web/main.ts
 import { Effect, Fiber } from "effect"
-import { Browser } from "arcadekit/browser"
+import { Browser, Canvas } from "arcadekit/browser"
 import { IndexedDB } from "arcadekit/save"
 import { Helm, Menu } from "../run/controls.ts"
 import { CampaignScreen } from "./views.ts"
@@ -71,7 +73,7 @@ import { CampaignScreen } from "./views.ts"
 export function mount(element: HTMLElement) {
   const play = Browser.run(CampaignScreen, element, { actions: [Helm, Menu] }).pipe(
     Effect.scoped,
-    Effect.provide(IndexedDB.layer("beacon-run")),
+    Effect.provide([IndexedDB.layer("beacon-run"), Canvas.layer]),
     Effect.tapError(error => Effect.logError(error))
   )
   const fiber = Effect.runFork(play)

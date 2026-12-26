@@ -5,7 +5,7 @@ import { Story } from "arcadekit/testing"
 import { Effect, Layer, Option } from "effect"
 import { vi } from "vitest"
 import { Input, type Message, Node, Player, Session } from "arcadekit"
-import { Browser } from "arcadekit/browser"
+import { Browser, Canvas } from "arcadekit/browser"
 import { type Component, Entity, Phase, Query, type Resource, System, World } from "arcadekit/ecs"
 import { Body, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Physics3D } from "arcadekit/physics/3d"
@@ -536,4 +536,4 @@ it.effect("a physical contact routes a match after the sensor has updated the no
     // The page swaps the falling world for the result, so the landing session is no longer there to read.
     assert.equal(yield* match.look(Landing, landing => landing.crossed), undefined)
     assert.equal(yield* match.read(drop => drop.ticks), 60)
-  })).pipe(Effect.provide(Rapier2D.layer)))
+  })).pipe(Effect.provide([Rapier2D.layer, Canvas.layer])))

@@ -74,7 +74,6 @@ it.effect("boosts once, then waits until it is loaded", () => Effect.gen(functio
 | `roster(members)` | Set who plays from the next tick on, to test somebody who joins or leaves. |
 | `emitted` | Every message the game announced so far, in order, as `{ tag, message }`. |
 | `checkpoint()`, `restore(json)` | Save the match and go back to it. |
-| `paint(View)` | What a renderer's view draws now, as data. |
 
 `props`, `roster` and `seed` start the game. There are two players, `"0"` and `"1"`, when you leave out `roster`. A game that asks for a service, such as the solver of [physics](/guides/physics2d/), needs it in the test too. End the test with `.pipe(Effect.provide(Rapier2D.layer))`.
 
@@ -124,6 +123,7 @@ Every method returns an Effect here, because a node of a page may start work tha
 | `hold(seat, action, value)`, `press(seat, input)` | Drive an action, whatever it is bound to. Seats count from zero. |
 | `tap(seat, source)` | Press a physical key or pad button, so it goes through the player's bindings. |
 | `click(Class, input)` | Do what a click in the view of that node would. Give a button, a choice, or a function that takes the node and returns what to do, such as `hud => hud.close`. |
+| `paint(surface)` | What a surface or a view of `Vgpu` draws now, as data. A surface needs its layer, such as `Canvas.layer`. |
 
 Provide test layers around the Effect. Work that a node starts with `Node.fork` runs beside the page. If it has to wait for something, give it a turn with `yield* Effect.yieldNow` before you check what it did.
 

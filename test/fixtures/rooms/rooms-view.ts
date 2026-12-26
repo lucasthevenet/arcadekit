@@ -8,8 +8,7 @@
 import { Context, Effect, Fiber, FiberSet, Layer, Option, type Scope, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Session, Tick } from "arcadekit"
-import { Canvas, Browser } from "arcadekit/browser"
-import { Mat3, Vec2 } from "arcadekit/math"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Transport } from "arcadekit/transport"
 import { Boat, countdown, CupGame, needle, Pad, type Side, sides, WindwardCup } from "./rooms.ts"
 import { boat, harbour } from "./rooms-paint.ts"
@@ -18,20 +17,26 @@ import { club, Greeting, Lobby, Update, Welcome, wire, type Request } from "./ro
 const endpoint = document.querySelector<HTMLMetaElement>('meta[name="cup-server"]')?.content
 const invitation = new URLSearchParams(location.hash.slice(1)).get("join")
 const key = "windward.session"
-const water = harbour()
+const size = [920, 380] as const
+const water = { image: harbour(), x: 0, y: 0, width: size[0], height: size[1] }
 const names = { red: "Coral", blue: "Azure" } as const
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The race
 // ---------------------------------------------------------------------------------------------------------------------
 
-const BoatSprite = Canvas.node(Boat, (h, { side, speed }) =>
-  Effect.map(speed, speed => h.paint("boat", ctx => boat(ctx, side, speed, h.tick))))
+class BoatView extends Node.Service<BoatView>()("BoatView", {
+  make: ({ side, speed, tick }: Node.Observed<typeof Boat>) =>
+    Canvas.paint(h => Effect.map(Effect.all([speed, tick]), ([speed, tick]) =>
+      h.paint("boat", ctx => boat(ctx, side, speed, tick))))
+}) {}
 
-const CupCanvas = Canvas.node(WindwardCup, { size: [920, 380] }, h => [
-  h.paint("harbour", ctx => ctx.drawImage(water, 0, 0, 920, 380)),
-  ...h.nodes(BoatSprite)
-])
+class CupView extends Node.Service<CupView>()("CupView", {
+  make: Effect.fnUntraced(function*(_: Node.Observed<typeof WindwardCup>) {
+    yield* Draw2D.Image.add("Water", water)
+    yield* Node.follow(Boat, BoatView)
+  })
+}) {}
 
 /** The sail of one boat. A page draws it for the boat it sails, and for no other. */
 const SailScreen = Browser.node(Boat, Effect.fnUntraced(function*(h, { player, trimming }) {
@@ -47,12 +52,9 @@ const SailScreen = Browser.node(Boat, Effect.fnUntraced(function*(h, { player, t
   )
 }))
 
-const CupScreen = Browser.node(WindwardCup, h => h.div.children(
-  h.viewport(CupCanvas, { label: "Two boats racing to the windward mark. Trim the sail to catch a gust." }),
-  h.div.class("info").children(
-    ...(h.confirmed(cup => cup.winner) ? [] : h.nodes(SailScreen)),
-    h.output("Race tick " + h.tick)
-  )
+const CupInfo = Browser.node(WindwardCup, h => h.div.class("info").children(
+  ...(h.confirmed(cup => cup.winner) ? [] : h.nodes(SailScreen)),
+  h.output("Race tick " + h.tick)
 ))
 
 /** What the lanes above the race say of one boat. */
@@ -61,6 +63,7 @@ interface Lane { readonly side: Side; readonly player: string | undefined; reado
 class Race extends Node.Service<Race>()("Race", {
   make: Effect.fnUntraced(function*({ lobby }: { readonly lobby: Lobby }) {
     const match = yield* Session.add("Cup", Session.online(CupGame, { room: lobby.id, seats: 2 }))
+    yield* Node.follow(WindwardCup, CupView, { in: match })
     /** The boats are where this page predicts them. The cup is won once the room has confirmed it. */
     const lanes = match.predicted(({ boats }) => Effect.forEach(boats, ({ side, player, sailed }) =>
       Effect.map(Effect.all([player, sailed]), ([player, sailed]): Lane => ({ side, player, sailed }))))
@@ -71,9 +74,12 @@ class Race extends Node.Service<Race>()("Race", {
     }
   })
 }) {}
+const course = Browser.surface(Race, {
+  size, label: "Two boats racing to the windward mark. Trim the sail to catch a gust."
+})
 
 const RaceView = Browser.node(Race, Effect.fnUntraced(function*(h, { lobby, match, lanes, winner }) {
-  const { member } = yield* match.link, won = yield* winner, all = yield* lanes
+  const { member, status } = yield* match.link, won = yield* winner, all = yield* lanes
   const mine = all.find(lane => member !== null && lane.player === member)?.side
   const label = ({ side, player, sailed }: Lane) =>
     (player === undefined ? "CPU" : side === mine ? "You" : sailor(lobby, side)?.name ?? names[side])
@@ -81,7 +87,8 @@ const RaceView = Browser.node(Race, Effect.fnUntraced(function*(h, { lobby, matc
   return h.div.children(
     h.div.attr("id", "lanes").children(
       ...all.map(lane => h.span.key(lane.side).attr("id", names[lane.side].toLowerCase()).children(label(lane)))),
-    h.session(match, CupScreen),
+    status === "live" && h.viewport(course),
+    h.session(match, CupInfo),
     h.p.attr("role", "status").children(
       won === "" ? mine === undefined
         ? "Spectating · Coral sails in the upper lane and Azure in the lower lane."
@@ -184,8 +191,22 @@ const reserved = "Your seat is reserved for 30 seconds."
 const about = endpoint ? "Race the computer, find another skipper or invite a friend."
   : "Race the computer with an in-memory connection."
 
+/** The still harbour. The race draws the same water on its own surface. */
+class Still extends Node.Service<Still>()("Still", {
+  make: () => Canvas.paint(h => [
+    h.image("water", water),
+    ...([["red", 315, 216, 100], ["blue", 557, 333, 160]] as const).map(([side, x, y, speed]) => h.paint(side, ctx => {
+      ctx.translate(x, y)
+      boat(ctx, side, speed, 0)
+    }))
+  ])
+}) {}
+const still = Browser.surface(Still, { size, label: "The harbour before the race" })
+
 class Harbor extends Node.Service<Harbor>()("Harbor", {
   make: Effect.fnUntraced(function*() {
+    // Nothing moves in it, so it can have more pixels than the race.
+    yield* Effect.provide(Still.add("Still"), Canvas.configure({ pixelRatio: 2 }).layer)
     const recent = kept(), joining = endpoint !== undefined && invitation !== null
     const name = yield* Node.state("Sailor")
     const ticket = yield* Node.state(recent)
@@ -228,13 +249,6 @@ class Harbor extends Node.Service<Harbor>()("Harbor", {
     }
   })
 }) {}
-
-/** The still harbour. The race draws the same water on its own surface. */
-const Still = Canvas.configure({ pixelRatio: 2 }).node(Harbor, { size: [920, 380] }, h => [
-  h.paint("harbour", ctx => ctx.drawImage(water, 0, 0, 920, 380)),
-  ...([["red", 315, 216, 100], ["blue", 557, 333, 160]] as const).map(([side, x, y, speed]) =>
-    h.group(side, { transform: Mat3.translation(Vec2.make(x, y)) }, h.paint("boat", ctx => boat(ctx, side, speed, 0))))
-])
 
 const HarborView = Browser.node(Harbor, Effect.fnUntraced(function*(h, harbor) {
   const visit = yield* harbor.visit, invited = yield* harbor.invited, ticket = yield* harbor.ticket
@@ -280,8 +294,7 @@ const HarborView = Browser.node(Harbor, Effect.fnUntraced(function*(h, harbor) {
       ),
       h.span.attr("id", "status").children(status)
     ),
-    h.div.attrs({ id: "harbor", ...off(screen === "race") }).children(
-      screen !== "race" && h.viewport(Still, { label: "The harbour before the race" })),
+    h.div.attrs({ id: "harbor", ...off(screen === "race") }).children(...(screen === "race" ? [] : h.nodes(still))),
     h.div.attrs({ id: "roster", ...off(screen !== "lobby") }).children(
       h.span.attr("id", "red").children(seat("red")), h.span.attr("id", "blue").children(seat("blue"))),
     h.section.attrs({ id: "home", ...off(screen !== "home") }).children(
@@ -349,7 +362,8 @@ const app = Effect.runFork(Effect.scoped(
   Browser.run(HarborView, document.getElementById("game")!, { actions: [Pad], clock: Tick.fixed(30) }).pipe(
     Effect.provide(Layer.mergeAll(
       Layer.provideMerge(served, pier),
-      Layer.provide(Input.layerBindings({ key: "windward" }), KeyValueStore.layerMemory)
+      Layer.provide(Input.layerBindings({ key: "windward" }), KeyValueStore.layerMemory),
+      Canvas.layer
     ))
   )
 ))

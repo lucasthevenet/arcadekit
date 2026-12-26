@@ -133,7 +133,7 @@ const MatchScene = Node.implement(Match, {
 })
 ```
 
-The contract is what the nodes below see. `cars` is not in it, so only the view and the tests of the match can use that.
+The contract is what the nodes below see. `cars` is not in it, so only the page and the tests of the match can use that.
 
 A game that lacks something does not compile. Put a `Turret` in a tree without a `Match` and the error says that `Match` is not in scope.
 
@@ -220,34 +220,47 @@ A child that you added in `make` can end as well, such as the turret of a wreck.
 
 ## Draw it
 
-Say how each class of nodes looks, and give those views to `h.nodes`. The rules never import a renderer, so a server does not load one.
+A node of the page draws a node of the game by following it. The rules never import a renderer, so a server does not load one.
 
 ```ts
-import { Browser, Canvas } from "arcadekit/browser"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 
-const CarView = Canvas.node(Car, Effect.fnUntraced(function*(h, car) {
-  const health = yield* car.health
-  return [
-    h.rect("hull", { x: -0.8, y: -0.5, width: 1.6, height: 1, fill: "#2b6cb0" }),
-    h.rect("health", { x: -0.8, y: -0.8, width: 1.6 * health / 3, height: 0.15, fill: "#38a169" })
-  ]
-}))
-const TurretView = Canvas.node(Turret, h => h.rect("barrel", { x: 0, y: -0.1, width: 0.6, height: 0.2, fill: "#1a365d" }))
-const ShellView = Canvas.node(Shell, h => h.circle("shell", { x: 0, y: 0, radius: 0.15, fill: "#d69e2e" }))
+class ShellView extends Node.Service<ShellView>()("ShellView", {
+  make: (_: Node.Observed<typeof Shell>) =>
+    Draw2D.Circle.add("Shell", { x: 0, y: 0, radius: 0.15, fill: "#d69e2e" })
+}) {}
+class TurretView extends Node.Service<TurretView>()("TurretView", {
+  make: (_: Node.Observed<typeof Turret>) =>
+    Draw2D.Rect.add("Barrel", { x: 0, y: -0.1, width: 0.6, height: 0.2, fill: "#1a365d" })
+}) {}
+class CarView extends Node.Service<CarView>()("CarView", {
+  make: Effect.fnUntraced(function*({ health }: Node.Observed<typeof Car>) {
+    const width = Effect.map(health, points => 1.6 * points / 3)
+    yield* Draw2D.Rect.add("Hull", { x: -0.8, y: -0.5, width: 1.6, height: 1, fill: "#2b6cb0" })
+    yield* Draw2D.Rect.add("Health", { x: -0.8, y: -0.8, width, height: 0.15, fill: "#38a169" })
+    yield* Node.follow(Turret, TurretView)
+  })
+}) {}
+class MatchView extends Node.Service<MatchView>()("MatchView", {
+  make: Effect.fnUntraced(function*(_: Node.Observed<typeof MatchScene>) {
+    yield* Draw2D.Camera.add("Camera", { zoom: 20 })
+    yield* Node.follow(Shell, ShellView)
+    yield* Node.follow(Car, CarView)
+  })
+}) {}
 
-const MatchView = Canvas.node(MatchScene, { size: [640, 360] }, h =>
-  h.group("world", { transform: [20, 0, 0, 0, 20, 0, 320, 180, 1] }, ...h.nodes(ShellView, CarView, TurretView)))
-
-export const play = (element: Element) => Effect.runFork(Effect.scoped(
-  Browser.run(Browser.game(Game, MatchView), element, { actions: [Drive] })
-).pipe(Effect.provide(Rapier2D.layer)))
+export const play = (element: Element) => Effect.runFork(
+  Browser.run(Browser.game(Game, MatchView, { size: [640, 360] }), element, { actions: [Drive] }).pipe(
+    Effect.provide([Rapier2D.layer, Canvas.layer]), Effect.scoped
+  )
+)
 ```
 
-A view with a `size` has a canvas of its own. The others are drawn on it. `h.nodes` finds every node below that has a view in the list, however deep it sits.
+`Node.follow` makes a `CarView` for each car below the match, however deep it sits, and ends it with the car. `Node.Observed` is what the car offers, without what could change the game.
 
-A view draws around its own origin. The renderer puts it where the node is and moves it smoothly between ticks. Views draw in tree order. Call `h.nodes` twice for two layers, such as shadows below everything else. `h.poseOf(ref)` says where another node is, for a camera that follows a car.
+A follower draws around its own origin. It is where its game node is, and moves smoothly between ticks. What is added or followed later is in front. The camera looks at the origin of the match here. In `CarView` it goes with the car. `Node2D.poseOf(ref)` says where another node is, for a line to a target.
 
-PixiJS and three.js work the same way, and the three.js view uses `Node3D` poses. WebGPU has no groups, so there a view draws at `h.pose`. [Renderers](/guides/renderers/) compares them.
+PixiJS and WebGPU draw the same shapes with another layer. In three.js, shapes of `Draw3D` follow `Node3D` poses. [Renderers](/guides/renderers/) compares them.
 
 ## Know the rules
 

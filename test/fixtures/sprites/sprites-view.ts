@@ -1,11 +1,11 @@
 import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Tick } from "arcadekit"
+import { Input, Node, Tick } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Camera2D, Viewport } from "arcadekit/camera"
 import type { Animation } from "arcadekit/animation"
 import { Vec2 } from "arcadekit/math"
-import { Cart, Pad, rails, sheet, stars } from "./sprites.ts"
+import { Cart, Pad, rails, sheet, stars, type start } from "./sprites.ts"
 
 function surface(width: number, height: number) {
   const image = document.createElement("canvas")
@@ -43,8 +43,7 @@ for (let x = 0; x < 320; x++) {
 const sun = new Path2D()
 sun.arc(234, 55, 39, 0, Math.PI * 2)
 
-export const Valley = Canvas.node(Cart, { size: [320, 160] }, Effect.fnUntraced(function*(h, cart) {
-  const run = yield* cart.run
+function valley(h: Canvas.Draw, run: ReturnType<typeof start>) {
   const x = run.distance
   const camera = Camera2D.make({ viewport: Viewport.make(320, 160), center: Vec2.make(x + 160, 80) })
   const image = atlas.canvas
@@ -74,18 +73,28 @@ export const Valley = Canvas.node(Cart, { size: [320, 160] }, Effect.fnUntraced(
     h.sprite("symbol", { image, region: sheet.frame(2), x: 12, y: 9, width: 16, height: 16 }),
     h.bitmapText("digits", { image: font.canvas, glyphs, value: String(run.score).padStart(2, "0"), lineHeight: 12, x: 30, y: 11 })
   )
-}))
+}
+
+/** The page: the cart, and the valley it rides through. */
+class Valley extends Node.Service<Valley>()("Valley", {
+  make: Effect.fnUntraced(function*() {
+    const cart = yield* Cart.add("Cart")
+    yield* Canvas.paint(h => Effect.map(cart.run, run => valley(h, run)))
+    return cart
+  })
+}) {}
+const picture = Browser.surface(Valley, { size: [320, 160], label: "A cat riding a cart on two tracks at sunset" })
 
 const labels = { Waiting: "Start ride", Riding: "Pause", Paused: "Resume", Arrived: "Ride again" }
 
-export const CartView = Browser.node(Cart, Effect.fnUntraced(function*(h, cart) {
+const ValleyView = Browser.node(Valley, Effect.fnUntraced(function*(h, cart) {
   const run = yield* cart.run, status = yield* cart.status
   return h.main(
     h.header(
       h.h1("Cloud Cart"),
       h.output(`${status === "Arrived" ? "Arrived" : run.y === 48 ? "High rail" : "Low rail"} · ${run.score} / 20 stars`)
     ),
-    h.viewport(Valley, { label: "A cat riding a cart on two tracks at sunset" }),
+    h.viewport(picture),
     h.nav(
       h.button.attr("id", "play").on("click", Pad.Play).children(labels[status]),
       h.button.attr("id", "hop").on("click", Pad.Hop).children("Switch rail ↑↓")
@@ -96,9 +105,9 @@ export const CartView = Browser.node(Cart, Effect.fnUntraced(function*(h, cart) 
 
 const bindings = Layer.provide(Input.layerBindings({ key: "sprites" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Browser.run(CartView, document.getElementById("game")!, {
+  Effect.scoped(Browser.run(ValleyView, document.getElementById("game")!, {
     actions: [Pad], clock: Tick.fixed(100), swallow: ["ArrowUp", "ArrowDown"]
   }))
-    .pipe(Effect.provide(bindings))
+    .pipe(Effect.provide([bindings, Canvas.layer]))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

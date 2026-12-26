@@ -155,7 +155,7 @@ const nearby = BayView.project(BayGame, {
 
 `interest` runs once per member and picks the rows that member gets. The second argument says whether they already have the row, so a boat at the edge does not flicker. `Interest.box` and `Interest.regions` are the other ready-made tests.
 
-`model` holds the newest view. In a canvas of the page, `h.lerp(table, view => view.shared)` blends the last two, where `table` is what `Session.add` returned.
+`model` holds the newest view, if any. `Node.between(table.model, mix)` [blends the last two](/guides/multiplayer/#blend-an-angle-a-rotation-or-a-list) for a node that draws, where `table` is what `Session.add` returned.
 
 ## Delivery and limits
 

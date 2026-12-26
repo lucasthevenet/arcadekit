@@ -1,10 +1,10 @@
 /**
  * Lumen Court: a ball, two paddles and a score. Each is a node with a state of its own, and the court is made of them.
  *
- * The court is drawn on a canvas, and the page around it is HTML. Both are views of the same nodes.
+ * The court is drawn on a canvas by nodes of the page that follow those of the game. The page around it is HTML.
  */
 import { Effect } from "effect"
-import { Input, Node, Node2D } from "arcadekit"
+import { Input, Node, Node2D, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 
 const width = 800, height = 360
@@ -111,7 +111,7 @@ export class Court extends Node.Service<Court>()("LumenCourt", {
       yield* score.point(side === "left" ? "cpu" : "you")
       yield* ball.serve(side === "left" ? "right" : "left")
     }))
-    return { score, ball, you, cpu }
+    return { score, ball, you, cpu, tick: Node.tick }
   })
 }) {}
 
@@ -121,73 +121,93 @@ export const CourtGame = Node.simulation(Court, { input: [Pad] })
 // How it looks
 // ---------------------------------------------------------------------------------------------------------------------
 
-// A view draws a node around its own origin. The canvas puts it where the node is, between the last two ticks, so it
-// glides at the rate of the display.
-const BallView = Canvas.node(Ball, h => h.paint("ball", ctx => {
-  ctx.shadowColor = "#ffde87"
-  ctx.shadowBlur = 16
-  ctx.fillStyle = "#fff9cd"
-  ctx.beginPath()
-  ctx.arc(0, 0, 9, 0, 2 * Math.PI)
-  ctx.fill()
-}))
-
-const PaddleView = Canvas.node(Paddle, h => h.paint("paddle", ctx => {
-  ctx.fillStyle = h.pose.x < middle.x ? "#94ffdb" : "#ff9f90"
-  ctx.beginPath()
-  ctx.roundRect(-7, -44, 14, 88, 7)
-  ctx.fill()
-}))
-
-const PointsView = Canvas.node(Score, Effect.fnUntraced(function*(h, score) {
-  const you = yield* score.you, cpu = yield* score.cpu
-  return h.paint("points", ctx => {
-    ctx.font = "bold 60px system-ui"
-    ctx.textAlign = "center"
-    ctx.globalAlpha = 0.45
-    ctx.fillStyle = "#94ffdb"
-    ctx.fillText(String(you), 302, 80)
-    ctx.fillStyle = "#ff9f90"
-    ctx.fillText(String(cpu), 498, 80)
-  })
-}))
-
-const CourtView = Canvas.node(Court, { size: [width, height] }, h => [
-  h.paint("floor", ctx => {
-    ctx.canvas.dataset["tick"] = String(h.tick)
-    ctx.canvas.dataset["alpha"] = h.alpha.toFixed(2)
-    const strip = ctx.createLinearGradient(0, 0, width, height)
-    strip.addColorStop(0, "#114651")
-    strip.addColorStop(0.5, "#14243f")
-    strip.addColorStop(1, "#482f51")
-    ctx.fillStyle = strip
-    ctx.fillRect(0, 0, width, height)
-    ctx.strokeStyle = "#ffffff30"
-    ctx.lineWidth = 2
+// A node of the page follows each node of the game. It draws around its own origin, and the renderer puts it where the
+// game node is, between the last two ticks, so it glides at the rate of the display.
+class BallView extends Node.Service<BallView>()("BallView", {
+  make: (_: Node.Observed<typeof Ball>) => Canvas.paint(h => h.paint("ball", ctx => {
+    ctx.shadowColor = "#ffde87"
+    ctx.shadowBlur = 16
+    ctx.fillStyle = "#fff9cd"
     ctx.beginPath()
-    ctx.arc(middle.x, middle.y, 77, 0, Math.PI * 2)
-    ctx.stroke()
-    ctx.fillStyle = "#ffffff40"
-    for (let y = 0; y < height; y += 16) ctx.fillRect(399, y, 2, 7)
-  }),
-  ...h.nodes(PointsView, PaddleView, BallView)
-])
+    ctx.arc(0, 0, 9, 0, 2 * Math.PI)
+    ctx.fill()
+  }))
+}) {}
 
-/** The page around the court. The canvas and this HTML are two views of one node. */
-const CourtScreen = Browser.node(Court, Effect.fnUntraced(function*(h, { score }) {
+class PaddleView extends Node.Service<PaddleView>()("PaddleView", {
+  make: (_: Node.Observed<typeof Paddle>) => Canvas.paint(h => Effect.map(Node2D.pose, ({ x }) => h.paint("paddle", ctx => {
+    ctx.fillStyle = x < middle.x ? "#94ffdb" : "#ff9f90"
+    ctx.beginPath()
+    ctx.roundRect(-7, -44, 14, 88, 7)
+    ctx.fill()
+  })))
+}) {}
+
+class PointsView extends Node.Service<PointsView>()("PointsView", {
+  make: (score: Node.Observed<typeof Score>) => Canvas.paint(Effect.fnUntraced(function*(h) {
+    const you = yield* score.you, cpu = yield* score.cpu
+    return h.paint("points", ctx => {
+      ctx.font = "bold 60px system-ui"
+      ctx.textAlign = "center"
+      ctx.globalAlpha = 0.45
+      ctx.fillStyle = "#94ffdb"
+      ctx.fillText(String(you), 302, 80)
+      ctx.fillStyle = "#ff9f90"
+      ctx.fillText(String(cpu), 498, 80)
+    })
+  }))
+}) {}
+
+/** What is added first is drawn first, so the ball flies over the paddles and both over the points. */
+class CourtView extends Node.Service<CourtView>()("CourtView", {
+  make: Effect.fnUntraced(function*(court: Node.Observed<typeof Court>) {
+    yield* Canvas.paint(h => Effect.map(court.tick, tick => h.paint("floor", ctx => {
+      ctx.canvas.dataset["tick"] = String(tick)
+      ctx.canvas.dataset["alpha"] = h.alpha.toFixed(2)
+      const strip = ctx.createLinearGradient(0, 0, width, height)
+      strip.addColorStop(0, "#114651")
+      strip.addColorStop(0.5, "#14243f")
+      strip.addColorStop(1, "#482f51")
+      ctx.fillStyle = strip
+      ctx.fillRect(0, 0, width, height)
+      ctx.strokeStyle = "#ffffff30"
+      ctx.lineWidth = 2
+      ctx.beginPath()
+      ctx.arc(middle.x, middle.y, 77, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.fillStyle = "#ffffff40"
+      for (let y = 0; y < height; y += 16) ctx.fillRect(399, y, 2, 7)
+    })))
+    yield* Node.follow(Score, PointsView)
+    yield* Node.follow(Paddle, PaddleView)
+    yield* Node.follow(Ball, BallView)
+  })
+}) {}
+
+/** The page: the match, and the picture that follows it. */
+class Game extends Node.Service<Game>()("Game", {
+  make: Effect.fnUntraced(function*() {
+    const match = yield* Session.add("Match", Session.local(CourtGame))
+    yield* Node.follow(Court, CourtView, { in: match })
+    return { match }
+  })
+}) {}
+const picture = Browser.surface(Game, { size: [width, height] })
+
+const Points = Browser.node(Court, Effect.fnUntraced(function*(h, { score }) {
   const you = yield* score.you, cpu = yield* score.cpu
-  return h.div(
-    h.header(
-      h.div(h.small("Solo  /  First to the ball"), h.h1("Lumen Court")),
-      h.output("Practice")
-    ),
-    h.viewport(CourtView, { label: "Lumen Court. Tap or press Space to reverse your paddle." }),
-    h.footer(
-      h.p("Tap the court or press Space to reverse your paddle."),
-      h.strong.attr("id", "score").children(`You ${you}  /  CPU ${cpu}`)
-    )
-  )
+  return h.strong.attr("id", "score").children(`You ${you}  /  CPU ${cpu}`)
 }))
 
-/** The whole page is this one game, so it needs no node of its own. */
-export const WebCourt = Browser.game(CourtGame, CourtScreen)
+/** The HTML around the court. The surface and this are two views of one node. */
+export const WebCourt = Browser.node(Game, (h, { match }) => h.div(
+  h.header(
+    h.div(h.small("Solo  /  First to the ball"), h.h1("Lumen Court")),
+    h.output("Practice")
+  ),
+  h.viewport(picture, { label: "Lumen Court. Tap or press Space to reverse your paddle." }),
+  h.footer(
+    h.p("Tap the court or press Space to reverse your paddle."),
+    h.session(match, Points)
+  )
+))

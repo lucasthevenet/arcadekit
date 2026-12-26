@@ -18,13 +18,13 @@ import { Id as PlayerId } from "../../Player.js"
 import type * as Policy from "../../Policy.js"
 import { TickFailed } from "../errors.js"
 import { isChosen, isPress, level } from "../input.js"
-import type { Seat, State, SystemClock } from "../kernel/records.js"
+import type { Seat, SystemClock } from "../kernel/records.js"
 import { inside, route } from "../node/routing.js"
 import { contextOf, type Kind, type Live, pathOf, type Page as Host, type Start, Tree, View, within } from "../node/tree.js"
 import { Followers } from "./follow.js"
 import { type Held, held, Matches, type MatchHost, type Opened, type Shown } from "./match.js"
 import type { Raised } from "./screen.js"
-import type { Frame as Drawn } from "./views.js"
+import type { Commits, Frame as Drawn } from "./views.js"
 
 export interface Options<E = never, R = never> {
   /** Stations on this machine. Station n plays slot n of a session. */
@@ -43,9 +43,6 @@ export interface Options<E = never, R = never> {
 interface Given<E, R> extends Options<E, R> {
   readonly globals: ReadonlySet<string>
 }
-
-/** The commit of each session to show in place of the newest, by the path of its node. */
-export type Commits = ReadonlyMap<string, State>
 
 export interface Page<E = never, R = never> {
   readonly tree: Tree
@@ -232,7 +229,7 @@ export function page<E = never, R = never>(
         if (shown) sources.set(path, shown)
       }
       return {
-        sources,
+        sources, past,
         inert(source, id) {
           const node = source === "" ? tree.byId.get(id) : matches.byPath.get(source)?.node
           return modal !== undefined && node !== undefined && !inside(node, modal)

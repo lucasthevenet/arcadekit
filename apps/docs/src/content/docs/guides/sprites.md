@@ -3,7 +3,7 @@ title: "Sprites and tilemaps"
 topics: [browser, animation]
 ---
 
-A [`Canvas.node` view](/guides/first-node/#draw-the-rink) draws with the shapes on this page. `Canvas.draw` has the same shapes outside of a view, and `Canvas.drawNodes(ctx, shapes)` draws them on any 2D context. Siblings draw in array order and require unique keys.
+A [`Canvas.paint`](/guides/renderers/#draw-by-hand) draws with the shapes on this page. For one picture, add a `Draw2D.Sprite`. `Canvas.draw` has the same shapes outside of a node, and `Canvas.drawNodes(ctx, shapes)` draws them on any 2D context. Siblings draw in array order and require unique keys.
 
 ```ts
 import { Canvas } from "arcadekit/browser"

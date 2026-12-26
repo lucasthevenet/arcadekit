@@ -3,10 +3,11 @@
  */
 import { Effect, Fiber } from "effect"
 import { prepareShader } from "@vgpu/wgsl/prepare"
+import { Node, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser } from "arcadekit/browser"
 import { Vgpu } from "@arcadekit/vgpu"
-import { Art, Garage, Pad, Run, Sprint } from "../assets/assets.ts"
+import { Art, garageOf, type OnCourse, Pad, Sprint, SprintGame } from "../assets/assets.ts"
 
 // Prepare once outside the view. A production build can import a precompiled WGSL module.
 const coast = prepareShader(`
@@ -60,11 +61,18 @@ export const panel = Coral.node(Sprint, { size: [480, 200], assets: { car: Art.c
   ]
 })
 
+class Run extends Node.Service<Run>()("Run", {
+  make: Effect.fnUntraced(function*({ course }: OnCourse) {
+    const match = yield* Session.add("Match", Session.local(SprintGame, { props: { course } }))
+    return { match }
+  })
+}) {}
+
 /** The page around the track, and the root that shows it once the garage has its course. */
 const RunView = Browser.node(Run, (h, { match }) =>
   h.div(h.session(match, panel, { label: "Coral Loop on vgpu. Press Space to send the car back to the start." })))
 
-export const screen = Browser.node(Garage, h => h.main(...h.nodes(RunView)))
+export const screen = Browser.node(garageOf(Run), h => h.main(...h.nodes(RunView)))
 
 export const play = (element: HTMLElement) =>
   Browser.run(screen, element, { actions: [Pad] }).pipe(Effect.provide(Asset.layer()))

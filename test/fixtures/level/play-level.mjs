@@ -40,11 +40,11 @@ button:hover{filter:brightness(.95)}
 button[aria-pressed=true]:not(#stop){box-shadow:0 0 0 2px #f7f4ec,0 0 0 4px #d74432}
 #stop[aria-pressed=true]{background:#e8eeeb}
 #reset{padding:0;width:46px}
-canvas{border-radius:21px 21px 0 0}
+[data-arcadekit-surface]{border-radius:21px 21px 0 0}
 section{border-radius:0 0 21px 21px;box-shadow:0 4px 18px #2228180c;background:#fff}
 .view{position:relative}
-canvas{display:block;width:100%;height:auto;background:#9bd6ed}
-canvas:focus-visible{outline:3px solid #ffe369;outline-offset:-3px}
+[data-arcadekit-surface]{display:block;width:100%;height:auto;background:#9bd6ed}
+[data-arcadekit-surface]:focus-visible{outline:3px solid #ffe369;outline-offset:-3px}
 .score{position:absolute;top:20px;right:20px;background:#fffdf3;gap:10px;font-weight:750;border-radius:22px;padding:9px 16px;
   box-shadow:0 2px 8px #14384722;pointer-events:none}
 .score svg{width:22px;color:#d5432b}
@@ -86,7 +86,7 @@ footer{justify-content:space-between;gap:10px;margin:17px 2px;color:#4d6978;font
   .score svg{width:16px}
   strong{font-size:16px}
   #phase{font-size:12px}
-  canvas{border-radius:15px 15px 0 0}
+  [data-arcadekit-surface]{border-radius:15px 15px 0 0}
   section{border-radius:0 0 15px 15px}
   .bar{gap:5px}
   footer{justify-content:center;text-align:center}
@@ -100,7 +100,7 @@ footer{justify-content:space-between;gap:10px;margin:17px 2px;color:#4d6978;font
 }
   main { display: grid; grid-template-columns: minmax(0,1fr) }
   #ui, .hud { display: contents }
-  canvas { grid-area: 3 / 1 }
+  [data-arcadekit-surface] { grid-area: 3 / 1 }
   section { grid-row: 4 }
   .view { grid-area: 3 / 1; z-index: 1; pointer-events: none }
 </style>

@@ -1,9 +1,9 @@
 /** A surface of nodes that draw themselves, with a canvas for each renderer that needs one. */
 import { expect, it } from "@effect/vitest"
-import { Cause, Effect, Exit, Layer } from "effect"
+import { Cause, Effect, Exit, Layer, Option } from "effect"
 import { vi } from "vitest"
 import { cdp } from "vitest/browser"
-import { Input, Node, Node3D, Player } from "arcadekit"
+import { Input, Node, Node2D, Node3D, Player, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D, Renderer } from "arcadekit/browser"
 import { Draw3D, Three } from "@arcadekit/three"
 import { Pixi } from "@arcadekit/pixi"
@@ -198,4 +198,74 @@ it.live("tells its nodes how large it is and what a draw took, on the processor 
   yield* presentUntil(handle, () => (last?.gpuCost ?? 0) > 0)
   expect(last!.cost).toBeGreaterThan(0)
   expect(handle.read((scene: any) => scene.screen)).toEqual(last)
+})))
+
+it.live("lets the page round its corners, as those of a canvas", () => inBrowser(Effect.gen(function*() {
+  class Scene extends Node.Service<Scene>()("Scene", { make: () => bar("lime") }) {}
+  const { element, handle } = yield* opened(Browser.surface(Scene, { size }), Canvas.layer)
+  yield* presentUntil(handle, () => canvases(element).length === 1)
+  const box = boxOf(element), { left, top, width, height } = box.getBoundingClientRect()
+  const hit = (x: number, y: number) => box.contains(document.elementFromPoint(left + x, top + y))
+  expect(hit(1, 1)).toBe(true)
+  box.style.borderRadius = "40px"
+  expect(hit(1, 1)).toBe(false)
+  expect(hit(width - 2, height - 2)).toBe(false)
+  expect(hit(width / 2, height / 2)).toBe(true)
+})))
+
+/** A runner, and a mark that is left where it was at its third tick. */
+class Runner extends Node.Service<Runner>()("Runner", {
+  make: Effect.fnUntraced(function*() {
+    const at = yield* Node2D.place({ x: 0, y: 40 }), steps = yield* Node.state(0)
+    yield* Node.process(Effect.andThen(at.update(pose => ({ ...pose, x: pose.x + 10 })), steps.update(n => n + 1)))
+    return { steps: steps.get }
+  })
+}) {}
+class Mark extends Node.Service<Mark>()("Mark", { make: () => Node2D.place({ x: 80, y: 80 }) }) {}
+class Track extends Node.Service<Track>()("Track", {
+  make: Effect.fnUntraced(function*() {
+    const marks = yield* Node.group("Marks", Mark), runner = yield* Runner.add("Runner")
+    yield* Node.process(Effect.flatMap(runner.steps, steps => steps === 3 ? marks.spawn() : Effect.void))
+  })
+}) {}
+class Chase extends Node.Service<Chase>()("Chase", {
+  make: Effect.fnUntraced(function*() {
+    const match = yield* Session.add("Match", Session.local(Node.simulation(Track)))
+    yield* Node.follow(Runner, RunnerView, { in: match })
+    yield* Node.follow(Mark, MarkView, { in: match })
+    const tick = Effect.map(match.predicted(() => Node.tick), Option.getOrElse(() => 0))
+    yield* Draw2D.Rect.add("Lamp", { x: 90, y: 0, width: 10, height: 10, fill: Effect.map(tick, tick => tick > 3 ? "red" : "lime") })
+  })
+}) {}
+class RunnerView extends Node.Service<RunnerView>()("RunnerView", {
+  make: ({ steps }: Node.Observed<typeof Runner>) => Draw2D.Rect.add("Body", {
+    x: 0, y: 0, width: 10, height: 10, fill: Effect.map(steps, steps => steps > 3 ? "red" : "lime")
+  })
+}) {}
+class MarkView extends Node.Service<MarkView>()("MarkView", {
+  make: (_: Node.Observed<typeof Mark>) => Draw2D.Rect.add("Spot", { x: 0, y: 0, width: 10, height: 10, fill: "blue" })
+}) {}
+
+it.live("draws the game as it was, for a tool that shows an earlier tick", () => inBrowser(Effect.gen(function*() {
+  const { element, handle } = yield* opened(Browser.surface(Chase, { size }), Canvas.layer)
+  const [path, match] = [...handle.page.sessions][0]!, commits = new Map([[0, match.running!.state]])
+  while (match.running!.state.tick < 6) {
+    yield* handle.tick
+    commits.set(match.running!.state.tick, match.running!.state)
+  }
+  const black = [0, 0, 0], colors = (...at: readonly number[]) => {
+    present(handle)
+    const read = seen(element)
+    return [...at.map(x => read(x + 5, 45)), read(85, 85), read(95, 5)]
+  }
+  yield* presentUntil(handle, () => canvases(element).length === 1)
+  expect(colors(20, 60)).toEqual([black, red, blue, red])
+  handle.clock.pause(new Map([[path, commits.get(2)!]]))
+  // The mark was not there yet, so it is nowhere.
+  expect(colors(20, 60)).toEqual([lime, black, black, lime])
+  expect(seen(element)(5, 5)).toEqual(black)
+  handle.clock.pause(new Map([[path, commits.get(5)!]]))
+  expect(colors(50, 60)).toEqual([red, black, blue, red])
+  handle.clock.resume()
+  expect(colors(50, 60)).toEqual([black, red, blue, red])
 })))

@@ -1,5 +1,5 @@
-import { Effect, Option, Schema } from "effect"
-import { Input, Node, Session } from "arcadekit"
+import { Effect, Schema } from "effect"
+import { Input, Node } from "arcadekit"
 import { Level, Partition, Region } from "arcadekit/level"
 import { Bounds2, Vec2 } from "arcadekit/math"
 
@@ -143,26 +143,3 @@ export const AlpineRoute = Node.implement(Route, {
 })
 
 export const AlpineGame = Node.simulation(AlpineRoute, { input: [Controls, Freight] })
-
-/**
- * The dispatcher of this machine. Loading maps is work outside simulation time, so a node of the page holds the session
- * and fetches what the train asks for, then hands the plans over as `Freight.Ready`. That is input, which a session
- * records, so replays and restores never need the editor files again.
- */
-export class Dispatcher extends Node.Service<Dispatcher>()("Dispatcher", {
-  make: Effect.fnUntraced(function*({ maps }: { readonly maps: ReturnType<typeof catalog> }) {
-    const match = yield* Session.add("Route", Session.local(AlpineGame))
-    const asked = yield* Node.state("")
-    yield* Node.process(Effect.gen(function*() {
-      const route = yield* match.read(({ wanted, run }) => Effect.all({ wanted, run }))
-      if (Option.isNone(route)) return
-      const { wanted: { enter }, run } = route.value, key = run + ":" + enter.join()
-      if (!enter.length || key === (yield* asked.get)) return
-      yield* asked.set(key)
-      // A map that cannot be read is a broken build, not a state this game plays on.
-      const load = Effect.scoped(Effect.orDie(Region.load(maps, enter)))
-      yield* Node.fork(Effect.flatMap(load, chunks => Node.press(Freight.Ready({ chunks }))))
-    }))
-    return { match }
-  })
-}) {}

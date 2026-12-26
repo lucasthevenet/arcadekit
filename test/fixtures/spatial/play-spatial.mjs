@@ -35,9 +35,9 @@ await writeFile("dist/spatial.html", `<!doctype html>
   button[aria-pressed=true] { color: #10212e; background: white; box-shadow: 0 2px 6px #09233714 }
   #pause { background: #0d6658; color: white; padding: 12px; min-width: 98px }
   button:hover { text-decoration: underline }
-  canvas { border-radius: 18px 18px 0 0; display: block; width: 100%; height: auto; cursor: crosshair;
+  [data-arcadekit-surface] { border-radius: 18px 18px 0 0; display: block; width: 100%; height: auto; cursor: crosshair;
     background: radial-gradient(ellipse at 56% 50%, #172945, #0a1324 80%) }
-  canvas:focus-visible { outline: 2px solid #00876c }
+  [data-arcadekit-surface]:focus-visible { outline: 2px solid #00876c }
   section { background: white; border-radius: 0 0 18px 18px; padding: 20px 28px; gap: 20px }
   section div:nth-child(2) { min-width: 180px }
   strong { display: block; font-size: 24px; font-variant-numeric: tabular-nums; letter-spacing: -.03em }

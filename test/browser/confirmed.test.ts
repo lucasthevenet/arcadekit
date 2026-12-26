@@ -4,7 +4,7 @@ import { Effect, Layer, Option } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { userEvent } from "vitest/browser"
 import { Input, Node, Session } from "arcadekit"
-import { Browser, Canvas } from "arcadekit/browser"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 
@@ -26,12 +26,13 @@ class Banner extends Node.Service<Banner>()("Banner", {
 }) {}
 const BannerView = Browser.node(Banner, (h, { winner }) => h.p.attr("class", "banner").children(`${winner} wins`))
 
-const Coin = Canvas.node(Arena, { size: [20, 20] }, Effect.fnUntraced(function*(h, arena) {
-  return h.rect("coin", { x: 0, y: 0, width: 20, height: 20, fill: (yield* arena.owner) === "nobody" ? "gold" : "gray" })
-}))
+class Coin extends Node.Service<Coin>()("Coin", {
+  make: (arena: Node.Observed<typeof Arena>) => Draw2D.Rect.add("Coin", {
+    x: 0, y: 0, width: 20, height: 20, fill: Effect.map(arena.owner, owner => owner === "nobody" ? "gold" : "gray")
+  })
+}) {}
 const Board = Browser.node(Arena, Effect.fnUntraced(function*(h, arena) {
   return h.section(
-    h.viewport(Coin, { label: "A coin" }),
     h.p.attr("id", "seen").children(`${yield* arena.owner}, ${yield* arena.jumps} jumps`),
     h.p.attr("id", "agreed").children(h.confirmed(arena => arena.owner) ?? "nobody"),
     h.button.attr("id", "grab").on("click", Pad.Grab).children("Grab")
@@ -41,6 +42,7 @@ const Board = Browser.node(Arena, Effect.fnUntraced(function*(h, arena) {
 class Lobby extends Node.Service<Lobby>()("Lobby", {
   make: Effect.fnUntraced(function*() {
     const match = yield* Session.add("Match", online)
+    yield* Node.follow(Arena, Coin, { in: match })
     const board = yield* Node.state(true), banners = yield* Node.group("Banner", Banner)
     const nobody = Option.getOrElse(() => "nobody")
     const score = Effect.map(match.read(arena => arena.owner), nobody)
@@ -55,12 +57,13 @@ class Lobby extends Node.Service<Lobby>()("Lobby", {
     }
   })
 }) {}
+const Table = Browser.surface(Lobby, { size: [20, 20], label: "A coin" })
 const LobbyView = Browser.node(Lobby, Effect.fnUntraced(function*(h, lobby) {
   return h.main(
     h.p.attr("id", "score").children(yield* lobby.score),
     h.p.attr("id", "guess").children(yield* lobby.guess),
     h.button.attr("id", "board").on("click", lobby.turn).children("Board"),
-    (yield* lobby.board) && h.session(lobby.match, Board),
+    ...(yield* lobby.board) ? [h.viewport(Table), h.session(lobby.match, Board)] : [],
     ...h.nodes(BannerView)
   )
 }))
@@ -102,7 +105,7 @@ const open = Effect.gen(function*() {
     })
   }))
   yield* Effect.forkScoped(Browser.run(LobbyView, element, { actions: [Pad] }).pipe(
-    Effect.provide(Layer.provide(Input.layerBindings({ key: "confirmed" }), KeyValueStore.layerMemory)), Effect.provide(joining)
+    Effect.provide([Layer.provide(Input.layerBindings({ key: "confirmed" }), KeyValueStore.layerMemory), joining, Canvas.layer])
   ))
   yield* Effect.forkScoped(Effect.forever(Effect.gen(function*() {
     if (room.host && room.beat && room.sent > room.host.session.confirmed.tick + 2) {

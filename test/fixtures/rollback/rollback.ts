@@ -114,6 +114,8 @@ class Lab extends Node.Service<Lab>()("Lab", {
     // A tick waits for packets, so the next one queues behind it.
     const turns = yield* Semaphore.make(1)
 
+    yield* Canvas.paint(h => Effect.map(reading.get, ({ ahead, settled }) =>
+      h.paint("track", ctx => draw(ctx, ahead, settled))))
     yield* Node.connect(Node.pressed(Keys.Dash), () => dash.set(true))
     yield* Node.process(Effect.gen(function*() {
       const [player] = yield* Node.players, finger = yield* held.get
@@ -136,11 +138,10 @@ class Lab extends Node.Service<Lab>()("Lab", {
   })
 }) {}
 
-const Course = Canvas.node(Lab, { size: [960, 300] }, (h, lab) => Effect.map(lab.reading, ({ ahead, settled }) =>
-  h.paint("track", ctx => draw(ctx, ahead, settled))))
+const course = Browser.surface(Lab, { size: [960, 300] })
 
 // A focused slider keeps the keys to itself, so letting go of it gives them back to the race.
-const steer = Effect.sync(() => document.querySelector("canvas")?.focus({ preventScroll: true }))
+const steer = Effect.sync(() => document.querySelector<HTMLElement>("[data-arcadekit-surface]")?.focus({ preventScroll: true }))
 
 const LabView = Browser.node(Lab, Effect.fnUntraced(function*(h, lab) {
   const { predicted, confirmed, rollbacks, mispredicted } = yield* lab.reading
@@ -160,7 +161,7 @@ const LabView = Browser.node(Lab, Effect.fnUntraced(function*(h, lab) {
       h.button.attr("id", "step").disabled(!paused).on("click", lab.step).children("Step")
     ),
     h.div.class("legend").children(h.span("Coral · You"), h.span("Mint · Bot"), h.span("Confirmed position")),
-    h.viewport(Course, { label: "Predicted and confirmed race positions" }),
+    h.viewport(course, { label: "Predicted and confirmed race positions" }),
     h.dl(
       figure("Predicted tick", "predicted", String(predicted)),
       figure("Confirmed tick", "confirmed", String(confirmed)),
@@ -189,4 +190,6 @@ export const play = Effect.scoped(Effect.gen(function*() {
   return yield* Browser.run(LabView, document.getElementById("game")!, {
     props: yield* bench, actions: [Keys], clock: Tick.fixed(hz)
   })
-})).pipe(Effect.provide(Layer.provide(Input.layerBindings({ key: "rollback" }), KeyValueStore.layerMemory)))
+})).pipe(Effect.provide([
+  Layer.provide(Input.layerBindings({ key: "rollback" }), KeyValueStore.layerMemory), Canvas.layer
+]))

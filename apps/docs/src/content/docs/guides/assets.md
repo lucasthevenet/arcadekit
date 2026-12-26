@@ -34,7 +34,10 @@ A tick cannot wait, so a game never loads anything itself. A node of the page do
 ```ts
 class Run extends Node.Service<Run>()("Run", {
   make: Effect.fnUntraced(function*({ course }: { readonly course: typeof Course.Type }) {
-    return { match: yield* Session.add("Match", Session.local(SprintGame, { props: { course } })) }
+    const match = yield* Session.add("Match", Session.local(SprintGame, { props: { course } }))
+    yield* Node.follow(Sprint, Track, { in: match })
+    const car = yield* Node.load(Art.car)
+    return { ready: Effect.map(car, car => car !== undefined) }
   })
 }) {}
 
@@ -51,34 +54,37 @@ class Garage extends Node.Service<Garage>()("Garage", {
 }) {}
 ```
 
-The course arrives in the game as props. That keeps the simulation synchronous, and the player sees a loading error instead of a stuck game. The forked Effect has a scope of its own, so it gives the lease back when it is done. To hold assets for as long as the node lives, end it with `Effect.never`.
+The course arrives in the game as props. That keeps the simulation synchronous, and the player sees a loading error instead of a stuck game. The forked Effect has a scope of its own, so it gives the lease back when it is done.
 
-## Give each view its own assets
+## Load what a node draws
+
+`Node.load` holds an asset for as long as the node lives. It gives an Effect, which is `undefined` until the asset is there. A shape that is bound to it is not drawn before.
 
 ```ts
-import { Browser, Canvas } from "arcadekit/browser"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 
-const Track = Canvas.node(Sprint, { size: [480, 160], assets: { car: Art.car } }, h =>
-  h.image("car", {
-    image: h.assets.car, x: h.lerp(sprint => sprint.x), y: 68, width: 48, height: 32
-  }))
+class Track extends Node.Service<Track>()("Track", {
+  make: Effect.fnUntraced(function*({ x }: Node.Observed<typeof Sprint>) {
+    const car = yield* Node.load(Art.car)
+    yield* Draw2D.Image.add("Car", { image: car, x: Node.between(x), y: 68, width: 48, height: 32 })
+  })
+}) {}
 
-const RunView = Browser.node(Run, (h, { match }) =>
-  h.div(h.session(match, Track, { label: "Race track" })))
+const picture = Browser.surface(Run, { size: [480, 160], label: "Race track", until: run => run.ready })
 
 const GarageView = Browser.node(Garage, Effect.fnUntraced(function*(h, garage) {
-  return h.main((yield* garage.failed) ? "Course unavailable" : h.nodes(RunView))
+  return h.main((yield* garage.failed) ? "Course unavailable" : h.nodes(picture))
 }))
 
 const play = (element: HTMLElement) =>
-  Browser.run(GarageView, element).pipe(Effect.provide(Asset.layer({ retries: 2 })))
+  Browser.run(GarageView, element).pipe(Effect.provide([Asset.layer({ retries: 2 }), Canvas.layer]))
 ```
 
-A view with `assets` needs an `Asset.Store`, and so does every view that draws it, up to `Browser.run`. The game itself needs none. `h.assets` holds each loaded value under its own name.
+A page with a node that loads needs an `Asset.Store`. The game itself needs none. `Run` and `Track` ask for the same car, so they share it. `until` keeps the surface empty before `Run` is ready, so its first frame is never without the car. Leave it out, and everything else is drawn meanwhile.
 
-**The canvas owns the lease, not the game.** A view with a `size` loads its assets before the first draw, so its first frame is never blank, and the lease ends when the canvas goes away. A view without a size is drawn on the canvas of another view. That canvas loads the assets the first time it draws the node. The node shows nothing until they are there, and everything else keeps drawing meanwhile. Once per tick of the page, the canvas gives back the leases of nodes it has not drawn since the last check. A node that blinks for one tick keeps its assets, and one that is freed gives them back. The store's idle cache usually answers the next acquisition at once.
+**The node owns the lease, not the game.** A `Track` that ends gives it back. The store's idle cache usually answers the next acquisition at once. Provide the layer around the whole `Browser.run` so the store outlives its leases.
 
-If an asset of a view, such as the car texture, fails to load, `Browser.run` fails with `Asset.LoadError`. Provide the layer around the whole `Browser.run` so the store outlives its leases.
+If an asset that a node draws fails to load, `Browser.run` stops with the reason. To go on without it, load it with `Asset.acquire` in `Node.fork`, as the garage does. End that Effect with `Effect.never` to hold the lease for as long as the node lives.
 
 ## Loading and lifetime
 

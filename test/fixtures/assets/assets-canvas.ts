@@ -1,30 +1,41 @@
 import { Effect, Fiber } from "effect"
+import { Node, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { Canvas, Browser } from "arcadekit/browser"
-import { Art, Garage, Pad, Run, Sprint } from "./assets.ts"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
+import { Art, garageOf, type OnCourse, Pad, Sprint, SprintGame } from "./assets.ts"
 
-/**
- * The track. `assets` names the manifest this view draws with, and `h.assets` holds its loaded values.
- *
- * The surface acquires that manifest before the first draw, so it never shows a frame without its car.
- */
-export const track = Canvas.node(Sprint, { size: [480, 160], assets: { car: Art.car } }, Effect.fnUntraced(function*(h, sprint) {
-  const { finish, name } = sprint.course
-  const done = (yield* sprint.x) === finish
-  return [
-    h.rect("sky", { x: 0, y: 0, width: 480, height: 160, fill: "#102940" }),
-    h.text("name", { x: 16, y: 31, font: "bold 20px sans-serif", fill: "#fff7df", value: name }),
-    h.rect("track", { x: 0, y: 54, width: 480, height: 60, fill: "#294567" }),
-    h.rect("line", { x: finish, y: 54, width: 5, height: 60, fill: "#68ebe2" }),
-    h.image("car", { image: h.assets.car, x: h.lerp(sprint => sprint.x), y: 68, width: 48, height: 32 }),
-    h.text("status", { x: 16, y: 141, font: "16px sans-serif", fill: "#68ebe2",
-      value: done ? "Finished! Press Space to race again" : "Go!" })
-  ]
-}))
+/** The track. `Node.load` holds the lease of the car for as long as this node lives, and gives nothing until it is there. */
+class SprintView extends Node.Service<SprintView>()("SprintView", {
+  make: Effect.fnUntraced(function*({ course: { finish, name }, x }: Node.Observed<typeof Sprint>) {
+    const car = yield* Node.load(Art.car)
+    yield* Draw2D.Rect.add("Sky", { x: 0, y: 0, width: 480, height: 160, fill: "#102940" })
+    yield* Draw2D.Text.add("Name", { x: 16, y: 31, font: "bold 20px sans-serif", fill: "#fff7df", value: name })
+    yield* Draw2D.Rect.add("Track", { x: 0, y: 54, width: 480, height: 60, fill: "#294567" })
+    yield* Draw2D.Rect.add("Line", { x: finish, y: 54, width: 5, height: 60, fill: "#68ebe2" })
+    yield* Draw2D.Image.add("Car", { image: car, x: Node.between(x), y: 68, width: 48, height: 32 })
+    yield* Draw2D.Text.add("Status", {
+      x: 16, y: 141, font: "16px sans-serif", fill: "#68ebe2",
+      value: Effect.map(x, x => x === finish ? "Finished! Press Space to race again" : "Go!")
+    })
+  })
+}) {}
 
-/** The page around the track. */
-const RunView = Browser.node(Run, (h, { match }) =>
-  h.div(h.session(match, track, { label: "Coral Loop. Press Space to send the car back to the start." })))
+class Run extends Node.Service<Run>()("Run", {
+  make: Effect.fnUntraced(function*({ course }: OnCourse) {
+    const match = yield* Session.add("Match", Session.local(SprintGame, { props: { course } }))
+    yield* Node.follow(Sprint, SprintView, { in: match })
+    // It asks for the same car as the picture does, so both share one lease.
+    const car = yield* Node.load(Art.car)
+    return { ready: Effect.map(car, car => car !== undefined) }
+  })
+}) {}
+const Garage = garageOf(Run)
+
+/** Nothing is drawn before the car is there, so the picture never shows a track without it. */
+const track = Browser.surface(Run, {
+  size: [480, 160], until: run => run.ready, label: "Coral Loop. Press Space to send the car back to the start."
+})
+const RunView = Browser.node(Run, h => h.div(h.viewport(track)))
 
 /** The root. There is no sprint to show until the garage has the course. */
 export const screen = Browser.node(Garage, Effect.fnUntraced(function*(h, { ready }) {
@@ -33,9 +44,9 @@ export const screen = Browser.node(Garage, Effect.fnUntraced(function*(h, { read
 
 /** Mount on localhost or HTTPS so Web Crypto can verify the course. */
 export const play = (element: HTMLElement) =>
-  Browser.run(screen, element, { actions: [Pad] }).pipe(Effect.provide(Asset.layer()))
+  Browser.run(screen, element, { actions: [Pad] }).pipe(Effect.provide([Asset.layer(), Canvas.layer]))
 
-/** Interrupting the host on `pagehide` closes the surface, which gives every lease back. */
+/** Interrupting the host on `pagehide` ends every node, which gives every lease back. */
 export const mount = (element: HTMLElement) => {
   const fiber = Effect.runFork(Effect.scoped(play(element)))
   window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

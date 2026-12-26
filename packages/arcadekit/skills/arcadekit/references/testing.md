@@ -148,6 +148,7 @@ For a bug from live play, [record and verify a replay](./persistence.md). Read [
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Input } from "arcadekit"
+import { Canvas } from "arcadekit/browser"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
 import { Boat } from "../src/run/boat.ts"
@@ -172,7 +173,7 @@ it.effect("the real keys depart, steer, and pause without moving the boat", () =
     yield* story.tap(0, Input.key("Enter"))
     yield* story.tick(5)
     expect(yield* boat).toBeGreaterThan(paused!)
-  }).pipe(Effect.scoped, Effect.provide(Save.memory)))
+  }).pipe(Effect.scoped, Effect.provide([Save.memory, Canvas.layer])))
 ```
 
 A held key across ticks, rebinding and a pad are worth a test each. Test actual focus, touch and pointer capture in a browser.

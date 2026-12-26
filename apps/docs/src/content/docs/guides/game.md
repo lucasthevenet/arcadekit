@@ -11,11 +11,13 @@ Start with `RinkView`, `RinkGame` and `Pad` from [A first node](/guides/first-no
 
 ```ts
 import { Effect } from "effect"
-import { Browser } from "arcadekit/browser"
+import { Browser, Canvas } from "arcadekit/browser"
 
 const element = document.getElementById("game")!
-const page = Browser.game(RinkGame, RinkView, { seed: 7, label: "The rink" })
-const running = Effect.runFork(Effect.scoped(Browser.run(page, element, { actions: [Pad] })))
+const page = Browser.game(RinkGame, RinkView, { size: [320, 180], seed: 7, label: "The rink" })
+const running = Effect.runFork(
+  Browser.run(page, element, { actions: [Pad] }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
+)
 ```
 
 `Browser.run` owns the clock, the devices and the canvases of one page. It runs until you interrupt it. Then the match ends and the element is empty again. A hidden page stops the clock.
@@ -119,30 +121,41 @@ A link that is `lost` stays lost. Decide in the lobby whether to join again, by 
 
 ## Show multiple cameras
 
-A match can be shown more than once. Use the race from [Test a game](/guides/testing/), and give two views of it different scales, for a close-up of the start beside the whole course.
+A match can be shown more than once. Use the race from [Test a game](/guides/testing/), and look at it with two cameras, for a close-up of the start beside the whole course.
 
 ```ts
 import { Session } from "arcadekit"
-import { Browser, Canvas } from "arcadekit/browser"
+import { Browser, Draw2D } from "arcadekit/browser"
 
-const camera = (scale: number) => Canvas.node(Race, { size: [320, 80] }, h =>
-  h.circle("skater", { x: 20 + h.lerp(race => race.distance) * scale, y: 40, radius: 6, fill: "teal" }))
-const near = camera(4), far = camera(2)
+class RaceView extends Node.Service<RaceView>()("RaceView", {
+  make: ({ distance }: Node.Observed<typeof Race>) =>
+    Draw2D.Circle.add("Skater", { x: Node.between(distance), y: 0, radius: 2, fill: "teal" })
+}) {}
+
+class Shot extends Node.Service<Shot>()("Shot", {
+  make: Effect.fnUntraced(function*({ match, zoom, label }: {
+    readonly match: Session.MatchOf<typeof RaceGame>; readonly zoom: number; readonly label: string
+  }) {
+    yield* Draw2D.Camera.add("Camera", { zoom })
+    yield* Node.follow(Race, RaceView, { in: match })
+    return { label }
+  })
+}) {}
+const picture = Browser.surface(Shot, { size: [320, 80] })
+const ShotView = Browser.node(Shot, (h, { label }) => h.viewport(picture, { label }))
 
 class Tv extends Node.Service<Tv>()("Tv", {
   make: Effect.fnUntraced(function*() {
-    return { match: yield* Session.add("Match", Session.local(RaceGame, { props: { runId: "tv" } })) }
+    const match = yield* Session.add("Match", Session.local(RaceGame, { props: { runId: "tv" } }))
+    yield* Shot.add("Near", { match, zoom: 4, label: "The race" })
+    yield* Shot.add("Far", { match, zoom: 1.5, label: "Overview" })
   })
 }) {}
-
-export const TvView = Browser.node(Tv, (h, { match }) => h.main(
-  h.session(match, near, { label: "The race" }),
-  h.session(match, far, { label: "Overview" })
-))
+export const TvView = Browser.node(Tv, h => h.main(...h.nodes(ShotView)))
 ```
 
-- Both cameras draw the same tick. A canvas stays while its node and its view stay the same, also when the two trade places.
-- Replacing one view with another replaces its canvas and leaves the match alone. A match that nothing shows runs on.
+- Both cameras draw the same tick. A canvas stays while its node does, also when the two trade places.
+- Replacing one camera with another replaces its canvas and leaves the match alone. A match that nothing shows runs on.
 - Keep what only one player sees, such as the angle of a camera, in a node of the page.
 - To know where a click landed on a canvas, declare `Input.press({ surface: true })` with `Input.pointer("x", { surface: true })`. Every canvas of the page counts. Give an overview that should not take clicks `pointer-events: none` in CSS. Do the same for text that lies over a canvas.
 

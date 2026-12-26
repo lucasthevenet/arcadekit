@@ -8,7 +8,7 @@
 import { Cause, Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Session } from "arcadekit"
-import { Canvas, Browser } from "arcadekit/browser"
+import { Browser, Canvas } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Feed, PegDrop, PegDropGame, pegs, scale, Scored, scores } from "./profiling.ts"
@@ -72,20 +72,22 @@ export const Pad = Input.actions("Pegdrop", {
   Burst: Input.button([Input.key("Space")])
 })
 
-const Board = Canvas.configure({ pixelRatio: 2 }).node(PegDrop, { size }, (h, game) => Effect.gen(function*() {
-  const nodes = [h.image("board", { image: board, x: 0, y: 0, width: 560, height: 420 })]
-  for (const { entity, pose } of yield* game.marbles) {
-    const x = pose.x * scale, y = pose.y * scale
-    const key = "ball" + entity.index
-    nodes.push(
-      h.circle(key + "-halo", { x, y, radius: 14, fill: "#ffbc4726" }),
-      h.circle(key, { x, y, radius: 8.5, fill: "#de7122" }),
-      h.circle(key + "-gold", { x, y: y - 1, radius: 7.5, fill: "#ffc15b" }),
-      h.circle(key + "-light", { x: x - 2, y: y - 3, radius: 3, fill: "#fff7c9" })
-    )
-  }
-  return nodes
-}))
+/** A marble is an entity and no node, so the board draws all of them. */
+class BoardView extends Node.Service<BoardView>()("BoardView", {
+  make: (game: Node.Observed<typeof PegDrop>) => Canvas.paint(h => Effect.map(game.marbles, marbles => [
+    h.image("board", { image: board, x: 0, y: 0, width: 560, height: 420 }),
+    ...marbles.flatMap(({ entity, pose }) => {
+      const x = pose.x * scale, y = pose.y * scale
+      const key = "ball" + entity.index
+      return [
+        h.circle(key + "-halo", { x, y, radius: 14, fill: "#ffbc4726" }),
+        h.circle(key, { x, y, radius: 8.5, fill: "#de7122" }),
+        h.circle(key + "-gold", { x, y: y - 1, radius: 7.5, fill: "#ffc15b" }),
+        h.circle(key + "-light", { x: x - 2, y: y - 3, radius: 3, fill: "#fff7c9" })
+      ]
+    })
+  ]))
+}) {}
 
 /** The pointer axis reads -1 to 1 across the surface; the board is 11.2 units wide. */
 const aimed = (aim: number) => Math.max(.4, Math.min(10.8, (aim + 1) / 2 * 11.2))
@@ -93,6 +95,7 @@ const aimed = (aim: number) => Math.max(.4, Math.min(10.8, (aim + 1) / 2 * 11.2)
 class Arcade extends Node.Service<Arcade>()("Arcade", {
   make: Effect.fnUntraced(function*() {
     const match = yield* Session.add("Board", Session.local(PegDropGame))
+    yield* Node.follow(PegDrop, BoardView, { in: match })
     const score = yield* Node.state(0)
     yield* Node.connect(Node.pressed(Pad.Drop), Effect.fnUntraced(function*({ player }) {
       const { Aim } = yield* Node.input(Pad, player)
@@ -100,11 +103,12 @@ class Arcade extends Node.Service<Arcade>()("Arcade", {
     }))
     yield* Node.connect(Node.pressed(Pad.Burst), ({ player }) => Node.press(Feed.Drop({ x: 5.6, burst: true }), player))
     yield* Node.connect(match.heard(Scored), ({ points }) => score.update(n => n + points))
-    return { match, score: score.get }
+    return { score: score.get }
   })
 }) {}
+const picture = Browser.surface(Arcade, { size, label: "Pegboard. Tap to drop a marble or press space for a burst." })
 
-const ArcadeView = Browser.node(Arcade, (h, { match, score }) =>
+const ArcadeView = Browser.node(Arcade, (h, { score }) =>
   Effect.map(score, score =>
     h.div(
       h.header(
@@ -118,7 +122,7 @@ const ArcadeView = Browser.node(Arcade, (h, { match, score }) =>
         )
       ),
       h.div.attrs({ class: "board" }).children(
-        h.session(match, Board, { label: "Pegboard. Tap to drop a marble or press space for a burst." })
+        h.viewport(picture)
       ),
       h.section(
         h.div(
@@ -153,7 +157,7 @@ export const play = Effect.gen(function*() {
   })
   yield* Browser.drive(handle, panel)
 }).pipe(Effect.provide([
-  Rapier2D.layer,
+  Rapier2D.layer, Canvas.configure({ pixelRatio: 2 }).layer,
   Layer.provide(Input.layerBindings({ key: "pegdrop" }), KeyValueStore.layerMemory)
 ]))
 

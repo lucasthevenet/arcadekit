@@ -97,6 +97,47 @@ describe("a node that is where an Effect says", () => {
     expect(drawn()).toHaveLength(4)
   })))
 
+  it("can be where another node is, of the game or of the page", () => {
+    class Raft extends Node.Service<Raft>()("Raft", {
+      make: Effect.fnUntraced(function*() {
+        const at = yield* Node2D.place({ x: 0, y: 30 })
+        yield* Node.process(at.update(pose => ({ ...pose, x: pose.x + 10 })))
+        return { me: yield* Node.self }
+      })
+    }) {}
+    class Bay extends Node.Service<Bay>()("Bay", {
+      make: () => Effect.map(Raft.add("Raft"), raft => ({ raft: raft.me }))
+    }) {}
+    class Ring extends Node.Service<Ring>()("Ring", {
+      make: Effect.fnUntraced(function*({ target }: { readonly target: Node.Ref }) {
+        yield* Node2D.bind(Node2D.poseOf(target))
+        yield* Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 1, fill: "red" })
+      })
+    }) {}
+    class BayView extends Node.Service<BayView>()("BayView", {
+      make: ({ raft }: Node.Observed<typeof Bay>) => Ring.add("Ring", { target: raft })
+    }) {}
+    class Post extends Node.Service<Post>()("Post", {
+      make: () => Effect.andThen(Node2D.place({ x: 5, y: 60 }), Node.self)
+    }) {}
+    class Shore extends Node.Service<Shore>()("Shore", {
+      make: Effect.fnUntraced(function*() {
+        yield* Node.follow(Bay, BayView, { in: yield* Session.add("Bay", Session.local(Node.simulation(Bay))) })
+        yield* Ring.add("Ring", { target: yield* Post.add("Post") })
+      })
+    }) {}
+    const view = Browser.surface(Shore, { size: [320, 180] })
+    return run(Effect.gen(function*() {
+      const story = yield* Story.run(view)
+      yield* story.tick(3)
+      const drawn = (alpha: number) => spots(story.paint(view, { alpha }) as readonly Canvas.Node[]).map(([, at]) => at)
+      const raft = drawn(1)[0]!.x
+      expect(drawn(1)).toEqual([{ x: raft, y: 30 }, { x: 5, y: 60 }].map(at => near({ ...at, angle: 0 })))
+      expect(raft).toBeGreaterThan(0)
+      expect(drawn(0.5)[0]!.x).toBeCloseTo(raft - 5, 6)
+    }).pipe(Effect.provide(Canvas.layer)))
+  })
+
   it("has one place, and is part of a page", () => run(Effect.gen(function*() {
     const at = Effect.succeed({ x: 0, y: 0 })
     class Twice extends Node.Service<Twice>()("Twice", {

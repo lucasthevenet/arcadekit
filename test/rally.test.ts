@@ -5,11 +5,12 @@
 import { Deferred, Effect, Layer, Option, Stream } from "effect"
 import { expect, it } from "vitest"
 import { Session } from "arcadekit"
+import { Canvas } from "arcadekit/browser"
 import { SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { ArenaGame, Matchmaking, type News, Pad, Party, Rally } from "./fixtures/rally/rally.ts"
-import { WebRally } from "./fixtures/rally/rally-track.ts"
+import { ArenaGame, Pad } from "./fixtures/rally/rally.ts"
+import { Matchmaking, type News, Party, Rally, WebRally } from "./fixtures/rally/rally-page.ts"
 
 /** The page of the game, running without a display. */
 type Page = Story.Local<typeof Rally.Service>
@@ -35,6 +36,7 @@ function queueing() {
   let sequence = 0
 
   const layers = Layer.mergeAll(
+    Canvas.layer,
     Layer.effect(Party, Effect.as(
       Effect.acquireRelease(
         Effect.sync(() => { counts.parties++ }),

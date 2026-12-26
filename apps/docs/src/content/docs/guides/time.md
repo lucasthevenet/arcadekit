@@ -81,7 +81,7 @@ All nodes of a match draw from one row of numbers. One more draw somewhere chang
 
 [Entity systems](/guides/ecs/) draw from the same numbers with `random()`. They can also call `random.for("sparks")`, which gives numbers that depend only on the seed, the node of the world, the tick and that name. It starts over on every tick and changes nobody else's numbers.
 
-A view cannot draw from the match. Sparks and leaves that only decorate the picture belong to [particles](/guides/particles/), which have a seed of their own.
+The page cannot draw from the match. Sparks and leaves that only decorate the picture belong to [particles](/guides/particles/), which have a seed of their own.
 
 On a page, `Random` and `Clock` are those of the machine. That is the place to choose a new seed.
 

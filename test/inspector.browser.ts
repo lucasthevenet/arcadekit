@@ -1,7 +1,7 @@
 /** The pages of `test/inspector.e2e.mjs`: a rink whose display clock the test turns by hand, and a bare session. */
 import { Effect, Exit, Scope } from "effect"
 import { Session } from "arcadekit"
-import { Browser } from "arcadekit/browser"
+import { Browser, Canvas } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
 import { CouriersGame, Orders } from "./fixtures/couriers/couriers.ts"
@@ -45,7 +45,7 @@ export async function rink() {
   const element = document.body.appendChild(document.createElement("div"))
   const inside = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.runPromise(Scope.provide(effect, scope))
   const game = await inside(
-    Browser.attach(RinkView, element, { actions: [Pad], record: true }).pipe(Effect.provide(services)))
+    Browser.attach(RinkView, element, { actions: [Pad], record: true }).pipe(Effect.provide([services, Canvas.layer])))
   const match = () => [...game.page.sessions.values()][0]!.running!
   const tool = await inside(Inspector.mount(game, { maxTicks: 6 }))
   await inside(Effect.forkScoped(Browser.drive(game, element)))

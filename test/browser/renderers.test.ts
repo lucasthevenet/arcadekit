@@ -1,10 +1,10 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Node } from "arcadekit"
+import { Node, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { Browser, Canvas } from "arcadekit/browser"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
-import { Three } from "@arcadekit/three"
+import { Draw3D, Three } from "@arcadekit/three"
 import { Vgpu } from "@arcadekit/vgpu"
 import { prepareShader } from "@vgpu/wgsl/prepare"
 import type { Surface } from "vgpu"
@@ -124,32 +124,50 @@ class Pair extends Node.Service<Pair>()("Pair", {
     yield* Tile.add("Left", { x: 0 })
   })
 }) {}
+const PairGame = Node.simulation(Pair)
+const small = [48, 48] as const
 
-it.live("all GPU hosts paint two nodes of one class in tree order on the surface of the view that draws them", () =>
+it.live("all GPU hosts paint two nodes of one class in tree order on one surface", () =>
   Effect.gen(function*() {
     const order: number[] = []
     const seen = (x: number) => {
       order.push(x)
       return x
     }
-    const pixi = Pixi.node(Tile, (h, { x }) => h.rect("tile", { x: seen(x), y: 0, width: 24, height: 48, fill: 0x0088ff }))
-    const three = Three.node(Tile, (h, { x }) => h.plane("tile", { position: [seen(x) - 12, 0, 0], scale: 10, color: 0x0088ff }))
-    const gpu = Vgpu.node(Tile, (h, { x }) => h.rect("tile", { x: seen(x), y: 0, width: 24, height: 48, fill: 0x0088ff }))
-    const size = [48, 48] as const
+    const shape = (x: number) => ({ x: seen(x), y: 0, width: 24, height: 48, fill: 0x0088ff })
+    class PixiTile extends Node.Service<PixiTile>()("PixiTile", {
+      make: ({ x }: Node.Observed<typeof Tile>) => Pixi.paint(h => h.rect("tile", shape(x)))
+    }) {}
+    class PixiPair extends Node.Service<PixiPair>()("PixiPair", {
+      make: Effect.fnUntraced(function*(_: Node.Observed<typeof Pair>) {
+        yield* Draw2D.Rect.add("Divider", { x: 24, y: 0, width: 1, height: 48, fill: "white" })
+        yield* Node.follow(Tile, PixiTile)
+      })
+    }) {}
+    class ThreeTile extends Node.Service<ThreeTile>()("ThreeTile", {
+      make: ({ x }: Node.Observed<typeof Tile>) =>
+        Three.paint(h => h.plane("tile", { position: [seen(x) - 12, 0, 0], scale: 10, color: 0x0088ff }))
+    }) {}
+    class ThreePair extends Node.Service<ThreePair>()("ThreePair", {
+      make: Effect.fnUntraced(function*(_: Node.Observed<typeof Pair>) {
+        yield* Draw3D.Camera.add("Camera", { projection: "orthographic", height: 48, near: -5 })
+        yield* Node.follow(Tile, ThreeTile)
+      })
+    }) {}
+    const VgpuTile = Vgpu.node(Tile, (h, { x }) => h.rect("tile", shape(x)))
+    const VgpuPair = Vgpu.node(Pair, { size: small }, h => [
+      h.rect("divider", { x: 24, y: 0, width: 1, height: 48, fill: 0xffffff }), ...h.nodes(VgpuTile)
+    ])
     const screens = {
-      Pixi: Pixi.node(Pair, { size }, h => [
-        h.rect("divider", { x: 24, y: 0, width: 1, height: 48, fill: 0xffffff }), ...h.nodes(pixi)
-      ]),
-      Three: Three.node(Pair, { size }, h => [h.camera("eye", { projection: "orthographic", height: 48 }), ...h.nodes(three)]),
-      Vgpu: Vgpu.node(Pair, { size }, h => [
-        h.rect("divider", { x: 24, y: 0, width: 1, height: 48, fill: 0xffffff }), ...h.nodes(gpu)
-      ])
+      Pixi: (at: Element) => Effect.provide(Browser.attach(Browser.game(PairGame, PixiPair, { size: small }), at), Pixi.layer),
+      Three: (at: Element) => Effect.provide(Browser.attach(Browser.game(PairGame, ThreePair, { size: small }), at), Three.layer),
+      Vgpu: (at: Element) => Browser.attach(Browser.game(PairGame, VgpuPair), at)
     }
-    for (const [name, screen] of Object.entries(screens)) {
+    for (const [name, open] of Object.entries(screens)) {
       yield* Effect.scoped(Effect.gen(function*() {
         const element = yield* stage
-        const handle = yield* Browser.attach(screen, element)
-        yield* presentUntil(handle, () => order.length > 0)
+        const handle = yield* open(element)
+        yield* presentUntil(handle, () => order.length > 0 && element.querySelector("canvas") !== null)
         order.length = 0
         present(handle)
         expect(order, name).toEqual([24, 0])
@@ -159,96 +177,129 @@ it.live("all GPU hosts paint two nodes of one class in tree order on the surface
     }
   }).pipe(Effect.provide(services)))
 
-it.live.each(["Pixi", "Three"] as const)("%s keeps the objects of one view while another comes and goes before it", name =>
+/** Shadows below the tiles, and the same tiles once more over them. Each comes and goes by itself. */
+const shown = { shadows: true, twice: false }
+class PixiShadow extends Node.Service<PixiShadow>()("PixiShadow", {
+  make: ({ x }: Node.Observed<typeof Tile>) => Pixi.paint(h =>
+    shown.shadows ? h.rect("tile", { x, y: 4, width: 24, height: 44, fill: 0x222222 }) : null)
+}) {}
+class PixiTile extends Node.Service<PixiTile>()("PixiTile", {
+  make: Effect.fnUntraced(function*({ x }: Node.Observed<typeof Tile>) {
+    yield* Pixi.paint(h => h.rect("tile", { x, y: 0, width: 24, height: 44, fill: 0x0088ff }))
+    yield* Pixi.paint(h => shown.twice ? h.rect("tile", { x, y: 0, width: 24, height: 44, fill: 0x0088ff }) : null)
+  })
+}) {}
+class PixiTiles extends Node.Service<PixiTiles>()("PixiTiles", {
+  make: Effect.fnUntraced(function*(_: Node.Observed<typeof Pair>) {
+    yield* Node.follow(Tile, PixiShadow)
+    yield* Node.follow(Tile, PixiTile)
+  })
+}) {}
+class ThreeShadow extends Node.Service<ThreeShadow>()("ThreeShadow", {
+  make: ({ x }: Node.Observed<typeof Tile>) => Three.paint(h =>
+    shown.shadows ? h.plane("tile", { position: [x, -4, -1], color: 0x222222 }) : null)
+}) {}
+class ThreeTile extends Node.Service<ThreeTile>()("ThreeTile", {
+  make: Effect.fnUntraced(function*({ x }: Node.Observed<typeof Tile>) {
+    yield* Three.paint(h => h.plane("tile", { position: [x, 0, 0], color: 0x0088ff }))
+    yield* Three.paint(h => shown.twice ? h.plane("tile", { position: [x, 0, 0], color: 0x0088ff }) : null)
+  })
+}) {}
+class ThreeTiles extends Node.Service<ThreeTiles>()("ThreeTiles", {
+  make: Effect.fnUntraced(function*(_: Node.Observed<typeof Pair>) {
+    yield* Node.follow(Tile, ThreeShadow)
+    yield* Node.follow(Tile, ThreeTile)
+  })
+}) {}
+
+/** What is in a picture of either renderer and holds nothing itself, back to front. */
+interface Item { readonly children: readonly Item[] }
+const leaves = (item: Item): readonly Item[] => item.children.length === 0 ? [item] : item.children.flatMap(leaves)
+
+it.live.each(["Pixi", "Three"] as const)("%s keeps the objects of a node while another comes and goes before it", name =>
   Effect.gen(function*() {
-    let shadows = true, twice = false
-    let children: readonly object[] = []
-    const size = [48, 48] as const
-    const screens = {
-      Pixi: () => {
-        const { node } = Pixi.configure({ beforeRender: stage => { children = [...stage.children] } })
-        const shadow = node(Tile, (h, { x }) => h.rect("tile", { x, y: 4, width: 24, height: 44, fill: 0x222222 }))
-        const tile = node(Tile, (h, { x }) => h.rect("tile", { x, y: 0, width: 24, height: 44, fill: 0x0088ff }))
-        return node(Pair, { size }, h =>
-          [...(shadows ? h.nodes(shadow) : []), ...h.nodes(tile), ...(twice ? h.nodes(tile) : [])])
-      },
-      Three: () => {
-        const { node } = Three.configure({ beforeRender: scene => { children = [...scene.children] } })
-        const shadow = node(Tile, (h, { x }) => h.plane("tile", { position: [x, -4, -1], color: 0x222222 }))
-        const tile = node(Tile, (h, { x }) => h.plane("tile", { position: [x, 0, 0], color: 0x0088ff }))
-        return node(Pair, { size }, h =>
-          [...(shadows ? h.nodes(shadow) : []), ...h.nodes(tile), ...(twice ? h.nodes(tile) : [])])
-      }
-    }
-    const handle = yield* Browser.attach(screens[name](), yield* stage)
+    Object.assign(shown, { shadows: true, twice: false })
+    let picture: Item | undefined
+    const beforeRender = (top: Item) => { picture = top }
+    const element = yield* stage
+    const handle = yield* name === "Pixi"
+      ? Effect.provide(Browser.attach(Browser.game(PairGame, PixiTiles, { size: small }), element), Pixi.configure({ beforeRender }).layer)
+      : Effect.provide(Browser.attach(Browser.game(PairGame, ThreeTiles, { size: small }), element), Three.configure({ beforeRender }).layer)
     const drawn = () => {
       present(handle)
-      return children
+      return leaves(picture!)
     }
-    yield* presentUntil(handle, () => children.length === 4)
-    const [under, , right, left] = children
-    shadows = false
+    yield* presentUntil(handle, () => picture !== undefined && leaves(picture).length === 4)
+    const [under, , right, left] = leaves(picture!)
+    shown.shadows = false
     const alone = drawn()
     expect(alone.length).toBe(2)
     expect(alone[0]).toBe(right)
     expect(alone[1]).toBe(left)
-    shadows = true
+    shown.shadows = true
     const back = drawn()
     expect(back[0]).not.toBe(under)
     expect(back[2]).toBe(right)
     expect(back[3]).toBe(left)
-    // The same view once more draws the same two nodes again, with objects of their own.
-    twice = true
+    // What each tile draws once more has the same key, and an object of its own.
+    shown.twice = true
     const [, , first, second, third, fourth] = drawn()
     expect(first).toBe(right)
-    expect(second).toBe(left)
+    expect(third).toBe(left)
     expect(new Set([first, second, third, fourth]).size).toBe(4)
   }).pipe(Effect.scoped, Effect.provide(services)))
 
-it.live("a child can switch from Three to Canvas without replacing its parallel overview", () =>
+it.live("a picture can switch from Three to Canvas without replacing the overview beside it", () =>
   Effect.gen(function*() {
     let starts = 0
     class Table extends Node.Service<Table>()("Table", { make: () => Effect.sync(() => ({ start: ++starts })) }) {}
-    class Lobby extends Node.Service<Lobby>()("Lobby", {
+    const TableGame = Node.simulation(Table)
+    class Deep extends Node.Service<Deep>()("Deep", {
       make: Effect.fnUntraced(function*() {
-        const flat = yield* Node.state(false)
-        yield* Table.add("Table")
-        return { flat: flat.get, flatten: flat.set(true) }
+        yield* Draw3D.Camera.add("Camera", { projection: "orthographic", height: 48, near: -5 })
+        yield* Draw3D.Plane.add("Tile", { scale: 12, color: 0xff0000 })
       })
     }) {}
-    const Board = Three.configure({ preserveDrawingBuffer: true }).node(Table, { size: [96, 48] }, h => h.group("board",
-      h.camera("eye", { projection: "orthographic", height: 48 }),
-      h.plane("tile", { scale: 12, color: 0xff0000 })))
-    const flat = (name: string) => Canvas.node(Table, { size: [96, 48] }, h => h.paint("table", ctx => {
-      ctx.canvas.dataset["name"] = name
-      ctx.canvas.dataset["tick"] = String(h.tick)
-    }))
-    const Flat = flat("board"), Overview = flat("overview")
-    const LobbyView = Browser.node(Lobby, Effect.fnUntraced(function*(h, lobby) {
-      return h.main(
-        ...h.nodes((yield* lobby.flat) ? Flat : Board),
-        ...h.nodes(Overview),
-        h.button.on("click", lobby.flatten).children("Switch"))
-    }))
+    class Flat extends Node.Service<Flat>()("Flat", {
+      make: ({ name }: { readonly name: string }) => Canvas.paint(h => Effect.map(Node.tick, tick => h.paint("table", ctx => {
+        ctx.canvas.dataset["name"] = name
+        ctx.canvas.dataset["tick"] = String(tick)
+      })))
+    }) {}
+    class Lobby extends Node.Service<Lobby>()("Lobby", {
+      make: Effect.fnUntraced(function*() {
+        yield* Session.add("Table", Session.local(TableGame))
+        const deep = yield* Node.group("Deep", Deep), flat = yield* Node.group("Flat", Flat)
+        yield* deep.spawn()
+        yield* flat.spawn({ name: "overview" })
+        return { flatten: Effect.andThen(deep.free(), flat.spawn({ name: "board" })) }
+      })
+    }) {}
+    const DeepView = Browser.surface(Deep, { size: [96, 48] }), FlatView = Browser.surface(Flat, { size: [96, 48] })
+    const LobbyView = Browser.node(Lobby, (h, lobby) => h.main(
+      ...h.nodes(DeepView, FlatView),
+      h.button.on("click", lobby.flatten).children("Switch")
+    ))
     const element = yield* stage
     const handle = yield* Browser.attach(LobbyView, element)
     const canvases = () => Array.from(element.querySelectorAll("canvas"))
+    const named = (name: string) => canvases().find(canvas => canvas.dataset["name"] === name)
     const red = (canvas: HTMLCanvasElement) => {
       const gl = canvas.getContext("webgl2")
       const pixel = new Uint8Array(4)
       gl?.readPixels(canvas.width / 2, canvas.height / 2, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
       return pixel[0] === 255 && pixel[1] === 0
     }
-    yield* presentUntil(handle, () => canvases()[1]?.dataset["tick"] !== undefined && red(canvases()[0]!))
-    const [first, overview] = canvases()
-    expect(overview!.dataset["tick"]).toBe(String(handle.page.tick))
+    yield* presentUntil(handle, () => named("overview") !== undefined && red(canvases()[0]!))
+    const [first] = canvases(), overview = named("overview")!
+    expect(overview.dataset["tick"]).toBe(String(handle.page.tick))
     element.querySelector("button")!.click()
     yield* handle.tick
-    yield* presentUntil(handle, () => canvases()[0]?.dataset["name"] === "board")
-    const [next, same] = canvases()
+    yield* presentUntil(handle, () => named("board") !== undefined)
     expect(first!.isConnected).toBe(false)
-    expect(next!.getContext("2d")).toBeTruthy()
-    expect(same).toBe(overview)
-    expect(next!.dataset["tick"]).toBe(overview!.dataset["tick"])
+    expect(named("overview")).toBe(overview)
+    expect(named("board")!.dataset["tick"]).toBe(overview.dataset["tick"])
     expect(starts).toBe(1)
-  }).pipe(Effect.scoped, Effect.provide(services)))
+  }).pipe(
+    Effect.scoped, Effect.provide([services, Canvas.layer, Three.configure({ preserveDrawingBuffer: true }).layer])
+  ))

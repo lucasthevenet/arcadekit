@@ -5,59 +5,59 @@
  * which has the clock, the checkpoint and the recording the panel exports. Open the panel to walk the nodes, read the
  * ECS world of the session, scrub the window, and export a checkpoint or the recording.
  */
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Option } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Node, Session } from "arcadekit"
-import { Canvas, Browser } from "arcadekit/browser"
+import { Input, Node, Node2D, Session } from "arcadekit"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
-import { Couriers, CouriersGame, Orders, Packages } from "../couriers/couriers.ts"
+import { CouriersGame, Orders, Packages } from "../couriers/couriers.ts"
 
 /** One key per route. The page lists them. */
-export const Pad = Input.actions("Sorter", {
+const Pad = Input.actions("Sorter", {
   Local: Input.button([Input.key("Space")]),
   Express: Input.button([Input.key("Enter")]),
   Invalid: Input.button([Input.key("KeyX")])
 })
 
 /** A longer course gives eight seconds to inspect a parcel on the local route. */
-export const distance = 480
+const distance = 480
 
-export const CourierPanel = Canvas.node(Couriers, { size: [600, 228] }, (h, couriers) => Effect.gen(function*() {
-  const rect = (key: string, x: number, y: number, width: number, height: number, fill: string) =>
-    h.rect(key, { x, y, width, height, fill })
-  const label = (key: string, x: number, y: number, value: string, fill: string) =>
-    h.text(key, { x, y, value, font: "bold 14px monospace", fill })
-  const nodes = [
-    rect("surface", 0, 0, 600, 228, "#121a25"),
-    label("title", 24, 31, "PARCEL SORTER", "#fafcff"),
-    label("score", 444, 31, "DELIVERED  " + String(yield* couriers.delivered).padStart(3, "0"), "#72efc6")
-  ]
-  for (const [i, name] of ["LOCAL", "EXPRESS"].entries()) {
-    const y = 82 + i * 84
-    const color = i ? "#ffbd6d" : "#73c5ff"
-    nodes.push(
-      label(name, 24, y - 20, name, color),
-      rect(name + "-belt", 24, y - 6, 552, 36, "#222f40"),
-      rect(name + "-line", 538, y - 10, 4, 44, color)
-    )
-    for (let j = 0; j < 16; j++) nodes.push(rect(name + j, 36 + j * 32, y + 11, 15, 2, "#40536a"))
-  }
-  for (const { at, cargo, entity } of (yield* couriers.course).rows(Packages)) {
-    const key = "parcel-" + entity.index
-    const x = 36 + at.x
-    const fast = cargo.parcel === "express"
-    const y = fast ? 166 : 82
-    nodes.push(
-      rect(key + "-shadow", x, y + 4, 31, 24, "#0d141c"),
-      rect(key, x, y, 31, 24, fast ? "#ffbd6d" : "#73c5ff"),
-      rect(key + "-tape", x + 12, y, 7, 8, "#fff6da"),
-      rect(key + "-label", x + 4, y + 15, 10, 4, "#1f3249")
-    )
-  }
-  return nodes
-}))
+const size = [600, 228] as const
+const font = "bold 14px monospace"
 
-export class Sorter extends Node.Service<Sorter>()("Sorter", {
+/** One belt. The parcels on it are entities and no nodes, so it asks the session for them and draws them itself. */
+class Belt extends Node.Service<Belt>()("Belt", {
+  make: Effect.fnUntraced(function*({ route, parcel, y, color }: {
+    readonly route: Session.MatchOf<typeof CouriersGame>
+    readonly parcel: string
+    readonly y: number
+    readonly color: string
+  }) {
+    yield* Node2D.place({ x: 24, y })
+    yield* Canvas.paint(Effect.fnUntraced(function*(h) {
+      const rect = (key: string, x: number, y: number, width: number, height: number, fill: string) =>
+        h.rect(key, { x, y, width, height, fill })
+      const parcels = yield* route.predicted(({ course }) => Effect.map(course, course => course.rows(Packages)))
+      return [
+        h.text("name", { x: 0, y: -20, value: parcel.toUpperCase(), font, fill: color }),
+        rect("belt", 0, -6, 552, 36, "#222f40"),
+        rect("line", 514, -10, 4, 44, color),
+        ...Array.from({ length: 16 }, (_, i) => rect("dash" + i, 12 + i * 32, 11, 15, 2, "#40536a")),
+        ...Option.getOrElse(parcels, () => []).filter(({ cargo }) => cargo.parcel === parcel).flatMap(({ at, entity }) => {
+          const key = "parcel-" + entity.index, x = 12 + at.x
+          return [
+            rect(key + "-shadow", x, 4, 31, 24, "#0d141c"),
+            rect(key, x, 0, 31, 24, color),
+            rect(key + "-tape", x + 12, 0, 7, 8, "#fff6da"),
+            rect(key + "-label", x + 4, 15, 10, 4, "#1f3249")
+          ]
+        })
+      ]
+    }))
+  })
+}) {}
+
+class Sorter extends Node.Service<Sorter>()("Sorter", {
   make: Effect.fnUntraced(function*() {
     const route = yield* Session.add("Route", Session.local(CouriersGame, { props: { distance } }))
     const sent = yield* Node.state(0), refused = yield* Node.state(0)
@@ -69,15 +69,26 @@ export class Sorter extends Node.Service<Sorter>()("Sorter", {
     // The session refuses this one, and the Activity tab shows the InvalidSpeed it announces.
     yield* Node.connect(Node.pressed(Pad.Invalid), () =>
       Effect.andThen(refused.update(n => n + 1), dispatch("overspeed", 14)))
-    return { route, sent: sent.get, refused: refused.get }
+
+    yield* Draw2D.Rect.add("Floor", { x: 0, y: 0, width: size[0], height: size[1], fill: "#121a25" })
+    yield* Draw2D.Text.add("Title", { x: 24, y: 31, value: "PARCEL SORTER", font, fill: "#fafcff" })
+    yield* Draw2D.Text.add("Score", {
+      x: 444, y: 31, font, fill: "#72efc6",
+      value: Effect.map(route.predicted(couriers => couriers.delivered), delivered =>
+        "DELIVERED  " + String(Option.getOrElse(delivered, () => 0)).padStart(3, "0"))
+    })
+    yield* Belt.add("Local", { route, parcel: "local", y: 82, color: "#73c5ff" })
+    yield* Belt.add("Express", { route, parcel: "express", y: 166, color: "#ffbd6d" })
+    return { sent: sent.get, refused: refused.get }
   })
 }) {}
+const picture = Browser.surface(Sorter, { size, label: "Courier routes. Press space to dispatch a parcel." })
 
-export const SorterView = Browser.node(Sorter, Effect.fnUntraced(function*(h, sorter) {
+const SorterView = Browser.node(Sorter, Effect.fnUntraced(function*(h, sorter) {
   return h.main.children(
     h.header("ARCADEKIT / INSPECTOR"),
     h.h1("Couriers"),
-    h.session(sorter.route, CourierPanel, { label: "Courier routes. Press space to dispatch a parcel." }),
+    h.viewport(picture),
     h.ul.children(
       h.li(h.kbd("Space"), " Local"),
       h.li(h.kbd("Enter"), " Express"),
@@ -102,5 +113,7 @@ export function play(element: HTMLElement) {
     const handle = yield* Browser.attach(SorterView, element, { actions: [Pad] })
     yield* Inspector.mount(handle, { open: true, maxTicks: 600 })
     yield* Browser.drive(handle, element)
-  })).pipe(Effect.provide(Layer.provide(Input.layerBindings({ key: "sorter" }), KeyValueStore.layerMemory)))
+  })).pipe(Effect.provide([
+    Canvas.layer, Layer.provide(Input.layerBindings({ key: "sorter" }), KeyValueStore.layerMemory)
+  ]))
 }

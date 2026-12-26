@@ -3,7 +3,7 @@ await standalone("timeline","Moonrise Crossing",`<div id="game"></div>`,`
 body{min-height:100svh;background:#0c1625;color:#faf2db;font:600 16px system-ui,sans-serif;display:grid;place-items:center}
 main{width:min(94vw,950px);padding:26px 0}header,main div,footer{display:flex;gap:14px;align-items:center;justify-content:space-between}
 h1{font:italic bold clamp(27px,4.8vw,45px) Georgia;letter-spacing:-.05em}header,footer{flex-wrap:wrap}
-#cue{color:#ffc27c}canvas{width:100%;display:block;border-radius:20px;margin:22px 0}
+#cue{color:#ffc27c}[data-arcadekit-surface]{width:100%;display:block;border-radius:20px;margin:22px 0}
 input{flex:1;min-width:0;accent-color:#ffbe70;cursor:pointer}#time{font:15px monospace;color:#b7d4ea}
 footer{justify-content:flex-start;margin-top:18px}button{padding:12px 20px;border:1px solid #536582;background:#192840;border-radius:13px}
 button:hover:enabled{border-color:#ffbe70}#toggle{background:#ffbe70;color:#0c1625;min-width:110px}
