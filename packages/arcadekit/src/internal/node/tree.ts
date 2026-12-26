@@ -184,6 +184,8 @@ export class Live {
   readonly frames: ((seconds: number) => Run)[] = []
   /** What a node that follows another one still plays when that one is gone. */
   ending: Run | undefined
+  /** The surface it was last drawn on, with all below it. */
+  screen: Screen | undefined
   /** What a server keeps for this node, such as its body. */
   readonly parts = new Map<string, unknown>()
   /** Undone when the node ends. */
@@ -215,6 +217,25 @@ export interface By<R = any> {
 export interface Seen {
   readonly alpha: number
   readonly size: readonly [number, number]
+}
+
+/** What a node can know of the surface it is drawn on. */
+export interface Screen {
+  /**
+   * Its logical size. For a surface that fills its element it is the size of that element now, in CSS pixels, which can
+   * have a fraction.
+   */
+  readonly size: readonly [number, number]
+  /**
+   * Milliseconds of processor time that the last draw of it took. Time on the graphics card is not in it. It is zero
+   * before the first draw.
+   */
+  readonly cost: number
+  /**
+   * Milliseconds the graphics card needed for a recent draw of it. The number arrives some frames after that draw, and
+   * stays until a newer one does. Not every draw is timed, and Canvas 2D never is.
+   */
+  readonly gpuCost: number | undefined
 }
 
 /** Something that acts on the whole tree once per tick, after every node has processed, such as physics. */
@@ -712,8 +733,12 @@ export class Tree {
   before: Image | undefined
   /** How far the display is from the last tick to this one, while a page is drawn. Between two frames it shows this one. */
   alpha = 1
+  /** The surface that is drawn right now. */
+  screen: Screen | undefined
   /** Whether a page is asked for what it showed at the last tick. */
   earlier = false
+  /** Whether a page is asked for what every machine agrees on, and not for what it predicts. */
+  agreed = false
   /** A page takes one step on, and forgets how it stood. */
   keep() {
     this.before = this.image

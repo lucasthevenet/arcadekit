@@ -181,6 +181,17 @@ export const harbour = Browser.run(Browser.surface(Harbour, { size: "fill", labe
 
 Here Three.js and Canvas have a canvas each, one over the other in one element of the page. `Pixi.layer` can draw the plane too, as long as it has no `background`. With `Gpu.layer` alone both are on [one canvas](/guides/gpu/#put-a-score-over-the-world). A canvas opens at the first drawing that needs it. A node that says `Draw2D.layer` or `Draw3D.layer` still gets a picture with a camera of its own, among the others of its kind.
 
+A surface shows a picture at once, also one with a model that is still loading. Say what to wait for with `until`, such as `until: page => page.ready`. It is asked until it says yes once, and the renderers open meanwhile.
+
+What a view reads from `h`, these nodes ask for by themselves:
+
+| Ask | To know |
+| --- | --- |
+| `Node.between(car.speed)` | A value [between two ticks](/guides/multiplayer/#move-smoothly-between-two-ticks) |
+| `Node.confirmed(flag.owner)` | What [every machine agrees on](/guides/multiplayer/) |
+| `Node2D.pose`, `Node2D.poseOf(ref)` | Where this node and another one are drawn. `Node3D` has the same |
+| `Browser.screen` | The size of the surface and what its last draw took |
+
 ## Animate a model
 
 A model from `Three.gltf` brings its animations as clips. Give `h.model` the clips that make up the pose now, each with a time in seconds and a weight. This hiker walks and jumps:

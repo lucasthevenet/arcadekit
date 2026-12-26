@@ -14,6 +14,7 @@ const poses = "internal/page/poses.ts"
 const follow = "internal/page/follow.ts"
 const scene = "internal/page/scene.ts"
 const standing = "internal/page/standing.ts"
+const place = "internal/node/place.ts"
 const particles = "internal/page/particles.ts"
 
 /** Titles that several rules name. */
@@ -70,9 +71,9 @@ const rules: readonly Sabotage[] = [
 
   // What a session has confirmed, and what it predicts
   { rule: "a node of the page reads what a session predicts", breaks: both, file: match,
-    edits: [["read: read(() => latest?.confirmed)", "read: read(() => latest?.now)"]] },
+    edits: [["read: read(\"confirmed\")", "read: read(\"now\")"]] },
   { rule: "a node that asks for the prediction is told what is confirmed", breaks: both, file: match,
-    edits: [["predicted: read(() => latest?.now)", "predicted: read(() => latest?.confirmed)"]] },
+    edits: [["predicted: read(\"now\")", "predicted: read(\"confirmed\")"]] },
   { rule: "a player is shown what a session has confirmed", breaks: beside, file: match,
     edits: [["latest = { now: running.state, confirmed", "latest = { now: running.confirmed, confirmed"]] },
   { rule: "a view takes the prediction of its session for confirmed", breaks: beside, file: "internal/page/views.ts",
@@ -231,13 +232,32 @@ const rules: readonly Sabotage[] = [
   // Nodes that draw themselves
   { rule: "a part is drawn as if its carrier stood at the origin of the game",
     breaks: "draws each part where the game has it, and lets the chase camera ride along", file: standing,
-    edits: [["holder && holder.match === own.match ? space.relative(stands, pose) : pose", "pose"]] },
+    edits: [["inside ? space.relative(stands, pose) : pose", "pose"]] },
   { rule: "a layer is moved by what carries its node", breaks: layered, file: scene,
     edits: [["    const inner = picture !== outer ? picture.nodes : moved ? [] : into\n",
       "    const inner: unknown[] = picture !== outer || moved ? [] : into\n    if (picture !== outer) picture.nodes.push(stage.place(\"moved\", above.here, inner))\n"]] },
   { rule: "a layer is drawn where its node was added", breaks: "draws the small map in a picture of its own", file: scene,
     edits: [["    pictures.push(picture)\n", "    pictures.unshift(picture)\n"]] },
   { rule: "the last camera is used", breaks: layered, file: scene, edits: [["        if (picture.look) return\n", ""]] },
+  { rule: "what a match is asked jumps from tick to tick", breaks: "is on its way between two ticks, both when it is predicted", file: match,
+    edits: [["(earlier && before ? before : latest)", "(earlier && !before ? before : latest)"]] },
+  { rule: "a node does not know where it is drawn", breaks: "is where it is drawn, with what it follows", file: place,
+    edits: [["rest(node).page ? poseOn(space, node) : poseOf(node, space)", "rest(node).page && !node.shape ? poseOn(space, node) : poseOf(node, space)"]] },
+  { rule: "another node of the game is where the game has it, wherever the page draws that game",
+    breaks: "gives the place of another node of the game where", file: standing,
+    edits: [["if (!inside) origin = around.here", "if (!inside) origin = space.identity"]] },
+  { rule: "a layer knows another node from the origin of the game", breaks: "gives the place of another node of the game where", file: standing,
+    edits: [["origin: space.relative(stands, space.identity)", "origin"]] },
+  { rule: "a whole match answers with what it predicts where the confirmed tick is asked for",
+    breaks: "is what the room has confirmed, where the page has predicted more", file: match,
+    edits: [["[agreed ? \"confirmed\" : what]", "[agreed && what === \"confirmed\" ? \"confirmed\" : what]"]] },
+  { rule: "another node with the same number is taken for the one that is confirmed",
+    breaks: "is nothing for a node that never was, also when its number went to another one", file: follow,
+    edits: [[" && born!.tick === own.tick && born!.random === own.random", " && born !== own"]] },
+  { rule: "a node reads the cost of another surface", breaks: "is the one that is drawn now", file: "browser/Browser.ts",
+    edits: [["if (node.tree.screen) return node.tree.screen", ""]] },
+  { rule: "a node draws with what is not loaded yet", breaks: "shows nothing, and asks for nothing, until", file: scene,
+    edits: [["ready ? contents(painter, root, at, over) : { nodes: [], behind: undefined }", "ready || !ready ? contents(painter, root, at, over) : { nodes: [], behind: undefined }"]] },
   { rule: "the layer of a space holds the plane as well", breaks: "does not move the plane with what stands in space", file: standing,
     edits: [[" && by.renderer.stage.space === space)", " && by.renderer.stage.space !== undefined && space !== undefined)"]] },
   { rule: "what is said first is behind, whether it is flat or not", breaks: "draws the plane over what is in space", file: scene,
@@ -263,7 +283,7 @@ const rules: readonly Sabotage[] = [
     breaks: "are where they were on a surface that shows only a part of the page", file: scene,
     edits: [["const all = standing(space, node, at.alpha)", "const all = standing(space, node, at.alpha) && here"]] },
   { rule: "particles are in the picture around the layer of their node", breaks: "keep their place among what the others draw", file: standing,
-    edits: [["return layerOf(space, node) ? {", "return layerOf(space, node) && first ? {"]] },
+    edits: [["return layerOf(space, node)\n", "return layerOf(space, node) && first\n"]] },
   { rule: "a node that drains goes on emitting", breaks: "keep their node until the last of them is gone", file: particles,
     edits: [["rate !== 0 && !drained && waiting.size === 0", "rate !== 0 && !drained"]] },
   { rule: "a node that has drained emits again", breaks: "emit only bursts once their node has drained them", file: particles,
@@ -310,6 +330,10 @@ const rules: readonly Sabotage[] = [
     edits: [["if (grabbed.has(event.pointerId) && !event.composedPath()", "if (grabbed.size < 0 && !event.composedPath()"]] },
   { rule: "a surface never fades, because its own node is always behind", breaks: "fades when another node draws the back",
     page: true, file: scene, edits: [["behind ??= node.id", "behind = root.id"]] },
+  { rule: "a picture fades in from nothing", breaks: "opens its devices and shows nothing until", page: true,
+    file: "internal/page/surface.ts", edits: [["if (!ready) return", "if (!ready && !box) return"]] },
+  { rule: "a node never hears what the card needed", breaks: "tells its nodes how large it is and what a draw took", page: true,
+    file: "internal/page/surface.ts", edits: [["{ ...frame.at, gpuCost }", "{ ...frame.at, gpuCost: gpuCost && undefined }"]] },
   { rule: "a world that comes late covers the plane", breaks: "puts a world that comes late behind", page: true,
     file: "internal/page/surface.ts", edits: [["put(flat)", "put(flat || true)"]] },
   { rule: "a canvas stays when its surface goes", breaks: "takes its canvases with it", page: true,
@@ -338,7 +362,7 @@ const rules: readonly Sabotage[] = [
 const suites = [
   "test/harbor-page.test.ts", "test/page-nodes.test.ts", "test/page-confirmed.test.ts", "test/page-steering.test.ts",
   "test/page-feeds.test.ts", "test/page-paint.test.ts", "test/page-pause.test.ts", "test/node-drawing.test.ts",
-  "test/node-follow.test.ts", "test/node-follow3d.test.ts", "test/node-bind.test.ts", "test/node-surface.test.ts",
+  "test/node-follow.test.ts", "test/node-follow3d.test.ts", "test/node-bind.test.ts", "test/node-surface.test.ts", "test/node-reading.test.ts",
   "test/node-particles.test.ts", "test/particles.test.ts",
   "test/session-joining.test.ts", "test/session-link.test.ts", "test/session-memory.test.ts", "test/session-online.test.ts",
   "test/session-policy.test.ts", "test/session-replica.test.ts", "test/session-save.test.ts", "test/timers.test.ts",

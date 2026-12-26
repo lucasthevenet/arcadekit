@@ -48,6 +48,7 @@
  * })
  * ```
  */
+import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
@@ -65,7 +66,7 @@ import {
 } from "./internal/node/tree.js"
 import { acquire, type Store } from "./assets/Asset.js"
 import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
-import { followedBy, type Shown } from "./internal/page/follow.js"
+import { followedBy, isAbsent, type Shown } from "./internal/page/follow.js"
 import type { Match } from "./internal/page/match.js"
 import type * as Message from "./Message.js"
 import type { Id as PlayerId } from "./Player.js"
@@ -683,7 +684,8 @@ type Sight<V> = V extends Heard<infer A> ? Shown<A>
   : V extends (...args: any) => any ? never
   : V extends string | number | boolean | null | undefined | bigint | readonly any[] | Option.Option<any> ? V
   : V extends object ? Sights<V> : V
-type Sights<Shape> = { readonly [K in keyof Shape as [Sight<Shape[K]>] extends [never] ? never : K]: Sight<Shape[K]> }
+/** What a page sees of a node that offers this. */
+export type Sights<Shape> = { readonly [K in keyof Shape as [Sight<Shape[K]>] extends [never] ? never : K]: Sight<Shape[K]> }
 
 /**
  * What a page sees of a node of a game: `Node.Observed<typeof Tank>`. It has the data the node offers, the Effects that
@@ -810,6 +812,10 @@ const numbers = (from: number, to: number, t: number) => from + (to - from) * t
  * Without a function that mixes two values it is a number. Where a node is needs none of this: what follows it already
  * moves with the display.
  *
+ * What a match is asked blends as well. Say first what it is without a match:
+ * `Node.between(Effect.map(match.predicted(race => race.speed), Option.getOrElse(() => 0)))`. For what moves, ask
+ * `match.predicted` and not `match.read` or `match.model`, because an online match confirms several ticks at once.
+ *
  * It gives the value of this tick outside of a drawing, for a node that was not there at the last tick, and for the state
  * of a page.
  *
@@ -847,6 +853,47 @@ export const between: {
     tree.earlier = true
     return Effect.map(Effect.ensuring(value, Effect.sync(() => { tree.earlier = false })), then => mix(then, now, alpha))
   }))
+
+/**
+ * A value of the game node that this one follows, as of the last tick that every machine agrees on. What a page draws is
+ * predicted, which a rollback may still change, so use this for what must not be taken back, such as who has the flag.
+ *
+ * It gives nothing while the game node is not in that tick. That is so for one that has just come, and for one that is
+ * gone for good. With {@link between} inside, a value goes smoothly from what was confirmed a tick before.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Draw2D } from "arcadekit/browser"
+ *
+ * class Flag extends Node.Service<Flag>()("Flag", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const owner = yield* Node.state("nobody")
+ *     return { owner: owner.get }
+ *   })
+ * }) {}
+ *
+ * export class FlagView extends Node.Service<FlagView>()("FlagView", {
+ *   make: Effect.fnUntraced(function*(flag: Node.Observed<typeof Flag>) {
+ *     const owner = Effect.map(Node.confirmed(flag.owner), owner => owner ?? "nobody")
+ *     yield* Draw2D.Text.add("Owner", { x: 0, y: 0, value: owner, font: "16px sans-serif", fill: "white" })
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const confirmed = <A, R>(value: Effect.Effect<A, never, R>): Effect.Effect<A | undefined, never, R | Current> =>
+  Effect.flatMap(Current, ({ tree }): Effect.Effect<A | undefined, never, R> => {
+    if (tree.agreed) return value
+    tree.agreed = true
+    return value.pipe(
+      Effect.catchCause(cause => isAbsent(Cause.squash(cause)) ? Effect.undefined : Effect.failCause(cause)),
+      Effect.ensuring(Effect.sync(() => { tree.agreed = false }))
+    )
+  })
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Running a tree

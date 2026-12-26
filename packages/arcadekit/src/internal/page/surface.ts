@@ -11,13 +11,14 @@ import { Mount, type View as UiView } from "effect/ui"
 import { Html } from "effect/ui/html"
 import type { PanelSize, Size } from "../../browser/Renderer.js"
 import { hold } from "../canvas.js"
+import type { Live } from "../node/tree.js"
 import type { Surfaced } from "./paint.js"
-import { checked, control, type Drawn, failing, opened, type Shows, surfaced } from "./painting.js"
+import { checked, control, failing, opened, type Shows, surfaced, type Timing } from "./painting.js"
 import { type Sheet, sheets } from "./scene.js"
 import { type Labelled, Props, Raised, type Showing } from "./screen.js"
-import { type Drawable, find, type Frame, nameOf, type Spot } from "./views.js"
+import { type Drawable, find, type Frame, nameOf, type Offered, type Spot } from "./views.js"
 
-export interface SurfaceOptions extends Labelled {
+export interface SurfaceOptions<in Shape = never> extends Labelled {
   /**
    * A fixed size in logical units, such as `[1280, 720]`, or `"fill"` to take the room around it, or the size the page's
    * CSS gives it.
@@ -28,22 +29,31 @@ export interface SurfaceOptions extends Labelled {
    * fail with `Renderer.Unavailable`.
    */
   readonly crossfadeMs?: number
+  /**
+   * Draw nothing before the node says so, such as when the pictures of `Node.load` are there. It is asked before each
+   * displayed frame until it says yes once. The devices open meanwhile.
+   */
+  readonly until?: (node: Shape) => boolean | Effect.Effect<boolean, never, any>
 }
 
 /** What a surface shows of its node now. Nothing, once the node is gone. */
-function shown(frame: Frame, { source, node }: Spot, alpha: number, size: Size): readonly Sheet[] {
+function shown(
+  frame: Frame, { source, node }: Spot, { alpha = 1, cost = 0, gpuCost }: Partial<Timing>, size: Size, starts: (live: Live) => boolean
+): { readonly ready: boolean; readonly sheets: readonly Sheet[] } {
   const found = find(frame.sources.get(source)?.now.game, node)
-  return found ? found.tree.read(found.live, () => sheets(found.live, { alpha, size })) : []
+  if (!found) return { ready: true, sheets: [] }
+  const { tree, live } = found, ready = starts(live)
+  return { ready, sheets: tree.read(live, () => sheets(live, { alpha, size }, { size, cost, gpuCost }, ready)) }
 }
 
-type Canvas = (sheet: Pick<Sheet, "nodes" | "behind"> | undefined, frame: Drawn) => void
+type Canvas = Effect.Success<ReturnType<typeof opened>>
 
 /** Keep one canvas in the box for each renderer that opens its own. */
 const Surface = Mount.make(
   "ArcadeKitSurface",
   { args: { shown: Schema.Unknown, options: Schema.Unknown } },
   (box: HTMLElement, args, changes) => {
-    const { type, size, crossfadeMs } = args.options as Made
+    const { type, size, crossfadeMs, starts } = args.options as Made
     const put = hold(box, size)
     return surfaced(box, args.shown as Shows, Stream.map(changes, next => next.shown as Shows), { type, size }, ({ registry, sized }) =>
       Effect.gen(function*() {
@@ -53,31 +63,43 @@ const Surface = Mount.make(
           canvases.set(open, "opening")
           fork(Effect.gen(function*() {
             const canvas = yield* Effect.acquireRelease(Effect.sync(() => put(flat)), one => Effect.sync(() => one.remove()))
-            const device = yield* opened(canvas, { type, size }, open(canvas, sized(), crossfadeMs, registry.host))
-            // No node has this number, which stands for a picture with nothing in it.
-            canvases.set(open, (sheet, frame) => device.present(sheet?.nodes ?? [], sheet?.behind ?? -1, frame))
+            canvases.set(open, yield* opened(canvas, { type, size }, open(canvas, sized(), crossfadeMs, registry.host)))
           }).pipe(Effect.catchCause(cause => failing(registry, type, cause))))
         }
         return frame => {
-          const now = shown(frame.frame, frame.spot, frame.at.alpha, frame.size)
-          for (const sheet of now) if (!canvases.has(sheet.open)) add(sheet)
+          const costs = [...canvases.values()].flatMap(one => one === "opening" ? [] : one.gpuCost() ?? [])
+          // The canvases of one surface share the card, so together they took this long.
+          const gpuCost = costs.length > 0 ? costs.reduce((all, one) => all + one) : undefined
+          const { ready, sheets } = shown(frame.frame, frame.spot, { ...frame.at, gpuCost }, frame.size, starts)
+          for (const sheet of sheets) if (!canvases.has(sheet.open)) add(sheet)
+          if (!ready) return
           for (const [open, canvas] of canvases) {
-            if (canvas !== "opening") canvas(now.find(sheet => sheet.open === open), frame)
+            if (canvas === "opening") continue
+            const sheet = sheets.find(sheet => sheet.open === open)
+            // No node has this number, which stands for a picture with nothing in it.
+            canvas.present(sheet?.nodes ?? [], sheet?.behind ?? -1, frame)
           }
         }
       }))
   }
 )
 
-interface Made extends Required<Omit<SurfaceOptions, "label">> {
+interface Made extends Required<Omit<SurfaceOptions, "label" | "until">> {
   readonly type: string
+  /** Whether a node is drawn yet. It stays so, whatever `until` says later. */
+  readonly starts: (live: Live) => boolean
 }
 
 export function surface<const T extends Drawable>(
-  type: T, { size, crossfadeMs = 0, label: named }: SurfaceOptions
+  type: T, { size, crossfadeMs = 0, label: named, until }: SurfaceOptions<Offered<T>>
 ): Surfaced<unknown> & Showing<T> {
   checked(size, crossfadeMs)
-  const options: Made = { type: type.key, size, crossfadeMs }
+  const begun = new WeakSet<Live>()
+  const starts = (live: Live) => {
+    if (until && !begun.has(live) && live.tree.read(live, until)) begun.add(live)
+    return !until || begun.has(live)
+  }
+  const options: Made = { type: type.key, size, crossfadeMs, starts }
   const component = Html.component(control(type.key)).make({
     view: (h: UiView.WithTags<Raised, typeof Props.Type, Html.Elements>) => {
       const { spot, label = named ?? type.key, path } = h.props
@@ -89,7 +111,7 @@ export function surface<const T extends Drawable>(
   })
   return Object.freeze({
     type: type.key, kind: type, size, component,
-    paint: (frame: Frame, spot: Spot, { alpha = 1 } = {}, on: Size = size === "fill" ? [0, 0] : size) =>
-      shown(frame, spot, alpha, on).flatMap(({ nodes }) => nodes)
+    paint: (frame: Frame, spot: Spot, at = {}, on: Size = size === "fill" ? [0, 0] : size) =>
+      shown(frame, spot, at, on, starts).sheets.flatMap(({ nodes }) => nodes)
   })
 }

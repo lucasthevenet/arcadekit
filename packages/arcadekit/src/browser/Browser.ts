@@ -13,14 +13,15 @@ import { Devices } from "../input/Devices.js"
 import { above, BindingStore } from "../input/rebinding.js"
 import type { TickFailed, Unavailable } from "../internal/errors.js"
 import { sampled } from "../internal/input.js"
-import type { Args, Closed, Game, InScope, Shape } from "../internal/kernel/game.js"
+import { type Args, type Closed, compiledOf, type Game, type InScope, type Placement, type Shape } from "../internal/kernel/game.js"
 import { keyDown, padPresses, type Options as SeatOptions, stations } from "../internal/kernel/station.js"
 import { placeOf } from "../internal/node/look.js"
-import type { Kind } from "../internal/node/tree.js"
+import { Current, type Kind, type Live, pageOf, type Screen } from "../internal/node/tree.js"
 import { type Commits, type Options as PageOptions, page as open, type Page } from "../internal/page/page.js"
 import { type Failure, painting, Painting, type Timing } from "../internal/page/painting.js"
 import { type HtmlView, htmlViews, type Labelled, type Props, type Raised, type Showing } from "../internal/page/screen.js"
-import { surface as drawn } from "../internal/page/surface.js"
+import type { Surfaced } from "../internal/page/paint.js"
+import { surface as drawn, type SurfaceOptions } from "../internal/page/surface.js"
 import type { Frame, Offered } from "../internal/page/views.js"
 import type { Asset } from "../assets/index.js"
 import * as Node from "../Node.js"
@@ -30,6 +31,7 @@ import { live } from "./devices.js"
 import { type Options as InputOptions, surface as inputs } from "./surface.js"
 
 export type { HtmlHelper, HtmlView, Labelled } from "../internal/page/screen.js"
+export type { Screen } from "../internal/node/tree.js"
 export type { SurfaceOptions } from "../internal/page/surface.js"
 
 /**
@@ -93,18 +95,55 @@ export const node = htmlViews(Html.component as never)
  */
 export const surface = drawn
 
-/** How a page plays its one game. */
-export interface GameOptions extends Session.LocalOptions, Labelled {}
+const blank: Screen = Object.freeze({ size: [0, 0] as const, cost: 0, gpuCost: undefined })
 
 /**
- * A page that is one game: it runs the game alone and shows it with this view of its root node. Write a node for the page
- * once it has a menu, a pause or a second game.
+ * The surface that this node is drawn on: how large it is, and what its last draw took. It is all zero before the first
+ * draw. Use the size to put something at the right or the bottom, and the times to feed `Quality.adaptive`.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node2D } from "arcadekit"
+ * import { Browser, Draw2D } from "arcadekit/browser"
+ *
+ * export class Corner extends Node.Service<Corner>()("Corner", {
+ *   make: Effect.fnUntraced(function*() {
+ *     yield* Node2D.bind(Effect.map(Browser.screen, ({ size: [width] }) => ({ x: width - 40, y: 40 })))
+ *     yield* Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 8, fill: "tomato" })
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const screen: Node.Reading<Screen> = Effect.map(Current, node => {
+  pageOf(node)
+  // Two surfaces can show one node, and then it is the one that is drawn now.
+  if (node.tree.screen) return node.tree.screen
+  for (let at: Live | undefined = node; at; at = at.parent) if (at.screen) return at.screen
+  return blank
+})
+
+/** A class of nodes that follows whatever it is given. */
+type Viewer = Node.Class<any, unknown, any, Node.Making>
+
+/** How a page plays its one game. */
+export interface GameOptions extends Session.LocalOptions, Labelled {}
+/** The same, with the surface for a class of nodes that follows the root of the game. */
+export interface FollowedOptions extends GameOptions, Omit<SurfaceOptions, "until"> {}
+
+/**
+ * A page that is one game: it runs the game alone and shows it. Say how with a class of nodes that follows the root of the
+ * game, as `Node.follow` takes it, and with the `size` of the surface. An HTML view of that root works as well. Write a
+ * node for the page once it has a menu, a pause or a second game.
  *
  * @example
  * ```ts
  * import { Effect } from "effect"
  * import { Input, Node } from "arcadekit"
- * import { Browser, Canvas } from "arcadekit/browser"
+ * import { Browser, Canvas, Draw2D } from "arcadekit/browser"
  *
  * const Pad = Input.actions("Pad", { Go: Input.button([Input.key("Space")]) })
  * class Box extends Node.Service<Box>()("Box", {
@@ -115,11 +154,15 @@ export interface GameOptions extends Session.LocalOptions, Labelled {}
  *   })
  * }) {}
  * const Game = Node.simulation(Box, { input: [Pad] })
- * const BoxView = Canvas.node(Box, { size: [320, 180] }, h =>
- *   h.rect("box", { x: h.lerp(box => box.x), y: 0, width: 20, height: 20, fill: "teal" }))
+ * class BoxView extends Node.Service<BoxView>()("BoxView", {
+ *   make: (box: Node.Observed<typeof Box>) =>
+ *     Draw2D.Rect.add("Box", { x: Node.between(box.x), y: 0, width: 20, height: 20, fill: "teal" })
+ * }) {}
  *
  * export const play = (element: Element) =>
- *   Effect.runFork(Effect.scoped(Browser.run(Browser.game(Game, BoxView), element, { actions: [Pad] })))
+ *   Browser.run(Browser.game(Game, BoxView, { size: [320, 180] }), element, { actions: [Pad] }).pipe(
+ *     Effect.provide(Canvas.layer), Effect.scoped, Effect.runFork
+ *   )
  * ```
  *
  * @category Constructors
@@ -127,12 +170,30 @@ export interface GameOptions extends Session.LocalOptions, Labelled {}
  */
 export function game<S extends Shape, R, R2>(
   game: Game<S, R> & Closed<R>, view: HtmlView<R2>, ...options: Args<S, GameOptions>
-): Root<R | R2> {
-  const { label, ...rest } = (options[0] ?? {}) as GameOptions
+): Root<R | R2>
+export function game<S extends Shape, R, Self, Offered, Made extends Offered, R2>(
+  game: Game<S, R> & Closed<R>, view: Node.Class<Self, Offered, Node.Sights<S["root"]>, R2, string, Made>,
+  options: Placement<S> & FollowedOptions
+): Root<R | Node.Paged<typeof view>> & Surfaced<unknown, R | Node.Paged<typeof view>>
+export function game(
+  game: Game<any, any>, view: HtmlView<any> | Viewer, options: GameOptions | FollowedOptions = {}
+): any {
+  if ("make" in view) {
+    const { size, label, crossfadeMs, ...rest } = options as FollowedOptions
+    class Page extends Node.Service<Page>()("Page", {
+      make: Effect.fnUntraced(function*() {
+        const match = yield* Session.add("Game", Session.local(game as Game<any, never>, rest as never))
+        yield* Node.follow(compiledOf(game).kind as never, view as never, { in: match })
+        return { match }
+      })
+    }) {}
+    return drawn(Page, { size, label: label ?? game.name, ...(crossfadeMs !== undefined && { crossfadeMs }) })
+  }
+  const { label, ...rest } = options
   class Page extends Node.Service<Page>()("Page", {
-    make: () => Effect.map(Session.add("Game", Session.local(game, rest as never)), match => ({ match }))
+    make: () => Effect.map(Session.add("Game", Session.local(game as Game<any, never>, rest as never)), match => ({ match }))
   }) {}
-  return node(Page, (h, { match }) => h.main(h.session(match, view, label === undefined ? {} : { label }))) as never
+  return node(Page, (h, { match }) => h.main(h.session(match, view, label === undefined ? {} : { label })))
 }
 
 /** The view of a node that can be a whole page. */

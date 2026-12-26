@@ -1,6 +1,7 @@
 /** A surface of nodes that draw themselves, with a canvas for each renderer that needs one. */
 import { expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Layer } from "effect"
+import { vi } from "vitest"
 import { cdp } from "vitest/browser"
 import { Input, Node, Node3D, Player } from "arcadekit"
 import { Browser, Canvas, Draw2D, Renderer } from "arcadekit/browser"
@@ -155,4 +156,46 @@ it.live("fades when another node draws the back of the picture, and not when som
   expect([r! > 100 && r! < 155, b! > 100 && b! < 155]).toEqual([true, true])
   present(handle, 1300)
   expect(seen(element)(50, 50)).toEqual(blue)
+})))
+
+it.live("opens its devices and shows nothing until its node says so", () => inBrowser(Effect.gen(function*() {
+  let there = false
+  const drawn = vi.fn()
+  class Scene extends Node.Service<Scene>()("Scene", {
+    make: Effect.fnUntraced(function*() {
+      yield* bar("lime")
+      yield* Canvas.paint(() => (drawn(), null))
+      return { there: Effect.sync(() => there) }
+    })
+  }) {}
+  const { element, handle } = yield* opened(Browser.surface(Scene, { size, until: scene => scene.there, crossfadeMs: 1000 }), Canvas.layer)
+  yield* presentUntil(handle, () => canvases(element).length === 1)
+  for (let i = 0; i < 3; i++) present(handle)
+  expect(drawn).not.toHaveBeenCalled()
+  expect(seen(element)(50, 10)).toEqual([0, 0, 0])
+  there = true
+  present(handle, 100)
+  // It is there at once: there was nothing to fade from.
+  expect(seen(element)(50, 10)).toEqual(lime)
+  there = false
+  present(handle, 200)
+  expect(seen(element)(50, 10)).toEqual(lime)
+})))
+
+it.live("tells its nodes how large it is and what a draw took, on the processor and on the card", () => inBrowser(Effect.gen(function*() {
+  let last: Browser.Screen | undefined
+  class Scene extends Node.Service<Scene>()("Scene", {
+    make: Effect.fnUntraced(function*() {
+      yield* World.add("World")
+      yield* Canvas.paint(() => Effect.map(Browser.screen, screen => { last = screen; return null }))
+      return { screen: Browser.screen }
+    })
+  }) {}
+  const { handle } = yield* opened(Browser.surface(Scene, { size }), Layer.merge(Three.layer, Canvas.layer))
+  yield* presentUntil(handle, () => last !== undefined)
+  expect(last).toEqual({ size: [100, 100], cost: 0, gpuCost: undefined })
+  // The card reports some frames later. Three.js is timed, and the canvas over it never is.
+  yield* presentUntil(handle, () => (last?.gpuCost ?? 0) > 0)
+  expect(last!.cost).toBeGreaterThan(0)
+  expect(handle.read((scene: any) => scene.screen)).toEqual(last)
 })))

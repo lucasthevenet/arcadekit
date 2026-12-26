@@ -108,6 +108,8 @@ export interface Held<E = never, R = never> {
   readonly speaker: () => PlayerId
   /** What a view draws, or nothing while there is no game. */
   readonly shown: (past?: State) => Shown | undefined
+  /** The moment that a node of the page asks about. It may be blending from the last tick, or want only what is confirmed. */
+  readonly asked: (what: "now" | "confirmed") => Moment | undefined
 }
 
 export class Matches<E, R> {
@@ -285,6 +287,11 @@ export function held<E, R>(
     return member === null || member === undefined ? [] : [{ seat: talks, player: member as PlayerId }]
   }
 
+  const moment: Held<E, R>["asked"] = what => {
+    const { earlier, agreed } = node.tree
+    return (earlier && before ? before : latest)?.[agreed ? "confirmed" : what]
+  }
+
   const match: Held<E, R> = {
     node, name: game ? game.name : view.name,
     listens: new Set(game ? compiledOf(game).actions.keys()
@@ -303,7 +310,7 @@ export function held<E, R>(
       else (client ?? peer)?.freeze(frozen)
     },
     steer: (frame, seat) => steer ? steer["~arcadekit/Mapping"](frame, seat) : frame,
-    advance, speaker,
+    advance, speaker, asked: moment,
     shown(past) {
       if (!latest) return undefined
       const seats = seatsNow()
@@ -313,15 +320,15 @@ export function held<E, R>(
   matches.byPath.set(path, match)
   node.undo.push(() => { if (matches.byPath.get(path) === match) matches.byPath.delete(path) })
 
-  const read = (at: () => Moment | undefined): Match["read"] => what => Effect.sync(() => {
-    const commit = at()?.game
+  const read = (at: "now" | "confirmed"): Match["read"] => what => Effect.sync(() => {
+    const commit = moment(at)?.game
     return commit ? Option.some(commit.read(what as never)) : Option.none()
   }) as never
   return {
     link: Effect.sync(() => link),
-    read: read(() => latest?.confirmed),
-    predicted: read(() => latest?.now),
-    model: Effect.sync(() => Option.map(Option.fromUndefinedOr(latest), ({ confirmed }) => confirmed.model)),
+    read: read("confirmed"),
+    predicted: read("now"),
+    model: Effect.sync(() => Option.map(Option.fromUndefinedOr(moment("confirmed")), ({ model }) => model)),
     heard(message) {
       if (game && !compiledOf(game).emits.has(message.tag)) {
         throw new TypeError(`${game.name} does not list ${message.tag} in emits`)
