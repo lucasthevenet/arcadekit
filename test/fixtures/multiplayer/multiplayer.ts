@@ -45,7 +45,7 @@ export class Track extends Node.Service<Track>()("Track", {
   make: Effect.fnUntraced(function*() {
     const cars = yield* Node.group("Cars", Car)
     yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
-      const lane = lanes[(yield* Node.players).indexOf(player)] ?? "mint"
+      const lane = lanes[(yield* Player.all).find(({ id }) => id === player)!.slot] ?? "mint"
       yield* cars.spawn({ player, lane })
     }))
     yield* Node.connect(Node.left, player => cars.free(car => car.player === player))

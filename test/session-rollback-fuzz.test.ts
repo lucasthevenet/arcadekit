@@ -3,13 +3,14 @@
  *
  * A client keeps a prediction that ran with the frames its tick is confirmed with, instead of running the tick again.
  * That is only sound if every other case is marked stale. So each seed plays one match twice: once with every frame
- * in order, and once with late, repeated and out of order frames, a changing roster and choices. Each confirmed
- * checkpoint, world and nodes of the members included, and each confirmed message must be the same.
+ * in order, and once with late, repeated and out of order frames, players who come, go and lose their link, choices, and
+ * messages of the authority. Each confirmed checkpoint, world and nodes of the members included, and each confirmed message must be the same.
  */
 import { Clock, Effect, Random, Schema } from "effect"
 import { expect, it } from "@effect/vitest"
-import { Input, Message, Node, type Player, Session } from "arcadekit"
+import { Input, Message, Node, Player, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
+import type { Member } from "../packages/arcadekit/src/internal/kernel/players.js"
 
 const Position = Component.struct("Position", { x: Field.f32() })
 const Mover = Prefab.make("Mover", { position: Position })
@@ -20,6 +21,7 @@ const Pad = Input.actions("RollbackFuzz", {
 })
 
 class Spawned extends Message.make("Spawned", { n: Schema.Int }) {}
+class Ruled extends Message.authority("Ruled", { n: Schema.Int }) {}
 
 const Drift = System.define("Drift", { phase: Phase.motion, query: movers, actions: { Push: Pad.Push } })
   .make(({ rows, seats }) => {
@@ -88,9 +90,13 @@ class Patch extends Node.Service<Patch>()("Patch", {
       yield* Node.announce(new Spawned({ n }))
     }))
     yield* Node.process(Effect.flatMap(Random.next, roll.set))
+    const rulings = yield* Node.state<readonly number[]>([]), people = yield* Node.state("")
+    yield* Node.connect(Node.told(Ruled), ({ n }) => rulings.update(all => [...all, n]))
+    yield* Node.process(Effect.flatMap(Player.all, all =>
+      people.update(log => `${log.slice(-60)}|${all.map(({ id, slot, here }) => `${id}${slot}${here ? "+" : "-"}`)}`)))
   })
 }) {}
-const Patches = Node.simulation(Patch, { input: [Pad], emits: [Spawned] })
+const Patches = Node.simulation(Patch, { input: [Pad], accepts: [Ruled], emits: [Spawned] })
 
 const length = 40
 const everyone = ["0", "1", "2"] as const
@@ -106,23 +112,28 @@ function generator(seed: number) {
 }
 
 const open = () =>
-  Session.run(Session.online(Patches, { room: "patch", seats: 3 }), { role: "client", authority: "0" })
+  Session.run(Session.online(Patches, { room: "patch", seats: 3 }), { role: "client" })
 
 /** What one member's frame looks like once it has crossed a network. */
 const received = (frame: Input.Frame): Input.Frame => JSON.parse(JSON.stringify(frame))
 
-/** One match: the roster and the real frame of every member for each tick. */
+/** One match: for each tick who is in it, the real frame of every member, and what the authority says. */
 function match(random: ReturnType<typeof generator>) {
   const held = { "0": 0, "1": 0, "2": 0 }
-  let roster: readonly string[] = everyone
+  let players: readonly Member[] = everyone.map(id => ({ id, here: true }))
   return Array.from({ length: length + 1 }, (_, tick) => {
-    if (random.next() < 0.08) roster = random.next() < 0.5 ? everyone : ["0", "1"]
+    if (random.next() < 0.08) {
+      const others = random.next() < 0.5 ? ["0", "2"] : ["0"]
+      players = (random.next() < 0.5 ? [...others, me] : [me, ...others]).map(id => ({ id, here: true }))
+    }
+    if (random.next() < 0.1) players = players.map(({ id, here }) => ({ id, here: random.next() < 0.5 ? !here : here }))
+    const told = random.next() < 0.1 ? [{ tag: "Ruled", body: { _tag: "Ruled", n: tick } }] : []
     const frame = (player: typeof everyone[number]): Input.Frame => {
       if (random.next() < 0.25) held[player] = [0, 1, -1, 0.5][random.below(4)]!
       const pushing = { ...Input.neutral, actions: { [Pad.Push.id]: held[player] } }
       return random.next() < 0.15 ? Input.raise(pushing, Pad.Spawn({ n: tick * 10 + Number(player) })) : pushing
     }
-    return { roster, frames: { "0": frame("0"), "1": frame("1"), "2": frame("2") } }
+    return { players, told, frames: { "0": frame("0"), "1": frame("1"), "2": frame("2") } }
   })
 }
 
@@ -133,7 +144,8 @@ const play = (seed: number) => Effect.gen(function*() {
   const clean = yield* open()
   const expected = [clean.checkpoint()]
   for (let tick = 1; tick <= length; tick++) {
-    clean.line.enroll(tick, truth[tick]!.roster)
+    clean.line.enroll(tick, truth[tick]!.players)
+    clean.line.tell(tick, truth[tick]!.told)
     for (const player of everyone) clean.line.submit(tick, player, received(truth[tick]!.frames[player]))
     clean.line.advance()
     yield* clean.confirm(tick)
@@ -154,12 +166,14 @@ const play = (seed: number) => Effect.gen(function*() {
       const player = everyone[random.below(3)]!
       arrived[tick]!.add(player)
       client.line.submit(tick, player, received(truth[tick]!.frames[player]))
-      if (random.next() < 0.3) client.line.enroll(tick, truth[tick]!.roster)
+      if (random.next() < 0.3) client.line.enroll(tick, truth[tick]!.players)
+      if (random.next() < 0.3) client.line.tell(tick, truth[tick]!.told)
     }
     while (confirmed < length && arrived[confirmed + 1]!.size === everyone.length && random.next() < 0.8) {
       confirmed++
       ahead = Math.max(ahead, confirmed)
-      client.line.enroll(confirmed, truth[confirmed]!.roster)
+      client.line.enroll(confirmed, truth[confirmed]!.players)
+      client.line.tell(confirmed, truth[confirmed]!.told)
       yield* client.confirm(confirmed)
       if (client.checkpoint() !== expected[confirmed]) return `state differs at tick ${confirmed}`
     }

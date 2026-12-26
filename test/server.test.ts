@@ -186,7 +186,7 @@ class Track extends Node.Service<Track>()("Track", {
   })
 }) {}
 const TrackGame = Node.simulation(Track, { input: [Stick] })
-const stick = (move: number): Input.Frame => ({ actions: { [Stick.Move.id]: move }, groups: [], messages: [] })
+const stick = (move: number): Input.Frame => ({ actions: { [Stick.Move.id]: move }, groups: [] })
 
 /**
  * One car whose player pushes the stick in tick 1 and then says nothing, twenty ticks into the match. The car joins in

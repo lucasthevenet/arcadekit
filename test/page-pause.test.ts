@@ -16,6 +16,7 @@ import { SessionHost } from "arcadekit/server"
 import { Story, TestNetwork } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 import { changes, pressing } from "./page-room.ts"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 
 const Pad = Input.actions("Pause", {
   Move: Input.axis([Input.keys("KeyA", "KeyD")]), Dash: Input.button([Input.key("Space")])
@@ -74,7 +75,7 @@ const board = Board.project(TrackGame, {
   owner: (commit, { member }) => commit.read(track => track.cars).find(({ player }) => player === member)?.x ?? 0
 })
 
-const go: Input.Frame = { actions: { [Pad.Move.id]: 1 }, groups: [], messages: [] }
+const go: Input.Frame = { actions: { [Pad.Move.id]: 1 }, groups: [] }
 const dash: Input.Frame = { ...go, actions: { ...go.actions, ...pressing(Pad.Dash).actions } }
 const wire = { match: "track", signature: "pause/1" }
 
@@ -545,8 +546,8 @@ describe("whoever comes and goes during a pause", () => {
     expect(host.session.confirmed).toMatchObject({ tick: at, roster: ["0", "1"] })
     near.client.freeze(false)
     yield* beat(30)
-    expect(host.session.recording()!.roster.slice(-2)).toEqual([
-      { at: at + 1, members: ["0", "2"] }, { at: at + 2, members: ["0", "1", "2"] }
+    expect(host.session.recording()!.players.slice(-2)).toEqual([
+      { at: at + 1, players: present(["0", "2"]) }, { at: at + 2, players: present(["0", "1", "2"]) }
     ])
     expect(car(host.session, "1")!.x).toBeLessThan(30)
     near.client.freeze(true)

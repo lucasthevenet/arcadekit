@@ -36,7 +36,7 @@ const RaceView = Browser.node(Race, Effect.fnUntraced(function*(h, race) {
 const LobbyView = Browser.node(Lobby, (h, { race }) => h.div(h.session(race, RaceView)))
 
 const hosting = SessionHost.host(Session.online(RaceGame, { room: "harbor", seats: 2 }), {
-  match: "harbor", signature: "test", authority: "1"
+  match: "harbor", signature: "test"
 })
 
 /**

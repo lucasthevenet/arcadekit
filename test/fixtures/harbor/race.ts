@@ -33,7 +33,7 @@ export const RaceScene = Node.implement(Race, {
 
     yield* Node.connect(countdown.go, () => phase.set("Racing"))
     yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
-      yield* boats.spawn({ player, lane: (yield* Node.players).indexOf(player) })
+      yield* boats.spawn({ player, lane: (yield* Player.all).find(({ id }) => id === player)!.slot })
     }))
     yield* Node.connect(Node.left, player => boats.free(boat => boat.player === player))
 

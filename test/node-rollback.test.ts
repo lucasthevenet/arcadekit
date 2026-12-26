@@ -11,6 +11,7 @@ import { load, save } from "../packages/arcadekit/src/internal/kernel/checkpoint
 import type { Game as AnyGame } from "../packages/arcadekit/src/internal/kernel/game.js"
 import { program } from "../packages/arcadekit/src/internal/kernel/program.js"
 import type { Input as Frames, State } from "../packages/arcadekit/src/internal/kernel/records.js"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 
 const Pad = Input.actions("Pad", {
   Add: Input.button([Input.key("KeyA")]),
@@ -19,9 +20,9 @@ const Pad = Input.actions("Pad", {
 })
 type Press = keyof typeof Pad
 const open = (game: AnyGame<any>, services: Context.Context<never> = Context.empty()) => program(game, { services })
-const quiet: Frames = { roster: ["0"], frames: {} }
+const quiet: Frames = { players: present(["0"]), frames: {} }
 const press = (...names: Press[]): Frames => ({
-  roster: ["0"], frames: { "0": names.reduce((frame, name) => Input.raise(frame, Pad[name]), Input.neutral) }
+  players: present(["0"]), frames: { "0": names.reduce((frame, name) => Input.raise(frame, Pad[name]), Input.neutral) }
 })
 
 type Game = ReturnType<typeof open>
@@ -29,8 +30,8 @@ const run = (game: Game, from: State, ...inputs: readonly Frames[]) => inputs.re
 
 /** Play the inputs, and at every tick also go on from a checkpoint in a program of its own. All have to end the same. */
 function everywhere(make: () => Game, inputs: readonly Frames[]) {
-  const game = make(), end = save(game, run(game, game.start(["0"], 1), ...inputs))
-  let state = game.start(["0"], 1)
+  const game = make(), end = save(game, run(game, game.start(present(["0"]), 1), ...inputs))
+  let state = game.start(present(["0"]), 1)
   inputs.forEach((input, i) => {
     const other = make(), text = save(game, state)
     expect(save(other, run(other, load(other, text), ...inputs.slice(i)))).toBe(end)
@@ -71,8 +72,8 @@ describe("a rollback", () => {
       })
     }) {}
     const make = () => open(Node.simulation(Field, { input: [Pad] }))
-    const clean = make(), expected = save(clean, run(clean, clean.start(["0"], 1), quiet, quiet, press("Add"), quiet, quiet))
-    const game = make(), start = game.start(["0"], 1)
+    const clean = make(), expected = save(clean, run(clean, clean.start(present(["0"]), 1), quiet, quiet, press("Add"), quiet, quiet))
+    const game = make(), start = game.start(present(["0"]), 1)
     const there = run(game, start, quiet, quiet, press("Add"))
     // Another history, in which it joins two ticks earlier and gets the same number.
     run(game, start, press("Add"), quiet, quiet, quiet)
@@ -91,7 +92,7 @@ describe("a rollback", () => {
       })
     }) {}
     const game = open(Node.simulation(Field, { input: [Pad] }))
-    const there = run(game, game.start(["0"], 1), press("Add"), quiet)
+    const there = run(game, game.start(present(["0"]), 1), press("Add"), quiet)
     // Another prediction ends the member and plays on. Then the match goes back to where it is still there.
     run(game, there, quiet, quiet, press("End"), quiet)
     expect(() => run(game, there, press("Look"))).toThrow("is gone")
@@ -133,7 +134,7 @@ describe("a member that `make` spawns", () => {
     everywhere(make, [quiet, press("Add"), quiet, quiet, press("End"), quiet, press("Add"), quiet])
   })
   it("answers in a view of an older tick, and in a game that was loaded", () => {
-    const game = make(), there = run(game, game.start(["0"], 1), press("Add"), quiet, quiet)
+    const game = make(), there = run(game, game.start(present(["0"]), 1), press("Add"), quiet, quiet)
     const now = look(there)
     expect(now).toEqual([[3, 3, 2], [3, 3, 2], [2, 2, 1]])
     const other = make()
@@ -152,7 +153,7 @@ describe("what `make` returned", () => {
       })
     }) {}
     const game = open(Node.simulation(Field, { input: [Pad] }))
-    expect(() => run(game, game.start(["0"], 1), press("Add"))).toThrow("Node.self")
+    expect(() => run(game, game.start(present(["0"]), 1), press("Add"))).toThrow("Node.self")
   })
 })
 
@@ -187,7 +188,7 @@ describe("what a group does for each member", () => {
     }) {}
     return () => {
       const game = open(Node.simulation(Field, { input: [Pad] }))
-      return run(game, game.start(["0"], 1), press("Add"))
+      return run(game, game.start(present(["0"]), 1), press("Add"))
     }
   }
   it("cannot change what is outside of it, which would happen again in a rollback", () => {
@@ -248,7 +249,7 @@ describe("a service that a node provides", () => {
   const make = () => open(game, Context.make(Ground, { grip: 10 }))
 
   it("is that of the nodes below, also of those that join later, and of no other node", () => {
-    const program = make(), state = run(program, program.start(["0"], 1), press("Add"), quiet, press("Add"), quiet, quiet)
+    const program = make(), state = run(program, program.start(present(["0"]), 1), press("Add"), quiet, press("Add"), quiet, quiet)
     const read = <A>(what: (park: Effect.Success<ReturnType<typeof Park.make>>) => Effect.Effect<A>) => state.game.read(what as never) as A
     expect(read(park => park.ice.turns)).toEqual([4, 2])
     expect(read(park => park.road.turns)).toEqual([40, 20])
@@ -304,7 +305,7 @@ describe("a node that joins during a tick", () => {
       })
     }) {}
     const game = open(Node.simulation(Field, { input: [Pad] }))
-    let state = game.start(["0"], 1)
+    let state = game.start(present(["0"]), 1)
     return [press("Add"), quiet, quiet].map(input => {
       state = game.tick(state, input)
       return (state.game as unknown as Node.View<typeof Field.Service>).read(field => field.count)
@@ -329,7 +330,7 @@ describe("a node that joins during a tick", () => {
         })
       }) {}
       const game = open(Node.simulation(Field, { input: [Pad] }))
-      return JSON.parse(save(game, run(game, game.start(["0"], 1), press("Add"), quiet, quiet, quiet, quiet))).tree.root.cells[0]
+      return JSON.parse(save(game, run(game, game.start(present(["0"]), 1), press("Add"), quiet, quiet, quiet, quiet))).tree.root.cells[0]
     }
     expect({
       press: fired(go => Node.connect(Node.pressed(Pad.Add), () => go)),

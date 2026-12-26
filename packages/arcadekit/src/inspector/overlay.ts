@@ -99,7 +99,7 @@ export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked,
       link: path => page ? page.sessions.get(path)?.link : path.includes("/") ? undefined : held?.link,
       whole: state === undefined ? {} : {
         ...(state.model !== undefined && { Model: state.model }),
-        Match: { tick: state.tick, seed: state.seed, roster: state.roster, random: state.game.image.random }
+        Match: { tick: state.tick, seed: state.seed, players: state.players, random: state.game.image.random }
       },
       note: page && "A page keeps no past, so this is how it is now.",
       missing: held && !held.running ? silent[held.link.status] : "Nothing has committed this tick here."

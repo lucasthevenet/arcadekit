@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema"
 import { freeze } from "../data.js"
 import { NodeFailed } from "../errors.js"
 import { jsonOf, textOf } from "../json.js"
+import { type Placed, Players } from "../kernel/players.js"
 import { byText, draw } from "../kernel/records.js"
 import type { Pressable } from "../../input/actions.js"
 import type { Frame } from "../../input/frame.js"
@@ -61,7 +62,8 @@ export interface Image {
   readonly dt: number
   readonly next: number
   readonly random: number
-  readonly roster: readonly string[]
+  /** Everybody in the match, in slot order. */
+  readonly players: readonly Placed[]
   /** Buttons that stay with whoever captured their press, until they are let go. */
   readonly spent?: Routing["spent"]
   readonly servers: Readonly<Record<string, unknown>>
@@ -386,8 +388,8 @@ export interface Start extends Born {
 /** What enters one tick of a tree. */
 export interface Beat {
   readonly tick: number
-  /** The members, in slot order. */
-  readonly roster: readonly string[]
+  /** Everybody in the match, in slot order. */
+  readonly players: readonly Placed[]
   readonly frames: Readonly<Record<string, Frame>>
   /** Each press and each choice, by member and then in the order they were made. */
   readonly events: readonly { readonly player: string; readonly action: string; readonly data?: unknown }[]
@@ -440,7 +442,7 @@ export class Tree {
   dt: number
   next = 1
   random: number
-  roster: readonly string[] = []
+  players: readonly Placed[] = []
   /** What the signals of the last tick said. */
   echoes: Echo[] = []
   readonly services: Context.Context<never>
@@ -711,8 +713,8 @@ export class Tree {
     this.beat = beat
     this.tick = beat.tick
     this.echoes = []
-    const before = this.roster, { roster, timer } = beat
-    if (before.join("\n") !== roster.join("\n")) this.roster = roster
+    const { players, timer } = beat, before = this.players.map(({ id }) => id), roster = players.map(({ id }) => id)
+    this.players = players
     const gone = before.filter(player => !roster.includes(player)), came = roster.filter(player => !before.includes(player))
     // The frame of somebody who is not in the match says nothing, so it must not leave a held button in the commit either.
     const frames = Object.fromEntries(roster.flatMap(player => beat.frames[player] ? [[player, beat.frames[player]]] : []))
@@ -799,9 +801,9 @@ export class Tree {
         children: Object.freeze(kept(node).map(image)), ...(node.born && { born: node.born }), ...(node.freed && { freed: true })
       })
     }
-    const { tick, dt, next, random, roster, spent } = this
+    const { tick, dt, next, random, players, spent } = this
     return Object.freeze({
-      tick, dt, next, random, roster, ...(spent !== nobody && { spent }), root: image(this.root),
+      tick, dt, next, random, players, ...(spent !== nobody && { spent }), root: image(this.root),
       servers: Object.freeze(Object.fromEntries(this.serving().map(([name, { value }]) => [name, value])))
     })
   }
@@ -831,7 +833,7 @@ export class Tree {
     this.dt = image.dt
     this.next = image.next
     this.random = image.random
-    this.roster = image.roster
+    this.players = image.players
     this.spent = image.spent ?? nobody
     this.routing = undefined
     this.order = undefined
@@ -936,9 +938,9 @@ export class Tree {
       cells: node.cells.map((value, i) => write(pathOf(node), node.codecs[i], value)),
       children: kept(node).map(image), ...(node.born && { born: node.born }), ...(node.freed && { freed: true })
     })
-    const { tick, dt, next, random, roster, spent } = this
+    const { tick, dt, next, random, players, spent } = this
     return {
-      tick, dt, next, random, roster, ...(spent !== nobody && { spent }), root: image(this.root),
+      tick, dt, next, random, players, ...(spent !== nobody && { spent }), root: image(this.root),
       servers: Object.fromEntries(this.serving().map(([name, { codec, value }]) => [name, write(name, codec, value)]))
     }
   }
@@ -1024,7 +1026,7 @@ const saved: Schema.Codec<Saved> = Schema.Struct({
 })
 const image = Schema.Struct({
   tick: counter, dt: Schema.Finite.check(Schema.isGreaterThan(0)), next: counter, random: uint32,
-  roster: Schema.Array(Schema.String),
+  players: Players,
   spent: Schema.optionalKey(Schema.Record(Schema.String, Schema.Array(Schema.String))),
   servers: Schema.Record(Schema.String, Schema.Json), root: saved
 })

@@ -40,7 +40,7 @@ class Health extends Node.Service<Health>()("Health", {
 A car is a body with health and a turret. `Turret.add("Turret", props)` makes one as a child of this node, and gives you what its `make` returned. The children of one node need different names. An error names a node by its path, such as `Match/Red/Turret`.
 
 ```ts
-import { Node2D, Input, Message, type Player } from "arcadekit"
+import { Node2D, Input, Message, Player } from "arcadekit"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 import { Schema } from "effect"
 
@@ -124,7 +124,7 @@ const MatchScene = Node.implement(Match, {
     const cars = yield* Node.group("Cars", Car)
     const shells = yield* Node.group("Shells", Shell)
     yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
-      const slot = (yield* Node.players).indexOf(player)
+      const { slot } = (yield* Player.all).find(({ id }) => id === player)!
       yield* cars.spawn({ player, x: slot * 10 })
     }))
     yield* Node.connect(Node.left, player => cars.free(car => car.player === player))
@@ -163,7 +163,7 @@ A box only holds. The `Node.process` above is one of `TankView`, and so is all e
 
 ## Add and remove nodes while the game runs
 
-`Node.group` is a child that holds nodes which come and go. `Node.joined` and `Node.left` say who plays, and everybody who is there at the start joins on the first tick.
+`Node.group` is a child that holds nodes which come and go. `Node.joined` and `Node.left` say who plays, and everybody who is there at the start joins on the first tick. `Player.all` gives the [slot](/guides/multiplayer/#know-who-is-in-the-match) of each player, which stays when somebody else leaves.
 
 | Write | What it does |
 | --- | --- |

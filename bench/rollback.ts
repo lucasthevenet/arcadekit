@@ -47,7 +47,7 @@ function run(size: number, stress: boolean) {
     const host = yield* SessionHost.host(
       Session.online(ArenaGame, { room, seats: size, props: { length: 32 } }),
       {
-        match: room, signature, authority: "relay", dt: 1 / hz, record: true,
+        match: room, signature, dt: 1 / hz, record: true,
         ...(delay > 0 && { confirmationDelay: delay })
       }
     )
@@ -84,7 +84,7 @@ function run(size: number, stress: boolean) {
         const slot = Number(peer.player)
         if ((step + warmup) % 30 === 0) peer.client.session.press(peer.player, Pad.Sprint)
         yield* peer.client.tick({
-          actions: { [Pad.Move.id]: Math.cos((step + warmup + slot) / 10) }, groups: [], messages: []
+          actions: { [Pad.Move.id]: Math.cos((step + warmup + slot) / 10) }, groups: []
         })
       }
       const begin = performance.now()

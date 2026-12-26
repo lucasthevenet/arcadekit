@@ -179,7 +179,7 @@ Bindings live on [the action](./nodes.md), so the rules and the view never name 
 
 The strongest source wins, so a keyboard and a pad can both be plugged in. Give a second local player their own keys with `{ seats: { 1: [...] } }`. Add `{ repeat: { delay, interval } }` to a button for menu movement. Pass `{ steps }` to an axis to round it, which keeps network frames small.
 
-A wheel says how far it turned, and every other axis source says where it is. Add up a wheel axis in `Node.process`. An online session counts every notch once. In a frame built by hand, name the axis in `turned` as well as in `actions`: `{ actions: { [Lens.Zoom.id]: 1 }, turned: { [Lens.Zoom.id]: 0 }, groups: [], messages: [] }`.
+A wheel says how far it turned, and every other axis source says where it is. Add up a wheel axis in `Node.process`. An online session counts every notch once. In a frame built by hand, name the axis in `turned` as well as in `actions`: `{ actions: { [Lens.Zoom.id]: 1 }, turned: { [Lens.Zoom.id]: 0 }, groups: [] }`.
 
 When the camera turns, turn the stick before the session gets it. `Input.map(group, change)` returns new values for the axes of a group, and `Session.add` takes an Effect of it as `input`. Rotate with `Vec2.rotate` from `arcadekit/math`. If the rules need to know where the player looks, map the angle onto an axis without sources, `Look: Input.axis([])`, and rotate in the node. Keep `Math.sin` and `Math.cos` of such input out of an online game, because browsers round them differently. Read [Turn a stick by the camera](https://arcadekit.dev/guides/input/#turn-a-stick-by-the-camera).
 

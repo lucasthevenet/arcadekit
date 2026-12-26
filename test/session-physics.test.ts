@@ -5,6 +5,7 @@ import { Input, Node, Player, Session } from "arcadekit"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 
 /** A ball on a floor that one player can shove sideways. Small enough to drive a whole match by hand. */
 const Hands = Input.actions("Hands", { Shove: Input.button() })
@@ -34,13 +35,13 @@ const Game = Node.simulation(Nudge, { input: [Hands] })
 
 const pusher = Player.Id.make("pusher")
 const idle = Player.Id.make("idle")
-const empty: Input.Frame = { actions: {}, groups: [], messages: [] }
+const empty: Input.Frame = { actions: {}, groups: [] }
 const roster = [pusher, idle]
 
 it.effect("a prediction the solver has to re-simulate lands on the same bytes as a match that never guessed", () =>
   Effect.gen(function*() {
     const open = Session.run(Session.online(Game, { room: "yard", seats: 2 }), {
-      role: "client", authority: idle
+      role: "client"
     })
     const framed = Effect.gen(function*() {
       const source = yield* open
@@ -52,7 +53,7 @@ it.effect("a prediction the solver has to re-simulate lands on the same bytes as
     const length = 18
     const play = (game: Session.Running, through: number) => Effect.gen(function*() {
       for (let tick = 1; tick <= through; tick++) {
-        game.line.enroll(tick, roster)
+        game.line.enroll(tick, present(roster))
         game.line.submit(tick, idle, empty)
         game.line.submit(tick, pusher, tick === shoved ? push : empty)
         game.line.advance()
@@ -66,7 +67,7 @@ it.effect("a prediction the solver has to re-simulate lands on the same bytes as
     const slow = yield* open
     yield* play(slow, shoved - 1)
     for (let tick = shoved; tick <= length; tick++) {
-      slow.line.enroll(tick, roster)
+      slow.line.enroll(tick, present(roster))
       slow.line.submit(tick, idle, empty)
       slow.line.advance()
     }

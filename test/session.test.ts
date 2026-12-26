@@ -9,6 +9,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Input, Message, Node, Player, Policy, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { RaceGame, Sail } from "./fixtures/harbor/index.ts"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runSync(effect as Effect.Effect<A, never>)
 
@@ -50,9 +51,9 @@ describe("sessions", () => {
     // The countdown is over, and the boats may sail.
     expect(game.read(race => race.phase)).toBe("Racing")
     const tape = game.recording()!
-    expect(tape.format).toBe(11)
+    expect(tape.format).toBe(12)
     expect(tape.ticks).toHaveLength(200)
-    expect(tape.roster).toEqual([{ at: 1, members: ["0", "1"] }])
+    expect(tape.players).toEqual([{ at: 1, players: present(["0", "1"]) }])
   }))
 
   it.effect("gives the root its props in the session and in its replay", () => Effect.gen(function*() {
@@ -189,12 +190,12 @@ describe("sessions", () => {
   it.effect("drops a choice whose data does not fit its schema and goes on with the tick", () => Effect.gen(function*() {
     const peer = Player.Id.make("1")
     const game = yield* Session.run(Session.online(Holds, { room: "hold", seats: 2 }), {
-      role: "authority", authority: Player.Id.make("0"), confirmationDelay: 2
+      role: "authority", confirmationDelay: 2
     })
-    game.line.enroll(1, [Player.Id.make("0"), peer])
+    game.line.enroll(1, present([Player.Id.make("0"), peer]))
     // A field missing, another choice's data, no data at all, and data that is not even an object.
     const picks = [{ crates: [{ id: "a" }] }, { slot: 1 }, undefined, null, 7, "Stow", [[]]]
-    const broken = { actions: { [Dock.Stow.id]: picks }, groups: [], messages: [] } as unknown as Input.Frame
+    const broken = { actions: { [Dock.Stow.id]: picks }, groups: [] } as unknown as Input.Frame
     const frames = { "0": Input.neutral, "1": broken }
     for (let tick = 1; tick <= 3; tick++) {
       yield* game.tick(frames)
@@ -256,23 +257,13 @@ describe("the confirm path", () => {
     sail(game, 6)
     const tape = yield* Replay.decode(Replay.encode(game.recording()!))
 
-    expect(tape.authority).toBe("0")
-    const carried = tape.ticks.flatMap(entry => Object.values(entry.frames).flatMap(frame => frame.messages))
-    expect(carried).toEqual([{ tag: "Awarded", body: { _tag: "Awarded", total: 10 } }])
+    expect(tape.ticks.flatMap(({ told = [] }) => told)).toEqual([{ tag: "Awarded", body: { _tag: "Awarded", total: 10 } }])
 
     const replayed = yield* Replay.run(Scores, tape)
     expect(replayed.checkpoint).toEqual(game.checkpoint())
     expect(replayed.diverged).toEqual([])
     // Nothing added to the log, so the replay never asked the policy again.
     expect(log).toEqual([3])
-  }))
-
-  it.effect("drops an authority message that arrives from an ordinary player", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(Scores, { seats: 2 }))
-    sail(game, 1)
-    const forged = { tag: "Awarded", body: { _tag: "Awarded", total: 99 } }
-    yield* game.tick({ "1": { ...Input.neutral, messages: [forged] } })
-    expect(game.read(score => score.tally)).toEqual({ points: 0, awarded: 0 })
   }))
 })
 
@@ -293,7 +284,7 @@ class Taps extends Node.Service<Taps>()("Taps", {
 }) {}
 const Tapping = Node.simulation(Taps, { input: [Pad] })
 const alone = Session.run(Session.online(Tapping, { room: "taps", seats: 1 }), { role: "client" })
-const pressed: Input.Frame = { actions: { "Taps.Go": { held: true, pressed: true } }, groups: [], messages: [] }
+const pressed: Input.Frame = { actions: { "Taps.Go": { held: true, pressed: true } }, groups: [] }
 
 describe("prediction", () => {
   it.effect("repeats a held button and never its press", () => Effect.gen(function*() {
@@ -321,7 +312,7 @@ describe("the timeline", () => {
   it.effect("corrects a tick that arrives after it was predicted", () => Effect.gen(function*() {
     const game = yield* alone
     const idle: Input.Frame = {
-      actions: { "Taps.Go": { held: false, pressed: false } }, groups: [], messages: []
+      actions: { "Taps.Go": { held: false, pressed: false } }, groups: []
     }
     game.line.submit(1, "0", idle)
     for (let at = 0; at < 3; at++) game.line.advance()
@@ -374,7 +365,7 @@ describe("the timeline", () => {
 
   it.effect("tells how deep the latest correction went, and where it started", () => Effect.gen(function*() {
     const game = yield* alone
-    const down: Input.Frame = { actions: { "Taps.Go": { held: true, pressed: false } }, groups: [], messages: [] }
+    const down: Input.Frame = { actions: { "Taps.Go": { held: true, pressed: false } }, groups: [] }
     for (let at = 0; at < 12; at++) game.line.advance()
     for (let tick = 1; tick <= 4; tick++) game.line.submit(tick, "0", Input.neutral)
     game.line.settle(4)
@@ -452,10 +443,10 @@ describe("a recording", () => {
     sail(game, 3)
 
     const tape = yield* Replay.decode(Replay.encode(game.recording()!))
-    expect(tape.roster).toEqual([
-      { at: 1, members: ["0"] },
-      { at: 4, members: ["0", "1"] },
-      { at: 7, members: ["0"] }
+    expect(tape.players).toEqual([
+      { at: 1, players: present(["0"]) },
+      { at: 4, players: present(["0", "1"]) },
+      { at: 7, players: present(["0"]) }
     ])
     const replayed = yield* Replay.run(RaceGame, tape)
     expect(replayed.checkpoint).toEqual(game.checkpoint())

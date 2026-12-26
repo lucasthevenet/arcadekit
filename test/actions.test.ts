@@ -151,14 +151,14 @@ test("a prediction repeats held values and axes and never repeats a press", () =
     actions: {
       "Sail.Steer": -0.75, "Sail.Boost": { held: true, pressed: true }, "Ui.Confirm": { held: false, pressed: true }
     },
-    groups: [["Ui.Confirm", "Sail.Boost"]], messages: []
+    groups: [["Ui.Confirm", "Sail.Boost"]]
   }
   const once = Input.predict(frame)
   assert.deepEqual(once, {
     actions: {
       "Sail.Steer": -0.75, "Sail.Boost": { held: true, pressed: false }, "Ui.Confirm": { held: false, pressed: false }
     },
-    groups: [], messages: []
+    groups: []
   })
   assert.deepEqual(Input.predict(once), once)
   assert.deepEqual(Input.predict(Input.neutral), Input.neutral)
@@ -214,7 +214,7 @@ test("a frame round-trips through its schema", () => {
   const frame = seats.button(0, "South", true).axis(0, "LeftX", 0.5).key("ArrowDown", true).sample()[0]!
   assert.deepEqual(decode(JSON.parse(JSON.stringify(encode(frame)))), frame)
   assert.deepEqual(decode(encode(Input.neutral)), Input.neutral)
-  assert.throws(() => decode({ actions: { "Sail.Boost": "down" }, groups: [], messages: [] }))
+  assert.throws(() => decode({ actions: { "Sail.Boost": "down" }, groups: [] }))
 })
 
 test("declarations reject names, sources and timings that cannot be sampled", () => {

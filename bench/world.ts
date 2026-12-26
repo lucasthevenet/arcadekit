@@ -10,6 +10,7 @@
 import { Effect, Random } from "effect"
 import { Input, Node, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
+import { present } from "../packages/arcadekit/dist/internal/kernel/players.js"
 
 const Position = Component.struct("Position", { x: Field.f32(), y: Field.f32() })
 const Velocity = Component.struct("Velocity", { x: Field.f32(), y: Field.f32() })
@@ -61,7 +62,7 @@ function offline(size: number) {
   const times: number[] = []
   for (let tick = 1; tick <= samples + warmup; tick++) {
     const start = performance.now()
-    line.enroll(tick, ["0"])
+    line.enroll(tick, present(["0"]))
     line.submit(tick, "0", Input.neutral)
     line.settle(tick)
     const end = performance.now()
@@ -79,13 +80,13 @@ function offline(size: number) {
 function client(size: number, lead: number, changeEvery: number) {
   const { line } = Effect.runSync(Session.run(Session.local(Swarm, { props: { size }, seats: 2 })))
   const seats = ["0", "1"]
-  const pushing: Input.Frame = { actions: { "Bench.Push": 1 }, groups: [], messages: [] }
+  const pushing: Input.Frame = { actions: { "Bench.Push": 1 }, groups: [] }
   const frameAt = (tick: number) => Math.floor(tick / changeEvery) % 2 === 0 ? Input.neutral : pushing
   const predicted: number[] = []
   const confirmed: number[] = []
   for (let tick = 1; tick <= samples + warmup + lead; tick++) {
     if (tick <= samples + warmup) {
-      line.enroll(tick, seats)
+      line.enroll(tick, present(seats))
       // Its own frame is known at once; the other player's is still in flight.
       line.submit(tick, "0", frameAt(tick))
       const start = performance.now()

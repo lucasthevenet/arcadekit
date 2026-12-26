@@ -10,6 +10,7 @@ import { Bounds2, Bounds3, Mat4, Vec2, Vec3 } from "arcadekit/math"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
 import { AlpineGame, Controls, Freight, length, Stops } from "./fixtures/level/level.ts"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 
 const things = Level.define({ Gem: Schema.Struct({ points: Schema.FiniteFromString }), Start: Schema.Struct({}) })
 const markers = [
@@ -210,10 +211,10 @@ it.effect("a late announcement rolls a predicted section back and replays to the
     // stretch below, so the authority waits for the driver instead of confirming its own prediction.
     const dispatch = Player.Id.make("0"), driver = Player.Id.make("1")
     const game = yield* Session.run(Session.online(AlpineGame, { room: "alpine", seats: 2 }), {
-      role: "authority", authority: dispatch, record: true, checkpointInterval: 1,
+      role: "authority", record: true, checkpointInterval: 1,
       maxPrediction: 48, confirmationDelay: 36
     })
-    game.line.enroll(1, [dispatch, driver])
+    game.line.enroll(1, present([dispatch, driver]))
     const both = { [dispatch]: Input.neutral, [driver]: Input.neutral }
     for (let tick = 1; tick <= 104; tick++) {
       yield* game.tick(both)
@@ -248,10 +249,10 @@ it.effect("the authority drops a peer's unreadable announcement and keeps the ma
   // A choice crosses the network as data, and a peer can send one that does not fit the schema it claims.
   const dispatch = Player.Id.make("0"), driver = Player.Id.make("1")
   const game = yield* Session.run(Session.online(AlpineGame, { room: "alpine", seats: 2 }), {
-    role: "authority", authority: dispatch, checkpointInterval: 1, maxPrediction: 48, confirmationDelay: 2
+    role: "authority", checkpointInterval: 1, maxPrediction: 48, confirmationDelay: 2
   })
-  game.line.enroll(1, [dispatch, driver])
-  const broken = { actions: { [Freight.Ready.id]: [{ chunks: [{ id: "1" }] }] }, groups: [], messages: [] }
+  game.line.enroll(1, present([dispatch, driver]))
+  const broken = { actions: { [Freight.Ready.id]: [{ chunks: [{ id: "1" }] }] }, groups: [] }
   const both = { [dispatch]: Input.neutral, [driver]: broken }
   for (let tick = 1; tick <= 4; tick++) {
     yield* game.tick(both)

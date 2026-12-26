@@ -20,7 +20,7 @@ export async function onlinePage() {
 export const listen = (http: Server): Effect.Effect<SessionHost.Host, never, Scope.Scope> =>
   Effect.gen(function*() {
     const host = yield* SessionHost.host(Session.online(ReefGame, { room, seats: 1 }), {
-      match: room, signature, authority: "reef", maxPlayers: 2, dt: 1 / hz, confirmationDelay: 2,
+      match: room, signature, maxPlayers: 2, dt: 1 / hz, confirmationDelay: 2,
       replication: survey, record: true
     })
     yield* Effect.forkScoped(Effect.orDie(SessionHost.pace(host)))

@@ -59,9 +59,9 @@ const dealt = DuelView.project(DuelGame, {
 })
 ```
 
-A projection reads a `Replica.Commit`. `read` asks the root node something, private parts included. `tick` is the tick of the commit and `roster` holds the members in slot order. `model` is what the game [shows](/guides/nodes/#say-what-the-page-may-show). Deciding what leaves the server is the projection's job.
+A projection reads a `Replica.Commit`. `read` asks the root node something, private parts included. `tick` is the tick of the commit and `roster` holds the ids of everybody in the match, in slot order. `model` is what the game [shows](/guides/nodes/#say-what-the-page-may-show). Deciding what leaves the server is the projection's job.
 
-- `owner` runs once per member. A spectator never receives an owner payload.
+- `owner` runs once per member. Its second argument has their `slot`, which stays when somebody else leaves. A spectator never receives an owner payload.
 - Keep projections synchronous and explicit. The codecs reject unexpected fields, but a field you put into `shared` or `entity` is visible to everyone who gets it.
 - A client can keep anything it was ever sent. Hiding a panel or removing a row does not take the knowledge back.
 - Keep secret rules and content out of the client bundle. A client needs the definition and its view. It does not need the nodes of the game.

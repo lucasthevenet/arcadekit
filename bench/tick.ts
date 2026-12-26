@@ -11,6 +11,7 @@
 import assert from "node:assert/strict"
 import { Effect } from "effect"
 import { Input, Node, Player, Session } from "arcadekit"
+import { present } from "../packages/arcadekit/dist/internal/kernel/players.js"
 
 interface Wound {
   readonly id: number
@@ -195,12 +196,12 @@ assert.deepEqual(local.confirmed.game.read(duel => duel.now), state, "the sessio
 function corrected() {
   const session = open(), { line } = session
   const walking = (at: number): Input.Frame =>
-    ({ actions: { [Hands.Move.id]: at % 2 ? 1 : -1 }, groups: [], messages: [] })
+    ({ actions: { [Hands.Move.id]: at % 2 ? 1 : -1 }, groups: [] })
   let alone = begin()
   const samples: number[] = []
   const total = (warmup + rounds) * ticks / depth
   for (let at = 1; at < total + depth; at++) {
-    line.enroll(at, ["0", "1"])
+    line.enroll(at, present(["0", "1"]))
     line.submit(at, "0", Input.neutral)
     line.advance()
     const late = at - depth + 1

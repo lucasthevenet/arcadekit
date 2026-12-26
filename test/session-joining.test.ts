@@ -82,7 +82,7 @@ function town(options: { readonly replicated?: boolean; readonly answer?: Effect
       const [here, there] = yield* Transport.pair()
       const host = yield* SessionHost.host(
         Session.online(Races, { room, seats: 2, props: { course: room } }),
-        { match: room, signature, authority: "1", ...(options.replicated && { replication: projected }) }
+        { match: room, signature, ...(options.replicated && { replication: projected }) }
       )
       yield* host.serve("0", there)
       hosts.set(room, host)
@@ -260,7 +260,7 @@ describe("what a room is told of the session that joins it", () => {
       const enter = (room: string, connection: Transport.Connection) => Effect.gen(function*() {
         const { props } = yield* Schema.decodeUnknownEffect(Wanted)(yield* connection.receive)
         match ??= yield* SessionHost.host(Session.online(Races, { room, seats: 2, props }), {
-          match: room, signature, authority: "server"
+          match: room, signature
         }).pipe(Scope.provide(server))
         const seat = yield* match.admit()
         yield* connection.send(seat.player)
@@ -303,7 +303,7 @@ describe("the prediction window a room names", () => {
         const link = yield* TestNetwork.pair({ latency: 9 })
         const opened = match = yield* SessionHost.host(
           Session.online(Races, { room, seats: 2, props: { course: room } }),
-          { match: room, signature, authority: "1", maxPrediction: host }
+          { match: room, signature, maxPrediction: host }
         )
         yield* opened.serve("0", link.server)
         step = Effect.gen(function*() {

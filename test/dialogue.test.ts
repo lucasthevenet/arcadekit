@@ -9,6 +9,7 @@ import { Save } from "arcadekit/save"
 import {
   Claimed, context, FerryGame, lamps, Log, night, Radio, Watch
 } from "./fixtures/dialogue/dialogue.ts"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 
 const ok = Result.getOrThrow
 function failed<A, E>(result: Result.Result<A, E>) {
@@ -233,9 +234,9 @@ it.effect("a late question retracts a predicted quest reward before the confirme
       }))
     // Two keepers share the radio. This machine is the authority, so it predicts and runs the policies it confirms.
     const game = yield* Session.run(Session.online(FerryGame, { room: "pier", seats: 2 }), {
-      role: "authority", authority: "0", policies: [reward], record: true, checkpointInterval: 1
+      role: "authority", policies: [reward], record: true, checkpointInterval: 1
     })
-    game.line.enroll(1, ["0", "1"])
+    game.line.enroll(1, present(["0", "1"]))
     /** Three ticks of the second keeper: what they say, every buoy at once, and the bell. */
     const second = (says: readonly Input.Pressable[], bell: Input.Pressable) => Effect.gen(function*() {
       for (const inputs of [says, lamps.map(lamp => Watch.Signal({ lamp })), [bell]]) {

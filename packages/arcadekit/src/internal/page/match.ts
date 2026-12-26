@@ -21,7 +21,7 @@ import { type Peer, receive } from "../../replication/peer.js"
 import { type Client, join as joinMatch } from "../../server/SessionHost.js"
 import { type Asked, Transport } from "../../Session.js"
 import type { TickFailed } from "../errors.js"
-import { compiledOf, encodeProps, type Shape } from "../kernel/game.js"
+import { compiledOf, encodeProps, type Shape, stepOf } from "../kernel/game.js"
 import type { Link, Paused, Seat, State } from "../kernel/records.js"
 import { type Child, open, type Running } from "../kernel/session.js"
 import { type Signal, signalOf } from "../node/cell.js"
@@ -152,6 +152,8 @@ export function held<E, R>(
 ): Match {
   const { services, dt, policies, record: keep, stations, matches } = host
   const { session: plan, game, view } = opened
+  // A page beats all its sessions at once, so it cannot run one that wants another rate.
+  if (game) stepOf(game, dt)
   const path = placeOf(node)
   const channels = new Map<string, Channel>()
   const channel = (tag: string) => {
@@ -215,7 +217,8 @@ export function held<E, R>(
     }
     const given = yield* transport.join(room, asked(opened, stations.length))
     const joined = yield* joinMatch(game, given.connection, {
-      ...options, match: room, player: given.member, signature: given.signature ?? "",
+      ...options, match: room, player: given.member,
+      ...(given.signature !== undefined && { signature: given.signature }),
       ...(given.maxPlayers !== undefined && { maxPlayers: given.maxPlayers }),
       ...(given.maxPrediction !== undefined && { maxPrediction: given.maxPrediction })
     })

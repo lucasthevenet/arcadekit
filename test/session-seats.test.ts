@@ -37,7 +37,7 @@ const Fields = Node.simulation(Field, { input: [Pad] })
 
 const open = (seats: number, maxPlayers?: number) =>
   SessionHost.host(Session.online(Fields, { room: "field", seats }), {
-    match: "field", signature: "seats/1", authority: "0",
+    match: "field", signature: "seats/1",
     ...(maxPlayers !== undefined && { maxPlayers })
   })
 

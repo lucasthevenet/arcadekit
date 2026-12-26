@@ -9,6 +9,7 @@ import { Input, Node, Player, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 
 const Position = Component.struct("Position", { x: Field.f32() })
 const Mover = Prefab.make("Mover", { position: Position })
@@ -20,7 +21,7 @@ const Pad = Input.actions("WorldRollback", {
   Plant: Input.choice({ plot: Schema.String })
 })
 const you = Player.Id.make("0")
-const push = (value: number): Input.Frame => ({ actions: { [Pad.Push.id]: value }, groups: [], messages: [] })
+const push = (value: number): Input.Frame => ({ actions: { [Pad.Push.id]: value }, groups: [] })
 
 /** Counts its own runs, so a tick that runs twice is visible from outside the simulation. */
 const runs = { count: 0 }
@@ -46,7 +47,7 @@ const patch = (ground: typeof Ground) => {
 const Patches = patch(Ground)
 
 describe("the cost of confirming a tick that carries a world", () => {
-  const open = Session.run(Session.online(Patches, { room: "patch", seats: 2 }), { role: "client", authority: "0" })
+  const open = Session.run(Session.online(Patches, { room: "patch", seats: 2 }), { role: "client" })
 
   it.effect("runs a predicted tick once when the frames it guessed turn out to be the real ones", () => Effect.gen(function*() {
     const session = yield* open
@@ -57,7 +58,7 @@ describe("the cost of confirming a tick that carries a world", () => {
 
     // Both frames of tick 1 arrive, and they are the ones the prediction ran with: the commit cannot differ, so
     // running the tick again and encoding both worlds to prove it would be pure cost.
-    session.line.enroll(1, ["0", "1"])
+    session.line.enroll(1, present(["0", "1"]))
     session.line.submit(1, "0", Input.neutral)
     session.line.submit(1, "1", push(1))
     yield* session.confirm(1)
@@ -74,7 +75,7 @@ describe("the cost of confirming a tick that carries a world", () => {
     expect(predicted).toBeGreaterThan(session.confirmed.game.read(patch => patch.far))
     runs.count = 0
 
-    session.line.enroll(1, ["0", "1"])
+    session.line.enroll(1, present(["0", "1"]))
     session.line.submit(1, "0", push(4))
     session.line.submit(1, "1", push(1))
     yield* session.confirm(1)
@@ -92,7 +93,7 @@ describe("the cost of confirming a tick that carries a world", () => {
     const tip = session.read(patch => patch.far)
     runs.count = 0
     for (let at = 1; at <= 3; at++) {
-      session.line.enroll(at, ["0", "1"])
+      session.line.enroll(at, present(["0", "1"]))
       session.line.submit(at, "0", Input.neutral)
       session.line.submit(at, "1", push(1))
     }

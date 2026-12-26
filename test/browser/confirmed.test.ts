@@ -70,7 +70,7 @@ const LobbyView = Browser.node(Lobby, Effect.fnUntraced(function*(h, lobby) {
 
 const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { timeout: 5000, interval: 10 }))
 
-const hosted = SessionHost.host(online, { match: "room", signature: "test", authority: "1" })
+const hosted = SessionHost.host(online, { match: "room", signature: "test" })
 
 /**
  * The page as member "0" of a room whose authority, the rival, moves while `beat` is true. The room runs a tick once the
@@ -148,7 +148,7 @@ it.live("paints a guess before the room answers and then its correction, and bes
     expect([text("#agreed"), text("#score"), text("#guess"), text(".banner")]).toEqual(["nobody", "nobody", "0", undefined])
     // The rival grabs it in the tick the room is about to run, which comes before the one the page grabbed it in.
     expect(room.host!.session.confirmed.tick + 1).toBeLessThan(room.grabbed)
-    room.rival = { actions: { [Pad.Grab.id]: { held: true, pressed: true } }, groups: [], messages: [] }
+    room.rival = { actions: { [Pad.Grab.id]: { held: true, pressed: true } }, groups: [] }
     room.beat = true
     yield* until(() => expect(text(".banner")).toBe("1 wins"))
 

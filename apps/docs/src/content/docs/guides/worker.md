@@ -20,7 +20,7 @@ const signature = "race/1"
 const thread = Effect.scoped(Effect.gen(function*() {
   const link = yield* Transport.port(self)
   const host = yield* SessionHost.host(Session.online(TrackGame, { room, seats: 1 }), {
-    match: room, signature, dt: 1 / 30, authority: "worker"
+    match: room, signature, dt: 1 / 30
   })
   // The thread is the room: it holds the member and greets the page with its name.
   const seat = yield* host.admit({ player: "0" })

@@ -136,7 +136,7 @@ export class Run extends Node.Service<Run>()("Run", {
 export const RunGame = Node.simulation(Run, { input: [Helm], emits: [BeaconLit, OutOfReach, RunEnded] })
 ```
 
-`Node.simulation` makes a class the root of a game. `input` lists every group its nodes read, `emits` every message they announce and `accepts` every `Message.authority` they hear. A game that forgets one, or lacks a node that another one asks for, does not compile. The error names it.
+`Node.simulation` makes a class the root of a game. `input` lists every group its nodes read, `emits` every message they announce and `accepts` every `Message.authority` they hear. A game that forgets one, or lacks a node that another one asks for, does not compile. The error names it. `players`, `rate` and `version` limit the players, set the ticks per second and name the rules. Every session of the game keeps to them.
 
 ## Choose the tool
 

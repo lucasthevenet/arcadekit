@@ -1,6 +1,6 @@
 /** Tanks: a match of players who drive, aim and shoot, written as a tree of nodes. */
 import { Effect, Option, Random, Schema } from "effect"
-import { Input, Message, Node, Node2D, type Player } from "arcadekit"
+import { Input, Message, Node, Node2D, Player } from "arcadekit"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 
 export const Drive = Input.actions("Drive", {
@@ -102,7 +102,7 @@ export const MatchScene = Node.implement(Match, {
     for (let i = 0; i < crates; i++) yield* boxes.spawn({ x: i * 2 - crates, y: 6 })
 
     yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
-      const slot = (yield* Node.players).indexOf(player)
+      const { slot } = (yield* Player.all).find(({ id }) => id === player)!
       yield* tanks.spawn({ player, at: { x: slot * 10 - 5, y: 0, angle: slot * Math.PI } })
     }))
     yield* Node.connect(Node.left, player => tanks.free(tank => tank.player === player))

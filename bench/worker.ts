@@ -16,7 +16,7 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const inside = yield* Transport.port(port1)
   const outside = yield* Transport.port(port2)
   const host = yield* SessionHost.host(Session.online(ShoalGame, { room, seats: 1 }), {
-    ...wire, authority: "bench"
+    ...wire
   })
   const seat = yield* host.admit({ player: "0" })
   yield* seat.serve(inside)
@@ -25,7 +25,7 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const frames = 1000, samples: number[] = []
   for (let tick = 1; tick <= frames; tick++) {
     const start = performance.now()
-    yield* client.tick({ actions: { [Pad.Dive.id]: Math.sin(tick / 30) }, groups: [], messages: [] })
+    yield* client.tick({ actions: { [Pad.Dive.id]: Math.sin(tick / 30) }, groups: [] })
     while (host.peers.some(peer => peer.received < tick)) yield* Effect.yieldNow
     yield* host.advance()
     yield* client.settle

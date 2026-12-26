@@ -16,7 +16,7 @@ export const Helm = Input.actions("Helm", {
 
 Decide who a node listens to.
 
-- **One node per player.** Give the node a `player` prop and spawn one when a player joins: `Node.connect(Node.joined, player => cars.spawn({ player }))`. Free it on `Node.left`. `Node.input(Drive, player)` and `Node.pressed(Drive.Fire, player)` hear only that member.
+- **One node per player.** Give the node a `player` prop and spawn one when a player joins: `Node.connect(Node.joined, player => cars.spawn({ player }))`. Free it on `Node.left`. For a lane, a side or a colour, take the `slot` of the player from `Player.all`. It stays when somebody else leaves, while the place in `Node.players` does not. `here` is `false` while the link of a player is down. `Node.input(Drive, player)` and `Node.pressed(Drive.Fire, player)` hear only that member.
 - **One node for everybody.** `Node.pressed(Helm.Lamp)` without a player hears every member and says who it was. For held controls ask for each of `yield* Node.players`, as the [boat](./nodes.md) does.
 
 ## Share the run between two machines
@@ -29,7 +29,7 @@ import { Session } from "arcadekit"
 import type { CourseId } from "../run/course.ts"
 import { RunGame } from "../run/run.ts"
 
-/** What both ends must agree on. Change the signature when the rules or the courses change. */
+/** What both ends must agree on. Change the signature when the courses change, and `version` of the game with the rules. */
 export const wire = { signature: "beacon-run/1", maxPrediction: 12, dt: 1 / 60 }
 
 /** The same run as the solo campaign, for a crew of two. */
@@ -81,9 +81,9 @@ import { online, wire } from "../src/crew/online.ts"
 import { Helm } from "../src/run/controls.ts"
 import { RunGame } from "../src/run/run.ts"
 
-const steer: Input.Frame = { actions: { [Helm.Steer.id]: 1 }, groups: [], messages: [] }
+const steer: Input.Frame = { actions: { [Helm.Steer.id]: 1 }, groups: [] }
 const lamp: Input.Frame = {
-  actions: { [Helm.Lamp.id]: { held: false, pressed: true } }, groups: [], messages: []
+  actions: { [Helm.Lamp.id]: { held: false, pressed: true } }, groups: []
 }
 
 it.effect("both crew members end on the same run although the pilot's link is slow", () =>
@@ -130,6 +130,6 @@ Read [Prediction and rollback](https://arcadekit.dev/guides/multiplayer/).
 - **No server.** One player's page can host. It opens the match in `join` of its `Session.Transport`, serves itself over `Transport.pair` and the other page over `Transport.invite(exchange)`. The other page calls `Transport.accept(invite, reply)`. The game carries the two strings and names a STUN server in `iceServers`. The hosting player can cheat, and the match ends when they leave, so use a server for rankings.
 - **Slow links.** A client predicts `maxPrediction` ticks ahead at most, 12 by default. When a round trip takes longer, its input arrives late. Raise the value in `wire`, so that the host and the page's `join` both have it.
 - **Rollback depth.** `session.progress().corrected` is the latest correction as `{ tick, depth }`: the first tick that ran again, and how many did. It is `undefined` until there is one. `rollbacks` and `mispredicted` are totals since the start.
-- **Versions.** `signature` names the rules and the content. Peers that disagree on it, on `dt` or on `maxPrediction` are refused before the first tick.
+- **Versions.** `version` of `Node.simulation` names the rules, and `signature` a build. Peers that disagree on either, on the tick rate or on `maxPrediction` are refused before the first tick.
 
 Read [Dedicated servers](https://arcadekit.dev/guides/server/), [Rooms](https://arcadekit.dev/guides/rooms/) and [State replication](https://arcadekit.dev/guides/replication/).

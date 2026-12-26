@@ -23,7 +23,7 @@ export function play(player: string) {
       packets = []
       client.session.press(player, Pad.Dash)
       for (let i = 0; i < 4; i++) {
-        yield* client.tick({ actions: { [Pad.Move.id]: (round + i) % 2 === 0 ? 1 : -1 }, groups: [], messages: [] })
+        yield* client.tick({ actions: { [Pad.Move.id]: (round + i) % 2 === 0 ? 1 : -1 }, groups: [] })
       }
       const commits = yield* Effect.promise(async () => {
         const response = await fetch("/" + player, {

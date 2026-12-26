@@ -15,7 +15,7 @@ declare const self: Transport.PortLike
 Effect.runFork(Effect.scoped(Effect.gen(function*() {
   const link = yield* Transport.port(self)
   const host = yield* SessionHost.host(Session.online(ShoalGame, { room, seats: 1 }), {
-    match: room, signature, dt: 1 / 30, authority: "current"
+    match: room, signature, dt: 1 / 30
   })
   const seat = yield* host.admit({ player: "0" })
   // The page learns which member it plays from this greeting, before the session's own start packet follows it.

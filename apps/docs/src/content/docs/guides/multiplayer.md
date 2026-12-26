@@ -46,7 +46,7 @@ import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 
 const wire = { match: "practice", signature: "race/1" }
-const forward = { actions: { [Pad.Move.id]: 1 }, groups: [], messages: [] }
+const forward = { actions: { [Pad.Move.id]: 1 }, groups: [] }
 
 const run = Effect.scoped(Effect.gen(function*() {
   const host = yield* SessionHost.host(Session.online(TrackGame, { room: wire.match, seats: 2 }), wire)
@@ -363,19 +363,37 @@ const DuelGame = Node.simulation(Duel, { input: [Fists] })
 
 Keep one node for each player when each has rules and state of their own, such as a car in a race. It comes and goes with its player, and it cannot read the controls of another player by mistake.
 
+## Know who is in the match
+
+`Player.all` lists everybody in the match. `Node.players` gives only their ids.
+
+```ts
+import { Player } from "arcadekit"
+
+const lanes = ["coral", "mint"] as const
+const laneOf = (player: Player.Id) => Effect.map(Player.all, all => lanes[all.find(({ id }) => id === player)!.slot])
+const waiting = Effect.map(Player.all, all => all.filter(({ here }) => !here).length)
+```
+
+- **`id`** is who somebody is in this match. A room never gives the id of a player who left to somebody else.
+- **`slot`** is the lowest place that was free when they joined, from 0. Use it for a lane, a side or a colour. It stays when somebody else leaves, and the next player to join takes the free one. The place in the list does change, so do not count with it.
+- **`here`** is `false` while a player holds a seat and their link is down. Use it to wait for them, to let a computer steer, or to show it. It changes in a tick, so every machine and every replay sees it at the same moment. In a session on this machine alone it is always `true`.
+
 ## Define the rules
+
+- `players`, `rate` and `version` of `Node.simulation` say how many can play, how many ticks a second has and which rules these are. Every session of the game keeps to them. A peer with another `rate` or `version` is refused, and `reason` on its link says which.
 
 - `seats` is the number of players the match starts with. `maxPlayers` lets the room admit more. See [membership](#membership-changes).
 - Declare what a player can do as [input](/guides/input/), with an `Input.choice` for what carries data. That is all a client can send. It cannot call a method, emit a signal or send a message.
-- `signature` names your rules and content. The start packet also carries the name of the game, the tick rate and the prediction window. A peer that disagrees on any of them is refused before its first tick.
-- Only the authority runs [policies](/guides/messages/#ask-a-service). Their answers travel in its frames as `Message.authority`, so every machine and every replay sees the same answer.
+- `signature` names a build, for what the `version` of the game does not tell apart. Both ends name the same one or none. The start packet also carries the name of the game, the tick rate and the prediction window. A peer that disagrees on any of them is refused before its first tick.
+- Only the authority runs [policies](/guides/messages/#ask-a-service). Their answers are a `Message.authority` in the next tick and belong to no player, so every machine and every replay sees the same answer.
 - Every peer of a rollback match can run the whole game, so it holds the whole state. Use [replication](/guides/replication/) when a player must not know something.
 
 ## How input travels
 
 Every tick of every member has one frame. A frame holds the buttons that are down, the value of each axis, the buttons pressed since the last tick, and the choices made since then with their data.
 
-A key, a stick or a pointer says where an axis is. A mouse wheel says how far it turned, and that counts once, like a press. So the frame names the axis in `turned` too, with where it stands without the wheel. `Input.sampler` fills this in. Do the same in a frame you build by hand, as in `{ actions: { [Lens.Zoom.id]: 1 }, turned: { [Lens.Zoom.id]: 0 }, groups: [], messages: [] }`.
+A key, a stick or a pointer says where an axis is. A mouse wheel says how far it turned, and that counts once, like a press. So the frame names the axis in `turned` too, with where it stands without the wheel. `Input.sampler` fills this in. Do the same in a frame you build by hand, as in `{ actions: { [Lens.Zoom.id]: 1 }, turned: { [Lens.Zoom.id]: 0 }, groups: [] }`.
 
 The host waits for the frames of all members and then confirms the tick. After `confirmationDelay` ticks it stops waiting and confirms with a prediction. The prediction repeats what the member held. It never repeats a press, a choice or a turn of the wheel. The delay is half the prediction window unless you set it. A member with no live link gets a neutral frame at once, so nobody sails on after dropping out.
 

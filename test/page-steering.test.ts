@@ -85,7 +85,7 @@ const FieldView = Browser.node(Field, h => h.p.children("field"))
 const LobbyView = Browser.node(Lobby, (h, { match }) => h.div(h.session(match, FieldView)))
 const lobby = Story.run(LobbyView, { actions: [Pad, Camera] })
 
-const running = (x: number): Input.Frame => ({ actions: { [Pad.MoveX.id]: x }, groups: [], messages: [] })
+const running = (x: number): Input.Frame => ({ actions: { [Pad.MoveX.id]: x }, groups: [] })
 /** The newest tick the page predicts, which a runner has a place on its path for. */
 const tickOf = (story: Story.Local) => Effect.map(story.look(Field, field => field.mine), ran => ran!.path.length)
 

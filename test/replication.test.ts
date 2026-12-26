@@ -18,7 +18,7 @@ class Track extends Node.Service<Track>()("Track", {
 const TrackGame = Node.simulation(Track, { shows: { model: Cars, read: cars => cars } })
 const roster = racers.map(id => Player.Id.make(id))
 const session = Effect.runSync(Session.run(Session.online(TrackGame, { room: match, seats: 2 })))
-const initial = { ...session.confirmed, roster }
+const initial = { ...session.confirmed, roster, players: roster.map((id, slot) => ({ id, slot, here: true })) }
 
 const contract = Replica.define({
   name: "race", version: 2, shared: Schema.String,
@@ -230,7 +230,7 @@ it.live("a link that takes nothing keeps one unsent view, and then hears the new
 it.live("a frame sent for another member, or by a spectator, is never played", () => Effect.gen(function*() {
   const host = yield* open()
   const one = yield* connect(host, "1"), watcher = yield* connect(host, null), zero = yield* connect(host, "0")
-  const forged = { actions: { "Pad.X": 1 }, groups: [], messages: [] }
+  const forged = { actions: { "Pad.X": 1 }, groups: [] }
   yield* one.send(host.wire.input(match, "0", 1, forged))
   yield* watcher.send(host.wire.input(match, "1", 1, forged))
   yield* zero.send(host.wire.input(match, "0", 1, Input.neutral))

@@ -12,6 +12,7 @@ const routing = "internal/node/routing.ts"
 const cell = "internal/node/cell.ts"
 const program = "internal/kernel/program.ts"
 const checkpoint = "internal/kernel/checkpoint.ts"
+const players = "internal/kernel/players.ts"
 const world = "ecs/internal/node.ts"
 
 /** Titles that several rules name. */
@@ -86,8 +87,8 @@ const rules: readonly Sabotage[] = [
   { rule: "a handler can write into the data of a choice", breaks: frozen, file: "internal/kernel/game.ts",
     edits: [["freeze(codec.decode(data))", "(void freeze, codec.decode(data))"]] },
   { rule: "a handler can write into what the authority sent", breaks: frozen, file: program,
-    edits: [["attempt(() => freeze(jsonOf(message, \"ignore\").decode((note as unknown as Note).body)))",
-      "attempt(() => jsonOf(message, \"ignore\").decode((note as unknown as Note).body))"]] },
+    edits: [["attempt(() => freeze(jsonOf(message, \"ignore\").decode(body)))",
+      "attempt(() => jsonOf(message, \"ignore\").decode(body))"]] },
   { rule: "an announcement can still be written into", breaks: frozen, file: program,
     edits: [["message: freeze(message)", "message"]] },
   { rule: "a tick goes on from where the tree stands instead of the commit it is given",
@@ -169,15 +170,15 @@ const rules: readonly Sabotage[] = [
     edits: [["route(this, frames, this.spent, this.globals)",
       "route(this, { ...frames, ...beat.frames }, this.spent, this.globals)"]] },
   { rule: "somebody who is not in the match presses buttons", breaks: member, file: program,
-    edits: [["      for (const player of roster) {\n        for (const [action",
+    edits: [["      for (const { id: player } of players) {\n        for (const [action",
       "      for (const player of Object.keys(frames)) {\n        for (const [action"]] },
   { rule: "a player who left goes on playing", breaks: joins, file: tree,
     edits: [["const gone = before.filter(player => !roster.includes(player))", "const gone: readonly string[] = []"]] },
   { rule: "whoever comes later never joins", breaks: joins, file: tree,
     edits: [["came = roster.filter(player => !before.includes(player))", "came = before.length > 0 ? [] : roster"]] },
   { rule: "choices come in another order than the slots", breaks: choices, file: program,
-    edits: [["      for (const player of roster) {\n        for (const [action",
-      "      for (const player of roster.toReversed()) {\n        for (const [action"]] },
+    edits: [["      for (const { id: player } of players) {\n        for (const [action",
+      "      for (const { id: player } of players.toReversed()) {\n        for (const [action"]] },
   { rule: "a tick hears one choice of each action", breaks: choices, file: program,
     edits: [["for (const data of entry) {", "for (const data of entry.slice(0, 1)) {"]] },
   { rule: "every tick a button is held is a press", breaks: "is a press when a tap is shorter than a tick", file: program,
@@ -255,11 +256,13 @@ const rules: readonly Sabotage[] = [
     edits: [["if (game !== program.name) throw", "if (game === \"\") throw"]] },
   { rule: "a checkpoint may be of another tick than its nodes", breaks: "refuses a tick that is not the tree's",
     file: checkpoint, edits: [["if (state.tick !== tick) throw", "if (state.tick < 0) throw"]] },
-  { rule: "a checkpoint may list a member twice", breaks: "refuses a member twice", file: checkpoint,
-    edits: [[".check(Schema.isUnique())", ""]] },
-  { rule: "a checkpoint may name other members than its nodes know", breaks: "refuses members that are not the tree's",
+  { rule: "a checkpoint may list a player twice", breaks: "refuses a player twice", file: players,
+    edits: [["})).check(once, ", "})).check("]] },
+  { rule: "a checkpoint may put two players in one slot", breaks: "refuses two players in one slot", file: players,
+    edits: [["slot > players[i - 1]!.slot", "slot >= players[i - 1]!.slot"]] },
+  { rule: "a checkpoint may name other players than its nodes know", breaks: "refuses players that are not the tree's",
     file: checkpoint,
-    edits: [["if (textOf(state.game.image.roster) !== textOf(joined)) throw", "if (textOf(joined) === \"\") throw"]] },
+    edits: [["if (textOf(state.game.image.players) !== textOf(joined)) throw", "if (textOf(joined) === \"\") throw"]] },
   { rule: "an id may be given out again", breaks: "refuses an id that is given out again", file: tree,
     edits: [["if (ids.has(id) || id >= image.next) throw", "if (ids.has(id)) throw"]] },
   { rule: "a node may be made after the save", breaks: "refuses a node made after the save", file: tree,
@@ -314,7 +317,7 @@ const rules: readonly Sabotage[] = [
 
   // ECS worlds
   { rule: "every system sees only the first member's input", breaks: "gives every system the routed actions of each member",
-    file: world, edits: [["tree.roster.map((player, slot) => {", "tree.roster.slice(0, 1).map((player, slot) => {"]] },
+    file: world, edits: [["tree.players.map(({ id: player, slot }) => {", "tree.players.slice(0, 1).map(({ id: player, slot }) => {"]] },
   { rule: "a world hears what another node holds back", breaks: "gets no action that another node holds back", file: world,
     edits: [["tree.hears(node, player, action) ? beat.level(player, action) : 0", "beat.level(player, action)"]] },
   { rule: "a commit does not notice that a world has changed", breaks: "is corrected when a late frame contradicts",

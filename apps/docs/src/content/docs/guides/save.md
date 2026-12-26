@@ -62,7 +62,7 @@ A match without a page has the same two ends. Open it with `const session = yiel
 - A checkpoint this game cannot go on from is refused whole. The match stays closed, and `match.link` has the status `"rejected"` and the reason. Without a page, `Session.run` fails with `InvalidCheckpoint`.
 - A checkpoint belongs to one build. Another state, another name or another child makes older ones unreadable. Store progress that must outlive a release as described below, and only load checkpoints you trust.
 
-This is checkpoint format 6. Earlier saves need the version of ArcadeKit that made them.
+This is checkpoint format 7. Earlier saves need the version of ArcadeKit that made them.
 
 ## Store progress across releases
 

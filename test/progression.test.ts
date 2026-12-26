@@ -8,6 +8,7 @@ import { Story } from "arcadekit/testing"
 import {
   air, canExtend, Diver, LeveledUp, pearls, ReefRunnerGame, Sub, Unlocked, won, xp
 } from "./fixtures/progression/progression.ts"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 
 const Track = Progression.define({
   name: "Pilot",
@@ -281,11 +282,11 @@ it.effect("a competing upgrade rolls back predicted movement and XP before confi
         return []
       })
     )
-    const empty: Input.Frame = { actions: {}, groups: [], messages: [] }
+    const empty: Input.Frame = { actions: {}, groups: [] }
     const roster = [diver, rival]
     const open = () =>
       Session.run(Session.online(ReefRunnerGame, { room: "reef", seats: 2 }), {
-        role: "authority", authority: diver, policies: [rewards]
+        role: "authority", policies: [rewards]
       })
     /** One member's frame with one input in it, as it looks once it has crossed a network. */
     const framed = (player: Player.Id, input: Input.Pressable) => Effect.gen(function*() {
@@ -300,7 +301,7 @@ it.effect("a competing upgrade rolls back predicted movement and XP before confi
     const game = yield* open()
     const reef = () => game.read(reef => reef.dive)
     // The rival's first move is in on time, and its reward is confirmed.
-    game.line.enroll(1, roster)
+    game.line.enroll(1, present(roster))
     game.line.submit(1, diver, empty)
     game.line.submit(1, rival, yield* framed(rival, move(1)))
     game.line.advance()
@@ -309,7 +310,7 @@ it.effect("a competing upgrade rolls back predicted movement and XP before confi
 
     // The diver's upgrade is late, so ticks 2 to 5 are predicted with the point still unspent.
     for (const tick of [2, 3, 4, 5]) {
-      game.line.enroll(tick, roster)
+      game.line.enroll(tick, present(roster))
       game.line.submit(tick, rival, rush[tick - 3] ?? empty)
       game.line.advance()
     }
@@ -333,7 +334,7 @@ it.effect("a competing upgrade rolls back predicted movement and XP before confi
 
     // The gold is still there, and swimming straight down earns the level for real.
     for (const tick of [6, 7, 8]) {
-      game.line.enroll(tick, roster)
+      game.line.enroll(tick, present(roster))
       game.line.submit(tick, diver, empty)
       game.line.submit(tick, rival, route[tick - 6]!)
       game.line.advance()

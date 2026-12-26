@@ -33,7 +33,10 @@ import type { Paused, State } from "../internal/kernel/records.js"
 import type { Child, OpenOptions, Running } from "../internal/kernel/session.js"
 import { declare, defaultWindow, open } from "../internal/kernel/session.js"
 import { type Ask, sessionProtocol, type Wire } from "../internal/kernel/wire.js"
-import { compiledOf, decodeProps, encodeProps, type Game, type ServicesOf, type Shape } from "../internal/kernel/game.js"
+import {
+  compiledOf, crowd, decodeProps, encodeProps, type Game, type ServicesOf, type Shape, stepOf
+} from "../internal/kernel/game.js"
+import { alike, type Member as Present, members } from "../internal/kernel/players.js"
 import type { Publisher } from "../replication/model.js"
 import type { Transport as Rooms } from "../Session.js"
 import type { Projector } from "../replication/session.js"
@@ -46,8 +49,12 @@ export { sessionProtocol, type Wire } from "../internal/kernel/wire.js"
 export interface Options<E = never, R = never, G = Game> extends Omit<OpenOptions<E, R>, "role" | "checkpoint"> {
   /** The match every packet names. A packet for another match is rejected. */
   readonly match: string
-  /** The game's rules and content. Two builds that disagree never share a session. */
-  readonly signature: string
+  /** Which build this is, when the `version` of the game does not tell. Two that disagree never share a session. */
+  readonly signature?: string
+  /**
+   * How many players the match has places for. The `players` of the game by default, and else those it opens with. It
+   * cannot be more than the game has places for.
+   */
   readonly maxPlayers?: number
   readonly maxPrediction?: number
   /** Packets that may wait for one peer before the host gives its link up. 64 by default. */
@@ -177,7 +184,7 @@ interface Attached {
 function once({ actions, groups }: Frame): Frame | undefined {
   const done = Object.entries(actions).flatMap(([action, value]): readonly (readonly [string, Entry])[] =>
     isPress(value) && value.pressed ? [[action, { held: false, pressed: true }]] : isChosen(value) ? [[action, value]] : [])
-  return done.length === 0 ? undefined : { actions: Object.fromEntries(done), groups, messages: [] }
+  return done.length === 0 ? undefined : { actions: Object.fromEntries(done), groups }
 }
 
 /** How many ticks late a player's press or choice may arrive and still count. */
@@ -196,19 +203,20 @@ export function host<E = never, R = never, S extends Shape = Shape, R2 = never>(
     const {
       match, signature, maxPlayers, maxPrediction, sendCapacity = 64, inputBudget, pause, replication, ...rest
     } = options
-    const authority = options.authority ?? child.session.room ?? "0"
+    if (maxPlayers !== undefined) crowd(child.game, maxPlayers)
+    const compiled = compiledOf(child.game), places = maxPlayers ?? compiled.players, dt = stepOf(child.game, options.dt)
     const home = yield* Effect.scope
     const session = open<E, R, S>(child, yield* Effect.context<never>(), {
-      ...rest, role: "authority", authority, ...(maxPrediction !== undefined && { maxPrediction })
+      ...rest, role: "authority", ...(maxPrediction !== undefined && { maxPrediction })
     })
     const listed = new Set(session.program.compiled.actions.keys())
     const wire = sessionProtocol({
-      game: session.program.name, signature,
-      ...(maxPlayers !== undefined && { maxPlayers }),
-      ...(maxPrediction !== undefined && { maxPrediction }),
-      ...(options.dt !== undefined && { dt: options.dt })
+      game: session.program.name, rules: compiled.version, dt,
+      ...(signature !== undefined && { signature }),
+      ...(places !== undefined && { maxPlayers: places }),
+      ...(maxPrediction !== undefined && { maxPrediction })
     })
-    const rate = Math.round(1 / (options.dt ?? 1 / 60))
+    const rate = Math.round(1 / dt)
     const window = maxPrediction ?? defaultWindow
     const budget = inputBudget ?? Math.max(32, window * 2)
     for (const limit of [sendCapacity, budget]) {
@@ -224,7 +232,7 @@ export function host<E = never, R = never, S extends Shape = Shape, R2 = never>(
     if (replication !== undefined && replication.game !== child.game) {
       throw new TypeError("The projection belongs to another game")
     }
-    const projection = replication?.bind(signature)
+    const projection = replication?.bind(signature ?? "")
     const attached: Attached[] = []
     let broadcast = session.confirmed.tick
     /** The members the session was opened with. They are the match's own: a seat of one is held, never created. */
@@ -234,14 +242,23 @@ export function host<E = never, R = never, S extends Shape = Shape, R2 = never>(
      * by then. What a commit up to there holds of the member is that of whoever was it before.
      */
     const extra = new Map<string, number>()
+    /** The next number to name somebody by. It only goes up, so nobody is ever taken for a player who left. */
+    let unused = own.length
+    /** Keep the numbers clear of a name that a caller chose. One this long is out of their reach. */
+    const claim = (player: string) => {
+      if (/^(0|[1-9]\d{0,8})$/.test(player)) unused = Math.max(unused, Number(player) + 1)
+      extra.set(player, session.state.tick)
+    }
     /** Admitted members whose seat closed since the last tick. */
     const leaving = new Set<string>()
     /** Members a seat is held for. */
     const held = new Set<string>()
-    const room = Math.max(options.maxPlayers ?? own.length, own.length)
+    const room = Math.max(places ?? own.length, own.length)
     const roster = () => [...own, ...extra.keys()]
-    /** The roster the peers have been told about, so a change is enrolled once. */
-    let enrolled = own.join()
+    /** Who is in the match and who of them is here, as of the newest tick, so a change is enrolled once. */
+    let enrolled: readonly Present[] = members(session.confirmed.players)
+    /** The same, as the peers were told it last. */
+    let announced = enrolled
     /** Why the match ended. Its next tick can never run, so nobody is left waiting for one. */
     let ended: Cause.Cause<Transport.Failure | TickFailed | E> | undefined
 
@@ -262,18 +279,15 @@ export function host<E = never, R = never, S extends Shape = Shape, R2 = never>(
             return Effect.succeed(free)
           }
           if (roster().length >= room) return Effect.fail(new SeatRejected({ reason: "full" }))
-          // The lowest member the match does not hold, so a room of two keeps calling its sides 0 and 1.
-          let minted = 0
-          while (roster().includes(String(minted))) minted++
-          const made = String(minted)
-          extra.set(made, session.state.tick)
+          const made = String(unused)
+          claim(made)
           held.add(made)
           return Effect.succeed(made)
         }
         if (held.has(named)) return Effect.fail(new SeatRejected({ reason: "occupied" }))
         if (!roster().includes(named)) {
           if (roster().length >= room) return Effect.fail(new SeatRejected({ reason: "full" }))
-          extra.set(named, session.state.tick)
+          claim(named)
         }
         held.add(named)
         return Effect.succeed(named)
@@ -312,9 +326,8 @@ export function host<E = never, R = never, S extends Shape = Shape, R2 = never>(
       // An acknowledgement or a refresh request of a projected peer is not a frame. The encoder says which it is.
       if (peer.publisher?.control(packet) === true) return
       const { tick, player: from, frame: sent } = wire.receiveInput(match, packet)
-      // The authority alone sends messages, and it is this machine, so a frame that brings some is trying to forge one.
       // A peer spreads what its wheel turned over its frames, so whatever one frame claims beyond a full step is dropped.
-      const [frame] = fit({ ...sent, messages: [] })
+      const [frame] = fit(sent)
       if (peer.player === null || from !== peer.player || tick > session.confirmed.tick + window) return
       const { confirmed } = session
       if (tick <= peer.since || tick <= confirmed.tick - lateness) return
@@ -335,6 +348,9 @@ export function host<E = never, R = never, S extends Shape = Shape, R2 = never>(
       const turned = turnedIn(frame, listed)
       if (turned !== undefined) session.line.add(session.state.tick + 1, from, turned)
     }
+
+    /** Whether a link speaks for this member. */
+    const linked = (player: string) => attached.some(peer => peer.live && peer.player === player)
 
     /** Leave one packet for a peer's writer. A link that has fallen a whole queue behind will not catch up. */
     const post = (peer: Attached, packet: string) => {
@@ -365,8 +381,6 @@ export function host<E = never, R = never, S extends Shape = Shape, R2 = never>(
             seed: session.confirmed.seed,
             props: encodeProps(session.program.compiled, child.session.props),
             checkpoint: session.checkpoint(),
-            roster: session.confirmed.roster,
-            authority,
             player,
             ...(holding.now && { pause: holding.now })
           }))
@@ -404,7 +418,7 @@ export function host<E = never, R = never, S extends Shape = Shape, R2 = never>(
       get members() {
         return roster().map(player => Object.freeze({
           player,
-          present: attached.some(peer => peer.live && peer.player === player),
+          present: linked(player),
           held: held.has(player)
         }))
       },
@@ -453,10 +467,8 @@ export function host<E = never, R = never, S extends Shape = Shape, R2 = never>(
             // starts afresh instead of going on as the last player.
             const now = roster().filter(player => !leaving.has(player))
             leaving.clear()
-            if (now.join() !== enrolled) {
-              enrolled = now.join()
-              session.line.enroll(next, now)
-            }
+            const players = now.map(id => ({ id, here: Object.hasOwn(frames, id) || linked(id) }))
+            if (!alike(players, enrolled)) session.line.enroll(next, enrolled = players)
             // A member with no live connection is neutral, not predicted: a peer that left holds nothing down. Nor can a
             // projected peer speak before its first view: it is told the tick to aim a frame at by the view itself.
             const speaking = new Set(attached.flatMap(peer =>
@@ -499,9 +511,12 @@ export function host<E = never, R = never, S extends Shape = Shape, R2 = never>(
             if (!input) continue
             const digest = session.line.fingerprint(broadcast)
             const packet = wire.commit(match, broadcast, {
-              frames: input.frames, roster: input.roster, heard,
+              frames: input.frames, heard,
+              ...(!alike(input.players, announced) && { players: input.players }),
+              ...(input.told && { told: input.told }),
               ...(digest !== undefined && { hash: digest })
             })
+            announced = input.players
             for (const peer of attached) yield* post(peer, packet)
           }
           // Let every writer hand over what its link can take, so a tick is on its way when this returns.
@@ -564,7 +579,8 @@ export function pace<E = never, R = never>(
 
 export interface JoinOptions<E = never, R = never> extends Omit<OpenOptions<E, R>, "role" | "checkpoint"> {
   readonly match: string
-  readonly signature: string
+  /** The one the host names, when it names one. */
+  readonly signature?: string
   /** The member this peer plays, or null for a spectator. */
   readonly player: string | null
   readonly maxPlayers?: number
@@ -584,24 +600,24 @@ export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
     const { match, signature, player, maxPlayers, maxPrediction, ...rest } = options
     const first = yield* connection.receive
     const window = maxPrediction ?? defaultWindow
+    const compiled = compiledOf(game), places = maxPlayers ?? compiled.players, dt = stepOf(game, options.dt)
     const wire = sessionProtocol({
-      game: game.name, signature,
-      ...(maxPlayers !== undefined && { maxPlayers }),
-      ...(maxPrediction !== undefined && { maxPrediction }),
-      ...(options.dt !== undefined && { dt: options.dt })
+      game: game.name, rules: compiled.version, dt,
+      ...(signature !== undefined && { signature }),
+      ...(places !== undefined && { maxPlayers: places }),
+      ...(maxPrediction !== undefined && { maxPrediction })
     })
     const start = wire.receiveStart(match, first, player)
     const session = open<E, R, S>(
       declare(game, "online", {
-        room: match, seats: start.roster.length, props: decodeProps(compiledOf(game), start.props)
+        room: match, props: decodeProps(compiled, start.props)
       }),
       yield* Effect.context<never>(),
       {
-        ...rest, role: "client", checkpoint: start.checkpoint, maxPrediction: window,
-        ...(start.authority !== null && { authority: start.authority })
+        ...rest, role: "client", checkpoint: start.checkpoint, maxPrediction: window
       }
     )
-    const rate = Math.max(1, Math.round(1 / (options.dt ?? 1 / 60)))
+    const rate = Math.max(1, Math.round(1 / dt))
     const measure = lead(rate, window)
     const pause = wishes(player, rate)
     pause.hear(start.pause)
@@ -642,7 +658,8 @@ export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
           continue
         }
         const commit = wire.receiveCommit(match, packet)
-        if (commit.roster) session.line.enroll(commit.tick, commit.roster)
+        if (commit.players) session.line.enroll(commit.tick, commit.players)
+        if (commit.told) session.line.tell(commit.tick, commit.told)
         for (const [member, frame] of Object.entries(commit.frames)) {
           session.line.submit(commit.tick, member, frame)
         }

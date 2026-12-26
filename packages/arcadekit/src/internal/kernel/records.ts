@@ -1,14 +1,19 @@
 /** The data a game is made of between two ticks, and what enters and leaves one. */
+import * as Schema from "effect/Schema"
 import type { Frame } from "../../input/frame.js"
 import type { View } from "../node/tree.js"
+import type { Member, Placed } from "./players.js"
 
 export type { Frame }
 
 /** A message of the authority on its way into a tick. Its body is JSON. */
 export interface Note {
   readonly tag: string
-  readonly body: unknown
+  readonly body: Schema.Json
 }
+
+/** What the authority says in one tick, for the wire and a recording. */
+export const Notes = Schema.Array(Schema.Struct({ tag: Schema.String, body: Schema.Json }))
 
 /** What the game announced in one tick. */
 export interface Fact {
@@ -18,18 +23,20 @@ export interface Fact {
 
 /** Everything that enters one tick. The same commit and the same input make the same next commit, on every machine. */
 export interface Input {
-  /** The members, in slot order. */
-  readonly roster: readonly string[]
+  /** Everybody in the match. Those who join in the same tick get their slots in this order. */
+  readonly players: readonly Member[]
   readonly frames: Readonly<Record<string, Frame>>
-  /** Whose frame may carry messages of the authority. It need not be a member. */
-  readonly authority?: string
+  /** What the authority says in this tick. It is nobody's frame, and it is never predicted. */
+  readonly told?: readonly Note[]
 }
 
 /** One commit of a game. */
 export interface State<out Root = unknown, out Model = unknown> {
   readonly tick: number
   readonly seed: number
-  /** The members, in slot order. */
+  /** Everybody in the match, in slot order. */
+  readonly players: readonly Placed[]
+  /** Their ids. */
   readonly roster: readonly string[]
   /** The tree of nodes as it was at this tick. */
   readonly game: View<Root>

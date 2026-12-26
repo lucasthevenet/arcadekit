@@ -90,7 +90,7 @@ it.live("a worker thread hosts the match over its port and the page plays the me
     const inside = yield* Transport.port(port1)
     const outside = yield* Transport.port(port2)
     const host = yield* SessionHost.host(Session.online(ShoalGame, { room, seats: 1 }), {
-      match: room, signature, dt: 1 / 30, authority: "current"
+      match: room, signature, dt: 1 / 30
     })
     // What `test/fixtures/worker/worker-thread.ts` does: the thread holds the member and greets the page with its name.
     const seat = yield* host.admit({ player: "0" })
@@ -104,7 +104,7 @@ it.live("a worker thread hosts the match over its port and the page plays the me
 
     for (let at = 0; at < 12; at++) {
       const before = host.session.confirmed.tick
-      yield* client.tick({ actions: { [Pad.Dive.id]: 1 }, groups: [], messages: [] })
+      yield* client.tick({ actions: { [Pad.Dive.id]: 1 }, groups: [] })
       // A port delivers on the next turn of the event loop, so the host confirms a moment later.
       for (let tries = 0; tries < 100 && host.session.confirmed.tick === before; tries++) {
         yield* Effect.sleep("1 millis")

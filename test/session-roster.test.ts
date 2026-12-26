@@ -5,6 +5,7 @@ import { Input, Node, Player, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 
 /** Counts the ticks its player has been here. */
 class Chair extends Node.Service<Chair>()("Chair", {
@@ -53,29 +54,34 @@ describe("a member", () => {
 
 describe("a roster read back from outside", () => {
   it.effect("is refused in a checkpoint that seats a member twice, or others than the game does", () => Effect.gen(function*() {
-    const saved = JSON.parse((yield* table).checkpoint()) as { roster: string[] }
-    for (const roster of [["0", "0"], ["0"], ["1", "0"]]) {
-      const resume = JSON.stringify({ ...saved, roster })
+    const saved = JSON.parse((yield* table).checkpoint()) as { players: { id: string; slot: number; here: boolean }[] }
+    const [first, second] = saved.players as [typeof saved.players[0], typeof saved.players[0]]
+    expect([first, second]).toEqual([{ id: "0", slot: 0, here: true }, { id: "1", slot: 1, here: true }])
+    for (const players of [
+      [first, first], [first], [second, first], [first, { ...second, id: "0" }], [first, { ...second, slot: 0 }],
+      [first, { ...second, slot: 2 }], [first, { ...second, here: false }]
+    ]) {
+      const resume = JSON.stringify({ ...saved, players })
       expect(yield* Effect.flip(Session.run(Session.local(Tables, { resume })))).toBeInstanceOf(Session.InvalidCheckpoint)
     }
   }))
 
   it.effect("is refused in a recording that seats a member twice, or whose changes do not line up with its ticks", () => Effect.gen(function*() {
-    const tape = JSON.parse(Replay.encode((yield* table).recording()!)) as { roster: { at: number; members: string[] }[] }
-    expect(tape.roster).toEqual([{ at: 1, members: ["0"] }, { at: 3, members: ["0", "1"] }])
-    const [first, second] = tape.roster as [typeof tape.roster[0], typeof tape.roster[0]]
+    const tape = JSON.parse(Replay.encode((yield* table).recording()!)) as Replay.Recording
+    expect(tape.players).toEqual([{ at: 1, players: present(["0"]) }, { at: 3, players: present(["0", "1"]) }])
+    const [first, second] = tape.players as readonly [typeof tape.players[0], typeof tape.players[0]]
     const damaged = {
-      "a member twice": [first, { at: 3, members: ["0", "0"] }],
+      "a member twice": [first, { at: 3, players: present(["0", "0"]) }],
       "no opening roster": [{ ...first, at: 2 }, second],
       "two changes on one tick": [first, { ...second, at: 1 }],
       "a change past the end": [first, { ...second, at: 9 }],
       "no roster at all": []
     }
-    for (const [why, roster] of Object.entries(damaged)) {
-      const error = yield* Effect.flip(Replay.decode(JSON.stringify({ ...tape, roster })))
+    for (const [why, players] of Object.entries(damaged)) {
+      const error = yield* Effect.flip(Replay.decode(JSON.stringify({ ...tape, players })))
       expect(error, why).toBeInstanceOf(Replay.InvalidReplay)
     }
-    expect((yield* Replay.decode(JSON.stringify(tape))).roster).toEqual(tape.roster)
+    expect((yield* Replay.decode(JSON.stringify(tape))).players).toEqual(tape.players)
   }))
 })
 
@@ -148,16 +154,16 @@ describe("the controls of each member in one node", () => {
   }))
 
   it.effect("are read again from the frame that corrects a prediction", () => Effect.gen(function*() {
-    const lean = (value: number): Input.Frame => ({ actions: { [Pad.Lean.id]: value }, groups: [], messages: [] })
+    const lean = (value: number): Input.Frame => ({ actions: { [Pad.Lean.id]: value }, groups: [] })
     const session = yield* Session.run(Session.online(Bouts, { room: "bout", seats: 2 }), {
-      role: "client", authority: ann
+      role: "client"
     })
     const leaning = () => session.read(bout => bout.hands).map(hand => hand.Lean)
     session.line.submit(1, bob, lean(1))
     session.line.advance()
     expect(leaning()).toEqual([0, 1])
 
-    session.line.enroll(1, [ann, bob])
+    session.line.enroll(1, present([ann, bob]))
     session.line.submit(1, ann, lean(-1))
     session.line.submit(1, bob, lean(1))
     yield* session.confirm(1)

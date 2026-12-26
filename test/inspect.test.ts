@@ -12,6 +12,7 @@ import { Collisions, Profiler } from "arcadekit/inspector"
 import { track } from "../packages/arcadekit/dist/inspector/tracking.js"
 import { inspected } from "../packages/arcadekit/dist/internal/node/look.js"
 import { CouriersGame, Orders } from "./fixtures/couriers/couriers.ts"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runSync(effect as Effect.Effect<A, never>)
 const sail = (session: Session.Running, ticks: number) => {
@@ -126,13 +127,13 @@ describe("the inspector's tracker", () => {
 
   it.effect("keeps the newest ticks when a rollback runs older ones than it has seen", () => Effect.gen(function*() {
     const match = Session.online(CouriersGame, { room: "route", seats: 2, props: { distance: 100 } })
-    const game = yield* Session.run(match, { role: "client", authority: "0" })
+    const game = yield* Session.run(match, { role: "client" })
     const { line } = game
     for (let at = 1; at <= 4; at++) line.advance()
     const log = track(game, { maxTicks: 3 })
     line.advance()
     for (let at = 1; at <= 5; at++) {
-      line.enroll(at, ["0", "1"])
+      line.enroll(at, present(["0", "1"]))
       line.submit(at, "0", at === 1 ? Input.raise(Input.neutral, Orders.Dispatch({ parcel: "a", speed: 3 })) : Input.neutral)
       line.submit(at, "1", Input.neutral)
     }
@@ -178,7 +179,7 @@ describe("the inspector's tracker", () => {
 
   it.effect("writes a tick anew when a rollback runs it again", () => Effect.gen(function*() {
     const match = Session.online(CouriersGame, { room: "route", seats: 2, props: { distance: 100 } })
-    const game = yield* Session.run(match, { role: "client", authority: "0" })
+    const game = yield* Session.run(match, { role: "client" })
     const log = track(game, { log: true })
     const { line } = game, send = (speed: number) => Input.raise(Input.neutral, Orders.Dispatch({ parcel: "a", speed }))
     line.submit(1, "1", send(2))
@@ -187,7 +188,7 @@ describe("the inspector's tracker", () => {
     expect(names()).toEqual([["Orders.Dispatch", "Dispatched"], [], [], []])
     // The authority sent a parcel on tick 2, which this machine did not know of when it ran the tick.
     for (let at = 1; at <= 4; at++) {
-      line.enroll(at, ["0", "1"])
+      line.enroll(at, present(["0", "1"]))
       line.submit(at, "0", at === 2 ? send(3) : Input.neutral)
       line.submit(at, "1", at === 1 ? send(2) : Input.neutral)
     }

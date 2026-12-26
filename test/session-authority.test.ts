@@ -4,6 +4,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Input, Message, Node, Player, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 
 /** The result of a policy, which only the session authority may submit. Every peer replays it from the recording. */
 class Verdict extends Message.authority("Verdict", { ok: Schema.Boolean }) {}
@@ -21,19 +22,14 @@ const one = Player.Id.make("one")
 const two = Player.Id.make("two")
 
 describe("Message.authority", () => {
-  /** A frame can hold anything a peer cares to write, so what it may say is decided where the game hears it. */
-  const saying = (body: Schema.Json): Input.Frame => ({ ...Input.neutral, messages: [{ tag: "Verdict", body }] })
   const open = (role: "authority" | "client") => Effect.gen(function*() {
-    const game = yield* Session.run(Session.online(Court, { room: "court", seats: 2 }), { role, authority: two })
-    game.line.enroll(1, [one, two])
+    const game = yield* Session.run(Session.online(Court, { room: "court", seats: 2 }), { role })
+    game.line.enroll(1, present([one, two]))
     return game
   })
 
-  it.effect("accepts a policy result from the authority and from nobody else", () => Effect.gen(function*() {
+  it.effect("tells a policy result to the game in the next tick", () => Effect.gen(function*() {
     const game = yield* open("authority")
-    yield* game.tick({ [one]: saying({ _tag: "Verdict", ok: true }), [two]: Input.neutral })
-    expect(game.read(judge => judge.ok)).toBe(false)
-
     game.submit(new Verdict({ ok: true }))
     yield* game.tick({ [one]: Input.neutral, [two]: Input.neutral })
     expect(game.read(judge => judge.ok)).toBe(true)
@@ -43,10 +39,22 @@ describe("Message.authority", () => {
     const game = yield* open("authority")
     // A field missing, another message's body, and a body that is not even an object.
     for (const body of [{ _tag: "Verdict" }, { _tag: "Appeal" }, null, 7, "Verdict", [[]]]) {
-      yield* game.tick({ [one]: Input.neutral, [two]: saying(body) })
+      game.line.tell(game.state.tick + 1, [{ tag: "Verdict", body }])
+      yield* game.tick({ [one]: Input.neutral, [two]: Input.neutral })
     }
     expect(game.state.tick).toBe(6)
     expect(game.read(judge => judge.ok)).toBe(false)
+  }))
+
+  it.effect("corrects a client that had already played the tick, and is never predicted", () => Effect.gen(function*() {
+    const game = yield* open("client")
+    for (let tick = 1; tick <= 3; tick++) game.line.advance()
+    expect(game.read(judge => judge.ok)).toBe(false)
+    game.line.tell(2, [{ tag: "Verdict", body: { _tag: "Verdict", ok: true } }])
+    yield* game.confirm(3)
+    expect(game.read(judge => judge.ok)).toBe(true)
+    expect(game.progress()).toMatchObject({ rollbacks: 1, mispredicted: 1 })
+    expect(game.line.confirmedInputs.map(({ told }) => told?.length)).toEqual([undefined, 1, undefined])
   }))
 
   it.effect("is recorded with its schema, so a replay hears what the match heard", () => Effect.gen(function*() {

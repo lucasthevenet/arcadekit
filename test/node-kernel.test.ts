@@ -14,6 +14,7 @@ import { type Program, program } from "../packages/arcadekit/src/internal/kernel
 import type { Fact, Input as Frames, State } from "../packages/arcadekit/src/internal/kernel/records.js"
 import { LapCompleted, Race as RaceRoot, RaceGame, RaceOver, Sail, Ui } from "./fixtures/harbor/index.ts"
 import { peer } from "./peers.ts"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 
 const one = Player.Id.make("0"), two = Player.Id.make("1"), three = Player.Id.make("2")
 const open = (game: AnyGame<any>, props: object = {}) => program(game, { services: Context.empty(), props })
@@ -213,13 +214,13 @@ describe("a tick", () => {
     }) {}
     const Game = Node.simulation(Field), game = open(Game)
     const walls = (state: State) => at(Field, state, field => field.walls)
-    const start = game.start([]), quiet = { roster: [], frames: {} }
+    const start = game.start(present([])), quiet = { players: present([]), frames: {} }
     const later = game.tick(game.tick(start, quiet), quiet)
     expect(walls(later)).toBe(walls(start))
     expect(walls(game.tick(start, quiet))).toBe(walls(start))
   }))
 
-  it.effect("takes a message only from the authority, and only one that the game accepts", () => Effect.gen(function*() {
+  it.effect("takes what the authority says, and only what the game accepts", () => Effect.gen(function*() {
     class Court extends Node.Service<Court>()("Court", {
       make: Effect.fnUntraced(function*() {
         const heard = yield* Node.state<readonly string[]>([])
@@ -227,14 +228,10 @@ describe("a tick", () => {
         return { heard: heard.get }
       })
     }) {}
-    const Game = Node.simulation(Court, { accepts: [Ruled] }), game = open(Game), roster = [one, two]
-    const saying = (...messages: Input.Frame["messages"]) => ({ ...Input.neutral, messages })
-    const rule = (word: unknown) => ({ tag: "Ruled", body: { _tag: "Ruled", word } }) as Input.Frame["messages"][number]
-    const frames = {
-      [one]: saying(rule("no")),
-      [two]: saying(rule("yes"), { tag: "Unlisted", body: { _tag: "Unlisted" } }, rule(7), "nonsense", rule("sir"))
-    }
-    const after = game.tick(game.start(roster), { roster, frames, authority: two })
+    const Game = Node.simulation(Court, { accepts: [Ruled] }), game = open(Game), players = present([one, two])
+    const rule = (word: Schema.Json) => ({ tag: "Ruled", body: { _tag: "Ruled", word } })
+    const told = [rule("yes"), { tag: "Unlisted", body: { _tag: "Unlisted" } }, rule(7), { tag: "Ruled", body: "nonsense" }, rule("sir")]
+    const after = game.tick(game.start(players), { players, frames: {}, told })
     expect(at(Court, after, court => court.heard)).toEqual(["yes", "sir"])
     const story = yield* Story.simulate(Game)
     expect(message(() => story.submit(new Unlisted() as never))).toContain("does not list Unlisted in accepts")
@@ -429,7 +426,7 @@ const office = open(Offices)
 const does = (...input: readonly Input.Pressable[]) => Input.raise(Input.neutral, ...input)
 /** Run frames of a fixed roster. */
 const drive = (state: State, ...frames: readonly Frames["frames"][]) =>
-  frames.reduce((state, frames) => office.tick(state, { roster: state.roster, frames }), state)
+  frames.reduce((state, frames) => office.tick(state, { players: state.players, frames }), state)
 const panel = (by: Player.Id | null) => ({ [one]: does(Desk.Open({ by })) })
 const ok = does(Desk.Ok)
 /** What a pad sends when South goes down, and while it is held. */
@@ -464,10 +461,10 @@ describe("input", () => {
   }))
 
   it("is heard by everybody who listens, and ignored from a player who is not in the match", () => {
-    const { ear, sibling } = seen(drive(office.start([one]), { [one]: ok, [two]: ok }))
+    const { ear, sibling } = seen(drive(office.start(present([one])), { [one]: ok, [two]: ok }))
     expect([ear.ok, sibling.ok]).toEqual(["0", "0"])
     // Nor does the commit keep anything of it, such as a button that would have to be let go.
-    const { down, held } = south(), open = drive(office.start([one]), panel(null))
+    const { down, held } = south(), open = drive(office.start(present([one])), panel(null))
     expect(save(office, drive(open, { [one]: ok, [two]: down }, { [two]: held }))).toBe(save(office, drive(open, { [one]: ok }, {})))
   })
 
@@ -480,22 +477,22 @@ describe("input", () => {
           return { log: log.get }
         })
       }) {}
-      const game = open(Node.simulation(Till, { input: [Pad] })), roster = [one, two]
+      const game = open(Node.simulation(Till, { input: [Pad] })), players = present([one, two])
       const pays = (...data: readonly Schema.Json[]) => ({ ...Input.neutral, actions: { [Pad.Pay.id]: data } })
-      const after = game.tick(game.start(roster), {
-        roster, frames: { [two]: pays({ coins: [3] }), [one]: pays({ coins: [1] }, { coins: "two" }, { coins: [2, 2] }) }
+      const after = game.tick(game.start(players), {
+        players, frames: { [two]: pays({ coins: [3] }), [one]: pays({ coins: [1] }, { coins: "two" }, { coins: [2, 2] }) }
       })
       expect(at(Till, after, till => till.log)).toEqual(["0: 1", "0: 2,2", "1: 3"])
     }))
 
   it("is a press when a tap is shorter than a tick, and one press however long a button is held", () => {
     const keys = TestDevices.seats({ actions: [Desk] })
-    const tapped = drive(office.start([one]), { [one]: keys.tap("Space").sample()[0]! })
+    const tapped = drive(office.start(present([one])), { [one]: keys.tap("Space").sample()[0]! })
     expect(seen(tapped).ear).toMatchObject({ go: "0", held: 1 })
 
     const first = keys.key("Space", true).key("KeyD", true).sample()[0]!, second = keys.sample()[0]!
     const guess = Input.predict(Input.raise(first, Desk.Open({ by: null })))
-    const held = seen(drive(office.start([one]), { [one]: first }, { [one]: second }, { [one]: guess }, { [one]: guess }))
+    const held = seen(drive(office.start(present([one])), { [one]: first }, { [one]: second }, { [one]: guess }, { [one]: guess }))
     // A prediction goes on holding. It neither presses nor chooses again.
     expect(held).toMatchObject({ ear: { go: "0", held: 4, pushed: 4 }, panels: [] })
   })
@@ -503,7 +500,7 @@ describe("input", () => {
 
 describe("a capture", () => {
   it("holds back from the tick after it was made, for as long as its node lives", () => {
-    const pushing = { ...ok, actions: { ...ok.actions, [Desk.Push.id]: 1 } }, start = office.start([one])
+    const pushing = { ...ok, actions: { ...ok.actions, [Desk.Push.id]: 1 } }, start = office.start(present([one]))
     const opening = drive(start, { [one]: Input.raise(pushing, Desk.Open({ by: null })) })
     expect(seen(opening)).toMatchObject({ ear: { ok: "0", pushed: 1 }, panels: [""] })
     const during = drive(opening, { [one]: pushing }, { [one]: Input.raise(pushing, Desk.Close({})) })
@@ -520,24 +517,24 @@ describe("a capture", () => {
 
   it("of one player leaves everybody else alone", () => {
     const pushing = { ...ok, actions: { ...ok.actions, [Desk.Push.id]: 1 } }
-    const state = drive(office.start([one, two]), panel(two), { [one]: pushing, [two]: pushing })
+    const state = drive(office.start(present([one, two])), panel(two), { [one]: pushing, [two]: pushing })
     expect(seen(state)).toMatchObject({ ear: { ok: "0", pushed: 1 }, panels: ["1"] })
   })
 
   it("made last is in front, and of two in one tick the later one", () => {
-    const start = office.start([one])
+    const start = office.start(present([one]))
     expect(seen(drive(start, panel(null), panel(null), { [one]: ok })).panels).toEqual(["", "0"])
     const both = { [one]: does(Desk.Open({ by: null }), Desk.Open({ by: null })) }
     expect(seen(drive(start, both, { [one]: ok })).panels).toEqual(["", "0"])
   })
 
   it("of everybody beats one of a single player that was made later", () => {
-    const state = drive(office.start([one, two]), panel(null), panel(two), { [one]: ok, [two]: ok })
+    const state = drive(office.start(present([one, two])), panel(null), panel(two), { [one]: ok, [two]: ok })
     expect(seen(state).panels).toEqual(["01", ""])
   })
 
   it("of a player inside one of everybody keeps the input of that player", () => {
-    const asked = drive(office.start([one, two, three]), { [one]: does(Desk.Ask({ each: [two, three] })) })
+    const asked = drive(office.start(present([one, two, three])), { [one]: does(Desk.Ask({ each: [two, three] })) })
     const inside = seen(drive(asked, { [one]: ok, [two]: ok, [three]: ok }))
     // The dialog and what is below it hear whoever has no panel in it, and nobody outside hears anything.
     expect(inside).toMatchObject({ ear: { ok: "" }, dialogs: [{ ok: "0", ear: "0", inner: ["1", "2"] }] })
@@ -551,11 +548,11 @@ describe("two actions on one button", () => {
   it("both happen while nobody holds one of them back", () => {
     const { down } = south()
     expect(down.groups).toEqual([["Desk.Ok", "Desk.Go", "Desk.Help"]])
-    expect(seen(drive(office.start([one]), { [one]: down })).ear).toMatchObject({ ok: "0", go: "0", help: "0", held: 1 })
+    expect(seen(drive(office.start(present([one])), { [one]: down })).ear).toMatchObject({ ok: "0", go: "0", help: "0", held: 1 })
   })
 
   it("are one press for a panel that waits for it, and stay with the panel until the button is let go", () => {
-    const { down, held } = south(), open = drive(office.start([one]), panel(null))
+    const { down, held } = south(), open = drive(office.start(present([one])), panel(null))
     const pressed = drive(open, { [one]: down }, { [one]: Input.raise(held, Desk.Close({})) })
     expect(seen(pressed)).toMatchObject({ ear: { ok: "", go: "", held: 0 }, panels: [] })
     // The panel is gone, and the button is still down.
@@ -569,12 +566,12 @@ describe("two actions on one button", () => {
   })
 
   it("are not taken by a node that holds one back and waits for neither", () => {
-    const state = drive(office.start([one]), { [one]: does(Desk.Lock({})) }, { [one]: south().down })
+    const state = drive(office.start(present([one])), { [one]: does(Desk.Lock({})) }, { [one]: south().down })
     expect(seen(state).ear).toMatchObject({ ok: "0", go: "", held: 0 })
   })
 
   it("do not hold back a global one", () => {
-    const state = drive(office.start([one]), panel(null), { [one]: south().down })
+    const state = drive(office.start(present([one])), panel(null), { [one]: south().down })
     expect(seen(state)).toMatchObject({ ear: { ok: "", go: "", help: "0" }, panels: ["0"] })
   })
 })
@@ -663,14 +660,14 @@ describe("a long race", () => {
     return { ...raw, actions: { ...raw.actions, [Sail.Steer.id]: steer, [Sail.Throttle.id]: 1 } }
   }
 
-  const facts: Fact[] = [], truth: Frames[] = [], history = [race.start([one, two], 7)]
+  const facts: Fact[] = [], truth: Frames[] = [], history = [race.start(present([one, two]), 7)]
   // Every tick is written while the game stands at it, so nothing in here has been gone back to.
   const saved = [save(race, history[0]!)]
   for (let tick = 1; tick <= Length; tick++) {
     const before = history.at(-1)!, roster = rosterAt(tick)
     // Every pad is sampled, so that each one knows which tick it is.
     const frames = Object.fromEntries([...pads.keys()].map(player => [player, frameOf(before, player)]))
-    truth.push({ roster, frames: Object.fromEntries(roster.map(player => [player, frames[player]!])) })
+    truth.push({ players: present(roster), frames: Object.fromEntries(roster.map(player => [player, frames[player]!])) })
     history.push(race.tick(before, truth.at(-1)!, { emitted: fact => facts.push(fact) }))
     saved.push(save(race, history.at(-1)!))
   }
@@ -714,7 +711,7 @@ describe("a long race", () => {
 
   for (const delay of [1, 4, 9]) {
     it(`is corrected when everybody else is ${delay} ticks late, and confirms each announcement once`, () => {
-      const { state, mispredicted, heard } = peer(open(RaceGame, laps), open(RaceGame, laps).start([one, two], 7), truth, one, delay)
+      const { state, mispredicted, heard } = peer(open(RaceGame, laps), open(RaceGame, laps).start(present([one, two]), 7), truth, one, delay)
       expect(mispredicted).toBeGreaterThan(0)
       expect(save(race, state)).toBe(end)
       expect(heard).toEqual(facts)

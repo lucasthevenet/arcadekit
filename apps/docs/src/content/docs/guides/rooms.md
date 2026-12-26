@@ -35,7 +35,7 @@ import { SessionHost } from "arcadekit/server"
 
 const startRoom = (room: string) => Effect.gen(function*() {
   const host = yield* SessionHost.host(Session.online(TrackGame, { room, seats: 2 }), {
-    match: room, signature: "race/1", dt: 1 / 30, authority: "server"
+    match: room, signature: "race/1", dt: 1 / 30
   })
   const first = yield* host.admit({ player: "0" })
   const second = yield* host.admit({ player: "1" })

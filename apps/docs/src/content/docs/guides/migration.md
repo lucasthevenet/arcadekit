@@ -5,7 +5,7 @@ topics: [core, browser, server]
 
 In this release a game is a tree of **nodes**. Nodes replace scenes, and every game needs edits.
 
-Saves, recordings and network packets from earlier versions are refused, so finish running matches and drop old recordings before you deploy. Checkpoints use format 6, recordings use format 11 and peers speak wire version 11.
+Saves, recordings and network packets from earlier versions are refused, so finish running matches and drop old recordings before you deploy. Checkpoints use format 7, recordings use format 12 and peers speak wire version 12.
 
 The "before" columns hold names from `1.0.0-alpha.2` and from the snapshots of the main branch that came after it. Skip the rows you never used.
 
@@ -326,6 +326,11 @@ The same steps apply to 3D. These names changed as well.
 | `prediction` and `lead` on a client host | `match.link` on a page and `session.progress()` on a session |
 | `scene` in what `Session.Transport` passes to `join` | `game` |
 | `Player.RosterChanged`, `Roster` | `Node.joined`, `Node.left` and `Node.players` |
+| `(yield* Node.players).indexOf(player)` for a lane or a side | `slot` of [`Player.all`](/guides/multiplayer/#know-who-is-in-the-match), which stays when somebody else leaves |
+| `authority` on a host, a client or a session | Removed. What the authority says belongs to no player |
+| `messages` in a frame | Removed. `session.submit(message)` on the authority, or `line.tell(tick, notes)` on a timeline |
+| `roster` and `authority` of a recording | `players`, a list of `{ at, players: [{ id, here }] }`, and `told` of a tick |
+| `line.enroll(tick, ["0"])` | `line.enroll(tick, [{ id: "0", here: true }])` |
 | `messages` on `Replica.define` | `input`, with the choices a view may make |
 | `WorkerHost` | A session host in the worker. See [worker simulation](/guides/worker/). |
 

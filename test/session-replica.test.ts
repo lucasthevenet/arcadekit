@@ -13,7 +13,7 @@ import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 import { type Chart, ChartView, Dive, Pilot, ReefGame, room, signature, survey } from "./fixtures/replication/replication.ts"
 
-const steering = (x: number): Input.Frame => ({ actions: { [Dive.X.id]: x }, groups: [], messages: [] })
+const steering = (x: number): Input.Frame => ({ actions: { [Dive.X.id]: x }, groups: [] })
 
 /** One connection, with every packet the host sent down it. */
 const tap = Effect.gen(function*() {
@@ -30,7 +30,7 @@ const tap = Effect.gen(function*() {
 const wholeMatch = (replicated: boolean) =>
   Effect.gen(function*() {
     const host = yield* SessionHost.host(Session.online(ReefGame, { room, seats: 1 }), {
-      match: room, signature, authority: "reef", maxPlayers: 2, confirmationDelay: 2,
+      match: room, signature, maxPlayers: 2, confirmationDelay: 2,
       ...(replicated ? { replication: survey } : {})
     })
     const amber = yield* tap, aqua = yield* tap, watcher = yield* tap
@@ -81,7 +81,7 @@ function reefRoom() {
       Effect.gen(function*() {
         const [here, there] = yield* Transport.pair()
         const host = yield* SessionHost.host(Session.online(ReefGame, { room, seats: 1 }), {
-          match: room, signature, authority: "reef", maxPlayers: 2, replication: survey
+          match: room, signature, maxPlayers: 2, replication: survey
         })
         served.asked = options.seats
         served.current = host
@@ -301,7 +301,7 @@ const SeatView = Browser.node(Seat, h => h.div(
 const seated = Effect.gen(function*() {
   const wire = { match: "table", signature: "table/1" }
   const host = yield* SessionHost.host(Session.online(TableGame, { room: "table", seats: 2 }), {
-    ...wire, authority: "table", confirmationDelay: 1, replication: dealt
+    ...wire, confirmationDelay: 1, replication: dealt
   })
   /** Every packet this machine sent. */
   const packets: string[] = []

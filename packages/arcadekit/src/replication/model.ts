@@ -54,7 +54,7 @@ export type Projection<T, P extends string, X, S, V, O> = Limits & {
   & ([O] extends [never] ? { readonly owner?: never } :
     { readonly owner: (state: T, recipient: Recipient<P>) => O })
 
-/** A confirmed member identity and the label of the seat they currently hold. */
+/** A confirmed member identity and the slot that is theirs until they leave. */
 export interface Recipient<P extends string> {
   readonly player: P
   readonly slot: number
@@ -85,7 +85,7 @@ export interface Definition<S, V, O> extends Contract<S, V, O> {
 /** One commit of a session, as a projection reads it. */
 export interface Commit<out G extends Shape = Shape> {
   readonly tick: number
-  /** Members of the match in slot order. */
+  /** The ids of everybody in the match, in slot order. */
   readonly roster: readonly Player.Id[]
   /** What the game `shows`. */
   readonly model: G["model"]

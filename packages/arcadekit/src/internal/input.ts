@@ -41,8 +41,7 @@ const turning = (turns: readonly Turn[]): Frame | undefined =>
   turns.length === 0 ? undefined : freeze({
     actions: Object.fromEntries(turns),
     turned: Object.fromEntries(turns.map(([action]) => [action, 0])),
-    groups: [],
-    messages: []
+    groups: []
   })
 
 /** What a wheel turned in a frame, on the axes asked for and without anything else the frame says. */
@@ -67,11 +66,11 @@ export function fit(frame: Frame): readonly [now: Frame, left: Frame | undefined
  * What a frame says, as text. A neutral entry says the same as none, so it is left out. An axis that a wheel moved also
  * says where it goes from there.
  */
-export const said = ({ actions, turned, groups, messages }: Frame): string =>
+export const said = ({ actions, turned, groups }: Frame): string =>
   JSON.stringify([
     Object.entries(actions).filter(([, entry]) => isChosen(entry) ? entry.length > 0 : level(entry) !== 0)
       .map(([action, entry]) => [action, entry, turned?.[action]]),
-    groups, messages
+    groups
   ])
 
 /** Read what a view, a handler or a test pressed. Anything that is not input, such as a message, gives nothing. */

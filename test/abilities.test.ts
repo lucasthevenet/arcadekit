@@ -7,6 +7,7 @@ import { Component, Entity, Prefab, Query, World } from "arcadekit/ecs"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
 import { Blocked, Keeper, SkybloomGame } from "./fixtures/abilities/abilities.ts"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 
 const Kit = Ability.define({
   name: "Flight",
@@ -280,12 +281,12 @@ it.effect("restarting a partly completed channel awards light only for new growt
 }))
 
 it.effect("a late cancellation rolls back predicted growth and light, and every peer lands on the same commit", () => Effect.gen(function*() {
-  const empty: Input.Frame = { actions: {}, groups: [], messages: [] }
+  const empty: Input.Frame = { actions: {}, groups: [] }
   const roster = [keeper, wind]
   const length = 70
   const stopped = 64
   const open = () =>
-    Session.run(Session.online(SkybloomGame, { room: "garden", seats: 2 }), { role: "client", authority: keeper })
+    Session.run(Session.online(SkybloomGame, { room: "garden", seats: 2 }), { role: "client" })
 
   /** One member's frame of one press, as it looks once it has crossed a network. */
   const framed = (player: Player.Id, input: Input.Pressable) => Effect.gen(function*() {
@@ -301,7 +302,7 @@ it.effect("a late cancellation rolls back predicted growth and light, and every 
   /** Every tick up to `through`, with both members' frames in on time. */
   const play = (game: Effect.Success<ReturnType<typeof open>>, through: number) => Effect.gen(function*() {
     for (let tick = 1; tick <= through; tick++) {
-      game.line.enroll(tick, roster)
+      game.line.enroll(tick, present(roster))
       game.line.submit(tick, keeper, mine(tick))
       game.line.submit(tick, wind, tick === stopped ? cancel : empty)
       game.line.advance()
@@ -315,7 +316,7 @@ it.effect("a late cancellation rolls back predicted growth and light, and every 
   const slow = yield* open()
   yield* play(slow, stopped - 1)
   for (let tick = stopped; tick <= length; tick++) {
-    slow.line.enroll(tick, roster)
+    slow.line.enroll(tick, present(roster))
     slow.line.submit(tick, keeper, mine(tick))
     slow.line.advance()
   }

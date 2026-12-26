@@ -32,7 +32,7 @@ This table maps the first two players of the match to Fox and Hare. A window clo
 
 ```ts
 import { Effect } from "effect"
-import { Input, Node } from "arcadekit"
+import { Input, Node, Player } from "arcadekit"
 
 const names = ["Fox", "Hare"] as const
 const Cards = Input.actions("Cards", {
@@ -49,7 +49,7 @@ class Table extends Node.Service<Table>()("Table", {
       yield* picks.update(all => [...all, ...resolved.answers.map(a => `${a.player}: ${a.decision}`)])
     })
     yield* Node.connect(Node.pressed(Cards.Decide), Effect.fnUntraced(function*({ player, data }) {
-      const name = names[(yield* Node.players).indexOf(player)]
+      const name = names[(yield* Player.all).find(({ id }) => id === player)!.slot]
       if (name === undefined) return
       const change = Draft.submit(yield* draft.get, { ...data, player: name })
       if (Result.isSuccess(change)) yield* settle(change.success)

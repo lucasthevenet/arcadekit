@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Input, Node, type Player } from "arcadekit"
+import { Input, Node, Player } from "arcadekit"
 
 // Each lane has the same controls, whatever the player holding them is using.
 export const lanes = ["coral", "mint"] as const
@@ -66,7 +66,7 @@ const RushNode = Node.implement(Rush, {
     const time = yield* Node.state(0), running = yield* Node.state(false)
     const cars = yield* Node.group("Cars", Vehicle)
     yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
-      const lane = (yield* Node.players).indexOf(player)
+      const lane = (yield* Player.all).find(({ id }) => id === player)!.slot
       if (lane < lanes.length) yield* cars.spawn({ player, lane })
     }))
     yield* Node.connect(Node.pressed(Pilot.Toggle), Effect.fnUntraced(function*() {

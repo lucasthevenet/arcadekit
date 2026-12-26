@@ -8,6 +8,7 @@ import { Body, Groups, Physics3D, Shape } from "arcadekit/physics/3d"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Story } from "arcadekit/testing"
 import { count, DominoRunGame, Tabletop, tiles } from "./fixtures/dominoes/dominoes.ts"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 
 const zero = { gravity: Vec3.zero }
 const inspect = Query.make({ read: Body.parts })
@@ -379,12 +380,12 @@ it.effect("invalid 3D shapes, body options, engine settings and undeclared event
 const red = Player.Id.make("red")
 const blue = Player.Id.make("blue")
 const roster = [red, blue]
-const empty: Input.Frame = { actions: {}, groups: [], messages: [] }
+const empty: Input.Frame = { actions: {}, groups: [] }
 
 it.effect("a late push rewinds the 3D host and client to the same solver, poses and contact history", () =>
   Effect.gen(function*() {
     const open = Session.run(Session.online(DominoRunGame, { room: "domino", seats: 2 }), {
-      role: "client", authority: blue, maxPrediction: 40
+      role: "client", maxPrediction: 40
     })
     /** One member's frame carrying the push, as it looks once it has crossed a network. */
     const framed = Effect.gen(function*() {
@@ -397,7 +398,7 @@ it.effect("a late push rewinds the 3D host and client to the same solver, poses 
     const length = 36
     const play = (game: Effect.Success<typeof open>, through: number) => Effect.gen(function*() {
       for (let tick = 1; tick <= through; tick++) {
-        game.line.enroll(tick, roster)
+        game.line.enroll(tick, present(roster))
         game.line.submit(tick, blue, empty)
         game.line.submit(tick, red, tick === pushed ? push : empty)
         game.line.advance()
@@ -411,7 +412,7 @@ it.effect("a late push rewinds the 3D host and client to the same solver, poses 
     // The same match, with the push and every tick after it predicted before red's frame lands.
     const slow = yield* open
     for (let tick = 1; tick <= length; tick++) {
-      slow.line.enroll(tick, roster)
+      slow.line.enroll(tick, present(roster))
       slow.line.submit(tick, blue, empty)
       slow.line.advance()
     }

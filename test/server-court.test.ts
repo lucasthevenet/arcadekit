@@ -119,7 +119,7 @@ describe("a page joining the court", () => {
   it("takes a serve pressed on the first tick after the link opens", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const host = yield* SessionHost.host(Session.online(CourtGame, { room, seats: 1 }), {
-        ...wire, authority: "bay"
+        ...wire
       })
       const seat = yield* host.admit()
       const [mine, theirs] = yield* Transport.pair()
@@ -127,7 +127,7 @@ describe("a page joining the court", () => {
       const client = yield* SessionHost.join(CourtGame, mine, { ...wire, player: seat.player })
       // One press, sampled on the first tick of the page, while the start packet has only just been read.
       yield* client.tick({
-        actions: { [Pad.Serve.id]: { held: true, pressed: true } }, groups: [[Pad.Serve.id]], messages: []
+        actions: { [Pad.Serve.id]: { held: true, pressed: true } }, groups: [[Pad.Serve.id]]
       })
       yield* Effect.yieldNow
       yield* Effect.orDie(host.advance())

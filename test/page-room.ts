@@ -52,7 +52,7 @@ export function inRoom<Root, const M extends Session.Child>(
       joined++
       yield* Effect.addFinalizer(() => Effect.sync(() => void left++))
       const [here, there] = yield* Transport.pair({ capacity: 512 })
-      host = yield* SessionHost.host(match, { match: "room", signature: "test", authority: "1" }) as
+      host = yield* SessionHost.host(match, { match: "room", signature: "test" }) as
         Effect.Effect<SessionHost.Host, never, Scope.Scope>
       yield* host.serve("0", down.over(there))
       return { connection: up.over(here), member: "0", signature: "test" }
@@ -87,7 +87,7 @@ export function inRoom<Root, const M extends Session.Child>(
 
 /** A frame in which one button goes down. */
 export const pressing = ({ id }: Input.Action): Input.Frame =>
-  ({ actions: { [id]: { held: true, pressed: true } }, groups: [], messages: [] })
+  ({ actions: { [id]: { held: true, pressed: true } }, groups: [] })
 
 /** The values of a list without the ones that repeat the value before them. */
 export const changes = <A>(list: readonly A[]): readonly A[] =>

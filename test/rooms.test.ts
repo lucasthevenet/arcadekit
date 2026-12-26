@@ -181,7 +181,7 @@ it.live("a spectator receives the committed timeline and the input it injects is
     assert.equal(viewer.session.checkpoint(), host.session.checkpoint())
     // Whatever a spectator sends, the authority holds no member it could speak for.
     yield* link.send(viewer.wire.input(match, "0", host.session.confirmed.tick + 1, {
-      actions: {}, groups: [], messages: []
+      actions: {}, groups: []
     }))
     yield* Effect.yieldNow
     yield* Effect.orDie(host.advance())

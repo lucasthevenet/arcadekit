@@ -38,7 +38,8 @@ export class Sprint extends Node.Service<Sprint>()("Sprint", {
   make: Effect.fnUntraced(function*() {
     const racers = yield* Node.group("Racers", Racer)
     yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
-      yield* racers.spawn({ player, lane: lanes[(yield* Node.players).indexOf(player)] ?? "mint" })
+      const slot = (yield* Player.all).find(({ id }) => id === player)!.slot
+      yield* racers.spawn({ player, lane: lanes[slot] ?? "mint" })
     }))
     yield* Node.connect(Node.left, player => racers.free(racer => racer.player === player))
     const reached = (lane: Lane) => Effect.flatMap(racers.find(racer => racer.lane === lane), racer =>

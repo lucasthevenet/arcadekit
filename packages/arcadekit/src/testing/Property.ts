@@ -16,6 +16,7 @@ import { load, save } from "../internal/kernel/checkpoint.js"
 import {
   type Args, type Closed, compiledOf, type Game, type ServicesOf, type Shape
 } from "../internal/kernel/game.js"
+import { present } from "../internal/kernel/players.js"
 import { program } from "../internal/kernel/program.js"
 import type { Fact, Input, State } from "../internal/kernel/records.js"
 import * as Snapshot from "../replay/Snapshot.js"
@@ -45,7 +46,7 @@ export interface TurnOptions {
 export interface Generation extends TurnOptions {
   /** Fix the simulation seed. Omit to generate and shrink it with the case. */
   readonly simulationSeed?: number
-  /** Two members by default. */
+  /** Two members by default, or one in a game for one. */
   readonly roster?: readonly string[]
   readonly minTicks?: number
   readonly maxTicks?: number
@@ -98,7 +99,7 @@ export function turns(game: Game<Shape, unknown>, options: TurnOptions = {}): Ar
  * @since 1.0.0-alpha.3
  */
 export function scenarios(game: Game<Shape, unknown>, options: Generation = {}): Arbitrary.Arbitrary<Scenario> {
-  const { simulationSeed: seed, roster = ["0", "1"], minTicks = 1, maxTicks = 60 } = options
+  const { simulationSeed: seed, roster = ["0", "1"].slice(0, compiledOf(game).players), minTicks = 1, maxTicks = 60 } = options
   if (seed !== undefined && (seed >>> 0) !== seed) throw new RangeError("Expected a uint32 simulation seed")
   if (!Number.isSafeInteger(minTicks) || !Number.isSafeInteger(maxTicks) || minTicks < 0 || minTicks > maxTicks) {
     throw new RangeError("Expected 0 <= minTicks <= maxTicks")
@@ -167,12 +168,12 @@ function evaluate(of: Game<Shape, unknown>, options: Assertion & { readonly prop
 
     /** Everything one tick receives: a press on the tick a control goes down, and the choices. */
     const inputOf = (now: Scenario["ticks"][number], last: Scenario["ticks"][number]): Input => ({
-      roster: scenario.roster,
+      players: present(scenario.roster),
       frames: Object.fromEntries(scenario.roster.map(player => {
         const { held = {}, chosen = [] } = now[player] ?? {}
         const actions = Object.fromEntries(Object.entries(held).map(([action, value]): [string, number | Press] =>
           [action, value === true ? { held: true, pressed: last[player]?.held?.[action] !== true } : value]))
-        return [player, raise({ actions, groups: [], messages: [] }, ...chosen)]
+        return [player, raise({ actions, groups: [] }, ...chosen)]
       }))
     })
     const step = (state: State, input: Input) => {
@@ -182,7 +183,7 @@ function evaluate(of: Game<Shape, unknown>, options: Assertion & { readonly prop
 
     return Effect.try({
       try() {
-        let now = look(game.start(scenario.roster, scenario.seed), [])
+        let now = look(game.start(present(scenario.roster), scenario.seed), [])
         let copy: State | undefined
         let last: Scenario["ticks"][number] = {}
         for (const turn of scenario.ticks) {

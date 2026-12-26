@@ -23,7 +23,7 @@ const signature = "rally-bay/1"
 export const listen = (http: Server) =>
   Effect.gen(function*() {
     const host = yield* SessionHost.host(Session.online(CourtGame, { room, seats: 1 }), {
-      match: room, signature, authority: "bay", maxPlayers: 2, dt: 1 / 30, confirmationDelay: 2, record: true
+      match: room, signature, maxPlayers: 2, dt: 1 / 30, confirmationDelay: 2, record: true
     })
     yield* Effect.forkScoped(Effect.orDie(SessionHost.pace(host)))
     const run = yield* FiberSet.makeRuntime()

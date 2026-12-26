@@ -55,7 +55,7 @@ interface Knot {
   born?: Record<string, unknown>
 }
 /** A checkpoint as a forger sees it. */
-type Loose = Record<string, unknown> & { roster: unknown, tree: Record<string, unknown> & { root: Knot } }
+type Loose = Record<string, unknown> & { players: unknown, tree: Record<string, unknown> & { root: Knot } }
 
 describe("a checkpoint", () => {
   it.effect("carries on exactly where it was saved, pending timers included", () => Effect.gen(function*() {
@@ -71,6 +71,7 @@ describe("a checkpoint", () => {
 
   const clerk = ({ tree }: Loose) => tree.root.children[0]!, group = ({ tree }: Loose) => tree.root.children[1]!
   const first = (state: Loose) => group(state).children[0]!, second = (state: Loose) => group(state).children[1]!
+  const seat = (id: string, slot: number) => ({ id, slot, here: true })
   const broken: Readonly<Record<string, (state: Loose) => void>> = {
     "another format": state => { state["format"] = 4 },
     "no format": state => { delete state["format"] },
@@ -84,9 +85,10 @@ describe("a checkpoint", () => {
     "a tick that lasts no time": state => { state.tree["dt"] = 0 },
     "a seed past 32 bits": state => { state["seed"] = 2 ** 32 },
     "a random state that is not one": state => { state.tree["random"] = 2 ** 32 },
-    "a roster that is not a list": state => { state.roster = "0" },
-    "a member twice": state => { state.roster = state.tree["roster"] = ["0", "0"] },
-    "members that are not the tree's": state => { state.roster = ["0"] },
+    "players that are not a list": state => { state.players = "0" },
+    "a player twice": state => { state.players = state.tree["players"] = [seat("0", 0), seat("0", 1)] },
+    "two players in one slot": state => { state.players = state.tree["players"] = [seat("0", 0), seat("1", 0)] },
+    "players that are not the tree's": state => { state.players = [seat("0", 0)] },
     "no nodes": state => { Object.assign(state.tree, { root: null }) },
     "another root": state => { state.tree.root.type = "Bored" },
     "a child of another class": state => { clerk(state).type = "Tally" },

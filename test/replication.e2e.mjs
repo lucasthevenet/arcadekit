@@ -88,7 +88,7 @@ test("two pilots and a spectator are each told their own survey, and the authori
       const frames = packets.slice(1).map(packet => JSON.parse(packet))
       assert.ok(frames.some(frame => frame._tag === "Delta"))
       assert.ok(frames.every(frame => frame._tag === "Full" || frame._tag === "Delta"))
-      assert.doesNotMatch(packets.slice(1).join(""), /checkpoint|cells|children|random|roster|frames|seed/)
+      assert.doesNotMatch(packets.slice(1).join(""), /checkpoint|cells|children|random|roster|players|frames|seed/)
     }
     // A spectator is told the submarines and the scores, and nothing of either pilot's orders.
     assert.doesNotMatch(watch.packets.slice(1).join(""), /owner|target|count|site-|Find/)

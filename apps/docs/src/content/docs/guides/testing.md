@@ -72,6 +72,7 @@ it.effect("boosts once, then waits until it is loaded", () => Effect.gen(functio
 | `raise(player, input)` | Put a press or a choice into the next tick without running it. Use it when several players act on the same tick. |
 | `submit(message)` | Tell the game a [`Message.authority`](/guides/messages/#ask-a-service) on the next tick, as a policy would. |
 | `roster(members)` | Set who plays from the next tick on, to test somebody who joins or leaves. |
+| `drop(player)`, `back(player)` | Cut the link of a player and give it back. `here` of [`Player.all`](/guides/multiplayer/#know-who-is-in-the-match) says so to the game. |
 | `emitted` | Every message the game announced so far, in order, as `{ tag, message }`. |
 | `checkpoint()`, `restore(json)` | Save the match and go back to it. |
 

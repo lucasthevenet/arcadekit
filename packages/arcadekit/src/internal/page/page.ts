@@ -18,6 +18,7 @@ import { Id as PlayerId } from "../../Player.js"
 import type * as Policy from "../../Policy.js"
 import { TickFailed } from "../errors.js"
 import { isChosen, isPress, level } from "../input.js"
+import type { Placed } from "../kernel/players.js"
 import type { Seat, SystemClock } from "../kernel/records.js"
 import { inside, route } from "../node/routing.js"
 import { contextOf, type Kind, type Live, pathOf, type Page as Host, type Start, Tree, View, within } from "../node/tree.js"
@@ -77,6 +78,7 @@ export function page<E = never, R = never>(
   if (!Number.isSafeInteger(count) || count < 1) throw new RangeError("Expected at least one seat")
   const players = Array.from({ length: count }, (_, seat) => PlayerId.make(String(seat)))
   const stations: readonly Seat<PlayerId>[] = players.map((player, seat) => Object.freeze({ seat, player }))
+  const seated: readonly Placed[] = stations.map(({ seat, player }) => Object.freeze({ id: player, slot: seat, here: true }))
   const pressed = new Map<string, Pressable[]>()
   const waiting: (() => void)[] = []
   /** What has to be over before the next beat ends: the fibers and the links of nodes that are gone. */
@@ -154,8 +156,7 @@ export function page<E = never, R = never>(
       actions: Object.fromEntries(Object.entries(actions).filter(([action, entry]) =>
         open(action) && (!isChosen(entry) || match.listens.has(action)))),
       ...(turned && { turned: Object.fromEntries(Object.entries(turned).filter(([action]) => open(action))) }),
-      groups: groups.map(group => group.filter(open)).filter(group => group.length > 1),
-      messages: []
+      groups: groups.map(group => group.filter(open)).filter(group => group.length > 1)
     }, players.indexOf(player as PlayerId))
   }
 
@@ -182,7 +183,7 @@ export function page<E = never, R = never>(
     for (const match of matches.all()) heard.push(...yield* match.advance)
     try {
       tree.run({
-        tick: tick + 1, roster: players, frames: raw, timer: timer?.(),
+        tick: tick + 1, players: seated, frames: raw, timer: timer?.(),
         level: (player, action) => level(raw[player]?.actions[action]),
         events: players.flatMap(player => Object.entries(raw[player]!.actions).flatMap(([action, entry]) =>
           isChosen(entry) ? entry.map(data => ({ player, action, data }))

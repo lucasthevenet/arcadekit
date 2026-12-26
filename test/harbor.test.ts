@@ -119,7 +119,7 @@ describe("harbor rush, on a session", () => {
     })
     for (let at = 0; at < ticks; at++) {
       yield* game.tick(Object.fromEntries(game.read(afloat).map(({ player, steer }) => [player, {
-        actions: { [Sail.Steer.id]: steer, [Sail.Throttle.id]: 1 }, groups: [], messages: []
+        actions: { [Sail.Steer.id]: steer, [Sail.Throttle.id]: 1 }, groups: []
       } satisfies Input.Frame])))
     }
     return game

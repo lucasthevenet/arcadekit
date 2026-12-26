@@ -156,7 +156,7 @@ const served = Layer.effect(Session.Transport)(Effect.gen(function*() {
   const local = endpoint !== undefined ? undefined : yield* SessionHost.host(
     Session.online(ReefGame, { room, seats: 1 }),
     {
-      match: room, signature, authority: "reef", maxPlayers: 2, dt: 1 / hz, confirmationDelay: 2,
+      match: room, signature, maxPlayers: 2, dt: 1 / hz, confirmationDelay: 2,
       replication: survey
     }
   )

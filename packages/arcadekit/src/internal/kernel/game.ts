@@ -61,6 +61,12 @@ export interface Compiled {
   readonly emits: ReadonlyMap<string, Message.Any>
   readonly accepts: ReadonlyMap<string, Message.Any>
   readonly shows: { readonly model: Codec; readonly read: (root: never) => Effect.Effect<unknown> } | undefined
+  /** How many players fit, when the game says so. */
+  readonly players: number | undefined
+  /** Ticks a second, when the game says so. */
+  readonly rate: number | undefined
+  /** Machines with another one are refused. */
+  readonly version: number
 }
 
 export interface Options {
@@ -68,6 +74,9 @@ export interface Options {
   readonly emits?: readonly Message.Any[]
   readonly accepts?: readonly Message.Any[]
   readonly shows?: Compiled["shows"]
+  readonly players?: number
+  readonly rate?: number
+  readonly version?: number
 }
 
 const byTag = (messages: readonly Message.Any[], list: string) => {
@@ -76,14 +85,27 @@ const byTag = (messages: readonly Message.Any[], list: string) => {
   return found
 }
 
-export function gameOf(kind: Kind, { input = [], emits = [], accepts = [], shows }: Options): Game {
+/** A whole number of at least one, or a refusal that names what was wrong. */
+function whole(what: string, value: number, most = Number.MAX_SAFE_INTEGER) {
+  if (!Number.isSafeInteger(value) || value < 1 || value > most) {
+    throw new RangeError(`Expected ${what} to be a whole number from 1 to ${most}, not ${value}`)
+  }
+  return value
+}
+
+export function gameOf(
+  kind: Kind, { input = [], emits = [], accepts = [], shows, players, rate, version = 1 }: Options
+): Game {
+  if (players !== undefined) whole("players", players)
+  if (rate !== undefined) whole("rate", rate, 1_000_000)
+  whole("version", version)
   const heard = accepts.find(message => message.source !== "authority")
   if (heard) throw new TypeError(`${heard.tag} is not a Message.authority, and nodes tell each other things with signals`)
   const actions = input.flatMap(group => Object.values(group))
   return Object.freeze({
     name: kind.key,
     "~arcadekit/Game": Object.freeze({
-      kind, groups: Object.freeze([...input]), shows, emits: byTag(emits, "emits"), accepts: byTag(accepts, "accepts"),
+      kind, groups: Object.freeze([...input]), shows, players, rate, version, emits: byTag(emits, "emits"), accepts: byTag(accepts, "accepts"),
       actions: new Map(actions.map(({ id, control }) => {
         if (control._tag !== "Choice") return [id, undefined] as const
         const codec = jsonOf(control.schema)
@@ -98,6 +120,23 @@ export function compiledOf(game: Game<Shape, unknown>): Compiled {
   const found = (game as Partial<Game> | undefined)?.["~arcadekit/Game"]
   if (!found) throw new TypeError("Expected a game of Node.simulation")
   return found
+}
+
+/** Refuse more players than the game has places for. */
+export function crowd({ name, "~arcadekit/Game": { players } }: Game<Shape, unknown>, count: number) {
+  if (players !== undefined && count > players) throw new RangeError(`${name} is for ${players} players, not ${count}`)
+}
+
+/**
+ * Seconds a tick of this game stands for. A game that names its rate runs at no other one, so a clock that disagrees is
+ * refused instead of playing the game too fast or too slow.
+ */
+export function stepOf({ name, "~arcadekit/Game": { rate } }: Game<Shape, unknown>, dt?: number): number {
+  if (rate === undefined) return dt ?? 1 / 60
+  if (dt !== undefined && Math.abs(dt * rate - 1) > 1e-9) {
+    throw new RangeError(`${name} runs at ${rate} ticks a second, and this clock at ${Math.round(1 / dt)}`)
+  }
+  return 1 / rate
 }
 
 /** The props of a game as JSON, for a recording or a peer that joins. */

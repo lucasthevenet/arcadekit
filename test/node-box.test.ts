@@ -7,6 +7,7 @@ import { Story } from "arcadekit/testing"
 import { load, save } from "../packages/arcadekit/src/internal/kernel/checkpoint.js"
 import { program } from "../packages/arcadekit/src/internal/kernel/program.js"
 import type { Input as Frames } from "../packages/arcadekit/src/internal/kernel/records.js"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 
 const Pad = Input.actions("Pad", { Add: Input.button([Input.key("KeyA")]), End: Input.button([Input.key("KeyE")]) })
 const size = [100, 100] as const
@@ -126,14 +127,14 @@ describe("in a game", () => {
 
   it("is saved, loaded and rolled back with the node that filled it", () => {
     const open = () => program(Node.simulation(Field, { input: [Pad] }), { services: Context.empty() })
-    const quiet: Frames = { roster: ["0"], frames: {} }
-    const press = (name: keyof typeof Pad): Frames => ({ roster: ["0"], frames: { "0": Input.raise(Input.neutral, Pad[name]) } })
+    const quiet: Frames = { players: present(["0"]), frames: {} }
+    const press = (name: keyof typeof Pad): Frames => ({ players: present(["0"]), frames: { "0": Input.raise(Input.neutral, Pad[name]) } })
     const inputs = [quiet, press("Add"), quiet, quiet, quiet, quiet, press("Add"), quiet, press("End"), quiet, quiet, quiet, quiet]
     const play = (game: ReturnType<typeof open>, from: ReturnType<typeof game.start>, list = inputs) =>
       list.reduce((state, input) => game.tick(state, input), from)
-    const game = open(), end = save(game, play(game, game.start(["0"], 1)))
+    const game = open(), end = save(game, play(game, game.start(present(["0"]), 1)))
     expect(end).toContain('"Turret"')
-    let state = game.start(["0"], 1)
+    let state = game.start(present(["0"]), 1)
     inputs.forEach((input, i) => {
       const other = open()
       expect(save(other, play(other, load(other, save(game, state)), inputs.slice(i)))).toBe(end)

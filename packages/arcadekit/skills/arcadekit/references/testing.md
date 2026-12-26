@@ -14,6 +14,7 @@ Import `it` and `expect` from `@effect/vitest` and write each test as `it.effect
 | `press(player, input)` | Holds a button for one tick and releases it for one tick, so time moves by two. A choice such as `Shop.Buy({ item })` takes one tick. |
 | `raise(player, input)` | Puts a press or a choice into the next tick without running it |
 | `submit(message)` | Puts a `Message.authority` into the next tick, as a policy would |
+| `drop(player)`, `back(player)` | Cuts the link of a player and gives it back, which the game sees in `here` of `Player.all` |
 | `tick(n)` | Advances |
 | `read(root => ...)` | Asks the root node something, as of the last tick |
 | `state.model` | What the game `shows` |

@@ -7,7 +7,7 @@
  * anyone else, and a spectator is told nothing of either pilot's orders at all.
  */
 import { Effect, Random, Schema } from "effect"
-import { Input, Node, Node2D, type Player } from "arcadekit"
+import { Input, Node, Node2D, Player } from "arcadekit"
 import { Interest, Replica } from "arcadekit/replication"
 
 /** The room both ends name. A session takes its match id from the room its page asked for. */
@@ -92,7 +92,7 @@ export class Reef extends Node.Service<Reef>()("LanternReef", {
     }))
     const pilots = yield* Node.group("Pilots", Pilot)
     yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
-      yield* pilots.spawn({ player, slot: (yield* Node.players).indexOf(player) })
+      yield* pilots.spawn({ player, slot: (yield* Player.all).find(({ id }) => id === player)!.slot })
     }))
     yield* Node.connect(Node.left, player => pilots.free(pilot => pilot.player === player))
     return { specimens, pilots: pilots.all }

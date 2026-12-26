@@ -3,7 +3,7 @@ title: "Replay and debug a run"
 topics: [replay]
 ---
 
-A recording captures the seed, props, roster and each player's input on every tick. Replay runs the same rules with that input to reproduce the session.
+A recording captures the seed, the props, who was in the match, and each player's input on every tick. Replay runs the same rules with that input to reproduce the session.
 
 Use `Pad` and `RaceGame` from [Test a game](/guides/testing/). The two boosts add 24 units to the 31 travelled by tick 31, so the replay should show a distance of 55.
 
@@ -75,11 +75,11 @@ await Effect.runPromise(branch)
 ## What a recording holds
 
 - Only confirmed ticks. A prediction that rollback takes back is never recorded, and neither is a tick that failed.
-- Only the match. Menus, the HUD, key bindings and browser timing are outside it. So are the requests a [policy](/guides/messages/#ask-a-service) makes. Its answer enters as a message, and the recording holds that message.
+- Only the match. Menus, the HUD, key bindings and browser timing are outside it. So are the requests a [policy](/guides/messages/#ask-a-service) makes. Its answer enters as a message, and the recording holds that message in `told` of its tick.
 - A checkpoint every 60 ticks. Change it with `checkpointInterval`, or pass `0` for none. Checkpoints make seeking fast and give `Replay.verify` something to compare. Large ECS worlds and physics snapshots make them expensive.
 - The whole session. Ticks do not expire, so leave recording off in a game that runs for hours.
 - Public member IDs. Account keys, reconnect secrets and connection details stay outside the simulation. Review the props, the input and the state of the nodes before you share a recording, and only load recordings you trust.
 
-This is replay format 11, which carries checkpoint format 6. Earlier recordings need the version of ArcadeKit that made them.
+This is replay format 12, which carries checkpoint format 7. Earlier recordings need the version of ArcadeKit that made them.
 
 Run `pnpm run test:replay` to replay a Node Rapier recording in Chromium and a browser keyboard run in Node.

@@ -1,6 +1,7 @@
 import type * as Player from "../Player.js"
 import { Id as PlayerId } from "../Player.js"
 import { compiledOf, type Game, type Shape } from "../internal/kernel/game.js"
+import type { Placed } from "../internal/kernel/players.js"
 import type { State } from "../internal/kernel/records.js"
 import type { Commit, Contract, Plan, Projection } from "./model.js"
 import { project, type Source } from "./publisher.js"
@@ -21,8 +22,13 @@ export interface Projector<out G> {
   readonly bind: (signature: string) => Plan<State, string>
 }
 
-const commitOf = ({ tick, roster, model, game }: State): Commit =>
-  ({ tick, model, roster: roster as readonly Player.Id[], read: what => game.read(what as never) as never })
+/** A commit and who is in it. A projection reads the first, and the encoder looks a recipient up in the second. */
+interface Seen extends Commit {
+  readonly players: readonly Placed[]
+}
+
+const commitOf = ({ tick, players, roster, model, game }: State): Seen =>
+  ({ tick, model, players, roster: roster as readonly Player.Id[], read: what => game.read(what as never) as never })
 
 /** Bind a view to a game, so a host of that game can project its commits. */
 export function projector<G extends Shape, R, S, V, O, X>(
@@ -32,18 +38,18 @@ export function projector<G extends Shape, R, S, V, O, X>(
   return Object.freeze({
     game,
     bind(signature: string): Plan<State, string> {
-      const source: Source<Commit> = {
+      const source: Source<Seen> = {
         signature,
         knows: player => player.length > 0,
         tick: commit => commit.tick,
         seated(commit, player) {
           // A member is its own identity here, so a slot can never hand one member's view to another.
-          const slot = (commit.roster as readonly string[]).indexOf(player)
-          return slot < 0 ? undefined : { slot, member: PlayerId.make(player) }
+          const found = commit.players.find(({ id }) => id === player)
+          return found && { slot: found.slot, member: PlayerId.make(player) }
         }
       }
-      const inner = project<Commit, Player.Id, S, V, O, X>(source, contract, options as never)
-      let seen: { readonly state: State; readonly commit: Commit } | undefined
+      const inner = project<Seen, Player.Id, S, V, O, X>(source, contract, options as never)
+      let seen: { readonly state: State; readonly commit: Seen } | undefined
       const commitFor = (state: State) => {
         if (seen?.state !== state) seen = { state, commit: commitOf(state) }
         return seen.commit

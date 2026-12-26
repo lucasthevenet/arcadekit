@@ -6,6 +6,7 @@ import { Component, Field, Phase, Prefab, Query, Resource, System, World } from 
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Story } from "arcadekit/testing"
 import { Rapier2D } from "@arcadekit/rapier/2d"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 
 const Position = Component.struct("Position", { x: Field.f32() })
 const Mover = Prefab.make("Mover", { position: Position })
@@ -149,9 +150,9 @@ describe("an ECS world in a node", () => {
 
   it("is corrected when a late frame contradicts what was predicted", () =>
     Effect.runSync(Effect.scoped(Effect.gen(function*() {
-      const peer = Session.run(Session.online(Game, { room: "track", seats: 2 }), { role: "client", authority: "0" })
+      const peer = Session.run(Session.online(Game, { room: "track", seats: 2 }), { role: "client" })
       const session = yield* peer, prompt = yield* peer
-      const push = (value: number): Input.Frame => ({ actions: { [Pad.Push.id]: value }, groups: [], messages: [] })
+      const push = (value: number): Input.Frame => ({ actions: { [Pad.Push.id]: value }, groups: [] })
       // The client predicts four ticks of its own pushing while the authority's frames are still in flight.
       for (let at = 1; at <= 4; at++) {
         session.line.submit(at, "1", push(1))
@@ -161,7 +162,7 @@ describe("an ECS world in a node", () => {
       // The truth: the authority pushed too, so every mover travelled further than this peer guessed.
       for (const { line, confirm } of [session, prompt]) {
         for (let at = 1; at <= 4; at++) {
-          line.enroll(at, ["0", "1"])
+          line.enroll(at, present(["0", "1"]))
           line.submit(at, "0", push(1))
           line.submit(at, "1", push(1))
         }

@@ -51,7 +51,7 @@ const holding = (link: Transport.Connection, held: Held[], now: () => number, la
 /** The room and its two clients. Each `advance` ticks both clients once and lets the room confirm what it can. */
 const bench = Effect.gen(function*() {
   const host = yield* SessionHost.host(Session.online(SprintGame, { room, seats: 2 }), {
-    ...wire, authority: "lab"
+    ...wire
   })
   let step = 0, delay = 0
   const connect = (player: string, lag: () => number) =>
@@ -81,9 +81,9 @@ const bench = Effect.gen(function*() {
     delay = ticks
     if (dash) coral.client.session.press("0", Pad.Dash)
     if (step % 145 === 45) mint.client.session.press("1", Pad.Dash)
-    yield* coral.client.tick({ actions: { [Pad.Move.id]: move }, groups: [], messages: [] })
+    yield* coral.client.tick({ actions: { [Pad.Move.id]: move }, groups: [] })
     yield* mint.client.tick({
-      actions: { [Pad.Move.id]: step % 120 < 60 ? 0.4 : 1 }, groups: [], messages: []
+      actions: { [Pad.Move.id]: step % 120 < 60 ? 0.4 : 1 }, groups: []
     })
     // Release every packet whose delay has run out, then let the room confirm the ticks it can.
     let released = 0

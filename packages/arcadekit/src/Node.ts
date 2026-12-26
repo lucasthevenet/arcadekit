@@ -497,9 +497,9 @@ export const group = <Self, Offered, Shape extends Offered, Props, R, R2 = never
 // Players and what comes from outside
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** The players in the match, in slot order. */
+/** The ids of the players in the match, in slot order. `Player.all` has their slots, which are not their places in this list. */
 export const players: Effect.Effect<readonly PlayerId[], never, Current> =
-  Effect.map(Current, node => rest(node).roster as readonly PlayerId[])
+  Effect.map(Current, node => rest(node).players.map(({ id }) => id as PlayerId))
 
 const from = <A>(name: string): Effect.Effect<Signal<A>, never, Current> =>
   Effect.map(Current, node => signalOf<A>(node.tree.channel(name)))
@@ -1047,6 +1047,21 @@ export interface SimulationOptions<
     readonly model: Schema.ConstraintCodec<Model, unknown>
     readonly read: (root: Shape) => Effect.Effect<Model>
   }
+  /**
+   * How many players fit. Slots go from 0 to one below it. A host opens this many places by default, and nothing seats
+   * more. Without it, a match has places for those it opens with.
+   */
+  readonly players?: number
+  /**
+   * Ticks a second. A session, a host and a test then run at it, and a page has to beat at it, with
+   * `clock: Tick.fixed(rate)`. Without it, whoever opens the game decides, and 60 is the default.
+   */
+  readonly rate?: number
+  /**
+   * Raise it when rules or content change. A machine that runs another version is refused when it joins, and told so. 1
+   * by default. Checkpoints and recordings do not hold it.
+   */
+  readonly version?: number
 }
 
 /** The types of the game a class of nodes makes. */
