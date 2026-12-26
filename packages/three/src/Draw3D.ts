@@ -1,6 +1,6 @@
 /**
- * Nodes that draw themselves in space: boxes, meshes, glTF models, lights, fog and a camera. Add them to a node of a page, most
- * often to one that follows a node of a game, and put a {@link surface} on the page that shows them. `Three.layer` draws
+ * Nodes that draw themselves in space: boxes, meshes, glTF models, particles, lights, fog and a camera. Add them to a node
+ * of a page, most often to one that follows a node of a game, and put a {@link surface} on the page that shows them. `Three.layer` draws
  * them.
  *
  * Each of them is one object of Three.js for as long as its node lives, so a rollback of the game does not make it again.
@@ -50,6 +50,8 @@ import * as Context from "effect/Context"
 import type * as T from "three"
 import { Node, type Node3D } from "arcadekit"
 import { Renderer } from "arcadekit/browser"
+import { Quat } from "arcadekit/math"
+import { Particles3D } from "arcadekit/particles"
 import type * as Three from "./Three.js"
 
 /** What draws the nodes of this module. The program provides it, as `Three.layer`. */
@@ -100,6 +102,60 @@ export class Instances extends Node.Service<Instances>()("Instances", {
 /** A glTF model, in the pose that its `clips` give it. */
 export class Model extends Node.Service<Model>()("Model", {
   make: nodes.shape<ModelProps>(({ draw }, key, { model, ...props }) => model ? draw.model(key, model, props) : null)
+}) {}
+
+export interface ParticlesProps extends Omit<Particles3D.Config, "rate"> {
+  /** Mean births per tick. Bind it to let smoke come only while something burns. It is 0 unless this says otherwise. */
+  readonly rate?: Renderer.Bound<number>
+  /** What each of them shows, in place of a plain square. Without a value it is still loading, and none is drawn. */
+  readonly map?: Renderer.Bound<T.Texture | undefined>
+  /** `"add"` makes what is behind them brighter, for sparks and flames. */
+  readonly blend?: Renderer.Bound<"normal" | "add">
+  /** Whether they are drawn. They go on moving either way. */
+  readonly visible?: Renderer.Bound<boolean>
+}
+/**
+ * Sparks, smoke and other small things that face the camera, without a node each. They are born where this node is and
+ * then stay behind in the picture, whatever carries the node. `rate` lets them flow, and `burst` emits many at once. They
+ * take one step on each tick and are drawn on their way between two.
+ *
+ * They end with the node. Give `drain` to `Node.ending`, and the node stays until the last of them is gone.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node3D } from "arcadekit"
+ * import { Draw3D } from "@arcadekit/three"
+ *
+ * class Craft extends Node.Service<Craft>()("Craft", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const place = yield* Node3D.place({ x: 0, y: 1, z: 0 }), speed = yield* Node.state(0.2)
+ *     yield* Node.process(Effect.flatMap(speed.get, speed => place.update(at => ({ ...at, z: at.z - speed }))))
+ *     return { speed: speed.get }
+ *   })
+ * }) {}
+ *
+ * export class CraftView extends Node.Service<CraftView>()("CraftView", {
+ *   make: Effect.fnUntraced(function*(craft: Node.Observed<typeof Craft>) {
+ *     yield* Draw3D.Box.add("Hull", { scale: [1, 0.4, 2], lit: true })
+ *     const flame = yield* Draw3D.Particles.add("Flame", {
+ *       capacity: 400, rate: Effect.map(craft.speed, speed => speed * 20), lifetime: [10, 25], speed: [0.02, 0.06],
+ *       direction: { x: 0, y: 0, z: 1 }, spread: 0.6, size: [0.3, 0], colors: [0xffb23c, 0xff5533], blend: "add"
+ *     })
+ *     yield* Node.ending(flame.drain)
+ *   })
+ * }) {}
+ * ```
+ */
+export class Particles extends Node.Service<Particles>()("Particles", {
+  make: nodes.particles<ParticlesProps>()(
+    Particles3D.make, ({ x, y, z, rotation = Quat.identity }: Node3D.At): Node3D.Pose => ({ x, y, z, rotation }),
+    ({ draw }, key, emitter, props) => {
+      const { map, blend = "normal", visible = true, alpha } = props
+      return "map" in props && map === undefined ? null
+        : draw.billboards(key, visible ? emitter.count : 0, (out, index) => emitter.write(out, index, alpha), { blend, ...(map && { map }) })
+    }
+  )
 }) {}
 
 /** Light from everywhere. */

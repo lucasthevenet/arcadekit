@@ -4,12 +4,15 @@ import * as T from "three"
 import { clone } from "three/addons/utils/SkeletonUtils.js"
 import { type Node as Nodes, Node3D } from "arcadekit"
 import { Renderer, Retained, WebGL } from "arcadekit/browser"
+import type { Particles3D } from "arcadekit/particles"
 import type * as RenderGraph from "./RenderGraph.js"
+import { type BillboardProps, billboards } from "./billboards.js"
 import * as Passes from "./passes.js"
 import { poser, type Clip } from "./clips.js"
 import { Renderer3D } from "./Draw3D.js"
 import type { Model } from "./gltf.js"
 
+export type { BillboardProps } from "./billboards.js"
 export type { Clip } from "./clips.js"
 export { gltf, type Model } from "./gltf.js"
 
@@ -98,6 +101,7 @@ export function lod<A>(distance: number, bands: readonly (readonly [number, A])[
 
 type Material = T.Material | T.Material[]
 type Write = (matrix: T.Matrix4, index: number) => void
+type Face = (out: Particles3D.Billboard, index: number) => void
 export type Node = { readonly key: string } & (
   | { readonly _tag: "Group"; readonly props: Transform; readonly children: readonly Node[] }
   | { readonly _tag: "Camera"; readonly props: Camera }
@@ -107,6 +111,7 @@ export type Node = { readonly key: string } & (
   | { readonly _tag: "Mesh"; readonly props: Transform; readonly geometry: T.BufferGeometry; readonly material: Material }
   | { readonly _tag: "Instances"; readonly props: Transform; readonly geometry: T.BufferGeometry; readonly material: Material
       readonly count: number; readonly write: Write }
+  | { readonly _tag: "Billboards"; readonly props: Transform & BillboardProps; readonly count: number; readonly write: Face }
   | { readonly _tag: "Model"; readonly props: ModelProps; readonly model: Model }
   | { readonly _tag: "Layer"; readonly children: readonly Node[] }
 )
@@ -138,6 +143,8 @@ export interface Draw {
   /** Write one transformation per instance. The scratch matrix is reused and reset to identity. */
   readonly instances: (key: string, geometry: T.BufferGeometry, material: Material,
     count: number, write: Write, props?: Transform) => Node
+  /** Many small squares that face the camera, such as sparks. Write each of them. What that writes to is used again. */
+  readonly billboards: (key: string, count: number, write: Face, props?: Transform & BillboardProps) => Node
 }
 
 const draw: Draw = {
@@ -160,6 +167,10 @@ const draw: Draw = {
   instances(key, geometry, material, count, write, props = {}) {
     if (!Number.isSafeInteger(count) || count < 0) throw new RangeError("Invalid instance count")
     return { _tag: "Instances", key, geometry, material, count, write, props }
+  },
+  billboards(key, count, write, props = {}) {
+    if (!Number.isSafeInteger(count) || count < 0) throw new RangeError("Invalid billboard count")
+    return { _tag: "Billboards", key, count, write, props }
   }
 }
 
@@ -347,6 +358,14 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
         mesh.instanceMatrix.needsUpdate = true
       }
       release = () => mesh.dispose()
+      break
+    }
+    case "Billboards": {
+      const { map, blend } = node.props, faces = billboards(node.props)
+      object = faces.mesh
+      compatible = next => next._tag === "Billboards" && !next.props.map === !map && next.props.blend === blend
+      update = next => { if (next._tag === "Billboards") faces.update(next.props, next.count, next.write) }
+      release = faces.dispose
       break
     }
     case "Model": {

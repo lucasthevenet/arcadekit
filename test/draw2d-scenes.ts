@@ -73,6 +73,8 @@ export function apart(a: Pixels, b: Pixels) {
 export const shown = (type: any, renderer: Layer.Layer<any>) => Effect.scoped(Effect.gen(function*() {
   const element = yield* stage
   const handle = yield* Browser.attach(Draw2D.surface(type, { size }) as any, element) as any
+  // Particles are born with the ticks, and nothing else in these scenes moves.
+  for (let i = 0; i < 6; i++) yield* handle.tick
   const drawn = () => { const { data } = pixels(element); return data.some((n, i) => i % 4 < 3 && n > 0) }
   yield* presentUntil(handle, drawn)
   return pixels(element)
@@ -127,6 +129,21 @@ export const scenes = {
     yield* Hud.add("Hud")
     yield* Ship.add("Ship")
     yield* Eye.add("Eye")
+  }),
+  "particles, plain or with a picture, over each other or as light": Effect.gen(function*() {
+    const still = { lifetime: [12, 12], size: [24, 12], speed: [5, 9], drag: 0.1, spin: [-0.2, 0.2] } as const
+    class Source extends Node.Service<Source>()("Source", {
+      make: Effect.fnUntraced(function*({ at, props }: { readonly at: Node2D.At; readonly props: Partial<Draw2D.ParticlesProps> }) {
+        yield* Node2D.place(at)
+        const source = yield* Draw2D.Particles.add("Source", { ...still, capacity: 40, ...props })
+        yield* source.burst(20)
+      })
+    }) {}
+    yield* Draw2D.Rect.add("Wall", { x: 0, y: 0, width: 200, height: 80, fill: "#406080" })
+    yield* Source.add("Plain", { at: { x: 50, y: 80, angle: 1 }, props: { colors: [0xff4000, 0x20ff60, 0x4060ff], spread: 4, seed: 5 } })
+    yield* Source.add("Pictured", { at: { x: 150, y: 50 }, props: { image: tiles(), colors: [0xffffff, 0xff80ff, 0x808080], opacity: [1, 0.5] } })
+    yield* Source.add("Light", { at: { x: 100, y: 110 }, props: { blend: "add", image: spot(), colors: [0xc08040], opacity: [0.8, 0.2], seed: 9 } })
+    yield* Source.add("Glow", { at: { x: 150, y: 120 }, props: { blend: "add", colors: [0x104080], opacity: [1, 0], seed: 3 } })
   })
 }
 

@@ -50,6 +50,27 @@ class BoxView extends Node.Service<BoxView>()("BoxView", {
     yield* Draw2D.Circle.add("Wrong", { x: 0, y: 0, radius: box.open.get, fill: "red" })
   })
 }) {}
+class Fumes extends Node.Service<Fumes>()("Fumes", {
+  make: Effect.fnUntraced(function*(box: Node.Observed<typeof Box>) {
+    const pool = { capacity: 9, lifetime: [1, 2], speed: [0, 1], size: [1, 0] } as const
+    const rate = Effect.map(box.open.get, open => open ? 2 : 0), picture = Effect.succeed<ImageBitmap | undefined>(undefined)
+    const smoke = yield* Draw2D.Particles.add("Smoke", { ...pool, rate, image: picture, blend: "add", visible: box.open.get })
+    is<Is<typeof smoke.drain, Effect.Effect<void>>>()
+    is<Is<typeof smoke.count, Effect.Effect<number>>>()
+    yield* Node.connect(box.knocked, by => smoke.burst(by, { x: 1, y: 2 }))
+    // @ts-expect-error a place has two numbers
+    void smoke.burst(1, { x: 1 })
+    // @ts-expect-error the pool has the size it is made with
+    yield* Draw2D.Particles.add("Bound", { ...pool, capacity: Effect.succeed(9) })
+    // @ts-expect-error a rate is a number
+    yield* Draw2D.Particles.add("Wrong", { ...pool, rate: box.open.get })
+    // @ts-expect-error there are two ways to blend
+    yield* Draw2D.Particles.add("Mixed", { ...pool, blend: "multiply" })
+    // @ts-expect-error a speed is needed
+    yield* Draw2D.Particles.add("Still", { capacity: 9, lifetime: [1, 2], size: [1, 0] })
+  })
+}) {}
+void Fumes
 /** What a view hands to one below it: a value of the moment, wherever it comes from. */
 class Tag extends Node.Service<Tag>()("Tag", {
   make: ({ size }: { readonly size: Node.Reading<number> }) =>

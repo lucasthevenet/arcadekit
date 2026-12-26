@@ -22,6 +22,13 @@ class Page extends Node.Service<Page>()("Page", {
     Node.between(Effect.succeed("a"))
     // @ts-expect-error a camera is a node of its own
     yield* Three.paint(h => h.camera("eye"))
+    const pool = { capacity: 9, lifetime: [1, 2], speed: [0, 1], size: [1, 0] } as const
+    const flame = yield* Draw3D.Particles.add("Flame", { ...pool, rate: x.get, map: Effect.succeed<T.Texture | undefined>(undefined) })
+    yield* flame.burst(3, { x: 0, y: 1, z: 0 })
+    // @ts-expect-error a place in space has three coordinates
+    void flame.burst(3, { x: 0, y: 1 })
+    // @ts-expect-error so has a direction
+    yield* Draw3D.Particles.add("Flat", { ...pool, direction: 1 })
     yield* Draw3D.Fog.add("Haze", { color: 0xffffff, density: Node.between(x.get) })
     yield* Draw3D.Fog.add("Bank", { color: 0xffffff, near: 1, far: x.get })
     // @ts-expect-error fog has a density, or a distance where it begins and ends
