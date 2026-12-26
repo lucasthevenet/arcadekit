@@ -154,7 +154,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a room is given the props as the page holds them", breaks: "is the name of the game, and its props", file: match,
     edits: [["game ? encodeProps(compiledOf(game), plan.props) : {}",
       "game ? encodeProps(compiledOf(game), plan.props) && plan.props as never : {}"]] },
-  { rule: "a page predicts twelve ticks whatever its room says", breaks: "is how far the page predicts", file: match,
+  { rule: "a page ignores the window that its transport states", breaks: "is refused when it is not the window of the host", file: match,
     edits: [["      ...(given.maxPrediction !== undefined && { maxPrediction: given.maxPrediction })\n", ""]] },
   { rule: "a page sees the whole roster at its own stations", breaks: station, file: match,
     edits: [["const seatsNow = () => (driver?.mine ?? nobody)",
