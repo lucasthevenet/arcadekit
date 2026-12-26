@@ -61,7 +61,7 @@ export interface HtmlView<out R = never> extends Needing<R> {
 export interface Showing<out T> {
   readonly kind: T
 }
-type Shower = Component.Component<string, Given, {}, never, Raised, never, Html.Elements>
+export type Shower = Component.Component<string, Given, {}, never, Raised, never, Html.Elements>
 
 /** What to say about a view beside which one it is. */
 export interface Labelled {
@@ -107,9 +107,9 @@ function mounts() {
   }
 }
 
-type Drawn<Shape> = UiView.Content<Doing<Shape>, any>
+export type Drawn<Shape> = UiView.Content<Doing<Shape>, any>
 /** What an HTML view needs beside nodes: what its mounted elements ask of the program. */
-type HtmlNeeds<A> = A extends Effect.Effect<infer B, any, any> ? UiView.Requirements<B> : UiView.Requirements<A>
+export type HtmlNeeds<A> = A extends Effect.Effect<infer B, any, any> ? UiView.Requirements<B> : UiView.Requirements<A>
 
 /** Build the constructor of HTML views from the component of a host. */
 export function htmlViews(define: Component.Define<Html.Elements>) {

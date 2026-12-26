@@ -122,6 +122,8 @@ export class Hands {
   private keyed: Live | undefined
   /** Whether the focus shows. */
   private shows = true
+  /** The field that a player writes in, which is always to be seen. */
+  private writing: Live | undefined
   /** Whether the control with the focus stays in sight, which is until a player scrolls away from it. */
   private follows = true
   /** What goes on scrolling after a finger let go of it, in units per second. */
@@ -161,7 +163,7 @@ export class Hands {
   now(node: Live, disabled: boolean): Now {
     const hands = [...this.hands.values()].filter(({ over, pan }) => over?.node === node && !pan?.by)
     return {
-      focused: this.shows && this.focused === node,
+      focused: this.focused === node && (this.shows || this.writing === node),
       hovered: hands.some(({ device, on }) => device !== "touch" && (on === undefined || on === node)) && !this.inert(node),
       held: !disabled && (this.keyed === node || hands.some(({ on, first }) => first && on === node)) && !this.inert(node),
       disabled
@@ -268,6 +270,7 @@ export class Hands {
     this.kept.set(scope, { node })
     this.fresh = this.record(node) ? undefined : node
     this.follows = true
+    this.writing = this.record(node)?.acts?.write && node
     this.settle()
   }
   /** The same for one that the browser gave its focus, such as with Tab. */
@@ -277,6 +280,8 @@ export class Hands {
   }
   /** The browser gave its focus to something else. In a menu that has nothing else to do with the keys it stays. */
   leave() {
+    if (this.writing) this.shows = false
+    this.writing = undefined
     if (this.scope) return
     this.kept.delete(this.tree().root)
     this.settle()
@@ -286,7 +291,12 @@ export class Hands {
     this.waiting.push({ node, run })
   }
   /** Use a control, as a click does. */
-  use(node: Live, player = this.player) {
+  use(node: Live) {
+    if (this.record(node)?.acts?.write) this.focus(node)
+    else this.press(node)
+  }
+  /** The same for a field, where it is done with Enter. */
+  press(node: Live, player = this.player) {
     const acts = this.record(node)?.acts
     if (acts) this.later(node, () => acts.press(player))
   }
@@ -294,6 +304,16 @@ export class Hands {
   set(node: Live, value: number) {
     const acts = this.record(node)?.acts
     if (acts?.value) this.later(node, () => acts.value!.set(value))
+  }
+
+  /** Put a text into a field. */
+  write(node: Live, text: string) {
+    const write = this.record(node)?.acts?.write
+    if (write) this.later(node, () => write(text))
+  }
+  /** Whether something is still to be done to a control. */
+  busy(node: Live) {
+    return this.waiting.some(one => one.node === node)
   }
 
   /** Say where a pointer is on a surface, in parts of its size. It is true for one that belongs to a control. */
@@ -326,7 +346,9 @@ export class Hands {
       this.gliding.clear()
       if (!over) return false
       if (first && this.usable(over)) {
-        if (this.scope && inside(over.node, this.scope)) this.focus(over.node)
+        // A finger can be about to scroll, and the focus on a field opens the keyboard of a phone.
+        const waits = device === "touch" && over.acts!.write
+        if (this.scope && inside(over.node, this.scope) && !waits) this.focus(over.node)
         // It is under the pointer, so it does not move away from there.
         this.follows = false
         this.drag(over, x)

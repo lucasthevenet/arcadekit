@@ -31,6 +31,17 @@ const chained = "scrolls what is around it once it is at its end, and sideways w
 const items = "come and go with their items, stand where these do, and keep what they hold"
 const wheels = "a wheel over a list scrolls it, and not the page or the game"
 const finger = "a finger scrolls a list and does not press what it began on, and the list comes to rest"
+const writes = "a player writes in a field, and the game hears nothing of it"
+const decides = "the state decides what is in a field, and the caret stays where it is"
+const composes = "a method that composes letters is not disturbed, and Enter there is its own"
+const leaves = "a menu is left with its keys from a field in it"
+const covered = "what is drawn over a field covers it, and what holds everything back closes it"
+const shownBy = "a field is as large as its camera shows it, as faded as what it is in, and not cut by a list when it lies over it"
+const inList = "a field in a list is cut with it, and a finger that scrolls does not open the keyboard"
+const island = "HTML on a surface is that of the page, and its clicks run in the node that wrote it"
+const stays = "the focus goes through HTML in the order of the page, and stays there until the player leaves"
+const enters = "is told Enter and what accepts, and a press only gives it the focus"
+const keeps = "holds what its state keeps, and no more than it may"
 const outside = "does nothing outside of what captures everything"
 const moves = "starts at the first control of what holds the keys, and moves to the nearest one that way"
 const alone = "is not moved by keys when nothing holds them, and what has it takes them from the game"
@@ -159,7 +170,53 @@ const rules: readonly Sabotage[] = [
   { rule: "rows stay in the order they came", breaks: items, file: "Node.ts",
     edits: [["tree.arrange(holder, (a, b) => place(a) - place(b))", "tree.arrange(holder, (a, b) => 0 * place(a) - 0 * place(b))"]] },
   { rule: "a row stays when its item is gone", breaks: items, file: "Node.ts", edits: [["if (live) tree.free(live)", "if (live && !tree) return Effect.void"]] },
+  // What a player writes in
+  { rule: "a field shows what it is for beside what is written in it", breaks: "shows what it is for until something is written in it", file: ui,
+    edits: [["current === \"\" && placeholder ?", "current !== undefined && placeholder ?"]] },
+  { rule: "a press sends a field", breaks: enters, file: hands,
+    edits: [["if (this.record(node)?.acts?.write) this.focus(node)\n    else this.press(node)", "this.press(node)"]] },
+  { rule: "a field takes more letters than it may", breaks: keeps, file: ui, edits: [["to.slice(0, maxLength)", "to.slice(0)"]] },
+  { rule: "a field does not show that it has the focus", breaks: "shows what it is for until something is written in it", file: hands,
+    edits: [["(this.shows || this.writing === node)", "this.shows"]] },
   // On a page
+  { rule: "the game hears what is written", breaks: writes, file: devices, page: true,
+    edits: [["(writes ? !out : !own && typing(event.target))", "(writes ? !out && !own : !own && typing(event.target))"]] },
+  { rule: "a fast display takes back what was written", breaks: writes, file: elements, page: true,
+    edits: [["composing === element || hands.busy(node)", "composing === element || node.freed"]] },
+  { rule: "Enter does not send a field", breaks: writes, file: elements, page: true,
+    edits: [["    hands.press(nodeAt(event.target)!)\n", ""]] },
+  { rule: "a field keeps what its state does not", breaks: decides, file: elements, page: true,
+    edits: [["    element.value = text\n", "    if (writing) return\n    element.value = text\n"]] },
+  { rule: "the caret jumps to the end", breaks: decides, file: elements, page: true,
+    edits: [["if (writing) element.setSelectionRange(selectionStart, selectionEnd)", "if (writing) element.setSelectionRange(text.length, selectionStart + text.length * Number(selectionEnd))"]] },
+  { rule: "the state writes into what is being composed", breaks: composes, file: elements, page: true,
+    edits: [["{ composing = target }", "{ composing = target && null }"]] },
+  { rule: "Enter that ends a composition sends the field", breaks: composes, file: elements, page: true,
+    edits: [["event.key !== \"Enter\" || event.isComposing", "event.key !== \"Enter\""]] },
+  { rule: "a menu cannot be left from a field", breaks: leaves, file: devices, page: true,
+    edits: [["new Set([\"ArrowUp\", \"ArrowDown\", \"Escape\"])", "new Set()"]] },
+  { rule: "a click goes through what covers a field", breaks: covered, file: elements, page: true,
+    edits: [["  if (holes.length === 0) return \"\"\n", "  if (holes.length < 99) return \"\"\n"]] },
+  { rule: "a field is as large as without its camera", breaks: shownBy, file: elements, page: true,
+    edits: [["transform:scale(${zoom})", "transform:scale(1)"]] },
+  { rule: "a field is not faded with what it is in", breaks: shownBy, file: layout, page: true,
+    edits: [["about.field || about.island ? opacityOf(node, root, ask) : 1", "about.field && !root ? opacityOf(node, root, ask) : 1"]] },
+  { rule: "a list cuts what lies over it", breaks: shownBy, file: layout, page: true,
+    edits: [["const within = picture === outer ? holder : undefined", "const within = holder"]] },
+  { rule: "the browser draws a surface in other units", breaks: writes, file: "internal/canvas.ts", page: true,
+    edits: [["`scale(${across}, ${down})`", "`scale(${across === down ? 1 : across}, 1)`"]] },
+  { rule: "a finger that scrolls opens the keyboard", breaks: inList, file: hands, page: true,
+    edits: [["inside(over.node, this.scope) && !waits)", "inside(over.node, this.scope) && waits !== null)"]] },
+  { rule: "HTML shows what was there when it was made", breaks: island, file: "internal/page/surface.ts", page: true,
+    edits: [["              root?.setProps(given())\n", "              if (!root) return\n"]] },
+  { rule: "a wheel over HTML does not scroll it", breaks: island, file: devices, page: true,
+    edits: [["if (island && scrollsIn(target as Element, island, deltaX, deltaY)) return", "if (island && scrollsIn(target as Element, island, 0 * deltaX, 0 * deltaY)) return"]] },
+  { rule: "the controls take the focus back from HTML", breaks: stays, file: elements, page: true,
+    edits: [["    if (!moved && islandOf(now)) return\n", ""]] },
+  { rule: "a control uses Enter that is meant for HTML", breaks: stays, file: elements, page: true,
+    edits: [["  return isIsland(found) ? null : found", "  return found"]] },
+  { rule: "HTML stays when its control is gone", breaks: "HTML goes with its control", file: elements, page: true,
+    edits: [["        element.remove()\n", "        if (!island) element.remove()\n"]] },
   { rule: "the game hears a wheel over a list", breaks: wheels, file: devices, page: true,
     edits: [["return event.preventDefault()", "event.preventDefault()"]] },
   { rule: "the page scrolls with a list", breaks: wheels, file: devices, page: true,
@@ -171,7 +228,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a list never comes to rest", breaks: finger, file: hands, page: true,
     edits: [["Math.exp(-3 * dt)", "Math.exp(0 * dt)"]] },
   { rule: "the browser scrolls what stands for a list", breaks: "Tab brings a control into sight", file: elements, page: true,
-    edits: [["position:absolute;overflow:clip;", "position:absolute;overflow:hidden;"]] },
+    edits: [["pointer-events:none;overflow:clip;", "pointer-events:none;overflow:hidden;"]] },
   { rule: "a screen reader finds what is cut off under a finger", breaks: "Tab brings a control into sight", file: elements, page: true,
     edits: [["const cut = one.scrolled && one.seen", "const cut = one.scrolled && one.seen && size[0] < 0 && one.seen"]] },
   { rule: "a press that ends beside a button uses it", breaks: mouse, file: hands, page: true,
@@ -183,11 +240,11 @@ const rules: readonly Sabotage[] = [
   { rule: "a finger on a button is one on the game", breaks: "a finger on a button does not fire", file: devices, page: true,
     edits: [["if (sample.device === \"touch\") return\n", "if (sample.device === \"touch\") return each(reader => reader.pointer(sample))\n"]] },
   { rule: "an element takes the pointer from the canvas", breaks: listed, file: elements, page: true,
-    edits: [["all:initial;pointer-events:none;", "all:initial;"]] },
+    edits: [["${base};pointer-events:none;", "${base};"]] },
   { rule: "an element is somewhere else than its control", breaks: listed, file: elements, page: true,
     edits: [["width:${percent(rect.width, size[0])}", "width:${percent(rect.width, size[1])}"]] },
   { rule: "the browser uses a button as well as the player", breaks: "a button without the keys of the page is used by those of the browser", file: devices, page: true,
-    edits: [["if (keyed && presses(own, event.key)) event.preventDefault()", "if (keyed && down && !own) event.preventDefault()"]] },
+    edits: [["if (keyed && !writes && presses(own, event.key)) event.preventDefault()", "if (keyed && !writes && down && !own) event.preventDefault()"]] },
   { rule: "a control keeps its keys when the browser is somewhere else", breaks: tabbed, file: elements, page: true,
     edits: [["if (!elementOf(relatedTarget)) hands.leave()", "if (elementOf(relatedTarget)) hands.leave()"]] },
   { rule: "a control does not hear a screen reader", breaks: "a slider is moved by a drag", file: elements, page: true,
@@ -207,5 +264,6 @@ const rules: readonly Sabotage[] = [
 ]
 
 sabotage({
-  name: "ui", rules, suites: ["test/ui-layout.test.ts", "test/ui-input.test.ts", "test/ui-scroll.test.ts"], pages: ["test/browser/ui-input.test.ts"]
+  name: "ui", rules, suites: ["test/ui-layout.test.ts", "test/ui-input.test.ts", "test/ui-scroll.test.ts", "test/ui-field.test.ts"],
+  pages: ["test/browser/ui-input.test.ts", "test/browser/ui-field.test.ts"]
 })

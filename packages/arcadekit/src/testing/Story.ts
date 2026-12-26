@@ -17,7 +17,7 @@ import { program } from "../internal/kernel/program.js"
 import type { Fact, Input, Note, State } from "../internal/kernel/records.js"
 import { type Options as StationOptions, stations } from "../internal/kernel/station.js"
 import { inside } from "../internal/node/routing.js"
-import type { Kind } from "../internal/node/tree.js"
+import type { Kind, Live } from "../internal/node/tree.js"
 import { type Options as PageOptions, page as open } from "../internal/page/page.js"
 import type { Painting, Timing } from "../internal/page/painting.js"
 import type { Surfaced } from "../internal/page/surface.js"
@@ -42,6 +42,13 @@ export interface Found<out E = never, out R = never> extends UI.Settled {
    * on top there, because a player could not do it either.
    */
   readonly tap: Effect.Effect<void, TickFailed | E, Scope.Scope | R>
+  /**
+   * Write this into a field, in place of what is in it, and run the tick that hears it. It taps the field first, as a player
+   * does. It dies for anything else.
+   */
+  readonly type: (text: string) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
+  /** Press Enter in a field, and run the tick that hears it. */
+  readonly enter: Effect.Effect<void, TickFailed | E, Scope.Scope | R>
   /** Turn a wheel over its middle by this many units of the surface, down for `y` above 0. */
   readonly wheel: (by: { readonly x?: number; readonly y?: number }) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
 }
@@ -419,7 +426,7 @@ export function run<const V extends Browser.Root<unknown>, E = never, PR = never
         }
         const called = ({ role, name }: Pick<UI.Settled, "role" | "name">) => `${role} ${JSON.stringify(name)}`
         /** Do something as a pointer does, which is on the picture of the surface. */
-        const at = (id: number, within: boolean, doing: (picture: object, middle: { readonly x: number; readonly y: number }) => void) => Effect.suspend(() => {
+        const at = (id: number, within: boolean, doing: (picture: object, middle: { readonly x: number; readonly y: number }, node: Live) => void) => Effect.suspend(() => {
           const found = now().find(({ one }) => one.node.id === id)
           if (!found) throw new Error("It is not shown any more")
           const { live, one } = found
@@ -428,7 +435,7 @@ export function run<const V extends Browser.Root<unknown>, E = never, PR = never
           const over = page.hands.at(live, middle.x, middle.y)
           // A wheel is for what scrolls, whichever of its controls is under it.
           if (!over || !(within ? inside(over.node, one.node) : over.node === one.node)) throw new Error(`A press on ${called(one)} ${over ? `lands on ${called(over)}` : "goes through it"}`)
-          doing(live, middle)
+          doing(live, middle, one.node)
           return step
         })
         return {
@@ -440,11 +447,19 @@ export function run<const V extends Browser.Root<unknown>, E = never, PR = never
           find: (role, name) => Effect.sync(() => {
             const all = now().map(({ one }) => settledOf(one))
             const [found, ...more] = all.filter(one => one.role === role && one.name === name)
+            const tapped = (then: (node: Live) => void) => found && at(found.node.node, false, (picture, middle, node) => {
+              for (const type of ["down", "up"] as const) page.hands.move(picture, { id: -1, type, device: "touch", buttons: 0, ...middle })
+              then(node)
+            })
+            const written = (then: (node: Live) => void) => Effect.suspend(() => {
+              if (role !== "textbox") throw new Error(`Nobody can write in ${called({ role, name })}`)
+              return tapped(then)!
+            })
             if (found && more.length === 0) return {
               ...found,
-              tap: at(found.node.node, false, (picture, middle) => {
-                for (const type of ["down", "up"] as const) page.hands.move(picture, { id: -1, type, device: "touch", buttons: 0, ...middle })
-              }),
+              tap: tapped(() => {})!,
+              type: text => written(node => page.hands.write(node, text)),
+              enter: written(node => page.hands.press(node)),
               wheel: ({ x = 0, y = 0 }) => at(found.node.node, true, (picture, middle) => void page.hands.turn(picture, middle, { x, y }))
             }
             const named = all.filter(one => one.name).map(called).join(", ") || "nothing with a name"

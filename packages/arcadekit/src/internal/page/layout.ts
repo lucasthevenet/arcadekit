@@ -7,6 +7,7 @@ import * as Node2D from "../../Node2D.js"
 import type { Control, Live, Run, Seen } from "../node/tree.js"
 import { followedBy, followedOf } from "./follow.js"
 import { refresh } from "./letters.js"
+import type { HtmlView } from "./screen.js"
 import { layerOf, outside, stand, type Standing } from "./standing.js"
 
 export type Axis = "x" | "y"
@@ -47,11 +48,32 @@ export interface Asked {
   readonly content: (axis: Axis, width: number) => Need
 }
 
+/** What the element of a field needs to know. The browser draws what is typed, and has the caret and the selection. */
+export interface Field {
+  readonly type: "text" | "password" | "email" | "search"
+  readonly placeholder: string
+  readonly maxLength: number | undefined
+  readonly autocomplete: string | undefined
+  readonly padding: Both<Sides>
+  readonly text: Lettered
+}
+/** What the page shows in place of a drawing. */
+export interface Island {
+  readonly view: HtmlView<unknown>
+  /** The node that wrote it, which is the one that it reads and that hears it. */
+  readonly of: Live
+  readonly text: Lettered
+}
+interface Lettered {
+  readonly font: string
+  readonly color: string
+}
+
 /** What a control is, for whoever does not see it. */
 export interface About {
-  readonly role: "group" | "image" | "none" | "text" | "heading" | "progressbar" | "button" | "slider"
+  readonly role: "group" | "image" | "none" | "text" | "heading" | "progressbar" | "button" | "slider" | "textbox" | "html"
   readonly name: string
-  readonly value?: number
+  readonly value?: number | string
   readonly disabled?: boolean
   /** Whether it keeps a pointer from what is behind it. One that can be used always does. */
   readonly solid?: boolean
@@ -60,6 +82,8 @@ export interface About {
   /** Whether a change of it is read out. */
   readonly live?: boolean
   readonly range?: { readonly min: number; readonly max: number; readonly step?: number | undefined }
+  readonly field?: Field
+  readonly island?: Island
 }
 
 /** What a player can do with a control. It runs in the node of the control. */
@@ -71,6 +95,8 @@ export interface Acts {
     readonly at: (part: number) => Run
     readonly step: (by: 1 | -1) => Run
   }
+  /** Put this text into it. What can be written in gets the focus from a pointer, and is not pressed by one. */
+  readonly write?: (text: string) => Run
 }
 
 export interface Laid extends Control<Node2D.Pose> {
@@ -90,7 +116,7 @@ export interface Dimensions {
 export interface Settled extends About {
   readonly node: Live
   readonly acts: Acts | undefined
-  /** The control around it, and its place in the order of the tree. */
+  /** The control around it in the same picture, and its place in the order of the tree. */
   readonly within: Live | undefined
   readonly order: number
   /** In units of the surface. */
@@ -100,6 +126,10 @@ export interface Settled extends About {
   /** The nearest control around it that scrolls, and how far this one is scrolled if it does so itself. */
   readonly scroller: Live | undefined
   readonly scrolled: Scrolled | undefined
+  /** How large the camera of its picture shows it. */
+  readonly zoom: number
+  /** How much of it is seen through, for what the browser draws. */
+  readonly opacity: number
 }
 export interface Rect extends Dimensions {
   readonly x: number
@@ -229,6 +259,17 @@ function wayTo(node: Live, end: Live | undefined, root: Live, ask: Ask): "cell" 
   return carried ? "point" : "cell"
 }
 
+/** What the nodes from the surface down to this one say about its opacity. */
+function opacityOf(node: Live, root: Live, ask: Ask): number {
+  let all = 1
+  for (let at: Live | undefined = node; at; at = at === root ? undefined : at.parent) {
+    for (const drawing of at.drawings) {
+      if (drawing._tag === "Item" && drawing.by.renderer.stage.space === space) all *= ask<number | undefined>(at, drawing.opacity) ?? 0
+    }
+  }
+  return all
+}
+
 /** How much stays free between a control that is brought into sight and the edge that cut it. */
 const clear = 8
 
@@ -309,7 +350,7 @@ export function settled(root: Live, { alpha, size: [width, height] }: Seen, ask:
   }
   const pictures: Picture[] = [{ found: [] }]
   let order = 0
-  const visit = (node: Live, above: Standing<Node2D.Pose>, outer: Picture, within: Live | undefined, around: Live | undefined) => {
+  const visit = (node: Live, above: Standing<Node2D.Pose>, outer: Picture, holder: Live | undefined, around: Live | undefined) => {
     const control = node.control as Laid | undefined
     if (node.freed || control && control.at === undefined) return
     const own = stand(space, node, above, alpha, node === root)
@@ -320,6 +361,7 @@ export function settled(root: Live, { alpha, size: [width, height] }: Seen, ask:
       if (drawing._tag !== "Camera" || drawing.by.renderer.stage.space !== space) continue
       picture.camera ??= { pose: own.here, zoom: ask<{ readonly zoom?: number }>(node, drawing.look).zoom ?? 1 }
     }
+    const within = picture === outer ? holder : undefined
     if (control) picture.found.push({ node, control, here: own.here, within, scroller, order: order++ })
     for (const child of node.children) visit(child, own, picture, control ? node : within, control?.scrolled ? node : scroller)
   }
@@ -341,6 +383,7 @@ export function settled(root: Live, { alpha, size: [width, height] }: Seen, ask:
     const seen = left && left.width > 0 && left.height > 0 ? left : undefined
     if (control.scrolled) sights.set(node, seen)
     control.away = left === undefined
-    return { node, within, scroller, order, acts: control.acts, scrolled: control.scrolled, ...control.about(), rect, seen }
+    const about = control.about(), opacity = about.field || about.island ? opacityOf(node, root, ask) : 1
+    return { node, within, scroller, order, acts: control.acts, scrolled: control.scrolled, zoom: camera?.zoom ?? 1, opacity, ...about, rect, seen }
   }))
 }

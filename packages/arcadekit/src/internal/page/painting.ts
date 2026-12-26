@@ -70,6 +70,8 @@ export interface Surface {
 export class Painting extends Context.Service<Painting, {
   readonly add: (surface: Surface) => Effect.Effect<void, never, Scope.Scope>
   readonly fail: (error: Failure) => void
+  /** Do what a view in a surface asked for. */
+  readonly raise: (raised: Raised) => void
   /** Closes after every surface of this host. A renderer keeps what its surfaces share in it. */
   readonly host: Scope.Scope
   /** Follow a surface that fills the element around it, for as long as the scope lives. */
@@ -82,13 +84,13 @@ export class Painting extends Context.Service<Painting, {
  * Open a registry for one host. `draw` paints every mounted surface in mount order. `resized` hears that one that
  * fills its element has another size, before it is drawn at that size.
  */
-export function painting(resized: () => void, host: Scope.Scope) {
+export function painting(resized: () => void, host: Scope.Scope, raise: (raised: Raised) => void) {
   const surfaces = new Set<Surface>()
   let failure: Failure | undefined
   let newest: Parameters<Surface["draw"]> | undefined
   const service = Painting.of({
     fail: error => { failure ??= error },
-    host,
+    host, raise,
     fill: element =>
       Effect.acquireRelease(
         Effect.sync(() => {
