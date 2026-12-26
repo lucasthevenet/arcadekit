@@ -4,8 +4,8 @@ import { Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
-import { CouriersLogic, Orders } from "./fixtures/couriers/couriers.ts"
-import { Pad, RinkLogic, RinkView } from "./fixtures/rink/rink.ts"
+import { CouriersGame, Orders } from "./fixtures/couriers/couriers.ts"
+import { Pad, RinkGame, RinkView } from "./fixtures/rink/rink.ts"
 import { services } from "./surfaces.ts"
 
 /** The page's animation frames, turned by hand. The overlay still receives real DOM input and interval callbacks. */
@@ -45,22 +45,20 @@ export async function rink() {
   const element = document.body.appendChild(document.createElement("div"))
   const inside = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.runPromise(Scope.provide(effect, scope))
   const game = await inside(
-    Browser.attach(Browser.game(RinkView), element, { actions: [Pad], record: true }).pipe(Effect.provide(services)))
+    Browser.attach(RinkView, element, { actions: [Pad], record: true }).pipe(Effect.provide(services)))
+  const match = () => [...game.page.sessions.values()][0]!.running!
   const tool = await inside(Inspector.mount(game, { maxTicks: 6 }))
   await inside(Effect.forkScoped(Browser.drive(game, element)))
   await clock.settle()
   let replacement: Inspector.Handle
   return {
     ...clock, ...controls(scope, tool),
-    state: () => {
-      const { state } = [...game.shell.sessions.values()][0]!
-      return [game.shell.state.tick, (state.nodes[0]!.model as { readonly x: number }).x]
-    },
+    state: () => [game.page.tick, match().state.game.read(rink => (rink as { readonly x: Effect.Effect<number> }).x)],
     pixel: (x: number) => element.querySelector("canvas")!.getContext("2d")!.getImageData(x, 90, 1, 1).data[3],
     /** Whether the recording the panel handed out reaches the commit the game is at. */
     verify: () => inside(Effect.gen(function*() {
-      const end = yield* Replay.verify(RinkLogic, yield* tool.recording)
-      return end.checkpoint === [...game.shell.sessions.values()][0]!.checkpoint()
+      const end = yield* Replay.verify(RinkGame, yield* tool.recording)
+      return end.checkpoint === match().checkpoint()
     })),
     remount: async () => { replacement = await inside(Inspector.mount(game)) },
     replacement: () => Effect.runPromise(replacement.profile)
@@ -69,7 +67,7 @@ export async function rink() {
 
 export async function couriers() {
   const scope = Scope.makeUnsafe()
-  const session = await Effect.runPromise(Session.run(Session.local(CouriersLogic, { props: { distance: 12 } })))
+  const session = await Effect.runPromise(Session.run(Session.local(CouriersGame, { props: { distance: 12 } })))
   const tool = await Effect.runPromise(
     Scope.provide(Inspector.mount(session, { open: true, tab: "world", maxTicks: 3 }), scope))
   const step = Effect.asVoid(session.tick())
@@ -84,7 +82,7 @@ export async function couriers() {
 /** What a tool refuses, and what a stopped one answers. */
 export function refusals() {
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const session = yield* Session.run(Session.local(CouriersLogic, { props: { distance: 12 } }))
+    const session = yield* Session.run(Session.local(CouriersGame, { props: { distance: 12 } }))
     const window_ = yield* Effect.flip(Inspector.mount(session, { maxTicks: 0 }))
     const inspector = yield* Inspector.mount(session, { maxTicks: 1 })
     const second = yield* Effect.flip(Inspector.mount(session))

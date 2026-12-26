@@ -33,9 +33,9 @@ section{background:linear-gradient(125deg,#2d2340,#221c33);border:1px solid #534
   box-shadow:inset 0 1px #ffe4f50c,0 10px 22px #06011726;border-radius:20px;overflow:hidden}
 h2{font-size:27px;letter-spacing:-.02em}
 .heading>span{font-size:14px;color:var(--muted);font-variant-numeric:tabular-nums}
-#scene{position:relative;border-bottom:1px solid #a86b55;--liquid:#ff4e8d;--glow:#ffd3ac}
-#scene[data-recipe=Dew]{--liquid:#24c8db;--glow:#acfff1}
-#scene[data-recipe=Dusk]{--liquid:#af61fb;--glow:#f6c0ff}
+#stage{position:relative;border-bottom:1px solid #a86b55;--liquid:#ff4e8d;--glow:#ffd3ac}
+#stage[data-recipe=Dew]{--liquid:#24c8db;--glow:#acfff1}
+#stage[data-recipe=Dusk]{--liquid:#af61fb;--glow:#f6c0ff}
 .workshop{display:block;width:100%}
 .bubble{animation:bubble 2.7s ease-out infinite}
 .glints{animation:glint 2.8s ease-in-out infinite}

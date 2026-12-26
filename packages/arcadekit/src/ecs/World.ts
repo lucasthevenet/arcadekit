@@ -1,8 +1,10 @@
 import type * as Context from "effect/Context"
+import type * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
 import * as Option from "effect/Option"
 import { freeze } from "../internal/data.js"
 import { PhysicsDebug, type Geometry, type Needs, type Plan, type Transaction } from "../internal/world.js"
+import type { Current, Making } from "../internal/node/tree.js"
 import type { Commands } from "./Commands.js"
 import type * as Component from "./Component.js"
 import type * as Entity from "./Entity.js"
@@ -11,6 +13,7 @@ import type * as Relation from "./Relation.js"
 import type * as Resource from "./Resource.js"
 import type * as System from "./System.js"
 import { checkpoints } from "./internal/checkpoint.js"
+import { type Held, hold } from "./internal/node.js"
 import { count, ranges, snapshots, synchronous } from "./internal/rows.js"
 import { schedule } from "./internal/schedule.js"
 import { Draft, type Store, alive, codec, empty, read, related, table } from "./internal/storage.js"
@@ -71,6 +74,8 @@ function view<C extends Component.Any, R extends Resource.Any, L extends Relatio
   })
 }
 
+export type { Held } from "./internal/node.js"
+
 /** Compile the schedule once. Each initial state gets its own entity and resource storage. */
 export function define<const C extends Component.Any, const R extends Resource.Any = never, const L extends Relation.Any = never>(options: {
   readonly version?: number
@@ -118,9 +123,9 @@ export function define<const C extends Component.Any, const R extends Resource.A
 
     return {
       reader, writer,
-      execute(frame, handlers, step) {
+      execute(frame) {
         guard()
-        scheduler.execute(draft, frame, handlers, step)
+        scheduler.execute(draft, frame)
       },
       finish() {
         guard()
@@ -147,7 +152,7 @@ export function define<const C extends Component.Any, const R extends Resource.A
     initial: build => edit(undefined, build),
     commands: edit,
     "~arcadekit/World": Object.freeze({
-      produces: scheduler.produces, scene: scheduler.scene, begin,
+      sends: scheduler.sends, actions: scheduler.actions, begin,
       encode: (state: unknown) => checkpoint.encode(lookup(state)),
       decode: (raw: unknown, services: Context.Context<never>) => publish(checkpoint.decode(raw, services)),
       metrics(view) {
@@ -197,6 +202,39 @@ export function define<const C extends Component.Any, const R extends Resource.A
   }
   return Object.freeze(world)
 }
+
+/**
+ * Add an ECS world as a child of this node, for a crowd of things that are alike: particles, snowballs, a swarm. Its
+ * systems run once per tick, in their phases, when the walk over the tree comes by. The world is part of the game, so a
+ * checkpoint holds it and a rollback puts it back.
+ *
+ * Nothing else in a game needs one. Use nodes for things that each have a name and a behavior of their own.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
+ *
+ * const Position = Component.struct("Position", { y: Field.f32() })
+ * const Flake = Prefab.make("Flake", { position: Position })
+ * const flakes = Query.make({ write: { position: Position } })
+ * const Fall = System.define("Fall", { phase: Phase.motion, query: flakes })
+ *   .make(({ rows, dt }) => { rows.forEach(({ position }) => { position.y += dt }) })
+ * const Snow = World.define({ components: [Position], systems: [Fall] })
+ *
+ * export class Sky extends Node.Service<Sky>()("Sky", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const snow = yield* World.add("Snow", Snow)
+ *     yield* Node.every("1 second", snow.change(world => { world.spawn(Flake, { position: { y: 0 } }) }))
+ *     return { flakes: Effect.map(snow.view, world => world.size) }
+ *   })
+ * }) {}
+ * ```
+ */
+export const add: <V, W>(
+  name: string, world: Plan<V, W>, setup?: (world: W) => undefined
+) => Effect.Effect<Held<V, W>, never, Making | Current | Needs<V>> = hold
 
 /** Each reader supplies its own prior snapshot. A recycled index counts as removal and addition. */
 export function diff<C extends Component.Any, R extends Resource.Any, L extends Relation.Any, Q extends Query.Any<C>>(

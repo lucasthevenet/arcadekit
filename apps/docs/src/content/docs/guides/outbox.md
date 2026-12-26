@@ -3,7 +3,7 @@ title: "Durable results and delivery"
 topics: [outbox]
 ---
 
-Use an outbox when a confirmed result must survive a crash or a temporary network failure. In the [race simulation](/guides/testing/), `RaceLogic` emits `Finished` with the run ID and elapsed ticks. Store the time and queue the outgoing message in the same transaction.
+Use an outbox when a confirmed result must survive a crash or a temporary network failure. The [race](/guides/testing/) announces `Finished` with the run ID and elapsed ticks. Store the time and queue the outgoing message in the same transaction.
 
 ```ts
 import { Effect, Schema } from "effect"
@@ -16,15 +16,15 @@ const start = Effect.gen(function*() {
     name: "cup", version: 1, result: Schema.Int,
     message: Schema.Struct({ run: Schema.String, ticks: Schema.Int })
   })
-  const award = Policy.onConfirmed(Race, Finished).make(({ message: { runId, ticks } }) =>
+  const award = Policy.onConfirmed(RaceGame, Finished, ({ message: { runId, ticks } }) =>
     Effect.as(box.commit({ key: runId, result: ticks, message: { run: runId, ticks } }), [])
   )
-  const session = yield* Session.run(Session.local(RaceLogic, { props: { runId: "cup/42" } }), { policies: [award] })
+  const session = yield* Session.run(Session.local(RaceGame, { props: { runId: "cup/42" } }), { policies: [award] })
   return { session, box }
 })
 ```
 
-`Finished` carries everything the policy needs, because a policy sees the message and not the scene. In a tree, pass the policies to `Browser.run`. Keep the store and the session in one Effect scope. On an authority server use `SQLite.make(db)` with a caller-owned synchronous SQLite connection, for example Node's `DatabaseSync`. `Outbox.memory()` is for isolated tests. Storage backends commit the business result and pending message together under the queue name and a stable business key. Repeating identical data returns `"duplicate"`. Reuse with different data fails with `reason: "conflict"`. Use a dedicated database for IndexedDB.
+`Finished` carries everything the policy needs, because a policy sees the message and not the game. On a page, pass the policies to `Browser.run`. Keep the store and the session in one Effect scope. On an authority server use `SQLite.make(db)` with a caller-owned synchronous SQLite connection, for example Node's `DatabaseSync`. `Outbox.memory()` is for isolated tests. Storage backends commit the business result and pending message together under the queue name and a stable business key. Repeating identical data returns `"duplicate"`. Reuse with different data fails with `reason: "conflict"`. Use a dedicated database for IndexedDB.
 
 **Durability starts at storage commit.** A policy runs beside the ticks, after the message is confirmed. Simulation confirmation alone cannot establish that the result reached disk. Before acknowledging an award, wait for `box.awaitStored(key)` with a timeout and watch for a failed tick. A policy that fails, such as one whose commit conflicts, fails the next tick of its session. A crash before this point requires resubmitting or rederiving the authoritative result. Calling `box.commit(entry)` directly also waits for the transaction. Retain delivered rows for the entire deduplication window.
 

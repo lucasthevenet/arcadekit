@@ -3,7 +3,7 @@ title: "Abilities"
 topics: [abilities]
 ---
 
-Define a set of abilities once. Give each actor its own state in the scene model or an ECS value component. Process cast and cancel requests first, then call `step` once per actor per simulation tick. A pulse tells the scene when to apply a gameplay effect.
+Define a set of abilities once. Each actor is a node with a state of its own. Process cast and cancel requests first, then call `step` once per actor per tick. A pulse says when to apply a gameplay effect.
 
 ```ts
 import { Result, Schema } from "effect"
@@ -38,9 +38,42 @@ for (let tick = 1; tick <= 7; tick++) {
 
 The cast starts on tick 1. Its two-tick windup puts the first pulse on tick 3. The channel emits twice more, then recovery blocks casts on ticks 8 and 9. With zero windup, the first pulse fires in the starting tick. Cooldowns and recharge run throughout casting and recovery. A 30-tick cooldown started on tick 1 expires before decisions on tick 31.
 
+## Give it to a node
+
+A button or a choice reaches a node before its `Node.process` runs. So a cast that a player asks for starts in the same tick.
+
+```ts
+import { Effect } from "effect"
+import { Input, Node, type Player } from "arcadekit"
+
+const Controls = Input.actions("Controls", {
+  Cast: Input.choice({ request: Flight.request }),
+  Cancel: Input.button([Input.key("Escape")])
+})
+
+class Pilot extends Node.Service<Pilot>()("Pilot", {
+  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+    const flight = yield* Node.state(Flight.initial(), { schema: Flight.schema })
+    const pulsed = yield* Node.signal<typeof Flight.pulse.Type>()
+    yield* Node.connect(Node.pressed(Controls.Cast, player), ({ request }) =>
+      flight.update(now => Result.getOrElse(Flight.cast(now, request), () => now)))
+    yield* Node.connect(Node.pressed(Controls.Cancel, player), () =>
+      flight.update(now => Result.getOrElse(Flight.cancel(now), () => now)))
+    yield* Node.process(Effect.gen(function*() {
+      const { state, pulse } = Flight.step(yield* flight.get)
+      yield* flight.set(state)
+      if (pulse) yield* pulsed.emit(pulse)
+    }))
+    return { pulsed, energy: Effect.map(flight.get, now => now.resources.energy) }
+  })
+}) {}
+```
+
+The node above connects to `pulsed` and decides what a pulse does to the rest of the game.
+
 ## Decide and apply a cast
 
-A cast is something a player does, so use `Flight.request` as a field of an [`Input.choice`](/guides/input/#put-a-button-on-the-page). The ability tag determines the target type. Here `Land` takes a numeric pad in memory and encodes it as a string. `Boost` takes no target. Check range, ownership and other world rules in the scene. Each pulse carries the original request, a zero-based index and the total pulse count. Recheck the target when the pulse arrives if it can move or disappear.
+A cast is something a player does, so use `Flight.request` as a field of an [`Input.choice`](/guides/input/#put-a-button-on-the-page). The ability tag determines the target type. Here `Land` takes a numeric pad in memory and encodes it as a string. `Boost` takes no target. Check range, ownership and other rules of the game in the node before you cast. Each pulse carries the original request, a zero-based index and the total pulse count. Recheck the target when the pulse arrives if it can move or disappear.
 
 | Operation | Behavior |
 | --- | --- |
@@ -53,6 +86,6 @@ A cast is something a player does, so use `Flight.request` as a field of an [`In
 
 Each actor state allows one active cast. Set `interruptible: false` to prevent cancellation. Omit `charges` for unlimited uses, or supply only `max` for charges restored by grants. Timed charges recover one at a time. Using another charge preserves progress toward the next one. Durations and amounts use safe integers.
 
-Handle refusals with `Result.isFailure`. `Flight.failure` and `Flight.pulse` are fields for the messages a scene emits. Store `Flight.schema` in a model, component or save profile. The state includes the target, elapsed ticks, resource balances and timers. Keep external effects such as audio on confirmed ticks so rollback can safely repeat a pulse. When a player can cancel and retry a channel, track which pulses have already earned a reward.
+Handle refusals with `Result.isFailure`. `Flight.failure` and `Flight.pulse` are fields for the messages a game announces. Use `Flight.schema` for the state of a node, a component or a save profile. The state includes the target, elapsed ticks, resource balances and timers. Keep external effects such as audio on confirmed ticks so rollback can safely repeat a pulse. When a player can cancel and retry a channel, track which pulses have already earned a reward.
 
 Run `pnpm run test:abilities` to check channel cancellation in Chromium and verify a Node replay with two mid-cast seeks. `pnpm run bench:abilities` steps 512 actors for 300 ticks and checks the final state and pulse count after restoring a checkpoint. Timings exclude rendering and serialization.

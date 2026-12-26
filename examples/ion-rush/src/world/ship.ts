@@ -328,7 +328,7 @@ function plumes(player: boolean) {
   return jets.geometry()
 }
 
-export function createShip(accent: number, player: boolean) {
+export function ship(accent: number, player: boolean) {
   const body = new Panels("paint", player)
   const lights = new Panels("light", player)
   fuselage(body, accent)
@@ -363,19 +363,8 @@ export function createShip(accent: number, player: boolean) {
   plasma.forceSinglePass = true
 
   return {
-    draw(h: Three.Draw, power: number, time: number): Three.Node[] {
-      const flare = 1 + 0.04 * Math.sin(time * 64) + 0.06 * Math.sin(time * 39)
-      return [
-        h.mesh("hull", hull, paint, { castShadow: true, receiveShadow: true }),
-        h.mesh("lights", lamps, neon),
-        h.mesh("plumes", flame, plasma, {
-          position: [0, -0.123, 2.517],
-          scale: [1, flare, (0.66 + power * power * 2.42) * flare]
-        })
-      ]
-    },
-    dispose() {
-      for (const resource of [hull, lamps, flame, finish, paint, neon, plasma]) resource.dispose()
-    }
+    hull: { geometry: hull, material: paint, castShadow: true, receiveShadow: true },
+    lights: { geometry: lamps, material: neon },
+    plumes: { geometry: flame, material: plasma }
   }
 }

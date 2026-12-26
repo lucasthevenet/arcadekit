@@ -1,48 +1,33 @@
-import { Schema } from "effect"
-import { Scene } from "arcadekit"
+import { Effect } from "effect"
+import { Node } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import { App, NewRace, Quit } from "./app-contract.ts"
-import { Menu, MenuLogic, MenuView } from "./menu.ts"
-import { Settings, SettingsLogic, SettingsView } from "./settings.ts"
+import { App } from "./contracts.ts"
+import { Menu, MenuView } from "./menu.ts"
+import { Settings, SettingsView } from "./settings.ts"
 
-export const Title = Scene.local({
-  name: "Title",
-  props: Schema.Struct({ lastWinner: Schema.NullOr(Schema.String) }),
-  model: Schema.Struct({ settings: Schema.Boolean })
-})
-
-export const TitleLogic = Title.logic({
-  // Whoever quit the last race opened this screen. Everyone may use it.
-  owner: "shared",
-  uses: [App, Menu, Scene.optional(Settings)],
-  children: ({ model }) => ({
-    menu: Scene.child(MenuLogic, { props: { items: ["New race", "Settings", "Quit"] } }),
-    settings: model.settings && Scene.child(SettingsLogic)
-  }),
-  init: () => ({ settings: false }),
-  on: {
-    Menu: {
-      Chosen: ($, { item }) => {
-        switch (item) {
-          case "New race":
-            return $.send(App, new NewRace({ seats: 2, room: null }))
-          case "Settings":
-            return $.set({ settings: true })
-          default:
-            return $.send(App, new Quit())
-        }
+/** The first screen. Everybody at this machine may use it. */
+export class Title extends Node.Service<Title>()("Title", {
+  make: Effect.fnUntraced(function*({ winner }: { readonly winner: string | null }) {
+    const menu = yield* Menu.add("Menu", { items: ["New race", "Settings", "Quit"] })
+    const settings = yield* Node.group("Settings", Settings)
+    yield* Node.connect(menu.chosen, Effect.fnUntraced(function*({ item, player }) {
+      const app = yield* App
+      switch (item) {
+        case "New race":
+          return yield* app.newRace(yield* Node.players)
+        case "Settings":
+          return void (yield* settings.spawn({ player }))
+        default:
+          return yield* app.quit
       }
-    },
-    Settings: { Done: $ => $.set({ settings: false }) }
-  }
-})
+    }))
+    return { winner }
+  })
+}) {}
 
-export const TitleView = Browser.scene(TitleLogic).make({
-  view: h =>
-    h.main.attrs({ class: "title" }).children(
-      h.h1("Harbor Rush"),
-      h.props.lastWinner !== null && h.p.attrs({ class: "winner" }).children(`${h.props.lastWinner} won`),
-      h.children.menu(MenuView),
-      h.children.settings(SettingsView)
-    )
-})
+export const TitleView = Browser.node(Title, (h, { winner }) =>
+  h.main.attrs({ class: "title" }).children(
+    h.h1("Harbor Rush"),
+    winner !== null && h.p.attrs({ class: "winner" }).children(`${winner} won`),
+    ...h.nodes(MenuView, SettingsView)
+  ))

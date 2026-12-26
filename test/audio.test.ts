@@ -1,7 +1,8 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, Layer, Scope } from "effect"
-import { Message, Scene, Session } from "arcadekit"
+import { TestClock } from "effect/testing"
+import { Message, Node, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { WebAudio } from "arcadekit/browser"
@@ -21,10 +22,11 @@ const loop = { loop: true }
 function gestureDevice(unlock: (attempt: number) => Effect.Effect<void, Audio.AudioError>, state: Audio.State = "suspended") {
   const log = { attempts: 0, played: [] as string[] }
   const layer = Layer.effect(Audio.Mixer, Audio.make({
-    state: () => state, suspend: Effect.void, listener() {}, gain() {}, prepare: () => Effect.void,
+    state: () => state, nextStart: () => 0, suspend: Effect.void, listener() {}, gain() {}, prepare: () => Effect.void,
+    effects() {}, lowpass() {}, send() {}, impulse: () => Effect.void,
     unlock: Effect.suspend(() => Effect.andThen(unlock(++log.attempts), Effect.sync(() => { state = "running" }))),
     channel: media => Effect.succeed({
-      gain() {}, spatial() {}, pan() {}, start: () => Effect.sync(() => { log.played.push(media.url) })
+      gain() {}, rate() {}, lowpass() {}, spatial() {}, pan() {}, start: () => Effect.sync(() => { log.played.push(media.url) })
     })
   }))
   return { log, layer }
@@ -55,17 +57,63 @@ it.live("voice controls, spatial listener and scope cleanup reach the driver exa
     const scope = yield* Scope.make()
     const voice = yield* Audio.play(sound, { ...loop, pan: -1, rate: 2 }).pipe(Scope.provide(scope))
     yield* voice.pan(0.5)
+    yield* voice.rate(1.5, 200)
+    yield* voice.lowpass(800, 100)
     yield* voice.spatial({ x: 1, y: 2 })
     yield* Audio.listener({ x: 4, y: 3, z: 10 })
     yield* voice.fade(0, 300)
     yield* Scope.close(scope, Exit.void)
     assert.equal(yield* voice.awaitEnd, "released")
     yield* voice.pan(1)
+    yield* voice.rate(1, 0)
+    yield* voice.lowpass(20_000, 0)
     assert.deepEqual(log.filter(e => e._tag !== "Bus").map(e => e._tag),
-      ["Play", "Pan", "Position", "Listener", "Fade", "Release"])
+      ["Play", "Pan", "Rate", "Filter", "Position", "Listener", "Fade", "Release"])
+    assert.deepEqual(log.filter(e => e._tag === "Rate" || e._tag === "Filter"), [
+      { _tag: "Rate", id: voice.id, rate: 1.5, ms: 200 },
+      { _tag: "Filter", id: voice.id, frequency: 800, ms: 100 }
+    ])
     assert.equal((yield* Asset.stats).leases, 0)
   }), { trace: event => log.push(event) })
 }, 4000)
+
+it.live("a driver gets a cutoff to start with only when the options have one, and values out of range are refused", () => {
+  const log: Audio.Trace[] = []
+  return withAudio(Effect.gen(function*() {
+    const voice = yield* Audio.play(sound, loop)
+    yield* Audio.play(sound, { ...loop, lowpass: 400 })
+    const played = log.flatMap(e => e._tag === "Play" ? [e.options] : [])
+    assert.ok(!("lowpass" in played[0]!))
+    assert.equal(played[1]!.lowpass, 400)
+    const wrong = [
+      voice.rate(0, 10), voice.rate(-1, 10), voice.rate(Infinity, 10), voice.rate(1, -1),
+      // Too large and too small for the 32 bits of a device.
+      voice.rate(1e39, 10), voice.rate(1e-46, 10), voice.fade(1e39, 10),
+      voice.lowpass(0, 10), voice.lowpass(NaN, 10), voice.lowpass(500, -1), Audio.play(sound, { lowpass: 0 })
+    ]
+    for (const action of wrong) {
+      const exit = yield* Effect.exit(action)
+      assert.ok(Exit.isFailure(exit))
+      assert.match(String(exit.cause), /RangeError/)
+    }
+    assert.ok(log.every(e => e._tag !== "Rate" && e._tag !== "Filter"))
+  }), { trace: event => log.push(event) })
+}, 4000)
+
+it.effect("without a device a one-shot ends earlier or later as its speed changes", () =>
+  Effect.gen(function*() {
+    const voice = yield* Audio.play(sound)
+    // 400 ms pass at normal speed and 200 ms at half of it. The 500 ms that are left take 250 ms at double speed.
+    yield* TestClock.adjust(400)
+    yield* voice.rate(0.5, 0)
+    yield* TestClock.adjust(200)
+    yield* voice.rate(1, 0)
+    yield* voice.rate(2, 100)
+    yield* TestClock.adjust(249)
+    assert.equal((yield* Audio.stats).voices, 1)
+    yield* TestClock.adjust(1)
+    assert.equal(yield* voice.awaitEnd, "ended")
+  }).pipe(Effect.provide(Layer.merge(Asset.layer(), Audio.silent({ durationMs: 1000 })))), 4000)
 
 it.live("voice admission respects bus and global limits, steals oldest ties and protects higher priority voices", () =>
   withAudio(Effect.gen(function*() {
@@ -263,13 +311,14 @@ it.live("failed preparation and failed playback release partial work in a live c
     let released = 0
     const owner = yield* Scope.make()
     const driver: Audio.Driver = {
-      state: () => "running", suspend: Effect.void, unlock: Effect.void,
+      state: () => "running", nextStart: () => 0, suspend: Effect.void, unlock: Effect.void,
       listener() {}, gain() {},
+      effects() {}, lowpass() {}, send() {}, impulse: () => Effect.void,
       prepare: () => Effect.fail(new Audio.AudioError({ reason: "decode" })),
       channel: () => Effect.gen(function*() {
         yield* Effect.addFinalizer(() => Effect.sync(() => { released++ }))
         return {
-          gain() {}, spatial() {}, pan() {},
+          gain() {}, rate() {}, lowpass() {}, spatial() {}, pan() {},
           start: () => Effect.fail(new Audio.AudioError({ reason: "play" }))
         }
       })
@@ -289,26 +338,25 @@ it.live("failed preparation and failed playback release partial work in a live c
     assert.equal((yield* Effect.flip(mixer.unlock)).reason, "closed")
   })), 4000)
 
-it.live("one cue per fact, even when the same event object is emitted twice", () => {
+it.live("one cue per fact, even when the same event object is announced twice", () => {
   class Bell extends Message.make("Bell") {}
-  // One instance, emitted twice in the same transition: a cue follows the fact, not the object.
-  const bell = new Bell()
-  const Round = Scene.simulation({ name: "Round", emits: [Bell] })
-  const RoundLogic = Round.logic({ step: $ => $.emit(bell).emit(bell) })
-  const Hall = Scene.local({ name: "Hall" })
-  const HallLogic = Hall.logic({
-    uses: [Scene.optional(Round)],
-    children: () => ({ round: Session.local(RoundLogic) }),
-    on: { Round: { Bell: $ => $.run(Audio.cue(sound)) } }
-  })
+  // One instance, announced twice in the same tick: a cue follows the fact, not the object.
+  const ring = Node.announce(new Bell())
+  class Round extends Node.Service<Round>()("Round", { make: () => Node.process(Effect.andThen(ring, ring)) }) {}
+  class Hall extends Node.Service<Hall>()("Hall", {
+    make: Effect.fnUntraced(function*() {
+      const match = yield* Session.add("Round", Session.local(Node.simulation(Round, { emits: [Bell] })))
+      yield* Node.connect(match.heard(Bell), () => Node.fork(Audio.cue(sound)))
+    })
+  }) {}
   let played = 0
   const device = Audio.silent({ trace: event => { if (event._tag === "Play") played++ } })
   return Effect.scoped(Effect.gen(function*() {
-    const story = yield* Story.run(Browser.scene(HallLogic).make({ view: h => h.p("") }))
+    const story = yield* Story.run(Browser.node(Hall, h => h.p("")))
     yield* story.tick()
     yield* story.tick()
     while (played < 4) yield* Effect.sleep(1)
-    // Two facts a tick, two cues a tick: the second emit of the same object is its own fact.
+    // Two facts a tick, two cues a tick: the second announcement of the same object is its own fact.
     yield* Effect.sleep(50)
     assert.equal(played, 4)
     yield* story.tick()

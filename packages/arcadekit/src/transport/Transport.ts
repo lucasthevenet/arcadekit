@@ -44,11 +44,11 @@ function inbox(options: Limits) {
         queued -= item.bytes
         return item.packet
       }),
-      end(error: Failure) {
+      end(error: Failure, unread: "keep" | "drop" = "drop") {
         if (failure) return
         failure = error
         Queue.failCauseUnsafe(queue, Cause.fail(error))
-        Queue.shutdownUnsafe(queue)
+        if (unread === "drop") Queue.shutdownUnsafe(queue)
       }
     }
   })
@@ -90,9 +90,9 @@ function bind(acquire: () => WebSocketLike, options: WebSocketOptions) {
     const drainTimeout = capacity(options.drainTimeoutMs ?? 2_000)
     const ready = Deferred.makeUnsafe<void, Failure>()
     const socket = yield* Effect.try({ try: acquire, catch: cause => new Failure({ reason: "open", cause }) })
-    function end(error: Failure) {
+    function end(error: Failure, unread?: "keep") {
       if (incoming.failure) return
-      incoming.end(error)
+      incoming.end(error, unread)
       Deferred.doneUnsafe(ready, Effect.fail(error))
       socket.removeEventListener("open", onOpen)
       socket.removeEventListener("message", onMessage)
@@ -108,7 +108,7 @@ function bind(acquire: () => WebSocketLike, options: WebSocketOptions) {
       socket.removeEventListener("close", onClose)
     }
     function onOpen() { Deferred.doneUnsafe(ready, Effect.void) }
-    function onClose() { cleanup(); end(closed()) }
+    function onClose() { cleanup(); end(closed(), "keep") }
     function onError(event: Socket.WebSocketEvent) {
       end(new Failure({ reason: socket.readyState === 0 ? "open" : "io", cause: event }))
     }
@@ -171,6 +171,164 @@ export function webSocket(socket: WebSocketLike, options: WebSocketOptions = {})
 /** Dial using the runtime's WebSocket constructor. */
 export function connect(url: string | URL, options: WebSocketOptions & { readonly protocols?: string | string[] } = {}) {
   return bind(() => new globalThis.WebSocket(url, options.protocols), options)
+}
+
+/** A STUN or TURN server, as `RTCPeerConnection` takes it. */
+export interface IceServer {
+  readonly urls: string | readonly string[]
+  readonly username?: string
+  readonly credential?: string
+}
+
+/** `maxPacketBytes` defaults to 262,144 on a WebRTC link, the largest message Chromium sends on one. */
+export interface PeerOptions extends WebSocketOptions {
+  /** STUN or TURN servers. None by default, which connects two machines that can reach each other directly. */
+  readonly iceServers?: readonly IceServer[]
+  /** How long to collect addresses before the string is handed over. Defaults to 1000. */
+  readonly gatherTimeoutMs?: number
+}
+
+type Role = "host" | "guest"
+
+const flushTimeoutMs = 1_000
+
+function peerSocket(pc: RTCPeerConnection, role: Role): WebSocketLike {
+  const commits = pc.createDataChannel("commits", { negotiated: true, id: 0 })
+  const frames = pc.createDataChannel("frames", { negotiated: true, id: 1, ordered: false })
+  const channels = [commits, frames]
+  const [outgoing, incoming] = role === "host" ? [commits, frames] : [frames, commits]
+  const events = new EventTarget()
+  let readyState = 0
+  let flushing: ReturnType<typeof setTimeout> | undefined
+  function finish() {
+    if (readyState === 3) return
+    readyState = 3
+    clearTimeout(flushing)
+    globalThis.removeEventListener?.("pagehide", close)
+    pc.close()
+    events.dispatchEvent(new Event("close"))
+  }
+  function close() {
+    if (readyState >= 2) return
+    if (readyState === 0 || pc.connectionState === "failed") return finish()
+    readyState = 2
+    // Closing the peer connection drops what is still queued. Closing a channel sends it first.
+    for (const channel of channels) channel.close()
+    flushing = setTimeout(finish, flushTimeoutMs)
+  }
+  for (const channel of channels) {
+    channel.addEventListener("open", () => {
+      if (readyState !== 0 || channels.some(other => other.readyState !== "open")) return
+      readyState = 1
+      events.dispatchEvent(new Event("open"))
+    })
+    // The channels close one after the other, and commits may still arrive after the first.
+    channel.addEventListener("close", () => {
+      if (channels.every(other => other.readyState === "closed")) finish()
+    })
+  }
+  incoming.addEventListener("message", ({ data }) => events.dispatchEvent(new MessageEvent("message", { data })))
+  // A peer that vanishes closes no channel. This is the only sign of it.
+  pc.addEventListener("connectionstatechange", () => {
+    if (pc.connectionState === "failed") events.dispatchEvent(new Event("error"))
+  })
+  // A tab that closes says nothing to the other end by itself.
+  globalThis.addEventListener?.("pagehide", close)
+  return {
+    get readyState() { return readyState },
+    get bufferedAmount() { return outgoing.readyState === "open" ? outgoing.bufferedAmount : 0 },
+    addEventListener: (type, listener, options) => events.addEventListener(type, listener, options),
+    removeEventListener: (type, listener) => events.removeEventListener(type, listener),
+    send(data) {
+      if (outgoing.readyState === "open") outgoing.send(data as string)
+    },
+    close
+  }
+}
+
+const signalling = <A>(step: () => Promise<A>) =>
+  Effect.tryPromise({ try: step, catch: cause => new Failure({ reason: "open", cause }) })
+
+const describe = (pc: RTCPeerConnection) => signalling(() => pc.setLocalDescription())
+
+function gather(pc: RTCPeerConnection, gatherTimeoutMs = 1_000) {
+  return Effect.gen(function*() {
+    // A browser may never report that it is done, so the wait is bounded.
+    yield* Effect.callback<void>(resume => {
+      const check = () => { if (pc.iceGatheringState === "complete") resume(Effect.void) }
+      pc.addEventListener("icegatheringstatechange", check)
+      check()
+      return Effect.sync(() => pc.removeEventListener("icegatheringstatechange", check))
+    }).pipe(Effect.timeoutOption(gatherTimeoutMs))
+    return yield* signalling(async () => btoa(pc.localDescription!.sdp))
+  })
+}
+
+const learn = (pc: RTCPeerConnection, type: "offer" | "answer", text: string) =>
+  signalling(async () => pc.setRemoteDescription({ type, sdp: atob(text) }))
+
+function peer<E, R>(
+  role: Role, options: PeerOptions,
+  begin: (pc: RTCPeerConnection) => Effect.Effect<void, Failure>,
+  prepare: (pc: RTCPeerConnection) => Effect.Effect<Effect.Effect<void, Failure | E, R>, Failure | E, R>
+): Effect.Effect<Connection, Failure | E, R | Scope.Scope> {
+  return Effect.acquireRelease(
+    Effect.try({
+      try: () => {
+        const pc = new RTCPeerConnection({ iceServers: (options.iceServers ?? []) as RTCIceServer[] })
+        return { pc, socket: peerSocket(pc, role) }
+      },
+      catch: cause => new Failure({ reason: "open", cause })
+    }),
+    ({ socket }) => Effect.sync(() => socket.close())
+  ).pipe(
+    Effect.tap(({ pc, socket }) => Effect.onError(begin(pc), () => Effect.sync(() => socket.close()))),
+    // Now and then Chromium makes a connection that refuses every description. Only another connection helps.
+    Effect.retry({ times: 2 }),
+    Effect.flatMap(({ pc, socket }) => Effect.gen(function*() {
+      const letOtherEndSend = yield* prepare(pc)
+      const listen = webSocket(socket, { maxPacketBytes: 262_144, ...options })
+      const [connection] = yield* Effect.all([listen, letOtherEndSend], { concurrency: "unbounded" })
+      return connection
+    }).pipe(Effect.onError(() => Effect.sync(() => socket.close()))))
+  )
+}
+
+/**
+ * Host a direct WebRTC link to another browser. `exchange` carries the invite to the other player by any means, and
+ * answers with the string that `accept` made there. Each string is one line of text and serves one link.
+ *
+ * What this end sends arrives in order. What the guest sends all arrives, but in any order, which suits the frames of
+ * a match and not a protocol like `multiplex`. The library waits for `exchange` as long as it takes.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export function invite<E = never, R = never>(
+  exchange: (invite: string) => Effect.Effect<string, E, R>, options: PeerOptions = {}
+): Effect.Effect<Connection, Failure | E, R | Scope.Scope> {
+  return peer("host", options, describe, pc => gather(pc, options.gatherTimeoutMs).pipe(
+    Effect.flatMap(exchange),
+    Effect.map(answer => learn(pc, "answer", answer))
+  ))
+}
+
+/**
+ * Join the browser that made the invite. `reply` carries the answer back to it.
+ *
+ * `openTimeoutMs` counts from the moment `reply` starts, so raise it when a person carries the answer by hand.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export function accept<E = never, R = never>(
+  invite: string, reply: (answer: string) => Effect.Effect<void, E, R>, options: PeerOptions = {}
+): Effect.Effect<Connection, Failure | E, R | Scope.Scope> {
+  return peer(
+    "guest", options,
+    pc => Effect.andThen(learn(pc, "offer", invite), describe(pc)),
+    pc => Effect.map(gather(pc, options.gatherTimeoutMs), reply)
+  )
 }
 
 /** What a `MessagePort` of any runtime offers. A worker and its host each hold one end. */

@@ -1,5 +1,5 @@
-import { Schema } from "effect"
-import { Input, Message, Scene } from "arcadekit"
+import { Effect } from "effect"
+import { Input, Message, Node } from "arcadekit"
 import { Component, Field, Prefab, Query, World } from "arcadekit/ecs"
 import { Body, Physics3D, Shape } from "arcadekit/physics/3d"
 import { Quat, Scalar, Vec3 } from "arcadekit/math"
@@ -49,19 +49,20 @@ export const Tabletop = Input.actions("Dominoes", {
   Reset: Input.button([Input.key("KeyR")])
 })
 
-const world = World.define({ ...physics, components: [...physics.components, Order] })
-type Table = World.Writer<typeof physics.components[number] | typeof Order, Physics3D.FrameResource>
+const Table = World.define({ ...physics, components: [...physics.components, Order] })
+type Writer = World.Writer<typeof physics.components[number] | typeof Order, Physics3D.FrameResource>
 
-export const DominoRun = Scene.simulation({
-  name: "DominoRun", world, input: Tabletop, emits: [Started, Reset],
-  model: Schema.Struct({ running: Schema.Boolean, elapsed: Schema.Int, fallen: Schema.Int, impacts: Schema.Int })
-})
-
-const tip = (table: Table): undefined => {
+const lay = (table: Writer): undefined => {
+  table.spawn(Body.prefab, Body.at(floor, Vec3.make(0, -board.y / 2, 0)))
+  start.forEach((pose, index) => {
+    table.spawn(Domino, { body: tile, pose, velocity: Body.motion(), impulse: Body.motion(), order: { index } })
+  })
+}
+const tip = (table: Writer): undefined => {
   const first = table.rows(tiles)[0]!.entity
   table.set(first, Body.Impulse, push)
 }
-const stand = (table: Table): undefined => {
+const stand = (table: Writer): undefined => {
   for (const { entity, order } of table.rows(tiles)) {
     table.set(entity, Body.Pose, start[order.index]!)
     table.set(entity, Body.Velocity, Body.motion())
@@ -69,29 +70,38 @@ const stand = (table: Table): undefined => {
   }
 }
 
-export const DominoRunLogic = DominoRun.logic({
-  init: ({ world: table }) => {
-    table.spawn(Body.prefab, Body.at(floor, Vec3.make(0, -board.y / 2, 0)))
-    start.forEach((pose, index) => {
-      table.spawn(Domino, { body: tile, pose, velocity: Body.motion(), impulse: Body.motion(), order: { index } })
-    })
-    return ready
-  },
-  on: {
-    Push: $ => $.model.running ? $ : $.write(tip).evolve({ running: true }).emit(new Started()),
-    Reset: $ => $.write(stand).set(ready).emit(new Reset())
-  },
-  step: $ => {
-    const { model, world: table } = $
-    if (!model.running || model.fallen === count) return $
-    let fallen = 0, impacts = model.impacts
-    for (const { pose: { qx, qz } } of table.rows(tiles)) {
-      // Y component of the tile's rotated up vector.
-      if (1 - 2 * (qx * qx + qz * qz) < 0.7) fallen++
-    }
-    for (const contact of table.resource(physics.frame).contacts) {
-      if (contact.phase === "begin" && contact.a.index !== 0) impacts++
-    }
-    return $.set({ running: true, fallen, impacts, elapsed: model.elapsed + 1 })
-  }
-})
+/** The tiles are a crowd that a solver moves, so they live in a world. The node counts how the run goes. */
+export class DominoRun extends Node.Service<DominoRun>()("DominoRun", {
+  make: Effect.fnUntraced(function*() {
+    const table = yield* World.add("Table", Table, lay)
+    const run = yield* Node.state(ready)
+    yield* Node.connect(Node.pressed(Tabletop.Push), Effect.fnUntraced(function*() {
+      if ((yield* run.get).running) return
+      yield* table.change(tip)
+      yield* run.update(now => ({ ...now, running: true }))
+      yield* Node.announce(new Started())
+    }))
+    yield* Node.connect(Node.pressed(Tabletop.Reset), Effect.fnUntraced(function*() {
+      yield* table.change(stand)
+      yield* run.set(ready)
+      yield* Node.announce(new Reset())
+    }))
+    yield* Node.process(Effect.gen(function*() {
+      const now = yield* run.get
+      if (!now.running || now.fallen === count) return
+      const view = yield* table.view
+      let fallen = 0, impacts = now.impacts
+      for (const { pose: { qx, qz } } of view.rows(tiles)) {
+        // Y component of the tile's rotated up vector.
+        if (1 - 2 * (qx * qx + qz * qz) < 0.7) fallen++
+      }
+      for (const contact of view.resource(physics.frame).contacts) {
+        if (contact.phase === "begin" && contact.a.index !== 0) impacts++
+      }
+      yield* run.set({ running: true, fallen, impacts, elapsed: now.elapsed + 1 })
+    }))
+    return { table: table.view, run: run.get }
+  })
+}) {}
+
+export const DominoRunGame = Node.simulation(DominoRun, { input: [Tabletop], emits: [Started, Reset] })

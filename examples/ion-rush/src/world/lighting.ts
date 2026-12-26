@@ -47,25 +47,19 @@ export function sunlight() {
   const vertical = new T.Vector3().crossVectors(sunDirection, across)
   const target = new T.Vector3()
   const radius = 86
-  function follow(origin: T.Vector3, forward: T.Vector3, size: number) {
+  function follow({ origin, forward }: { origin: T.Vector3; forward: T.Vector3 }, size: number) {
     target.copy(origin).addScaledVector(forward, 37)
     const step = (2 * radius) / size
     for (const axis of [across, vertical]) {
       const offset = target.dot(axis)
       target.addScaledVector(axis, Math.round(offset / step) * step - offset)
     }
-    return {
-      color: 0xffd09f,
-      intensity: 4.0,
-      position: target.clone().addScaledVector(sunDirection, 320).toArray(),
-      castShadow: true,
-      shadowSize: size,
-      shadowBias: -0.00016
-    }
+    return target.clone().addScaledVector(sunDirection, 320).toArray()
   }
   function aim(scene: T.Scene) {
-    const sun = scene.children.find(item => item instanceof T.DirectionalLight)
-    if (!sun) return
+    // Following the race puts the light inside the race view's group.
+    const sun = scene.getObjectByProperty("isDirectionalLight", true)
+    if (!(sun instanceof T.DirectionalLight)) return
     sun.target.position.copy(target)
     sun.target.updateMatrixWorld()
     const camera = sun.shadow.camera

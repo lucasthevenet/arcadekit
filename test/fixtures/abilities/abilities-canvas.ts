@@ -1,16 +1,15 @@
 /**
- * What the standalone page runs: the painted garden, the keeper's HUD around it, and the tree that joins them.
+ * What the standalone page runs: the painted garden and the keeper's HUD around it.
  *
- * The canvas belongs to the local scene, because what it draws includes the island the keeper is aiming at. It
- * reads the garden itself through the session below.
+ * The canvas belongs to the visit, a node of the page, because what it draws includes the island the keeper is aiming
+ * at. It reads the garden itself through the session below.
  */
-import { Effect, Fiber, Layer } from "effect"
+import { Effect, Fiber, Layer, Option } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import {
-  asked, Controls, type Island, islands, nothing, Skybloom, Spells, spells, validTarget, type Model, type Spell,
-  GardenLogic
+  asked, Controls, type Garden, type Island, islands, Skykeeper, Spells, spells, validTarget, type Spell, Visit
 } from "./abilities.ts"
 import { garden, height, width } from "./skybloom-art.ts"
 
@@ -18,10 +17,10 @@ const names = ["left", "middle", "right"]
 const hz = 60
 
 /** How one spell button reads: whether it can be cast now, what it says and how far its bar has run. */
-function spell(m: Model, selected: Island, id: Spell) {
+function spell(m: Garden, selected: Island, id: Spell) {
   const { active, resources, timers } = m.spells
   const cast = active?.request
-  const target = m.trees[selected]
+  const target = m.trees[selected]!
   const done = m.bloomedAt !== null
   const blooming = cast?._tag === "Bloom"
   const status = Spells.status(m.spells, id)
@@ -55,90 +54,87 @@ const reduced = () => matchMedia("(prefers-reduced-motion: reduce)")
 const paint = garden()
 const motion = reduced()
 
-export const GardenPanel = Canvas.configure({ pixelRatio: 2 }).scene(GardenLogic).make({
-  size: [width, height],
-  // The run's own clock: a garden that started over draws from its first tick, not the page's.
-  view: (h, seen) =>
-    h.paint("islands", ctx =>
-      paint(ctx, h.get(Skybloom) ?? nothing, { tick: h.tick - seen.opened, alpha: h.alpha }, seen.selected,
-        motion.matches))
-})
+export const GardenPanel = Canvas.configure({ pixelRatio: 2 }).node(Visit, { size: [width, height] },
+  Effect.fnUntraced(function*(h, { match, selected }) {
+    const garden = Option.getOrUndefined(yield* match.predicted(sky => sky.garden)), at = yield* selected
+    return garden ? h.paint("islands", ctx => paint(ctx, garden, h.alpha, at, motion.matches)) : []
+  }))
 
-export const GardenView = Browser.scene(GardenLogic).make({
-  view: (h, seen) => {
-    const m = h.get(Skybloom) ?? nothing
-    const selected = seen.selected
-    const { active, resources } = m.spells
-    const cast = active?.request
-    const target = m.trees[selected]
-    const done = m.bloomedAt !== null
-    const blooming = cast?._tag === "Bloom"
-    const hint = done ? "Garden restored! All three trees are in bloom."
-      : blooming ? "Bloom is opening every flower…"
-      : cast?._tag === "Sunbeam" ? "Channeling Sunbeam over the " + names[cast.target] + " island…"
-      : resources.light === 9 ? "Your sunlight is full. Cast Bloom to wake the garden."
-      : target.growth === 3 ? "Choose another island to grow its tree."
-      : target.wateredAt === null ? "Cast Rain to water the highlighted sapling."
-      : "Cast Sunbeam to grow the watered sapling."
-    const icon = (name: string, size = 64) =>
-      h.svg.attrs({ viewBox: "0 0 " + size + " " + size, "aria-hidden": "true" })
-        .children(h.use.attr("href", "#icon" + name))
-    return h.div.class("hud", done && "won").children(
-      h.viewport(GardenPanel, { label: "Three floating islands. Select an island and cast a spell." }),
-      h.header(
-        h.div.class("logo").children(icon("Logo", 60), h.h1("Skybloom")),
-        h.div.class("stats").children(
-          h.div.class("meter").attr("aria-label", "Sunlight").children(
-            icon("Sunbeam"),
-            h.span("Sunlight"),
-            h.div.class("pips").children(
-              Array.from({ length: 9 }, (_, i) => h.i.attr("id", "pip" + i).class(i < resources.light && "lit"))
-            ),
-            h.span(h.span.attr("id", "light").children(String(resources.light)), " / 9")
+export const VisitView = Browser.node(Visit, Effect.fnUntraced(function*(h, visit) {
+  const m = Option.getOrUndefined(yield* visit.match.predicted(sky => sky.garden)), selected = yield* visit.selected
+  if (!m) return h.p("Waking the garden…")
+  const { active, resources } = m.spells
+  const cast = active?.request
+  const target = m.trees[selected]!
+  const done = m.bloomedAt !== null
+  const blooming = cast?._tag === "Bloom"
+  const hint = done ? "Garden restored! All three trees are in bloom."
+    : blooming ? "Bloom is opening every flower…"
+    : cast?._tag === "Sunbeam" ? "Channeling Sunbeam over the " + names[cast.target] + " island…"
+    : resources.light === 9 ? "Your sunlight is full. Cast Bloom to wake the garden."
+    : target.growth === 3 ? "Choose another island to grow its tree."
+    : target.wateredAt === null ? "Cast Rain to water the highlighted sapling."
+    : "Cast Sunbeam to grow the watered sapling."
+  const icon = (name: string, size = 64) =>
+    h.svg.attrs({ viewBox: "0 0 " + size + " " + size, "aria-hidden": "true" })
+      .children(h.use.attr("href", "#icon" + name))
+  return h.div.class("hud", done && "won").children(
+    h.viewport(GardenPanel, { label: "Three floating islands. Select an island and cast a spell." }),
+    h.header(
+      h.div.class("logo").children(icon("Logo", 60), h.h1("Skybloom")),
+      h.div.class("stats").children(
+        h.div.class("meter").attr("aria-label", "Sunlight").children(
+          icon("Sunbeam"),
+          h.span("Sunlight"),
+          h.div.class("pips").children(
+            Array.from({ length: 9 }, (_, i) => h.i.attr("id", "pip" + i).class(i < resources.light && "lit"))
           ),
-          h.button.attrs({ id: "reset", title: "Restart (R)", "aria-label": "Restart" })
-            .on("click", Controls.Restart).children(icon("Reset", 24))
+          h.span(h.span.attr("id", "light").children(String(resources.light)), " / 9")
+        ),
+        h.button.attrs({ id: "reset", title: "Restart (R)", "aria-label": "Restart" })
+          .on("click", Controls.Restart).children(icon("Reset", 24))
+      )
+    ),
+    h.div.class("islands").children(islands.map(i => {
+      const tree = m.trees[i]!
+      const label = names[i] + " island, " + (done ? "blooming"
+        : tree.wateredAt === null ? "dry"
+        : tree.growth === 3 ? "grown"
+        : "watered, growth " + tree.growth + " of 3")
+      return h.button.attrs({
+        id: "island" + i,
+        "aria-label": label,
+        "aria-pressed": !done && !blooming && selected === i ? "true" : "false"
+      }).disabled(done || blooming).on("click", Controls.Aim({ at: i }))
+    })),
+    h.div.class("message").children(
+      h.span.attrs({ id: "hint", role: "status" }).children(hint),
+      h.button.attrs({ id: "cancel", hidden: cast?._tag === "Sunbeam" ? undefined : "" })
+        .on("click", Controls.Stop).children("Cancel"),
+      h.button.attrs({ id: "again", hidden: done ? undefined : "" })
+        .on("click", Controls.Restart).children("Play again")
+    ),
+    h.div.class("spells").children(spells.map((id, i) => {
+      const { disabled, label, progress, running } = spell(m, selected, id)
+      return h.button.class("spell", running && "casting").attr("id", id).disabled(disabled)
+        .style({ "--progress": progress.toFixed(3) })
+        .on("click", Controls[id])
+        .children(
+          icon(id),
+          h.span(h.strong(id), h.small.attr("id", id + "State").children(label)),
+          h.kbd(String(i + 1))
         )
-      ),
-      h.div.class("islands").children(islands.map(i => {
-        const tree = m.trees[i]
-        const label = names[i] + " island, " + (done ? "blooming"
-          : tree.wateredAt === null ? "dry"
-          : tree.growth === 3 ? "grown"
-          : "watered, growth " + tree.growth + " of 3")
-        return h.button.attrs({
-          id: "island" + i,
-          "aria-label": label,
-          "aria-pressed": !done && !blooming && selected === i ? "true" : "false"
-        }).disabled(done || blooming).on("click", Controls.Aim({ at: i }))
-      })),
-      h.div.class("message").children(
-        h.span.attrs({ id: "hint", role: "status" }).children(hint),
-        h.button.attrs({ id: "cancel", hidden: cast?._tag === "Sunbeam" ? undefined : "" })
-          .on("click", Controls.Stop).children("Cancel"),
-        h.button.attrs({ id: "again", hidden: done ? undefined : "" })
-          .on("click", Controls.Restart).children("Play again")
-      ),
-      h.div.class("spells").children(spells.map((id, i) => {
-        const { disabled, label, progress, running } = spell(m, selected, id)
-        return h.button.class("spell", running && "casting").attr("id", id).disabled(disabled)
-          .style({ "--progress": progress.toFixed(3) })
-          .on("click", Controls[id])
-          .children(
-            icon(id),
-            h.span(h.strong(id), h.small.attr("id", id + "State").children(label)),
-            h.kbd(String(i + 1))
-          )
-      }))
-    )
-  }
-})
+    }))
+  )
+}))
+
+export const SkykeeperView = Browser.node(Skykeeper, h => h.div.class("visits").children(...h.nodes(VisitView)))
 
 const bindings = Layer.provide(Input.layerBindings({ key: "abilities" }), KeyValueStore.layerMemory)
 
 /** Mount the page and run it until the tab goes away. */
 export const start = () => {
-  const screen = Browser.run(GardenView, document.getElementById("ui")!, { actions: [Controls] })
+  const screen = Browser.run(SkykeeperView, document.getElementById("ui")!, { actions: [Controls] })
   const fiber = Effect.runFork(Effect.scoped(Effect.provide(screen, bindings)))
   window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })
 }

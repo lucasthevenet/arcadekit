@@ -1,6 +1,6 @@
 ---
 title: Getting started
-description: Build a gem runner in TypeScript. Preview a jump, test the score and play the same scene with live input.
+description: Build a gem runner in TypeScript. Preview a jump, test the score and play the same game with live input.
 sidebar: { label: Build Gem Run, attrs: { data-interactive: "true", title: Includes an interactive example } }
 ---
 
@@ -28,25 +28,29 @@ pnpm add https://pkg.pr.new/lucasthevenet/arcadekit/arcadekit@767
 
 The core package includes the Canvas renderer you'll use here. To pin a specific build, use the `arcadekit` URL in the [pkg.pr.new comment](https://github.com/lucasthevenet/arcadekit/pull/767#issuecomment-7754759635).
 
-## Write the scene
+## Write the game
 
-A **scene** defines how a game changes one step, or **tick**, at a time. Try the Gem Run scene you'll write in `src/game.ts`.
+A game is made of **nodes**. A node has state, and it does something on each step of the game, or **tick**. Gem Run needs only one. Try the game you'll write in `src/game.ts`.
 
 Adjust **Jump at tick** to collect all three gems. Press **Play**, then drag the playback slider to rewind.
 
 <Sample />
 
-When you change the jump, `simulate` runs the scene for 144 ticks to draw the dotted path and predict the score.
+When you change the jump, `simulate` runs the game for 144 ticks to draw the dotted path and predict the score.
 
-Each tick lasts 1/60 of a second and moves the runner two pixels to the right. A jump gives the runner an upward speed (`vy`), then gravity pulls it down. Each gem has a unique `x` position, so the scene uses that position to remember which gems it has collected.
+Each tick lasts 1/60 of a second and moves the runner two pixels to the right. A jump gives the runner an upward speed (`vy`), then gravity pulls it down. Each gem has a unique `x` position, so the game uses that position to remember which gems the runner has collected.
 
 Create `src/game.ts` with the same code the preview uses.
 
 <Code code={game} lang="ts" title="src/game.ts" />
 
+`make` sets the node up, once. It declares two pieces of state, says what a press of the button does and says what happens on every tick. What it returns is what a view and a test can read.
+
+The code uses [Effect](https://effect.website/). `Effect.gen(function*() { ... })` lists things to do in order, and `yield*` does one of them and gives you its result. [A first node](/guides/first-node/) goes through each part.
+
 ## Test a jump
 
-`simulate(38)` starts a fresh run and presses jump for exactly one tick. `Story` plays a scene without a browser and moves time only when you call `tick`. `Story.simulate` is an Effect, because some scenes need a service such as a physics solver. This one needs none, so `Effect.runSync` can open it from a plain function. The model never changes in place, so `simulate` can keep one per tick and you can inspect any of them by its index. That's how the playback slider can move backwards.
+`simulate(38)` starts a fresh run and presses jump for exactly one tick. `Story` plays a game without a browser and moves time only when you call `tick`. `Story.simulate` is an Effect, because some games need a service such as a physics solver. This one needs none, so `Effect.runSync` can open it from a plain function. State never changes in place, so `simulate` can keep what it read after each tick, and you can inspect any tick by its index. That's how the playback slider can move backwards.
 
 Set [the jump](#gem-run) to tick **48** and drag playback to tick **72**. By then the runner has collected two gems. Save this test as `src/game.test.ts` to check that moment and the final score.
 
@@ -73,25 +77,23 @@ Replace `src/main.ts` with this entry point. `Browser.run` samples the keyboard,
 ```ts
 import { Effect, Fiber } from "effect"
 import { Canvas, Browser } from "arcadekit/browser"
-import { Pad, RunLogic, gems } from "./game"
+import { Game, GemRun, Pad, gems } from "./game"
 
-const view = Canvas.scene(RunLogic).make({
-  size: [320, 84],
-  view: (h, model) => [
+const view = Canvas.node(GemRun, { size: [320, 84] }, Effect.fnUntraced(function*(h, run) {
+  const { x, height } = yield* run.runner, collected = yield* run.collected
+  return [
     h.rect("sky", { x: 0, y: 0, width: 320, height: 84, fill: "#201c45" }),
     h.rect("grass", { x: 0, y: 72, width: 320, height: 12, fill: "#347772" }),
-    ...gems.filter(g => !model.collected.includes(g.x)).map(g =>
-      h.circle(String(g.x), { x: g.x, y: 64 - g.height, radius: 5, fill: "#50ddbf" })
+    ...gems.filter(gem => !collected.includes(gem.x)).map(gem =>
+      h.circle(String(gem.x), { x: gem.x, y: 64 - gem.height, radius: 5, fill: "#50ddbf" })
     ),
-    h.rect("runner", {
-      x: model.x - 8, y: 56 - model.height, width: 16, height: 16, fill: "#ffda62"
-    })
+    h.rect("runner", { x: x - 8, y: 56 - height, width: 16, height: 16, fill: "#ffda62" })
   ]
-})
+}))
 
 const app = document.querySelector("#app")!
 app.replaceChildren()
-const game = Effect.runFork(Effect.scoped(Browser.run(Browser.game(view), app, { actions: [Pad] })))
+const game = Effect.runFork(Effect.scoped(Browser.run(Browser.game(Game, view), app, { actions: [Pad] })))
 if (import.meta.hot) import.meta.hot.dispose(() => Effect.runPromise(Fiber.interrupt(game)))
 ```
 
@@ -103,7 +105,8 @@ The Effect fiber owns the game loop. Interrupting it when Vite replaces the modu
 
 Try [changing the course](/onboarding/change-the-course/) to see how moving the gems changes the winning jump.
 
-- [Scenes and rendering](/guides/scene/) explains how to separate rules from presentation.
+- [A first node](/guides/first-node/) explains the parts of a node, and how rules and drawing stay apart.
+- [Build bigger games with nodes](/guides/nodes/) shows a game with cars, turrets and shells.
 - [Input and local multiplayer](/guides/input/) covers gamepads, rebinding and more than one player.
 - [Replay and debug a run](/guides/replay/) shows how to record live input and branch from a checkpoint.
-- [Scene API](/api/core/scene/) lists the full signatures for contracts, logic and children.
+- [Node API](/api/core/node/) lists the full signatures.

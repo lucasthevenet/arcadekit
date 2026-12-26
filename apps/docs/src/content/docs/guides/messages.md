@@ -1,172 +1,139 @@
 ---
-title: "Handle input and messages"
+title: "Signals and messages"
 topics: [core]
 ---
 
-The rules of a scene go in one of two places. **`step` runs on every tick. `on` runs when something happens.** Speed, gravity and a countdown belong in `step`. A jump, a timer that rings and a lap another scene completed belong in `on`.
+The parts of a game have to tell each other things. A storm slows a boat down, a boat finishes a lap, the page plays a sound for it. This table says which way to use.
 
-`on` handles everything by its name. This table says where each thing goes.
-
-| What happens | List it in | Handle it in |
+| What you want to say | Use | Who hears it |
 | --- | --- | --- |
-| A tick passes | – | `step` |
-| A player does something | `input` | `on: { Boost }` |
-| A scene, a timer or an effect tells this scene something | `accepts` | `on: { HideBanner }` |
-| Another scene announces something | `uses`, with that scene | `on: { Boat: { LapCompleted } }` |
+| "Do this", to a node you know | A method the node offers | That node |
+| "This happened", and you do not care who listens | `Node.signal` | Every node that connects to it |
+| "A player pressed this" | `Node.pressed`, which is a signal | Every node that [listens to the control](/guides/input/#decide-who-receives-input) |
+| "This happened", to the world outside the game | `Node.announce` with a message | The page, a policy, a server |
+| "Here is the answer", from outside to the game | A `Message.authority` | Every node that connects to `Node.told` |
 
-What this scene announces to others goes in `emits`. The regatta below has one of each.
+Ask who should know whom. A regatta knows its boats, so it calls their methods. A boat does not know what a finished lap means to the regatta, so it only says that it happened.
+
+## Call a method
+
+A node offers what `make` returns. A method is an Effect in there, or a function that returns one.
 
 ```ts
-import { Schema } from "effect"
-import { Input, Message, Scene } from "arcadekit"
+import { Effect, Schema } from "effect"
+import { Input, Message, Node, Player } from "arcadekit"
 
 const Sail = Input.actions("Sail", { Boost: Input.button([Input.key("Space")]) })
-class LapCompleted extends Message.make("LapCompleted", { lap: Schema.Int }) {}
-class HideBanner extends Message.make("HideBanner") {}
 
-const Boat = Scene.simulation({
-  name: "Boat",
-  model: Schema.Struct({ x: Schema.Finite, lap: Schema.Int }),
-  input: Sail,
-  emits: [LapCompleted]
-})
-const BoatLogic = Boat.logic({
-  init: () => ({ x: 0, lap: 0 }),
-  on: {
-    Boost: $ => $.evolve({ x: x => x + 12 })
-  },
-  step: $ => {
-    const x = $.model.x + 1
-    if (x < 100) return $.evolve({ x })
-    const lap = $.model.lap + 1
-    return $.set({ x: 0, lap }).emit(new LapCompleted({ lap }))
-  }
-})
+class Boat extends Node.Service<Boat>()("Boat", {
+  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+    const x = yield* Node.state(0), lap = yield* Node.state(0), speed = yield* Node.state(1)
+    const lapped = yield* Node.signal<number>()
 
-const Regatta = Scene.simulation({
-  name: "Regatta",
-  model: Schema.Struct({ banner: Schema.String }),
-  accepts: [HideBanner]
-})
-const RegattaLogic = Regatta.logic({
-  uses: [Boat],
-  children: () => ({ boat: Scene.child(BoatLogic) }),
-  init: () => ({ banner: "" }),
-  on: {
-    Boat: {
-      LapCompleted: ($, { lap }) => $.set({ banner: `Lap ${lap}` }).after("banner", 120, new HideBanner())
-    },
-    HideBanner: $ => $.set({ banner: "" })
-  }
-})
+    yield* Node.connect(Node.pressed(Sail.Boost, player), () => x.update(x => x + 12))
+    yield* Node.process(Effect.gen(function*() {
+      const now = yield* speed.get
+      yield* x.update(x => x + now)
+      if ((yield* x.get) < 100) return
+      yield* x.set(0)
+      yield* lap.update(lap => lap + 1)
+      yield* lapped.emit(yield* lap.get)
+    }))
+
+    return { x: x.get, lapped, slow: speed.set(0.5) }
+  })
+}) {}
 ```
 
-The names in one `on` have to differ. If a button and a scene in `uses` share a name, TypeScript asks you to rename one of them.
+Whoever has the boat can `yield* boat.slow`. The method runs at once, and the next line already sees the change. A boat changes its state itself, so everything that may happen to a boat is written in the boat.
 
-A handler returns the next model, or a transition built from `$`. `$.set`, `$.evolve`, `$.emit`, `$.send` and `$.after` each return a new transition. Chain them and return the last one. In development, a handler that returns an earlier one fails with its name, because the later change would be lost. Return `$` to change nothing.
+## Listen to a signal
 
-## Input is what a player does
-
-Declare a **button** for something that comes without data and a **choice** for something that carries some, such as a map or a card.
+`Node.signal<number>()` declares a signal that brings a number. `lapped.emit(3)` tells everyone who listens, in the order they joined, before the next line runs.
 
 ```ts
-import { Player } from "arcadekit"
+class LapCompleted extends Message.make("LapCompleted", { player: Player.Id, lap: Schema.Int }) {}
 
-const Ballot = Input.actions("Ballot", {
-  Vote: Input.choice({ map: Schema.String }),
-  Ready: Input.button([Input.key("Enter")])
-})
+class Regatta extends Node.Service<Regatta>()("Regatta", {
+  make: Effect.fnUntraced(function*() {
+    const banner = yield* Node.state("")
+    const hide = yield* Node.timer("2 seconds", banner.set(""))
 
-const Lobby = Scene.simulation({
-  name: "Lobby", input: Ballot,
-  model: Schema.Struct({ votes: Schema.Record(Player.Id, Schema.String), ready: Schema.Array(Player.Id) })
-})
-const LobbyLogic = Lobby.logic({
-  init: () => ({ votes: {}, ready: [] }),
-  on: {
-    Vote: ($, { map }) => $.evolve({ votes: votes => ({ ...votes, [$.player]: map }) }),
-    Ready: $ => $.model.ready.includes($.player) ? $ : $.evolve({ ready: all => [...all, $.player] })
-  }
-})
+    const boats = yield* Node.group("Boats", Boat, (boat, { player }) =>
+      Node.connect(boat.lapped, Effect.fnUntraced(function*(lap) {
+        yield* banner.set(`${player} finished lap ${lap}`)
+        yield* hide.start()
+        yield* Node.announce(new LapCompleted({ player, lap }))
+      })))
+    yield* Node.connect(Node.joined, player => boats.spawn({ player }))
+    yield* Node.connect(Node.left, player => boats.free(boat => boat.player === player))
+
+    yield* Node.after("20 seconds", Effect.flatMap(boats.all, Effect.forEach(boat => boat.slow)))
+    return { banner: banner.get }
+  })
+}) {}
 ```
 
-A key, a gamepad or a click can press a button. A choice needs its data, so a view makes it. A click in a menu is input like any other. For a button that exists only on the page, write `Input.button()` without a source.
+`Node.connect` takes the signal and what to do. Where the signal comes from depends on where the node is.
+
+| The signal belongs to | Connect to |
+| --- | --- |
+| A child you added | `turret.fired` |
+| The members of a group | The signal of the member, in the third argument of `Node.group`, as above |
+| A node above | `Effect.map(Regatta, regatta => regatta.started)`, an Effect that finds it |
+
+A connection ends with the node that made it, and so does one to a member that is gone. There is nothing to clean up.
+
+A signal is a moment. A node that connects later does not hear what was said before. Keep what stays true, such as "the race has started", in a state.
+
+Two signals that answer each other forever stop the game with an error after 256 calls.
+
+## Announce it to the page
+
+A signal stays inside the game. `Node.announce` tells everything outside of it. Declare the message with `Message.make`, and list it in `emits`.
 
 ```ts
-import { Browser } from "arcadekit/browser"
-
-const LobbyView = Browser.scene(LobbyLogic).make({
-  view: h => h.main(
-    ...["dunes", "harbor"].map(map => h.button.on("click", Ballot.Vote({ map })).children(map)),
-    h.button.on("click", Ballot.Ready).children("Ready")
-  )
-})
+const Game = Node.simulation(Regatta, { input: [Sail], emits: [LapCompleted] })
 ```
 
-Input travels in the frame of the player who gave it. It is recorded, replayed, sent to the other machines and rolled back. In a simulation `$.player` says whose it is, and in a local scene `$.seat` does. A scene keyed by `Player.Id` hears its own player and nobody else.
-
-This is how a match stays safe. From a player, a simulation takes the input its scenes list and nothing more. [Input](/guides/input/) covers devices, on-screen buttons and choices.
-
-## Messages are what scenes tell each other
-
-`Message.make` declares one. Where a contract lists it says which way it goes.
-
-| | `accepts` | `emits` |
-| --- | --- | --- |
-| Means | What this scene can be told | What this scene announces |
-| Who sends it | A scene that uses this one, with `$.send`. The scene itself, with `$.after`, `$.run` and `$.watch`. | The scene itself, with `$.emit` |
-| Who handles it | This scene, by the message's name. TypeScript reports a missing handler. | Any scene that lists this one in `uses`, under this scene's name |
-
-Ask who should know whom. A boat that announces a lap does not care who counts it, so the lap is in the boat's `emits`. A boat that a storm slows down is told so, and `Slow` is in its `accepts`.
+A page hears it from the match.
 
 ```ts
-class Slow extends Message.make("Slow") {}
-const Dinghy = Scene.simulation({
-  name: "Dinghy", model: Schema.Struct({ speed: Schema.Finite }), accepts: [Slow]
-})
-const DinghyLogic = Dinghy.logic({
-  init: () => ({ speed: 3 }),
-  on: { Slow: $ => $.evolve({ speed: 1 }) }
-})
+import { Session } from "arcadekit"
 
-const Storm = Scene.simulation({ name: "Storm" })
-const StormLogic = Storm.logic({
-  uses: [Dinghy],
-  step: $ => $.tick === 300 ? $.send(Dinghy, new Slow()) : $
-})
+class Page extends Node.Service<Page>()("Page", {
+  make: Effect.fnUntraced(function*() {
+    const laps = yield* Node.state(0)
+    const match = yield* Session.add("Match", Session.local(Game))
+    yield* Node.connect(match.heard(LapCompleted), ({ lap }) => laps.set(lap))
+    return { match, laps: laps.get }
+  })
+}) {}
 ```
 
-A message to a scene that is gone is dropped. [Compose scenes](/guides/composition/#reach-another-scene) covers which scenes are in scope.
+A message leaves the game when its tick is **confirmed**, and then once. In an online match the machine first predicts a tick and may have to correct it. A sound for an announced lap never plays for a lap that was taken back.
 
-## What happens first
-
-In one tick a scene handles what came in since the last one, in this order: what a session confirmed, due timers, messages, input. Then it runs `step`. Each handler sees the model the last one left. What scenes send or announce on the way is delivered after that, in the same tick, and `step` does not run again.
-
-Input is handled player by player, in the order of the contract's `input` list. A button counts once per tick, whoever presses it. Every choice counts.
-
-The engine then checks the model against its schema and the scene's `invariants`. If either fails, the tick is refused and the commit before it stands.
-
-## Listen from a local scene
-
-A simulation hears another simulation in the same tick. A local scene hears a session once the message is **confirmed**, each one exactly once, so a sound never plays for a prediction that was wrong. What it reads with `$.get` is confirmed as well.
+In a test, `story.emitted` holds what the game announced.
 
 ```ts
-const Cues = Scene.local({ name: "Cues", model: Schema.Struct({ laps: Schema.Int }) })
-const CuesLogic = Cues.logic({
-  uses: [Boat],
-  init: () => ({ laps: 0 }),
-  on: { Boat: { LapCompleted: $ => $.evolve({ laps: n => n + 1 }) } }
+import { Story } from "arcadekit/testing"
+
+const race = Effect.gen(function*() {
+  const story = yield* Story.simulate(Game, { roster: [Player.Id.make("ada")] })
+  story.tick(100)
+  return { banner: story.read(regatta => regatta.banner), said: story.emitted.map(fact => fact.tag) }
 })
+console.log(Effect.runSync(race)) // { banner: "ada finished lap 1", said: ["LapCompleted"] }
 ```
 
-[Audio](/guides/audio/) runs a cue from a handler like this one.
+A page cannot call a method of a node in the game. What a machine may do to a match is what its player may do, so a page presses one of the player's controls with [`Node.press`](/guides/page/#press-a-control-from-the-page).
 
 ## Ask a service
 
-A simulation cannot wait for a server. When the rules need an answer from one, a **policy** hears the confirmed message, does the work and submits the answer. The answer is a `Message.authority`, which only the machine that hosts the match can send.
+The rules cannot wait for a server. When they need an answer from one, a **policy** hears the announced message, does the work and returns the answer. The answer is a `Message.authority`. Only the machine that hosts the match can send one, so no player can forge it.
 
 ```ts
-import { Context, Effect } from "effect"
+import { Context } from "effect"
 import { Policy } from "arcadekit"
 
 class Judge extends Context.Service<Judge, {
@@ -176,23 +143,24 @@ class Judge extends Context.Service<Judge, {
 class Played extends Message.make("Played", { map: Schema.String }) {}
 class Scored extends Message.authority("Scored", { points: Schema.Int }) {}
 
-const Round = Scene.simulation({
-  name: "Round", accepts: [Scored], emits: [Played], model: Schema.Struct({ points: Schema.NullOr(Schema.Int) })
-})
-const RoundLogic = Round.logic({
-  init: () => ({ points: null }),
-  on: { Scored: ($, { points }) => $.set({ points }) },
-  step: $ => $.tick === 60 ? $.emit(new Played({ map: "dunes" })) : $
-})
-
-export const judging = Policy.onConfirmed(Round, Played).make(({ message }) =>
-  Effect.gen(function*() {
-    const judge = yield* Judge
-    return [Policy.submit(Round, new Scored({ points: yield* judge.score(message.map) }))]
+class Round extends Node.Service<Round>()("Round", {
+  make: Effect.fnUntraced(function*() {
+    const points = yield* Node.state<number | null>(null)
+    yield* Node.after("1 second", Node.announce(new Played({ map: "dunes" })))
+    yield* Node.connect(Node.told(Scored), scored => points.set(scored.points))
+    return { points: points.get }
   })
-)
+}) {}
+const RoundGame = Node.simulation(Round, { emits: [Played], accepts: [Scored] })
+
+export const judging = Policy.onConfirmed(RoundGame, Played, Effect.fnUntraced(function*({ message }) {
+  const judge = yield* Judge
+  return [new Scored({ points: yield* judge.score(message.map) })]
+}))
 ```
 
-Install it where the game starts, with `Browser.run(view, element, { policies: [judging] })`. The game keeps running while the policy works, and the answer enters the next tick after it is ready. The answer is recorded with the input, so a [replay](/guides/replay/) never asks the service again. To answer a scene that has a key, add the key as the last argument of `Policy.submit`.
+Install it where the page starts, with `Browser.run(view, element, { policies: [judging] })`. The program provides the `Judge`. The game keeps running while the policy works, and the answer enters the next tick after it is ready. It is recorded with the input, so a [replay](/guides/replay/) never asks the service again.
 
-In a match with several players, only the machine that hosts it runs policies. They take messages one at a time, in order. A policy that fails stops the match, and so does one that falls 64 messages behind. Handle an expected failure inside the policy, and return `[]` when there is nothing to submit. Give the service a key such as the run's ID, so that a repeated request changes nothing. [Durable results](/guides/outbox/) covers a result that must survive a crash.
+The answer travels as JSON, encoded with the schema of the message, so a field can be a `bigint` or a class.
+
+In a match with several players, only the machine that hosts it runs policies. They take messages one at a time, in order. A policy that fails stops the match, and so does one that falls 64 messages behind. Handle an expected failure inside the policy, and return `[]` when there is nothing to say. Give the service a key such as the ID of the match, so that a repeated request changes nothing. [Durable results](/guides/outbox/) covers a result that must survive a crash.

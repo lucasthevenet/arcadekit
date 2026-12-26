@@ -140,7 +140,7 @@ export function flyover() {
     const bank = 0.58 + 0.35 * Math.cos(phase * 8 * Math.PI)
     pose.lookAt(centre, direction.add(centre), up).multiply(roll.makeRotationZ(-bank)).setPosition(centre)
   }
-  function draw(h: Three.Draw, time: number): Three.Node[] {
+  function draw(h: Three.Painting, time: number): Three.Node[] {
     let vertex = 0
     for (let i = 0; i <= samples; i++) {
       const d = (time - 0.8) * 118 - i * 6

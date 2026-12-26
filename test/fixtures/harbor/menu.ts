@@ -1,36 +1,36 @@
-import { Schema } from "effect"
-import { Message, Scene } from "arcadekit"
+import { Effect } from "effect"
+import { type Input, Node, type Player } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Ui } from "./controls.ts"
 
-export class Chosen extends Message.make("Chosen", { item: Schema.String, seat: Schema.Int }) {}
+/** A list to choose from. Whoever adds it says what the items are and what choosing one means. */
+export class Menu extends Node.Service<Menu>()("Menu", {
+  make: Effect.fnUntraced(function*({ items, only }: {
+    readonly items: readonly string[]
+    /** The one player who may use it. Without one everybody may. */
+    readonly only?: Player.Id
+  }) {
+    const index = yield* Node.state(0)
+    const chosen = yield* Node.signal<{ readonly item: string; readonly player: Player.Id }>()
+    const on = <Id extends string, R>(
+      action: Input.Action<Id, Input.Button>, run: (player: Player.Id) => Effect.Effect<void, never, R>
+    ) => only === undefined
+      ? Node.connect(Node.pressed(action), ({ player }) => run(player))
+      : Node.connect(Node.pressed(action, only), () => run(only))
+    yield* on(Ui.Up, () => index.update(i => Math.max(0, i - 1)))
+    yield* on(Ui.Down, () => index.update(i => Math.min(items.length - 1, i + 1)))
+    yield* on(Ui.Confirm, Effect.fnUntraced(function*(player) {
+      const item = items[yield* index.get]
+      if (item !== undefined) yield* chosen.emit({ item, player })
+    }))
+    return { items, index: index.get, chosen }
+  })
+}) {}
 
-/** Reusable list. Whoever places it says what the items are and what choosing one means. */
-export const Menu = Scene.local({
-  name: "Menu",
-  props: Schema.Struct({ items: Schema.Array(Schema.String) }),
-  model: Schema.Struct({ index: Schema.Int }),
-  emits: [Chosen],
-  input: { Up: Ui.Up, Down: Ui.Down, Confirm: Ui.Confirm }
-})
-
-export const MenuLogic = Menu.logic({
-  init: () => ({ index: 0 }),
-  on: {
-    Up: $ => $.evolve({ index: i => Math.max(0, i - 1) }),
-    Down: $ => $.evolve({ index: i => Math.min($.props.items.length - 1, i + 1) }),
-    Confirm: $ => {
-      const item = $.props.items[$.model.index]
-      return item === undefined ? $ : $.emit(new Chosen({ item, seat: $.seat }))
-    }
-  }
-})
-
-export const MenuView = Browser.scene(MenuLogic).make({
-  view: (h, model) =>
+export const MenuView = Browser.node(Menu, (h, { items, index }) =>
+  Effect.map(index, at =>
     h.ul.attrs({ class: "menu" }).children(
-      ...h.props.items.map((item, i) =>
-        h.li.key(item).attrs({ "data-item": item, "data-at": i === model.index ? "on" : "off" })
-          .children(i === model.index ? `> ${item}` : item))
-    )
-})
+      ...items.map((item, i) =>
+        h.li.key(item).attrs({ "data-item": item, "data-at": i === at ? "on" : "off" })
+          .children(i === at ? `> ${item}` : item))
+    )))

@@ -1,61 +1,73 @@
 /** A session that predicts on a real page: what each view paints, before and after the room corrects a guess. */
 import { expect, it, vi } from "@effect/vitest"
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer, Option } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { userEvent } from "vitest/browser"
-import { Input, Scene, Session } from "arcadekit"
+import { Input, Node, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 
 const Pad = Input.actions("Arena", { Grab: Input.button(), Jump: Input.button([Input.key("KeyJ")]) })
-const Page = Input.actions("Page", { Board: Input.button() })
 
 /** One coin, which belongs to the first member who grabs it. */
-const Arena = Scene.simulation({
-  name: "Arena", input: Pad, model: Schema.Struct({ owner: Schema.String, jumps: Schema.Int }), shares: ({ model }) => model
-})
-const ArenaLogic = Arena.logic({
-  init: () => ({ owner: "nobody", jumps: 0 }),
-  on: {
-    Grab: $ => $.evolve({ owner: owner => owner === "nobody" ? $.player : owner }),
-    Jump: $ => $.evolve({ jumps: n => n + 1 })
-  }
-})
-const match = Session.online(ArenaLogic, { room: "room", seats: 2 })
+class Arena extends Node.Service<Arena>()("Arena", {
+  make: Effect.fnUntraced(function*() {
+    const owner = yield* Node.state("nobody"), jumps = yield* Node.state(0)
+    yield* Node.connect(Node.pressed(Pad.Grab), ({ player }) => owner.update(owner => owner === "nobody" ? player : owner))
+    yield* Node.connect(Node.pressed(Pad.Jump), () => jumps.update(n => n + 1))
+    return { owner: owner.get, jumps: jumps.get }
+  })
+}) {}
+const online = Session.online(Node.simulation(Arena, { input: [Pad] }), { room: "room", seats: 2 })
 
-const Banner = Scene.local({ name: "Banner", key: Schema.String })
-const BannerView = Browser.scene(Banner.logic({})).make({ view: h => h.p.attr("class", "banner").children(`${h.key} wins`) })
+class Banner extends Node.Service<Banner>()("Banner", {
+  make: ({ winner }: { readonly winner: string }) => Effect.succeed({ winner })
+}) {}
+const BannerView = Browser.node(Banner, (h, { winner }) => h.p.attr("class", "banner").children(`${winner} wins`))
 
-const Coin = Canvas.scene(ArenaLogic).make({
-  size: [20, 20], view: (h, { owner }) => h.rect("coin", { x: 0, y: 0, width: 20, height: 20, fill: owner === "nobody" ? "gold" : "gray" })
-})
-const Board = Browser.scene(ArenaLogic).make({
-  view: (h, { owner, jumps }) => h.section(
+const Coin = Canvas.node(Arena, { size: [20, 20] }, Effect.fnUntraced(function*(h, arena) {
+  return h.rect("coin", { x: 0, y: 0, width: 20, height: 20, fill: (yield* arena.owner) === "nobody" ? "gold" : "gray" })
+}))
+const Board = Browser.node(Arena, Effect.fnUntraced(function*(h, arena) {
+  return h.section(
     h.viewport(Coin, { label: "A coin" }),
-    h.p.attr("id", "seen").children(`${owner}, ${jumps} jumps`),
-    h.p.attr("id", "agreed").children(h.confirmed.model?.owner ?? "nobody"),
-    h.button.attr("id", "grab").on("click", Pad.Grab).children("Grab"),
-    owner !== "nobody" && h.place(BannerView, { key: owner })
+    h.p.attr("id", "seen").children(`${yield* arena.owner}, ${yield* arena.jumps} jumps`),
+    h.p.attr("id", "agreed").children(h.confirmed(arena => arena.owner) ?? "nobody"),
+    h.button.attr("id", "grab").on("click", Pad.Grab).children("Grab")
   )
-})
-const Lobby = Scene.local({ name: "Lobby", input: Page, model: Schema.Struct({ board: Schema.Boolean }) })
-const LobbyLogic = Lobby.logic({
-  uses: [Scene.optional(Arena)],
-  init: () => ({ board: true }),
-  children: () => ({ match }),
-  on: { Board: $ => $.evolve({ board: shown => !shown }) }
-})
-const LobbyView = Browser.scene(LobbyLogic).make({
-  view: (h, { board }) => h.main(
-    h.p.attr("id", "score").children(h.get(Arena)?.owner ?? "nobody"),
-    h.p.attr("id", "guess").children(h.predicted.get(Arena)?.owner ?? "nobody"),
-    h.button.attr("id", "board").on("click", Page.Board).children("Board"),
-    board && h.children.match(Board)
+}))
+
+class Lobby extends Node.Service<Lobby>()("Lobby", {
+  make: Effect.fnUntraced(function*() {
+    const match = yield* Session.add("Match", online)
+    const board = yield* Node.state(true), banners = yield* Node.group("Banner", Banner)
+    const nobody = Option.getOrElse(() => "nobody")
+    const score = Effect.map(match.read(arena => arena.owner), nobody)
+    // A banner is put up once for the winner everybody agrees on.
+    yield* Node.process(Effect.gen(function*() {
+      const winner = yield* score
+      if (winner !== "nobody" && (yield* banners.all).length === 0) yield* banners.spawn({ winner })
+    }))
+    return {
+      match, score, guess: Effect.map(match.predicted(arena => arena.owner), nobody),
+      board: board.get, turn: board.update(shown => !shown)
+    }
+  })
+}) {}
+const LobbyView = Browser.node(Lobby, Effect.fnUntraced(function*(h, lobby) {
+  return h.main(
+    h.p.attr("id", "score").children(yield* lobby.score),
+    h.p.attr("id", "guess").children(yield* lobby.guess),
+    h.button.attr("id", "board").on("click", lobby.turn).children("Board"),
+    (yield* lobby.board) && h.session(lobby.match, Board),
+    ...h.nodes(BannerView)
   )
-})
+}))
 
 const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { timeout: 5000, interval: 10 }))
+
+const hosted = SessionHost.host(online, { match: "room", signature: "test", authority: "1" })
 
 /**
  * The page as member "0" of a room whose authority, the rival, moves while `beat` is true. The room runs a tick once the
@@ -68,14 +80,14 @@ const open = Effect.gen(function*() {
     document.body.append(made)
     return made
   }), made => Effect.sync(() => made.remove()))
-  const room: { host?: SessionHost.Host; beat: boolean; rival: Input.Frame; joined: number; sent: number; grabbed: number } =
-    { beat: true, rival: Input.neutral, joined: 0, sent: 0, grabbed: 0 }
+  const room: {
+    host?: Effect.Success<typeof hosted>; beat: boolean; rival: Input.Frame; joined: number; sent: number; grabbed: number
+  } = { beat: true, rival: Input.neutral, joined: 0, sent: 0, grabbed: 0 }
   const joining = Layer.succeed(Session.Transport)(Session.Transport.of({
     join: () => Effect.gen(function*() {
       room.joined++
       const [here, there] = yield* Transport.pair({ capacity: 512 })
-      const host = yield* SessionHost.host(match, { match: "room", signature: "test", authority: "1" }) as
-        Effect.Effect<SessionHost.Host, never, never>
+      const host = yield* hosted
       yield* host.serve("0", there)
       room.host = host
       const send: typeof here.send = packet => {
@@ -89,7 +101,7 @@ const open = Effect.gen(function*() {
       return { connection: { ...here, send }, member: "0", signature: "test" }
     })
   }))
-  yield* Effect.forkScoped(Browser.run(LobbyView, element, { actions: [Pad, Page] }).pipe(
+  yield* Effect.forkScoped(Browser.run(LobbyView, element, { actions: [Pad] }).pipe(
     Effect.provide(Layer.provide(Input.layerBindings({ key: "confirmed" }), KeyValueStore.layerMemory)), Effect.provide(joining)
   ))
   yield* Effect.forkScoped(Effect.forever(Effect.gen(function*() {
@@ -159,6 +171,6 @@ it.live("takes a session off the page and puts it back on the same connection", 
     // One set of listeners is left, so one key press is one jump on every machine.
     yield* Effect.promise(() => userEvent.keyboard("j"))
     yield* until(() => expect(text("#seen")).toBe("nobody, 1 jumps"))
-    yield* until(() => expect(room.host!.session.model(Arena)?.jumps).toBe(1))
+    yield* until(() => expect(room.host!.session.confirmed.game.read(arena => arena.jumps)).toBe(1))
     expect(room.joined).toBe(1)
   }))

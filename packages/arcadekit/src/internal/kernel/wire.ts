@@ -1,5 +1,5 @@
 /**
- * What two peers of a session exchange: frames, roster changes and authority messages.
+ * What two peers of a session exchange: frames, roster changes, authority messages and pauses.
  *
  * Every packet carries the wire version as a literal, and a decoder rejects another number before it reads anything
  * else, so a client of another release cannot half-understand this one.
@@ -33,10 +33,16 @@ const commit = Schema.TaggedStruct("Commit", {
   heard: Schema.optionalKey(Schema.Record(Schema.String, horizon)),
   hash: Schema.optionalKey(digest)
 })
+/** A pause that holds: the tick every machine runs on to and waits at, who asked, and the whole seconds they have left. */
+const hold = Schema.Struct({ at: tick, by: text, left: tick })
+/** What holds now, on its way to every peer. */
+const pause = Schema.TaggedStruct("Pause", { ...header, pause: Schema.NullOr(hold) })
+/** Whether one member wants the match to stand still. The newest `order` of a link counts, so a late ask does nothing. */
+const ask = Schema.TaggedStruct("Ask", { ...header, order: tick, frozen: Schema.Boolean })
 /** What a joining peer needs before its first tick. */
 const start = Schema.TaggedStruct("Start", {
   ...header,
-  scene: text,
+  game: text,
   seed: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff })),
   props: Schema.Json,
   checkpoint: Schema.String,
@@ -47,24 +53,30 @@ const start = Schema.TaggedStruct("Start", {
   rate: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
   /** The member this packet is addressed to, or null for a spectator. */
   player: Schema.NullOr(Schema.String),
+  /** The pause that holds as the peer joins. It could predict past it before the next packet arrives. */
+  pause: Schema.optionalKey(hold),
   digest
 })
 
 const readInput = Schema.decodeUnknownSync(input, strict)
 const readCommit = Schema.decodeUnknownSync(commit, strict)
+const readPause = Schema.decodeUnknownSync(pause, strict)
+const readAsk = Schema.decodeUnknownSync(ask, strict)
 const readStart = Schema.decodeUnknownSync(start, strict)
 const readFrame = Schema.decodeUnknownSync(FrameCodec, strict)
 
 export type Input = typeof input.Type
+export type Hold = typeof hold.Type
+export type Ask = Omit<typeof ask.Type, keyof typeof header | "_tag">
 export type Commit = Omit<typeof commit.Type, keyof typeof header | "_tag" | "tick">
 export type Start =
-  Omit<typeof start.Type, keyof typeof header | "_tag" | "digest" | "scene" | "maxPrediction" | "rate">
+  Omit<typeof start.Type, keyof typeof header | "_tag" | "digest" | "game" | "maxPrediction" | "rate">
 
 const maxInput = 65_536
 /**
  * The room one frame of a packet can need in a commit. `receiveInput` measures it as the host writes it, and little can
  * be added after that. A late or a predicted press is written `false` where it was `true`, which is one character more
- * for an entry of at least 33. And late turns of a wheel join any frame, but only for the axes that a scene lists.
+ * for an entry of at least 33. And late turns of a wheel join any frame, but only for the axes that the game lists.
  */
 const maxFrame = maxInput + maxInput / 16
 
@@ -73,9 +85,12 @@ function bounded(packet: string, limit: number) {
   return packet
 }
 
+/** Whether a packet says it is of this kind, from its first characters alone. The decoder of that kind has the last word. */
+const says = (packet: string, tag: "Ask" | "Pause") => packet.startsWith(`{"_tag":"${tag}"`)
+
 export interface ProtocolOptions {
-  /** The root contract's name. A peer running another scene is rejected at the first packet. */
-  readonly scene: string
+  /** The name of the game. A peer that runs another one is rejected at the first packet. */
+  readonly game: string
   /** The game's rules and content, so two builds that disagree never share a session. */
   readonly signature: string
   /** Members of the session. The frame record of a commit may name no one else but the authority. */
@@ -92,7 +107,7 @@ export interface ProtocolOptions {
  * @since 1.0.0-alpha.3
  */
 export function sessionProtocol(options: ProtocolOptions) {
-  const { scene, signature, maxPlayers = 16, maxPrediction = 12, dt = 1 / 60 } = options
+  const { game, signature, maxPlayers = 16, maxPrediction = 12, dt = 1 / 60 } = options
   /** One frame for every member, and one for an authority that plays nobody and has something to say. */
   const maxFrames = maxPlayers + 1
   // A member's frame of one tick can carry the presses and choices of one that came too late for its own.
@@ -103,15 +118,15 @@ export function sessionProtocol(options: ProtocolOptions) {
   }
 
   const writeInput = (match: string, player: string, at: number, frame: Frame) =>
-    // A frame is written with `JSON.stringify` and read with the codec, as a recording is: what the authority sends
-    // carries a declared class, which only its contract's codec knows how to encode.
+    // A frame holds JSON already, so it needs no codec to be written, as in a recording: `Policy.submit` encodes what
+    // the authority sends, and a choice encodes its data when it is made.
     bounded(JSON.stringify({
       _tag: "Input", version: wireFormat, match, signature, tick: at, player, frame
     }), maxInput)
 
   return {
     version: wireFormat,
-    scene,
+    game,
     maxPrediction,
     input: writeInput,
     receiveInput(match: string, packet: string) {
@@ -143,13 +158,33 @@ export function sessionProtocol(options: ProtocolOptions) {
         ...(data.hash !== undefined && { hash: data.hash })
       })
     },
+    ask(match: string, { order, frozen }: Ask) {
+      return JSON.stringify({ _tag: "Ask", version: wireFormat, match, signature, order, frozen })
+    },
+    /** Read an ask, or answer `undefined` for a packet of another kind. */
+    receiveAsk(match: string, packet: string): Ask | undefined {
+      if (!says(packet, "Ask")) return undefined
+      const data = readAsk(JSON.parse(bounded(packet, maxInput)))
+      guard(data, match)
+      return freeze({ order: data.order, frozen: data.frozen })
+    },
+    pause(match: string, pause: Hold | undefined) {
+      return JSON.stringify({ _tag: "Pause", version: wireFormat, match, signature, pause: pause ?? null })
+    },
+    /** Read what holds now, or answer `undefined` for a packet of another kind. */
+    receivePause(match: string, packet: string): { readonly pause: Hold | undefined } | undefined {
+      if (!says(packet, "Pause")) return undefined
+      const data = readPause(JSON.parse(bounded(packet, maxInput)))
+      guard(data, match)
+      return freeze({ pause: data.pause ?? undefined })
+    },
     start(match: string, payload: Start) {
-      const body = { match, signature, scene, maxPrediction, rate: dt, ...payload }
+      const body = { match, signature, game, maxPrediction, rate: dt, ...payload }
       return JSON.stringify({ _tag: "Start", version: wireFormat, ...body, digest: hash(body as never) })
     },
     receiveStart(match: string, packet: string, player: string | null) {
       const { _tag: _tag, version: _version, digest: expected, ...data } = readStart(JSON.parse(packet))
-      if (data.scene !== scene || data.signature !== signature || data.match !== match || data.player !== player ||
+      if (data.game !== game || data.signature !== signature || data.match !== match || data.player !== player ||
           hash(data as never) !== expected) {
         throw new TypeError("Incompatible session, match or player")
       }

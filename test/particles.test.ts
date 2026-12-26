@@ -1,7 +1,7 @@
 import { test } from "vitest"
 import assert from "node:assert/strict"
-import { Particles, Trail } from "arcadekit/particles"
-import { Vec2 } from "arcadekit/math"
+import { Particles, Particles3D, Trail } from "arcadekit/particles"
+import { Quat, Vec2, Vec3 } from "arcadekit/math"
 import { bloom } from "./fixtures/particles/particles.ts"
 const config = { capacity: 2, speed: [2, 2], lifetime: [2, 2], spread: 0, size: [4, 2] } as const
 function rows(e: Particles.Emitter) {
@@ -60,4 +60,93 @@ test("trail skips tiny steps, wraps, then fades oldest points first", () => {
   assert.equal(t.count, 1)
   t.step()
   assert.equal(t.count, 0)
+})
+test("a particle is drawn on its way between two ticks, from where and when it was born", () => {
+  const e = Particles.make({ ...config, capacity: 5, lifetime: [4, 4], gravity: Vec2.make(0, 1), spin: [.2, .2] })
+  const at = (alpha: number) => { const row = {} as Particles.Quad; e.write(row, 0, alpha); return row }
+  const center = ({ x, y, width, height }: Particles.Quad) => [x + width / 2, y + height / 2]
+  e.burst(Vec2.make(10, 20), 1)
+  // It was born at this tick, so it is not there on the way to it.
+  assert.deepEqual([at(.5).width, at(.5).alpha, ...center(at(.5))], [0, 0, 10, 20])
+  assert.deepEqual([at(1).width, at(1).alpha], [4, 1])
+  e.step()
+  assert.deepEqual([...center(at(0)), at(0).width, at(0).alpha, at(0).rotation], [10, 20, 4, 1, 0])
+  assert.deepEqual([...center(at(.5)), at(.5).width, at(.5).alpha, at(.5).rotation], [11, 20.5, 3.75, .875, .1])
+  const before = at(1)
+  assert.deepEqual([...center(before), before.width], [12, 21, 3.5])
+  e.step()
+  const { x, y, width, alpha } = at(0)
+  assert.deepEqual([x, y, width, alpha], [before.x, before.y, before.width, before.alpha])
+})
+test("an emitter turns with its place, and its rate can change", () => {
+  const e = Particles.make({ ...config, capacity: 5 })
+  e.burst({ x: 0, y: 0, angle: Math.PI / 2 }, 1)
+  e.step()
+  const [row] = rows(e)
+  assert.ok(Math.abs(row!.x + row!.width / 2) < 1e-12 && Math.abs(row!.y + row!.height / 2 - 2) < 1e-12)
+  e.reset()
+  for (const rate of [.5, .5, 2]) e.step(Vec2.zero, rate)
+  assert.equal(e.count, 3)
+  assert.throws(() => e.step(Vec2.zero, -1), RangeError)
+  assert.throws(() => e.step(Vec2.zero, NaN), RangeError)
+})
+test("particles in space leave in a cone around their direction, which turns with their place", () => {
+  const spread = .8, e = Particles3D.make({
+    capacity: 800, speed: [3, 3], lifetime: [9, 9], size: [1, 1], direction: { x: 0, y: 0, z: -5 }, spread
+  })
+  /** The angle between each way and an axis. */
+  const angles = (axis: Vec3.Vec3) => Array.from({ length: e.count }, (_, i) => {
+    const row = {} as Particles3D.Billboard
+    e.write(row, i)
+    assert.ok(Math.abs(Math.hypot(row.x - 1, row.y, row.z) - 3) < 1e-9)
+    return Math.acos(Math.min(1, ((row.x - 1) * axis.x + row.y * axis.y + row.z * axis.z) / 3))
+  })
+  e.burst({ x: 1, y: 0, z: 0 }, 800)
+  e.step()
+  const ahead = angles(Vec3.make(0, 0, -1))
+  assert.ok(Math.max(...ahead) <= spread / 2 + 1e-9 && Math.max(...ahead) > spread / 2 - .02)
+  // Half of a small cone's directions are within about 0.7 of its width, so they do not crowd in the middle.
+  const inner = ahead.filter(angle => angle < spread / 2 * Math.SQRT1_2).length / 800
+  assert.ok(inner > .43 && inner < .57)
+  e.reset()
+  e.burst({ x: 1, y: 0, z: 0, rotation: Quat.fromAxisAngle(Vec3.unitX, Math.PI / 2) }, 800)
+  e.step()
+  assert.ok(Math.max(...angles(Vec3.unitY)) <= spread / 2 + 1e-9)
+  assert.throws(() => Particles3D.make({ capacity: 1, speed: [1, 1], lifetime: [1, 1], size: [1, 1], direction: Vec3.zero }), RangeError)
+  assert.throws(() => Particles3D.make({ capacity: 1, speed: [1, 1], lifetime: [1, 1], size: [1, 1], spread: 7 }), RangeError)
+})
+test("particles in space go all around, fall and are drawn between two ticks", () => {
+  const e = Particles3D.make({ capacity: 500, speed: [1, 1], lifetime: [9, 9], size: [2, 1], gravity: Vec3.make(0, -4, 0) })
+  e.burst(Vec3.zero, 500)
+  e.step()
+  const all = Array.from({ length: 500 }, (_, i) => { const row = {} as Particles3D.Billboard; e.write(row, i); return row })
+  const mean = (of: (row: Particles3D.Billboard) => number) => all.reduce((sum, row) => sum + of(row), 0) / 500
+  for (const [axis, middle] of [["x", 0], ["y", -4], ["z", 0]] as const) assert.ok(Math.abs(mean(row => row[axis]) - middle) < .1)
+  const half = {} as Particles3D.Billboard
+  e.write(half, 7, .5)
+  for (const axis of ["x", "y", "z"] as const) assert.ok(Math.abs(half[axis] - all[7]![axis] / 2) < 1e-12)
+})
+
+test("a particle keeps its number when others are gone, and nobody gets it again", () => {
+  const dots = Particles3D.make({ capacity: 40, lifetime: [1, 9], speed: [1, 2], size: [1, 1] })
+  const out = { x: 0, y: 0, z: 0, size: 0, rotation: 0, tint: 0, alpha: 0 }, gone = new Set<number>()
+  let known = new Map<number, number>()
+  for (let step = 0; step < 60; step++) {
+    if (step === 30) dots.reset()
+    dots.step({ x: step * 100, y: 0, z: 0 }, 3)
+    const now = new Map(Array.from({ length: dots.count }, (_, index) => {
+      dots.write(out, index)
+      return [dots.id(index), out.x] as const
+    }))
+    assert.equal(now.size, dots.count)
+    for (const [id, x] of now) {
+      assert.ok(!gone.has(id))
+      // It has gone on from where it was, and is not one that was born elsewhere.
+      if (known.has(id)) assert.ok(Math.abs(x - known.get(id)!) <= 2)
+    }
+    for (const id of known.keys()) if (!now.has(id)) gone.add(id)
+    known = now
+  }
+  assert.ok(gone.size > 50)
+  assert.throws(() => dots.id(dots.count), /Inactive particle/)
 })

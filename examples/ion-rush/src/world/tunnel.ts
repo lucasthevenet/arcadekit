@@ -4,6 +4,14 @@ import { frame, texture } from "./track.ts"
 export const tunnelStart = 720
 export const tunnelEnd = 960
 
+// Blend the outdoor light with the overhead strips as the pilot passes a portal.
+export function tunnelLight(distance: number) {
+  return (
+    T.MathUtils.smoothstep(distance, tunnelStart - 10, tunnelStart + 14) *
+    (1 - T.MathUtils.smoothstep(distance, tunnelEnd - 14, tunnelEnd + 10))
+  )
+}
+
 // The service bays repeat between ribs. Bake reflected strip light into
 // the panels so the interior stays legible even when the sun is occluded.
 function lining(c: CanvasRenderingContext2D) {

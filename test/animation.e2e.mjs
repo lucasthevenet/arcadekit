@@ -1,11 +1,11 @@
 import { strict as assert } from "node:assert"
-import { clock, end, flight, PostLogic, Wings } from "./fixtures/animation/animation.ts"
+import { clock, end, flight, PostGame, Wings } from "./fixtures/animation/animation.ts"
 import { browserTest, checkSessionReplay, played } from "./example-browser.mjs"
 
 browserTest("animation", async open => {
   const page = await open(380, true)
   const batches = Array.from({ length: end }, (_, i) => i % flight === 26 ? [Wings.Flap] : [])
-  await checkSessionReplay(page, "animation", "PostLogic", played(PostLogic, batches, { dt: clock.dt }), 29)
+  await checkSessionReplay(page, "animation", "PostGame", played(PostGame, batches, { dt: clock.dt }), 29)
   await page.tap("#go")
   // A flap is only right while the letter is in the zone, and a busy machine can deliver the press after it has left.
   // Such a press scores nothing, by the rules, so the next letter gets another one.

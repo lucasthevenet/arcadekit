@@ -1,6 +1,16 @@
-import { letters, type Model, type Stage, stations } from "./level.ts"
+import type { Context } from "effect"
+import type { Depot, Letter } from "./level.ts"
 
 export const width = 1040, height = 416
+/** What the painter draws of the route. */
+interface Picture {
+  /** Where the train is shown. */
+  readonly x: number
+  readonly direction: number
+  readonly left: boolean
+  readonly depots: readonly Context.Service.Shape<typeof Depot>[]
+  readonly letters: readonly Context.Service.Shape<typeof Letter>[]
+}
 type Brush = CanvasRenderingContext2D
 const ink = "#203646", steel = "#39546a", brass = "#ffbf48", red = "#d94031"
 const tau = 2 * Math.PI
@@ -195,8 +205,7 @@ function cache(w: number, h: number, draw: (c: Brush) => void) {
 
 export function painter() {
   const back = cache(width, height, backdrop), woods = cache(1024, 350, ridge)
-  return (c: Brush, m: Model, { world, tick, lerp }: Stage, zoom: number) => {
-    const center = Math.abs(lerp(s => s.x) - m.x) > 4 ? m.x : lerp(s => s.x)
+  return (c: Brush, { x: center, direction, left: west, depots, letters }: Picture, tick: number, zoom: number) => {
     const focus = 335
     c.drawImage(back, 0, 0, width, height)
     for (let x = -Math.round(center * 0.64 % 2048) / 2; x < width; x += 1024) c.drawImage(woods, x, 0, 1024, 350)
@@ -206,24 +215,24 @@ export function painter() {
     c.translate(-center, -294)
     const left = Math.floor((center - focus / zoom) / 160) * 160
     for (let x = left; x < center + width / zoom; x += 160) bridge(c, x)
-    for (const { station } of world.rows(stations)) {
+    for (const station of depots) {
       c.save()
       c.translate(station.x, station.y)
       depot(c, station.name, station.roof)
       c.restore()
     }
-    for (const { mail } of world.rows(letters)) {
+    for (const mail of letters) {
       c.save()
       c.translate(mail.x, mail.y + Math.sin(tick / 11) * 6)
       envelope(c, tick)
       c.restore()
     }
     c.translate(center, 290)
-    c.scale(m.left ? -1 : 1, 1)
+    c.scale(west ? -1 : 1, 1)
     for (let i = 0; i < 7; i++) {
       const t = (tick / 70 + i / 7) % 1
       c.globalAlpha = (1 - t) * 0.91
-      dot(c, "#fffdf0", 38 - t * (m.direction ? 128 : 45) + Math.sin(t * 10) * 5, -112 - t * 102, 8 + 18 * t)
+      dot(c, "#fffdf0", 38 - t * (direction ? 128 : 45) + Math.sin(t * 10) * 5, -112 - t * 102, 8 + 18 * t)
     }
     c.globalAlpha = 1
     train(c, center / 18)

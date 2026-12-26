@@ -5,15 +5,15 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { LandingLogic } from "./fixtures/landing/landing.ts"
-import { RinkLogic } from "./fixtures/rink/rink.ts"
+import { LandingGame } from "./fixtures/landing/landing.ts"
+import { RinkGame } from "./fixtures/rink/rink.ts"
 
 test("Node and Chromium exchange Rapier and keyboard recordings", async ({ browser }) => {
   const recorded = await Effect.runPromise(Effect.gen(function*() {
-    const session = yield* Session.run(Session.local(LandingLogic), { record: true, checkpointInterval: 15 })
+    const session = yield* Session.run(Session.local(LandingGame), { record: true, checkpointInterval: 15 })
     for (let i = 1; i <= 75; i++) yield* session.tick()
     const json = Replay.encode(session.recording())
-    const { hash } = yield* Replay.verify(LandingLogic, yield* Replay.decode(json))
+    const { hash } = yield* Replay.verify(LandingGame, yield* Replay.decode(json))
     return { json, hash }
   }).pipe(Effect.provide(Rapier2D.layer)))
 
@@ -26,8 +26,8 @@ test("Node and Chromium exchange Rapier and keyboard recordings", async ({ brows
   assert.deepEqual(replay, { hash: recorded.hash, model: { crossed: true, landed: true } })
   const rink = await page.evaluate(() => checks.record())
   const tape = await Effect.runPromise(Replay.decode(rink.json))
-  const end = await Effect.runPromise(Replay.verify(RinkLogic, tape))
+  const end = await Effect.runPromise(Replay.verify(RinkGame, tape))
   assert.equal(end.checkpoint, rink.checkpoint)
-  assert.ok(end.state.nodes[0].model.x >= 180)
+  assert.ok(end.read(rink => rink.x) >= 180)
   assert.deepEqual(errors, [])
 })

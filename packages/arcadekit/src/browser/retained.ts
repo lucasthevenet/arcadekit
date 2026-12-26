@@ -1,5 +1,3 @@
-import type { Batch } from "./Renderer.js"
-
 export interface Keyed<N> {
   readonly key: string
   readonly _tag: string
@@ -68,32 +66,6 @@ export function tree<N extends Keyed<N>, T>(
     destroy() {
       for (const slot of roots.values()) retire(slot)
       roots.clear()
-    }
-  }
-}
-
-/** Scene replacement always gets a fresh root even when the view and keys are identical. */
-export function layers<N, T extends { destroy(): void }>(make: (id: number) => T) {
-  const live = new Map<number, T>()
-  return {
-    sync(batches: readonly Batch<N>[], draw: (layer: T, batch: Batch<N>, index: number) => void) {
-      for (const [id, layer] of live) {
-        if (batches.some(b => b.id === id)) continue
-        live.delete(id)
-        layer.destroy()
-      }
-      batches.forEach((batch, index) => {
-        let layer = live.get(batch.id)
-        if (!layer) {
-          layer = make(batch.id)
-          live.set(batch.id, layer)
-        }
-        draw(layer, batch, index)
-      })
-    },
-    clear() {
-      for (const layer of live.values()) layer.destroy()
-      live.clear()
     }
   }
 }

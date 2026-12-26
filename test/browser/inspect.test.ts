@@ -2,31 +2,32 @@
  * The inspector in a real browser: what it mounts, what it refuses, and what it leaves behind.
  *
  * The panel's own behaviour over a whole page is checked end to end in `test/inspect.e2e.mjs`. These are the edges a
- * page can hit: two tools on one tree, a stop that releases the clock, and a tick that costs nothing once nobody
+ * page can hit: two tools on one page, a stop that releases the clock, and a tick that costs nothing once nobody
  * watches.
  */
 import { expect, it, vi } from "@effect/vitest"
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Scene, Session } from "arcadekit"
+import { Input, Node, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Inspector, Profiler } from "arcadekit/inspector"
-import { Couriers, CouriersLogic, Orders } from "../fixtures/couriers/couriers.ts"
+import { Replay } from "arcadekit/replay"
+import { CouriersGame, Orders } from "../fixtures/couriers/couriers.ts"
 
 const Pad = Input.actions("Probe", { Send: Input.button([Input.key("KeyS")]) })
 
-const Depot = Scene.local({ name: "Depot", model: Schema.Struct({ sent: Schema.Int }), input: Pad })
-const DepotLogic = Depot.logic({
-  uses: [Scene.optional(Couriers)],
-  children: () => ({ route: Session.local(CouriersLogic, { props: { distance: 12 }, seats: 1 }) }),
-  init: () => ({ sent: 0 }),
-  on: {
-    Send: $ => $.evolve({ sent: n => n + 1 }).press(Orders.Dispatch({ parcel: "p", speed: 2 }))
-  }
-})
-const DepotView = Browser.scene(DepotLogic).make({
-  view: (h, model) => h.p.attrs({ class: "depot" }).children(String(model.sent))
-})
+class Depot extends Node.Service<Depot>()("Depot", {
+  make: Effect.fnUntraced(function*() {
+    const sent = yield* Node.state(0)
+    yield* Session.add("Route", Session.local(CouriersGame, { props: { distance: 12 } }))
+    yield* Node.connect(Node.pressed(Pad.Send), () =>
+      Effect.andThen(sent.update(n => n + 1), Node.press(Orders.Dispatch({ parcel: "p", speed: 2 }))))
+    yield* Node.process(Effect.void)
+    return { sent: sent.get }
+  })
+}) {}
+const DepotView = Browser.node(Depot, (h, { sent }) =>
+  Effect.map(sent, sent => h.p.attrs({ class: "depot" }).children(String(sent))))
 
 const memory = Layer.provide(Input.layerBindings({ key: "probe" }), KeyValueStore.layerMemory)
 
@@ -41,7 +42,7 @@ const mount = Effect.acquireRelease(
 
 const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { timeout: 5000, interval: 10 }))
 
-it.live("mounts one panel over a tree and takes it away again", () =>
+it.live("mounts one panel over a page and takes it away again", () =>
   Effect.gen(function*() {
     const element = yield* mount
     const handle = yield* Browser.attach(DepotView, element, { actions: [Pad] })
@@ -49,7 +50,7 @@ it.live("mounts one panel over a tree and takes it away again", () =>
     const frame = document.querySelector<HTMLIFrameElement>("iframe[data-arcadekit-inspector]")
     expect(frame).not.toBeNull()
 
-    // A second tool on the same tree is refused, because the kernel lets one watch a session at a time.
+    // A second tool on the same page is refused, and the first one keeps what it has.
     const second = yield* Effect.flip(Effect.scoped(Inspector.mount(handle)))
     expect(second).toBeInstanceOf(Inspector.Unavailable)
     const third = yield* Effect.flip(Effect.scoped(Profiler.attach(handle)))
@@ -57,20 +58,87 @@ it.live("mounts one panel over a tree and takes it away again", () =>
 
     for (let i = 0; i < 3; i++) yield* handle.tick
     const report = yield* panel.profile
-    expect(report.format).toBe(2)
+    expect(report.format).toBe(3)
     // `attach` runs the first tick itself, before a tool can watch, so the window starts at the second.
     expect(report.ticks.map(tick => tick.tick)).toEqual([2, 3, 4])
-    expect(report.ticks.at(-1)!.nodes.map(node => node.path)).toContain("Couriers")
+    // The page at the empty path, then its session at the path of the node that holds it.
+    const [route] = handle.page.sessions.keys()
+    const { nodes } = report.ticks.at(-1)!
+    expect(new Map(nodes.map(({ at, timings }) => [at, timings.map(row => row.name)]))).toEqual(new Map([
+      ["", ["Depot"]], [route, ["Drift", "Delivery", "World"]]
+    ]))
 
-    // A checkpoint of the selected tick, read against the session's own logic.
-    const checkpoint = JSON.parse(yield* panel.checkpoint) as { readonly scene: string; readonly tick: number }
-    expect(checkpoint.scene).toBe("Couriers")
+    // The page has no checkpoint of its own, so this is that of the session on it, at the selected tick.
+    const checkpoint = JSON.parse(yield* panel.checkpoint) as { readonly game: string; readonly tick: number }
+    expect(checkpoint.game).toBe("Couriers")
     expect(checkpoint.tick).toBe(4)
 
     yield* panel.stop
     expect(document.querySelector("iframe[data-arcadekit-inspector]")).toBeNull()
-    // The tree is free again, which is only true if the probe and the clock were handed back.
+    // The page is free again, which is only true if the probe and the clock were handed back.
     yield* Effect.scoped(Profiler.attach(handle))
+  }).pipe(Effect.scoped, Effect.provide(memory)))
+
+/** The panel's own document. */
+const panelOf = () => document.querySelector<HTMLIFrameElement>("iframe[data-arcadekit-inspector]")!.contentDocument!
+const choose = (session: string) => {
+  const picker = panelOf().querySelector<HTMLSelectElement>("#session")!
+  picker.value = session
+  picker.dispatchEvent(new Event("change"))
+}
+
+it.live("says why a session has no nodes while its room is silent", () =>
+  Effect.gen(function*() {
+    class Lobby extends Node.Service<Lobby>()("Lobby", {
+      make: () => Effect.asVoid(Session.add("Route", Session.online(CouriersGame, {
+        room: "route", seats: 2, props: { distance: 12 }
+      })))
+    }) {}
+    const element = yield* mount
+    const handle = yield* Browser.attach(Browser.node(Lobby, h => h.p("Lobby")), element)
+    yield* Inspector.mount(handle, { open: true })
+    yield* handle.tick
+    const [route] = handle.page.sessions.keys()
+    choose(route!)
+    const text = panelOf().querySelector("#content")!.textContent
+    expect(text).toContain("The room has not answered yet.")
+    expect(text).toContain("connecting")
+    // The page itself is there all the same.
+    choose("")
+    expect(panelOf().querySelector("#content")!.textContent).toContain("Lobby")
+  }).pipe(Effect.scoped, Effect.provide([
+    memory, Layer.succeed(Session.Transport)(Session.Transport.of({ join: () => Effect.never }))
+  ])))
+
+it.live("opens a recording and shows any tick of it, and the game does not notice", () =>
+  Effect.gen(function*() {
+    const other = yield* Session.run(Session.local(CouriersGame, { props: { distance: 12 } }), { record: true })
+    other.press("0", Orders.Dispatch({ parcel: "p", speed: 5 }))
+    for (let i = 0; i < 4; i++) yield* other.tick()
+    const recording = Replay.encode(other.recording()!)
+
+    const element = yield* mount
+    const handle = yield* Browser.attach(DepotView, element, { actions: [Pad] })
+    yield* Inspector.mount(handle, { open: true })
+    yield* handle.tick
+    const [route] = handle.page.sessions.keys(), before = handle.page.sessions.get(route!)!.running!.state
+    choose(route!)
+    const file = panelOf().querySelector<HTMLInputElement>("#file")!, files = new DataTransfer()
+    files.items.add(new File([recording], "route.replay.json", { type: "application/json" }))
+    file.files = files.files
+    file.dispatchEvent(new Event("change"))
+    const text = (id: string) => panelOf().querySelector("#" + id)!.textContent
+    yield* until(() => expect(text("notice")).toBe("Replay of Couriers · 4 ticks"))
+    expect(text("tick")).toBe("Tick 4")
+    // The parcel crosses the line in the third tick.
+    const delivered = () => panelOf().querySelector("#content .held .number")!.textContent
+    expect(delivered()).toBe("1")
+    const cursor = panelOf().querySelector<HTMLInputElement>("#cursor")!
+    cursor.value = "2"
+    cursor.dispatchEvent(new Event("input"))
+    expect(text("tick")).toBe("Tick 2")
+    expect(delivered()).toBe("0")
+    expect(handle.page.sessions.get(route!)!.running!.state).toBe(before)
   }).pipe(Effect.scoped, Effect.provide(memory)))
 
 it.live("pauses and steps the clock of a running page", () =>
@@ -78,14 +146,14 @@ it.live("pauses and steps the clock of a running page", () =>
     const element = yield* mount
     const handle = yield* Browser.attach(DepotView, element, { actions: [Pad] })
     yield* Effect.forkScoped(Browser.drive(handle, element))
-    yield* until(() => expect(handle.shell.state.tick).toBeGreaterThan(1))
+    yield* until(() => expect(handle.page.tick).toBeGreaterThan(1))
     handle.clock.pause()
-    const stopped = handle.shell.state.tick
-    yield* until(() => expect(handle.shell.state.tick).toBe(stopped))
+    const stopped = handle.page.tick
+    yield* until(() => expect(handle.page.tick).toBe(stopped))
     handle.clock.step()
-    yield* until(() => expect(handle.shell.state.tick).toBe(stopped + 1))
+    yield* until(() => expect(handle.page.tick).toBe(stopped + 1))
     handle.clock.resume()
-    yield* until(() => expect(handle.shell.state.tick).toBeGreaterThan(stopped + 1))
+    yield* until(() => expect(handle.page.tick).toBeGreaterThan(stopped + 1))
   }).pipe(Effect.scoped, Effect.provide(memory)))
 
 it.live("asks the clock nothing while nobody watches a display frame", () =>

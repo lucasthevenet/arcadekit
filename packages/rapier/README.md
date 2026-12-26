@@ -1,6 +1,6 @@
 # @arcadekit/rapier
 
-Run the physics of an Arcadekit game with Rapier. Scenes describe their physics with `Physics2D` or `Physics3D` from the core. This package is the Effect layer that solves it, in a browser, a test or a server.
+Run the physics of an Arcadekit game with Rapier. Nodes become bodies with `Body2D` or `Body3D` from the core. This package is the Effect layer that solves it, in a browser, a test or a server.
 
 ## Choose a solver
 
@@ -13,45 +13,43 @@ Use matching versions of `arcadekit` and `@arcadekit/rapier` with `effect@^4.2.1
 
 ## Provide the layer
 
-Pass the result of `Physics2D.define` to `World.define`. Provide `Rapier2D.layer` once, to the program that runs the scene.
+Make a node a body with `Body2D.make`. Provide `Rapier2D.layer` once, to the program that runs the game.
 
 ```ts
 import { Effect } from "effect"
-import { Scene, Session } from "arcadekit"
-import { World } from "arcadekit/ecs"
-import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
+import { Node, Session } from "arcadekit"
+import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 
-const physics = Physics2D.define({ substeps: 2 })
-const ball = Body.dynamic({ shape: Shape.circle(0.25) })
-
-const Drop = Scene.simulation({ name: "Drop", world: World.define(physics) })
-const DropLogic = Drop.logic({
-  init: ({ world }) => {
-    world.spawn(Body.prefab, Body.at(ball, { x: 0, y: 3 }))
-    return {}
-  }
-})
+class Ball extends Node.Service<Ball>()("Ball", {
+  make: Effect.fnUntraced(function*() {
+    yield* Body2D.setup({ gravity: { x: 0, y: -9.81 }, substeps: 2 })
+    const body = yield* Body2D.make(Body.dynamic({ shape: Shape.circle(0.25) }), { x: 0, y: 3 })
+    return { height: Effect.map(body.pose.get, pose => pose.y) }
+  })
+}) {}
 
 const run = Effect.gen(function*() {
-  const game = yield* Session.run(Session.local(DropLogic))
-  yield* game.tick()
-  return game.world(Drop)!.size
+  const session = yield* Session.run(Session.local(Node.simulation(Ball)))
+  yield* session.tick()
+  return session.read(ball => ball.height)
 })
 
-await Effect.runPromise(run.pipe(Effect.provide(Rapier2D.layer)))
+await Effect.runPromise(run.pipe(Effect.provide(Rapier2D.layer), Effect.scoped))
 ```
 
-The scene does not import Rapier, so you can declare it, its logic and its views at the top of a module. A program that opens the scene without the layer does not compile.
+For a crowd of bodies in an ECS world, pass `Physics2D.define` to `World.define`. The same layer solves it.
 
-The layer takes no options. Gravity, substeps and `lengthUnit` belong to the definition. One layer serves every world of the program, and each world keeps its own settings.
+The game does not import Rapier. A program that runs it without the layer does not compile.
+
+The layer takes no options. Gravity, substeps and `lengthUnit` belong to the game. One layer serves every game of the program, and each keeps its own settings.
 
 The solver loads when the program starts. Its WASM memory is freed when the program ends. If the solver cannot load, the layer fails with `InitializationError`.
 
-`Rapier3D.layer` does the same for `Physics3D.define`. A program with both dimensions provides both layers.
+`Rapier3D.layer` does the same for `Body3D`. A program with both dimensions provides both layers.
 
 ## Restore saves and recordings
 
-A checkpoint carries the version of the solver that wrote it. A session or a replay refuses a checkpoint from another solver version, or from a scene with other physics settings.
+A checkpoint carries the version of the solver that wrote it. A session or a replay refuses a checkpoint from another solver version, or from a game with other physics settings.
 
-See the [2D physics guide](https://arcadekit.dev/guides/physics2d/) and [3D physics guide](https://arcadekit.dev/guides/physics3d/) for complete scenes.
+See the [2D physics guide](https://arcadekit.dev/guides/physics2d/) and [3D physics guide](https://arcadekit.dev/guides/physics3d/) for complete games.

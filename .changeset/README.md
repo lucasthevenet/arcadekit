@@ -9,7 +9,7 @@ The [release workflow](../.github/workflows/release.yml) runs on pushes to `main
 3. Merge the change to `main`. Changesets collects pending changes in the **Release Arcadekit** PR. It runs `pnpm run version-packages` to update manifests, changelogs and the lockfile.
 4. Review and merge the release PR when you want to publish. CI builds the packages, checks types, runs the unit tests and packs the tarballs. A separate job publishes those tarballs and creates Git tags and GitHub releases.
 
-The [fixed group](config.json) keeps `arcadekit`, `@arcadekit/pixi`, `@arcadekit/rapier`, `@arcadekit/three` and `@arcadekit/vgpu` on the same version. Each adapter requires that exact core version. The root workspace and docs site are private.
+The [fixed group](config.json) keeps `arcadekit`, `@arcadekit/gpu`, `@arcadekit/pixi`, `@arcadekit/rapier`, `@arcadekit/three` and `@arcadekit/vgpu` on the same version. Each adapter requires that exact core version. The root workspace and docs site are private.
 
 ## Configure publishing
 

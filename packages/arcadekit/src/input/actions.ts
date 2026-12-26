@@ -29,7 +29,14 @@ export type ButtonSource =
 export type AxisSource =
   | { readonly _tag: "Keys"; readonly negative: string; readonly positive: string }
   | { readonly _tag: "PadAxis"; readonly axis: number; readonly deadZone?: number; readonly curve?: number }
-  | { readonly _tag: "Pointer"; readonly axis: "x" | "y"; readonly zone?: Zone; readonly surface?: true }
+  | {
+    readonly _tag: "Pointer"
+    readonly axis: "x" | "y"
+    readonly zone?: Zone
+    readonly surface?: true
+    /** Only a pointer that went down in the zone, and never a mouse or pen that rests there. */
+    readonly hover?: false
+  }
   | { readonly _tag: "Wheel"; readonly axis: "x" | "y" }
 
 export type Source = ButtonSource | AxisSource
@@ -125,23 +132,33 @@ function region(zone: Zone | undefined) {
  * mounted element, and it reads 0 while the pointer is over none. A view that draws a map on a canvas reads a cell
  * from it without knowing where the page put that canvas.
  *
+ * With `hover: false`, an axis with a `zone` reads 0 until a finger, or a mouse or pen button, goes down in the zone.
+ * It then follows that pointer until it lifts.
+ *
  * @example
  * ```ts
  * import { Input } from "arcadekit"
  *
  * const left = { x: 0, y: 0, width: 0.5, height: 1 }
- * const Lane = Input.actions("Lane", { Target: Input.axis([Input.pointer("x", { zone: left })]) })
+ * const Lane = Input.actions("Lane", {
+ *   Paddle: Input.axis([Input.pointer("x", { zone: left })]),
+ *   Stick: Input.axis([Input.pointer("x", { zone: left, hover: false })])
+ * })
  * ```
  *
  * @category Sources
  * @since 1.0.0-alpha.3
  */
 export const pointer = (
-  axis: "x" | "y", options: { readonly zone?: Zone; readonly surface?: boolean } = {}
+  axis: "x" | "y", options: { readonly zone?: Zone; readonly surface?: boolean; readonly hover?: boolean } = {}
 ): AxisSource => {
   const zone = region(options.zone)
   if (zone && options.surface) throw new TypeError("A zone of a surface is not a region of the mounted element")
-  return Object.freeze({ _tag: "Pointer" as const, axis, ...(zone && { zone }), ...(options.surface && { surface: true as const }) })
+  if (!zone && options.hover === false) throw new TypeError("A pointer that ignores hovering needs a zone")
+  return Object.freeze({
+    _tag: "Pointer" as const, axis, ...(zone && { zone }), ...(options.surface && { surface: true as const }),
+    ...(options.hover === false && { hover: false as const })
+  })
 }
 
 /**
@@ -216,7 +233,7 @@ export interface Axis {
 
 /**
  * A button. A frame carries it as `{ held, pressed }`, with the press found when the device is sampled.
- * A global button reaches every scene that lists it, and no scene can capture it.
+ * A global button reaches every node that listens to it, and no node can capture it.
  */
 export interface Button<out Global extends boolean = boolean> {
   readonly _tag: "Button"
@@ -228,11 +245,11 @@ export interface Button<out Global extends boolean = boolean> {
 
 /**
  * Something a player picks that comes with data, such as the card they played. No device drives it: a view raises it,
- * or a local scene does. A frame carries every choice of the tick, in the order they were made.
+ * or a node of the page does. A frame carries every choice of the tick, in the order they were made.
  */
 export interface Choice<out A = unknown, in In = never> {
   readonly _tag: "Choice"
-  /** What a scene that handles the choice receives, and how a frame carries it. */
+  /** What a node that handles the choice receives, and how a frame carries it. */
   readonly schema: Schema.Codec<A, Schema.Json>
   /** The data as a frame carries it. Data that does not fit the schema throws here, where the choice is made. */
   readonly encode: (data: In) => Schema.Json
@@ -426,7 +443,7 @@ export type DataOf<A> = A extends Action<string, Choice<infer D>> ? D : never
 
 type Capturable = Action<string, Axis | Button<false> | Choice>
 
-/** What a scene keeps inside its subtree. A global action is not capturable, and `"all"` does not include it. */
+/** What a node keeps for itself and the nodes below it. A global action is not capturable, and `"all"` does not include it. */
 export type Captures = "all" | readonly (Capturable | Readonly<Record<string, Capturable>>)[]
 
 type SourceOf<C> = C extends Axis ? AxisSource : C extends Button ? ButtonSource : never
@@ -475,7 +492,7 @@ export const Source: Schema.Codec<Source> = Schema.Union([
   }),
   Schema.TaggedStruct("Pointer", {
     axis: Schema.Literals(["x", "y"]), zone: Schema.optionalKey(Region),
-    surface: Schema.optionalKey(Schema.Literal(true))
+    surface: Schema.optionalKey(Schema.Literal(true)), hover: Schema.optionalKey(Schema.Literal(false))
   }),
   Schema.TaggedStruct("Wheel", { axis: Schema.Literals(["x", "y"]) })
 ])

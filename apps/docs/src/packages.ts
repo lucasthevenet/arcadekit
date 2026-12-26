@@ -1,4 +1,5 @@
 import core from "../../../packages/arcadekit/package.json" with { type: "json" }
+import gpu from "../../../packages/gpu/package.json" with { type: "json" }
 import pixi from "../../../packages/pixi/package.json" with { type: "json" }
 import rapier from "../../../packages/rapier/package.json" with { type: "json" }
 import three from "../../../packages/three/package.json" with { type: "json" }
@@ -14,7 +15,7 @@ interface Manifest {
 // The reference index and its sidebar use the same package and module ordering.
 export const packageGroups: { label: string; packages: Manifest[] }[] = [
   { label: "Core", packages: [core] },
-  { label: "Renderers", packages: [pixi, three, vgpu] },
+  { label: "Renderers", packages: [pixi, three, gpu, vgpu] },
   { label: "Physics", packages: [rapier] }
 ]
 

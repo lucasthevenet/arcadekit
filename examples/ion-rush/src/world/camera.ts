@@ -37,8 +37,8 @@ export function raceCamera(f: ReturnType<typeof frame>, shot: Shot) {
   if (!reducedMotion) camera.multiply(new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), -0.04 * lean))
 
   return {
-    position: eye.toArray(),
-    quaternion: camera.toArray(),
+    eye,
+    rotation: camera,
     fov: 49 + 8 * ready + speed * 0.045 + boost * 7 + (narrow ? 22 : 0)
   }
 }

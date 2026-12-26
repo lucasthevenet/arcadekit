@@ -1,10 +1,10 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Input, Message, Player, Scene, Session } from "arcadekit"
+import { Input, Message, Node, Player, Session } from "arcadekit"
 import { Component, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
-import { Controls, Meadow, MeadowLogic } from "./fixtures/ai/ai.ts"
+import { Controls, MeadowGame } from "./fixtures/ai/ai.ts"
 import { Behavior, Statechart } from "arcadekit/ai"
 
 class Alert extends Message.make("Alert", { level: Schema.Int }) {}
@@ -229,30 +229,31 @@ it.effect("agents sharing a tree keep independent ECS cursors after checkpoint a
         row.mode = duty.step(row.mode).state
       })
     })
-  const Factory = Scene.simulation({
-    name: "Factory", world: World.define({ components: [Brain, Mode], systems: [decide] })
-  })
-  const FactoryLogic = Factory.logic({
-    init({ world }) {
-      for (let i = 0; i < 32; i++) world.spawn(Worker, { brain: newWorker(), mode: duty.initial() })
-      return {}
-    }
-  })
-  const live = yield* Story.simulate(FactoryLogic)
+  const Plant = World.define({ components: [Brain, Mode], systems: [decide] })
+  class Factory extends Node.Service<Factory>()("Factory", {
+    make: Effect.fnUntraced(function*() {
+      const floor = yield* World.add("Floor", Plant, world => {
+        for (let i = 0; i < 32; i++) world.spawn(Worker, { brain: newWorker(), mode: duty.initial() })
+      })
+      return { agents: Effect.map(floor.view, world => world.rows(agents)) }
+    })
+  }) {}
+  const FactoryGame = Node.simulation(Factory)
+  const live = yield* Story.simulate(FactoryGame)
   live.tick()
   const saved = live.checkpoint()
-  const restored = yield* Story.simulate(FactoryLogic)
+  const restored = yield* Story.simulate(FactoryGame)
   restored.restore(saved)
   for (let i = 0; i < 5; i++) {
     live.tick()
     restored.tick()
     assert.equal(restored.checkpoint(), live.checkpoint())
   }
-  for (const row of restored.world(Factory)!.rows(agents)) {
+  for (const row of restored.read(factory => factory.agents)) {
     assert.equal(row.mode.value, "Asleep")
     assert.equal(row.brain.board.paid, row.entity.index % 2 ? 2 : 1)
   }
-  const again = yield* Story.simulate(FactoryLogic)
+  const again = yield* Story.simulate(FactoryGame)
   again.restore(saved)
   assert.equal(again.checkpoint(), saved)
 }))
@@ -260,39 +261,35 @@ it.effect("agents sharing a tree keep independent ECS cursors after checkpoint a
 const keeper = Player.Id.make("0")
 
 it.effect("retargeting mid-gather cancels that wait and carrying keeps its load through rain", () => Effect.gen(function*() {
-  const story = yield* Story.simulate(MeadowLogic, { roster: [keeper] })
-  const bee = () => {
-    const model = story.model(Meadow)
-    assert.ok(model, "the meadow is in the tree")
-    return model
-  }
+  const story = yield* Story.simulate(MeadowGame, { roster: [keeper] })
+  const bee = () => story.read(meadow => meadow.bee)
   story.tick(95)
-  assert.equal(bee().bee.active, "Gather")
+  assert.equal(bee().active, "Gather")
   story.press(keeper, Controls.Select({ flower: 1 }))
-  assert.equal(bee().bee.active, "Fly")
-  assert.equal(bee().bee.board.nectar, null)
+  assert.equal(bee().active, "Fly")
+  assert.equal(bee().board.nectar, null)
   story.tick(120)
-  assert.equal(bee().bee.active, "Carry")
-  assert.equal(bee().bee.board.nectar, 1)
+  assert.equal(bee().active, "Carry")
+  assert.equal(bee().board.nectar, 1)
   for (const input of [Controls.Weather, Controls.Select({ flower: 2 })]) story.raise(keeper, input)
   story.tick()
-  assert.equal(bee().bee.active, "Shelter")
+  assert.equal(bee().active, "Shelter")
   story.tick(239)
-  assert.equal(bee().sky.value, "Drizzle")
-  assert.equal(bee().bee.board.nectar, 1)
+  assert.equal(story.read(meadow => meadow.sky).value, "Drizzle")
+  assert.equal(bee().board.nectar, 1)
   story.tick(160)
-  assert.equal(bee().sky.value, "Sunny")
-  assert.equal(bee().bee.board.honey, 1)
-  assert.equal(bee().bee.board.nectar, null)
-  assert.equal(bee().flower, 2)
+  assert.equal(story.read(meadow => meadow.sky).value, "Sunny")
+  assert.equal(bee().board.honey, 1)
+  assert.equal(bee().board.nectar, null)
+  assert.equal(story.read(meadow => meadow.flower), 2)
 }))
 
-it.effect("late rain rolls a predicted harvest back and matches an in-order scene", () =>
+it.effect("late rain rolls a predicted harvest back and matches an in-order game", () =>
   Effect.gen(function*() {
     // The keeper's machine sends its frames to this one, which is the authority and predicts what has not arrived.
     // The window is wider than the stretch below, so the authority waits for the keeper instead of confirming a
     // prediction after the default grace of six ticks.
-    const game = yield* Session.run(Session.online(MeadowLogic, { room: "pollination", seats: 1 }), {
+    const game = yield* Session.run(Session.online(MeadowGame, { room: "pollination", seats: 1 }), {
       role: "authority", authority: keeper, checkpointInterval: 1, maxPrediction: 24, confirmationDelay: 12
     })
     game.line.enroll(1, [keeper])
@@ -300,11 +297,11 @@ it.effect("late rain rolls a predicted harvest back and matches an in-order scen
       yield* game.tick({ [keeper]: Input.neutral })
       yield* game.confirm(tick)
     }
-    assert.equal(game.model(Meadow)?.bee.active, "Gather")
+    assert.equal(game.read(meadow => meadow.bee).active, "Gather")
 
     // Eight ticks the keeper's frames have not reached yet, so the harvest below is a prediction.
     for (let i = 0; i < 8; i++) yield* game.tick()
-    assert.equal(game.model(Meadow)?.bee.active, "Carry")
+    assert.equal(game.read(meadow => meadow.bee).active, "Carry")
     assert.deepEqual(game.progress().missing, [keeper])
 
     // The rain the keeper called for on the first of them arrives late and the whole stretch runs again.
@@ -312,14 +309,16 @@ it.effect("late rain rolls a predicted harvest back and matches an in-order scen
     game.line.submit(105, keeper, game.outgoing(keeper, Input.neutral))
     for (let tick = 106; tick <= 112; tick++) game.line.submit(tick, keeper, Input.neutral)
     yield* game.confirm(112)
-    assert.deepEqual(game.progress(), { confirmed: 112, predicted: 112, rollbacks: 1, mispredicted: 1, missing: [] })
-    assert.equal(game.model(Meadow)?.bee.active, "Shelter")
-    assert.equal(game.model(Meadow)?.bee.board.nectar, null)
+    assert.deepEqual(game.progress(), {
+      confirmed: 112, predicted: 112, rollbacks: 1, mispredicted: 1, corrected: { tick: 105, depth: 8 }, missing: []
+    })
+    assert.equal(game.read(meadow => meadow.bee).active, "Shelter")
+    assert.equal(game.read(meadow => meadow.bee).board.nectar, null)
 
-    // A scene that heard the same press in order from the start stands exactly where the corrected one does.
-    const story = yield* Story.simulate(MeadowLogic, { roster: [keeper] })
+    // A game that heard the same press in order from the start stands exactly where the corrected one does.
+    const story = yield* Story.simulate(MeadowGame, { roster: [keeper] })
     story.tick(104)
     story.raise(keeper, Controls.Weather)
     story.tick(8)
-    assert.deepEqual(story.model(Meadow), game.model(Meadow))
+    assert.deepEqual(story.read(Effect.all), game.read(Effect.all))
   }))

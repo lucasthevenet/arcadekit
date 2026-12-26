@@ -4,7 +4,8 @@ export interface Fixed {
 }
 
 /**
- * Choose a fixed number of simulation steps per second. The scene receives `1 / hz` seconds as `$.dt` on every tick.
+ * Choose a fixed number of simulation steps per second. A node reads the `1 / hz` seconds of a tick from
+ * `Node.delta`.
  *
  * @throws RangeError if the rate is not an integer between 1 and 1,000,000.
  *

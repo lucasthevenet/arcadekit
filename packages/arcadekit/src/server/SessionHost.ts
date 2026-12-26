@@ -8,6 +8,10 @@
  * confirms anyway with what it predicted, so one stalled or departed peer never freezes the match. A member with no
  * live connection is neutral rather than predicted, so a player who drops while holding a button does not sail on.
  *
+ * A host that sets `pause` lets its members stop the match for everybody. It names a tick that every machine still has
+ * ahead of it, runs no tick past that one while the pause holds, and gives each member a share of time, so that nobody
+ * can hold the match for ever.
+ *
  * A client paces itself: each `advance` steps zero, one or two ticks to hold the lead it measured from the ticks the
  * authority reports hearing it up to, and never runs further ahead than `maxPrediction`.
  */
@@ -23,12 +27,13 @@ import { type Entry, type Frame, merge, neutral, predict } from "../input/frame.
 import { drive } from "../internal/drive.js"
 import { fit, isChosen, isPress, turnedIn } from "../internal/input.js"
 import { lead } from "./lead.js"
+import { pauses, wishes } from "./pause.js"
 import * as Tick from "../Tick.js"
-import type { State } from "../internal/kernel/records.js"
+import type { Paused, State } from "../internal/kernel/records.js"
 import type { Child, OpenOptions, Running } from "../internal/kernel/session.js"
 import { declare, defaultWindow, open } from "../internal/kernel/session.js"
-import { sessionProtocol, type Wire } from "../internal/kernel/wire.js"
-import { recordOf, type AnyLogic, type ServicesOf } from "../internal/kernel/contract.js"
+import { type Ask, sessionProtocol, type Wire } from "../internal/kernel/wire.js"
+import { compiledOf, decodeProps, encodeProps, type Game, type ServicesOf, type Shape } from "../internal/kernel/game.js"
 import type { Publisher } from "../replication/model.js"
 import type { Transport as Rooms } from "../Session.js"
 import type { Projector } from "../replication/session.js"
@@ -38,7 +43,7 @@ import { TickFailed } from "../internal/errors.js"
 
 export { sessionProtocol, type Wire } from "../internal/kernel/wire.js"
 
-export interface Options<E = never, R = never, L = AnyLogic> extends Omit<OpenOptions<E, R>, "role" | "checkpoint"> {
+export interface Options<E = never, R = never, G = Game> extends Omit<OpenOptions<E, R>, "role" | "checkpoint"> {
   /** The match every packet names. A packet for another match is rejected. */
   readonly match: string
   /** The game's rules and content. Two builds that disagree never share a session. */
@@ -53,11 +58,17 @@ export interface Options<E = never, R = never, L = AnyLogic> extends Omit<OpenOp
    */
   readonly inputBudget?: number
   /**
-   * Project the committed tree per member instead of broadcasting it. Every peer of this host then receives
-   * snapshots and deltas of the view its own member may know, and none of them is ever given the checkpoint, the
-   * seed or another member's private model. Their inputs still arrive as ordinary frames, through the same seats.
+   * Let members pause the match for everybody, as `frozen` on `Session.online` and `Session.replica` asks. `seconds` is
+   * how long each member may do so over the whole match, however often they ask, leave and come back. Without it no
+   * request has any effect.
    */
-  readonly replication?: Projector<NoInfer<L>>
+  readonly pause?: { readonly seconds: number }
+  /**
+   * Project the committed game per member instead of broadcasting its input. Every peer of this host then receives
+   * snapshots and deltas of the view its own member may know, and none of them is ever given the checkpoint, the
+   * seed or what is private to another member. Their inputs still arrive as ordinary frames, through the same seats.
+   */
+  readonly replication?: Projector<NoInfer<G>>
 }
 
 export interface Peer {
@@ -95,27 +106,29 @@ export interface Seat {
   readonly serve: (connection: Transport.Connection) => Effect.Effect<void, Transport.Failure, Scope.Scope>
 }
 
-export interface AdmitOptions {
+export interface AdmitOptions<in S extends Shape = Shape> {
   /** Take this member. Without one, the lowest free member of the match, or a new one while the room has space. */
   readonly player?: string
   /** Checked against the confirmed state as the seat is handed out, so a room can close a match to late joiners. */
-  readonly when?: (confirmed: State) => boolean
+  readonly when?: (confirmed: State<S["root"], S["model"]>) => boolean
 }
 
-export interface Host<E = never, R = never> {
-  readonly session: Running<E, R>
+export interface Host<E = never, R = never, out S extends Shape = Shape> {
+  readonly session: Running<E, R, S>
   readonly wire: Wire
   /** Ticks a second the match runs at, which is the rate every peer is held to. */
   readonly rate: number
   readonly peers: readonly Peer[]
   /** The match's roster as the authority means to enrol it, with the links that speak for it. */
   readonly members: readonly Member[]
+  /** The pause that holds, from the moment it is announced. */
+  readonly paused: Paused | undefined
   /**
    * Hold a member for as long as the scope lives. The members the session started with are the match's own and stay
    * in its roster whoever holds them; a member admitted beyond them joins the roster here and leaves it when its
    * scope closes, which is how a room of many players grows and shrinks.
    */
-  readonly admit: (options?: AdmitOptions) => Effect.Effect<Seat, SeatRejected, Scope.Scope>
+  readonly admit: (options?: AdmitOptions<S>) => Effect.Effect<Seat, SeatRejected, Scope.Scope>
   /**
    * Attach an authenticated connection. It receives the session's start packet, then every confirmed tick. A
    * connection with a player submits that player's frames; a spectator submits nothing. The host closes the connection
@@ -125,8 +138,8 @@ export interface Host<E = never, R = never> {
   readonly serve: (player: string | null, connection: Transport.Connection) =>
     Effect.Effect<void, Transport.Failure, Scope.Scope>
   /**
-   * One tick of the authority's own frames, then one commit per tick it confirmed. A failure ends the match: every link
-   * is closed, and each later call fails the same way.
+   * One tick of the authority's own frames, then one commit per tick it confirmed. While the match stands still it runs
+   * no tick and drops the frames. A failure ends the match: every link is closed, and each later call fails the same way.
    */
   readonly advance: (frames?: Readonly<Record<string, Frame>>) =>
     Effect.Effect<void, Transport.Failure | TickFailed | E, R>
@@ -153,6 +166,10 @@ interface Attached {
   readonly ticks: Set<number>
   /** What this player did in ticks that were confirmed before the frame arrived, oldest first. */
   readonly late: Frame[]
+  /** The newest ask that arrived. A link that drops takes it along. */
+  ask: Ask
+  /** The tick of the newest view this peer was sent, when the host projects. */
+  shown: number | undefined
   live: boolean
 }
 
@@ -172,20 +189,21 @@ const lateness = 600
  * @category Sessions
  * @since 1.0.0-alpha.3
  */
-export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
-  child: Child<L>, options: Options<E, R, L>
-): Effect.Effect<Host<E, R>, never, Exclude<ServicesOf<L>, Rooms> | Scope.Scope> {
+export function host<E = never, R = never, S extends Shape = Shape, R2 = never>(
+  child: Child<S, R2>, options: Options<E, R, Game<S, R2>>
+): Effect.Effect<Host<E, R, S>, never, Exclude<ServicesOf<Game<S, R2>>, Rooms> | Scope.Scope> {
   return Effect.gen(function*() {
     const {
-      match, signature, maxPlayers, maxPrediction, sendCapacity = 64, inputBudget, replication, ...rest
+      match, signature, maxPlayers, maxPrediction, sendCapacity = 64, inputBudget, pause, replication, ...rest
     } = options
     const authority = options.authority ?? child.session.room ?? "0"
     const home = yield* Effect.scope
-    const session = open<E, R>(child, yield* Effect.context<never>(), {
+    const session = open<E, R, S>(child, yield* Effect.context<never>(), {
       ...rest, role: "authority", authority, ...(maxPrediction !== undefined && { maxPrediction })
     })
+    const listed = new Set(session.program.compiled.actions.keys())
     const wire = sessionProtocol({
-      scene: session.program.name, signature,
+      game: session.program.name, signature,
       ...(maxPlayers !== undefined && { maxPlayers }),
       ...(maxPrediction !== undefined && { maxPrediction }),
       ...(options.dt !== undefined && { dt: options.dt })
@@ -196,23 +214,32 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
     for (const limit of [sendCapacity, budget]) {
       if (!Number.isSafeInteger(limit) || limit < 1) throw new RangeError("Expected a positive packet limit")
     }
-    // A projection belongs to the logic it was written for: pointed at another tree it would read the wrong nodes.
-    if (replication !== undefined && recordOf(replication.logic) !== recordOf(child.logic)) {
-      throw new TypeError("The projection belongs to another simulation")
+    const allowance = pause === undefined ? 0 : Math.ceil(pause.seconds * rate)
+    if (pause !== undefined && (!Number.isSafeInteger(allowance) || allowance < 1)) {
+      throw new RangeError("Expected a pause of a positive number of seconds")
     }
-    const projection = replication?.bind(session.program, signature)
+    /** Without the option nobody has any time to pause, so nothing ever holds. */
+    const holding = pauses(allowance, rate, window)
+    // A projection belongs to the game it was written for: pointed at another game it would read the wrong nodes.
+    if (replication !== undefined && replication.game !== child.game) {
+      throw new TypeError("The projection belongs to another game")
+    }
+    const projection = replication?.bind(signature)
     const attached: Attached[] = []
     let broadcast = session.confirmed.tick
     /** The members the session was opened with. They are the match's own: a seat of one is held, never created. */
     const own = session.confirmed.roster
-    /** Members admitted beyond the match's own, in the order they were admitted. */
-    const extra: string[] = []
+    /**
+     * Members admitted beyond the match's own, in the order they were admitted, each with the newest tick that had run
+     * by then. What a commit up to there holds of the member is that of whoever was it before.
+     */
+    const extra = new Map<string, number>()
     /** Admitted members whose seat closed since the last tick. */
     const leaving = new Set<string>()
     /** Members a seat is held for. */
     const held = new Set<string>()
     const room = Math.max(options.maxPlayers ?? own.length, own.length)
-    const roster = () => [...own, ...extra]
+    const roster = () => [...own, ...extra.keys()]
     /** The roster the peers have been told about, so a change is enrolled once. */
     let enrolled = own.join()
     /** Why the match ended. Its next tick can never run, so nobody is left waiting for one. */
@@ -222,7 +249,7 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
      * Hold one member. A caller that names none takes a free member of the match, and when every one of them is
      * held it takes a new member while the room has space for it.
      */
-    const take = (options: AdmitOptions) =>
+    const take = (options: AdmitOptions<S>) =>
       Effect.suspend(() => {
         if (options.when && !options.when(session.confirmed)) {
           return Effect.fail(new SeatRejected({ reason: "denied" }))
@@ -239,14 +266,14 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
           let minted = 0
           while (roster().includes(String(minted))) minted++
           const made = String(minted)
-          extra.push(made)
+          extra.set(made, session.state.tick)
           held.add(made)
           return Effect.succeed(made)
         }
         if (held.has(named)) return Effect.fail(new SeatRejected({ reason: "occupied" }))
         if (!roster().includes(named)) {
           if (roster().length >= room) return Effect.fail(new SeatRejected({ reason: "full" }))
-          extra.push(named)
+          extra.set(named, session.state.tick)
         }
         held.add(named)
         return Effect.succeed(named)
@@ -277,6 +304,11 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
     const absorb = (peer: Attached, packet: string) => {
       peer.received++
       if (++peer.burst > budget) throw pressure("inbound")
+      const ask = wire.receiveAsk(match, packet)
+      if (ask !== undefined) {
+        if (ask.order > peer.ask.order) peer.ask = ask
+        return
+      }
       // An acknowledgement or a refresh request of a projected peer is not a frame. The encoder says which it is.
       if (peer.publisher?.control(packet) === true) return
       const { tick, player: from, frame: sent } = wire.receiveInput(match, packet)
@@ -299,8 +331,7 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
       if (did !== undefined && peer.late.length < window) peer.late.push(did)
       if (frame.turned === undefined) return
       // A turn of the wheel happened once too. Turns add up, so they need not wait for a tick of their own. A commit has
-      // room for one late frame a tick, so only the axes that a scene lists may add up like this.
-      const listed = new Set(session.program.nodes(session.state).flatMap(({ scene }) => scene.input ?? []))
+      // room for one late frame a tick, so only the axes that the game lists may add up like this.
       const turned = turnedIn(frame, listed)
       if (turned !== undefined) session.line.add(session.state.tick + 1, from, turned)
     }
@@ -324,22 +355,23 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
           player, connection, publisher: projection?.open(match, player),
           outbox: yield* Queue.dropping<string>(sendCapacity), over: Deferred.makeUnsafe(),
           burst: 0, sent: 0, received: 0, heard: 0, live: true,
-          since: session.confirmed.tick, ticks: new Set(), late: []
+          since: session.confirmed.tick, ticks: new Set(), late: [], ask: { order: 0, frozen: false }, shown: undefined
         }
         attached.push(peer)
         // A projected peer is told nothing of the simulation itself: its first packet is its own first view, which
-        // the next confirmed tick sends. Only a peer that runs the tree is given the checkpoint and the seed.
+        // the next confirmed tick sends. Only a peer that runs the game is given the checkpoint and the seed.
         if (peer.publisher === undefined) {
           yield* connection.send(wire.start(match, {
             seed: session.confirmed.seed,
-            props: child.session.props as never,
+            props: encodeProps(session.program.compiled, child.session.props),
             checkpoint: session.checkpoint(),
             roster: session.confirmed.roster,
             authority,
-            player
+            player,
+            ...(holding.now && { pause: holding.now })
           }))
           peer.sent++
-        }
+        } else if (holding.now !== undefined) yield* post(peer, wire.pause(match, holding.now))
         // A link that breaks and a packet that makes no sense end this peer alone, never the match.
         const guard = (work: Effect.Effect<never, Transport.Failure>) =>
           Effect.forkScoped(Effect.catchCause(Effect.raceFirst(work, Deferred.await(peer.over)), () => drop(peer)), {
@@ -376,15 +408,13 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
           held: held.has(player)
         }))
       },
+      get paused() { return holding.paused },
       admit(options = {}) {
         return Effect.map(
           Effect.acquireRelease(take(options), player =>
             Effect.sync(() => {
               held.delete(player)
-              const at = extra.indexOf(player)
-              if (at < 0) return
-              extra.splice(at, 1)
-              leaving.add(player)
+              if (extra.delete(player)) leaving.add(player)
             })),
           (player): Seat => Object.freeze({
             player,
@@ -397,59 +427,70 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
           if (ended !== undefined) return yield* Effect.failCause(ended)
           // Let every reader take what has already arrived, so a host that runs ticks back to back still hears its peers.
           yield* Effect.yieldNow
+          // A pause is announced before the commits of this beat, which would let a peer predict past the tick it names.
+          const asking = attached.flatMap(({ live, player, ask }) => live && player !== null && ask.frozen ? [player] : [])
+          if (holding.beat(asking, session.confirmed.tick)) {
+            const packet = wire.pause(match, holding.now)
+            for (const peer of attached) yield* post(peer, packet)
+          }
+          for (const peer of attached) peer.burst = 0
           const next = session.progress().predicted + 1
-          /** Members a late frame was added for. A commit has room for one each, over however many links they come. */
-          const added = new Set<string>()
-          for (const peer of attached) {
-            peer.burst = 0
-            for (const tick of peer.ticks) if (tick <= session.confirmed.tick - lateness) peer.ticks.delete(tick)
-            // One late frame a tick, so two taps that were both late stay two taps.
-            if (peer.player === null || added.has(peer.player)) continue
-            const did = peer.late.shift()
-            if (did === undefined) continue
-            added.add(peer.player)
-            session.line.add(next, peer.player, did)
+          if (next > holding.at) yield* session.rest(home)
+          else {
+            /** Members a late frame was added for. A commit has room for one each, over however many links they come. */
+            const added = new Set<string>()
+            for (const peer of attached) {
+              for (const tick of peer.ticks) if (tick <= session.confirmed.tick - lateness) peer.ticks.delete(tick)
+              // One late frame a tick, so two taps that were both late stay two taps.
+              if (peer.player === null || added.has(peer.player)) continue
+              const did = peer.late.shift()
+              if (did === undefined) continue
+              added.add(peer.player)
+              session.line.add(next, peer.player, did)
+            }
+            // A member admitted or released since the last tick joins or leaves the roster from this tick on.
+            // One whose seat closed is out for a tick even if it was handed out again meanwhile, so that whoever took it
+            // starts afresh instead of going on as the last player.
+            const now = roster().filter(player => !leaving.has(player))
+            leaving.clear()
+            if (now.join() !== enrolled) {
+              enrolled = now.join()
+              session.line.enroll(next, now)
+            }
+            // A member with no live connection is neutral, not predicted: a peer that left holds nothing down. Nor can a
+            // projected peer speak before its first view: it is told the tick to aim a frame at by the view itself.
+            const speaking = new Set(attached.flatMap(peer =>
+              peer.live && peer.player !== null &&
+                (peer.publisher === undefined || peer.shown !== undefined) ? [peer.player] : []))
+            for (const member of now) {
+              if (Object.hasOwn(frames, member) || speaking.has(member)) continue
+              session.line.submit(next, member, neutral)
+            }
+            yield* session.tick(frames, home)
           }
-          // A member admitted or released since the last tick joins or leaves the roster from this tick on.
-          // One whose seat closed is out for a tick even if it was handed out again meanwhile, so that whoever took it
-          // starts with a scene of their own instead of the last player's.
-          const now = roster().filter(player => !leaving.has(player))
-          leaving.clear()
-          if (now.join() !== enrolled) {
-            enrolled = now.join()
-            session.line.enroll(next, now)
-          }
-          // A member with no live connection is neutral, not predicted: a peer that left holds nothing down. Nor can a
-          // projected peer speak before its first view: it is told the tick to aim a frame at by the view itself.
-          const speaking = new Set(attached.flatMap(peer =>
-            peer.live && peer.player !== null && (peer.publisher === undefined || peer.sent > 0) ? [peer.player] : []))
-          for (const member of now) {
-            if (Object.hasOwn(frames, member) || speaking.has(member)) continue
-            session.line.submit(next, member, neutral)
-          }
-          yield* session.tick(frames, home)
           const heard = Object.fromEntries(attached.flatMap(peer =>
             peer.player === null ? [] : [[peer.player, peer.heard] as const]))
           if (projection !== undefined) {
-            // Each peer hears its own view of the newest confirmed commit, and nothing of anyone else's.
-            if (session.confirmed.tick > broadcast) {
-              broadcast = session.confirmed.tick
-              for (const peer of attached) {
-                // A link that has not taken its last view yet needs the newest one next, not every one between.
-                if (!peer.live || Queue.sizeUnsafe(peer.outbox) > 0) continue
-                let packet: string | undefined
-                try {
-                  packet = peer.publisher!.snapshot(session.confirmed)
-                } catch (cause) {
-                  // A projection that cannot be made is this peer's problem alone, never the match's.
-                  yield* Effect.logError(`No view of ${match} could be made for ${peer.player ?? "a spectator"}`, cause)
-                  yield* drop(peer)
-                  continue
-                }
-                if (packet !== undefined) yield* post(peer, packet)
+            // Each peer hears its own view of the newest confirmed commit, and nothing of anyone else's. One that has not
+            // had it yet gets it in a later beat, because a match that stands still has no newer one to send.
+            for (const peer of attached) {
+              const known = peer.shown ?? (peer.player === null ? undefined : extra.get(peer.player)) ?? 0
+              // A link that has not taken its last view yet needs the newest one next, not every one between.
+              if (!peer.live || known >= session.confirmed.tick || Queue.sizeUnsafe(peer.outbox) > 0) continue
+              let packet: string | undefined
+              try {
+                packet = peer.publisher!.snapshot(session.confirmed)
+              } catch (cause) {
+                // A projection that cannot be made is this peer's problem alone, never the match's.
+                yield* Effect.logError(`No view of ${match} could be made for ${peer.player ?? "a spectator"}`, cause)
+                yield* drop(peer)
+                continue
               }
-              yield* Effect.yieldNow
+              if (packet === undefined) continue
+              peer.shown = session.confirmed.tick
+              yield* post(peer, packet)
             }
+            yield* Effect.yieldNow
             return
           }
           while (broadcast < session.confirmed.tick) {
@@ -475,10 +516,17 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
   })
 }
 
-export interface Client<E = never, R = never> {
-  readonly session: Running<E, R>
+export interface Client<E = never, R = never, out S extends Shape = Shape> {
+  readonly session: Running<E, R, S>
   readonly wire: Wire
   readonly player: string | null
+  /**
+   * Ask the host to pause the match for everybody, or let go of it. The next `advance` says so to the host, which
+   * decides. A spectator asks for nothing.
+   */
+  readonly freeze: (frozen: boolean) => void
+  /** The pause that holds, from the moment the host announced it. */
+  readonly paused: Paused | undefined
   /** Submit this peer's frame for the next tick and predict it. */
   readonly tick: (frame?: Frame) => Effect.Effect<void, Transport.Failure | TickFailed | E, R>
   /** Apply everything the authority has confirmed since the last call. */
@@ -486,7 +534,7 @@ export interface Client<E = never, R = never> {
   /**
    * One tick of the host's clock: take what the room confirmed, then predict zero, one or two ticks to hold the
    * measured lead. A tick it skips keeps its frame for the next one, and a tick it doubles repeats no press and no
-   * turn of the wheel.
+   * turn of the wheel. While the match stands still it runs no tick and forgets what the player does.
    */
   readonly advance: (frame?: Frame) => Effect.Effect<void, Transport.Failure | TickFailed | E, R>
   /** The lead this peer holds between its predicted and its confirmed tick, measured from the room's reports. */
@@ -529,22 +577,24 @@ export interface JoinOptions<E = never, R = never> extends Omit<OpenOptions<E, R
  * @category Sessions
  * @since 1.0.0-alpha.3
  */
-export function join<E = never, R = never, L extends AnyLogic = AnyLogic>(
-  logic: L, connection: Transport.Connection, options: JoinOptions<E, R>
-): Effect.Effect<Client<E, R>, Transport.Failure, ServicesOf<L> | Scope.Scope> {
+export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
+  game: Game<S, R2>, connection: Transport.Connection, options: JoinOptions<E, R>
+): Effect.Effect<Client<E, R, S>, Transport.Failure, ServicesOf<Game<S, R2>> | Scope.Scope> {
   return Effect.gen(function*() {
     const { match, signature, player, maxPlayers, maxPrediction, ...rest } = options
     const first = yield* connection.receive
     const window = maxPrediction ?? defaultWindow
     const wire = sessionProtocol({
-      scene: (logic.contract as { readonly name: string }).name, signature,
+      game: game.name, signature,
       ...(maxPlayers !== undefined && { maxPlayers }),
       ...(maxPrediction !== undefined && { maxPrediction }),
       ...(options.dt !== undefined && { dt: options.dt })
     })
     const start = wire.receiveStart(match, first, player)
-    const session = open<E, R>(
-      declare(logic, "online", { room: match, seats: start.roster.length, props: start.props as never }),
+    const session = open<E, R, S>(
+      declare(game, "online", {
+        room: match, seats: start.roster.length, props: decodeProps(compiledOf(game), start.props)
+      }),
       yield* Effect.context<never>(),
       {
         ...rest, role: "client", checkpoint: start.checkpoint, maxPrediction: window,
@@ -553,6 +603,8 @@ export function join<E = never, R = never, L extends AnyLogic = AnyLogic>(
     )
     const rate = Math.max(1, Math.round(1 / (options.dt ?? 1 / 60)))
     const measure = lead(rate, window)
+    const pause = wishes(player, rate)
+    pause.hear(start.pause)
     let at = session.confirmed.tick
     /** A frame of a tick the pacer did not take, folded into the next one it does. */
     let carried: Frame | undefined
@@ -579,11 +631,17 @@ export function join<E = never, R = never, L extends AnyLogic = AnyLogic>(
     /** Commits that arrived since the caller last ran a tick. */
     let unattended = 0
 
-    // Everything the room has already said is applied before the tree runs. A link that ended is a failure only after
+    // Everything the room has already said is applied before the game runs. A link that ended is a failure only after
     // what it delivered has been applied, because a confirmed tick stays confirmed.
     const settle = Effect.gen(function*() {
       while (inbox.length > 0) {
-        const commit = wire.receiveCommit(match, inbox.shift()!)
+        const packet = inbox.shift()!
+        const said = wire.receivePause(match, packet)
+        if (said !== undefined) {
+          pause.hear(said.pause)
+          continue
+        }
+        const commit = wire.receiveCommit(match, packet)
         if (commit.roster) session.line.enroll(commit.tick, commit.roster)
         for (const [member, frame] of Object.entries(commit.frames)) {
           session.line.submit(commit.tick, member, frame)
@@ -601,12 +659,21 @@ export function join<E = never, R = never, L extends AnyLogic = AnyLogic>(
     const pace = (frame: Frame) =>
       Effect.gen(function*() {
         yield* settle
-        carried = carried === undefined ? frame : merge(carried, frame)
+        const ask = pause.beat()
+        if (ask !== undefined) yield* connection.send(wire.ask(match, ask))
         const { confirmed, predicted } = session.progress()
+        const room = pause.at - predicted
+        if (room <= 0) {
+          // The match stands still here. What the player does meanwhile must not happen when it goes on.
+          carried = undefined
+          if (player !== null) session.outgoing(player, neutral)
+          return
+        }
+        carried = carried === undefined ? frame : merge(carried, frame)
         const ahead = predicted - confirmed
         const want = measure.value
         // A one-tick deadband keeps the local cadence steady when confirmations arrive in bunches.
-        const steps = Math.max(0, Math.min(window - ahead, ahead < want - 2 ? 2 : ahead > want ? 0 : 1))
+        const steps = Math.max(0, Math.min(window - ahead, room, ahead < want - 2 ? 2 : ahead > want ? 0 : 1))
         if (steps === 0) return
         let sending = carried
         carried = undefined
@@ -640,6 +707,8 @@ export function join<E = never, R = never, L extends AnyLogic = AnyLogic>(
       session,
       wire,
       player,
+      freeze: pause.want,
+      get paused() { return pause.paused },
       lead: () => measure.value,
       tick: frame => attended(step(frame ?? neutral)),
       settle: attended(settle),

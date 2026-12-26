@@ -15,6 +15,39 @@ interface Context<N> extends Renderer.Device<N> {
   readonly destroy: () => void
 }
 
+interface Timer {
+  readonly TIME_ELAPSED_EXT: number
+  readonly GPU_DISJOINT_EXT: number
+}
+
+function stopwatch(canvas: HTMLCanvasElement) {
+  // This is the context that the renderer has made, or null when it made one of WebGL 1.
+  const gl = canvas.getContext("webgl2")
+  const timer: Timer | null | undefined = gl?.getExtension("EXT_disjoint_timer_query_webgl2")
+  if (!gl || !timer) return undefined
+  const query = gl.createQuery()
+  let running = false
+  let cost: number | undefined
+  return {
+    cost() {
+      if (running && gl.getQueryParameter(query, gl.QUERY_RESULT_AVAILABLE)) {
+        running = false
+        // The card was interrupted, such as by a change of its clock speed, so this number means nothing.
+        if (!gl.getParameter(timer.GPU_DISJOINT_EXT)) cost = gl.getQueryParameter(query, gl.QUERY_RESULT) / 1e6
+      }
+      return cost
+    },
+    time(draw: () => void) {
+      // WebGL runs one timer at once, so one that the game has started goes first.
+      if (running || gl.getQuery(timer.TIME_ELAPSED_EXT, gl.CURRENT_QUERY)) return draw()
+      running = true
+      gl.beginQuery(timer.TIME_ELAPSED_EXT, query)
+      try { draw() } finally { gl.endQuery(timer.TIME_ELAPSED_EXT) }
+    },
+    destroy: () => gl.deleteQuery(query)
+  }
+}
+
 /** Renderer-specific listeners restore the GL context. Rebuild our tree from the next visible frame. */
 export function open<N>(
   backend: string, canvas: HTMLCanvasElement, size: Renderer.Size, fade: number, options: Options,
@@ -30,14 +63,26 @@ export function open<N>(
       ctx => Effect.sync(ctx.destroy)
     )
     let lost = false
+    let watch = stopwatch(canvas)
+    /** What the host asked for. The context follows right before it draws. */
+    let current = size
+    let display: number | undefined
+    /** The size the context has. */
+    let made = size
+    function fit() {
+      made = current
+      ctx.resize(current)
+    }
     function onLoss(event: Event) {
       event.preventDefault()
       lost = true
+      watch = undefined
       ctx.reset()
     }
     function onRestore() {
       lost = false
-      ctx.resize(size)
+      watch = stopwatch(canvas)
+      fit()
     }
     yield* Effect.acquireRelease(Effect.sync(() => {
       canvas.addEventListener("webglcontextlost", onLoss)
@@ -45,16 +90,28 @@ export function open<N>(
     }), () => Effect.sync(() => {
       canvas.removeEventListener("webglcontextlost", onLoss)
       canvas.removeEventListener("webglcontextrestored", onRestore)
+      watch?.destroy()
     }))
     const device: Renderer.Device<N> = {
-      present(batches, focus, now) {
+      present(nodes, foreground, time) {
         if (lost) return
-        if (options.resolution && ctx.setRatio) {
-          const next = Renderer.pixelRatio(options)
-          if (next !== ratio) { ctx.setRatio(next, size); ratio = next }
+        if (made !== current) fit()
+        if (ctx.setRatio) {
+          const next = Renderer.pixelRatio(options, display)
+          if (next !== ratio) { ctx.setRatio(next, current); ratio = next }
         }
-        ctx.present(batches, focus, now)
-      }
+        const draw = () => ctx.present(nodes, foreground, time)
+        if (watch) watch.time(draw)
+        else draw()
+      },
+      gpuCost: () => watch?.cost(),
+      // A view that fills its element has the display's own pixels, which takes a context whose ratio can change.
+      ...(ctx.setRatio && {
+        resize(size: Renderer.Size, ratio: number) {
+          current = size
+          display = ratio
+        }
+      })
     }
     return device
   })

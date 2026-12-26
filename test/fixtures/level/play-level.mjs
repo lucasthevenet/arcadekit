@@ -99,7 +99,7 @@ footer{justify-content:space-between;gap:10px;margin:17px 2px;color:#4d6978;font
   .camera small{font-size:10px}
 }
   main { display: grid; grid-template-columns: minmax(0,1fr) }
-  #ui, .page, .hud { display: contents }
+  #ui, .hud { display: contents }
   canvas { grid-area: 3 / 1 }
   section { grid-row: 4 }
   .view { grid-area: 3 / 1; z-index: 1; pointer-events: none }

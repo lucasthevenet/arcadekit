@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Input, Message, Scene } from "arcadekit"
+import { Input, Message, Node } from "arcadekit"
 import { Component, Entity, Field, Phase, Query, Relation, Resource, System, World } from "arcadekit/ecs"
 import {
   RecordDelivery, Cargo, Courier, Course, Delivered,
@@ -112,11 +112,19 @@ const follow = System.define("Follow", { phase: Phase.motion, relations: [Owner]
 World.define({ components: [], relations: [Parent], systems: [follow] })
 // @ts-expect-error tags can only be attached or detached
 Query.make({ write: { frozen: Frozen } })
-Scene.simulation({ name: "Plain" }).logic({ step: $ => {
-  // @ts-expect-error scene has no ECS plan
-  $.world.rows(Movers)
-  return $
-} })
+Node.Service<{ readonly Held: true }>()("Held", {
+  make: Effect.fnUntraced(function*() {
+    const held = yield* World.add("Course", Course)
+    // @ts-expect-error a node reads only what its world registers
+    void (yield* held.view).resource(Other)
+    yield* held.change(world => {
+      // @ts-expect-error and writes only that
+      world.attach(id, Extra, { z: 1 })
+    })
+    // @ts-expect-error a change is over when it returns
+    yield* held.change(async () => {})
+  })
+})
 
 const Reins = Input.actions("Reins", { Jump: Input.button() })
 // @ts-expect-error only a player gives input

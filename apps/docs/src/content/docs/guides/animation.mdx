@@ -24,10 +24,42 @@ const { state, markers } = Bird.step(flying)
 const poses = Bird.sample(state).map(p => ({ region: sheet.frame(p.frame), weight: p.weight }))
 ```
 
-Store `Bird.schema` in a model or ECS value component. Clips loop by default. Set `loop: false` to hold the final frame or specify `next` to transition automatically. `send` follows a named transition on the current clip. `play` selects a clip directly and accepts `blend` in ticks and `restart` to replay the same clip.
+A node keeps the state in `Node.state` and steps it once per tick. Its view asks which frames to draw.
+
+```ts
+import { Effect } from "effect"
+import { Input, Node, Player } from "arcadekit"
+import { Canvas } from "arcadekit/browser"
+
+const Wings = Input.actions("Wings", { Flap: Input.button([Input.key("Space")]) })
+const you = Player.Id.make("0")
+
+class Flyer extends Node.Service<Flyer>()("Flyer", {
+  make: Effect.fnUntraced(function*() {
+    const pose = yield* Node.state(Bird.initial())
+    const peaked = yield* Node.signal()
+    yield* Node.connect(Node.pressed(Wings.Flap, you), () => pose.update(now => Bird.send(now, "Jump")))
+    yield* Node.process(Effect.gen(function*() {
+      const { state, markers } = Bird.step(yield* pose.get)
+      yield* pose.set(state)
+      if (markers.includes("Peak")) yield* peaked.emit()
+    }))
+    return { pose: pose.get, peaked }
+  })
+}) {}
+
+const drawBird = (atlas: CanvasImageSource) =>
+  Canvas.node(Flyer, Effect.fnUntraced(function*(h, flyer) {
+    return Bird.sample(yield* flyer.pose, h.alpha).map((p, i) =>
+      h.group("pose" + i, { opacity: p.weight },
+        h.sprite("bird", { image: atlas, region: sheet.frame(p.frame), x: -16, y: -48, width: 32, height: 48 })))
+  }))
+```
+
+The state is plain data. Use `Bird.schema` where a schema is asked for, such as an ECS value component or the props of a node. Clips loop by default. Set `loop: false` to hold the final frame or specify `next` to transition automatically. `send` follows a named transition on the current clip. `play` selects a clip directly and accepts `blend` in ticks and `restart` to replay the same clip.
 
 Call `step` once per tick. Markers run from tick 1 through the duration, including the final tick before a loop or transition. `completed` names the clip on its last tick. `finished` reports a held final pose. Use `Bird.signal` and `Bird.marker` as fields of messages and choices.
 
-`sample(state, alpha)` is read-only. It interpolates blend weights between simulation ticks. Interrupting a blend captures the current mixture and fades from those poses. Use the weights for sprite layers or to mix corresponding pose values in a view.
+`sample(state, alpha)` is read-only. It interpolates blend weights between simulation ticks. Interrupting a blend captures the current mixture and fades from those poses. Use the weights for sprite layers or to mix corresponding pose values in a view. A 3D character with clips of its own from a glTF file plays them with [`h.model`](/guides/renderers/#animate-a-model).
 
 Run `pnpm run test:animation` for cross-runtime replay and `pnpm run bench:animation` to step and sample 512 birds.

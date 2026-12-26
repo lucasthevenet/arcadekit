@@ -1,166 +1,151 @@
-import { Effect } from "effect"
+import { type Context, Effect } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Player, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
-import { Boat, Countdown, Course, Inventory, Race, RaceLogic, Sail, Scoreboard, Ui } from "./fixtures/harbor/index.ts"
+import { LapCompleted, Race, RaceGame, RaceOver, RaceScene, Sail, type Sailing, Ui, type Vec } from "./fixtures/harbor/index.ts"
 
 const one = Player.Id.make("one")
 const two = Player.Id.make("two")
 const roster = [one, two]
 
-/** Steer each boat at its next buoy and hold the throttle open. A race needs a pilot. */
-function pilot(story: Story.Story) {
-  const course = story.model(Course)!
-  for (const player of roster) {
-    const boat = story.model(Boat, player)
-    if (!boat) continue
-    const buoy = course.buoys[boat.rounded % course.buoys.length]!
-    const wanted = Math.atan2(buoy.y - boat.y, buoy.x - boat.x)
-    const off = Math.atan2(Math.sin(wanted - boat.heading), Math.cos(wanted - boat.heading))
-    story.hold(player, Sail.Steer, Math.max(-1, Math.min(1, off * 30)))
-    story.hold(player, Sail.Throttle, 1)
-  }
+/** How to steer at the next buoy. A race needs a pilot. */
+const helm = (boat: Sailing, buoy: Vec) => {
+  const off = Math.atan2(buoy.y - boat.y, buoy.x - boat.x) - boat.heading
+  return Math.max(-1, Math.min(1, Math.atan2(Math.sin(off), Math.cos(off)) * 30))
 }
+const afloat = (race: Context.Service.Shape<typeof Race>) => Effect.flatMap(race.fleet, Effect.forEach(boat =>
+  Effect.map(race.next(boat.rounded), buoy => ({ ...boat, steer: helm(boat, buoy) }))))
 
-const sail = (story: Story.Story, ticks: number) => {
+const open = Story.simulate(RaceGame, { props: { laps: 1 }, roster, seed: 7 })
+type Open = Effect.Success<typeof open>
+
+const sail = (story: Open, ticks: number) => {
   for (let i = 0; i < ticks; i++) {
-    pilot(story)
+    for (const { player, steer } of story.read(afloat)) {
+      story.hold(player, Sail.Steer, steer)
+      story.hold(player, Sail.Throttle, 1)
+    }
     story.tick()
   }
 }
+const phase = (story: Open) => story.read(race => race.phase)
+const boat = (story: Open, player: Player.Id) => story.read(afloat).find(boat => boat.player === player)!
 
 describe("harbor rush, headless", () => {
   it.effect("runs a race from the countdown to the finish", () => Effect.gen(function*() {
-    const story = yield* Story.simulate(RaceLogic, { props: { laps: 1 }, roster, seed: 7 })
-    expect(story.model(Race)).toEqual({ phase: "Start" })
+    const story = yield* open
+    expect(phase(story)).toBe("Start")
 
     // While the countdown exists it captures all of `Sail`, so the boats cannot move.
     sail(story, 60)
-    expect(story.input(Boat, one)).toEqual({ Steer: 0, Throttle: 0, Boost: false, Bag: false })
-    expect(story.model(Boat, one)?.x).toBe(10)
+    expect(boat(story, one)).toMatchObject({ x: 10, speed: 0 })
 
     sail(story, 121)
-    expect(story.model(Race)).toEqual({ phase: "Racing" })
-    expect(story.model(Countdown)).toBeUndefined()
-    expect(story.input(Boat, one)?.Throttle).toBe(1)
+    expect(phase(story)).toBe("Racing")
+    expect(boat(story, one).speed).toBe(12)
 
-    for (let i = 0; i < 4000 && story.model(Race)?.phase !== "Over"; i++) {
-      pilot(story)
-      story.tick()
-    }
-    expect(story.model(Race)).toEqual({ phase: "Over" })
-    expect(story.model(Course)?.finished.length).toBeGreaterThanOrEqual(1)
-    expect(story.model(Scoreboard)?.laps[one]).toBe(1)
-    expect(story.emitted.filter(({ tag }) => tag === "RaceOver")).toHaveLength(1)
+    for (let i = 0; i < 4000 && phase(story) !== "Over"; i++) sail(story, 1)
+    expect(phase(story)).toBe("Over")
+    expect(story.read(race => race.finished).length).toBeGreaterThanOrEqual(1)
+    expect(story.emitted.filter(({ tag }) => tag === RaceOver.tag)).toHaveLength(1)
   }))
 
-  it.effect("decides a photo finish by tree order", () => Effect.gen(function*() {
-    const story = yield* Story.simulate(RaceLogic, { props: { laps: 1 }, roster, seed: 7 })
+  it.effect("decides a photo finish by the order of the boats", () => Effect.gen(function*() {
+    const story = yield* open
     sail(story, 181)
-    while (roster.some(player => (story.model(Boat, player)?.rounded ?? 0) < 2)) {
-      pilot(story)
-      story.tick()
-    }
+    while (story.read(afloat).some(boat => boat.rounded < 2)) sail(story, 1)
 
     // Put both boats the same distance short of the last buoy, far enough apart not to draft.
-    const last = story.model(Course)!.buoys[2]!
-    const saved = JSON.parse(story.checkpoint()) as {
-      nodes: { path: string; model: Record<string, number> }[]
+    const last = story.read(race => race.next(2))
+    interface Saved {
+      readonly type: string
+      readonly props: { readonly player?: string }
+      readonly cells: unknown[]
+      readonly children: readonly Saved[]
     }
-    const placed = { [`Boat:${one}`]: Math.PI, [`Boat:${two}`]: Math.PI / 2 }
-    for (const node of saved.nodes) {
-      const bearing = placed[node.path.slice(node.path.lastIndexOf("/") + 1)]
-      if (bearing === undefined) continue
-      node.model["x"] = last.x + Math.cos(bearing) * 4.4
-      node.model["y"] = last.y + Math.sin(bearing) * 4.4
-      node.model["heading"] = bearing + Math.PI
-      node.model["boost"] = 0
+    const saved = JSON.parse(story.checkpoint()) as { readonly tree: { readonly root: Saved } }
+    const place = (node: Saved) => {
+      if (node.type === "Boat") {
+        const bearing = node.props.player === one ? Math.PI : Math.PI / 2
+        const from = { x: last.x + Math.cos(bearing) * 4.4, y: last.y + Math.sin(bearing) * 4.4 }
+        node.cells.splice(0, 3, { ...from, heading: bearing + Math.PI, speed: 0 }, 2, null)
+      }
+      node.children.forEach(place)
     }
+    place(saved.tree.root)
     story.restore(JSON.stringify(saved))
     for (const player of roster) story.hold(player, Sail.Steer, 0)
-    while (story.model(Race)?.phase !== "Over") story.tick()
+    while (phase(story) !== "Over") story.tick()
 
-    // One tick, two boats home: the roster decides, because Boat:one commits before Boat:two.
-    expect(story.model(Course)?.finished).toEqual([one, two])
-    const won = story.emitted.filter(({ tag }) => tag === "Won")
-    expect(won).toHaveLength(1)
-    expect(won[0]?.body).toEqual({ _tag: "Won", player: one })
-    expect(story.model(Scoreboard)?.laps).toEqual({ [one]: 1, [two]: 1 })
+    // One tick, two boats home: the roster decides, because the boat of `one` runs before the boat of `two`.
+    expect(story.read(race => race.finished)).toEqual([one, two])
+    expect(story.emitted.filter(({ tag }) => tag === RaceOver.tag).map(({ message }) => message))
+      .toEqual([new RaceOver({ winner: one })])
+    expect(story.emitted.filter(({ tag }) => tag === LapCompleted.tag).map(({ message }) => message))
+      .toEqual([new LapCompleted({ player: one, lap: 1 }), new LapCompleted({ player: two, lap: 1 })])
   }))
 
   it.effect("keeps a boat's own steering inside its open inventory", () => Effect.gen(function*() {
-    const story = yield* Story.simulate(RaceLogic, { props: { laps: 1 }, roster, seed: 7 })
+    const story = yield* open
     sail(story, 181)
-
+    for (const player of roster) story.hold(player, Sail.Steer, 0)
     story.press(one, Sail.Bag)
-    expect(story.model(Inventory)).toEqual({ index: 0 })
 
-    // The modal captures `Ui` and `Sail.Steer` of its own player only.
+    // The bag captures `Ui` and `Sail.Steer` of its own player only.
+    const before = story.read(afloat)
     story.hold(one, Sail.Steer, 1)
     story.hold(two, Sail.Steer, 1)
-    story.hold(one, Sail.Boost, true)
     story.tick()
-    expect(story.input(Boat, one)?.Steer).toBe(0)
-    expect(story.input(Boat, two)?.Steer).toBe(1)
-    expect(story.input(Boat, one)?.Boost).toBe(true)
-    expect(story.input(Inventory)?.Confirm).toBe(false)
+    const after = story.read(afloat)
+    expect(after[0]!.heading).toBe(before[0]!.heading)
+    expect(after[1]!.heading).toBeGreaterThan(before[1]!.heading)
+    story.press(one, Sail.Boost)
+    expect(boat(story, one).boost).toBeCloseTo(0.75, 1)
 
     // Confirm uses the selected item, which the boat hears, and the bag closes behind it.
     story.press(one, Ui.Confirm)
-    expect(story.model(Boat, one)?.boost).toBeGreaterThan(100)
-    expect(story.model(Inventory)).toBeUndefined()
-    expect(story.emitted.some(({ tag }) => tag === "Used")).toBe(true)
+    expect(boat(story, one).boost).toBeGreaterThan(2.5)
+    story.tick()
+    expect(boat(story, one).heading).toBeGreaterThan(before[0]!.heading)
   }))
 })
 
 describe("harbor rush, on a session", () => {
-  const steer = (game: Session.Running, player: string) => {
-    const node = (suffix: string) => game.state.nodes.find(at => at.path.endsWith(suffix))?.model
-    const boat = node(`Boat:${player}`) as { x: number; y: number; heading: number; rounded: number } | undefined
-    const course = node("Course") as { buoys: readonly { x: number; y: number }[] } | undefined
-    if (!boat || !course) return Input.neutral
-    const buoy = course.buoys[boat.rounded % course.buoys.length]!
-    const wanted = Math.atan2(buoy.y - boat.y, buoy.x - boat.x)
-    const off = Math.atan2(Math.sin(wanted - boat.heading), Math.cos(wanted - boat.heading))
-    return {
-      actions: { [Sail.Steer.id]: Math.max(-1, Math.min(1, off * 30)), [Sail.Throttle.id]: 1 },
-      groups: [], messages: []
-    } satisfies Input.Frame
-  }
-
-  /** A real race on a local session, recorded in replay format 10. */
+  /** A real race on a local session, recorded. */
   const sailed = (ticks: number) => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(RaceLogic, { seats: 2, seed: 7, props: { laps: 1 } }), {
+    const game = yield* Session.run(Session.local(RaceGame, { seats: 2, seed: 7, props: { laps: 1 } }), {
       record: true, checkpointInterval: 25
     })
     for (let at = 0; at < ticks; at++) {
-      yield* game.tick({ "0": steer(game, "0"), "1": steer(game, "1") })
+      yield* game.tick(Object.fromEntries(game.read(afloat).map(({ player, steer }) => [player, {
+        actions: { [Sail.Steer.id]: steer, [Sail.Throttle.id]: 1 }, groups: [], messages: []
+      } satisfies Input.Frame])))
     }
     return game
   })
 
   it.effect("replays a recorded race, and the same race from a serialized checkpoint", () => Effect.gen(function*() {
     const game = yield* sailed(400)
-    const played = game.confirmed
-    expect((game.state.nodes.find(node => node.path === "Race/Boat:0")!.model as { rounded: number }).rounded)
-      .toBeGreaterThan(0)
+    expect(game.read(afloat)[0]!.rounded).toBeGreaterThan(0)
 
     const tape = yield* Replay.decode(Replay.encode(game.recording()!))
-    const whole = yield* Replay.run(RaceLogic, tape)
-    expect(whole.state).toEqual(played)
+    const whole = yield* Replay.run(RaceGame, tape)
+    expect(whole.checkpoint).toEqual(game.checkpoint())
     expect(whole.diverged).toEqual([])
 
-    // Every anchor in the recording is a format 5 checkpoint that reaches the same end on its own.
+    // Every anchor in the recording is a checkpoint that reaches the same end on its own.
     const anchors = tape.ticks.flatMap((entry, index) =>
       entry.checkpoint === undefined ? [] : [tape.start + index + 1])
     expect(anchors.length).toBeGreaterThan(4)
     for (const anchor of anchors) {
-      const sought = yield* Replay.run(RaceLogic, tape, { at: anchor, seek: true })
+      const sought = yield* Replay.run(RaceGame, tape, { at: anchor, seek: true })
       expect(sought.tick).toBe(anchor)
       expect(sought.checkpoint).toEqual(tape.ticks[anchor - tape.start - 1]!.checkpoint)
     }
-    const resumed = yield* Replay.run(RaceLogic, tape, { at: tape.start + tape.ticks.length, seek: true })
+    const resumed = yield* Replay.run(RaceGame, tape, { at: tape.start + tape.ticks.length, seek: true })
     expect(resumed.hash).toBe(whole.hash)
   }))
 })
+
+it("names its root after the contract", () => expect(RaceScene.key).toBe("Race"))

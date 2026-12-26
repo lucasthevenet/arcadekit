@@ -1,5 +1,5 @@
 /**
- * Measure a running game: what each tick cost, which ECS systems spent it, how much memory the worlds hold
+ * Measure a running game: what each tick cost, which nodes and ECS systems spent it, how much memory the game holds
  * and what crossed the network.
  *
  * It watches through the probe of a session, so a game nobody profiles pays nothing.
@@ -27,32 +27,38 @@ export interface Options {
   readonly hz?: number
 }
 
-export interface System {
+/**
+ * What all nodes of one class took in one tick, or one server such as `Physics2D`, or one system of an ECS world. The
+ * systems of a world run inside its node, so what `World` took holds what they took.
+ */
+export interface Timing {
+  /** The class of the nodes, or the name of the server or the system. */
   readonly name: string
+  /** `process` for nodes, `after` for a server, and the phase it runs in for a system. */
   readonly phase: string
-  /** Relative to the first measurement of this node in this tick. */
-  readonly offsetMs: number
   readonly ms: number
+  /** How many of them ran. On a page this counts what a rollback ran again too. */
+  readonly count: number
 }
 
-/** The ECS systems of one node, as they ran in one tick. A node without a world takes no samples. */
-export interface Node {
-  /** The session the node belongs to, by the path of the node that selected it. The local tree is the empty path. */
+/** What one part of the game took in one tick: the page itself, or a session a node of it holds. */
+export interface Part {
+  /** The path of the node that holds the session. The page and a bare session are at the empty path. */
   readonly at: string
-  /** The node's path inside its session. */
-  readonly path: string
-  readonly scene: string
-  /** From the first system of this node to the last. */
+  /** From the first measurement to the last. */
   readonly ms: number
-  readonly systems: readonly System[]
+  /** In the order in which each was first done. */
+  readonly timings: readonly Timing[]
 }
 
 export interface Memory {
+  readonly nodes: number
+  /** What the ECS worlds of all nodes hold together. */
   readonly entities: number
   readonly slots: number
   /** Typed ECS columns and presence maps, including spare capacity. */
   readonly columnBytes: number
-  /** Serialized solver snapshots in the committed worlds. */
+  /** Serialized solver snapshots in the commits. */
   readonly physicsBytes: number
   readonly bodies: number
   readonly contacts: number
@@ -76,9 +82,10 @@ export interface Network {
 
 export interface Tick {
   readonly tick: number
-  /** The whole tick, when a host measured it. A session a test steps reports its measured ECS work instead. */
+  /** The whole tick, when a host measured it. A session a test steps reports what its nodes took instead. */
   readonly ms: number | null
-  readonly nodes: readonly Node[]
+  /** What the nodes of each part took. A part in which nothing ran is left out. */
+  readonly nodes: readonly Part[]
   readonly memory: Memory
   readonly network: Network | undefined
 }
@@ -93,7 +100,7 @@ export interface Frame {
 }
 
 export interface Report {
-  readonly format: 2
+  readonly format: 3
   readonly ticks: readonly Tick[]
   readonly frames: readonly Frame[]
   readonly summary: {
@@ -118,19 +125,24 @@ export interface Handle {
 export class Unavailable extends Data.TaggedError("ProfilerUnavailable")<{ readonly cause: unknown }> {}
 
 /**
- * Watch one session or one mounted host until the scope closes. No DOM and no replay encoding is needed.
+ * Watch one session or one mounted page until the scope closes. No DOM and no replay encoding is needed.
  *
  * @example
  * ```ts
- * import { Effect, Schema } from "effect"
- * import { Scene, Session } from "arcadekit"
+ * import { Effect } from "effect"
+ * import { Node, Session } from "arcadekit"
  * import { Profiler } from "arcadekit/inspector"
  *
- * const Counter = Scene.simulation({ name: "Counter", model: Schema.Struct({ ticks: Schema.Int }) })
- * const CounterLogic = Counter.logic({ init: () => ({ ticks: 0 }), step: $ => $.evolve({ ticks: n => n + 1 }) })
+ * class Counter extends Node.Service<Counter>()("Counter", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const ticks = yield* Node.state(0)
+ *     yield* Node.process(ticks.update(n => n + 1))
+ *     return { ticks: ticks.get }
+ *   })
+ * }) {}
  *
  * export const report = Effect.scoped(Effect.gen(function*() {
- *   const session = yield* Session.run(Session.local(CounterLogic))
+ *   const session = yield* Session.run(Session.local(Node.simulation(Counter)))
  *   const profile = yield* Profiler.attach(session, { maxTicks: 120 })
  *   yield* session.tick()
  *   return yield* profile.snapshot

@@ -1,0 +1,319 @@
+/**
+ * What a session is sent of this machine's input. The page maps each frame before the session has it, so the wire, a
+ * rollback and a replay hold the mapped frame, and no other machine learns where the camera points.
+ */
+import { Effect, Option } from "effect"
+import { describe, expect, it } from "vitest"
+import { Input, Node, Player, Session } from "arcadekit"
+import { Browser } from "arcadekit/browser"
+import { Replay } from "arcadekit/replay"
+import { Story } from "arcadekit/testing"
+import { changes, inRoom } from "./page-room.ts"
+
+const Pad = Input.actions("Field", {
+  MoveX: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 127 }),
+  MoveY: Input.axis([Input.keys("KeyW", "KeyS")], { steps: 127 }),
+  PanX: Input.axis([Input.wheel("x")]),
+  PanY: Input.axis([Input.wheel("y")]),
+  Jump: Input.button([Input.key("Space")])
+})
+const Camera = Input.actions("Camera", {
+  Turn: Input.axis([Input.padAxis("RightX")]), Map: Input.button([Input.key("KeyM")])
+})
+const [me, rival] = ["0", "1"].map(id => Player.Id.make(id)) as [Player.Id, Player.Id]
+
+/** A runner who remembers how the pad stood on every tick: `path[n]` is tick n + 1. */
+class Runner extends Node.Service<Runner>()("Runner", {
+  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+    const path = yield* Node.state<readonly (readonly number[])[]>([])
+    const pan = yield* Node.state<readonly (readonly number[])[]>([])
+    const jumps = yield* Node.state(0)
+    yield* Node.connect(Node.pressed(Pad.Jump, player), () => jumps.update(n => n + 1))
+    yield* Node.process(Effect.gen(function*() {
+      const { MoveX, MoveY, PanX, PanY } = yield* Node.input(Pad, player)
+      yield* path.update(path => [...path, [MoveX, MoveY]])
+      yield* pan.update(pan => [...pan, [PanX, PanY]])
+    }))
+    return { ran: Effect.all({ path: path.get, pan: pan.get, jumps: jumps.get }) }
+  })
+}) {}
+/** Two lanes, one for each of the members the match is made for. */
+class Field extends Node.Service<Field>()("Field", {
+  make: Effect.fnUntraced(function*() {
+    const mine = yield* Runner.add("Mine", { player: me }), theirs = yield* Runner.add("Theirs", { player: rival })
+    return { mine: mine.ran, theirs: theirs.ran }
+  })
+}) {}
+const FieldGame = Node.simulation(Field, { input: [Pad] })
+const online = Session.online(FieldGame, { room: "room", seats: 2 })
+
+/** A stick no longer than one, turned by the camera. */
+const turned = (x: number, y: number, yaw: number) => {
+  const long = Math.max(1, Math.hypot(x, y)), sin = Math.sin(yaw), cos = Math.cos(yaw)
+  return { MoveX: (x * cos - y * sin) / long, MoveY: (x * sin + y * cos) / long }
+}
+/** Where an axis of 127 steps stands for this value. */
+const stepped = (n: number) => Math.round(n * 127) / 127 || 0
+
+/** The camera of the page. No other machine learns of it. */
+const camera = Effect.gen(function*() {
+  const yaw = yield* Node.state(0)
+  yield* Node.process(Effect.gen(function*() {
+    const { Turn } = yield* Node.input(Camera, me)
+    yield* yaw.update(yaw => yaw + Turn * 0.4)
+  }))
+  return yaw.get
+})
+
+/** A map that covers the field, and takes the pad from it. */
+class Chart extends Node.Service<Chart>()("Chart", { make: () => Node.capture([Pad]) }) {}
+class Lobby extends Node.Service<Lobby>()("Lobby", {
+  make: Effect.fnUntraced(function*() {
+    const yaw = yield* camera
+    const match = yield* Session.add("Field", online, {
+      input: Effect.map(yaw, yaw => Input.map(Pad, ({ MoveX, MoveY }) => turned(MoveX, MoveY, yaw)))
+    })
+    const charts = yield* Node.group("Chart", Chart)
+    yield* Node.connect(Node.pressed(Camera.Map), Effect.fnUntraced(function*() {
+      if ((yield* charts.all).length > 0) yield* charts.free()
+      else yield* charts.spawn()
+    }))
+    return { yaw, match }
+  })
+}) {}
+const FieldView = Browser.node(Field, h => h.p.children("field"))
+const LobbyView = Browser.node(Lobby, (h, { match }) => h.div(h.session(match, FieldView)))
+const lobby = Story.run(LobbyView, { actions: [Pad, Camera] })
+
+const running = (x: number): Input.Frame => ({ actions: { [Pad.MoveX.id]: x }, groups: [], messages: [] })
+/** The newest tick the page predicts, which a runner has a place on its path for. */
+const tickOf = (story: Story.Local) => Effect.map(story.look(Field, field => field.mine), ran => ran!.path.length)
+
+describe("an online session", () => {
+  it("is sent the stick as the camera turned it when it was sampled, and never turns it again", () =>
+    inRoom(online, lobby, ({ story, host, beat, play }) => Effect.gen(function*() {
+      yield* story.hold(0, Pad.MoveX, 1)
+      yield* story.hold(0, Pad.MoveY, -1)
+      yield* story.hold(0, Camera.Turn, 0.5)
+      /** By tick: the vector it must have been sent with, and what this page thought its rival did in it. */
+      const expected = new Map<number, readonly number[]>(), guessed = new Map<number, readonly number[]>()
+      const steps = new Set<number>()
+      let jumps = 0
+      for (let i = 0; i < 180; i++) {
+        const yaw = yield* story.read(lobby => lobby.yaw), from = yield* tickOf(story)
+        if (i % 11 === 5) {
+          yield* story.click(Runner, Pad.Jump)
+          jumps++
+        }
+        yield* story.tick()
+        const to = yield* tickOf(story), { MoveX, MoveY } = turned(1, -1, yaw)
+        for (let tick = from + 1; tick <= to; tick++) expected.set(tick, [MoveX, MoveY].map(stepped))
+        guessed.set(to, (yield* story.look(Field, field => field.theirs))!.path[to - 1]!)
+        steps.add(to - from)
+        // The clock of the room runs slow and then fast, and the rival keeps turning round.
+        yield* beat(i % 6 === 0 ? i < 90 ? 0 : 2 : 1, running(i % 9 < 4 ? 1 : -1))
+      }
+      yield* play(20)
+
+      const ran = host.session.read(field => field.mine), chased = host.session.read(field => field.theirs)
+      // The page predicted no tick, one tick and two ticks at a time, and it predicted some of them wrong.
+      expect([...steps].sort()).toEqual([0, 1, 2])
+      expect([...guessed].filter(([tick, guess]) => String(chased.path[tick - 1]) !== String(guess)).length).toBeGreaterThan(5)
+      expect(expected.size).toBeGreaterThan(150)
+      expect(new Set([...expected.values()].map(String)).size).toBeGreaterThan(100)
+      expect([...expected].filter(([tick, vector]) => String(ran.path[tick - 1]) !== String(vector))).toEqual([])
+      expect(ran.jumps).toBe(jumps)
+
+      // The recording holds what was sent, so a replay needs no camera.
+      const recording = Option.getOrThrow(yield* story.read(lobby => lobby.match.recording))
+      const replayed = (yield* Replay.run(FieldGame, recording)).state.game.read(field => field.mine)
+      expect(replayed.path.length).toBeGreaterThan(150)
+      expect(replayed.path).toEqual(ran.path.slice(0, replayed.path.length))
+      expect(replayed.jumps).toBe(jumps)
+    })))
+
+  it("shows the newest prediction after several ticks without a paint", () =>
+    inRoom(online, lobby, ({ story }) => Effect.gen(function*() {
+      const before = yield* tickOf(story)
+      yield* story.hold(0, Pad.MoveX, 1)
+      yield* story.tick(3)
+      const now = Option.getOrThrow(yield* story.read(lobby => lobby.match.predicted(field => field.mine)))
+      const agreed = Option.getOrThrow(yield* story.read(lobby => lobby.match.read(field => field.mine)))
+      expect(now.path.length).toBeGreaterThan(before + 1)
+      expect(yield* story.look(Field, field => field.mine)).toEqual(now)
+      expect(now.path.at(-1)).toEqual([1, 0])
+      expect(agreed.path.at(-1)).toEqual([0, 0])
+    })))
+
+  it("keeps its connection and gets a centred stick while a map covers it", () =>
+    inRoom(online, lobby, ({ story, host, play, links }) => Effect.gen(function*() {
+      yield* story.hold(0, Pad.MoveX, 1)
+      yield* play(10)
+      for (let i = 0; i < 2; i++) {
+        yield* story.click(Lobby, Camera.Map)
+        yield* play(10)
+      }
+      yield* play(10)
+      expect(changes(host.session.read(field => field.mine).path.map(String))).toEqual(["0,0", "1,0", "0,0", "1,0"])
+      expect(links()).toEqual({ joined: 1, left: 0 })
+    })))
+
+  it("never gets a press that closed a menu, not even late on a tick it skipped", () => {
+    class Menu extends Node.Service<Menu>()("Menu", {
+      make: Effect.fnUntraced(function*() {
+        yield* Node.capture("all")
+        yield* Node.connect(Node.pressed(Pad.Jump), () => Node.free)
+      })
+    }) {}
+    class Title extends Node.Service<Title>()("Title", {
+      make: Effect.fnUntraced(function*() {
+        yield* Session.add("Field", online)
+        const menus = yield* Node.group("Menu", Menu)
+        yield* menus.spawn()
+        return { open: Effect.map(menus.all, all => all.length > 0) }
+      })
+    }) {}
+    const page = Story.run(Browser.node(Title, h => h.p.children("title")), { actions: [Pad] })
+    return inRoom(online, page, ({ story, host, play }) => Effect.gen(function*() {
+      const jumps = () => host.session.read(field => field.mine).jumps
+      // The room stands still, so the page gets as far ahead as it wants to be and takes no more ticks.
+      yield* story.tick(6)
+      const before = yield* tickOf(story)
+      yield* story.press(0, Pad.Jump)
+      yield* story.tick()
+      expect([yield* tickOf(story), yield* story.read(title => title.open)]).toEqual([before, false])
+      yield* play(20)
+      expect(jumps()).toBe(0)
+      yield* story.press(0, Pad.Jump)
+      yield* play(20)
+      expect(jumps()).toBe(1)
+    }))
+  })
+
+  it("may be told where the player looks, on an axis that no device moves", () => {
+    // The game aims, so every machine has to know the direction. The game turns by it.
+    const Gun = Input.actions("Range", { Look: Input.axis([], { steps: 32_767 }), Fire: Input.button([Input.key("Space")]) })
+    class Range extends Node.Service<Range>()("Range", {
+      make: Effect.fnUntraced(function*() {
+        const faced = yield* Node.state<readonly number[]>([]), shots = yield* Node.state<readonly number[]>([])
+        const look = Effect.map(Node.input(Gun, me), ({ Look }) => Look * Math.PI)
+        yield* Node.connect(Node.pressed(Gun.Fire, me), () => Effect.flatMap(look, at => shots.update(shots => [...shots, at])))
+        yield* Node.process(Effect.flatMap(look, at => faced.update(faced => [...faced, at])))
+        return { faced: faced.get, shots: shots.get }
+      })
+    }) {}
+    const range = Session.online(Node.simulation(Range, { input: [Gun] }), { room: "room", seats: 2 })
+    const wrapped = (yaw: number) => Math.atan2(Math.sin(yaw), Math.cos(yaw))
+    class Hunter extends Node.Service<Hunter>()("Hunter", {
+      make: Effect.fnUntraced(function*() {
+        const yaw = yield* camera
+        yield* Session.add("Range", range, {
+          input: Effect.map(yaw, yaw => Input.map(Gun, () => ({ Look: wrapped(yaw) / Math.PI })))
+        })
+        return { yaw }
+      })
+    }) {}
+    const page = Story.run(Browser.node(Hunter, h => h.p.children("range")), { actions: [Gun, Camera] })
+    return inRoom(range, page, ({ story, host, play }) => Effect.gen(function*() {
+      const tickOf = Effect.map(story.look(Range, range => range.faced), faced => faced!.length)
+      const expected = new Map<number, number>()
+      let fired = Number.NaN
+      yield* story.hold(0, Camera.Turn, 0.5)
+      for (let i = 0; i < 40; i++) {
+        const yaw = wrapped(yield* story.read(hunter => hunter.yaw)), from = yield* tickOf
+        if (i === 25) {
+          yield* story.click(Range, Gun.Fire)
+          fired = yaw
+        }
+        yield* play(1)
+        for (let tick = from + 1, to = yield* tickOf; tick <= to; tick++) expected.set(tick, yaw)
+      }
+      yield* play(15)
+      const faced = host.session.read(range => range.faced), shots = host.session.read(range => range.shots)
+      const off = (a: number, b: number) => Math.abs(wrapped(a - b))
+      expect(expected.size).toBeGreaterThan(30)
+      expect(Math.max(...[...expected].map(([tick, yaw]) => off(faced[tick - 1]!, yaw)))).toBeLessThan(1e-4)
+      // It went all the way round.
+      expect(Math.min(...expected.values())).toBeLessThan(-3)
+      expect(Math.max(...expected.values())).toBeGreaterThan(3)
+      expect(shots.length).toBe(1)
+      expect(off(shots[0]!, fired)).toBeLessThan(1e-4)
+    }))
+  })
+
+  it("counts every notch of a mapped wheel once, on the ticks it skips and on the ticks it doubles", () => {
+    // Only the wheel moves to the side, and it moves both axes. The map drifts to the right by itself.
+    class Drift extends Node.Service<Drift>()("Drift", {
+      make: () => Effect.asVoid(Session.add("Field", online, {
+        input: Effect.succeed(Input.map(Pad, ({ PanX }) => ({ PanX: PanX / 2 + 0.25, PanY: PanX / -2 })))
+      }))
+    }) {}
+    const page = Story.run(Browser.node(Drift, h => h.p.children("map")), { actions: [Pad] })
+    return inRoom(online, page, ({ story, host, beat, play }) => Effect.gen(function*() {
+      const start = yield* tickOf(story)
+      let notches = 0
+      for (let i = 0; i < 120; i++) {
+        const notch = i % 5 === 0
+        yield* story.hold(0, Pad.PanX, notch ? 1 : 0)
+        yield* story.tick()
+        notches += Number(notch)
+        yield* beat(i % 6 === 0 ? i < 60 ? 0 : 2 : 1)
+      }
+      yield* play(15)
+      const pan = host.session.read(field => field.mine).pan.slice(start).map(String)
+      expect(new Set(pan)).toEqual(new Set(["0.25,0", "0.75,-0.5"]))
+      expect(pan.filter(at => at === "0.75,-0.5").length).toBe(notches)
+    }))
+  })
+})
+
+describe("a session of this machine", () => {
+  const pages = (input: Parameters<typeof Input.map<typeof Pad>>[1]) => {
+    class Couch extends Node.Service<Couch>()("Couch", {
+      make: () => Effect.map(
+        Session.add("Field", Session.local(FieldGame, { seats: 2 }), { input: Effect.succeed(Input.map(Pad, input)) }),
+        match => ({ match })
+      )
+    }) {}
+    const View = Browser.node(Couch, (h, { match }) => h.div(h.session(match, FieldView)))
+    return Story.run(View, { actions: [Pad], seats: 2 })
+  }
+
+  it("is sent each seat's frame as the page maps it, held to the range of its axes", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const story = yield* pages(({ MoveX, Jump }, seat) =>
+        seat === 0 ? {} : { MoveY: MoveX * -9, ...(Jump && { MoveX: 0 }) })
+      yield* story.hold(0, Pad.MoveX, 1)
+      yield* story.hold(1, Pad.MoveX, 1)
+      yield* story.tick(2)
+      const last = (whose: "mine" | "theirs") => Effect.map(story.look(Field, field => field[whose]), ran =>
+        ({ at: ran!.path.at(-1), jumps: ran!.jumps }))
+      expect(yield* last("mine")).toEqual({ at: [1, 0], jumps: 0 })
+      // An axis it leaves out stays as it was, and one it sends too far stops at the end.
+      expect(yield* last("theirs")).toEqual({ at: [1, -1], jumps: 0 })
+      // It may read a button. The press itself goes on as it came.
+      yield* story.hold(1, Pad.Jump, true)
+      yield* story.tick()
+      expect(yield* last("theirs")).toEqual({ at: [0, -1], jumps: 1 })
+    }))))
+
+  it("fails the tick when the mapping throws, and says why", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      let camera = true
+      const story = yield* pages(() => {
+        if (!camera) throw new Error("no camera")
+        return {}
+      })
+      yield* story.tick(2)
+      camera = false
+      const failure = yield* Effect.flip(story.tick())
+      expect(failure).toMatchObject({ _tag: "TickFailed", tick: 3, cause: new Error("no camera") })
+    }))))
+
+  it("refuses to be sent anything but axes this way", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const story = yield* pages(() => ({ Jump: 1 }) as {})
+      const failure = yield* Effect.flip(story.tick())
+      expect(String(failure.cause)).toContain("Field.Jump is not an axis. Only an axis can be mapped")
+    }))))
+})

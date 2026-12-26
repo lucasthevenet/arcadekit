@@ -27,11 +27,13 @@ On a touchscreen the four zones across the lower half of the race are left, righ
 
 ## Follow a boost through the game
 
-1. [Controls](src/race/controls.ts) map keys, pad buttons and touch regions to the same action. [RaceLogic](src/race/race.ts) accepts the press once at full charge, spends it and sets a 90-tick timer. The fixed 60 Hz step moves all six racers, resolves [hull contacts](src/race/contacts.ts) and then checks pads and lap crossings. Each hull is a capsule in track coordinates. A collision transfers speed along the contact normal and leaves the pilots in control of steering.
-2. [Course](src/race/course.ts) samples a closed cubic spline into an arc length table. A pilot needs only cumulative distance and a lateral offset. Curvature determines slip and an opponent's approach to a bend. The course lookup and collision checks wrap distance. Standings use total progress, so a lapped pilot stays behind.
-3. [Game](src/game/game.ts) opens a keyed local session. It freezes that session on pause and changes its key to restart. Confirmed countdown, boost and impact messages drive audio cues. The finish message triggers a record check. [Browser services](src/web/services.ts) implement sound and persistence outside the race.
-4. [The HUD](src/web/hud.ts) draws the committed charge and position. Its viewport places [the Three.js view](src/world/view.ts) on that same scene. Interpolation smooths movement between commits. [Track frames](src/world/track.ts) translate distance to a banked pose for the camera, [ships](src/world/ship.ts) and [scenery](src/world/canyon.ts).
-5. [The entry](src/web/main.ts) attaches one browser host, samples frame intervals for adaptive resolution and scopes graphics, input and audio resources. The menu and timing displays stay at the browser's native resolution.
+1. [Controls](src/race/controls.ts) map keys, pad buttons and touch regions to the same action. [Pilot](src/race/pilot.ts) is the node of the player's craft. It accepts the press once at full charge, spends it and sets a 90-tick timer. On each 60 Hz tick it reads steering and braking, then computes velocity, slip, rail contact and distance.
+2. [Rival](src/race/rival.ts) is one opponent. Each of the five rivals chooses a line using the same snapshot of the field. [Race](src/race/race.ts) collects all six proposed moves and resolves [hull contacts](src/race/contacts.ts) before committing them. The pilot checks boost pads and lap crossings on the corrected path. The [race contract](src/race/craft.ts) exposes the clock, craft positions, active contacts and standings.
+3. [Course](src/race/course.ts) samples a closed cubic spline into an arc length table. A craft needs only cumulative distance and a lateral offset. Curvature determines slip and an opponent's approach to a bend. The course and contact solver wrap distances at the lap boundary. Standings use cumulative distance, so a lapped craft stays behind.
+4. [Run](src/game/run.ts) is one attempt. It holds the local session of the race, freezes it on pause and turns confirmed countdown, boost and impact messages into audio cues. [IonRush](src/game/game.ts) is the root of the page. A restart frees the run and adds a new one. The finish signal of a run triggers the record check. [Browser services](src/web/services.ts) provide sound and storage to both as an Effect service.
+5. [The HUD](src/web/hud.ts) draws the committed charge and position. The road and everything on it are nodes too. [World](src/world/world.ts) is one node of the run, and follows the race. [Each craft](src/world/crafts.ts) has a view that comes and goes with it, and [Chase](src/world/chase.ts) holds the camera. The race knows only distances, so [track frames](src/world/track.ts) turn one into a banked pose, and `Node3D.bind` puts a view there. `Node.between` smooths movement between commits.
+6. [Art](src/world/art.ts) builds the meshes and textures once, for every run, from the [ships](src/world/ship.ts), the [scenery](src/world/canyon.ts) and the [effects](src/world/effects.ts). [Graphics](src/web/graphics.ts) is the layer with that and Three.js.
+7. [The entry](src/web/main.ts) attaches one browser host, samples frame intervals for adaptive resolution and scopes graphics, input and audio resources. The menu and timing displays stay at the browser's native resolution.
 
 ## From the grid to the tunnel
 
@@ -47,7 +49,7 @@ The shader writes a 1536 × 256 panorama. The game reads that buffer once, relea
 
 ## How the track reflects a passing ship
 
-The [world view](src/world/view.ts) draws one panel. Its colour and depth feed a [render graph](src/world/optics.ts) with three stages.
+The [chase camera](src/world/chase.ts) draws one panel. Its colour and depth feed a [render graph](src/world/optics.ts) with three stages.
 
 1. The [road material](src/world/track.ts) writes depth and colour with blending disabled. Its low alpha marks the road for [screen-space ray tracing](src/world/reflections.glsl). At half resolution, the shader reconstructs the banked surface from depth, reflects the view ray and follows it until it crosses another surface. It refines the crossing to pick up narrow lights. Only visible geometry can reflect this way. Hits fade near the edges of the picture, leaving the material's own shading.
 2. A quarter-resolution pass extracts bright lights. [Scattering](src/world/scattering.glsl) blurs them and samples depth towards the sun so gates and cliffs interrupt the glow.
@@ -68,7 +70,7 @@ pnpm --filter @arcadekit/ion-rush build
 pnpm --filter @arcadekit/ion-rush preview
 ```
 
-[Race stories](test/race.test.ts) cover the countdown, boost and pad boundaries, checkpoint restoration, impacts and a winning run. [Contact tests](test/contacts.test.ts) cover side impacts, overtaking, the lap boundary and contact against a rail. [Menu stories](test/game.test.ts) test real key bindings, pause, restart and record tracking. The [browser test](../../test/ion-rush.e2e.mjs) builds the package and exercises the gallery URL with Chromium. Run it from the root with `pnpm exec vitest run --project e2e test/ion-rush.e2e.mjs`.
+[Race stories](test/race.test.ts) cover the countdown, boost and pad boundaries, checkpoint restoration, impacts and a winning run. [Contact tests](test/contacts.test.ts) cover side impacts, overtaking, the lap boundary and contact against a rail. [Menu stories](test/game.test.ts) test real key bindings, pause, restart and record tracking. [World stories](test/world.test.ts) check without a graphics card what is drawn and where. The [browser test](../../test/ion-rush.e2e.mjs) builds the package and exercises a nested URL with Chromium. Run it from the root with `pnpm exec vitest run --project e2e test/ion-rush.e2e.mjs`.
 
 To change the level, start with the waypoints and pad lines in the course module. The road, minimap and AI share them. Check clearances against the tower positions in the scenery module after changing the route. Bump the storage key when times are no longer comparable.
 

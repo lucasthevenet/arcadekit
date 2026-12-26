@@ -1,5 +1,5 @@
-import { Effect, Schema, Stream } from "effect"
-import { Input, Message, Scene } from "arcadekit"
+import { Effect, Queue, Schema, Stream } from "effect"
+import { Node } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Command } from "arcadekit/commands"
 
@@ -23,62 +23,55 @@ export function forecast(route: Route) {
   )
 }
 
-export const Dial = Input.actions("Dial", {
-  Tune: Input.choice({ route: Schema.Literals(routes) }),
-  Listen: Input.choice({ enabled: Schema.Boolean })
-})
-class Opened extends Message.make("Opened") {}
-class Report extends Message.make("Report", { weather: Schema.String }) {}
-class Pulse extends Message.make("Pulse") {}
+/** The station's beat, heard for as long as this node is there. */
+class Station extends Node.Service<Station>()("Station", {
+  make: ({ heard }: { readonly heard: Effect.Effect<void> }) => Node.fork(Stream.runForEach(Stream.tick(400), () => heard))
+}) {}
 
-const report = (route: Route) => forecast(route).pipe(Command.map(({ weather }) => new Report({ weather })))
+export class Radio extends Node.Service<Radio>()("Radio", {
+  make: Effect.fnUntraced(function*() {
+    const route = yield* Node.state<Route>("Ridge"), weather = yield* Node.state(""), pulse = yield* Node.state(0)
+    const asked = yield* Queue.make<Route>()
+    // One owner sends every request, so a newer route replaces the answer of the one before.
+    yield* Node.fork(Effect.gen(function*() {
+      const owner = yield* Command.open<string>(report => Effect.runSync(weather.set(report)))
+      yield* Effect.forever(Effect.flatMap(Queue.take(asked), route =>
+        Effect.orDie(owner.run(forecast(route).pipe(Command.map(({ weather }) => weather))))))
+    }))
+    const tune = Effect.fnUntraced(function*(next: Route) {
+      yield* route.set(next)
+      yield* weather.set("Tuning…")
+      yield* Queue.offer(asked, next)
+    })
+    const stations = yield* Node.group("Station", Station)
+    const listen = (on: boolean) =>
+      Effect.andThen(stations.free(), on ? Effect.asVoid(stations.spawn({ heard: pulse.update(n => n + 1) })) : Effect.void)
+    // The first forecast is asked for before anybody has touched the dial.
+    yield* tune("Ridge")
+    yield* listen(true)
+    return {
+      route: route.get, weather: weather.get, pulse: pulse.get, tune, listen,
+      listening: Effect.map(stations.all, all => all.length > 0)
+    }
+  })
+}) {}
 
-/** The station's own beat. One stream, kept alive under a key for as long as the radio listens. */
-const station = Stream.tick(400).pipe(Stream.as(new Pulse()))
-
-export const Radio = Scene.local({
-  name: "Radio",
-  model: Schema.Struct({
-    route: Schema.Literals(routes), weather: Schema.String, listening: Schema.Boolean, pulse: Schema.Int
-  }),
-  input: Dial,
-  accepts: [Opened, Report, Pulse]
-})
-export const RadioLogic = Radio.logic({
-  init: $ => {
-    // The first forecast is asked for from the moment the radio exists, before anybody has touched the dial.
-    $.after("first", 1, new Opened())
-    return { route: "Ridge" as const, weather: "", listening: true, pulse: 0 }
-  },
-  on: {
-    Tune: ($, { route }) => $.evolve({ route, weather: "Tuning…" }).run(report(route)),
-    Listen: ($, { enabled }) => $.evolve({ listening: enabled }),
-    Opened: $ => $.evolve({ weather: "Tuning…" }).run(report($.model.route)),
-    Report: ($, { weather }) => $.evolve({ weather }),
-    Pulse: $ => $.evolve({ pulse: n => n + 1 })
-  },
-  // A key that already runs keeps its feed, so asking for it on every tick is how a scene says what it wants open.
-  step: $ => $.model.listening ? $.watch("station", station) : $.unwatch("station")
-})
-
-export const RadioView = Browser.scene(RadioLogic).make({
-  view: (h, model) =>
-    h.div(
-      h.header(h.h1("Trail Radio"), h.output(model.listening ? "Radio · " + model.pulse : "Radio off")),
-      h.article(
-        h.svg.attrs({ viewBox: "0 0 800 300", "aria-hidden": "true" }).children(h.use.attr("href", "#landscape")),
-        h.div(h.strong(model.route), h.span(model.weather))
+export const RadioView = Browser.node(Radio, Effect.fnUntraced(function*(h, radio) {
+  const tuned = yield* radio.route, listening = yield* radio.listening
+  return h.div(
+    h.header(h.h1("Trail Radio"), h.output(listening ? "Radio · " + (yield* radio.pulse) : "Radio off")),
+    h.article(
+      h.svg.attrs({ viewBox: "0 0 800 300", "aria-hidden": "true" }).children(h.use.attr("href", "#landscape")),
+      h.div(h.strong(tuned), h.span(yield* radio.weather))
+    ),
+    h.nav(
+      ...routes.map(route =>
+        h.button.attr("aria-pressed", route === tuned ? "true" : "false").on("click", radio.tune(route)).children(route)
       ),
-      h.nav(
-        ...routes.map(route =>
-          h.button.attr("aria-pressed", route === model.route ? "true" : "false")
-            .on("click", Dial.Tune({ route })).children(route)
-        ),
-        h.label(
-          h.input.attr("type", "checkbox").checked(model.listening)
-            .on("change", ({ checked }) => Dial.Listen({ enabled: checked })),
-          "Radio feed"
-        )
+      h.label(
+        h.input.attr("type", "checkbox").checked(listening).on("change", ({ checked }) => radio.listen(checked)),
+        "Radio feed"
       )
     )
-})
+  )
+}))

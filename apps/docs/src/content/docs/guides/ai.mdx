@@ -16,7 +16,7 @@ Choose **Heavy rain** and advance 120 ticks at a time. Rain changes to drizzle a
 
 <Weather />
 
-The chart lists the messages it reacts to in `accepts`, as a scene does. A shower with strength below 2 targets `Drizzle`. A stronger shower targets `Wet`, which starts in its default child, `Rain`.
+The chart lists the messages it reacts to in `accepts`. A shower with strength below 2 targets `Drizzle`. A stronger shower targets `Wet`, which starts in its default child, `Rain`.
 
 <Code code={sky} lang="ts" title="sky.ts" />
 
@@ -32,7 +32,7 @@ sky.elapsed // 1
 
 `send` consumes one message without advancing timers. It tries guards in order from the active leaf up through its parents. Guards receive the narrowed message and current state. A string target is unconditional. The first match wins. `step` advances all active timers once. If several expire together the deepest one wins, and an overdue parent still active on the next tick can fire then.
 
-Both calls return `{ state, exited, entered }`. Exits run from the leaf out and entries from the outside in. Read these lists in your scene to decide what it emits. A sibling switch preserves the parent's elapsed time. Explicitly targeting an active state re-enters it and resets its timer. Each chart has one active leaf. Use separate charts for independent modes.
+Both calls return `{ state, exited, entered }`. Exits run from the leaf out and entries from the outside in. Read these lists to decide what follows from the change, such as a sound or a message to announce. A sibling switch preserves the parent's elapsed time. Explicitly targeting an active state re-enters it and resets its timer. Each chart has one active leaf. Use separate charts for independent modes.
 
 ## Choose work and handle interruptions
 
@@ -70,6 +70,48 @@ next.interrupted // "Gather"
 
 Use unique leaf names in a tree. A step returns `status`, `visited`, `interrupted` and the next `state`. Each leaf runs at most once per step. `$.elapsed` counts prior consecutive ticks running that leaf, starting at zero. A skipped running leaf loses its progress and appears in `interrupted`. Board changes persist. Store any work that must survive interruption on the board. A completed tree starts at the root on its next step.
 
-Put `Sky.schema` and `Bee.schema` in a scene model, `Component.value` or `Resource.make`. Checkpoints store active states, timers, the running leaf and the board. Keep callbacks pure and pass changing observations explicitly so rollback can repeat each decision. Bump the scene version when changing the meaning of saved states or leaf names.
+## Keep it in a node
+
+A node holds the state of a chart or a tree in `Node.state` and steps it once per tick. This meadow has two children, the weather and a hive. It tells the hive whether it rains.
+
+```ts
+import { Effect } from "effect"
+import { Node } from "arcadekit"
+
+class Weather extends Node.Service<Weather>()("Weather", {
+  make: Effect.fnUntraced(function*() {
+    const now = yield* Node.state(Sky.initial(), { schema: Sky.schema })
+    yield* Node.process(now.update(state => Sky.step(state).state))
+    return {
+      wet: Effect.map(now.get, state => Sky.matches(state, "Wet")),
+      rain: (strength: number) => now.update(state => Sky.send(state, new Shower({ strength })).state)
+    }
+  })
+}) {}
+
+class Hive extends Node.Service<Hive>()("Hive", {
+  make: Effect.fnUntraced(function*() {
+    const bee = yield* Node.state(Bee.initial({ honey: 0 }), { schema: Bee.schema })
+    return {
+      honey: Effect.map(bee.get, state => state.board.honey),
+      work: (wet: boolean) => bee.update(state => Bee.step(state, wet).state)
+    }
+  })
+}) {}
+
+class Meadow extends Node.Service<Meadow>()("Meadow", {
+  make: Effect.fnUntraced(function*() {
+    const weather = yield* Weather.add("Weather")
+    const hive = yield* Hive.add("Hive")
+    yield* Node.every("20 seconds", weather.rain(3))
+    yield* Node.process(Effect.gen(function*() {
+      yield* hive.work(yield* weather.wet)
+    }))
+    return { honey: hive.honey }
+  })
+}) {}
+```
+
+In an ECS world, use the same schemas in `Component.value` or `Resource.make`. Checkpoints store active states, timers, the running leaf and the board. Keep callbacks pure and pass changing observations explicitly so rollback can repeat each decision. With the schema, a save that holds a state or a leaf the game does not have is refused. When you change what a state or a leaf means, give it another name.
 
 Run `pnpm run test:ai` to verify a 610-tick recording in Chromium, seek into two active tasks and exercise the controls. `pnpm run bench:ai` measures 1,000 independent statecharts and behavior trees over 300 ticks and checks a second run from a checkpoint. The timed loop includes steering and excludes rendering, ECS and serialization.

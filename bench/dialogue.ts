@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
-import { FerryLogic, type Radio, Watch, type Lamp } from "../test/fixtures/dialogue/dialogue.ts"
+import { FerryGame, type Radio, Watch, type Lamp } from "../test/fixtures/dialogue/dialogue.ts"
 
 const signal = (lamp: Lamp) => Watch.Signal({ lamp })
 const say = (reply: typeof Radio.reply.Type) => Watch.Answer({ reply })
@@ -16,7 +16,7 @@ const routes = [
     say({ node: "village", turn: 3, choice: "dock" }), Watch.Restart]
 ]
 const open = (resume?: string) =>
-  Effect.runSync(Session.run(Session.local(FerryLogic, resume === undefined ? {} : { resume })))
+  Effect.runSync(Session.run(Session.local(FerryGame, resume === undefined ? {} : { resume })))
 type Ferries = readonly ReturnType<typeof open>[]
 
 // Stagger complete trips across independent headless sessions, alternating ports.
@@ -63,7 +63,7 @@ assert.deepEqual(restored.map(game => game.checkpoint()), games.map(game => game
 times.sort((a, b) => a - b)
 const percentile = (p: number) => +times[Math.ceil(times.length * p) - 1]!.toFixed(3)
 console.table({
-  scenes: games.length, turns: times.length, claims,
+  games: games.length, turns: times.length, claims,
   p50ms: percentile(0.5), p95ms: percentile(0.95), p99ms: percentile(0.99),
   checkpointBytes: saved.reduce((sum, s) => sum + Buffer.byteLength(s), 0)
 })

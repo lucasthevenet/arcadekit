@@ -12,10 +12,10 @@ export interface Mapping {
 
 /**
  * Turn the axes of a group into what a session should be sent, such as a stick turned by the camera of the player who
- * holds it. Give it to `Session.local`, `Session.online` or `Session.replica` as `input`.
+ * holds it. Give it to `Session.add` as `input`.
  *
  * It runs when the host ticks, on the frame the session is about to be sent, so the wire, a rollback and a replay hold
- * its result and never run it again. It may therefore read what only this machine knows. A control another scene
+ * its result and never run it again. It may therefore read what only this machine knows. A control another node
  * captured reads as released there. An axis it leaves out stays as it was. Buttons can be read and not changed,
  * because a press belongs to the device that made it.
  *

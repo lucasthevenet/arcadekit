@@ -1,25 +1,16 @@
-import { Schema } from "effect"
 import { halfWidth, length } from "./course.ts"
-
-export const craft = Schema.Struct({
-  distance: Schema.Finite,
-  x: Schema.Finite,
-  speed: Schema.Finite,
-  kick: Schema.Finite
-})
-export type Craft = typeof craft.Type
+import type { Craft } from "./craft.ts"
 
 // IDs follow grid order. The player is always zero. The short-lived contact
 // anchors the sparks to the first hull and debounces sound during a scrape.
-export const contact = Schema.Struct({
-  a: Schema.Int,
-  b: Schema.Int,
-  ticks: Schema.Int,
-  offsetX: Schema.Finite,
-  offsetD: Schema.Finite,
-  strength: Schema.Finite
-})
-export type Contact = typeof contact.Type
+export interface Contact {
+  readonly a: number
+  readonly b: number
+  readonly ticks: number
+  readonly offsetX: number
+  readonly offsetD: number
+  readonly strength: number
+}
 export const impactTicks = 24
 
 // A 4 m wide capsule with a 1.4 m spine fits the 5.4 m hull. Work in

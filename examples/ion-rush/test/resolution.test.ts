@@ -1,5 +1,11 @@
 import { expect, it } from "@effect/vitest"
-import { drawingSize } from "../src/world/resolution.ts"
+import { drawingScale } from "../src/world/resolution.ts"
+
+// The adapter rounds both axes to the nearest physical pixel.
+function drawingSize(width: number, height: number, dpr: number, quality: number): [number, number] {
+  const scale = drawingScale(width, height, dpr, quality)
+  return [Math.round(width * scale), Math.round(height * scale)]
+}
 
 it("keeps a Full HD race sharp when adaptive quality reaches its lowest tier", () => {
   expect(drawingSize(1920, 1080, 1, 0.5)).toEqual([1920, 1080])

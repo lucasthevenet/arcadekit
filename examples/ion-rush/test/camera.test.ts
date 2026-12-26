@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest"
-import { PerspectiveCamera } from "three"
+import { DirectionalLight, Group, PerspectiveCamera, Scene } from "three"
 import { raceCamera } from "../src/world/camera.ts"
+import { sunlight } from "../src/world/lighting.ts"
 import { frame } from "../src/world/track.ts"
 
 const grid = frame(0)
@@ -28,8 +29,8 @@ it("keeps the pilot and both wingtips in frame during the countdown", () => {
     const camera = new PerspectiveCamera(57, aspect)
     for (let tick = -180; tick <= 0; tick += 6) {
       const pose = raceCamera(grid, { ...shot, time: tick / 60, narrow: aspect < 1 })
-      camera.position.fromArray(pose.position)
-      camera.quaternion.fromArray(pose.quaternion)
+      camera.position.copy(pose.eye)
+      camera.quaternion.copy(pose.rotation)
       camera.fov = pose.fov
       camera.updateProjectionMatrix()
       camera.updateMatrixWorld()
@@ -40,4 +41,16 @@ it("keeps the pilot and both wingtips in frame during the countdown", () => {
       }
     }
   }
+})
+
+it("aims the shadow camera when the race view groups its light", () => {
+  const scene = new Scene()
+  const sun = new DirectionalLight()
+  scene.add(new Group().add(sun))
+  const key = sunlight()
+  const track = frame(840)
+  sun.position.fromArray(key.follow(track, 2048))
+  key.aim(scene)
+  const ahead = track.origin.clone().addScaledVector(track.forward, 37)
+  expect(sun.target.position.distanceTo(ahead)).toBeLessThan(0.1)
 })

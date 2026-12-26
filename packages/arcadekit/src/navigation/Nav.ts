@@ -93,7 +93,7 @@ export function explored(search: Searching): readonly Vec2.Vec2[] {
 }
 
 // Only restores pay to reconstruct the frontier. No engine objects, heap layout
-// or transient mutation state enter a scene checkpoint.
+// or transient mutation state enter a checkpoint.
 const searching = pending.pipe(Schema.decodeTo(
   Schema.declare<Searching>((value): value is Searching => cursors.has(value as Searching)),
   {

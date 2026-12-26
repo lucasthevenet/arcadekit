@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer"
 import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import type { Asset } from "../assets/index.js"
-import type { AudioError, Clip, Options, Position, Service, Voice } from "./driver.js"
+import type { AudioError, Clip, Options, Part, Position, Service, Voice } from "./driver.js"
 import { makeSilent, type SilentSettings } from "./silent.js"
 
 export * from "./driver.js"
@@ -20,13 +20,58 @@ export const suspend = Effect.flatMap(Mixer, mixer => mixer.suspend)
 export const prepare = (clip: Clip) => Effect.flatMap(Mixer, mixer => mixer.prepare(clip))
 export const listener = (position: Position) => Effect.flatMap(Mixer, mixer => mixer.listener(position))
 export const play = (clip: Clip, options?: Options) => Effect.flatMap(Mixer, mixer => mixer.play(clip, options))
+
+/**
+ * Start several clips on the same sample, such as the layers of adaptive music, which must stay in step.
+ *
+ * Nothing sounds until every clip is loaded and decoded. All of them start or none does:
+ *
+ * - While the device is locked or suspended this fails with reason `"suspended"`, before it loads anything.
+ * - When one clip fails to load, this fails with its error and releases the others. To play without a layer that is
+ *   missing, `prepare` each clip first and leave out the ones that fail.
+ * - When the voice limits leave no room for all of them, this fails with reason `"limit"` and stops no other voice. As
+ *   for `play`, room is what is free and what voices of the same or a lower priority hold.
+ *
+ * The voices are independent once they play. Loops stay in step as long as they have the same rate and length.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Asset } from "arcadekit/assets"
+ * import { Audio } from "arcadekit/audio"
+ *
+ * const layer = { bus: "music", loop: true, priority: 10 }
+ *
+ * export const duel = Effect.gen(function*() {
+ *   const [calm, fight] = yield* Audio.playTogether([
+ *     { clip: Asset.sound("/calm.ogg"), ...layer },
+ *     { clip: Asset.sound("/fight.ogg"), ...layer, gain: 0 }
+ *   ])
+ *   return { calm, fight }
+ * })
+ * ```
+ *
+ * @category Playback
+ * @since 1.0.0-alpha.3
+ */
+export const playTogether = <const T extends readonly Part[]>(parts: T) =>
+  Effect.flatMap(Mixer, mixer => mixer.playTogether(parts))
 export const stream = (url: string, options?: Options) => Effect.flatMap(Mixer, mixer => mixer.stream(url, options))
 
 export function bus(name: string) {
   return {
     gain: (gain: number) => Effect.flatMap(Mixer, mixer => mixer.fade(name, gain, 0)),
     fade: (gain: number, ms: number) => Effect.flatMap(Mixer, mixer => mixer.fade(name, gain, ms)),
-    mute: (muted: boolean) => Effect.flatMap(Mixer, mixer => mixer.mute(name, muted))
+    mute: (muted: boolean) => Effect.flatMap(Mixer, mixer => mixer.mute(name, muted)),
+    /**
+     * Fade the cutoff of the low-pass filter of this bus, in hertz. 500 muffles music behind a menu and 20000 opens it
+     * again. A bus without `lowpass` in its settings gets its filter on the first call.
+     */
+    lowpass: (frequency: number, ms = 0) => Effect.flatMap(Mixer, mixer => mixer.lowpass(name, frequency, ms)),
+    /** Fade the gain at which this bus also feeds the bus `to`, such as a shared reverb. */
+    send: (to: string, gain: number, ms = 0) => Effect.flatMap(Mixer, mixer => mixer.send(name, to, gain, ms)),
+    /** Load the impulse response of the reverb of this bus, which is silent until then. A locked device allows it. */
+    prepare: Effect.flatMap(Mixer, mixer => mixer.prepareBus(name))
   }
 }
 
@@ -39,22 +84,32 @@ export const snapshot = (levels: Readonly<Record<string, number>>, ms = 0) =>
     ([name, gain]) => mixer.fade(name, gain, ms), { discard: true }))
 
 /**
- * One sound, started and forgotten: the cue a scene hands to `$.run`.
+ * One sound, started and forgotten: what a node of a page gives to `Node.fork`.
  *
- * A handler cannot await a device, so this never fails and never returns a message. The voice is released when it
- * ends, and a sound outlives the scene that started it, as the last shot of a level that just ended should.
+ * A handler cannot wait for a device, so this never fails and answers nothing. The voice is released when it ends, and no
+ * later than the node that forked it. A sound that outlives what it is about, as the last shot of a level that just ended
+ * should, is forked by a node above that.
  *
- * A local scene that cues on a message of a simulation sounds it exactly once: it hears the message only when the
- * session confirms the tick, so a prediction that is rolled back never reaches a cue at all. A cue for input, or from
- * `step`, sounds what this machine believes right now, which is what a local sound is for.
+ * A node that cues on what it `heard` of a match sounds it exactly once: it hears an announcement only when the session
+ * confirms the tick, so a prediction that is rolled back never reaches a cue at all. A cue for a press, or for what a node
+ * reads with `match.predicted`, sounds what this machine believes right now, which is what a local sound is for.
  *
  * @example
  * ```ts
+ * import { Message, Node, type Session } from "arcadekit"
  * import { Audio } from "arcadekit/audio"
  *
  * declare const ping: Audio.Clip
- * // on: { LumenCourt: { Scored: $ => $.run(Audio.cue(ping, { bus: "sfx" })) } }
- * const sound = Audio.cue(ping, { bus: "sfx" })
+ * class Scored extends Message.make("Scored") {}
+ * class Court extends Node.Service<Court>()("Court", {
+ *   make: () => Node.every("5 seconds", Node.announce(new Scored()))
+ * }) {}
+ * const Rally = Node.simulation(Court, { emits: [Scored] })
+ *
+ * export class Sounds extends Node.Service<Sounds>()("Sounds", {
+ *   make: ({ match }: { readonly match: Session.MatchOf<typeof Rally> }) =>
+ *     Node.connect(match.heard(Scored), () => Node.fork(Audio.cue(ping, { bus: "sfx" })))
+ * }) {}
  * ```
  *
  * @category Cues

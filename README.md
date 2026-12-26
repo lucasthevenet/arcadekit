@@ -28,6 +28,7 @@ pnpm exec vitest run --project unit test/race.test.ts
 | --- | --- |
 | [packages/arcadekit](packages/arcadekit/) | Core library, public entry points and optional integrations |
 | [packages/pixi](packages/pixi/), [packages/three](packages/three/), [packages/vgpu](packages/vgpu/) | Renderer adapters and their peer dependencies |
+| [packages/gpu](packages/gpu/) | Arcadekit's own WebGPU renderer |
 | [packages/rapier](packages/rapier/) | The Rapier solver for 2D and 3D physics, as Effect layers |
 | [test](test/) | Type contracts, unit tests, browser tests and end-to-end tests |
 | [examples](examples/README.md) | Standalone games, each a private workspace package. Run Ion Rush with `pnpm example` |
@@ -42,11 +43,10 @@ Install Chromium once. On Linux, add `--with-deps` to install the system librari
 
 ```sh
 pnpm exec playwright install --no-shell chromium
-pnpm run test:browser
 pnpm run test:e2e
 ```
 
-The browser suite uses Vitest Browser Mode. The end-to-end suite drives complete games with Playwright. Use focused scripts such as `pnpm run test:navigation` or `pnpm run bench:navigation` when working on a single subsystem. See [production validation](apps/docs/src/content/docs/guides/validation.md) for the cross-browser matrix, sustained load tests and CI results.
+`pnpm run test:e2e` runs the browser and end-to-end tests. Some run inside Chromium with Vitest Browser Mode, and `pnpm run test:browser` runs those alone. The others drive complete games with Playwright. CI runs `pnpm test` and `pnpm run test:e2e`. Use focused scripts such as `pnpm run test:navigation` or `pnpm run bench:navigation` when working on a single subsystem. See [production validation](apps/docs/src/content/docs/guides/validation.md) for the cross-browser matrix, sustained load tests and CI results.
 
 ## Work on the documentation
 

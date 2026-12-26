@@ -8,7 +8,7 @@ The [workflow](../../../../../../.github/workflows/production-validation.yml) ru
 
 ## What runs
 
-- **Workspace and recovery** builds the packages, checks types and runs Vitest in Node. Vitest Browser Mode checks keyboard input, five forced losses per Pixi, Three and vgpu renderer, and storage quota exhaustion in Chromium. The end-to-end suites check room reconnection, a match hosted in a worker, profiler overlays and export.
+- **Workspace and recovery** runs two commands. `pnpm test` builds the packages, checks types and runs the unit tests in Node. `pnpm run test:e2e` runs the browser and end-to-end tests in Chromium. Vitest Browser Mode checks keyboard input, five forced losses per Pixi, Three and vgpu renderer, and storage quota exhaustion. The end-to-end tests drive complete games with Playwright. They check room reconnection, matches hosted in a worker and over WebRTC, profiler overlays and export. A new test file runs in CI without a change to the workflow.
 - **Browser compatibility and sustained load** runs on a separate Linux runner. It installs the Playwright browsers pinned by the lockfile. It runs the targets sequentially to limit timing interference. Firefox runs under Xvfb so it can exercise WebGL. CI requires context loss and successful redraw on every target.
 
 The browser targets are `chromium`, `firefox`, `webkit`, `android-emulated` (Chromium with Pixel 5 settings) and `ios-emulated` (WebKit with iPhone 13 settings). The phone profiles exercise touch input and viewport changes between portrait and landscape. Physical desktop, Android Chrome and iOS Safari testing remains open. Hosted runners use software graphics.
@@ -19,7 +19,7 @@ Download the **production-validation** artifact from the run. Actions retains it
 
 | Report | Checks and measurements |
 | --- | --- |
-| `compatibility.json` | Verify a browser recording in Node, restore a paused scene tree after reloading IndexedDB, reject a competing writer and match five checkpoint hashes during a 300-tick Rapier 3D run. The scene restores at tick 120. |
+| `compatibility.json` | Verify a browser recording in Node, restore a paused match after reloading IndexedDB, reject a competing writer and match five checkpoint hashes during a 300-tick Rapier 3D run. The match restores at tick 120. |
 | `performance-60.json` or `performance-300.json` | Verify a 96-tick Rapier 2D recording from Node, recover from a failed download and invalid digest, reject a damaged save, restore the prior revision, interrupt and remount the host, restore WebGL after a resize and drive the game with real browser input events. Includes totals and per-second samples. |
 
 If setup fails before a report exists, inspect the first failed step in the job log. When a target exceeds a timing limit, check the slow windows and reproduce on an idle machine.
@@ -46,7 +46,6 @@ Use Node 24 and pnpm 11 from the checkout root. The Vitest `validation` project 
 pnpm install --frozen-lockfile
 pnpm exec playwright install --with-deps --no-shell chromium firefox webkit
 pnpm test
-pnpm run test:browser
 pnpm run test:e2e
 pnpm run test:production
 pnpm run test:soak
@@ -66,4 +65,4 @@ node test/production/summary.ts 60
 
 Run `VALIDATION_TARGET=webkit pnpm run test:production` to isolate one target. Single-target runs have a separate filename. Use `VALIDATION_SECONDS=300 pnpm run test:soak` for five minutes per target. The runners accept `CHROMIUM_PATH`, `FIREFOX_PATH` and `WEBKIT_PATH` to select compatible executables. Locally, without `REQUIRE_WEBGL=1`, a browser without WebGL 2 or its loss extension reports that limitation and continues.
 
-Local sessions and rollback matches use the same scene tree. Networked simulation requires deterministic initialization.
+Local and online matches run the same tree of nodes. An online match needs every node to be made the same way on every machine.

@@ -32,11 +32,10 @@ test("bounds account for rotation and dead zones keep a stationary target still"
   assert.ok(Vec2.distance(c.center, Vec2.make(100, 200)) < 1e-7)
   const d = Camera2D.follow(c, Vec2.add(c.center, Vec2.one), { deadZone: Vec2.make(4, 4) })
   assert.ok(Vec2.distance(d.center, c.center) < 1e-7)
-  const [rover] = setup(true, 1)
-  rover!.goal = park.max
-  for (let i = 0; i < 360; i++) travel(rover!)
-  assert.deepEqual(rover!.at, park.max)
-  assert.ok(rover!.camera.visible.max.x <= park.max.x + 1e-6)
+  let rover = { ...setup(true, 1)[0]!, goal: park.max }
+  for (let i = 0; i < 360; i++) rover = travel(rover)
+  assert.deepEqual(rover.at, park.max)
+  assert.ok(rover.camera.visible.max.x <= park.max.x + 1e-6)
   assert.throws(() => Camera2D.make({ ...c, zoom: 0 }))
 })
 

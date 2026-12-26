@@ -1,18 +1,15 @@
-import type { Effect, Scope } from "effect"
-import { Schema } from "effect"
+import { Effect, Schema, type Scope } from "effect"
 import type { Policy } from "arcadekit"
-import { Message, Scene, Session } from "arcadekit"
+import { Message, Node, Session } from "arcadekit"
 import { SessionAuth } from "arcadekit/rooms"
 import * as Rooms from "./fixtures/rooms/directory.ts"
 
 export class Scored extends Message.make("Scored", { points: Schema.Int }) {}
-const Ranked = Scene.simulation({
-  name: "Ranked",
+class Ranked extends Node.Service<Ranked>()("Ranked", {
   props: Schema.Struct({ runId: Schema.String }),
-  model: Schema.Struct({ points: Schema.Int }),
-  emits: [Scored]
-})
-const rules = Ranked.logic({ init: () => ({ points: 0 }) })
+  make: (_: { readonly runId: string }) => Effect.void
+}) {}
+const RankedGame = Node.simulation(Ranked, { emits: [Scored] })
 
 interface Scores { readonly scores: unique symbol }
 interface Unavailable { readonly _tag: "Unavailable" }
@@ -20,7 +17,7 @@ interface Accounts { readonly accounts: unique symbol }
 declare const authenticate: SessionAuth.Verify<{ token: string }, "expired", Accounts>
 /** A policy of the match carries both what the host needs and how the match can end. */
 declare const ranking: Policy.Authority<Unavailable, Scores>
-const opening = Rooms.open(at => Session.online(rules, { ...at, props: { runId: "a" } }), {
+const opening = Rooms.open(at => Session.online(RankedGame, { ...at, props: { runId: "a" } }), {
   teams: ["red", "blue"], authenticate, server: { signature: "ranked/1", policies: [ranking] }
 })
 declare const directory: Effect.Success<typeof opening>
@@ -37,9 +34,9 @@ export type Checks = [
   // A seat is a place in the roster, so a view names one by number and never by a member of its own.
   Check<Equal<Effect.Success<typeof member.read>["members"][number]["role"], "player" | "spectator">>
 ]
-// @ts-expect-error Rooms preserve required scene props
-Rooms.open(at => Session.online(rules, at), { teams: ["red", "blue"], authenticate, server: { signature: "ranked/1" } })
-Rooms.open(at => Session.online(rules, { ...at, props: { runId: "a" } }), {
+// @ts-expect-error A room keeps the props its game needs
+Rooms.open(at => Session.online(RankedGame, at), { teams: ["red", "blue"], authenticate, server: { signature: "ranked/1" } })
+Rooms.open(at => Session.online(RankedGame, { ...at, props: { runId: "a" } }), {
   teams: ["red"],
   authenticate,
   // @ts-expect-error The match is named after the room, never by its caller

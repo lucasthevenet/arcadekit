@@ -1,6 +1,7 @@
 /**
- * A local overlay over a running game: its tree of nodes, the ECS world of each, what every tick carried, a
- * scrubbable window of commits, the profile, the collision lines, and the checkpoints and recordings it can export.
+ * A local overlay over a running game: the nodes of the page and of each session on it, their ECS worlds, what every
+ * tick carried, a scrubbable window of commits, the profile, the collision lines, and the checkpoints and recordings it
+ * can export. A page keeps no past, so only its sessions go back.
  *
  * Nothing is sent anywhere and no server is needed. It watches through the probe of a session, so a game
  * nobody inspects pays nothing.
@@ -23,7 +24,7 @@ export interface Options {
   /** Start expanded. Defaults to the corner launcher. */
   readonly open?: boolean
   readonly tab?: Tab | "profile"
-  /** Draw the physics of the selected tick over the game's own canvas. */
+  /** Draw the solvers of the selected tick over the game's own canvas. */
   readonly collisions?: Collisions.Options
   readonly position?: "TopLeft" | "TopRight" | "BottomLeft" | "BottomRight"
   /** How many ticks to keep. Defaults to 300. */
@@ -101,15 +102,27 @@ function attach(source: Source, options: Options): Handle {
 }
 
 /**
- * Watch a mounted host or a running session until the scope closes.
+ * Watch a mounted page or a running session until the scope closes.
  *
  * @example
  * ```ts
  * import { Effect } from "effect"
+ * import { Node, Session } from "arcadekit"
  * import { Inspector } from "arcadekit/inspector"
  *
- * declare const handle: never
- * // yield* Inspector.mount(handle, { open: true })
+ * class Counter extends Node.Service<Counter>()("Counter", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const ticks = yield* Node.state(0)
+ *     yield* Node.process(ticks.update(n => n + 1))
+ *     return { ticks: ticks.get }
+ *   })
+ * }) {}
+ *
+ * export const watched = Effect.scoped(Effect.gen(function*() {
+ *   const session = yield* Session.run(Session.local(Node.simulation(Counter)))
+ *   yield* Inspector.mount(session, { open: true })
+ *   yield* session.tick()
+ * }))
  * ```
  *
  * @category Inspector
