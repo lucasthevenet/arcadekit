@@ -31,8 +31,6 @@ export interface Spec<C extends Component.Any = Component.Any, R extends Resourc
   readonly relations?: readonly L[]
   /** What this system tells the node that holds the world, which hears it before the next system runs. */
   readonly sends?: readonly (Message.Any & { readonly source?: never })[]
-  /** What this system announces to the page around the game, and to policies. The game lists each one in `emits`. */
-  readonly emits?: readonly Message.Any[]
   /** The axes and buttons this system reads, under the names it reads them by. The game lists each one in `input`. */
   readonly actions?: Readonly<Record<string, Input.Action<string, Input.Axis | Input.Button>>>
   readonly after?: readonly string[]
@@ -71,7 +69,6 @@ export type Context<S extends Spec> = Time & Relation.Reader<Relations<S>> & {
 } & (S extends { query: Query.Query } ? { readonly rows: Query.Rows<S["query"]> } : {}) &
   (S extends { queries: object } ? { readonly queries: Queries<S> } : {}) &
   (S extends { sends: readonly Message.Any[] } ? { readonly send: (message: S["sends"][number]["Type"]) => undefined } : {}) &
-  (S extends { emits: readonly Message.Any[] } ? { readonly emit: (message: S["emits"][number]["Type"]) => undefined } : {}) &
   (S extends { commands: true } ? Commands<Component.Any, Relations<S>> : {})
 
 export interface System<S extends Spec = Spec> extends Pipeable.Pipeable {
@@ -141,7 +138,6 @@ export function define<const S extends Spec>(name: string, spec: S) {
     ...(spec.actions && { actions: Object.freeze({ ...spec.actions }) }),
     ...(spec.relations && { relations: Object.freeze([...spec.relations]) }),
     ...(spec.sends && { sends: Object.freeze([...spec.sends]) }),
-    ...(spec.emits && { emits: Object.freeze([...spec.emits]) }),
     ...(spec.before && { before: Object.freeze([...spec.before]) }),
     ...(spec.after && { after: Object.freeze([...spec.after]) })
   }

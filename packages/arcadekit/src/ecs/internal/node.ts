@@ -45,7 +45,7 @@ export function hold<V, W>(
   const world = plan["~arcadekit/World"]
   const make = () => Effect.map(Making, (node): Held<V, W> => {
     const { tree } = node, { services } = tree
-    const actions = world.actions(tree.lists)
+    const actions = world.actions(tree.actions)
     /** Open for as long as the systems of a tick run. Handlers they call work on the same world. */
     let now: Transaction<V, W> | undefined
     const edit = (tx: Transaction<V, W>, change: (world: W) => undefined) => {
@@ -92,7 +92,7 @@ export function hold<V, W>(
           for: streams(`${tree.seed}/${node.id}/${tree.tick}`)
         }),
         engine(type, read) { if (heard.has(type.tag)) read().forEach(tell) },
-        send: tell, announce: beat.announce
+        send: tell
       }
       touch(node)
       node.cells[0] = within(tx => tx.execute(frame), world.begin(node.cells[0]))

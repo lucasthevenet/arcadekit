@@ -176,7 +176,7 @@ In Beacon Run a clear tries to [save a personal best](./persistence.md). The pag
 
 - Put the answer into a `Node.state` of the node, so that its view can show it. Avoid claiming a record was saved until the write succeeds.
 - Handle every error before `Node.fork`. It takes an Effect that cannot fail.
-- For cancellation, queues or "only the latest counts", use `Command` from `arcadekit/commands`. Read [Commands](https://arcadekit.dev/guides/commands/).
+- When only the latest request counts, make each request a node in a `Node.group`, and call `free()` on the group before `spawn`. An answer of a node that was freed is never heard. Read [overlapping requests](https://arcadekit.dev/guides/page/#decide-what-overlapping-requests-do).
 - When the rules themselves need an answer, such as a server's approval, use a `Policy` that returns a `Message.authority`. The game hears it with `Node.told`.
 
 A service a node needs appears in the type of the finished program. Provide its Layer once, [at the entry](./layout.md).

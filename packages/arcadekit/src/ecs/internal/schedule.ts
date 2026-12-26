@@ -57,17 +57,14 @@ export function schedule(
     plan,
     sends: (type: Message.Any) => plan.some(system =>
       producer(system)?.type === type || system.spec.sends?.some(it => it === type) === true),
-    actions(lists: { readonly actions: Names; readonly emits: Names } | undefined): readonly string[] {
+    actions(listed: Names | undefined): readonly string[] {
       const needed = new Set<string>()
       for (const { name, spec } of plan) {
         for (const action of Object.values(spec.actions ?? {})) {
-          if (lists && !lists.actions.has(action.id)) {
+          if (listed && !listed.has(action.id)) {
             throw new TypeError(`The game does not list ${action.id} in input, which ${name} reads`)
           }
           needed.add(action.id)
-        }
-        for (const { tag } of spec.emits ?? []) {
-          if (lists && !lists.emits.has(tag)) throw new TypeError(`The game does not list ${tag} in emits, which ${name} emits`)
         }
       }
       return Object.freeze([...needed])
@@ -113,22 +110,14 @@ function run(system: System.System, draft: Draft, frame: Frame) {
       })
     }
   }
-  // Preserve send/emit order while keeping handlers out of active row callbacks.
-  type Value = { readonly _tag: string }
-  const outputs: { deliver: (value: Value) => unknown; value: Value }[] = []
-  function send(message: Value) {
+  // Handlers run once the system has returned, so none of them works inside a row callback.
+  const sent: { readonly _tag: string }[] = []
+  function send(message: { readonly _tag: string }) {
     guard()
     if (!spec.sends?.some(({ tag }) => tag === message._tag)) {
       throw new TypeError(`${system.name} does not list ${message._tag} in sends`)
     }
-    outputs.push({ deliver: frame.send, value: message })
-  }
-  function emit(message: Value) {
-    guard()
-    if (!spec.emits?.some(({ tag }) => tag === message._tag)) {
-      throw new TypeError(`${system.name} does not list ${message._tag} in emits`)
-    }
-    outputs.push({ deliver: frame.announce, value: message })
+    sent.push(message)
   }
   const read = (values: Readonly<Record<string, number>>) =>
     Object.freeze(Object.fromEntries(Object.entries(spec.actions ?? {}).map(([name, action]) =>
@@ -159,7 +148,6 @@ function run(system: System.System, draft: Draft, frame: Frame) {
     }),
     ...(spec.commands && draft.commands(guard, spec.relations ?? [])),
     ...(spec.sends && { send }),
-    ...(spec.emits && { emit }),
     [PhysicsServices]: frame.services
   })
   try {
@@ -167,7 +155,7 @@ function run(system: System.System, draft: Draft, frame: Frame) {
   } finally {
     open = false
   }
-  for (const { deliver, value } of outputs) deliver(value)
+  sent.forEach(frame.send)
   const source = producer(system)
   if (source) frame.engine(source.type, () => source.read(draft.store.resources.get(source.resource)))
 }

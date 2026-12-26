@@ -121,12 +121,11 @@ export const TrafficGame = Node.simulation(Traffic)
 The systems run when the world has its turn among the nodes, in the phases `input`, `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`.
 
 - Order competing writers in one phase explicitly with `System.before`, `System.after` or `System.group`. Field writes are visible at once, to every query of the system and to the next system. Structural commands inside a system require `commands: true` and become visible at phase boundaries. Until then a despawned entity still matches, so despawn it once.
-- To tell the node something, list a message in the system's `sends` and call `send(message)`. The node connects to `bay.heard(Message)` and hears it before the next system runs. To tell the page, list a message in `emits` of the system and of the game, and call `emit(message)`.
+- To tell the node something, list a message in the system's `sends` and call `send(message)`. The node connects to `bay.heard(Message)` and hears it before the next system runs. To tell the page as well, pass it on with `Node.connect(bay.heard(Message), Node.announce)` and list it in the `emits` of the game.
 - List the controls a system reads in its `actions`. `input` holds their values and `seats` has one entry per member with that member's own. `random.for(key)` draws a stream that starts again each tick.
 - Bodies of a crowd belong in the world too. Pass `Physics2D.define` or `Physics3D.define` to `World.define`, and connect to `bay.heard(Physics2D.Contact)`.
-- For modules that contribute related systems and resources, `Plugin.assemble` from `arcadekit/plugins` composes declarations and Layers.
 
-Read [ECS](https://arcadekit.dev/guides/ecs/) and [Plugins](https://arcadekit.dev/guides/plugins/).
+Read [ECS](https://arcadekit.dev/guides/ecs/).
 
 ## Load maps and move agents
 

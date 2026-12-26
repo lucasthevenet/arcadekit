@@ -153,7 +153,7 @@ export const play = (element: Element) =>
 | `$.press(Pad.Boost)`, or `$.send(Race, new Boost())` to a match | `Node.press(Pad.Boost, player)` |
 | `$.run(effect)` | `Node.fork(effect)`. It is interrupted when its node ends |
 | `$.watch(key, stream)`, `$.unwatch(key)`, `subscriptions` | `Node.fork(Stream.runForEach(stream, …))` in a node that lives as long as the stream should |
-| `$.run(Command.latest(…)(request))` | [One node for each request](/guides/commands/#decide-what-overlapping-requests-do) |
+| `$.run(Command.latest(…)(request))` | [One node for each request](/guides/page/#decide-what-overlapping-requests-do) |
 | `h.place(View)`, `h.local` | A node of the page. It draws itself, or shows HTML with `h.nodes(View)` |
 
 ### What is gone
@@ -167,6 +167,8 @@ export const play = (element: Element) =>
 | `h.input`, `h.actions` in a view | Keep the value in a `Node.state` when the picture depends on it |
 | `h.props`, `h.model` | What `make` returns, which a follower and an HTML view are given |
 | A view inside a match that reads the page | A follower is a node of the page, so it can ask the [nodes above it](/guides/page/#draw-the-page-and-the-match-on-one-canvas) |
+| `Command` and `Subscription` from `arcadekit/commands` | `Node.fork` in a node of the page, and [one node for each request](/guides/page/#decide-what-overlapping-requests-do) that may overlap. Without a page, use `FiberMap` from Effect, which interrupts the older fiber of a key |
+| `Plugin` from `arcadekit/plugins` | A module that exports a node, with a [`Node.Contract`](/guides/nodes/#ask-for-a-node-above) for what it needs. Join the parts of an ECS world in `World.define`, and provide the layers where the program runs |
 | `Session.at(state).model(Race)` | `session.confirmed.game.read(race => …)` |
 
 ## Input
@@ -309,7 +311,8 @@ The same steps apply to 3D. These names changed as well.
 | A solver of your own as a set of systems | A layer that provides [`Physics2D.Engine`](/guides/physics2d/#use-another-solver) |
 | `plan.capture(state)`, `plan.restore(json)`, `plan.digest(state)` | `session.checkpoint()`, and `resume` in `Session.local`. |
 | `Plugin.contract(plan, state)` | `story.checkpoint()` and `story.restore(checkpoint)` in a test. |
-| `messages` and `events` on an ECS system | `sends` and `emits` |
+| `messages` on an ECS system | `sends` |
+| `events` on an ECS system | `sends` too. The node passes them on with `Node.connect(world.heard(Finished), Node.announce)` |
 
 ## Multiplayer
 

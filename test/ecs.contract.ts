@@ -2,7 +2,7 @@ import { Effect, Schema } from "effect"
 import { Input, Message, Node } from "arcadekit"
 import { Component, Entity, Field, Phase, Query, Relation, Resource, System, World } from "arcadekit/ecs"
 import {
-  RecordDelivery, Cargo, Courier, Course, Delivered,
+  Cargo, Courier, Course, Delivered, Dispatched,
   Drift, FinishLine, Frozen, Movers, Packages, Position, Velocity
 } from "./fixtures/couriers/couriers.ts"
 
@@ -38,7 +38,7 @@ Course.initial(world => {
 })
 
 const spec = { phase: Phase.motion, query: Movers } as const
-System.define("Editor", { ...spec, read: { line: FinishLine }, emits: [Delivered] }).make($ => {
+System.define("Editor", { ...spec, read: { line: FinishLine } }).make($ => {
   $.rows.forEach(row => {
     row.p.x += row.v.x
     // @ts-expect-error read-only column
@@ -60,8 +60,8 @@ System.define("Editor", { ...spec, read: { line: FinishLine }, emits: [Delivered
   $.queries
   // @ts-expect-error read-only resource
   $.resources.line = 0
-  // @ts-expect-error event outside the declared subset
-  $.emit({ _tag: "Other" })
+  // @ts-expect-error the system lists nothing in `sends`
+  $.send(new Delivered({ parcel: "box", tick: 1 }))
   // @ts-expect-error async rows cannot outlive their borrow
   $.rows.forEach(async () => {})
 })
@@ -132,8 +132,8 @@ System.define("Impersonate", { phase: Phase.motion, sends: [Reins.Jump] })
 class Approved extends Message.authority("Approved") {}
 // @ts-expect-error only a policy speaks for the authority
 System.define("Forge", { phase: Phase.motion, sends: [Approved] })
-System.define("Record", { phase: Phase.motion, sends: [RecordDelivery] }).make(({ send }) => {
-  send(new RecordDelivery({ parcel: "box" }))
-  // @ts-expect-error the system does not list this message in what it sends
+System.define("Record", { phase: Phase.motion, sends: [Delivered] }).make(({ send }) => {
   send(new Delivered({ parcel: "box", tick: 1 }))
+  // @ts-expect-error the system does not list this message in what it sends
+  send(new Dispatched({ parcel: "box", speed: 1 }))
 })

@@ -12,7 +12,6 @@ export const Courier = Prefab.make("Courier", { position: Position, velocity: Ve
 export class Dispatched extends Message.make("Dispatched", { parcel: Schema.String, speed: Schema.Int }) {}
 export class Delivered extends Message.make("Delivered", { parcel: Schema.String, tick: Schema.Int }) {}
 export class InvalidSpeed extends Message.make("InvalidSpeed") {}
-export class RecordDelivery extends Message.make("RecordDelivery", { parcel: Schema.String }) {}
 
 export const Orders = Input.actions("Orders", {
   Dispatch: Input.choice({ parcel: Schema.String, speed: Schema.Int })
@@ -29,12 +28,11 @@ export const Drift = System.define("Drift", { phase: Phase.motion, query: Movers
 export const Packages = Query.make({ read: { at: Position, cargo: Cargo } })
 const Delivery = System.define("Delivery", {
   phase: Phase.contacts, query: Packages, read: { line: FinishLine }, commands: true,
-  sends: [RecordDelivery], emits: [Delivered]
-}).make(({ rows, resources, tick, send, emit, despawn }) => {
+  sends: [Delivered]
+}).make(({ rows, resources, tick, send, despawn }) => {
   rows.forEach(({ entity, at, cargo: { parcel } }) => {
     if (at.x >= resources.line) {
-      send(new RecordDelivery({ parcel }))
-      emit(new Delivered({ parcel, tick }))
+      send(new Delivered({ parcel, tick }))
       despawn(entity)
     }
   })
@@ -51,8 +49,8 @@ export class Couriers extends Node.Service<Couriers>()("Couriers", {
   make: Effect.fnUntraced(function*({ distance }: { readonly distance: number }) {
     const course = yield* World.add("Course", Course, world => world.setResource(FinishLine, distance))
     const delivered = yield* Node.state(0)
-    const arrived = course.heard(RecordDelivery)
-    yield* Node.connect(arrived, () => delivered.update(n => n + 1))
+    const arrived = course.heard(Delivered)
+    yield* Node.connect(arrived, message => Effect.andThen(delivered.update(n => n + 1), Node.announce(message)))
     yield* Node.connect(Node.pressed(Orders.Dispatch), Effect.fnUntraced(function*({ data: { parcel, speed } }) {
       if (speed <= 0 || speed > 12) return yield* Node.announce(new InvalidSpeed())
       yield* course.change(world => void world.spawn(Courier, {

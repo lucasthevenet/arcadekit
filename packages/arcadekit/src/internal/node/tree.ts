@@ -377,8 +377,8 @@ export interface Start extends Born {
   readonly dt: number
   /** Buttons that no node may hold back. */
   readonly globals?: ReadonlySet<string> | undefined
-  /** What the game lists, for a part that can say early that something is missing. */
-  readonly lists?: { readonly actions: Names; readonly emits: Names } | undefined
+  /** The ids of the actions the game lists, for a part that can say early that one is missing. */
+  readonly actions?: Names | undefined
   /** Set for the tree of a page, which belongs to this machine alone. It is never saved, rolled back or replayed. */
   readonly page?: Page | undefined
 }
@@ -446,7 +446,7 @@ export class Tree {
   readonly services: Context.Context<never>
   readonly page: Page | undefined
   readonly globals: ReadonlySet<string>
-  readonly lists: Start["lists"]
+  readonly actions: Start["actions"]
   /** What the random numbers of the game began with. */
   readonly seed: number
   readonly dice: typeof Random.Random.Service
@@ -486,7 +486,7 @@ export class Tree {
     this.random = options.random
     this.page = options.page
     this.globals = options.globals ?? new Set()
-    this.lists = options.lists
+    this.actions = options.actions
     this.seed = options.random
     this.dice = this.chance()
     this.services = Context.mergeAll(
@@ -947,7 +947,7 @@ export class Tree {
   lease(view: View<unknown>): Tree {
     if (this.at === view || this.page) return this
     const other = this.other ??= opened(this.root.kind, this.root.props, this.given, {
-      dt: view.image.dt, globals: this.globals, lists: this.lists, ...view.image.root.born!
+      dt: view.image.dt, globals: this.globals, actions: this.actions, ...view.image.root.born!
     })
     if (other.at !== view) {
       other.at = undefined

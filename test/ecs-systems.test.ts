@@ -4,7 +4,7 @@ import { Effect, Option, Schema } from "effect"
 import { Input, type Message, Node, Player, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
-import { RecordDelivery, Delivered, Drift, Frozen, Movers, Position, Velocity } from "./fixtures/couriers/couriers.ts"
+import { Delivered, Dispatched, Drift, Frozen, Movers, Position, Velocity } from "./fixtures/couriers/couriers.ts"
 
 const you = Player.Id.make("0")
 const Particle = Prefab.make("Particle", { p: Position, v: Velocity })
@@ -45,22 +45,20 @@ it("compilation orders phases and dependencies and rejects ambiguous schedules",
   assert.throws(() => Query.make({ read: { entity: Velocity } }), /alias/)
 })
 
-it.effect("a game lists what its systems read and emit, and a node hears only what a system sends", () => Effect.gen(function*() {
-  const tell = System.define("Tell", { phase: Phase.commit, emits: [Delivered] }).make(() => {})
+it.effect("a game lists what its systems read, and a node hears only what a system sends", () => Effect.gen(function*() {
   const Pad = Input.actions("Systems", { Go: Input.button([Input.key("KeyG")]) })
   const drive = System.define("Drive", { phase: Phase.input, actions: { Go: Pad.Go } }).make(() => {})
-  const say = System.define("Say", { phase: Phase.commit, sends: [RecordDelivery] }).make(() => {})
-  const host = (system: System.System, heard: Message.Any = RecordDelivery) => {
+  const say = System.define("Say", { phase: Phase.commit, sends: [Delivered] }).make(() => {})
+  const host = (system: System.System, heard: Message.Any = Delivered) => {
     const world = World.define({ components: [], systems: [system as never] })
     const Test = Node.Service<{ readonly Test: true }>()("Test", {
       make: () => Effect.map(World.add("World", world), held => { held.heard(heard) })
     })
     return Effect.map(Effect.exit(Effect.suspend(() => Story.simulate(Node.simulation(Test)))), String)
   }
-  assert.match(yield* host(tell), /does not list Delivered in emits, which Tell emits/)
   assert.match(yield* host(drive), /does not list Systems\.Go in input, which Drive reads/)
   assert.match(yield* host(say), /^Success/)
-  assert.match(yield* host(say, Delivered), /No system of Test\/World sends Delivered/)
+  assert.match(yield* host(say, Dispatched), /No system of Test\/World sends Dispatched/)
 }))
 
 it.effect("rows, resources, commands, and world writers expire and no read aliases allow writes", () => Effect.gen(function*() {
@@ -170,35 +168,37 @@ it.effect("packed fields validate on ingestion, and invalid runtime callbacks ca
   assert.throws(() => story.tick(), /synchronous/)
 }))
 
-it.effect("delivers system output in order after return", () => Effect.gen(function*() {
+it.effect("the node hears what a system sends in order, after the system returned", () => Effect.gen(function*() {
   let running = false
   const delivery = System.define("Delivery", {
-    phase: Phase.contacts, emits: [Delivered], sends: [RecordDelivery]
-  }).make(({ send, emit, tick }) => {
+    phase: Phase.contacts, sends: [Delivered, Dispatched]
+  }).make(({ send, tick }) => {
     running = true
-    send(new RecordDelivery({ parcel: "first" }))
-    emit(new Delivered({ parcel: "second", tick }))
-    send(new RecordDelivery({ parcel: "third" }))
+    send(new Delivered({ parcel: "first", tick }))
+    send(new Dispatched({ parcel: "second", speed: 1 }))
+    send(new Delivered({ parcel: "third", tick }))
     running = false
   })
   const world = World.define({ components: [], systems: [delivery] })
   const Test = Node.Service<{ readonly Test: true }>()("Test", {
     make: Effect.fnUntraced(function*() {
       const held = yield* World.add("World", world)
-      yield* Node.connect(held.heard(RecordDelivery), ({ parcel }) => {
+      const announce = (message: Delivered | Dispatched) => {
         assert.equal(running, false)
-        return Node.announce(new Delivered({ parcel, tick: 1 }))
-      })
+        return Node.announce(message)
+      }
+      yield* Node.connect(held.heard(Delivered), announce)
+      yield* Node.connect(held.heard(Dispatched), announce)
     })
   })
-  const story = yield* Story.simulate(Node.simulation(Test, { emits: [Delivered] }), { roster: [you] })
+  const story = yield* Story.simulate(Node.simulation(Test, { emits: [Delivered, Dispatched] }), { roster: [you] })
   story.tick()
-  assert.deepEqual(story.emitted.map(fact => (fact.message as Delivered).parcel), ["first", "second", "third"])
+  assert.deepEqual(story.emitted.map(fact => (fact.message as Delivered | Dispatched).parcel), ["first", "second", "third"])
 }))
 
 it.effect("the node hears a late system after its own process, and its state is frozen", () => Effect.gen(function*() {
-  const late = System.define("Late", { phase: Phase.cleanup, sends: [RecordDelivery] }).make(({ send }) => {
-    send(new RecordDelivery({ parcel: "box" }))
+  const late = System.define("Late", { phase: Phase.cleanup, sends: [Delivered] }).make(({ send, tick }) => {
+    send(new Delivered({ parcel: "box", tick }))
   })
   const world = World.define({ components: [], systems: [late] })
   const Test = Node.Service<{ readonly Test: true }>()("Test", {
@@ -206,7 +206,7 @@ it.effect("the node hears a late system after its own process, and its state is 
       const held = yield* World.add("World", world)
       const tally = yield* Node.state({ n: 0 })
       yield* Node.process(tally.set({ n: 4 }))
-      yield* Node.connect(held.heard(RecordDelivery), () => tally.update(now => {
+      yield* Node.connect(held.heard(Delivered), () => tally.update(now => {
         assert.ok(Object.isFrozen(now))
         return { n: now.n + 1 }
       }))

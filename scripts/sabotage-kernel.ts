@@ -324,7 +324,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a commit keeps the open world instead of the finished one", breaks: "is saved, restored and replayed with the game",
     file: world, edits: [["        return tx.finish()\n", "        tx.finish()\n        return tx.reader\n"]] },
   { rule: "a node hears nothing of what its systems send", breaks: "runs its systems once per tick", file: world,
-    edits: [["        send: tell,", "        send: () => {},"]] },
+    edits: [["        send: tell\n", "        send: () => {}\n"]] },
   { rule: "a world writes what JSON does not hold as plain JSON", breaks: "saves what JSON cannot hold as it is",
     file: "ecs/internal/storage.ts",
     edits: [["  ...jsonOf(data.schema)", "  ...jsonOf(data.schema),\n  encode: Schema.encodeUnknownSync(data.schema, strict)"]] },

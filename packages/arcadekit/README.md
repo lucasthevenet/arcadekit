@@ -116,9 +116,7 @@ Use [`RenderGraph`](https://arcadekit.dev/guides/lighting/) from `@arcadekit/thr
 
 `arcadekit/accessibility` includes DOM preferences, focus navigation, translated messages, timed captions and optional haptics.
 
-`Command` and `Subscription` from `arcadekit/commands` run typed requests and keyed streams within an Effect scope.
-
-A plugin is a module that exports a node. What it needs of the game around it is a `Node.Contract`, so a missing one is a type error. `Plugin.assemble` from `arcadekit/plugins` composes ECS declarations and Layers from several packages into one world.
+A plugin is a module that exports a node. What it needs of the game around it is a `Node.Contract`, so a missing one is a type error.
 
 Run a match on a dedicated worker with `Transport.port` and `SessionHost`. The page joins it like any other room and draws from its own prediction.
 
@@ -205,7 +203,7 @@ class Cup extends Node.Service<Cup>()("Cup", {
 - What a player does is input, and a button on the page counts. `h.button.on("click", Menu.Again)` does what Enter does. `Input.choice` is input with data, such as the card to play.
 - `frozen` stops the clock of a session. `Node.capture` makes a dialog modal: the nodes outside it stop hearing the actions it captures.
 - A page reads a game with `match.read` and hears what it announces with `match.heard`. It cannot change a game, only do what a player could.
-- A node of the page runs an Effect beside it with `Node.fork`. `arcadekit/commands` adds queues and cancellation. A `Policy` runs one for a confirmed message of a game, on the authority alone.
+- A node of the page runs an Effect beside it with `Node.fork`. A `Policy` runs one for a confirmed message of a game, on the authority alone.
 
 See [Build the page around a game](https://arcadekit.dev/guides/page/) for menus, pause controls and services.
 

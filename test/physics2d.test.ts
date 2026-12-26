@@ -9,7 +9,6 @@ import { Browser, Canvas } from "arcadekit/browser"
 import { type Component, Entity, Phase, Query, type Resource, System, World } from "arcadekit/ecs"
 import { Body, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Physics3D } from "arcadekit/physics/3d"
-import { Plugin } from "arcadekit/plugins"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { DropView, Pad } from "./fixtures/landing/landing-canvas.ts"
 import { Landed, Landing, LandingGame, physics as landing } from "./fixtures/landing/landing.ts"
@@ -427,18 +426,6 @@ it.effect("matches of one game that tick in turn never reload each other, and mo
     assert.equal(few.size, 1)
     assert.deepEqual(many, few)
   }).pipe(Effect.provide(Rapier2D.layer)))
-
-it.effect("physics runs and restores through a plugin build", () => Effect.gen(function*() {
-  const plan = Plugin.assemble([Plugin.define({ id: "physics", version: 1, ...drop })])
-  const game = studio(plan.world, world =>
-    void world.spawn(Body.prefab, Body.at(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 0, y: 5 })))
-  const story = yield* Story.simulate(game), copy = yield* Story.simulate(game)
-  story.tick(10)
-  copy.restore(story.checkpoint())
-  story.tick(10)
-  copy.tick(10)
-  assert.equal(copy.checkpoint(), story.checkpoint())
-}).pipe(Effect.provide(Rapier2D.layer)))
 
 it.effect("a world that has not ticked needs no solver, and an untyped program without one is told which", () =>
   Effect.gen(function*() {
