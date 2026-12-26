@@ -75,7 +75,7 @@ class Passing extends Node.Service<Passing>()("Passing", {
 The second, `Seat`, adds one `Passing` for the ride that is open: `Node.follow(Ride, Passing, { in: match })`. The third, `Scenery`, shows a course with `Gpu.show`. The view of the page puts the canvas between the HTML:
 
 ```ts
-const picture = Gpu.surface(Page, { size: "fill" })
+const picture = Browser.surface(Page, { size: "fill" })
 h.viewport(picture, { label })
 ```
 

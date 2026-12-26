@@ -1,4 +1,3 @@
-import { Gpu } from "@arcadekit/gpu"
 import { Browser } from "arcadekit/browser"
 import { Effect } from "effect"
 import { fade } from "../game/game.ts"
@@ -33,7 +32,7 @@ const troubles: Readonly<Record<Trouble, string>> = {
   connection: "Part of the game did not load. Check the connection and try again."
 }
 
-const picture = Gpu.surface(Page, { size: "fill" })
+const picture = Browser.surface(Page, { size: "fill" })
 
 export const screen = Browser.node(
   Page,

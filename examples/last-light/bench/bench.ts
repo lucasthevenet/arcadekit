@@ -36,7 +36,7 @@ async function build() {
       const loaded = yield* renderer.load(world.picture)
       class Picture extends Node.Service<Picture>()("Picture", { make: () => Gpu.show(loaded, gives(() => shown)) }) {}
       main.replaceChildren()
-      const handle = yield* Browser.attach(Gpu.surface(Picture, { size: [innerWidth, innerHeight] }), main)
+      const handle = yield* Browser.attach(Browser.surface(Picture, { size: [innerWidth, innerHeight] }), main)
       present = time => {
         const failed = handle.draw({ alpha: 1, dropped: 0, backlog: 0 }, time)
         if (failed) throw failed

@@ -18,10 +18,10 @@
 * { box-sizing:border-box }
 body,h1,h2,p,dl,dd { margin:0 }
 body { overflow:hidden }
-#app,main,main > canvas,.shade,.white,.hud,section { position:absolute; inset:0; width:100%; height:100% }
+#app,main,main > [data-arcadekit-surface],.shade,.white,.hud,section { position:absolute; inset:0; width:100%; height:100% }
 #app { display:grid; place-items:center; text-align:center }
 main { overflow:hidden; text-align:left; text-shadow:0 0 .7em rgb(var(--ink)/.38),0 1px 2px rgb(var(--ink)/.34) }
-main > canvas { display:block; outline:0 }
+main > [data-arcadekit-surface] { display:block; outline:0 }
 
 /* The sky is bright and the type is white, so the corners of the picture are a little darker. */
 .shade,.white,.hud { pointer-events:none }
