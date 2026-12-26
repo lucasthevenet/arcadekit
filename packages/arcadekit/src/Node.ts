@@ -530,8 +530,8 @@ export const joined: Effect.Effect<Heard<PlayerId>, never, Current> = Effect.map
 export const left: Effect.Effect<Heard<PlayerId>, never, Current> = Effect.map(from<Info>("left"), it => heardAs(it, ({ id }) => id))
 
 /**
- * What the axes and buttons of a group read for one player on this tick. It is for the nodes of a page. In a game,
- * `Input.read` gives the controls of the player whose branch a node is in, and `Player.of` those of any player.
+ * What the axes and buttons of a group read for one player on this tick. `Input.read` gives the controls of the player or
+ * the seat whose branch a node is in, and `Player.of` and `Seat.of` those of any.
  *
  * @example
  * ```ts
@@ -562,7 +562,7 @@ export const input = <const G extends Actions>(
 
 /**
  * A player presses this button, or makes this choice. A choice brings its data. Without a player it is anybody, and the
- * signal says who. It is for the nodes of a page. A game uses `Input.pressed`, `Player.of` and `Player.anyone`.
+ * signal says who. A game uses `Input.pressed`, `Player.of` and `Player.anyone`, and a page `Seat.of` and `Seat.anyone`.
  *
  * The players of a page may share a keyboard. When several of them press a button in one beat, a node of a page that
  * listens to anybody hears it once, as the first of them. So a menu moves by one item. Name a player to hear that one.
@@ -578,8 +578,8 @@ export const pressed: {
 
 /**
  * Hold input back from every node that is neither this one nor below it, for as long as this node lives. A menu over a
- * game takes `"all"`. Name a player to hold back only theirs. It is for the nodes of a page. A game uses `Input.capture`
- * for the player of a branch and `Player.anyone.capture` for everybody.
+ * game takes `"all"`. Name a player to hold back only theirs. `Input.capture` does it for the player or the seat of a
+ * branch, and `Player.anyone.capture` and `Seat.anyone.capture` for everybody.
  *
  * It starts with the next tick. A button that was pressed under it stays with it until the button is let go.
  *

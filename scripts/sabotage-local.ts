@@ -15,8 +15,12 @@ const scene = "internal/page/scene.ts"
 const standing = "internal/page/standing.ts"
 const place = "internal/node/place.ts"
 const particles = "internal/page/particles.ts"
+const seats = "internal/page/seats.ts"
 
 /** Titles that several rules name. */
+const seated = "stays away when it frees itself, and a click in another one is of its own seat"
+const ownKeys = "hears the keys of its own seat, and the node above can tell them apart"
+const comesAndGoes = "comes and goes with the seats that play"
 const online = "pauses an online one for everybody"
 const replicated = "pauses a replicated one for everybody"
 const both = "tells a node of the page what is confirmed, and what is predicted when it asks"
@@ -41,7 +45,35 @@ const rules: readonly Sabotage[] = [
   { rule: "a session is sent the choices only the page hears", breaks: "sends the room the choices the game lists",
     file: page, edits: [["(!isChosen(entry) || match.listens.has(action))", "(!isChosen(entry) || match.listens.size >= 0)"]] },
   { rule: "a click in a match is one of the first station", breaks: station, file: page,
-    edits: [["press(doing as Pressable, match?.speaker())", "press(doing as Pressable)"]] },
+    edits: [["press(doing as Pressable, match ? match.speaker() : whose(node))", "press(doing as Pressable, whose(node))"]] },
+  { rule: "a click in the branch of a seat is one of the first seat", breaks: seated, file: page,
+    edits: [["match.speaker() : whose(node))", "match.speaker() : whose(node) && undefined)"]] },
+  { rule: "a drawn button is used by the first seat whatever branch it is in", breaks: "uses a control in the branch of a seat for that seat", file: "internal/page/hands.ts",
+    edits: [["player = seatOf(node)?.toString() ?? this.player", "player = seatOf(node) === -1 ? \"\" : this.player"]] },
+
+  // Whose a branch of the page is
+  { rule: "a node in the branch of a seat hears the first seat", breaks: ownKeys, file: "internal/node/controls.ts",
+    edits: [["return String(here.id)", "return String(here.id * 0)"]] },
+  { rule: "the only seat of a machine is one of several", breaks: "is everybody, so what it opens last is in front",
+    file: "internal/node/controls.ts", edits: [["if (page.seats.length === 1) return undefined", "if (page.seats.length < 1) return undefined"]] },
+  { rule: "a seat that is named is everybody", breaks: ownKeys, file: seats,
+    edits: [["return seats.length === 1 ? undefined : String(seat)", "return seats.length >= 1 ? undefined : String(seat)"]] },
+  { rule: "a branch is made for a seat the machine does not have", breaks: "end when the page says so, and are for seats", file: seats,
+    edits: [["if (!seats.includes(seat)) throw refused(seat, seats.length)\n        return", "if (seats.length < 1) throw refused(seat, seats.length)\n        return"]] },
+  { rule: "a branch stays when its seat plays no more", breaks: comesAndGoes, file: seats,
+    edits: [["if (!there.has(own) && live)", "if (there.has(own) && live)"]] },
+  { rule: "a branch that freed itself comes back", breaks: "stays away once it has freed itself, while its seat plays on", file: seats,
+    edits: [["now.filter(one => !had.has(key(one)))", "now.filter(one => !had.has(key(one)) || had.get(key(one))!.freed)"]] },
+  { rule: "a follower for the people here follows everybody", breaks: "waits for the room, and plays whom the room says", file: follow,
+    edits: [["if (sat) found = found.filter(one => sitter(one) !== undefined)", ""]] },
+  { rule: "a game for one player belongs to nobody", breaks: "belongs to the one player of a game for one", file: follow,
+    edits: [["view!.tree.solo ? view!.image.players[0] : undefined", "view!.tree.solo ? undefined : undefined"]] },
+  { rule: "a seat plays its own number instead of whom the room says", breaks: "waits for the room, and plays whom the room says",
+    file: match, edits: [["Object.freeze({ seat, player: Object.freeze({ id, slot }) })", "Object.freeze({ seat, player: Object.freeze({ id, slot: slot * 0 + seat }) })"]] },
+  { rule: "bindings of a seat say what another seat waits for", breaks: "are read, changed and reset without saying which seat",
+    file: "input/rebinding.ts", edits: [["now?.seat === seat ?", "now !== null ?"]] },
+  { rule: "an action listed twice is sampled twice", breaks: "list each action of the page once", file: "internal/input.ts",
+    edits: [["[...new Set(sampled([...input.flatMap(", "[...Array.from(sampled([...input.flatMap("]] },
   { rule: "a key two players share is heard twice", breaks: "hears a key that two seats share once",
     file: "internal/node/tree.ts",
     edits: [["const shared = this.page && data === undefined", "const shared = !this.page && data === undefined"]] },
@@ -278,7 +310,7 @@ const rules: readonly Sabotage[] = [
     edits: [["over ? `layer/plane/${picture.key}` : `layer/${picture.key}`", "`layer/${picture.key}`"]] },
   { rule: "a number of the game jumps from tick to tick",
     breaks: "moves everything with the display between two ticks, also a number of the game", file: scene,
-    edits: [["  tree.alpha = at.alpha\n", ""]] },
+    edits: [["  tree.alpha = at.alpha\n", "  tree.alpha = at.alpha * 0 + 1\n"]] },
   { rule: "a node that is nowhere is drawn where its carrier is", breaks: nowhere, file: standing,
     edits: [["if (placed === undefined) return undefined\n    moved = moved ? space.compose(moved, placed) : placed",
       "if (placed !== undefined) moved = moved ? space.compose(moved, placed) : placed"]] },
@@ -373,7 +405,7 @@ const rules: readonly Sabotage[] = [
 ]
 
 const suites = [
-  "test/harbor-page.test.ts", "test/page-nodes.test.ts", "test/page-confirmed.test.ts", "test/page-steering.test.ts",
+  "test/harbor-page.test.ts", "test/seats.test.ts", "test/ui-input.test.ts", "test/page-nodes.test.ts", "test/page-confirmed.test.ts", "test/page-steering.test.ts",
   "test/page-feeds.test.ts", "test/node-between.test.ts", "test/page-pause.test.ts", "test/node-drawing.test.ts",
   "test/node-follow.test.ts", "test/node-follow3d.test.ts", "test/node-bind.test.ts", "test/node-surface.test.ts", "test/node-reading.test.ts",
   "test/node-particles.test.ts", "test/particles.test.ts",

@@ -1,5 +1,5 @@
 /** Branches of a page that belong to a seat: whose keys a node hears, whom the seat plays, and which bindings are its own. */
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Option } from "effect"
 import { assert, describe, it } from "@effect/vitest"
 import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
@@ -76,7 +76,7 @@ describe("a branch for each seat", () => {
       const presses = yield* Node.state<readonly unknown[]>([]), wired = yield* Node.state<readonly unknown[]>([])
       const add = (press: unknown) => presses.update(all => [...all, press])
       // The branch is told about before the node that adds it is ready, so it connects and changes nothing yet.
-      yield* Seat.each("Panels", Panel, { wire: (panel, seat) => wired.update(all => [...all, [panel.id, seat]]) })
+      const panels = yield* Seat.each("Panels", Panel, { wire: (panel, seat) => wired.update(all => [...all, [panel.id, seat]]) })
       yield* Node.connect(Seat.anyone.pressed(Ui.Up), ({ by }) => add(by))
       yield* Node.connect(Seat.of(one).pressed(Ui.Up), () => add("one"))
       yield* Node.connect(Seat.of(one).pressed(Ui.Menu), () => add("menu of one"))
@@ -85,7 +85,7 @@ describe("a branch for each seat", () => {
         const mine = yield* Seat.of(one).read(Pad), most = yield* Seat.anyone.read(Pad)
         yield* strongest.set([mine.Steer, most.Steer])
       }))
-      return { presses: presses.get, wired: wired.get, strongest: strongest.get, seats: Seat.all, boost: Seat.of(one).press(Ui.Up) }
+      return { presses: presses.get, wired: wired.get, strongest: strongest.get, seats: Seat.all, panels: panels.all, of: panels.of, boost: Seat.of(one).press(Ui.Up) }
     })
   }) {}
   const open = Story.run(page(Panels), { seats: 2, input: [Pad, Ui] })
@@ -112,13 +112,22 @@ describe("a branch for each seat", () => {
     assert.deepEqual((yield* heard(story, 2)).map(it => (it as { ups: number }).ups), [1, 2])
   }))
 
-  it.effect("stays away when it frees itself", Effect.fnUntraced(function*() {
+  it.effect("stays away when it frees itself, and a click in another one is of its own seat", Effect.fnUntraced(function*() {
     const story = yield* open
+    const panels = story.read(panels => Effect.map(panels.panels, all => all.map(({ id }) => id)))
+    assert.deepEqual(yield* panels, [0, 1])
     yield* story.press(0, Ui.Back)
-    assert.deepEqual((yield* heard(story, 5)).map(it => (it as { id: number }).id), [1])
+    assert.deepEqual(yield* heard(story, 5), [{ id: 1, ups: 0, Steer: 0 }])
+    assert.deepEqual(yield* panels, [1])
+    assert.deepEqual(yield* story.read(panels => Effect.map(panels.of(Seat.first), Option.isNone)), true)
+    // The first panel is the one of seat 1 now. A view raises a button there, or an Effect of the node.
+    yield* story.click(Panel, () => Ui.Up)
+    assert.deepEqual(yield* heard(story, 2), [{ id: 1, ups: 1, Steer: 0 }])
+    yield* story.click(Panel, panel => panel.press)
+    assert.deepEqual(yield* heard(story, 2), [{ id: 1, ups: 2, Steer: 0 }])
   }))
 
-  it.effect("has all input of a machine with one seat", Effect.fnUntraced(function*() {
+  it.effect("cannot name a seat that the machine does not have", Effect.fnUntraced(function*() {
     const story = yield* Story.run(page(Panels), { input: [Pad, Ui] })
       .pipe(Effect.catchDefect(cause => Effect.succeed(String(cause))))
     // The page names a second seat, which is a mistake that says what to do.
@@ -173,6 +182,29 @@ describe("a branch for each seat that plays", () => {
     const left = yield* heard(story, 5)
     assert.deepEqual(left.filter(it => typeof it === "string"), ["0: 0 plays 0 in 0"])
     assert.strictEqual(left.length, 2)
+  }))
+
+  it.effect("stays away once it has freed itself, while its seat plays on", Effect.fnUntraced(function*() {
+    class Once extends Node.Service<Once>()("Once", {
+      make: Effect.gen(function*() {
+        const { id } = yield* Seat.Me
+        yield* Node.connect(Input.pressed(Ui.Back), () => Node.free)
+        yield* say(Effect.succeed(id))
+      })
+    }) {}
+    class Room extends Node.Service<Room>()("Room", {
+      make: Effect.gen(function*() {
+        const playing = yield* Node.state(2)
+        const match = yield* Session.add("Race", Session.local(Race, { seats: 3 }), { seats: playing.get })
+        yield* Seat.each("Once", Once, { in: match })
+        return { playing }
+      })
+    }) {}
+    const story = yield* Story.run(page(Room), { seats: 3, input: [Race, Ui] })
+    yield* story.press(0, Ui.Back)
+    assert.deepEqual(yield* heard(story, 3), [1])
+    yield* story.click(Room, room => room.playing.set(3))
+    assert.deepEqual(yield* heard(story, 5), [1, 2])
   }))
 
   it.effect("belongs to the one player of a game for one, whose nodes say nothing of an owner", Effect.fnUntraced(function*() {
@@ -231,6 +263,31 @@ describe("a branch for each seat that plays", () => {
       yield* story.press(1, Ui.Up)
       assert.deepEqual(yield* heard(story), [{ seat: 0, player: "1", slot: 1, car: 1, ups: 1, boosts: 0 }, "0: 0 plays 1 in 1"])
     }).pipe(Effect.provide(rooms))
+  }))
+})
+
+describe("the only seat of a machine", () => {
+  it.effect("is everybody, so what it opens last is in front", Effect.fnUntraced(function*() {
+    const Panel = (name: string, capture: typeof Input.capture) => class extends Node.Service<any>()(name, {
+      make: Effect.gen(function*() {
+        yield* capture("all")
+        yield* Node.connect(Input.pressed(Ui.Up), () => Effect.sync(() => void said.push(name)))
+      })
+    }) {}
+    const Dialog = Panel("Dialog", Seat.anyone.capture as never), Own = Panel("Own", Input.capture)
+    class Desk extends Node.Service<Desk>()("Desk", {
+      make: Effect.gen(function*() {
+        yield* Seat.each("Dialogs", Dialog)
+        const own = yield* Seat.group("Own", Own)
+        yield* Node.after("1 second", own.spawn(Seat.first))
+      })
+    }) {}
+    const story = yield* Story.run(page(Desk), { input: [Ui] })
+    said = []
+    yield* story.press(0, Ui.Up)
+    yield* story.tick(60)
+    yield* story.press(0, Ui.Up)
+    assert.deepEqual(said, ["Dialog", "Own"])
   }))
 })
 

@@ -1,6 +1,7 @@
 /** Branches of a page that belong to a seat of this machine, and to the player whom that seat plays in a match. */
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
 import { gather, offered } from "../node/branches.js"
 import { adopt, Here, type Kind, type Live, Making, pageOf, type Run } from "../node/tree.js"
 
@@ -12,15 +13,21 @@ const refused = (seat: number, count: number) =>
   new RangeError(`There is no seat ${seat} at this machine, which has ${count}. Browser.run takes \`seats\``)
 
 /** One branch for each seat, or, with a match, for each seat that plays in it. */
-export const sat = (
+export const sat = <Shape>(
   name: string, kind: Kind, props: ((seat: number) => unknown) | undefined,
   wire: ((branch: never, seat: number) => Run) | undefined, match: Live | undefined
-): Run => Effect.flatMap(
-  gather(name, `Seats/${kind.key}`, kind, wire && (it => wire(offered(it), seatOf(it)!)), (holder, _, parent) => {
+): Run<{ readonly all: Effect.Effect<readonly Shape[]>; readonly of: (seat: number) => Effect.Effect<Option.Option<Shape>> }> => Effect.flatMap(
+  gather(name, `Seats/${kind.key}`, kind, wire && (it => wire(offered(it), seatOf(it)!)), (holder, living, parent) => {
     const page = pageOf(parent)
     const give = (seat: number, player?: { readonly id: string; readonly slot: number }) =>
       Effect.asVoid(holder.join!(props?.(seat) ?? {}, { seat, player }))
-    if (!match) return holder.tree.later(() => Effect.forEach(page.seats, seat => give(seat), { discard: true }))
+    const branches = {
+      all: Effect.sync(() => living().toSorted((a, b) => seatOf(a)! - seatOf(b)!).map(it => offered<Shape>(it))),
+      of: (seat: number) => Effect.sync(() =>
+        Option.map(Option.fromUndefinedOr(living().find(it => seatOf(it) === seat)), it => offered<Shape>(it)))
+    }
+    const given = (first: Run) => Effect.as(first, branches)
+    if (!match) return given(holder.tree.later(() => Effect.forEach(page.seats, seat => give(seat), { discard: true })))
     /** Who was given a branch, and by which player. One that ended stays away for as long as that player plays. */
     let served = new Map<string, Live | undefined>()
     let last: ReturnType<typeof page.playing> | undefined
@@ -37,7 +44,7 @@ export const sat = (
     })
     holder.tend = () => compare
     // The parent offers what a branch may ask for once it is made.
-    return holder.tree.later(() => compare)
+    return given(holder.tree.later(() => compare))
   }), run => run)
 
 /** Branches for seats that a node picks itself. */

@@ -163,7 +163,7 @@ export interface FollowedOptions extends GameOptions, Omit<SurfaceOptions, "unti
  * }) {}
  *
  * export const play = (element: Element) =>
- *   Browser.run(Browser.game(Game, BoxView, { size: [320, 180] }), element, { actions: [Pad] }).pipe(
+ *   Browser.run(Browser.game(Game, BoxView, { size: [320, 180] }), element, { input: [Pad] }).pipe(
  *     Effect.provide(Canvas.layer), Effect.scoped, Effect.runFork
  *   )
  * ```

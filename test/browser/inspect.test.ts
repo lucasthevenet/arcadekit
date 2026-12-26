@@ -8,7 +8,7 @@
 import { expect, it, vi } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Node, Session } from "arcadekit"
+import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Inspector, Profiler } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
@@ -109,6 +109,34 @@ it.live("says why a session has no nodes while its room is silent", () =>
   }).pipe(Effect.scoped, Effect.provide([
     memory, Layer.succeed(Session.Transport)(Session.Transport.of({ join: () => Effect.never }))
   ])))
+
+it.live("says whose a branch is, of the page and of the game", () =>
+  Effect.gen(function*() {
+    class Car extends Node.Service<Car>()("Car", { make: () => Node.process(Effect.void) }) {}
+    class Track extends Node.Service<Track>()("Track", { make: Effect.asVoid(Player.each("Cars", Car)) }) {}
+    class Hud extends Node.Service<Hud>()("Hud", { make: () => Node.process(Effect.void) }) {}
+    class Couch extends Node.Service<Couch>()("Couch", {
+      make: Effect.gen(function*() {
+        const match = yield* Session.add("Race", Session.local(Node.simulation(Track, { players: 2 }), { seats: 2 }))
+        yield* Seat.each("Huds", Hud, { in: match })
+      })
+    }) {}
+    const element = yield* mount
+    const handle = yield* Browser.attach(Browser.node(Couch, h => h.p("Couch")), element, { seats: 2 })
+    yield* Inspector.mount(handle, { open: true })
+    for (let i = 0; i < 3; i++) yield* handle.tick
+    const shown = (type: string) => {
+      const rows = [...panelOf().querySelectorAll<HTMLElement>("#content button.node")]
+      rows.filter(row => row.querySelector("strong")!.textContent === type).at(-1)!.click()
+      return panelOf().querySelector("#content .held")!.textContent!
+    }
+    const hud = shown("Hud")
+    expect(hud).toMatch(/Seat[^]*id1[^]*Player[^]*id"1"[^]*slot1/)
+    choose([...handle.page.sessions.keys()][0]!)
+    const car = shown("Car")
+    expect(car).toMatch(/Player[^]*id"1"[^]*slot1/)
+    expect(car).not.toContain("Seat")
+  }).pipe(Effect.scoped, Effect.provide(memory)))
 
 it.live("opens a recording and shows any tick of it, and the game does not notice", () =>
   Effect.gen(function*() {

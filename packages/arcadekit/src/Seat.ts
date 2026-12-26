@@ -1,5 +1,6 @@
 import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import type * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import type { Pressable } from "./input/actions.js"
 import type { Controls } from "./input/controls.js"
@@ -58,6 +59,14 @@ type Branch<Self, R> = Exclude<Open<Self, R>, Either<Owned | Me>>
 /** The same, where the seat plays somebody. */
 type Playing<Self, R> = Exclude<Open<Self, R>, Either<Owned | Me | Player.Me>>
 
+/** The branches that {@link each} keeps. */
+export interface Branches<out Shape> {
+  /** Those that are there, by seat. */
+  readonly all: Effect.Effect<readonly Shape[]>
+  /** What one seat has. Nothing, if the branch has ended or the seat does not play. */
+  readonly of: (seat: Id) => Effect.Effect<Option.Option<Shape>>
+}
+
 /**
  * Keep one branch for each seat of this machine. Every node in it finds out which one that is with {@link Me}, and reads
  * the controls of that seat with `Input.read`, `Input.pressed` and `Input.capture`.
@@ -92,15 +101,15 @@ type Playing<Self, R> = Exclude<Open<Self, R>, Either<Owned | Me | Player.Me>>
 export function each<Self, Offered, Shape extends Offered, Props, R, R2 = never>(
   name: string, type: Class<Self, Offered, Props, R, string, Shape>,
   options: { readonly in: Played } & Given<NoInfer<Props>> & Wire<Shape, R2>
-): Effect.Effect<void, never, Current | Making | OnPage | R2 | Playing<Self, R>>
+): Effect.Effect<Branches<Shape>, never, Current | Making | OnPage | R2 | Playing<Self, R>>
 export function each<Self, Offered, Shape extends Offered, Props, R, R2 = never>(
   name: string, type: Class<Self, Offered, Props, R, string, Shape>,
   ...options: {} extends Props ? [options?: Alone & Given<NoInfer<Props>> & Wire<Shape, R2>]
     : [options: Alone & Given<NoInfer<Props>> & Wire<Shape, R2>]
-): Effect.Effect<void, never, Current | Making | OnPage | R2 | Branch<Self, R>>
+): Effect.Effect<Branches<Shape>, never, Current | Making | OnPage | R2 | Branch<Self, R>>
 export function each(
   name: string, type: unknown, options: { readonly in?: Played; readonly props?: unknown; readonly wire?: unknown } = {}
-): Effect.Effect<void, never, any> {
+): Effect.Effect<Branches<any>, never, any> {
   return sat(name, type as Kind, options.props as never, options.wire as never, options.in?.["~arcadekit/Match"])
 }
 type Alone = { readonly in?: never }

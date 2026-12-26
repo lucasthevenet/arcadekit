@@ -1,7 +1,7 @@
 /** What players do with controls: the focus, the keys that use it, and a press that belongs to a control. */
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { UI } from "arcadekit/ui"
@@ -45,6 +45,18 @@ describe("a pointer", () => {
     yield* tap("button", "Drawn")
     expect(log).toEqual(["Play by 0", "Drawn by 0"])
     expect((yield* ui.find("button", "Off")).now).toEqual({ focused: false, hovered: false, held: false, disabled: true })
+  })))
+
+  it("uses a control in the branch of a seat for that seat", () => run(Effect.gen(function*() {
+    const { log, tap } = yield* opened(log => {
+      class Panel extends Node.Service<Panel>()("Panel", {
+        make: () => Effect.flatMap(Seat.Me, ({ id }) => button(log, `Ready ${id}`)) as Effect.Effect<any, never, Seat.Me>
+      }) {}
+      return UI.Column.add("All", {}, Seat.each("Panels", Panel))
+    }, { seats: 2 })
+    yield* tap("button", "Ready 1")
+    yield* tap("button", "Ready 0")
+    expect(log).toEqual(["Ready 1 by 1", "Ready 0 by 0"])
   })))
 
   it("is on one that cannot be used, which is dimmed with what is in it", () => run(Effect.gen(function*() {

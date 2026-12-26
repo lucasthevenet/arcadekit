@@ -71,13 +71,13 @@ export function sourceLabel(source: Source): string {
  * @example
  * ```ts
  * import { Effect } from "effect"
- * import { Input, Node } from "arcadekit"
+ * import { Input, Node, Seat } from "arcadekit"
  *
  * const Ui = Input.actions("Ui", { Confirm: Input.button([Input.key("Enter")]) })
  *
  * export class Settings extends Node.Service<Settings>()("Settings", {
  *   make: Effect.gen(function*() {
- *     yield* Node.connect(Node.pressed(Ui.Confirm), Effect.fn(function*() {
+ *     yield* Node.connect(Seat.anyone.pressed(Ui.Confirm), Effect.fn(function*() {
  *       const bindings = yield* Input.Bindings
  *       yield* bindings.listen(0, Ui.Confirm)
  *     }))
