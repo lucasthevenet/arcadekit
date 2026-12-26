@@ -1,10 +1,9 @@
 /** IndexedDB saves of a race a page holds, as pages of `test/browser/save.test.ts` and the browser matrix. */
 import { type Context, Effect, Option, Schema } from "effect"
-import { Browser } from "arcadekit/browser"
+import { Browser, Canvas } from "arcadekit/browser"
 import { IndexedDB, Save } from "arcadekit/save"
 import { Pad } from "./fixtures/race/race.ts"
-import { RelayScreen } from "./fixtures/relay/relay-canvas.ts"
-import { Keys, Lobby, PauseMenu, Racing, Results, type WindRelay } from "./fixtures/relay/relay.ts"
+import { Keys, Lobby, PauseMenu, Racing, RelayScreen, Results, type WindRelay } from "./fixtures/relay/relay.ts"
 import { services, stage } from "./surfaces.ts"
 
 const database = "arcadekit-save-test"
@@ -15,7 +14,7 @@ const store = IndexedDB.layer(database)
 /** The relay on a page, with the means to press a key for one tick. */
 const relay = Effect.gen(function*() {
   const element = yield* stage
-  const handle = yield* Browser.attach(RelayScreen, element, { actions: [Keys, Pad] }), { page } = handle
+  const handle = yield* Effect.provide(Browser.attach(RelayScreen, element, { actions: [Keys, Pad] }), Canvas.layer), { page } = handle
   const press = (code: string) => Effect.gen(function*() {
     element.dispatchEvent(new KeyboardEvent("keydown", { code, bubbles: true }))
     element.dispatchEvent(new KeyboardEvent("keyup", { code, bubbles: true }))

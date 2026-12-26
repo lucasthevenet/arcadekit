@@ -1,13 +1,7 @@
-/**
- * Wind Sprint: a game that announces what happened, and a page that turns it into sound.
- *
- * The page hears a message once the session confirms its tick, so a boost that was predicted and rolled back is never
- * heard twice.
- */
+/** Wind Sprint: a game that announces what happened, and the sounds that a page has for it. */
 import { Effect, Schema } from "effect"
-import { Input, Message, Node, Session } from "arcadekit"
+import { Input, Message, Node } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { Audio } from "arcadekit/audio"
 
 // Two short original tones, encoded as mono PCM so the example can run offline.
 function tone(hz: number) {
@@ -70,25 +64,3 @@ export class Sprint extends Node.Service<Sprint>()("Sprint", {
   })
 }) {}
 export const SprintGame = Node.simulation(Sprint, { input: [Pad], emits: [Boosted, Finished] })
-
-/** One run, from the start to the line. */
-export class Run extends Node.Service<Run>()("Run", {
-  make: () => Effect.map(Session.add("Sprint", Session.local(SprintGame)), match => ({ match }))
-}) {}
-
-/**
- * The page around the runs. It hears what the runner did once it is confirmed and cues the sound.
- *
- * `Node.fork` starts a cue outside the tick, so a slow or locked device never stalls the game. The page forks it and not
- * the run, so the last tone of a run still sounds when the next one begins.
- */
-export class Practice extends Node.Service<Practice>()("Practice", {
-  make: Effect.fnUntraced(function*() {
-    const runs = yield* Node.group("Run", Run, ({ match }) => Effect.andThen(
-      Node.connect(match.heard(Boosted), () => Node.fork(Audio.cue(Cues.boost, { bus: "effects" }))),
-      Node.connect(match.heard(Finished), () => Node.fork(Audio.cue(Cues.finish, { bus: "effects", priority: 5 })))
-    ))
-    yield* runs.spawn()
-    yield* Node.connect(Node.pressed(Pad.Restart), () => Effect.andThen(runs.free(), runs.spawn()))
-  })
-}) {}

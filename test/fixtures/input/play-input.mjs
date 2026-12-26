@@ -42,8 +42,8 @@ await writeFile("dist/input.html", `<!doctype html>
   #status { text-align: center; color: #e5ddff }
   .track { background: #293659; height: 4px }
   #progress { height: 100%; width: 0; background: #c0acff }
-  canvas { display: block; width: 100%; height: auto; border-radius: 0 0 14px 14px; image-rendering: pixelated }
-  canvas:focus-visible { outline: 2px solid #c0acff; outline-offset: 3px }
+  [data-arcadekit-surface] { display: block; width: 100%; height: auto; border-radius: 0 0 14px 14px; image-rendering: pixelated }
+  [data-arcadekit-surface]:focus-visible { outline: 2px solid #c0acff; outline-offset: 3px }
   aside { justify-content: space-between; gap: 24px; color: #bbcae4; margin: 18px 0; font-size: 14px }
   kbd, .keys { color: white; background: #17223a; border: 1px solid #36415a; border-bottom-width: 3px;
     padding: 4px 8px; white-space: pre; border-radius: 5px; margin-right: 5px;

@@ -4,7 +4,7 @@ import { Cause, Context, Effect, Fiber, Layer, Logger, Option, Random } from "ef
 import { KeyValueStore } from "effect/persistence"
 import { userEvent } from "vitest/browser"
 import { Input, Node, Player, Session } from "arcadekit"
-import { Canvas, Browser } from "arcadekit/browser"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 
 const Pad = Input.actions("Probe", { Load: Input.button([Input.key("KeyL")]) })
 
@@ -202,7 +202,7 @@ it.live("a page that provides no store keeps its bindings while it is open", () 
   yield* until(() => expect(button().textContent).toContain("Q"))
 }))
 
-it.live("a page that is one game shows a renderer panel or a screen of it, with its seats, seed and props", () =>
+it.live("a page that is one game shows a node that follows it or a screen of it, with its seats, seed and props", () =>
   Effect.gen(function*() {
     class Tug extends Node.Service<Tug>()("Tug", {
       make: Effect.fnUntraced(function*({ rope }: { readonly rope: number }) {
@@ -216,20 +216,23 @@ it.live("a page that is one game shows a renderer panel or a screen of it, with 
     const TugScreen = Browser.node(Tug, Effect.fnUntraced(function*(h, tug) {
       return h.p.attrs({ class: "tug", "data-luck": String(tug.luck) }).children(`${yield* tug.pull} for ${h.seats.length}`)
     }))
-    const TugPanel = Canvas.node(Tug, { size: [40, 20] }, Effect.fnUntraced(function*(h, tug) {
-      return h.rect("rope", { x: 0, y: 0, width: yield* tug.pull, height: 20, fill: "red" })
-    }))
+    class Rope extends Node.Service<Rope>()("Rope", {
+      make: (tug: Node.Observed<typeof Tug>) =>
+        Draw2D.Rect.add("Rope", { x: 0, y: 0, width: tug.pull, height: 20, fill: "red" })
+    }) {}
     const html = yield* mount, painted = yield* mount
     const options = { props: { rope: 5 }, seats: 2, seed: 9 }
     yield* Effect.forkScoped(Browser.run(Browser.game(TugGame, TugScreen, options), html, { actions: [Pad], seats: 2 }))
-    yield* Effect.forkScoped(Browser.run(Browser.game(TugGame, TugPanel, { ...options, label: "A rope" }), painted, { actions: [Pad] }))
+    yield* Effect.forkScoped(Browser.run(
+      Browser.game(TugGame, Rope, { ...options, size: [40, 20], label: "A rope" }), painted, { actions: [Pad] }
+    ).pipe(Effect.provide(Canvas.layer)))
     const shown = () => html.querySelector<HTMLElement>("main > .tug")
     yield* until(() => expect(shown()?.textContent).toBe("5 for 2"))
     yield* Effect.promise(() => userEvent.keyboard("l"))
     yield* until(() => expect(shown()?.textContent).toBe("6 for 2"))
     const seeded = (yield* Session.run(Session.local(TugGame, options))).read(tug => tug.luck)
     expect(Number(shown()?.dataset["luck"])).toBe(seeded)
-    yield* until(() => expect(painted.querySelector("main canvas")?.getAttribute("aria-label")).toBe("A rope"))
+    yield* until(() => expect(painted.querySelector("[data-arcadekit-surface]:has(canvas)")?.getAttribute("aria-label")).toBe("A rope"))
   }))
 
 class Fuse extends Node.Service<Fuse>()("Fuse", {

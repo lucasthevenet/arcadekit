@@ -1,6 +1,6 @@
 /** The browser half of `test/replay.e2e.mjs`: verify a recording made in Node, and make one here for Node to verify. */
 import { Effect } from "effect"
-import { Browser } from "arcadekit/browser"
+import { Browser, Canvas } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { LandingGame } from "./fixtures/landing/landing.ts"
@@ -25,5 +25,5 @@ export function record() {
       yield* Effect.promise(() => new Promise<number>(resolve => requestAnimationFrame(resolve)))
     }
     return { json: Replay.encode(session.recording()!), checkpoint: session.checkpoint() }
-  }).pipe(Effect.scoped, Effect.provide(services), Effect.timeout("5 seconds")))
+  }).pipe(Effect.scoped, Effect.provide([services, Canvas.layer]), Effect.timeout("5 seconds")))
 }

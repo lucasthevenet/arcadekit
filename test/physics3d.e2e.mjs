@@ -71,7 +71,7 @@ test("the domino chain matches 300 Rapier ticks and renders in Three", async ({ 
   const board = await page.locator("canvas").elementHandle()
   await button("Top view").click()
   await button("Side view").waitFor()
-  assert.ok(await board.evaluate(canvas => canvas === document.activeElement))
+  assert.ok(await board.evaluate(canvas => canvas.closest("[data-arcadekit-surface]") === document.activeElement))
   await page.keyboard.press("r")
   await button("Push first tile").waitFor()
   assert.equal(await page.locator("#fallen").textContent(), "0")

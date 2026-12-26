@@ -1,62 +1,32 @@
-/**
- * The views of Slipstream: the canvas the track is drawn on, the HTML around it, and the page that queues for a match.
- *
- * The canvas and the HTML are two views of one node, so the track places its own surface with `h.viewport`. Which
- * racer is yours comes from `h.seats`, which inside a session is this machine's own station.
- */
-import { Effect } from "effect"
-import type { Player } from "arcadekit"
-import { Canvas, Browser } from "arcadekit/browser"
-import { Arena, type Lane, Practice, Race, Rally } from "./rally.ts"
+/** The picture of Slipstream: the track, with your racer in front. */
+import { Effect, Option } from "effect"
+import { Node, type Player, type Session } from "arcadekit"
+import { Canvas } from "arcadekit/browser"
+import type { ArenaGame, Lane } from "./rally.ts"
 
 type Drawn = Pick<Lane, "distance" | "speed" | "boosts">
 const idle: Drawn = { distance: 0, speed: 0, boosts: 0 }
 
 /** Your racer and your rival's, out of the members the match holds. A practice match has no rival. */
-const sides = (lanes: readonly Lane[], me: Player.Id | undefined) => ({
+export const sides = (lanes: readonly Lane[], me: Player.Id | undefined) => ({
   you: lanes.find(lane => lane.player === me) ?? idle,
   rival: lanes.find(lane => lane.player !== me)
 })
 
-const Track = Canvas.node(Arena, { size: [800, 360] }, Effect.fnUntraced(function*(h, { map, lanes }) {
-  const { you, rival } = sides(yield* lanes, h.seats[0]?.player)
-  return h.paint("draw", ctx => {
-    ctx.canvas.dataset["map"] = map
-    ctx.canvas.dataset["tick"] = String(h.tick)
-    draw(ctx, you, map === "circuit" ? rival ?? idle : undefined)
-  })
-}))
-
-/** The track with the page furniture around it. */
-const ArenaScreen = Browser.node(Arena, (h, { map, lanes }) => Effect.map(lanes, lanes =>
-  h.div.class("hud").children(
-    h.header(
-      h.div(h.small("Rally  /  One shared track"), h.h1("Slipstream")),
-      h.output(map === "circuit" ? "Match · Circuit" : "Solo · Training")
-    ),
-    h.viewport(Track, { label: "Slipstream. Tap or press Space to boost the mint racer." }),
-    h.footer(
-      h.p("Tap the track or press Space to boost the mint racer."),
-      h.strong.attr("id", "score").children(sides(lanes, h.seats[0]?.player).you.boosts + " boosts")
-    )
-  )
-))
-
-const PracticeScreen = Browser.node(Practice, (h, { match }) => h.session(match, ArenaScreen))
-const RaceScreen = Browser.node(Race, (h, { match }) => h.session(match, ArenaScreen))
-
-export const WebRally = Browser.node(Rally, Effect.fnUntraced(function*(h, rally) {
-  const race = yield* rally.race
-  const live = race !== undefined && (yield* race.match.link).status === "live"
-  return h.div(
-    // One track is on screen at a time: the match once its link is live, and practice until then.
-    h.div.class("arena").attr("data-lap", String(yield* rally.runs))
-      .children(...h.nodes(live ? RaceScreen : PracticeScreen)),
-    race !== undefined ? h.button.attr("id", "leave").on("click", rally.leave).children("Leave match")
-      : (yield* rally.searching) ? h.button.attr("id", "cancel").on("click", rally.cancel).children("Cancel search")
-      : h.button.attr("id", "play").on("click", rally.play).children("Find match")
-  )
-}))
+/** It draws the whole track by itself, so it asks the match and follows none of its nodes. */
+export class Track extends Node.Service<Track>()("Track", {
+  make: ({ match }: { readonly match: Session.MatchOf<typeof ArenaGame> }) => Canvas.paint(Effect.fnUntraced(function*(h) {
+    const now = Option.getOrUndefined(yield* match.predicted(({ map, lanes }) =>
+      Effect.all({ map: Effect.succeed(map), lanes, tick: Node.tick })))
+    if (!now) return null
+    const { you, rival } = sides(now.lanes, (yield* match.seats)[0]?.player)
+    return h.paint("draw", ctx => {
+      ctx.canvas.dataset["map"] = now.map
+      ctx.canvas.dataset["tick"] = String(now.tick)
+      draw(ctx, you, now.map === "circuit" ? rival ?? idle : undefined)
+    })
+  }))
+}) {}
 
 function draw(ctx: CanvasRenderingContext2D, you: Drawn, rival: Drawn | undefined) {
   const live = rival !== undefined

@@ -3,7 +3,7 @@ import { Node, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser, Canvas, type Renderer } from "arcadekit/browser"
 import { Camera2D } from "arcadekit/camera"
-import { Art, Garage, Sprint, SprintGame } from "./fixtures/assets/assets.ts"
+import { Art, garageOf, type OnCourse, Sprint, SprintGame } from "./fixtures/assets/assets.ts"
 
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
@@ -65,7 +65,8 @@ const filled = Browser.run(Browser.node(Shed, (h, { match }) => h.main(h.session
 Browser.run(Browser.node(Shed, (h, { match }) => h.main(h.session(match, badge))), at, {})
 const plain = Browser.run(Browser.node(Shed, (h, { match }) => h.main(h.session(match, bare))), at, {})
 /** What a node loads reaches the page too, however deep the node is. */
-const loading = Browser.run(Browser.node(Garage, h => h.main()), at, {})
+class Parked extends Node.Service<Parked>()("Parked", { make: (_: OnCourse) => Effect.void }) {}
+const loading = Browser.run(Browser.node(garageOf(Parked), h => h.main()), at, {})
 
 /** What a view draws needs its store however the view is written: with a yield, in a group, and in a list with other shapes. */
 const size = [480, 160] as const

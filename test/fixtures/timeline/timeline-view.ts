@@ -1,6 +1,6 @@
 import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input } from "arcadekit"
+import { Input, Node } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Controls, Crossing, Theater } from "./timeline.ts"
 
@@ -77,20 +77,26 @@ function draw(c: CanvasRenderingContext2D, t: ReturnType<typeof Crossing.sample>
   c.restore()
 }
 
-const Sharp = Canvas.configure({ pixelRatio: 2 })
-export const Lake = Sharp.node(Theater, { size: [900, 440] }, Effect.fnUntraced(function*(h, theater) {
-  const playback = yield* theater.playback
-  const time = playback.tick + (playback.status === "Running" ? h.alpha : 0)
-  return h.paint("lake", ctx => draw(ctx, Crossing.sample(playback, h.alpha), time))
-}))
+/** The page: the theater, and the lake that it plays on. */
+class Lake extends Node.Service<Lake>()("Lake", {
+  make: Effect.fnUntraced(function*() {
+    const theater = yield* Theater.add("Theater")
+    yield* Canvas.paint(h => Effect.map(theater.playback, playback => {
+      const time = playback.tick + (playback.status === "Running" ? h.alpha : 0)
+      return h.paint("lake", ctx => draw(ctx, Crossing.sample(playback, h.alpha), time))
+    }))
+    return theater
+  })
+}) {}
+const picture = Browser.surface(Lake, { size: [900, 440], label: "A sailboat crossing a mountain lake at moonrise" })
 
 const seconds = (ticks: number) => (ticks / 60).toFixed(1)
 
-export const TheaterView = Browser.node(Theater, Effect.fnUntraced(function*(h, theater) {
+const LakeView = Browser.node(Lake, Effect.fnUntraced(function*(h, theater) {
   const { status, tick } = yield* theater.playback
   return h.main(
     h.header(h.h1("Moonrise Crossing"), h.output.attrs({ id: "cue", "aria-live": "polite" }).children(yield* theater.cue)),
-    h.viewport(Lake, { label: "A sailboat crossing a mountain lake at moonrise" }),
+    h.viewport(picture),
     h.div(
       h.input.attrs({ id: "seek", type: "range", "aria-label": "Timeline", min: "0", max: String(Crossing.duration) })
         .value(String(tick)).on("input", ({ value }) => Controls.Seek({ tick: Number(value) })),
@@ -107,6 +113,7 @@ export const TheaterView = Browser.node(Theater, Effect.fnUntraced(function*(h, 
 
 const bindings = Layer.provide(Input.layerBindings({ key: "timeline" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Browser.run(TheaterView, document.getElementById("game")!, { swallow: [] })).pipe(Effect.provide(bindings))
+  Effect.scoped(Browser.run(LakeView, document.getElementById("game")!, { swallow: [] }))
+    .pipe(Effect.provide([bindings, Canvas.configure({ pixelRatio: 2 }).layer]))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

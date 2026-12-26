@@ -32,7 +32,7 @@ browserTest("input", async open => {
   await page.waitForFunction(() => document.getElementById("start").textContent === "P")
   // The button still has the focus, and now that no action uses Space the browser would press the button with it. So
   // these keys go to the track. The bar only fills while the run goes on, which shows that Space did not pause it.
-  const track = page.locator("canvas")
+  const track = page.locator("[data-arcadekit-surface]")
   const filled = () => page.evaluate(() => parseFloat(document.getElementById("progress").style.width))
   await track.press("Space")
   const before = await filled()

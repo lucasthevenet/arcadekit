@@ -28,8 +28,8 @@ browserTest("rally", async open => {
   const page = await open()
   const stage = value => page.waitForFunction(stage => document.body.dataset.stage === stage, value)
   const arena = value => page.waitForSelector("canvas[data-map='" + value + "']")
-  // The page names a canvas after the node that it draws, so a new practice reads as a new path.
-  const instance = () => page.getAttribute("canvas", "data-node")
+  // The page names a surface after the node that it shows, so a new practice reads as a new path.
+  const instance = () => page.getAttribute("[data-arcadekit-surface]", "data-node")
   const lap = () => page.getAttribute(".arena", "data-lap")
   /** The match is over once the page has started the practice that follows it. */
   const lapped = n => page.waitForFunction(n => Number(document.querySelector(".arena").dataset.lap) === n, n)

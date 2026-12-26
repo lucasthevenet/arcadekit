@@ -73,6 +73,8 @@ const narrow = matchMedia("(max-width:850px)"), phone = matchMedia("(max-width:6
 const shape = (): "wide" | "narrow" | "phone" => phone.matches ? "phone" : narrow.matches ? "narrow" : "wide"
 const reshaped = Stream.merge(Stream.fromEventListener(narrow, "change"), Stream.fromEventListener(phone, "change"))
 
+const paint = course()
+
 class Airfield extends Node.Service<Airfield>()("Airfield", {
   make: Effect.fnUntraced(function*() {
     const mode = yield* Node.state<Mode>("valley")
@@ -105,6 +107,10 @@ class Airfield extends Node.Service<Airfield>()("Airfield", {
       const { auto, over } = yield* attempt
       if (auto && (yield* over)) yield* launch(true)
     }))
+    yield* Canvas.paint(Effect.fnUntraced(function*(h) {
+      const { now, over } = yield* attempt, { flight, echo } = yield* now, still = yield* over
+      return h.paint("course", ctx => paint(ctx, h.size[0], flight, echo, still ? 0 : h.alpha))
+    }))
     return {
       stage: stage.get, climb, attempt, demo: launch(true),
       testing: Effect.map(checks.report, ({ result }) => result === "running"),
@@ -114,16 +120,14 @@ class Airfield extends Node.Service<Airfield>()("Airfield", {
   })
 }) {}
 
-const paint = course()
-const stage = (aspect: number) => Canvas.configure({ pixelRatio: 2 })
-  .node(Airfield, { size: [Math.round(height * aspect), height] }, Effect.fnUntraced(function*(h, airfield) {
-    const { now, over } = yield* airfield.attempt, { flight, echo } = yield* now, still = yield* over
-    return h.paint("course", ctx => paint(ctx, h.size[0], flight, echo, still ? 0 : h.alpha))
-  }))
+const stage = (aspect: number) => Browser.surface(Airfield, {
+  size: [Math.round(height * aspect), height],
+  label: "Fly the yellow plane through the striped hoops. Hold Space to climb and release to dive."
+})
 const stages = { wide: stage(2.72), narrow: stage(2), phone: stage(1.26) }
 
 // An open list keeps Space to itself, and after a choice the next one belongs to the plane.
-const focus = Effect.sync(() => document.querySelector("canvas")?.focus({ preventScroll: true }))
+const focus = Effect.sync(() => document.querySelector<HTMLElement>("[data-arcadekit-surface]")?.focus({ preventScroll: true }))
 /** The line drawings of this page. */
 const paths = {
   reset: "M3 4v6h6M3 10a9 9 0 1 1 1 7", climb: "M4 13l8-8 8 8M4 20l8-8 8 8",
@@ -176,9 +180,7 @@ const AirfieldView = Browser.node(Airfield, Effect.fnUntraced(function*(h, airfi
     ),
     h.section(
       h.div.attr("id", "stage").children(
-        h.div.key(shape).children(h.viewport(stages[shape], {
-          label: "Fly the yellow plane through the striped hoops. Hold Space to climb and release to dive."
-        })),
+        h.div.key(shape).children(h.viewport(stages[shape])),
         h.div.attrs({ id: "status", "data-mode": auto ? "demo" : "pilot" })
           .children(auto ? "Autopilot" : landed ? "Finish" : "Flying"),
         h.div.attrs({ id: "finish", ...(!landed && { hidden: "" }) }).children(
@@ -209,7 +211,9 @@ const AirfieldView = Browser.node(Airfield, Effect.fnUntraced(function*(h, airfi
 
 const program = Browser.run(AirfieldView, document.getElementById("game")!, {
   actions: [Cockpit], clock: Tick.fixed(hz)
-}).pipe(Effect.provide(Layer.provide(Input.layerBindings({ key: "testing" }), KeyValueStore.layerMemory)))
+}).pipe(Effect.provide([
+  Canvas.configure({ pixelRatio: 2 }).layer, Layer.provide(Input.layerBindings({ key: "testing" }), KeyValueStore.layerMemory)
+]))
 
 const fiber = Effect.runFork(Effect.scoped(program))
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

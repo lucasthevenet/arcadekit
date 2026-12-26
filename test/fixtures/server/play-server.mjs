@@ -18,7 +18,7 @@ section span:before{content:"";width:11px;height:19px;border-radius:3px;backgrou
 b{font:900 clamp(30px,5vw,46px)/1 Arial,sans-serif;min-width:1.2em;text-align:center;font-variant-numeric:tabular-nums}
 i{width:2px;height:24px;background:#c6cebd;transform:rotate(15deg)}
 .field{position:relative}
-canvas{display:block;width:100%;border-radius:20px;touch-action:none;cursor:crosshair}
+[data-arcadekit-surface]{display:block;width:100%;border-radius:20px;touch-action:none;cursor:crosshair}
 strong{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#133e39;color:#fffdf6;padding:12px 22px;border-radius:12px;white-space:nowrap}
 .info{font:700 14px/1.3 ui-monospace,monospace;margin:12px 5px 0;color:#416960}
 nav{justify-content:center;gap:12px;margin:16px auto}
@@ -29,5 +29,5 @@ button:hover{filter:brightness(1.04)}button:active:enabled{box-shadow:none;trans
 #start{font-weight:800;background:#d6ec54;width:min(42%,184px)}
 #start:disabled{background:#e1e9d8;box-shadow:none}
 p{text-align:center;color:#41645e;font-size:15px}
-@media(max-width:520px){#link{font-size:12px;padding:5px 9px}section{font-size:13px;gap:7px}section span{gap:5px}.info,p{font-size:13px}canvas{border-radius:12px}nav{margin:24px auto 18px}#tip{display:block}}
+@media(max-width:520px){#link{font-size:12px;padding:5px 9px}section{font-size:13px;gap:7px}section span{gap:5px}.info,p{font-size:13px}[data-arcadekit-surface]{border-radius:12px}nav{margin:24px auto 18px}#tip{display:block}}
 `)

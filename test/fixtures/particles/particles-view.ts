@@ -68,9 +68,11 @@ class NightBloom extends Node.Service<NightBloom>()("NightBloom", {
       yield* change(() => advance(now, held))
       yield* tick.set(now + 1)
     }))
-    return { sparks, trail, paused: paused.get, counts: counts.get }
+    yield* Canvas.paint(h => h.paint("sky", ctx => paint(ctx, { sparks, trail })))
+    return { paused: paused.get, counts: counts.get }
   })
 }) {}
+const sky = Browser.surface(NightBloom, { size: [width, height], label: "Field of glowing sparks" })
 
 const row = {} as Particles.Quad
 const stars = Array.from({ length: 230 }, (_, i) => [
@@ -113,13 +115,11 @@ function paint(ctx: CanvasRenderingContext2D, { sparks, trail }: ReturnType<type
   ctx.restore()
 }
 
-const Sky = Canvas.node(NightBloom, { size: [width, height] }, (h, bloom) => h.paint("sky", ctx => paint(ctx, bloom)))
-
 const NightBloomView = Browser.node(NightBloom, Effect.fnUntraced(function*(h, bloom) {
   const { count, dropped } = yield* bloom.counts, paused = yield* bloom.paused
   return h.div(
     h.header(h.h1("Night Bloom"), h.output(`${count} sparks · ${dropped} dropped`)),
-    h.viewport(Sky, { label: "Field of glowing sparks" }),
+    h.viewport(sky),
     h.nav(
       h.button.attr("id", "burst").on("click", Pad.Burst).children("Bloom"),
       h.button.attr("id", "pause").on("click", Pad.Pause).children(paused ? "Resume" : "Pause"),
@@ -131,6 +131,6 @@ const NightBloomView = Browser.node(NightBloom, Effect.fnUntraced(function*(h, b
 const bindings = Layer.provide(Input.layerBindings({ key: "particles" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
   Effect.scoped(Browser.run(NightBloomView, document.getElementById("ui")!, { actions: [Pad], swallow: [] }))
-    .pipe(Effect.provide(bindings))
+    .pipe(Effect.provide([bindings, Canvas.layer]))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

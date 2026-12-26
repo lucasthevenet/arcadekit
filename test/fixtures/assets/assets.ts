@@ -1,12 +1,12 @@
 /**
- * Coral Loop: one asset bundle feeding a game and the view that draws it.
+ * Coral Loop: one asset bundle feeding a game and the nodes that draw it.
  *
  * A tick is synchronous, so a game never waits for a loader. The garage is on the page: it acquires the course, then
- * opens the sprint and hands the course over as props. The car texture is the view's business, not the game's, so the
- * canvas view names it in `assets` and the surface holds that lease.
+ * opens the sprint and hands the course over as props. The car texture is the picture's business, not the game's, so the
+ * node of the page that draws the car loads it, and gives it back when it ends.
  */
 import { Effect, Schema } from "effect"
-import { Input, Node, Session } from "arcadekit"
+import { Input, Node } from "arcadekit"
 import { Asset, Manifest } from "arcadekit/assets"
 
 export const Course = Schema.Struct({
@@ -42,22 +42,20 @@ export class Sprint extends Node.Service<Sprint>()("Sprint", {
 }) {}
 export const SprintGame = Node.simulation(Sprint, { input: [Pad] })
 
-/** One sprint on a course the garage has in hand. */
-export class Run extends Node.Service<Run>()("Run", {
-  make: Effect.fnUntraced(function*({ course }: { readonly course: typeof Course.Type }) {
-    return { match: yield* Session.add("Match", Session.local(SprintGame, { props: { course } })) }
-  })
-}) {}
+/** The match of one sprint, on a course the garage has in hand. */
+export interface OnCourse { readonly course: typeof Course.Type }
 
-export class Garage extends Node.Service<Garage>()("Garage", {
-  make: Effect.fnUntraced(function*() {
-    const failure = yield* Node.state<string | null>(null)
-    const runs = yield* Node.group("Runs", Run)
-    // Loading waits outside the tick. A load that fails becomes something the view can show instead.
-    yield* Node.fork(Asset.acquire(Art.course).pipe(
-      Effect.flatMap(course => runs.spawn({ course })),
-      Effect.catch(error => failure.set(error.stage))
-    ))
-    return { failure: failure.get, ready: Effect.map(runs.all, ({ length }) => length > 0) }
-  })
-}) {}
+/** The page before there is a course, and `Run` once it is loaded: a node with the match and the picture of it. */
+export const garageOf = <Self, Offered, Shape extends Offered, R>(Run: Node.Class<Self, Offered, OnCourse, R, string, Shape>) =>
+  class Garage extends Node.Service<Garage>()("Garage", {
+    make: Effect.fnUntraced(function*() {
+      const failure = yield* Node.state<string | null>(null)
+      const runs = yield* Node.group("Runs", Run)
+      // Loading waits outside the tick. A load that fails becomes something the view can show instead.
+      yield* Node.fork(Asset.acquire(Art.course).pipe(
+        Effect.flatMap(course => runs.spawn({ course })),
+        Effect.catch(error => failure.set(error.stage))
+      ))
+      return { failure: failure.get, ready: Effect.map(runs.all, ({ length }) => length > 0) }
+    })
+  }) {}

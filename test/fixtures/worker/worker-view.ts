@@ -1,5 +1,5 @@
 /**
- * The page of Little Current: the canvas, the controls and the root that joins the worker's match.
+ * The page of Little Current: the picture of the shoal, the controls and the root that joins the worker's match.
  *
  * `Session.Transport` hands the page a port to a worker thread. The page predicts, the thread confirms, and the only
  * thing the page knows about its member is what the thread told it when the port opened.
@@ -13,13 +13,25 @@ import { draw, Pad, project, room, Shoal, ShoalGame, signature } from "./worker.
 
 declare const WORKER_SOURCE: string
 
-const ShoalView = Canvas.node(Shoal, { size: [800, 400] }, (h, { head }) =>
-  Effect.map(head, head => h.paint("shoal", ctx => draw(ctx, project(head)))))
+/** No fish is a node. All of them are drawn here, from the head of the shoal. */
+class ShoalView extends Node.Service<ShoalView>()("ShoalView", {
+  make: ({ head }: Node.Observed<typeof Shoal>) =>
+    Canvas.paint(h => Effect.map(head, head => h.paint("shoal", ctx => draw(ctx, project(head)))))
+}) {}
 
-const ShoalScreen = Browser.node(Shoal, Effect.fnUntraced(function*(h, shoal) {
+/** The page's own root. What it holds is the match the worker thread hosts, and the picture that follows it. */
+class Page extends Node.Service<Page>()("Page", {
+  make: Effect.fnUntraced(function*() {
+    const match = yield* Session.add("Current", Session.online(ShoalGame, { room, seats: 1 }))
+    yield* Node.follow(Shoal, ShoalView, { in: match })
+    return { match }
+  })
+}) {}
+const picture = Browser.surface(Page, { size: [800, 400] })
+
+const Controls = Browser.node(Shoal, Effect.fnUntraced(function*(h, shoal) {
   const { steps, turns } = yield* shoal.head
   return h.div.children(
-    h.viewport(ShoalView, { label: "Shoal of fish" }),
     h.nav.attr("aria-label", "Shoal controls").children(
       h.button.attr("id", "turn").on("click", Pad.Turn).children("Turn"),
       h.button.attr("id", "up")
@@ -34,20 +46,15 @@ const ShoalScreen = Browser.node(Shoal, Effect.fnUntraced(function*(h, shoal) {
   )
 }))
 
-/** The page's own root. What it holds is the match the worker thread hosts. */
-class Page extends Node.Service<Page>()("Page", {
-  make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Current", Session.online(ShoalGame, { room, seats: 1 }))
-    return { match }
-  })
-}) {}
-
 const PageView = Browser.node(Page, (h, { match }) =>
-  Effect.map(match.link, ({ status }) =>
-    h.div.children(
-      h.session(match, ShoalScreen),
-      h.aside(status === "live" ? "Worker simulation" : "Connecting\u2026")
-    )))
+  Effect.map(match.link, ({ status }) => {
+    const live = status === "live"
+    return h.div.children(
+      live && h.viewport(picture, { label: "Shoal of fish" }),
+      h.session(match, Controls),
+      h.aside(live ? "Worker simulation" : "Connecting\u2026")
+    )
+  }))
 
 /** The room is a worker thread, reached over its port. It says which member this page plays. */
 const threaded = Layer.succeed(Session.Transport)(Session.Transport.of({
@@ -74,6 +81,6 @@ const bindings = Layer.provide(Input.layerBindings({ key: "current" }), KeyValue
 const fiber = Effect.runFork(
   Effect.scoped(Browser.run(PageView, document.getElementById("game")!, {
     actions: [Pad], clock: Tick.fixed(30)
-  })).pipe(Effect.provide(bindings), Effect.provide(threaded))
+  })).pipe(Effect.provide([bindings, threaded, Canvas.layer]))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

@@ -1,17 +1,15 @@
 import { Effect, Schema } from "effect"
 import { Input, Node, Session } from "arcadekit"
 
-/** The mill turns on its own, and says how far it has turned to whoever draws it. */
-export class Mill extends Node.Service<Mill>()("LanternHill", {
+/** The mill turns on its own. */
+class Mill extends Node.Service<Mill>()("LanternHill", {
   make: Effect.fnUntraced(function*() {
     const angle = yield* Node.state(0), dt = yield* Node.delta
     yield* Node.process(angle.update(at => at + dt * .7))
     return { angle: angle.get }
   })
 }) {}
-export const MillGame = Node.simulation(Mill, {
-  shows: { model: Schema.Struct({ angle: Schema.Finite }), read: ({ angle }) => Effect.all({ angle }) }
-})
+const MillGame = Node.simulation(Mill)
 
 export const Controls = Input.actions("Hillside", {
   Sunset: Input.button(),

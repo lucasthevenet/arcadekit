@@ -1,9 +1,9 @@
-import { Console, Effect, Option, Schema } from "effect"
+import { Console, Effect, Layer, Option, Schema } from "effect"
+import { Canvas } from "arcadekit/browser"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
 import { Pad, Race } from "../race/race.ts"
-import { RelayScreen } from "./relay-canvas.ts"
-import { Keys, Racing, Results, WindRelay } from "./relay.ts"
+import { Keys, Racing, RelayScreen, Results, WindRelay } from "./relay.ts"
 
 // The race is the only part worth keeping. The menus around it are made again.
 const Run = Save.define("run", {
@@ -42,4 +42,4 @@ const play = Effect.gen(function*() {
   yield* Effect.scoped(resume)
 })
 
-await Effect.runPromise(Effect.provide(play, Save.memory))
+await Effect.runPromise(Effect.provide(play, Layer.merge(Save.memory, Canvas.layer)))

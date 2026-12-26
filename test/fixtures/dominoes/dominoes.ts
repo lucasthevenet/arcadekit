@@ -100,7 +100,11 @@ export class DominoRun extends Node.Service<DominoRun>()("DominoRun", {
       }
       yield* run.set({ running: true, fallen, impacts, elapsed: now.elapsed + 1 })
     }))
-    return { table: table.view, run: run.get }
+    return {
+      table: table.view, run: run.get,
+      /** All there is to draw. */
+      tiles: Effect.map(table.view, view => view.rows(tiles))
+    }
   })
 }) {}
 

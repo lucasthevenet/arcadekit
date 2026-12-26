@@ -3,8 +3,8 @@ import { afterEach, expect, it, vi } from "@effect/vitest"
 import { Effect, Scope } from "effect"
 import { cdp, userEvent } from "vitest/browser"
 import { Input, Node, Player } from "arcadekit"
-import { Browser, Canvas, Renderer } from "arcadekit/browser"
-import { Three } from "@arcadekit/three"
+import { Browser, Canvas, Draw2D, Renderer } from "arcadekit/browser"
+import { Draw3D, Three } from "@arcadekit/three"
 
 const left = { x: 0, y: 0, width: 0.5, height: 1 }
 const Pad = Input.actions("Devices", {
@@ -22,6 +22,7 @@ const Pad = Input.actions("Devices", {
 /** It writes down what it hears, so a test reads the tick it just ran and not the next picture of it. */
 class Probe extends Node.Service<Probe>()("Probe", {
   make: Effect.fnUntraced(function*() {
+    yield* Draw2D.Rect.add("Field", { x: 0, y: 0, width: 400, height: 200, fill: "teal" })
     const input = Node.input(Pad, Player.Id.make("0"))
     const heard = yield* Node.state<Partial<Effect.Success<typeof input>>>({})
     const jumps = yield* Node.state(0), turned = yield* Node.state(0)
@@ -34,8 +35,7 @@ class Probe extends Node.Service<Probe>()("Probe", {
     return { heard: heard.get, jumps: jumps.get, turned: turned.get }
   })
 }) {}
-const Field = Canvas.node(Probe, { size: [400, 200] }, h =>
-  h.rect("field", { x: 0, y: 0, width: 400, height: 200, fill: "teal" }))
+const Field = Browser.surface(Probe, { size: [400, 200] })
 const ProbeView = Browser.node(Probe, Effect.fnUntraced(function*(h, probe) {
   return h.div.attrs({ "data-steer": String((yield* probe.heard).Steer ?? 0) }).children(h.viewport(Field))
 }))
@@ -50,8 +50,9 @@ const mount = Effect.acquireRelease(Effect.sync(() => {
 /** A handle a test ticks by hand, so nothing here waits for a display. */
 const opened = Effect.gen(function*() {
   const element = yield* mount
-  const handle = yield* Browser.attach(ProbeView, element, { actions: [Pad] })
-  yield* Effect.promise(() => vi.waitFor(() => expect(element.querySelector("canvas")?.style.touchAction).toBe("none")))
+  const handle = yield* Browser.attach(ProbeView, element, { actions: [Pad] }).pipe(Effect.provide(Canvas.layer))
+  yield* Effect.promise(() => vi.waitFor(() => 
+    expect(element.querySelector<HTMLElement>("[data-arcadekit-surface]")?.style.touchAction).toBe("none")))
   return {
     element, frame: Effect.map(handle.tick, () => handle.read(probe => probe.heard)),
     jumps: () => handle.read(probe => probe.jumps), turned: () => handle.read(probe => probe.turned)
@@ -286,7 +287,7 @@ it.live("unmounting gives the page back its keys, its frames and its elements", 
   const element = yield* mount
   const requested = vi.spyOn(window, "requestAnimationFrame")
   const scope = yield* Scope.make()
-  yield* Effect.forkIn(Scope.provide(Browser.run(ProbeView, element, { actions: [Pad] }), scope), scope)
+  yield* Effect.forkIn(Browser.run(ProbeView, element, { actions: [Pad] }).pipe(Effect.provide(Canvas.layer), Scope.provide(scope)), scope)
   yield* Effect.promise(() => vi.waitFor(() => expect(element.querySelector("canvas")).not.toBeNull()))
   yield* Effect.promise(() => userEvent.keyboard("{d>}"))
   yield* Effect.promise(() => vi.waitFor(() => expect(element.querySelector<HTMLElement>("[data-steer]")!.dataset["steer"]).toBe("1")))
@@ -302,32 +303,36 @@ it.live("unmounting gives the page back its keys, its frames and its elements", 
   expect(requested).not.toHaveBeenCalled()
 }))
 
-class Arena extends Node.Service<Arena>()("Arena", { make: () => Effect.succeed({}) }) {}
-const ArenaGame = Node.simulation(Arena)
+class Flat extends Node.Service<Flat>()("Flat", {
+  make: () => Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 4, fill: "teal" })
+}) {}
+class Deep extends Node.Service<Deep>()("Deep", { make: () => Draw3D.Box.add("Box", {}) }) {}
 
 it.live("a renderer the machine does not have fails the run and leaves nothing mounted", () => Effect.gen(function*() {
   const element = yield* mount
-  const cause = new Error("device unavailable")
-  const Broken = Renderer.define<null, never, Error>({ draw: null, open: () => Effect.fail(cause) })
-    .node(Arena, { size: [100, 50] }, () => [])
-  const error = yield* Effect.flip(Effect.scoped(Browser.run(Browser.game(ArenaGame, Broken), element)))
-  expect(error).toBeInstanceOf(Renderer.Unavailable)
-  expect(error).toMatchObject({ backend: "Arena", cause })
-  expect(element.childElementCount).toBe(0)
+  const size = [100, 50] as const
   vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null)
-  const Plain = Canvas.node(Arena, { size: [100, 50] }, () => [])
-  const none = yield* Effect.flip(Effect.scoped(Browser.run(Browser.game(ArenaGame, Plain), element)))
+  const none = yield* Browser.run(Browser.surface(Flat, { size }), element).pipe(
+    Effect.provide(Canvas.layer), Effect.scoped, Effect.flip
+  )
+  expect(none).toBeInstanceOf(Renderer.Unavailable)
   expect(none).toMatchObject({ _tag: "RendererUnavailable", backend: "Canvas" })
   // A setting no device can have is refused before the adapter touches the canvas.
-  const Flat = Three.configure({ pixelRatio: 0 }).node(Arena, { size: [4, 4] }, () => [])
-  const invalid = yield* Effect.flip(Effect.scoped(Browser.run(Browser.game(ArenaGame, Flat), element)))
+  const invalid = yield* Browser.run(Browser.surface(Deep, { size }), element).pipe(
+    Effect.provide(Three.configure({ pixelRatio: 0 }).layer), Effect.scoped, Effect.flip
+  )
   expect(invalid).toMatchObject({ _tag: "RendererUnavailable", backend: "Three.js" })
+  expect(element.childElementCount).toBe(0)
 }))
 
-it.live("a view that throws ends the run and releases the page", () => Effect.gen(function*() {
+it.live("a node that throws while it draws ends the run and releases the page", () => Effect.gen(function*() {
   const element = yield* mount
-  const Bad = Canvas.node(Arena, { size: [100, 50] }, h => h.paint("bad", () => { throw new Error("no such sprite") }))
-  const exit = yield* Effect.exit(Effect.scoped(Browser.run(Browser.game(ArenaGame, Bad), element)))
+  class Bad extends Node.Service<Bad>()("Bad", {
+    make: () => Canvas.paint(h => h.paint("bad", () => { throw new Error("no such sprite") }))
+  }) {}
+  const exit = yield* Browser.run(Browser.surface(Bad, { size: [100, 50] }), element).pipe(
+    Effect.provide(Canvas.layer), Effect.scoped, Effect.exit
+  )
   expect(String(exit)).toMatch(/PaintFailed|failed while drawing/)
   expect(element.childElementCount).toBe(0)
 }))

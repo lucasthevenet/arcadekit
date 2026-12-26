@@ -141,11 +141,11 @@ it.live("runs the court: the canvas moves and a tap reverses the paddle", () =>
   Effect.gen(function*() {
     const element = yield* mount
     yield* Effect.forkScoped(
-      Browser.run(WebCourt, element, { actions: [CourtPad] }).pipe(Effect.provide(memory))
+      Browser.run(WebCourt, element, { actions: [CourtPad] }).pipe(Effect.provide([memory, Canvas.layer]))
     )
     const canvas = () => element.querySelector("canvas")
     yield* until(() => expect(canvas()).not.toBeNull())
-    expect(canvas()!.getAttribute("aria-label")).toMatch(/Lumen Court/)
+    expect(element.querySelector("[data-arcadekit-surface]")!.getAttribute("aria-label")).toMatch(/Lumen Court/)
     yield* until(() => expect(Number(canvas()!.dataset["tick"])).toBeGreaterThan(5))
     // The ball is drawn between commits, so its x is not the committed one on every frame.
     const alphas = new Set<string>()

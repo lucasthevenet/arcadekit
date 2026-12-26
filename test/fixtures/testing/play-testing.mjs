@@ -22,8 +22,8 @@ strong{font-weight:800;font-size:20px;white-space:nowrap}strong span{font-size:1
 #reset{background:transparent;width:44px;border-radius:50%;border:1px solid #143a4844;padding:0}
 #reset:hover{background:white}section{background:var(--ink);overflow:hidden;border-radius:19px;box-shadow:0 12px 26px #293e421c}
 #stage{position:relative;background:#6bc2c6;overflow:hidden}
-canvas{width:100%;display:block;aspect-ratio:2.72;cursor:pointer}canvas:focus-visible{outline:3px solid #ffbf4d;outline-offset:-4px}
-canvas,#fly{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+[data-arcadekit-surface]{width:100%;display:block;aspect-ratio:2.72;cursor:pointer}[data-arcadekit-surface]:focus-visible{outline:3px solid #ffbf4d;outline-offset:-4px}
+[data-arcadekit-surface],#fly{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 #status{position:absolute;top:16px;left:18px;padding:7px 13px;border-radius:22px;background:#123946df;color:#fefae8;
 pointer-events:none;font-weight:750;font-size:12px;letter-spacing:1.3px;text-transform:uppercase}
 #status:before,.signal span:before{display:inline-block;content:"";width:9px;height:9px;border-radius:50%;background:var(--gold);margin-right:8px}
@@ -44,14 +44,14 @@ label{font-size:14px;gap:8px;font-weight:620;cursor:pointer}
 input{width:17px;height:17px;margin:0;accent-color:var(--rust)}.checks{gap:22px;flex:none}#check{color:var(--paper);background:var(--ink)}
 @media(max-width:850px){
   body{padding:18px 12px}main{width:100%;min-width:0}header{margin:0 2px 14px}h1{gap:8px;letter-spacing:-2px}
-  #tally{display:none}canvas{aspect-ratio:2}.controls{padding:14px;gap:12px}.signal{gap:12px}
+  #tally{display:none}[data-arcadekit-surface]{aspect-ratio:2}.controls{padding:14px;gap:12px}.signal{gap:12px}
   .checks{gap:14px}aside{margin-top:20px;padding:17px 2px 0}.score{gap:14px}
   .controls p{display:none}button{padding:0 15px}
 }
 @media(max-width:650px){
   main{max-width:100%}body{align-items:start}h1{font-size:clamp(23px,6.8vw,36px);letter-spacing:-1.25px}
   .score{gap:10px}strong{font-size:17px}strong span{display:none}#reset{width:36px;min-height:36px}
-  canvas{aspect-ratio:1.26}#status{font-size:10px;top:10px;left:10px}
+  [data-arcadekit-surface]{aspect-ratio:1.26}#status{font-size:10px;top:10px;left:10px}
   .controls{flex-wrap:wrap;gap:12px}.controls p{display:block;font-size:12px}
   .signal{width:100%;font-size:13px}.signal select{margin-left:auto;min-height:35px;font-size:13px}
   #fly{font-size:14px;padding:0 12px;gap:5px}
