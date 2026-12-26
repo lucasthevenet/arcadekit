@@ -1,7 +1,7 @@
 /** What a node holds and offers: its state, its signals and a reference to it. */
 import * as Effect from "effect/Effect"
 import { freeze, freezeState } from "../data.js"
-import { type Channel, type Codec, type Live, pathOf, reach, touch } from "./tree.js"
+import { type Channel, type Codec, type Listener, type Live, pathOf, reach, touch } from "./tree.js"
 
 /** A value a node owns. */
 export interface State<in out A> {
@@ -49,6 +49,13 @@ export interface Signal<in out A> extends Heard<A> {
 
 export const signalOf = <A>(channel: Channel<A>): Signal<A> => ({
   emit: value => Effect.suspend(() => channel.tell(value) as Effect.Effect<void>), "~arcadekit/Node/Signal": channel
+})
+
+/** The same event, said in another way. */
+export const heardAs = <A, B>({ "~arcadekit/Node/Signal": channel }: Heard<A>, say: (value: A) => B): Heard<B> => ({
+  "~arcadekit/Node/Signal": {
+    add: (listener: Listener) => channel.add({ ...listener, hear: value => listener.hear(say(value)) })
+  } as unknown as Channel<B>
 })
 
 /** A node, as data. Keep one in `Node.state` to remember a target. A node that is gone is found nowhere. */

@@ -127,25 +127,14 @@ export function merge(first: Frame, second: Frame): Frame {
   })
 }
 
-/**
- * Read one action: the axis value, or whether the button was down for any part of this tick, so that a tap
- * shorter than a tick still reads as down.
- *
- * @category Reading
- * @since 1.0.0-alpha.3
- */
+/** What `Input.read` says of a frame. */
 export function read<const A extends Action<string, Axis | Button>>(frame: Frame, action: A): Value<A> {
   const value = frame.actions[action.id]
   if (action.control._tag === "Axis") return (typeof value === "number" ? value : 0) as Value<A>
   return (isPress(value) && (value.held || value.pressed)) as Value<A>
 }
 
-/**
- * Whether a button was pressed in this frame. There is at most one press of each action per tick.
- *
- * @category Reading
- * @since 1.0.0-alpha.3
- */
+/** What `Input.pressed` says of a frame. */
 export function pressed(frame: Frame, action: Action<string, Button>): boolean {
   const value = frame.actions[action.id]
   return isPress(value) && value.pressed

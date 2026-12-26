@@ -1,6 +1,13 @@
+import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import type * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
-import { Current, rest } from "./internal/node/tree.js"
+import type { Controls } from "./input/controls.js"
+import { kept, picked } from "./internal/node/branches.js"
+import { type Heard, heardAs, signalOf } from "./internal/node/cell.js"
+import { captured, valuesOf } from "./internal/node/controls.js"
+import { Current, type Kind, Me as Owner, rest } from "./internal/node/tree.js"
+import type { Class, Deferred, Either, InMatch, InTick, Later, Making, Open, Owned, Wiring } from "./Node.js"
 
 /**
  * Who somebody is in one match. It is theirs across reconnects. A room gives each newcomer an id that nobody had before
@@ -22,27 +29,129 @@ export interface Info {
   readonly slot: number
 }
 
+/** Asks for the branch of a player, as `Player.each` makes them. */
+export interface Me {
+  readonly "~arcadekit/Node": "Player.each"
+}
+
+/**
+ * The player this branch belongs to. `make` may ask as well as a handler, because the answer never changes: it is saved
+ * with the branch.
+ *
+ * @category Players
+ * @since 1.0.0-alpha.3
+ */
+export const Me: Context.Service<Me, Info> = Owner as never
+
+/**
+ * Whether a person is at the controls of the player of this branch. It is false while their link is down.
+ *
+ * @category Players
+ * @since 1.0.0-alpha.3
+ */
+export const here: Effect.Effect<boolean, never, Current | Me | InTick> = Effect.flatMap(Current, node =>
+  Effect.map(Me, ({ id }) => rest(node).players.some(player => player.id === id && player.here)))
+
 /**
  * Everybody in the match by slot, and whether a person is at their controls. `here` is false while the link of a player
  * is down. It is part of what enters a tick, so every machine and every replay sees it change at the same moment.
+ *
+ * It is for a node that is about all of them, such as a referee. A node for each player belongs into {@link each}.
  *
  * @example
  * ```ts
  * import { Effect } from "effect"
  * import { Node, Player } from "arcadekit"
  *
+ * export class Referee extends Node.Service<Referee>()("Referee", {
+ *   make: Effect.gen(function*() {
+ *     const waiting = yield* Node.state(0)
+ *     yield* Node.process(Effect.flatMap(Player.all, all => waiting.set(all.filter(player => !player.here).length)))
+ *     return { waiting: waiting.get }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Players
+ * @since 1.0.0-alpha.3
+ */
+export const all: Effect.Effect<readonly (Info & { readonly here: boolean })[], never, Current | InMatch | InTick> =
+  Effect.map(Current, node => rest(node).players as readonly (Info & { readonly here: boolean })[])
+
+const told = (name: string): Effect.Effect<Heard<Info>, never, Current | InMatch> =>
+  Effect.map(Current, node => signalOf<Info>(node.tree.channel(name)))
+
+/**
+ * Somebody is in the match from now on, and has their branches. Everyone who is there at the start joins on the first tick.
+ *
+ * @category Players
+ * @since 1.0.0-alpha.3
+ */
+export const joined: Effect.Effect<Heard<Info>, never, Current | InMatch> = told("joined")
+
+/**
+ * Somebody has left for good. Their branches are still there for whoever hears this, and end right after.
+ *
+ * @category Players
+ * @since 1.0.0-alpha.3
+ */
+export const left: Effect.Effect<Heard<Info>, never, Current | InMatch> = told("left")
+
+/** What a branch still asks for, below something that gives it an owner. */
+type Branch<Self, R> = Exclude<Open<Self, R>, Either<Owned | Me>>
+/** A class whose props are all optional, for a call that gives none. */
+type Propless<Props> = {} extends Props ? unknown : { readonly "~arcadekit/Missing": "This class needs `props`" }
+
+/** The branches that {@link each} keeps. */
+export interface Branches<out Shape> {
+  /** Those that are there, by slot. */
+  readonly all: Effect.Effect<readonly Shape[]>
+  /** What one player has. Nothing, if the branch has ended or they are not in the match. */
+  readonly of: (player: Id) => Effect.Effect<Option.Option<Shape>>
+  /**
+   * End what a player has, if it is still there, and make it anew, such as a tank for the next round. For somebody who is
+   * not in the match it does nothing.
+   */
+  readonly renew: (player: Id) => Effect.Effect<void>
+}
+
+export interface EachOptions<in Shape, out R = never> {
+  /**
+   * Connects to the signals of a branch, as the last argument of `Node.group` does. It runs again after a rollback, so it
+   * cannot read or change the rest of the game.
+   */
+  readonly wire?: (branch: Shape, player: Info) => Effect.Effect<void, never, R>
+}
+
+/**
+ * Keep one branch for each player of the match. It is made when the player joins and ends when the player leaves. A node
+ * that is added in the middle of a match gives a branch to everybody who is there, on the next tick.
+ *
+ * The branch belongs to its player. Every node in it finds out who that is with {@link Me}, and reads their controls with
+ * `Input.read`, `Input.pressed` and `Input.capture`, so no id is passed from node to node.
+ *
+ * `props` runs once for each branch, as a handler, so it may look at the match. What it gives is saved with the branch. A
+ * branch that frees itself stays away until `renew`.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Node, Player } from "arcadekit"
+ *
+ * const Pad = Input.actions("Pad", { Move: Input.axis([Input.keys("KeyA", "KeyD")]) })
+ *
  * class Boat extends Node.Service<Boat>()("Boat", {
- *   make: ({ slot }: { readonly player: Player.Id; readonly slot: number }) => Effect.succeed({ x: slot * 20 })
+ *   make: Effect.gen(function*() {
+ *     const { slot } = yield* Player.Me
+ *     const x = yield* Node.state(slot * 20)
+ *     yield* Node.process(Effect.flatMap(Input.read(Pad), ({ Move }) => x.update(x => x + Move)))
+ *     return { slot, x: x.get }
+ *   })
  * }) {}
  *
  * export class Race extends Node.Service<Race>()("Race", {
  *   make: Effect.gen(function*() {
- *     const boats = yield* Node.group("Boats", Boat)
- *     yield* Node.connect(Node.joined, Effect.fn(function*(player) {
- *       const slot = (yield* Player.all).find(({ id }) => id === player)!.slot
- *       yield* boats.spawn({ player, slot })
- *     }))
- *     yield* Node.connect(Node.left, player => boats.free(boat => boat.player === player))
+ *     const boats = yield* Player.each("Boats", Boat)
  *     return { boats: boats.all }
  *   })
  * }) {}
@@ -51,5 +160,88 @@ export interface Info {
  * @category Players
  * @since 1.0.0-alpha.3
  */
-export const all: Effect.Effect<readonly (Info & { readonly here: boolean })[], never, Current> =
-  Effect.map(Current, node => rest(node).players as readonly (Info & { readonly here: boolean })[])
+export function each<Self, Offered, Shape extends Offered, Props, R, R1 = never, R2 = never>(
+  name: string, type: Class<Self, Offered, Props, R, string, Shape>,
+  options: EachOptions<Shape, R2> & {
+    readonly props: (player: Info) => NoInfer<Props> | Effect.Effect<NoInfer<Props>, never, R1>
+  }
+): Effect.Effect<Branches<Shape>, never, Current | Making | Wiring | Later<InMatch> | R2 | Deferred<R1> | Branch<Self, R>>
+export function each<Self, Offered, Shape extends Offered, Props, R, R2 = never>(
+  name: string, type: Class<Self, Offered, Props, R, string, Shape> & Propless<Props>, options?: EachOptions<Shape, R2>
+): Effect.Effect<Branches<Shape>, never, Current | Making | Wiring | Later<InMatch> | R2 | Branch<Self, R>>
+export function each(
+  name: string, type: unknown, options: { readonly props?: unknown; readonly wire?: unknown } = {}
+): Effect.Effect<Branches<any>, never, any> {
+  return kept(name, type as Kind, options.props as never, options.wire as never) as never
+}
+
+/** Branches that a node opens itself, each for one player. Whose a branch is never changes. */
+export interface Group<out Shape, Props> {
+  /** Those that are there, in the order they were made. */
+  readonly all: Effect.Effect<readonly Shape[]>
+  /** Make a branch for a player. For somebody who is not in the match any more it does nothing. */
+  readonly spawn: (player: Id, ...props: {} extends Props ? [props?: Props] : [props: Props]) => Effect.Effect<void>
+  /** End all of them, or those that pass. */
+  readonly free: (where?: (branch: Shape) => boolean) => Effect.Effect<void>
+}
+
+/**
+ * Add a child that holds branches for players of your choice, made when you choose, such as the menu of whoever paused.
+ * They end when their player leaves. A player can have several, or none. For one for everybody, use {@link each}.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Node, Player } from "arcadekit"
+ *
+ * const Pad = Input.actions("Pad", { Pause: Input.button([Input.key("Escape")]) })
+ *
+ * class Menu extends Node.Service<Menu>()("Menu", {
+ *   make: Effect.gen(function*() {
+ *     yield* Input.capture("all")
+ *     yield* Node.connect(Input.pressed(Pad.Pause), () => Node.free)
+ *   })
+ * }) {}
+ *
+ * export class Match extends Node.Service<Match>()("Match", {
+ *   make: Effect.gen(function*() {
+ *     const menus = yield* Player.group("Menus", Menu)
+ *     yield* Node.connect(Player.anyone.pressed(Pad.Pause), ({ by }) => menus.spawn(by))
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Players
+ * @since 1.0.0-alpha.3
+ */
+export const group = <Self, Offered, Shape extends Offered, Props, R>(
+  name: string, type: Class<Self, Offered, Props, R, string, Shape>
+): Effect.Effect<Group<Shape, Props>, never, Current | Making | Later<InMatch> | Branch<Self, R>> =>
+  picked(name, type as unknown as Kind) as never
+
+/**
+ * The controls of one player, for a node that is about several of them, such as the referee of a fight. What is in the
+ * branch of a player uses `Input.read` and `Input.pressed`.
+ *
+ * @category Players
+ * @since 1.0.0-alpha.3
+ */
+export const of = (player: Id): Controls<InMatch, void> => ({
+  read: group => valuesOf(group, () => player) as never,
+  pressed: action => told(`${action.id}/${player}`) as never,
+  capture: what => captured(what, () => player) as never
+})
+
+/**
+ * The controls of everybody at once. An axis is the strongest one, a button is down while anybody holds it, and a press
+ * says whose it was.
+ *
+ * @category Players
+ * @since 1.0.0-alpha.3
+ */
+export const anyone: Controls<InMatch, Id> = {
+  read: group => valuesOf(group, () => undefined) as never,
+  pressed: action => Effect.map(told(`${action.id}/`) as Effect.Effect<Heard<any>, never, Current>, it =>
+    heardAs(it, ({ player, data }) => ({ by: player, data }))) as never,
+  capture: what => captured(what, () => undefined) as never
+}

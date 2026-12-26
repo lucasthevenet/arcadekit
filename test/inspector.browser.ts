@@ -5,6 +5,7 @@ import { Browser, Canvas } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
 import { CouriersGame, Orders } from "./fixtures/couriers/couriers.ts"
+import { TrackGame } from "./fixtures/multiplayer/multiplayer.ts"
 import { Pad, RinkGame, RinkView } from "./fixtures/rink/rink.ts"
 import { services } from "./surfaces.ts"
 
@@ -77,6 +78,15 @@ export async function couriers() {
     yield* step
   }))
   return { ...controls(scope, tool), step: () => Effect.runPromise(step) }
+}
+
+/** A game with a branch for each of its two players. */
+export async function track() {
+  const scope = Scope.makeUnsafe()
+  const session = await Effect.runPromise(Session.run(Session.local(TrackGame, { seats: 2 })))
+  const tool = await Effect.runPromise(Scope.provide(Inspector.mount(session, { open: true, maxTicks: 3 }), scope))
+  await Effect.runPromise(session.tick())
+  return controls(scope, tool)
 }
 
 /** What a tool refuses, and what a stopped one answers. */

@@ -56,12 +56,15 @@ import * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
 import type * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
-import type { Action, Button, Choice, DataOf, Group as Actions, Pressable, Values } from "./input/actions.js"
+import type { Action, Button, Choice, Group as Actions, Pressable, Values } from "./input/actions.js"
+import type { EachListens, ListensTo, Pressed } from "./input/controls.js"
 import { jsonOf } from "./internal/json.js"
 import { type Game, gameOf, type InScope } from "./internal/kernel/game.js"
-import { cellOf, type Heard, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
+import { gather, offered } from "./internal/node/branches.js"
+import { cellOf, type Heard, heardAs, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
+import { captured, valuesOf } from "./internal/node/controls.js"
 import {
-  adopt, pageOf, Channel, Countdown, Current, fill, givenTo, type Kind, type Live, Making, reach, rest, type Tree,
+  adopt, pageOf, Channel, Countdown, Current, fill, type Kind, type Live, Making, rest, type Tree,
   Wiring, within
 } from "./internal/node/tree.js"
 import { acquire, type Store } from "./assets/Asset.js"
@@ -69,7 +72,7 @@ import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
 import { followedBy, isAbsent, type Shown } from "./internal/page/follow.js"
 import type { Match } from "./internal/page/match.js"
 import type * as Message from "./Message.js"
-import type { Id as PlayerId } from "./Player.js"
+import type { Id as PlayerId, Info } from "./Player.js"
 
 export { NodeFailed } from "./internal/errors.js"
 export type { Heard, Ref, Signal, State } from "./internal/node/cell.js"
@@ -121,6 +124,23 @@ export interface Listens<in out Id extends string> {
 export interface OnPage {
   readonly "~arcadekit/Node/OnPage": "Only a page can do this"
 }
+/**
+ * Asks for a branch that belongs to a player. `Player.each` and `Player.group` make those, and all of a game with
+ * `players: 1` is one.
+ */
+export interface Owned {
+  readonly "~arcadekit/Node": "Player.each or players: 1"
+}
+/** Asks for a match around the node. Every game has one, and a page has none. */
+export interface InMatch {
+  readonly "~arcadekit/Node": "a match"
+}
+/** Asks for a tick that runs. A handler has one. `make` has none, because it may run again when the match has gone on. */
+export interface InTick {
+  readonly "~arcadekit/Node": "a handler"
+}
+/** What `make` asks for itself, and what its handlers ask for. */
+export type Either<R> = R | (R extends unknown ? Later<R> : never)
 /** Asks the game to list a message in `emits`. */
 export interface Announces<in out Tag extends string> {
   readonly "~arcadekit/Node/Announces": (_: Tag) => Tag
@@ -129,8 +149,7 @@ export interface Announces<in out Tag extends string> {
 export interface Accepts<in out Tag extends string> {
   readonly "~arcadekit/Node/Accepts": (_: Tag) => Tag
 }
-// A handler may choose between several of them, and then it asks for each one.
-type EachListens<Id extends string> = Id extends string ? Listens<Id> : never
+// A handler may choose between several messages, and then it asks for each one.
 type EachAnnounces<Tag extends string> = Tag extends string ? Announces<Tag> : never
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -470,77 +489,60 @@ export const group = <Self, Offered, Shape extends Offered, Props, R, R2 = never
   name: string, type: Class<Self, Offered, Props, R, string, Shape>,
   each?: (member: Shape, props: Props) => Effect.Effect<void, never, R2>
 ): Effect.Effect<Group<Props, Shape>, never, Current | Making | Wiring | Open<Self, R> | R2> =>
-  Effect.flatMap(Making, parent => {
-    const make = Effect.map(Making, (holder): Group<Props, Shape> => {
-      const { tree } = holder
-      holder.join = props => Effect.tap(tree.mount(kindOf(type), "#", props, holder), member => {
-        const wired = each?.(member.shape!.of as Shape, member.props as Props)
-        return wired === undefined ? Effect.void : tree.connecting(member, Effect.provideContext(wired, Context.mergeAll(
-          givenTo(holder), Context.make(Current, parent), Context.make(Wiring, { owner: member })
-        )))
-      })
-      const living = () => {
-        reach(holder)
-        return holder.children.filter(it => !it.freed)
-      }
-      const those = (test: (props: Props) => boolean) => living().filter(it => test(it.props as Props))
-      return {
-        spawn: (...[props]) => Effect.map(Effect.suspend(() => holder.join!(props ?? {}) as Effect.Effect<Live>), it => it.shape!.of as Shape),
-        all: Effect.sync(() => living().map(it => it.shape!.of as Shape)),
-        find: test => Effect.sync(() => Option.map(Option.fromUndefinedOr(those(test)[0]), it => it.shape!.of as Shape)),
-        free: (test = () => true) => Effect.sync(() => those(test).forEach(it => tree.free(it)))
-      }
-    })
-    return adopt<Group<Props, Shape>>({ key: `Group/${type.key}`, make: () => make, of: kindOf(type) }, name, {})
+  gather(name, `Group/${type.key}`, kindOf(type), each && (it => each(offered(it), it.props as Props)), (holder, living): Group<Props, Shape> => {
+    const those = (test: (props: Props) => boolean) => living().filter(it => test(it.props as Props))
+    return {
+      spawn: (...[props]) => Effect.map(Effect.suspend(() => holder.join!(props ?? {}) as Effect.Effect<Live>), offered<Shape>),
+      all: Effect.sync(() => living().map(offered<Shape>)),
+      find: test => Effect.sync(() => Option.map(Option.fromUndefinedOr(those(test)[0]), offered<Shape>)),
+      free: (test = () => true) => Effect.sync(() => those(test).forEach(it => holder.tree.free(it)))
+    }
   }) as never
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Players and what comes from outside
 // ---------------------------------------------------------------------------------------------------------------------
 
-/** The ids of the players in the match, in slot order. `Player.all` has their slots, which are not their places in this list. */
+/**
+ * The ids of the players at this machine, for a node of a page. In a game it is those of the match, and `Player.all` also
+ * has their slots, which are not their places in this list.
+ */
 export const players: Effect.Effect<readonly PlayerId[], never, Current> =
   Effect.map(Current, node => rest(node).players.map(({ id }) => id as PlayerId))
 
 const from = <A>(name: string): Effect.Effect<Signal<A>, never, Current> =>
   Effect.map(Current, node => signalOf<A>(node.tree.channel(name)))
 
-/** A player is in the match from now on. Everyone who is there at the start joins on the first tick. */
-export const joined: Effect.Effect<Signal<PlayerId>, never, Current> = from("joined")
-/** A player has left the match. */
-export const left: Effect.Effect<Signal<PlayerId>, never, Current> = from("left")
-
-type ListensTo<G> = { readonly [K in keyof G]: G[K] extends Action<infer Id> ? Listens<Id> : never }[keyof G]
+/**
+ * A player is there from now on. Everyone who is there at the start joins on the first tick. A game uses `Player.each` to
+ * give each of them a node, and `Player.joined` for the rest.
+ */
+export const joined: Effect.Effect<Heard<PlayerId>, never, Current> = Effect.map(from<Info>("joined"), it => heardAs(it, ({ id }) => id))
+/** A player has left. A game uses `Player.left`. */
+export const left: Effect.Effect<Heard<PlayerId>, never, Current> = Effect.map(from<Info>("left"), it => heardAs(it, ({ id }) => id))
 
 /**
- * What the axes and buttons of a group read for one player on this tick.
+ * What the axes and buttons of a group read for one player on this tick. It is for the nodes of a page. In a game,
+ * `Input.read` gives the controls of the player whose branch a node is in, and `Player.of` those of any player.
  *
  * @example
  * ```ts
  * import { Effect } from "effect"
  * import { Input, Node, type Player } from "arcadekit"
  *
- * const Drive = Input.actions("Drive", { Steer: Input.axis([Input.keys("KeyA", "KeyD")]) })
+ * const View = Input.actions("View", { Turn: Input.axis([Input.keys("KeyQ", "KeyE")]) })
  *
- * class Car extends Node.Service<Car>()("Car", {
+ * // The camera belongs to the page, so the match does not know where it points.
+ * export class Orbit extends Node.Service<Orbit>()("Orbit", {
  *   make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
- *     const heading = yield* Node.state(0)
+ *     const yaw = yield* Node.state(0)
  *     yield* Node.process(Effect.gen(function*() {
- *       const { Steer } = yield* Node.input(Drive, player)
- *       yield* heading.update(angle => angle + Steer * 0.05)
+ *       const { Turn } = yield* Node.input(View, player)
+ *       yield* yaw.update(angle => angle + Turn * 0.05)
  *     }))
+ *     return { yaw: yaw.get }
  *   })
  * }) {}
- *
- * class Track extends Node.Service<Track>()("Track", {
- *   make: Effect.gen(function*() {
- *     const cars = yield* Node.group("Cars", Car)
- *     yield* Node.connect(Node.joined, player => cars.spawn({ player }))
- *     yield* Node.connect(Node.left, player => cars.free(car => car.player === player))
- *   })
- * }) {}
- *
- * export const Game = Node.simulation(Track, { input: [Drive] })
  * ```
  *
  * @category Players
@@ -548,21 +550,11 @@ type ListensTo<G> = { readonly [K in keyof G]: G[K] extends Action<infer Id> ? L
  */
 export const input = <const G extends Actions>(
   group: G, player: PlayerId
-): Effect.Effect<Values<G>, never, Current | ListensTo<G>> => Effect.map(Current, node => {
-  const { tree } = node, { beat } = rest(node)
-  if (!beat) throw new TypeError("There is input only while the game ticks")
-  return Object.fromEntries(Object.entries(group).flatMap(([name, { id, control }]) => {
-    if (control._tag === "Choice") return []
-    const value = tree.hears(node, player, id) ? beat.level(player, id) : 0
-    return [[name, control._tag === "Axis" ? value : value !== 0]]
-  })) as Values<G>
-}) as never
-
-type Pressed<Id extends string, C extends Button | Choice> = C extends Choice ? DataOf<Action<Id, C>> : void
+): Effect.Effect<Values<G>, never, Current | ListensTo<G>> => valuesOf(group, () => player) as never
 
 /**
  * A player presses this button, or makes this choice. A choice brings its data. Without a player it is anybody, and the
- * signal says who.
+ * signal says who. It is for the nodes of a page. A game uses `Input.pressed`, `Player.of` and `Player.anyone`.
  *
  * The players of a page may share a keyboard. When several of them press a button in one beat, a node of a page that
  * listens to anybody hears it once, as the first of them. So a menu moves by one item. Name a player to hear that one.
@@ -578,7 +570,8 @@ export const pressed: {
 
 /**
  * Hold input back from every node that is neither this one nor below it, for as long as this node lives. A menu over a
- * game takes `"all"`, and a countdown takes the actions that steer. Name a player to hold back only theirs.
+ * game takes `"all"`. Name a player to hold back only theirs. It is for the nodes of a page. A game uses `Input.capture`
+ * for the player of a branch and `Player.anyone.capture` for everybody.
  *
  * It starts with the next tick. A button that was pressed under it stays with it until the button is let go.
  *
@@ -587,12 +580,12 @@ export const pressed: {
  * import { Effect } from "effect"
  * import { Input, Node } from "arcadekit"
  *
- * const Drive = Input.actions("Drive", { Gas: Input.button([Input.key("KeyW")]) })
+ * const Keys = Input.actions("Keys", { Close: Input.button([Input.key("Escape")]) })
  *
- * export class Countdown extends Node.Service<Countdown>()("Countdown", {
+ * export class Menu extends Node.Service<Menu>()("Menu", {
  *   make: Effect.gen(function*() {
- *     yield* Node.capture([Drive])
- *     yield* Node.after("3 seconds", Node.free)
+ *     yield* Node.capture("all")
+ *     yield* Node.connect(Node.pressed(Keys.Close), () => Node.free)
  *   })
  * }) {}
  * ```
@@ -602,14 +595,7 @@ export const pressed: {
  */
 export const capture = (
   what: "all" | readonly (Action | Actions)[], player?: PlayerId
-): Effect.Effect<void, never, Making> => Effect.map(Making, node => {
-  const actions = what === "all" ? what : new Set(what.flatMap(one =>
-    "id" in one && "control" in one ? [one as Action] : Object.values(one as Actions)).map(({ id, control }) => {
-      if (control._tag === "Button" && control.global) throw new TypeError(`Nobody can hold back a global action: ${id}`)
-      return id
-    }))
-  node.captures.push({ actions, player })
-})
+): Effect.Effect<void, never, Making> => captured(what, () => player)
 
 /** The authority of the session sends this message, such as the answer of a policy. */
 export const told = <T extends string, A extends { readonly _tag: T }>(
@@ -1032,7 +1018,8 @@ export type Asks<G extends readonly Actions[]> = {
 type FromAuthority = Message.Any & { readonly source: "authority" }
 
 export interface SimulationOptions<
-  Shape, Model, G extends readonly Actions[], E extends readonly Message.Any[], A extends readonly FromAuthority[]
+  Shape, Model, G extends readonly Actions[], E extends readonly Message.Any[], A extends readonly FromAuthority[],
+  N extends number = number
 > {
   /** Every group of actions a node of this game reads. */
   readonly input?: G
@@ -1051,8 +1038,10 @@ export interface SimulationOptions<
   /**
    * How many players fit. Slots go from 0 to one below it. A host opens this many places by default, and nothing seats
    * more. Without it, a match has places for those it opens with.
+   *
+   * With 1 the whole game belongs to that player, so any node can use `Input.read` and `Input.pressed`.
    */
-  readonly players?: number
+  readonly players?: N
   /**
    * Ticks a second. A session, a host and a test then run at it, and a page has to beat at it, with
    * `clock: Tick.fixed(rate)`. Without it, whoever opens the game decides, and 60 is the default.
@@ -1084,12 +1073,13 @@ export interface Simulated<Shape, Props, Model, Sent, Heard> {
 export function simulation<
   Self, Offered, Shape extends Offered, Props, R, Id extends string, Model = undefined,
   const G extends readonly Actions[] = readonly [], const E extends readonly Message.Any[] = readonly [],
-  const A extends readonly FromAuthority[] = readonly []
+  const A extends readonly FromAuthority[] = readonly [], const N extends number = number
 >(
-  type: Class<Self, Offered, Props, R, Id, Shape>, options: SimulationOptions<Shape, Model, G, E, A> = {}
+  type: Class<Self, Offered, Props, R, Id, Shape>, options: SimulationOptions<Shape, Model, G, E, A, N> = {}
 ): Game<
   Simulated<Shape, Props, Model, TypeOf<E>, TypeOf<A>>,
-  Settled<Exclude<Open<Self, R>, Asks<G> | Provided<TypeOf<E>, TypeOf<A>>>>
+  Settled<Exclude<Open<Self, R>, Asks<G> | Provided<TypeOf<E>, TypeOf<A>> | Later<InMatch> | Later<InTick>
+    | ([N] extends [1] ? Either<Owned> : never)>>
 > {
   return gameOf(kindOf(type), options as never) as never
 }

@@ -195,9 +195,10 @@ export function views(doc: Document, render: () => void, select: (tick: number) 
 
   /** What a node holds. A state goes by the name the node offers it under. */
   function holds(frame: Frame, it: Inspected, root: boolean): readonly HTMLElement[] {
-    const { path, pose, props, state } = it, was = frame.before(it.id), link = frame.link(path)
+    const { owner, path, pose, props, state } = it, was = frame.before(it.id), link = frame.link(path)
     const shown = state.map(({ name, value }, at) => tree(name, value, was?.state[at]?.value, true))
     if (pose !== undefined) shown.push(tree("Pose", pose, was?.pose, true))
+    if (owner) shown.push(tree("Player", owner, undefined, true))
     if (!record(props) || Object.keys(props).length) shown.push(tree("Props", props))
     if (link) shown.push(tree("Link", link))
     if (root) for (const [name, value] of Object.entries(frame.whole)) shown.push(tree(name, value))

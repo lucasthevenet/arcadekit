@@ -10,6 +10,8 @@ const tree = "internal/node/tree.ts"
 const provided = "is that of the nodes below, also of those that join later, and of no other node"
 const routing = "internal/node/routing.ts"
 const cell = "internal/node/cell.ts"
+const branches = "internal/node/branches.ts"
+const asked = "internal/node/controls.ts"
 const program = "internal/kernel/program.ts"
 const checkpoint = "internal/kernel/checkpoint.ts"
 const players = "internal/kernel/players.ts"
@@ -27,6 +29,12 @@ const joins = "gives a player who joins a boat, takes it away with all it has"
 const reborn = "makes a member again when another history made it at another tick"
 const turn = "processes from the next tick on, whoever adds it"
 const filled = "belongs to the node that fills it, with its state, its handlers and its end"
+const each = "has a branch for each player, which ends when the player leaves"
+const named = "opens a branch for the player that is named, and holds back only what they do"
+const strongest = "are those of one player, or the strongest of everybody"
+const renewed = "leaves a branch that ended away until it is renewed"
+const once = "gives nobody a second branch, and none to a stranger"
+const forged = "refuses a checkpoint in which a branch belongs to somebody who is not in the match"
 const shared = "are one press for a panel that waits for it, and stay with the panel until the button is let go"
 
 const rules: readonly Sabotage[] = [
@@ -174,10 +182,10 @@ const rules: readonly Sabotage[] = [
   { rule: "somebody who is not in the match presses buttons", breaks: member, file: program,
     edits: [["      for (const { id: player } of players) {\n        for (const [action",
       "      for (const player of Object.keys(frames)) {\n        for (const [action"]] },
-  { rule: "a player who left goes on playing", breaks: joins, file: tree,
-    edits: [["const gone = before.filter(player => !roster.includes(player))", "const gone: readonly string[] = []"]] },
-  { rule: "whoever comes later never joins", breaks: joins, file: tree,
-    edits: [["came = roster.filter(player => !before.includes(player))", "came = before.length > 0 ? [] : roster"]] },
+  { rule: "a player who left goes without a word", breaks: each, file: tree,
+    edits: [["const gone = missing(before, players)", "const gone = missing(before, before)"]] },
+  { rule: "whoever comes later joins without a word", breaks: each, file: tree,
+    edits: [["came = missing(players, before)", "came = before.length > 0 ? [] : missing(players, before)"]] },
   { rule: "choices come in another order than the slots", breaks: choices, file: program,
     edits: [["      for (const { id: player } of players) {\n        for (const [action",
       "      for (const { id: player } of players.toReversed()) {\n        for (const [action"]] },
@@ -185,6 +193,49 @@ const rules: readonly Sabotage[] = [
     edits: [["for (const data of entry) {", "for (const data of entry.slice(0, 1)) {"]] },
   { rule: "every tick a button is held is a press", breaks: "is a press when a tap is shorter than a tick", file: program,
     edits: [["if (isPress(entry) && entry.pressed) events.push", "if (isPress(entry) && entry.held) events.push"]] },
+
+  // Branches of players
+  { rule: "whoever left has nothing left when it is told", breaks: each, file: tree, edits: [
+    ["        for (const player of gone) yield* this.channel(\"left\").tell(player)\n", ""],
+    ["        for (const player of came) yield* this.channel(\"joined\")",
+      "        for (const player of gone) yield* this.channel(\"left\").tell(player)\n        for (const player of came) yield* this.channel(\"joined\")"]
+  ] },
+  { rule: "whoever joins has no branch yet when it is told", breaks: each, file: tree, edits: [
+    ["        for (const group of tenders) if (!group.freed) yield* group.tend!(players)\n", ""],
+    ["        yield* mail\n",
+      "        for (const group of tenders) if (!group.freed) yield* group.tend!(players)\n        yield* mail\n"]
+  ] },
+  { rule: "the branch of a player outlives them", breaks: each, file: branches,
+    edits: [["    end(({ id }) => !players.some(player => player.id === id))\n", ""]] },
+  { rule: "branches are listed as they were made", breaks: each, file: branches,
+    edits: [["living().toSorted((a, b) => a.owner!.slot - b.owner!.slot).map(offered)", "living().map(offered)"]] },
+  { rule: "a branch that ended comes back when somebody joins", breaks: renewed, file: branches,
+    edits: [["players.filter(({ id }) => !had.includes(id))",
+      "players.filter(({ id }) => !living().some(it => it.owner!.id === id))"]] },
+  { rule: "a branch that is renewed keeps the old one", breaks: renewed, file: branches,
+    edits: [["      end(({ id }) => id === player)\n", ""]] },
+  { rule: "somebody whose turn has not come gets a branch early", breaks: once, file: branches,
+    edits: [["if (!there || !had.includes(player)) return", "if (!there || had === undefined) return"]] },
+  { rule: "a branch opened for a player outlives them", breaks: "ends its branches when their player leaves", file: branches,
+    edits: [["if (!players.some(({ id }) => id === it.owner!.id)) holder", "if (players.length === 0) holder"]] },
+  { rule: "a branch is opened for somebody who has left", breaks: "ends its branches when their player leaves", file: branches,
+    edits: [["return there ? Effect.asVoid(holder.join!(props, ownerOf(there))) : Effect.void",
+      "return Effect.asVoid(holder.join!(props, ownerOf(there ?? { id: player, slot: 0 })))"]] },
+  { rule: "a branch in the branch of a player has no owner", breaks: "is what a clean run is, in any order of arrival", file: tree,
+    edits: [["const services = owner ? Context.add(around as Context.Context<any>, Me, owner) as Context.Context<never> : around",
+      "const services = owner ? Context.add(around as Context.Context<any>, Me, owner) as Context.Context<never> : Context.omit(Me)(around as Context.Context<any>) as Context.Context<never>"]] },
+  { rule: "a capture in a branch holds back everybody", breaks: named, file: asked,
+    edits: [["captures.push({ actions, player: whose(node, context) })", "captures.push({ actions, player: whose(node, context) && undefined })"]] },
+  { rule: "a node in no branch hears everybody", breaks: "refuses the controls of nobody, and names the node", file: asked,
+    edits: [["if (me === undefined && !node.tree.solo) {", "if (me === undefined && node.name === \"\") {"]] },
+  { rule: "everybody's axis is that of whoever has the last slot", breaks: strongest, file: asked,
+    edits: [["return Math.abs(next) > Math.abs(most) ? next : most", "return next || most"]] },
+  { rule: "a rollback takes the branch of one player for that of another", breaks: "does not take the branch of one player for that of another",
+    file: tree, edits: [["    if (node.owner?.id !== saved.owner?.id || node.owner?.slot !== saved.owner?.slot) return false\n", ""]] },
+  { rule: "a branch may belong to somebody who is not in the match", breaks: forged, file: tree,
+    edits: [["player.id === owner.id && player.slot === owner.slot)", "player.id !== \"\")"]] },
+  { rule: "what the props were is not kept with a branch", breaks: "gives a branch its props once, from a handler", file: branches,
+    edits: [["props => Effect.asVoid(holder.join!(props, owner))", "props => Effect.asVoid(holder.join!({ ...props as object, luck: 0 }, owner))"]] },
 
   // Holding input back
   { rule: "a capture holds from the tick it was made in", breaks: "holds back from the tick after it was made", file: tree,
@@ -203,7 +254,7 @@ const rules: readonly Sabotage[] = [
     edits: [["best.node.id > next.node.id ? best : next", "best.node.id < next.node.id ? best : next"]] },
   { rule: "a captor beats those inside it", breaks: "of a player inside one of everybody keeps the input", file: routing,
     edits: [["return nested.length > 0 ? front(nested) : winner", "return nested.length > 0 ? winner : winner"]] },
-  { rule: "a node may hold back a global action by its name", breaks: "is refused for a global action", file: "Node.ts",
+  { rule: "a node may hold back a global action by its name", breaks: "is refused for a global action", file: asked,
     edits: [["control._tag === \"Button\" && control.global) throw", "control._tag === \"Button\" && id === \"\") throw"]] },
   { rule: "a shared button does everything it can mean", breaks: shared, file: routing,
     edits: [["for (const group of groups) {", "for (const group of groups.slice(0, 0)) {"]] },
@@ -344,7 +395,7 @@ const rules: readonly Sabotage[] = [
     edits: [["parent.join ? Effect.succeed(parent.services)", "parent.join ? Effect.succeed(this.services)"]] },
   { rule: "a handler finds what the program provides instead", breaks: provided, file: tree,
     edits: [["    givenTo(node),\n", "    node.tree.services as Context.Context<any>,\n"]] },
-  { rule: "what a group does for a member finds what the program provides instead", breaks: provided, file: "Node.ts",
+  { rule: "what a group does for a member finds what the program provides instead", breaks: provided, file: branches,
     edits: [["givenTo(holder)", "givenTo(tree.root)"]] },
   // Boxes
   { rule: "what is declared in a box is of the box", breaks: filled, file: tree,
@@ -360,7 +411,7 @@ sabotage({
   name: "kernel",
   rules,
   suites: [
-    "test/node-kernel.test.ts", "test/node-box.test.ts", "test/node-rollback.test.ts", "test/nodes.test.ts", "test/node-shows.test.ts", "test/world-node.test.ts",
+    "test/node-kernel.test.ts", "test/node-box.test.ts", "test/node-rollback.test.ts", "test/nodes.test.ts", "test/player-branches.test.ts", "test/node-shows.test.ts", "test/world-node.test.ts",
     "test/session-checkpoint.test.ts", "test/actions.test.ts"
   ]
 })

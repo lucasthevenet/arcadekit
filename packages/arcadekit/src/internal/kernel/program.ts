@@ -44,7 +44,7 @@ function forward(view: View<unknown>): Tree {
 export function program(game: Game<Shape, unknown>, { services, dt: clock, props = {} }: Options) {
   const dt = stepOf(game, clock)
   const compiled: Compiled = compiledOf(game)
-  const { kind, actions, globals, emits, accepts, shows } = compiled
+  const { kind, actions, globals, emits, accepts, shows } = compiled, solo = compiled.players === 1
   const fits = shows && checkOf(shows.model)
 
   /** What the game shows at a commit. It is held to its schema, because a machine that does not run the game trusts it. */
@@ -75,7 +75,7 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
     start(players: readonly Member[], seed = 1): State {
       crowd(game, players.length)
       const random = Math.floor(draw((seed ^ hash(game.name)) >>> 0)[0] * 2 ** 32)
-      const tree = opened(kind, props, services, { dt, globals, actions, tick: 0, random })
+      const tree = opened(kind, props, services, { dt, globals, actions, solo, tick: 0, random })
       return commit(tree, place([], players), seed)
     },
     tick(state: State, { players: now, frames, told: notes = [] }: Input, probe: Probe = {}): State {
@@ -123,7 +123,7 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
       const tree = parse(data), { root } = tree
       stepOf(game, tree.dt)
       const live = opened(kind, kind.props ? jsonOf(kind.props).decode(root.props) : root.props, services, {
-        dt: tree.dt, globals, actions, ...root.born!
+        dt: tree.dt, globals, actions, solo, ...root.born!
       })
       live.restore(tree, true)
       return commit(live, freeze([...players]), seed)

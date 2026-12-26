@@ -152,11 +152,11 @@ export interface FollowedOptions extends GameOptions, Omit<SurfaceOptions, "unti
  * class Box extends Node.Service<Box>()("Box", {
  *   make: Effect.gen(function*() {
  *     const x = yield* Node.state(0)
- *     yield* Node.connect(Node.pressed(Pad.Go), () => x.update(n => n + 10))
+ *     yield* Node.connect(Input.pressed(Pad.Go), () => x.update(n => n + 10))
  *     return { x: x.get }
  *   })
  * }) {}
- * const Game = Node.simulation(Box, { input: [Pad] })
+ * const Game = Node.simulation(Box, { input: [Pad], players: 1 })
  * class BoxView extends Node.Service<BoxView>()("BoxView", {
  *   make: (box: Node.Observed<typeof Box>) =>
  *     Draw2D.Rect.add("Box", { x: Node.between(box.x), y: 0, width: 20, height: 20, fill: "teal" })
