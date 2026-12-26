@@ -67,7 +67,7 @@ function copy(gpu: V.Gpu, image: Image, texture: V.Texture, size: readonly [numb
  * the store, so canvases that draw one image upload it once.
  */
 export function quads(
-  gpu: V.Gpu, resources: Store, typeface: { readonly loaded: number }, filter: "nearest" | "linear",
+  gpu: V.Gpu, resources: Store, typefaces: Pictures.Typefaces, filter: "nearest" | "linear",
   colorSpace: PredefinedColorSpace, smooth: boolean
 ) {
   const sheets = new Map<Source, Sheet>()
@@ -182,7 +182,7 @@ export function quads(
   /** Give the picture of a text, for the size it is seen at. */
   function written(pass: V.FramePass, { value, font, fill }: Text, scale: number) {
     const step = stepOf(scale), color = typeof fill === "string" ? fill : `#${(fill & 0xffffff).toString(16).padStart(6, "0")}`
-    const key = `${typeface.loaded}\0${ratio * step}\0${ratio}\0${font}\0${color}\0${value}`
+    const key = `${typefaces.state}\0${ratio * step}\0${ratio}\0${font}\0${color}\0${value}`
     if (!sheet || source !== key) {
       flush(pass)
       source = key

@@ -205,10 +205,11 @@ Gpu.particles(sprayed.dots, { ...spray, row: at => ({ at }) })
 // @ts-expect-error nobody says how a particle becomes a row
 Gpu.particles(sprayed.dots, spray)
 
+class Score extends Node.Service<Score>()("Score", { make: () => Draw2D.layer }) {}
 class Both extends Node.Service<Both>()("Both", {
   make: Effect.fnUntraced(function*() {
     yield* Gpu.row(world.cubes, { color: 0x3380e6, heat: 1 })
-    yield* Draw2D.layer
+    yield* Score.add("Score")
   })
 }) {}
 const both = Effect.scoped(Story.run(Gpu.surface(Both, { size: "fill" })))

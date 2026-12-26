@@ -251,7 +251,7 @@ class Hud extends Node.Service<Hud>()("Hud", {
 }) {}
 ```
 
-Add it to the page with `Hud.add`, next to the node that shows the picture. As long as nothing changes in the world or in the HUD, nothing is painted. Buttons and text for a screen reader belong in [HTML around the canvas](/guides/first-node/#put-html-around-the-canvas).
+Add it to the page with `Hud.add`, next to the node that shows the picture. A HUD that changes does not paint the world again. Buttons and text for a screen reader belong in [HTML around the canvas](/guides/first-node/#put-html-around-the-canvas).
 
 A game without a world puts the same nodes on a `Draw2D.surface`, and needs no picture and no `load`. For pixel art, `Gpu.configure({ pixels: true })` keeps the pixels of its images and sprites hard.
 
@@ -374,7 +374,7 @@ const meadow = Gpu.thing({
 
 ## What it takes care of
 
-- **Nothing is painted twice.** A picture in which nothing has changed is not drawn again. A shadow map is painted when something moves in it, and what stands still is kept apart, so one walker does not paint a town again. Only `before` and `"shifting"` ask for a new picture in every frame.
+- **Nothing is painted twice.** A picture in which nothing has changed is not drawn again. A shadow map is painted when something moves in it, and what stands still is kept apart, so one walker does not paint a town again. Only `before` and `"shifting"` ask for a new picture in every frame, and so does an image of `Draw2D` that is a video or a canvas. Make an `ImageBitmap` of a canvas that stays as it is.
 - **Nothing is compiled while you play.** `load` has made every pipeline.
 - **Nothing out of sight is drawn.** The graphics card sorts out what an eye does not see.
 - **A lost device comes back.** Everything goes up again from what the nodes give.

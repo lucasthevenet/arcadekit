@@ -132,8 +132,7 @@ export class Plane {
   private shown = empty()
   private live = false
 
-  /** `fonts` tells how often fonts came in, and a text that was written before that may need another one. */
-  constructor(private readonly store: Store, private readonly squares: Squares, private readonly pixels: boolean, private readonly fonts: () => number) {
+  constructor(private readonly store: Store, private readonly squares: Squares, private readonly pixels: boolean, private readonly typefaces: Pictures.Typefaces) {
     const { device } = store
     this.room = new Room(store, "The shapes of a canvas", usage.corners)
     this.screen = device.createBuffer({ label: "shapes", size: 16, usage: usage.settings })
@@ -150,10 +149,13 @@ export class Plane {
 
   get any() { return this.shown.count > 0 }
 
-  /** Take what the nodes draw, on a surface of this logical size. Returns whether it looks different now. */
-  prepare(shapes: readonly Flat[], size: Size, [width]: Size) {
+  /**
+   * Take what the nodes draw, on a surface of this logical size. Returns whether it looks different now. `ratio` is what
+   * the size in pixels was rounded from, so that a surface that is dragged larger keeps its texts.
+   */
+  prepare(shapes: readonly Flat[], size: Size, [width]: Size, ratio: number) {
     const { sheets, store } = this, extent = `${size} ${width}`, other = extent !== this.extent
-    this.ratio = width / size[0]
+    this.ratio = ratio
     this.live = false
     this.next.count = 0
     this.next.runs = []
@@ -162,7 +164,7 @@ export class Plane {
     for (const [key, sheet] of sheets) if (!sheet.used) this.release(key, sheet)
     if (other) {
       this.extent = extent
-      store.device.queue.writeBuffer(this.screen, 0, new Float32Array([...size, this.ratio, 0]))
+      store.device.queue.writeBuffer(this.screen, 0, new Float32Array([...size, width / size[0], 0]))
     }
     const { next, shown } = this
     if (same(next, shown)) return this.live || other && next.count > 0
@@ -313,7 +315,7 @@ export class Plane {
   private written({ value, font, fill }: Pictures.Text, scale: number): Sheet {
     const { store, squares, sheets, tools, ratio } = this, step = stepOf(scale)
     const css = typeof fill === "string" ? fill : `#${(fill & 0xffffff).toString(16).padStart(6, "0")}`
-    const key = [this.fonts(), step, ratio, font, css, value].join("\0"), known = sheets.get(key)
+    const key = [this.typefaces.state, step, ratio, font, css, value].join("\0"), known = sheets.get(key)
     if (known) {
       known.used = true
       return known

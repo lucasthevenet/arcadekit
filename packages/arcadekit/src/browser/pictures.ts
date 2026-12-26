@@ -48,6 +48,25 @@ export function sizeOf(image: Image): readonly [width: number, height: number] {
   return [image.width, image.height]
 }
 
+/** Tells when a text that was written before may look different now, because a font has come in. */
+export interface Typefaces {
+  readonly state: string
+  readonly close: () => void
+}
+/** One for everything that shares pictures of texts. */
+export function typefaces(): Typefaces {
+  // A test without a browser has no fonts.
+  const { fonts } = globalThis.document ?? {}
+  let loads = 0
+  const loaded = () => { loads++ }
+  fonts?.addEventListener("loadingdone", loaded)
+  return {
+    // A face that had loaded before the page got it does not load again.
+    get state() { return `${loads}/${fonts?.size}` },
+    close: () => fonts?.removeEventListener("loadingdone", loaded)
+  }
+}
+
 export interface Ink {
   /** Red, green and blue as one number, in the color space that is drawn in. */
   readonly rgb: number

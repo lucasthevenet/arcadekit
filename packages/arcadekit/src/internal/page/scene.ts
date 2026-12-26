@@ -4,6 +4,7 @@
  */
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import * as Node2D from "../../Node2D.js"
 import type { Adapter, Content, PanelSize, Props } from "../../browser/Renderer.js"
 import type { Deferred, OnPage } from "../../Node.js"
 import type { Unavailable } from "../errors.js"
@@ -34,9 +35,10 @@ function layered(node: Live, { by }: Drawing, outer: Painter): Painter {
 }
 function check(node: Live, { by }: Drawing, { by: on }: Picture) {
   if (by.name === on.name || by.renderer.stage === on.renderer.stage) return
-  throw new TypeError(
-    `${JSON.stringify(node.kind.key)} is drawn by ${by.name}, and the picture that it is in by ${on.name}. Put it on a surface or in a layer of its own kind, such as Draw2D.layer`
-  )
+  const says = `${JSON.stringify(node.kind.key)} is drawn by ${by.name}, and the picture that it is in by ${on.name}.`
+  if (layerOf(node)) throw new TypeError(`${says} It is a layer itself, so give the layer to a node below it`)
+  const flat = by.renderer.stage.space === Node2D.space
+  throw new TypeError(`${says} ${flat ? "Put it on a Draw2D.surface or below a node with Draw2D.layer" : "Put it on a surface of its own kind"}`)
 }
 
 /** The shapes of a node and all below it, back to front. The first camera of a picture looks at all of that picture. */

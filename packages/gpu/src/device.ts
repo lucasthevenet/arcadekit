@@ -2,6 +2,7 @@ import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as RcRef from "effect/RcRef"
 import * as Scope from "effect/Scope"
+import { Pictures } from "arcadekit/browser"
 import type { Blend, Corners } from "./types.js"
 import { type Glow, glowOn } from "./glow.js"
 import { motions, painted, type Paper, paperOf, premultiplied, scaled, Store } from "./memory.js"
@@ -31,6 +32,7 @@ export interface Card {
   readonly rest: (patience?: number) => void
 }
 export interface Shared {
+  readonly typefaces: Pictures.Typefaces
   /** Missing after a loss, until there is another. */
   card: Card | undefined
   /** Why there will be no other. */
@@ -177,7 +179,8 @@ async function open(onError: (error: Error) => void): Promise<Card> {
 /** The device of one `configure`. It is opened for the first who asks and destroyed when nobody needs it any more. */
 export function sharing(onError: (error: Error) => void) {
   const acquire = Effect.gen(function*() {
-    const shared: Shared = { card: undefined, failure: undefined, next: Deferred.makeUnsafe(), plans: new Set() }
+    const typefaces = yield* Effect.acquireRelease(Effect.sync(Pictures.typefaces), ({ close }) => Effect.sync(close))
+    const shared: Shared = { card: undefined, failure: undefined, next: Deferred.makeUnsafe(), plans: new Set(), typefaces }
     const connect = Effect.acquireRelease(
       Effect.tryPromise({ try: () => open(onError), catch: cause => cause }),
       ({ store }) => Effect.sync(() => store.device.destroy())

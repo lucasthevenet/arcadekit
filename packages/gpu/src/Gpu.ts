@@ -157,7 +157,7 @@ export interface Settings extends Renderer.Resolution {
   /**
    * Hears after each painted canvas how many milliseconds the processor took to paint it, or the graphics card for a
    * recent one if that took longer. `Gpu.configure(Quality.adaptive())` paints fewer pixels whenever that is too much. A
-   * canvas on which nothing has changed is not counted. When a page has several, give each a `configure` of its own.
+   * canvas on which nothing has changed is not counted, nor one where only `Draw2D` has changed over a world. When a page has several, give each a `configure` of its own.
    */
   readonly sample?: (cost: number) => void
 }
@@ -190,7 +190,7 @@ export function configure(settings: Settings = {}): Configured { return builder(
 
 const defaults = configure()
 /**
- * Paints what nodes {@link show}. Provide it to the program that runs the page. `Gpu.configure` gives one with other
+ * Paints what nodes {@link show} and the nodes of `Draw2D`. Provide it to the program that runs the page. `Gpu.configure` gives one with other
  * settings.
  *
  * @category Layers
