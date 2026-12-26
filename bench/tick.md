@@ -12,13 +12,13 @@ The benchmark fails when the session does not end on the state of the rules alon
 
 ## Results
 
-Medians in microseconds, with the range of the runs. Four runs on Node 22 and a shared 4-core Xeon that was busy with
-other work, so run it again on a quiet machine before comparing with anything. The rules of this duel cost about 0.4.
+Medians in microseconds, with the range of the runs. Four runs on Node 22 and a shared 4-core Xeon. The rules of this duel
+cost about 0.4.
 
 |                         | median | range       |
 | ----------------------- | ------ | ----------- |
-| overhead of a tick      | 24.8   | 24.7 - 27.2 |
-| correction of 12 ticks  | 299    | 233 - 339   |
+| overhead of a tick      | 15.5   | 14.4 - 19.8 |
+| correction of 12 ticks  | 196    | 189 - 239   |
 
 ## Where a tick goes
 

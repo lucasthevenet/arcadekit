@@ -157,3 +157,11 @@ it("does not let a view change the game", () => Effect.runPromise(Effect.gen(fun
   const exit = yield* Effect.exit(drawn(1, Paper.node(Road, { size }, h => h.nodes(bad))))
   expect(String(exit)).toContain("A view reads the game")
 })))
+
+it("draws a view that was made with other settings of the renderer, and none of another renderer", () => Effect.runPromise(Effect.gen(function*() {
+  const make = (words: typeof draw) =>
+    Renderer.define<typeof draw, Item, never, Node2D.Pose>({ draw: words, nodes: placing, open: () => Effect.die("no page") })
+  const on = (paper: typeof Paper) => drawn(1, Paper.node(Road, { size }, h => h.nodes(paper.node(Car, h => h.text("body", "car")))))
+  expect((yield* on(make(draw)))[0]!.inside).toEqual([{ key: "body", text: "car" }])
+  expect(String(yield* Effect.exit(on(make({ ...draw }))))).toContain("The view of Car is made for another renderer")
+})))

@@ -320,7 +320,8 @@ function drawn<H, N, P>(
   }
   const use = uses()
   const same = (one: NodeView<H, N, unknown>) => {
-    if (one.adapter !== adapter) throw new TypeError(`The view of ${one.type} is made for another renderer`)
+    // The settings of a renderer belong to the surface, so a view that was made with others can be drawn on it.
+    if (one.adapter.draw !== adapter.draw) throw new TypeError(`The view of ${one.type} is made for another renderer`)
   }
   const own = {
     tick: now.tick, seats, alpha, size, confirmed: settledOf(shown, spot.node), poseOf: (node: Ref) => poseAt(node.node),
