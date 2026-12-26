@@ -1,8 +1,9 @@
 import { Context, Effect, Layer } from "effect"
 import { Node, Node3D, Session } from "arcadekit"
-import { Browser } from "arcadekit/browser"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import type { Vec3 } from "arcadekit/math"
 import { Quality } from "arcadekit/quality"
+import { Story } from "arcadekit/testing"
 import { Gpu } from "@arcadekit/gpu"
 
 // ---- A whole first game
@@ -203,3 +204,14 @@ Gpu.particles(sprayed.dots, { ...spray, rate: Effect.succeed(2), row: ({ size, .
 Gpu.particles(sprayed.dots, { ...spray, row: at => ({ at }) })
 // @ts-expect-error nobody says how a particle becomes a row
 Gpu.particles(sprayed.dots, spray)
+
+class Both extends Node.Service<Both>()("Both", {
+  make: Effect.fnUntraced(function*() {
+    yield* Gpu.row(world.cubes, { color: 0x3380e6, heat: 1 })
+    yield* Draw2D.layer
+  })
+}) {}
+const both = Effect.scoped(Story.run(Gpu.surface(Both, { size: "fill" })))
+Effect.runPromise(Effect.provide(both, Gpu.layer))
+// @ts-expect-error a canvas draws the plane, and nothing draws the world
+Effect.runPromise(Effect.provide(both, Canvas.layer))

@@ -150,7 +150,7 @@ const formatOf = ({ numbers }: ImageOptions): GPUTextureFormat => numbers ? "rgb
 /** The formats that images are scaled into. */
 export const scaled = [formatOf({}), formatOf({ numbers: true })]
 
-function imageOf(store: Store, what: string, [width, height]: Size, layers: number, options: ImageOptions) {
+export function imageOf(store: Store, what: string, [width, height]: Size, layers: number, options: ImageOptions) {
   const { maxTextureDimension2D: most, maxTextureArrayLayers } = store.device.limits
   if (max(width, height) > most) throw new RangeError(`${what} is ${width} by ${height} pixels, and this graphics card takes ${most}`)
   if (layers > maxTextureArrayLayers) {

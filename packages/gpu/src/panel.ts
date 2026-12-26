@@ -3,17 +3,19 @@ import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as RcRef from "effect/RcRef"
-import type * as Scope from "effect/Scope"
+import * as Scope from "effect/Scope"
 import { Node3D } from "arcadekit"
-import { Renderer } from "arcadekit/browser"
+import { Draw2D, Renderer } from "arcadekit/browser"
 import type { Configured, Settings } from "./Gpu.js"
 import type { Size } from "./types.js"
 import { cast, type PictureNode } from "./declare.js"
 import { type Card, getReady, type Shared, sharing } from "./device.js"
+import { plane } from "./flat.js"
 import { Frame } from "./frame.js"
-import { linear } from "./kinds.js"
-import { gathering, type Shown, type Said } from "./nodes.js"
+import { linear, rgb } from "./kinds.js"
+import { type Gathered, gathering, type Shown, type Said } from "./nodes.js"
 import { type Plan, planOf } from "./plan.js"
+import { Plane } from "./quads.js"
 import { stopwatch } from "./stopwatch.js"
 
 /** What paints the nodes of this package. The program provides it, as `Gpu.layer`. */
@@ -56,31 +58,44 @@ function pictures(card: Card) {
 }
 
 /** A canvas on one card. After a loss there is another one. */
-function surface(card: Card, canvas: HTMLCanvasElement, context: GPUCanvasContext, background: number) {
-  const { store, format, encoded } = card, { device } = store
+function surface(card: Card, canvas: HTMLCanvasElement, context: GPUCanvasContext, { background = 0, pixels = false }: Settings, fonts: () => number) {
+  const { store, format, encoded, squares } = card, { device } = store
   const watch = stopwatch(device), held = pictures(card)
-  const [r, g, b] = linear(background)
+  /** Only for a canvas on which nodes have drawn shapes. */
+  let flat: Plane | undefined
   context.configure({ device, format, viewFormats: [encoded], alphaMode: "opaque" })
   let shown: readonly (readonly [Frame, number])[] | undefined
 
-  function compose(frames: readonly Frame[], [width, height]: Size) {
+  function compose(frames: readonly Frame[], [width, height]: Size, drawn: boolean) {
     const next = frames.map(frame => [frame, frame.shown.changed] as const), other = canvas.width !== width || canvas.height !== height
-    if (!other && shown?.length === next.length && shown.every(([frame, changed], i) => frame === next[i]![0] && changed === next[i]![1])) return
+    if (!other && !drawn && shown?.length === next.length && shown.every(([frame, changed], i) => frame === next[i]![0] && changed === next[i]![1])) return
     if (other) {
       canvas.width = width
       canvas.height = height
     }
-    const view = context.getCurrentTexture().createView({ format: encoded })
-    const pass = store.encoder.beginRenderPass({
-      label: "canvas", colorAttachments: [{ view, clearValue: [r, g, b, 1], loadOp: "clear", storeOp: "store" }]
+    const texture = context.getCurrentTexture()
+    const open = (as: GPUTextureFormat, [r, g, b]: readonly [number, number, number], loadOp: GPULoadOp) => store.encoder.beginRenderPass({
+      label: "canvas", colorAttachments: [{ view: texture.createView({ format: as }), clearValue: [r, g, b, 1], loadOp, storeOp: "store" }]
     })
-    for (const { shown, hard } of frames) store.copy(pass, encoded, shown.view, hard || same(shown.size, [width, height]) ? "hard" : "soft")
-    pass.end()
+    const pictures = frames.length > 0 || !flat?.any
+    if (pictures) {
+      const pass = open(encoded, linear(background), "clear")
+      for (const { shown, hard } of frames) store.copy(pass, encoded, shown.view, hard || same(shown.size, [width, height]) ? "hard" : "soft")
+      pass.end()
+    }
+    // The light of a world adds up as light. Shapes blend as on every other canvas of the page, so they see it as it is stored.
+    if (flat?.any) {
+      const n = rgb(background), pass = open(format, [(n >> 16) / 255, (n >> 8 & 255) / 255, (n & 255) / 255], pictures ? "load" : "clear")
+      flat.draw(pass)
+      pass.end()
+    }
     shown = next
   }
 
-  function paint(shown: readonly Shown[], size: Size) {
-    const gone = held.keep(shown), frames = held.prepare(shown, size)
+  function paint({ pictures, shapes }: Gathered, size: Size, logical: Size) {
+    const gone = held.keep(pictures), frames = held.prepare(pictures, size)
+    if (shapes.length) flat ??= new Plane(store, squares, pixels, fonts)
+    const drawn = flat?.prepare(shapes, logical, size) ?? false
     const makes = frames.flatMap(frame => frame.makes), culls = frames.flatMap(frame => frame.culls)
     if (makes.length || culls.length) {
       const pass = store.encoder.beginComputePass({ label: "rows" })
@@ -90,16 +105,17 @@ function surface(card: Card, canvas: HTMLCanvasElement, context: GPUCanvasContex
       pass.end()
     }
     for (const frame of frames) frame.paint()
-    compose(frames, size)
+    compose(frames, size, drawn)
     for (const frame of frames) frame.rest()
+    flat?.rest()
     card.rest(gone ? 0 : undefined)
   }
 
   return {
     card,
     /** Returns whether there was something to paint. */
-    present(shown: readonly Shown[], size: Size) {
-      try { paint(shown, size) } catch (cause) {
+    present(gathered: Gathered, size: Size, logical: Size) {
+      try { paint(gathered, size, logical) } catch (cause) {
         // Another canvas would send off this half of a picture along with its own.
         store.cancel()
         throw cause
@@ -112,6 +128,7 @@ function surface(card: Card, canvas: HTMLCanvasElement, context: GPUCanvasContex
     cost: watch.cost,
     destroy() {
       held.destroy()
+      flat?.destroy()
       card.rest(0)
       store.submit()
       watch.destroy()
@@ -126,7 +143,10 @@ function panel(shared: Shared, canvas: HTMLCanvasElement, settings: Settings) {
   const context = canvas.getContext("webgpu")
   if (!(context instanceof GPUCanvasContext)) throw new Error("The canvas cannot be painted with WebGPU")
   const gather = gathering(shared.plans)
-  let current: ReturnType<typeof surface> | undefined
+  const { fonts } = document
+  let current: ReturnType<typeof surface> | undefined, loads = 0
+  const loaded = () => { loads++ }
+  fonts.addEventListener("loadingdone", loaded)
   function physical({ limits }: GPUDevice, { size: [width, height], display }: Extent): Size {
     let ratio = Renderer.pixelRatio(settings, display)
     const most = limits.maxTextureDimension2D
@@ -146,12 +166,15 @@ function panel(shared: Shared, canvas: HTMLCanvasElement, settings: Settings) {
       }
       // After a loss the game goes on, and the canvas shows it again as soon as there is another device.
       if (!card) return
-      current ??= surface(card, canvas, context, settings.background ?? 0)
+      current ??= surface(card, canvas, context, settings, () => loads)
       const started = performance.now()
-      if (!current.present(gather(nodes), physical(card.store.device, extent))) return
+      if (!current.present(gather(nodes), physical(card.store.device, extent), extent.size)) return
       settings.sample?.(Math.max(performance.now() - started, current.cost() ?? 0))
     },
-    destroy() { current?.destroy() }
+    destroy() {
+      fonts.removeEventListener("loadingdone", loaded)
+      current?.destroy()
+    }
   }
 }
 
@@ -160,11 +183,17 @@ const attempt = <A>(evaluate: () => A) => Effect.try({ try: evaluate, catch: fai
 
 export function builder(settings: Settings): Configured {
   const device = Effect.mapError(RcRef.get(sharing(settings.onError ?? (error => console.error(error)))), fail)
-  const open = (canvas: HTMLCanvasElement, initial: Size, fade: number): Effect.Effect<Renderer.Device<Said>, Renderer.Unavailable, Scope.Scope> =>
+  const games = new WeakSet<Scope.Scope>()
+  const open = (canvas: HTMLCanvasElement, initial: Size, fade: number, game: Scope.Scope): Effect.Effect<Renderer.Device<Said>, Renderer.Unavailable, Scope.Scope> =>
     Effect.gen(function*() {
       yield* attempt(() => Renderer.pixelRatio(settings))
       if (fade > 0) return yield* fail(new Error("Crossfades require the Canvas 2D adapter"))
       const shared = yield* device
+      // The next canvas of the game goes on with it, also when this one is gone by then.
+      if (!games.has(game)) {
+        games.add(game)
+        yield* Scope.provide(device, game)
+      }
       const { present } = yield* Effect.acquireRelease(attempt(() => panel(shared, canvas, settings)), panel => Effect.sync(panel.destroy))
       let extent: Extent = { size: initial }
       return {
@@ -191,7 +220,7 @@ export function builder(settings: Settings): Configured {
   })
 
   const place = (_: string, pose: Node3D.Pose, nodes: readonly Said[]): Said => ({ _tag: "Placed", pose, nodes })
-  const layer = Layer.succeed(Gpu3D, {
+  const space = Layer.succeed(Gpu3D, {
     open,
     stage: {
       space: Node3D.space, place,
@@ -200,5 +229,5 @@ export function builder(settings: Settings): Configured {
       layer: (key, nodes) => place(key, Node3D.space.identity, nodes)
     }
   })
-  return { layer, load: cast(load) }
+  return { layer: Layer.merge(space, Layer.succeed(Draw2D.Renderer2D, { ...plane, open })), load: cast(load) }
 }

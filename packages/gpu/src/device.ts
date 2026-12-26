@@ -6,6 +6,7 @@ import type { Blend, Corners } from "./types.js"
 import { type Glow, glowOn } from "./glow.js"
 import { motions, painted, type Paper, paperOf, premultiplied, scaled, Store } from "./memory.js"
 import { Meshes } from "./meshes.js"
+import { Squares } from "./quads.js"
 import type { Drawing, Making, Plan, ThingDrawing } from "./plan.js"
 import { cullOn, type Made } from "./sets.js"
 import { type Binds, type Shader, siteOf } from "./wgsl.js"
@@ -20,6 +21,7 @@ export interface Card {
   readonly store: Store
   readonly cull: Made<GPUComputePipeline>
   readonly glow: Glow
+  readonly squares: Squares
   /** Of a canvas, and as what it takes linear light. */
   readonly format: GPUTextureFormat
   readonly encoded: GPUTextureFormat
@@ -155,13 +157,13 @@ async function open(onError: (error: Error) => void): Promise<Card> {
   }
   const store = new Store(device), format = navigator.gpu.getPreferredCanvasFormat()
   const encoded: GPUTextureFormat = `${format as "rgba8unorm"}-srgb`
-  const [cull, glow] = await Promise.all([
-    cullOn(device), glowOn(device), store.copyInto(encoded, premultiplied),
+  const [cull, glow, squares] = await Promise.all([
+    cullOn(device), glowOn(device), Squares.on(store, format), store.copyInto(encoded, premultiplied),
     ...scaled.filter(format => format !== encoded).map(format => store.copyInto(format))
   ])
   const kept = new Map<string, Meshes>()
   return {
-    store, cull, glow, format, encoded, plans: new Map(),
+    store, cull, glow, squares, format, encoded, plans: new Map(),
     meshes(corners) {
       const key = JSON.stringify(Object.entries(corners))
       let meshes = kept.get(key)
