@@ -1,7 +1,9 @@
 ---
-title: "Add a HUD"
+title: "Add a HUD in HTML"
 topics: [core, browser]
 ---
+
+This guide builds a HUD from HTML. [Lay out a HUD](/guides/controls/) draws one on the canvas of the game, in the look of the game.
 
 A HUD is a node of the page. It reads the match, and its buttons press the controls of the player who uses it. Its own state, such as an open panel, never enters the game, a save or a replay.
 

@@ -149,6 +149,15 @@ interface Place {
   readonly free: boolean
 }
 
+/** Something with a size, which a layout puts somewhere before a page is drawn. */
+export interface Control<P = any> {
+  readonly space: Space<P>
+  /** Whether it says where the controls below it go. */
+  readonly arranges: boolean
+  /** Where the last layout put it, from what holds it. Nothing, while it is not shown. */
+  at: P | undefined
+}
+
 export interface Clocked {
   readonly cell: number
   readonly run: Run
@@ -175,6 +184,7 @@ export class Live {
   readonly reads: unknown[] = []
   children: Live[] = []
   place: Place | undefined
+  control: Control | undefined
   readonly processes: Run[] = []
   readonly timers: Clocked[] = []
   readonly captures: Capture[] = []
@@ -437,6 +447,8 @@ export class Tree {
   depth = 0
   /** Counts what a node connects, so that its handlers keep their order. */
   seq = 0
+  /** Whether any node ever was a control, so that there is something to lay out. */
+  controls = false
   /** How many nodes are being made, each inside the one before. */
   making = 0
   /** Set while signals are connected: the one node whose state is in reach, or null for none. */

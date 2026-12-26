@@ -8,7 +8,7 @@ export default defineConfig({
     projects: [
       { test: { name: "unit", include: ["test/*.test.ts", "examples/*/test/*.test.ts"], testTimeout: 10_000 } },
       {
-        optimizeDeps: { include: ["@effect/vitest", "effect/Equal", "effect/SchemaGetter", "effect/ui", "effect/ui/html", "effect/Duration", "effect/Random"] },
+        optimizeDeps: { include: ["@effect/vitest", "effect/Equal", "effect/SchemaGetter", "effect/ui", "effect/ui/html", "effect/Duration", "effect/Random", "effect/Arbitrary"] },
         test: {
           name: "browser",
           include: ["test/browser/*.test.ts"],

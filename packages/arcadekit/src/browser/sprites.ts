@@ -39,7 +39,8 @@ export interface Backdrop extends Vec2 {
   readonly factor: Vec2
 }
 
-export function slice(ctx: CanvasRenderingContext2D, node: Slice) {
+/** The nine parts of a picture whose borders retain their size, or fewer when some of them have no room. */
+export function pieces(node: Slice): readonly Sprite[] {
   const { image, x, y, width, height, region: [sx, sy, sw, sh], insets: [t, r, b, l] } = node
   if (![width, height, t, r, b, l].every(n => n >= 0 && Number.isFinite(n)) || t + b >= sh || l + r >= sw) {
     throw new RangeError("Invalid nine-slice dimensions")
@@ -48,11 +49,18 @@ export function slice(ctx: CanvasRenderingContext2D, node: Slice) {
   const u = [sx, sx + l, sx + sw - r, sx + sw]
   const v = [sy, sy + t, sy + sh - b, sy + sh]
   const dx = [x, x + l * k, x + width - r * k, x + width]
-  const dy = [y, y + t * k, y + height - b * k, y + height]
+  const dy = [y, y + t * k, y + height - b * k, y + height], made: Sprite[] = []
   for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) {
     const w = dx[i + 1]! - dx[i]!, h = dy[j + 1]! - dy[j]!
-    if (w > 0 && h > 0) ctx.drawImage(image, u[i]!, v[j]!, u[i + 1]! - u[i]!, v[j + 1]! - v[j]!, dx[i]!, dy[j]!, w, h)
+    if (w > 0 && h > 0) {
+      made.push({ image, region: [u[i]!, v[j]!, u[i + 1]! - u[i]!, v[j + 1]! - v[j]!], x: dx[i]!, y: dy[j]!, width: w, height: h })
+    }
   }
+  return made
+}
+
+export function slice(ctx: CanvasRenderingContext2D, node: Slice) {
+  for (const { image, region, x, y, width, height } of pieces(node)) ctx.drawImage(image, ...region, x, y, width, height)
 }
 
 export function tiles(ctx: CanvasRenderingContext2D, node: Tilemap) {

@@ -112,6 +112,8 @@ Use [`RenderGraph`](https://arcadekit.dev/guides/lighting/) from `@arcadekit/thr
 
 `Quality` and `Visibility` from `arcadekit/quality` provide browser capability checks, adaptive resolution and culling.
 
+`arcadekit/ui` has [controls](https://arcadekit.dev/guides/controls/): labels, bars, pictures and the containers that lay them out, drawn with any 2D renderer.
+
 `arcadekit/accessibility` includes DOM preferences, focus navigation, translated messages, timed captions and optional haptics.
 
 `Command` and `Subscription` from `arcadekit/commands` run typed requests and keyed streams within an Effect scope.

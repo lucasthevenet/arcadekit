@@ -119,6 +119,11 @@ export class Followed {
     const past = shown!.before?.now.game, then = past && posesOf(past, space).get(id)
     return then?.type === here.type ? space.lerp(then.pose, here.pose, alpha) : here.pose
   }
+  /** Whether it is somewhere, or what carries it is. */
+  placed(space: Space<any>): boolean {
+    const game = this.last() ?? this.match.shown()?.now.game
+    return game !== undefined && posesOf(game, space).get(this.saved.id)?.placed === true
+  }
   /** Where it is between the last tick and this one. */
   pose<P>(space: Space<P>, alpha: number): P {
     const { id, type } = this.saved
