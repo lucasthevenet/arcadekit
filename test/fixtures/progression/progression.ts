@@ -171,7 +171,7 @@ const learned = {
 /** One dive as the page follows it: the reef, and the last thing it said. */
 export class Dive extends Node.Service<Dive>()("Dive", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Reef", Session.local(ReefRunnerGame))
+    const match = yield* Session.add("Reef", ReefRunnerGame)
     const note = yield* Node.state("")
 
     for (const [key, right, down] of [

@@ -12,7 +12,6 @@ import * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
 import * as Scope from "effect/Scope"
 import type { Frame } from "../../input/frame.js"
-import type { Mapping } from "../../input/map.js"
 import type * as Message from "../../Message.js"
 import type * as Policy from "../../Policy.js"
 import { type Id as PlayerId, type Info, Me } from "../../Player.js"
@@ -23,11 +22,12 @@ import { mirror } from "../../replication/mirror.js"
 import { receive } from "../../replication/peer.js"
 import type { Projector } from "../../replication/session.js"
 import { join as joinMatch } from "../../server/client.js"
-import { type Joined, Transport } from "../../Session.js"
+import { Transport } from "../../Session.js"
 import { Refused, type TickFailed } from "../errors.js"
 import { compiledOf, encodeProps, type Game, type Shape, stepOf } from "../kernel/game.js"
 import type { Link, Seat, State } from "../kernel/records.js"
 import { open, type Plan, type Running } from "../kernel/session.js"
+import type { Progress } from "../kernel/timeline.js"
 import { greeting } from "../kernel/wire.js"
 import { type Signal, signalOf } from "../node/cell.js"
 import { placeOf } from "../node/look.js"
@@ -45,10 +45,6 @@ export interface Following<out R = never> {
   readonly playing?: Effect.Effect<readonly SeatId[], never, R>
   /** Stop the clock. A match that others share asks its room to pause it for everybody, and the host decides. */
   readonly frozen?: Effect.Effect<boolean, never, R>
-  /** What `Input.map` makes of this machine's frames before the session is sent them. */
-  readonly input?: Effect.Effect<Mapping, never, R>
-  /** How many seats play, from the first on. Only for a match of `Session.local`. `playing` says which, in any match. */
-  readonly seats?: Effect.Effect<number, never, R>
 }
 
 /** A seat of this machine and the player it plays in a match. */
@@ -63,8 +59,6 @@ export interface Held {
   readonly link: Effect.Effect<Link>
   /** The seats of this machine that play, and whom. One that waits for its room is not in it. */
   readonly mine: Effect.Effect<readonly Playing[]>
-  /** The stations of this machine, and the player each one plays. */
-  readonly seats: Effect.Effect<readonly Seat<PlayerId>[]>
   /** The confirmed tick. */
   readonly tick: Effect.Effect<number>
   /** @internal */
@@ -97,6 +91,8 @@ export interface Match<out S extends Shape = Shape> extends Held {
   readonly heard: <M extends Message.Any>(message: M & (M["Type"] extends S["sent"] ? unknown : never)) => Signal<M["Type"]>
   /** The players of the match in slot order, and whether a person is at the controls of each. */
   readonly players: Effect.Effect<readonly (Info & { readonly here: boolean })[]>
+  /** How far this machine predicts ahead of its room, and how often it was wrong, such as for a network display. */
+  readonly progress: Effect.Effect<Option.Option<Progress>>
   /** The confirmed tick as text, for `resume` of a later session. */
   readonly checkpoint: Effect.Effect<Option.Option<string>>
   /** Everything that happened so far, for a replay. Only a page that records has it. */
@@ -128,7 +124,6 @@ export interface Driven<E = never, R = never> {
   /** The seats that play here, and whom. It is the same list until that changes. */
   readonly mine: readonly Playing[]
   readonly follow: () => void
-  readonly steer: (frame: Frame, seat: number) => Frame
   /** One tick. It answers with what the page is to hear. */
   readonly advance: Effect.Effect<readonly Effect.Effect<void>[], TickFailed | E, Scope.Scope | R>
   /**
@@ -198,7 +193,6 @@ export function held<E, R>(
   let driver: Driver<E, R> | undefined
   /** Done once the link has ended, which is what leaves the room. */
   const over = Deferred.makeUnsafe<void>()
-  let steer: Mapping | undefined
   let before: Shown["before"]
   let latest: Pick<Shown, "now" | "confirmed"> | undefined
 
@@ -209,10 +203,7 @@ export function held<E, R>(
   /** The seats that the page wants to play now. */
   const playing = (): readonly number[] => {
     const wanted = ask(live.playing)
-    if (wanted === undefined) {
-      const count = plan.mode === "local" ? ask(live.seats) ?? plan.seats : plan.mode === "replica" ? plan.seats : stations.length
-      return Array.from({ length: count }, (_, seat) => seat)
-    }
+    if (wanted === undefined) return stations.map(({ seat }) => seat)
     for (const seat of wanted) if (!stations.some(station => station.seat === seat)) throw unknownSeat(seat, stations.length)
     return wanted
   }
@@ -246,37 +237,19 @@ export function held<E, R>(
 
   const joinRoom = Effect.scoped(Effect.gen(function*() {
     const transport = yield* Transport
-    const room = plan.room ?? "", seats = playing(), { pass } = plan
-    const props = game ? encodeProps(compiledOf(game), plan.props) : {}
-    let given: Joined
-    if ("connect" in transport) {
-      given = { connection: yield* transport.connect(room) }
-      // Nothing else is said until the room answers, so a link that keeps no order cannot mix this up.
-      yield* given.connection.send(greeting({
-        room, game: name, view: game === undefined, rules: game ? compiledOf(game).version : view!.version, props,
-        pass: pass ?? null, seats
-      }))
-    } else {
-      given = yield* transport.join(room, {
-        seats: seats.length, playing: seats as readonly SeatId[], game: name, props, ...(pass !== undefined && { pass })
-      })
-    }
-    const common = {
-      match: room, ...(given.member !== undefined && { player: given.member }), signature: given.signature ?? ""
-    }
-    // A room that settled who plays has done so for good. In any other the seats that play are asked for on the link.
-    const fixed = given.member === undefined ? undefined : given.seat ?? 0
+    const room = plan.room ?? "", connection = yield* transport.connect(room)
+    // Nothing else is said until the room answers, so a link that keeps no order cannot mix this up.
+    yield* connection.send(greeting({
+      room, game: name, view: game === undefined, rules: game ? compiledOf(game).version : view!.version,
+      props: game ? encodeProps(compiledOf(game), plan.props) : {}, pass: plan.pass ?? null, seats: playing()
+    }))
     if (!game) {
-      const peer = yield* receive(view!, given.connection, { ...common, dt, ...(plan.lead !== undefined && { lead: plan.lead }) })
-      enter(watched(peer, fixed))
+      const peer = yield* receive(view!, connection, { match: room, dt, ...(plan.lead !== undefined && { lead: plan.lead }) })
+      enter(watched(peer))
       return yield* Effect.raceFirst(peer.run, Deferred.await(over))
     }
-    const client = yield* joinMatch(game, given.connection, {
-      ...options, ...common,
-      ...(given.maxPlayers !== undefined && { maxPlayers: given.maxPlayers }),
-      ...(given.maxPrediction !== undefined && { maxPrediction: given.maxPrediction })
-    })
-    enter(joined<E, R>(client as never, fixed))
+    const client = yield* joinMatch(game, connection, { ...options, match: room })
+    enter(joined<E, R>(client as never))
     return yield* Deferred.await(over)
   })).pipe(Effect.catchCause(cause => Effect.sync(() => { if (!Cause.hasInterruptsOnly(cause)) ended(cause) })))
 
@@ -351,16 +324,14 @@ export function held<E, R>(
     get running() { return driver?.running },
     get mine() { return whose() },
     follow() {
-      steer = ask(live.input)
       const seats = playing()
       // Nobody has seen a match that has not run a tick, so it starts over with the seats that play from the first one on.
       if (plan.mode === "local" && driver?.running?.state.tick === (started ?? -1) && !same(seats, driver.mine)) start(seats)
       started = undefined
       if (!driver) return
       driver.play(seats)
-      driver.freeze(ask(live.frozen) ?? plan.frozen)
+      driver.freeze(ask(live.frozen) ?? false)
     },
-    steer: (frame, seat) => steer ? steer["~arcadekit/Mapping"](frame, seat) : frame,
     advance, asked: moment,
     speaker(id) {
       let at = find(latest?.now.game, id)?.live
@@ -403,11 +374,11 @@ export function held<E, R>(
       return signalOf(channel(message.tag))
     },
     players: Effect.sync(() => (driver?.running?.confirmed.players ?? nobody) as readonly (Info & { readonly here: boolean })[]),
-    seats: Effect.sync(seatsNow),
     mine: Effect.sync(whose),
     view: Effect.map(Me, ({ id }) => Option.fromUndefinedOr(moment("confirmed")?.views?.find(({ player }) => player?.id === id))),
     views: Effect.sync(() => moment("confirmed")?.views ?? nobody),
     tick: Effect.sync(() => latest?.confirmed.tick ?? 0),
+    progress: Effect.sync(() => Option.fromUndefinedOr(driver?.running?.progress())),
     checkpoint: Effect.sync(() => Option.fromUndefinedOr(driver?.running?.checkpoint())),
     recording: Effect.sync(() => Option.fromUndefinedOr(driver?.running?.recording())),
     "~arcadekit/Match": node

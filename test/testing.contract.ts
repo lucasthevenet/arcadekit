@@ -13,7 +13,7 @@ class Boosted extends Message.make("Boosted") {}
 class Track extends Node.Service<Track>()("Track", {
   make: Effect.fnUntraced(function*() {
     const mint = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Pad.Dash), ({ data }) => mint.update(n => n + data.by))
+    yield* Node.connect(Player.anyone.pressed(Pad.Dash), ({ data }) => mint.update(n => n + data.by))
     yield* Node.connect(Node.told(Close), () => mint.set(0))
     return { mint: mint.get }
   })
@@ -25,7 +25,7 @@ class Run extends Node.Service<Run>()("Run", {
 }) {}
 const RunGame = Node.simulation(Run)
 class Page extends Node.Service<Page>()("Page", {
-  make: () => Effect.map(Session.add("Track", Session.local(TrackGame)), track => ({ track }))
+  make: () => Effect.map(Session.add("Track", TrackGame), track => ({ track }))
 }) {}
 
 const choice = Arbitrary.Constant(Pad.Dash({ by: 1 }))

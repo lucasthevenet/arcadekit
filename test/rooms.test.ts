@@ -2,24 +2,25 @@ import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Effect, Exit, Fiber, Scope, Stream } from "effect"
 import { TestClock } from "effect/testing"
-import { Input, Message, Node, Policy, Session } from "arcadekit"
+import { Input, Message, Node, Policy } from "arcadekit"
 import { SessionAuth } from "arcadekit/rooms"
 import * as Rooms from "./fixtures/rooms/directory.ts"
-import { Room, SessionHost } from "arcadekit/server"
+import { Room } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { CupGame, Pad } from "./fixtures/rooms/rooms.ts"
 import { greeting } from "./fixtures/greeting.ts"
 import { RaceGame } from "./fixtures/harbor/index.ts"
+import { joinHost, many, openHost } from "./hosting.ts"
 
 /** How the hosts of these tests that no directory opened sign their packets. */
-const wire = { signature: "cup/test", dt: 1 / 30 } as const
+const wire = { dt: 1 / 30 } as const
 /** A machine that joins the match of a member over a link of its own. It watches when it has no seat that plays. */
 const aboard = (member: { readonly room: string; readonly serve: (link: Transport.Connection) => Effect.Effect<void, unknown> }, playing = true) =>
   Effect.gen(function*() {
     const [mine, theirs] = yield* Transport.pair()
     yield* mine.send(greeting(CupGame, member.room, { seats: playing ? [0] : [] }))
     yield* Effect.forkScoped(member.serve(theirs))
-    return { link: mine, client: yield* SessionHost.join(CupGame, mine, { match: member.room }) }
+    return { link: mine, client: yield* joinHost(CupGame, mine, { match: member.room }) }
   })
 const setup = Effect.gen(function*() {
   const guests = yield* SessionAuth.guests()
@@ -165,16 +166,14 @@ it.effect("reconnect is account-bound, rotates secrets and fences stale handles 
 
 it.live("a spectator receives the committed timeline and the input it injects is ignored", () =>
   Effect.scoped(Effect.gen(function*() {
-    const match = "spectate"
-    const host = yield* SessionHost.host(Session.online(CupGame, { room: match, seats: 1 }), { ...wire, match })
-    const seat = yield* host.admit({ player: "0" })
+    const match = "spectate", host = yield* openHost(many(CupGame, { room: match, seats: 1 }), { ...wire })
     const [mine, theirs] = yield* Transport.pair()
-    yield* seat.serve(theirs)
-    const client = yield* SessionHost.join(CupGame, mine, { ...wire, match, player: seat.player })
+    yield* host.serve("0", theirs)
+    const client = yield* joinHost(CupGame, mine, { match })
     // A spectator has no member of its own, so it never submits a frame.
     const [link, watching] = yield* Transport.pair()
     yield* host.serve(null, watching)
-    const viewer = yield* SessionHost.join(CupGame, link, { ...wire, match, player: null })
+    const viewer = yield* joinHost(CupGame, link, { match })
     assert.equal(viewer.player, null)
     for (let at = 0; at < 8; at++) {
       yield* client.tick()
@@ -360,16 +359,11 @@ it.live("a room admits an authenticated guest to a kernel session and refuses a 
     const identity = yield* guests.authenticate(ticket.credential)
     assert.equal(identity.name, "Alba")
 
-    const server = yield* SessionHost.host(
-      Session.online(RaceGame, { room: "harbor", seats: 1, props: { laps: 1 } }),
-      { match: "harbor", signature: "harbor/1" }
-    )
+    const server = yield* openHost(many(RaceGame, { room: "harbor", seats: 1, props: { laps: 1 } }), { match: "harbor" })
     const [link, remote] = yield* Transport.pair()
     // The room decides who may play; the host only moves packets.
     yield* server.serve("0", remote)
-    const client = yield* SessionHost.join(RaceGame, link, {
-      match: "harbor", signature: "harbor/1", player: "0"
-    })
+    const client = yield* joinHost(RaceGame, link, { match: "harbor" })
     for (let at = 0; at < 6; at++) {
       const before = server.session.confirmed.tick
       yield* client.tick()

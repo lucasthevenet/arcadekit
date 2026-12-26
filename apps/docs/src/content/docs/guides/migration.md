@@ -5,7 +5,7 @@ topics: [core, browser, server]
 
 In this release a game is a tree of **nodes**. Nodes replace scenes, and every game needs edits.
 
-Saves, recordings and network packets from earlier versions are refused, so finish running matches and drop old recordings before you deploy. Checkpoints use format 7, recordings use format 12 and peers speak wire version 12.
+Saves, recordings and network packets from earlier versions are refused, so finish running matches and drop old recordings before you deploy. Checkpoints use format 7, recordings use format 12 and peers speak wire version 14.
 
 The "before" columns hold names from `1.0.0-alpha.2` and from the snapshots of the main branch that came after it. Skip the rows you never used.
 
@@ -84,7 +84,7 @@ class Page extends Node.Service<Page>()("Page", {
   make: Effect.gen(function*() {
     const paused = yield* Node.state(false)
     yield* Node.connect(Seat.anyone.pressed(Keys.Pause), () => paused.update(paused => !paused))
-    const match = yield* Session.add("Court", Session.local(CourtGame), { frozen: paused.get })
+    const match = yield* Session.add("Court", CourtGame, { frozen: paused.get })
     yield* Node.follow(Court, CourtView, { in: match })
     return { paused: paused.get }
   })
@@ -142,8 +142,9 @@ export const play = (element: Element) =>
 | Scenes | Nodes |
 | --- | --- |
 | `Scene.local` | A node of the page. The root goes into `Browser.run(PageView, element, options)` |
-| `children: () => ({ race: Session.local(RaceLogic, { … }) })` | `const match = yield* Session.add("Match", Session.local(RaceGame, { … }))` |
-| `frozen` and `input` of a session | The third argument of `Session.add`, as Effects that are read before every tick |
+| `children: () => ({ race: Session.local(RaceLogic, { … }) })` | `const match = yield* Session.add("Match", RaceGame, { … })` |
+| `frozen` of a session | An option of `Session.add`, as an Effect that is read before every tick |
+| `input` of a session | [`Input.map`](/guides/input/#turn-a-stick-by-the-camera) in the branch of a seat |
 | A new `key`, to start a match over | Free the node that holds the match and spawn another. See [restart](/guides/page/#build-a-small-game) |
 | `uses: [Race]`, `$.get(Race)`, `h.get(Race)` | `match.read(race => …)`, which gives an `Option` |
 | `$.predicted.get(Race)`, `h.predicted.get(Race)`, and `$.get(Race)` in snapshots before those two | `match.predicted(race => …)` |
@@ -232,7 +233,7 @@ const CourtView = Canvas.node(Court, { size: [320, 180] }, h =>
 | `assets: { car: Art.car }` and `h.assets.car` | [`yield* Node.load(Art.car)`](/guides/assets/#load-what-a-node-draws) |
 | `h.confirmed(flag => flag.owner)` | `Node.confirmed(flag.owner)` |
 | `h.size`, `h.cost`, `h.gpuCost` | `Browser.screen`. A paint has `h.size` too |
-| `h.tick`, `h.seats` | `tick: Node.tick` in what the game node returns, `match.seats` |
+| `h.tick`, `h.seats` | `tick: Node.tick` in what the game node returns, `match.mine` |
 | `h.effect`, `h.draw` and `h.frame` of vgpu | The same in [`Vgpu.paint`](/guides/renderers/#run-compute-and-offscreen-passes-in-vgpu) |
 | `h.camera(…)`, `h.layer(…)` | `Draw2D.Camera`, `Draw3D.Camera` and `Draw3D.layer`. `Canvas.paint` has an `h.camera` too |
 | `size`, `label` and `crossfadeMs` of a view | Options of `Browser.surface` and `Browser.game` |
@@ -247,8 +248,8 @@ The canvas is now inside a `<span data-arcadekit-surface>`, so CSS that gave `ca
 
 | Before | Now |
 | --- | --- |
-| `Session.open(logic, props)`, `Game.open` | `yield* Session.run(Session.local(RaceGame, { props }))` |
-| `Session.restore(logic, checkpoint)`, `Game.restore` | `yield* Session.run(Session.local(RaceGame, { resume: checkpoint }))` |
+| `Session.open(logic, props)`, `Game.open` | `yield* Session.run(RaceGame, { props })` |
+| `Session.restore(logic, checkpoint)`, `Game.restore` | `yield* Session.run(RaceGame, { resume: checkpoint })` |
 | `session.step(frame)` | `session.tick({ [player]: frame })` |
 | `session.model(Race)` | `session.read(race => …)` |
 | `session.send(player, Race, new Boost())`, `session.player.send` | `session.press(player, Pad.Boost)`, and `session.submit(message)` for a `Message.authority`. There is no receipt |
@@ -289,7 +290,7 @@ class Ball extends Node.Service<Ball>()("Ball", {
 }) {}
 
 export const fall = Effect.gen(function*() {
-  const session = yield* Session.run(Session.local(Node.simulation(Ball)))
+  const session = yield* Session.run(Node.simulation(Ball))
   yield* session.tick()
   return session.read(ball => ball.pose)
 }).pipe(Effect.provide(Rapier2D.layer))
@@ -309,7 +310,7 @@ The same steps apply to 3D. These names changed as well.
 | `Physics2D.Integration` | `Physics2D.Definition` |
 | `Physics.withContacts`, `Physics.withDiagnostics` | Removed. The core adds contacts and diagnostics to every solver. |
 | A solver of your own as a set of systems | A layer that provides [`Physics2D.Engine`](/guides/physics2d/#use-another-solver) |
-| `plan.capture(state)`, `plan.restore(json)`, `plan.digest(state)` | `session.checkpoint()`, and `resume` in `Session.local`. |
+| `plan.capture(state)`, `plan.restore(json)`, `plan.digest(state)` | `session.checkpoint()`, and `resume` of `Session.run` and `Session.here`. |
 | `Plugin.contract(plan, state)` | `story.checkpoint()` and `story.restore(checkpoint)` in a test. |
 | `messages` on an ECS system | `sends` |
 | `events` on an ECS system | `sends` too. The node passes them on with `Node.connect(world.heard(Finished), Node.announce)` |
@@ -322,8 +323,8 @@ The same steps apply to 3D. These names changed as well.
 | `ServerHost.start` | `Room.pace(room)` |
 | `Seats.make`, `server.claim`, `member.serve` | `Room.greet(link)`, then `room.admit(caller, { key })` |
 | `ClientHost` in a page, `arena.join(effect)` | `Session.add` with `at: Session.room(name)`, and a `Session.Transport` layer |
-| `ClientHost` without a page | `SessionHost.join(RaceGame, connection, { match, signature, player })` |
-| `prediction` and `lead` on a client host | `match.link` on a page and `session.progress()` on a session |
+| `ClientHost` without a page | [`Story.run`](/guides/multiplayer/#try-a-match-over-a-slow-link), which runs a page without a browser |
+| `prediction` and `lead` on a client host | [`match.progress`](/guides/multiplayer/#show-how-the-network-is-doing) on a page |
 | `join` of `Session.Transport`, with `connection`, `member` and `signature` | `connect`, which gives the link and nothing else. The library writes the first messages |
 | `scene` in what `Session.Transport` passes to `join` | `game` of the caller that `Room.greet` reads |
 | A message of your own that says who joins | `pass` of `Session.room`, which the server reads as `caller.pass` |
@@ -331,6 +332,12 @@ The same steps apply to 3D. These names changed as well.
 | `signature` | `version` of `Node.simulation` |
 | `Player.RosterChanged`, `Roster` | `Player.joined`, `Player.left` and `Player.all` |
 | `(yield* Node.players).indexOf(player)` for a lane or a side | `slot` of `Player.Me` or [`Player.all`](/guides/multiplayer/#know-who-is-in-the-match), which stays when somebody else leaves |
+| `SessionHost.host(Session.online(Race, { room, seats }), { match, signature, … })` | `Room.open(Race, { name, fill, … })` |
+| `host.admit()`, then `seat.serve(link)`, and `host.link` | `Room.greet(link)`, then `room.admit(caller, { key, players })` |
+| `host.advance(frames)`, with players that the host plays itself | `room.advance`, and [a bot of the game](/guides/multiplayer/#play-for-whoever-is-missing) |
+| `when` of `host.admit` | `room.read`, and `caller.refuse("closed")` |
+| `inputBudget` and `sendCapacity` of a host | Removed. A room has [limits](/guides/server/#bound-network-work) that no honest page reaches |
+| `maxPrediction` of a page | `maxPrediction` of `Room.open`. The page learns it from the room |
 | A `Node.group` that spawns on `Node.joined` and frees on `Node.left` | [`Player.each`](/guides/nodes/#give-each-player-a-branch) |
 | A `player` prop that goes from node to node | `yield* Player.Me` |
 | `Node.input(Pad, player)`, `Node.pressed(Pad.Fire, player)` and `Node.capture([Pad], player)` in a game | `Input.read(Pad)`, `Input.pressed(Pad.Fire)` and `Input.capture([Pad])` in the branch of the player |
@@ -341,10 +348,9 @@ The same steps apply to 3D. These names changed as well.
 | `Node.capture("all")` on a page | `Seat.anyone.capture("all")` |
 | `Input.Bindings`, with a seat in every call | `Input.bindings` in the branch of a seat, or `Seat.of(seat).bindings` |
 | `actions` of `Browser.run`, `Browser.attach` and `Story.run` | `input`, which also takes games. What the page listens to and `input` lacks does not compile |
-| `authority` on a host, a client or a session | Removed. What the authority says belongs to no player |
-| `messages` in a frame | Removed. `session.submit(message)` on the authority, or `line.tell(tick, notes)` on a timeline |
+| `authority` on a host or a session | Removed. What the authority says belongs to no player |
+| `messages` in a frame | Removed. `room.tell(message)` in a room, and `session.submit(message)` in `Session.run` |
 | `roster` and `authority` of a recording | `players`, a list of `{ at, players: [{ id, here }] }`, and `told` of a tick |
-| `line.enroll(tick, ["0"])` | `line.enroll(tick, [{ id: "0", here: true }])` |
 | `messages` on `Replica.define` | `input`, with the choices a view may make |
 | `Session.add("Match", Session.local(Race, { seed, fill, resume, props }))` | `Session.add("Match", Race, { at: Session.here({ seed, fill, resume }), props })` |
 | `Session.add("Match", Session.online(Race, { room, props }))` | `Session.add("Match", Race, { at: Session.room(room), props })` |
@@ -353,17 +359,16 @@ The same steps apply to 3D. These names changed as well.
 | `model` of a replicated match | `view` in the branch of a seat, or `views` for a node that draws the whole screen |
 | `match.seats` | `match.mine`, with the `id` and the `slot` of each player |
 | `match.players` as a list of ids | A list of `{ id, slot, here }` |
+| `input: Effect.map(yaw.get, yaw => Input.map(Pad, …))` in the options of `Session.add` | `yield* Input.map(Pad, …)` in the branch of a seat. Its function returns an Effect, so it can read the yaw itself |
 | `status: "rejected"` of `match.link` | `"refused"`, with a `reason` that is one of a few words and a `detail` in a sentence |
 | `status: "lost"` for a peer of another version | `"refused"`, with the reason `"version"` or `"game"` |
 | `player` of a `Replica.View` as an id | `{ id, slot }` |
-| `client.advance(frame)` for one player | The same. A client with several players takes one frame for each seat, in a list |
-| `wire.input(match, player, tick, frame)` | `wire.input(match, tick, { [player]: frame })` |
 | `Session.run(Session.local(Race, { seats: 2 }), { policies, record })` | `Session.run(Race, { people: 2, policies, record })` |
 | `WorkerHost` | A room in the worker. See [worker simulation](/guides/worker/). |
 
 The imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and `arcadekit/ui` are gone.
 
-`SessionHost.join` leaves the clock to you. `advance` keeps the peer ahead of the room by the lead it measures, and a page does this for its own matches. The name of the match is the name of the room, so a random id per process no longer works.
+`SessionHost` is gone, and so is every other way to run a match that several machines share. A room is on one side and a page is on the other. For a test, [hold both in one program](/guides/multiplayer/#try-a-match-over-a-slow-link).
 
 ## What has no replacement
 

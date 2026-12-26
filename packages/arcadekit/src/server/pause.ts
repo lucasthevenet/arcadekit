@@ -51,10 +51,10 @@ const same = (a: readonly number[] | undefined, b: readonly number[] | undefined
   a === b || a?.length === b?.length && a!.every((seat, i) => seat === b![i])
 
 /** What one machine wants, what the host said last, and when to ask it. */
-export function wishes(rate: number, given: Mine) {
-  let mine = given
+export function wishes(rate: number) {
+  let mine: Mine = []
   let frozen = false
-  /** The seats that shall play. A machine that never says so keeps the players it was given. */
+  /** The seats that shall play. A machine that never says so keeps those it greeted the room with. */
   let seats: readonly number[] | undefined
   let asked: { readonly frozen: boolean; readonly seats: readonly number[] | undefined } = { frozen: false, seats: undefined }
   let order = 0, heard = 0, quiet = 0

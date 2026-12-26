@@ -35,7 +35,7 @@ class RouteView extends Node.Service<RouteView>()("RouteView", {
  */
 class Dispatcher extends Node.Service<Dispatcher>()("Dispatcher", {
   make: Effect.fnUntraced(function*({ maps }: { readonly maps: ReturnType<typeof catalog> }) {
-    const match = yield* Session.add("Route", Session.local(AlpineGame))
+    const match = yield* Session.add("Route", AlpineGame)
     /** In percent. The slider starts there too. */
     const zoom = yield* Node.state(100)
     yield* RouteView.add("View", { match, zoom: zoom.get })

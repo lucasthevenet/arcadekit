@@ -5,6 +5,7 @@ import { Input, Message, Node, Player, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
 import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, shared } from "./hosting.ts"
 
 /** The result of a policy, which only the session authority may submit. Every peer replays it from the recording. */
 class Verdict extends Message.authority("Verdict", { ok: Schema.Boolean }) {}
@@ -23,7 +24,7 @@ const two = Player.Id.make("two")
 
 describe("Message.authority", () => {
   const open = (role: "authority" | "client") => Effect.gen(function*() {
-    const game = yield* Session.run(Session.online(Court, { room: "court", seats: 2 }), { role })
+    const game = yield* shared(many(Court, { room: "court", seats: 2 }), { role })
     game.line.enroll(1, present([one, two]))
     return game
   })
@@ -69,7 +70,7 @@ describe("Message.authority", () => {
       })
     }) {}
     const Game = Node.simulation(Bank, { accepts: [Paid] })
-    const game = yield* Session.run(Session.local(Game), { record: true, checkpointInterval: 1 })
+    const game = yield* Session.run(Game, { record: true, checkpointInterval: 1 })
     const paid = { coins: 3n, limit: Infinity, lap: 2 }
     game.submit(new Paid(paid))
     yield* game.tick()
@@ -87,7 +88,7 @@ describe("Message.authority", () => {
         return { heard: heard.get }
       })
     }) {}
-    const game = yield* Session.run(Session.local(Node.simulation(Ear, { accepts: [Told] })))
+    const game = yield* Session.run(Node.simulation(Ear, { accepts: [Told] }))
     expect(() => game.submit(new Told({ what: 3n }))).toThrow(/same form in JSON/)
     game.submit(new Told({ what: "3" }))
     yield* game.tick()

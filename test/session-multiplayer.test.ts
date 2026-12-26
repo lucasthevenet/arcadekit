@@ -6,19 +6,19 @@
  */
 import { Effect } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Session } from "arcadekit"
-import { SessionHost } from "arcadekit/server"
+import { Input } from "arcadekit"
 import { TestNetwork } from "arcadekit/testing"
 import { RaceGame, Sail } from "./fixtures/harbor/index.ts"
 import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, sessionProtocol, shared } from "./hosting.ts"
 
 const match = "harbor-1"
 const members = ["0", "1"]
-const wire = SessionHost.sessionProtocol({ game: "Race", signature: "harbor/1" })
+const wire = sessionProtocol({ game: "Race" })
 
-const race = Session.online(RaceGame, { room: match, seats: 2, props: { laps: 1 } })
-const authority = Session.run(race, { role: "authority", checkpointInterval: 10 })
-const client = Session.run(race, { role: "client" })
+const race = many(RaceGame, { room: match, seats: 2, props: { laps: 1 } })
+const authority = shared(race, { role: "authority", checkpointInterval: 10 })
+const client = shared(race)
 type Peer = Effect.Success<typeof client>
 
 /** Steer a boat at its next buoy, with a wobble, so that each peer's input really changes every tick. */
@@ -98,9 +98,7 @@ describe("a session over the wire", () => {
 
   it("catches a peer that confirmed a different tick", () =>
     Effect.runSync(Effect.gen(function*() {
-      const host = yield* Session.run(Session.online(RaceGame, { room: match, seats: 1, props: { laps: 1 } }), {
-        role: "authority", checkpointInterval: 1
-      })
+      const host = yield* shared(many(RaceGame, { room: match, seats: 1, props: { laps: 1 } }), { role: "authority", checkpointInterval: 1 })
       host.line.enroll(1, present(["0"]))
       yield* host.tick({ "0": Input.neutral })
       const digest = host.line.fingerprint(1)!
@@ -117,10 +115,10 @@ describe("a session over the wire", () => {
 
   it("rejects a packet of the old protocol and of another match", () => {
     const packet = wire.input(match, 1, { "0": Input.neutral })
-    expect(JSON.parse(packet).version).toBe(13)
-    expect(() => wire.receiveInput("other", packet)).toThrow(/Wrong protocol or match/)
-    const old = JSON.stringify({ ...JSON.parse(packet), version: 12 })
-    expect(() => wire.receiveInput(match, old)).toThrow()
+    expect(JSON.parse(packet).version).toBe(14)
+    expect(() => wire.receiveInput("other", packet)).toThrow(/for another match/)
+    const old = JSON.stringify({ ...JSON.parse(packet), version: 13 })
+    expect(() => wire.receiveInput(match, old)).toThrow(/version/)
   })
 
   it("carries what the authority says in the commit of its tick, and nothing where it is silent", () => {
@@ -131,24 +129,24 @@ describe("a session over the wire", () => {
   })
 
   it("has room for what the authority says beside the largest frame of every member", () => {
-    const small = SessionHost.sessionProtocol({ game: "Race", signature: "harbor/1", maxPlayers: 1 })
+    const small = sessionProtocol({ game: "Race", maxPlayers: 1 })
     const frames = { "0": { ...Input.neutral, actions: { Pick: ["x".repeat(139_000)] } } }
     const told = [{ tag: "Fined", body: "x".repeat(60_000) }]
     expect(small.receiveCommit(match, small.commit(match, 1, { frames, told }))).toEqual({ tick: 1, frames, told })
   })
 
   it("refuses a commit that names somebody twice, or more players than fit", () => {
-    const small = SessionHost.sessionProtocol({ game: "Race", signature: "harbor/1", maxPlayers: 1 })
+    const small = sessionProtocol({ game: "Race", maxPlayers: 1 })
     for (const ids of [["0", "0"], ["0", "1"]]) {
       expect(() => small.receiveCommit(match, small.commit(match, 1, { frames: {}, players: present(ids) }))).toThrow()
     }
   })
 
   it("refuses to start a game of another version, and says which", () => {
-    const [old, now] = [1, 2].map(rules => SessionHost.sessionProtocol({ game: "Race", rules })) as [typeof wire, typeof wire]
+    const [old, now] = [1, 2].map(rules => sessionProtocol({ game: "Race", rules })) as [typeof wire, typeof wire]
     const packet = old.start(match, { seed: 1, props: {}, checkpoint: "{}", mine: [] })
-    expect(old.receiveStart(match, packet, null)).toMatchObject({ rules: 1 })
-    expect(() => now.receiveStart(match, packet, null)).toThrow("Expected version 2 of Race, not 1")
+    expect(old.receiveStart(match, packet)).toMatchObject({ rules: 1 })
+    expect(() => now.receiveStart(match, packet)).toThrow("Expected version 2 of Race, not 1")
   })
 
   it.effect("hands a joining peer the checkpoint and the seed", () => Effect.gen(function*() {
@@ -156,13 +154,12 @@ describe("a session over the wire", () => {
     const payload = {
       seed: host.confirmed.seed, props: { laps: 1 }, checkpoint: host.checkpoint(), mine: [{ seat: 0, player: "1" }]
     }
-    const read = wire.receiveStart(match, wire.start(match, payload), "1")
+    const read = wire.receiveStart(match, wire.start(match, payload))
     expect(read).toMatchObject({ ...payload, game: "Race" })
-    expect(() => wire.receiveStart("another", wire.start(match, payload), "1")).toThrow(/match/)
-    expect(() => wire.receiveStart(match, wire.start(match, payload), "0")).toThrow(/Incompatible match or player/)
-    // Two prediction windows are the one setting a host and a client can disagree on by accident, so it is named.
-    const narrow = SessionHost.sessionProtocol({ game: "Race", signature: "harbor/1", maxPrediction: 4 })
-    expect(() => narrow.receiveStart(match, wire.start(match, payload), "1")).toThrow(/Expected maxPrediction 4, not/)
+    expect(() => wire.receiveStart("another", wire.start(match, payload))).toThrow(/match/)
+    // The client predicts as far as the host lets it, so the host says how far that is.
+    const narrow = sessionProtocol({ game: "Race", maxPrediction: 4 })
+    expect(wire.receiveStart(match, narrow.start(match, payload))).toMatchObject({ maxPrediction: 4 })
   }))
 })
 

@@ -12,7 +12,7 @@ const half = (seat: number) => ({ x: seat / 2, y: 0, width: 0.5, height: 1 })
 
 /**
  * The controls, declared beside the game they steer. Two players share this machine, so seat 1 takes the other
- * half of the keyboard, of the screen and the second gamepad. Anything here can be rebound through `Input.Bindings`.
+ * half of the keyboard, of the screen and the second gamepad. Anything here can be rebound through the `bindings` of a seat.
  */
 export const Pilot = Input.actions("Rush", {
   Move: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX", { deadZone: 0.15 })], {

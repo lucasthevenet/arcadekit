@@ -163,7 +163,7 @@ For two players on one machine pass `seats: 2` to the page and give an action ot
 
 For computer opponents open the match `at: Session.here({ fill: 4 })`, and play for whoever is not there with `Input.drive` in a node of their branch. See [Let a bot play](https://arcadekit.dev/guides/input/#let-a-bot-play).
 
-When the camera can turn, `Input.map` turns the stick before the rules, a recording or another machine gets it. Give the result to `Session.add` as `input`. See [Turn a stick by the camera](https://arcadekit.dev/guides/input/#turn-a-stick-by-the-camera).
+When the camera can turn, `Input.map` in the branch of a seat turns the stick before the rules, a recording or another machine gets it. See [Turn a stick by the camera](https://arcadekit.dev/guides/input/#turn-a-stick-by-the-camera).
 
 ## Save and resume
 

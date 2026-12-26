@@ -3,9 +3,9 @@ import { Effect, Layer, Option } from "effect"
 import { assert, describe, it } from "@effect/vitest"
 import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import { SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
+import { many, openHost } from "./hosting.ts"
 
 const Pad = Input.actions("Pad", {
   Steer: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }), Boost: Input.button([Input.key("Space")]),
@@ -59,6 +59,9 @@ class Badge extends Node.Service<Badge>()("Badge", {
     yield* say(Effect.succeed(`${from}: ${seat} plays ${id} in ${slot}`))
   })
 }) {}
+
+/** The first seats of the machine, this many. */
+const first = (count: number) => Array.from({ length: count }, (_, i) => Seat.Id.make(i))
 
 describe("a branch for each seat", () => {
   class Panel extends Node.Service<Panel>()("Panel", {
@@ -139,7 +142,7 @@ describe("a branch for each seat that plays", () => {
   class Couch extends Node.Service<Couch>()("Couch", {
     make: Effect.gen(function*() {
       const playing = yield* Node.state(2)
-      const match = yield* Session.add("Race", Session.local(Race, { seats: 2 }), { seats: playing.get })
+      const match = yield* Session.add("Race", Race, { playing: Effect.map(playing.get, first) })
       yield* Seat.follow(Car, Hud, { in: match })
       yield* Seat.each("Badges", Badge, { in: match, props: seat => ({ from: seat * 10 }) })
       return { mine: match.mine, playing }
@@ -195,7 +198,7 @@ describe("a branch for each seat that plays", () => {
     class Room extends Node.Service<Room>()("Room", {
       make: Effect.gen(function*() {
         const playing = yield* Node.state(2)
-        const match = yield* Session.add("Race", Session.local(Race, { seats: 3 }), { seats: playing.get })
+        const match = yield* Session.add("Race", Race, { playing: Effect.map(playing.get, first) })
         yield* Seat.each("Once", Once, { in: match })
         return { playing }
       })
@@ -222,7 +225,7 @@ describe("a branch for each seat that plays", () => {
       })
     }) {}
     class Solo extends Node.Service<Solo>()("Solo", {
-      make: Effect.flatMap(Session.add("Ship", Session.local(Node.simulation(Ship, { input: [Pad], players: 1 }))), match =>
+      make: Effect.flatMap(Session.add("Ship", Node.simulation(Ship, { input: [Pad], players: 1 })), match =>
         Seat.follow(Ship, Gauge, { in: match }))
     }) {}
     const story = yield* Story.run(page(Solo), { input: [Pad] })
@@ -233,21 +236,21 @@ describe("a branch for each seat that plays", () => {
   it.live("waits for the room, and plays whom the room says", Effect.fnUntraced(function*() {
     class Remote extends Node.Service<Remote>()("Remote", {
       make: Effect.gen(function*() {
-        const match = yield* Session.add("Race", Session.online(Race, { room: "race", seats: 2 }))
+        const match = yield* Session.add("Race", Race, { at: Session.room("race") })
         yield* Seat.follow(Car, Hud, { in: match })
         yield* Seat.each("Badges", Badge, { in: match, props: seat => ({ from: seat }) })
         return { link: match.link, mine: match.mine }
       })
     }) {}
     const rooms = Layer.succeed(Session.Transport)(Session.Transport.of({
-      join: () => Effect.gen(function*() {
+      connect: () => Effect.gen(function*() {
         yield* Effect.sleep("5 millis")
         const [here, there] = yield* Transport.pair()
-        const host = yield* SessionHost.host(Session.online(Race, { room: "race", seats: 2 }), { match: "race", signature: "seats/1" })
+        const host = yield* openHost(many(Race, { room: "race", seats: 2 }))
         // The room gives this machine the second member, whatever the page calls its seat.
-        yield* host.serve("1", there)
+        yield* host.meet("1", there)
         yield* Effect.forkScoped(Effect.forever(Effect.andThen(Effect.orDie(host.advance()), Effect.sleep("1 millis"))))
-        return { connection: here, member: "1", signature: "seats/1" }
+        return here
       })
     }))
     yield* Effect.gen(function*() {
@@ -304,7 +307,7 @@ describe("branches that a page opens itself", () => {
     make: Effect.gen(function*() {
       const menus = yield* Seat.group("Menus", Menu)
       yield* Node.connect(Seat.anyone.pressed(Ui.Menu), ({ by }) => menus.spawn(by))
-      const match = yield* Session.add("Race", Session.local(Race, { seats: 2 }))
+      const match = yield* Session.add("Race", Race)
       yield* Seat.follow(Car, Hud, { in: match })
       return { open: Effect.map(menus.all, all => all.map(({ id }) => id)), close: menus.free(({ id }) => id === one), wrong: menus.spawn(two) }
     })

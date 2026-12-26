@@ -142,7 +142,7 @@ it.effect("a throwing kernel leaves no partial updates and the session keeps its
   const saved = story.checkpoint()
   assert.throws(() => story.tick(), /simulated failure/)
   assert.equal(story.checkpoint(), saved)
-  const session = yield* Session.run(Session.local(game, { seats: 2 }))
+  const session = yield* Session.run(game, { people: 2 })
   const start = session.checkpoint()
   const error = yield* Effect.flip(session.tick())
   assert.ok(error instanceof Session.TickFailed)

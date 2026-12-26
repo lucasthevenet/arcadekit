@@ -4,11 +4,11 @@
  */
 import { Effect, Exit, Scope } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Node, Player, Session, Tick } from "arcadekit"
+import { Node, Player, Session, Tick } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { SessionHost } from "arcadekit/server"
 import { Property, Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
+import { type Client, joinHost, many, openHost } from "./hosting.ts"
 
 /** One runner for each player, in the lane that their slot names. */
 class Runner extends Node.Service<Runner>()("Runner", {
@@ -17,10 +17,10 @@ class Runner extends Node.Service<Runner>()("Runner", {
 class Track extends Node.Service<Track>()("Track", {
   make: Effect.fnUntraced(function*() {
     const runners = yield* Node.group("Runners", Runner)
-    yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
+    yield* Node.connect(Player.joined, Effect.fnUntraced(function*({ id: player }) {
       yield* runners.spawn({ player, lane: (yield* Player.all).find(({ id }) => id === player)!.slot })
     }))
-    yield* Node.connect(Node.left, player => runners.free(runner => runner.player === player))
+    yield* Node.connect(Player.left, ({ id: player }) => runners.free(runner => runner.player === player))
     /** How often somebody's link went down, which only shows in `here`. */
     const drops = yield* Node.state(0), away = yield* Node.state<readonly string[]>([])
     yield* Node.process(Effect.gen(function*() {
@@ -33,28 +33,34 @@ class Track extends Node.Service<Track>()("Track", {
   })
 }) {}
 const TrackGame = Node.simulation(Track)
-const room = { match: "track", maxPlayers: 3 }
 const open = (seats: number, options: { readonly record?: boolean } = {}) =>
-  SessionHost.host(Session.online(TrackGame, { room: "track", seats }), { ...room, ...options })
+  openHost(many(TrackGame, { room: "track", seats }), { maxPlayers: 3, ...options })
 type Host = Effect.Success<ReturnType<typeof open>>
 const lanes = ({ session }: Pick<Host, "session">) => session.read(track => track.lanes)
 const people = ({ session }: Pick<Host, "session">) =>
   session.read(track => track.players).map(({ id, slot, here }) => `${id}:${slot}${here ? "" : " away"}`)
 
-/** Take a seat in a scope of its own, so that the test decides when it is given up. */
-const sit = (host: Host, player?: string) => Effect.gen(function*() {
-  const scope = yield* Scope.fork(yield* Effect.scope)
-  const seat = yield* Effect.provideService(host.admit(player === undefined ? {} : { player }), Scope.Scope, scope)
-  return { ...seat, leave: Scope.close(scope, Exit.void) }
+interface Sitting {
+  readonly player: string
+  /** Attach a newer link for this player. */
+  readonly serve: (link: Transport.Connection) => Effect.Effect<void, never, Scope.Scope>
+  readonly leave: Effect.Effect<void>
+}
+let guests = 0
+/** Somebody takes a place, over a link that says nothing. */
+const sit = (host: Host, key = `guest ${guests++}`) => Effect.gen(function*() {
+  const [, there] = yield* Transport.pair({ capacity: 256 })
+  yield* host.serve(key, there)
+  return { player: host.peers.at(-1)!.player!, serve: link => host.serve(key, link), leave: host.leave(key) } satisfies Sitting
 })
-/** Join over a link of its own, which closes without the seat. */
-const link = (seat: SessionHost.Seat) => Effect.gen(function*() {
+/** Join over a link of its own, which closes without the player leaving. */
+const link = (seat: Sitting) => Effect.gen(function*() {
   const scope = yield* Scope.fork(yield* Effect.scope), [here, there] = yield* Transport.pair()
   yield* Effect.provideService(seat.serve(there), Scope.Scope, scope)
-  const client = yield* SessionHost.join(TrackGame, here, { ...room, player: seat.player })
+  const client = yield* joinHost(TrackGame, here, { match: "track" })
   return { client, cut: Scope.close(scope, Exit.void) }
 })
-const settle = (host: Host, client: SessionHost.Client) => Effect.gen(function*() {
+const settle = (host: Host, client: Client) => Effect.gen(function*() {
   for (let i = 0; i < 50 && client.session.confirmed.tick < host.session.confirmed.tick; i++) {
     yield* Effect.yieldNow
     yield* client.settle
@@ -104,7 +110,7 @@ describe("a slot", () => {
   }))
 
   it.effect("is kept by a session on this machine too", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(TrackGame, { seats: 3 }))
+    const game = yield* Session.run(TrackGame, { people: 3 })
     yield* game.tick()
     expect(lanes({ session: game })).toEqual(["0:0", "1:1", "2:2"])
     game.seat(1)
@@ -114,10 +120,10 @@ describe("a slot", () => {
 })
 
 describe("an id", () => {
-  it.effect("is never one that a player had before, and keeps clear of the names a caller chose", () =>
+  it.effect("is never one that a player had before", () =>
     Effect.gen(function*() {
       const host = yield* open(1), given: string[] = []
-      const own = yield* sit(host)
+      const own = yield* sit(host, "0")
       for (let i = 0; i < 3; i++) {
         const seat = yield* sit(host)
         given.push(seat.player)
@@ -125,9 +131,7 @@ describe("an id", () => {
         yield* seat.leave
         yield* host.advance()
       }
-      const named = yield* sit(host, "7")
-      given.push(named.player, (yield* sit(host)).player)
-      expect(given).toEqual(["1", "2", "3", "7", "8"])
+      expect(given).toEqual(["1", "2", "3"])
       expect(own.player).toBe("0")
     }))
 })
@@ -163,18 +167,12 @@ describe("whether a player is here", () => {
       expect((yield* Replay.run(TrackGame, tape)).checkpoint).toBe(host.session.checkpoint())
     }))
 
-  it.effect("is true for a member that the host itself gives a frame", () => Effect.gen(function*() {
-    const host = yield* open(2)
-    yield* host.advance({ "0": Input.neutral })
-    expect(people(host)).toEqual(["0:0", "1:1 away"])
-  }))
-
   it.effect("costs nothing on the wire while nobody comes, goes or drops", () => Effect.gen(function*() {
     const host = yield* open(0), seat = yield* sit(host), [here, there] = yield* Transport.pair()
     yield* seat.serve(there)
-    yield* Effect.repeat(host.advance({ "0": Input.neutral }), { times: 4 })
+    yield* Effect.repeat(host.advance(), { times: 4 })
     yield* sit(host)
-    yield* Effect.repeat(host.advance({ "0": Input.neutral }), { times: 2 })
+    yield* Effect.repeat(host.advance(), { times: 2 })
     yield* here.receive
     const told: (readonly string[] | undefined)[] = []
     for (let i = 0; i < 8; i++) told.push(host.wire.receiveCommit("track", yield* here.receive).players?.map(({ id }) => id))
@@ -197,15 +195,16 @@ describe("whether a player is here", () => {
 
 describe("what a game says of itself", () => {
   const Small = Node.simulation(Track, { players: 2, rate: 30, version: 3 })
-  const small = (seats: number) => Session.online(Small, { room: "small", seats })
+  const small = (seats: number) => many(Small, { room: "small", seats })
 
   it.effect("limits the players of every session and is how many a room takes", () => Effect.gen(function*() {
-    expect(() => Session.local(Small, { seats: 3 })).toThrow(RangeError)
-    expect(() => small(3)).toThrow(RangeError)
-    const host = yield* SessionHost.host(small(0), { match: "small" })
-    yield* host.admit()
-    yield* host.admit()
-    expect(yield* Effect.flip(host.admit())).toMatchObject({ reason: "full" })
+    expect(yield* Effect.exit(Session.run(Small, { people: 3 }))).toEqual(Exit.die(expect.any(RangeError)))
+    const host = yield* openHost(small(0))
+    for (let i = 0; i < 3; i++) {
+      const [, there] = yield* Transport.pair()
+      yield* host.serve(String(i), there)
+    }
+    expect(host.peers.map(({ player }) => player)).toEqual(["0", "1", null])
   }))
 
   it.effect("is told to a test, which then opens a game for one with one player", () => Effect.gen(function*() {
@@ -215,20 +214,20 @@ describe("what a game says of itself", () => {
   }))
 
   it.effect("sets the length of its tick, and refuses a clock that disagrees", () => Effect.gen(function*() {
-    const host = yield* SessionHost.host(small(1), { match: "small" })
+    const host = yield* openHost(small(1))
     expect(host.rate).toBe(30)
-    const game = yield* Session.run(Session.local(Small, { seats: 1 }))
+    const game = yield* Session.run(Small)
     expect(JSON.parse(game.checkpoint())).toMatchObject({ tree: { dt: 1 / 30 } })
-    const wrong = Effect.exit(Effect.suspend(() => Session.run(Session.local(Small, { seats: 1 }), { dt: Tick.fixed(60).dt })))
+    const wrong = Effect.exit(Effect.suspend(() => Session.run(Small, { dt: Tick.fixed(60).dt })))
     expect(Exit.isFailure(yield* wrong)).toBe(true)
   }))
 
-  it.effect("turns away a peer whose game has other rules, with no signature given", () => Effect.gen(function*() {
+  it.effect("turns away a peer whose game has other rules", () => Effect.gen(function*() {
     const Older = Node.simulation(Track, { players: 2, rate: 30, version: 2 })
-    const host = yield* SessionHost.host(small(1), { match: "small" })
+    const host = yield* openHost(small(1))
     const [here, there] = yield* Transport.pair()
     yield* host.serve("0", there)
-    const joining = SessionHost.join(Older, here, { match: "small", player: "0" })
+    const joining = joinHost(Older, here, { match: "small" })
     expect(String(yield* Effect.exit(joining))).toContain("Expected version 2 of Track, not 3")
   }))
 })

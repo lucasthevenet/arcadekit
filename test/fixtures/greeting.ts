@@ -1,6 +1,6 @@
-import { SessionHost } from "arcadekit/server"
+import { sessionProtocol } from "../hosting.ts"
 
-const { version } = SessionHost.sessionProtocol({ game: "any" })
+const { version } = sessionProtocol({ game: "any" })
 
 /** What a machine may say of itself in place of the truth. */
 export type Said = { readonly [K in "room" | "game" | "view" | "rules" | "props" | "pass" | "seats" | "version"]?: unknown }

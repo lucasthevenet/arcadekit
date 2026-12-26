@@ -23,7 +23,7 @@ import type { Recording } from "../replay/recording.js"
 import type { Projector } from "../replication/session.js"
 import type * as Tick from "../Tick.js"
 import * as Transport from "../transport/Transport.js"
-import { authority, type Host, type Household, paced, part, type Saved } from "./authority.js"
+import { authority, type Host, paced, part, type Saved } from "./authority.js"
 
 /** A machine that has said what it wants, and has been promised nothing yet. */
 export interface Caller {
@@ -197,7 +197,7 @@ function saved(text: string) {
 }
 
 /** The places that are given away before anybody comes, as if their players had been there and lost their links. */
-function reserved(places: readonly (string | null)[]): Saved {
+function reserved(places: readonly (string | null)[], fill: number): Saved {
   const keys = new Map<string, { readonly seat: number; readonly player: string }[]>()
   for (const [slot, key] of places.entries()) {
     if (key === null) continue
@@ -205,7 +205,7 @@ function reserved(places: readonly (string | null)[]): Saved {
     const players = keys.get(key) ?? []
     keys.set(key, [...players, { seat: players.length, player: String(slot) }])
   }
-  return { next: places.length, keys: Array.from(keys, ([key, players]) => ({ key, players })) }
+  return { next: Math.max(places.length, fill), keys: Array.from(keys, ([key, players]) => ({ key, players })) }
 }
 
 /**
@@ -252,30 +252,30 @@ export function open<S extends Shape, GR, E = never, R = never>(
     if (fill > players) throw new RangeError(`${game.name} is for ${players} players, not ${fill}`)
     if (reserve.length > players) throw new RangeError(`${game.name} is for ${players} players, not ${reserve.length}`)
     const before = resume === undefined ? undefined : saved(resume)
-    const { host, house } = yield* authority<E, R, S, GR>(
+    const host = yield* authority<E, R, S, GR>(
       declare(game as Game<S, GR>, "online", {
         room: name, props, seats: 0, ...(seed !== undefined && { seed }),
         ...(before ? { fill, resume: before.checkpoint } : { fill: Math.max(fill, reserve.length) })
       }),
       {
-        match: name, maxPlayers: players, ...(maxPrediction !== undefined && { maxPrediction }),
+        match: name, places: players, fill, grace: Math.ceil(grace * rate), saved: before ?? reserved(reserve, fill),
+        ...(maxPrediction !== undefined && { maxPrediction }),
         ...(confirmationDelay !== undefined && { confirmationDelay }), ...(pause && { pause }), ...(policies && { policies }),
         ...(record !== undefined && { record }), ...(shows && { replication: shows })
-      },
-      { fill, grace: Math.ceil(grace * rate), saved: before ?? reserved(reserve) }
+      }
     )
-    yield* Effect.addFinalizer(() => house.close)
-    return roomOf<E, R, S>(name, host, house, shows?.view ?? { name: game.name, version }, shows !== undefined)
+    yield* Effect.addFinalizer(() => host.close)
+    return roomOf<E, R, S>(name, host, shows?.view ?? { name: game.name, version }, shows !== undefined)
   }).pipe(Effect.catchDefect(cause => cause instanceof InvalidCheckpoint ? Effect.fail(cause) : Effect.die(cause)))
 }
 
 function roomOf<E, R, S extends Shape>(
-  name: string, host: Host<E, R, S>, house: Household, plays: { readonly name: string; readonly version: number }, view: boolean
+  name: string, host: Host<E, R, S>, plays: { readonly name: string; readonly version: number }, view: boolean
 ): Room<E, R, S> {
   const { session, rate } = host
   /** Why a caller cannot be in this match, whoever it is. */
   const unfit = (greeting: Greeting): Refused | undefined => {
-    if (house.closed()) return new Refused({ reason: "closed", detail: "The match is over" })
+    if (host.closed()) return new Refused({ reason: "closed", detail: "The match is over" })
     if (greeting.room !== name) return new Refused({ reason: "closed", detail: `This is the room ${name}, not ${greeting.room}` })
     if (greeting.game !== plays.name || greeting.view !== view) {
       const [mine, theirs] = [[view, plays.name], [greeting.view, greeting.game]].map(([view, name]) => view ? `the view ${name}` : name)
@@ -288,7 +288,7 @@ function roomOf<E, R, S extends Shape>(
     name,
     rate,
     members: Effect.sync(() => {
-      const owners = house.owners()
+      const owners = host.owners()
       return Object.freeze(session.state.players.map(({ id, slot }) => {
         const { key = null, here = false } = owners.get(id) ?? {}
         return Object.freeze({ id: id as Info["id"], slot, here, key })
@@ -299,13 +299,13 @@ function roomOf<E, R, S extends Shape>(
       if (key === "") throw new TypeError("Expected a key that names somebody")
       if (!Number.isSafeInteger(players) || players < 0) throw new RangeError("Expected a whole number of players")
       const { connection, greeting } = caller["~arcadekit/Caller"], why = unfit(greeting)
-      return why === undefined ? house.enter(connection, { key, players, wait, playing: greeting.seats })
+      return why === undefined ? host.enter(connection, { key, players, wait, playing: greeting.seats })
         : Effect.andThen(part(connection, why), Effect.fail(why))
     }),
-    drop: key => house.expel(key, new Refused({ reason: "denied", detail: "The room has let this machine go" })),
+    drop: key => host.expel(key, new Refused({ reason: "denied", detail: "The room has let this machine go" })),
     tell: message => Effect.sync(() => session.submit(message)),
-    advance: Effect.suspend(() => host.advance()) as Effect.Effect<void, TickFailed | E, R>,
-    save: Effect.sync(() => JSON.stringify({ format: roomFormat, checkpoint: session.checkpoint(), ...house.saved() })),
+    advance: host.advance as Effect.Effect<void, TickFailed | E, R>,
+    save: Effect.sync(() => JSON.stringify({ format: roomFormat, checkpoint: session.checkpoint(), ...host.saved() })),
     recording: Effect.sync(() => Option.fromUndefinedOr(session.recording()))
   })
 }

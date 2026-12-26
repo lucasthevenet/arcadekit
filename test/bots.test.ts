@@ -1,9 +1,8 @@
 /** Bots: a node that works the controls of the player whose branch it is in, and players that nobody controls. */
-import { Context, Effect, Random, Schema } from "effect"
+import { Cause, Context, Effect, Exit, Random, Schema } from "effect"
 import { assert, describe, it } from "@effect/vitest"
 import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 import { load, save } from "../packages/arcadekit/src/internal/kernel/checkpoint.js"
@@ -12,6 +11,7 @@ import { type Member, present } from "../packages/arcadekit/src/internal/kernel/
 import { program } from "../packages/arcadekit/src/internal/kernel/program.js"
 import type { Probe, State } from "../packages/arcadekit/src/internal/kernel/records.js"
 import { sessionTimeline } from "../packages/arcadekit/src/internal/kernel/timeline.js"
+import { joinHost, many, openHost } from "./hosting.ts"
 
 const Pad = Input.actions("Pad", {
   Steer: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }),
@@ -344,7 +344,7 @@ describe("players that nobody controls", () => {
   const who = (game: Run) => game.state.players.map(({ id, here }) => `${id}${here ? "" : " away"}`)
 
   it.effect("fill a match of this machine, until a seat takes one over", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(RaceGame, { fill: 3 })) as Effect.Effect<Run>
+    const game = yield* Session.run(RaceGame, { fill: 3 }) as Effect.Effect<Run>
     const go = (frames: Record<string, Input.Frame>) => Effect.scoped(game.tick(frames))
     const xs = () => game.state.game.read(all).map((car: any) => car.x)
     // A frame for somebody who has no seat says nothing.
@@ -367,14 +367,16 @@ describe("players that nobody controls", () => {
     assert.deepEqual(who(game), ["0", "1", "2", "3"])
   }))
 
-  it("are counted with the seats", () => {
+  it.effect("are counted with the people", () => Effect.gen(function*() {
     const Two = Node.simulation(Node.implement(Node.Contract<{ readonly Two: true }, void>()("Two"), { make: Effect.void }), { players: 2 })
-    assert.equal(Session.local(Two, { seats: 0, fill: 2 }).session.fill, 2)
-    assert.throws(() => Session.local(Two, { seats: 0 }), "at least one seat")
-    assert.throws(() => Session.local(Two, { fill: 3 }), "is for 2 players, not 3")
-    assert.throws(() => Session.local(Two, { fill: -1 }), "whole number")
-    assert.throws(() => Session.local(Two, { fill: 1.5 }), "whole number")
-  })
+    const refused = (options: Session.RunOptions) =>
+      Effect.map(Effect.exit(Session.run(Two, options)), exit => Exit.isFailure(exit) ? String(Cause.squash(exit.cause)) : "")
+    assert.equal((yield* Session.run(Two, { people: 0, fill: 2 })).plan.fill, 2)
+    assert.include(yield* refused({ people: 0 }), "at least one seat")
+    assert.include(yield* refused({ fill: 3 }), "is for 2 players, not 3")
+    assert.include(yield* refused({ fill: -1 }), "whole number")
+    assert.include(yield* refused({ fill: 1.5 }), "whole number")
+  }))
 
   it.effect("fill a story beside those it names", () => Effect.gen(function*() {
     const story = yield* Story.simulate(RaceGame, { roster: [player("ada"), player("2")], fill: 4 }) as Effect.Effect<any>
@@ -390,7 +392,7 @@ describe("players that nobody controls", () => {
   }))
 
   it.effect("are played again by a replay, which holds nothing of the bot", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(RaceGame, { fill: 2 }), { record: true }) as Effect.Effect<Run>
+    const game = yield* Session.run(RaceGame, { fill: 2, record: true }) as Effect.Effect<Run>
     for (let i = 0; i < 5; i++) yield* Effect.scoped(game.tick({ "0": steer(-1) }))
     const recording = game.recording()!
     assert.notInclude(JSON.stringify(recording.ticks), "\"1\":{\"actions\":{\"Pad")
@@ -402,16 +404,16 @@ describe("players that nobody controls", () => {
   it.effect("get no part of the page", () => Effect.gen(function*() {
     class Page extends Node.Service<Page>()("Page", {
       make: Effect.gen(function*() {
-        const seats = yield* Node.state(1)
-        const match = yield* Session.add("Match", Session.local(RaceGame, { fill: 3 }), { seats: seats.get })
+        const seats = yield* Node.state([Seat.first])
+        const match = yield* Session.add("Match", RaceGame, { at: Session.here({ fill: 3 }), playing: seats.get })
         const huds = yield* Seat.each("Huds", Hud, { in: match })
-        yield* Node.connect(Seat.anyone.pressed(Pad.Fire), ({ by }) => seats.set(by === 0 ? 2 : 0))
+        yield* Node.connect(Seat.anyone.pressed(Pad.Fire), ({ by }) => seats.set(by === 0 ? [Seat.first, Seat.Id.make(1)] : []))
         return { match, huds: Effect.map(huds.all, all => all.map(({ id }) => id)) }
       })
     }) {}
     const story = yield* Story.run({ kind: Page } as never, { seats: 2, input: [RaceGame] } as never) as unknown as Effect.Effect<Story.Local<any>>
     const look = () => story.read(page => Effect.all({
-      huds: page.huds, players: page.match.players, seats: page.match.seats, link: page.match.link
+      huds: page.huds, players: page.match.players, seats: page.match.mine, link: page.match.link
     } as Record<string, Effect.Effect<any>>))
     yield* story.tick(3)
     const now = Effect.map(look(), ({ huds, players, seats, link }) => [huds, players.map(({ id }: Player.Info) => id), seats.length, link.member])
@@ -423,14 +425,13 @@ describe("players that nobody controls", () => {
   }).pipe(Effect.scoped) as Effect.Effect<void>)
 
   it.effect("hold the places of a room until somebody comes, on every machine", () => Effect.gen(function*() {
-    const options = { match: "bay", dt: 1 / 60 }
-    const host = yield* SessionHost.host(Session.online(RaceGame, { room: "bay", seats: 2 }), options)
+    const host = yield* openHost(many(RaceGame, { room: "bay", seats: 2 }))
     const xs = (state: any) => state.game.read(all).map((car: any) => car.x)
     for (let i = 0; i < 20; i++) yield* host.advance()
     assert.deepEqual(host.session.confirmed.players.map(({ here }) => here), [false, false])
-    const seat = yield* host.admit(), [mine, theirs] = yield* Transport.pair()
-    yield* seat.serve(theirs)
-    const client = yield* SessionHost.join(RaceGame, mine, { ...options, player: seat.player })
+    const [mine, theirs] = yield* Transport.pair()
+    yield* host.serve("0", theirs)
+    const client = yield* joinHost(RaceGame, mine, { match: "bay" })
     const before = xs(host.session.confirmed)
     assert.isAbove(before[0], 0)
     for (let i = 0; i < 30; i++) {

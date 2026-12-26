@@ -106,7 +106,7 @@ const tiles = [
 /** One night, as a session of its own. Playing again after dawn is a new one. */
 export class Run extends Node.Service<Run>()("Run", {
   make: Effect.fnUntraced(function*({ running }: { readonly running: Effect.Effect<boolean> }) {
-    const match = yield* Session.add("Match", Session.local(StarfallGame), { frozen: Effect.map(running, on => !on) })
+    const match = yield* Session.add("Match", StarfallGame, { frozen: Effect.map(running, on => !on) })
     return { match }
   })
 }) {}

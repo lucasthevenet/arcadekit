@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { readFileSync } from "node:fs"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Input, Node, Player } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Level, Partition, Region } from "arcadekit/level"
@@ -11,6 +11,7 @@ import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
 import { AlpineGame, Controls, Freight, length, Stops } from "./fixtures/level/level.ts"
 import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, shared } from "./hosting.ts"
 
 const things = Level.define({ Gem: Schema.Struct({ points: Schema.FiniteFromString }), Start: Schema.Struct({}) })
 const markers = [
@@ -210,10 +211,7 @@ it.effect("a late announcement rolls a predicted section back and replays to the
     // The dispatcher's machine is the authority and the driver's frames reach it; the window is wider than the
     // stretch below, so the authority waits for the driver instead of confirming its own prediction.
     const dispatch = Player.Id.make("0"), driver = Player.Id.make("1")
-    const game = yield* Session.run(Session.online(AlpineGame, { room: "alpine", seats: 2 }), {
-      role: "authority", record: true, checkpointInterval: 1,
-      maxPrediction: 48, confirmationDelay: 36
-    })
+    const game = yield* shared(many(AlpineGame, { room: "alpine", seats: 2 }), { role: "authority", record: true, checkpointInterval: 1, maxPrediction: 48, confirmationDelay: 36 })
     game.line.enroll(1, present([dispatch, driver]))
     const both = { [dispatch]: Input.neutral, [driver]: Input.neutral }
     for (let tick = 1; tick <= 104; tick++) {
@@ -248,9 +246,7 @@ it.effect("a late announcement rolls a predicted section back and replays to the
 it.effect("the authority drops a peer's unreadable announcement and keeps the match running", () => Effect.gen(function*() {
   // A choice crosses the network as data, and a peer can send one that does not fit the schema it claims.
   const dispatch = Player.Id.make("0"), driver = Player.Id.make("1")
-  const game = yield* Session.run(Session.online(AlpineGame, { room: "alpine", seats: 2 }), {
-    role: "authority", checkpointInterval: 1, maxPrediction: 48, confirmationDelay: 2
-  })
+  const game = yield* shared(many(AlpineGame, { room: "alpine", seats: 2 }), { role: "authority", checkpointInterval: 1, maxPrediction: 48, confirmationDelay: 2 })
   game.line.enroll(1, present([dispatch, driver]))
   const broken = { actions: { [Freight.Ready.id]: [{ chunks: [{ id: "1" }] }] }, groups: [] }
   const both = { [dispatch]: Input.neutral, [driver]: broken }

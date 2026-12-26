@@ -20,7 +20,7 @@ const motion = matchMedia("(prefers-reduced-motion: reduce)")
 /** One visit to the garden: the session, and where the keeper of this machine is aiming. */
 class Visit extends Node.Service<Visit>()("Visit", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Skybloom", Session.local(SkybloomGame))
+    const match = yield* Session.add("Skybloom", SkybloomGame)
     const selected = yield* Node.state<Island>(0)
     const garden = match.read(sky => sky.garden)
     /** Aiming is refused while Bloom is opening the garden. */

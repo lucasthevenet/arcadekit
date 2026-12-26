@@ -1,7 +1,7 @@
 /** A page of controls that covers a corner of the window, and a player who uses it as the browser hears one. */
 import { Effect, Layer } from "effect"
 import { cdp, userEvent } from "vitest/browser"
-import { Input, Node, Player } from "arcadekit"
+import { Input, Node, Seat } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { UI } from "arcadekit/ui"
 import { present, presentUntil, services } from "./surfaces.ts"
@@ -18,15 +18,15 @@ export const without = Layer.effect(Draw2D.Renderer2D, Effect.map(Draw2D.Rendere
 )
 
 /** A page over the whole of 400 by 200 pixels, whose surface has half as many units. */
-export const opened = (make: (log: string[]) => Inside, actions: Browser.Options["actions"] = [Pad, UI.Keys], options: Browser.Options = {}, renderer: Layer.Layer<Draw2D.Renderer2D> = Canvas.layer, size: Browser.SurfaceOptions["size"] = [200, 100]) =>
+export const opened = (make: (log: string[]) => Inside, input: Browser.Options["input"] = [Pad, UI.Keys], options: Browser.Options = {}, renderer: Layer.Layer<Draw2D.Renderer2D> = Canvas.layer, size: Browser.SurfaceOptions["size"] = [200, 100]) =>
   Effect.gen(function*() {
     const log: string[] = []
     let aim = 0, zoom = 0
     class Page extends Node.Service<Page>()("Page", {
       make: () => Effect.gen(function*() {
         yield* make(log)
-        yield* Node.connect(Node.pressed(Pad.Fire), () => Effect.sync(() => void log.push("fire")))
-        yield* Node.process(Effect.map(Node.input(Pad, Player.Id.make("0")), all => {
+        yield* Node.connect(Seat.anyone.pressed(Pad.Fire), () => Effect.sync(() => void log.push("fire")))
+        yield* Node.process(Effect.map(Seat.of(Seat.first).read(Pad), all => {
           aim = all.Aim
           zoom += all.Zoom
         }))
@@ -44,7 +44,7 @@ export const opened = (make: (log: string[]) => Inside, actions: Browser.Options
       element.remove()
     })).pipe(Effect.map(({ element }) => element))
     const view = Browser.surface(Page, { size, label: "Ship" })
-    const handle = yield* Browser.attach(view, element, { actions, ...options } as never).pipe(Effect.provide(services), Effect.provide(renderer))
+    const handle = yield* Browser.attach(view, element, { input, ...options } as never).pipe(Effect.provide(services), Effect.provide(renderer))
     const frame = Effect.andThen(handle.tick, Effect.sync(() => present(handle)))
     yield* presentUntil(handle, () => element.querySelector("canvas") !== null && element.querySelector("[data-arcadekit-control]") !== null)
     yield* frame

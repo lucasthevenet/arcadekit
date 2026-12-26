@@ -28,6 +28,7 @@ import type { Frame } from "../../input/frame.js"
 import type { State, SystemClock } from "../kernel/records.js"
 import type { Hands } from "../page/hands.js"
 import { type Drive, driven } from "./bots.js"
+import type { Turn } from "./maps.js"
 import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
 
 export type Run<A = void> = Effect.Effect<A, never, any>
@@ -51,16 +52,22 @@ export class Me extends Context.Service<Me, Owner>()("arcadekit/Player/Me") {}
 export interface Sitter {
   readonly seat: number
   readonly player: Owner | undefined
+  /** The match that the player is in. */
+  readonly match?: Live | undefined
 }
 
 /** The seat that the branch of a page belongs to. */
 export class Here extends Context.Service<Here, { readonly id: number }>()("arcadekit/Seat/Me") {}
 
+/** The match and the seat that a branch of a page is about, for what changes the input that goes there. */
+export class Plays extends Context.Service<Plays, { readonly match: Live; readonly seat: number }>()("arcadekit/Seat/Plays") {}
+
 /** What a branch knows of whose it is. */
 const about = (whose: Owner | Sitter): Context.Context<never> => {
   if (!("seat" in whose)) return Context.make(Me, whose) as Context.Context<any>
   const here = Context.make(Here, Object.freeze({ id: whose.seat }))
-  return (whose.player ? Context.add(here, Me, whose.player) : here) as Context.Context<any>
+  const { seat, player, match } = whose
+  return (player && match ? Context.add(Context.add(here, Me, player), Plays, { match, seat }) : here) as Context.Context<any>
 }
 
 /** One node of a commit. Nodes that did not change are the same object in the next one. */
@@ -224,6 +231,8 @@ export class Live {
   readonly captures: Capture[] = []
   /** What it does with the controls of a player. */
   readonly drives: Drive[] = []
+  /** What it does with the axes that a match is sent. */
+  readonly turns: Turn[] = []
   /** How many signals it declared. */
   signals = 0
   /** What a page draws for this node, in the order it was declared, behind the nodes below it. */

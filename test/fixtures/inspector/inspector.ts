@@ -59,7 +59,7 @@ class Belt extends Node.Service<Belt>()("Belt", {
 
 class Sorter extends Node.Service<Sorter>()("Sorter", {
   make: Effect.fnUntraced(function*() {
-    const route = yield* Session.add("Route", Session.local(CouriersGame, { props: { distance } }))
+    const route = yield* Session.add("Route", CouriersGame, { props: { distance } })
     const sent = yield* Node.state(0), refused = yield* Node.state(0)
     const dispatch = (parcel: string, speed: number) => Seat.of(Seat.first).press(Orders.Dispatch({ parcel, speed }))
     yield* Node.connect(Seat.anyone.pressed(Pad.Local), () =>

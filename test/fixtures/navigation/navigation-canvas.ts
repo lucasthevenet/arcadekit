@@ -74,7 +74,7 @@ class ChartView extends Node.Service<ChartView>()("ChartView", {
 /** This machine's page. It holds the chart session, and the picture that follows it. */
 class Pilot extends Node.Service<Pilot>()("Pilot", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Chart", Session.local(HarborGame))
+    const match = yield* Session.add("Chart", HarborGame)
     yield* Node.follow(Harbor, ChartView, { in: match })
     return { match }
   })

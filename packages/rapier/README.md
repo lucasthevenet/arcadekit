@@ -30,7 +30,7 @@ class Ball extends Node.Service<Ball>()("Ball", {
 }) {}
 
 const run = Effect.gen(function*() {
-  const session = yield* Session.run(Session.local(Node.simulation(Ball)))
+  const session = yield* Session.run(Node.simulation(Ball))
   yield* session.tick()
   return session.read(ball => ball.height)
 })

@@ -449,7 +449,7 @@ export class Followers {
       const props = observe(followed, found.live.shape!.of, shape => shape)
       seen.set(props, followed)
       group.members.set(saved.id, followed)
-      return Effect.map(group.holder.join!(props, sitter), live => {
+      return Effect.map(group.holder.join!(props, sitter && { ...sitter, match: group.match.node }), live => {
         followed.live = live
         live.undo.push(() => {
           group.leaving.delete(followed)

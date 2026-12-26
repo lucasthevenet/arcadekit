@@ -106,7 +106,7 @@ class Eye extends Node.Service<Eye>()("Eye", {
 }) {}
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Match", Session.local(Node.simulation(Cubes)))
+    const match = yield* Session.add("Match", Node.simulation(Cubes))
     yield* Node.follow(Cubes, CubesView, { in: match })
     yield* Node.follow(Lamp, LampView, { in: match })
     yield* Eye.add("Eye")

@@ -7,7 +7,6 @@ export interface ReceiverOptions extends Limits {
   /** Explicitly pass null for a spectator. */
   readonly player: string | null
   readonly match?: string
-  readonly signature?: string
 }
 
 export interface Receiver<S, V, O> {
@@ -30,7 +29,7 @@ export function receiver<S, V, O>(
   const entered = new Map<string, number>()
   let current: Point | undefined, stream: string | undefined
   let whose: Player.Info | null = null
-  let match = options.match, signature = options.signature, accepted = 0, generation = 0
+  let match = options.match, accepted = 0, generation = 0
 
   function reply(_tag: Update["_tag"], tick: number): Update {
     return { _tag, tick, reply: JSON.stringify({ _tag: _tag === "Resync" ? "Resync" : "Ack", stream, tick }) }
@@ -43,7 +42,7 @@ export function receiver<S, V, O>(
     if (frame._tag === "Full") {
       if (frame.name !== contract.name || frame.version !== contract.version || frame.player !== player || (frame.slot === undefined) !== (player === null) ||
           (frame.accepted === undefined) !== (player === null) || (frame.generation === undefined) !== (player === null) ||
-          match !== undefined && frame.match !== match || signature !== undefined && frame.game !== signature) {
+          match !== undefined && frame.match !== match) {
         throw new Failure({ reason: "protocol" })
       }
     } else if (!current || frame.base >= tick) throw new Failure({ reason: "protocol" })
@@ -86,7 +85,6 @@ export function receiver<S, V, O>(
       whose = who
       match = frame.match
       stream = frame.stream
-      signature = frame.game
       accepted = frame.accepted ?? 0
       generation = frame.generation ?? 0
     }

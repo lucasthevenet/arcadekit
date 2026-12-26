@@ -16,7 +16,7 @@ const routes = [
     say({ node: "village", turn: 3, choice: "dock" }), Watch.Restart]
 ]
 const open = (resume?: string) =>
-  Effect.runSync(Session.run(Session.local(FerryGame, resume === undefined ? {} : { resume })))
+  Effect.runSync(Session.run(FerryGame, resume === undefined ? {} : { resume }))
 type Ferries = readonly ReturnType<typeof open>[]
 
 // Stagger complete trips across independent headless sessions, alternating ports.

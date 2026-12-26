@@ -167,7 +167,7 @@ const sound = ({ fighters }: DuelState) =>
 
 const ticks = 1500, depth = 12, warmup = 4, rounds = 11
 const round = (n: number) => Math.round(n * 100) / 100
-const open = () => Effect.runSync(Session.run(Session.local(DuelGame, { seats: 2 })))
+const open = () => Effect.runSync(Session.run(DuelGame, { people: 2 }))
 
 /** Microseconds per run of `once`, by round. The first rounds warm up the code and fill the lists of the state. */
 function measure(once: () => void) {

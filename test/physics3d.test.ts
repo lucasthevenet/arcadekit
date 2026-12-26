@@ -9,6 +9,7 @@ import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Story } from "arcadekit/testing"
 import { count, DominoRunGame, Tabletop, tiles } from "./fixtures/dominoes/dominoes.ts"
 import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, shared } from "./hosting.ts"
 
 const zero = { gravity: Vec3.zero }
 const inspect = Query.make({ read: Body.parts })
@@ -384,9 +385,7 @@ const empty: Input.Frame = { actions: {}, groups: [] }
 
 it.effect("a late push rewinds the 3D host and client to the same solver, poses and contact history", () =>
   Effect.gen(function*() {
-    const open = Session.run(Session.online(DominoRunGame, { room: "domino", seats: 2 }), {
-      role: "client", maxPrediction: 40
-    })
+    const open = shared(many(DominoRunGame, { room: "domino", seats: 2 }), { maxPrediction: 40 })
     /** One member's frame carrying the push, as it looks once it has crossed a network. */
     const framed = Effect.gen(function*() {
       const source = yield* open

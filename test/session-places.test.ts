@@ -7,7 +7,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Replica } from "arcadekit/replication"
-import { SessionHost } from "arcadekit/server"
+import { Room } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 
@@ -91,25 +91,24 @@ class Secret extends Node.Service<Secret>()("Secret", {
   })
 }) {}
 
-const rules = { match: "parlor", signature: "" }
 const seats = (...all: readonly number[]) => all.map(seat => Seat.Id.make(seat))
 
 /** A room that hosts the table. The match runs one tick for each one of the page. */
-const room = (options: Partial<SessionHost.LinkOptions> & { readonly watched?: boolean; readonly maxPlayers?: number } = {}) => {
-  const { watched = false, maxPlayers = 4, players = 4 } = options
-  const asked: Session.Asked[] = []
-  const hosting = () => SessionHost.host(Session.online(TableGame, { room: "parlor", seats: 0, props: { stake: 7 } }), {
-    ...rules, maxPlayers, pause: { seconds: 30 }, ...(watched && { replication: table })
-  })
-  let host: Effect.Success<ReturnType<typeof hosting>> | undefined
+const room = ({ watched = false }: { readonly watched?: boolean } = {}) => {
+  const asked: Pick<Room.Caller, "room" | "game" | "props" | "pass" | "seats">[] = []
+  let host: Room.Room | undefined
   const layer = Layer.succeed(Session.Transport)(Session.Transport.of({
-    join: (_, ask) => Effect.gen(function*() {
-      asked.push(ask)
+    connect: name => Effect.gen(function*() {
       const [here, there] = yield* Transport.pair({ capacity: 512 })
-      host = yield* hosting()
-      yield* host.link(there, { players, playing: ask.playing })
-      yield* Effect.orDie(host.advance())
-      return { connection: here, maxPlayers }
+      const parlor = host = yield* Effect.orDie(Room.open(TableGame, {
+        name, props: { stake: 7 }, pause: { seconds: 30 }, ...(watched && { shows: table })
+      }))
+      yield* Effect.forkScoped(Effect.gen(function*() {
+        const caller = yield* Room.greet(there), { room, game, props, pass, seats } = caller
+        asked.push({ room, game, props, pass, seats })
+        yield* parlor.admit(caller, { players: 4 })
+      }))
+      return here
     })
   }))
   return { layer, asked, get host() { return host } }
@@ -119,7 +118,7 @@ const run = <A>(
   test: Effect.Effect<A, unknown, Scope.Scope | Session.Transport>, layer: Layer.Layer<Session.Transport>
 ) => Effect.runPromise(Effect.scoped(test).pipe(Effect.provide(layer)))
 /** At home nobody may ask for a room at all. */
-const nowhere = Layer.succeed(Session.Transport)(Session.Transport.of({ join: () => Effect.die("no room was asked for") }))
+const nowhere = Layer.succeed(Session.Transport)(Session.Transport.of({ connect: () => Effect.die("no room was asked for") }))
 
 const parlor = Browser.node(Parlor, h => h.main()), secret = Browser.node(Secret, h => h.main())
 const devices = { input: [Pad], seats: 2 } as const
@@ -131,7 +130,7 @@ const beating = (tick: Effect.Effect<void, unknown, Scope.Scope>, there: ReturnT
     for (let i = 0; i < times; i++) {
       yield* Effect.orDie(tick)
       for (let i = 0; i < 5; i++) yield* Effect.yieldNow
-      if (there?.host) yield* Effect.orDie(there.host.advance())
+      if (there?.host) yield* Effect.orDie(there.host.advance)
       for (let i = 0; i < 5; i++) yield* Effect.yieldNow
     }
   })
@@ -239,11 +238,11 @@ for (const online of [false, true]) {
 }
 
 describe("what a room is told", () => {
-  it("has the seats that play, the pass, the name of the game and the props that were wished for", () => {
+  it("has how many play, the pass, the name of the game and the props that were wished for", () => {
     const there = room()
     return run(Effect.gen(function*() {
       yield* open({ at: Session.room("parlor", { pass: { token: "t" } }), playing: seats(1) }, there)
-      expect(there.asked).toEqual([{ seats: 1, playing: [1], game: "Table", props: { stake: 5 }, pass: { token: "t" } }])
+      expect(there.asked).toEqual([{ room: "parlor", seats: 1, game: "Table", props: { stake: 5 }, pass: { token: "t" } }])
     }), there.layer)
   })
 
@@ -255,7 +254,7 @@ describe("what a room is told", () => {
       expect(yield* story.read(page => page.match.link))
         .toEqual({ room: "parlor", member: null, status: "refused", reason: "full", detail: "No place is left" })
     }), Layer.succeed(Session.Transport)(Session.Transport.of({
-      join: () => Effect.fail(new Session.Refused({ reason: "full", detail: "No place is left" }))
+      connect: () => Effect.fail(new Session.Refused({ reason: "full", detail: "No place is left" }))
     }))))
 })
 

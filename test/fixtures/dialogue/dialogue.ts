@@ -186,7 +186,7 @@ const confused = "Check the captain’s latest instructions."
 
 export class Desk extends Node.Service<Desk>()("Desk", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Ferry", Session.local(FerryGame))
+    const match = yield* Session.add("Ferry", FerryGame)
     /** Why the last answer or signal was turned down, until one is taken. */
     const refusal = yield* Node.state("")
 

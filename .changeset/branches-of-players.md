@@ -30,4 +30,4 @@ class Track extends Node.Service<Track>()("Track", {
 - `Player.joined` and `Player.left` bring the `id` and the `slot`. The branches of the player are there when either is told.
 - A checkpoint holds whose a branch is, and the inspector shows it.
 
-`Node.players`, `Node.joined`, `Node.left`, `Node.input`, `Node.pressed` and `Node.capture` work as before. `Node.joined` and `Node.left` have no `emit` any more, because only the match can say who plays.
+`Node.players`, `Node.joined`, `Node.left`, `Node.input`, `Node.pressed` and `Node.capture` are gone.

@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import { InvalidCheckpoint, type Refused } from "./internal/errors.js"
-import { type Args, type Closed, compiledOf, type Game, type Placement, type ServicesOf, type Shape, type ShapeOf } from "./internal/kernel/game.js"
+import { type Args, type Closed, compiledOf, type Game, type ServicesOf, type Shape, type ShapeOf } from "./internal/kernel/game.js"
 import * as Kernel from "./internal/kernel/session.js"
 import { adopt, type Current, type Kind, type Live, Making, pageOf } from "./internal/node/tree.js"
 import type { Following, Match, Opened, Watched } from "./internal/page/match.js"
@@ -11,14 +11,13 @@ import type { Deferred, Listens, OnPage } from "./Node.js"
 import type * as Policy from "./Policy.js"
 import type { Contract } from "./replication/model.js"
 import type { Projector } from "./replication/session.js"
-import type { Id as SeatId } from "./Seat.js"
 import type { Connection, Failure } from "./transport/connection.js"
 
 export {
   Desync, InvalidCheckpoint, NodeFailed, PolicyBusy, type Refusal, Refused, TickFailed, WindowExceeded
 } from "./internal/errors.js"
-export type { Child, OpenOptions, Plan } from "./internal/kernel/session.js"
 export type { Fact, Link, Paused, State } from "./internal/kernel/records.js"
+export type { Correction, Progress } from "./internal/kernel/timeline.js"
 export type { Following, Held, Match, Playing, Watched } from "./internal/page/match.js"
 
 /** What a page holds of a match of this game, to pass it to the nodes that show it: `Session.MatchOf<typeof Race>`. */
@@ -32,138 +31,14 @@ export type MatchOf<G> = Match<ShapeOf<G>>
  */
 export interface Running<E = never, R = never, out S extends Shape = Shape> extends Kernel.Running<E, R, S> {}
 
-export interface LocalOptions {
-  /** Seat n plays roster slot n. One by default. It can be zero when `fill` is not. */
-  readonly seats?: number
-  /**
-   * Keep at least this many players in the match. Nobody is at the controls of those without a seat, so `Player.here` is
-   * false for them, and a bot can play. A seat that is added later takes over the first of them as it stands.
-   */
-  readonly fill?: number
-  readonly seed?: number
-  /** Start with the clock stopped. `Session.add` can stop it and let it go on. */
-  readonly frozen?: boolean
-  /**
-   * A checkpoint to go on from. The seed, the roster and the tick come from it, so `seed` is ignored. On a page, one
-   * that does not belong to this game leaves the session closed, with a link that is `refused` and says why.
-   */
-  readonly resume?: string
-}
-
-export interface OnlineOptions {
-  /** The room to join. */
-  readonly room: string
-  /**
-   * On a page, the players at this machine. On a host, the members the match always has. `Player.here` is false for one
-   * while nobody has taken it, so a bot can play until somebody comes. One by default.
-   */
-  readonly seats?: number
-}
-
-export interface ReplicaOptions {
-  /** The room to watch or play in. */
-  readonly room: string
-  /** Stations of this machine, as `Session.online` counts them. Zero asks the room to be shown the match only. */
-  readonly seats?: number
-  /**
-   * How far ahead of the newest view received this peer sends its frames, so they reach the authority before it
-   * confirms those ticks. Eight by default. A slower link wants more.
-   */
-  readonly lead?: number
-}
-
-/**
- * A match this machine runs alone. It is data: `Session.add` opens it for as long as a node of a page lives, and
- * `Session.run` opens it headless.
- *
- * @example
- * ```ts
- * import { Effect } from "effect"
- * import { Node, Session } from "arcadekit"
- *
- * class Counter extends Node.Service<Counter>()("Counter", {
- *   make: Effect.gen(function*() {
- *     const ticks = yield* Node.state(0)
- *     yield* Node.process(ticks.update(n => n + 1))
- *     return { ticks: ticks.get }
- *   })
- * }) {}
- *
- * export const game = Session.local(Node.simulation(Counter), { seats: 2, seed: 7 })
- * ```
- *
- * @category Sessions
- * @since 1.0.0-alpha.3
- */
-export function local<S extends Shape, R>(
-  game: Game<S, R> & Closed<R>, ...options: Args<S, LocalOptions>
-): Kernel.Child<S, R> {
-  return Kernel.declare(game as Game<S, R>, "local", options[0] ?? {})
-}
-
-/**
- * What a page asks a room for: the session it opens, as far as another machine can read it.
- *
- * A server that opens a match for its first player learns from `game` and `props` which one to open. They come from a
- * client, so the server checks both before it uses them. Once a match runs, its host's own props are the props of every
- * machine in it, whatever a machine asked for.
- *
- * @category Sessions
- * @since 1.0.0-alpha.3
- */
-export interface Asked {
-  /** How many seats of this machine want to play. None wants to watch. */
-  readonly seats: number
-  /** Which seats those are. A server hands them to `SessionHost.Host.link`, which then has players for them at once. */
-  readonly playing: readonly SeatId[]
-  /** The name of the game. For a match that is only shown it is the name of the view. */
-  readonly game: string
-  /** The props of the game as JSON, encoded with their schema when they have one. `{}` when there are none. */
-  readonly props: Schema.Json
-  /** The `pass` of `Session.room`, as the client gave it. The server checks it. */
-  readonly pass?: Schema.Json
-}
-
-/**
- * What a room gave one machine: the link it speaks on, and whom it plays when the room has settled that already.
- *
- * @category Sessions
- * @since 1.0.0-alpha.3
- */
-export interface Joined {
-  /** A reliable link to whoever hosts the match. What the host sends has to arrive in order. */
-  readonly connection: Connection
-  /**
-   * The one player of this machine, for a host that attached it with `serve`, or `null` to watch. Leave it out for a host
-   * that attached it with `link`: the host then says on the link whom each seat plays, and seats can come and go.
-   */
-  readonly member?: string | null
-  /** Which station of this machine plays that member. Seat 0 by default. */
-  readonly seat?: number
-  /** The build signature both ends must agree on, when the room knows it. */
-  readonly signature?: string
-  /** How many members the match holds, when the room knows before the host says. */
-  readonly maxPlayers?: number
-  /**
-   * How many ticks this machine may predict ahead of the confirmed one. The host says it, so leave it out. A machine that
-   * is told another value than that of its host is refused, and its link says so. A replica predicts nothing.
-   */
-  readonly maxPrediction?: number
-}
-
-/** Opens the link to a `Room` of `arcadekit/server`. */
+/** Opens the links of a page. */
 export interface Connects {
   /**
-   * Open a link to whoever runs this room. The scope is that of the match, so close the link with it. The match greets the
-   * room on it, with what it wants to play and its `pass`, so there is no first message to write. Fail with
-   * `Session.Refused` to say no before there is a link.
+   * Open a link to the `Room` of `arcadekit/server` with this name. The scope is that of the match, so close the link with
+   * it. The match greets the room on it, with what it wants to play and its `pass`, so there is no first message to write.
+   * Fail with `Session.Refused` to say no before there is a link.
    */
   readonly connect: (room: string) => Effect.Effect<Connection, Failure | Refused, Scope.Scope>
-}
-
-/** Joins a match of `SessionHost`, which knows nobody but whom its server attaches. */
-export interface Joins {
-  readonly join: (room: string, options: Asked) => Effect.Effect<Joined, Failure | Refused, Scope.Scope>
 }
 
 /**
@@ -186,57 +61,10 @@ export interface Joins {
  * @category Sessions
  * @since 1.0.0-alpha.3
  */
-export class Transport extends Context.Service<Transport, Connects | Joins>()("arcadekit/Session/Transport") {}
-
-/**
- * A match that several machines run, predicted here and corrected by rollback when the frames of the others arrive.
- *
- * Its views draw what it predicts. The page around it reads and hears what is confirmed, which no rollback takes back.
- *
- * @category Sessions
- * @since 1.0.0-alpha.3
- */
-export function online<S extends Shape, R>(
-  game: Game<S, R> & Closed<R>, options: Placement<S> & OnlineOptions
-): Kernel.Child<S, R | Transport> {
-  return Kernel.declare(game as Game<S, R>, "online", options)
-}
+export class Transport extends Context.Service<Transport, Connects>()("arcadekit/Session/Transport") {}
 
 /** Asks the page to have the actions of a match, because a match hears nothing that its page does not sample. */
 export type Samples<Ids extends string | undefined> = string extends Ids ? never : Ids extends string ? Listens<Ids> : never
-
-/** A match that another machine runs, as this one is shown it. */
-export interface Replica<S, V, O, Id extends string = string> {
-  readonly view: Contract<S, V, O, Id>
-  readonly session: Kernel.Plan
-}
-
-/**
- * Show a match this machine is not allowed to run. The authority projects each commit for this member alone, and
- * `model` of the session holds the newest view received. The frames of this machine still travel to the authority.
- *
- * It predicts nothing: without the checkpoint, the seed and the private state of the other members there is nothing here
- * to predict from, which is the point.
- *
- * @example
- * ```ts
- * import { Schema } from "effect"
- * import { Session } from "arcadekit"
- * import { Replica } from "arcadekit/replication"
- *
- * const Standings = Replica.define({ name: "Standings", version: 1, shared: Schema.Int })
- *
- * export const watching = Session.replica(Standings, { room: "harbor" })
- * ```
- *
- * @category Sessions
- * @since 1.0.0-alpha.3
- */
-export function replica<S, V, O, Id extends string = string>(
-  view: Contract<S, V, O, Id>, options: ReplicaOptions
-): Replica<S, V, O, Id> {
-  return { view, session: Kernel.declare(undefined as never, "replica", options).session }
-}
 
 /** This machine runs the match alone. */
 export interface Here {
@@ -353,20 +181,11 @@ const hold = (name: string, opened: (node: Live) => Opened, following: unknown) 
  */
 export const add: {
   <S extends Shape, R, P extends Place = Here, R2 = never>(
-    name: string, game: Game<S, R> & Closed<R>, ...options: Args<S, Omit<Following<R2>, "seats"> & { readonly at?: P }>
+    name: string, game: Game<S, R> & Closed<R>, ...options: Args<S, Following<R2> & { readonly at?: P }>
   ): Effect.Effect<Match<S>, never,
     Making | Current | OnPage | Samples<S["listens"]> | ServicesOf<Game<S, R>> | Deferred<R2> | Way<P>>
-  /** A match of `Session.local` or `Session.online`. */
-  <S extends Shape, R, R2 = never>(
-    name: string, session: Kernel.Child<S, R>, following?: Following<R2>
-  ): Effect.Effect<Match<S>, never, Making | Current | OnPage | Samples<S["listens"]> | ServicesOf<Game<S, R>> | Deferred<R2>>
-  /** A match of `Session.replica`. */
-  <S, V, O, Id extends string = string, R2 = never>(
-    name: string, session: Replica<S, V, O, Id>, following?: Omit<Following<R2>, "seats">
-  ): Effect.Effect<Watched<S, V, O>, never, Making | Current | OnPage | Samples<Id> | Transport | Deferred<R2>>
-} = ((name: string, what: Game | Opened, options: Following & { readonly at?: Place; readonly props?: unknown } = {}) =>
-  hold(name, node => "session" in what ? what : { game: what, session: session(node, what, options.at ?? here(), options) },
-    options)) as never
+} = ((name: string, game: Game, options: Following & { readonly at?: Place; readonly props?: unknown } = {}) =>
+  hold(name, node => ({ game, session: session(node, game, options.at ?? here(), options) }), options)) as never
 
 /**
  * Open a match that this page sees only through a view of `Replica.define`, such as a game with secrets. `view` of the
@@ -398,12 +217,12 @@ export const add: {
 export const watch: {
   <S extends Shape, R, V1, V, O, Id extends string, P extends Place = Here, R2 = never>(
     name: string, view: Projector<Game<S, R>, V1, V, O, Id> & Closed<R>,
-    ...options: Args<S, Omit<Following<R2>, "seats"> & { readonly at?: P; readonly lead?: number }>
+    ...options: Args<S, Following<R2> & { readonly at?: P; readonly lead?: number }>
   ): Effect.Effect<Watched<V1, V, O>, never,
     Making | Current | OnPage | Samples<Id> | ServicesOf<Game<S, R>> | Deferred<R2> | Way<P>>
   <S, V, O, Id extends string = string, R2 = never>(
     name: string, view: Contract<S, V, O, Id>,
-    options: Omit<Following<R2>, "seats"> & {
+    options: Following<R2> & {
       readonly at: InRoom
       /** How far ahead of the newest view this machine sends its frames, so they arrive in time. Eight ticks by default. */
       readonly lead?: number
@@ -461,21 +280,13 @@ export interface RunOptions<E = never, R = never> extends Omit<Here, "_tag"> {
  * @category Sessions
  * @since 1.0.0-alpha.3
  */
-export function run<S extends Shape, R, E = never, R2 = never>(
+export const run = <S extends Shape, R, E = never, R2 = never>(
   game: Game<S, R> & Closed<R>, ...options: Args<S, RunOptions<E, R2>>
-): Effect.Effect<Running<E, R2, S>, InvalidCheckpoint, ServicesOf<Game<S, R>>>
-/** Run what `Session.local` or `Session.online` declared, for a server or a rollback test. */
-export function run<S extends Shape, R, E = never, R2 = never>(
-  child: Kernel.Child<S, R>, options?: Kernel.OpenOptions<E, R2>
-): Effect.Effect<Running<E, R2, S>, InvalidCheckpoint, Exclude<ServicesOf<Game<S, R>>, Transport>>
-export function run(
-  what: any, options: Kernel.OpenOptions<any, any> & RunOptions<any, any> & { readonly props?: unknown } = {}
-): Effect.Effect<any, InvalidCheckpoint, any> {
-  return Effect.contextWith((services: Context.Context<never>) => {
+): Effect.Effect<Running<E, R2, S>, InvalidCheckpoint, ServicesOf<Game<S, R>>> =>
+  Effect.contextWith((services: Context.Context<never>) => {
+    const { people = 1, policies, record, checkpointInterval, dt, ...rest } = (options[0] ?? {}) as RunOptions<E, R2>
     try {
-      if ("session" in what) return Effect.succeed(Kernel.open(what, services, options))
-      const { people = 1, policies, record, checkpointInterval, dt, ...rest } = options
-      return Effect.succeed(Kernel.open(Kernel.declare(what, "local", { ...rest, seats: people }), services, {
+      return Effect.succeed(Kernel.open<E, R2, S>(Kernel.declare(game as Game<S, R>, "local", { ...rest, seats: people }), services, {
         ...(policies && { policies }), ...(record !== undefined && { record }),
         ...(checkpointInterval !== undefined && { checkpointInterval }), ...(dt !== undefined && { dt })
       }))
@@ -483,4 +294,3 @@ export function run(
       return cause instanceof InvalidCheckpoint ? Effect.fail(cause) : Effect.die(cause)
     }
   }) as never
-}

@@ -144,7 +144,7 @@ export const OrchardGame = Node.simulation(OrchardDraft, {
 
 export class Table extends Node.Service<Table>()("Table", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Draft", Session.local(OrchardGame))
+    const match = yield* Session.add("Draft", OrchardGame)
     const summary = yield* Node.state(false)
 
     // The draft refuses a fruit that is taken or a turn that is not the Fox's. The table only covers the cards.

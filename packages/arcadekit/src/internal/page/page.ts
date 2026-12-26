@@ -21,6 +21,7 @@ import { isChosen, isPress, level } from "../input.js"
 import type { Placed } from "../kernel/players.js"
 import type { Seat, SystemClock } from "../kernel/records.js"
 import { placeOf } from "../node/look.js"
+import { steered } from "../node/maps.js"
 import { inside, route } from "../node/routing.js"
 import { contextOf, type Kind, type Live, pathOf, type Page as Host, type Start, Tree, View, within } from "../node/tree.js"
 import { Followers } from "./follow.js"
@@ -162,12 +163,14 @@ export function page<E = never, R = never>(
   function passed(match: Driven<E, R>, { seat, player }: Seat<PlayerId>, frame: Frame): Frame {
     const open = (action: string) => tree.hears(match.node, player, action)
     const { actions, turned, groups } = frame
-    return match.steer({
+    const sent: Frame = {
       actions: Object.fromEntries(Object.entries(actions).filter(([action, entry]) =>
         open(action) && (!isChosen(entry) || match.listens.has(action)))),
       ...(turned && { turned: Object.fromEntries(Object.entries(turned).filter(([action]) => open(action))) }),
       groups: groups.map(group => group.filter(open)).filter(group => group.length > 1)
-    }, seat)
+    }
+    return tree.nodes().reduce((sent, node) => node.turns.reduce((sent, turn) => turn.match !== match.node || turn.seat !== seat
+      ? sent : steered(sent, turn, change => tree.read(node, () => change)), sent), sent)
   }
 
   const failed = (cause: unknown) => cause instanceof TickFailed ? cause : new TickFailed({ tick: tick + 1, cause })

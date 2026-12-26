@@ -8,7 +8,7 @@ import { Bell, BellWalk, BellWalkGame, Hike, Hiker, pin } from "./constraints.ts
 const Page = Input.actions("Trail", { Restart: Input.button([Input.key("KeyR")]) })
 
 class Walk extends Node.Service<Walk>()("Walk", {
-  make: () => Effect.map(Session.add("Match", Session.local(BellWalkGame)), match => ({ match }))
+  make: () => Effect.map(Session.add("Match", BellWalkGame), match => ({ match }))
 }) {}
 
 /** A new walk is a new session of the same mountain. */

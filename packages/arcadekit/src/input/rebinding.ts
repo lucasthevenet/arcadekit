@@ -1,7 +1,4 @@
-/**
- * Which key does what belongs to a node that the host mounts above every page. So a settings screen finds it like any
- * other node above, without wiring.
- */
+/** Which key does what. A node that the host mounts above every page holds it, and a settings screen asks for its seat. */
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
@@ -13,7 +10,7 @@ import * as Node from "../Node.js"
 import type { Me } from "../Seat.js"
 import { type Action, type Binding, Binding as BindingSchema, type Source, sourcesOf } from "./actions.js"
 
-/** What a settings screen reads from `Bindings`, and what it can ask of it. */
+/** The bindings of every seat of a page. */
 export interface Bound {
   /** The seat that waits for a binding, and the action it is for. */
   readonly listening: Effect.Effect<{ readonly seat: number; readonly action: string } | null>
@@ -64,34 +61,11 @@ export function sourceLabel(source: Source): string {
   }
 }
 
-/**
- * The node above every page that owns the bindings of its seats, for a node that is about all of them. Ask for it as for
- * any other node above: `yield* Input.Bindings`. What is in the branch of a seat asks for {@link bindings}.
- *
- * @example
- * ```ts
- * import { Effect } from "effect"
- * import { Input, Node, Seat } from "arcadekit"
- *
- * const Ui = Input.actions("Ui", { Confirm: Input.button([Input.key("Enter")]) })
- *
- * export class Settings extends Node.Service<Settings>()("Settings", {
- *   make: Effect.gen(function*() {
- *     yield* Node.connect(Seat.anyone.pressed(Ui.Confirm), Effect.fn(function*() {
- *       const bindings = yield* Input.Bindings
- *       yield* bindings.listen(0, Ui.Confirm)
- *     }))
- *   })
- * }) {}
- * ```
- *
- * @category Rebinding
- * @since 1.0.0-alpha.3
- */
-export class Bindings extends Node.Contract<Bindings, Bound>()("Bindings") {}
+/** The node above every page that owns the bindings of its seats. */
+class Table extends Node.Contract<Table, Bound>()("Bindings") {}
 
 /** Which key does what for one seat. */
-export interface SeatBindings {
+export interface Bindings {
   /** Every action the page samples, in the order of its `input`. */
   readonly actions: readonly Action[]
   /** The sources that drive an action, as text for a key cap. */
@@ -112,7 +86,7 @@ export interface SeatBindings {
 const boundOf = new WeakMap<Tree, Bound>()
 
 /** The bindings of one seat of the page that a node is on. */
-export function seatBindings({ tree }: Live, seat: number): SeatBindings {
+export function seatBindings({ tree }: Live, seat: number): Bindings {
   const bound = boundOf.get(tree)!
   return {
     actions: bound.actions, reset: bound.reset(seat),
@@ -150,7 +124,7 @@ export function seatBindings({ tree }: Live, seat: number): SeatBindings {
  * @category Rebinding
  * @since 1.0.0-alpha.3
  */
-export const bindings: Effect.Effect<SeatBindings, never, Current | Me> =
+export const bindings: Effect.Effect<Bindings, never, Current | Me> =
   Effect.flatMap(Current, node => Effect.map(Here, ({ id }) => seatBindings(node, id))) as never
 
 /** Loads the bindings of every seat as a page opens and saves them as they change. */
@@ -160,7 +134,7 @@ export interface BindingStore {
 }
 
 /**
- * Where `Input.Bindings` loads and saves its state. The default keeps nothing, so bindings last as long as the
+ * Where the bindings of every seat are loaded from and saved to. The default keeps nothing, so they last as long as the
  * page. Provide `layerBindings` to remember them.
  *
  * @category Rebinding
@@ -194,7 +168,7 @@ export const layerBindings = (
 /** The node a host mounts above the page it was given. */
 export const above = (
   page: Kind, props: unknown, actions: readonly Action[], saved: readonly Binding[]
-): Kind => Node.implement(Bindings, {
+): Kind => Node.implement(Table, {
   make: Effect.fnUntraced(function*() {
     const changed = yield* Node.state(saved)
     const listening = yield* Node.state<{ readonly seat: number; readonly action: string } | null>(null)

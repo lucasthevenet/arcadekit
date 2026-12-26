@@ -2,15 +2,14 @@ import assert from "node:assert/strict"
 import { Effect, Exit, Scope } from "effect"
 import { Profiler } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
-import { Session } from "arcadekit"
-import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { ArenaGame, Pad } from "../test/fixtures/players/arena.ts"
+import { joinHost, many, openHost } from "../test/hosting.ts"
 
 // Run the authority, the transport queues and every peer in one process.
 // Packet delays are counted in simulation steps, independent of workstation speed.
 const ticks = 180, warmup = 20, hz = 30
-const room = "relay", signature = "relay/1"
+const room = "relay"
 const round = (n: number) => Math.round(n * 1000) / 1000
 function percentiles(samples: number[]) {
   assert.equal(samples.length, ticks)
@@ -44,25 +43,16 @@ function run(size: number, stress: boolean) {
     const delay = stress ? 2 : 0
     let step = -warmup
     const traffic = Profiler.traffic()
-    const host = yield* SessionHost.host(
-      Session.online(ArenaGame, { room, seats: size, props: { length: 32 } }),
-      {
-        match: room, signature, dt: 1 / hz, record: true,
-        ...(delay > 0 && { confirmationDelay: delay })
-      }
-    )
+    const host = yield* openHost(many(ArenaGame, { room, seats: size, props: { length: 32 } }), { dt: 1 / hz, record: true, ...(delay > 0 && { confirmationDelay: delay }) })
     function connect(player: string) {
       return Effect.gen(function*() {
         const scope = yield* Effect.acquireRelease(Scope.make(), closing => Scope.close(closing, Exit.void))
-        const seat = yield* host.admit({ player }).pipe(Scope.provide(scope))
         const [wire, remote] = yield* Transport.pair({ capacity: 256 }).pipe(Scope.provide(scope))
-        yield* seat.serve(traffic.wrap(wire)).pipe(Scope.provide(scope))
+        yield* host.serve(player, traffic.wrap(wire)).pipe(Scope.provide(scope))
         const held: Held[] = []
         // One peer in six sends late, and under stress every peer does now and then.
         const lag = () => stress && (step + Number(player)) % 23 === 0 ? 1 + Math.abs(step) % 2 : 0
-        const client = yield* SessionHost.join(ArenaGame, holding(remote, held, () => step, lag), {
-          match: room, signature, player, maxPlayers: size, dt: 1 / hz
-        }).pipe(Scope.provide(scope))
+        const client = yield* joinHost(ArenaGame, holding(remote, held, () => step, lag), { match: room }).pipe(Scope.provide(scope))
         return { scope, player, wire: remote, client, held, unread: 0 }
       })
     }

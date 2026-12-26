@@ -36,7 +36,7 @@ interface Stored {
 /** One boat on its way. It stays at the far pier until the next one sails. */
 class Voyage extends Node.Service<Voyage>()("Voyage", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Crossing", Session.local(CrossingGame))
+    const match = yield* Session.add("Crossing", CrossingGame)
     return {
       distance: Effect.map(match.read(boat => boat.distance), Option.getOrElse(() => 0)), arrived: match.heard(Finished)
     }

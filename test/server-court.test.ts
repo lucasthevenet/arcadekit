@@ -1,11 +1,11 @@
 /** Rally Bay's court: one paddle per member, a side the room gives nobody, serving and scoring. */
 import { Effect } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Player, Session } from "arcadekit"
-import { SessionHost } from "arcadekit/server"
+import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 import { CourtGame, Pad, room } from "./fixtures/server/server.ts"
+import { joinHost, many, openHost } from "./hosting.ts"
 
 const one = Player.Id.make("0"), two = Player.Id.make("1")
 
@@ -114,17 +114,12 @@ describe("the court of Rally Bay", () => {
 })
 
 describe("a page joining the court", () => {
-  const wire = { match: room, signature: "court", maxPlayers: 2, dt: 1 / 30 }
-
   it("takes a serve pressed on the first tick after the link opens", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const host = yield* SessionHost.host(Session.online(CourtGame, { room, seats: 1 }), {
-        ...wire
-      })
-      const seat = yield* host.admit()
+      const host = yield* openHost(many(CourtGame, { room, seats: 1 }), { dt: 1 / 30 })
       const [mine, theirs] = yield* Transport.pair()
-      yield* seat.serve(theirs)
-      const client = yield* SessionHost.join(CourtGame, mine, { ...wire, player: seat.player })
+      yield* host.serve("0", theirs)
+      const client = yield* joinHost(CourtGame, mine, { match: room })
       // One press, sampled on the first tick of the page, while the start packet has only just been read.
       yield* client.tick({
         actions: { [Pad.Serve.id]: { held: true, pressed: true } }, groups: [[Pad.Serve.id]]

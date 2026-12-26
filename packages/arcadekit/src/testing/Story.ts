@@ -306,7 +306,7 @@ export function run<
 ): Effect.Effect<Local<Browser.RootOf<V>, E, PR>, never, Exclude<Browser.Needs<V, Browser.Known<G>>, InScope<"Bindings"> | Painting | Scope.Scope> | Scope.Scope> {
   return Effect.gen(function*() {
     const options = (given[0] ?? {}) as StationOptions & PageOptions<E, PR> & { readonly props?: unknown }
-    const actions = inputOf(options), saved = yield* (yield* BindingStore).load
+    const actions = inputOf(options.input), saved = yield* (yield* BindingStore).load
     const page = open<E, PR>(above(view.kind as Kind, options.props ?? {}, actions, saved), {}, yield* Effect.context<never>(), {
       ...options, record: options.record ?? true,
       globals: new Set(actions.filter(({ control }) => control._tag === "Button" && control.global).map(({ id }) => id))

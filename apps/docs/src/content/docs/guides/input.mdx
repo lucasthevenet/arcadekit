@@ -249,7 +249,7 @@ A stick turns hover off because a mouse that only rests over it must not move th
 
 ## Turn a stick by the camera
 
-When the camera can turn, a player who pushes the stick forward means away from the camera. The rules cannot know where it points, because a camera belongs to one machine. Turn the stick before the match gets it. `Input.map` says how, and `Session.add` takes it as `input`.
+When the camera can turn, a player who pushes the stick forward means away from the camera. The rules cannot know where it points, because a camera belongs to one person. Turn the stick before the match gets it. `Input.map` does that for the player of a [branch of a seat](/guides/page/#give-each-person-a-part-of-the-page), where the camera is as well.
 
 ```ts
 import { Effect } from "effect"
@@ -279,29 +279,37 @@ class Meadow extends Node.Service<Meadow>()("Meadow", {
 }) {}
 const MeadowGame = Node.simulation(Meadow, { input: [Walk] })
 
-/** Turn a stick by an angle in radians. Two keys at once are no faster than one. */
-const turned = (yaw: number) => Input.map(Walk, ({ MoveX, MoveY }) => {
-  const stick = Vec2.rotate(Vec2.make(MoveX, MoveY), yaw), length = Math.max(1, Vec2.length(stick))
-  return { MoveX: stick.x / length, MoveY: stick.y / length }
-})
-
-/** The page holds the camera of this machine. */
-export class Page extends Node.Service<Page>()("Page", {
-  make: Effect.gen(function*() {
+/** The camera of one person, which follows their hiker and turns their stick. */
+class HikerCamera extends Node.Service<HikerCamera>()("HikerCamera", {
+  make: Effect.fn(function*(hiker: Node.Observed<typeof Hiker>) {
     const yaw = yield* Node.state(0)
     yield* Node.process(Effect.gen(function*() {
-      const { Turn } = yield* Seat.anyone.read(Orbit), dt = yield* Node.delta
+      const { Turn } = yield* Input.read(Orbit), dt = yield* Node.delta
       yield* yaw.update(yaw => yaw + 2 * Turn * dt)
     }))
-    const match = yield* Session.add("Match", MeadowGame, { input: Effect.map(yaw.get, turned) })
-    return { match, yaw: yaw.get }
+    yield* Input.map(Walk, Effect.fn(function*({ MoveX, MoveY }) {
+      const stick = Vec2.rotate(Vec2.make(MoveX, MoveY), yield* yaw.get)
+      // Two keys at once are no faster than one.
+      const length = Math.max(1, Vec2.length(stick))
+      return { MoveX: stick.x / length, MoveY: stick.y / length }
+    }))
+    return { at: hiker.at, yaw: yaw.get }
+  })
+}) {}
+
+export class Page extends Node.Service<Page>()("Page", {
+  make: Effect.gen(function*() {
+    const match = yield* Session.add("Match", MeadowGame)
+    yield* Seat.follow(Hiker, HikerCamera, { in: match })
+    return { match }
   })
 }) {}
 ```
 
-- The mapping runs once each time the page samples the controls. The match, a replay and the other machines of an [online match](/guides/multiplayer/) get the turned stick, and a rollback never turns it again.
-- `input` is an Effect that is read before every tick, so the mapping follows the state of the page, like `yaw` here.
-- Return the axes to change. The others stay as they are. Buttons can be read but not changed. The second argument is the seat.
+- The mapping runs before every tick, for as long as its node lives. The match, a replay and the other machines of an [online match](/guides/multiplayer/) get the turned stick, and a rollback never turns it again.
+- The function returns an Effect, so it can read what only this machine knows, like `yaw` here, and ask for the nodes above.
+- Return the axes to change. The others stay as they are. Buttons can be read but not changed.
+- The branch comes with the first tick that has its player. Until then nothing is changed.
 - A new value is held to the range of its axis and rounded to its `steps`. Give an axis that you turn many of them, such as 127, or the stick snaps to a few directions.
 - It works on what [captures](#decide-who-receives-input) have left. While a menu holds the stick, the mapping finds it centered.
 
@@ -325,8 +333,11 @@ export class Archer extends Node.Service<Archer>()("Archer", {
   })
 }) {}
 
-/** The yaw of the page's camera, from -π to π. */
-export const aimed = (yaw: number) => Input.map(Aim, () => ({ Look: yaw / Math.PI }))
+/** Goes into the branch of a seat. `yaw` is that of the camera there, from -π to π. */
+export class Sight extends Node.Service<Sight>()("Sight", {
+  make: ({ yaw }: { readonly yaw: Effect.Effect<number> }) =>
+    Input.map(Aim, () => Effect.map(yaw, yaw => ({ Look: yaw / Math.PI })))
+}) {}
 ```
 
 Every machine has to come to the same result there. Use `Vec2.rotate`, or `Scalar.sin` and `Scalar.cos`, from [the math module](/guides/math/). The last digit of `Math.sin` can differ from browser to browser.

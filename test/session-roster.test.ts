@@ -1,11 +1,12 @@
 /** Who is in a match: the shape of a member and of a roster, wherever one is read back from outside. */
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
 import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, shared } from "./hosting.ts"
 
 /** Counts the ticks its player has been here. */
 class Chair extends Node.Service<Chair>()("Chair", {
@@ -18,16 +19,16 @@ class Chair extends Node.Service<Chair>()("Chair", {
 class Table extends Node.Service<Table>()("Table", {
   make: Effect.fnUntraced(function*() {
     const chairs = yield* Node.group("Chairs", Chair)
-    yield* Node.connect(Node.joined, player => chairs.spawn({ player }))
-    yield* Node.connect(Node.left, player => chairs.free(chair => chair.player === player))
-    return { ticks: Effect.flatMap(chairs.all, all => Effect.forEach(all, chair => chair.ticks)), players: Node.players }
+    yield* Node.connect(Player.joined, ({ id: player }) => chairs.spawn({ player }))
+    yield* Node.connect(Player.left, ({ id: player }) => chairs.free(chair => chair.player === player))
+    return { ticks: Effect.flatMap(chairs.all, all => Effect.forEach(all, chair => chair.ticks)), players: Effect.map(Player.all, all => all.map(({ id }) => id)) }
   })
 }) {}
 const Tables = Node.simulation(Table)
 
 /** One member, a second who joins at tick 3, and the recording of it. */
 const table = Effect.gen(function*() {
-  const session = yield* Session.run(Session.local(Tables, { seats: 1 }), { record: true })
+  const session = yield* Session.run(Tables, { record: true })
   yield* session.tick()
   yield* session.tick()
   session.seat(2)
@@ -62,7 +63,7 @@ describe("a roster read back from outside", () => {
       [first, { ...second, slot: 2 }], [first, { ...second, here: false }]
     ]) {
       const resume = JSON.stringify({ ...saved, players })
-      expect(yield* Effect.flip(Session.run(Session.local(Tables, { resume })))).toBeInstanceOf(Session.InvalidCheckpoint)
+      expect(yield* Effect.flip(Session.run(Tables, { resume }))).toBeInstanceOf(Session.InvalidCheckpoint)
     }
   }))
 
@@ -100,8 +101,8 @@ describe("the controls of each member in one node", () => {
     make: Effect.fnUntraced(function*() {
       const hands = yield* Node.state<readonly Hands[]>([])
       yield* Node.process(Effect.gen(function*() {
-        yield* hands.set(yield* Effect.forEach(yield* Node.players, player =>
-          Effect.map(Node.input(Pad, player), input => ({ player, ...input }))))
+        yield* hands.set(yield* Effect.forEach(yield* Player.all, ({ id: player }) =>
+          Effect.map(Player.of(player).read(Pad), input => ({ player, ...input }))))
       }))
       return { hands: hands.get }
     })
@@ -139,7 +140,7 @@ describe("the controls of each member in one node", () => {
   }))
 
   it.effect("are neutral for the member another node captures them from", () => Effect.gen(function*() {
-    class Menu extends Node.Service<Menu>()("Menu", { make: () => Node.capture([Pad.Guard], bob) }) {}
+    class Menu extends Node.Service<Menu>()("Menu", { make: () => Player.of(bob).capture([Pad.Guard]) }) {}
     class Ring extends Node.Service<Ring>()("Ring", {
       make: () => Effect.andThen(Menu.add("Menu"), Bout.add("Bout"))
     }) {}
@@ -155,9 +156,7 @@ describe("the controls of each member in one node", () => {
 
   it.effect("are read again from the frame that corrects a prediction", () => Effect.gen(function*() {
     const lean = (value: number): Input.Frame => ({ actions: { [Pad.Lean.id]: value }, groups: [] })
-    const session = yield* Session.run(Session.online(Bouts, { room: "bout", seats: 2 }), {
-      role: "client"
-    })
+    const session = yield* shared(many(Bouts, { room: "bout", seats: 2 }))
     const leaning = () => session.read(bout => bout.hands).map(hand => hand.Lean)
     session.line.submit(1, bob, lean(1))
     session.line.advance()
@@ -172,11 +171,19 @@ describe("the controls of each member in one node", () => {
   }))
 
   it.effect("are those of each seat of the machine on a page", () => Effect.gen(function*() {
-    const story = yield* Story.run(Browser.node(Bout, h => h.p.children("bout")), { actions: [Pad], seats: 2 })
+    class Desk extends Node.Service<Desk>()("Desk", {
+      make: Effect.gen(function*() {
+        const hands = yield* Node.state<readonly unknown[]>([])
+        yield* Node.process(Effect.gen(function*() {
+          yield* hands.set(yield* Effect.forEach(yield* Seat.all, seat => Seat.of(seat).read(Pad)))
+        }))
+        return { hands: hands.get }
+      })
+    }) {}
+    const story = yield* Story.run(Browser.node(Desk, h => h.p.children("desk")), { input: [Pad], seats: 2 })
     yield* story.hold(0, Pad.Lean, -1)
     yield* story.hold(1, Pad.Guard, true)
     yield* story.tick()
-    expect(yield* story.read(bout => bout.hands))
-      .toEqual([{ player: ann, Lean: -1, Guard: false }, { player: bob, Lean: 0, Guard: true }])
+    expect(yield* story.read(desk => desk.hands)).toEqual([{ Lean: -1, Guard: false }, { Lean: 0, Guard: true }])
   }))
 })

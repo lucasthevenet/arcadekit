@@ -22,7 +22,7 @@ export const Controls = Input.actions("Hillside", {
  */
 export class Hillside extends Node.Service<Hillside>()("Hillside", {
   make: Effect.fnUntraced(function*() {
-    const mill = yield* Session.add("Mill", Session.local(MillGame))
+    const mill = yield* Session.add("Mill", MillGame)
     const night = yield* Node.state(false)
     const distance = yield* Node.state(8)
     yield* Node.connect(Seat.anyone.pressed(Controls.Sunset), () => night.update(on => !on))

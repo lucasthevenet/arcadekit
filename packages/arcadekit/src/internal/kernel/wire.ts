@@ -29,7 +29,7 @@ const horizon = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.
 const text = Schema.String.check(Schema.isNonEmpty())
 const digest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}$/))
 
-const header = { version: Schema.Literal(wireFormat), match: Schema.String, signature: Schema.String }
+const header = { version: Schema.Literal(wireFormat), match: Schema.String }
 
 /** The frames that one machine has for one tick, on their way to the authority: one for each player it speaks for. */
 const input = Schema.TaggedStruct("Input", { ...header, tick, frames: Schema.Record(Schema.String, FrameCodec) })
@@ -53,8 +53,8 @@ const mine = Schema.Array(Schema.Struct({ seat, player: text }))
 /** What the host says to one machine alone: whom it plays, the pause that holds, and the newest ask that was heard. */
 const link = Schema.TaggedStruct("Link", { ...header, asked: horizon, mine, pause: Schema.NullOr(hold) })
 /**
- * What one machine wants: that the match stands still, and the seats that play. A machine whose player was settled before
- * it came asks for no seats. The newest `order` of a link counts, so a late ask does nothing.
+ * What one machine wants: that the match stands still, and the seats that play. One that names no seats keeps those it
+ * has. The newest `order` of a link counts, so a late ask does nothing.
  */
 const ask = Schema.TaggedStruct("Ask", {
   ...header, order: tick, frozen: Schema.Boolean, seats: Schema.optionalKey(Schema.Array(seat))
@@ -94,7 +94,7 @@ const start = Schema.TaggedStruct("Start", {
   /** The version of the rules. Two peers with different ones would simulate two different games. */
   rules: tick,
   /** Seconds one tick stands for. Two peers whose clocks disagree would simulate two different games. */
-  rate: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
+  rate: Schema.Finite.check(Schema.isGreaterThan(0)),
   /** Whom this machine plays. A spectator plays nobody. */
   mine,
   /** The pause that holds as the peer joins. It could predict past it before the next packet arrives. */
@@ -177,33 +177,26 @@ export function receiveRefusal(packet: string): Refused | undefined {
 export interface ProtocolOptions {
   /** The name of the game. A peer that runs another one is rejected at the first packet. */
   readonly game: string
-  /** Which build this is, for a match that the version of its game does not tell apart. Both ends name the same one. */
-  readonly signature?: string
   /** The `version` of the game. A peer that runs another one is rejected at the first packet. 1 by default. */
   readonly rules?: number
-  /** Members of the session. The frame record of a commit may name no one else. */
+  /** How many players the match has places for. A commit may name no more. */
   readonly maxPlayers?: number
-  /** Twelve by default for a host. A peer that states none goes by that of its host. */
+  /** Host only: how far its peers may predict, which it tells them. Twelve by default. */
   readonly maxPrediction?: number
   /** Seconds one tick stands for. A peer whose clock runs at another rate is refused at the first packet. */
   readonly dt?: number
 }
 
-/**
- * The codec of one session. It validates, it does not decide: the timeline decides what to do with a packet.
- *
- * @category Multiplayer
- * @since 1.0.0-alpha.3
- */
+/** The codec of one session. It validates, it does not decide: the timeline decides what to do with a packet. */
 export function sessionProtocol(options: ProtocolOptions) {
-  const { game, signature = "", rules = 1, maxPlayers = 16, maxPrediction = 12, dt = 1 / 60 } = options
+  const { game, rules = 1, maxPlayers = 16, maxPrediction = 12, dt = 1 / 60 } = options
   /** Room for one frame of every member, and for what the authority says. */
   const maxFrames = maxPlayers + 1
   // A member's frame of one tick can carry the presses and choices of one that came too late for its own.
   const maxCommit = 2 * maxFrame * maxFrames + 1024
 
-  const guard = (data: { readonly match: string; readonly signature: string }, match: string) => {
-    if (data.signature !== signature || data.match !== match) throw new TypeError("Wrong protocol or match")
+  const guard = (data: { readonly match: string }, match: string) => {
+    if (data.match !== match) throw new TypeError("This packet is for another match")
   }
 
   /** Hold every frame to its own limit, because a commit has room for one of that size for each member. */
@@ -219,7 +212,7 @@ export function sessionProtocol(options: ProtocolOptions) {
     // A frame holds JSON already, so it needs no codec to be written, as in a recording: a choice
     // encodes its data when it is made.
     input: (match: string, at: number, frames: Readonly<Record<string, Frame>>) =>
-      JSON.stringify({ _tag: "Input", version: wireFormat, match, signature, tick: at, frames: measured(frames) }),
+      JSON.stringify({ _tag: "Input", version: wireFormat, match, tick: at, frames: measured(frames) }),
     /** Read the frames of a machine that speaks for so many players. */
     receiveInput(match: string, packet: string, players = 1) {
       const data = readInput(JSON.parse(bounded(packet, maxInput * Math.max(1, players) + maxHeader)))
@@ -230,7 +223,7 @@ export function sessionProtocol(options: ProtocolOptions) {
     },
     commit(match: string, at: number, commit: Commit) {
       return bounded(JSON.stringify({
-        _tag: "Commit", version: wireFormat, match, signature, tick: at, frames: commit.frames,
+        _tag: "Commit", version: wireFormat, match, tick: at, frames: commit.frames,
         ...(commit.players && { players: commit.players }),
         ...(commit.told?.length && { told: commit.told }),
         ...(commit.heard && { heard: commit.heard }),
@@ -252,7 +245,7 @@ export function sessionProtocol(options: ProtocolOptions) {
       })
     },
     ask(match: string, { order, frozen, seats }: Ask) {
-      return JSON.stringify({ _tag: "Ask", version: wireFormat, match, signature, order, frozen, seats })
+      return JSON.stringify({ _tag: "Ask", version: wireFormat, match, order, frozen, seats })
     },
     /** Read an ask, or answer `undefined` for a packet of another kind. */
     receiveAsk(match: string, packet: string): Ask | undefined {
@@ -262,7 +255,7 @@ export function sessionProtocol(options: ProtocolOptions) {
       return freeze({ order: data.order, frozen: data.frozen, ...(data.seats && { seats: data.seats }) })
     },
     link(match: string, { asked, mine, pause }: Told) {
-      return JSON.stringify({ _tag: "Link", version: wireFormat, match, signature, asked, mine, pause: pause ?? null })
+      return JSON.stringify({ _tag: "Link", version: wireFormat, match, asked, mine, pause: pause ?? null })
     },
     /** Read what the host says to this machine alone, or answer `undefined` for a packet of another kind. */
     receiveLink(match: string, packet: string): Told | undefined {
@@ -272,28 +265,21 @@ export function sessionProtocol(options: ProtocolOptions) {
       return freeze({ asked: data.asked, mine: data.mine, pause: data.pause ?? undefined })
     },
     start(match: string, payload: Start) {
-      const body = { match, signature, game, maxPrediction, rules, rate: dt, ...payload }
+      const body = { match, game, maxPrediction, rules, rate: dt, ...payload }
       return JSON.stringify({ _tag: "Start", version: wireFormat, ...body, digest: hash(body as never) })
     },
-    /** Read the first packet. A machine that knows whom it plays names that player, or null when it only watches. */
-    receiveStart(match: string, packet: string, player?: string | null) {
+    /** Read the first packet that the host sends. */
+    receiveStart(match: string, packet: string) {
       const raw: unknown = JSON.parse(packet)
       const refuse = (reason: "game" | "version", detail: string) => { throw new Refused({ reason, detail }) }
       sameVersion(raw)
       const { _tag: _tag, version: _version, digest: expected, ...data } = readStart(raw)
-      if (hash(data as never) !== expected || data.match !== match ||
-          player !== undefined && (data.mine[0]?.player ?? null) !== player) {
-        throw new TypeError("Incompatible match or player")
-      }
+      if (hash(data as never) !== expected) throw new TypeError("The start of the match is damaged")
+      guard(data, match)
       if (data.game !== game) refuse("game", `Expected ${game}, not ${data.game}`)
-      if (data.signature !== signature) refuse("version", `Expected signature "${signature}", not "${data.signature}"`)
       if (data.rules !== rules) refuse("version", `Expected version ${rules} of ${game}, not ${data.rules}`)
-      if (options.maxPrediction !== undefined && data.maxPrediction !== maxPrediction) {
-        refuse("version", `Expected maxPrediction ${maxPrediction}, not ${data.maxPrediction}`)
-      }
-      // Two clocks that disagree run two different simulations, and no fingerprint would ever match again. A peer
-      // that states no rate is a build from before the field, which the signature already pins to one clock.
-      if (data.rate !== undefined && Math.abs(data.rate - dt) > 1e-9) {
+      // Two clocks that disagree run two different simulations, and no fingerprint would ever match again.
+      if (Math.abs(data.rate - dt) > 1e-9) {
         refuse("version", `Expected ${dt} seconds a tick, not ${data.rate}`)
       }
       return freeze(data)

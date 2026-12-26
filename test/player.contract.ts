@@ -45,11 +45,11 @@ class Track extends Node.Service<Track>()("Track", {
 }) {}
 
 // Nothing is left to ask for.
-Session.local(Node.simulation(Track, { input: [Pad] }))
+Session.run(Node.simulation(Track, { input: [Pad] }))
 // @ts-expect-error the game does not list the actions that its branches read
-Session.local(Node.simulation(Track))
+Session.run(Node.simulation(Track))
 // @ts-expect-error a car alone belongs to nobody
-Session.local(Node.simulation(Car, { input: [Pad] }))
+Session.run(Node.simulation(Car, { input: [Pad] }))
 
 class Alone extends Node.Service<Alone>()("Alone", {
   make: Effect.gen(function*() {
@@ -59,33 +59,33 @@ class Alone extends Node.Service<Alone>()("Alone", {
   })
 }) {}
 // All of a game for one player is theirs.
-Session.local(Node.simulation(Alone, { input: [Pad], players: 1 }))
+Session.run(Node.simulation(Alone, { input: [Pad], players: 1 }))
 // @ts-expect-error with two players it says nothing of whose controls
-Session.local(Node.simulation(Alone, { input: [Pad], players: 2 }))
+Session.run(Node.simulation(Alone, { input: [Pad], players: 2 }))
 declare const some: number
 // @ts-expect-error nor with some number of them
-Session.local(Node.simulation(Alone, { input: [Pad], players: some }))
+Session.run(Node.simulation(Alone, { input: [Pad], players: some }))
 // @ts-expect-error nor when it does not say how many
-Session.local(Node.simulation(Alone, { input: [Pad] }))
+Session.run(Node.simulation(Alone, { input: [Pad] }))
 // @ts-expect-error `Player.Me` is the owner of a branch, and is not known before somebody joins
-Session.local(Node.simulation(Car, { input: [Pad], players: 1 }))
+Session.run(Node.simulation(Car, { input: [Pad], players: 1 }))
 
 // Who else is there may differ when a node is made once more, so only a handler can ask.
 const Nosy = Node.implement(Node.Contract<{ readonly Nosy: true }, void>()("Nosy"), { make: Effect.asVoid(Player.all) })
 // @ts-expect-error `make` looks at the players
-Session.local(Node.simulation(Nosy))
+Session.run(Node.simulation(Nosy))
 const Early = Node.implement(Node.Contract<{ readonly Early: true }, void>()("Early"), { make: Effect.asVoid(Input.read(Pad)) })
 // @ts-expect-error `make` reads the controls
-Session.local(Node.simulation(Early, { input: [Pad], players: 1 }))
+Session.run(Node.simulation(Early, { input: [Pad], players: 1 }))
 const Checks = Node.implement(Node.Contract<{ readonly Checks: true }, void>()("Checks"), { make: Effect.asVoid(Player.here) })
 class Checked extends Node.Service<Checked>()("Checked", { make: Player.each("Checks", Checks) }) {}
 // @ts-expect-error `make` asks whether somebody is there
-Session.local(Node.simulation(Checked))
+Session.run(Node.simulation(Checked))
 
 const shown = <E>(page: Effect.Effect<never, E, Scope.Scope>) => Effect.runPromise(Effect.scoped(page))
 // A page has no match around it, so the players of one are not there.
 const Counting = Node.implement(Node.Contract<{ readonly Counting: true }, void>()("Counting"), { make: Node.process(Player.all) })
-Session.local(Node.simulation(Counting))
+Session.run(Node.simulation(Counting))
 // @ts-expect-error a page asks who is in the match
 shown(Browser.run(Browser.node(Counting, h => h.div()), document.body))
 class Garage extends Node.Service<Garage>()("Garage", { make: Player.each("Cars", Car) }) {}
@@ -124,7 +124,7 @@ class Arena extends Node.Service<Arena>()("Arena", {
     yield* Node.connect(Player.joined, () => Effect.flatMap(Player.of("a" as Player.Id).pressed(Pad.Fire), it => it.emit()))
   })
 }) {}
-Session.local(Node.simulation(Arena, { input: [Pad] }))
+Session.run(Node.simulation(Arena, { input: [Pad] }))
 
 // A bot has the controls of the owner of its branch, and is held to them.
 class Bot extends Node.Service<Bot>()("Bot", {
@@ -146,12 +146,12 @@ class Bot extends Node.Service<Bot>()("Bot", {
   })
 }) {}
 class Bots extends Node.Service<Bots>()("Bots", { make: Effect.asVoid(Player.each("Bots", Bot)) }) {}
-Session.local(Node.simulation(Bots, { input: [Pad] }), { fill: 4 })
+Session.run(Node.simulation(Bots, { input: [Pad] }), { fill: 4 })
 // @ts-expect-error the game does not list what the bot drives
-Session.local(Node.simulation(Bots), { fill: 4 })
+Session.run(Node.simulation(Bots), { fill: 4 })
 // @ts-expect-error a bot alone plays for nobody
-Session.local(Node.simulation(Bot, { input: [Pad] }))
+Session.run(Node.simulation(Bot, { input: [Pad] }))
 class Demo extends Node.Service<Demo>()("Demo", { make: Input.drive(Pad, Effect.succeed({ Fire: true })) }) {}
-Session.local(Node.simulation(Demo, { input: [Pad], players: 1 }))
-// @ts-expect-error a room keeps its places with `seats`
-Session.online(Node.simulation(Bots, { input: [Pad] }), { room: "bay", fill: 4 })
+Session.run(Node.simulation(Demo, { input: [Pad], players: 1 }))
+// @ts-expect-error a room decides itself how many players it keeps
+Session.room("bay", { fill: 4 })

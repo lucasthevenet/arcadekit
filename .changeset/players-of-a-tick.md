@@ -10,18 +10,16 @@ A tick now takes one record: who is in the match, a frame for each of them, and 
 const colours = Effect.map(Player.all, all => all.map(({ slot }) => palette[slot]))
 ```
 
-**A room uses each id once.** `host.admit()` without a name used to give the id of a player who left to the next one. It now counts up.
+**A room uses each id once.** The id of a player who left used to go to the next one. A room now counts up.
 
-**The rules know whose link is down.** `here` is `false` for a player who holds a seat while no link speaks for them. It enters with the tick, so every machine and every replay sees it change in the same one. `story.drop(player)` and `story.back(player)` do the same in a test.
+**The rules know whose link is down.** `here` is `false` for a player while no link speaks for them. It enters with the tick, so every machine and every replay sees it change in the same one. `story.drop(player)` and `story.back(player)` do the same in a test.
 
-**A game says how it is played.** `Node.simulation` takes `players`, `rate` and `version`. A session refuses more players than `players`, a clock other than `rate`, and a peer whose game has another `version`. With a `version` a match needs no `signature`, so that option is now optional on `SessionHost.host`, on `SessionHost.join` and in what a `Session.Transport` returns.
+**A game says how it is played.** `Node.simulation` takes `players`, `rate` and `version`. A session refuses more players than `players`, a clock other than `rate`, and a peer whose game has another `version`. The `version` takes the place of the `signature`, which is gone.
 
 **What the authority says is no longer in the frame of a player.** Edit your code where it uses one of these:
 
-- `authority` is gone from the options of `SessionHost.host`, `SessionHost.join` and `Session.run`. Delete it.
-- A frame has no `messages`. Send with `session.submit(message)` or with a policy, as before. A peer that puts messages into a frame loses its link.
+- `authority` is gone from the options of a host and of `Session.run`. Delete it.
+- A frame has no `messages`. Send with a policy, with `room.tell(message)`, or with `session.submit(message)` in `Session.run`.
 - A recording has `players` in place of `roster`, `told` in the ticks where the authority said something, and no `authority`.
-- `line.enroll(tick, players)` takes `{ id, here }` for each player, and `line.tell(tick, notes)` takes what the authority says.
-- A commit on the wire lists the players only when somebody came, went, dropped or returned.
 
-Checkpoints now use format 7, recordings format 12 and the wire version 13. Earlier saves, recordings and clients are refused.
+Checkpoints now use format 7, recordings format 12 and the wire version 14. Earlier saves, recordings and clients are refused.

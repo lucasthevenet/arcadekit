@@ -40,7 +40,7 @@ class LandingView extends Node.Service<LandingView>()("LandingView", {
 /** One ball on its way down. It ends when the ball lands, and the solver's bodies go with it. */
 export class Fall extends Node.Service<Fall>()("Fall", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Landing", Session.local(LandingGame))
+    const match = yield* Session.add("Landing", LandingGame)
     yield* Node.follow(Landing, LandingView, { in: match })
     const landed = yield* Node.signal<number>()
     yield* Node.connect(match.heard(Landed), ({ ticks }) => Effect.andThen(landed.emit(ticks), Node.free))

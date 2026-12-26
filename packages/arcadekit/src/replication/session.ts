@@ -21,7 +21,7 @@ export interface Projector<out G, S = any, V = any, O = any, Id extends string =
   /** What a machine is shown of it. */
   readonly view: Contract<S, V, O, Id>
   /** @internal The host that runs the game binds the projection to it. */
-  readonly bind: (signature: string) => Plan<State, string>
+  readonly bind: () => Plan<State, string>
 }
 
 /** A commit and who is in it. A projection reads the first, and the encoder looks a recipient up in the second. */
@@ -40,9 +40,8 @@ export function projector<G extends Shape, R, S, V, O, X, Id extends string>(
   return Object.freeze({
     game,
     view: contract,
-    bind(signature: string): Plan<State, string> {
+    bind(): Plan<State, string> {
       const source: Source<Seen> = {
-        signature,
         knows: player => player.length > 0,
         tick: commit => commit.tick,
         seated(commit, player) {
@@ -58,7 +57,6 @@ export function projector<G extends Shape, R, S, V, O, X, Id extends string>(
         return seen.commit
       }
       return {
-        signature: inner.signature,
         open(match: string, player: string | null, accepted?: number, generation?: number) {
           // A member is a `Player.Id` to a projection and a plain name to the host that routes its frames.
           const publisher = inner.open(match, player as Player.Id | null, accepted, generation)

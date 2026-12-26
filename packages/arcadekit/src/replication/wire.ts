@@ -8,9 +8,7 @@ const key = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))
 const rows = Schema.Array(Schema.Tuple([key, Schema.Json]))
 const header = { stream: key, tick }
 const full = Schema.TaggedStruct("Full", {
-  ...header, protocol: Schema.Literal(2), name: key, version: tick,
-  /** The signature of the build, which is empty when the host names none. */
-  game: Schema.String.check(Schema.isMaxLength(256)),
+  ...header, protocol: Schema.Literal(3), name: key, version: tick,
   match: key, player: Schema.NullOr(key), slot: Schema.optionalKey(tick), shared: Schema.Json, owner: Schema.optionalKey(Schema.Json), put: rows,
   accepted: Schema.optionalKey(tick), generation: Schema.optionalKey(tick)
 })

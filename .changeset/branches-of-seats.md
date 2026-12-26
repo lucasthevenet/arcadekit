@@ -15,7 +15,7 @@ class Hud extends Node.Service<Hud>()("Hud", {
 
 class Screen extends Node.Service<Screen>()("Screen", {
   make: Effect.gen(function*() {
-    const match = yield* Session.add("Race", Session.local(Race, { seats: 2 }))
+    const match = yield* Session.add("Race", Race)
     yield* Seat.follow(Car, Hud, { in: match })
   })
 }) {}
@@ -27,7 +27,7 @@ Browser.run(ScreenView, element, { seats: 2, input: [Race, Keys] })
 - `Seat.Me` is the seat of the branch, and `Player.Me` the player it plays. `match.mine` lists the seats that play.
 - `Input.read`, `Input.pressed` and `Input.capture` work in the branch of a seat too. `Input.press(Pad.Boost)` presses a button for it, and `Input.bindings` holds its keys. A click in the view of such a branch counts for its seat.
 - `Seat.of(seat)` and `Seat.anyone` are for a node that is about several seats. A press of `Seat.anyone` brings `{ by, data }`.
-- `input` of `Browser.run`, `Browser.attach` and `Story.run` takes groups of actions and games. A page that listens to an action it does not list does not compile. `actions` works as before and checks nothing.
+- `input` of `Browser.run`, `Browser.attach` and `Story.run` takes groups of actions and games. A page that listens to an action it does not list does not compile. It takes the place of `actions`.
 - The inspector shows the seat of a branch.
 
-`Node.players`, `Node.joined`, `Node.left`, `Node.input`, `Node.pressed`, `Node.press`, `Node.capture` and `Input.Bindings` work as before on a page.
+`Node.press` and `Input.Bindings`, whose calls name a seat, are gone.

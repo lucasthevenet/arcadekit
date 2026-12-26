@@ -4,7 +4,7 @@ import type * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import type { Pressable } from "./input/actions.js"
 import type { Controls } from "./input/controls.js"
-import { type SeatBindings, seatBindings } from "./input/rebinding.js"
+import { type Bindings, seatBindings } from "./input/rebinding.js"
 import { type Heard, heardAs, signalOf } from "./internal/node/cell.js"
 import { captured, pressing, valuesOf } from "./internal/node/controls.js"
 import { Current, Here, type Kind, pageOf } from "./internal/node/tree.js"
@@ -222,7 +222,7 @@ export interface Station extends Controls<OnPage, void> {
   /** Press a button or make a choice for this seat, as a click does. */
   readonly press: (input: Pressable) => Effect.Effect<void, never, Current | OnPage>
   /** Which key does what for this seat. */
-  readonly bindings: Effect.Effect<SeatBindings, never, Current | OnPage>
+  readonly bindings: Effect.Effect<Bindings, never, Current | OnPage>
 }
 
 /**

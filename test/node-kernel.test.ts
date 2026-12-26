@@ -52,10 +52,10 @@ describe("a tick", () => {
         // Connected the other way around, because only the kind of an event decides when it is heard.
         yield* Node.process(say("process"))
         yield* Node.after(ticks(2), say("timer"))
-        yield* Node.connect(Node.pressed(Pad.Left), ({ player }) => say(`press ${player}`))
+        yield* Node.connect(Player.anyone.pressed(Pad.Left), ({ by: player }) => say(`press ${player}`))
         yield* Node.connect(Node.told(Ruled), ({ word }) => say(word))
-        yield* Node.connect(Node.joined, player => say(`joined ${player}`))
-        yield* Node.connect(Node.left, player => say(`left ${player}`))
+        yield* Node.connect(Player.joined, ({ id: player }) => say(`joined ${player}`))
+        yield* Node.connect(Player.left, ({ id: player }) => say(`left ${player}`))
         return { log: log.get }
       })
     }) {}
@@ -97,7 +97,7 @@ describe("a tick", () => {
           Effect.andThen(hits.update(n => n + 1), left > 1 ? to.emit(left - 1) : Effect.void)
         yield* Node.connect(ping, answer(pong))
         yield* Node.connect(pong, answer(ping))
-        yield* Node.connect(Node.pressed(Pad.Pay), ({ data }) => ping.emit(data.coins[0]!))
+        yield* Node.connect(Player.anyone.pressed(Pad.Pay), ({ data }) => ping.emit(data.coins[0]!))
         return { hits: hits.get }
       })
     }) {}
@@ -183,7 +183,7 @@ describe("a tick", () => {
     class Till extends Node.Service<Till>()("Till", {
       make: Effect.fnUntraced(function*() {
         const paid = yield* Node.state<{ readonly coins: readonly number[] }>({ coins: [] })
-        yield* Node.connect(Node.pressed(Pad.Pay), ({ data }) => {
+        yield* Node.connect(Player.anyone.pressed(Pad.Pay), ({ data }) => {
           seen.push(data, data.coins)
           return paid.set({ coins: [...data.coins] })
         })
@@ -291,8 +291,8 @@ describe("a timer", () => {
         const boost = yield* Node.timer(ticks(4), say("boost over"))
         const first = yield* Node.timer(ticks(6), Effect.andThen(say("first"), Effect.suspend(() => second.stop)))
         const second = yield* Node.timer(ticks(6), say("second"))
-        yield* Node.connect(Node.pressed(Pad.Left), () => boost.start())
-        yield* Node.connect(Node.pressed(Pad.Right), () => Effect.andThen(second.start(), first.start()))
+        yield* Node.connect(Player.anyone.pressed(Pad.Left), () => boost.start())
+        yield* Node.connect(Player.anyone.pressed(Pad.Right), () => Effect.andThen(second.start(), first.start()))
         return { log: log.get, left: boost.left }
       })
     }) {}
@@ -319,8 +319,8 @@ describe("a timer", () => {
     class Fuse extends Node.Service<Fuse>()("Fuse", {
       make: Effect.fnUntraced(function*({ first }: { readonly first: number }) {
         const fuse = yield* Node.after(first, Effect.void)
-        yield* Node.connect(Node.pressed(Pad.Left), () => fuse.start(Infinity))
-        yield* Node.connect(Node.pressed(Pad.Right), () => fuse.start(1e300))
+        yield* Node.connect(Player.anyone.pressed(Pad.Left), () => fuse.start(Infinity))
+        yield* Node.connect(Player.anyone.pressed(Pad.Right), () => fuse.start(1e300))
       })
     }) {}
     const Game = Node.simulation(Fuse, { input: [Pad] })
@@ -358,29 +358,29 @@ const Desk = Input.actions("Desk", {
 class Panel extends Node.Service<Panel>()("Panel", {
   props: Schema.Struct({ by: Schema.NullOr(Player.Id) }),
   make: Effect.fnUntraced(function*({ by }) {
-    yield* Node.capture([Desk.Ok, Desk.Push], by ?? undefined)
+    yield* (by ? Player.of(by) : Player.anyone).capture([Desk.Ok, Desk.Push])
     const ok = yield* Node.state("")
     const add = (player: string) => ok.update(all => all + player)
-    if (by) yield* Node.connect(Node.pressed(Desk.Ok, by), () => add(by))
-    else yield* Node.connect(Node.pressed(Desk.Ok), ({ player }) => add(player))
+    if (by) yield* Node.connect(Player.of(by).pressed(Desk.Ok), () => add(by))
+    else yield* Node.connect(Player.anyone.pressed(Desk.Ok), ({ by: player }) => add(player))
     return { ok: ok.get }
   })
 }) {}
 /** Holds back `Go`, and waits for nothing. */
-class Lock extends Node.Service<Lock>()("Lock", { make: () => Node.capture([Desk.Go]) }) {}
+class Lock extends Node.Service<Lock>()("Lock", { make: () => Player.anyone.capture([Desk.Go]) }) {}
 
 /** Counts what nobody holds back from it. */
 class Ear extends Node.Service<Ear>()("Ear", {
   make: Effect.fnUntraced(function*() {
     const heard = yield* Node.state({ ok: "", go: "", help: "", held: 0, pushed: 0 })
-    const add = (key: "ok" | "go" | "help") => ({ player }: { readonly player: Player.Id }) =>
-      heard.update(all => ({ ...all, [key]: all[key] + player }))
-    yield* Node.connect(Node.pressed(Desk.Ok), add("ok"))
-    yield* Node.connect(Node.pressed(Desk.Go), add("go"))
-    yield* Node.connect(Node.pressed(Desk.Help), add("help"))
+    const add = (key: "ok" | "go" | "help") => ({ by }: { readonly by: Player.Id }) =>
+      heard.update(all => ({ ...all, [key]: all[key] + by }))
+    yield* Node.connect(Player.anyone.pressed(Desk.Ok), add("ok"))
+    yield* Node.connect(Player.anyone.pressed(Desk.Go), add("go"))
+    yield* Node.connect(Player.anyone.pressed(Desk.Help), add("help"))
     yield* Node.process(Effect.gen(function*() {
-      for (const player of yield* Node.players) {
-        const { Go, Push } = yield* Node.input(Desk, player)
+      for (const { id: player } of yield* Player.all) {
+        const { Go, Push } = yield* Player.of(player).read(Desk)
         yield* heard.update(all => ({ ...all, held: all.held + Number(Go), pushed: all.pushed + Push }))
       }
     }))
@@ -390,9 +390,9 @@ class Ear extends Node.Service<Ear>()("Ear", {
 /** Holds back what a `Panel` does, for everybody. It has panels of some players inside, and an ear that holds back nothing. */
 class Dialog extends Node.Service<Dialog>()("Dialog", {
   make: Effect.fnUntraced(function*() {
-    yield* Node.capture([Desk.Ok, Desk.Push])
+    yield* Player.anyone.capture([Desk.Ok, Desk.Push])
     const ok = yield* Node.state(""), inner = yield* Node.group("Inner", Panel), ear = yield* Ear.add("Ear")
-    yield* Node.connect(Node.pressed(Desk.Ok), ({ player }) => ok.update(all => all + player))
+    yield* Node.connect(Player.anyone.pressed(Desk.Ok), ({ by: player }) => ok.update(all => all + player))
     return {
       ok: ok.get, add: inner.spawn, inner: Effect.flatMap(inner.all, Effect.forEach(panel => panel.ok)),
       ear: Effect.map(ear.heard, heard => heard.ok)
@@ -404,13 +404,13 @@ class Office extends Node.Service<Office>()("Office", {
     const ear = yield* Ear.add("Ear"), sibling = yield* Ear.add("Sibling")
     const panels = yield* Node.group("Panels", Panel), dialogs = yield* Node.group("Dialogs", Dialog)
     const locks = yield* Node.group("Locks", Lock)
-    yield* Node.connect(Node.pressed(Desk.Open), ({ data }) => panels.spawn(data))
-    yield* Node.connect(Node.pressed(Desk.Ask), Effect.fnUntraced(function*({ data: { each } }) {
+    yield* Node.connect(Player.anyone.pressed(Desk.Open), ({ data }) => panels.spawn(data))
+    yield* Node.connect(Player.anyone.pressed(Desk.Ask), Effect.fnUntraced(function*({ data: { each } }) {
       const dialog = yield* dialogs.spawn()
       for (const by of each) yield* dialog.add({ by })
     }))
-    yield* Node.connect(Node.pressed(Desk.Lock), () => locks.spawn())
-    yield* Node.connect(Node.pressed(Desk.Close), () => panels.free())
+    yield* Node.connect(Player.anyone.pressed(Desk.Lock), () => locks.spawn())
+    yield* Node.connect(Player.anyone.pressed(Desk.Close), () => panels.free())
     return {
       ear: ear.heard, sibling: sibling.heard,
       panels: Effect.flatMap(panels.all, Effect.forEach(panel => panel.ok)),
@@ -440,7 +440,7 @@ describe("input", () => {
     const Side = Node.Service<{ readonly Side: true }>()("Side", {
       make: Effect.fnUntraced(function*({ button }: { readonly button: "Left" | "Right" }) {
         const heard = yield* Node.state(0)
-        yield* Node.connect(Node.pressed(Pad[button]), () => heard.update(n => n + 1))
+        yield* Node.connect(Player.anyone.pressed(Pad[button]), () => heard.update(n => n + 1))
         return { heard: heard.get }
       })
     })
@@ -448,8 +448,8 @@ describe("input", () => {
       make: Effect.fnUntraced(function*() {
         const left = yield* Side.add("Left", { button: "Left" }), right = yield* Side.add("Right", { button: "Right" })
         const all = yield* Node.state(0)
-        yield* Node.connect(Node.pressed(Pad.Left), () => all.update(n => n + 1))
-        yield* Node.connect(Node.pressed(Pad.Right), () => all.update(n => n + 1))
+        yield* Node.connect(Player.anyone.pressed(Pad.Left), () => all.update(n => n + 1))
+        yield* Node.connect(Player.anyone.pressed(Pad.Right), () => all.update(n => n + 1))
         return { heard: Effect.all([left.heard, right.heard, all.get]) }
       })
     }) {}
@@ -473,7 +473,7 @@ describe("input", () => {
       class Till extends Node.Service<Till>()("Till", {
         make: Effect.fnUntraced(function*() {
           const log = yield* Node.state<readonly string[]>([])
-          yield* Node.connect(Node.pressed(Pad.Pay), ({ player, data }) => log.update(all => [...all, `${player}: ${data.coins}`]))
+          yield* Node.connect(Player.anyone.pressed(Pad.Pay), ({ by: player, data }) => log.update(all => [...all, `${player}: ${data.coins}`]))
           return { log: log.get }
         })
       }) {}
@@ -511,7 +511,7 @@ describe("a capture", () => {
   })
 
   it("is refused for a global action", () => {
-    class Jail extends Node.Service<Jail>()("Jail", { make: () => Node.capture([Desk]) }) {}
+    class Jail extends Node.Service<Jail>()("Jail", { make: () => Player.anyone.capture([Desk]) }) {}
     expect(message(() => Effect.runSync(Story.simulate(Node.simulation(Jail))))).toContain("Nobody can hold back a global action: Desk.Help")
   })
 
@@ -594,8 +594,8 @@ describe("the nodes of a game", () => {
     make: Effect.fnUntraced(function*() {
       const count = yield* Node.state(1)
       const rounds = yield* Node.group("Rounds", Round), bonuses = yield* Node.group("Bonuses", Bonus)
-      yield* Node.connect(Node.joined, () => rounds.spawn())
-      yield* Node.connect(Node.pressed(Keys.Next), Effect.fnUntraced(function*() {
+      yield* Node.connect(Player.joined, () => rounds.spawn())
+      yield* Node.connect(Player.anyone.pressed(Keys.Next), Effect.fnUntraced(function*() {
         yield* rounds.free()
         yield* rounds.spawn()
         yield* bonuses.free()
@@ -612,7 +612,7 @@ describe("the nodes of a game", () => {
 
   it.effect("are the same in a story, in a session and in a replay", () => Effect.gen(function*() {
     const story = yield* Story.simulate(Matches, { roster: [one], seed: 0 })
-    const session = yield* Session.run(Session.local(Matches, { seed: 0 }), { record: true, checkpointInterval: 1 })
+    const session = yield* Session.run(Matches, { seed: 0, record: true, checkpointInterval: 1 })
     for (let tick = 1; tick <= 6; tick++) {
       if (tick === 3 || tick === 5) {
         story.raise(one, Keys.Next)

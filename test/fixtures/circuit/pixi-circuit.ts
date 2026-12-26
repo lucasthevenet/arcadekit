@@ -47,7 +47,7 @@ class SprintView extends Node.Service<SprintView>()("SprintView", {
 
 class Run extends Node.Service<Run>()("Run", {
   make: Effect.fnUntraced(function*({ course }: OnCourse) {
-    const match = yield* Session.add("Match", Session.local(SprintGame, { props: { course } }))
+    const match = yield* Session.add("Match", SprintGame, { props: { course } })
     yield* Node.follow(Sprint, SprintView, { in: match })
     return { match }
   })

@@ -78,8 +78,11 @@ export class Racing extends Node.Service<Racing>()("Racing", {
     const pause = menus.spawn({ next: menus.free() })
     const match = yield* Session.add(
       "Race",
-      Session.local(RaceGame, { props: { runId }, ...(checkpoint !== undefined && { resume: checkpoint }) }),
-      { frozen: Effect.map(menus.all, open => open.length > 0) }
+      RaceGame,
+      {
+        at: Session.here(checkpoint === undefined ? {} : { resume: checkpoint }), props: { runId },
+        frozen: Effect.map(menus.all, open => open.length > 0)
+      }
     )
     yield* Node.follow(Race, RaceView, { in: match })
     yield* Node.connect(Seat.anyone.pressed(Keys.Pause), () => pause)

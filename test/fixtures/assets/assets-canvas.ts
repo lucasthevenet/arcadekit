@@ -22,7 +22,7 @@ class SprintView extends Node.Service<SprintView>()("SprintView", {
 
 class Run extends Node.Service<Run>()("Run", {
   make: Effect.fnUntraced(function*({ course }: OnCourse) {
-    const match = yield* Session.add("Match", Session.local(SprintGame, { props: { course } }))
+    const match = yield* Session.add("Match", SprintGame, { props: { course } })
     yield* Node.follow(Sprint, SprintView, { in: match })
     // It asks for the same car as the picture does, so both share one lease.
     const car = yield* Node.load(Art.car)

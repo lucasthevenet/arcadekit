@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
-import { Input, Player, Policy, Session } from "arcadekit"
+import { Input, Player, Policy } from "arcadekit"
 import { Progression } from "arcadekit/progression"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
@@ -9,6 +9,7 @@ import {
   air, canExtend, Diver, LeveledUp, pearls, ReefRunnerGame, Sub, Unlocked, won, xp
 } from "./fixtures/progression/progression.ts"
 import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, shared } from "./hosting.ts"
 
 const Track = Progression.define({
   name: "Pilot",
@@ -285,9 +286,7 @@ it.effect("a competing upgrade rolls back predicted movement and XP before confi
     const empty: Input.Frame = { actions: {}, groups: [] }
     const roster = [diver, rival]
     const open = () =>
-      Session.run(Session.online(ReefRunnerGame, { room: "reef", seats: 2 }), {
-        role: "authority", policies: [rewards]
-      })
+      shared(many(ReefRunnerGame, { room: "reef", seats: 2 }), { role: "authority", policies: [rewards] })
     /** One member's frame with one input in it, as it looks once it has crossed a network. */
     const framed = (player: Player.Id, input: Input.Pressable) => Effect.gen(function*() {
       const source = yield* open()

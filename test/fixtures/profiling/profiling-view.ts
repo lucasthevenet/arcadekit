@@ -94,7 +94,7 @@ const aimed = (aim: number) => Math.max(.4, Math.min(10.8, (aim + 1) / 2 * 11.2)
 
 class Arcade extends Node.Service<Arcade>()("Arcade", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Board", Session.local(PegDropGame))
+    const match = yield* Session.add("Board", PegDropGame)
     yield* Node.follow(PegDrop, BoardView, { in: match })
     const score = yield* Node.state(0)
     yield* Node.connect(Seat.anyone.pressed(Pad.Drop), Effect.fnUntraced(function*({ by }) {

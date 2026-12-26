@@ -1,7 +1,7 @@
 /** A box holds what a node puts in it. What is declared in there is of the node that writes it. */
 import { Context, Effect, Option } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Node, Node2D } from "arcadekit"
+import { Input, Node, Node2D, Player, Seat } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { load, save } from "../packages/arcadekit/src/internal/kernel/checkpoint.js"
@@ -41,7 +41,7 @@ it("belongs to the node that fills it, with its state, its handlers and its end"
   class Page extends Node.Service<Page>()("Page", {
     make: Effect.fnUntraced(function*() {
       const desks = yield* Node.group("Desks", Desk), knobs = yield* Node.state(0)
-      yield* Node.connect(Node.pressed(Pad.Add), Effect.fnUntraced(function*() {
+      yield* Node.connect(Seat.anyone.pressed(Pad.Add), Effect.fnUntraced(function*() {
         const [desk] = yield* desks.all
         if (!desk) return yield* Effect.asVoid(desks.spawn())
         // What is in a box is a part of the node that filled it.
@@ -51,7 +51,7 @@ it("belongs to the node that fills it, with its state, its handlers and its end"
       return { heard: Effect.flatMap(desks.all, all => Effect.forEach(all, desk => desk.heard)), knobs: knobs.get }
     })
   }) {}
-  const story = yield* Story.run(Browser.surface(Page, { size }), { actions: [Pad] })
+  const story = yield* Story.run(Browser.surface(Page, { size }), { input: [Pad] })
   const press = Effect.andThen(story.press(0, Pad.Add), Effect.all([story.read(page => page.heard), story.read(page => page.knobs)]))
   expect(yield* press).toEqual([[0], 0])
   expect(yield* press).toEqual([[1], 1])
@@ -115,13 +115,13 @@ describe("in a game", () => {
         yield* Knob.add("Knob")
         return bolts
       }))
-      yield* Node.connect(Node.pressed(Pad.End), () => gun.free())
+      yield* Node.connect(Player.anyone.pressed(Pad.End), () => gun.free())
     })
   }) {}
   class Field extends Node.Service<Field>()("Field", {
     make: Effect.fnUntraced(function*() {
       const tanks = yield* Node.group("Tanks", Tank)
-      yield* Node.connect(Node.pressed(Pad.Add), () => tanks.spawn())
+      yield* Node.connect(Player.anyone.pressed(Pad.Add), () => tanks.spawn())
     })
   }) {}
 

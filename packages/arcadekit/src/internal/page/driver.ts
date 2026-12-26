@@ -48,45 +48,28 @@ export function alone<E, R>(
   }
 }
 
-/** Whom a link plays. A room that settled the player itself also said which seat it is, and that is for good. */
-const seated = <T extends { readonly mine: Mine }>(peer: T, fixed: number | undefined) => {
-  let given: Mine = [], mine: Mine = []
-  return () => {
-    if (fixed === undefined) return peer.mine
-    if (peer.mine !== given) mine = (given = peer.mine).map(({ player }) => ({ seat: fixed, player }))
-    return mine
-  }
-}
-
 /** A match in a room, predicted here. */
-export function joined<E, R>(client: Client<E, R>, fixed: number | undefined): Driver<E, R> {
-  const mine = seated(client, fixed)
-  return {
-    running: client.session, views: undefined,
-    get mine() { return mine() },
-    get paused() { return client.paused },
-    play: seats => { if (fixed === undefined) client.play(seats) },
-    freeze: client.freeze,
-    advance: frames => client.advance(fixed === undefined ? frames : frames[fixed])
-  }
-}
+export const joined = <E, R>(client: Client<E, R>): Driver<E, R> => ({
+  running: client.session, views: undefined,
+  get mine() { return client.mine },
+  get paused() { return client.paused },
+  play: client.play, freeze: client.freeze, advance: client.advance
+})
 
 /** A match in a room that this machine may not run. */
-export function watched(peer: Peer<unknown, unknown, unknown>, fixed: number | undefined): Driver<never, never> {
-  const mine = seated(peer, fixed)
+export function watched(peer: Peer<unknown, unknown, unknown>): Driver<never, never> {
   // Packets arrive between two beats of the page, so a frame of it never sees a view change.
-  let views = peer.latest(), playing = mine()
+  let views = peer.latest(), { mine } = peer
   return {
     running: undefined,
-    get mine() { return playing },
+    get mine() { return mine },
     get views() { return views },
     get paused() { return peer.paused },
-    play: seats => { if (fixed === undefined) peer.play(seats) },
-    freeze: peer.freeze,
+    play: peer.play, freeze: peer.freeze,
     advance: frames => Effect.suspend(() => {
       views = peer.latest()
-      playing = mine()
-      return peer.send(fixed === undefined ? frames : frames[fixed] ?? frames[0]!)
+      mine = peer.mine
+      return peer.send(frames)
     })
   }
 }

@@ -2,7 +2,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Layer, Schema, type Scope } from "effect"
-import { Input, Message, Node, Session } from "arcadekit"
+import { Input, Message, Node, Player, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { Browser, WebAudio } from "arcadekit/browser"
@@ -18,7 +18,7 @@ const Sticks = Input.actions("Sticks", { Strike: Input.button() })
 class Drum extends Node.Service<Drum>()("Drum", {
   make: Effect.fnUntraced(function*() {
     const hits = yield* Node.state(0), done = yield* Node.state(false)
-    yield* Node.connect(Node.pressed(Sticks.Strike), Effect.fnUntraced(function*() {
+    yield* Node.connect(Player.anyone.pressed(Sticks.Strike), Effect.fnUntraced(function*() {
       if (yield* done.get) return
       yield* hits.update(hits => hits + 1)
       yield* Node.announce(new Hit({ at: yield* hits.get }))
@@ -35,7 +35,7 @@ const DrumGame = Node.simulation(Drum, { input: [Sticks], emits: [Hit, Over] })
 
 /** One match, which can be replaced by the next one. */
 class Stage extends Node.Service<Stage>()("Stage", {
-  make: () => Effect.map(Session.add("Drum", Session.local(DrumGame)), match => ({ match }))
+  make: () => Effect.map(Session.add("Drum", DrumGame), match => ({ match }))
 }) {}
 /** The band stands above the stage and plays the sounds, so a sound outlives the match it is about. */
 class Band extends Node.Service<Band>()("Band", {
@@ -146,7 +146,7 @@ it.live("a cue whose clip cannot load reports the failure and leaves the page ti
   const missing = Audio.cue(Asset.sound("http://127.0.0.1:1/missing.wav"), { onError: error => seen.push(error._tag) })
   class Broken extends Node.Service<Broken>()("Broken", {
     make: Effect.fnUntraced(function*() {
-      const match = yield* Session.add("Drum", Session.local(DrumGame))
+      const match = yield* Session.add("Drum", DrumGame)
       yield* Node.connect(match.heard(Hit), () => Node.fork(missing))
     })
   }) {}

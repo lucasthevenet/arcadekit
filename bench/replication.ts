@@ -14,11 +14,11 @@ const projector = contract.project(GridGame, {
   shared: () => 42, entities: () => grid, interest: () => visible, id: item => item.id,
   entity: ({ x, y }, state) => ({ x: x + (y === 0 ? state.tick % 20 : 0), y })
 })
-const session = Effect.runSync(Session.run(Session.local(GridGame, { seats: 2 })))
-const plan = projector.bind("bench/1")
+const session = Effect.runSync(Session.run(GridGame, { people: 2 }))
+const plan = projector.bind()
 const count = 1000
 const publisher = plan.open("bench", "1"), full = plan.open("bench", "1")
-const peer = { player: "1", match: "bench", signature: "bench/1" }
+const peer = { player: "1", match: "bench" }
 const client = Replica.receiver(contract, peer), reference = Replica.receiver(contract, peer)
 const times: number[] = []
 let payload = 0, baseline = 0, deltas = 0

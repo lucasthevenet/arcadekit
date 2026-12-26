@@ -4,9 +4,9 @@
  */
 import { Effect, Exit, Scope, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Node, Player, Session } from "arcadekit"
-import { SessionHost } from "arcadekit/server"
+import { Input, Node, Player } from "arcadekit"
 import { TestNetwork } from "arcadekit/testing"
+import { joinHost, many, openHost } from "./hosting.ts"
 
 const Pad = Input.actions("Machines", {
   Push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }),
@@ -27,8 +27,8 @@ class Yard extends Node.Service<Yard>()("Yard", {
   make: Effect.gen(function*() {
     const walkers = yield* Player.each("Walkers", Walker)
     const log = yield* Node.state<readonly string[]>([])
-    yield* Node.connect(Node.joined, player => log.update(all => [...all, `+${player}`]))
-    yield* Node.connect(Node.left, player => log.update(all => [...all, `-${player}`]))
+    yield* Node.connect(Player.joined, ({ id: player }) => log.update(all => [...all, `+${player}`]))
+    yield* Node.connect(Player.left, ({ id: player }) => log.update(all => [...all, `-${player}`]))
     return {
       log: log.get,
       walkers: Effect.flatMap(walkers.all, Effect.forEach(({ id, x, signed }) => Effect.all({ id: Effect.succeed(id), x, signed })))
@@ -37,15 +37,12 @@ class Yard extends Node.Service<Yard>()("Yard", {
 }) {}
 const YardGame = Node.simulation(Yard, { input: [Pad] })
 
-const wire = { match: "yard", signature: "machines/1" }
 const push: Input.Frame = { actions: { [Pad.Push.id]: 1 }, groups: [] }
 const settle = Effect.gen(function*() { for (let i = 0; i < 5; i++) yield* Effect.yieldNow })
 
 /** An empty match with places for some, and the machines that come and go. */
 const yard = (maxPlayers = 4, options: { readonly pause?: { readonly seconds: number } } = {}) => Effect.gen(function*() {
-  const host = yield* SessionHost.host(Session.online(YardGame, { room: "yard", seats: 0 }), {
-    ...wire, maxPlayers, record: true, ...options
-  })
+  const host = yield* openHost(many(YardGame, { room: "yard", seats: 0 }), { maxPlayers, record: true, ...options })
   const machines: Machine[] = []
   type Client = Effect.Success<ReturnType<typeof entering>>
   interface Machine {
@@ -54,7 +51,7 @@ const yard = (maxPlayers = 4, options: { readonly pause?: { readonly seconds: nu
     readonly link: TestNetwork.Link
     readonly leave: Effect.Effect<void>
   }
-  const entering = (link: TestNetwork.Link) => SessionHost.join(YardGame, link.client, { ...wire, maxPlayers })
+  const entering = (link: TestNetwork.Link) => joinHost(YardGame, link.client, { match: "yard" })
   const enter = (name: string, playing: readonly number[], network: TestNetwork.Options = {}, players = 4) =>
     Effect.gen(function*() {
       const scope = yield* Effect.flatMap(Effect.scope, Scope.fork)
@@ -165,7 +162,7 @@ describe("a machine with several players", () => {
     yield* first.leave
     yield* beat(20)
     expect(marks()).toEqual({ "2": ["b0"] })
-    expect(host.members.map(({ player }) => player)).toEqual(["2"])
+    expect(host.members).toEqual(["2"])
     yield* second.leave
     yield* beat(5)
     expect(host.members).toEqual([])

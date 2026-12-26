@@ -1,13 +1,14 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Input, Node, Player } from "arcadekit"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Crafting, Inventory } from "arcadekit/inventory"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
 import { coins, MoonbrewGame, Satchel, Shop } from "./fixtures/inventory/inventory.ts"
 import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, shared } from "./hosting.ts"
 
 const items = { Clay: { stack: 4 }, Cup: { stack: 2 }, Mold: { stack: 1 }, Glass: { stack: 3 } }
 const Bag = Inventory.define({ name: "Bag", slots: 4, items })
@@ -239,7 +240,7 @@ it.effect("a late brew rolls back a competing one without spending the shared st
   const empty: Input.Frame = { actions: {}, groups: [] }
   const roster = [me, rival]
   const open = () =>
-    Session.run(Session.online(MoonbrewGame, { room: "shop", seats: 2 }), { role: "client" })
+    shared(many(MoonbrewGame, { room: "shop", seats: 2 }))
 
   /** The frame each apprentice sends on tick 1, as it looks once it has crossed a network. */
   const asked = (player: Player.Id, recipe: "Rose" | "Dew") => Effect.gen(function*() {

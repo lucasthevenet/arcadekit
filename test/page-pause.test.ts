@@ -6,17 +6,17 @@
  * the links, which take `latency` beats to deliver a packet.
  */
 import { describe, expect, it } from "@effect/vitest"
-import { Cause, Clock, Effect, Exit, Layer, Schema, Scope } from "effect"
-import { Input, Node, type Player, Session } from "arcadekit"
+import { Cause, Clock, Deferred, Effect, Exit, Layer, Schema, Scope } from "effect"
+import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Replay } from "arcadekit/replay"
 import { Replica } from "arcadekit/replication"
-import { SessionHost } from "arcadekit/server"
 import { Story, TestNetwork } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 import { changes, pressing } from "./page-room.ts"
 import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { type Client, type Hosted, joinHost, many, openHost } from "./hosting.ts"
 
 const Pad = Input.actions("Pause", {
   Move: Input.axis([Input.keys("KeyA", "KeyD")]), Dash: Input.button([Input.key("Space")])
@@ -27,13 +27,13 @@ class Car extends Node.Service<Car>()("Car", {
   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
     const x = yield* Node.state(0), dashes = yield* Node.state(0)
     const cooling = yield* Node.timer("1 second")
-    yield* Node.connect(Node.pressed(Pad.Dash, player), Effect.fnUntraced(function*() {
+    yield* Node.connect(Player.of(player).pressed(Pad.Dash), Effect.fnUntraced(function*() {
       if ((yield* cooling.left) > 0) return
       yield* dashes.update(n => n + 1)
       yield* cooling.start()
     }))
     yield* Node.process(Effect.gen(function*() {
-      const { Move } = yield* Node.input(Pad, player)
+      const { Move } = yield* Player.of(player).read(Pad)
       yield* x.update(x => x + Move)
     }))
     return { player, seen: Effect.all({ x: x.get, dashes: dashes.get, cooling: cooling.left }) }
@@ -55,8 +55,8 @@ const Sea = World.define({ components: [Place], systems: [Drift] })
 class Track extends Node.Service<Track>()("Track", {
   make: Effect.fnUntraced(function*() {
     const cars = yield* Node.group("Cars", Car)
-    yield* Node.connect(Node.joined, player => cars.spawn({ player }))
-    yield* Node.connect(Node.left, player => cars.free(car => car.player === player))
+    yield* Node.connect(Player.joined, ({ id: player }) => cars.spawn({ player }))
+    yield* Node.connect(Player.left, ({ id: player }) => cars.free(car => car.player === player))
     const { burnt } = yield* Fuse.add("Fuse")
     const sea = yield* World.add("Sea", Sea, sea => void sea.spawn(Prefab.make("Buoy", { at: Place }), { at: { x: 0 } }))
     const buoys = Query.make({ read: { at: Place } })
@@ -77,11 +77,10 @@ const board = Board.project(TrackGame, {
 
 const go: Input.Frame = { actions: { [Pad.Move.id]: 1 }, groups: [] }
 const dash: Input.Frame = { ...go, actions: { ...go.actions, ...pressing(Pad.Dash).actions } }
-const wire = { match: "track", signature: "pause/1" }
 
-const playing = Session.online(TrackGame, { room: "track", seats: 2 })
+const playing = many(TrackGame, { room: "track", seats: 2 })
 type Host = Effect.Success<ReturnType<typeof hosting>>
-type Client = Host extends SessionHost.Host<never, never, infer S> ? SessionHost.Client<never, never, S> : never
+type Mine = Host extends Hosted<never, never, infer S> ? Client<never, never, S> : never
 type Running = Host["session"]
 
 const track = (session: Running) => session.confirmed.game
@@ -96,7 +95,7 @@ const ticks = ({ session }: { readonly session: Running }): readonly [confirmed:
 }
 
 interface Machine {
-  readonly client: Client
+  readonly client: Mine
   readonly link: TestNetwork.Link
 }
 
@@ -110,25 +109,25 @@ interface Settings {
 }
 
 const hosting = ({ pause = { seconds: 30 }, ...options }: Settings = {}, plan = playing) =>
-  SessionHost.host(plan, { ...wire, record: true, ...options, ...(pause && { pause }) })
+  openHost(plan, { record: true, ...options, ...(pause && { pause }) })
 
 /** A match that a server hosts, and the clocks and links around it. */
 const hosted = (settings: Settings = {}, seats = 2) =>
   Effect.gen(function*() {
-    const host = yield* hosting(settings, Session.online(TrackGame, { room: "track", seats }))
+    const host = yield* hosting(settings, many(TrackGame, { room: "track", seats }))
     const links: TestNetwork.Link[] = []
     const machines: Machine[] = []
-    /** Open a link for a member, or for a spectator, through the seat when one is given. */
-    const connect = (player: string | null, latency = 1, seat?: SessionHost.Seat) => Effect.gen(function*() {
+    /** Open a link for whoever has this key, or for a spectator. */
+    const connect = (player: string | null, latency = 1) => Effect.gen(function*() {
       const link = yield* TestNetwork.pair({ latency, capacity: 256 })
-      yield* seat === undefined ? host.serve(player, link.server) : seat.serve(link.server)
+      yield* host.serve(player, link.server)
       links.push(link)
       return link
     })
-    const join = (player: string | null, latency = 1, seat?: SessionHost.Seat) => Effect.gen(function*() {
-      const link = yield* connect(player, latency, seat)
+    const join = (player: string | null, latency = 1) => Effect.gen(function*() {
+      const link = yield* connect(player, latency)
       link.advance(latency)
-      const client = yield* SessionHost.join(TrackGame, link.client, { ...wire, player, record: true })
+      const client = yield* joinHost(TrackGame, link.client, { match: "track", record: true })
       const machine: Machine = { client, link }
       machines.push(machine)
       return machine
@@ -389,7 +388,7 @@ describe("an ask on a bad link", () => {
     const packet = JSON.parse(host.wire.ask("track", { order: 1, frozen: true })) as {}
     yield* link.client.send(JSON.stringify({ ...packet, player: "1" }))
     expect(yield* count(40)).toEqual({ held: 0, still: 0 })
-    expect(host.peers[0]!.live).toBe(false)
+    expect(host.peers).toEqual([])
   }))
 })
 
@@ -441,6 +440,19 @@ describe("a member who would hold the match for ever", () => {
     expect(host.paused).toBeUndefined()
     expect(yield* count(30)).toEqual({ held: 0, still: 0 })
     expect(far.client.paused).toBeUndefined()
+  }))
+
+  it.effect("lets the match go on when the link of who paused breaks and takes its time to close", () => Effect.gen(function*() {
+    const { host, stopped, beat } = yield* hosted({}, 1)
+    const [here, there] = yield* Transport.pair({ capacity: 256 }), shut = yield* Deferred.make<void>()
+    yield* host.link({ ...there, close: Effect.andThen(Deferred.await(shut), there.close) }, { players: 1, playing: [0] })
+    yield* here.send(host.wire.ask("track", { order: 1, frozen: true }))
+    yield* stopped
+    yield* here.send("nonsense")
+    yield* beat(5)
+    expect(host.peers.filter(({ live }) => !live)).toHaveLength(1)
+    expect(host.paused).toBeUndefined()
+    yield* Deferred.succeed(shut, undefined)
   }))
 
   it.effect("hands the pause to another member who asks, on the same tick", () => Effect.gen(function*() {
@@ -530,24 +542,22 @@ describe("whoever comes and goes during a pause", () => {
   it.effect("joins or leaves on the next tick that runs, and gets a car of its own", () => Effect.gen(function*() {
     const { host, join, beat, stopped } = yield* hosted({ maxPlayers: 3 }, 1)
     const near = yield* join("0")
-    const first = yield* Scope.make()
-    yield* Effect.flatMap(host.admit({ player: "1" }), seat => join("1", 1, seat)).pipe(Scope.provide(first))
+    yield* join("1")
     yield* beat(40)
     expect(car(host.session, "1")!.x).toBeGreaterThan(30)
     near.client.freeze(true)
     const at = yield* stopped
-    yield* Scope.close(first, Exit.void)
-    const second = yield* Effect.flatMap(host.admit({ player: "1" }), seat => join("1", 1, seat))
-    const third = yield* Effect.flatMap(host.admit({ player: "2" }), seat => join("2", 1, seat))
+    yield* host.leave("1")
+    const second = yield* join("1"), third = yield* join("2")
     yield* beat(30)
-    expect(host.members.map(({ player }) => player)).toEqual(["0", "1", "2"])
+    expect(host.members).toEqual(["0", "2", "3"])
     expect(host.session.confirmed).toMatchObject({ tick: at, roster: ["0", "1"] })
     near.client.freeze(false)
     yield* beat(30)
-    expect(host.session.recording()!.players.slice(-2)).toEqual([
-      { at: at + 1, players: present(["0", "2"]) }, { at: at + 2, players: present(["0", "1", "2"]) }
+    expect(host.session.recording()!.players.slice(-1)).toEqual([
+      { at: at + 1, players: present(["0", "2", "3"]) }
     ])
-    expect(car(host.session, "1")!.x).toBeLessThan(30)
+    expect(car(host.session, "2")!.x).toBeLessThan(30)
     near.client.freeze(true)
     yield* stopped
     yield* beat(20)
@@ -560,8 +570,6 @@ describe("whoever comes and goes during a pause", () => {
       const heard = (link: TestNetwork.Link) => Effect.map(link.client.drain, packets => packets.map(packet =>
         JSON.parse(packet) as { readonly _tag: string; readonly tick?: number; readonly owner?: number }))
       const holder = yield* connect("0")
-      const first = yield* Scope.make()
-      yield* Effect.flatMap(host.admit({ player: "1" }), seat => connect("1", 1, seat)).pipe(Scope.provide(first))
       yield* beat(30, undefined, { "1": go })
       yield* holder.client.send(host.wire.ask("track", { order: 1, frozen: true }))
       const at = yield* stopped
@@ -573,8 +581,8 @@ describe("whoever comes and goes during a pause", () => {
       expect((yield* heard(watching)).map(({ _tag, tick }) => ({ _tag, tick })))
         .toEqual([{ _tag: "Link", tick: undefined }, { _tag: "Full", tick: at }])
 
-      yield* Scope.close(first, Exit.void)
-      const second = yield* Effect.flatMap(host.admit({ player: "1" }), seat => connect("1", 1, seat))
+      yield* host.leave("1")
+      const second = yield* connect("1")
       yield* beat(5)
       expect((yield* heard(second)).map(({ _tag }) => _tag)).toEqual(["Link"])
       yield* holder.client.send(host.wire.ask("track", { order: 2, frozen: false }))
@@ -589,17 +597,17 @@ describe("whoever comes and goes during a pause", () => {
 const Keys = Input.actions("Page", { Menu: Input.button([Input.key("Escape")]) })
 const menu = Effect.gen(function*() {
   const open = yield* Node.state(false)
-  yield* Node.connect(Node.pressed(Keys.Menu), () => open.update(open => !open))
+  yield* Node.connect(Seat.anyone.pressed(Keys.Menu), () => open.update(open => !open))
   return open.get
 })
 class Online extends Node.Service<Online>()("Online", {
   make: Effect.fnUntraced(function*() {
-    return { match: yield* Session.add("Match", playing, { frozen: yield* menu }) }
+    return { match: yield* Session.add("Match", TrackGame, { at: Session.room("track"), frozen: yield* menu }) }
   })
 }) {}
 class Watching extends Node.Service<Watching>()("Watching", {
   make: Effect.fnUntraced(function*() {
-    return { match: yield* Session.add("Match", Session.replica(Board, { room: "track" }), { frozen: yield* menu }) }
+    return { match: yield* Session.watch("Match", Board, { at: Session.room("track"), frozen: yield* menu }) }
   })
 }) {}
 const OnlineView = Browser.node(Online, h => h.div())
@@ -612,12 +620,12 @@ const played = <Root extends Parameters<typeof linkOf>[0]>(
 ) =>
   Effect.gen(function*() {
     const host = yield* hosting({ ...(replication && { replication }) })
+    let pagesIn = 0
     const rooms = Layer.succeed(Session.Transport)(Session.Transport.of({
-      join: () => Effect.gen(function*() {
+      connect: () => Effect.gen(function*() {
         const [here, there] = yield* Transport.pair()
-        const seat = yield* Effect.orDie(host.admit())
-        yield* seat.serve(there)
-        return { connection: here, member: seat.player, signature: wire.signature }
+        yield* host.meet(String(pagesIn++), there)
+        return here
       })
     }))
     const page = Effect.provide(open, rooms)
@@ -642,7 +650,7 @@ const played = <Root extends Parameters<typeof linkOf>[0]>(
   })
 
 describe("a page that freezes a match", () => {
-  const settings = { actions: [Keys, Pad], seats: 1 }
+  const settings = { input: [Keys, Pad], seats: 1 }
   const pauses = <Root extends Parameters<typeof linkOf>[0]>(
     page: Effect.Effect<Story.Local<Root>, never, Scope.Scope | Session.Transport>, replication?: typeof board
   ) => Effect.gen(function*() {

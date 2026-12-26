@@ -10,6 +10,7 @@ import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, shared } from "./hosting.ts"
 
 const Position = Component.struct("Position", { x: Field.f32() })
 const Mover = Prefab.make("Mover", { position: Position })
@@ -47,7 +48,7 @@ const patch = (ground: typeof Ground) => {
 const Patches = patch(Ground)
 
 describe("the cost of confirming a tick that carries a world", () => {
-  const open = Session.run(Session.online(Patches, { room: "patch", seats: 2 }), { role: "client" })
+  const open = shared(many(Patches, { room: "patch", seats: 2 }))
 
   it.effect("runs a predicted tick once when the frames it guessed turn out to be the real ones", () => Effect.gen(function*() {
     const session = yield* open
@@ -110,7 +111,7 @@ describe("a world in each member of a group", () => {
     make: Effect.fnUntraced(function*({ name }: { readonly name: string }) {
       const ground = yield* World.add("Ground", Ground, world => void world.spawn(Mover, { position: { x: 0 } }))
       // Every plot hears the choice, so the plot it is about is in its data.
-      yield* Node.connect(Node.pressed(Pad.Plant), ({ data: { plot } }) => plot !== name ? Effect.void
+      yield* Node.connect(Player.anyone.pressed(Pad.Plant), ({ data: { plot } }) => plot !== name ? Effect.void
         : ground.change(world => void world.spawn(Mover, { position: { x: 7 } })))
       return { movers: Effect.map(ground.view, world => world.rows(seen).length) }
     })
@@ -162,7 +163,7 @@ describe("restoring a world", () => {
       saved.tick(2)
       const resume = saved.checkpoint()
       class Dock extends Node.Service<Dock>()("Dock", {
-        make: () => Effect.map(Session.add("Sea", Session.local(Later, { resume })), sea => ({ sea }))
+        make: () => Effect.map(Session.add("Sea", Later, { at: Session.here({ resume }) }), sea => ({ sea }))
       }) {}
       const story = yield* Story.run(Browser.node(Dock, h => h.p.children("dock")))
       yield* story.tick(2)

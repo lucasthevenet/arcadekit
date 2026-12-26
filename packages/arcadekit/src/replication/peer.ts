@@ -23,10 +23,6 @@ import { headOf, streamOf } from "./wire.js"
 export interface PeerOptions {
   /** The match every packet names, which is the room the page asked for. */
   readonly match: string
-  /** The member this machine plays, or `null` to watch the match. Without it the machine plays whom the host gives it. */
-  readonly player?: string | null
-  /** The build both ends must agree on. */
-  readonly signature: string
   /**
    * How many ticks ahead of the newest view received this peer may run. It sends a frame for every tick in between,
    * so the authority never waits a round trip for one, and holds once it is this far ahead. Eight by default.
@@ -50,11 +46,10 @@ export interface Peer<S, V, O> {
   /** The pause that holds, from the moment the host announced it. */
   readonly paused: Paused | undefined
   /**
-   * Send the frames of this machine for the next tick the authority still has open: one for each seat, or that of its only
-   * player. A spectator sends nothing, and a peer that holds folds the frames into the next ones it sends, so a press or a
+   * Send the frames of this machine for the next tick the authority still has open: one for each seat. A spectator sends nothing, and a peer that holds folds the frames into the next ones it sends, so a press or a
    * turn of the wheel is late but never lost. While the match stands still it sends no frame and forgets what the players do.
    */
-  readonly send: (frames: Frame | readonly Frame[]) => Effect.Effect<void, Transport.Failure>
+  readonly send: (frames: readonly Frame[]) => Effect.Effect<void, Transport.Failure>
   /** Read projections until the link ends. The caller runs this in the scope that owns the link. */
   readonly run: Effect.Effect<never, Failure | Transport.Failure>
 }
@@ -74,10 +69,10 @@ export function receive<S, V, O>(
   contract: Contract<S, V, O>, connection: Transport.Connection, options: PeerOptions
 ): Effect.Effect<Peer<S, V, O>, Failure | Transport.Failure, Scope.Scope> {
   return Effect.gen(function*() {
-    const { match, player, signature } = options
+    const { match } = options
     const lead = Math.max(1, Math.trunc(options.lead ?? 8))
     const wire = sessionProtocol({
-      game: contract.name, signature, ...(options.dt !== undefined && { dt: options.dt })
+      game: contract.name, ...(options.dt !== undefined && { dt: options.dt })
     })
     let sights: readonly Sight<S, V, O>[] = []
     let views: readonly View<S, V, O>[] = []
@@ -87,8 +82,7 @@ export function receive<S, V, O>(
     let sent = 0
     /** What the ticks this peer held for would have sent, and what a wheel turned beyond the step one frame takes. */
     let carried = new Map<string, Frame>()
-    const wish = wishes(Math.max(1, Math.round(1 / (options.dt ?? 1 / 60))),
-      player === undefined || player === null ? [] : [{ seat: 0, player }])
+    const wish = wishes(Math.max(1, Math.round(1 / (options.dt ?? 1 / 60))))
 
     /** Keep what is about somebody here. The last view of a machine stays until there is another to show instead. */
     const settle = () => {
@@ -109,8 +103,7 @@ export function receive<S, V, O>(
           if (no !== undefined) throw no
           const said = wire.receiveLink(match, packet)
           if (said !== undefined) {
-            // Whoever plays somebody already keeps that player, whatever the host calls the seat.
-            wish.hear(player === undefined ? said : { ...said, mine: wish.mine })
+            wish.hear(said)
             settle()
             return undefined
           }
@@ -120,22 +113,17 @@ export function receive<S, V, O>(
             const head = headOf(packet)
             if (head !== undefined) {
               if (head.name !== contract.name) throw new Refused({ reason: "game", detail: `Expected the view ${contract.name}, not ${head.name}` })
-              if (head.version !== contract.version || head.game !== signature) {
-                throw new Refused({ reason: "version", detail: head.version === contract.version
-                  ? `Expected signature "${signature}", not "${head.game}"`
-                  : `Expected version ${contract.version} of ${contract.name}, not ${head.version}` })
+              if (head.version !== contract.version) {
+                throw new Refused({ reason: "version", detail: `Expected version ${contract.version} of ${contract.name}, not ${head.version}` })
               }
               // Somebody who left while this was on its way has nothing to be shown any more.
-              if (player === undefined && head.player !== null && !wish.mine.some(one => one.player === head.player)) return undefined
-              sight = {
-                player: head.player, stream,
-                decoder: receiver(contract, { player: player === undefined ? head.player : player, match, signature })
-              }
+              if (head.player !== null && !wish.mine.some(one => one.player === head.player)) return undefined
+              sight = { player: head.player, stream, decoder: receiver(contract, { player: head.player, match }) }
               sights = [...sights.filter(({ player }) => player !== head.player), sight]
             }
           }
           if (sight === undefined) {
-            if (player === undefined && stream !== undefined) return undefined
+            if (stream !== undefined) return undefined
             throw new Failure({ reason: "protocol" })
           }
           const { reply } = sight.decoder.receive(packet)
@@ -175,8 +163,8 @@ export function receive<S, V, O>(
             return Effect.void
           }
           const holds = sent !== 0 && sent - known >= lead, later = new Map<string, Frame>(), frames: Record<string, Frame> = {}
-          mine.forEach(({ seat, player }, i) => {
-            const frame = (Array.isArray(given) ? given[seat] as Frame | undefined : i === 0 ? given as Frame : undefined) ?? neutral
+          mine.forEach(({ seat, player }) => {
+            const frame = given[seat] ?? neutral
             const before = carried.get(player), next = before === undefined ? frame : merge(before, frame)
             if (holds) return void later.set(player, next)
             const [now, left] = fit(next)

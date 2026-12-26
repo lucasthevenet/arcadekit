@@ -2,14 +2,15 @@ import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Cause, Effect, Exit, Fiber, Logger, Schema } from "effect"
 import { vi } from "vitest"
-import { Input, Message, Node, type Player, Session } from "arcadekit"
-import { SessionHost } from "arcadekit/server"
+import { Input, Message, Node, Player, Session } from "arcadekit"
 import { Transport } from "arcadekit/transport"
-import type { Shape } from "../packages/arcadekit/src/internal/kernel/game.js"
+import type { Shape } from "../packages/arcadekit/dist/internal/kernel/game.js"
+import { paced } from "../packages/arcadekit/dist/server/authority.js"
 import { RaceGame, Sail } from "./fixtures/harbor/index.ts"
+import { type Client, type Hosted, joinHost, many, type Match, openHost } from "./hosting.ts"
 
 /** One tick on each side: the client submits, the host confirms it, and the client reads the commit back. */
-const race = <E, R>(client: SessionHost.Client<E, R>, server: SessionHost.Host<E, R>, ticks: number) =>
+const race = <E, R>(client: Client<E, R>, server: Hosted<E, R>, ticks: number) =>
   Effect.gen(function*() {
     for (let at = 0; at < ticks; at++) {
       const before = server.session.confirmed.tick
@@ -29,18 +30,16 @@ const race = <E, R>(client: SessionHost.Client<E, R>, server: SessionHost.Host<E
   })
 
 /** Both have confirmed the same tick, and everything in the game is the same there. */
-const together = (client: SessionHost.Client, server: SessionHost.Host) =>
+const together = (client: Client, server: Hosted) =>
   assert.equal(client.session.checkpoint(), server.session.checkpoint())
 
 it.live("serves a kernel session and joins a client that converges on the authority's commits", () =>
   Effect.gen(function*() {
-    const plan = Session.online(RaceGame, { room: "harbor", seats: 1, props: { laps: 1 } })
-    const server = yield* SessionHost.host(plan, { match: "harbor", signature: "harbor/1", checkpointInterval: 5 })
+    const plan = many(RaceGame, { room: "harbor", seats: 1, props: { laps: 1 } })
+    const server = yield* openHost(plan, { checkpointInterval: 5 })
     const [link, remote] = yield* Transport.pair()
     yield* server.serve("0", remote)
-    const client = yield* SessionHost.join(RaceGame, link, {
-      match: "harbor", signature: "harbor/1", player: "0"
-    })
+    const client = yield* joinHost(RaceGame, link, { match: "harbor" })
     assert.equal(client.session.confirmed.tick, 0)
     assert.equal(client.session.program.name, "Race")
 
@@ -65,14 +64,12 @@ it.live("serves a kernel session and joins a client that converges on the author
 
 it.live("a spectator receives commits and submits nothing", () =>
   Effect.gen(function*() {
-    const plan = Session.online(RaceGame, { room: "harbor", seats: 1, props: { laps: 1 } })
-    const server = yield* SessionHost.host(plan, { match: "harbor", signature: "harbor/1" })
+    const plan = many(RaceGame, { room: "harbor", seats: 1, props: { laps: 1 } })
+    const server = yield* openHost(plan)
     const [link, remote] = yield* Transport.pair()
     yield* server.serve(null, remote)
-    const watcher = yield* SessionHost.join(RaceGame, link, {
-      match: "harbor", signature: "harbor/1", player: null
-    })
-    // The authority plays the only seat itself, so nothing waits on the spectator.
+    const watcher = yield* joinHost(RaceGame, link, { match: "harbor" })
+    // The test plays the only player, so nothing waits on the spectator.
     for (let at = 0; at < 5; at++) yield* server.advance({ "0": Input.neutral })
     for (let tries = 0; tries < 100 && watcher.session.confirmed.tick < 5; tries++) {
       yield* Effect.sleep("1 millis")
@@ -84,13 +81,13 @@ it.live("a spectator receives commits and submits nothing", () =>
   }))
 
 /** Host a game, let one client join it and play a few ticks. Answers with the props of each. */
-const shared = <S extends Shape>(
-  match: Session.Child<S>, joined = (_host: Session.Running<never, never, S>) => {}
+const played = <S extends Shape>(
+  match: Match<S>, joined = (_host: Session.Running<never, never, S>) => {}
 ) => Effect.gen(function*() {
-  const server = yield* SessionHost.host(match, { match: "vault", signature: "vault/1", checkpointInterval: 1 })
+  const server = yield* openHost(match, { checkpointInterval: 1 })
   const [link, remote] = yield* Transport.pair()
   yield* server.serve("0", remote)
-  const client = yield* SessionHost.join(match.game, link, { match: "vault", signature: "vault/1", player: "0" })
+  const client = yield* joinHost(match.game, link, { match: "vault" })
   joined(server.session)
   yield* race(client, server, 5)
   assert.equal(client.session.confirmed.tick, 5)
@@ -108,8 +105,8 @@ it.live("a client has the bigint and the Infinity its host has in its props", ()
     })
   }) {}
   const props = { rate: 3n, space: Infinity }
-  const { client, host, game } = yield* shared(
-    Session.online(Node.simulation(Vault), { room: "vault", seats: 1, props }))
+  const { client, host, game } = yield* played(
+    many(Node.simulation(Vault), { room: "vault", seats: 1, props }))
   assert.deepEqual(host, props)
   assert.deepEqual(client, props)
   assert.deepEqual(game.read(Effect.all), { coins: "15", full: false })
@@ -122,7 +119,7 @@ it.live("a client has an Infinity in its props where its game would take the nul
       make: (_: { readonly limit?: number | null | undefined }) => Effect.void
     }) {}
     for (const limit of [Infinity, null, 2, undefined]) {
-      const { client } = yield* shared(Session.online(Node.simulation(Gate), { room: "vault", seats: 1, props: { limit } }))
+      const { client } = yield* played(many(Node.simulation(Gate), { room: "vault", seats: 1, props: { limit } }))
       assert.deepEqual(client, limit === undefined ? {} : { limit })
     }
   }))
@@ -132,18 +129,16 @@ it.live("a client starts from the bigint and the Infinity in the state of its ho
     make: Effect.fnUntraced(function*() {
       const coins = yield* Node.state(10n, { schema: Schema.BigInt })
       const space = yield* Node.state<number | null>(null, { schema: Schema.NullOr(Schema.Number) })
-      yield* Node.connect(Node.joined, () => space.set(Infinity))
+      yield* Node.connect(Player.joined, () => space.set(Infinity))
       yield* Node.process(coins.update(coins => coins + 1n))
       return { coins: coins.get, space: space.get }
     })
   }) {}
-  const server = yield* SessionHost.host(Session.online(Node.simulation(Purse), { room: "vault", seats: 1 }), {
-    match: "vault", signature: "vault/1"
-  })
+  const server = yield* openHost(many(Node.simulation(Purse), { room: "vault", seats: 1 }))
   for (let tick = 0; tick < 5; tick++) yield* server.advance({ "0": Input.neutral })
   const [link, remote] = yield* Transport.pair()
   yield* server.serve(null, remote)
-  const client = yield* SessionHost.join(Node.simulation(Purse), link, { match: "vault", signature: "vault/1", player: null })
+  const client = yield* joinHost(Node.simulation(Purse), link, { match: "vault" })
   assert.deepEqual(client.session.confirmed.game.read(Effect.all), { coins: 15n, space: Infinity })
 }))
 
@@ -163,7 +158,7 @@ it.live("a client hears what the authority sends as the host does, whatever its 
     }) {}
     const prizes = [{ coins: 3n, limit: Infinity, lap: 1 }, { coins: 4n, limit: null, lap: 2 }]
     const Game = Node.simulation(Podium, { accepts: [Won] })
-    const { game } = yield* shared(Session.online(Game, { room: "vault", seats: 1 }), host => {
+    const { game } = yield* played(many(Game, { room: "vault", seats: 1 }), host => {
       for (const prize of prizes) host.submit(new Won({ prize }))
     })
     assert.deepEqual(game.read(prizes => prizes), prizes)
@@ -173,15 +168,15 @@ const Stick = Input.actions("Stick", { Move: Input.axis([Input.keys("KeyA", "Key
 class Car extends Node.Service<Car>()("Car", {
   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
     const x = yield* Node.state(0)
-    yield* Node.process(Effect.flatMap(Node.input(Stick, player), ({ Move }) => x.update(x => x + Move)))
+    yield* Node.process(Effect.flatMap(Player.of(player).read(Stick), ({ Move }) => x.update(x => x + Move)))
     return x.get
   })
 }) {}
 class Track extends Node.Service<Track>()("Track", {
   make: Effect.fnUntraced(function*() {
     const cars = yield* Node.group("Cars", Car)
-    yield* Node.connect(Node.joined, player => cars.spawn({ player }))
-    yield* Node.connect(Node.left, player => cars.free(car => car.player === player))
+    yield* Node.connect(Player.joined, ({ id: player }) => cars.spawn({ player }))
+    yield* Node.connect(Player.left, ({ id: player }) => cars.free(car => car.player === player))
     return Effect.flatMap(cars.all, Effect.all)
   })
 }) {}
@@ -193,9 +188,7 @@ const stick = (move: number): Input.Frame => ({ actions: { [Stick.Move.id]: move
  * tick 1 and moves from tick 2 on.
  */
 const pushed = Effect.gen(function*() {
-  const server = yield* SessionHost.host(Session.online(TrackGame, { room: "track", seats: 1 }), {
-    match: "track", signature: "track/1"
-  })
+  const server = yield* openHost(many(TrackGame, { room: "track", seats: 1 }))
   const [link, remote] = yield* Transport.pair()
   yield* server.serve("0", remote)
   const send = (tick: number, move: number) => link.send(server.wire.input("track", tick, { "0": stick(move) }))
@@ -233,6 +226,9 @@ it.live("a frame in time counts from its own tick, whatever a late one held", ()
   assert.equal(x(), open - 1 - (server.session.confirmed.tick - open - 3))
 }))
 
+/** The clock of a room, for a host that a test opened. */
+const pace = ({ advance, rate }: Hosted, room: string) => paced({ advance: advance(), rate, room })
+
 class Broken extends Node.Service<Broken>()("Broken", {
   make: () => Effect.asVoid(Node.after("50 millis", Effect.die(new Error("the tenth tick is wrong"))))
 }) {}
@@ -240,19 +236,16 @@ class Broken extends Node.Service<Broken>()("Broken", {
 it.live("a match whose rule throws says so and lets its players go", () => Effect.gen(function*() {
   const logged: string[] = []
   const logger = Logger.make(({ cause, message }) => { logged.push(`${String(message)} ${Cause.pretty(cause)}`) })
-  const server = yield* SessionHost.host(Session.online(Node.simulation(Broken), { room: "broken", seats: 1 }), {
-    match: "broken", signature: "broken/1", dt: 1 / 200
-  })
-  const seat = yield* server.admit()
+  const server = yield* openHost(many(Node.simulation(Broken), { room: "broken", seats: 1 }), { dt: 1 / 200 })
   const [link, remote] = yield* Transport.pair()
-  yield* seat.serve(remote)
-  // This is how the guide runs the clock, which leaves the failure in a fiber nobody looks at.
-  const clock = yield* Effect.forkScoped(Effect.orDie(SessionHost.pace(server)).pipe(Effect.provide(Logger.layer([logger]))))
+  yield* server.serve("0", remote)
+  // A room runs its clock in a fiber that nobody looks at.
+  const clock = yield* Effect.forkScoped(Effect.orDie(pace(server, "broken")).pipe(Effect.provide(Logger.layer([logger]))))
 
   const told = yield* Effect.exit(Effect.timeout(Effect.forever(link.receive), "3 seconds"))
   assert.ok(Exit.isFailure(told))
   assert.equal((Cause.squash(told.cause) as { readonly _tag?: string })._tag, "TransportFailure")
-  assert.equal(server.peers.some(peer => peer.live), false)
+  assert.deepEqual(server.peers, [])
   yield* Fiber.await(clock)
   assert.equal(logged.length, 1)
   assert.match(logged[0]!, /broken/)
@@ -260,14 +253,12 @@ it.live("a match whose rule throws says so and lets its players go", () => Effec
 
   // Whoever comes back finds a closed door instead of a match that stands still.
   const [late, door] = yield* Transport.pair()
-  assert.ok(Exit.isFailure(yield* Effect.exit(seat.serve(door))))
+  yield* server.serve("0", door)
   assert.ok(Exit.isFailure(yield* Effect.exit(late.receive)))
 }))
 
 it.live("a match keeps ticking when the system clock is set back", () => Effect.gen(function*() {
-  const server = yield* SessionHost.host(Session.online(TrackGame, { room: "clock", seats: 1 }), {
-    match: "clock", signature: "clock/1", dt: 1 / 200
-  })
+  const server = yield* openHost(many(TrackGame, { room: "clock", seats: 1 }), { dt: 1 / 200 })
   const reach = (tick: number) => Effect.gen(function*() {
     while (server.session.confirmed.tick < tick) yield* Effect.sleep("1 millis")
   })
@@ -279,5 +270,5 @@ it.live("a match keeps ticking when the system clock is set back", () => Effect.
     yield* reach(server.session.confirmed.tick + 20)
   })
   // `pace` returns only by failing, so a match that ends here fails the test with its cause.
-  yield* Effect.raceFirst(SessionHost.pace(server), Effect.timeout(setBack, "5 seconds"))
+  yield* Effect.raceFirst(pace(server, "clock"), Effect.timeout(setBack, "5 seconds"))
 }))

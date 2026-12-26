@@ -78,14 +78,19 @@ export interface Options {
   readonly watch?: () => Probe | undefined
 }
 
-/** One rollback: the first tick that ran again, and how many did, the newest predicted one included. */
+/** One rollback. */
 export interface Correction {
+  /** The first tick that ran again. */
   readonly tick: number
+  /** How many ticks ran again, up to the newest predicted one. */
   readonly depth: number
 }
 
+/** How the prediction of a match is doing. The counts are totals since this machine joined. */
 export interface Progress {
+  /** The newest tick that every machine agrees on. */
   readonly confirmed: number
+  /** The newest tick this machine has run. */
   readonly predicted: number
   /** Times a simulated tick had to be run again. */
   readonly rollbacks: number

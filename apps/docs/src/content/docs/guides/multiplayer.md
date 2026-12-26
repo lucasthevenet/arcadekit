@@ -37,44 +37,15 @@ class Track extends Node.Service<Track>()("Track", {
 const TrackGame = Node.simulation(Track, { input: [Pad] })
 ```
 
-Connect two clients to the same host with links in memory. Press Dash on the first client and read its car from the confirmed state.
-
-```ts
-import { SessionHost } from "arcadekit/server"
-import { Transport } from "arcadekit/transport"
-
-const wire = { match: "practice", signature: "race/1" }
-const forward = { actions: { [Pad.Move.id]: 1 }, groups: [] }
-
-const run = Effect.scoped(Effect.gen(function*() {
-  const host = yield* SessionHost.host(Session.online(TrackGame, { room: wire.match, seats: 2 }), wire)
-  const enter = Effect.gen(function*() {
-    const seat = yield* host.admit()
-    const [mine, theirs] = yield* Transport.pair()
-    yield* seat.serve(theirs)
-    return yield* SessionHost.join(TrackGame, mine, { ...wire, player: seat.player })
-  })
-  const coral = yield* enter
-  const mint = yield* enter
-  const me = Player.Id.make(coral.player!)
-  coral.session.press(me, Pad.Dash)
-  yield* coral.advance(forward)
-  yield* mint.advance()
-  while (host.peers.some(peer => peer.received < 1)) yield* Effect.yieldNow
-  yield* host.advance()
-  return host.session.confirmed.game.read(track =>
-    Effect.flatMap(track.car(me), Option.match({ onNone: () => Effect.succeed(0), onSome: car => car.x })))
-}))
-Effect.runPromise(run).then(console.log) // 7
-```
-
-A page writes none of this. A node of it opens the match, and a layer supplies the link.
+The page opens the match in a room, and a layer supplies the link to the server. The server opens the [room](/guides/server/) and runs its clock.
 
 ## Join from a page
 
 `at` of `Session.add` says where a match runs. `Session.here()` is this machine, which is also what you get without `at`. `Session.room("practice")` is a room that other machines are in. Menus, settings and the end screen are nodes around the match and never reach the network. Adding the node joins the room, and freeing it leaves.
 
 ```ts
+import { Transport } from "arcadekit/transport"
+
 const Door = Input.actions("Door", { Enter: Input.button([Input.key("Enter")]) })
 
 class Online extends Node.Service<Online>()("Online", {
@@ -428,59 +399,103 @@ A bot decides from what the game holds, and every machine holds all of it. So it
 
 ## How input travels
 
-Every tick of every member has one frame. A frame holds the buttons that are down, the value of each axis, the buttons pressed since the last tick, and the choices made since then with their data.
+Every player has one frame for each tick. A frame holds the buttons that are down, the value of each axis, the buttons pressed since the last tick, and the choices made since then with their data.
 
 A key, a stick or a pointer says where an axis is. A mouse wheel says how far it turned, and that counts once, like a press. So the frame names the axis in `turned` too, with where it stands without the wheel. `Input.sampler` fills this in. Do the same in a frame you build by hand, as in `{ actions: { [Lens.Zoom.id]: 1 }, turned: { [Lens.Zoom.id]: 0 }, groups: [] }`.
 
-The host waits for the frames of all members and then confirms the tick. After `confirmationDelay` ticks it stops waiting and confirms with a prediction. The prediction repeats what the member held. It never repeats a press, a choice or a turn of the wheel. The delay is half the prediction window unless you set it. A member with no live link gets a neutral frame at once, so nobody sails on after dropping out.
+The room waits for the frames of all players and then confirms the tick. After `confirmationDelay` ticks it stops waiting and confirms with a prediction. The prediction repeats what the player held. It never repeats a press, a choice or a turn of the wheel. The delay is half the prediction window unless you set it. A player with no live link gets a neutral frame at once, so nobody sails on after dropping out.
 
 A frame that arrives before its tick is confirmed corrects the prediction. Every machine rolls back to that tick and runs forward again.
 
-A frame that arrives after its tick was confirmed cannot change the past. The newest late frame still says what the player holds now, so the host uses it from the next open tick on. A stick let go on a slow link comes to rest late instead of never. Its presses and choices happen in the next open tick, one late frame per tick, so a jump that was late is a late jump and not a lost one. Late turns of a wheel add up in that tick. An axis moves one step a tick at most, so the ticks after it take the rest. A repeated packet does nothing twice.
+A frame that arrives after its tick was confirmed cannot change the past. The newest late frame still says what the player holds now, so the room uses it from the next open tick on. A stick let go on a slow link comes to rest late instead of never. Its presses and choices happen in the next open tick, one late frame per tick, so a jump that was late is a late jump and not a lost one. Late turns of a wheel add up in that tick. An axis moves one step a tick at most, so the ticks after it take the rest. A repeated packet does nothing twice.
 
 What leaves this machine is the sampled frame, unless the page changes it first. A game with a turning camera [turns the stick](/guides/input/#turn-a-stick-by-the-camera) that way, so no other machine has to know where the camera points.
 
 There is no receipt for a choice. The game shows the outcome in its state, or announces it. Give a choice data that lets the rules reject it when it no longer applies. A `round` number does that for a card played as a round ends.
 
-## Drive the two clocks
+## Try a match over a slow link
 
-The page and [`Room.pace`](/guides/server/#own-the-clock) do this for you. Do it by hand for a test, with a [host that has no room](/guides/server/#host-without-a-room).
+A test can hold a room and its pages in one program. [`Story.run`](/guides/testing/) opens a page without a browser, and `TestNetwork.pair` is a link that is as slow as you say. Nothing runs by itself, so the test decides when the pages, the links and the room take their next tick.
 
-1. Call `host.advance(frames)` once per tick. `frames` holds the frames of the members this process plays itself, if any. The call runs one tick, confirms what it can and queues each confirmed tick for every peer.
-2. Call `client.advance(frame)` once per tick with the frame sampled from the device. It applies what the host confirmed. Then it predicts zero, one or two ticks to hold the measured lead. The frame of a skipped tick is folded into the next one, so no press and no turn of the wheel is lost. A doubled tick repeats what is held and neither of those.
-3. Draw what `client.session.read(track => …)` gives. It reads the prediction. `client.session.confirmed.game.read(track => …)` reads the tick every machine agrees on, for the score and the result.
+```ts
+import { Room } from "arcadekit/server"
+import { Story, TestNetwork } from "arcadekit/testing"
 
-`client.tick(frame)` always runs one tick and leaves the pace to you. `client.settle` only applies what has arrived.
+class Race extends Node.Service<Race>()("Race", {
+  make: Effect.gen(function*() {
+    return { match: yield* Session.add("Match", TrackGame, { at: Session.room("practice") }) }
+  })
+}) {}
+const RaceView = Browser.node(Race, h => h.main())
 
-`session.progress()` reports how the prediction is doing:
+const practice = Effect.scoped(Effect.gen(function*() {
+  const room = yield* Room.open(TrackGame, { name: "practice" })
+  const links: TestNetwork.Link[] = []
+  const connect = () => Effect.gen(function*() {
+    // Three ticks there, and three back.
+    const link = yield* TestNetwork.pair({ latency: 3 })
+    links.push(link)
+    yield* Effect.forkScoped(Effect.flatMap(Room.greet(link.server), caller => room.admit(caller)))
+    return link.client
+  })
+  const open = Story.run(RaceView, { input: [Pad] }).pipe(Effect.provideService(Session.Transport, { connect }))
+  const coral = yield* open
+  const mint = yield* open
+
+  const run = Effect.fn(function*(ticks: number) {
+    for (let tick = 0; tick < ticks; tick++) {
+      yield* coral.tick()
+      yield* mint.tick()
+      for (const link of links) link.advance()
+      yield* Effect.yieldNow // The room takes in what has arrived.
+      yield* room.advance
+      yield* Effect.yieldNow
+    }
+  })
+  yield* run(30)
+  yield* coral.press(0, Pad.Dash)
+  yield* run(20)
+
+  // The first car, as the page of the second player sees it.
+  return yield* mint.read(race => race.match.read(track => Effect.flatMap(track.car(Player.Id.make("0")),
+    Option.match({ onNone: () => Effect.succeed(0), onSome: car => car.x }))))
+}))
+Effect.runPromise(practice).then(console.log) // Option.some(6)
+```
+
+`loss`, `duplicate`, `jitter` and `reorder` make the link worse. See [simulate a connection](/guides/advanced/#simulate-a-connection).
+
+## Show how the network is doing
+
+`match.progress` says how the prediction of a page is doing. It gives nothing while there is no match.
 
 - `confirmed` and `predicted` are the newest tick of each state.
-- `rollbacks` counts the corrections since the session started, and `mispredicted` the confirmed ticks that a correction changed.
+- `rollbacks` counts the corrections since this machine joined, and `mispredicted` the confirmed ticks that a correction changed.
 - `corrected` is the latest correction. `tick` is the first tick it ran again. `depth` is how many ticks it ran again, up to the newest predicted one. A frame for tick 5 that contradicts the prediction when tick 12 is the newest gives `{ tick: 5, depth: 8 }`. It is `undefined` until the first correction.
-- `missing` lists the members whose frame for the newest tick has not arrived.
+- `missing` lists the players whose frame for the newest tick has not arrived.
 
 A player feels a deep correction more than several shallow ones, so show `corrected.depth` in a network display. The totals hide it. It stays until the next correction, so compare `rollbacks` with the last value you read to see whether there was a new one.
 
 ## Hold a measured lead
 
-A frame arrives in time only if the client predicts its tick before the host confirms it. The client therefore runs ahead of the confirmed tick by about one round trip, counted in ticks. `client.lead()` returns that distance.
+A frame arrives in time only if the page predicts its tick before the room confirms it. The page therefore runs ahead of the confirmed tick by about one round trip, counted in ticks. Each tick of the page runs zero, one or two ticks of the match to hold that lead. What a player does in a skipped tick is folded into the next one, so no press and no turn of the wheel is lost. A doubled tick repeats what is held and neither of those.
 
-Each confirmed tick reports the newest tick the host has heard from each member. The client remembers what was confirmed when it predicted each tick. The difference between the two is one sample of the round trip.
+Each confirmed tick reports the newest tick the room has heard from each player. The page remembers what was confirmed when it predicted each tick. The difference between the two is one sample of the round trip.
 
 The lead is `min(maxPrediction, worst + 2)`. `worst` is the longest round trip sampled in the last two seconds of play. The two extra ticks are margin.
 
 - **At the start** there is no sample, so the lead is two. The first frames can be late. Their presses and choices still happen, a few ticks later.
-- **During a stall** the client sends nothing and takes no sample, so the lead keeps its last value. An old sample expires only when a newer one arrives.
+- **During a stall** the page sends nothing and takes no sample, so the lead keeps its last value. An old sample expires only when a newer one arrives.
 - **When the link improves**, the long round trips leave the window and the lead falls.
-- **In a hidden page** the browser stops the clock. After half a second the client follows the match by itself with nothing held down, so the match is current when the player returns.
+- **In a hidden page** the browser stops the clock. After half a second the page follows the match by itself with nothing held down, so the match is current when the player returns.
 
 ## When the connection exceeds the prediction window
 
 The lead never exceeds `maxPrediction`, 12 ticks by default. When a round trip takes longer than that, the player's frames arrive late.
 
-- The host predicts the player from the newest frame it had, late or not, and the client's own movement snaps to that prediction.
+- The room predicts the player from the newest frame it had, late or not, and what the page shows snaps to that prediction.
 - Presses, choices and turns of the wheel still happen, later than the player made them.
-- When confirmations stop arriving, the client predicts to the end of its window and waits there.
+- When confirmations stop arriving, the page predicts to the end of its window and waits there.
 
 Raise `maxPrediction` of the room to give the player more time. A larger window also lets one correction re-run more ticks. The room tells the pages, so there is nothing to set in them:
 
@@ -521,24 +536,22 @@ export const TableView = Browser.node(Table, Effect.fn(function*(h, table) {
 
 `paused` of `match.link` is set on every machine while the match is paused, and `status` stays `"live"`. `by` is the player the match waits for. `left` is the number of whole seconds until the match goes on without them. A player whose request had no effect sees their own menu and no `paused`, so tell them that the match goes on.
 
-- **Every machine stops at the same tick.** The host names a tick one prediction window ahead, and everybody plays on to it. With the default window at 60 ticks a second, the match stops about 0.2 seconds after the request reaches the host. No rollback is needed to stop or to go on, and every client keeps its lead.
+- **Every machine stops at the same tick.** The room names a tick one prediction window ahead, and everybody plays on to it. With the default window at 60 ticks a second, the match stops about 0.2 seconds after the request reaches the room. No rollback is needed to stop or to go on, and every page keeps its lead.
 - **The game does not notice.** Timers, `Node.process`, systems and physics stand still. A recording holds no trace of the pause.
 - **What a player does during the pause is dropped.** It does not happen when the match goes on.
-- **The allowance belongs to the player.** It runs from the moment the host announces the pause, so a player who pauses again and again uses it up as well. Coming back with the same `key` does not refill it. Several players at one machine use up theirs together. When it is used up, the match goes on and further requests have no effect.
+- **The allowance belongs to the player.** It runs from the moment the room announces the pause, so a player who pauses again and again uses it up as well. Coming back with the same `key` does not refill it. Several players at one machine use up theirs together. When it is used up, the match goes on and further requests have no effect.
 - **A player who leaves pauses nothing.** When the link of the player who paused closes, the match goes on.
 - **Two players can ask at once.** When the first one lets go, the match stays paused for the other and uses the other's allowance.
-- **A lost request is repeated.** A client asks again until the host says that it has heard it. A spectator cannot ask. Nor can a member the server plays itself through `advance(frames)`, because only a link carries a request.
-
-A client you drive by hand calls `client.freeze(true)` and `client.freeze(false)`, and reads `client.paused`. The request leaves with the next `client.advance`. `host.paused` says the same on the server.
+- **A lost request is repeated.** A page asks again until the room says that it has heard it. A spectator cannot ask.
 
 Write the pause into the rules instead when the rules decide about it, such as a timeout that a team may call twice. The match then ticks on, so everything that moves or counts has to check for the pause itself.
 
 ## Transport and recovery
 
-- Authenticate the caller before you call `room.admit`. The room drops a frame that names another member. It ignores every message in a client's frame, and a choice that the game does not list or whose data does not fit.
-- Commits from host to client need an ordered, reliable transport. Frames from client to host may arrive out of order or more than once. A frame that never arrives is gone, with the presses in it. A WebSocket satisfies both directions. So does a [direct link between two browsers](#connect-two-browsers-without-a-server), which has a channel for each.
-- A frame can take 65,536 characters. A host gives up a peer that sends too many packets between two ticks or whose link falls too far behind. The [limits](/guides/server/#bound-network-work) are listed with the server.
-- The host fingerprints the state every `checkpointInterval` ticks, 60 by default, and the client compares. A difference stops the client, and its link reports `desynced`. Join again to recover. A fingerprint detects drift. It does not authenticate anybody.
+- Authenticate the caller before you call `room.admit`. The room drops a frame that names somebody else. It ignores a choice that the game does not list or whose data does not fit.
+- Commits from room to page need an ordered, reliable transport. Frames from page to room may arrive out of order or more than once. A frame that never arrives is gone, with the presses in it. A WebSocket satisfies both directions. So does a [direct link between two browsers](#connect-two-browsers-without-a-server), which has a channel for each.
+- A frame can take 65,536 characters. A room gives up a peer that sends too many packets between two ticks or whose link falls too far behind. The [limits](/guides/server/#bound-network-work) are listed with the server.
+- The room fingerprints the state every `checkpointInterval` ticks, 60 by default, and the page compares. A difference stops the page, and its link reports `desynced`. Join again to recover. A fingerprint detects drift. It does not authenticate anybody.
 - To reconnect, free the node of the match and spawn it again. The server finds [the same players](/guides/server/#keep-the-place-of-somebody-who-drops) by the `key` it gives to `room.admit`.
 
 Run `pnpm run test:multiplayer` for a Node host and two Chromium clients exchanging delayed, duplicated and reordered frames over HTTP. It also plays a match between two Chromium pages over WebRTC, without a server.

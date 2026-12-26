@@ -31,9 +31,9 @@ class Dot extends Node.Service<Dot>()("Dot", {
   make: Effect.fnUntraced(function*() {
     const x = yield* Node.state(0), nudges = yield* Node.state(0), slid = yield* Node.state(0)
     yield* Badge.add("Badge", { tint: "#f0a" })
-    yield* Node.connect(Node.pressed(Pad.Nudge), () => nudges.update(n => n + 1))
+    yield* Node.connect(Player.anyone.pressed(Pad.Nudge), () => nudges.update(n => n + 1))
     yield* Node.process(Effect.gen(function*() {
-      const { Step, Slide } = yield* Node.input(Pad, Player.Id.make("0"))
+      const { Step, Slide } = yield* Player.of(Player.Id.make("0")).read(Pad)
       yield* x.update(x => x + 10 + (Step ? 100 : 0))
       yield* slid.update(slid => slid + Slide)
     }))
@@ -65,11 +65,11 @@ const DotControls = Browser.node(Dot, Effect.fnUntraced(function*(h, dot) {
 }))
 class Shell extends Node.Service<Shell>()("Shell", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Dot", Session.local(DotGame, { seats: 2 }))
+    const match = yield* Session.add("Dot", DotGame)
     yield* Node.follow(Dot, DotLook, { in: match })
     const tick = Effect.map(match.predicted(() => Node.tick), Option.getOrElse(() => 0))
-    yield* Canvas.paint(h => Effect.map(Effect.all([tick, match.seats]), ([tick, seats]) =>
-      h.paint("match", ctx => { Object.assign(ctx.canvas.dataset, { tick: String(tick), seats: String(seats.length) }) })))
+    yield* Canvas.paint(h => Effect.map(Effect.all([tick, match.mine]), ([tick, mine]) =>
+      h.paint("match", ctx => { Object.assign(ctx.canvas.dataset, { tick: String(tick), seats: String(mine.length) }) })))
     return { match }
   })
 }) {}
@@ -82,7 +82,7 @@ it.live("draws a match on a real canvas, between commits, under a 30 Hz clock", 
   Effect.gen(function*() {
     const element = yield* mount
     yield* Effect.forkScoped(
-      Browser.run(ShellView, element, { actions: [Pad], seats: 2, clock: { hz: 30, dt: 1 / 30 } })
+      Browser.run(ShellView, element, { input: [Pad], seats: 2, clock: { hz: 30, dt: 1 / 30 } })
         .pipe(Effect.provide([memory, Canvas.layer]))
     )
     const canvas = () => element.querySelector("canvas")
@@ -128,7 +128,7 @@ it.live("unmounts and remounts its surface with the page", () =>
     const element = yield* mount
     const once = Effect.scoped(Effect.gen(function*() {
       yield* Effect.forkScoped(
-        Browser.run(ShellView, element, { actions: [Pad], seats: 1 }).pipe(Effect.provide([memory, Canvas.layer]))
+        Browser.run(ShellView, element, { input: [Pad], seats: 1 }).pipe(Effect.provide([memory, Canvas.layer]))
       )
       yield* until(() => expect(element.querySelector("canvas")).not.toBeNull())
       yield* until(() => expect(Number(element.querySelector("canvas")!.dataset["tick"])).toBeGreaterThan(2))
@@ -144,7 +144,7 @@ it.live("runs the court: the canvas moves and a tap reverses the paddle", () =>
   Effect.gen(function*() {
     const element = yield* mount
     yield* Effect.forkScoped(
-      Browser.run(WebCourt, element, { actions: [CourtPad] }).pipe(Effect.provide([memory, Canvas.layer]))
+      Browser.run(WebCourt, element, { input: [CourtPad] }).pipe(Effect.provide([memory, Canvas.layer]))
     )
     const canvas = () => element.querySelector("canvas")
     yield* until(() => expect(canvas()).not.toBeNull())

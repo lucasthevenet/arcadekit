@@ -187,7 +187,7 @@ class CourtView extends Node.Service<CourtView>()("CourtView", {
 /** The page: the match, and the picture that follows it. */
 class Game extends Node.Service<Game>()("Game", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Match", Session.local(CourtGame))
+    const match = yield* Session.add("Match", CourtGame)
     yield* Node.follow(Court, CourtView, { in: match })
     return { match }
   })

@@ -4,7 +4,7 @@
  */
 import { Clock, Context, Effect, Random } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Node } from "arcadekit"
+import { Input, Node, Player } from "arcadekit"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { load, save } from "../packages/arcadekit/src/internal/kernel/checkpoint.js"
@@ -68,7 +68,7 @@ describe("a rollback", () => {
     class Field extends Node.Service<Field>()("Field", {
       make: Effect.fnUntraced(function*() {
         const rocks = yield* Node.group("Rocks", Rock)
-        yield* Node.connect(Node.pressed(Pad.Add), () => rocks.spawn(props))
+        yield* Node.connect(Player.anyone.pressed(Pad.Add), () => rocks.spawn(props))
       })
     }) {}
     const make = () => open(Node.simulation(Field, { input: [Pad] }))
@@ -85,9 +85,9 @@ describe("a rollback", () => {
       make: Effect.fnUntraced(function*() {
         let kept: typeof Counter.Service | undefined
         const all = yield* Node.group("All", Counter), seen = yield* Node.state(-1)
-        yield* Node.connect(Node.pressed(Pad.Add), () => Effect.map(all.spawn(), it => { kept = it }))
-        yield* Node.connect(Node.pressed(Pad.End), () => all.free())
-        yield* Node.connect(Node.pressed(Pad.Look), () => Effect.flatMap(kept!.count, seen.set))
+        yield* Node.connect(Player.anyone.pressed(Pad.Add), () => Effect.map(all.spawn(), it => { kept = it }))
+        yield* Node.connect(Player.anyone.pressed(Pad.End), () => all.free())
+        yield* Node.connect(Player.anyone.pressed(Pad.Look), () => Effect.flatMap(kept!.count, seen.set))
         return { seen: seen.get }
       })
     }) {}
@@ -119,8 +119,8 @@ describe("a member that `make` spawns", () => {
   class Fleet extends Node.Service<Fleet>()("Fleet", {
     make: Effect.fnUntraced(function*() {
       const crews = yield* Node.group("Crews", Crew), flag = yield* crews.spawn({ ship: 0 })
-      yield* Node.connect(Node.pressed(Pad.Add), () => crews.spawn({ ship: 1 }))
-      yield* Node.connect(Node.pressed(Pad.End), () => crews.free(({ ship }) => ship === 1))
+      yield* Node.connect(Player.anyone.pressed(Pad.Add), () => crews.spawn({ ship: 1 }))
+      yield* Node.connect(Player.anyone.pressed(Pad.End), () => crews.free(({ ship }) => ship === 1))
       return { flag, crews: crews.all }
     })
   }) {}
@@ -149,7 +149,7 @@ describe("what `make` returned", () => {
     class Field extends Node.Service<Field>()("Field", {
       make: Effect.fnUntraced(function*() {
         const all = yield* Node.group("All", Counter), kept = yield* Node.state<readonly typeof Counter.Service[]>([])
-        yield* Node.connect(Node.pressed(Pad.Add), () => Effect.flatMap(all.spawn(), it => kept.set([it])))
+        yield* Node.connect(Player.anyone.pressed(Pad.Add), () => Effect.flatMap(all.spawn(), it => kept.set([it])))
       })
     }) {}
     const game = open(Node.simulation(Field, { input: [Pad] }))
@@ -163,7 +163,7 @@ describe("what a group does for each member", () => {
       make: Effect.fnUntraced(function*() {
         const heard = yield* Node.state(0)
         const all = yield* Node.group("All", Bell, bell => Node.connect(bell.rung, () => heard.update(n => n + 1)))
-        yield* Node.connect(Node.pressed(Pad.Add), () => all.spawn())
+        yield* Node.connect(Player.anyone.pressed(Pad.Add), () => all.spawn())
         return { heard: heard.get }
       })
     }) {}
@@ -183,7 +183,7 @@ describe("what a group does for each member", () => {
       make: Effect.fnUntraced(function*() {
         const count = yield* Node.state(0), others = yield* Node.group("Others", Counter)
         const all = yield* Node.group("All", Counter, () => Effect.asVoid(each(count, others.spawn())))
-        yield* Node.connect(Node.pressed(Pad.Add), () => all.spawn())
+        yield* Node.connect(Player.anyone.pressed(Pad.Add), () => all.spawn())
       })
     }) {}
     return () => {
@@ -199,7 +199,7 @@ describe("what a group does for each member", () => {
     class Field extends Node.Service<Field>()("Field", {
       make: Effect.fnUntraced(function*() {
         const count = yield* Node.state(0), all = yield* Node.group("All", Counter)
-        yield* Node.connect(Node.pressed(Pad.Add), () => Effect.andThen(all.spawn(), count.update(n => n + 1)))
+        yield* Node.connect(Player.anyone.pressed(Pad.Add), () => Effect.andThen(all.spawn(), count.update(n => n + 1)))
       })
     }) {}
     const end = everywhere(() => open(Node.simulation(Field, { input: [Pad] })), [press("Add"), quiet, press("Add"), quiet])
@@ -234,8 +234,8 @@ describe("a service that a node provides", () => {
         yield* Node.connect(kart.honked, by => heard.update(n => n + 100 * by + grip))
       }))
       const heard = yield* Node.state(0)
-      yield* Node.connect(Node.pressed(Pad.Add), () => karts.spawn())
-      yield* Node.connect(Node.pressed(Pad.End), () => karts.free())
+      yield* Node.connect(Player.anyone.pressed(Pad.Add), () => karts.spawn())
+      yield* Node.connect(Player.anyone.pressed(Pad.End), () => karts.free())
       return { heard: heard.get, turns: Effect.flatMap(karts.all, all => Effect.forEach(all, kart => kart.turns)) }
     })
   }) {}
@@ -274,8 +274,8 @@ describe("a child that ended", () => {
     class Field extends Node.Service<Field>()("Field", {
       make: Effect.fnUntraced(function*() {
         const turret = yield* Turret.add("Turret"), log = yield* Node.state<readonly (readonly number[])[]>([])
-        yield* Node.connect(Node.pressed(Pad.End), () => turret.end)
-        yield* Node.connect(Node.pressed(Pad.Add), () => turret.inner.add)
+        yield* Node.connect(Player.anyone.pressed(Pad.End), () => turret.end)
+        yield* Node.connect(Player.anyone.pressed(Pad.Add), () => turret.inner.add)
         yield* Node.process(Effect.gen(function*() {
           const now = [yield* turret.inner.count, (yield* turret.inner.all).length]
           yield* log.update(all => [...all, now])
@@ -314,8 +314,8 @@ describe("a node that joins during a tick", () => {
   it("processes from the next tick on, whoever adds it", () => {
     const once = (all: Node.Group<{}, unknown>) => Effect.flatMap(Node.tick, tick => tick === 1 ? all.spawn() : Effect.void)
     expect({
-      joined: born(all => Node.connect(Node.joined, () => all.spawn())),
-      press: born(all => Node.connect(Node.pressed(Pad.Add), () => all.spawn())),
+      joined: born(all => Node.connect(Player.joined, () => all.spawn())),
+      press: born(all => Node.connect(Player.anyone.pressed(Pad.Add), () => all.spawn())),
       timer: born(all => Effect.asVoid(Node.after("1 millis", all.spawn()))),
       process: born(all => Node.process(once(all)))
     }).toEqual({ joined: [0, 1, 2], press: [0, 1, 2], timer: [0, 1, 2], process: [0, 1, 2] })
@@ -333,7 +333,7 @@ describe("a node that joins during a tick", () => {
       return JSON.parse(save(game, run(game, game.start(present(["0"]), 1), press("Add"), quiet, quiet, quiet, quiet))).tree.root.cells[0]
     }
     expect({
-      press: fired(go => Node.connect(Node.pressed(Pad.Add), () => go)),
+      press: fired(go => Node.connect(Player.anyone.pressed(Pad.Add), () => go)),
       // A timer that comes before the other one in the walk.
       process: fired(go => Node.process(Effect.flatMap(Node.tick, tick => tick === 1 ? go : Effect.void)))
     }).toEqual({ press: 4, process: 4 })
@@ -349,8 +349,8 @@ describe("physics", () => {
     class Field extends Node.Service<Field>()("Field", {
       make: Effect.fnUntraced(function*() {
         const balls = yield* Node.group("Balls", Ball)
-        yield* Node.connect(Node.pressed(Pad.Add), () => balls.spawn())
-        yield* Node.connect(Node.pressed(Pad.End), () => balls.free())
+        yield* Node.connect(Player.anyone.pressed(Pad.Add), () => balls.spawn())
+        yield* Node.connect(Player.anyone.pressed(Pad.End), () => balls.free())
       })
     }) {}
     everywhere(() => open(Node.simulation(Field, { input: [Pad] }), services),

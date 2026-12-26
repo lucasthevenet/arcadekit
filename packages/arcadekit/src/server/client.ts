@@ -1,4 +1,9 @@
-/** The other end of a hosted match: a machine that predicts it and is corrected by what the host confirms. */
+/**
+ * The other end of a room: a machine that predicts the match and is corrected by what the room confirms.
+ *
+ * It paces itself: each `advance` steps zero, one or two ticks to hold the lead it measured from the ticks the room
+ * reports hearing it up to, and never runs further ahead than the room lets it.
+ */
 import * as Cause from "effect/Cause"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
@@ -18,8 +23,6 @@ import { wishes } from "./pause.js"
 export interface Client<E = never, R = never, out S extends Shape = Shape> {
   readonly session: Running<E, R, S>
   readonly wire: Wire
-  /** The first player of this peer, or null while it only watches. */
-  readonly player: string | null
   /** Whom this peer plays, by the seat of its machine. It is the same list until that changes. */
   readonly mine: Mine
   /**
@@ -29,14 +32,13 @@ export interface Client<E = never, R = never, out S extends Shape = Shape> {
   readonly freeze: (frozen: boolean) => void
   /**
    * Say which seats of this machine shall play. The next `advance` asks the host for the players of new seats and gives
-   * back those of the others. The host decides, and `mine` has the answer. A host that attached the link with `serve` has
-   * settled the player already and keeps it.
+   * back those of the others. The host decides, and `mine` has the answer.
    */
   readonly play: (seats: readonly number[]) => void
   /** The pause that holds, from the moment the host announced it. */
   readonly paused: Paused | undefined
-  /** Submit the frames of this peer for the next tick and predict it: one frame for each seat, or that of its only player. */
-  readonly tick: (frames?: Frame | readonly Frame[]) => Effect.Effect<void, Transport.Failure | TickFailed | E, R>
+  /** Submit the frames of this peer for the next tick and predict it: one frame for each seat. */
+  readonly tick: (frames?: readonly Frame[]) => Effect.Effect<void, Transport.Failure | TickFailed | E, R>
   /** Apply everything the authority has confirmed since the last call. */
   readonly settle: Effect.Effect<void, Transport.Failure | TickFailed | E, R>
   /**
@@ -44,23 +46,13 @@ export interface Client<E = never, R = never, out S extends Shape = Shape> {
    * measured lead. A tick it skips keeps its frame for the next one, and a tick it doubles repeats no press and no
    * turn of the wheel. While the match stands still it runs no tick and forgets what the player does.
    */
-  readonly advance: (frames?: Frame | readonly Frame[]) => Effect.Effect<void, Transport.Failure | TickFailed | E, R>
+  readonly advance: (frames?: readonly Frame[]) => Effect.Effect<void, Transport.Failure | TickFailed | E, R>
   /** The lead this peer holds between its predicted and its confirmed tick, measured from the room's reports. */
   readonly lead: () => number
 }
 
-export interface JoinOptions<E = never, R = never> extends Omit<OpenOptions<E, R>, "role" | "checkpoint"> {
+export interface JoinOptions<E = never, R = never> extends Omit<OpenOptions<E, R>, "role" | "checkpoint" | "maxPrediction"> {
   readonly match: string
-  /** The one the host names, when it names one. */
-  readonly signature?: string
-  /**
-   * The member this peer plays, or null for a spectator. A start that names another one is refused. Without it the peer
-   * plays whom the host gives it.
-   */
-  readonly player?: string | null
-  readonly maxPlayers?: number
-  /** That of the host, which says it. A peer that states another one is refused. */
-  readonly maxPrediction?: number
 }
 
 /** One packet of the room, or a failure that has its reason when the room says that this machine is out. */
@@ -70,28 +62,21 @@ const hear = (connection: Transport.Connection): Effect.Effect<string, Transport
     return no === undefined ? Effect.succeed(packet) : Effect.fail(no)
   }))
 
-/**
- * Join a hosted session. The first packet is the start, which carries the checkpoint this peer resumes from.
- *
- * @category Sessions
- * @since 1.0.0-alpha.3
- */
+/** Join a match on a link that has greeted its room. The first packet is the start, with the checkpoint to go on from. */
 export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
   game: Game<S, R2>, connection: Transport.Connection, options: JoinOptions<E, R>
 ): Effect.Effect<Client<E, R, S>, Transport.Failure | Refused, ServicesOf<Game<S, R2>> | Scope.Scope> {
   return Effect.gen(function*() {
-    const { match, signature, player, maxPlayers, maxPrediction, ...rest } = options
+    const { match, ...rest } = options
     const first = yield* hear(connection)
-    const compiled = compiledOf(game), places = maxPlayers ?? compiled.players, dt = stepOf(game, options.dt)
+    const compiled = compiledOf(game), dt = stepOf(game, options.dt)
     const wire = sessionProtocol({
       game: game.name, rules: compiled.version, dt,
-      ...(signature !== undefined && { signature }),
-      ...(places !== undefined && { maxPlayers: places }),
-      ...(maxPrediction !== undefined && { maxPrediction })
+      ...(compiled.players !== undefined && { maxPlayers: compiled.players })
     })
-    const start = wire.receiveStart(match, first, player), window = start.maxPrediction
+    const start = wire.receiveStart(match, first), window = start.maxPrediction
     // It could predict past a pause that holds before the next packet arrives, so the start names that one too.
-    const wish = wishes(Math.max(1, Math.round(1 / dt)), start.mine)
+    const wish = wishes(Math.max(1, Math.round(1 / dt)))
     wish.hear({ asked: 0, mine: start.mine, pause: start.pause })
     const session = open<E, R, S>(
       declare(game, "online", {
@@ -111,10 +96,9 @@ export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
     let over: ReadonlyMap<string, Frame> = new Map()
 
     /** The frame of each player of this machine, with what is still to be taken in of an earlier one. */
-    const sampled = (given: Frame | readonly Frame[], before: ReadonlyMap<string, Frame>): ReadonlyMap<string, Frame> =>
-      new Map(wish.mine.map(({ seat, player }, i) => {
-        const frame = (Array.isArray(given) ? given[seat] as Frame | undefined : i === 0 ? given as Frame : undefined) ?? neutral
-        const kept = before.get(player)
+    const sampled = (given: readonly Frame[], before: ReadonlyMap<string, Frame>): ReadonlyMap<string, Frame> =>
+      new Map(wish.mine.map(({ seat, player }) => {
+        const frame = given[seat] ?? neutral, kept = before.get(player)
         return [player, kept === undefined ? frame : merge(kept, frame)]
       }))
 
@@ -169,7 +153,7 @@ export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
       if (broken !== undefined) return yield* Effect.failCause(broken as Cause.Cause<Transport.Failure>)
     })
 
-    const pace = (given: Frame | readonly Frame[]) =>
+    const pace = (given: readonly Frame[]) =>
       Effect.gen(function*() {
         yield* settle
         const ask = wish.beat()
@@ -211,7 +195,7 @@ export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
     const follow = Effect.forever(Effect.flatMap(hear(connection), packet =>
       Effect.suspend(() => {
         inbox.push(packet)
-        return ++unattended > rate / 2 ? turn.withPermits(1)(pace(neutral)) : Effect.void
+        return ++unattended > rate / 2 ? turn.withPermits(1)(pace([])) : Effect.void
       })))
     yield* Effect.forkScoped(Effect.catchCause(follow, cause =>
       Effect.sync(() => { broken = cause })) as Effect.Effect<void>)
@@ -219,15 +203,14 @@ export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
     return {
       session,
       wire,
-      get player() { return wish.mine[0]?.player ?? null },
       get mine() { return wish.mine },
       freeze: wish.freeze,
       play: wish.play,
       get paused() { return wish.paused },
       lead: () => measure.value,
-      tick: (frames = neutral) => attended(Effect.suspend(() => step(sampled(frames, new Map())))),
+      tick: (frames = []) => attended(Effect.suspend(() => step(sampled(frames, new Map())))),
       settle: attended(settle),
-      advance: (frames = neutral) => attended(pace(frames))
+      advance: (frames = []) => attended(pace(frames))
     }
   })
 }

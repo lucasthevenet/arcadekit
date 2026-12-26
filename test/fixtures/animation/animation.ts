@@ -71,7 +71,7 @@ export const PostGame = Node.simulation(Post, { input: [Wings], players: 1, emit
 /** One bag of letters, as a session of its own. Playing again opens a new one. */
 export class Run extends Node.Service<Run>()("Run", {
   make: Effect.fnUntraced(function*({ flying }: { readonly flying: Effect.Effect<boolean> }) {
-    return { match: yield* Session.add("Post", Session.local(PostGame), { frozen: Effect.map(flying, on => !on) }) }
+    return { match: yield* Session.add("Post", PostGame, { frozen: Effect.map(flying, on => !on) }) }
   })
 }) {}
 

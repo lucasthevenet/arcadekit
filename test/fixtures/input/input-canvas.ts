@@ -1,6 +1,6 @@
 import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Node, Session } from "arcadekit"
+import { Input, Node, Seat, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { finish, GateRush, gates, halfGap, lanes, period, Pilot, Rush, Vehicle } from "./input.ts"
 
@@ -105,44 +105,43 @@ const arrows = Input.keys("ArrowLeft", "ArrowRight")
 class Cabinet extends Node.Service<Cabinet>()("Cabinet", {
   make: Effect.fnUntraced(function*() {
     // Seat n plays roster slot n, so two seats on this machine are two lanes in the race.
-    const match = yield* Session.add("Rush", Session.local(GateRush, { seats: lanes.length }))
+    const match = yield* Session.add("Rush", GateRush)
+    const coral = yield* Seat.of(Seat.first).bindings, mint = yield* Seat.of(Seat.Id.make(1)).bindings
     yield* Node.follow(Rush, TrackView, { in: match })
     yield* Node.follow(Vehicle, ShipView, { in: match })
     return {
-      match,
+      match, coral, mint,
       /** One click hands each seat the other one's keys, which is two bindings and no new API. */
       swap: Effect.gen(function*() {
-        const { rebind, sources } = yield* Input.Bindings
-        const swapped = (yield* sources(0, Pilot.Move)).some(it => it._tag === "Keys" && it.positive === "ArrowRight")
+        const swapped = (yield* coral.sources(Pilot.Move)).some(it => it._tag === "Keys" && it.positive === "ArrowRight")
         const [first, second] = swapped ? [letters, arrows] : [arrows, letters]
-        yield* rebind(0, Input.bind(Pilot.Move, first))
-        yield* rebind(1, Input.bind(Pilot.Move, second))
+        yield* coral.rebind(Pilot.Move, [first])
+        yield* mint.rebind(Pilot.Move, [second])
       }),
       /** Seat 0 goes mute until its player presses something, and that becomes the key that starts the run. */
-      change: Effect.flatMap(Input.Bindings, bindings => bindings.listen(0, Pilot.Toggle))
+      change: coral.listen(Pilot.Toggle)
     }
   })
 }) {}
 
 const screen = Browser.surface(Cabinet, { size: [2 * size, 408] })
 
-const CabinetView = Browser.node(Cabinet, Effect.fnUntraced(function*(h, { match, swap, change }) {
-  const { label, listening } = yield* Input.Bindings
+const CabinetView = Browser.node(Cabinet, Effect.fnUntraced(function*(h, { match, coral, mint, swap, change }) {
   return h.div.class("console").children(
     h.session(match, Hud),
     h.viewport(screen, {
       label: "Gate Rush. Coral on the left, Mint on the right. Steer through the glowing gaps."
     }),
     h.aside(
-      h.span(h.kbd.attr("id", "left").children(yield* label(0, Pilot.Move)), " Coral"),
+      h.span(h.kbd.attr("id", "left").children(yield* coral.label(Pilot.Move)), " Coral"),
       h.button.attrs({ id: "swap", type: "button" }).on("click", swap).children("Swap keys"),
       h.span(
         h.button.attrs({ id: "start", type: "button", class: "keys", "aria-label": "Change the start key" })
           .on("click", change)
-          .children((yield* listening) === null ? yield* label(0, Pilot.Toggle) : "Press a key"),
+          .children((yield* coral.listening) === null ? yield* coral.label(Pilot.Toggle) : "Press a key"),
         " Start / pause"
       ),
-      h.span(h.kbd.attr("id", "right").children(yield* label(1, Pilot.Move)), " Mint")
+      h.span(h.kbd.attr("id", "right").children(yield* mint.label(Pilot.Move)), " Mint")
     )
   )
 }))

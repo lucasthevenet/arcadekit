@@ -1,8 +1,8 @@
 /**
  * A game behind a session: its clock, seed, roster, player frames and checkpoint.
  *
- * `Session.local` and `Session.online` make a `Child`, which is data. `open` turns it into a running session, for a node
- * of a page that adds it and for a headless `Session.run` alike.
+ * `declare` makes a `Child`, which is data. `open` turns it into a running session, for a page, a room and a headless
+ * `Session.run` alike.
  */
 import * as Cause from "effect/Cause"
 import type * as Context from "effect/Context"
@@ -28,15 +28,13 @@ import { type Progress, sessionTimeline, type Timeline } from "./timeline.js"
 export interface Plan {
   /** No machine but the authority runs a `"replica"`: its peers are sent a projection and never the game itself. */
   readonly mode: "local" | "online" | "replica"
-  /** Stations of this machine that play. On a host, the players that the match always has. */
+  /** Stations of this machine that play. A room opens its match without any. */
   readonly seats: number
   /** Local only: which stations play, when they are not the first ones. */
   readonly stations?: readonly number[]
   /** Local only: the players there are at least. Nobody is at the controls of those without a station. */
   readonly fill: number
   readonly seed: number
-  /** Whether a local session starts with its clock stopped. */
-  readonly frozen: boolean
   /** Online only: the room this session joins. */
   readonly room: string | undefined
   /** What the person at this machine shows the room, as JSON. */
@@ -134,7 +132,7 @@ export interface Running<E = never, R = never, out S extends Shape = Shape> {
   readonly watch: (open: (() => Probe | undefined) | undefined) => void
   /**
    * Stop or start the clock of a local session, which is how a page pauses a game only this machine plays. A match that
-   * others share stands still when its host pauses it. Its clients ask for that with `SessionHost.Client.freeze`.
+   * others share stands still when its room pauses it, and its clients ask for that.
    */
   readonly freeze: (frozen: boolean) => void
   /**
@@ -178,7 +176,7 @@ export function open<E = never, R = never, S extends Shape = Shape>(
   const numbered = (seats: number | readonly number[]) =>
     typeof seats === "number" ? Array.from({ length: seats }, (_, seat) => seat) : [...new Set(seats)].toSorted((a, b) => a - b)
   // Only a local session stops by itself. The clock of a match that others share is its host's.
-  let frozen = plan.mode === "local" && plan.frozen
+  let frozen = false
   /** Beats of the authority's clock since the last tick ran. */
   let rested = 0
   const anchor = options.checkpoint ?? plan.resume
@@ -394,12 +392,11 @@ function stationed(seats: number, fill: number) {
   if (!Number.isSafeInteger(seats) || seats < (fill > 0 ? 0 : 1)) throw new RangeError("Expected at least one seat")
 }
 
-/** The shared half of `Session.local`, `Session.online` and `Session.replica`. */
+/** Say how a game is to run, on this machine alone or with others. A `"replica"` has no game, only the view of one. */
 export function declare<S extends Shape, R>(game: Game<S, R>, mode: Plan["mode"], options: {
   readonly seats?: number
   readonly fill?: number
   readonly seed?: number
-  readonly frozen?: boolean
   readonly room?: string
   readonly pass?: Schema.Json
   readonly lead?: number
@@ -415,7 +412,7 @@ export function declare<S extends Shape, R>(game: Game<S, R>, mode: Plan["mode"]
   return Object.freeze({
     game,
     session: freeze({
-      mode, seats, fill, seed: options.seed ?? 1, frozen: options.frozen ?? false, room: options.room, pass: options.pass, lead: options.lead,
+      mode, seats, fill, seed: options.seed ?? 1, room: options.room, pass: options.pass, lead: options.lead,
       resume: options.resume, props: options.props ?? {}
     })
   })

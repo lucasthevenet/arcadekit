@@ -7,15 +7,14 @@
  */
 import { Effect, Layer, Semaphore } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Node, Seat, Session, Tick } from "arcadekit"
+import { Input, Node, Seat, Tick } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
-import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { Pad, type Reached, SprintGame } from "./rollback-sprint.ts"
 import { draw } from "./rollback-track.ts"
+import { joinHost, many, openHost } from "../../hosting.ts"
 
-const room = "lab", signature = "rollback-lab/1", hz = 30
-const wire = { match: room, signature, dt: 1 / hz, maxPlayers: 2, maxPrediction: 24 }
+const room = "lab", hz = 30
 
 const Keys = Input.actions("Keys", {
   Brake: Input.button([Input.key("KeyA")]),
@@ -50,17 +49,14 @@ const holding = (link: Transport.Connection, held: Held[], now: () => number, la
 
 /** The room and its two clients. Each `advance` ticks both clients once and lets the room confirm what it can. */
 const bench = Effect.gen(function*() {
-  const host = yield* SessionHost.host(Session.online(SprintGame, { room, seats: 2 }), {
-    ...wire
-  })
+  const host = yield* openHost(many(SprintGame, { room, seats: 2 }), { dt: 1 / hz, maxPrediction: 24 })
   let step = 0, delay = 0
   const connect = (player: string, lag: () => number) =>
     Effect.gen(function*() {
-      const seat = yield* host.admit({ player })
       const [mine, theirs] = yield* Transport.pair({ capacity: 256 })
-      yield* seat.serve(theirs)
+      yield* host.serve(player, theirs)
       const held: Held[] = []
-      const client = yield* SessionHost.join(SprintGame, holding(mine, held, () => step, lag), { ...wire, player })
+      const client = yield* joinHost(SprintGame, holding(mine, held, () => step, lag), { match: room, dt: 1 / hz })
       return { player, link: mine, held, client }
     })
 

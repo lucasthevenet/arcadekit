@@ -107,11 +107,9 @@ type Ids<One> = One extends { readonly "~arcadekit/Game": { readonly shape?: inf
   : IdsOf<One>
 
 /** Every action of a page once, also when two of these list it. */
-export const inputOf = (
-  { actions = [], input = [] }: { readonly actions?: readonly (Action | Group)[] | undefined; readonly input?: readonly Sampled[] | undefined }
-): readonly Action[] => [...new Set(sampled([...input.flatMap((one): readonly Group[] =>
-  "~arcadekit/Game" in one ? compiledOf(one as Game).groups
-    : "shared" in one && !isAction(one.shared as Action) ? [(one as Contract<unknown>).input ?? {}] : [one as Group]), ...actions]))]
+export const inputOf = (input: readonly Sampled[] = []): readonly Action[] =>
+  [...new Set(sampled(input.flatMap((one): readonly Group[] => "~arcadekit/Game" in one ? compiledOf(one as Game).groups
+    : "shared" in one && !isAction(one.shared as Action) ? [(one as Contract<unknown>).input ?? {}] : [one as Group])))]
 
 /** The actions a host samples, flattened out of their groups, in declaration order. No device makes a choice. */
 export const sampled = (actions: readonly (Action | Group)[] = []): readonly Action[] =>

@@ -20,7 +20,7 @@ class SprintView extends Node.Service<SprintView>()("SprintView", {
 /** One run, from the start to the line. */
 class Run extends Node.Service<Run>()("Run", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Sprint", Session.local(SprintGame))
+    const match = yield* Session.add("Sprint", SprintGame)
     yield* Node.follow(Sprint, SprintView, { in: match })
     return { match }
   })

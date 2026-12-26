@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from "@effect/vitest"
 import { Effect, Scope } from "effect"
 import { cdp, userEvent } from "vitest/browser"
-import { Input, Node, Player } from "arcadekit"
+import { Input, Node, Player, Seat } from "arcadekit"
 import { Browser, Canvas, Draw2D, Renderer } from "arcadekit/browser"
 import { Draw3D, Three } from "@arcadekit/three"
 
@@ -23,10 +23,10 @@ const Pad = Input.actions("Devices", {
 class Probe extends Node.Service<Probe>()("Probe", {
   make: Effect.fnUntraced(function*() {
     yield* Draw2D.Rect.add("Field", { x: 0, y: 0, width: 400, height: 200, fill: "teal" })
-    const input = Node.input(Pad, Player.Id.make("0"))
+    const input = Seat.of(Seat.first).read(Pad)
     const heard = yield* Node.state<Partial<Effect.Success<typeof input>>>({})
     const jumps = yield* Node.state(0), turned = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Pad.Jump), () => jumps.update(n => n + 1))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Jump), () => jumps.update(n => n + 1))
     yield* Node.process(Effect.gen(function*() {
       const now = yield* input
       yield* heard.set(now)
@@ -50,7 +50,7 @@ const mount = Effect.acquireRelease(Effect.sync(() => {
 /** A handle a test ticks by hand, so nothing here waits for a display. */
 const opened = Effect.gen(function*() {
   const element = yield* mount
-  const handle = yield* Browser.attach(ProbeView, element, { actions: [Pad] }).pipe(Effect.provide(Canvas.layer))
+  const handle = yield* Browser.attach(ProbeView, element, { input: [Pad] }).pipe(Effect.provide(Canvas.layer))
   yield* Effect.promise(() => vi.waitFor(() => 
     expect(element.querySelector<HTMLElement>("[data-arcadekit-surface]")?.style.touchAction).toBe("none")))
   return {
@@ -149,18 +149,18 @@ it.live("a gamepad button held through a lost focus does not press again, and un
 it.live("the button that opened a rebind is not its answer", () => Effect.gen(function*() {
   const element = yield* mount
   class Setup extends Node.Service<Setup>()("Setup", {
-    make: () => Node.connect(Node.pressed(Pad.Jump), () =>
-      Effect.flatMap(Input.Bindings, bindings => bindings.listen(0, Pad.Jump)))
+    make: Seat.of(Seat.first).bindings.pipe(
+      Effect.tap(keys => Node.connect(Seat.anyone.pressed(Pad.Jump), () => keys.listen(Pad.Jump)))
+    )
   }) {}
-  const SetupView = Browser.node(Setup, Effect.fnUntraced(function*(h) {
-    const { label, listening } = yield* Input.Bindings
-    return h.p((yield* listening) ? "listening" : yield* label(0, Pad.Jump))
+  const SetupView = Browser.node(Setup, Effect.fnUntraced(function*(h, { label, listening }) {
+    return h.p((yield* listening) ? "listening" : yield* label(Pad.Jump))
   }))
   const two = (south: boolean, east: boolean): Gamepad => ({
     ...pad(0, south), buttons: [south, east].map(pressed => ({ pressed, touched: pressed, value: Number(pressed) }))
   })
   const pads = vi.spyOn(navigator, "getGamepads").mockReturnValue([two(false, false)])
-  yield* Effect.forkScoped(Browser.run(SetupView, element, { actions: [Pad] }))
+  yield* Effect.forkScoped(Browser.run(SetupView, element, { input: [Pad] }))
   const shows = (text: RegExp) => Effect.promise(() => vi.waitFor(() => expect(element.textContent).toMatch(text), 5000))
   yield* shows(/South|Pad/)
   const before = element.textContent
@@ -177,16 +177,16 @@ it.live("the first press of a pad the browser had not listed yet answers a rebin
   const element = yield* mount
   const Menu = Input.actions("Menu", { Ask: Input.button([Input.key("KeyR")]) })
   class Setup extends Node.Service<Setup>()("Setup", {
-    make: () => Node.connect(Node.pressed(Menu.Ask), () =>
-      Effect.flatMap(Input.Bindings, bindings => bindings.listen(0, Pad.Jump)))
+    make: Seat.of(Seat.first).bindings.pipe(
+      Effect.tap(keys => Node.connect(Seat.anyone.pressed(Menu.Ask), () => keys.listen(Pad.Jump)))
+    )
   }) {}
-  const SetupView = Browser.node(Setup, Effect.fnUntraced(function*(h) {
-    const { listening } = yield* Input.Bindings
+  const SetupView = Browser.node(Setup, Effect.fnUntraced(function*(h, { listening }) {
     return h.p((yield* listening) ? "listening" : "idle")
   }))
   // Browsers hide a pad until it is used, and Firefox answers with an empty list until then.
   const pads = vi.spyOn(navigator, "getGamepads").mockReturnValue([])
-  yield* Effect.forkScoped(Browser.run(SetupView, element, { actions: [Pad, Menu] }))
+  yield* Effect.forkScoped(Browser.run(SetupView, element, { input: [Pad, Menu] }))
   const shows = (text: string) => Effect.promise(() => vi.waitFor(() => expect(element.textContent).toBe(text), 5000))
   yield* shows("idle")
   yield* Effect.promise(() => userEvent.keyboard("r"))
@@ -205,27 +205,27 @@ const Deck = Input.actions("Deck", {
 })
 class Panel extends Node.Service<Panel>()("Panel", {
   make: Effect.fnUntraced(function*() {
+    const { label, listen, listening } = yield* Seat.of(Seat.first).bindings
     const presses = yield* Node.state(0), jumps = yield* Node.state(0), confirms = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Deck.Jump), () => jumps.update(n => n + 1))
-    yield* Node.connect(Node.pressed(Deck.Confirm), () => confirms.update(n => n + 1))
+    yield* Node.connect(Seat.anyone.pressed(Deck.Jump), () => jumps.update(n => n + 1))
+    yield* Node.connect(Seat.anyone.pressed(Deck.Confirm), () => confirms.update(n => n + 1))
     return {
       presses: presses.get, jumps: jumps.get, confirms: confirms.get, press: presses.update(n => n + 1),
-      ask: Effect.flatMap(Input.Bindings, bindings => bindings.listen(0, Deck.Jump))
+      ask: listen(Deck.Jump), key: label(Deck.Jump), listening
     }
   })
 }) {}
 const PanelView = Browser.node(Panel, Effect.fnUntraced(function*(h, panel) {
-  const { label, listening } = yield* Input.Bindings
   const counts = `${yield* panel.presses} presses, ${yield* panel.jumps} jumps, ${yield* panel.confirms} confirms`
   return h.div(
     h.button.attr("id", "press").on("click", panel.press).children("Press"),
     h.button.attr("id", "ask").on("click", panel.ask).children("Change jump"),
-    h.output(`${counts}, ${(yield* listening) ? "listening" : yield* label(0, Deck.Jump)}`)
+    h.output(`${counts}, ${(yield* panel.listening) ? "listening" : yield* panel.key}`)
   )
 }))
 const panel = (options: Pick<Browser.Options, "swallow"> = {}) => Effect.gen(function*() {
   const element = yield* mount
-  yield* Effect.forkScoped(Browser.run(PanelView, element, { actions: [Deck], ...options }))
+  yield* Effect.forkScoped(Browser.run(PanelView, element, { input: [Deck], ...options }))
   const shows = (text: string) =>
     Effect.promise(() => vi.waitFor(() => expect(element.querySelector("output")?.textContent).toBe(text), 5000))
   yield* shows("0 presses, 0 jumps, 0 confirms, Space")
@@ -297,7 +297,7 @@ it.live("unmounting gives the page back its keys, its frames and its elements", 
   const element = yield* mount
   const requested = vi.spyOn(window, "requestAnimationFrame")
   const scope = yield* Scope.make()
-  yield* Effect.forkIn(Browser.run(ProbeView, element, { actions: [Pad] }).pipe(Effect.provide(Canvas.layer), Scope.provide(scope)), scope)
+  yield* Effect.forkIn(Browser.run(ProbeView, element, { input: [Pad] }).pipe(Effect.provide(Canvas.layer), Scope.provide(scope)), scope)
   yield* Effect.promise(() => vi.waitFor(() => expect(element.querySelector("canvas")).not.toBeNull()))
   yield* Effect.promise(() => userEvent.keyboard("{d>}"))
   yield* Effect.promise(() => vi.waitFor(() => expect(element.querySelector<HTMLElement>("[data-steer]")!.dataset["steer"]).toBe("1")))
@@ -356,7 +356,7 @@ it.live("two nodes of one class hear only their own player", () => Effect.gen(fu
     make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
       const x = yield* Node.state(0)
       yield* Node.process(Effect.gen(function*() {
-        const { Steer } = yield* Node.input(Lane, player)
+        const { Steer } = yield* Player.of(player).read(Lane)
         yield* x.update(x => x + Steer)
       }))
       return { x: x.get }
@@ -365,14 +365,14 @@ it.live("two nodes of one class hear only their own player", () => Effect.gen(fu
   class Race extends Node.Service<Race>()("Race", {
     make: Effect.fnUntraced(function*() {
       const drivers = yield* Node.group("Drivers", Driver)
-      yield* Node.connect(Node.joined, player => drivers.spawn({ player }))
+      yield* Node.connect(Player.joined, ({ id: player }) => drivers.spawn({ player }))
     })
   }) {}
   const DriverView = Browser.node(Driver, (h, { x }) =>
     Effect.map(x, x => h.p.attrs({ class: "driver" }).children(String(x))))
   const RaceView = Browser.node(Race, h => h.div(...h.nodes(DriverView)))
-  const race = Browser.game(Node.simulation(Race, { input: [Lane] }), RaceView, { seats: 2 })
-  yield* Effect.forkScoped(Browser.run(race, element, { actions: [Lane], seats: 2 }))
+  const race = Browser.game(Node.simulation(Race, { input: [Lane] }), RaceView)
+  yield* Effect.forkScoped(Browser.run(race, element, { input: [Lane], seats: 2 }))
   const at = () => Array.from(element.querySelectorAll(".driver"), node => Number(node.textContent))
   yield* Effect.promise(() => vi.waitFor(() => expect(at()).toEqual([0, 0])))
   yield* Effect.promise(() => userEvent.keyboard("{l>}"))

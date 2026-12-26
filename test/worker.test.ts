@@ -2,13 +2,14 @@ import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { describe, expect, it as test } from "@effect/vitest"
 import { Effect } from "effect"
-import { Player, Session } from "arcadekit"
-import { Room, SessionHost } from "arcadekit/server"
+import { Player } from "arcadekit"
+import { Room } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 import { greeting } from "./fixtures/greeting.ts"
 import { RaceGame } from "./fixtures/harbor/index.ts"
 import { Pad, project, room, ShoalGame } from "./fixtures/worker/worker.ts"
+import { joinHost, many, openHost } from "./hosting.ts"
 
 // Little Current: the page's controls, and what the thread confirms.
 
@@ -94,7 +95,7 @@ it.live("a worker thread hosts the match over its port and the page plays the me
     const current = yield* Room.open(ShoalGame, { name: room })
     yield* outside.send(greeting(ShoalGame, room))
     yield* Effect.forkScoped(Effect.flatMap(Room.greet(inside), caller => current.admit(caller)))
-    const client = yield* SessionHost.join(ShoalGame, outside, { match: room })
+    const client = yield* joinHost(ShoalGame, outside, { match: room })
     assert.deepEqual(client.mine, [{ seat: 0, player: "0" }])
     const steps = Effect.map(current.read(shoal => shoal.head), head => head.steps)
 
@@ -127,14 +128,9 @@ it.live("a worker hosts a kernel session and its client converges over the port"
     }))
     const inside = yield* Transport.port(port1)
     const outside = yield* Transport.port(port2)
-    const server = yield* SessionHost.host(
-      Session.online(RaceGame, { room: "harbor", seats: 1, props: { laps: 1 } }),
-      { match: "harbor", signature: "harbor/1", checkpointInterval: 4 }
-    )
+    const server = yield* openHost(many(RaceGame, { room: "harbor", seats: 1, props: { laps: 1 } }), { match: "harbor", checkpointInterval: 4 })
     yield* server.serve("0", inside)
-    const client = yield* SessionHost.join(RaceGame, outside, {
-      match: "harbor", signature: "harbor/1", player: "0"
-    })
+    const client = yield* joinHost(RaceGame, outside, { match: "harbor" })
 
     for (let at = 0; at < 12; at++) {
       const before = server.session.confirmed.tick

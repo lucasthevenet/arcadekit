@@ -43,7 +43,7 @@ const bar = (points: number) => ({ x: -1, y: -2, width: points / 50, height: 0.2
 
 // The game alone, for the price of its own ticks.
 class Plain extends Node.Service<Plain>()("Plain", {
-  make: ({ units }: { readonly units: number }) => Session.add("Match", Session.local(Game, { props: { units } }))
+  make: ({ units }: { readonly units: number }) => Session.add("Match", Game, { props: { units } })
 }) {}
 const PlainView = Browser.node(Plain, h => h.div())
 
@@ -60,7 +60,7 @@ class UnitView extends Node.Service<UnitView>()("UnitView", {
 }) {}
 class Following extends Node.Service<Following>()("Following", {
   make: Effect.fnUntraced(function*({ units }: { readonly units: number }) {
-    const match = yield* Session.add("Match", Session.local(Game, { props: { units } }))
+    const match = yield* Session.add("Match", Game, { props: { units } })
     yield* Node.follow(Unit, UnitView, { in: match })
   })
 }) {}
@@ -73,7 +73,7 @@ class FieldView extends Node.Service<FieldView>()("FieldView", {
 }) {}
 class Painted extends Node.Service<Painted>()("Painted", {
   make: Effect.fnUntraced(function*({ units }: { readonly units: number }) {
-    const match = yield* Session.add("Match", Session.local(Game, { props: { units } }))
+    const match = yield* Session.add("Match", Game, { props: { units } })
     yield* Node.follow(Field, FieldView, { in: match })
   })
 }) {}

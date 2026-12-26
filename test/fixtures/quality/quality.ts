@@ -26,7 +26,7 @@ export const Controls = Input.actions("Display", {
  */
 export class Display extends Node.Service<Display>()("Display", {
   make: Effect.fnUntraced(function*() {
-    const sky = yield* Session.add("Sky", Session.local(SurveyGame))
+    const sky = yield* Session.add("Sky", SurveyGame)
     // It keeps what it sees from there, because culling 2400 stars for each drawing would be a cost of its own.
     const view = yield* Node.state(survey(640))
     const mode = yield* Node.state("auto")

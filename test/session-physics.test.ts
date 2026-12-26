@@ -6,6 +6,7 @@ import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, shared } from "./hosting.ts"
 
 /** A ball on a floor that one player can shove sideways. Small enough to drive a whole match by hand. */
 const Hands = Input.actions("Hands", { Shove: Input.button() })
@@ -25,7 +26,7 @@ class Nudge extends Node.Service<Nudge>()("Nudge", {
       world.spawn(Rolling, Body.at(ball, { x: 0, y: 0.25 }))
     })
     const shoves = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Hands.Shove), Effect.fnUntraced(function*() {
+    yield* Node.connect(Player.anyone.pressed(Hands.Shove), Effect.fnUntraced(function*() {
       yield* yard.change(world => world.set(world.rows(balls)[0]!.entity, Body.Impulse, shove))
       yield* shoves.update(n => n + 1)
     }))
@@ -40,9 +41,7 @@ const roster = [pusher, idle]
 
 it.effect("a prediction the solver has to re-simulate lands on the same bytes as a match that never guessed", () =>
   Effect.gen(function*() {
-    const open = Session.run(Session.online(Game, { room: "yard", seats: 2 }), {
-      role: "client"
-    })
+    const open = shared(many(Game, { room: "yard", seats: 2 }))
     const framed = Effect.gen(function*() {
       const source = yield* open
       source.press(pusher, Hands.Shove)
@@ -84,12 +83,12 @@ it.effect("a prediction the solver has to re-simulate lands on the same bytes as
 
 it.effect("a world restored from a checkpoint keeps simulating the same bytes", () =>
   Effect.gen(function*() {
-    const first = yield* Session.run(Session.local(Game))
+    const first = yield* Session.run(Game)
     for (let tick = 1; tick <= 12; tick++) yield* first.tick()
     first.press("0", Hands.Shove)
     for (let tick = 13; tick <= 20; tick++) yield* first.tick()
     const saved = first.checkpoint()
-    const second = yield* Session.run(Session.local(Game, { resume: saved }))
+    const second = yield* Session.run(Game, { resume: saved })
     assert.equal(second.checkpoint(), saved)
     for (let tick = 21; tick <= 60; tick++) {
       yield* first.tick()
@@ -101,7 +100,7 @@ it.effect("a world restored from a checkpoint keeps simulating the same bytes", 
 it.effect("the native world goes with the engine's scope, not with the session", () =>
   Effect.gen(function*() {
     const outside = yield* Effect.gen(function*() {
-      const game = yield* Session.run(Session.local(Game))
+      const game = yield* Session.run(Game)
       for (let tick = 1; tick <= 5; tick++) yield* game.tick()
       // A node that is freed and a prediction that is thrown away leave the solver with nothing to free: the
       // node holds its world as bytes, and the engine keeps one live native world behind them.

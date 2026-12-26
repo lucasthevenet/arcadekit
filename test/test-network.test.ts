@@ -3,9 +3,9 @@ import { it } from "@effect/vitest"
 import { Cause, Effect, Exit, Fiber, Schema } from "effect"
 import { Input, Node, Player, Session } from "arcadekit"
 import { Replica } from "arcadekit/replication"
-import { SessionHost } from "arcadekit/server"
 import { TestNetwork } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
+import { many, openHost, sessionProtocol } from "./hosting.ts"
 
 it.effect("link time is independent of wall time, with asymmetric delays and stable ordering", () =>
   Effect.gen(function*() {
@@ -164,20 +164,20 @@ it.effect("bad network settings are rejected before endpoints are exposed", () =
   }
 }))
 
-const room = "reef", signature = "reef/1"
+const room = "reef"
 const Dive = Input.actions("Dive", { X: Input.axis([Input.keys("KeyA", "KeyD")]) })
 
 class Pilot extends Node.Service<Pilot>()("Pilot", {
   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
     const x = yield* Node.state(0)
-    yield* Node.process(Effect.flatMap(Node.input(Dive, player), ({ X }) => x.update(x => x + X * 6)))
+    yield* Node.process(Effect.flatMap(Player.of(player).read(Dive), ({ X }) => x.update(x => x + X * 6)))
     return { player, x: x.get }
   })
 }) {}
 class Reef extends Node.Service<Reef>()("Reef", {
   make: Effect.fnUntraced(function*() {
     const pilots = yield* Node.group("Pilots", Pilot)
-    yield* Node.connect(Node.joined, player => pilots.spawn({ player }))
+    yield* Node.connect(Player.joined, ({ id: player }) => pilots.spawn({ player }))
     return { chart: Effect.flatMap(pilots.all, Effect.forEach(({ player, x }) => Effect.map(x, x => ({ player, x })))) }
   })
 }) {}
@@ -189,18 +189,20 @@ const survey = Chart.project(Game, {
   shared: ({ tick }) => tick, entities: commit => commit.read(reef => reef.chart),
   id: ({ player }) => player, interest: () => () => true, entity: ({ x }) => ({ x })
 })
-const pilots = Session.online(Game, { room, seats: 1 })
+const pilots = many(Game, { room, seats: 1 })
 const pushing = (x: number): Input.Frame => ({ ...Input.neutral, actions: { [Dive.X.id]: x } })
 
 it.effect("a server, a replica and player input use the link through the public transport contract", () =>
   Effect.gen(function*() {
     const link = yield* TestNetwork.pair({ latency: 2 })
-    const host = yield* SessionHost.host(pilots, { match: room, signature, replication: survey })
-    yield* Effect.forkScoped(host.serve(Player.Id.make("0"), link.server), { startImmediately: true })
-    const receiver = Replica.receiver(Chart, { player: "0", match: room, signature })
-    const wire = SessionHost.sessionProtocol({ game: "Reef", signature })
+    const host = yield* openHost(pilots, { replication: survey })
+    yield* host.serve("0", link.server)
+    const receiver = Replica.receiver(Chart, { player: "0", match: room })
+    const wire = sessionProtocol({ game: "Reef" })
     const read = Effect.gen(function*() {
-      for (const packet of yield* link.client.drain) yield* link.client.send(receiver.receive(packet).reply)
+      // The room says over the same link whom it plays, which is no view.
+      const views = (yield* link.client.drain).filter(packet => JSON.parse(packet)._tag !== "Link")
+      for (const packet of views) yield* link.client.send(receiver.receive(packet).reply)
       return receiver.latest
     })
     // The first confirmed tick sends the opening chart. A member cannot speak before it, so no frame is waited for.
@@ -227,9 +229,9 @@ it.effect("a server, a replica and player input use the link through the public 
 it.effect("replica views converge despite loss, jitter, duplication and a temporary outage", () =>
   Effect.gen(function*() {
     const link = yield* TestNetwork.pair({ seed: 3, latency: 3, jitter: 3, loss: 0.2, duplicate: 0.25, reorder: true })
-    const session = yield* Session.run(Session.local(Game, { seats: 1 }))
-    const publisher = survey.bind(signature).open(room, Player.Id.make("0"))
-    const receiver = Replica.receiver(Chart, { player: "0", match: room, signature, history: 2 })
+    const session = yield* Session.run(Game)
+    const publisher = survey.bind().open(room, Player.Id.make("0"))
+    const receiver = Replica.receiver(Chart, { player: "0", match: room, history: 2 })
     const truth = [session.confirmed]
     let stale = 0, resync = 0
     for (let tick = 1; tick <= 600; tick++) {

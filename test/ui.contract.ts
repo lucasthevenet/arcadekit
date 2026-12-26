@@ -82,4 +82,4 @@ class Boxed extends Node.Service<Boxed>()("Boxed", { make: () => UI.Column.add("
 /** A control is for one machine, so a game cannot have one. */
 const inGame = Node.simulation(Boxed)
 // @ts-expect-error Only a page can do this.
-export const refusedInGame = Session.local(inGame)
+export const refusedInGame = Session.run(inGame)

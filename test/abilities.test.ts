@@ -1,13 +1,14 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Input, Node, Player } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
 import { Component, Entity, Prefab, Query, World } from "arcadekit/ecs"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
 import { Blocked, Keeper, SkybloomGame } from "./fixtures/abilities/abilities.ts"
 import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, shared } from "./hosting.ts"
 
 const Kit = Ability.define({
   name: "Flight",
@@ -286,7 +287,7 @@ it.effect("a late cancellation rolls back predicted growth and light, and every 
   const length = 70
   const stopped = 64
   const open = () =>
-    Session.run(Session.online(SkybloomGame, { room: "garden", seats: 2 }), { role: "client" })
+    shared(many(SkybloomGame, { room: "garden", seats: 2 }))
 
   /** One member's frame of one press, as it looks once it has crossed a network. */
   const framed = (player: Player.Id, input: Input.Pressable) => Effect.gen(function*() {

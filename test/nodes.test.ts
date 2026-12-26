@@ -5,7 +5,6 @@
 import { Context, Effect, Layer, Option, Random, Schema } from "effect"
 import { expect, it } from "vitest"
 import { Input, Message, Node, Node2D, Player, Session } from "arcadekit"
-import { SessionHost } from "arcadekit/server"
 import { Property, Story, TestNetwork } from "arcadekit/testing"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { load, save } from "../packages/arcadekit/src/internal/kernel/checkpoint.js"
@@ -15,6 +14,7 @@ import type { Input as Frames, State } from "../packages/arcadekit/src/internal/
 import { Drive, Health, Match, Tanks, Wrecked } from "./fixtures/tanks/tanks.ts"
 import { peer } from "./peers.ts"
 import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, sessionProtocol, shared } from "./hosting.ts"
 
 const physics = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof Rapier2D.layer>>) =>
   Effect.runPromise(Effect.provide(effect, Rapier2D.layer) as Effect.Effect<A>)
@@ -101,11 +101,11 @@ it("corrects a peer that guessed what the others do", () => physics(Effect.gen(f
 })), 60_000)
 
 it("plays online: a client predicts, and ends where the authority is", () => physics(Effect.scoped(Effect.gen(function*() {
-  const match = "tanks-1", wire = SessionHost.sessionProtocol({ game: "Match", signature: "tanks/1" })
+  const match = "tanks-1", wire = sessionProtocol({ game: "Match" })
   const link = yield* TestNetwork.pair({ latency: 3 })
-  const plan = Session.online(Tanks, { room: match, seats: 2, props })
-  const host = yield* Session.run(plan, { role: "authority", checkpointInterval: 10 })
-  const guest = yield* Session.run(plan, { role: "client" })
+  const plan = many(Tanks, { room: match, seats: 2, props })
+  const host = yield* shared(plan, { role: "authority", checkpointInterval: 10 })
+  const guest = yield* shared(plan)
   const truth = duel(200)
   let sent = 0, checked = 0
   for (let at = 1; at <= 200; at++) {
@@ -243,7 +243,7 @@ it("makes a node again just as it was made first", () => Effect.runPromise(Effec
 it("forgets who listened once they are gone, however often the game goes back", () => {
   const Guest = Node.Service<{ readonly Guest: true }>()("Guest", {
     make: Effect.fnUntraced(function*() {
-      yield* Node.connect(Node.left, () => Effect.void)
+      yield* Node.connect(Player.left, () => Effect.void)
       yield* Node.after("50 millis", Node.free)
     })
   })
@@ -335,14 +335,14 @@ it("hears choices with their data, and the authority", () => Effect.runPromise(E
   const Voice = Node.Service<{ readonly Voice: true }>()("Voice", {
     make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
       const words = yield* Node.state<readonly string[]>([])
-      yield* Node.connect(Node.pressed(Talk.Say, player), ({ word }) => words.update(all => [...all, word]))
+      yield* Node.connect(Player.of(player).pressed(Talk.Say), ({ word }) => words.update(all => [...all, word]))
       yield* Node.connect(Node.told(Verdict), ({ word }) => words.update(all => [...all, `judge: ${word}`]))
       return Effect.map(words.get, words => `${player}: ${words.join(", ")}`)
     })
   })
   const Court = only("Court", Effect.fnUntraced(function*() {
     const voices = yield* Node.group("Voices", Voice)
-    yield* Node.connect(Node.joined, player => voices.spawn({ player }))
+    yield* Node.connect(Player.joined, ({ id: player }) => voices.spawn({ player }))
     return Effect.flatMap(voices.all, Effect.all)
   }))
   const Game = Node.simulation(Court, { input: [Talk], accepts: [Verdict] })
@@ -450,7 +450,7 @@ it("says which functions a node had called when it fails", async () => {
 })
 
 it("refuses what a node could not repeat, and what a view must not do", () => Effect.runPromise(Effect.gen(function*() {
-  const Nosy = only("Nosy", () => Effect.asVoid(Node.players as Effect.Effect<unknown, never, never>))
+  const Nosy = only("Nosy", () => Effect.asVoid(Player.all as Effect.Effect<unknown, never, never>))
   const nosy = yield* Effect.exit(Effect.suspend(() => Story.simulate(Node.simulation(Nosy))))
   expect(String(nosy)).toContain("While a node is made, it cannot look at the rest of the game")
 

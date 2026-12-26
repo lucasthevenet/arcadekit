@@ -6,7 +6,7 @@ import { Story } from "arcadekit/testing"
 import { Pad, Race } from "./fixtures/race/race.ts"
 import { Keys, Lobby, PauseMenu, Racing, RelayScreen, Results, WindRelay } from "./fixtures/relay/relay.ts"
 
-const open = Effect.provide(Story.run(RelayScreen, { actions: [Keys, Pad] }), Canvas.layer)
+const open = Effect.provide(Story.run(RelayScreen, { input: [Keys, Pad] }), Canvas.layer)
 const run = <A, E>(body: Effect.Effect<A, E, Scope.Scope>) => Effect.runPromise(Effect.scoped(body))
 type Page = Story.Local<typeof WindRelay.Service>
 

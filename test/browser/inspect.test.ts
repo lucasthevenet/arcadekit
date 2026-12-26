@@ -19,9 +19,9 @@ const Pad = Input.actions("Probe", { Send: Input.button([Input.key("KeyS")]) })
 class Depot extends Node.Service<Depot>()("Depot", {
   make: Effect.fnUntraced(function*() {
     const sent = yield* Node.state(0)
-    yield* Session.add("Route", Session.local(CouriersGame, { props: { distance: 12 } }))
-    yield* Node.connect(Node.pressed(Pad.Send), () =>
-      Effect.andThen(sent.update(n => n + 1), Node.press(Orders.Dispatch({ parcel: "p", speed: 2 }))))
+    yield* Session.add("Route", CouriersGame, { props: { distance: 12 } })
+    yield* Node.connect(Seat.anyone.pressed(Pad.Send), () =>
+      Effect.andThen(sent.update(n => n + 1), Seat.of(Seat.first).press(Orders.Dispatch({ parcel: "p", speed: 2 }))))
     yield* Node.process(Effect.void)
     return { sent: sent.get }
   })
@@ -45,7 +45,7 @@ const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { ti
 it.live("mounts one panel over a page and takes it away again", () =>
   Effect.gen(function*() {
     const element = yield* mount
-    const handle = yield* Browser.attach(DepotView, element, { actions: [Pad] })
+    const handle = yield* Browser.attach(DepotView, element, { input: [Pad, CouriersGame] })
     const panel = yield* Inspector.mount(handle, { open: true })
     const frame = document.querySelector<HTMLIFrameElement>("iframe[data-arcadekit-inspector]")
     expect(frame).not.toBeNull()
@@ -90,9 +90,7 @@ const choose = (session: string) => {
 it.live("says why a session has no nodes while its room is silent", () =>
   Effect.gen(function*() {
     class Lobby extends Node.Service<Lobby>()("Lobby", {
-      make: () => Effect.asVoid(Session.add("Route", Session.online(CouriersGame, {
-        room: "route", seats: 2, props: { distance: 12 }
-      })))
+      make: () => Effect.asVoid(Session.add("Route", CouriersGame, { at: Session.room("route"), props: { distance: 12 } }))
     }) {}
     const element = yield* mount
     const handle = yield* Browser.attach(Browser.node(Lobby, h => h.p("Lobby")), element)
@@ -107,7 +105,7 @@ it.live("says why a session has no nodes while its room is silent", () =>
     choose("")
     expect(panelOf().querySelector("#content")!.textContent).toContain("Lobby")
   }).pipe(Effect.scoped, Effect.provide([
-    memory, Layer.succeed(Session.Transport)(Session.Transport.of({ join: () => Effect.never }))
+    memory, Layer.succeed(Session.Transport)(Session.Transport.of({ connect: () => Effect.never }))
   ])))
 
 it.live("says whose a branch is, of the page and of the game", () =>
@@ -117,7 +115,7 @@ it.live("says whose a branch is, of the page and of the game", () =>
     class Hud extends Node.Service<Hud>()("Hud", { make: () => Node.process(Effect.void) }) {}
     class Couch extends Node.Service<Couch>()("Couch", {
       make: Effect.gen(function*() {
-        const match = yield* Session.add("Race", Session.local(Node.simulation(Track, { players: 2 }), { seats: 2 }))
+        const match = yield* Session.add("Race", Node.simulation(Track, { players: 2 }))
         yield* Seat.each("Huds", Hud, { in: match })
       })
     }) {}
@@ -140,13 +138,13 @@ it.live("says whose a branch is, of the page and of the game", () =>
 
 it.live("opens a recording and shows any tick of it, and the game does not notice", () =>
   Effect.gen(function*() {
-    const other = yield* Session.run(Session.local(CouriersGame, { props: { distance: 12 } }), { record: true })
+    const other = yield* Session.run(CouriersGame, { props: { distance: 12 }, record: true })
     other.press("0", Orders.Dispatch({ parcel: "p", speed: 5 }))
     for (let i = 0; i < 4; i++) yield* other.tick()
     const recording = Replay.encode(other.recording()!)
 
     const element = yield* mount
-    const handle = yield* Browser.attach(DepotView, element, { actions: [Pad] })
+    const handle = yield* Browser.attach(DepotView, element, { input: [Pad, CouriersGame] })
     yield* Inspector.mount(handle, { open: true })
     yield* handle.tick
     const [route] = handle.page.sessions.keys(), before = handle.page.sessions.get(route!)!.running!.state
@@ -172,7 +170,7 @@ it.live("opens a recording and shows any tick of it, and the game does not notic
 it.live("pauses and steps the clock of a running page", () =>
   Effect.gen(function*() {
     const element = yield* mount
-    const handle = yield* Browser.attach(DepotView, element, { actions: [Pad] })
+    const handle = yield* Browser.attach(DepotView, element, { input: [Pad, CouriersGame] })
     yield* Effect.forkScoped(Browser.drive(handle, element))
     yield* until(() => expect(handle.page.tick).toBeGreaterThan(1))
     handle.clock.pause()
@@ -187,7 +185,7 @@ it.live("pauses and steps the clock of a running page", () =>
 it.live("asks the clock nothing while nobody watches a display frame", () =>
   Effect.gen(function*() {
     const element = yield* mount
-    const handle = yield* Browser.attach(DepotView, element, { actions: [Pad] })
+    const handle = yield* Browser.attach(DepotView, element, { input: [Pad, CouriersGame] })
     const frames: number[] = []
     handle.draw({ alpha: 0, dropped: 0, backlog: 0 }, 16)
     handle.clock.watch({ drawn: frame => frames.push(frame.drawMs) })

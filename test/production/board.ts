@@ -89,7 +89,7 @@ class BoardView extends Node.Service<BoardView>()("BoardView", {
 /** A page that goes on with a saved board. The counters say how many drops the board itself reported. */
 class Trial extends Node.Service<Trial>()("Trial", {
   make: Effect.fnUntraced(function*({ resume }: { readonly resume: string }) {
-    const match = yield* Session.add("Board", Session.local(PegDropGame, { resume, seats: 1 }))
+    const match = yield* Session.add("Board", PegDropGame, { at: Session.here({ resume }) })
     yield* Node.follow(PegDrop, BoardView, { in: match })
     const inputs = yield* Node.state(0), bursts = yield* Node.state(0)
     yield* Node.connect(Seat.anyone.pressed(Pad.Tap), Effect.fnUntraced(function*({ by }) {

@@ -132,7 +132,7 @@ export const Hands = Input.actions("Hands", {
 /** One shift at the bench: the shop, what the apprentice has selected, and what the shop last said about it. */
 export class Bench extends Node.Service<Bench>()("Bench", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Shop", Session.local(MoonbrewGame))
+    const match = yield* Session.add("Shop", MoonbrewGame)
     const recipe = yield* Node.state<Potion>(sequence[0]!)
     const selected = yield* Node.state<number | null>(null)
     const split = yield* Node.state(false)

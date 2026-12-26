@@ -93,54 +93,65 @@ On the server:
 - **Policies.** Give them to `Room.open`. They run on the authority alone.
 - **Moving a match.** `room.save` gives text for `resume` of `Room.open`. It has the keys in it, so keep it secret.
 
-Test the rules over a slow link without a socket. `SessionHost` is the part below a room, for a test that moves both clocks itself. `TestNetwork` delays, loses, repeats and reorders packets on a clock the test owns.
+Test the rules over a slow link without a socket. Open the room and one page for each player in the test. `TestNetwork` delays, loses, repeats and reorders packets. Nothing has a clock of its own, so the test ticks the pages, the links and the room.
 
 ```ts
 // test/crew.test.ts
 import { expect, it } from "@effect/vitest"
-import { Effect } from "effect"
-import { Input, Session } from "arcadekit"
-import { SessionHost } from "arcadekit/server"
-import { TestNetwork } from "arcadekit/testing"
+import { Effect, Option } from "effect"
+import { Node, Session } from "arcadekit"
+import { Browser } from "arcadekit/browser"
+import { Room } from "arcadekit/server"
+import { Story, TestNetwork } from "arcadekit/testing"
 import { Helm } from "../src/run/controls.ts"
 import { RunGame } from "../src/run/run.ts"
 
-const steer: Input.Frame = { actions: { [Helm.Steer.id]: 1 }, groups: [] }
-const lamp: Input.Frame = {
-  actions: { [Helm.Lamp.id]: { held: false, pressed: true } }, groups: []
-}
+/** A page with nothing but the shared run. */
+class Deck extends Node.Service<Deck>()("Deck", {
+  make: Effect.gen(function*() {
+    return { run: yield* Session.add("Run", RunGame, { at: Session.room("cove-1"), props: { course: "cove" } }) }
+  })
+}) {}
+const DeckView = Browser.node(Deck, h => h.main())
 
-it.effect("both crew members end on the same run although the pilot's link is slow", () =>
+it.effect("both crew members see the same run although the pilot's link is slow", () =>
   Effect.gen(function*() {
-    const host = yield* SessionHost.host(
-      Session.online(RunGame, { room: "cove-1", seats: 2, props: { course: "cove" } }), { match: "cove-1" }
-    )
+    const room = yield* Room.open(RunGame, { name: "cove-1", props: { course: "cove" } })
+    const links: TestNetwork.Link[] = []
     const board = Effect.fn(function*(latency: number) {
-      const seat = yield* host.admit()
       const link = yield* TestNetwork.pair({ latency })
-      yield* seat.serve(link.server)
-      link.advance(latency)
-      const client = yield* SessionHost.join(RunGame, link.client, { match: "cove-1", player: seat.player })
-      return { client, link }
+      links.push(link)
+      yield* Effect.forkScoped(Effect.flatMap(Room.greet(link.server), caller => room.admit(caller)))
+      return yield* Story.run(DeckView, { input: [Helm] }).pipe(
+        Effect.provideService(Session.Transport, { connect: () => Effect.succeed(link.client) })
+      )
     })
-    const pilot = yield* board(3)
-    const keeper = yield* board(0)
-    const crew = [pilot, keeper]
+    const pilot = yield* board(3), keeper = yield* board(0)
+    const sail = Effect.fn(function*(ticks: number) {
+      for (let tick = 0; tick < ticks; tick++) {
+        yield* pilot.tick()
+        yield* keeper.tick()
+        for (const link of links) link.advance()
+        yield* Effect.yieldNow
+        yield* room.advance
+        yield* Effect.yieldNow
+      }
+    })
 
-    for (let tick = 0; tick < 240; tick++) {
-      yield* pilot.client.advance(tick < 150 ? steer : Input.neutral)
-      yield* keeper.client.advance(tick === 200 ? lamp : Input.neutral)
-      for (const { link } of crew) link.advance()
-      yield* Effect.yieldNow
-      yield* host.advance()
-      for (const { link } of crew) link.advance()
-      yield* Effect.yieldNow
-    }
+    yield* sail(20)
+    yield* pilot.hold(0, Helm.Steer, 1)
+    yield* sail(150)
+    yield* pilot.hold(0, Helm.Steer, 0)
+    yield* sail(20)
+    yield* keeper.press(0, Helm.Lamp)
+    yield* sail(20)
 
-    // The slow pilot steered a boat the host had already moved, so the host corrected itself.
-    expect(host.session.progress().rollbacks).toBeGreaterThan(0)
-    for (const { read } of [host.session, pilot.client.session, keeper.client.session]) {
-      expect(read(({ boat, lit }) => Effect.all({ boat, lit }))).toEqual({ boat: 280, lit: 1 })
+    // The keeper sailed on with a guess of what the pilot does, and was corrected.
+    const { rollbacks } = Option.getOrThrow(yield* keeper.read(deck => deck.run.progress))
+    expect(rollbacks).toBeGreaterThan(0)
+    for (const { read } of [pilot, keeper]) {
+      const seen = yield* read(deck => deck.run.read(({ boat, lit }) => Effect.all({ boat, lit })))
+      expect(seen).toEqual(Option.some({ boat: 280, lit: 1 }))
     }
   }))
 ```
@@ -155,7 +166,7 @@ Read [Prediction and rollback](https://arcadekit.dev/guides/multiplayer/).
 - **Connections and lobbies.** `Transport` from `arcadekit/transport` supplies WebSocket, WebRTC, worker and in-memory links with bounded queues. Use `SessionAuth` from `arcadekit/rooms` to verify a caller. Keep matchmaking and invitations in the application.
 - **No server.** One player's page can host. It opens the room in `connect` of its `Session.Transport`, lets itself in over `Transport.pair` and the other page over `Transport.invite(exchange)`. The other page calls `Transport.accept(invite, reply)`. The game carries the two strings and names a STUN server in `iceServers`. The hosting player can cheat, and the match ends when they leave, so use a server for rankings.
 - **Slow links.** A client predicts `maxPrediction` ticks ahead at most, 12 by default. When a round trip takes longer, its input arrives late. Raise the value in `Room.open`. The pages learn it from the room.
-- **Rollback depth.** `session.progress().corrected` is the latest correction as `{ tick, depth }`: the first tick that ran again, and how many did. It is `undefined` until there is one. `rollbacks` and `mispredicted` are totals since the start.
+- **Rollback depth.** `match.progress` has `corrected`, the latest correction as `{ tick, depth }`: the first tick that ran again, and how many did. It is `undefined` until there is one. `rollbacks` and `mispredicted` are totals since the page joined.
 - **Versions.** `version` of `Node.simulation` names the rules. Raise it when the rules or their tables change. A page of another version is refused before the first tick, with the reason `version`.
 
 Read [Dedicated servers](https://arcadekit.dev/guides/server/), [Rooms](https://arcadekit.dev/guides/rooms/) and [State replication](https://arcadekit.dev/guides/replication/).

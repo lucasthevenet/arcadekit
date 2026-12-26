@@ -1,6 +1,6 @@
 import { type Context, Effect, Option, type Scope } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Player } from "arcadekit"
+import { Input, Player, Seat } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
 import {
@@ -158,12 +158,14 @@ describe("harbor rush, the page", () => {
       yield* story.press(0, Ui.Down) // New race > Settings
       yield* story.press(0, Ui.Confirm)
       expect(yield* story.look(Settings, settings => settings.row)).toBe(0)
-      const labels = story.look(Input.Bindings, bindings =>
-        Effect.all([bindings.label(0, Ui.Up), bindings.label(1, Ui.Up), bindings.listening]))
+      const labels = story.look(Settings, ({ keys }) => Effect.all([
+        keys.label(Ui.Up), Effect.flatMap(Seat.of(Seat.Id.make(1)).bindings, keys => keys.label(Ui.Up)),
+        Effect.map(keys.listening, action => action?.id ?? null)
+      ]))
       expect(yield* labels).toEqual(["ArrowUp Pad 12", "ArrowUp Pad 12", null])
 
       yield* story.press(0, Ui.Confirm) // listen for Ui.Up on seat 0
-      expect((yield* labels)![2]).toEqual({ seat: 0, action: "Ui.Up" })
+      expect((yield* labels)![2]).toBe("Ui.Up")
       yield* story.tap(0, Input.key("KeyQ"))
       expect(yield* labels).toEqual(["Q", "ArrowUp Pad 12", null]) // the other seat keeps its default
     })))

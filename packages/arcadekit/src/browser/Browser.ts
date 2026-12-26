@@ -132,8 +132,8 @@ export const screen: Node.Reading<Screen> = Effect.map(Current, node => {
 /** A class of nodes that follows whatever it is given. */
 type Viewer = Node.Class<any, unknown, any, Node.Making>
 
-/** How a page plays its one game. */
-export interface GameOptions extends Session.LocalOptions, Labelled {}
+/** How a page plays its one game, with every seat of the machine in it. */
+export interface GameOptions extends Omit<Session.Here, "_tag">, Labelled {}
 /** The same, with the surface for a class of nodes that follows the root of the game. */
 export interface FollowedOptions extends GameOptions, Omit<SurfaceOptions, "until"> {}
 
@@ -179,23 +179,23 @@ export function game<S extends Shape, R, Self, Offered, Made extends Offered, R2
   options: Placement<S> & FollowedOptions
 ): Watching<R | Node.Paged<typeof view> | Node.Unsampled<typeof view> | Session.Samples<S["listens"]>>
 export function game(
-  game: Game<any, any>, view: HtmlView<any> | Viewer, options: GameOptions | FollowedOptions = {}
+  game: Game<any, any>, view: HtmlView<any> | Viewer, options: (GameOptions | FollowedOptions) & { readonly props?: unknown } = {}
 ): any {
+  const { label, props, seed, fill, resume } = options
+  const at = Session.here({ ...(seed !== undefined && { seed }), ...(fill !== undefined && { fill }), ...(resume !== undefined && { resume }) })
+  const match = Session.add("Game", game as Game<any, never>, { props, at } as never)
   if ("make" in view) {
-    const { size, label, crossfadeMs, ...rest } = options as FollowedOptions
+    const { size, crossfadeMs } = options as FollowedOptions
     class Page extends Node.Service<Page>()("Page", {
       make: Effect.fnUntraced(function*() {
-        const match = yield* Session.add("Game", Session.local(game as Game<any, never>, rest as never))
-        yield* Node.follow(compiledOf(game).kind as never, view as never, { in: match })
-        return { match }
+        const played = yield* match
+        yield* Node.follow(compiledOf(game).kind as never, view as never, { in: played })
+        return { match: played }
       })
     }) {}
     return drawn(Page, { size, label: label ?? game.name, ...(crossfadeMs !== undefined && { crossfadeMs }) })
   }
-  const { label, ...rest } = options
-  class Page extends Node.Service<Page>()("Page", {
-    make: () => Effect.map(Session.add("Game", Session.local(game as Game<any, never>, rest as never)), match => ({ match }))
-  }) {}
+  class Page extends Node.Service<Page>()("Page", { make: Effect.map(match, match => ({ match })) }) {}
   return node(Page, (h, { match }) => h.main(h.session(match, view, label === undefined ? {} : { label })))
 }
 
@@ -329,7 +329,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never, const G e
     const shared = yield* Scope.fork(yield* Effect.scope)
     // The browser says nothing to a pointer that rests while the canvas under it changes its size.
     const surfaces = painting(() => keys.refresh(), shared, raised => page.raise(raised))
-    const actions = inputOf(options)
+    const actions = inputOf(options.input)
     const services = yield* Effect.context<never>()
     if (!("make" in (view.kind as object))) throw new TypeError(`${view.type} is a contract, which cannot be made`)
     const page = open<E, PR>(above(view.kind as Kind, options.props ?? {}, actions, saved), {}, services, {

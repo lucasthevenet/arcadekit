@@ -19,11 +19,9 @@ function checkMatch(match: string) {
 }
 
 /**
- * What the encoder needs of the authority behind whatever state it projects: the build both ends must agree on, the
- * committed tick, who may receive at all, and where a recipient stands at one commit.
+ * What the encoder needs of the authority behind whatever state it projects: the committed tick, who may receive at all, and where a recipient stands at one commit.
  */
 export interface Source<T> {
-  readonly signature: string
   /** Whether a name can be a recipient of this game at all. Checked once, when the connection opens. */
   readonly knows: (player: string) => boolean
   readonly tick: (state: T) => number
@@ -42,9 +40,7 @@ export function project<T, P extends string, S, V, O, X>(
   if (!!codec.owner !== !!options.owner) throw new TypeError("Owner schema and projection must be supplied together")
   const rows = options.entities ? options as EntityProjection<T, P, X, V> : undefined
   if (!!contract.entity !== !!rows) throw new TypeError("Entity schema and projection must be supplied together")
-  const { signature } = source
   return {
-    signature,
     open(match, player, accepted = 0, generation = 1) {
       checkMatch(match)
       if (player !== null && (!source.knows(player) || player.length > 256)) throw new Failure({ reason: "protocol" })
@@ -91,8 +87,8 @@ export function project<T, P extends string, S, V, O, X>(
         const current = capture(state)
         const { shared, owner, entities, slot } = current
         const full = () => JSON.stringify({
-          _tag: "Full", stream, protocol: 2, name: contract.name, version: contract.version,
-          game: signature, match, player, slot, tick, shared, owner, put: Array.from(entities),
+          _tag: "Full", stream, protocol: 3, name: contract.name, version: contract.version,
+          match, player, slot, tick, shared, owner, put: Array.from(entities),
           accepted: player === null ? undefined : accepted, generation: player === null ? undefined : generation
         })
         let packet: string, keyframe = false

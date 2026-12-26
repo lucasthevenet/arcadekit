@@ -58,7 +58,7 @@ function heap() {
 
 /** One local session: enrol, submit and settle, which is one run of the tick and no comparison. */
 function offline(size: number) {
-  const { line } = Effect.runSync(Session.run(Session.local(Swarm, { props: { size }, seats: 1 })))
+  const { line } = Effect.runSync(Session.run(Swarm, { props: { size } }))
   const times: number[] = []
   for (let tick = 1; tick <= samples + warmup; tick++) {
     const start = performance.now()
@@ -78,7 +78,7 @@ function offline(size: number) {
  * it does not.
  */
 function client(size: number, lead: number, changeEvery: number) {
-  const { line } = Effect.runSync(Session.run(Session.local(Swarm, { props: { size }, seats: 2 })))
+  const { line } = Effect.runSync(Session.run(Swarm, { props: { size }, people: 2 }))
   const seats = ["0", "1"]
   const pushing: Input.Frame = { actions: { "Bench.Push": 1 }, groups: [] }
   const frameAt = (tick: number) => Math.floor(tick / changeEvery) % 2 === 0 ? Input.neutral : pushing

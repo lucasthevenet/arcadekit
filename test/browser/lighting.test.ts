@@ -3,7 +3,7 @@ import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { expect, it, vi } from "@effect/vitest"
 import * as T from "three"
-import { Input, Node, Node3D, Session } from "arcadekit"
+import { Input, Node, Node3D, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Draw3D, RenderGraph, Three } from "@arcadekit/three"
 import { present, presentUntil, services, stage } from "../surfaces.ts"
@@ -64,7 +64,7 @@ const painted = (settings: Three.Settings, view: Browser.Root<Draw3D.Renderer3D>
     ...settings, preserveDrawingBuffer: true, beforeRender: scene => { scenes.push(scene) }
   })
   const element = yield* stage
-  const handle = yield* Effect.provide(Browser.attach(view, element, { actions: [Pad] }), layer)
+  const handle = yield* Effect.provide(Browser.attach(view, element, { input: [Pad] }), layer)
   yield* presentUntil(handle, () => scenes.length > 0)
   return {
     press: (code: string) => Effect.gen(function*() {
@@ -118,8 +118,8 @@ class Room extends Node.Service<Room>()("Room", {
     yield* Draw3D.Plane.add("Wall", { position: [0, 0, 1], scale: 10, color: 0x0000ff, lit: true })
     yield* top.spawn()
     yield* hud.spawn()
-    yield* Node.connect(Node.pressed(Pad.Only), () => top.free())
-    yield* Node.connect(Node.pressed(Pad.Swap), () => Effect.andThen(hud.free(), top.spawn()))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Only), () => top.free())
+    yield* Node.connect(Seat.anyone.pressed(Pad.Swap), () => Effect.andThen(hud.free(), top.spawn()))
   })
 }) {}
 class Look extends Node.Service<Look>()("Look", {
@@ -208,7 +208,7 @@ class World extends Node.Service<World>()("World", {
 }) {}
 class Booth extends Node.Service<Booth>()("Booth", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Tile", Session.local(TileGame))
+    const match = yield* Session.add("Tile", TileGame)
     yield* Sign.add("Score", { scale: 8, color: 0x00ff00 })
     yield* Node.follow(Tile, World, { in: match })
   })

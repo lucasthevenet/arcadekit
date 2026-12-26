@@ -13,7 +13,7 @@ class Tally extends Node.Service<Tally>()("Tally", {
   props: Schema.Struct({ player: Player.Id, cap: Schema.Int }),
   make: Effect.fnUntraced(function*({ player, cap }) {
     const n = yield* Node.state(0, { schema: Schema.Int })
-    yield* Node.connect(Node.pressed(Slate.Add, player), ({ by }) => n.update(n => Math.min(cap, n + by)))
+    yield* Node.connect(Player.of(player).pressed(Slate.Add), ({ by }) => n.update(n => Math.min(cap, n + by)))
     return { n: n.get }
   })
 }) {}
@@ -22,7 +22,7 @@ class Clerk extends Node.Service<Clerk>()("Clerk", {
   make: Effect.fnUntraced(function*() {
     const total = yield* Node.state(0, { schema: Schema.Int }), next = yield* Node.state(0, { schema: Schema.Int })
     const later = yield* Node.timer("0.1 seconds", Effect.flatMap(next.get, by => total.update(n => n + by)))
-    yield* Node.connect(Node.pressed(Slate.Later), ({ data: { by } }) =>
+    yield* Node.connect(Player.anyone.pressed(Slate.Later), ({ data: { by } }) =>
       Effect.all([next.set(by), later.start(), Node.announce(new Added({ by }))]))
     return { total: total.get }
   })
@@ -31,7 +31,7 @@ class Board extends Node.Service<Board>()("Board", {
   make: Effect.fnUntraced(function*() {
     const clerk = yield* Clerk.add("Clerk")
     const tallies = yield* Node.group("Tallies", Tally)
-    yield* Node.connect(Node.joined, player => tallies.spawn({ player, cap: 9 }))
+    yield* Node.connect(Player.joined, ({ id: player }) => tallies.spawn({ player, cap: 9 }))
     return { total: clerk.total, tallies: Effect.flatMap(tallies.all, all => Effect.forEach(all, tally => tally.n)) }
   })
 }) {}
@@ -146,7 +146,7 @@ describe("a checkpoint", () => {
       make: Effect.fnUntraced(function*() {
         const held = yield* Node.state(value, { schema })
         const coins = yield* Node.group("Coins", Coin)
-        yield* Node.connect(Node.joined, () => coins.spawn({ held: value }))
+        yield* Node.connect(Player.joined, () => coins.spawn({ held: value }))
         return { held: held.get, coins: Effect.map(coins.all, all => all.map(coin => coin.held)) }
       })
     }) {}

@@ -17,8 +17,8 @@ class Bay extends Node.Contract<Bay, { readonly match: Session.MatchOf<typeof Co
 
 class PaddleView extends Node.Service<PaddleView>()("PaddleView", {
   make: ({ side, player }: Node.Observed<typeof Paddle>) => Canvas.paint(Effect.fnUntraced(function*(h) {
-    const own = yield* player, seats = yield* (yield* Bay).match.seats
-    return h.paint("paddle", ctx => paddle(ctx, side, seats.some(seat => seat.player === own)))
+    const own = yield* player, mine = yield* (yield* Bay).match.mine
+    return h.paint("paddle", ctx => paddle(ctx, side, mine.some(({ player }) => player.id === own)))
   }))
 }) {}
 

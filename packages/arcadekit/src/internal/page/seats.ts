@@ -19,8 +19,8 @@ export const sat = <Shape>(
 ): Run<{ readonly all: Effect.Effect<readonly Shape[]>; readonly of: (seat: number) => Effect.Effect<Option.Option<Shape>> }> => Effect.flatMap(
   gather(name, `Seats/${kind.key}`, kind, wire && (it => wire(offered(it), seatOf(it)!)), (holder, living, parent) => {
     const page = pageOf(parent)
-    const give = (seat: number, player?: { readonly id: string; readonly slot: number }) =>
-      Effect.asVoid(holder.join!(props?.(seat) ?? {}, { seat, player }))
+    const give = (seat: number) =>
+      Effect.asVoid(holder.join!(props?.(seat) ?? {}, { seat, player: undefined }))
     const branches = {
       all: Effect.sync(() => living().toSorted((a, b) => seatOf(a)! - seatOf(b)!).map(it => offered<Shape>(it))),
       of: (seat: number) => Effect.sync(() =>
@@ -40,7 +40,7 @@ export const sat = <Shape>(
       for (const [own, live] of had) if (!there.has(own) && live) holder.tree.free(live)
       served = new Map(now.map(one => [key(one), had.get(key(one))]))
       return Effect.forEach(now.filter(one => !had.has(key(one))), one =>
-        Effect.map(holder.join!(props?.(one.seat) ?? {}, one), live => void served.set(key(one), live)), { discard: true })
+        Effect.map(holder.join!(props?.(one.seat) ?? {}, { ...one, match }), live => void served.set(key(one), live)), { discard: true })
     })
     holder.tend = () => compare
     // The parent offers what a branch may ask for once it is made.

@@ -10,7 +10,7 @@ import type { Projector } from "./session.js"
 type Shown = View<unknown, unknown, unknown>
 
 export function mirror({ bind, view: contract }: Projector<unknown>, match: string) {
-  const plan = bind("")
+  const plan = bind()
   let sights = new Map<string | null, { readonly publisher: Publisher<State>; readonly decoder: Receiver<unknown, unknown, unknown> }>()
   let views: readonly Shown[] = []
   let last = -1
@@ -20,7 +20,7 @@ export function mirror({ bind, view: contract }: Projector<unknown>, match: stri
     const same = eyes.length === sights.size && eyes.every(player => sights.has(player))
     if (same && state.tick === last) return views
     sights = new Map(eyes.map(player => [player, sights.get(player) ?? {
-      publisher: plan.open(match, player), decoder: receiver(contract, { player, match, signature: "" })
+      publisher: plan.open(match, player), decoder: receiver(contract, { player, match })
     }]))
     for (const { publisher, decoder } of sights.values()) {
       if (decoder.latest !== undefined && decoder.latest.tick >= state.tick) continue

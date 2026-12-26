@@ -6,7 +6,6 @@
  */
 import type { Binding, ButtonSource, Source } from "../../input/actions.js"
 import { key as keyOf, pad as padOf, sourcesOf } from "../../input/actions.js"
-import type { Action, Group } from "../../input/actions.js"
 import { type Frame, neutral } from "../../input/frame.js"
 import { type Sampler, sampler } from "../../input/sampler.js"
 import type { GamepadState } from "../../input/Devices.js"
@@ -19,8 +18,6 @@ export interface Options {
    * What every seat samples: groups of actions, and games and views of matches, which stand for all the actions they list.
    */
   readonly input?: readonly Sampled[]
-  /** The same as groups or single actions. Nothing says then when an action is missing. */
-  readonly actions?: readonly (Action | Group)[]
   /** Read one gamepad slot for a seat instead of every connected pad. */
   readonly pads?: Readonly<Record<number, number>>
 }
@@ -71,7 +68,7 @@ export const keyDown = keyOf
 
 export function stations({ listening, changed, rebind }: Bound, options: Options = {}): Stations {
   const count = options.seats ?? 1
-  const own = inputOf(options)
+  const own = inputOf(options.input)
   let bindings = changed()
   /** Seats whose last press answered a rebind. It does nothing else, though its binding counts from now on. */
   const answered = new Set<number>()

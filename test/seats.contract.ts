@@ -47,7 +47,7 @@ class Result extends Node.Service<Result>()("Result", {
 }) {}
 class Screen extends Node.Service<Screen>()("Screen", {
   make: Effect.gen(function*() {
-    const match = yield* Session.add("Race", Session.local(Race, { seats: 2 }))
+    const match = yield* Session.add("Race", Race)
     yield* Seat.follow(Car, Hud, { in: match })
     yield* Seat.each("Results", Result, { in: match, props: () => ({ match }) })
     // @ts-expect-error the class needs its props
@@ -71,8 +71,6 @@ runs(Browser.run(ScreenView, element, { input: [Race] }))
 runs(Browser.run(ScreenView, element, { input: [] }))
 // @ts-expect-error a story of a page says it too
 runs(Story.run(ScreenView, { input: [Keys] }))
-// `actions` says nothing about what is missing.
-runs(Browser.run(ScreenView, element, { actions: [Keys] }))
 
 // A whole game as a page.
 const RaceView = Browser.node(Track, h => h.p("race"))
@@ -84,7 +82,7 @@ runs(Browser.run(Browser.game(Race, RaceView), element, { input: [Keys] }))
 const Watch = Replica.define({ name: "watch", version: 1, shared: Schema.Struct({ x: Schema.Finite }), input: { Pick: Pad.Pick } })
 class Shown extends Node.Service<Shown>()("Shown", {
   make: Effect.gen(function*() {
-    const match = yield* Session.add("Race", Session.replica(Watch, { room: "harbor" }))
+    const match = yield* Session.watch("Race", Watch, { at: Session.room("harbor") })
     return { model: match.model }
   })
 }) {}
@@ -136,7 +134,7 @@ runs(Browser.run(Browser.node(Lost, h => h.p("lost")), element))
 /** Whether somebody is there is known to the match, and a page asks the match. */
 class There extends Node.Service<There>()("There", { make: Effect.asVoid(Node.every("1 second", Player.here)) }) {}
 class Asks extends Node.Service<Asks>()("Asks", {
-  make: Effect.flatMap(Session.add("Race", Session.local(Race)), match => Seat.each("There", There, { in: match }))
+  make: Effect.flatMap(Session.add("Race", Race), match => Seat.each("There", There, { in: match }))
 }) {}
 // @ts-expect-error a page is no match
 runs(Browser.run(Browser.node(Asks, h => h.p("there")), element, { input: [Race] }))
@@ -151,15 +149,15 @@ runs(Browser.run(Browser.node(Crowd, h => h.p("crowd")), element))
 /** A game knows nothing of machines. */
 class Seated extends Node.Service<Seated>()("Seated", { make: Seat.Me }) {}
 // @ts-expect-error a seat belongs to a page
-Session.local(Node.simulation(Seated))
+Session.run(Node.simulation(Seated))
 class Presses extends Node.Service<Presses>()("Presses", {
   make: Effect.asVoid(Node.every("1 second", Input.press(Pad.Boost)))
 }) {}
 // @ts-expect-error a game cannot press a button
-Session.local(Node.simulation(Presses, { input: [Pad], players: 1 }))
+Session.run(Node.simulation(Presses, { input: [Pad], players: 1 }))
 class Couch extends Node.Service<Couch>()("Couch", { make: Seat.each("Menus", Menu) }) {}
 // @ts-expect-error a game has no seats
-Session.local(Node.simulation(Couch, { input: [Keys] }))
+Session.run(Node.simulation(Couch, { input: [Keys] }))
 class Demo extends Node.Service<Demo>()("Demo", { make: Input.drive(Pad, Effect.succeed({ Boost: true })) }) {}
 class Stage extends Node.Service<Stage>()("Stage", { make: Effect.asVoid(Seat.each("Demos", Demo)) }) {}
 // @ts-expect-error a bot plays in a match, and a page is none

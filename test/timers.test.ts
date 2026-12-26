@@ -1,10 +1,11 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect } from "effect"
-import { Input, Player, Session } from "arcadekit"
+import { Input, Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Hand, Keys, letters, NightView, period, rounds, StarfallGame } from "./fixtures/timers/timers.ts"
 import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, shared } from "./hosting.ts"
 
 const me = Player.Id.make("P")
 const other = Player.Id.make("Q")
@@ -44,7 +45,7 @@ it.effect("every star is catchable once across different skies and the last time
 
 it.effect("a repaint that arrives late replays the same stars and the same timer", () => Effect.gen(function*() {
   const open = () =>
-    Session.run(Session.online(StarfallGame, { room: "sky", seats: 2 }), { role: "client" })
+    shared(many(StarfallGame, { room: "sky", seats: 2 }))
   const painted = period - 1
 
   /** What one member's frame looks like once it has crossed a network. */
@@ -97,7 +98,7 @@ it.effect("a repaint that arrives late replays the same stars and the same timer
 
 it.effect("pausing stops the night's clock, resuming keeps the run, and dawn offers a new one", () =>
   Effect.gen(function*() {
-    const story = yield* Story.run(NightView, { actions: [Keys] })
+    const story = yield* Story.run(NightView, { input: [Keys, StarfallGame] })
     const seen = story.read(night => night.seen)
     const running = story.read(night => night.running), played = story.read(night => night.played)
     const round = Effect.map(seen, game => game?.round)

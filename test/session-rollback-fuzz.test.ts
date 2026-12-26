@@ -8,9 +8,10 @@
  */
 import { Clock, Effect, Random, Schema } from "effect"
 import { expect, it } from "@effect/vitest"
-import { Input, Message, Node, Player, Session } from "arcadekit"
+import { Input, Message, Node, Player } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import type { Member } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, shared } from "./hosting.ts"
 
 const Position = Component.struct("Position", { x: Field.f32() })
 const Mover = Prefab.make("Mover", { position: Position })
@@ -35,7 +36,7 @@ const Ground = World.define({ components: [Position], systems: [Drift] })
 class Digger extends Node.Service<Digger>()("Digger", {
   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
     const dug = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Pad.Spawn, player), ({ n }) => dug.update(all => all + n))
+    yield* Node.connect(Player.of(player).pressed(Pad.Spawn), ({ n }) => dug.update(all => all + n))
   })
 }) {}
 
@@ -81,9 +82,9 @@ class Patch extends Node.Service<Patch>()("Patch", {
     const charges = yield* Node.group("Charges", Charge, ({ blown, sum }) =>
       Node.connect(blown, () => Effect.flatMap(sum, sum => damage.update(all => all + sum))))
     const spawned = yield* Node.state(0), roll = yield* Node.state(0)
-    yield* Node.connect(Node.joined, player => diggers.spawn({ player }))
-    yield* Node.connect(Node.left, player => diggers.free(digger => digger.player === player))
-    yield* Node.connect(Node.pressed(Pad.Spawn), Effect.fnUntraced(function*({ data: { n } }) {
+    yield* Node.connect(Player.joined, ({ id: player }) => diggers.spawn({ player }))
+    yield* Node.connect(Player.left, ({ id: player }) => diggers.free(digger => digger.player === player))
+    yield* Node.connect(Player.anyone.pressed(Pad.Spawn), Effect.fnUntraced(function*({ data: { n } }) {
       yield* field.change(world => void world.spawn(Mover, { position: { x: n } }))
       yield* spawned.update(count => count + 1)
       yield* charges.spawn(small)
@@ -112,7 +113,7 @@ function generator(seed: number) {
 }
 
 const open = () =>
-  Session.run(Session.online(Patches, { room: "patch", seats: 3 }), { role: "client" })
+  shared(many(Patches, { room: "patch", seats: 3 }))
 
 /** What one member's frame looks like once it has crossed a network. */
 const received = (frame: Input.Frame): Input.Frame => JSON.parse(JSON.stringify(frame))

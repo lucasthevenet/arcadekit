@@ -9,10 +9,11 @@ import { Input, Message, Node, Player, Policy, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
 import { Replica } from "arcadekit/replication"
-import { Room, SessionHost } from "arcadekit/server"
+import { Room } from "arcadekit/server"
 import { Story, TestNetwork } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 import { greeting, type Said } from "./fixtures/greeting.ts"
+import { joinHost, sessionProtocol } from "./hosting.ts"
 
 const Pad = Input.actions("Club", {
   Push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }),
@@ -54,7 +55,7 @@ const ClubGame = Node.simulation(Club, { input: [Pad], players: 4, accepts: [Whi
 
 const push: Input.Frame = { actions: { [Pad.Push.id]: 1 }, groups: [] }
 const settle = Effect.gen(function*() { for (let i = 0; i < 8; i++) yield* Effect.yieldNow })
-const { version } = SessionHost.sessionProtocol({ game: "Club" })
+const { version } = sessionProtocol({ game: "Club" })
 const hello = (said: Said = {}) => greeting(ClubGame, "club", { rules: 3, ...said })
 
 type Settings = Omit<Room.Options, "name" | "policies" | "shows">
@@ -72,7 +73,7 @@ const club = (options: Settings = {}, enter?: { readonly key?: (name: string) =>
     readonly leave: Effect.Effect<void>
   }
   const machines: Machine[] = []
-  const join = (link: TestNetwork.Link) => SessionHost.join(ClubGame, link.client, { match: "club" })
+  const join = (link: TestNetwork.Link) => joinHost(ClubGame, link.client, { match: "club" })
   /** Somebody comes with these seats. Whoever has the same name has the same key. */
   const come = (name: string, seats: readonly number[] = [0], admission: Room.Admission = {}, network: TestNetwork.Options = {}) =>
     Effect.gen(function*() {
@@ -191,11 +192,6 @@ describe("a machine at the door", () => {
     const { ours } = yield* saying(hello({ seats: [0, 1, 2, 3] }))
     const broken = { ...ours, send: () => Effect.fail(new Transport.Failure({ reason: "io" })) }
     yield* room.admit(yield* Room.greet(broken))
-    // The host that has no keys is no different.
-    const host = yield* SessionHost.host(Session.online(ClubGame, { room: "club", seats: 0 }), { match: "club" })
-    yield* Effect.ignore(Effect.scoped(host.link(broken, { players: 4, playing: [0, 1] })))
-    yield* Effect.orDie(host.advance())
-    expect(host.members).toEqual([])
     yield* come("ada")
     yield* beat(5)
     expect(yield* list).toEqual([expect.stringMatching(/^\d+:ada$/)])
@@ -527,7 +523,7 @@ describe("a room", () => {
     yield* theirs.send(hello())
     const admitted = yield* Effect.forkScoped(Effect.flatMap(Room.greet(ours), room.admit))
     yield* settle
-    const client = yield* SessionHost.join(ClubGame, theirs, { match: "club" })
+    const client = yield* joinHost(ClubGame, theirs, { match: "club" })
     const clock = yield* Effect.forkScoped(Room.pace(room))
     yield* TestClock.adjust("1 second")
     expect(yield* Effect.flip(Fiber.join(clock))).toBe("no service")

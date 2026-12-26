@@ -1,7 +1,7 @@
 /** Nodes of a page that follow the nodes of a game: what they draw, what they hear, and what a rollback does to them. */
 import { Effect, Layer } from "effect"
 import { describe, expect, it, vi } from "vitest"
-import { Input, Node, Node2D, Session } from "arcadekit"
+import { Input, Node, Node2D, Player, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Rapier2D } from "@arcadekit/rapier/2d"
@@ -11,6 +11,7 @@ import { Page, PageView, ShellView, TankView, TurretView } from "./fixtures/tank
 import type { Live } from "../packages/arcadekit/src/internal/node/tree.js"
 import { Ears, Followed } from "../packages/arcadekit/src/internal/page/follow.js"
 import { inRoom, pressing } from "./page-room.ts"
+import { many } from "./hosting.ts"
 
 type Shape = Canvas.Node
 /** Every shape with where it is in the end, by its kind. */
@@ -29,7 +30,7 @@ describe("tanks", () => {
   const inTanks = <A>(test: (story: Story.Local<any>) => Effect.Effect<A, any, any>) => {
     seats = 2
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(PageView, { actions: [Drive], props: { seats: Effect.sync(() => seats) }, seats: 2 })
+      const story = yield* Story.run(PageView, { input: [Drive], props: { seats: Effect.sync(() => seats) }, seats: 2 })
       yield* story.tick(3)
       return yield* test(story as never)
     })).pipe(Effect.provide(Layer.merge(Canvas.layer, Rapier2D.layer))) as Effect.Effect<A>)
@@ -136,9 +137,9 @@ class Range extends Node.Service<Range>()("Range", {
   make: Effect.fnUntraced(function*({ deadly }: { readonly deadly: boolean }) {
     const darts = yield* Node.group("Darts", Dart)
     const targets = yield* Node.group("Targets", Target), safe = yield* Node.state(false)
-    yield* Node.connect(Node.joined, player => targets.spawn({ player }))
-    yield* Node.connect(Node.pressed(Pad.Save), () => safe.set(true))
-    yield* Node.connect(Node.pressed(Pad.Fire), Effect.fnUntraced(function*({ player }) {
+    yield* Node.connect(Player.joined, ({ id: player }) => targets.spawn({ player }))
+    yield* Node.connect(Player.anyone.pressed(Pad.Save), () => safe.set(true))
+    yield* Node.connect(Player.anyone.pressed(Pad.Fire), Effect.fnUntraced(function*({ by: player }) {
       if (deadly) return yield* (yield* safe.get) ? Effect.void : targets.free(target => target.player === "0")
       yield* darts.spawn({ by: player })
       for (const target of yield* targets.all) if (target.player === player) yield* target.strike
@@ -147,7 +148,7 @@ class Range extends Node.Service<Range>()("Range", {
   })
 }) {}
 const RangeGame = Node.simulation(Range, { input: [Pad] })
-const range = (deadly: boolean) => Session.online(RangeGame, { room: "room", seats: 2, props: { deadly } })
+const range = (deadly: boolean) => many(RangeGame, { room: "room", seats: 2, props: { deadly } })
 
 let log: string[] = []
 /** How often the game ran a hit, in every run of a tick on the page and in the room. */
@@ -176,7 +177,9 @@ class DartView extends Node.Service<DartView>()("DartView", {
 const pageOf = (match: ReturnType<typeof range>) => {
   class Lobby extends Node.Service<Lobby>()("Lobby", {
     make: Effect.fnUntraced(function*() {
-      const arena = yield* Session.add("Arena", match)
+      const arena = yield* Session.add("Arena", match.game, {
+        at: Session.room("room"), props: match.props as { readonly deadly: boolean }
+      })
       yield* Node.follow(Target, TargetView, { in: arena })
       yield* Node.follow(Dart, DartView, { in: arena })
       return { arena }
@@ -186,7 +189,7 @@ const pageOf = (match: ReturnType<typeof range>) => {
   strikes = 0
   const surface = Browser.surface(Lobby, { size: [10, 10] })
   Surface = surface
-  return Effect.provide(Story.run(surface, { actions: [Pad] }), Canvas.layer)
+  return Effect.provide(Story.run(surface, { input: [Pad] }), Canvas.layer)
 }
 
 describe("in a match that goes back", () => {

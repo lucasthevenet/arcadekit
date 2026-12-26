@@ -65,7 +65,7 @@ class MeadowView extends Node.Service<MeadowView>()("MeadowView", {
 /** The page has one meadow. */
 class PatrolPage extends Node.Service<PatrolPage>()("Patrol", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Meadow", Session.local(MeadowGame))
+    const match = yield* Session.add("Meadow", MeadowGame)
     yield* Node.follow(Meadow, MeadowView, { in: match })
     return { match }
   })

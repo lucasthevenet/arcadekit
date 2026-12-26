@@ -1,19 +1,19 @@
 /**
- * A page in a room for two whose other member the test plays. The page is member "0". Member "1" is the authority and
- * moves only when the test beats the room. A packet takes two beats each way, so the page predicts several ticks ahead
+ * A page in a room for two whose other player the test plays. The page has player "0". Player "1" moves only when the test
+ * beats the room. A packet takes two beats each way, so the page predicts several ticks ahead
  * of what the room has confirmed.
  */
 import { Effect, Layer, type Scope } from "effect"
 import { Input, Session } from "arcadekit"
-import { SessionHost } from "arcadekit/server"
 import type { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
+import { type Hosted, type Match, openHost } from "./hosting.ts"
 
 const latency = 2
 
-type HostOf<M> = M extends Session.Child<infer S> ? SessionHost.Host<never, never, S> : never
+type HostOf<M> = M extends Match<infer S, any> ? Hosted<never, never, S> : never
 
-export interface Room<Root = unknown, M = Session.Child> {
+export interface Room<Root = unknown, M = Match> {
   readonly story: Story.Local<Root>
   readonly host: HostOf<M>
   /** Run ticks of the room, in each of which the rival sends this frame, and deliver every packet that is due. */
@@ -27,11 +27,11 @@ export interface Room<Root = unknown, M = Session.Child> {
 type Page<Root> = Effect.Effect<Story.Local<Root>, never, Scope.Scope | Session.Transport>
 
 /** Open the page, let it run in step with the room for a while, and hand both to the test. */
-export function inRoom<Root, const M extends Session.Child>(
+export function inRoom<Root, const M extends Match<any, any>>(
   match: M, page: Page<Root>,
   test: (room: Room<Root, M>) => Effect.Effect<void, unknown, Scope.Scope | Session.Transport>
 ): Promise<void> {
-  let host: SessionHost.Host | undefined, joined = 0, left = 0, now = 0
+  let host: Hosted | undefined, joined = 0, left = 0, now = 0
   /** One direction of the link: what was sent, and what arrives by this beat. */
   const direction = () => {
     const sent: { readonly due: number; readonly arrive: Effect.Effect<void, Transport.Failure> }[] = []
@@ -48,14 +48,13 @@ export function inRoom<Root, const M extends Session.Child>(
   }
   const up = direction(), down = direction()
   const layer = Layer.succeed(Session.Transport)(Session.Transport.of({
-    join: () => Effect.gen(function*() {
+    connect: () => Effect.gen(function*() {
       joined++
       yield* Effect.addFinalizer(() => Effect.sync(() => void left++))
       const [here, there] = yield* Transport.pair({ capacity: 512 })
-      host = yield* SessionHost.host(match, { match: "room", signature: "test" }) as
-        Effect.Effect<SessionHost.Host, never, Scope.Scope>
-      yield* host.serve("0", down.over(there))
-      return { connection: up.over(here), member: "0", signature: "test" }
+      host = yield* openHost(match) as Effect.Effect<Hosted, never, Scope.Scope>
+      yield* host.meet("0", down.over(there))
+      return up.over(here)
     })
   }))
   const beat = (times = 1, rival: Input.Frame = Input.neutral) => Effect.gen(function*() {

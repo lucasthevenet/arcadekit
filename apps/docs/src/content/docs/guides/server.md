@@ -99,7 +99,7 @@ Everybody with a key finds their player when they come back within the `grace`. 
 
 ## Own the clock
 
-- **`Room.pace(room)`** runs the match at the rate of its game. Its options take `maxSteps` and `backlog` to control catch-up. For a shared clock or a test, run `yield* room.advance` once per tick instead.
+- **`Room.pace(room)`** runs the match at the rate of its game. Its options take `maxSteps` and `backlog` to control catch-up. For a shared clock or [a test](/guides/multiplayer/#try-a-match-over-a-slow-link), run `yield* room.advance` once per tick instead.
 - **A rule or a policy that fails** ends the match. `pace` logs the cause and fails with it, for a server that opens the match again or reports it elsewhere. Every link is refused as `closed`, and so is everybody who comes later.
 - **Closing the scope** of the room ends the match in the same way.
 - **`confirmationDelay`** is how many ticks the room waits for a frame that is late, half of `maxPrediction` by default. A smaller delay confirms sooner and leaves less time for a slow link.
@@ -162,27 +162,5 @@ To measure the traffic of a link, wrap the connection with `Profiler.traffic()` 
 | `openTimeoutMs` | 10 seconds | A pending WebSocket handshake or WebRTC link closes. |
 
 `Transport.Failure` reports a `reason` such as `"backpressure"` and the affected `direction` when applicable. A successful write means the packet was accepted locally. The confirmed tick says what became of it. A link that one end closes still delivers what that end had sent before.
-
-## Host without a room
-
-`SessionHost` is the part below a room. It has no keys, no `grace` and no greeting, so use it where you attach each link yourself, such as a benchmark or a test of the clocks.
-
-```ts
-import { Session } from "arcadekit"
-import { SessionHost } from "arcadekit/server"
-
-const bare = Effect.scoped(Effect.gen(function*() {
-  const host = yield* SessionHost.host(Session.online(TrackGame, { room: "bench", seats: 0 }), { match: "bench" })
-  const [local, remote] = yield* Transport.pair()
-  yield* host.link(remote, { players: 2, playing: [0, 1] })
-  const client = yield* SessionHost.join(TrackGame, local, { match: "bench" })
-  yield* client.advance()
-  yield* host.advance()
-  yield* client.settle
-  return client.mine // Who plays from which seat.
-}))
-```
-
-`client.advance` and `client.settle` first apply everything the host had confirmed. Then they fail with the `Transport.Failure` that ended the link, or with `Session.Refused` when a room said why.
 
 Run `pnpm run test:server` for offline touch controls and two Chromium clients playing through a Node WebSocket server. `pnpm run bench:server` times 1,000 two-player ticks including input, authority, broadcast and client reconciliation over in-memory links.

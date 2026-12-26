@@ -86,7 +86,7 @@ function validate(element: HTMLElement, recording: string, seconds: number) {
     if (rejected.status !== "refused") throw new Error("Expected the damaged checkpoint to fail")
     clean(element)
     // The page opens the board and runs its next tick in one go, so that tick is what a restore is held to.
-    const expected = yield* Session.run(Session.local(PegDropGame, { resume: replay.checkpoint }))
+    const expected = yield* Session.run(PegDropGame, { resume: replay.checkpoint })
     yield* expected.tick()
     for (let i = 0; i < 3; i++) {
       yield* Effect.scoped(Effect.gen(function*() {

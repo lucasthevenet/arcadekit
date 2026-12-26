@@ -6,11 +6,11 @@
  */
 import { Cause, Deferred, Effect, Exit, Layer, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Message, Node, Session } from "arcadekit"
+import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { Story, TestNetwork } from "arcadekit/testing"
+import { joinHost, many, openHost, shared } from "./hosting.ts"
 
 class Bumped extends Message.make("Bumped", { at: Schema.Int }) {}
 
@@ -22,15 +22,15 @@ const Note = Input.actions("Note", { Write: Input.choice({ text: Schema.String }
 class Race extends Node.Service<Race>()("Race", {
   make: Effect.fnUntraced(function*() {
     const ticks = yield* Node.state(0), taps = yield* Node.state(0), zoom = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Pad.Wave), ({ data }) => taps.update(n => n + data.by))
-    yield* Node.connect(Node.pressed(Pad.Go), Effect.fnUntraced(function*() {
+    yield* Node.connect(Player.anyone.pressed(Pad.Wave), ({ data }) => taps.update(n => n + data.by))
+    yield* Node.connect(Player.anyone.pressed(Pad.Go), Effect.fnUntraced(function*() {
       yield* taps.update(n => n + 1)
       yield* Node.announce(new Bumped({ at: yield* ticks.get }))
     }))
     yield* Node.process(Effect.gen(function*() {
       yield* ticks.update(n => n + 1)
-      for (const player of yield* Node.players) {
-        const { Zoom } = yield* Node.input(Pad, player)
+      for (const { id: player } of yield* Player.all) {
+        const { Zoom } = yield* Player.of(player).read(Pad)
         yield* zoom.update(n => n + Zoom)
       }
     }))
@@ -44,7 +44,7 @@ class Fined extends Message.authority("Fined", { by: Schema.Int }) {}
 class Court extends Node.Service<Court>()("Court", {
   make: Effect.fnUntraced(function*() {
     const fines = yield* Node.state(0), waves = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Pad.Wave), ({ data }) => waves.update(n => n + data.by))
+    yield* Node.connect(Player.anyone.pressed(Pad.Wave), ({ data }) => waves.update(n => n + data.by))
     yield* Node.connect(Node.told(Fined), ({ by }) => fines.update(n => n + by))
     return { counted: Effect.all({ fines: fines.get, waves: waves.get }) }
   })
@@ -53,20 +53,20 @@ const CourtGame = Node.simulation(Court, { input: [Pad], accepts: [Fined] })
 
 /** The match comes and goes with this node, and the lobby around it stays. */
 class Table extends Node.Service<Table>()("Table", {
-  make: Effect.fnUntraced(function*() {
-    return { match: yield* Session.add("Race", Session.online(RaceGame, { room: "harbor" })) }
+  make: Effect.fnUntraced(function*({ seat }: { readonly seat: number }) {
+    return { match: yield* Session.add("Race", RaceGame, { at: Session.room("harbor"), playing: Effect.succeed([Seat.Id.make(seat)]) }) }
   })
 }) {}
 class Lobby extends Node.Service<Lobby>()("Lobby", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.fnUntraced(function*({ seat = 0 }: { readonly seat?: number }) {
     const heard = yield* Node.state<readonly number[]>([]), note = yield* Node.state("")
     const tables = yield* Node.group("Tables", Table, ({ match }) =>
       Node.connect(match.heard(Bumped), ({ at }) => heard.update(all => [...all, at])))
-    yield* tables.spawn()
-    yield* Node.connect(Node.pressed(Note.Write), ({ data }) => note.set(data.text))
+    yield* tables.spawn({ seat })
+    yield* Node.connect(Seat.anyone.pressed(Note.Write), ({ data }) => note.set(data.text))
     return {
       heard: heard.get, note: note.get,
-      open: Effect.asVoid(tables.spawn()), close: tables.free()
+      open: Effect.asVoid(tables.spawn({ seat })), close: tables.free()
     }
   })
 }) {}
@@ -76,10 +76,10 @@ const RaceView = Browser.node(Race, Effect.fnUntraced(function*(h, race) {
 const TableView = Browser.node(Table, (h, { match }) => h.div(h.session(match, RaceView)))
 const LobbyView = Browser.node(Lobby, h => h.div(...h.nodes(TableView)))
 
-const plan = Session.online(RaceGame, { room: "harbor", seats: 2 })
-const hosting = SessionHost.host(plan, { match: "harbor", signature: "link/1" })
+const plan = many(RaceGame, { room: "harbor", seats: 2 })
+const hosting = openHost(plan)
 type Host = Effect.Success<typeof hosting>
-const seated = (seats: number) => Story.run(LobbyView, { actions: [Pad], seats })
+const seated = (seats: number, seat = 0) => Story.run(LobbyView, { input: [Pad, Note], seats, props: { seat } })
 const playing = seated(1)
 type Page = Effect.Success<typeof playing>
 
@@ -108,31 +108,27 @@ interface Room {
  */
 function room(options: {
   readonly answer?: Effect.Effect<void>
-  readonly member?: string | null
-  readonly seat?: number
 } = {}): Room {
   const counts = { asked: 0, left: 0 }
   const packets: string[] = []
   let served: Host | undefined
   let mine: Transport.Connection | undefined
-  const member = options.member === undefined ? "0" : options.member
   const layer = Layer.succeed(Session.Transport)(Session.Transport.of({
-    join: () =>
+    connect: () =>
       Effect.gen(function*() {
         counts.asked++
         yield* Effect.addFinalizer(() => Effect.sync(() => { counts.left++ }))
         if (options.answer) yield* options.answer
         const [here, there] = yield* Transport.pair()
         const host = yield* hosting
-        yield* host.serve(member, there)
+        yield* host.meet("0", there)
         served = host
         mine = there
         const send: typeof here.send = packet => {
           packets.push(packet)
           return here.send(packet)
         }
-        const { seat = 0 } = options
-        return { connection: { ...here, send }, member, seat, signature: "link/1" }
+        return { ...here, send }
       })
   }))
   return {
@@ -156,10 +152,13 @@ const until = (story: Page, holds: () => boolean) =>
   })
 
 /** Tick until the room has answered and the page holds a live link. */
-const connected = (story: Page, at: Room) =>
+const connected = (story: Page) =>
   Effect.gen(function*() {
-    yield* until(story, () => at.host() !== undefined)
-    yield* story.tick()
+    for (let i = 0; i < 400 && (yield* status(story)) !== "live"; i++) {
+      yield* story.tick()
+      yield* Effect.sleep("2 millis")
+    }
+    expect(yield* status(story)).toBe("live")
   })
 
 /** One confirmed tick of the match as the room sees it: the other member idles. */
@@ -174,7 +173,7 @@ describe("a page that holds a link", () => {
     const harbor = room()
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const story = yield* playing
-      yield* connected(story, harbor)
+      yield* connected(story)
       expect(yield* status(story)).toBe("live")
       expect(harbor.left()).toBe(0)
 
@@ -192,7 +191,7 @@ describe("a page that holds a link", () => {
     const harbor = room()
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const story = yield* playing
-      yield* connected(story, harbor)
+      yield* connected(story)
       yield* story.click(Lobby, Note.Write({ text: "a secret" }))
       yield* story.click(Race, Pad.Wave({ by: 3 }))
       yield* story.tick(2)
@@ -204,11 +203,11 @@ describe("a page that holds a link", () => {
   })
 
   it("takes a click in the match as one of the station that plays its member", () => {
-    const harbor = room({ seat: 1 })
+    const harbor = room()
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* seated(2)
-      yield* connected(story, harbor)
-      expect(yield* story.look(Table, ({ match }) => match.seats)).toEqual([{ seat: 1, player: "0" }])
+      const story = yield* seated(2, 1)
+      yield* connected(story)
+      expect(yield* story.look(Table, ({ match }) => match.mine)).toEqual([{ seat: 1, player: { id: "0", slot: 0 } }])
       yield* story.click(Race, Pad.Go)
       yield* story.tick(2)
       expect((yield* raced(story))?.taps).toBe(1)
@@ -229,7 +228,7 @@ describe("a page that holds a link", () => {
     return Effect.runPromise(Effect.gen(function*() {
       yield* Effect.scoped(Effect.gen(function*() {
         const story = yield* playing
-        yield* connected(story, harbor)
+        yield* connected(story)
         expect(harbor.left()).toBe(0)
       }))
       expect(harbor.left()).toBe(1)
@@ -240,7 +239,7 @@ describe("a page that holds a link", () => {
     const harbor = room()
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const story = yield* playing
-      yield* connected(story, harbor)
+      yield* connected(story)
       yield* story.press(0, Pad.Go)
       yield* story.tick()
       // The room confirms the press and says so, and the link breaks before the page ticks again.
@@ -271,7 +270,7 @@ describe("a page that holds a link", () => {
       yield* story.click(Lobby, lobby => lobby.open)
       yield* until(story, () => harbor.asked() === 2)
       yield* Deferred.succeed(gate, undefined)
-      yield* connected(story, harbor)
+      yield* connected(story)
       // The stale join never installed itself over the new one: one session, one link.
       expect(harbor.asked()).toBe(2)
       expect(harbor.left()).toBe(1)
@@ -286,7 +285,7 @@ describe("a page paced against its room", () => {
     const harbor = room()
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const story = yield* playing
-      yield* connected(story, harbor)
+      yield* connected(story)
       yield* story.hold(0, Pad.Go, true)
       for (let at = 0; at < 20; at++) {
         yield* story.tick()
@@ -317,7 +316,7 @@ describe("a page paced against its room", () => {
       const harbor = room()
       return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
         const story = yield* playing
-        yield* connected(story, harbor)
+        yield* connected(story)
         for (let at = 0; at < 200; at++) {
           yield* story.tick(mine)
           yield* beat(harbor, theirs)
@@ -334,7 +333,7 @@ describe("a page paced against its room", () => {
     const harbor = room()
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const story = yield* playing
-      yield* connected(story, harbor)
+      yield* connected(story)
       // Run the page far ahead of its host, so the pacer is skipping ticks, and tap once in the middle of it.
       yield* story.tick(8)
       yield* story.press(0, Pad.Go)
@@ -367,7 +366,7 @@ describe("a page paced against its room", () => {
     const harbor = room()
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const story = yield* playing
-      yield* connected(story, harbor)
+      yield* connected(story)
       const ran = Effect.map(raced(story), race => race!.ticks)
       let turned = 0
       /** Ticks of the page against ticks of its host. The wheel turns a notch in every third tick of the page. */
@@ -417,6 +416,9 @@ function notch(notches = 1): Input.Frame {
   return seat.sample()
 }
 
+/** Whether a link still speaks for this player. A host forgets one that it gave up. */
+const linked = (host: Host, player: string) => host.peers.some(peer => peer.player === player)
+
 /** How many of the frames the room confirmed for member "0" carry a press. */
 const pressed = (host: Host) =>
   host.session.line.confirmedInputs.filter(input =>
@@ -426,12 +428,10 @@ const pressed = (host: Host) =>
 
 describe("the authority and a member it stops hearing", () => {
   const open = Effect.gen(function*() {
-    const host = yield* SessionHost.host(plan, { match: "harbor", signature: "link/1" })
+    const host = yield* openHost(plan)
     const [link, remote] = yield* Transport.pair()
     yield* host.serve("0", remote)
-    const client = yield* SessionHost.join(RaceGame, link, {
-      match: "harbor", signature: "link/1", player: "0"
-    })
+    const client = yield* joinHost(RaceGame, link, { match: "harbor" })
     return { host, client, link }
   })
 
@@ -457,13 +457,17 @@ describe("the authority and a member it stops hearing", () => {
   it("holds a tick open for a frame that is only a little late", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const { client, host } = yield* open
-      // The host runs three ticks before the peer says anything, and still takes its frame for the oldest of them.
-      yield* host.advance({ "1": Input.neutral })
-      yield* host.advance({ "1": Input.neutral })
-      expect(host.session.confirmed.tick).toBe(0)
       yield* client.advance(Input.neutral)
       yield* host.advance({ "1": Input.neutral })
-      expect(host.session.confirmed.tick).toBeGreaterThan(0)
+      const before = host.session.confirmed.tick
+      expect(before).toBeGreaterThan(0)
+      // The host runs on while the peer says nothing, and still takes its frame for the oldest of these ticks.
+      const { predicted } = client.session.progress()
+      while (host.session.progress().predicted < predicted + 2) yield* host.advance({ "1": Input.neutral })
+      expect(host.session.confirmed.tick).toBe(predicted)
+      yield* client.advance(Input.neutral)
+      yield* host.advance({ "1": Input.neutral })
+      expect(host.session.confirmed.tick).toBeGreaterThan(predicted)
       expect(host.peers[0]!.heard).toBeGreaterThan(0)
     }))))
 
@@ -472,7 +476,7 @@ describe("the authority and a member it stops hearing", () => {
       const { host, link } = yield* open
       yield* link.send("{ not a packet")
       for (let at = 0; at < 20; at++) yield* host.advance({ "1": Input.neutral })
-      expect(host.peers[0]!.live).toBe(false)
+      expect(linked(host, "0")).toBe(false)
       expect(host.session.confirmed.tick).toBeGreaterThan(10)
     }))))
 
@@ -486,12 +490,10 @@ describe("the authority and a member it stops hearing", () => {
 
   it("goes on at full pace while one peer's link takes nothing, and gives that link up", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const host = yield* SessionHost.host(plan, {
-        match: "harbor", signature: "link/1", sendCapacity: 4
-      })
+      const host = yield* openHost(plan)
       let taken = 0, writing = false, closed = 0
       // It takes the start packet and then blocks inside its first commit.
-      yield* host.serve(null, {
+      yield* host.serve("slow", {
         receive: Effect.never,
         send: () => Effect.suspend(() => {
           if (taken++ === 0) return Effect.void
@@ -502,7 +504,7 @@ describe("the authority and a member it stops hearing", () => {
       })
       const [link, remote] = yield* Transport.pair()
       yield* host.serve("0", remote)
-      const client = yield* SessionHost.join(RaceGame, link, { match: "harbor", signature: "link/1", player: "0" })
+      const client = yield* joinHost(RaceGame, link, { match: "harbor" })
       const tick = Effect.gen(function*() {
         yield* client.tick(Input.neutral)
         yield* host.advance({ "1": Input.neutral })
@@ -512,8 +514,9 @@ describe("the authority and a member it stops hearing", () => {
       yield* Effect.timeout(Effect.andThen(tick, Effect.andThen(tick, tick)), 2_000)
       expect(writing).toBe(true)
       expect(host.peers[0]).toMatchObject({ live: true, queued: 2 })
-      yield* Effect.timeout(Effect.repeat(tick, { times: 4 }), 2_000)
-      expect(host.peers.map(peer => peer.live)).toEqual([false, true])
+      // As many commits wait for it as a host keeps, and then it is let go.
+      yield* Effect.timeout(Effect.repeat(tick, { times: 64 }), 10_000)
+      expect(host.peers.map(({ player }) => player)).toEqual(["0", "1"])
       // The last commit is still crossing the link when the host has moved on, and a loaded machine takes its time.
       while (client.session.confirmed.tick < host.session.confirmed.tick) {
         yield* Effect.sleep(1)
@@ -524,20 +527,18 @@ describe("the authority and a member it stops hearing", () => {
 
   it("gives up a peer that floods it, and counts afresh every tick", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const host = yield* SessionHost.host(plan, {
-        match: "harbor", signature: "link/1", inputBudget: 3
-      })
+      const host = yield* openHost(plan)
       const [link, remote] = yield* Transport.pair()
       yield* host.serve("0", remote)
       const packet = host.wire.input("harbor", 1, { "0": Input.neutral })
       const send = (count: number) =>
         Effect.andThen(Effect.repeat(link.send(packet), { times: count - 1 }), Effect.sleep(5))
-      yield* send(3)
+      yield* send(32)
       yield* host.advance({ "1": Input.neutral })
-      yield* send(3)
-      expect(host.peers[0]).toMatchObject({ live: true, received: 6 })
+      yield* send(32)
+      expect(host.peers[0]).toMatchObject({ live: true, received: 64 })
       yield* send(1)
-      expect(host.peers[0]!.live).toBe(false)
+      expect(linked(host, "0")).toBe(false)
       yield* host.advance({ "1": Input.neutral })
       expect(host.session.confirmed.tick).toBe(2)
     }))))
@@ -567,6 +568,8 @@ describe("the authority and a member it stops hearing", () => {
       const send = (tick: number, frame: Input.Frame) => link.send(host.wire.input("harbor", tick, { "0": frame }))
       const heard = (count: number) =>
         Effect.gen(function*() { while (host.peers[0]!.received < count) yield* Effect.yieldNow })
+      yield* send(1, Input.neutral)
+      yield* heard(1)
       yield* run(20)
       expect(host.session.confirmed.tick).toBeGreaterThan(10)
       // Two taps and a choice, each late, and each delivered twice by the network.
@@ -574,7 +577,7 @@ describe("the authority and a member it stops hearing", () => {
         yield* send(3, tap)
         yield* send(4, Input.raise(tap, Pad.Wave({ by: 10 })))
       }
-      yield* heard(4)
+      yield* heard(5)
       yield* run(1)
       expect(taps(host)).toBe(1)
       yield* run(1)
@@ -582,7 +585,7 @@ describe("the authority and a member it stops hearing", () => {
       // The newest late frame says the button is down, so the host takes it as down.
       expect(held()).toBe(true)
       yield* send(3, tap)
-      yield* heard(5)
+      yield* heard(6)
       yield* run(20)
       expect(taps(host)).toBe(12)
       // The client has followed the match by itself since, and its newer frames let go of the button.
@@ -664,9 +667,7 @@ describe("the authority and a member it stops hearing", () => {
 
   it("counts late turns of the axes the game lists and of no other, so that a commit keeps its size", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const host = yield* SessionHost.host(plan, {
-        match: "harbor", signature: "link/1", maxPlayers: 2
-      })
+      const host = yield* openHost(plan, { maxPlayers: 2 })
       const [link, remote] = yield* Transport.pair()
       yield* host.serve("0", remote)
       const run = (times: number) => Effect.repeat(host.advance({ "1": Input.neutral }), { times: times - 1 })
@@ -687,20 +688,20 @@ describe("the authority and a member it stops hearing", () => {
 
   it("takes no message from a peer, and lets go of one that tries to send some", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const judged = Session.online(CourtGame, { room: "court", seats: 2 })
-      const host = yield* SessionHost.host(judged, { match: "court", signature: "link/1" })
+      const judged = many(CourtGame, { room: "court", seats: 3 })
+      const host = yield* openHost(judged)
       const told = [{ tag: "Fined", body: { _tag: "Fined", by: 5 } }]
       const honest: object = JSON.parse(host.wire.input("court", 1, { "0": Input.raise(Input.neutral, Pad.Wave({ by: 1 })) }))
       // A peer may write anything. Neither its frame nor its packet has a place for what the authority says.
-      const packets = [honest, { ...honest, told }, { ...honest, frames: { "1": { ...Input.neutral, told } } }]
+      const packets = [honest, { ...honest, told }, { ...honest, frames: { "2": { ...Input.neutral, told } } }]
       for (const [i, packet] of packets.entries()) {
         const [link, remote] = yield* Transport.pair()
-        yield* host.serve(i === 0 ? "0" : "1", remote)
+        yield* host.serve(`${i}`, remote)
         yield* link.send(JSON.stringify(packet))
       }
-      while (host.peers.some(peer => peer.received < 1)) yield* Effect.yieldNow
+      while (host.peers.length > 1 || host.peers[0]!.received < 1) yield* Effect.yieldNow
       yield* Effect.repeat(host.advance(), { times: 9 })
-      expect(host.peers.map(({ live }) => live)).toEqual([true, false, false])
+      expect(host.peers.map(({ player }) => player)).toEqual(["0"])
       expect(host.session.read(court => court.counted)).toEqual({ fines: 0, waves: 1 })
       host.session.submit(new Fined({ by: 5 }))
       yield* Effect.repeat(host.advance({ "1": Input.neutral }), { times: 9 })
@@ -709,8 +710,8 @@ describe("the authority and a member it stops hearing", () => {
 
   it("keeps what a member does beside what is said and pressed for it on the host", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const judged = Session.online(CourtGame, { room: "court", seats: 2 })
-      const host = yield* SessionHost.host(judged, { match: "court", signature: "link/1" })
+      const judged = many(CourtGame, { room: "court", seats: 2 })
+      const host = yield* openHost(judged)
       const [link, remote] = yield* Transport.pair()
       yield* host.serve("1", remote)
       const heard = (count: number) =>
@@ -747,8 +748,9 @@ describe("the authority and a member it stops hearing", () => {
 
   it("takes nothing for a tick before the link was served, and no more late frames than a window holds", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const host = yield* SessionHost.host(plan, {
-        match: "harbor", signature: "link/1", maxPrediction: 4, inputBudget: 100
+      const host = yield* openHost(plan, { maxPrediction: 4 })
+      const heard = (count: number) => Effect.gen(function*() {
+        while (host.peers.find(({ player }) => player === "0")!.received < count) yield* Effect.yieldNow
       })
       const run = (times: number) => Effect.repeat(host.advance({ "1": Input.neutral }), { times: times - 1 })
       yield* run(10)
@@ -757,11 +759,11 @@ describe("the authority and a member it stops hearing", () => {
       const tap: Input.Frame = { actions: { "Link.Go": { held: false, pressed: true } }, groups: [] }
       const send = (tick: number) => link.send(host.wire.input("harbor", tick, { "0": tap }))
       yield* send(5)
-      while (host.peers[0]!.received < 1) yield* Effect.yieldNow
+      yield* heard(1)
       yield* run(20)
       expect(taps(host)).toBe(0)
       for (let tick = 11; tick < 21; tick++) yield* send(tick)
-      while (host.peers[0]!.received < 11) yield* Effect.yieldNow
+      yield* heard(11)
       yield* run(20)
       expect(taps(host)).toBe(4)
     }))))
@@ -769,7 +771,7 @@ describe("the authority and a member it stops hearing", () => {
   describe("keeps the match going for the others when one member", () => {
     /** A match of two that a server hosts, with a member that plays by the rules and one that sends what it likes. */
     const hosted = Effect.gen(function*() {
-      const host = yield* SessionHost.host(plan, { match: "harbor", signature: "link/1", maxPlayers: 2 })
+      const host = yield* openHost(plan, { maxPlayers: 2 })
       const attach = Effect.gen(function*() {
         const [link, remote] = yield* Transport.pair()
         yield* host.serve("0", remote)
@@ -778,14 +780,14 @@ describe("the authority and a member it stops hearing", () => {
       const link = yield* attach
       const [near, far] = yield* Transport.pair()
       yield* host.serve("1", far)
-      const other = yield* SessionHost.join(RaceGame, near, { match: "harbor", signature: "link/1", player: "1" })
+      const other = yield* joinHost(RaceGame, near, { match: "harbor" })
       const run = (times: number) =>
         Effect.repeat(Effect.andThen(host.advance(), other.advance(Input.neutral)), { times: times - 1 })
       /** The host reads beside its clock, so wait until it has taken every packet, or has given the link up. */
-      const heard = (at: number, count: number) =>
+      const heard = (count: number) =>
         Effect.gen(function*() {
-          const peers = () => host.peers.filter(({ player }) => player === "0")
-          while (peers()[at]!.live && peers()[at]!.received < count) yield* Effect.yieldNow
+          const peer = () => host.peers.find(({ player }) => player === "0")
+          while ((peer()?.received ?? count) < count) yield* Effect.yieldNow
         })
       /** The other member still plays, and still sees the same match as the host. */
       const goesOn = Effect.gen(function*() {
@@ -829,12 +831,12 @@ describe("the authority and a member it stops hearing", () => {
         }
         // One for a tick that is confirmed, which would join the next one, and one for the next one itself.
         yield* link.send(packet(3))
-        yield* heard(0, 1)
-        expect(host.peers[0]!.live).toBe(false)
+        yield* heard(1)
+        expect(linked(host, "0")).toBe(false)
         const again = yield* attach
         yield* again.send(packet(host.session.state.tick + 1))
-        yield* heard(1, 1)
-        expect(host.peers[2]!.live).toBe(false)
+        yield* heard(1)
+        expect(linked(host, "0")).toBe(false)
         yield* goesOn
       }))))
 
@@ -847,7 +849,7 @@ describe("the authority and a member it stops hearing", () => {
         for (let tick = 1; tick <= 10; tick++) {
           yield* link.send(host.wire.input("harbor", tick, { "0": presses(String(tick)) }))
         }
-        yield* heard(0, 11)
+        yield* heard(11)
         yield* goesOn
         // Every press happened in one tick, and none of them is left in the ticks after it.
         const names = named(host)
@@ -855,30 +857,40 @@ describe("the authority and a member it stops hearing", () => {
         expect(names.at(-1)).toBe(0)
       }))))
 
-    it("sends a late frame over each of many links", () =>
+    it("sends a late frame over each of many links, one after the other", () =>
       Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-        const { attach, goesOn, heard, host, link, run } = yield* hosted
-        const links = [link]
-        while (links.length < 8) links.push(yield* attach)
+        const { goesOn, host, run } = yield* hosted
         yield* run(20)
-        for (const [at, one] of links.entries()) {
-          yield* one.send(host.wire.input("harbor", 3, { "0": presses(String(at)) }))
-          yield* heard(at, 1)
+        const shut = yield* Deferred.make<void>()
+        for (const ticks of [10, 7, 4, 2]) {
+          // A newer link takes the place of the one before it, of which some late frames are still to happen.
+          const [link, remote] = yield* Transport.pair()
+          yield* host.serve("0", { ...remote, close: Effect.andThen(Deferred.await(shut), remote.close) })
+          const from = host.session.confirmed.tick
+          yield* run(ticks)
+          const late = host.session.confirmed.tick - from
+          expect(late).toBeGreaterThan(1)
+          for (let tick = 1; tick <= late; tick++) {
+            yield* link.send(host.wire.input("harbor", from + tick, { "0": presses(`${ticks}-${tick}`) }))
+          }
+          while (host.peers.at(-1)!.received < late) yield* Effect.yieldNow
         }
+        expect(host.peers.filter(({ player }) => player === "0").length).toBeGreaterThan(3)
         yield* goesOn
+        yield* Deferred.succeed(shut, undefined)
         const names = named(host)
         expect(Math.max(...names)).toBeLessThanOrEqual(120)
       }))))
   })
 
   it("refuses to hold a tick open for longer than a prediction may run", () => {
-    const long = Session.run(plan, { role: "authority", maxPrediction: 4, confirmationDelay: 5 })
+    const long = shared(plan, { role: "authority", maxPrediction: 4, confirmationDelay: 5 })
     expect(() => Effect.runSync(long)).toThrow(/grace/)
   })
 
   it("gives a member with no connection a neutral frame and not a repeat of its last one", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const host = yield* SessionHost.host(plan, { match: "harbor", signature: "link/1" })
+      const host = yield* openHost(plan)
       // Nobody ever plays member "0". A prediction would repeat whatever it last held; neutral holds nothing.
       for (let at = 0; at < 6; at++) yield* host.advance({ "1": Input.neutral })
       expect(host.session.confirmed.tick).toBe(6)
@@ -945,12 +957,10 @@ describe("the authority and a member it stops hearing", () => {
       const network = yield* TestNetwork.pair({
         seed, capacity: 1_024, latency: 3, jitter: 2, upstream: { latency: 3, jitter: 3, duplicate: 0.2, reorder: true }
       })
-      const host = yield* SessionHost.host(plan, { match: "harbor", signature: "link/1" })
+      const host = yield* openHost(plan)
       yield* host.serve("0", network.server)
       network.advance(10)
-      const client = yield* SessionHost.join(RaceGame, network.client, {
-        match: "harbor", signature: "link/1", player: "0"
-      })
+      const client = yield* joinHost(RaceGame, network.client, { match: "harbor" })
       const seat = Input.sampler({ actions: [Pad] })
       let turned = 0
       /** Ticks of the client against ticks of the host. The wheel turns several notches on end, and some of them back. */
@@ -988,12 +998,10 @@ describe("the authority and a member it stops hearing", () => {
   it("refuses a peer whose clock runs at another rate", () =>
     Effect.runPromise(Effect.gen(function*() {
       const outcome = yield* Effect.exit(Effect.scoped(Effect.gen(function*() {
-        const host = yield* SessionHost.host(plan, {
-          match: "harbor", signature: "link/1", dt: 1 / 60
-        })
+        const host = yield* openHost(plan, { dt: 1 / 60 })
         const [link, remote] = yield* Transport.pair()
         yield* host.serve("0", remote)
-        yield* SessionHost.join(RaceGame, link, { match: "harbor", signature: "link/1", player: "0", dt: 1 / 30 })
+        yield* joinHost(RaceGame, link, { match: "harbor", dt: 1 / 30 })
       })))
       expect(outcome._tag).toBe("Failure")
       expect(String(Cause.squash(Exit.isFailure(outcome) ? outcome.cause : Cause.empty))).toMatch(/seconds a tick/)
