@@ -13,6 +13,7 @@ import { inputOf, isWheel } from "../internal/input.js"
 import { jsonOf } from "../internal/json.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
 import { type Args, type Closed, compiledOf, type Game, type InScope, type ServicesOf, type Shape } from "../internal/kernel/game.js"
+import { filled } from "../internal/kernel/players.js"
 import { program } from "../internal/kernel/program.js"
 import type { Fact, Input, Note, State } from "../internal/kernel/records.js"
 import { type Options as StationOptions, stations } from "../internal/kernel/station.js"
@@ -96,6 +97,11 @@ export interface Settings {
   readonly seed?: number
   /** Members of the first tick, who get their slots in this order. By default two players, or one in a game for one. */
   readonly roster?: readonly Player.Id[]
+  /**
+   * Keep at least this many players in the match. Nobody is at the controls of those that `roster` does not name, so a bot
+   * can play. They are called by the next numbers, such as `"2"` after two players.
+   */
+  readonly fill?: number
 }
 
 /**
@@ -133,12 +139,12 @@ export function simulate<S extends Shape, R>(
 }
 
 function telling(
-  of: Game<Shape, unknown>, services: Context.Context<never>, { seed, props, roster }: Settings & { readonly props?: unknown }
+  of: Game<Shape, unknown>, services: Context.Context<never>, { seed, props, roster, fill = 0 }: Settings & { readonly props?: unknown }
 ): Story {
   const { accepts, players: places } = compiledOf(of), game = program(of, { services, props })
   let members = roster ?? [PlayerId.make("0"), PlayerId.make("1")].slice(0, places)
   const away = new Set<string>()
-  const players = () => members.map(id => ({ id, here: !away.has(id) }))
+  const players = () => filled(members.map(id => ({ id, here: !away.has(id) })), fill)
   let state = game.start(players(), seed)
   const actions = new Map<string, Map<string, number | Press>>()
   const pressed = new Map<string, Pressable[]>()

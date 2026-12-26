@@ -184,6 +184,8 @@ export function held<E, R>(
   const over = Deferred.makeUnsafe<void>()
   let steer: Mapping | undefined
   let frozen = plan.frozen
+  /** How many stations of this machine play in a match of its own. */
+  let seated = plan.seats
   let before: Shown["before"]
   let latest: Pick<Shown, "now" | "confirmed"> | undefined
 
@@ -249,7 +251,7 @@ export function held<E, R>(
     // A checkpoint may belong to another game. That leaves the match closed and says why, and the page goes on.
     try {
       running = open<E, R>(opened, services, options)
-      link = { room: null, status: "live", member: stations[0]!.player }
+      link = { room: null, status: "live", member: seated > 0 ? stations[0]!.player : null }
     } catch (cause) {
       link = { room: null, status: "rejected", member: null, reason: cause instanceof Error ? cause.message : String(cause) }
     }
@@ -312,7 +314,7 @@ export function held<E, R>(
   }
 
   const seatsNow = (): readonly Seat<PlayerId>[] => {
-    if (plan.mode === "local") return stations
+    if (plan.mode === "local") return stations.slice(0, seated)
     const member = peer ? peer.player : client?.player
     return member === null || member === undefined ? [] : [{ seat: talks, player: member as PlayerId }]
   }
@@ -336,7 +338,11 @@ export function held<E, R>(
       steer = ask(live.input)
       frozen = ask(live.frozen) ?? plan.frozen
       const seats = ask(live.seats)
-      if (seats !== undefined && plan.mode === "local") running?.seat(seats)
+      if (seats !== undefined && seats !== seated && plan.mode === "local" && running) {
+        running.seat(seats)
+        if ((seats > 0) !== (seated > 0)) link = { ...link, member: seats > 0 ? stations[0]!.player : null }
+        seated = seats
+      }
       if (plan.mode === "local") running?.freeze(frozen)
       else (client ?? peer)?.freeze(frozen)
     },

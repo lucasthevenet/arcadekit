@@ -125,3 +125,33 @@ class Arena extends Node.Service<Arena>()("Arena", {
   })
 }) {}
 Session.local(Node.simulation(Arena, { input: [Pad] }))
+
+// A bot has the controls of the owner of its branch, and is held to them.
+class Bot extends Node.Service<Bot>()("Bot", {
+  make: Effect.gen(function*() {
+    yield* Input.drive(Pad, Effect.gen(function*() {
+      if (yield* Player.here) return undefined
+      const { Move } = yield* Input.read(Pad)
+      return { Move: -Move, Fire: true, Pick: { slot: 1 } }
+    }))
+    yield* Input.drive(Pad, Effect.succeed({}))
+    // @ts-expect-error a button is down or up
+    yield* Input.drive(Pad, Effect.succeed({ Fire: 1 }))
+    // @ts-expect-error the choice has other data
+    yield* Input.drive(Pad, Effect.succeed({ Pick: { size: 1 } }))
+    // @ts-expect-error there is no such action
+    yield* Input.drive(Pad, Effect.succeed({ Mvoe: 1 }))
+    // @ts-expect-error a bot decides now, because a tick cannot wait or fail
+    yield* Input.drive(Pad, Effect.fail("no idea"))
+  })
+}) {}
+class Bots extends Node.Service<Bots>()("Bots", { make: Effect.asVoid(Player.each("Bots", Bot)) }) {}
+Session.local(Node.simulation(Bots, { input: [Pad] }), { fill: 4 })
+// @ts-expect-error the game does not list what the bot drives
+Session.local(Node.simulation(Bots), { fill: 4 })
+// @ts-expect-error a bot alone plays for nobody
+Session.local(Node.simulation(Bot, { input: [Pad] }))
+class Demo extends Node.Service<Demo>()("Demo", { make: Input.drive(Pad, Effect.succeed({ Fire: true })) }) {}
+Session.local(Node.simulation(Demo, { input: [Pad], players: 1 }))
+// @ts-expect-error a room keeps its places with `seats`
+Session.online(Node.simulation(Bots, { input: [Pad] }), { room: "bay", fill: 4 })

@@ -1,7 +1,7 @@
 import type * as Effect from "effect/Effect"
-import { captured, own, ownPress, pressing, valuesOf } from "../internal/node/controls.js"
+import { captured, driving, own, ownPress, pressing, valuesOf } from "../internal/node/controls.js"
 import type { Heard } from "../internal/node/cell.js"
-import type { Current, InMatch, InTick, Later, Listens, Making, OnPage, Owned } from "../Node.js"
+import type { Current, Deferred, InMatch, InTick, Later, Listens, Making, OnPage, Owned } from "../Node.js"
 import {
   type Action, type Axis, type Button, type ButtonSource, type Choice, type DataOf, type Group, press as pressSource, type Pressable,
   type Value, type Values
@@ -139,6 +139,64 @@ export function pressed(from: Action | Frame, action?: Action<string, Button>): 
  * @since 1.0.0-alpha.3
  */
 export const capture: Controls<Owned, void>["capture"] = what => captured(what, own) as never
+
+/** What a bot does with a group in one tick. What it leaves out is let go. */
+export type Driven<G> = {
+  readonly [K in keyof G]?: G[K] extends Action<string, infer C>
+    ? C extends Axis ? number : C extends Button ? boolean : C extends Choice<unknown, infer In> ? In : never
+    : never
+}
+
+/**
+ * Let the game work the controls of the player whose branch this node is in, for as long as the node lives. That is a bot.
+ * The nodes that read those controls cannot tell the difference.
+ *
+ * `think` runs at the start of each tick, on what the last tick left. What it gives takes the place of the whole group,
+ * and what it leaves out is let go. A button that was up and is down is a press. A choice is made in every tick that names
+ * it. When `think` gives `undefined`, the devices of the player count.
+ *
+ * Every machine runs the bot, so nothing is sent for it, and a replay plays it again. In `think`, `Input.read` gives what
+ * the player does, for a bot that only helps. When two bots drive one action, the one that joined last has it.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Node, Player } from "arcadekit"
+ *
+ * const Pad = Input.actions("Pad", { Steer: Input.axis([Input.keys("KeyA", "KeyD")]) })
+ *
+ * class Car extends Node.Contract<Car, { readonly x: Effect.Effect<number> }>()("Car") {}
+ *
+ * // It plays while nobody is at the controls.
+ * class Bot extends Node.Service<Bot>()("Bot", {
+ *   make: Input.drive(Pad, Effect.gen(function*() {
+ *     if (yield* Player.here) return undefined
+ *     const x = yield* (yield* Car).x
+ *     return { Steer: -Math.sign(x) }
+ *   }))
+ * }) {}
+ *
+ * const CarScene = Node.implement(Car, {
+ *   make: Effect.gen(function*() {
+ *     const { slot } = yield* Player.Me
+ *     const x = yield* Node.state(slot * 20)
+ *     yield* Bot.add("Bot")
+ *     yield* Node.process(Effect.flatMap(Input.read(Pad), ({ Steer }) => x.update(x => x + Steer)))
+ *     return { x: x.get }
+ *   })
+ * })
+ *
+ * class Race extends Node.Service<Race>()("Race", { make: Player.each("Cars", CarScene) }) {}
+ *
+ * export const Game = Node.simulation(Race, { input: [Pad] })
+ * ```
+ *
+ * @category Players
+ * @since 1.0.0-alpha.3
+ */
+export const drive = <const G extends Group, R>(
+  group: G, think: Effect.Effect<Driven<G> | undefined, never, R>
+): Effect.Effect<void, never, Current | Making | Owned | Later<InMatch> | Deferred<ListensTo<G> | R>> => driving(group, think as never) as never
 
 /**
  * Press a button or make a choice for the seat whose branch this node is in, as its key does. A view gives it to `on`. The

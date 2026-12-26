@@ -27,6 +27,7 @@ import type { Pressable } from "../../input/actions.js"
 import type { Frame } from "../../input/frame.js"
 import type { State, SystemClock } from "../kernel/records.js"
 import type { Hands } from "../page/hands.js"
+import { type Drive, driven } from "./bots.js"
 import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
 
 export type Run<A = void> = Effect.Effect<A, never, any>
@@ -221,6 +222,8 @@ export class Live {
   readonly processes: Run[] = []
   readonly timers: Clocked[] = []
   readonly captures: Capture[] = []
+  /** What it does with the controls of a player. */
+  readonly drives: Drive[] = []
   /** How many signals it declared. */
   signals = 0
   /** What a page draws for this node, in the order it was declared, behind the nodes below it. */
@@ -426,17 +429,25 @@ export interface Start extends Born {
   readonly page?: Page | undefined
 }
 
+/** What players did in one tick. */
+export interface Done {
+  /** Each press and each choice, by member and then in the order they were made. */
+  readonly events: readonly { readonly player: string; readonly action: string; readonly data?: unknown }[]
+  /** Where an action of a member stands, as a number. */
+  readonly level: (player: string, action: string) => number
+}
+
 /** What enters one tick of a tree. */
 export interface Beat {
   readonly tick: number
   /** Everybody in the match, in slot order. */
   readonly players: readonly Placed[]
   readonly frames: Readonly<Record<string, Frame>>
-  /** Each press and each choice, by member and then in the order they were made. */
-  readonly events: readonly { readonly player: string; readonly action: string; readonly data?: unknown }[]
-  /** Where an action of a member stands, as a number. */
-  readonly level: (player: string, action: string) => number
+  /** Reads what players did out of their frames. */
+  readonly read: (frames: Readonly<Record<string, Frame>>) => Done
   readonly announce: (message: { readonly _tag: string }) => void
+  /** Told what the players and the bots do, before anything hears of it. */
+  readonly done?: ((done: Done) => void) | undefined
   /** Measures the tick for a tool. */
   readonly timer?: SystemClock | undefined
 }
@@ -508,7 +519,7 @@ export class Tree {
   readonly servers = new Map<string, Server>()
   /** What a player does and what enters from outside, by name. */
   readonly channels = new Map<string, Channel>()
-  beat: Beat | undefined
+  beat: (Beat & Done) | undefined
   /** The commit this tree is at. Nothing, while it is ahead of one. */
   at: View<unknown> | undefined
   reading = false
@@ -527,6 +538,7 @@ export class Tree {
   private order: readonly Live[] | undefined
   private held: readonly (Capture & { readonly node: Live })[] | undefined
   private tended: readonly Live[] | undefined
+  private driving: readonly (Drive & { readonly node: Live })[] | undefined
   private doomed: Live[] = []
   /** A second tree of the same game, for whoever looks at a commit this tree is no longer at. */
   private other: Tree | undefined
@@ -719,7 +731,7 @@ export class Tree {
   /** Every node, each before those below it and in the order they were added. */
   nodes(): readonly Live[] {
     if (this.order) return this.order
-    this.held = this.tended = undefined
+    this.held = this.tended = this.driving = undefined
     const order: Live[] = []
     const visit = (at: Live) => {
       if (at.freed) return
@@ -740,6 +752,35 @@ export class Tree {
   private tenders(): readonly Live[] {
     if (this.order && this.tended) return this.tended
     return this.tended = this.nodes().filter(node => node.tend !== undefined)
+  }
+
+  /** The bots, in the order in which they joined. */
+  private bots() {
+    if (this.order && this.driving) return this.driving
+    return this.driving = this.nodes().filter(node => node.drives.length > 0).toSorted((a, b) => a.id - b.id)
+      .flatMap(node => node.drives.map(one => ({ ...one, node })))
+  }
+
+  /**
+   * Let the bots do what they do in this tick. They see the match as the last tick left it, with who is here now, and
+   * `Input.read` tells them what the devices of a player say. So all of them can be asked before anything happens.
+   */
+  private think(sent: Readonly<Record<string, Frame>>): Run<Readonly<Record<string, Frame>>> {
+    return Effect.gen({ self: this }, function*() {
+      const said = []
+      for (const { node, down, think, player = this.players[0]?.id } of this.bots()) {
+        // The branch of somebody who has left ends in this tick.
+        if (player === undefined || !this.players.some(({ id }) => id === player)) continue
+        const was = node.cells[down.at] as readonly string[]
+        said.push({ node, down, player, was, doing: (yield* within(node, () => think)) ?? undefined })
+      }
+      const { frames, down } = driven(sent, said)
+      for (const [i, { node, down: cell, was }] of said.entries()) {
+        const now = down[i]!
+        if (!node.freed && (now.length !== was.length || now.some((action, at) => action !== was[at]))) yield* cell.set(now)
+      }
+      return frames
+    })
   }
 
   /** Whether somebody in or below a node waits for this player to press a button. */
@@ -765,12 +806,11 @@ export class Tree {
   // -------------------------------------------------------------------------------------------------------------------
 
   /**
-   * Players leave, their branches end, new players get theirs, and players join. Then messages and presses arrive, then
-   * timers, then every node, then the servers. What joins or starts during a tick has its first turn in the next one,
-   * whatever it was that added it.
+   * Bots work their controls. Players leave, their branches end, new players get theirs, and players join. Then messages
+   * and presses arrive, then timers, then every node, then the servers. What joins or starts during a tick has its first
+   * turn in the next one, whatever it was that added it.
    */
   run(beat: Beat, mail: Run) {
-    this.beat = beat
     this.tick = beat.tick
     this.echoes = []
     const { players, timer } = beat, before = this.players
@@ -779,9 +819,9 @@ export class Tree {
       from === all ? [] : all.filter(({ id }) => !from.some(other => other.id === id)).map(({ id, slot }) => Object.freeze({ id, slot }))
     const gone = missing(before, players), came = missing(players, before)
     // The frame of somebody who is not in the match says nothing, so it must not leave a held button in the commit either.
-    const frames = Object.fromEntries(players.flatMap(({ id }) => beat.frames[id] ? [[id, beat.frames[id]]] : []))
-    const routing = this.routing = route(this, frames, this.spent, this.globals)
-    this.spent = routing.spent
+    const sent = Object.fromEntries(players.flatMap(({ id }) => beat.frames[id] ? [[id, beat.frames[id]]] : []))
+    let done = beat.read(sent), routing = this.routing = route(this, sent, this.spent, this.globals)
+    this.beat = { ...beat, ...done }
     const there = this.nodes(), tenders = this.tenders(), running: (() => Run)[] = []
     for (const node of there) for (const timer of node.timers) {
       const now = node.cells[timer.cell] as Countdown
@@ -789,17 +829,25 @@ export class Tree {
     }
     try {
       this.now(Effect.gen({ self: this }, function*() {
+        if (this.bots().length > 0) {
+          const frames = yield* this.think(sent)
+          done = beat.read(frames)
+          routing = this.routing = route(this, frames, this.spent, this.globals)
+          this.beat = { ...beat, ...done }
+        }
+        this.spent = routing.spent
+        beat.done?.(done)
         // Whoever hears that somebody left can still ask what they had.
         for (const player of gone) yield* this.channel("left").tell(player)
         for (const group of tenders) if (!group.freed) yield* group.tend!(players)
         for (const player of came) yield* this.channel("joined").tell(player)
         yield* mail
-        for (const [at, { player, action, data }] of beat.events.entries()) {
+        for (const [at, { player, action, data }] of done.events.entries()) {
           const may = (node: Live) => routing.hears(node, player, action)
           yield* this.channel(`${action}/${player}`).tell(data, may)
           // Players at one machine may share a key. Whoever hears anybody on a page hears that press once.
           const shared = this.page && data === undefined
-            ? beat.events.slice(0, at).filter(it => it.action === action).map(it => it.player) : []
+            ? done.events.slice(0, at).filter(it => it.action === action).map(it => it.player) : []
           yield* this.channel(`${action}/`).tell({ player, data }, node =>
             may(node) && !shared.some(other => routing.hears(node, other, action)))
         }

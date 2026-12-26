@@ -194,10 +194,12 @@ export function page<E = never, R = never>(
     try {
       tree.run({
         tick: tick + 1, players: seated, frames: raw, timer: timer?.(),
-        level: (player, action) => level(raw[player]?.actions[action]),
-        events: players.flatMap(player => Object.entries(raw[player]!.actions).flatMap(([action, entry]) =>
-          isChosen(entry) ? entry.map(data => ({ player, action, data }))
-            : isPress(entry) && entry.pressed ? [{ player, action }] : [])),
+        read: frames => ({
+          level: (player, action) => level(frames[player]?.actions[action]),
+          events: players.flatMap(player => Object.entries(frames[player]!.actions).flatMap(([action, entry]) =>
+            isChosen(entry) ? entry.map(data => ({ player, action, data }))
+              : isPress(entry) && entry.pressed ? [{ player, action }] : []))
+        }),
         announce(message) {
           throw new TypeError(`A page announces nothing, and ${message._tag} is for a game. Emit a signal`)
         }

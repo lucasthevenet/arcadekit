@@ -160,3 +160,7 @@ Session.local(Node.simulation(Presses, { input: [Pad], players: 1 }))
 class Couch extends Node.Service<Couch>()("Couch", { make: Seat.each("Menus", Menu) }) {}
 // @ts-expect-error a game has no seats
 Session.local(Node.simulation(Couch, { input: [Keys] }))
+class Demo extends Node.Service<Demo>()("Demo", { make: Input.drive(Pad, Effect.succeed({ Boost: true })) }) {}
+class Stage extends Node.Service<Stage>()("Stage", { make: Effect.asVoid(Seat.each("Demos", Demo)) }) {}
+// @ts-expect-error a bot plays in a match, and a page is none
+runs(Browser.run(Browser.node(Stage, h => h.p("demo")), element, { input: [Pad] }))

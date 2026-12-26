@@ -34,6 +34,17 @@ export const members = (players: readonly Member[]): readonly Member[] =>
 /** Somebody at the controls for each of these ids. */
 export const present = (ids: readonly string[]): readonly Member[] => freeze(ids.map(id => ({ id, here: true })))
 
+/** Add players until there are this many. Nobody is at their controls. Each is called by the lowest number from there on that is free. */
+export function filled(there: readonly Member[], fill: number): readonly Member[] {
+  if (there.length >= fill) return there
+  const all = [...there]
+  for (let n = there.length; all.length < fill; n++) {
+    const id = String(n)
+    if (!there.some(player => player.id === id)) all.push({ id, here: false })
+  }
+  return freeze(all)
+}
+
 /** Whether two ticks are told the same. */
 export const alike = (a: readonly Member[], b: readonly Member[]) =>
   a.length === b.length && a.every(({ id, here }, i) => id === b[i]!.id && here === b[i]!.here)

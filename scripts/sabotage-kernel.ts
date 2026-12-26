@@ -35,6 +35,7 @@ const strongest = "are those of one player, or the strongest of everybody"
 const renewed = "leaves a branch that ended away until it is renewed"
 const once = "gives nobody a second branch, and none to a stranger"
 const forged = "refuses a checkpoint in which a branch belongs to somebody who is not in the match"
+const bots = "internal/node/bots.ts"
 const shared = "are one press for a panel that waits for it, and stay with the panel until the button is let go"
 
 const rules: readonly Sabotage[] = [
@@ -177,18 +178,20 @@ const rules: readonly Sabotage[] = [
 
   // Members and what they do
   { rule: "the frame of somebody who is not in the match leaves a trace", breaks: member, file: tree,
-    edits: [["route(this, frames, this.spent, this.globals)",
-      "route(this, { ...frames, ...beat.frames }, this.spent, this.globals)"]] },
+    edits: [["route(this, sent, this.spent, this.globals)",
+      "route(this, { ...sent, ...beat.frames }, this.spent, this.globals)"]] },
   { rule: "somebody who is not in the match presses buttons", breaks: member, file: program,
-    edits: [["      for (const { id: player } of players) {\n        for (const [action",
-      "      for (const player of Object.keys(frames)) {\n        for (const [action"]] },
+    edits: [["        for (const { id: player } of players) {\n          for (const [action",
+      "        for (const player of Object.keys(frames)) {\n          for (const [action"]],
+    also: { file: tree, edits: [["const sent = Object.fromEntries(players.flatMap(({ id }) => beat.frames[id] ? [[id, beat.frames[id]]] : []))",
+      "const sent = beat.frames"]] } },
   { rule: "a player who left goes without a word", breaks: each, file: tree,
     edits: [["const gone = missing(before, players)", "const gone = missing(before, before)"]] },
   { rule: "whoever comes later joins without a word", breaks: each, file: tree,
     edits: [["came = missing(players, before)", "came = before.length > 0 ? [] : missing(players, before)"]] },
   { rule: "choices come in another order than the slots", breaks: choices, file: program,
-    edits: [["      for (const { id: player } of players) {\n        for (const [action",
-      "      for (const { id: player } of players.toReversed()) {\n        for (const [action"]] },
+    edits: [["        for (const { id: player } of players) {\n          for (const [action",
+      "        for (const { id: player } of players.toReversed()) {\n          for (const [action"]] },
   { rule: "a tick hears one choice of each action", breaks: choices, file: program,
     edits: [["for (const data of entry) {", "for (const data of entry.slice(0, 1)) {"]] },
   { rule: "every tick a button is held is a press", breaks: "is a press when a tap is shorter than a tick", file: program,
@@ -404,14 +407,52 @@ const rules: readonly Sabotage[] = [
   { rule: "what a box should hold goes to the node", breaks: "moves and hides what is in it, and nothing else", file: tree,
     edits: [["Effect.provideService(inside, Into, box))", "Effect.provideService(inside, Into, box.parent!))"]] },
   { rule: "what is in a box is no part of the node", breaks: filled, file: "Node.ts",
-    edits: [["it.kind.box ? partsOf(it) : [it]", "[it]"]] }
+    edits: [["it.kind.box ? partsOf(it) : [it]", "[it]"]] },
+
+  // Bots
+  { rule: "a bot is asked before the match knows who is here", breaks: "plays while nobody is at the controls", file: tree,
+    edits: [["        if (this.bots().length > 0) {\n", "        if (this.bots().length > 0) {\n          const now = this.players\n          this.players = before\n"],
+      ["          const frames = yield* this.think(sent)\n", "          const frames = yield* this.think(sent)\n          this.players = now\n"]] },
+  { rule: "a bot presses for as long as it holds the button", breaks: "presses a button when it goes down", file: bots,
+    edits: [["pressed: value && !was.includes(action)", "pressed: value && was.length >= 0"]] },
+  { rule: "what a bot holds down is not in the commit", breaks: "presses a button when it goes down", file: tree,
+    edits: [["now.some((action, at) => action !== was[at]))) yield* cell.set(now)",
+      "now.some((action, at) => action !== was[at]))) {\n          (node.drives[0] as any).was = now\n          if (now === was) yield* cell.set(now)\n        }"],
+      ["        const was = node.cells[down.at] as readonly string[]\n",
+        "        const was = ((node.drives[0] as any).was ?? node.cells[down.at]) as readonly string[]\n"]] },
+  { rule: "a bot that says nothing of an action leaves it to the player", breaks: "takes the whole group", file: bots,
+    edits: [["Object.entries(group).map(([name", "Object.entries(group).filter(([name]) => Object.hasOwn(said, name)).map(([name"]] },
+  { rule: "a button of the bot is still one press with another of the player", breaks: "is not held back by a key of its player", file: bots,
+    edits: [["groups: groups.map(group => group.filter(free)).filter(({ length }) => length > 1)", "groups"]] },
+  { rule: "a bot pushes an axis further than it goes", breaks: "moves an axis as far as a device could", file: bots,
+    edits: [["scalar(Number(value ?? 0), control.steps)", "control.steps ? Number(value ?? 0) : scalar(Number(value ?? 0), control.steps)"]] },
+  { rule: "a bot reads what an earlier tick heard", breaks: "reads what the player does", file: tree,
+    edits: [["    this.beat = { ...beat, ...done }\n    const there", "    this.beat = { ...beat, ...done, level: () => 0 }\n    const there"]] },
+  { rule: "the bot that joined first has the controls", breaks: "gives way to one that joined later", file: tree,
+    edits: [[".toSorted((a, b) => a.id - b.id)\n      .flatMap", ".toSorted((a, b) => b.id - a.id)\n      .flatMap"]] },
+  { rule: "a bot that has to wait still holds its buttons", breaks: "gives way to one that joined later", file: bots,
+    edits: [["      if (Object.hasOwn(has, action)) continue\n      if (value === true) holds.push(action)\n",
+      "      if (value === true) holds.push(action)\n      if (Object.hasOwn(has, action)) continue\n"]] },
+  { rule: "a bot may name what is not in its group", breaks: "is stopped with its name", file: bots,
+    edits: [["if (unknown !== undefined) throw", "if (unknown === \"\") throw"]] },
+  { rule: "nothing holds a bot back", breaks: "is held back by what holds back its player", file: tree,
+    edits: [["          routing = this.routing = route(this, frames, this.spent, this.globals)\n",
+      "          routing = this.routing = { ...route(this, frames, this.spent, this.globals), hears: () => true }\n"]] },
+  { rule: "a bot plays for somebody who has left", breaks: "is not asked for a player who has left", file: tree,
+    edits: [["if (player === undefined || !this.players.some(({ id }) => id === player)) continue", "if (player === undefined) continue"]] },
+  { rule: "a tool is shown what the devices do and not the bot", breaks: "shows a tool what it presses", file: tree,
+    edits: [["        beat.done?.(done)\n", ""], ["    this.beat = { ...beat, ...done }\n    const there", "    this.beat = { ...beat, ...done }\n    beat.done?.(done)\n    const there"]] },
+  { rule: "a bot plays on a page", breaks: "is no part of a page", file: asked,
+    edits: [["if (node.tree.page) throw new TypeError(`${pathOf(node)} is part of a page, and a bot", "if (node.freed) throw new TypeError(`${pathOf(node)} is part of a page, and a bot"]] },
+  { rule: "the presses of a bot come in the order of the devices", breaks: "presses in the order of its group", file: bots,
+    edits: [["actions: { ...Object.fromEntries(Object.entries(actions).filter(([action]) => free(action))), ...has }", "actions: { ...actions, ...has }"]] }
 ]
 
 sabotage({
   name: "kernel",
   rules,
   suites: [
-    "test/node-kernel.test.ts", "test/node-box.test.ts", "test/node-rollback.test.ts", "test/nodes.test.ts", "test/player-branches.test.ts", "test/node-shows.test.ts", "test/world-node.test.ts",
+    "test/node-kernel.test.ts", "test/node-box.test.ts", "test/node-rollback.test.ts", "test/nodes.test.ts", "test/player-branches.test.ts", "test/bots.test.ts", "test/node-shows.test.ts", "test/world-node.test.ts",
     "test/session-checkpoint.test.ts", "test/actions.test.ts"
   ]
 })

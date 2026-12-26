@@ -87,26 +87,34 @@ export function program(game: Game<Shape, unknown>, { services, dt: clock, props
         const read = message && attempt(() => freeze(jsonOf(message, "ignore").decode(body)))
         if (message && read) told.push(Effect.suspend(() => tree.channel(`told/${message.tag}`).tell(read.of)))
       }
-      const events: { player: string; action: string; data?: unknown }[] = []
-      for (const { id: player } of players) {
-        for (const [action, entry] of Object.entries(frames[player]?.actions ?? {})) {
-          if (!actions.has(action)) continue
-          const decode = actions.get(action)
-          if (decode === undefined) {
-            if (isPress(entry) && entry.pressed) events.push({ player, action })
-          } else if (isChosen(entry)) {
-            for (const data of entry) {
-              const read = attempt(() => decode(data))
-              if (read) events.push({ player, action, data: read.of })
+      const eventsOf = (frames: Input["frames"]) => {
+        const events: { player: string; action: string; data?: unknown }[] = []
+        for (const { id: player } of players) {
+          for (const [action, entry] of Object.entries(frames[player]?.actions ?? {})) {
+            if (!actions.has(action)) continue
+            const decode = actions.get(action)
+            if (decode === undefined) {
+              if (isPress(entry) && entry.pressed) events.push({ player, action })
+            } else if (isChosen(entry)) {
+              for (const data of entry) {
+                const read = attempt(() => decode(data))
+                if (read) events.push({ player, action, data: read.of })
+              }
             }
           }
         }
+        return events
       }
-      if (probe.input) for (const { player, action, data } of events) probe.input(player, action, data)
       const said: Fact[] = []
       tree.run({
-        tick: state.tick + 1, players, frames, events, timer: probe.timing,
-        level: (player, action) => actions.has(action) ? level(frames[player]?.actions[action]) : 0,
+        tick: state.tick + 1, players, frames, timer: probe.timing,
+        read: frames => ({
+          events: eventsOf(frames),
+          level: (player, action) => actions.has(action) ? level(frames[player]?.actions[action]) : 0
+        }),
+        done: probe.input && (({ events }) => {
+          for (const { player, action, data } of events) probe.input!(player, action, data)
+        }),
         announce(message) {
           if (!emits.has(message._tag)) throw new TypeError(`${game.name} does not list ${message._tag} in emits`)
           said.push(Object.freeze({ tag: message._tag, message: freeze(message) }))

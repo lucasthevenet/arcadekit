@@ -2,8 +2,9 @@
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type { Action, Group, Pressable } from "../../input/actions.js"
-import { type Heard, heardAs, signalOf } from "./cell.js"
-import { Current, Here, type Live, Making, Me, pageOf, pathOf, rest } from "./tree.js"
+import { doing } from "./bots.js"
+import { cellOf, type Heard, heardAs, signalOf } from "./cell.js"
+import { Current, Here, type Live, Making, Me, pageOf, pathOf, rest, type Run } from "./tree.js"
 
 /** Whose controls a node asks for, as the player's id. Nothing stands for everybody. */
 export type Whose = (node: Live, context: Context.Context<never>) => string | undefined
@@ -68,4 +69,15 @@ export const captured = (what: "all" | readonly (Action | Group)[], whose: Whose
         return id
       }))
     Context.getUnsafe(context as Context.Context<Making>, Making).captures.push({ actions, player: whose(node, context) })
+  })
+
+/** Work the controls of the owner of the branch for as long as the node that is made lives. */
+export const driving = (group: Group, think: Run<Readonly<Record<string, unknown>> | undefined>): Effect.Effect<void, never, Making> =>
+  asking((node, context) => {
+    if (node.tree.page) throw new TypeError(`${pathOf(node)} is part of a page, and a bot plays in a game`)
+    const { drives } = Context.getUnsafe(context as Context.Context<Making>, Making)
+    drives.push({
+      player: own(node, context), down: cellOf<readonly string[]>(node, []),
+      think: Effect.map(think, said => said && doing(group, said))
+    })
   })

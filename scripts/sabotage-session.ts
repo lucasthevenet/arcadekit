@@ -313,7 +313,7 @@ const rules: readonly Sabotage[] = [
   { rule: "every commit lists the players", breaks: "costs nothing on the wire while nobody comes",
     file: "server/SessionHost.ts", edits: [["            announced = input.players\n", ""]] },
   { rule: "a game may have more players than it says", breaks: "limits the players of every session",
-    file: "internal/kernel/session.ts", edits: [["  if (mode !== \"replica\") crowd(game, seats)\n", ""]] },
+    file: "internal/kernel/session.ts", edits: [["  if (mode !== \"replica\") crowd(game, Math.max(seats, fill))\n", ""]] },
   { rule: "a peer with other rules may join", breaks: "refuses to start a game of another version",
     file: "internal/kernel/wire.ts", edits: [["if (data.rules !== rules)", "if (data.rules < 0)"]] },
   { rule: "the authority drops the frames its peers send",
@@ -347,7 +347,7 @@ const rules: readonly Sabotage[] = [
     edits: [["if (extra.delete(player)) leaving.add(player)", "if (extra.delete(player)) void leaving"]] },
   { rule: "an online match cannot open before anyone has come",
     breaks: "opens a match before anyone has come and lets a spectator in", file: "internal/kernel/session.ts",
-    edits: [["(mode === \"local\" ? 1 : 0)", "(mode === \"local\" ? 1 : 1)"]] },
+    edits: [["!Number.isSafeInteger(seats) || seats < 0) throw", "!Number.isSafeInteger(seats) || seats < 1) throw"]] },
   { rule: "a peer joins whatever match its start packet names",
     breaks: "hands a joining peer the checkpoint and the seed", file: "internal/kernel/wire.ts",
     edits: [["data.match !== match || data.player", "match === \"\" || data.player"]] },
@@ -516,7 +516,25 @@ const rules: readonly Sabotage[] = [
     breaks: "lets one tool watch a session at a time",
     file: "internal/kernel/session.ts",
     edits: [["      if (open !== undefined && watching !== undefined) throw new Error(\"A tool already watches this session\")",
-      "      if (false) throw new Error(\"A tool already watches this session\")"]] }
+      "      if (false) throw new Error(\"A tool already watches this session\")"]] },
+
+  // Players that nobody controls
+  { rule: "somebody without a seat counts as here", breaks: "fill a match of this machine", file: "internal/kernel/players.ts",
+    edits: [["all.push({ id, here: false })", "all.push({ id, here: true })"]] },
+  { rule: "a frame plays for somebody without a seat", breaks: "fill a match of this machine", file: "internal/kernel/session.ts",
+    edits: [["away.has(player) ? neutral :", "away.has(\"\") ? neutral :"]] },
+  { rule: "a match loses its filled players when a seat comes", breaks: "fill a match of this machine", file: "internal/kernel/session.ts",
+    edits: [["      seated = seating(count)", "      seated = present(seatIds(count))"]] },
+  { rule: "a match may have nobody in it", breaks: "are counted with the seats", file: "internal/kernel/session.ts",
+    edits: [["seats < (fill > 0 ? 0 : 1)", "seats < 0"]] },
+  { rule: "filled players are not counted against the places of the game", breaks: "are counted with the seats",
+    file: "internal/kernel/session.ts", edits: [["crowd(game, Math.max(seats, fill))", "crowd(game, seats)"]] },
+  { rule: "a filled player takes the name of somebody who is there", breaks: "fill a story beside those it names",
+    file: "internal/kernel/players.ts", edits: [["if (!there.some(player => player.id === id)) all.push", "if (id !== \"\") all.push"]] },
+  { rule: "a page lists the seats of players that nobody controls", breaks: "get no part of the page", file: "internal/page/match.ts",
+    edits: [["return stations.slice(0, seated)", "return stations"]] },
+  { rule: "a page plays somebody after its last seat is gone", breaks: "get no part of the page", file: "internal/page/match.ts",
+    edits: [["if ((seats > 0) !== (seated > 0)) link", "if (seats > 0 && seated === 0) link"]] }
 ]
 
 const suites = [
@@ -530,6 +548,7 @@ const suites = [
   "test/session-rollback-fuzz.test.ts",
   "test/session-roster.test.ts",
   "test/session-seats.test.ts",
+  "test/bots.test.ts",
   "test/session-replica.test.ts",
   "test/session-world-rollback.test.ts",
   "test/page-pause.test.ts",

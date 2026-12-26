@@ -30,8 +30,13 @@ export type MatchOf<G> = Match<ShapeOf<G>>
 export interface Running<E = never, R = never, out S extends Shape = Shape> extends Kernel.Running<E, R, S> {}
 
 export interface LocalOptions {
-  /** Seat n plays roster slot n. */
+  /** Seat n plays roster slot n. One by default. It can be zero when `fill` is not. */
   readonly seats?: number
+  /**
+   * Keep at least this many players in the match. Nobody is at the controls of those without a seat, so `Player.here` is
+   * false for them, and a bot can play. A seat that is added later takes over the first of them as it stands.
+   */
+  readonly fill?: number
   readonly seed?: number
   /** Start with the clock stopped. `Session.add` can stop it and let it go on. */
   readonly frozen?: boolean
@@ -45,7 +50,10 @@ export interface LocalOptions {
 export interface OnlineOptions {
   /** The room to join. */
   readonly room: string
-  /** On a page, the players at this machine. On a host, the members the match starts with. One by default. */
+  /**
+   * On a page, the players at this machine. On a host, the members the match always has. `Player.here` is false for one
+   * while nobody has taken it, so a bot can play until somebody comes. One by default.
+   */
   readonly seats?: number
 }
 
