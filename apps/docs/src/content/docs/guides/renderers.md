@@ -11,7 +11,7 @@ Import the renderer from its scoped package. The former `arcadekit/pixi` and `ar
 | [`@arcadekit/three`](../../../../../../packages/three/README.md) | `three@0.187.0` and `@types/three@0.187.0` for TypeScript |
 | [`@arcadekit/vgpu`](../../../../../../packages/vgpu/README.md) | `vgpu@0.6.0` in a WebGPU-capable browser |
 
-[`@arcadekit/gpu`](/guides/gpu/) needs no other library. It draws a world with WebGPU from what its nodes say there is and what that looks like. It has no `Gpu.node`, so what this page says about views is about the others.
+[`@arcadekit/gpu`](/guides/gpu/) needs no other library. It draws a world with WebGPU from what its nodes say there is and what that looks like, and the nodes of `Draw2D` on their own or over that world. It has no `Gpu.node`, so what this page says about views is about the others.
 
 Use the rink from [A first node](/guides/first-node/) and draw the skater as a 2D circle or a lit 3D sphere. Each view uses its own rendering library's coordinates. Pass any of them to `Browser.game` for a page that is one game, or place it in [an HTML view](/guides/first-node/#put-html-around-the-canvas).
 
