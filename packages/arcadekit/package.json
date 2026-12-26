@@ -27,6 +27,10 @@
       "types": "./dist/testing/index.d.ts",
       "import": "./dist/testing/index.js"
     },
+    "./ui": {
+      "types": "./dist/ui/index.d.ts",
+      "import": "./dist/ui/index.js"
+    },
     "./ecs": {
       "types": "./dist/ecs/index.d.ts",
       "import": "./dist/ecs/index.js"

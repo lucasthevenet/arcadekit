@@ -39,13 +39,13 @@ class Game extends Node.Service<Game>()("Game", {
 
 `match.checkpoint` is the last confirmed tick, or nothing while the match is not open. `Node.fork` writes beside the page, so a slow disk never holds up the game.
 
-Read the save before the page starts, and give it to the root node as a prop. `RaceView` is your view of the race.
+Read the save before the page starts, and give it to the root node as a prop. `Scoreboard` is your HTML of the race.
 
 ```ts
 import { Browser } from "arcadekit/browser"
 import { IndexedDB } from "arcadekit/save"
 
-const GameView = Browser.node(Game, (h, { match }) => h.main(h.session(match, RaceView)))
+const GameView = Browser.node(Game, (h, { match }) => h.main(h.session(match, Scoreboard)))
 
 export const start = (element: Element) => Effect.gen(function*() {
   const saved = Option.getOrUndefined(yield* Run.read("one"))

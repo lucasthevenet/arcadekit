@@ -2,10 +2,10 @@
 import { afterEach, expect, it, vi } from "@effect/vitest"
 import { Effect, Layer, Scope } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Node, Session } from "arcadekit"
-import { Canvas, Browser, Renderer } from "arcadekit/browser"
+import { Input, Node } from "arcadekit"
+import { Canvas, Browser, Draw2D } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
-import { Three } from "@arcadekit/three"
+import { Draw3D, Three } from "@arcadekit/three"
 import { Vgpu } from "@arcadekit/vgpu"
 import { presentUntil, services } from "../surfaces.ts"
 
@@ -33,43 +33,57 @@ class Slider extends Node.Service<Slider>()("Slider", {
 }) {}
 const Game = Node.simulation(Slider)
 
-/** The page: one session, which each test draws on a surface of its own. */
-class Table extends Node.Service<Table>()("Table", {
-  make: () => Effect.map(Session.add("Slider", Session.local(Game)), slider => ({ slider }))
-}) {}
-
 const size = [64, 64] as const
 
-/** What each adapter's view was handed on each draw, so a test can see the game reach the surface. */
+/** Where each renderer was told to draw on each frame, so a test can see the game reach the surface. */
 const seen: Record<string, number[]> = { Canvas: [], Pixi: [], Three: [], Vgpu: [] }
 const watch = (name: string, x: number) => {
   seen[name]!.push(x)
   return x
 }
 
-const CanvasBox = Canvas.node(Slider, { size }, h => h.paint("box", ctx => {
-  ctx.fillStyle = "#101820"
-  ctx.fillRect(0, 0, 64, 64)
-  ctx.fillStyle = "#44ddaa"
-  ctx.fillRect(watch("Canvas", h.lerp(slider => slider.x)), 24, 16, 16)
-}))
+class CanvasBox extends Node.Service<CanvasBox>()("CanvasBox", {
+  make: ({ x }: Node.Observed<typeof Slider>) => Canvas.paint(Effect.fnUntraced(function*(h) {
+    const at = watch("Canvas", yield* Node.between(x))
+    return h.paint("box", ctx => {
+      ctx.fillStyle = "#101820"
+      ctx.fillRect(0, 0, 64, 64)
+      ctx.fillStyle = "#44ddaa"
+      ctx.fillRect(at, 24, 16, 16)
+    })
+  }))
+}) {}
 
-const PixiBox = Pixi.node(Slider, { size }, h =>
-  h.rect("box", { x: watch("Pixi", h.lerp(slider => slider.x)), y: 24, width: 16, height: 16, fill: 0x44ddaa }))
+class PixiBox extends Node.Service<PixiBox>()("PixiBox", {
+  make: ({ x }: Node.Observed<typeof Slider>) => Pixi.paint(Effect.fnUntraced(function*(h) {
+    return h.rect("box", { x: watch("Pixi", yield* Node.between(x)), y: 24, width: 16, height: 16, fill: 0x44ddaa })
+  }))
+}) {}
 
-const ThreeBox = Three.node(Slider, { size }, h => h.group(
-  "stage",
-  h.camera("eye", { projection: "orthographic", height: 64 }),
-  h.plane("box", { position: [watch("Three", h.lerp(slider => slider.x)) - 24, 0, 0], scale: 8, color: 0x44ddaa })
-))
+class ThreeBox extends Node.Service<ThreeBox>()("ThreeBox", {
+  make: Effect.fnUntraced(function*({ x }: Node.Observed<typeof Slider>) {
+    yield* Draw3D.Camera.add("Eye", { projection: "orthographic", height: 64, near: -5 })
+    yield* Draw3D.Plane.add("Box", {
+      position: Effect.map(Node.between(x), x => [watch("Three", x) - 24, 0, 0] as const), scale: 8, color: 0x44ddaa
+    })
+  })
+}) {}
 
-const VgpuBox = Vgpu.node(Slider, { size }, h =>
-  h.rect("box", { x: watch("Vgpu", h.lerp(slider => slider.x)), y: 24, width: 16, height: 16, fill: 0x44ddaa }))
+class VgpuBox extends Node.Service<VgpuBox>()("VgpuBox", {
+  make: ({ x }: Node.Observed<typeof Slider>) => Vgpu.paint(Effect.fnUntraced(function*(h) {
+    return h.rect("box", { x: watch("Vgpu", yield* Node.between(x)), y: 24, width: 16, height: 16, fill: 0x44ddaa })
+  }))
+}) {}
 
-const pageOn = (box: typeof CanvasBox | typeof PixiBox | typeof ThreeBox | typeof VgpuBox) =>
-  Browser.node(Table, (h, { slider }) => h.main(h.session(slider, box, { label: "A sliding box" })))
-
-const pages = { Canvas: pageOn(CanvasBox), Pixi: pageOn(PixiBox), Three: pageOn(ThreeBox), Vgpu: pageOn(VgpuBox) }
+const label = "A sliding box"
+const pages = {
+  Canvas: { view: Browser.game(Game, CanvasBox, { size, label }), layer: Canvas.layer },
+  Pixi: { view: Browser.game(Game, PixiBox, { size, label }), layer: Pixi.layer },
+  Three: { view: Browser.game(Game, ThreeBox, { size, label }), layer: Three.layer },
+  Vgpu: { view: Browser.game(Game, VgpuBox, { size, label }), layer: Vgpu.layer }
+}
+const play = (name: keyof typeof pages, element: Element) =>
+  Browser.run(pages[name].view, element).pipe(Effect.provide([memory, pages[name].layer]))
 
 const pixels = (canvas: HTMLCanvasElement) => {
   const copy = document.createElement("canvas")
@@ -92,13 +106,13 @@ it.live.each(["Canvas", "Pixi", "Three", "Vgpu"] as const)("%s draws a session o
   Effect.gen(function*() {
     const element = yield* mount
     seen[name]!.length = 0
-    yield* Effect.forkScoped(Effect.provide(Browser.run(pages[name], element), memory))
+    yield* Effect.forkScoped(play(name, element))
     yield* until(() => expect(element.querySelector("canvas")).not.toBeNull())
     const canvas = element.querySelector("canvas")!
-    expect(canvas.getAttribute("aria-label")).toBe("A sliding box")
-    // The view's own size, not the element's, because it owns its surface.
+    expect(element.querySelector("[aria-label]")!.getAttribute("aria-label")).toBe(label)
+    // The size of the surface, and not that of the element around it.
     yield* until(() => expect([canvas.width, canvas.height]).toEqual([64, 64]))
-    // The adapter asked the view for its shapes, and the view read the game through `h.lerp`.
+    // The renderer asked for the shapes, and they read the game between its ticks.
     yield* until(() => expect(seen[name]!.length).toBeGreaterThan(2))
     yield* until(() => expect(Math.max(...seen[name]!)).toBeGreaterThan(0))
     expect(seen[name]!.every(x => x >= 0 && x <= 64)).toBe(true)
@@ -107,7 +121,7 @@ it.live.each(["Canvas", "Pixi", "Three", "Vgpu"] as const)("%s draws a session o
 it.live("the canvas adapter puts the pixels of a session on the surface", () =>
   Effect.gen(function*() {
     const element = yield* mount
-    yield* Effect.forkScoped(Effect.provide(Browser.run(pages.Canvas, element), memory))
+    yield* Effect.forkScoped(play("Canvas", element))
     yield* until(() => expect(element.querySelector("canvas")).not.toBeNull())
     const canvas = element.querySelector("canvas")!
     yield* until(() => expect(drew(canvas)).toBe(true))
@@ -116,7 +130,7 @@ it.live("the canvas adapter puts the pixels of a session on the surface", () =>
 it.live("a frame draws the commit its own tick just made", () =>
   Effect.gen(function*() {
     const element = yield* mount
-    const handle = yield* Browser.attach(pages.Canvas, element)
+    const handle = yield* Browser.attach(pages.Canvas.view, element)
     yield* until(() => {
       handle.draw({ alpha: 1, dropped: 0, backlog: 0 }, 0)
       expect(seen["Canvas"]!.length).toBeGreaterThan(0)
@@ -129,27 +143,28 @@ it.live("a frame draws the commit its own tick just made", () =>
       const { tick } = [...handle.page.sessions.values()][0]!.running!.state
       expect(seen["Canvas"]).toEqual([2 * tick])
     }
-  }).pipe(Effect.scoped, Effect.provide(memory)), 20_000)
+  }).pipe(Effect.scoped, Effect.provide([memory, Canvas.layer])), 20_000)
 
-class Hall extends Node.Service<Hall>()("Hall", { make: () => Effect.succeed({}) }) {}
+class Hall extends Node.Service<Hall>()("Hall", {
+  make: () => Draw2D.Rect.add("Floor", { x: 0, y: 0, width: 8, height: 8, fill: "white" })
+}) {}
 
-it.live("an adapter keeps what its surfaces share until the last one has closed", () => Effect.gen(function*() {
+it.live("a renderer keeps what its surfaces share until the last one has closed", () => Effect.gen(function*() {
   const log: string[] = []
   const closes = (name: string) =>
     Effect.andThen(Effect.sleep("10 millis"), Effect.sync(() => { log.push(name) }))
-  const Shared = Renderer.define<object, never, never>({
-    draw: {},
-    open: (_canvas, _size, _crossfade, host) => Effect.gen(function*() {
+  const shared = Layer.effect(Draw2D.Renderer2D, Effect.map(Draw2D.Renderer2D, one => ({
+    ...one,
+    open: (...[, , , host]: Parameters<typeof one.open>) => Effect.gen(function*() {
       if (log.push("open") === 1) yield* Scope.addFinalizer(host, closes("host"))
       yield* Effect.addFinalizer(() => closes("surface"))
       return { present() {} }
     })
-  })
-  const left = Shared.node(Hall, { size: [8, 8] }, () => [])
-  const right = Shared.node(Hall, { size: [8, 8] }, () => [])
+  }))).pipe(Layer.provide(Canvas.layer))
+  const left = Browser.surface(Hall, { size: [8, 8] }), right = Browser.surface(Hall, { size: [8, 8] })
   const Page = Browser.node(Hall, h => h.main(h.viewport(left), h.viewport(right)))
   yield* Effect.scoped(Effect.gen(function*() {
-    const handle = yield* Browser.attach(Page, yield* mount)
+    const handle = yield* Effect.provide(Browser.attach(Page, yield* mount), shared)
     yield* presentUntil(handle, () => log.length === 2)
   }))
   expect(log).toEqual(["open", "open", "surface", "surface", "host"])

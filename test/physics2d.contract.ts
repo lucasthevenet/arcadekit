@@ -96,16 +96,19 @@ const plain = Story.simulate(PlainGame)
 const none: Equal<Asks<typeof plain>, never> = true
 void [solver, still, kept, inherited, none]
 
-const DropView = Browser.game(DropGame, Canvas.node(Drop, { size: [1, 1] }, () => []))
+class Dropped extends Node.Service<Dropped>()("Dropped", {
+  make: (_: Node.Observed<typeof Drop>) => Canvas.paint(() => null)
+}) {}
+const DropView = Browser.game(DropGame, Dropped, { size: [1, 1] })
 const page = Browser.run(DropView, document.body)
-void (page satisfies Runs<Physics2D.Engine | Scope.Scope>)
+void (page satisfies Runs<Canvas.Canvas2D | Physics2D.Engine | Scope.Scope>)
 // @ts-expect-error the page is never given a solver
-void (page satisfies Runs<Scope.Scope>)
+void (page satisfies Runs<Canvas.Canvas2D | Scope.Scope>)
 // @ts-expect-error nor is a page the caller ticks
-void (Browser.attach(DropView, document.body) satisfies Runs<Scope.Scope>)
+void (Browser.attach(DropView, document.body) satisfies Runs<Canvas.Canvas2D | Scope.Scope>)
 // @ts-expect-error nor is a headless one
-void (Story.run(DropView) satisfies Runs<Scope.Scope>)
-void (Story.run(DropView) satisfies Runs<Physics2D.Engine | Scope.Scope>)
+void (Story.run(DropView) satisfies Runs<Canvas.Canvas2D | Scope.Scope>)
+void (Story.run(DropView) satisfies Runs<Canvas.Canvas2D | Physics2D.Engine | Scope.Scope>)
 
 const session = Session.run(Session.local(DropGame))
 void (session satisfies Runs<Physics2D.Engine>)
@@ -124,11 +127,11 @@ declare const link: Transport.Connection
 declare const tape: Replay.Recording
 const wire = { match: "drop", signature: "drop/1" }
 // @ts-expect-error a host runs the match
-void (SessionHost.host(Session.online(DropGame, { room: "drop" }), wire) satisfies Runs<Scope.Scope>)
-void (SessionHost.host(Session.online(PlainGame, { room: "plain" }), wire) satisfies Runs<Scope.Scope>)
+void (SessionHost.host(Session.online(DropGame, { room: "drop" }), wire) satisfies Runs<Canvas.Canvas2D | Scope.Scope>)
+void (SessionHost.host(Session.online(PlainGame, { room: "plain" }), wire) satisfies Runs<Canvas.Canvas2D | Scope.Scope>)
 // @ts-expect-error and a client predicts it
-void (SessionHost.join(DropGame, link, { ...wire, player: "0" }) satisfies Runs<Scope.Scope>)
-void (SessionHost.join(PlainGame, link, { ...wire, player: "0" }) satisfies Runs<Scope.Scope>)
+void (SessionHost.join(DropGame, link, { ...wire, player: "0" }) satisfies Runs<Canvas.Canvas2D | Scope.Scope>)
+void (SessionHost.join(PlainGame, link, { ...wire, player: "0" }) satisfies Runs<Canvas.Canvas2D | Scope.Scope>)
 // @ts-expect-error a replay steps the solver again
 Effect.runSync(Replay.run(DropGame, tape))
 // @ts-expect-error and so does a check of one

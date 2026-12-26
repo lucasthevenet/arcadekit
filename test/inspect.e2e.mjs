@@ -23,7 +23,7 @@ browserTest("inspector", async open => {
   await content.getByText("Sorter").first().waitFor()
 
   // Three dispatches: two the session accepts and one it refuses.
-  await page.locator("canvas").focus()
+  await page.locator("[data-arcadekit-surface]").focus()
   await page.keyboard.press("Space")
   await page.keyboard.press("Enter")
   await page.keyboard.press("KeyX")
@@ -117,7 +117,7 @@ browserTest("inspector", async open => {
   // The panel minimizes to its launcher and leaves the game running.
   await click("close")
   await ui.locator("#launcher").waitFor()
-  await page.locator("canvas").focus()
+  await page.locator("[data-arcadekit-surface]").focus()
   await page.keyboard.press("Space")
   await page.getByRole("status").getByText("3 dispatched · 1 refused").waitFor()
   await page.close()

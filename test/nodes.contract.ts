@@ -4,8 +4,8 @@
  */
 import { Context, Effect, type Layer, Option, Schema, type Scope } from "effect"
 import { Input, Message, Node, Node2D, type Player, Policy, Session } from "arcadekit"
-import { Browser, Canvas } from "arcadekit/browser"
-import { Quat, Scalar } from "arcadekit/math"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
+import { Quat } from "arcadekit/math"
 import { Body, Body2D, type Physics2D, Shape } from "arcadekit/physics/2d"
 import { Story } from "arcadekit/testing"
 
@@ -186,7 +186,7 @@ export const lost = Browser.run(Browser.node(Gun, h => h.main()), at, { props: {
 
 // A match may not be there: its room may not have answered, or its checkpoint may be refused.
 class Tally extends Node.Service<Tally>()("Tally", {
-  make: () => Effect.map(Node.state(0), count => ({ count: count.get, turn: Quat.identity }))
+  make: () => Effect.map(Node.state(0), count => ({ count: count.get, turn: Effect.succeed(Quat.identity) }))
 }) {}
 export class Watcher extends Node.Service<Watcher>()("Watcher", {
   make: Effect.fnUntraced(function*() {
@@ -199,19 +199,23 @@ export class Watcher extends Node.Service<Watcher>()("Watcher", {
   })
 }) {}
 
-// A view shows its node as it is, and what everybody agrees on beside it.
-Canvas.node(Tally, { size: [10, 10] }, h => {
-  const shown: number = h.lerp(tally => tally.count)
-  const turned: Quat.Quat = h.between(tally => tally.turn, Quat.slerp)
-  const agreed: number | undefined = h.confirmed(tally => tally.count)
-  // @ts-expect-error the node may not have been there at that tick
-  const sure: number = h.confirmed(tally => tally.count)
-  // @ts-expect-error a rotation is mixed from rotations, and this reads a number
-  h.between(tally => tally.count, Quat.slerp)
-  // @ts-expect-error a tally has no such thing
-  h.between(tally => tally.size, Scalar.lerp)
-  return void [shown, turned, agreed, sure], []
-})
+// What follows a node shows it as it is, and what everybody agrees on beside it.
+export class TallyView extends Node.Service<TallyView>()("TallyView", {
+  make: (tally: Node.Observed<typeof Tally>) => Canvas.paint(Effect.fnUntraced(function*() {
+    const shown: number = yield* Node.between(tally.count)
+    const turned: Quat.Quat = yield* Node.between(tally.turn, Quat.slerp)
+    const agreed: number | undefined = yield* Node.confirmed(tally.count)
+    // @ts-expect-error the node may not have been there at that tick
+    const sure: number = yield* Node.confirmed(tally.count)
+    // @ts-expect-error a rotation is mixed from rotations, and this reads a number
+    yield* Node.between(tally.count, Quat.slerp)
+    // @ts-expect-error a rotation is no number, so it needs a function that mixes it
+    yield* Node.between(tally.turn)
+    // @ts-expect-error a tally has no such thing
+    yield* Node.between(tally.size)
+    return void [shown, turned, agreed, sure], null
+  }))
+}) {}
 // @ts-expect-error HTML is drawn once per tick, so it has nothing to mix
 Browser.node(Tally, h => h.p(String(h.lerp(tally => tally.count))))
 
@@ -254,3 +258,24 @@ class Ruling extends Message.authority("Ruling") {}
 Node.simulation(Tally, { accepts: [Ruling] })
 // @ts-expect-error a node announces this one, so nobody sends it to the game
 Node.simulation(Tally, { accepts: [Whistle] })
+
+// A box asks for what is in it, and for what it is itself.
+class Crate extends Node.Service<Crate>()("Crate", {
+  make: Effect.fnUntraced(function*() {
+    const size: number = yield* Node.box("Whole", Node2D.place({ x: 0, y: 0 }), Effect.gen(function*() {
+      yield* Gun.add("Gun", { player: "0" as Player.Id })
+      return 3
+    }))
+    return { size }
+  })
+}) {}
+// @ts-expect-error the gun in the box reads actions that the game does not list, and asks for an arena
+Session.local(Node.simulation(Crate))
+class Drawn extends Node.Service<Drawn>()("Drawn", { make: () => Node.box("Layer", Draw2D.layer, Effect.void) }) {}
+// @ts-expect-error a box that is a layer is only there on a page
+Session.local(Node.simulation(Drawn))
+class Late extends Node.Service<Late>()("Late", {
+  make: () => Node.after("1 second", Node.box("Box", Effect.void, Effect.void))
+}) {}
+// @ts-expect-error a box is made with its node, and not later
+Session.local(Node.simulation(Late))

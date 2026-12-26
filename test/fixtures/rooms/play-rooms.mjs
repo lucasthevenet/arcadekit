@@ -9,7 +9,7 @@ header{margin:0 0 18px}
 h1{font:italic 700 clamp(27px,5.2vw,54px)/1.08 Georgia,serif;letter-spacing:-.055em;gap:.13em}
 h1 svg{width:1.14em}
 #status{font-size:14px;font-weight:700;background:#e1eee8;color:#135a5d;padding:6px 14px;border-radius:20px}
-canvas{display:block;width:100%;border-radius:20px;background:#95dcde}
+[data-arcadekit-surface]{display:block;width:100%;border-radius:20px;background:#95dcde}
 section,nav{text-align:center;margin:22px auto 0}
 .row,nav{justify-content:center;gap:11px;flex-wrap:wrap}
 nav{margin-top:12px;gap:22px}
@@ -32,5 +32,5 @@ output{display:block;font:600 14px/1.3 ui-monospace,monospace;color:#426578;marg
 #meter div{position:absolute;left:35%;width:30%;height:100%;background:#299268}
 #meter i{position:absolute;top:-6px;margin-left:-4px;width:8px;height:29px;background:#153855;border-radius:6px;border:2px solid #fffdf6}
 p{font-size:15px;color:#38576a;text-align:center;margin-top:14px}
-@media(max-width:560px){#status{font-size:12px;padding:5px 9px}header{gap:4px}canvas{border-radius:12px}button{padding:10px 14px}#roster{font-size:14px}.row{gap:8px}nav{gap:14px}p,a{font-size:14px}}
+@media(max-width:560px){#status{font-size:12px;padding:5px 9px}header{gap:4px}[data-arcadekit-surface]{border-radius:12px}button{padding:10px 14px}#roster{font-size:14px}.row{gap:8px}nav{gap:14px}p,a{font-size:14px}}
 `)

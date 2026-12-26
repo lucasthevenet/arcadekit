@@ -23,8 +23,8 @@ await standalone("dominoes", "Domino Run", `<main>
   .timer { position: absolute; top: 4%; right: 2%; border-radius: 7px; padding: 6px 11px;
     color: #f6f4ef; background: #092735dc; font: 600 15px ui-monospace, monospace; pointer-events: none }
   section { padding: 18px 28px; gap: 48px; border-radius: 0 0 18px 18px; background: white; box-shadow: 0 4px 18px #17384e0a }
-  canvas { border-radius: 18px 18px 0 0; display: block; width: 100%; height: auto; background: #113546; cursor: pointer }
-  canvas:focus-visible { outline-offset: -3px; outline: 3px solid #4ac7ac }
+  [data-arcadekit-surface] { border-radius: 18px 18px 0 0; display: block; width: 100%; height: auto; background: #113546; cursor: pointer }
+  [data-arcadekit-surface]:focus-visible { outline-offset: -3px; outline: 3px solid #4ac7ac }
   section > div:first-child { flex: 1 }
   section > div:last-child { min-width: 110px }
   strong { display: block; font-size: 26px; font-variant-numeric: tabular-nums; letter-spacing: -.02em }

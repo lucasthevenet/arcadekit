@@ -1,11 +1,11 @@
 /**
  * Skybloom: three saplings, three spells and one pool of light.
  *
- * The game owns the keeper's spells and the trees. Which island the keeper is aiming at is this machine's, so a node of
- * the page keeps it beside the session, and moves the aim on when a sunbeam finishes a tree.
+ * The game owns the keeper's spells and the trees. Which island the keeper is aiming at is this machine's, so it is not in
+ * here: a cast names its island.
  */
-import { Effect, Option, Result, Schema } from "effect"
-import { Input, Message, Node, Session } from "arcadekit"
+import { Effect, Result, Schema } from "effect"
+import { Input, Message, Node } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
 
 export const islands = [0, 1, 2] as const
@@ -39,7 +39,7 @@ export interface Garden {
 const request = { request: Spells.request }
 class Started extends Message.make("Started", request) {}
 class Interrupted extends Message.make("Interrupted") {}
-class Pulsed extends Message.make("Pulsed", { pulse: Spells.pulse }) {}
+export class Pulsed extends Message.make("Pulsed", { pulse: Spells.pulse }) {}
 export class Blocked extends Message.make("Blocked", { reason: Spells.failure }) {}
 class InvalidTarget extends Message.make("InvalidTarget") {}
 
@@ -131,48 +131,3 @@ export const Controls = Input.actions("Skybloom", {
   Stop: Input.button([Input.key("Escape")]),
   Restart: Input.button([Input.key("KeyR")])
 })
-
-/** One visit to the garden: the session, and where the keeper of this machine is aiming. */
-export class Visit extends Node.Service<Visit>()("Visit", {
-  make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Skybloom", Session.local(SkybloomGame))
-    const selected = yield* Node.state<Island>(0)
-    const garden = match.read(sky => sky.garden)
-    /** Aiming is refused while Bloom is opening the garden. */
-    const aim = Effect.fnUntraced(function*(at: Island) {
-      const now = Option.getOrUndefined(yield* garden)
-      if (now && now.bloomedAt === null && now.spells.active?.request._tag !== "Bloom") yield* selected.set(at)
-    })
-    yield* Node.connect(Node.pressed(Controls.Aim), ({ data: { at } }) => aim(at))
-    yield* Node.connect(Node.pressed(Controls.Left), () =>
-      Effect.flatMap(selected.get, at => aim(islands[(at + 2) % 3]!)))
-    yield* Node.connect(Node.pressed(Controls.Right), () =>
-      Effect.flatMap(selected.get, at => aim(islands[(at + 1) % 3]!)))
-    for (const id of spells) {
-      yield* Node.connect(Node.pressed(Controls[id]), () =>
-        Effect.flatMap(selected.get, at => Node.press(Keeper.Cast({ request: asked(id, at) }))))
-    }
-    yield* Node.connect(Node.pressed(Controls.Stop), Effect.fnUntraced(function*() {
-      const active = Option.map(yield* garden, now => now.spells.active?.request._tag)
-      if (Option.contains(active, "Sunbeam")) yield* Node.press(Keeper.Cancel)
-    }))
-    // A sunbeam that finished its tree moves the aim to the next sapling that still needs one.
-    yield* Node.connect(match.heard(Pulsed), Effect.fnUntraced(function*({ pulse: { request } }) {
-      if (request._tag !== "Sunbeam" || (yield* selected.get) !== request.target) return
-      const { trees } = Option.getOrThrow(yield* garden)
-      if (trees[request.target]!.growth < 3) return
-      const next = islands.find(at => trees[at]!.growth < 3)
-      if (next !== undefined) yield* selected.set(next)
-    }))
-    return { match, selected: selected.get }
-  })
-}) {}
-
-/** Starting over is a new visit, with a garden of its own. */
-export class Skykeeper extends Node.Service<Skykeeper>()("Skykeeper", {
-  make: Effect.fnUntraced(function*() {
-    const visits = yield* Node.group("Visits", Visit)
-    yield* visits.spawn()
-    yield* Node.connect(Node.pressed(Controls.Restart), () => Effect.andThen(visits.free(), visits.spawn()))
-  })
-}) {}

@@ -2,7 +2,7 @@
 import { Effect } from "effect"
 import type { ShaderSource } from "vgpu"
 import { Node } from "arcadekit"
-import { Canvas, Draw2D } from "arcadekit/browser"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Vgpu } from "@arcadekit/vgpu"
 import { Story } from "arcadekit/testing"
 
@@ -30,10 +30,10 @@ class Sketched extends Node.Service<Sketched>()("Sketched", {
 const size = [320, 180] as const
 
 export const pages = [
-  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw2D.surface(Plain, { size })), Vgpu.layer))),
-  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw2D.surface(Painted, { size })), Vgpu.configure({ antialias: true }).layer))),
+  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Browser.surface(Plain, { size })), Vgpu.layer))),
+  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Browser.surface(Painted, { size })), Vgpu.configure({ antialias: true }).layer))),
   // @ts-expect-error a canvas cannot show what is painted with vgpu
-  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw2D.surface(Painted, { size })), Canvas.layer))),
+  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Browser.surface(Painted, { size })), Canvas.layer))),
   // @ts-expect-error vgpu cannot show what is painted on a canvas
-  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw2D.surface(Sketched, { size })), Vgpu.layer)))
+  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Browser.surface(Sketched, { size })), Vgpu.layer)))
 ]

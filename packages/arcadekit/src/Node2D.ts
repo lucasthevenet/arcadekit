@@ -16,7 +16,7 @@
  * ```
  */
 import * as Effect from "effect/Effect"
-import type { State } from "./internal/node/cell.js"
+import type { Ref, State } from "./internal/node/cell.js"
 import { placed } from "./internal/node/place.js"
 import type { Making, Space } from "./internal/node/tree.js"
 import type { Deferred, OnPage, Reading } from "./Node.js"
@@ -85,7 +85,6 @@ export const place = (at: At): Effect.Effect<State<Pose>, never, Making> => own.
 /**
  * Put this node of a page where `pose` says. It is asked before each displayed frame, so it can follow what the game shows,
  * with `Node.between`, or what moves with `Node.frame`. While it says nothing, the node and those below it are not drawn.
- * What `Canvas.node` draws goes straight from its place at one tick to that at the next.
  *
  * @example
  * ```ts
@@ -113,9 +112,21 @@ export const bind = <R>(pose: Effect.Effect<At | undefined, never, R>): Effect.E
   own.bind(Effect.map(pose, at => at && { x: at.x, y: at.y, angle: at.angle ?? 0 }))
 
 /**
- * Where this node is in the game, with everything that carries it.
+ * Where this node is, with everything that carries it. On a page the game node that it follows is part of that, and it is
+ * where the node is drawn, between the last tick and this one.
  *
  * @category Places
  * @since 1.0.0-alpha.3
  */
 export const pose: Reading<Pose> = own.pose
+
+/**
+ * Where another node is, by the `Node.self` of it. Nothing, once it is gone.
+ *
+ * A node of a page that follows a game node asks about nodes of that game, and gets where they are drawn. So a beam from
+ * this node to its target goes to `Node2D.relative(yield* Node2D.pose, target)`. Any other node asks about its own tree.
+ *
+ * @category Places
+ * @since 1.0.0-alpha.3
+ */
+export const poseOf = (ref: Ref): Reading<Pose | undefined> => own.poseOf(ref)

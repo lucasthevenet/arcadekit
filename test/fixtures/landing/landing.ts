@@ -6,7 +6,7 @@
  */
 import { Effect, Schema } from "effect"
 import { Message, Node } from "arcadekit"
-import { World } from "arcadekit/ecs"
+import { Query, World } from "arcadekit/ecs"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 
 export class Landed extends Message.make("Landed", { ticks: Schema.Int }) {}
@@ -17,6 +17,7 @@ const Air = World.define(physics)
 const ball = Body.dynamic({ shape: Shape.circle(0.25), ccd: true })
 const gate = Body.fixed({ shape: Shape.box(2, 0.2), sensor: true })
 const floor = Body.fixed({ shape: Shape.box(12, 0.5) })
+const visible = Query.make({ read: { pose: Body.Pose, body: Body.Config } })
 
 export class Landing extends Node.Service<Landing>()("Landing", {
   make: Effect.fnUntraced(function*() {
@@ -35,7 +36,11 @@ export class Landing extends Node.Service<Landing>()("Landing", {
       yield* landed.set(true)
       yield* Node.announce(new Landed({ ticks: yield* ticks.get }))
     }))
-    return { air: air.view, crossed: crossed.get, landed: landed.get }
+    return {
+      air: air.view, crossed: crossed.get, landed: landed.get,
+      /** All there is to draw. */
+      bodies: Effect.map(air.view, world => world.rows(visible))
+    }
   })
 }) {}
 

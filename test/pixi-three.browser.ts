@@ -2,9 +2,11 @@ import { Particles } from "arcadekit/particles"
 import { Effect } from "effect"
 import * as P from "pixi.js"
 import * as T from "three"
+import { Node, Session } from "arcadekit"
+import type { Asset } from "arcadekit/assets"
 import { Browser } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
-import { Three } from "@arcadekit/three"
+import { Draw3D, Three } from "@arcadekit/three"
 import { Art } from "./fixtures/assets/assets.ts"
 import { Pad, Rink, RinkGame } from "./fixtures/rink/rink.ts"
 import { present, presentUntil, services, stage } from "./surfaces.ts"
@@ -41,7 +43,7 @@ const checkKeys = <N, E, PR>(
   check(reordered[0] === right && reordered[1] === left, "reordered siblings")
   const [replacement] = drawn(changed)
   check(replacement && replacement !== left && !left.parent && !right.parent, "removed and incompatible nodes")
-  // A view that repeats a key is a bug in the game, so the frame fails with the reason.
+  // A node that repeats a key is a bug in the game, so the frame fails with the reason.
   show(a, a)
   const failed = handle.draw({ alpha: 1, dropped: 0, backlog: 0 }, 0)
   check(failed?._tag === "PaintFailed" && failed.cause instanceof TypeError &&
@@ -76,15 +78,22 @@ export function run(name: "Pixi" | "Three") {
       check(rendered.particleChildren[0]?.x === 43 && rendered.particleChildren[0]?.tint === 0xffff00, "particle writer")
       batch = sparks.particleChildren[0]
     }
-  }).node(Rink, { size, assets: { car: Art.car } }, Effect.fnUntraced(function*(h, rink) {
-    x = yield* rink.x
-    return h.container("track",
-      h.rect("marker", { x: x - 2, y: 88, width: 4, height: 4, fill: 0xff0000 }),
-      h.sprite("car", h.assets.car, { x: 10, y: 20, frame: [0, 0, 12, 8] }),
-      h.text("score", String(h.tick), { x: 50 }),
-      h.batch("dust", h.assets.car, dust.count, dust.sprite(24, 16)),
-      h.batch("sparks", h.assets.car, count, (p, i) => { p.x = 64 + i * 30; p.y = 12 }))
-  }))
+  }).layer
+  class PixiRink extends Node.Service<PixiRink>()("PixiRink", {
+    make: Effect.fnUntraced(function*(rink: Node.Observed<typeof Rink>) {
+      const car = yield* Node.load(Art.car)
+      yield* Pixi.paint(Effect.fnUntraced(function*(h) {
+        const image = (yield* car)!
+        x = yield* rink.x
+        return h.container("track",
+          h.rect("marker", { x: x - 2, y: 88, width: 4, height: 4, fill: 0xff0000 }),
+          h.sprite("car", image, { x: 10, y: 20, frame: [0, 0, 12, 8] }),
+          h.text("score", String(x), { x: 50 }),
+          h.batch("dust", image, dust.count, dust.sprite(24, 16)),
+          h.batch("sparks", image, count, (p, i) => { p.x = 64 + i * 30; p.y = 12 }))
+      }))
+    })
+  }) {}
   const three = Three.configure({
     preserveDrawingBuffer: true, resolution: () => scale,
     beforeRender(scene, camera, renderer) {
@@ -101,18 +110,39 @@ export function run(name: "Pixi" | "Three") {
       check(sparks instanceof T.InstancedMesh && sparks.count === count, "instance count")
       batch = sparks.instanceMatrix
     }
-  }).node(Rink, { size, assets: { triangle: model(triangle) } }, Effect.fnUntraced(function*(h, rink) {
-    x = yield* rink.x
-    return h.group("track",
-      h.group("orientation", { quaternion: [0, Math.SQRT1_2, 0, Math.SQRT1_2] }),
-      h.camera("camera", { projection: "orthographic", height: h.size[1] }),
-      h.plane("marker", { position: [x - h.size[0] / 2, h.size[1] / 2 - 90, 0], scale: 4, color: 0xff0000 }),
-      h.model("triangle", h.assets.triangle, { position: [-60, 60, 0], scale: 12 }),
-      h.instances("sparks", geometry, material, count, (m, i) => { m.makeTranslation(40 + i, 40, 0) }))
-  }))
+  }).layer
+  const shape = model(triangle)
+  class ThreeRink extends Node.Service<ThreeRink>()("ThreeRink", {
+    make: Effect.fnUntraced(function*(rink: Node.Observed<typeof Rink>) {
+      const flag = yield* Node.load(shape)
+      yield* Draw3D.Camera.add("Camera", { projection: "orthographic", height: size[1], near: -5 })
+      yield* Three.paint(Effect.fnUntraced(function*(h) {
+        x = yield* rink.x
+        return h.group("track",
+          h.group("orientation", { quaternion: [0, Math.SQRT1_2, 0, Math.SQRT1_2] }),
+          h.plane("marker", { position: [x - h.size[0] / 2, h.size[1] / 2 - 90, 0], scale: 4, color: 0xff0000 }),
+          h.model("triangle", (yield* flag)!, { position: [-60, 60, 0], scale: 12 }),
+          h.instances("sparks", geometry, material, count, (m, i) => { m.makeTranslation(40 + i, 40, 0) }))
+      }))
+    })
+  }) {}
 
-  const mount = (element: Element) =>
-    Browser.attach(Browser.game(RinkGame, name === "Pixi" ? pixi : three), element, { actions: [Pad] })
+  /** Nothing is drawn before the picture is there, so every frame has all of the shapes. */
+  const table = <A, R>(follow: (match: Session.MatchOf<typeof RinkGame>) => Effect.Effect<void, never, R>, picture: Asset.Ref<A>) => {
+    class Table extends Node.Service<Table>()("Table", {
+      make: Effect.fnUntraced(function*() {
+        yield* follow(yield* Session.add("Match", Session.local(RinkGame)))
+        return { ready: Effect.map(yield* Node.load(picture), one => one !== undefined) }
+      })
+    }) {}
+    return Browser.surface(Table, { size, until: table => table.ready })
+  }
+  const onPixi = table(match => Node.follow(Rink, PixiRink, { in: match }), Art.car)
+  const onThree = table(match => Node.follow(Rink, ThreeRink, { in: match }), shape)
+  const options = { actions: [Pad] }
+  const mount = (element: Element) => name === "Pixi"
+    ? Effect.provide(Browser.attach(onPixi, element, options), pixi)
+    : Effect.provide(Browser.attach(onThree, element, options), three)
 
   return Effect.gen(function*() {
     const cycles = 5
@@ -186,23 +216,28 @@ export function run(name: "Pixi" | "Three") {
     yield* Effect.scoped(Effect.gen(function*() {
       const element = yield* stage
       if (name === "Pixi") {
-        let children: readonly P.Container[] = [], nodes: readonly Pixi.Node[] = []
-        let h: Pixi.Draw | undefined
-        const keyed = Pixi.configure({ beforeRender(stage) { children = stage.children } })
-          .node(Rink, { size }, draw => { h = draw; return nodes })
-        const handle = yield* Browser.attach(Browser.game(RinkGame, keyed), element)
+        let top: P.Container | undefined, nodes: readonly Pixi.Node[] = []
+        let h: Pick<Pixi.Draw, "container" | "circle"> | undefined
+        class Shapes extends Node.Service<Shapes>()("Shapes", {
+          make: () => Pixi.paint(draw => { h = draw; return nodes })
+        }) {}
+        const { layer } = Pixi.configure({ beforeRender(stage) { top = stage } })
+        const handle = yield* Effect.provide(Browser.attach(Browser.surface(Shapes, { size }), element), layer)
         yield* presentUntil(handle, () => h !== undefined)
         yield* checkKeys(handle, (...next: Pixi.Node[]) => { nodes = next },
-          h!.container("a"), h!.container("b"), h!.circle("a", { radius: 4, fill: 0xff0000 }), () => children)
+          h!.container("a"), h!.container("b"), h!.circle("a", { radius: 4, fill: 0xff0000 }),
+          () => top?.children[0]?.children ?? [])
       } else {
-        let children: readonly T.Object3D[] = [], nodes: readonly Three.Node[] = []
-        let h: Three.Draw | undefined
-        const keyed = Three.configure({ beforeRender(scene) { children = scene.children } })
-          .node(Rink, { size }, draw => { h = draw; return nodes })
-        const handle = yield* Browser.attach(Browser.game(RinkGame, keyed), element)
+        let top: T.Object3D | undefined, nodes: readonly Three.Node[] = []
+        let h: Pick<Three.Draw, "group" | "box"> | undefined
+        class Shapes extends Node.Service<Shapes>()("Shapes", {
+          make: () => Three.paint(draw => { h = draw; return nodes })
+        }) {}
+        const { layer } = Three.configure({ beforeRender(scene) { top = scene } })
+        const handle = yield* Effect.provide(Browser.attach(Browser.surface(Shapes, { size }), element), layer)
         yield* presentUntil(handle, () => h !== undefined)
         yield* checkKeys(handle, (...next: Three.Node[]) => { nodes = next },
-          h!.group("a"), h!.group("b"), h!.box("a"), () => children)
+          h!.group("a"), h!.group("b"), h!.box("a"), () => top?.children[0]?.children ?? [])
       }
     }))
     return { x: reached, cycles }

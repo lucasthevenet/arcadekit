@@ -52,7 +52,7 @@ export class Boat extends Node.Service<Boat>()("Boat", {
       yield* speed.set(now - 315 * dt)
     }))
     return {
-      side, player, speed: speed.get, trimming: trim.left,
+      side, player, speed: speed.get, trimming: trim.left, tick: Node.tick,
       /** How much of the way it has come, from zero to one or a little more. */
       sailed: Effect.map(place.get, at => (at.x - start) / (finish - start))
     }

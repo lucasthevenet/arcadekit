@@ -81,7 +81,7 @@ test("choose a corner and dismiss the picker without minimizing the inspector", 
   await picker.waitFor({ state: "hidden" })
   assert.ok(await position.isVisible())
   await position.click()
-  await page.locator("canvas").focus()
+  await page.locator("[data-arcadekit-surface]").focus()
   await picker.waitFor({ state: "hidden" })
   await click("close")
   const launcher = await frame.boundingBox()
@@ -131,7 +131,7 @@ test("select a node of a live page with a press that outlasts a refresh", async 
   await tick(2)
   const nodes = ui.locator(".node")
   const pressed = ui.locator(".node[aria-pressed=true]")
-  assert.equal(await nodes.count(), 3)
+  assert.equal(await nodes.count(), 6)
   for (const index of [2, 1]) {
     await press(page, nodes.nth(index))
     assert.equal(await pressed.getAttribute("title"), await nodes.nth(index).getAttribute("title"))
@@ -147,9 +147,9 @@ test("select a node of a live page with a press that outlasts a refresh", async 
   await page.waitForTimeout(250)
   await page.keyboard.up("Space")
   assert.equal(await pressed.getAttribute("title"), await nodes.nth(0).getAttribute("title"))
-  await page.locator("canvas").focus()
+  await page.locator("[data-arcadekit-surface]").focus()
   await page.waitForTimeout(250)
-  assert.equal(await page.evaluate(() => document.activeElement.tagName), "CANVAS")
+  assert.ok(await page.evaluate(() => document.activeElement.matches("[data-arcadekit-surface]")))
   await dispose()
 })
 
@@ -174,7 +174,7 @@ test("scrub and export a recorded game", async ({ browser }) => {
   const state = () => page.evaluate(() => game.state())
   // The host runs its first tick when it mounts, before a tool can watch it.
   await advance(0)
-  await page.locator("canvas").focus()
+  await page.locator("[data-arcadekit-surface]").focus()
   await page.keyboard.down("ArrowRight")
   await advance(70)
   await advance(120)

@@ -1,12 +1,12 @@
-/** Views that fill their element: the size a view draws at, its pixels, the pointer over it and what the page gives. */
+/** Surfaces that fill their element: the size one is drawn at, its pixels, the pointer over it and what the page gives. */
 import { afterEach, expect, it, vi } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, Layer, Scope } from "effect"
 import { cdp } from "vitest/browser"
-import { Input, Node, Player } from "arcadekit"
-import { Browser, Canvas, Renderer } from "arcadekit/browser"
+import { Input, Node, Player, Session } from "arcadekit"
+import { Browser, Canvas, Draw2D, Renderer } from "arcadekit/browser"
 import { Gpu } from "@arcadekit/gpu"
 import { Pixi } from "@arcadekit/pixi"
-import { Three } from "@arcadekit/three"
+import { Draw3D, Three } from "@arcadekit/three"
 import { Vgpu } from "@arcadekit/vgpu"
 import { present, presentUntil, services } from "../surfaces.ts"
 
@@ -33,44 +33,70 @@ class Board extends Node.Service<Board>()("Board", {
   })
 }) {}
 
+type Seen = (size: Size) => void
 /** Green all over with a red corner at the bottom right, so a picture says what size it was drawn for. */
+const flat = <C>([width, height]: Size, green: C, red: C) => ({
+  ground: { x: 0, y: 0, width, height, fill: green },
+  corner: { x: width - 20, y: height - 20, width: 20, height: 20, fill: red }
+})
 const boards = {
-  Canvas: (settings: Renderer.Resolution, seen: (size: Size) => void) =>
-    Canvas.configure(settings).node(Board, { size: "fill" }, h => {
-      const [width, height] = h.size
-      seen(h.size)
-      return [
-        h.rect("ground", { x: 0, y: 0, width, height, fill: "#00ff00" }),
-        h.rect("corner", { x: width - 20, y: height - 20, width: 20, height: 20, fill: "#ff0000" })
-      ]
-    }),
-  Pixi: (settings: Renderer.Resolution, seen: (size: Size) => void) =>
-    Pixi.configure(settings).node(Board, { size: "fill" }, h => {
-      const [width, height] = h.size
-      seen(h.size)
-      return [
-        h.rect("ground", { x: 0, y: 0, width, height, fill: 0x00ff00 }),
-        h.rect("corner", { x: width - 20, y: height - 20, width: 20, height: 20, fill: 0xff0000 })
-      ]
-    }),
-  Three: (settings: Renderer.Resolution, seen: (size: Size) => void) =>
-    Three.configure(settings).node(Board, { size: "fill" }, h => {
-      const [width, height] = h.size
-      seen(h.size)
-      return h.group("board",
-        h.camera("eye", { projection: "orthographic", height }),
-        h.plane("ground", { scale: [width, height, 1], color: 0x00ff00 }),
-        h.plane("corner", { position: [width / 2 - 10, 10 - height / 2, 1], scale: 20, color: 0xff0000 }))
-    }),
-  Vgpu: (settings: Renderer.Resolution, seen: (size: Size) => void) =>
-    Vgpu.configure(settings).node(Board, { size: "fill" }, h => {
-      const [width, height] = h.size
-      seen(h.size)
-      return [
-        h.rect("ground", { x: 0, y: 0, width, height, fill: 0x00ff00 }),
-        h.rect("corner", { x: width - 20, y: height - 20, width: 20, height: 20, fill: 0xff0000 })
-      ]
-    })
+  Canvas(settings: Renderer.Resolution, seen: Seen) {
+    class CanvasBoard extends Node.Service<CanvasBoard>()("CanvasBoard", {
+      make: Effect.fnUntraced(function*() {
+        yield* Canvas.paint(h => {
+          seen(h.size)
+          const { ground, corner } = flat(h.size, "#00ff00", "#ff0000")
+          return [h.rect("ground", ground), h.rect("corner", corner)]
+        })
+        return yield* Board.add("Board")
+      })
+    }) {}
+    return { view: Browser.surface(CanvasBoard, { size: "fill" }), layer: Canvas.configure(settings).layer }
+  },
+  Pixi(settings: Renderer.Resolution, seen: Seen) {
+    class PixiBoard extends Node.Service<PixiBoard>()("PixiBoard", {
+      make: Effect.fnUntraced(function*() {
+        yield* Pixi.paint(h => {
+          seen(h.size)
+          const { ground, corner } = flat(h.size, 0x00ff00, 0xff0000)
+          return [h.rect("ground", ground), h.rect("corner", corner)]
+        })
+        return yield* Board.add("Board")
+      })
+    }) {}
+    return { view: Browser.surface(PixiBoard, { size: "fill" }), layer: Pixi.configure(settings).layer }
+  },
+  Three(settings: Renderer.Resolution, seen: Seen) {
+    class ThreeBoard extends Node.Service<ThreeBoard>()("ThreeBoard", {
+      make: Effect.fnUntraced(function*() {
+        const height = Effect.map(Browser.screen, ({ size }) => size[1])
+        yield* Draw3D.Camera.add("Eye", { projection: "orthographic", near: -5, height })
+        yield* Three.paint(h => {
+          const [width, height] = h.size
+          seen(h.size)
+          return [
+            h.plane("ground", { scale: [width, height, 1], color: 0x00ff00 }),
+            h.plane("corner", { position: [width / 2 - 10, 10 - height / 2, 1], scale: 20, color: 0xff0000 })
+          ]
+        })
+        return yield* Board.add("Board")
+      })
+    }) {}
+    return { view: Browser.surface(ThreeBoard, { size: "fill" }), layer: Three.configure(settings).layer }
+  },
+  Vgpu(settings: Renderer.Resolution, seen: Seen) {
+    class VgpuBoard extends Node.Service<VgpuBoard>()("VgpuBoard", {
+      make: Effect.fnUntraced(function*() {
+        yield* Vgpu.paint(h => {
+          seen(h.size)
+          const { ground, corner } = flat(h.size, 0x00ff00, 0xff0000)
+          return [h.rect("ground", ground), h.rect("corner", corner)]
+        })
+        return yield* Board.add("Board")
+      })
+    }) {}
+    return { view: Browser.surface(VgpuBoard, { size: "fill" }), layer: Vgpu.configure(settings).layer }
+  }
 }
 
 const world = Gpu.given({ camera: Gpu.eye(), sheets: Gpu.list({ at: "vec3f", size: "vec3f", color: "color" }) })
@@ -98,10 +124,13 @@ const gpuBoard = (settings: Renderer.Resolution, seen: (size: Size) => void) => 
       return yield* Board.add("Board")
     })
   }) {}
-  return { view: Gpu.surface(GpuBoard, { size: "fill" }), layer: gpu.layer }
+  return { view: Browser.surface(GpuBoard, { size: "fill" }), layer: gpu.layer }
 })
-const boardOf = (name: Name, settings: Renderer.Resolution, seen: (size: Size) => void) =>
-  name === "Gpu" ? gpuBoard(settings, seen) : Effect.succeed({ view: boards[name](settings, seen), layer: Gpu.layer })
+/** They all offer the same, and each has the layer that its nodes ask for, so one stands for every other. */
+type Shown = ReturnType<typeof boards.Canvas>
+const boardOf = (name: Name, settings: Renderer.Resolution, seen: Seen): Effect.Effect<Shown, Renderer.Unavailable, Scope.Scope> =>
+  name === "Gpu" ? gpuBoard(settings, seen) as Effect.Effect<any, Renderer.Unavailable, Scope.Scope>
+    : Effect.sync(() => boards[name](settings, seen) as Shown)
 
 /** An element at a known place of the page. */
 const mount = (css = "width:240px;height:120px") => Effect.acquireRelease(Effect.sync(() => {
@@ -163,20 +192,24 @@ const opened = (name: Name, settings: Renderer.Resolution, css?: string) => Effe
   const element = yield* mount(css)
   const { view, layer } = yield* boardOf(name, settings, next => { size = next })
   const handle = yield* Effect.provide(Browser.attach(view, element, { actions: [Pad] }), layer)
-  const canvas = element.querySelector("canvas")!
   /** The size the view was given in what `run` does, and zero when nothing was drawn. */
   const given = (run: () => void) => {
     size = [0, 0]
     run()
     return size
   }
-  /** Draw until the device is open, which a WebGL one is some time after it gave the canvas a size. */
-  const drawn = Effect.suspend(() => {
-    size = [0, 0]
-    return presentUntil(handle, () => size[0] > 0)
+  /** Draw until the device is open and shows the board. The board is asked for what it shows before that. */
+  const drawn = presentUntil(handle, () => {
+    const canvas = element.querySelector("canvas")
+    return canvas !== null && canvas.width > 0 && look(canvas).middle[1] === 255
   })
   const heard = Effect.map(handle.tick, () => handle.read(board => board.heard))
-  return { element, handle, canvas, given, drawn, heard, get size() { return size }, forget: () => { size = [0, 0] } }
+  return {
+    element, handle, given, drawn, heard, forget: () => { size = [0, 0] },
+    /** It is there from the first frame that has something to draw. */
+    get canvas() { return element.querySelector("canvas")! },
+    get size() { return size }
+  }
 })
 
 const mouse = (type: string, x: number, y: number, buttons = 0) =>
@@ -190,8 +223,9 @@ it.live.each(renderers)("%s follows its element: h.size, the drawing buffer and 
   Effect.gen(function*() {
     const ratio = 1.5
     const page = yield* opened(name, { pixelRatio: 2, resolution: () => 0.75 })
-    const { element, handle, canvas } = page
+    const { element, handle } = page
     yield* page.drawn
+    const { canvas } = page
     expect(page.given(() => present(handle))).toEqual([240, 120])
     expect(look(canvas, ratio)).toEqual({ buffer: [360, 180], middle: green, corner: red })
 
@@ -283,9 +317,29 @@ const layouts = [
   { page: "the whole window", canvas: "position:fixed;inset:0", size: "window" }
 ] as const
 
-it.live.each(layouts)("a view takes the size of $page and keeps it", ({ canvas: css, size, ...given }) =>
+/** What shows how large it is, and how large its canvas is. */
+class Sheet extends Node.Service<Sheet>()("Sheet", {
+  make: () => Canvas.paint(h => h.rect("ground", { x: 0, y: 0, width: h.size[0], height: h.size[1], fill: "#00ff00" }))
+}) {}
+const boxOf = (element: Element) => element.querySelector<HTMLElement>("[data-arcadekit-surface]")!
+const rectOf = (element: Element) => {
+  const { x, y, width, height } = element.getBoundingClientRect()
+  return [x, y, width, height].map(n => Math.round(n * 100) / 100)
+}
+const lying = (element: HTMLElement, layer: ReturnType<typeof Canvas.configure>["layer"], size: Renderer.PanelSize) =>
   Effect.gen(function*() {
-    yield* styled(`canvas { ${css} }`)
+    const handle = yield* Effect.provide(Browser.attach(Browser.surface(Sheet, { size }), element), layer)
+    yield* presentUntil(handle, () => element.querySelector("canvas") !== null)
+    for (let i = 0; i < 3; i++) {
+      present(handle)
+      yield* frame
+    }
+    return element.querySelector("canvas")!
+  })
+
+it.live.each(layouts)("a surface takes the size of $page and keeps it", ({ canvas: css, size, ...given }) =>
+  Effect.gen(function*() {
+    yield* styled(`[data-arcadekit-surface] { ${css} }`)
     const expected = size === "window" ? [window.innerWidth, window.innerHeight] : size
     const page = yield* opened("Canvas", { pixelRatio: 3 }, "element" in given ? given.element : undefined)
     // The first draw knows the size already, so nothing is drawn for another one.
@@ -294,12 +348,35 @@ it.live.each(layouts)("a view takes the size of $page and keeps it", ({ canvas: 
       expect(page.given(() => present(page.handle))).toEqual(expected)
       yield* frame
     }
-    expect([page.canvas.width, page.canvas.height]).toEqual(expected.map(length => Math.round(length * 3)))
+    yield* page.drawn
+    const { canvas } = page
+    expect(rectOf(canvas).slice(2)).toEqual(expected)
+    expect([canvas.width, canvas.height]).toEqual(expected.map(length => Math.round(length * 3)))
   }).pipe(Effect.scoped, Effect.provide(services)))
 
-it.live("a pointer is read inside the border and the padding of a canvas, under a transform too", () =>
+it.live.each([
+  { css: "" }, { css: "width:160px" }, { css: "height:60px" }, { css: "width:200px;height:50px" }, { css: "width:100%" },
+  { css: "max-width:100%", around: "width:120px" }, { css: "border:5px solid;padding:10px 4px" },
+  { css: "box-sizing:border-box;width:160px;border:5px solid;padding:10px 4px" },
+  { css: "display:block;margin:0 auto" }, { css: "", around: "width:640px;text-align:center" },
+  { css: "display:none" }, { css: "position:absolute;right:0" }, { css: "aspect-ratio:1;width:80px" }
+])("a surface of a fixed size lies on the page as a canvas of that size does: $css $around", ({ css, around }) =>
   Effect.gen(function*() {
-    yield* styled("canvas { box-sizing:border-box; border:5px solid; padding:10px 5px }")
+    yield* styled(`[data-arcadekit-surface], .plain { ${css} }`)
+    const plain = yield* mount(around ?? "width:400px;height:300px"), other = document.createElement("canvas")
+    other.className = "plain"
+    ;[other.width, other.height] = [320, 180]
+    plain.append(other)
+    // A buffer twice as large does not make it any larger.
+    const element = yield* mount(around ?? "width:400px;height:300px")
+    const canvas = yield* lying(element, Canvas.configure({ pixelRatio: 2 }).layer, [320, 180])
+    expect(rectOf(boxOf(element))).toEqual(rectOf(other))
+    expect([canvas.width, canvas.height]).toEqual([640, 360])
+  }).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("a pointer is read inside the border and the padding of a surface, under a transform too", () =>
+  Effect.gen(function*() {
+    yield* styled("[data-arcadekit-surface] { box-sizing:border-box; border:5px solid; padding:10px 5px }")
     const page = yield* opened("Canvas", {}, "width:240px;height:120px;transform:scale(2);transform-origin:0 0")
     present(page.handle)
     // The picture is 220 by 90 units at 10, 15, and each unit is two pixels of the page.
@@ -349,14 +426,23 @@ class Floor extends Node.Service<Floor>()("Floor", {
   })
 }) {}
 
-it.live.each(["alone", "inside an HTML view"])("a view draws its children for the size of its element, %s", where =>
+it.live.each(["alone", "inside an HTML view"])("the nodes of a game are drawn for the size of the element, %s", where =>
   Effect.gen(function*() {
     const drawn = new Map<string, Size>()
-    const TileView = Canvas.node(Tile, (h, { name }) => h.paint("tile", () => { drawn.set(name, h.size) }))
-    const FloorView = Canvas.node(Floor, { size: "fill" }, h => h.nodes(TileView))
-    const element = yield* mount()
-    const handle = where === "alone" ? yield* Browser.attach(FloorView, element)
-      : yield* Browser.attach(Browser.node(Floor, h => h.viewport(FloorView)), element)
+    class Painted extends Node.Service<Painted>()("Painted", {
+      make: ({ name }: Node.Observed<typeof Tile>) => Canvas.paint(h => h.paint("tile", () => { drawn.set(name, h.size) }))
+    }) {}
+    class Laid extends Node.Service<Laid>()("Laid", {
+      make: Effect.fnUntraced(function*() {
+        yield* Node.follow(Tile, Painted, { in: yield* Session.add("Floor", Session.local(Node.simulation(Floor))) })
+      })
+    }) {}
+    class Hall extends Node.Service<Hall>()("Hall", { make: () => Laid.add("Laid") }) {}
+    const element = yield* mount(), view = Browser.surface(Laid, { size: "fill" })
+    const handle = where === "alone" ? yield* Browser.attach(view, element)
+      : yield* Browser.attach(Browser.node(Hall, h => h.div.attrs({ style: "height:100%" }).children(...h.nodes(view))), element)
+    yield* presentUntil(handle, () => drawn.size === 2)
+    drawn.clear()
     present(handle)
     const at = (size: Size) => new Map([["left", size], ["right", size]])
     expect(drawn).toEqual(at([240, 120]))
@@ -367,30 +453,29 @@ it.live.each(["alone", "inside an HTML view"])("a view draws its children for th
     yield* handle.tick
     present(handle)
     expect(drawn).toEqual(at([430, 120]))
-  }).pipe(Effect.scoped, Effect.provide(services)))
+  }).pipe(Effect.scoped, Effect.provide([services, Canvas.layer])))
 
 it.live("a crossfade goes on through a resize", () => Effect.gen(function*() {
   class Tint extends Node.Service<Tint>()("Tint", {
-    make: ({ color }: { readonly color: string }) => Effect.succeed({ color })
+    make: ({ color }: { readonly color: string }) => Canvas.paint(h =>
+      h.rect("tint", { x: 0, y: 0, width: h.size[0], height: h.size[1], fill: color }))
   }) {}
   class Show extends Node.Service<Show>()("Show", {
     make: Effect.fnUntraced(function*() {
       const tint = yield* Node.group("Tint", Tint)
       yield* tint.spawn({ color: "#ff0000" })
-      return { next: Effect.andThen(tint.free(() => true), tint.spawn({ color: "#0000ff" })) }
+      yield* Node.connect(Node.pressed(Pad.Hold), () =>
+        Effect.andThen(tint.free(() => true), tint.spawn({ color: "#0000ff" })))
     })
   }) {}
-  const TintView = Canvas.node(Tint, (h, { color }) =>
-    h.rect("tint", { x: 0, y: 0, width: h.size[0], height: h.size[1], fill: color }))
-  const Picture = Canvas.node(Show, { size: "fill", crossfadeMs: 1000 }, h => h.nodes(TintView))
-  const ShowView = Browser.node(Show, (h, { next }) => h.div.attrs({ style: "height:100%" }).children(
-    h.button.on("click", next).children("Next"), h.viewport(Picture)))
   const element = yield* mount()
-  const handle = yield* Browser.attach(ShowView, element)
+  const handle = yield* Browser.attach(Browser.surface(Show, { size: "fill", crossfadeMs: 1000 }), element, { actions: [Pad] })
+  yield* presentUntil(handle, () => element.querySelector("canvas") !== null)
   const canvas = element.querySelector("canvas")!
   present(handle, 0)
-  element.querySelector("button")!.click()
+  yield* mouse("mousePressed", 80, 40, 1)
   yield* handle.tick
+  yield* mouse("mouseReleased", 80, 40)
   present(handle, 0)
   present(handle, 500)
   const half = (x: number) => {
@@ -403,7 +488,7 @@ it.live("a crossfade goes on through a resize", () => Effect.gen(function*() {
     .toEqual([480, true, true])
   present(handle, 1000)
   expect([...canvas.getContext("2d")!.getImageData(440, 40, 1, 1).data]).toEqual([0, 0, 255, 255])
-}).pipe(Effect.scoped, Effect.provide(services)))
+}).pipe(Effect.scoped, Effect.provide([services, Canvas.layer])))
 
 it.live.each(["Pixi", "Three"] as const)("%s comes back at the size its element got while the context was lost", name =>
   Effect.gen(function*() {
@@ -436,14 +521,19 @@ it.live("Vgpu comes back at the size of its element on a new device", () => Effe
 }).pipe(Effect.scoped, Effect.provide(services)))
 
 it.live("a renderer that cannot follow its element says so", () => Effect.gen(function*() {
-  const Fixed = Renderer.define({ draw: {}, open: () => Effect.succeed({ present() {} }) })
+  const fixed = Layer.effect(Draw2D.Renderer2D, Effect.map(Draw2D.Renderer2D, one => ({
+    ...one, open: () => Effect.succeed({ present() {} })
+  }))).pipe(Layer.provide(Canvas.layer))
+  class Mat extends Node.Service<Mat>()("Mat", {
+    make: () => Draw2D.Rect.add("Mat", { x: 0, y: 0, width: 10, height: 10, fill: "red" })
+  }) {}
   const element = yield* mount()
-  const run = (size: Size | "fill") => Browser.run(Fixed.node(Floor, { size }, () => null), element)
+  const run = (size: Size | "fill") => Browser.run(Browser.surface(Mat, { size }), element).pipe(Effect.provide(fixed))
   const failed = yield* Effect.flip(run("fill"))
   expect(failed).toBeInstanceOf(Renderer.Unavailable)
   expect(failed.message).toBe(
-    "Unable to initialize Floor: This renderer cannot follow the size of its element. " +
-    "Give the view a fixed size, such as [1280, 720]"
+    "Unable to initialize Mat: This renderer cannot follow the size of its element. " +
+    "Give the surface a fixed size, such as [1280, 720]"
   )
   // A fixed size asks nothing new of it.
   expect(yield* Effect.timeoutOption(run([48, 48]), "200 millis")).toMatchObject({ _tag: "None" })

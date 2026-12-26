@@ -1,4 +1,3 @@
-import { Draw3D } from "@arcadekit/three"
 import { Browser } from "arcadekit/browser"
 import { Effect, Option } from "effect"
 import { IonRush, Menu } from "../game/game.ts"
@@ -6,7 +5,7 @@ import { Run } from "../game/run.ts"
 import { laps } from "../race/course.ts"
 import { hud, outline, time } from "./hud.ts"
 
-const canyon = Draw3D.surface(Run, { size: "fill" })
+const canyon = Browser.surface(Run, { size: "fill" })
 const running = Browser.node(Run, (h, { race }) =>
   h.div
     .class("race")

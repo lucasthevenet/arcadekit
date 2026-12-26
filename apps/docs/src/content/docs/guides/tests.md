@@ -4,7 +4,7 @@ title: "Run the tests"
 
 `pnpm test` builds all five library packages, checks the TypeScript contracts and runs the Vitest `unit` project in Node. Use `it.effect` from `@effect/vitest` for scoped tests with a test clock. Use `it.live` when the test depends on real timers or browser events. For a focused run after building, use `pnpm exec vitest run --project unit test/race.test.ts`.
 
-Install Chromium once for the browser projects. On Linux, Playwright can install its system dependencies with `--with-deps`.
+Install Chromium once for the browser projects, and again when the version of Playwright changes. The tests of fields and HTML in a canvas need Chromium 157 or later. On Linux, Playwright can install its system dependencies with `--with-deps`.
 
 ```sh
 pnpm exec playwright install --no-shell chromium

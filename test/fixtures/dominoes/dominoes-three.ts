@@ -1,11 +1,12 @@
-import { Effect } from "effect"
+import { Context, Effect, Layer } from "effect"
 import * as T from "three"
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js"
-import { Three } from "@arcadekit/three"
-import { Node, Session } from "arcadekit"
+import { Draw3D, Three } from "@arcadekit/three"
+import { Node, Node3D, Session } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Body } from "arcadekit/physics/3d"
-import { board, count, DominoRun, DominoRunGame, size, tiles } from "./dominoes.ts"
+import { board, count, DominoRun, DominoRunGame, size } from "./dominoes.ts"
 
 // A single texture and beveled mesh serve the entire line of tiles.
 function pieces() {
@@ -40,6 +41,33 @@ function pieces() {
   }
 }
 
+/** What every tile shares. The program that draws them owns it. */
+export class Pieces extends Context.Service<Pieces>()("Pieces", {
+  make: Effect.acquireRelease(Effect.sync(pieces), made => Effect.sync(made.dispose))
+}) {
+  static readonly layer = Layer.effect(Pieces, Pieces.make)
+}
+
+class TilesView extends Node.Service<TilesView>()("TilesView", {
+  make: Effect.fnUntraced(function*({ tiles }: Node.Observed<typeof DominoRun>) {
+    const { geometry, materials } = yield* Pieces
+    yield* Three.paint(h => Effect.map(tiles, rows => rows.map(({ order, pose }) => {
+      const color = Math.floor(order.index * materials.length / count)
+      return h.mesh("tile" + order.index, geometry, materials[color]!, {
+        position: Vec3.toTuple(pose), quaternion: Quat.toTuple(Body.rotation(pose)), castShadow: true, receiveShadow: true
+      })
+    })))
+  })
+}) {}
+
+/** It looks at the board from the side or from above. */
+class Eye extends Node.Service<Eye>()("Eye", {
+  make: Effect.fnUntraced(function*({ overhead }: { readonly overhead: Node.Reading<boolean> }) {
+    yield* Node3D.bind(Effect.map(overhead, above => above ? { x: 0, y: 0.8, z: 0.001 } : { x: 0.14, y: 0.5, z: 0.67 }))
+    yield* Draw3D.Camera.add("Camera", { projection: "orthographic", height: 0.32, far: 2, lookAt: [0, 0.007, 0] })
+  })
+}) {}
+
 /**
  * The page: the run, and where this machine looks at it from. No tick of the game depends on that, so the page keeps it
  * and turning the table never reaches the physics.
@@ -48,51 +76,33 @@ export class DominoPage extends Node.Service<DominoPage>()("DominoPage", {
   make: Effect.fnUntraced(function*() {
     const match = yield* Session.add("Match", Session.local(DominoRunGame))
     const overhead = yield* Node.state(false)
+    yield* Eye.add("Eye", { overhead: overhead.get })
+    yield* Three.paint(h => [
+      h.ambientLight("sky", { intensity: 1.8 }),
+      h.directionalLight("sun", { position: [-0.2, 0.4, 0.23], intensity: 2.15, castShadow: true, shadowSize: 1024 }),
+      h.box("base", {
+        position: [0, -board.y / 2, 0], scale: Vec3.toTuple(board), color: 0x235163, lit: true, receiveShadow: true
+      }),
+      ...[-1, 1].map(sign => h.box("trim" + sign, {
+        position: [0, -0.007, sign * board.z / 2], scale: [board.x, 0.002, 0.0004], color: 0x77aca5
+      }))
+    ])
+    yield* Node.follow(DominoRun, TilesView, { in: match })
     return { match, overhead: overhead.get, turn: overhead.update(above => !above) }
   })
 }) {}
 
-/** The board. The scope that opens it owns the mesh and the materials every tile shares. */
-export const boardView = Effect.gen(function*() {
-  const { geometry, materials } = yield* Effect.acquireRelease(
-    Effect.sync(pieces), assets => Effect.sync(assets.dispose)
-  )
-  const Tiles = Three.node(DominoRun, (h, { table }) => Effect.map(table, view =>
-    view.rows(tiles).map(({ order, pose }) => {
-      const color = Math.floor(order.index * materials.length / count)
-      return h.mesh("tile" + order.index, geometry, materials[color]!, {
-        position: Vec3.toTuple(pose), quaternion: Quat.toTuple(Body.rotation(pose))
-      })
-    })))
-  return Three.configure({
-    background: 0x113546, antialias: true,
-    beforeRender(stage, _, renderer) {
-      renderer.shadowMap.enabled = true
-      const sun = stage.getObjectByName("sun") as T.DirectionalLight
-      if (sun.castShadow) return
-      sun.castShadow = true
-      sun.shadow.mapSize.set(1024, 1024)
-      sun.shadow.normalBias = 0.0008
-      Object.assign(sun.shadow.camera, { left: -0.34, right: 0.34, top: 0.3, bottom: -0.3, near: 0.03, far: 1.4 })
-      sun.shadow.camera.updateProjectionMatrix()
-      stage.traverse(object => {
-        if (object instanceof T.Mesh) {
-          object.castShadow = object.geometry === geometry
-          object.receiveShadow = true
-        }
-      })
-    }
-  }).node(DominoPage, { size: [1080, 540] }, (h, { match, overhead }) => Effect.map(overhead, above => h.group("table",
-    h.camera("eye", {
-      projection: "orthographic", height: 0.32, far: 2,
-      position: above ? [0, 0.8, 0.001] : [0.14, 0.5, 0.67], lookAt: [0, 0.007, 0]
-    }),
-    h.ambientLight("sky", { intensity: 1.8 }),
-    h.directionalLight("sun", { position: [-0.2, 0.4, 0.23], intensity: 2.15 }),
-    h.box("base", { position: [0, -board.y / 2, 0], scale: Vec3.toTuple(board), color: 0x235163, lit: true }),
-    ...[-1, 1].map(sign => h.box("trim" + sign, {
-      position: [0, -0.007, sign * board.z / 2], scale: [board.x, 0.002, 0.0004], color: 0x77aca5
-    })),
-    ...h.session(match, Tiles)
-  )))
-})
+export const boardView = Browser.surface(DominoPage, { size: [1080, 540] })
+
+/** What draws the board. */
+export const renderer = Three.configure({
+  background: 0x113546, antialias: true, shadows: true,
+  beforeRender(stage) {
+    // The props of a light do not say how far its shadow reaches, and the usual reach is far too wide for a small board.
+    const { shadow } = stage.getObjectByName("sun") as T.DirectionalLight
+    if (shadow.normalBias) return
+    shadow.normalBias = 0.0008
+    Object.assign(shadow.camera, { left: -0.34, right: 0.34, top: 0.3, bottom: -0.3, near: 0.03, far: 1.4 })
+    shadow.camera.updateProjectionMatrix()
+  }
+}).layer

@@ -5,6 +5,7 @@ The page is a tree of nodes too. It runs on one machine, so its nodes may wait, 
 | Only on a page | Use |
 | --- | --- |
 | `Session.add(name, session, { frozen, seats, input })` | Hold a game for as long as this node lives |
+| `Node.follow(Run, RunView, { in: match })` | [Draw that game](./browser.md) |
 | `Node.fork(effect)` | Run something that waits, beside the page. It ends with the node. |
 | `Node.press(input, player)` | Do what the player could do themselves |
 
@@ -83,17 +84,19 @@ import { Node, Session } from "arcadekit"
 import { Campaign } from "../game/campaign.ts"
 import { Menu } from "../run/controls.ts"
 import type { CourseId } from "../run/course.ts"
-import { TrafficGame } from "./traffic.ts"
+import { Traffic, TrafficGame } from "./traffic.ts"
+import { TrafficView } from "./traffic-view.ts"
 
 export class Harbor extends Node.Service<Harbor>()("Harbor", {
   make: Effect.fnUntraced(function*() {
     const course = yield* Node.state<CourseId>("cove")
     const traffic = yield* Session.add("Traffic", Session.local(TrafficGame))
+    yield* Node.follow(Traffic, TrafficView, { in: traffic })
     yield* Node.connect(Node.pressed(Menu.Switch), () => course.update(now => now === "cove" ? "strait" : "cove"))
     yield* Node.connect(Node.pressed(Menu.Confirm), Effect.fnUntraced(function*() {
       yield* (yield* Campaign).sail(yield* course.get)
     }))
-    return { course: course.get, traffic }
+    return { course: course.get }
   })
 }) {}
 ```
@@ -108,7 +111,8 @@ import { Effect } from "effect"
 import { Node, Session } from "arcadekit"
 import { Menu } from "../run/controls.ts"
 import type { CourseId } from "../run/course.ts"
-import { RunEnded, RunGame } from "../run/run.ts"
+import { Run, RunEnded, RunGame } from "../run/run.ts"
+import { RunView } from "../run/run-view.ts"
 import { Campaign } from "./campaign.ts"
 import { PauseMenu } from "./pause-menu.ts"
 
@@ -118,6 +122,7 @@ export class Voyage extends Node.Service<Voyage>()("Voyage", {
     const run = yield* Session.add("Run", Session.local(RunGame, { props: { course } }), {
       frozen: Effect.map(pause.all, menus => menus.length > 0)
     })
+    yield* Node.follow(Run, RunView, { in: run })
     yield* Node.connect(Node.pressed(Menu.Pause), () => pause.spawn())
     yield* Node.connect(run.heard(RunEnded), Effect.fnUntraced(function*(outcome) {
       const campaign = yield* Campaign
@@ -179,7 +184,7 @@ A service a node needs appears in the type of the finished program. Provide its 
 ## Bind resources to the right lifetime
 
 - **Data required by the rules.** Load it in a node of the page, and spawn the node that holds the session once the data is there, with the data as a prop.
-- **Art and sound.** The view that draws art declares it. See [Load art and play sounds](./browser.md).
+- **Art and sound.** The node that uses art loads it. See [Load art and play sounds](./browser.md).
 - **The whole application.** Acquire it in the scope around `Browser.run`.
 
 Read [Build the page around a game](https://arcadekit.dev/guides/page/).

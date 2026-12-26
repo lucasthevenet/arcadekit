@@ -183,7 +183,8 @@ A page in a match knows two states of it. The **confirmed** state is what every 
 | Who reads | Confirmed | Predicted |
 | --- | --- | --- |
 | A node of the page, such as a HUD | `match.read(flag => …)`, `match.model`, `match.heard(Message)` | `match.predicted(flag => …)` |
-| The view of a node in the match | `h.confirmed(flag => …)` | The node it is given |
+| A node that [follows](/api/core/node/#follow) one in the match | `Node.confirmed(flag.owner)` | `flag.owner` |
+| The HTML view of a node in the match | `h.confirmed(flag => …)` | The node it is given |
 
 ```ts
 import { Browser } from "arcadekit/browser"
@@ -228,25 +229,25 @@ export const YardView = Browser.node(Yard, Effect.fnUntraced(function*(h, yard) 
 - **Confirmed** is for what must not be taken back, such as a score, a winner, a result you save or a menu that opens at the end. It comes one trip to the authority and back after the prediction, plus the ticks the authority waits for late frames.
 - **Predicted** is for what has to keep up with the picture, such as a camera that follows a car or a name above it.
 - What a node of the page does with a prediction stays done when the prediction was wrong. Start sounds, saves and screens from the confirmed state.
-- A node can be in one state and not yet in the other. `h.confirmed` then gives `undefined`.
+- A node can be in one state and not yet in the other. `Node.confirmed` and `h.confirmed` then give `undefined`.
 
 `Session.local` predicts nothing. Both states are the same there, so one set of nodes and views plays offline and online.
 
 ## Move smoothly between two ticks
 
-A display often draws more frames than the match runs ticks. A view that a renderer draws has `h.lerp`, which gives a number between the last tick and this one.
+A display often draws more frames than the match runs ticks. `Node.between` gives a number between the last tick and this one. It blends what is predicted, which is what the player sees.
 
 | Who draws | What it writes |
 | --- | --- |
-| The view of a node in the match | `h.lerp(runner => runner.x)` |
-| The view of a node of the page | `h.lerp(match, shown => shown.x)` |
+| A node that [follows](/api/core/node/#follow) one in the match | `Node.between(sprint.x)` |
+| A node of the page | `Node.between(Effect.map(match.predicted(sprint => sprint.x), Option.getOrElse(() => 0)))` |
 
-The first asks the node, as the view does. The second reads what the game [`shows`](/guides/nodes/#say-what-the-page-may-show), and is `undefined` while there is no match. Both blend what is predicted, which is what the player sees.
+The second also says what to draw while there is no match. It asks `match.predicted`, because `match.read` and `match.model` can move by several ticks at once.
 
-A node with a [place](/guides/nodes/#draw-it) needs neither. The renderer draws it between the two ticks by itself, and `h.pose` and `h.poseOf(ref)` give the same place.
+A node with a [place](/guides/nodes/#draw-it) needs neither. What follows it is drawn between the two ticks by itself, and `Node2D.pose` and `Node2D.poseOf(ref)` give the same place.
 
 ```ts
-import { Canvas } from "arcadekit/browser"
+import { Canvas, Draw2D } from "arcadekit/browser"
 
 class Sprint extends Node.Service<Sprint>()("Sprint", {
   make: Effect.fnUntraced(function*() {
@@ -255,27 +256,26 @@ class Sprint extends Node.Service<Sprint>()("Sprint", {
     return { x: x.get }
   })
 }) {}
-const SprintGame = Node.simulation(Sprint, {
-  input: [Pad],
-  shows: { model: Schema.Struct({ x: Schema.Finite }), read: sprint => Effect.all({ x: sprint.x }) }
-})
-const SprintView = Canvas.node(Sprint, h =>
-  h.circle("runner", { x: h.lerp(sprint => sprint.x), y: 90, radius: 8, fill: "#137c72" }))
+const SprintGame = Node.simulation(Sprint, { input: [Pad] })
+
+class SprintView extends Node.Service<SprintView>()("SprintView", {
+  make: ({ x }: Node.Observed<typeof Sprint>) =>
+    Draw2D.Circle.add("Runner", { x: Node.between(x), y: 90, radius: 8, fill: "#137c72" })
+}) {}
 
 class Stand extends Node.Service<Stand>()("Stand", {
   make: Effect.fnUntraced(function*() {
-    return { match: yield* Session.add("Match", Session.online(SprintGame, { room: "practice" })) }
+    const match = yield* Session.add("Match", Session.online(SprintGame, { room: "practice" }))
+    yield* Node.follow(Sprint, SprintView, { in: match })
+    // The label belongs to the page and stays above the runner.
+    const x = match.predicted(sprint => sprint.x)
+    yield* Draw2D.Text.add("Name", {
+      x: Node.between(Effect.map(x, Option.getOrElse(() => 0))), visible: Effect.map(x, Option.isSome),
+      y: 70, value: "Team A", font: "14px sans-serif", fill: "#137c72"
+    })
   })
 }) {}
-
-// The label belongs to the page and stays above the runner.
-export const StandView = Canvas.node(Stand, { size: [320, 180] }, (h, { match }) => {
-  const x = h.lerp(match, shown => shown.x)
-  return [
-    ...h.session(match, SprintView),
-    x === undefined ? null : h.text("name", { x, y: 70, font: "14px sans-serif", value: "Team A", fill: "#137c72" })
-  ]
-})
+export const StandView = Browser.surface(Stand, { size: [320, 180] })
 ```
 
 A blend starts from what the last tick **showed**, not from what a rollback later made of that tick:
@@ -284,11 +284,11 @@ A blend starts from what the last tick **showed**, not from what a rollback late
 - **When the match skips a tick**, because it waits for the room, is paused or is `frozen`, it shows the same state twice and stands still.
 - **A node that has just appeared** is drawn where it is. That is also true of a new match in the place of an old one.
 
-A teleport is blended like any other movement. Read the value without `h.lerp` for a tick in which a thing should jump.
+A teleport is blended like any other movement. Read the value without `Node.between` for a tick in which a thing should jump.
 
 ### Blend an angle, a rotation or a list
 
-`h.lerp` blends one number. `h.between` blends anything else. It takes one more function at the end, which gets the value the last tick showed, the value now, and how far the display is between the two, from 0 to 1. What it returns is what `h.between` returns.
+Give `Node.between` a function to blend anything but a number. It gets the value the last tick showed, the value now, and how far the display is between the two, from 0 to 1.
 
 ```ts
 import { Scalar } from "arcadekit/math"
@@ -304,26 +304,26 @@ class Belt extends Node.Service<Belt>()("Belt", {
   })
 }) {}
 
-export const BeltView = Canvas.node(Belt, { size: [320, 180] }, h => {
-  const heading = h.between(belt => belt.heading, Scalar.lerpAngle)
-  const crates = h.between(belt => belt.crates, (before, now, alpha) => {
-    const last = new Map(before.map(({ id, x }) => [id, x]))
-    return now.map(({ id, x }) => ({ id, x: Scalar.lerp(last.get(id) ?? x, x, alpha) }))
-  })
-  return [
-    h.circle("compass", {
-      x: 160 + 20 * Math.sin(heading), y: 40 - 20 * Math.cos(heading), radius: 4, fill: "#137c72"
-    }),
-    ...crates.map(({ id, x }) => h.rect(`crate-${id}`, { x, y: 90, width: 16, height: 16, fill: "#137c72" }))
-  ]
-})
+export class BeltView extends Node.Service<BeltView>()("BeltView", {
+  make: (belt: Node.Observed<typeof Belt>) => Canvas.paint(Effect.fnUntraced(function*(h) {
+    const heading = yield* Node.between(belt.heading, Scalar.lerpAngle)
+    const crates = yield* Node.between(belt.crates, (before, now, t) => {
+      const last = new Map(before.map(({ id, x }) => [id, x]))
+      return now.map(({ id, x }) => ({ id, x: Scalar.lerp(last.get(id) ?? x, x, t) }))
+    })
+    return [
+      h.circle("compass", {
+        x: 160 + 20 * Math.sin(heading), y: 40 - 20 * Math.cos(heading), radius: 4, fill: "#137c72"
+      }),
+      ...crates.map(({ id, x }) => h.rect(`crate-${id}`, { x, y: 90, width: 16, height: 16, fill: "#137c72" }))
+    ]
+  }))
+}) {}
 ```
 
 `Scalar.lerpAngle`, `Vec2.lerp`, `Vec3.lerp` and `Quat.slerp` from [`arcadekit/math`](/guides/math/) fit as they are. An angle and a rotation then turn the short way round.
 
-A list has to match its things by their id, because one may come or go between two ticks. Above, a crate that has just come is drawn where it is. A crate that is a node of its own needs none of this. The function sees both values, so it can also spot a teleport and return the value now. Keep it pure, because a view can run more than once for a frame.
-
-A view of the page writes `h.between(match, shown => shown.heading, Scalar.lerpAngle)`.
+A list has to match its things by their id, because one may come or go between two ticks. Above, a crate that has just come is drawn where it is. A crate that is a node of its own needs none of this. The function sees both values, so it can also spot a teleport and return the value now. Keep it pure, because it can run more than once for a frame.
 
 ## Resolve every player in one node
 

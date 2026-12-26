@@ -1,17 +1,19 @@
-/** The layers, a configured graph and the lights of a glTF model on the surface of a Three view, in a real browser. */
+/** The layers, a configured graph and the lights of a glTF model on a Three surface, in a real browser. */
 import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { expect, it, vi } from "@effect/vitest"
 import * as T from "three"
-import { Input, Node, Session } from "arcadekit"
+import { Input, Node, Node3D, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import { RenderGraph, Three } from "@arcadekit/three"
+import { Draw3D, RenderGraph, Three } from "@arcadekit/three"
 import { present, presentUntil, services, stage } from "../surfaces.ts"
 import { model } from "../triangle.ts"
 
 const memory = Layer.provide(Input.layerBindings({ key: "lighting" }), KeyValueStore.layerMemory)
 const size = [64, 64] as const
 const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { timeout: 8000, interval: 16 }))
+
+const Pad = Input.actions("Room", { Only: Input.button([Input.key("KeyO")]), Swap: Input.button([Input.key("KeyS")]) })
 
 class Tile extends Node.Service<Tile>()("Tile", { make: () => Effect.succeed({}) }) {}
 const TileGame = Node.simulation(Tile)
@@ -30,11 +32,11 @@ it.live("surface tint samples the configured background in linear color", () =>
       uniforms: { picture: RenderGraph.surface(), tint: [1, 0, 1] },
       fragment: "vec4 shade(vec2 uv) { return texture2D(picture, uv) * vec4(tint, 1.); }"
     })
-    const Empty = Three.configure({ graph, background: 0x808080, preserveDrawingBuffer: true }).node(Tile, { size }, () => null)
-    const Framed = Browser.node(Tile, h => h.div(h.viewport(Empty)))
+    class Empty extends Node.Service<Empty>()("Empty", { make: () => Three.paint(() => null) }) {}
+    const { layer } = Three.configure({ graph, background: 0x808080, preserveDrawingBuffer: true })
     const element = document.body.appendChild(document.createElement("div"))
     yield* Effect.addFinalizer(() => Effect.sync(() => element.remove()))
-    yield* Effect.forkScoped(Effect.provide(Browser.run(Browser.game(TileGame, Framed), element), memory))
+    yield* Effect.forkScoped(Effect.provide(Browser.run(Browser.surface(Empty, { size }), element), [memory, layer]))
     yield* until(() => expect(element.querySelector("canvas")).not.toBeNull())
     const canvas = element.querySelector("canvas")!
     // The whole surface is the configured grey, sampled in linear colour and tinted to magenta by the graph.
@@ -55,43 +57,82 @@ const inverted = <S extends RenderGraph.Scope>(picture: RenderGraph.Color<S>, un
     fragment: "vec4 shade(vec2 uv) { vec4 p = texture2D(picture, uv); return vec4(p.a - p.rgb, p.a); }"
   })
 
-/** Draw a view on a page, and read one of its pixels, counted from the bottom left. */
-const painted = (settings: Three.Settings, make: (three: ReturnType<typeof Three.configure>) => Browser.Root) =>
-  Effect.gen(function*() {
-    let scenes: T.Scene[] = []
-    const three = Three.configure({
-      ...settings, preserveDrawingBuffer: true, beforeRender: scene => { scenes.push(scene) }
-    })
-    const element = yield* stage
-    const handle = yield* Browser.attach(make(three), element)
-    yield* presentUntil(handle, () => scenes.length > 0)
-    return {
-      /** Draw once more. Gives the scenes that were drawn, from the bottom to the top. */
-      draw: () => {
-        scenes = []
-        present(handle)
-        return scenes
-      },
-      at: (x: number, y: number) => pixel(element.querySelector("canvas")!, x, y)
-    }
+/** Draw a node on a page, and read one of its pixels, counted from the bottom left. */
+const painted = (settings: Three.Settings, view: Browser.Root<Draw3D.Renderer3D>) => Effect.gen(function*() {
+  let scenes: T.Scene[] = []
+  const { layer } = Three.configure({
+    ...settings, preserveDrawingBuffer: true, beforeRender: scene => { scenes.push(scene) }
   })
+  const element = yield* stage
+  const handle = yield* Effect.provide(Browser.attach(view, element, { actions: [Pad] }), layer)
+  yield* presentUntil(handle, () => scenes.length > 0)
+  return {
+    press: (code: string) => Effect.gen(function*() {
+      for (const type of ["keydown", "keyup"]) {
+        document.dispatchEvent(new KeyboardEvent(type, { code }))
+        yield* handle.tick
+      }
+    }),
+    /** Draw once more. Gives the scenes that were drawn, from the bottom to the top. */
+    draw: () => {
+      scenes = []
+      present(handle)
+      return scenes
+    },
+    at: (x: number, y: number) => pixel(element.querySelector("canvas")!, x, y)
+  }
+})
 
-it.live("a layer lies over the world with a camera, lights and depth of its own", () => Effect.gen(function*() {
-  let show = { top: true, hud: true }
-  const { draw, at } = yield* painted({}, three => Browser.game(TileGame, three.node(Tile, { size }, h => [
-    h.camera("eye", { position: [0, 0, 2] }),
-    h.ambientLight("sun", { intensity: 4 }),
-    // It fills the view from right before the eye, so nothing that shares its depth could be seen.
-    h.plane("wall", { position: [0, 0, 1], scale: 10, color: 0x0000ff, lit: true }),
-    show.top ? h.layer("top", h.camera("eye", flat), h.plane("dot", { position: [0, 0, -90], scale: 4, color: 0x00ff00 })) : null,
-    show.hud ? h.layer("hud",
-      h.camera("eye", flat),
+class Eye extends Node.Service<Eye>()("Eye", {
+  make: Effect.fnUntraced(function*(props: { readonly panel?: RenderGraph.Panel }) {
+    yield* Node3D.place({ x: 0, y: 0, z: 50 })
+    yield* Draw3D.Camera.add("Camera", { ...flat, ...props })
+  })
+}) {}
+
+/** A dot that is far away, in a picture of its own. */
+class Top extends Node.Service<Top>()("Top", {
+  make: Effect.fnUntraced(function*() {
+    yield* Draw3D.layer
+    yield* Eye.add("Eye")
+    yield* Draw3D.Plane.add("Dot", { position: [0, 0, -90], scale: 4, color: 0x00ff00 })
+  })
+}) {}
+class Hud extends Node.Service<Hud>()("Hud", {
+  make: Effect.fnUntraced(function*() {
+    yield* Draw3D.layer
+    yield* Eye.add("Eye")
+    yield* Three.paint(h => [
       h.plane("mark", { position: [0, 0, -50], scale: 16, color: 0xff0000 }),
       h.plane("dark", { position: [20, 0, 0], scale: 8, color: 0xffffff, lit: true }),
-      h.group("lamp", { position: [-20, 0, 0] }, h.plane("glow", { scale: 8, color: 0x00ffff }))) : null
-  ])))
+      h.group("lamp", { position: [-20, 0, 0] }, h.plane("glow", { scale: 8, color: 0x00ffff }))
+    ])
+  })
+}) {}
+class Room extends Node.Service<Room>()("Room", {
+  make: Effect.fnUntraced(function*() {
+    const top = yield* Node.group("Top", Top), hud = yield* Node.group("Hud", Hud)
+    yield* Look.add("Look")
+    yield* Draw3D.AmbientLight.add("Sun", { intensity: 4 })
+    // It fills the view from right before the eye, so nothing that shares its depth could be seen.
+    yield* Draw3D.Plane.add("Wall", { position: [0, 0, 1], scale: 10, color: 0x0000ff, lit: true })
+    yield* top.spawn()
+    yield* hud.spawn()
+    yield* Node.connect(Node.pressed(Pad.Only), () => top.free())
+    yield* Node.connect(Node.pressed(Pad.Swap), () => Effect.andThen(hud.free(), top.spawn()))
+  })
+}) {}
+class Look extends Node.Service<Look>()("Look", {
+  make: Effect.fnUntraced(function*() {
+    yield* Node3D.place({ x: 0, y: 0, z: 2 })
+    yield* Draw3D.Camera.add("Camera", {})
+  })
+}) {}
+
+it.live("a layer lies over the world with a camera, lights and depth of its own", () => Effect.gen(function*() {
+  const { draw, at, press } = yield* painted({}, Browser.surface(Room, { size }))
   const first = draw()
-  expect(first.map(scene => scene.name)).toEqual(["", "top", "hud"])
+  expect(first).toHaveLength(3)
   const mark = first[2]!.getObjectByName("mark")
   expect(at(4, 4)).toEqual(blue)
   // The dot is in a layer below the mark, whatever the distance of the two is.
@@ -99,10 +140,12 @@ it.live("a layer lies over the world with a camera, lights and depth of its own"
   // The sun of the world does not reach into a layer.
   expect(at(52, 32)).toEqual(black)
   expect(at(12, 32)).toEqual(cyan)
-  show = { top: false, hud: true }
-  expect(draw()[1]!.getObjectByName("mark")).toBe(mark)
-  show = { top: true, hud: false }
-  expect(draw().map(scene => scene.name)).toEqual(["", "top"])
+  yield* press("KeyO")
+  const [, hud, ...none] = draw()
+  expect(none).toEqual([])
+  expect(hud!.getObjectByName("mark")).toBe(mark)
+  yield* press("KeyS")
+  expect(draw()).toHaveLength(2)
   expect([at(32, 32), at(26, 32), at(52, 32)]).toEqual([green, blue, blue])
   expect(mark!.parent).toBeNull()
 }).pipe(Effect.scoped, Effect.provide(services)))
@@ -111,62 +154,83 @@ it.live("a panel gives its effect to the layers whose camera is bound to it, and
   const panel = RenderGraph.panel()
   const eyes = new Set<T.Camera>()
   const graph = inverted(panel.color, { depthMap: panel.depth, far: ({ camera }) => { eyes.add(camera); return camera.far } })
-  const { draw, at } = yield* painted({ graph, background: 0xff00ff }, three =>
-    Browser.game(TileGame, three.node(Tile, { size }, h => [
-      h.camera("eye", { ...flat, panel }),
-      h.plane("wall", { position: [0, -16, 0], scale: [64, 32, 1], color: 0x0000ff }),
-      h.layer("hud", h.camera("eye", flat), h.plane("mark", { scale: 16, color: 0xff0000 })),
-      h.layer("mirror", h.camera("eye", { ...flat, panel }), h.plane("mark", { position: [20, 0, 0], scale: 8, color: 0xff0000 }))
-    ])))
+  class Mirror extends Node.Service<Mirror>()("Mirror", {
+    make: Effect.fnUntraced(function*() {
+      yield* Draw3D.layer
+      yield* Eye.add("Eye", { panel })
+      yield* Draw3D.Plane.add("Mark", { position: [20, 0, 0], scale: 8, color: 0xff0000 })
+    })
+  }) {}
+  class Hall extends Node.Service<Hall>()("Hall", {
+    make: Effect.fnUntraced(function*() {
+      yield* Eye.add("Eye", { panel })
+      yield* Draw3D.Plane.add("Wall", { position: [0, -16, 0], scale: [64, 32, 1], color: 0x0000ff })
+      yield* Sign.add("Sign", { scale: 16, color: 0xff0000 })
+      yield* Mirror.add("Mirror")
+    })
+  }) {}
+  const { draw, at } = yield* painted({ graph, background: 0xff00ff }, Browser.surface(Hall, { size }))
   draw()
-  // The wall and what is in the mirror are turned around. The mark of the HUD is as it was, and so is the background.
+  // The wall and what is in the mirror are turned around. The sign is as it was, and so is the background.
   expect([at(4, 4), at(32, 32), at(52, 32), at(4, 60)]).toEqual([yellow, red, cyan, [255, 0, 255]])
   expect(eyes.size).toBe(2)
 }).pipe(Effect.scoped, Effect.provide(services)))
 
+/** A square in the middle, in a picture of its own. */
+class Sign extends Node.Service<Sign>()("Sign", {
+  make: Effect.fnUntraced(function*(props: { readonly scale: number; readonly color: number }) {
+    yield* Draw3D.layer
+    yield* Eye.add("Eye")
+    yield* Draw3D.Plane.add("Sign", props)
+  })
+}) {}
+
 it.live("a surface graph reads the world and all layers together", () => Effect.gen(function*() {
-  const { draw, at } = yield* painted({ graph: inverted(RenderGraph.surface()) }, three =>
-    Browser.game(TileGame, three.node(Tile, { size }, h => [
-      h.camera("eye", flat), h.plane("wall", { position: [0, -16, 0], scale: [64, 32, 1], color: 0x0000ff }),
-      h.layer("hud", h.camera("eye", flat), h.plane("mark", { scale: 16, color: 0xff0000 }))
-    ])))
+  class Hall extends Node.Service<Hall>()("Hall", {
+    make: Effect.fnUntraced(function*() {
+      yield* Eye.add("Eye")
+      yield* Draw3D.Plane.add("Wall", { position: [0, -16, 0], scale: [64, 32, 1], color: 0x0000ff })
+      yield* Sign.add("Sign", { scale: 16, color: 0xff0000 })
+    })
+  }) {}
+  const { draw, at } = yield* painted({ graph: inverted(RenderGraph.surface()) }, Browser.surface(Hall, { size }))
   draw()
   expect([at(4, 4), at(32, 32), at(4, 60)]).toEqual([yellow, cyan, [255, 255, 255]])
 }).pipe(Effect.scoped, Effect.provide(services)))
 
-/** A page around a match, whose own layer lies over those of the match. */
+/** What follows a match has a layer, and the page around it has one of its own below that. */
+class World extends Node.Service<World>()("World", {
+  make: Effect.fnUntraced(function*(_: Node.Observed<typeof Tile>) {
+    yield* Eye.add("Eye")
+    yield* Draw3D.Plane.add("Wall", { scale: 64, color: 0x0000ff })
+    yield* Sign.add("Weapon", { scale: 32, color: 0xff0000 })
+  })
+}) {}
 class Booth extends Node.Service<Booth>()("Booth", {
-  make: () => Effect.map(Session.add("Tile", Session.local(TileGame)), match => ({ match }))
+  make: Effect.fnUntraced(function*() {
+    const match = yield* Session.add("Tile", Session.local(TileGame))
+    yield* Sign.add("Score", { scale: 8, color: 0x00ff00 })
+    yield* Node.follow(Tile, World, { in: match })
+  })
 }) {}
 
-it.live("a page draws a match that has layers, and a layer of its own over them", () => Effect.gen(function*() {
-  const { draw, at } = yield* painted({}, three => {
-    const World = three.node(Tile, { size }, h => [
-      h.camera("eye", flat), h.plane("wall", { scale: 64, color: 0x0000ff }),
-      h.layer("weapon", h.camera("eye", flat), h.plane("blade", { scale: 32, color: 0xff0000 }))
-    ])
-    return three.node(Booth, { size }, (h, { match }) => [
-      h.layer("hud", h.camera("eye", flat), h.plane("score", { scale: 8, color: 0x00ff00 })), ...h.session(match, World)
-    ])
-  })
-  // Layers follow the list, and what is in none lies below them all.
-  expect(draw().map(scene => scene.name)).toEqual(["", "hud", expect.stringMatching(/\/weapon$/)])
+it.live("a page draws a match that has layers, and a layer of its own beside them", () => Effect.gen(function*() {
+  const { draw, at } = yield* painted({}, Browser.surface(Booth, { size }))
+  // Layers follow the order of the nodes, and what is in none lies below them all.
+  expect(draw()).toHaveLength(3)
   expect([at(4, 4), at(20, 20), at(32, 32)]).toEqual([blue, red, red])
 }).pipe(Effect.scoped, Effect.provide(services)))
 
-class Street extends Node.Service<Street>()("Street", { make: () => Tile.add("Tile") }) {}
-const misplaced = Three.node(Tile, h => h.layer("hud", h.camera("eye")))
-const nested = /The layer hud is in a group, in another layer or in the view of a placed node/
+const nested = /The layer (hud|menu) is in a group or in another layer/
+/** The types of a paint offer no camera and no layer, which are nodes. This is what the renderer says to a program that has no types. */
 it.live.each([
-  { name: "a layer in a group", view: (h: Three.Draw) => h.group("all", h.layer("hud")), message: nested },
-  { name: "a layer in another one", view: (h: Three.Draw) => h.layer("menu", h.layer("hud")), message: nested },
-  { name: "two cameras in one layer", view: (h: Three.Draw) => [h.camera("eye"), h.layer("hud", h.camera("a"), h.camera("b"))],
-    message: /Expected one camera per layer/ },
-  { name: "two layers of one name", view: (h: Three.Draw) => [h.layer("hud"), h.layer("hud")], message: /Duplicate render key hud/ },
-  { name: "a layer of a placed node", view: undefined, message: nested }
-])("refuses $name", ({ view, message }) => Effect.gen(function*() {
-  const page = Three.node(Street, { size }, h => view ? view(h) : h.nodes(misplaced))
-  const handle = yield* Browser.attach(page, yield* stage)
+  { name: "a layer in a group", paint: (h: Three.Draw) => h.group("all", h.layer("hud")), message: nested },
+  { name: "a layer in another one", paint: (h: Three.Draw) => h.layer("menu", h.layer("hud")), message: nested },
+  { name: "two cameras in one picture", paint: (h: Three.Draw) => [h.camera("a"), h.camera("b")], message: /Expected one camera per layer/ },
+  { name: "two shapes of one name", paint: (h: Three.Draw) => [h.box("crate"), h.sphere("crate")], message: /Duplicate render key crate/ }
+])("refuses $name", ({ paint, message }) => Effect.gen(function*() {
+  class Street extends Node.Service<Street>()("Street", { make: () => Three.paint(h => paint(h as unknown as Three.Draw)) }) {}
+  const handle = yield* Browser.attach(Browser.surface(Street, { size }), yield* stage).pipe(Effect.provide(Three.layer))
   const failed = yield* Effect.promise(() => vi.waitFor(() => {
     const failed = handle.draw({ alpha: 1, dropped: 0, backlog: 0 }, 0)
     expect(failed).toBeDefined()
@@ -198,9 +262,19 @@ const lamp = model({
 it.live("the lights of a glTF model turn and move with each copy", () => Effect.gen(function*() {
   let copies: Readonly<Record<string, Three.ModelProps>> = {}
   let scene: T.Scene | undefined
-  const View = Three.configure({ beforeRender: next => { scene = next } }).node(Tile, { size, assets: { lamp } }, h =>
-    h.group("stage", ...Object.entries(copies).map(([key, props]) => h.model(key, h.assets.lamp, props))))
-  const handle = yield* Browser.attach(Browser.game(TileGame, View), yield* stage)
+  class Posts extends Node.Service<Posts>()("Posts", {
+    make: Effect.fnUntraced(function*() {
+      const post = yield* Node.load(lamp)
+      yield* Three.paint(Effect.fnUntraced(function*(h) {
+        const model = yield* post
+        return h.group("stage", ...model ? Object.entries(copies).map(([key, props]) => h.model(key, model, props)) : [])
+      }))
+      return { ready: Effect.map(post, one => one !== undefined) }
+    })
+  }) {}
+  const { layer } = Three.configure({ beforeRender: next => { scene = next } })
+  const view = Browser.surface(Posts, { size, until: posts => posts.ready })
+  const handle = yield* Effect.provide(Browser.attach(view, yield* stage), layer)
   yield* presentUntil(handle, () => scene !== undefined)
   const shines = (copy: string, from: Three.Vec3, along: Three.Vec3) => {
     for (const name of ["Spot", "Sun", "LeftSpot", "RightSpot", "LeftSun", "RightSun"]) {

@@ -58,16 +58,23 @@ Give the page the groups it should sample.
 
 ```ts
 import { Effect } from "effect"
-import { Browser, Canvas } from "arcadekit/browser"
+import { Node } from "arcadekit"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Rink, RinkGame, Skate, Skater } from "./skate"
 
-const SkaterView = Canvas.node(Skater, Effect.fnUntraced(function*(h, skater) {
-  return h.circle("skater", { x: 160 + 150 * (yield* skater.x), y: 140 - 60 * (yield* skater.height), radius: 8, fill: "teal" })
-}))
-const RinkView = Canvas.node(Rink, { size: [320, 180] }, h => h.nodes(SkaterView))
+class SkaterView extends Node.Service<SkaterView>()("SkaterView", {
+  make: ({ x, height }: Node.Observed<typeof Skater>) => Draw2D.Circle.add("Body", {
+    x: Effect.map(x, x => 160 + 150 * x), y: Effect.map(height, height => 140 - 60 * height), radius: 8, fill: "teal"
+  })
+}) {}
+class RinkView extends Node.Service<RinkView>()("RinkView", {
+  make: (_: Node.Observed<typeof Rink>) => Node.follow(Skater, SkaterView)
+}) {}
 
 export const play = (element: Element) =>
-  Effect.scoped(Browser.run(Browser.game(RinkGame, RinkView), element, { actions: [Skate] }))
+  Browser.run(Browser.game(RinkGame, RinkView, { size: [320, 180] }), element, { actions: [Skate] }).pipe(
+    Effect.provide(Canvas.layer), Effect.scoped
+  )
 ```
 
 ## Sources
@@ -82,7 +89,7 @@ export const play = (element: Element) =>
 | `pointer("x", { surface: true })` | The position on the canvas under the pointer. It is 0 while the pointer is over the page around it. |
 | `wheel("y")` | The notches turned since the last tick, one at most. |
 
-A view turns a position on the canvas into its own units with `h.size`, as in `(h.input.X + 1) / 2 * h.size[0]`. That also holds for a panel that [fills its element](/guides/renderers/#fill-the-window).
+On the page, turn a position on the canvas into units with the size of `Browser.screen`, as in `(X + 1) / 2 * width`. That also holds for a surface that [fills its element](/guides/renderers/#fill-the-window).
 
 A wheel says how far it turned. Every other source says where the axis is. Add up a wheel axis on every tick, as in `zoom.update(zoom => zoom + Zoom)`. An online session counts every notch once, whether it skips a tick or [runs two for one sample](/guides/multiplayer/#drive-the-two-clocks).
 
@@ -179,12 +186,12 @@ The value leaves the dead zone from zero, and full deflection stays full. The ho
 
 ## Put a stick on the screen
 
-An on-screen stick is two axes over one zone. Give both `hover: false`. The node keeps where the stick is, so that the view can draw the knob.
+An on-screen stick is two axes over one zone. Give both `hover: false`. The node keeps where the stick is, so that the page can draw the knob.
 
 ```ts
 import { Effect } from "effect"
 import { Input, Node, type Player } from "arcadekit"
-import { Canvas } from "arcadekit/browser"
+import { Draw2D } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
 
 const base = { x: 60, y: 130, radius: 36 }
@@ -214,15 +221,18 @@ class Walker extends Node.Service<Walker>()("Walker", {
   })
 }) {}
 
-export const WalkerView = Canvas.node(Walker, Effect.fnUntraced(function*(h, walker) {
-  const at = yield* walker.at
-  const knob = Vec2.add(base, Vec2.scale(yield* walker.stick, base.radius))
-  return [
-    h.circle("walker", { x: at.x, y: at.y, radius: 8, fill: "teal" }),
-    h.circle("base", { ...base, fill: "lightgray" }),
-    h.circle("knob", { x: knob.x, y: knob.y, radius: 14, fill: "gray" })
-  ]
-}))
+export class WalkerView extends Node.Service<WalkerView>()("WalkerView", {
+  make: Effect.fnUntraced(function*({ at, stick }: Node.Observed<typeof Walker>) {
+    const knob = Effect.map(stick, tilt => Vec2.add(base, Vec2.scale(tilt, base.radius)))
+    yield* Draw2D.Circle.add("Body", {
+      x: Effect.map(at, at => at.x), y: Effect.map(at, at => at.y), radius: 8, fill: "teal"
+    })
+    yield* Draw2D.Circle.add("Base", { ...base, fill: "lightgray" })
+    yield* Draw2D.Circle.add("Knob", {
+      x: Effect.map(knob, at => at.x), y: Effect.map(knob, at => at.y), radius: 14, fill: "gray"
+    })
+  })
+}) {}
 ```
 
 A stick turns hover off because a mouse that only rests over it must not move the character, and a paddle leaves it on because it follows the mouse without a press.
@@ -337,7 +347,7 @@ export const Pilot = Input.actions("Pilot", {
 
 The option `pads: { 0: 0, 1: 1 }` of `Browser.run` pairs seats with gamepads. An unpaired seat reads every gamepad.
 
-In a view, `h.seats` lists each seat and the player it controls.
+`match.seats`, or `h.seats` in HTML, lists each seat and the player it controls.
 
 ## Rebind controls
 

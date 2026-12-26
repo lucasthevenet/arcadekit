@@ -106,6 +106,7 @@ This test plays a clear with the page around it, checks the saved record and rep
 // test/campaign.test.ts
 import { expect, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
+import { Canvas } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
@@ -140,7 +141,7 @@ it.effect("a clear is saved, shown, and replays to the same end", () =>
     expect(best.value.bestMillis).toBe(millis)
     const end = yield* Replay.verify(RunGame, played)
     expect(end.read(run => run.lit)).toBe(2)
-  }).pipe(Effect.scoped, Effect.provide(Save.memory)))
+  }).pipe(Effect.scoped, Effect.provide([Save.memory, Canvas.layer])))
 ```
 
 Read [Replay and debug a run](https://arcadekit.dev/guides/replay/).

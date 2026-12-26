@@ -6,6 +6,7 @@ import { Asset } from "arcadekit/assets"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Draw3D, Three } from "@arcadekit/three"
 import { Story } from "arcadekit/testing"
+import { Art } from "./fixtures/assets/assets.ts"
 
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.fnUntraced(function*() {
@@ -39,6 +40,18 @@ class Page extends Node.Service<Page>()("Page", {
     yield* Three.paint(h => h.fog("haze", { color: 0xffffff, density: 1 }))
     // @ts-expect-error a layer is said by a node
     yield* Three.paint(h => h.layer("map"))
+    const car = yield* Node.load(Three.gltf("car.glb")), picture = yield* Node.load(Art.car)
+    yield* Three.paint(Effect.fnUntraced(function*(h) {
+      const model = yield* car, texture = yield* picture
+      if (!model || !texture) return null
+      // @ts-expect-error a texture is not a parsed model
+      h.model("wrong", texture)
+      // @ts-expect-error a shape of another renderer
+      h.sprite("wrong", texture)
+      // @ts-expect-error the game says at which time of the clip it is
+      h.model("wrong", model, { clips: [{ name: "Drive" }] })
+      return h.group("race", h.model("car", model, { position: [0, 0, -(yield* x.get)] }))
+    }))
   })
 }) {}
 class Loading extends Node.Service<Loading>()("Loading", {
@@ -49,11 +62,11 @@ class Loading extends Node.Service<Loading>()("Loading", {
     yield* Draw3D.Model.add("Text", { model: yield* Node.load(Asset.text("car.txt")) })
   })
 }) {}
-const PageView = Draw3D.surface(Page, { size: "fill" }), LoadingView = Draw3D.surface(Loading, { size: "fill" })
+const PageView = Browser.surface(Page, { size: "fill" }), LoadingView = Browser.surface(Loading, { size: "fill" })
 
 // What draws and what loads are services like any other, so a page that forgets one does not compile.
 export const pages = [
-  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(PageView), Three.layer))),
+  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(PageView), Layer.merge(Three.layer, Asset.layer())))),
   Effect.runPromise(Effect.scoped(Effect.provide(Story.run(LoadingView), Layer.merge(Three.layer, Asset.layer())))),
   // @ts-expect-error nothing draws it
   Effect.runPromise(Effect.scoped(Story.run(PageView))),
@@ -70,7 +83,7 @@ class Mixed extends Node.Service<Mixed>()("Mixed", {
   })
 }) {}
 // @ts-expect-error the page draws in the plane and in space, and it has only one of the two
-export const mixed = Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw3D.surface(Mixed, { size: "fill" })), Three.layer)))
+export const mixed = Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Browser.surface(Mixed, { size: "fill" })), Three.layer)))
 
 class InGame extends Node.Service<InGame>()("InGame", {
   make: Effect.fnUntraced(function*() { yield* Draw3D.Box.add("Box", {}) })

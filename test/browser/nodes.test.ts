@@ -2,10 +2,10 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Node, Node2D, Node3D } from "arcadekit"
-import { Browser, Canvas } from "arcadekit/browser"
+import { Input, Node, Node2D, Node3D, Session } from "arcadekit"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
-import { Three } from "@arcadekit/three"
+import { Draw3D, Three } from "@arcadekit/three"
 import { Vgpu } from "@arcadekit/vgpu"
 import { presentUntil, stage } from "../surfaces.ts"
 
@@ -44,16 +44,40 @@ const Deep = Node.simulation(Arm3)
 const size = [64, 64] as const
 const box = { x: -4, y: -4, width: 8, height: 8 }
 const green = 0x44ddaa
+
+class ArmView extends Node.Service<ArmView>()("ArmView", {
+  make: (_: Node.Observed<typeof Arm>) => Node.follow(Lamp, LampView)
+}) {}
+class LampView extends Node.Service<LampView>()("LampView", {
+  make: (_: Node.Observed<typeof Lamp>) => Draw2D.Rect.add("Box", { ...box, fill: "#44ddaa" })
+}) {}
+class ArmView3 extends Node.Service<ArmView3>()("ArmView3", {
+  make: (_: Node.Observed<typeof Arm3>) => Node.follow(Lamp3, LampView3)
+}) {}
+class LampView3 extends Node.Service<LampView3>()("LampView3", {
+  make: (_: Node.Observed<typeof Lamp3>) => Draw3D.Box.add("Box", { scale: 8, color: green })
+}) {}
+class Eye extends Node.Service<Eye>()("Eye", {
+  make: Effect.fnUntraced(function*() {
+    yield* Node3D.place({ x: 0, y: 0, z: 10 })
+    yield* Draw3D.Camera.add("Camera", { projection: "orthographic", height: 64 })
+  })
+}) {}
+/** The eye stands still while the arm turns, so it belongs to the page and not to what follows the arm. */
+class Space extends Node.Service<Space>()("Space", {
+  make: Effect.fnUntraced(function*() {
+    yield* Eye.add("Eye")
+    yield* Node.follow(Arm3, ArmView3, { in: yield* Session.add("Match", Session.local(Deep)) })
+  })
+}) {}
+
+const flat = Browser.game(Flat, ArmView, { size })
+const options = { actions: [Key] }
 const games = {
-  Canvas: () => Browser.game(Flat, Canvas.node(Arm, { size }, h => h.nodes(Canvas.node(Lamp, h => h.rect("box", { ...box, fill: "#44ddaa" }))))),
-  Pixi: () => Browser.game(Flat, Pixi.node(Arm, { size }, h => h.nodes(Pixi.node(Lamp, h => h.rect("box", { ...box, fill: green }))))),
-  Vgpu: () => Browser.game(Flat, Vgpu.node(Arm, { size }, h => h.nodes(Vgpu.node(Lamp, h =>
-    h.rect("box", { x: h.pose.x - 4, y: h.pose.y - 4, width: 8, height: 8, fill: green }))))),
-  Three: () => Browser.game(Deep, Three.node(Arm3, { size }, h => h.group(
-    "stage", h.camera("eye", { projection: "orthographic", height: 64, position: [0, 0, 10] }),
-    h.ambientLight("light", { intensity: 3 }),
-    ...h.nodes(Three.node(Lamp3, h => h.box("box", { scale: 8, color: green })))
-  )))
+  Canvas: (at: Element) => Effect.provide(Browser.attach(flat, at, options), Canvas.layer),
+  Pixi: (at: Element) => Effect.provide(Browser.attach(flat, at, options), Pixi.layer),
+  Three: (at: Element) => Effect.provide(Browser.attach(Browser.surface(Space, { size }), at, options), Three.layer),
+  Vgpu: (at: Element) => Effect.provide(Browser.attach(flat, at, options), Vgpu.layer)
 }
 
 /** The middle of whatever is green. */
@@ -76,9 +100,12 @@ function middle(canvas: HTMLCanvasElement) {
 it.live.each(["Canvas", "Pixi", "Three", "Vgpu"] as const)("%s draws a child where the node above has turned it", name =>
   Effect.gen(function*() {
     const element = yield* stage
-    const handle = yield* Browser.attach(games[name](), element, { actions: [Key] })
+    const handle = yield* games[name](element)
     for (let i = 0; i < 3; i++) yield* handle.tick
-    yield* presentUntil(handle, () => middle(element.querySelector("canvas")!) !== undefined)
+    yield* presentUntil(handle, () => {
+      const canvas = element.querySelector("canvas")
+      return canvas !== null && middle(canvas) !== undefined
+    })
     const at = middle(element.querySelector("canvas")!)!
     expect(Math.abs(at.x - 32)).toBeLessThan(2)
     expect(Math.abs(at.y - 52)).toBeLessThan(2)

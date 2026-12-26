@@ -1,6 +1,7 @@
-import { Draw3D, type Three } from "@arcadekit/three"
+import type { Three } from "@arcadekit/three"
 import { afterEach, beforeEach, expect, it, vi } from "@effect/vitest"
 import { Node, Session } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { Effect } from "effect"
 import * as T from "three"
@@ -19,7 +20,7 @@ class Page extends Node.Service<Page>()("Page", {
     yield* World.add("World", { race: yield* Session.add("Race", Session.local(RaceGame)) })
   })
 }) {}
-const view = Draw3D.surface(Page, { size: [1440, 810] })
+const view = Browser.surface(Page, { size: [1440, 810] })
 
 interface Found {
   readonly shape: Three.Node

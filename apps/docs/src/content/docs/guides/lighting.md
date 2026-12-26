@@ -3,16 +3,17 @@ title: "Three.js lighting and render passes"
 topics: [three]
 ---
 
-A render graph turns a camera image or a whole surface into a new color image. Create the graph once outside the view. Pass its final image to `Three.configure({ graph })` and make the views of the canvas with the `node` of what it returns.
+A render graph turns a camera image or a whole surface into a new color image. Create the graph once, outside of every node. Pass its final image to `Three.configure({ graph })` and provide the `layer` of what it returns.
 
 ## Outline a world and leave the HUD alone
 
-Bind a panel to the camera of the world, and draw the HUD in an `h.layer`. A layer is a picture with a camera, lights and depth of its own, over everything before it in the list. The outline then applies only to the world.
+Bind a panel to the camera of the world, and put the HUD in a node with `Draw3D.layer`. Such a node is a picture with a camera, lights and depth of its own, over everything else. The outline then applies only to the world.
 
 ```ts
 import { Effect } from "effect"
-import { Node } from "arcadekit"
-import { RenderGraph, Three } from "@arcadekit/three"
+import { Node, Node3D } from "arcadekit"
+import { Browser } from "arcadekit/browser"
+import { Draw3D, RenderGraph, Three } from "@arcadekit/three"
 
 class Mill extends Node.Service<Mill>()("Mill", {
   make: Effect.fnUntraced(function*() {
@@ -33,23 +34,43 @@ const graph = RenderGraph.shader({
   }`
 })
 
-export const MillView = Three.configure({ graph }).node(Mill, { size: [640, 360] }, h => {
-  const angle = h.lerp(mill => mill.angle), turned = angle / (2 * Math.PI) % 1
-  return [
-    h.camera("eye", { fov: 50, panel: world }),
-    h.directionalLight("sun", { position: [0, 0, 5], intensity: 3 }),
-    h.plane("back", { scale: 4, color: 0x51dfcc, lit: true }),
-    h.box("sail", { position: [0, 0, 1], rotation: [0, 0, angle], color: 0x51dfcc, lit: true }),
-    h.layer("hud",
-      h.camera("flat", { projection: "orthographic", height: 360 }),
-      h.plane("turn", { position: [0, 150, 0], scale: [200 * turned, 6, 1], color: 0xff7755 }))
-  ]
-})
+class Eye extends Node.Service<Eye>()("Eye", {
+  make: Effect.fnUntraced(function*() {
+    yield* Node3D.place({ x: 0, y: 0, z: 5 })
+    yield* Draw3D.Camera.add("Camera", { fov: 50, panel: world })
+  })
+}) {}
+class Hud extends Node.Service<Hud>()("Hud", {
+  make: Effect.fnUntraced(function*({ angle }: { readonly angle: Node.Reading<number> }) {
+    yield* Draw3D.layer
+    yield* Draw3D.Camera.add("Camera", { projection: "orthographic", height: 360 })
+    yield* Draw3D.Plane.add("Turn", {
+      position: [0, 150, -1], color: 0xff7755, scale: Effect.map(angle, angle => [200 * (angle / (2 * Math.PI) % 1), 6, 1])
+    })
+  })
+}) {}
+class MillView extends Node.Service<MillView>()("MillView", {
+  make: Effect.fnUntraced(function*(mill: Node.Observed<typeof Mill>) {
+    const angle = Node.between(mill.angle)
+    yield* Eye.add("Eye")
+    yield* Draw3D.DirectionalLight.add("Sun", { position: [0, 0, 5], intensity: 3 })
+    yield* Draw3D.Plane.add("Back", { scale: 4, color: 0x51dfcc, lit: true })
+    yield* Draw3D.Box.add("Sail", {
+      position: [0, 0, 1], rotation: Effect.map(angle, angle => [0, 0, angle]), color: 0x51dfcc, lit: true
+    })
+    yield* Hud.add("Hud", { angle })
+  })
+}) {}
+
+export const play = (element: HTMLElement) =>
+  Browser.run(Browser.game(Node.simulation(Mill), MillView, { size: [640, 360] }), element).pipe(
+    Effect.provide(Three.configure({ graph }).layer), Effect.scoped
+  )
 ```
 
 The plane and box have the same color. The shader uses `fwidth` to find sharp changes in depth between nearby pixels. Adjust the threshold to suit the camera’s clip planes. It runs after the world is drawn, while its depth is available, and before the HUD clears the depth and draws with its own camera. The sun lights the world alone. The bar needs no light, because it is not `lit`.
 
-A panel is a shared description. If the cameras of two layers or of two canvases are bound to it, each gets targets and a graph execution of its own. A camera without a matching panel draws normally, and its passes are skipped. See [the rules of a layer](/guides/renderers/#put-a-hud-or-a-weapon-over-a-3d-world).
+A panel is a shared description. If the cameras of two layers or of two surfaces are bound to it, each gets targets and a graph execution of its own. A camera without a matching panel draws normally, and its passes are skipped. See [the rules of a layer](/guides/renderers/#put-a-hud-or-a-weapon-over-a-3d-world).
 
 ## Write a shader
 
@@ -87,7 +108,7 @@ Panel passes start on transparent black. Return premultiplied color and preserve
 
 ## Share intermediate images
 
-A function can branch and recombine images. For a soft glow, send the outlined picture to both a quarter-resolution blur and the final shader. The graph evaluates the outline once per frame of a canvas. Each graph uses a single source. Keep a reference to its depth if a later shader needs it.
+A function can branch and recombine images. For a soft glow, send the outlined picture to both a quarter-resolution blur and the final shader. The graph evaluates the outline once per frame of a surface. Each graph uses a single source. Keep a reference to its depth if a later shader needs it.
 
 Pass `scale` for a fraction of the drawing buffer dimensions or `hdr: true` for half-float color on supporting devices. These options apply to sources and intermediate shaders. The final shader writes at full resolution with output color conversion.
 
@@ -109,7 +130,7 @@ const renderer = Three.configure({ graph, shadows: true })
 
 Replace the named pass table and output key with image references. A pass that covers the whole canvas becomes `RenderGraph.surface()`. Replace each shader's string inputs with those images in `uniforms`, and pass the last shader to `Three.configure`. Choose `panel()` and bind the matching camera when an effect needs the depth or the camera.
 
-The host scopes targets, textures and materials to the mounted renderer. A canvas placed with [`h.viewport`](/guides/first-node/#put-html-around-the-canvas) and a view passed to `Browser.game` use the same graph. Targets follow the drawing buffer on resize. Context loss pauses presentation and releases GPU resources. The next restored draw recreates them. Closing the scope releases the current resources.
+The host scopes targets, textures and materials to the mounted renderer. Every surface below the layer uses the same graph, also one placed with [`h.viewport`](/guides/first-node/#put-html-around-the-canvas). Targets follow the drawing buffer on resize. Context loss pauses presentation and releases GPU resources. The next restored draw recreates them. Closing the scope releases the current resources.
 
 ## Lights and shadows
 

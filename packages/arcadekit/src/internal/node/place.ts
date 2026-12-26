@@ -1,6 +1,7 @@
 /** Where nodes are: each relative to its parent, or by itself when it is a body. */
 import * as Effect from "effect/Effect"
-import { cellOf, type State } from "./cell.js"
+import { poseFrom, poseOn } from "../page/standing.js"
+import { cellOf, type Ref, type State } from "./cell.js"
 import type { Deferred, OnPage } from "../../Node.js"
 import { Current, type Live, Making, pageOf, pathOf, rest, type Space } from "./tree.js"
 
@@ -9,8 +10,10 @@ export interface Placed<P> {
   readonly place: (at: P) => Effect.Effect<State<P>, never, Making>
   /** Put this node where `pose` says, each time it is asked. */
   readonly bind: <R>(pose: Effect.Effect<P | undefined, never, R>) => Effect.Effect<void, never, Making | OnPage | Deferred<R>>
-  /** Where this node is in the game, with everything that carries it. */
+  /** Where this node is, with everything that carries it. */
   readonly pose: Effect.Effect<P, never, Current>
+  /** Where another node is, or nothing when it is gone. */
+  readonly poseOf: (ref: Ref) => Effect.Effect<P | undefined, never, Current>
 }
 
 function open(node: Live) {
@@ -42,5 +45,11 @@ export const placed = <P>(space: Space<P>): Placed<P> => ({
     open(node)
     node.place = { space, own: () => node.tree.read(node, () => pose as Effect.Effect<P | undefined>), cell: undefined, free: false }
   }) as never,
-  pose: Effect.map(Current, node => (rest(node), poseOf(node, space)))
+  pose: Effect.map(Current, node => rest(node).page ? poseOn(space, node) : poseOf(node, space)),
+  poseOf: ref => Effect.map(Current, asker => {
+    const tree = rest(asker)
+    if (tree.page) return poseFrom(space, asker, ref.node)
+    const node = tree.byId.get(ref.node)
+    return node && !node.freed ? poseOf(node, space) : undefined
+  })
 })

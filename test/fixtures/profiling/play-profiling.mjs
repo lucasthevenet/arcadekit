@@ -21,8 +21,8 @@ em,output{color:#ffc15b}
 .score{text-align:right;align-self:end}
 output{display:block;font:bold 30px/1.4 monospace;letter-spacing:2px}
 .board{padding:7px;border-radius:18px;background:linear-gradient(#526785,#26364f);box-shadow:0 5px 0 #0a1120,0 14px 30px #080f1f66}
-canvas{display:block;width:100%;aspect-ratio:4/3;border-radius:12px;cursor:crosshair;touch-action:none}
-canvas:focus{outline:none}canvas:focus-visible{outline:2px solid #ffdc9d;outline-offset:4px}
+[data-arcadekit-surface]{display:block;width:100%;aspect-ratio:4/3;border-radius:12px;cursor:crosshair;touch-action:none}
+[data-arcadekit-surface]:focus{outline:none}[data-arcadekit-surface]:focus-visible{outline:2px solid #ffdc9d;outline-offset:4px}
 section{margin:23px 0 18px}
 button{background:#ffc15b;color:#251907;border:none;border-radius:11px;padding:13px 18px;font-weight:750;box-shadow:0 3px 0 #a76621;display:flex;gap:10px;align-items:center;white-space:nowrap}
 button:hover{background:#ffd489}button:active{transform:translateY(2px)}

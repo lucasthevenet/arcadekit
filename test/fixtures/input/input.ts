@@ -50,6 +50,8 @@ export class Vehicle extends Node.Service<Vehicle>()("Vehicle", {
     }))
     return {
       lane, x: x.get, score: score.get,
+      /** The race's own, for the flame of the ship. */
+      time: Effect.flatMap(Rush, race => race.time),
       /** Go through a gate, or miss it. */
       pass: Effect.fnUntraced(function*(gate: number) {
         if (Math.abs((yield* x.get) - gate) <= halfGap) yield* score.update(n => n + 1)

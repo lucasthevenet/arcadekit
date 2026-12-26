@@ -35,7 +35,7 @@ await writeFile("dist/rollback.html", `<!doctype html>
   .legend span::before { content: ""; width: 11px; height: 11px; border-radius: 2px; background: #ff806c }
   .legend span:nth-child(2)::before { background: #6ce5bf }
   .legend span:last-child::before { background: transparent; border: 1px dashed #eee }
-  canvas { width: 100%; height: auto; display: block; border-radius: 14px; border: 1px solid #282e42; image-rendering: pixelated }
+  [data-arcadekit-surface] { width: 100%; display: block; border-radius: 14px; border: 1px solid #282e42; image-rendering: pixelated }
   dl { display: grid; grid-template-columns: repeat(4,1fr); gap: 16px; margin: 22px 0 }
   dl div { border-left: 2px solid #34384e; padding-left: 14px }
   dt, p { color: #aab1ca }

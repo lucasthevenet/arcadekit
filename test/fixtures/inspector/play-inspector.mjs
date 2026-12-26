@@ -24,8 +24,8 @@ await writeFile("dist/inspector.html", `<!doctype html>
   main { max-width: 600px; width: 100% }
   header { font: bold 12px monospace; letter-spacing: .16em; color: #23715b }
   h1 { font-size: clamp(42px, 5vw, 64px); letter-spacing: -.055em; line-height: 1.15; margin: 12px 0 24px }
-  canvas { display: block; width: 100%; border-radius: 12px; box-shadow: 0 10px 24px #162a351c }
-  canvas:focus { outline: 2px solid #329c7f; outline-offset: 4px }
+  [data-arcadekit-surface] { display: block; width: 100%; border-radius: 12px; box-shadow: 0 10px 24px #162a351c }
+  [data-arcadekit-surface]:focus { outline: 2px solid #329c7f; outline-offset: 4px }
   ul { display: flex; flex-wrap: wrap; gap: 12px 24px; padding: 0; list-style: none; font-size: 14px; margin: 25px 0 }
   kbd { display: inline-block; background: #fff; padding: 2px 8px; font: 600 13px/1.5 monospace;
     border: 1px solid #bdcbc6; border-bottom-width: 3px; border-radius: 6px; margin-right: 3px }

@@ -6,6 +6,7 @@
  * same birth and the same props, so what follows it survives a rollback with all it holds.
  */
 import * as Effect from "effect/Effect"
+import { NodeFailed } from "../errors.js"
 import type { Heard } from "../node/cell.js"
 import { placeOf } from "../node/look.js"
 import {
@@ -47,6 +48,13 @@ function collect(saved: Saved, type: string, above: Origin | undefined, into: Fo
   for (const child of saved.children) collect(child, type, origin, into)
 }
 
+/** Thrown where a page asks for what every machine agrees on, and the game node is not there. `Node.confirmed` knows it. */
+export const absent = new Error("The game node is not in the confirmed tick")
+/** Whether that is why something failed, however deep in what was asked. */
+export function isAbsent(cause: unknown): boolean {
+  return cause === absent || cause instanceof NodeFailed && isAbsent(cause.cause)
+}
+
 /** One game node, as the page node that follows it knows it. */
 export class Followed {
   /** The last commit that had it, once it is gone. */
@@ -56,6 +64,8 @@ export class Followed {
   live: Live | undefined
   readonly ears: Ear[] = []
   private rest: { readonly at: View<unknown>; readonly pose: unknown } | undefined
+  /** The last commit that was asked whether it has the node, and the answer. */
+  private sure: { readonly at: View<unknown>; readonly there: boolean } | undefined
   constructor(
     readonly match: Held<any, any>, readonly heard: Ears, readonly above: Followed | undefined,
     public saved: Saved, public origin: Origin,
@@ -67,7 +77,20 @@ export class Followed {
     return this.last() ?? this.match.shown()?.now.game
   }
   last(): View<unknown> | undefined {
-    return this.end ?? this.above?.last()
+    return this.match.past ? undefined : this.end ?? this.above?.last()
+  }
+  /** Whether it is drawn. In the earlier commit of a development tool it may not be there yet. */
+  drawn(): boolean {
+    const { past } = this.match
+    return !past || this.isIn(past.game)
+  }
+  /** Whether a commit has this node. In another history the same number can belong to another one. */
+  private isIn(at: View<unknown>): boolean {
+    if (this.sure?.at !== at) {
+      const { saved, origin } = this, live = find(at, saved.id)?.live, born = live && bornOf(live), own = origin.saved.born!
+      this.sure = { at, there: live?.kind.key === saved.type && born!.tick === own.tick && born!.random === own.random }
+    }
+    return this.sure.there
   }
   /** What was shown at the last tick, and the number it had then. */
   private earlier(): { readonly at: View<unknown>; readonly id: number } | undefined {
@@ -81,9 +104,31 @@ export class Followed {
     const view = this.at(), now = find(view, this.saved.id)
     return now && { ...now, view: view! }
   }
+  /** The confirmed commit, when this node is in it. */
+  agreed(): View<unknown> {
+    const at = this.match.asked("confirmed")?.game
+    if (!at || !this.isIn(at)) throw absent
+    return at
+  }
+  /** Where another node of its game is between the last tick and this one, or nothing when it is not there. */
+  other<P>(space: Space<P>, alpha: number, id: number): P | undefined {
+    const last = this.match.node.tree.agreed ? this.agreed() : this.last(), shown = this.match.shown()
+    const game = last ?? shown?.now.game, here = game && posesOf(game, space).get(id)
+    if (!here || last) return here?.pose
+    // After a correction the same number can name another node.
+    const past = shown!.before?.now.game, then = past && posesOf(past, space).get(id)
+    return then?.type === here.type ? space.lerp(then.pose, here.pose, alpha) : here.pose
+  }
+  /** Whether it is somewhere, or what carries it is. */
+  placed(space: Space<any>): boolean {
+    const game = this.last() ?? this.match.shown()?.now.game
+    return game !== undefined && posesOf(game, space).get(this.saved.id)?.placed === true
+  }
   /** Where it is between the last tick and this one. */
   pose<P>(space: Space<P>, alpha: number): P {
-    const { id, type } = this.saved, last = this.last()
+    const { id, type } = this.saved
+    if (this.match.node.tree.agreed) return posesOf(this.agreed(), space).get(id)?.pose ?? space.identity
+    const last = this.last()
     if (last) {
       if (this.rest?.at !== last) this.rest = { at: last, pose: posesOf(last, space).get(id)?.pose ?? space.identity }
       return this.rest.pose as P
@@ -138,8 +183,17 @@ function observe(followed: Followed, shape: unknown, select: (shape: never) => u
 
 function asked(followed: Followed, pick: (shape: never) => unknown) {
   let known: { readonly at: View<unknown>; readonly value: unknown } | undefined
+  let sure: typeof known
   return Effect.sync(() => {
-    const { earlier } = followed.match.node.tree
+    const { earlier, agreed } = followed.match.node.tree
+    if (agreed) {
+      const at = followed.agreed()
+      if (sure?.at !== at) {
+        const { tree, live } = find(at, followed.saved.id)!
+        sure = { at, value: tree.read(live, pick as never) }
+      }
+      return sure!.value
+    }
     if (!earlier && known && known.at === followed.at()) return known.value
     const found = followed.find(earlier)
     if (!found) throw new TypeError(`${followed.saved.type} is not in the game`)

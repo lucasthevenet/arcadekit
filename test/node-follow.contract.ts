@@ -1,6 +1,6 @@
 /** What the types of nodes that follow a game refuse. Checking the types is the test, as in `nodes.contract.ts`. */
 import { Context, Effect, Layer, type Option } from "effect"
-import { Node, Node2D, Session } from "arcadekit"
+import { Node, Node2D, Player, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { MatchScene, Tank, Turret } from "./fixtures/tanks/tanks.ts"
@@ -27,12 +27,14 @@ class Box extends Node.Service<Box>()("Box", {
   make: Effect.fnUntraced(function*() {
     const open = yield* Node.state(false), knocked = yield* Node.signal<number>()
     const owner = yield* Node.state<Option.Option<string>>(null as never)
-    return { name: "box", open, knocked, owner: owner.get, self: yield* Node.self }
+    const player = yield* Node.state<Player.Id | null>(null)
+    return { name: "box", open, knocked, owner: owner.get, player: player.get, self: yield* Node.self }
   })
 }) {}
 declare const box: Node.Observed<typeof Box>
 is<Is<typeof box.name, "box" | string>>()
 is<Is<typeof box.owner, Effect.Effect<Option.Option<string>>>>()
+is<Is<typeof box.player, Effect.Effect<Player.Id | null>>>()
 void box.self.node
 void box.open.get
 // @ts-expect-error a state can be read and not set
@@ -112,19 +114,19 @@ class PaintedPage extends Node.Service<PaintedPage>()("PaintedPage", {
 
 // What draws is a service like any other, so a page that forgets it does not compile.
 export const pages = [
-  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw2D.surface(Page, { size: "fill" })), Canvas.layer))),
+  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Browser.surface(Page, { size: "fill" })), Canvas.layer))),
   // @ts-expect-error nothing draws it
-  Effect.runPromise(Effect.scoped(Story.run(Draw2D.surface(Page, { size: "fill" })))),
+  Effect.runPromise(Effect.scoped(Story.run(Browser.surface(Page, { size: "fill" })))),
   // @ts-expect-error nothing draws it
-  Effect.runPromise(Effect.scoped(Browser.run(Draw2D.surface(Page, { size: "fill" }), document.body)))
+  Effect.runPromise(Effect.scoped(Browser.run(Browser.surface(Page, { size: "fill" }), document.body)))
 ]
 declare const pixels: Draw2D.Renderer2D["Service"]
 // Another renderer that draws shapes draws the shapes, and not what is painted for the canvas.
 const elsewhere = Layer.succeed(Draw2D.Renderer2D, pixels)
 export const elsewheres = [
-  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw2D.surface(Page, { size: "fill" })), elsewhere))),
+  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Browser.surface(Page, { size: "fill" })), elsewhere))),
   // @ts-expect-error only the canvas shows what is painted
-  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw2D.surface(PaintedPage, { size: "fill" })), elsewhere)))
+  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Browser.surface(PaintedPage, { size: "fill" })), elsewhere)))
 ]
 
 class Mixed extends Node.Service<Mixed>()("Mixed", {
@@ -153,10 +155,40 @@ class Inked extends Node.Service<Inked>()("Inked", {
   make: () => Effect.provideService(Dry.add("Dry"), Ink, { fill: "red" })
 }) {}
 export const inked = [
-  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw2D.surface(Inked, { size: "fill" })), Canvas.layer))),
+  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Browser.surface(Inked, { size: "fill" })), Canvas.layer))),
   // @ts-expect-error nobody says which ink
-  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw2D.surface(Dry, { size: "fill" })), Canvas.layer)))
+  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Browser.surface(Dry, { size: "fill" })), Canvas.layer)))
 ]
 class Bound extends Node.Service<Bound>()("Bound", { make: () => Node2D.bind(Effect.succeed({ x: 0, y: 0 })) }) {}
 // @ts-expect-error a game keeps where a node is as state, with `place`
 export const bound = Session.run(Session.local(Node.simulation(Bound))).pipe(Effect.runPromise)
+
+/** What a page asks about a game, about the place of a node, and about its surface. */
+class Asking extends Node.Service<Asking>()("Asking", {
+  make: Effect.fnUntraced(function*(box: Node.Observed<typeof Box>) {
+    const sure = Node.confirmed(box.open.get), at = Node2D.poseOf(box.self)
+    is<Is<Effect.Success<typeof sure>, boolean | undefined>>()
+    is<Is<Effect.Success<typeof at>, Node2D.Pose | undefined>>()
+    is<Is<Effect.Success<typeof Browser.screen>["cost"], number>>()
+    // @ts-expect-error a place can be nowhere, so say what to draw then
+    yield* Node2D.bind(Effect.map(at, ({ x, y }) => ({ x, y })))
+    return { there: box.open.get }
+  })
+}) {}
+const shown = Browser.game(Game, Asking, { size: "fill" })
+export const played = [
+  Effect.runPromise(Effect.scoped(Browser.run(shown, document.body))),
+  // @ts-expect-error a surface has a size
+  Browser.game(Game, Asking, {}),
+  // @ts-expect-error the view is of another node
+  Browser.game(Node.simulation(Other), Asking, { size: "fill" }),
+  // @ts-expect-error nothing draws it
+  Effect.runPromise(Effect.scoped(Browser.run(Browser.game(Game, BoxView, { size: "fill" }), document.body))),
+  Effect.runPromise(Effect.scoped(Effect.provide(Browser.run(Browser.game(Game, BoxView, { size: "fill" }), document.body), Canvas.layer)))
+]
+class Begins extends Node.Service<Begins>()("Begins", { make: () => Effect.succeed({ ready: Effect.succeed(true), name: "x" }) }) {}
+export const begins = [
+  Browser.surface(Begins, { size: "fill", until: page => page.ready }),
+  // @ts-expect-error it says yes or no
+  Browser.surface(Begins, { size: "fill", until: page => page.name })
+]

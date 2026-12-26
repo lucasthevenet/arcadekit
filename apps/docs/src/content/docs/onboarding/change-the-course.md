@@ -38,7 +38,7 @@ it("reaches the shifted gems by jumping ten ticks later", () => {
 })
 ```
 
-Run the test again, then play with `pnpm dev`. The Canvas view already reads the gems from the game file, so the new course appears without any edits to `src/main.ts`.
+Run the test again, then play with `pnpm dev`. `GemRunView` already reads the gems from the game file, so the new course appears without any edits to `src/main.ts`.
 
 ## Keep building
 

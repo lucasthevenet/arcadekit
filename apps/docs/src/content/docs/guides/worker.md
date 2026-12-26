@@ -32,6 +32,6 @@ const thread = Effect.scoped(Effect.gen(function*() {
 
 One page or worker plays one member, and the name of that member comes from the thread, never from the page: the page reads it from the greeting and hands both the connection and the name to `Session.Transport`. Keep DOM input, activation and accessibility in the page. Sign both ends with the same `signature`, because two builds that disagree never share a session. Only text packets cross the port, so the same wire codec answers for a worker, a WebSocket and a test link. Closing the page's scope terminates the worker it owns.
 
-Derive geometry from the state of the nodes in the page's view. For instance, position each car from its `x` coordinate without sending vertex buffers across the port. A hidden or paused page can fall behind the worker. When the page resumes, the client catches up to the room.
+Derive geometry from the state of the nodes on the page. For instance, position each car from its `x` coordinate without sending vertex buffers across the port. A hidden or paused page can fall behind the worker. When the page resumes, the client catches up to the room.
 
 Run `pnpm run test:worker` for the Chromium page and its real worker thread, and `pnpm run bench:worker` to measure round trips through a local message channel.

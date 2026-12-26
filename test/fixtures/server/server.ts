@@ -148,7 +148,9 @@ export const RallyBay = Node.implement(Court, {
     return {
       ball: ball.at, paddle: side => (side === "coral" ? coral : blue).y,
       velocity: ball.velocity, rally: ball.rally, serving: serving.left,
-      score: score.get, playing: playing.get, paddles: { coral, blue }
+      score: score.get, playing: playing.get, paddles: { coral, blue },
+      /** The side that has won, until the next serve. */
+      won: Effect.map(score.get, ({ coral, blue }): Side | undefined => coral === 5 ? "coral" : blue === 5 ? "blue" : undefined)
     }
   })
 })

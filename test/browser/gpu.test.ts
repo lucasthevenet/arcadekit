@@ -496,7 +496,7 @@ it.live("Gpu shows a file of the assets as it shows the same pixels from the gam
     yield* Gpu.show(loaded, { camera: facing(2), one: skin, cards: Effect.map(skin, skin => [{ at: [1.2, 0, 0], skin }]) })
   }))
   const element = yield* stage, canvas = () => element.querySelector("canvas")!
-  const handle = yield* Effect.provide(Browser.attach(Gpu.surface(Page, { size: screen }), element), Gpu.layer)
+  const handle = yield* Effect.provide(Browser.attach(Browser.surface(Page, { size: screen }), element), Gpu.layer)
   let shot: Shot | undefined
   yield* presentUntil(handle, () => {
     if (painted(canvas())) shot = Shot.of(canvas())
@@ -755,7 +755,7 @@ it.live("Gpu fails to load without WebGPU or what it needs of it", () => Effect.
 it.live("Gpu refuses a picture of another renderer, or one whose scope has closed", () => Effect.gen(function*() {
   const one = Gpu.configure({ pixelRatio: 1 }), other = Gpu.configure({ pixelRatio: 1 })
   const show = (loaded: Gpu.Loaded<typeof field>, options = {}) => Effect.gen(function*() {
-    const handle = yield* Browser.attach(Gpu.surface(room(Gpu.show(loaded, { ...calm, dots: null })), { size: screen, ...options }), yield* stage)
+    const handle = yield* Browser.attach(Browser.surface(room(Gpu.show(loaded, { ...calm, dots: null })), { size: screen, ...options }), yield* stage)
     yield* presentUntil(handle, () => false)
   }).pipe(Effect.provide(one.layer), Effect.scoped, Effect.exit, Effect.map(exit => Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "It goes on"))
   const ours = yield* one.load(fieldPicture)
@@ -804,7 +804,7 @@ it.live("Gpu drops a picture that was broken off half way, and other canvases go
       yield* Gpu.show(loaded, { camera: facing(), poster })
       yield* Gpu.show(loaded, { camera: facing(), poster: Effect.map(poster, poster => view().breaks ? undefined as never : poster) })
     }))
-    const element = yield* stage, handle = yield* Browser.attach(Gpu.surface(Page, { size: screen }), element)
+    const element = yield* stage, handle = yield* Browser.attach(Browser.surface(Page, { size: screen }), element)
     yield* presentUntil(handle, () => painted(element.querySelector("canvas")) > 0)
     return () => {
       present(handle)
@@ -851,7 +851,7 @@ const wide = { near: 1, far: 100, projection: { kind: "orthographic", height: 8 
 /** A page of nodes that is ticked and painted by hand. */
 const page = <R>(make: (loaded: Gpu.Loaded<typeof bay>) => Effect.Effect<void, never, R>) => Effect.gen(function*() {
   const loaded = yield* Gpu.load(bayPicture), element = yield* stage, canvas = () => element.querySelector("canvas")!
-  const handle = yield* Browser.attach(Gpu.surface(room(make(loaded)), { size: screen }), element)
+  const handle = yield* Browser.attach(Browser.surface(room(make(loaded)), { size: screen }), element)
   let shot: Shot | undefined
   const paint = () => {
     const before = painted(canvas())
@@ -1115,7 +1115,7 @@ it.live("Gpu shares one device between canvases and pictures, and leaves nothing
       yield* Left.add("Left")
       yield* Right.add("Right")
     }) }) {}
-    const views = [Gpu.surface(Left, { size: screen }), Gpu.surface(Right, { size: [32, 32] })] as const
+    const views = [Browser.surface(Left, { size: screen }), Browser.surface(Right, { size: [32, 32] })] as const
     const Page = Browser.node(Desk, h => h.div([], h.nodes(...views)))
     const handle = yield* Effect.provide(Browser.attach(Page, element), renderer.layer)
     let shots: readonly Shot[] = []

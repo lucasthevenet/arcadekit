@@ -22,7 +22,7 @@ const bundle = await build({
   entryPoints: ["test/production/load.browser.ts"], bundle: true, minify: true, write: false, globalName: "trial"
 })
 const html = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>canvas{display:block;width:min(100%,560px)}</style><main id="game"></main><script src="/trial.js"></script>`
+<style>[data-arcadekit-surface]{display:block;width:min(100%,560px)}</style><main id="game"></main><script src="/trial.js"></script>`
 
 async function drive(page, touch) {
   await page.waitForFunction(() => trial.progress.running)

@@ -1,12 +1,13 @@
 /**
  * Nodes that draw themselves in space: boxes, meshes, glTF models, particles, lights, fog and a camera. Add them to a node
- * of a page, most often to one that follows a node of a game, and put a {@link surface} on the page that shows them. `Three.layer` draws
- * them.
+ * of a page, most often to one that follows a node of a game, and put them on the page with `Browser.surface`.
+ * `Three.layer` draws them. What `Draw2D` draws lies over them, on a canvas of its own from a renderer such as
+ * `Canvas.layer`.
  *
  * Each of them is one object of Three.js for as long as its node lives, so a rollback of the game does not make it again.
  *
  * Every shape is drawn relative to the node that adds it, which is where `Node3D.place` or the game puts it. A game that
- * is flat has no such place in space. `Node3D.bind` puts a view where its data says.
+ * is flat has no such place in space. `Node3D.bind` puts a node where its data says.
  *
  * @example
  * ```ts
@@ -41,7 +42,7 @@
  *   })
  * }) {}
  *
- * export const program = Browser.run(Draw3D.surface(Page, { size: "fill" }), document.body).pipe(
+ * export const program = Browser.run(Browser.surface(Page, { size: "fill" }), document.body).pipe(
  *   Effect.provide(Three.layer), Effect.scoped
  * )
  * ```
@@ -200,11 +201,3 @@ export class Camera extends Node.Service<Camera>()("Camera", {
  * @since 1.0.0-alpha.3
  */
 export const layer = nodes.layer
-
-/**
- * Show everything that a node of a page and the nodes below it draw. The page shows it like any HTML view.
- *
- * @category Constructors
- * @since 1.0.0-alpha.3
- */
-export const surface: Renderer.Nodes<Renderer3D, Renderer3D["Service"]>["surface"] = nodes.surface

@@ -9,10 +9,11 @@ import { Effect, Fiber, Layer, Option } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Session, Tick } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
+import { Vec2 } from "arcadekit/math"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { type Chart, ChartView, Dive as Controls, height, hz, ReefGame, room, signature, survey, width } from "./replication.ts"
-import { ocean, specimen } from "./replication-art.ts"
+import { ocean, type Point, specimen } from "./replication-art.ts"
 
 /** This peer's own submarine, which is the one entity it may interpolate between two charts. */
 const own = (chart: Chart) => {
@@ -20,29 +21,49 @@ const own = (chart: Chart) => {
   return found?._tag === "Sub" ? found : undefined
 }
 
+/** What the picture of a dive is made from: the newest chart, or nothing before the first one. */
+interface Charted {
+  readonly chart: Node.Reading<Chart | undefined>
+}
+
+class Sonar extends Node.Service<Sonar>()("Sonar", {
+  make: ({ chart }: Charted) => {
+    const at = Node.between(
+      Effect.map(chart, (chart): Point | undefined => chart && own(chart)),
+      (from, to, t) => from && to ? Vec2.lerp(from, to, t) : to
+    )
+    return Canvas.paint(Effect.fnUntraced(function*(h) {
+      const now = yield* chart, sub = yield* at
+      return now ? h.paint("reef", ctx => ocean(ctx, now, now.tick / hz, sub)) : null
+    }))
+  }
+}) {}
+const sonar = Browser.surface(Sonar, {
+  size: [width, height], label: "Submarine survey. Steer with the arrow keys or drag inside the sonar ring."
+})
+
+/** The specimen this pilot is looking for, drawn beside its name. */
+class Wanted extends Node.Service<Wanted>()("Wanted", {
+  make: ({ chart }: Charted) => Canvas.paint(Effect.fnUntraced(function*(h) {
+    const order = (yield* chart)?.owner
+    return order ? h.paint("icon", ctx => {
+      ctx.translate(20, 20)
+      specimen(ctx, order.target)
+    }) : null
+  }))
+}) {}
+const wanted = Browser.surface(Wanted, { size: [40, 40], label: "Current specimen" })
+
 /** One stay in the room, to dive or to watch. Its session closes with it, and the room takes the seat back. */
 class Dive extends Node.Service<Dive>()("Dive", {
   make: Effect.fnUntraced(function*({ watching }: { readonly watching: boolean }) {
     const reef = yield* Session.add("Reef", Session.replica(ChartView, { room, seats: watching ? 0 : 1, lead: 7 }))
-    return { watching, reef, link: reef.link, chart: Effect.map(reef.model, Option.getOrUndefined) }
+    const chart = Effect.map(reef.model, Option.getOrUndefined)
+    yield* Sonar.add("Sonar", { chart })
+    yield* Wanted.add("Wanted", { chart })
+    return { watching, link: reef.link, chart }
   })
 }) {}
-
-const Sonar = Canvas.node(Dive, { size: [width, height] }, Effect.fnUntraced(function*(h, { reef, chart }) {
-  const now = yield* chart
-  if (!now) return []
-  const x = h.lerp(reef, chart => own(chart)?.x), y = h.lerp(reef, chart => own(chart)?.y)
-  return h.paint("reef", ctx => ocean(ctx, now, now.tick / hz, x === undefined || y === undefined ? undefined : { x, y }))
-}))
-
-/** The specimen this pilot is looking for, drawn beside its name. */
-const Specimen = Canvas.node(Dive, { size: [40, 40] }, Effect.fnUntraced(function*(h, { chart }) {
-  const order = (yield* chart)?.owner
-  return order ? h.paint("icon", ctx => {
-    ctx.translate(20, 20)
-    specimen(ctx, order.target)
-  }) : []
-}))
 
 const DiveScreen = Browser.node(Dive, Effect.fnUntraced(function*(h, dive) {
   const chart = yield* dive.chart
@@ -53,7 +74,7 @@ const DiveScreen = Browser.node(Dive, Effect.fnUntraced(function*(h, dive) {
   return h.div.attr("data-role", pilot === undefined ? "spectator" : pilot.slot === 0 ? "amber" : "aqua").children(
     h.div.class("strip").children(
       h.div.attr("id", "mission").children(
-        h.viewport(Specimen, { label: "Current specimen" }),
+        ...h.nodes(wanted),
         h.div(
           h.small.attr("id", "label").children(order ? "Your target" : "Public view"),
           h.strong.attr("id", "target").children(order ? order.target : "Fleet")
@@ -68,9 +89,7 @@ const DiveScreen = Browser.node(Dive, Effect.fnUntraced(function*(h, dive) {
         h.span("Aqua ", h.b.attr("id", "aqua").children(String(chart.shared.aqua)))
       )
     ),
-    h.div.class("sea").children(
-      h.viewport(Sonar, { label: "Submarine survey. Steer with the arrow keys or drag inside the sonar ring." })
-    ),
+    h.div.class("sea").children(...h.nodes(sonar)),
     h.div.class("guide").children(
       h.span.attr("id", "help").children(
         order
@@ -168,6 +187,6 @@ const served = Layer.effect(Session.Transport)(Effect.gen(function*() {
 const bindings = Layer.provide(Input.layerBindings({ key: "reef" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
   Effect.scoped(Browser.run(DeckView, document.getElementById("reef")!, { actions: [Controls], clock: Tick.fixed(hz) }))
-    .pipe(Effect.provide(bindings), Effect.provide(served))
+    .pipe(Effect.provide([bindings, served, Canvas.layer]))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

@@ -6,7 +6,7 @@ export * as Canvas from "./Canvas.js"
 export * as Draw2D from "./Draw2D.js"
 /** Turn CSS colours, texts and images into what a renderer can upload to a graphics card. */
 export * as Pictures from "./pictures.js"
-/** Define a rendering backend and connect its drawing operations to typed views of nodes. */
+/** Write a renderer of your own: its canvas, its shapes and the nodes that draw them. */
 export * as Renderer from "./Renderer.js"
 /** Reconcile keyed objects across frames and dispose of objects that are gone. */
 export * as Retained from "./retained.js"

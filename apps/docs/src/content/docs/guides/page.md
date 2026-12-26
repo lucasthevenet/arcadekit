@@ -77,6 +77,7 @@ class Run extends Node.Service<Run>()("Run", {
     const match = yield* Session.add("Match", Session.local(RaceGame), {
       frozen: Effect.map(menu.all, open => open.length > 0)
     })
+    yield* Node.follow(Race, RaceView, { in: match })
     yield* Node.connect(Node.pressed(Pad.Pause), () => menu.spawn())
     yield* Node.connect(match.heard(Finished), ({ ticks }) => Effect.flatMap(App, app => app.title(ticks)))
     return { match }
@@ -96,7 +97,7 @@ const AppScene = Node.implement(App, {
 })
 ```
 
-`Session.add` opens a match as a child of the node. The match runs as long as that node lives, and ends with it. So a **new race is a new `Run`**: free the old node and spawn another. Nothing of the last race can be left over, because its state, its timers and its match are gone.
+`Session.add` opens a match as a child of the node. The match runs as long as that node lives, and ends with it. So a **new race is a new `Run`**: free the old node and spawn another. Nothing of the last race can be left over, because its state, its timers and its match are gone. [What draws the race](#show-the-page) goes with it.
 
 `Session.local(RaceGame, { seats: 2, seed: 7 })` takes the number of players at this machine and the seed of its chance. `Session.online` opens a match that is [shared with other machines](/guides/rooms/).
 
@@ -113,15 +114,24 @@ The [input guide](/guides/input/#decide-who-receives-input) has more about captu
 
 ## Show the page
 
-`Browser.node` says how a node looks in HTML. `h.nodes` shows the nodes below that have a view in the list, and `h.session` shows the match with a view of its root node.
+This node draws the race.
 
 ```ts
-import { Browser, Canvas } from "arcadekit/browser"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 
-const RaceView = Canvas.node(Race, { size: [480, 160] }, h => [
-  h.rect("sky", { x: 0, y: 0, width: 480, height: 160, fill: "#102a43" }),
-  h.circle("runner", { x: 24 + h.lerp(race => race.distance) * 4.32, y: 80, radius: 9, fill: "#7cedcf" })
-])
+class RaceView extends Node.Service<RaceView>()("RaceView", {
+  make: Effect.fnUntraced(function*({ distance }: Node.Observed<typeof Race>) {
+    const x = Effect.map(Node.between(distance), distance => 24 + distance * 4.32)
+    yield* Draw2D.Rect.add("Sky", { x: 0, y: 0, width: 480, height: 160, fill: "#102a43" })
+    yield* Draw2D.Circle.add("Runner", { x, y: 80, radius: 9, fill: "#7cedcf" })
+  })
+}) {}
+```
+
+`Browser.surface` shows what a node and those below it draw. `Browser.node` says how a node looks in HTML. There, `h.viewport` shows the surface of the same node, and `h.nodes` the nodes below with a view in the list. Make a surface once, outside the view, because a new one also opens a new canvas.
+
+```ts
+const picture = Browser.surface(Run, { size: [480, 160], label: "The race. Press Space to boost." })
 
 const TitleView = Browser.node(Title, (h, { ticks }) => h.main(
   h.h1("Relay"),
@@ -132,24 +142,25 @@ const PauseView = Browser.node(PauseMenu, h => h.div(
   h.p("Paused"),
   h.button.on("click", Node.free).children("Go on")
 ))
-const RunView = Browser.node(Run, (h, { match }) => h.main(
-  h.session(match, RaceView, { label: "The race. Press Space to boost." }),
+const RunView = Browser.node(Run, h => h.main(
+  h.viewport(picture),
   h.button.on("click", Pad.Pause).children("Pause"),
   ...h.nodes(PauseView)
 ))
 const AppView = Browser.node(AppScene, h => h.div(...h.nodes(TitleView, RunView)))
 
-export const play = (element: Element) =>
-  Effect.runFork(Effect.scoped(Browser.run(AppView, element, { actions: [Pad] })))
+export const play = (element: Element) => Effect.runFork(
+  Browser.run(AppView, element, { actions: [Pad] }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
+)
 ```
 
-`on("click", …)` takes a button, a choice or an Effect. The Effect runs in the node of the view, so `Node.free` in the view of the menu closes the menu. A view inside a match can only press a button or make a choice, because the rules decide what happens.
+`on("click", …)` takes a button, a choice or an Effect. The Effect runs in the node of the view, so `Node.free` in the view of the menu closes the menu. `h.session(match, View)` shows the root of a match in HTML. That view can only press a button or make a choice, because the rules decide what happens.
 
 A click counts only where a key would. While the menu captures everything, the buttons outside of it do nothing. `h.inert` is true in such a view, to draw it faded.
 
-A page that is only one game needs no node of its own. `Browser.game(RaceGame, RaceView)` makes one.
+A page that is only one game needs no node of its own. `Browser.game(RaceGame, RaceView, { size: [480, 160] })` makes one.
 
-Define views outside of other views. A view that is made again on every draw is a new view each time, and its canvas starts over.
+Define views and surfaces at the top of a module. One that is made again on every draw is new each time, and its canvas starts over.
 
 ## Read the match
 
@@ -249,35 +260,26 @@ Provide the service where the page runs, as in `Browser.run(...).pipe(Effect.pro
 
 ## Draw the page and the match on one canvas
 
-`h.session` works in every view of a renderer too. The page can then draw around and over the match on the same canvas. What comes first in the list is at the back.
+A node of the page can draw by itself too.
 
 ```ts
-const Banner = Canvas.node(PauseMenu, h => h.text("paused", {
-  x: 24, y: 48, font: "bold 20px sans-serif", fill: "#fff", value: "Enter to go on"
-}))
-const RunnerLayer = Canvas.node(Race, h =>
-  h.circle("runner", { x: 24 + h.lerp(race => race.distance) * 4.32, y: 80, radius: 9, fill: "#7cedcf" }))
-
-export const Framed = Canvas.node(Run, { size: [480, 160] }, (h, { match }) => [
-  h.rect("sky", { x: 0, y: 0, width: 480, height: 160, fill: "#102a43" }),
-  ...h.session(match, RunnerLayer),
-  h.rect("frame", { x: 0, y: 156, width: 480, height: 4, fill: "#fff" }),
-  ...h.nodes(Banner)
-])
+class Banner extends Node.Service<Banner>()("Banner", {
+  make: Effect.fnUntraced(function*({ value }: { readonly value: string }) {
+    yield* Draw2D.layer
+    yield* Draw2D.Text.add("Text", { x: 24, y: 48, value, font: "bold 20px sans-serif", fill: "#fff" })
+  })
+}) {}
 ```
 
-The view does not need a canvas of its own. When one canvas shows the whole page, the node that holds the match draws it there. Two such nodes, such as two boards side by side, each draw their own match where their `Node2D` place is.
+Give the title a `yield* Banner.add("Banner", { value: "Relay" })` and the menu one that says "Enter to go on". One canvas shows it all.
 
 ```ts
-const TitleLayer = Canvas.node(Title, h => h.text("title", {
-  x: 24, y: 64, font: "bold 32px sans-serif", fill: "#fff", value: "Relay"
-}))
-const RunLayer = Canvas.node(Run, (h, { match }) => h.session(match, RunnerLayer))
-
-export const WholePage = Canvas.node(AppScene, { size: [480, 160] }, h => h.nodes(TitleLayer, RunLayer, Banner))
+export const WholePage = Browser.surface(AppScene, { size: [480, 160], crossfadeMs: 150 })
 ```
 
-Such a canvas stays while the node at its back is replaced, first the title and then the race. Set `crossfadeMs: 150` beside `size` to blend the old picture into the new one. Only Canvas 2D can do this. The other renderers fail with `Renderer.Unavailable`.
+What comes later in the tree is in front. `Run` adds its menu before the race, so the banner needs `Draw2D.layer`, which puts it over everything. Two nodes that hold a match, such as two boards side by side, each draw their own where their `Node2D` place is.
+
+`crossfadeMs` blends the old picture into the new one when the node at the back changes from the title to the race. Only Canvas 2D can do this. The other renderers fail with `Renderer.Unavailable`.
 
 ## Test the whole page
 
@@ -286,7 +288,7 @@ Such a canvas stays while the node at its back is replaced, first the title and 
 ```ts
 import { Story } from "arcadekit/testing"
 
-const walkthrough = Effect.scoped(Effect.gen(function*() {
+const walkthrough = Effect.gen(function*() {
   const story = yield* Story.run(AppView, { actions: [Pad] })
   const distance = story.look(Race, race => race.distance)
   yield* story.press(0, Pad.Confirm)
@@ -298,7 +300,7 @@ const walkthrough = Effect.scoped(Effect.gen(function*() {
   yield* story.press(0, Pad.Confirm)
   yield* story.press(0, Pad.Boost)
   return { before, paused, resumed: yield* distance }
-}))
+}).pipe(Effect.provide(Canvas.layer), Effect.scoped)
 Effect.runPromise(walkthrough).then(console.log)
 ```
 

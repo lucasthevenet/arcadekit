@@ -10,11 +10,11 @@ import { KeyValueStore } from "effect/persistence"
 import { UiSchema } from "effect/ui"
 import { BrowserHost as HtmlHost, Html, HtmlHead } from "effect/ui/html"
 import { Input, Session, Tick } from "arcadekit"
-import { Browser } from "arcadekit/browser"
+import { Browser, Canvas } from "arcadekit/browser"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { ArenaGame, Matchmaking, type News, Pad, Party } from "./rally.ts"
-import { WebRally } from "./rally-track.ts"
+import { ArenaGame, Pad } from "./rally.ts"
+import { Matchmaking, type News, Party, WebRally } from "./rally-page.ts"
 
 const signature = "slipstream/1"
 
@@ -180,7 +180,7 @@ const demo = Effect.scoped(Effect.gen(function*() {
   const bindings = Layer.provide(Input.layerBindings({ key: "slipstream" }), KeyValueStore.layerMemory)
   const game = Effect.scoped(
     Browser.run(WebRally, document.getElementById("game")!, { actions: [Pad], clock: Tick.fixed(30) }).pipe(
-      Effect.provide(services), Effect.provide(bindings)
+      Effect.provide([services, bindings, Canvas.layer])
     )
   )
   const result = yield* Effect.result(Effect.raceFirst(game, Deferred.await(end)))

@@ -1,6 +1,6 @@
 /**
- * What it costs to show a game of many nodes: with views that run on every frame, with nodes that follow the game, and
- * with one node that paints everything. Every unit is three nodes of the game and three shapes on the screen.
+ * What it costs to show a game of many nodes: with nodes that follow the game, and with one node that paints
+ * everything. Every unit is three nodes of the game and three shapes on the screen.
  */
 import { performance } from "node:perf_hooks"
 import { Effect } from "effect"
@@ -41,12 +41,7 @@ const Game = Node.simulation(Field)
 const hull = { x: -1, y: -1, width: 2, height: 2, fill: "green" }, barrel = { x: 0, y: 0, width: 1, height: 0.2, fill: "black" }
 const bar = (points: number) => ({ x: -1, y: -2, width: points / 50, height: 0.2, fill: "lime" })
 
-// Today: a function per class, which runs for each node on every frame.
-const TurretLook = Canvas.node(Turret, h => h.rect("barrel", barrel))
-const UnitLook = Canvas.node(Unit, Effect.fnUntraced(function*(h, unit) {
-  return [h.rect("hull", hull), h.rect("health", bar(yield* unit.health))]
-}))
-const FieldLook = Canvas.node(Field, { size: [640, 360] }, h => h.nodes(UnitLook, TurretLook))
+// The game alone, for the price of its own ticks.
 class Plain extends Node.Service<Plain>()("Plain", {
   make: ({ units }: { readonly units: number }) => Session.add("Match", Session.local(Game, { props: { units } }))
 }) {}
@@ -69,7 +64,7 @@ class Following extends Node.Service<Following>()("Following", {
     yield* Node.follow(Unit, UnitView, { in: match })
   })
 }) {}
-const FollowingView = Draw2D.surface(Following, { size: [640, 360] })
+const FollowingView = Browser.surface(Following, { size: [640, 360] })
 
 // One node for all of them, by hand.
 class FieldView extends Node.Service<FieldView>()("FieldView", {
@@ -82,7 +77,7 @@ class Painted extends Node.Service<Painted>()("Painted", {
     yield* Node.follow(Field, FieldView, { in: match })
   })
 }) {}
-const PaintedView = Draw2D.surface(Painted, { size: [640, 360] })
+const PaintedView = Browser.surface(Painted, { size: [640, 360] })
 
 const median = (times: number[]) => times.sort((a, b) => a - b)[times.length >> 1]!
 /** A tick of the page and the first frame after it, and a second frame of the same tick. */
@@ -107,7 +102,6 @@ console.log("game nodes  shown by        made ms  tick ms  frame ms  next frame 
 for (const units of [100, 300, 1000]) {
   const nodes = units * 3 + 2, props = { units }
   console.log(`${nodes}\tnothing   \t${(await measure(Story.run(PlainView, { props }), { type: "", paint: () => [] }))}`)
-  console.log(`${nodes}\tviews     \t${(await measure(Story.run(PlainView, { props }), FieldLook))}`)
   console.log(`${nodes}\tnodes     \t${(await measure(Story.run(FollowingView, { props }), FollowingView))}`)
   console.log(`${nodes}\tone node  \t${(await measure(Story.run(PaintedView, { props }), PaintedView))}`)
 }

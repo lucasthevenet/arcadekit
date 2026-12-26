@@ -17,7 +17,7 @@ button{padding:9px 18px;border-radius:22px;border:1px solid #8bc6cd80;background
 button:hover{background:#235260}button:disabled{opacity:.5}
 section{background:#0d2a34;box-shadow:0 20px 55px #01090c4a,inset 0 0 0 1px var(--hair);border-radius:22px;overflow:hidden}
 .strip{padding:11px 24px 11px 19px;min-height:68px;gap:8px}#mission{gap:12px}
-#mission canvas{width:44px;height:44px;background:#051e2b;border:1px solid var(--hair);border-radius:13px}
+#mission [data-arcadekit-surface]{width:44px;height:44px;background:#051e2b;border:1px solid var(--hair);border-radius:13px}
 #mission>div{min-width:82px}
 small{display:block;color:var(--muted);text-transform:uppercase;letter-spacing:1.4px;font-size:10px;font-weight:650}
 strong{font-size:19px;line-height:1.25}
@@ -25,9 +25,9 @@ strong{font-size:19px;line-height:1.25}
 .steps i.lit{background:var(--mint)}#progress{color:var(--muted);font-size:13px}
 .score{gap:22px;font-weight:650}.score span{color:var(--gold)}.score span+span{color:#68e4ed}
 .score b{color:var(--foam);font-size:23px;margin-left:10px}
-.sea canvas{display:block;width:100%;height:auto;touch-action:none;background:#074653;cursor:crosshair}
-[data-role=spectator] .sea canvas{cursor:default}
-[data-role=spectator] :is(.steps,#progress,#mission canvas){display:none}
+.sea [data-arcadekit-surface]{display:block;width:100%;touch-action:none;background:#074653;cursor:crosshair}
+[data-role=spectator] .sea [data-arcadekit-surface]{cursor:default}
+[data-role=spectator] :is(.steps,#progress,#mission [data-arcadekit-surface]){display:none}
 .guide{gap:20px;font-size:14px;color:#c1d9dc;padding:15px 24px}.guide b{color:var(--foam)}
 .waiting{padding:48px;text-align:center;color:var(--muted)}
 @media(max-width:710px){
@@ -36,7 +36,7 @@ header{margin-bottom:15px}h1{font-size:clamp(27px,6.9vw,40px);gap:8px;letter-spa
 .session{gap:10px;font-size:13px}button{padding:7px 12px}#status:before,.score span:before{margin-right:5px;width:7px;height:7px}
 .strip,.guide{padding:12px;gap:10px;font-size:13px}.score{gap:14px}.score b{margin-left:6px;font-size:17px}
 #mission{gap:7px}#mission>div{min-width:65px}small{font-size:9px;letter-spacing:.9px}
-strong{font-size:16px}.steps{display:none}#mission canvas{width:38px;height:38px}
+strong{font-size:16px}.steps{display:none}#mission [data-arcadekit-surface]{width:38px;height:38px}
 }
 @media(max-width:520px){header{flex-wrap:wrap}.session{width:100%;justify-content:space-between}
 h1{font-size:36px}.score{display:grid;gap:3px;justify-items:end}.guide{font-size:12px}#help{max-width:225px}}

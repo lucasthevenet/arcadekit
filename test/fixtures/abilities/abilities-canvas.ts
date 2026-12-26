@@ -1,17 +1,72 @@
 /**
  * What the standalone page runs: the painted garden and the keeper's HUD around it.
  *
- * The canvas belongs to the visit, a node of the page, because what it draws includes the island the keeper is aiming
- * at. It reads the garden itself through the session below.
+ * Which island the keeper is aiming at is this machine's, so a visit, which is a node of the page, keeps it beside the
+ * session, and moves the aim on when a sunbeam finishes a tree. The visit also paints the garden, because the picture
+ * shows the aim.
  */
 import { Effect, Fiber, Layer, Option } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input } from "arcadekit"
+import { Input, Node, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import {
-  asked, Controls, type Garden, type Island, islands, Skykeeper, Spells, spells, validTarget, type Spell, Visit
+  asked, Controls, type Garden, type Island, islands, Keeper, Pulsed, SkybloomGame, Spells, spells, validTarget, type Spell
 } from "./abilities.ts"
 import { garden, height, width } from "./skybloom-art.ts"
+
+const paint = garden()
+const motion = matchMedia("(prefers-reduced-motion: reduce)")
+
+/** One visit to the garden: the session, and where the keeper of this machine is aiming. */
+class Visit extends Node.Service<Visit>()("Visit", {
+  make: Effect.fnUntraced(function*() {
+    const match = yield* Session.add("Skybloom", Session.local(SkybloomGame))
+    const selected = yield* Node.state<Island>(0)
+    const garden = match.read(sky => sky.garden)
+    /** Aiming is refused while Bloom is opening the garden. */
+    const aim = Effect.fnUntraced(function*(at: Island) {
+      const now = Option.getOrUndefined(yield* garden)
+      if (now && now.bloomedAt === null && now.spells.active?.request._tag !== "Bloom") yield* selected.set(at)
+    })
+    yield* Node.connect(Node.pressed(Controls.Aim), ({ data: { at } }) => aim(at))
+    yield* Node.connect(Node.pressed(Controls.Left), () =>
+      Effect.flatMap(selected.get, at => aim(islands[(at + 2) % 3]!)))
+    yield* Node.connect(Node.pressed(Controls.Right), () =>
+      Effect.flatMap(selected.get, at => aim(islands[(at + 1) % 3]!)))
+    for (const id of spells) {
+      yield* Node.connect(Node.pressed(Controls[id]), () =>
+        Effect.flatMap(selected.get, at => Node.press(Keeper.Cast({ request: asked(id, at) }))))
+    }
+    yield* Node.connect(Node.pressed(Controls.Stop), Effect.fnUntraced(function*() {
+      const active = Option.map(yield* garden, now => now.spells.active?.request._tag)
+      if (Option.contains(active, "Sunbeam")) yield* Node.press(Keeper.Cancel)
+    }))
+    // A sunbeam that finished its tree moves the aim to the next sapling that still needs one.
+    yield* Node.connect(match.heard(Pulsed), Effect.fnUntraced(function*({ pulse: { request } }) {
+      if (request._tag !== "Sunbeam" || (yield* selected.get) !== request.target) return
+      const { trees } = Option.getOrThrow(yield* garden)
+      if (trees[request.target]!.growth < 3) return
+      const next = islands.find(at => trees[at]!.growth < 3)
+      if (next !== undefined) yield* selected.set(next)
+    }))
+    yield* Canvas.paint(Effect.fnUntraced(function*(h) {
+      const now = Option.getOrUndefined(yield* match.predicted(sky => sky.garden)), at = yield* selected.get
+      return now ? h.paint("islands", ctx => paint(ctx, now, h.alpha, at, motion.matches)) : null
+    }))
+    return { match, selected: selected.get }
+  })
+}) {}
+
+/** Starting over is a new visit, with a garden of its own. */
+class Skykeeper extends Node.Service<Skykeeper>()("Skykeeper", {
+  make: Effect.fnUntraced(function*() {
+    const visits = yield* Node.group("Visits", Visit)
+    yield* visits.spawn()
+    yield* Node.connect(Node.pressed(Controls.Restart), () => Effect.andThen(visits.free(), visits.spawn()))
+  })
+}) {}
+
+const GardenPanel = Browser.surface(Visit, { size: [width, height] })
 
 const names = ["left", "middle", "right"]
 const hz = 60
@@ -49,18 +104,7 @@ function spell(m: Garden, selected: Island, id: Spell) {
   return { disabled, label, progress, running }
 }
 
-const reduced = () => matchMedia("(prefers-reduced-motion: reduce)")
-
-const paint = garden()
-const motion = reduced()
-
-export const GardenPanel = Canvas.configure({ pixelRatio: 2 }).node(Visit, { size: [width, height] },
-  Effect.fnUntraced(function*(h, { match, selected }) {
-    const garden = Option.getOrUndefined(yield* match.predicted(sky => sky.garden)), at = yield* selected
-    return garden ? h.paint("islands", ctx => paint(ctx, garden, h.alpha, at, motion.matches)) : []
-  }))
-
-export const VisitView = Browser.node(Visit, Effect.fnUntraced(function*(h, visit) {
+const VisitView = Browser.node(Visit, Effect.fnUntraced(function*(h, visit) {
   const m = Option.getOrUndefined(yield* visit.match.predicted(sky => sky.garden)), selected = yield* visit.selected
   if (!m) return h.p("Waking the garden…")
   const { active, resources } = m.spells
@@ -128,13 +172,14 @@ export const VisitView = Browser.node(Visit, Effect.fnUntraced(function*(h, visi
   )
 }))
 
-export const SkykeeperView = Browser.node(Skykeeper, h => h.div.class("visits").children(...h.nodes(VisitView)))
-
-const bindings = Layer.provide(Input.layerBindings({ key: "abilities" }), KeyValueStore.layerMemory)
+const SkykeeperView = Browser.node(Skykeeper, h => h.div.class("visits").children(...h.nodes(VisitView)))
 
 /** Mount the page and run it until the tab goes away. */
 export const start = () => {
   const screen = Browser.run(SkykeeperView, document.getElementById("ui")!, { actions: [Controls] })
-  const fiber = Effect.runFork(Effect.scoped(Effect.provide(screen, bindings)))
+  const fiber = Effect.runFork(Effect.scoped(Effect.provide(screen, [
+    Canvas.configure({ pixelRatio: 2 }).layer,
+    Layer.provide(Input.layerBindings({ key: "abilities" }), KeyValueStore.layerMemory)
+  ])))
   window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })
 }

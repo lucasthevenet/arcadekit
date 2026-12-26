@@ -1,12 +1,12 @@
-/** `h.gpuCost`: the time a real device needs for a draw. A shader that repeats its work makes one slow on purpose. */
+/** `gpuCost` of a surface: the time a real device needs for a draw. A shader that repeats its work makes one slow on purpose. */
 import { expect, it, vi } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import * as P from "pixi.js"
 import * as T from "three"
 import { prepareShader } from "@vgpu/wgsl/prepare"
 import * as V from "vgpu"
 import { Node } from "arcadekit"
-import { Browser, Canvas, Renderer } from "arcadekit/browser"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Quality } from "arcadekit/quality"
 import { Pixi } from "@arcadekit/pixi"
 import { Three } from "@arcadekit/three"
@@ -18,8 +18,6 @@ guard()
 
 const size = [256, 256] as const
 const cheap = 1, slow = 400
-
-class Oven extends Node.Service<Oven>()("Oven", { make: () => Effect.succeed({}) }) {}
 
 interface Reading {
   readonly cost: number
@@ -48,16 +46,31 @@ const repeated = `
   for (int i = 0; i < loops; i++) x = fract(sin(x) * 43758.5453 + 0.1);
 `
 
+class Stove extends Node.Service<Stove>()("Stove", {
+  make: ({ work }: { readonly work: Work }) => Vgpu.paint(Effect.fnUntraced(function*(h) {
+    work.read(yield* Browser.screen)
+    return h.effect("burn", burn, { loops: work.loops })
+  }))
+}) {}
+const StoveView = Browser.surface(Stove, { size })
+
 const { onSubmittedWorkDone } = GPUQueue.prototype
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 function webgpu(settings: Vgpu.Settings = {}) {
   let gpu: V.Gpu | undefined
-  const renderer = Vgpu.configure({ ...settings, pixelRatio: 1, beforeRender: next => { gpu = next } })
+  const { layer } = Vgpu.configure({ ...settings, pixelRatio: 1, beforeRender: next => { gpu = next } })
+  /** A page with a canvas for each of these. They share a device. */
+  const kitchen = (...works: readonly Work[]) => {
+    class Kitchen extends Node.Service<Kitchen>()("Kitchen", {
+      make: () => Effect.forEach(works, (work, i) => Stove.add(`Stove${i}`, { work }), { discard: true })
+    }) {}
+    return Browser.node(Kitchen, h => h.main(...h.nodes(StoveView)))
+  }
   return {
-    node: renderer.node,
-    burning: (work: Work) =>
-      renderer.node(Oven, { size }, h => (work.read(h), h.effect("burn", burn, { loops: work.loops }))),
+    layer,
+    attach: (work: Work, element: Element, ...more: readonly Work[]) =>
+      Effect.provide(Browser.attach(kitchen(work, ...more), element), layer),
     done: () => onSubmittedWorkDone.call(gpu!.gpu.queue),
     async lose() {
       const lost = gpu!
@@ -116,18 +129,21 @@ const cards = [
     name: "Three",
     open: () => ({
       ...webgl,
-      burning(work: Work) {
+      attach(work: Work, element: Element) {
         const plane = new T.PlaneGeometry()
         const material = new T.ShaderMaterial({
           uniforms: { loops: { value: cheap } },
           vertexShader: "void main() { gl_Position = vec4(2.0 * position.xy, 0.0, 1.0); }",
           fragmentShader: `uniform int loops; void main() { ${repeated} gl_FragColor = vec4(x, 0.0, 0.0, 1.0); }`
         })
-        return Three.node(Oven, { size }, h => {
-          work.read(h)
-          material.uniforms["loops"]!.value = work.loops
-          return h.mesh("burn", plane, material)
-        })
+        class Stove extends Node.Service<Stove>()("Stove", {
+          make: () => Three.paint(Effect.fnUntraced(function*(h) {
+            work.read(yield* Browser.screen)
+            material.uniforms["loops"]!.value = work.loops
+            return h.mesh("burn", plane, material)
+          }))
+        }) {}
+        return Effect.provide(Browser.attach(Browser.surface(Stove, { size }), element), Three.layer)
       }
     })
   },
@@ -135,7 +151,7 @@ const cards = [
     name: "Pixi",
     open: () => ({
       ...webgl,
-      burning(work: Work) {
+      attach(work: Work, element: Element) {
         const filter = P.Filter.from({
           gl: {
             vertex: P.defaultFilterVert,
@@ -147,11 +163,15 @@ const cards = [
           },
           resources: { burn: { loops: { value: cheap, type: "i32" } } }
         })
-        return Pixi.configure({ beforeRender(stage) { stage.filters = [filter] } }).node(Oven, { size }, h => {
-          work.read(h)
-          filter.resources["burn"].uniforms.loops = work.loops
-          return h.rect("all", { x: 0, y: 0, width: size[0], height: size[1], fill: 0xffffff })
-        })
+        const { layer } = Pixi.configure({ beforeRender(stage) { stage.filters = [filter] } })
+        class Stove extends Node.Service<Stove>()("Stove", {
+          make: () => Pixi.paint(Effect.fnUntraced(function*(h) {
+            work.read(yield* Browser.screen)
+            filter.resources["burn"].uniforms.loops = work.loops
+            return h.rect("all", { x: 0, y: 0, width: size[0], height: size[1], fill: 0xffffff })
+          }))
+        }) {}
+        return Effect.provide(Browser.attach(Browser.surface(Stove, { size }), element), layer)
       }
     })
   }
@@ -183,14 +203,16 @@ const medians = <E, PR>(handle: Browser.Handle<E, PR>, done: () => Promise<unkno
     })
   })
 
-it.live.each(cards)("$name reads a high h.gpuCost for a slow shader, while h.cost stays small", ({ open }) =>
+it.live.each(cards)("$name reads a high gpuCost for a slow shader, while cost stays small", ({ open }) =>
   Effect.gen(function*() {
-    const { burning, done } = open()
+    const { attach, done } = open()
     const work = working()
-    const handle = yield* Browser.attach(burning(work), yield* stage)
+    const handle = yield* attach(work, yield* stage)
     work.readings.length = 0
     yield* presentUntil(handle, () => work.readings.length > 0)
     expect(work.readings).toEqual([{ cost: 0, gpuCost: undefined }])
+    // The device of a surface opens after its nodes are read for the first time.
+    yield* presentUntil(handle, () => work.readings.at(-1)!.gpuCost !== undefined)
     const [quick] = yield* medians(handle, done, work)
     work.loops = slow
     const [long] = yield* medians(handle, done, work)
@@ -200,8 +222,8 @@ it.live.each(cards)("$name reads a high h.gpuCost for a slow shader, while h.cos
     expect(long!.gpuCost).toBeLessThan(2 * long!.wall)
   }).pipe(Effect.scoped, Effect.provide(services)))
 
-it.live("Vgpu has the compute passes of h.frame in h.gpuCost", () => Effect.gen(function*() {
-  const { node, done } = webgpu()
+it.live("Vgpu has the compute passes of h.frame in gpuCost", () => Effect.gen(function*() {
+  const { layer, done } = webgpu()
   const cells = Vgpu.resource(gpu => V.storage(gpu, 4 * 4096))
   const crunch = Vgpu.resource((gpu, use) => V.compute(gpu, prepareShader(`
     @group(0) @binding(0) var<uniform> loops: u32;
@@ -213,13 +235,17 @@ it.live("Vgpu has the compute passes of h.frame in h.gpuCost", () => Effect.gen(
     }
   `), { set: { cells: use(cells) } }))
   const work = working()
-  const View = node(Oven, { size: [16, 16] }, h => (work.read(h), h.frame("crunch", ({ frame, use }) => {
-    use(crunch).set({ loops: work.loops })
-    frame.computePass(pass => pass.dispatch(use(crunch), 64))
-  })))
-  const handle = yield* Browser.attach(View, yield* stage)
-  work.readings.length = 0
-  yield* presentUntil(handle, () => work.readings.length > 0)
+  class Mill extends Node.Service<Mill>()("Mill", {
+    make: () => Vgpu.paint(Effect.fnUntraced(function*(h) {
+      work.read(yield* Browser.screen)
+      return h.frame("crunch", ({ frame, use }) => {
+        use(crunch).set({ loops: work.loops })
+        frame.computePass(pass => pass.dispatch(use(crunch), 64))
+      })
+    }))
+  }) {}
+  const handle = yield* Effect.provide(Browser.attach(Browser.surface(Mill, { size: [16, 16] }), yield* stage), layer)
+  yield* presentUntil(handle, () => work.readings.at(-1)?.gpuCost !== undefined)
   const [quick] = yield* medians(handle, done, work)
   work.loops = 6000
   const [long] = yield* medians(handle, done, work)
@@ -230,39 +256,41 @@ it.live.each(webgpuCards)(
   "$name does not charge a surface for the slow one before it on the same device", ({ open }) =>
     Effect.gen(function*() {
       const requested = vi.spyOn(GPUAdapter.prototype, "requestDevice")
-      const { burning, done } = open()
+      const { attach, done } = open()
       const works = [working(slow), working()] as const
-      const [Slow, Cheap] = [burning(works[0]), burning(works[1])]
-      const Page = Browser.node(Oven, h => h.main(h.viewport(Slow), h.viewport(Cheap)))
-      const handle = yield* Browser.attach(Page, yield* stage)
-      for (const { readings } of works) readings.length = 0
-      yield* presentUntil(handle, () => works.every(({ readings }) => readings.length > 0))
+      const handle = yield* attach(works[0], yield* stage, works[1])
+      yield* presentUntil(handle, () => works.every(({ readings }) => readings.at(-1)?.gpuCost !== undefined))
       const [, after] = yield* medians(handle, done, ...works)
       expect(requested).toHaveBeenCalledTimes(1)
       expect(after!.gpuCost).toBeGreaterThan(0)
       expect(after!.gpuCost).toBeLessThan(after!.wall / 3)
     }).pipe(Effect.scoped, Effect.provide(services)))
 
-it.live("a view that feeds the larger cost to adaptive quality lowers the resolution of a game its shader limits", () =>
+it.live("a node that feeds the larger cost to adaptive quality lowers the resolution of a game its shader limits", () =>
   Effect.gen(function*() {
     const options: Quality.Options = { budgetMs: 10, window: 5, scales: [0.5, 1] }
     const quality = Quality.adaptive(options), processorOnly = Quality.adaptive(options)
     const renderer = webgpu({ resolution: quality.resolution })
     const work = working(slow)
     const sampled: number[] = []
-    const View = renderer.node(Oven, { size }, h => {
-      work.read(h)
-      const cost = Math.max(h.cost, h.gpuCost ?? 0)
-      sampled.push(cost)
-      quality.sample(cost)
-      processorOnly.sample(h.cost)
-      return h.effect("burn", burn, { loops: work.loops })
-    })
-    const handle = yield* Browser.attach(View, yield* stage)
-    const canvas = document.querySelector("canvas")!
+    class Tuned extends Node.Service<Tuned>()("Tuned", {
+      make: () => Vgpu.paint(Effect.fnUntraced(function*(h) {
+        const screen = yield* Browser.screen
+        work.read(screen)
+        const cost = Math.max(screen.cost, screen.gpuCost ?? 0)
+        sampled.push(cost)
+        quality.sample(cost)
+        processorOnly.sample(screen.cost)
+        return h.effect("burn", burn, { loops: work.loops })
+      }))
+    }) {}
+    const handle = yield* Effect.provide(Browser.attach(Browser.surface(Tuned, { size }), yield* stage), renderer.layer)
     work.readings.length = sampled.length = 0
     yield* presentUntil(handle, () => work.readings.length > 0)
     expect(sampled).toEqual([0])
+    // The canvas comes with the device, after the first frame.
+    yield* presentUntil(handle, () => work.readings.at(-1)!.gpuCost !== undefined)
+    const canvas = document.querySelector("canvas")!
     expect(canvas.width).toBe(256)
     for (let frame = 0; frame < 40 && quality.resolution() === 1; frame++) {
       sampled.length = 0
@@ -282,18 +310,23 @@ it.live("a draw too short for the clock of the card still counts, and one withou
   Effect.gen(function*() {
     let answer: number | undefined
     const work = working()
-    const Clock = Renderer.define<object, never, never>({
-      draw: {}, open: () => Effect.succeed({ present() {}, gpuCost: () => answer })
-    })
-    const View = Clock.node(Oven, { size }, h => (work.read(h), []))
-    const handle = yield* Browser.attach(View, yield* stage)
+    const clock = Layer.effect(Draw2D.Renderer2D, Effect.map(Draw2D.Renderer2D, one => ({
+      ...one, open: () => Effect.succeed({ present() {}, gpuCost: () => answer })
+    }))).pipe(Layer.provide(Canvas.layer))
+    class Timed extends Node.Service<Timed>()("Timed", {
+      make: () => Draw2D.Rect.add("All", {
+        x: Effect.map(Browser.screen, screen => (work.read(screen), 0)), y: 0, width: 8, height: 8, fill: "white"
+      })
+    }) {}
+    const handle = yield* Effect.provide(Browser.attach(Browser.surface(Timed, { size }), yield* stage), clock)
     const read = (next: number | undefined) => {
       answer = next
       present(handle)
       return work.readings.at(-1)!.gpuCost
     }
-    work.readings.length = 0
-    yield* presentUntil(handle, () => work.readings.length > 0)
+    // Its device is open once a node reads what that says.
+    answer = 1
+    yield* presentUntil(handle, () => work.readings.at(-1)?.gpuCost === 1)
     expect(read(undefined)).toBeUndefined()
     expect(read(12)).toBe(12)
     expect(read(0)).toBeGreaterThan(0)
@@ -304,24 +337,37 @@ it.live("a draw too short for the clock of the card still counts, and one withou
 it.live.each([
   {
     name: "a 2D canvas",
-    open: (work: Work) =>
-      Canvas.node(Oven, { size }, h => (work.read(h), h.rect("all", { x: 0, y: 0, width: 8, height: 8, fill: "#ffffff" })))
+    open(work: Work, element: Element) {
+      class Plate extends Node.Service<Plate>()("Plate", {
+        make: () => Canvas.paint(Effect.fnUntraced(function*(h) {
+          work.read(yield* Browser.screen)
+          return h.rect("all", { x: 0, y: 0, width: 8, height: 8, fill: "#ffffff" })
+        }))
+      }) {}
+      return Effect.provide(Browser.attach(Browser.surface(Plate, { size }), element), Canvas.layer)
+    }
   },
   {
     name: "WebGL without the extension",
-    open(work: Work) {
+    open(work: Work, element: Element) {
       const { getExtension } = WebGL2RenderingContext.prototype
       vi.spyOn(WebGL2RenderingContext.prototype, "getExtension").mockImplementation(
         function(this: WebGL2RenderingContext, name: string) {
           return name === "EXT_disjoint_timer_query_webgl2" ? null : Reflect.apply(getExtension, this, [name])
         }
       )
-      return Three.node(Oven, { size }, h => (work.read(h), h.box("box")))
+      class Block extends Node.Service<Block>()("Block", {
+        make: () => Three.paint(Effect.fnUntraced(function*(h) {
+          work.read(yield* Browser.screen)
+          return h.box("box")
+        }))
+      }) {}
+      return Effect.provide(Browser.attach(Browser.surface(Block, { size }), element), Three.layer)
     }
   }
-])("h.gpuCost is undefined on $name", ({ open }) => Effect.gen(function*() {
+])("gpuCost is undefined on $name", ({ open }) => Effect.gen(function*() {
   const work = working()
-  const handle = yield* Browser.attach(open(work), yield* stage)
+  const handle = yield* open(work, yield* stage)
   work.readings.length = 0
   yield* presentUntil(handle, () => work.readings.length >= 8)
   expect(work.readings.every(({ gpuCost }) => gpuCost === undefined)).toBe(true)
@@ -329,9 +375,9 @@ it.live.each([
 }).pipe(Effect.scoped, Effect.provide(services)))
 
 it.live("a WebGL surface leaves a timer alone that the game has started", () => Effect.gen(function*() {
-  const { burning, done } = cards[2].open()
+  const { attach, done } = cards[2].open()
   const work = working()
-  const handle = yield* Browser.attach(burning(work), yield* stage)
+  const handle = yield* attach(work, yield* stage)
   const measured = presentUntil(handle, () => work.readings.at(-1)?.gpuCost !== undefined)
   yield* measured
   // The last result is in after this, so the surface would time the next draw.
@@ -349,11 +395,11 @@ it.live("a WebGL surface leaves a timer alone that the game has started", () => 
   yield* measured
 }).pipe(Effect.scoped, Effect.provide(services)))
 
-it.live.each(cards)("$name forgets h.gpuCost with a lost device, and measures again on the next one", ({ open }) =>
+it.live.each(cards)("$name forgets gpuCost with a lost device, and measures again on the next one", ({ open }) =>
   Effect.gen(function*() {
-    const { burning, lose, restore } = open()
+    const { attach, lose, restore } = open()
     const work = working()
-    const handle = yield* Browser.attach(burning(work), yield* stage)
+    const handle = yield* attach(work, yield* stage)
     work.readings.length = 0
     const measured = presentUntil(handle, () => work.readings.at(-1)?.gpuCost !== undefined)
     yield* measured

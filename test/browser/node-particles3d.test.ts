@@ -32,7 +32,7 @@ const shown = Effect.fnUntraced(function*(make: Effect.Effect<void, never, any>)
   }) {}
   const element = yield* stage, scenes: T.Scene[] = []
   const { layer } = Three.configure({ preserveDrawingBuffer: true, beforeRender: scene => { scenes[0] = scene } })
-  const handle = yield* Effect.provide(Browser.attach(Draw3D.surface(Page, { size: [100, 100] }), element), Layer.merge(layer, services))
+  const handle = yield* Effect.provide(Browser.attach(Browser.surface(Page, { size: [100, 100] }), element), Layer.merge(layer, services))
   for (let i = 0; i < 3; i++) yield* handle.tick
   yield* presentUntil(handle, () => scenes.length > 0)
   present(handle)

@@ -52,7 +52,7 @@ class Page extends Node.Service<Page>()("Page", {
     yield* Effect.provideService(Node.follow(Cart, CartView, { in: match }), Track, { radius: 100 })
   })
 }) {}
-const PageView = Draw2D.surface(Page, { size: [320, 180] })
+const PageView = Browser.surface(Page, { size: [320, 180] })
 
 const spots = (nodes: readonly Canvas.Node[], above: Node2D.Pose = { x: 0, y: 0, angle: 0 }): readonly (readonly [string, Node2D.Pose])[] =>
   nodes.flatMap(node => {
@@ -97,6 +97,47 @@ describe("a node that is where an Effect says", () => {
     expect(drawn()).toHaveLength(4)
   })))
 
+  it("can be where another node is, of the game or of the page", () => {
+    class Raft extends Node.Service<Raft>()("Raft", {
+      make: Effect.fnUntraced(function*() {
+        const at = yield* Node2D.place({ x: 0, y: 30 })
+        yield* Node.process(at.update(pose => ({ ...pose, x: pose.x + 10 })))
+        return { me: yield* Node.self }
+      })
+    }) {}
+    class Bay extends Node.Service<Bay>()("Bay", {
+      make: () => Effect.map(Raft.add("Raft"), raft => ({ raft: raft.me }))
+    }) {}
+    class Ring extends Node.Service<Ring>()("Ring", {
+      make: Effect.fnUntraced(function*({ target }: { readonly target: Node.Ref }) {
+        yield* Node2D.bind(Node2D.poseOf(target))
+        yield* Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 1, fill: "red" })
+      })
+    }) {}
+    class BayView extends Node.Service<BayView>()("BayView", {
+      make: ({ raft }: Node.Observed<typeof Bay>) => Ring.add("Ring", { target: raft })
+    }) {}
+    class Post extends Node.Service<Post>()("Post", {
+      make: () => Effect.andThen(Node2D.place({ x: 5, y: 60 }), Node.self)
+    }) {}
+    class Shore extends Node.Service<Shore>()("Shore", {
+      make: Effect.fnUntraced(function*() {
+        yield* Node.follow(Bay, BayView, { in: yield* Session.add("Bay", Session.local(Node.simulation(Bay))) })
+        yield* Ring.add("Ring", { target: yield* Post.add("Post") })
+      })
+    }) {}
+    const view = Browser.surface(Shore, { size: [320, 180] })
+    return run(Effect.gen(function*() {
+      const story = yield* Story.run(view)
+      yield* story.tick(3)
+      const drawn = (alpha: number) => spots(story.paint(view, { alpha }) as readonly Canvas.Node[]).map(([, at]) => at)
+      const raft = drawn(1)[0]!.x
+      expect(drawn(1)).toEqual([{ x: raft, y: 30 }, { x: 5, y: 60 }].map(at => near({ ...at, angle: 0 })))
+      expect(raft).toBeGreaterThan(0)
+      expect(drawn(0.5)[0]!.x).toBeCloseTo(raft - 5, 6)
+    }).pipe(Effect.provide(Canvas.layer)))
+  })
+
   it("has one place, and is part of a page", () => run(Effect.gen(function*() {
     const at = Effect.succeed({ x: 0, y: 0 })
     class Twice extends Node.Service<Twice>()("Twice", {
@@ -110,29 +151,6 @@ describe("a node that is where an Effect says", () => {
   })))
 })
 
-it("is drawn, or not, in a view of the canvas too", () => run(Effect.gen(function*() {
-  class Boat extends Node.Service<Boat>()("Boat", {
-    make: Effect.fnUntraced(function*() {
-      const x = yield* Node.state(0)
-      yield* Node.process(x.update(n => n + 1))
-      yield* Node2D.bind(Effect.map(x.get, x => x < 3 ? { x, y: 7 } : undefined))
-      yield* Flag.add("Flag")
-    })
-  }) {}
-  class Flag extends Node.Service<Flag>()("Flag", { make: () => Node2D.place({ x: 0, y: 1 }) }) {}
-  class Sea extends Node.Service<Sea>()("Sea", { make: () => Boat.add("Boat") }) {}
-  const SeaView = Canvas.node(Sea, { size: [100, 100] }, h => h.nodes(
-    Canvas.node(Boat, h => h.circle("hull", { x: 0, y: 0, radius: 1, fill: "red" })),
-    Canvas.node(Flag, h => h.rect("cloth", { x: 0, y: 0, width: 1, height: 1, fill: "red" }))))
-  const story = yield* Story.run(SeaView)
-  yield* story.tick(2)
-  const drawn = () => spots(story.paint(SeaView) as readonly Canvas.Node[])
-  const [hull, cloth] = drawn()
-  expect([hull, cloth]).toEqual([["Circle", near({ x: hull![1].x, y: 7, angle: 0 })], ["Rect", near({ x: hull![1].x, y: 8, angle: 0 })]])
-  yield* story.tick(3)
-  expect(drawn()).toEqual([])
-})))
-
 it("turns in space, and a camera can be on it", () => run(Effect.gen(function*() {
   const turned = Quat.fromAxisAngle(Vec3.unitY, Math.PI / 2)
   class Eye extends Node.Service<Eye>()("Eye", {
@@ -144,7 +162,7 @@ it("turns in space, and a camera can be on it", () => run(Effect.gen(function*()
       yield* Draw3D.Box.add("Lens", {})
     })
   }) {}
-  const EyeView = Draw3D.surface(Eye, { size: [100, 100] })
+  const EyeView = Browser.surface(Eye, { size: [100, 100] })
   const story = yield* Story.run(EyeView)
   const camera = () => (story.paint(EyeView) as readonly Three.Node[]).map(node => [node._tag, node._tag === "Layer" ? undefined : node.props])
   const at = (rotation: Quat.Quat) => ({ position: [1, 2, 3], quaternion: Quat.toTuple(rotation).map(n => expect.closeTo(n, 6)) })

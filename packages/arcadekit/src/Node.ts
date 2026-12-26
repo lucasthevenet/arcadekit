@@ -48,6 +48,7 @@
  * })
  * ```
  */
+import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
@@ -60,12 +61,12 @@ import { jsonOf } from "./internal/json.js"
 import { type Game, gameOf, type InScope } from "./internal/kernel/game.js"
 import { cellOf, type Heard, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
 import {
-  adopt, pageOf, Channel, Countdown, Current, givenTo, type Kind, type Live, Making, reach, rest, type Tree,
+  adopt, pageOf, Channel, Countdown, Current, fill, givenTo, type Kind, type Live, Making, reach, rest, type Tree,
   Wiring, within
 } from "./internal/node/tree.js"
 import { acquire, type Store } from "./assets/Asset.js"
 import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
-import { followedBy, type Shown } from "./internal/page/follow.js"
+import { followedBy, isAbsent, type Shown } from "./internal/page/follow.js"
 import type { Match } from "./internal/page/match.js"
 import type * as Message from "./Message.js"
 import type { Id as PlayerId } from "./Player.js"
@@ -216,7 +217,7 @@ export function implement<Self, Shape, Id extends string, Made extends Shape, R,
 ): Class<Self, Shape, Props, R, Id, Made> {
   const type = Object.assign(Context.Service<Self, Shape>()(contract.key) as object, {
     make: options.make, ...(options.props && { props: options.props }),
-    add: (name: string, props?: Props) => Effect.flatMap(Making, parent => child(type, name, props ?? {}, parent))
+    add: (name: string, props?: Props) => adopt(kindOf(type), name, props ?? {})
   }) as unknown as Class<Self, Shape, Props, R, Id, Made>
   return type
 }
@@ -232,9 +233,6 @@ export const Service = <Self>() => <const Id extends string, Shape, R, Props = {
 ): Class<Self, Shape, Props, R, Id> => implement(Contract<Self, Shape>()(id), options)
 
 const kindOf = (type: unknown) => type as Kind
-
-const child = <Shape>(type: unknown, name: string, props: unknown, parent: Live) =>
-  adopt<Shape>(kindOf(type), name, props, parent)
 
 // ---------------------------------------------------------------------------------------------------------------------
 // State and signals
@@ -383,6 +381,9 @@ export const self: Effect.Effect<Ref, never, Current> = Effect.map(Current, refO
  */
 export const free: Effect.Effect<void, never, Current> = Effect.map(Current, node => node.tree.free(node))
 
+/** The children of a node. What is in a box is one of them, because the box belongs to the node. */
+const partsOf = (node: Live): readonly Live[] => node.children.flatMap(it => it.kind.box ? partsOf(it) : [it])
+
 /**
  * The part of a node that is of this class: the node itself, or a child of it. This is how a shell finds out whether what
  * it hit has health.
@@ -394,7 +395,7 @@ export const part = <Self, Shape>(
   ref: Ref, type: Context.Service<Self, Shape>
 ): Effect.Effect<Option.Option<Shape>, never, Current> => Effect.map(Current, asker => {
   const node = rest(asker).byId.get(ref.node)
-  const found = node && [node, ...node.children].find(it => it.kind.key === type.key && !it.freed)
+  const found = node && [node, ...partsOf(node)].find(it => it.kind.key === type.key && !it.freed)
   return found?.shape ? Option.some(found.shape.of as Shape) : Option.none()
 })
 
@@ -407,6 +408,40 @@ export const part = <Self, Shape>(
 export const all = <Self, Shape>(type: Context.Service<Self, Shape>): Effect.Effect<readonly Shape[], never, Current> =>
   Effect.map(Current, node =>
     rest(node).nodes().filter(it => it.kind.key === type.key && !it.freed).map(it => it.shape!.of as Shape))
+
+/**
+ * Put a part of this node into a box. `own` says what the box is, such as `Node2D.place`, `Draw2D.item` or
+ * `Draw2D.layer`, and `inside` adds what goes into it. Gives what `inside` gives.
+ *
+ * The box only holds. All that `inside` declares is of the node that writes it: its state, its handlers and timers,
+ * what it captures, and `Node.free`, which ends the whole node. Nobody needs a class for the box, or signals to get
+ * something out of it.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node2D } from "arcadekit"
+ * import { Draw2D } from "arcadekit/browser"
+ *
+ * export class Tank extends Node.Service<Tank>()("Tank", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const heat = yield* Node.state(1)
+ *     yield* Draw2D.Rect.add("Hull", { x: -12, y: -8, width: 24, height: 16, fill: "olive" })
+ *     yield* Node.box("Turret", Node2D.place({ x: 4, y: 0, angle: 0.3 }), Effect.gen(function*() {
+ *       yield* Draw2D.Rect.add("Barrel", { x: 0, y: -2, width: 18, height: 4, fill: "gray" })
+ *       yield* Draw2D.Circle.add("Glow", { x: 18, y: 0, radius: 3, fill: "red", opacity: heat.get })
+ *       yield* Node.process(heat.update(n => n * 0.95))
+ *     }))
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Tree
+ * @since 1.0.0-alpha.3
+ */
+export const box = <R, A, R2>(
+  name: string, own: Effect.Effect<unknown, never, R>, inside: Effect.Effect<A, never, R2>
+): Effect.Effect<A, never, Current | Making | Open<never, R> | R2> => fill(name, own as never, inside as never) as never
 
 /** Nodes of one class that come and go. */
 export interface Group<Props, Shape> {
@@ -455,7 +490,7 @@ export const group = <Self, Offered, Shape extends Offered, Props, R, R2 = never
         free: (test = () => true) => Effect.sync(() => those(test).forEach(it => tree.free(it)))
       }
     })
-    return child<Group<Props, Shape>>({ key: `Group/${type.key}`, make: () => make, of: kindOf(type) }, name, {}, parent)
+    return adopt<Group<Props, Shape>>({ key: `Group/${type.key}`, make: () => make, of: kindOf(type) }, name, {})
   }) as never
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -633,8 +668,8 @@ type Forked<R> = R extends OnPage | Scope.Scope ? never : Deferred<R>
  * Load an asset, and keep it for as long as this node lives. What it gives is undefined until the asset is there, and a
  * shape that is bound to it is not drawn before. Nodes that load the same asset share it.
  *
- * Asking for one that could not be loaded fails with the reason. To do something else then, load it with
- * `Asset.acquire` in {@link fork}.
+ * Asking for one that could not be loaded stops the page. When it is asked for in a drawing, `Browser.run` fails with the
+ * `Asset.LoadError`. To do something else then, load it with `Asset.acquire` in {@link fork}.
  *
  * @example
  * ```ts
@@ -674,7 +709,8 @@ export const press = (input: Pressable, player?: PlayerId): Effect.Effect<void, 
   Effect.map(Current, node => pageOf(node).press(input, player)) as never
 
 /** Whether a value has nodes in it, which could be told to change. */
-type HasNodes<A> = A extends Option.Option<infer B> ? HasNodes<B>
+type HasNodes<A> = A extends string | number | boolean | bigint ? never // A branded one is an object to the types.
+  : A extends Option.Option<infer B> ? HasNodes<B>
   : A extends readonly (infer B)[] ? HasNodes<B>
   : A extends object ? { readonly [K in keyof A]: A[K] extends Effect.Effect<any, any, any> | ((...args: any) => any) ? true : never }[keyof A]
   : never
@@ -683,11 +719,15 @@ type Sight<V> = V extends Heard<infer A> ? Shown<A>
   : V extends (...args: any) => any ? never
   : V extends string | number | boolean | null | undefined | bigint | readonly any[] | Option.Option<any> ? V
   : V extends object ? Sights<V> : V
-type Sights<Shape> = { readonly [K in keyof Shape as [Sight<Shape[K]>] extends [never] ? never : K]: Sight<Shape[K]> }
+/** What a page sees of a node that offers this. */
+export type Sights<Shape> = { readonly [K in keyof Shape as [Sight<Shape[K]>] extends [never] ? never : K]: Sight<Shape[K]> }
 
 /**
  * What a page sees of a node of a game: `Node.Observed<typeof Tank>`. It has the data the node offers, the Effects that
  * answer with data, and the signals. What could change the game is not there: functions, and Effects without an answer.
+ *
+ * Neither is an Effect whose answer has functions in it, such as the view of an ECS world. Offer the rows of it instead:
+ * `bodies: Effect.map(world.view, view => view.rows(moving))`.
  */
 export type Observed<T> = T extends Class<any, any, any, any, any, infer Made> ? Sights<Made>
   : T extends Context.Service<any, infer Shape> ? Sights<Shape> : never
@@ -744,7 +784,87 @@ export const follow = <T extends Context.Service<any, any>, Self, Offered, Shape
     return page.follow({ holder, type: type.key, from: options.in?.["~arcadekit/Match"] })
   })
   const name = `${type.key}/${view.key}`.replaceAll("/", ".")
-  return child<void>({ key: `Follow/${view.key}`, make, of: kind }, name, {}, parent)
+  return adopt<void>({ key: `Follow/${view.key}`, make, of: kind }, name, {})
+}) as never
+
+/**
+ * Keep one child of this node for each item of a list, such as the rows of a table or the rooms of a lobby. A child stays
+ * for as long as an item with its key is there, reads the newest one from its props, and stands where the list has it. The
+ * list is read again on every tick.
+ *
+ * For what is in a game, use {@link follow}. For what a node adds and ends itself, use {@link group}.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { UI } from "arcadekit/ui"
+ *
+ * interface Room { readonly id: string; readonly players: number }
+ *
+ * class RoomRow extends Node.Service<RoomRow>()("RoomRow", {
+ *   make: (room: Node.Reading<Room>) =>
+ *     UI.Label.add("Text", { text: Effect.map(room, ({ id, players }) => `${id}: ${players} of 4`) })
+ * }) {}
+ *
+ * export class Rooms extends Node.Service<Rooms>()("Rooms", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const rooms = yield* Node.state<readonly Room[]>([])
+ *     yield* UI.column({ gap: 4 })
+ *     yield* Node.each("Room", RoomRow, rooms.get, room => room.id)
+ *     return { rooms }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const each = <A, Self, Offered, Shape extends Offered, R, R2 = never>(
+  name: string, type: Class<Self, Offered, Reading<A>, R, string, Shape>,
+  items: Effect.Effect<readonly A[], never, R2>, key: (item: A) => string
+): Effect.Effect<void, never, Current | Making | OnPage | Exclude<Open<Self, R>, OnPage> | Deferred<R2>> => Effect.flatMap(Making, parent => {
+  pageOf(parent)
+  const kind = kindOf(type), { tree } = parent
+  interface Member { item: A; live: Live | undefined }
+  const make = () => Effect.flatMap(Making, holder => {
+    const members = new Map<string, Member>()
+    let last: readonly A[] | undefined
+    const compare: Effect.Effect<void, never, any> = Effect.flatMap(within(parent, () => items as Effect.Effect<readonly A[]>), all => {
+      if (!all || all === last) return Effect.void
+      last = all
+      const order = new Map<string, number>()
+      for (const item of all) {
+        const own = key(item)
+        if (order.has(own)) throw new TypeError(`Two items of ${JSON.stringify(name)} have the key ${JSON.stringify(own)}`)
+        order.set(own, order.size)
+      }
+      for (const [own, { live }] of members) if (!order.has(own)) {
+        members.delete(own)
+        if (live) tree.free(live)
+      }
+      return Effect.andThen(Effect.forEach(all, item => {
+        const own = key(item), known = members.get(own)
+        if (known) {
+          known.item = item
+          return Effect.void
+        }
+        const member: Member = { item, live: undefined }
+        members.set(own, member)
+        return Effect.map(holder.join!(Effect.sync(() => member.item)), live => { member.live = live })
+      }, { discard: true }), Effect.sync(() => {
+        const at = new Map([...members].map(([own, { live }]) => [live, order.get(own)!])), place = (node: Live) => at.get(node) ?? -1
+        if (holder.children.some((node, i) => i > 0 && place(holder.children[i - 1]!) > place(node))) {
+          tree.arrange(holder, (a, b) => place(a) - place(b))
+        }
+      }))
+    })
+    holder.join = props => tree.mount(kind, "#", props, holder)
+    holder.processes.push(compare)
+    // The node that has the list is ready then.
+    return tree.later(() => compare)
+  })
+  return adopt<void>({ key: `Each/${type.key}`, make, of: kind }, name, {})
 }) as never
 
 /**
@@ -810,6 +930,10 @@ const numbers = (from: number, to: number, t: number) => from + (to - from) * t
  * Without a function that mixes two values it is a number. Where a node is needs none of this: what follows it already
  * moves with the display.
  *
+ * What a match is asked blends as well. Say first what it is without a match:
+ * `Node.between(Effect.map(match.predicted(race => race.speed), Option.getOrElse(() => 0)))`. For what moves, ask
+ * `match.predicted` and not `match.read` or `match.model`, because an online match confirms several ticks at once.
+ *
  * It gives the value of this tick outside of a drawing, for a node that was not there at the last tick, and for the state
  * of a page.
  *
@@ -847,6 +971,47 @@ export const between: {
     tree.earlier = true
     return Effect.map(Effect.ensuring(value, Effect.sync(() => { tree.earlier = false })), then => mix(then, now, alpha))
   }))
+
+/**
+ * A value of the game node that this one follows, as of the last tick that every machine agrees on. What a page draws is
+ * predicted, which a rollback may still change, so use this for what must not be taken back, such as who has the flag.
+ *
+ * It gives nothing while the game node is not in that tick. That is so for one that has just come, and for one that is
+ * gone for good. With {@link between} inside, a value goes smoothly from what was confirmed a tick before.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Draw2D } from "arcadekit/browser"
+ *
+ * class Flag extends Node.Service<Flag>()("Flag", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const owner = yield* Node.state("nobody")
+ *     return { owner: owner.get }
+ *   })
+ * }) {}
+ *
+ * export class FlagView extends Node.Service<FlagView>()("FlagView", {
+ *   make: Effect.fnUntraced(function*(flag: Node.Observed<typeof Flag>) {
+ *     const owner = Effect.map(Node.confirmed(flag.owner), owner => owner ?? "nobody")
+ *     yield* Draw2D.Text.add("Owner", { x: 0, y: 0, value: owner, font: "16px sans-serif", fill: "white" })
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const confirmed = <A, R>(value: Effect.Effect<A, never, R>): Effect.Effect<A | undefined, never, R | Current> =>
+  Effect.flatMap(Current, ({ tree }): Effect.Effect<A | undefined, never, R> => {
+    if (tree.agreed) return value
+    tree.agreed = true
+    return value.pipe(
+      Effect.catchCause(cause => isAbsent(Cause.squash(cause)) ? Effect.undefined : Effect.failCause(cause)),
+      Effect.ensuring(Effect.sync(() => { tree.agreed = false }))
+    )
+  })
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Running a tree

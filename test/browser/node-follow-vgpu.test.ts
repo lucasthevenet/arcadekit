@@ -83,7 +83,7 @@ it.live("keeps the pictures of a node on the device for as long as it follows th
       })
     }) {}
     const element = yield* stage
-    const handle = yield* Browser.attach(Draw2D.surface(Page, { size }), element)
+    const handle = yield* Browser.attach(Browser.surface(Page, { size }), element)
     yield* handle.tick
     yield* presentUntil(handle, () => seen.uploads > 0)
     const count = (act: () => void) => {
@@ -163,7 +163,7 @@ it.live("paints by hand where each node is, with keys of its own", () => {
       })
     }) {}
     const element = yield* stage
-    const handle = yield* Browser.attach(Draw2D.surface(Harbour, { size }), element)
+    const handle = yield* Browser.attach(Browser.surface(Harbour, { size }), element)
     yield* presentUntil(handle, () => frames.length > 0)
     expect(frames).toEqual(["one", "two"])
     const { at } = pixels(element)
@@ -184,7 +184,7 @@ it.live("writes a text again when its font comes in, and draws it on the next de
       make: () => Draw2D.Text.add("Name", { x: 5, y: 100, value: "Wim", font: "60px Later, monospace", fill: "white" })
     }) {}
     const element = yield* stage
-    const handle = yield* Browser.attach(Draw2D.surface(Sign, { size }), element)
+    const handle = yield* Browser.attach(Browser.surface(Sign, { size }), element)
     const lit = () => {
       const { data } = pixels(element)
       let count = 0
@@ -213,7 +213,7 @@ it.live("smooths the edge of a circle only when it is asked to", () => Effect.ge
   }) {}
   const between = (antialias: boolean) => Effect.gen(function*() {
     const element = yield* stage
-    const handle = yield* Browser.attach(Draw2D.surface(Disc, { size }), element)
+    const handle = yield* Browser.attach(Browser.surface(Disc, { size }), element)
     yield* presentUntil(handle, () => pixels(element).at(100, 80)[0] === 255)
     return pixels(element).data.filter((n, i) => i % 4 === 0 && n > 0 && n < 255).length
   }).pipe(Effect.provide(Layer.merge(services, Vgpu.configure({ antialias }).layer)), Effect.scoped)
@@ -227,7 +227,7 @@ const drawn = (fill: string, settings: Vgpu.Settings = {}) => Effect.gen(functio
     make: () => Draw2D.Rect.add("Dot", { x: 0, y: 0, width: 200, height: 160, fill })
   }) {}
   const element = yield* stage
-  const handle = yield* Browser.attach(Draw2D.surface(Dot, { size }), element)
+  const handle = yield* Browser.attach(Browser.surface(Dot, { size }), element)
   yield* presentUntil(handle, () => pixels(element).at(9, 9).some(n => n > 0))
   return pixels(element, settings.colorSpace).at(9, 9)
 }).pipe(Effect.provide(Layer.merge(services, Vgpu.configure(settings).layer)), Effect.scoped)
@@ -250,7 +250,7 @@ it.live("ends the page with the reason when a colour cannot be read", () => Effe
     make: () => Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 4, fill: "no colour" })
   }) {}
   const element = yield* stage
-  const exit = yield* Effect.exit(Browser.run(Draw2D.surface(Wrong, { size }), element))
+  const exit = yield* Effect.exit(Browser.run(Browser.surface(Wrong, { size }), element))
   const failed = Exit.isFailure(exit) && Cause.squash(exit.cause)
   expect(failed).toMatchObject({ _tag: "PaintFailed" })
   expect(String((failed as Error).cause)).toContain('Unable to read the color "no colour"')

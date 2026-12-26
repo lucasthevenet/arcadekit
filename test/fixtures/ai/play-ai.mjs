@@ -37,8 +37,8 @@ await writeFile("dist/ai.html", `<!doctype html>
   #pause { background: #244938; color: #fff; min-width: 120px; border-color: #244938 }
   .icon { width: 46px; padding: 0 }
   .field { position: relative; overflow: hidden; border-radius: 24px 24px 0 0 }
-  canvas { display: block; width: 100%; height: auto; touch-action: manipulation }
-  button:focus-visible, canvas:focus-visible { outline: 3px solid #bc5620; outline-offset: -3px }
+  [data-arcadekit-surface] { display: block; width: 100%; height: auto; touch-action: manipulation }
+  button:focus-visible, [data-arcadekit-surface]:focus-visible { outline: 3px solid #bc5620; outline-offset: -3px }
   .pill { position: absolute; top: 19px; border-radius: 24px; padding: 9px 16px; background: #fffdf2f5;
           box-shadow: 0 2px 6px #243f3226; pointer-events: none }
   #skyBadge { left: 20px }
@@ -106,11 +106,11 @@ await writeFile("dist/ai.html", `<!doctype html>
   }
   main { display: grid; grid-template-columns: minmax(0,1fr) }
   #ui, .hud { display: contents }
-  canvas { grid-area: 3 / 1 }
+  [data-arcadekit-surface] { grid-area: 3 / 1 }
   section { grid-row: 4 }
   .field { grid-area: 3 / 1; z-index: 1; pointer-events: none }
   .field button { pointer-events: auto }
-  canvas { background: #97dfec; border-radius: 24px 24px 0 0 }
+  [data-arcadekit-surface] { background: #97dfec; border-radius: 24px 24px 0 0 }
   section { background: #fffef9; border-radius: 0 0 24px 24px; box-shadow: 0 6px 18px #5643170b }
 </style>
 <main id="game">

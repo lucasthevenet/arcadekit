@@ -23,7 +23,7 @@ export interface Settings extends WebGL.Options {
   /** Caller-owned environment map for physical materials. */
   readonly environment?: T.Texture
   /**
-   * Runs before each frame, after reconciliation: once for what is in no layer, and once for every `h.layer`. The name of
+   * Runs before each frame, after reconciliation: once for what is in no layer, and once for every layer. The name of
    * the scene is the key of its layer.
    */
   readonly beforeRender?: (scene: T.Scene, camera: T.Camera, renderer: T.WebGLRenderer) => void
@@ -118,17 +118,15 @@ export type Node = { readonly key: string } & (
 
 export interface Draw {
   readonly group: {
-    <const C extends readonly Renderer.Child<Node>[]>(key: string, ...children: C): Renderer.Parent<Node, C[number]>
-    <const C extends readonly Renderer.Child<Node>[]>(
-      key: string, props: Transform, ...children: C
-    ): Renderer.Parent<Node, C[number]>
+    (key: string, ...children: readonly Node[]): Node
+    (key: string, props: Transform, ...children: readonly Node[]): Node
   }
   /**
    * Draw a picture of its own over what comes before it in the list, such as a HUD or a weapon in the hand. It has its own
    * camera, lights and depth, so nothing below it can cover it. A layer has to be at the top level of a drawing. What is in
    * no layer is one picture as well, and lies below all of them.
    */
-  readonly layer: <const C extends readonly Renderer.Child<Node>[]>(key: string, ...children: C) => Renderer.Parent<Node, C[number]>
+  readonly layer: (key: string, ...children: readonly Node[]) => Node
   readonly camera: (key: string, props?: Camera) => Node
   readonly ambientLight: (key: string, props?: Light) => Node
   readonly directionalLight: (key: string, props?: Light) => Node
@@ -152,8 +150,7 @@ const draw: Draw = {
     const [props, children] = "_tag" in first ? [{}, [first, ...rest]] : [first, rest]
     return { _tag: "Group", key, props, children }
   },
-  // What the children need is only in their types.
-  layer: (key, ...children) => ({ _tag: "Layer", key, children }) as never,
+  layer: (key, ...children) => ({ _tag: "Layer", key, children }),
   camera: (key, props = {}) => ({ _tag: "Camera", key, props }),
   ambientLight: (key, props = {}) => ({ _tag: "Ambient", key, props }),
   directionalLight: (key, props = {}) => ({ _tag: "Directional", key, props }),
@@ -257,7 +254,7 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
       compatible = next => next._tag === "Camera" && (next.props.projection === "orthographic") === ortho
       update = next => {
         if (next._tag !== "Camera") return
-        if (view.camera) throw new TypeError("Expected one camera per layer. Put what another camera draws in an h.layer")
+        if (view.camera) throw new TypeError("Expected one camera per layer. Say which one with Draw3D.Camera")
         project(camera, next.props, view.aspect)
         view.camera = camera
         view.panel = next.props.panel
@@ -405,10 +402,7 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
       break
     }
     case "Layer":
-      throw new TypeError(
-        `The layer ${node.key} is in a group, in another layer or in the view of a placed node. `
-        + "Return it at the top level of a view with a canvas"
-      )
+      throw new TypeError(`The layer ${node.key} is in a group or in another layer. Make a layer of its node with Draw3D.layer`)
     default: {
       const never: never = node
       throw new TypeError(`Unknown node ${JSON.stringify(never)}`)
@@ -513,13 +507,13 @@ function whole(length: number, ratio: number) {
   return Math.floor(length * ratio) === pixels ? length : (pixels + 0.001) / ratio
 }
 
-interface Builder extends Renderer.Builder<Draw, Node, Node3D.Pose> {
+interface Configured {
   /** Draws the nodes of `Draw3D`, and what nodes {@link paint}, with these settings. */
   readonly layer: Layer.Layer<Renderer3D>
 }
 
 /**
- * Create Three.js builders with shared settings. Enable shadows here before configuring lights and meshes that cast them.
+ * Draw with other settings than those of {@link layer}. Enable shadows here before configuring lights and meshes that cast them.
  *
  * @example
  * ```ts
@@ -531,83 +525,77 @@ interface Builder extends Renderer.Builder<Draw, Node, Node3D.Pose> {
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export function configure(settings: Settings = {}): Builder {
+export function configure(settings: Settings = {}): Configured {
   const plan = settings.graph && Passes.plan(settings.graph)
   const at = ({ x, y, z, rotation: q }: Node3D.Pose) => ({ position: [x, y, z], quaternion: [q.x, q.y, q.z, q.w] }) as const
-  const place = (key: string, pose: Node3D.Pose, nodes: readonly Node[]) => draw.group(key, at(pose), ...nodes)
-  const adapter: Renderer.Adapter<Draw, Node, Renderer.Unavailable, Node3D.Pose> = {
-    draw,
-    nodes: { space: Node3D.space, place },
-    open: (canvas, size, fade) => WebGL.open<Node>("Three.js", canvas, size, fade, settings, async ratio => {
-      const layers = pictures(plan)
-      let current = size
-      let surface: ReturnType<typeof Passes.open> | undefined
-      function fit(device: T.WebGLRenderer) {
-        device.setPixelRatio(ratio)
-        device.setSize(whole(current[0], ratio), whole(current[1], ratio), false)
+  const open: Renderer.Drawer<Node, Node3D.Pose>["open"] = (canvas, size, fade) => WebGL.open<Node>("Three.js", canvas, size, fade, settings, async ratio => {
+    const layers = pictures(plan)
+    let current = size
+    let surface: ReturnType<typeof Passes.open> | undefined
+    function fit(device: T.WebGLRenderer) {
+      device.setPixelRatio(ratio)
+      device.setSize(whole(current[0], ratio), whole(current[1], ratio), false)
+    }
+    function create() {
+      const device = new T.WebGLRenderer({
+        canvas, antialias: settings.antialias ?? false,
+        preserveDrawingBuffer: settings.preserveDrawingBuffer ?? false
+      })
+      try {
+        device.autoClear = false
+        device.setClearColor(settings.background ?? 0)
+        fit(device)
+        device.shadowMap.enabled = settings.shadows ?? false
+        if (plan?.source.scope === "surface") surface = Passes.open(plan)
+        return device
+      } catch (cause) {
+        device.dispose()
+        throw cause
       }
-      function create() {
-        const device = new T.WebGLRenderer({
-          canvas, antialias: settings.antialias ?? false,
-          preserveDrawingBuffer: settings.preserveDrawingBuffer ?? false
-        })
-        try {
-          device.autoClear = false
-          device.setClearColor(settings.background ?? 0)
-          fit(device)
-          device.shadowMap.enabled = settings.shadows ?? false
-          if (plan?.source.scope === "surface") surface = Passes.open(plan)
-          return device
-        } catch (cause) {
-          device.dispose()
-          throw cause
+    }
+    let device: T.WebGLRenderer | undefined = create()
+    // Retire the old context's buffer listeners even on shared, caller-owned geometries.
+    // Disposing those listeners after restoration would delete obsolete GL handles.
+    function clear() {
+      layers.clear()
+      surface?.dispose()
+      surface = undefined
+      device?.dispose()
+      device = undefined
+    }
+    return {
+      setRatio(next) {
+        ratio = next
+        if (device) fit(device)
+      },
+      resize(size) {
+        current = size
+        if (device) fit(device)
+      },
+      present(nodes, _foreground, time) {
+        const renderer = device ??= create()
+        const views = layers.update(nodes, current[0] / current[1])
+        for (const { scene, camera } of views) {
+          if (settings.environment) scene.environment = settings.environment
+          settings.beforeRender?.(scene, camera, renderer)
         }
-      }
-      let device: T.WebGLRenderer | undefined = create()
-      // Retire the old context's buffer listeners even on shared, caller-owned geometries.
-      // Disposing those listeners after restoration would delete obsolete GL handles.
-      function clear() {
-        layers.clear()
-        surface?.dispose()
-        surface = undefined
-        device?.dispose()
-        device = undefined
-      }
-      return {
-        setRatio(next) {
-          ratio = next
-          if (device) fit(device)
-        },
-        resize(size) {
-          current = size
-          if (device) fit(device)
-        },
-        present(nodes, _foreground, time) {
-          const renderer = device ??= create()
-          const views = layers.update(nodes, current[0] / current[1])
-          for (const { scene, camera } of views) {
-            if (settings.environment) scene.environment = settings.environment
-            settings.beforeRender?.(scene, camera, renderer)
-          }
-          const render = () => views.forEach((view, index) => {
-            if (index > 0) renderer.clearDepth()
-            if (view.effect) view.effect.render(renderer, time / 1000, view)
-            else renderer.render(view.scene, view.camera)
-          })
-          if (surface) surface.render(renderer, time / 1000, render)
-          else { renderer.clear(); render() }
-        },
-        reset: clear,
-        destroy: clear
-      }
-    })
-  }
+        const render = () => views.forEach((view, index) => {
+          if (index > 0) renderer.clearDepth()
+          if (view.effect) view.effect.render(renderer, time / 1000, view)
+          else renderer.render(view.scene, view.camera)
+        })
+        if (surface) surface.render(renderer, time / 1000, render)
+        else { renderer.clear(); render() }
+      },
+      reset: clear,
+      destroy: clear
+    }
+  })
   return {
-    ...Renderer.define(adapter),
     layer: Layer.succeed(Renderer3D, {
-      draw, open: adapter.open,
+      draw, open,
       stage: {
-        space: Node3D.space, place,
+        space: Node3D.space, place: (key, pose, nodes) => draw.group(key, at(pose), ...nodes),
         camera: (key, look: Camera, pose, nodes) => [draw.camera(key, { ...look, ...at(pose) }), ...nodes],
         layer: (key, nodes) => draw.layer(key, ...nodes)
       }
@@ -616,34 +604,6 @@ export function configure(settings: Settings = {}): Builder {
 }
 
 const defaults = configure()
-/**
- * Say how one class of nodes looks. A view with a `size` has a canvas of its own, which the page shows. Any other one is
- * drawn on the canvas of such a view, with `h.nodes`.
- *
- * @example
- * ```ts
- * import { Effect } from "effect"
- * import { Node, Node3D } from "arcadekit"
- * import { Three } from "@arcadekit/three"
- *
- * class Buoy extends Node.Service<Buoy>()("Buoy", {
- *   make: () => Node3D.place({ x: 0, y: 1, z: 0 })
- * }) {}
- * class Bay extends Node.Service<Bay>()("Bay", {
- *   make: Effect.fnUntraced(function*() {
- *     yield* Buoy.add("Buoy")
- *   })
- * }) {}
- *
- * const BuoyView = Three.node(Buoy, h => h.sphere("float", { scale: 0.5, color: 0xeb796f }))
- * export const BayView = Three.node(Bay, { size: [320, 180] }, h => h.nodes(BuoyView))
- * ```
- *
- * @category Constructors
- * @since 1.0.0-alpha.3
- */
-export const node: Builder["node"] = defaults.node
-
 /**
  * Draws the nodes of `Draw3D` with Three.js. Provide it to the program that runs the page. `Three.configure` gives one
  * with other settings.

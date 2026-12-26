@@ -5,7 +5,7 @@ import * as P from "pixi.js"
 import { Node, Node2D, Session } from "arcadekit"
 import { Browser, Draw2D } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
-import { compared, names, pixels, size, tiles } from "../draw2d-scenes.ts"
+import { compared, drawnBy, names, pixels, size, tiles } from "../draw2d-scenes.ts"
 import { present, presentUntil, services, stage } from "../surfaces.ts"
 
 const bare = Pixi.configure({ antialias: true, preserveDrawingBuffer: true }).layer
@@ -55,7 +55,7 @@ it.live("keeps the Pixi objects of a node for as long as it follows the game", (
   const renderer = Pixi.configure({ preserveDrawingBuffer: true, beforeRender: stage => { seen = stage } }).layer
   yield* Effect.gen(function*() {
     const element = yield* stage
-    const handle = yield* Browser.attach(Draw2D.surface(Page, { size }), element)
+    const handle = yield* Browser.attach(Browser.surface(Page, { size }), element)
     const every = (type: abstract new(...args: never) => P.Container) => {
       const found: P.Container[] = [], walk = (at: P.Container) => { if (at instanceof type) found.push(at); at.children.forEach(walk) }
       if (seen) walk(seen)
@@ -110,6 +110,33 @@ it.live("keeps the Pixi objects of a node for as long as it follows the game", (
   }).pipe(Effect.provide(Layer.merge(services, renderer)))
 }).pipe(Effect.scoped))
 
+it.live("masks a group for as long as it is cut, and keeps what is in it", () => Effect.gen(function*() {
+  let cut = true, x = 0, seen: P.Container | undefined
+  class Cut extends Node.Service<Cut>()("Cut", {
+    make: () => drawnBy((draw, key) => {
+      const dots = ["one", "two"].map((name, i) => draw.circle(name, { x: 10 + 20 * i, y: 10, radius: 8, fill: "lime" }))
+      return cut ? draw.clip(key, { x, y: 0, width: 20, height: 20 }, dots) : draw.clip(key, { x: 0, y: 0, width: 200, height: 20 }, dots.slice(1))
+    })
+  }) {}
+  const renderer = Pixi.configure({ preserveDrawingBuffer: true, beforeRender: stage => { seen = stage } }).layer
+  yield* Effect.gen(function*() {
+    const element = yield* stage, at = (x: number) => pixels(element).at(x, 10)
+    const handle = yield* Browser.attach(Browser.surface(Cut, { size }), element)
+    yield* presentUntil(handle, () => seen !== undefined)
+    expect([at(10), at(30)]).toEqual([[0, 255, 0], [0, 0, 0]])
+    const group = seen!.children[0]!, [one, two, mask] = group.children
+    expect([group.children.length, group.mask]).toEqual([3, mask])
+    x = 20
+    present(handle)
+    expect([at(10), at(30)]).toEqual([[0, 0, 0], [0, 255, 0]])
+    expect([group.children[0], group.children[1], group.mask]).toEqual([one, two, mask])
+    cut = false
+    present(handle)
+    expect([at(10), at(30)]).toEqual([[0, 0, 0], [0, 255, 0]])
+    expect([one!.destroyed, two!.destroyed, mask!.destroyed]).toEqual([true, false, false])
+  }).pipe(Effect.provide(Layer.merge(services, renderer)))
+}).pipe(Effect.scoped))
+
 it.live("ends the page with the reason when PixiJS cannot read a colour", () => Effect.gen(function*() {
   class Wrong extends Node.Service<Wrong>()("Wrong", {
     make: Effect.fnUntraced(function*() {
@@ -117,7 +144,7 @@ it.live("ends the page with the reason when PixiJS cannot read a colour", () => 
     })
   }) {}
   const element = yield* stage
-  const exit = yield* Effect.exit(Browser.run(Draw2D.surface(Wrong, { size }), element))
+  const exit = yield* Effect.exit(Browser.run(Browser.surface(Wrong, { size }), element))
   const failed = Exit.isFailure(exit) && Cause.squash(exit.cause)
   expect(failed).toMatchObject({ _tag: "PaintFailed" })
   expect(String((failed as Error).cause)).toContain("no colour")

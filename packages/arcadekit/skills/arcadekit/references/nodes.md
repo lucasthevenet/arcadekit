@@ -104,8 +104,8 @@ export class Run extends Node.Service<Run>()("Run", {
     const target = Effect.gen(function*() {
       if (yield* over.get) return undefined
       const boatX = yield* boat.x
-      for (const [index, { x, lit, light }] of lights.entries()) {
-        if (!(yield* lit)) return { index, x, light, inReach: Math.abs(boatX - x) <= reach }
+      for (const [index, { x, lit }] of lights.entries()) {
+        if (!(yield* lit)) return { index, x, inReach: Math.abs(boatX - x) <= reach }
       }
       return undefined
     })
@@ -122,7 +122,7 @@ export class Run extends Node.Service<Run>()("Run", {
       const next = yield* target
       if (!next) return
       if (!next.inReach) return yield* Node.announce(new OutOfReach({ targetX: next.x }))
-      yield* next.light
+      yield* lights[next.index]!.light
       yield* Node.announce(new BeaconLit({ index: next.index }))
       if (next.index === lights.length - 1) yield* end(true)
     }))
@@ -146,6 +146,7 @@ export const RunGame = Node.simulation(Run, { input: [Helm], emits: [BeaconLit, 
 | Something on every tick | `Node.process(effect)`, with `yield* Node.delta` for the seconds of a tick and `yield* Node.tick` for its number |
 | Something later, or again and again | `Node.after("2 seconds", effect)`, `Node.every`, or `Node.timer` for a cooldown with `start`, `stop` and `left` |
 | A child that is always there | `yield* Turret.add("Turret", props)` in `make`. It returns what the child offers. |
+| Children that move, fade or hide together | `yield* Node.box("Turret", Node2D.place(at), inside)`. No class is needed. What `inside` declares is still of this node, `Node.free` too, and its result is what `box` gives. |
 | Things that come and go | `yield* Node.group("Shells", Shell)`, then `spawn`, `all`, `find` and `free`. A third argument connects to the signals of each member, and can do nothing else: it runs again after a rollback. |
 | Tell whoever listens | `yield* Node.signal<Data>()`, then `emit`. The parent connects to it. |
 | Ask a node above | `yield* Match` in a handler |
@@ -184,6 +185,6 @@ A timer counts from the tick after the one that started it, and waits at least o
 - Looking around in `make`: `yield* Match`, `Node.players`, `Node.all`, `Node.part`, a pose or a raycast. They work in handlers. Pass what `make` needs as props.
 - One node with all the state of the game in it. Split it where the names are.
 - Keeping what another node offers in state. Store its `Node.self`.
-- Importing a renderer into the file of a node.
+- Importing a renderer into the file of a game node. A [node of the page](./browser.md) draws it.
 
 Read [Build bigger games with nodes](https://arcadekit.dev/guides/nodes/) and [Test gameplay](./testing.md).

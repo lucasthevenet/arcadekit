@@ -12,7 +12,7 @@ import type { Accepts, Announces, Later, Listens, OnPage } from "../../Node.js"
 import type { Current, Making, Wiring } from "../node/tree.js"
 import { placeOf } from "../node/look.js"
 import {
-  type AnyMatch, type Around, type Drawable, draw, find, type Frame, nameOf, type NeedsOf, type Needing, type Offered, placed,
+  type AnyMatch, type Around, type Drawable, find, type Frame, nameOf, type NeedsOf, type Needing, type Offered, placed,
   rootOf, settledOf, type Spot
 } from "./views.js"
 
@@ -41,18 +41,18 @@ export const Raised = Schema.TaggedStruct("@arcadekit/raised", {
 export type Raised = typeof Raised.Type
 
 /** What the component of one view of one node is given. */
-interface Given {
+export interface Given {
   readonly frame: Frame
   readonly spot: Spot
   /** The path of the node, for a tool or a test that looks for it on the page. */
   readonly path: string
-  /** What a screen reader calls the surface of a renderer. */
+  /** What a screen reader calls a surface. */
   readonly label?: string | undefined
 }
 export const Props = Schema.declare<Given>((value): value is Given =>
   typeof value === "object" && value !== null && "spot" in value)
 
-/** A view the page can show: an HTML one, or a renderer's with a surface of its own. */
+/** What the page can show: a view in HTML, or a surface. */
 export interface HtmlView<out R = never> extends Needing<R> {
   readonly type: string
   readonly component: unknown
@@ -61,12 +61,12 @@ export interface HtmlView<out R = never> extends Needing<R> {
 export interface Showing<out T> {
   readonly kind: T
 }
-type Shower = Component.Component<string, Given, {}, never, Raised, never, Html.Elements>
+export type Shower = Component.Component<string, Given, {}, never, Raised, never, Html.Elements>
 
 /** What to say about a view beside which one it is. */
 export interface Labelled {
   /**
-   * What a screen reader calls the surface of a renderer. A canvas has no text of its own, so name it here. Without a
+   * What a screen reader calls a surface. A canvas has no text of its own, so name it here. Without a
    * name it goes by the class of its node.
    */
   readonly label?: string
@@ -81,8 +81,8 @@ export type HtmlHelper<Shape = unknown> = UiView.WithTags<Doing<Shape>, {}, Html
   /** Show the nearest nodes below this one that have a view in this list, each where it stands in the tree. */
   readonly nodes: <const V extends readonly HtmlView<unknown>[]>(...views: V) => readonly Child<NeedsOf<V[number]>>[]
   /**
-   * Show this same node with another view, such as one of a renderer. The canvas and the HTML around it are then two views
-   * of one node.
+   * Show this same node once more, such as with its surface. The canvas and the HTML around it are then two views of one
+   * node.
    */
   readonly viewport: <R>(view: HtmlView<R>, options?: Labelled) => Child<R>
   /** Show the game of a session, with a view of the root of that game. Nothing, while there is no match. */
@@ -107,9 +107,9 @@ function mounts() {
   }
 }
 
-type Drawn<Shape> = UiView.Content<Doing<Shape>, any>
+export type Drawn<Shape> = UiView.Content<Doing<Shape>, any>
 /** What an HTML view needs beside nodes: what its mounted elements ask of the program. */
-type HtmlNeeds<A> = A extends Effect.Effect<infer B, any, any> ? UiView.Requirements<B> : UiView.Requirements<A>
+export type HtmlNeeds<A> = A extends Effect.Effect<infer B, any, any> ? UiView.Requirements<B> : UiView.Requirements<A>
 
 /** Build the constructor of HTML views from the component of a host. */
 export function htmlViews(define: Component.Define<Html.Elements>) {
@@ -138,7 +138,7 @@ export function htmlViews(define: Component.Define<Html.Elements>) {
           tick: shown.now.tick, seats: shown.seats, props: {}, inert: frame.inert(source, node),
           confirmed: settledOf(shown, node),
           nodes: (...views: HtmlView<unknown>[]) =>
-            placed(found.tree, found.live, views, true).map(({ live, view: one }) =>
+            placed(found.live, views).map(({ live, view: one }) =>
               show(one, { source, node: live.id }, join(source, placeOf(live)))),
           viewport: (one: HtmlView<unknown>, options?: Labelled) => show(one, spot, path, options),
           session(match: AnyMatch, one: HtmlView<unknown>, options?: Labelled) {
@@ -146,7 +146,7 @@ export function htmlViews(define: Component.Define<Html.Elements>) {
             return root ? show(one, root, join(inner, one.type), options) : h.text("")
           }
         })) as HtmlHelper
-        return draw(() => found.tree.read(found.live, shape => view(helper as never, shape))) as UiView.Content<Raised, never>
+        return found.tree.read(found.live, shape => view(helper as never, shape)) as UiView.Content<Raised, never>
       }
     })
     return Object.freeze({ type: type.key, kind: type, component }) as never

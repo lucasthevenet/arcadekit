@@ -44,7 +44,7 @@ One machine is the authority. It confirms each tick when the frames of all membe
 3. Read `match.link` in the view. Its `status` is `connecting`, `live`, `lost` or `desynced`. There is no game to read until it is `live`. Nothing reconnects by itself. Spawn the node again to join afresh.
 4. Pass `frozen` to `Session.add` to ask for a pause that stops every machine at the same tick. The host must allow it with `pause: { seconds: 30 }`, which is what each member may use over the whole match. While the match is paused, `paused` of the link is `{ by, left }` on every machine and `status` stays `live`. A request that is not allowed has no effect, so show the player that the match goes on.
 5. A press or a choice that reaches the authority late happens in the next open tick, once. There is no receipt, so read the outcome from the game or from what it announces.
-6. Show a score, a winner or a result from the **confirmed** state, which no correction takes back. That is what `match.read` and `match.heard` give the page. A view of the match draws the **prediction** and finds the confirmed state with `h.confirmed(run => run.lit)`. On the page, `match.predicted(...)` reads what follows the picture, such as a camera. Start no sound, save or screen from it.
+6. Show a score, a winner or a result from the **confirmed** state, which no correction takes back. That is what `match.read` and `match.heard` give the page. What follows the match draws the **prediction** and finds the confirmed state with `Node.confirmed(run.lit)`. On the page, `match.predicted(...)` reads what follows the picture, such as a camera. Start no sound, save or screen from it.
 
 The room service owns the scope of a match and starts its clock.
 

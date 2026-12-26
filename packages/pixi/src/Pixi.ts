@@ -2,6 +2,7 @@ import * as Context from "effect/Context"
 import type * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as P from "pixi.js"
+import { HTMLSource } from "pixi.js/html-source"
 import { type Node as Nodes, Node2D } from "arcadekit"
 import type { Asset } from "arcadekit/assets"
 import { Camera2D, Viewport } from "arcadekit/camera"
@@ -39,8 +40,11 @@ export interface Sprite extends Transform {
 export interface Rect extends Transform {
   readonly width: number
   readonly height: number
+  /** Rounds the corners, up to half of the shorter side. */
   readonly radius?: number
   readonly fill: Color
+  /** A line inside the edge. The fill ends where it begins. */
+  readonly stroke?: { readonly color: Color; readonly width: number }
 }
 export interface Circle extends Transform {
   readonly radius: number
@@ -58,12 +62,18 @@ export interface Text extends Transform {
 
 type Write = (particle: P.Particle, index: number) => void
 export type Node = { readonly key: string } & (
-  | { readonly _tag: "Container"; readonly props: Transform; readonly children: readonly Node[] }
+  | {
+    readonly _tag: "Container"; readonly props: Transform; readonly children: readonly Node[]
+    /** Only what lies in it is shown. */
+    readonly clip?: Box
+  }
   | { readonly _tag: "Rect"; readonly props: Rect }
   | { readonly _tag: "Circle"; readonly props: Circle }
   | { readonly _tag: "Text"; readonly props: Text; readonly value: string }
   | { readonly _tag: "Sprite"; readonly props: Sprite; readonly image: Image }
   | { readonly _tag: "Batch"; readonly props: Transform; readonly image: Image; readonly count: number; readonly write: Write }
+  /** An element that is in the canvas. */
+  | { readonly _tag: "Element"; readonly props: Sprite; readonly element: HTMLElement }
 )
 
 export interface Draw {
@@ -72,10 +82,8 @@ export interface Draw {
   readonly text: (key: string, value: string, props?: Text) => Node
   readonly sprite: (key: string, image: Image, props?: Sprite) => Node
   readonly container: {
-    <const C extends readonly Renderer.Child<Node>[]>(key: string, ...children: C): Renderer.Parent<Node, C[number]>
-    <const C extends readonly Renderer.Child<Node>[]>(
-      key: string, props: Transform, ...children: C
-    ): Renderer.Parent<Node, C[number]>
+    (key: string, ...children: readonly Node[]): Node
+    (key: string, props: Transform, ...children: readonly Node[]): Node
   }
   /** Reuse native particles by index. Write all changing fields each frame. */
   readonly batch: (key: string, image: Image, count: number, write: Write, props?: Transform) => Node
@@ -203,6 +211,21 @@ function scaleOf(object: P.Container, known: Map<P.Container, number>): number {
 /** The next power of two, so what follows a zoom is only made again each time that doubles or halves. */
 const stepOf = (scale: number) => scale > 0 && Number.isFinite(scale) ? 2 ** Math.ceil(Math.log2(scale)) : 1
 
+/** Whether this browser gives WebGL the picture of an element that is in its canvas. */
+const drawsElements = typeof WebGL2RenderingContext !== "undefined" &&
+  "texElementSubImage2D" in WebGL2RenderingContext.prototype && "updateElementGeometry" in HTMLCanvasElement.prototype
+
+/** The picture of an element, with as many pixels as it is seen at. Pixi makes one for each CSS pixel. */
+class Shown extends HTMLSource {
+  sharp = 1
+  constructor(resource: HTMLElement) {
+    // The page has made the canvas ready, and says where the element is.
+    super({ resource, autoLayout: false, alphaMode: "premultiply-alpha-on-upload" })
+  }
+  override get resourceWidth() { return Math.max(1, Math.ceil((this.resource as HTMLElement).offsetWidth * (this.sharp ?? 1))) }
+  override get resourceHeight() { return Math.max(1, Math.ceil((this.resource as HTMLElement).offsetHeight * (this.sharp ?? 1))) }
+}
+
 /** What Pixi makes for one size: the corners of a circle, and the pixels of a text. */
 interface Sized {
   readonly object: P.Container
@@ -212,7 +235,32 @@ interface Sized {
 type Shape = Extract<Node, { readonly _tag: "Rect" | "Circle" }>
 function same(a: Shape, b: Shape) {
   if (a.props.radius !== b.props.radius || a.props.fill !== b.props.fill) return false
-  return a._tag === "Circle" || (b._tag === "Rect" && a.props.width === b.props.width && a.props.height === b.props.height)
+  return a._tag === "Circle" || (b._tag === "Rect" && a.props.width === b.props.width && a.props.height === b.props.height
+    && a.props.stroke?.color === b.props.stroke?.color && a.props.stroke?.width === b.props.stroke?.width)
+}
+
+/** Draw a rectangle that is seen `size` times as large as it is. */
+function box(shape: P.Graphics, { width, height, radius = 0, fill, stroke }: Rect, size: number) {
+  const half = Math.min(width, height) / 2, round = Math.min(Math.max(0, radius), half), line = Math.min(Math.max(0, stroke?.width ?? 0), half)
+  const trace = (inset: number) => {
+    const r = Math.max(0, round - inset), right = width - inset, bottom = height - inset
+    if (r === 0) return shape.rect(inset, inset, right - inset, bottom - inset)
+    // Pixi gives a curve as many corners as its radius asks for, and cuts a hole without looking at how large it is drawn.
+    const steps = Math.ceil(3 * Math.sqrt(r * size)), points: number[] = []
+    for (const [quarter, [x, y]] of [[right - r, bottom - r], [inset + r, bottom - r], [inset + r, inset + r], [right - r, inset + r]].entries()) {
+      for (let i = 0; i <= steps; i++) {
+        const angle = (quarter + i / steps) * Math.PI / 2
+        points.push(x! + r * Math.cos(angle), y! + r * Math.sin(angle))
+      }
+    }
+    return shape.poly(points)
+  }
+  // The fill goes on for half a pixel under the line, so that nothing shines through between them.
+  const under = Math.min(line, 0.5 / size)
+  if (half > line - under) trace(line - under).fill(fill)
+  if (!stroke || line === 0) return
+  trace(0).fill(stroke.color)
+  if (line < half) trace(line).cut()
 }
 
 function item(node: Node, acquire: ReturnType<typeof textures>["acquire"], sized: Set<Sized>): Retained.Item<Node, P.Container> {
@@ -222,9 +270,30 @@ function item(node: Node, acquire: ReturnType<typeof textures>["acquire"], sized
   let update: Retained.Item<Node, P.Container>["update"] | undefined
   let fit: Sized["fit"] | undefined
   switch (node._tag) {
-    case "Container":
-      object = new P.Container()
+    case "Container": {
+      const group = new P.Container()
+      let mask: P.Graphics | undefined
+      object = group
+      update = (next, previous) => {
+        const clip = next._tag === "Container" ? next.clip : undefined, before = previous?._tag === "Container" ? previous.clip : undefined
+        if (!clip) {
+          group.mask = null
+          mask?.destroy()
+          mask = undefined
+          return
+        }
+        if (!mask) {
+          mask = new P.Graphics()
+          // It moves with the group. The children are put before it, one by one.
+          group.addChild(mask)
+          group.mask = mask
+        }
+        if (before && before.x === clip.x && before.y === clip.y && before.width === clip.width && before.height === clip.height) return
+        mask.clear().rect(clip.x, clip.y, clip.width, clip.height).fill(0xffffff)
+      }
+      release = () => mask?.destroy()
       break
+    }
     case "Rect":
     case "Circle": {
       const shape = new P.Graphics()
@@ -232,15 +301,15 @@ function item(node: Node, acquire: ReturnType<typeof textures>["acquire"], sized
       object = shape
       update = next => { if (next._tag === node._tag) now = next as typeof node }
       fit = step => {
-        const { radius = 0 } = now.props, next = radius > 0 ? within(step, radius) : 1
+        const { radius = 0 } = now.props, fine = radius > 0 || now._tag === "Rect" && now.props.stroke !== undefined
+        const next = fine ? within(step, radius) : 1
         if (made && same(made, now) && next === size) return
         made = now
         size = next
+        shape.clear()
         // Pixi gives a curve as many corners as its radius asks for, so it is built at about the size it is seen at.
-        shape.clear().scaleTransform(1 / size)
-        if (now._tag === "Circle") shape.circle(0, 0, now.props.radius * size)
-        else shape.roundRect(0, 0, now.props.width * size, now.props.height * size, radius * size)
-        shape.fill(now.props.fill)
+        if (now._tag === "Circle") shape.scaleTransform(1 / size).circle(0, 0, now.props.radius * size).fill(now.props.fill)
+        else box(shape, now.props, size)
       }
       break
     }
@@ -301,6 +370,29 @@ function item(node: Node, acquire: ReturnType<typeof textures>["acquire"], sized
       release = () => { crop?.destroy(false); resource.release() }
       break
     }
+    case "Element": {
+      const { element } = node, source = new Shown(element), texture = new P.Texture({ source }), sprite = new P.Sprite(texture)
+      object = sprite
+      compatible = next => next._tag === "Element" && next.element === element
+      update = next => {
+        if (next._tag !== "Element") return
+        sprite.width = next.props.width!
+        sprite.height = next.props.height!
+      }
+      fit = (_, resolution) => {
+        // The scale of the sprite itself only says how many pixels its picture has.
+        const step = stepOf(sprite.parent ? scaleOf(sprite.parent, new Map()) : 1), { offsetWidth, offsetHeight } = element
+        const next = within(step * resolution, Math.max(offsetWidth, offsetHeight, 1))
+        if (next === source.sharp) return
+        source.sharp = next
+        const { width, height } = sprite
+        source.update()
+        sprite.width = width
+        sprite.height = height
+      }
+      release = () => texture.destroy(true)
+      break
+    }
     case "Batch": {
       const resource = acquire(node.image)
       const particles = new P.ParticleContainer<P.Particle>({
@@ -337,7 +429,7 @@ function item(node: Node, acquire: ReturnType<typeof textures>["acquire"], sized
   }
 }
 
-interface Builder extends Renderer.Builder<Draw, Node, Node2D.Pose> {
+interface Configured {
   /** Draws the nodes of `Draw2D`, and what nodes {@link paint}, with these settings. */
   readonly layer: Layer.Layer<Draw2D.Renderer2D | Pixi2D>
 }
@@ -351,7 +443,7 @@ interface Box {
 /** What a canvas draws, in the shapes of Pixi. */
 const plane: Draw2D.Vocabulary<Node> = {
   circle: (key, props) => draw.circle(key, props),
-  rect: (key, { fill, ...box }) => draw.rect(key, { ...upright(box), fill }),
+  rect: (key, props) => draw.rect(key, { ...props, ...upright(props) }),
   // It has one line on a canvas, so a line break is a space.
   text: (key, { value, ...props }) => draw.text(key, value.replace(/[\t\n\f\r]/g, " "), { ...props, anchor: "baseline" }),
   image: (key, { image, ...box }) => picture(key, image, upright(box)),
@@ -371,7 +463,10 @@ const plane: Draw2D.Vocabulary<Node> = {
       particle.alpha = quad.alpha
     }, { blendMode: blend })
   },
-  fade: (_, alpha, shape) => ({ ...shape, props: { ...shape.props, alpha } }) as Node
+  clip: (key, box, children) => ({ _tag: "Container", key, props: {}, clip: upright(box), children }),
+  // The object of a shape stays the same when it begins to fade.
+  fade: (_, opacity, shape) => ({ ...shape, props: { ...shape.props, alpha: opacity * (shape.props.alpha ?? 1) } }) as Node,
+  ...drawsElements && { element: (key: string, { element, ...box }: Draw2D.ElementShape): Node => ({ _tag: "Element", key, element, props: box }) }
 }
 const quad: Particles.Quad = { x: 0, y: 0, width: 0, height: 0, rotation: 0, tint: 0, alpha: 0 }
 /** A canvas draws one with a width below zero to the left, and does not mirror it. */
@@ -387,7 +482,7 @@ const picture = (key: string, image: CanvasImageSource, props: Sprite): Node =>
   here(image) ? draw.sprite(key, image, props) : draw.container(key)
 
 /**
- * Create PixiJS builders with shared settings. Use nearest-neighbour sampling to keep pixel art sharp when scaling bitmaps.
+ * Draw with other settings than those of {@link layer}. Use nearest-neighbour sampling to keep pixel art sharp when scaling bitmaps.
  *
  * @example
  * ```ts
@@ -399,56 +494,53 @@ const picture = (key: string, image: CanvasImageSource, props: Sprite): Node =>
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export function configure(settings: Settings = {}): Builder {
-  const place = (key: string, { x, y, angle }: Node2D.Pose, nodes: readonly Node[]) =>
-    draw.container(key, { x, y, rotation: angle }, ...nodes)
-  const adapter: Renderer.Adapter<Draw, Node, Renderer.Unavailable, Node2D.Pose> = {
-    draw,
-    nodes: { space: Node2D.space, place },
-    open: (canvas, size, fade) => WebGL.open<Node>("PixiJS", canvas, size, fade, settings, async ratio => {
-      const renderer = new P.WebGLRenderer()
-      function close() {
-        // Pixi normally forces context loss on destroy. The host borrows the caller's
-        // canvas and needs a live context for the next mount, including after failure.
-        delete renderer.context.extensions.loseContext
-        renderer.destroy(false)
+export function configure(settings: Settings = {}): Configured {
+  const opaque = settings.background !== undefined
+  const open: Renderer.Drawer<Node, Node2D.Pose>["open"] = (canvas, size, fade) => WebGL.open<Node>("PixiJS", canvas, size, fade, settings, async ratio => {
+    const renderer = new P.WebGLRenderer()
+    function close() {
+      // Pixi normally forces context loss on destroy. The host borrows the caller's
+      // canvas and needs a live context for the next mount, including after failure.
+      delete renderer.context.extensions.loseContext
+      renderer.destroy(false)
+    }
+    try {
+      await renderer.init({
+        canvas, width: size[0], height: size[1], resolution: ratio,
+        // Without a background it shows what is behind it, such as a world that another renderer draws.
+        background: settings.background ?? 0, backgroundAlpha: opaque ? 1 : 0, antialias: settings.antialias ?? false,
+        preserveDrawingBuffer: settings.preserveDrawingBuffer ?? false
+      })
+    } catch (cause) {
+      try { close() } catch { /* Only some systems may have initialized. */ }
+      throw cause
+    }
+    const stage = new P.Container()
+    const { acquire, refresh } = textures(settings.scaleMode ?? "linear")
+    const sized = new Set<Sized>()
+    const tree = Retained.tree<Node, P.Container>(stage, node => item(node, acquire, sized), insert)
+    return {
+      setRatio: (next, [width, height]) => renderer.resize(width, height, next),
+      resize: ([width, height]) => renderer.resize(width, height),
+      present(nodes) {
+        tree.update(nodes)
+        refresh()
+        const known = new Map<P.Container, number>()
+        for (const { object, fit } of sized) fit(stepOf(scaleOf(object, known)), renderer.resolution)
+        settings.beforeRender?.(stage, renderer)
+        renderer.render(stage)
+      },
+      reset: tree.destroy,
+      destroy() {
+        tree.destroy()
+        stage.destroy()
+        close()
       }
-      try {
-        await renderer.init({
-          canvas, width: size[0], height: size[1], resolution: ratio,
-          background: settings.background ?? 0, antialias: settings.antialias ?? false,
-          preserveDrawingBuffer: settings.preserveDrawingBuffer ?? false
-        })
-      } catch (cause) {
-        try { close() } catch { /* Only some systems may have initialized. */ }
-        throw cause
-      }
-      const stage = new P.Container()
-      const { acquire, refresh } = textures(settings.scaleMode ?? "linear")
-      const sized = new Set<Sized>()
-      const tree = Retained.tree<Node, P.Container>(stage, node => item(node, acquire, sized), insert)
-      return {
-        setRatio: (next, [width, height]) => renderer.resize(width, height, next),
-        resize: ([width, height]) => renderer.resize(width, height),
-        present(nodes) {
-          tree.update(nodes)
-          refresh()
-          const known = new Map<P.Container, number>()
-          for (const { object, fit } of sized) fit(stepOf(scaleOf(object, known)), renderer.resolution)
-          settings.beforeRender?.(stage, renderer)
-          renderer.render(stage)
-        },
-        reset: tree.destroy,
-        destroy() {
-          tree.destroy()
-          stage.destroy()
-          close()
-        }
-      }
-    })
-  }
+    }
+  })
   const stage: Renderer.Stage<Node, Node2D.Pose> = {
-    space: Node2D.space, place,
+    space: Node2D.space,
+    place: (key, { x, y, angle }, nodes) => draw.container(key, { x, y, rotation: angle }, ...nodes),
     // It stays upright, whatever carries it. The next camera to take over keeps the objects of this one.
     camera: (_, { zoom = 1 }: { readonly zoom?: number }, { x, y }, nodes, [width, height]) => {
       const { matrix } = Camera2D.make({ center: { x, y }, viewport: Viewport.make(width, height), zoom })
@@ -456,12 +548,11 @@ export function configure(settings: Settings = {}): Builder {
     },
     layer: (key, nodes) => draw.container(key, ...nodes)
   }
-  const { open } = adapter
+  const drawer = { stage, open, opaque }
   return {
-    ...Renderer.define(adapter),
     layer: Layer.mergeAll(
-      Layer.succeed(Draw2D.Renderer2D, { draw: plane as Draw2D.Vocabulary<unknown>, stage, open }),
-      Layer.succeed(Pixi2D, { draw, stage, open })
+      Layer.succeed(Draw2D.Renderer2D, { draw: plane as Draw2D.Vocabulary<unknown>, ...drawer }),
+      Layer.succeed(Pixi2D, { draw, ...drawer })
     )
   }
 }
@@ -473,36 +564,8 @@ export class Pixi2D extends Context.Service<Pixi2D, Renderer.Drawer<Node, Node2D
 
 const defaults = configure()
 /**
- * Say how one class of nodes looks. A view with a `size` has a canvas of its own, which the page shows. Any other one is
- * drawn on the canvas of such a view, with `h.nodes`.
- *
- * @example
- * ```ts
- * import { Effect } from "effect"
- * import { Node, Node2D } from "arcadekit"
- * import { Pixi } from "@arcadekit/pixi"
- *
- * class Buoy extends Node.Service<Buoy>()("Buoy", {
- *   make: () => Node2D.place({ x: 90, y: 100 })
- * }) {}
- * class Bay extends Node.Service<Bay>()("Bay", {
- *   make: Effect.fnUntraced(function*() {
- *     yield* Buoy.add("Buoy")
- *   })
- * }) {}
- *
- * const BuoyView = Pixi.node(Buoy, h => h.circle("float", { radius: 12, fill: 0xeb796f }))
- * export const BayView = Pixi.node(Bay, { size: [320, 180] }, h => h.nodes(BuoyView))
- * ```
- *
- * @category Constructors
- * @since 1.0.0-alpha.3
- */
-export const node: Builder["node"] = defaults.node
-
-/**
  * Draws the nodes of `Draw2D` with PixiJS. Provide it to the program that runs the page. `Pixi.configure` gives one with
- * other settings, such as a background, which is black here.
+ * other settings, such as a background. There is none here, so the page or a world shows through.
  *
  * @example
  * ```ts
@@ -518,7 +581,7 @@ export const node: Builder["node"] = defaults.node
  *   })
  * }) {}
  *
- * export const program = Browser.run(Draw2D.surface(Buoy, { size: [320, 180] }), document.body).pipe(
+ * export const program = Browser.run(Browser.surface(Buoy, { size: [320, 180] }), document.body).pipe(
  *   Effect.provide(Pixi.layer), Effect.scoped
  * )
  * ```

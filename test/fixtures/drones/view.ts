@@ -4,6 +4,7 @@ import * as T from "three"
 import { Node, Node3D, Session } from "arcadekit"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Draw3D, Three } from "@arcadekit/three"
+import { Browser } from "arcadekit/browser"
 import { triangle } from "../../triangle.ts"
 import { Drone, Drones, Rotor, Swarm } from "./drones.ts"
 
@@ -107,5 +108,5 @@ export class Page extends Node.Service<Page>()("Page", {
     return { match }
   })
 }) {}
-export const PageView = Draw3D.surface(Page, { size: [640, 360] })
+export const PageView = Browser.surface(Page, { size: [640, 360] })
 export const layer = Layer.merge(Art.layer, Three.configure({ background: 0x9ad1d4, shadows: true, antialias: true }).layer)

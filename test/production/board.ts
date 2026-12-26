@@ -6,8 +6,9 @@ import { Feed, PegDrop, PegDropGame, pegs, Released, scale, scores } from "../fi
 const accents = ["#74aaff", "#a699fc", "#63ddcd", "#ffd669", "#63ddcd", "#a699fc", "#74aaff"]
 const width = 560, height = 420
 
-/** Cache the static artwork. Moving bodies are still rendered by the Canvas adapter on every frame. */
-export function backdrop() {
+/** The static artwork is drawn once. Moving bodies are still drawn on every frame. */
+const image = backdrop()
+function backdrop() {
   const image = document.createElement("canvas")
   image.width = width * 2
   image.height = height * 2
@@ -68,10 +69,28 @@ export const Pad = Input.actions("Trial", {
   Middle: Input.button([Input.key("Space")])
 })
 
+/** A marble is an entity and no node, so the board draws all of them. */
+class BoardView extends Node.Service<BoardView>()("BoardView", {
+  make: (game: Node.Observed<typeof PegDrop>) => Canvas.paint(h => Effect.map(game.marbles, marbles => [
+    h.image("board", { image, x: 0, y: 0, width, height }),
+    ...marbles.flatMap(({ entity, pose }) => {
+      const x = pose.x * scale, y = pose.y * scale
+      const key = String(entity.index)
+      const color = ["#69efd2", "#ffad6a", "#ffe572"][entity.index % 3]!
+      return [
+        h.circle("halo" + key, { x, y, radius: 15, fill: color + "21" }),
+        h.circle("ball" + key, { x, y, radius: 8.5, fill: color }),
+        h.circle("glint" + key, { x: x - 2.5, y: y - 3, radius: 2.5, fill: "#ffffffcc" })
+      ]
+    })
+  ]))
+}) {}
+
 /** A page that goes on with a saved board. The counters say how many drops the board itself reported. */
-export class Trial extends Node.Service<Trial>()("Trial", {
+class Trial extends Node.Service<Trial>()("Trial", {
   make: Effect.fnUntraced(function*({ resume }: { readonly resume: string }) {
     const match = yield* Session.add("Board", Session.local(PegDropGame, { resume, seats: 1 }))
+    yield* Node.follow(PegDrop, BoardView, { in: match })
     const inputs = yield* Node.state(0), bursts = yield* Node.state(0)
     yield* Node.connect(Node.pressed(Pad.Tap), Effect.fnUntraced(function*({ player }) {
       const { Aim } = yield* Node.input(Pad, player)
@@ -87,20 +106,4 @@ export class Trial extends Node.Service<Trial>()("Trial", {
   })
 }) {}
 
-export function board(image: HTMLCanvasElement) {
-  const Board = Canvas.configure({ pixelRatio: 2 }).node(PegDrop, { size: [width, height] }, (h, game) =>
-    Effect.map(game.marbles, marbles => [
-      h.image("board", { image, x: 0, y: 0, width, height }),
-      ...marbles.flatMap(({ entity, pose }) => {
-        const x = pose.x * scale, y = pose.y * scale
-        const key = String(entity.index)
-        const color = ["#69efd2", "#ffad6a", "#ffe572"][entity.index % 3]!
-        return [
-          h.circle("halo" + key, { x, y, radius: 15, fill: color + "21" }),
-          h.circle("ball" + key, { x, y, radius: 8.5, fill: color }),
-          h.circle("glint" + key, { x: x - 2.5, y: y - 3, radius: 2.5, fill: "#ffffffcc" })
-        ]
-      })
-    ]))
-  return Browser.node(Trial, (h, { match }) => h.div(h.session(match, Board, { label: "Pegboard" })))
-}
+export const Board = Browser.surface(Trial, { size: [width, height], label: "Pegboard" })

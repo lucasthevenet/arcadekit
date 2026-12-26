@@ -36,10 +36,10 @@ await writeFile("dist/navigation.html", `<!doctype html>
   #sail { background: #104e5d; color: #fff; min-width: 125px; border-color: transparent }
   #sail:hover:enabled { background: #0b6670 }
   #sail:disabled { background: #8d5544; cursor: default }
-  canvas { border-radius: 18px 18px 0 0 }
+  [data-arcadekit-surface] { border-radius: 18px 18px 0 0 }
   section { border-radius: 0 0 18px 18px; background: #fff; box-shadow: 0 4px 16px #142e4409 }
-  canvas { display: block; width: 100%; height: auto; cursor: crosshair; touch-action: manipulation; background: #19889c }
-  canvas:focus-visible { outline: 3px solid #ffc55d; outline-offset: -3px }
+  [data-arcadekit-surface] { display: block; width: 100%; height: auto; cursor: crosshair; touch-action: manipulation; background: #19889c }
+  [data-arcadekit-surface]:focus-visible { outline: 3px solid #ffc55d; outline-offset: -3px }
   section { justify-content: space-between; gap: 20px; padding: 18px 24px }
   .controls { padding: 4px; background: #eaf0ee; border-radius: 12px }
   .controls button { font-size: 14px; padding: 10px 12px; border: none; border-radius: 9px }

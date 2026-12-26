@@ -9,64 +9,70 @@ const ship = ["    w    ", "    x    ", "   xwx   ", "  xxwxx  ", " xx...xx ", "
 const size = 480
 const marker = 334
 
-/** One lane's ship, drawn by the lane's own node so that it moves between ticks. */
-const LaneView = Canvas.node(Vehicle, Effect.fnUntraced(function*(h, { lane }) {
-  const nodes: Canvas.Node[] = []
-  const left = lane * size
-  const color = colors[lane]!
-  const x = left + (h.lerp(car => car.x) + 1) * size / 2
-  const time = yield* (yield* Rush).time
-  const rect = (x: number, y: number, width: number, height: number, fill: string) =>
-    nodes.push(h.rect(String(nodes.length), { x, y, width, height, fill }))
-  rect(left + 8, marker, size - 16, 1, color + "66")
-  rect(x - 18, marker + 6, 36, 70, color + "12")
-  rect(x - 9, marker + 6, 18, 54, color + "38")
-  rect(x - 4, marker + 13, 8, time % 6 < 3 ? 18 : 27, color)
-  for (const [row, line] of ship.entries()) {
-    for (const [col, pixel] of [...line].entries()) {
-      if (pixel !== " ") {
-        rect(x + col * 5 - 22, marker + 5 * row - 18, 5, 5,
-          pixel === "x" ? color : pixel === "w" ? "#fff" : "#151e34")
-      }
-    }
-  }
-  // Every lane is on one canvas, so the pieces of a ship are named after its lane.
-  return h.group(`ship ${lane}`, {}, ...nodes)
-}))
+const brush = (ctx: CanvasRenderingContext2D) => (x: number, y: number, width: number, height: number, fill: string) => {
+  ctx.fillStyle = fill
+  ctx.fillRect(x, y, width, height)
+}
 
-const Track = Canvas.node(Rush, { size: [2 * size, 408] }, h => {
-  const nodes: Canvas.Node[] = []
-  const rect = (x: number, y: number, width: number, height: number, fill: string) =>
-    nodes.push(h.rect(String(nodes.length), { x, y, width, height, fill }))
-  const time = h.lerp(race => race.time)
-  for (const [index] of lanes.entries()) {
-    const left = index * size
-    const color = colors[index]!
-    const at = (x: number) => left + (x + 1) * size / 2
-    rect(left, 0, size, 408, "#101a30")
-    for (let i = 1; i < 10; i++) rect(left + i * 48, 0, 1, 408, "#1c2841")
-    for (let y = time * 2 % 48; y < 408; y += 48) rect(left, y, size, 1, "#1c2841")
-    for (const x of [left, left + size - 8]) {
-      rect(x, 0, 8, 408, "#22314b")
-      for (let y = time * 3 % 48 - 48; y < 408; y += 48) rect(x, y, 8, 20, color + "80")
-    }
-    for (let i = 0; i < gates.length; i++) {
-      const y = marker + (time / period - i - 1) * 218
-      if (y < -24 || y > 424) continue
-      const a = at(gates[i]! - halfGap)
-      const b = at(gates[i]! + halfGap)
-      rect(left + 8, y - 4, a - left - 8, 8, "#394863")
-      rect(b, y - 4, left + size - b - 8, 8, "#394863")
-      rect(a, y - 10, b - a, 20, color + "19")
-      for (const x of [a, b]) {
-        rect(x - 6, y - 13, 12, 26, color)
-        rect(x - 3, y - 9, 6, 5, "#f4f9ff")
+class TrackView extends Node.Service<TrackView>()("TrackView", {
+  make: (race: Node.Observed<typeof Rush>) => Canvas.paint(Effect.fnUntraced(function*(h) {
+    const time = yield* Node.between(race.time)
+    return h.paint("track", ctx => {
+      const rect = brush(ctx)
+      for (const [index] of lanes.entries()) {
+        const left = index * size
+        const color = colors[index]!
+        const at = (x: number) => left + (x + 1) * size / 2
+        rect(left, 0, size, 408, "#101a30")
+        for (let i = 1; i < 10; i++) rect(left + i * 48, 0, 1, 408, "#1c2841")
+        for (let y = time * 2 % 48; y < 408; y += 48) rect(left, y, size, 1, "#1c2841")
+        for (const x of [left, left + size - 8]) {
+          rect(x, 0, 8, 408, "#22314b")
+          for (let y = time * 3 % 48 - 48; y < 408; y += 48) rect(x, y, 8, 20, color + "80")
+        }
+        for (let i = 0; i < gates.length; i++) {
+          const y = marker + (time / period - i - 1) * 218
+          if (y < -24 || y > 424) continue
+          const a = at(gates[i]! - halfGap)
+          const b = at(gates[i]! + halfGap)
+          rect(left + 8, y - 4, a - left - 8, 8, "#394863")
+          rect(b, y - 4, left + size - b - 8, 8, "#394863")
+          rect(a, y - 10, b - a, 20, color + "19")
+          for (const x of [a, b]) {
+            rect(x - 6, y - 13, 12, 26, color)
+            rect(x - 3, y - 9, 6, 5, "#f4f9ff")
+          }
+          for (let x = a + 12; x < b - 8; x += 12) rect(x, y, 6, 2, color)
+        }
       }
-      for (let x = a + 12; x < b - 8; x += 12) rect(x, y, 6, 2, color)
-    }
-  }
-  return [...nodes, ...h.nodes(LaneView)]
-})
+    })
+  }))
+}) {}
+
+/** One lane's ship, in front of the track. */
+class ShipView extends Node.Service<ShipView>()("ShipView", {
+  make: (car: Node.Observed<typeof Vehicle>) => Canvas.paint(Effect.fnUntraced(function*(h) {
+    const left = car.lane * size
+    const color = colors[car.lane]!
+    const x = left + ((yield* Node.between(car.x)) + 1) * size / 2
+    const time = yield* car.time
+    return h.paint("ship", ctx => {
+      const rect = brush(ctx)
+      rect(left + 8, marker, size - 16, 1, color + "66")
+      rect(x - 18, marker + 6, 36, 70, color + "12")
+      rect(x - 9, marker + 6, 18, 54, color + "38")
+      rect(x - 4, marker + 13, 8, time % 6 < 3 ? 18 : 27, color)
+      for (const [row, line] of ship.entries()) {
+        for (const [col, pixel] of [...line].entries()) {
+          if (pixel !== " ") {
+            rect(x + col * 5 - 22, marker + 5 * row - 18, 5, 5,
+              pixel === "x" ? color : pixel === "w" ? "#fff" : "#151e34")
+          }
+        }
+      }
+    })
+  }))
+}) {}
 
 const Hud = Browser.node(Rush, Effect.fnUntraced(function*(h, race) {
   const time = yield* race.time, running = yield* race.running
@@ -88,10 +94,7 @@ const Hud = Browser.node(Rush, Effect.fnUntraced(function*(h, race) {
       h.div.attrs({ id: "status", "aria-live": "polite" }).children(status),
       score("mint", mint, "Mint")
     ),
-    h.div.class("track").children(h.div.attr("id", "progress").style({ width: (100 * time / finish) + "%" })),
-    h.viewport(Track, {
-      label: "Gate Rush. Coral on the left, Mint on the right. Steer through the glowing gaps."
-    })
+    h.div.class("track").children(h.div.attr("id", "progress").style({ width: (100 * time / finish) + "%" }))
   )
 }))
 
@@ -103,6 +106,8 @@ class Cabinet extends Node.Service<Cabinet>()("Cabinet", {
   make: Effect.fnUntraced(function*() {
     // Seat n plays roster slot n, so two seats on this machine are two lanes in the race.
     const match = yield* Session.add("Rush", Session.local(GateRush, { seats: lanes.length }))
+    yield* Node.follow(Rush, TrackView, { in: match })
+    yield* Node.follow(Vehicle, ShipView, { in: match })
     return {
       match,
       /** One click hands each seat the other one's keys, which is two bindings and no new API. */
@@ -119,10 +124,15 @@ class Cabinet extends Node.Service<Cabinet>()("Cabinet", {
   })
 }) {}
 
+const screen = Browser.surface(Cabinet, { size: [2 * size, 408] })
+
 const CabinetView = Browser.node(Cabinet, Effect.fnUntraced(function*(h, { match, swap, change }) {
   const { label, listening } = yield* Input.Bindings
   return h.div.class("console").children(
     h.session(match, Hud),
+    h.viewport(screen, {
+      label: "Gate Rush. Coral on the left, Mint on the right. Steer through the glowing gaps."
+    }),
     h.aside(
       h.span(h.kbd.attr("id", "left").children(yield* label(0, Pilot.Move)), " Coral"),
       h.button.attrs({ id: "swap", type: "button" }).on("click", swap).children("Swap keys"),
@@ -140,5 +150,7 @@ const CabinetView = Browser.node(Cabinet, Effect.fnUntraced(function*(h, { match
 export const play = (element: HTMLElement) =>
   Browser.run(CabinetView, element, { seats: 2, actions: [Pilot], pads: { 0: 0, 1: 1 } }).pipe(
     Effect.scoped,
-    Effect.provide(Layer.provide(Input.layerBindings({ key: "gate-rush" }), KeyValueStore.layerMemory))
+    Effect.provide([
+      Canvas.layer, Layer.provide(Input.layerBindings({ key: "gate-rush" }), KeyValueStore.layerMemory)
+    ])
   )

@@ -8,7 +8,7 @@ interface Recipe<A> {
   release(value: A): void
 }
 
-/** Something on the GPU that a view can use. Create it with `Vgpu.resource`. */
+/** Something on the GPU that a paint can use. Create it with `Vgpu.resource`. */
 export interface Resource<A> {
   readonly [recipe]: Recipe<A>
 }
@@ -26,13 +26,13 @@ function free(value: unknown) {
 }
 
 /**
- * Describe something that lives on the GPU, such as a buffer, a target or a pipeline. Create it once, outside the view.
+ * Describe something that lives on the GPU, such as a buffer, a target or a pipeline. Create it once, outside the paint.
  *
- * `make` runs when a view first uses the resource, and again when one uses it after it was released or the device was
- * lost. It can use other resources, and open a `vgpu.frame` of its own, for example to draw a picture once. All views
+ * `make` runs when a paint first uses the resource, and again when one uses it after it was released or the device was
+ * lost. It can use other resources, and open a `vgpu.frame` of its own, for example to draw a picture once. All canvases
  * of one `Vgpu.configure` share what it returns.
  *
- * The adapter calls the `dispose` or `destroy` of that value once no view uses it, nor another resource made from it.
+ * The renderer calls the `dispose` or `destroy` of that value once no paint uses it, nor another resource made from it.
  * Pass `release` for a value that has neither.
  *
  * @example
@@ -68,7 +68,7 @@ export const isResource = (value: unknown): value is Resource<unknown> =>
 /** What one node uses, or what one resource was made with. All of it stays until `drop`. */
 export interface Holder {
   readonly use: Use
-  /** `use` for what the adapter makes itself. `key` stands for the resource. */
+  /** `use` for what the renderer makes itself. `key` stands for the resource. */
   readonly take: <A>(key: unknown, how: Recipe<A>) => A
   readonly drop: () => void
 }

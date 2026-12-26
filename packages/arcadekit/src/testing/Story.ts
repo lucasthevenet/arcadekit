@@ -16,20 +16,52 @@ import { type Args, type Closed, compiledOf, type Game, type InScope, type Servi
 import { program } from "../internal/kernel/program.js"
 import type { Fact, Input, Note, State } from "../internal/kernel/records.js"
 import { type Options as StationOptions, stations } from "../internal/kernel/station.js"
-import type { Kind } from "../internal/node/tree.js"
+import { inside } from "../internal/node/routing.js"
+import type { Kind, Live } from "../internal/node/tree.js"
 import { type Options as PageOptions, page as open } from "../internal/page/page.js"
-import type { Painting, SurfaceView, Timing } from "../internal/page/paint.js"
-import { type Drawable, type Frame as Shown, nameOf, type Offered } from "../internal/page/views.js"
+import type { Painting, Timing } from "../internal/page/painting.js"
+import type { Surfaced } from "../internal/page/surface.js"
+import { type Drawable, nameOf, type Offered } from "../internal/page/views.js"
 import type * as Player from "../Player.js"
 import { Id as PlayerId } from "../Player.js"
+import { settledOf } from "../ui/UI.js"
+import type * as UI from "../ui/UI.js"
 
-/** How a surface is drawn without one: where the display is between two ticks, and how large a view with `"fill"` is. */
+/** How a surface is drawn without one: where the display is between two ticks, and how large one with `"fill"` is. */
 export interface PaintOptions extends Partial<Timing> {
   readonly size?: Size
 }
 
-/** What a renderer's view draws now, for every node it is a view of, in tree order. */
-export type Paint = <N>(view: SurfaceView<never, N, unknown>, options?: PaintOptions) => readonly N[]
+/** What a surface draws now, for every node of its class, in tree order. */
+export type Paint = <N>(view: Surfaced<N, unknown>, options?: PaintOptions) => readonly N[]
+
+/** A control that a test found. */
+export interface Found<out E = never, out R = never> extends UI.Settled {
+  /**
+   * Press it and let go in its middle, as a pointer does, and run the tick that hears it. It dies when something else is
+   * on top there, because a player could not do it either.
+   */
+  readonly tap: Effect.Effect<void, TickFailed | E, Scope.Scope | R>
+  /**
+   * Write this into a field, in place of what is in it, and run the tick that hears it. It taps the field first, as a player
+   * does. It dies for anything else.
+   */
+  readonly type: (text: string) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
+  /** Press Enter in a field, and run the tick that hears it. */
+  readonly enter: Effect.Effect<void, TickFailed | E, Scope.Scope | R>
+  /** Turn a wheel over its middle by this many units of the surface, down for `y` above 0. */
+  readonly wheel: (by: { readonly x?: number; readonly y?: number }) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
+}
+
+/** The controls of a surface, for a test that finds them as a player does: by what they are and what they are called. */
+export interface Ui<out E = never, out R = never> {
+  /** Every control that is shown now, back to front. */
+  readonly all: Effect.Effect<readonly UI.Settled[]>
+  /** The one with this role and this name. It dies when there is none, or more than one. */
+  readonly find: (role: UI.Settled["role"], name: string) => Effect.Effect<Found<E, R>>
+  /** What the control is called that has the focus. */
+  readonly focused: Effect.Effect<string | undefined>
+}
 
 /** Virtual input plus a read-only look at the game. Time moves only through `tick`. */
 export interface Story<out S extends Shape = Shape> {
@@ -52,7 +84,6 @@ export interface Story<out S extends Shape = Shape> {
   readonly emitted: readonly Fact[]
   /** The frames of every tick so far, which is what a replay needs. */
   readonly recording: readonly Input[]
-  readonly paint: Paint
   readonly checkpoint: () => string
   readonly restore: (checkpoint: string) => void
 }
@@ -61,13 +92,6 @@ export interface Settings {
   readonly seed?: number
   /** Members of the first tick, in slot order. Two players by default. */
   readonly roster?: readonly Player.Id[]
-}
-
-const painter = (frame: () => Shown): Paint => (view, { size, ...at } = {}) => {
-  const found = frame()
-  return [...found.sources].flatMap(([source, { now }]) =>
-    (now.game?.tree.lease(now.game).nodes() ?? []).filter(node => node.kind.key === view.type).map(node => node.id)
-      .flatMap(node => view.paint(found, { source, node }, at, size)))
 }
 
 /**
@@ -110,7 +134,6 @@ function telling(
   const { accepts } = compiledOf(of), game = program(of, { services, props })
   let members = roster ?? [PlayerId.make("0"), PlayerId.make("1")]
   let state = game.start(members, seed)
-  let before: State | undefined
   const actions = new Map<string, Map<string, number | Press>>()
   const pressed = new Map<string, Pressable[]>()
   let notes: readonly Note[] = []
@@ -147,7 +170,6 @@ function telling(
         pressed.clear()
         notes = []
         const next = game.tick(state, input, { emitted: fact => emitted.push(fact) })
-        before = state
         state = next
         for (const values of actions.values()) {
           for (const [action, value] of values) {
@@ -188,17 +210,9 @@ function telling(
     roster(next) {
       members = next
     },
-    paint: painter(() => ({
-      inert: () => false,
-      sources: new Map([["", {
-        seats: members.map((player, seat) => ({ seat, player })), now: state, confirmed: state,
-        ...(before && { before: { now: before, confirmed: before } })
-      }]])
-    })),
     checkpoint: () => save(game, state),
     restore(checkpoint) {
       state = load(game, checkpoint)
-      before = undefined
     }
   }
 }
@@ -236,6 +250,31 @@ export interface Local<out Root = unknown, E = never, R = never> {
   /** Do what the nodes do before a displayed frame, this many seconds after the last one. */
   readonly display: (seconds: number) => Effect.Effect<void>
   readonly paint: Paint
+  /**
+   * The controls that a surface shows, laid out for its size. Without a browser there are no fonts, and each letter is half
+   * as wide as the font is high.
+   *
+   * @example
+   * ```ts
+   * import { Effect } from "effect"
+   * import { Node } from "arcadekit"
+   * import { Browser, Canvas } from "arcadekit/browser"
+   * import { Story } from "arcadekit/testing"
+   * import { UI } from "arcadekit/ui"
+   *
+   * class Page extends Node.Service<Page>()("Page", {
+   *   make: () => UI.Label.add("Title", { text: "Canyon", heading: 1, align: { x: "center", y: "start" } })
+   * }) {}
+   * const view = Browser.surface(Page, { size: "fill" })
+   *
+   * export const top = Effect.gen(function*() {
+   *   const story = yield* Story.run(view)
+   *   const { rect } = yield* story.ui(view, { size: [800, 600] }).find("heading", "Canyon")
+   *   return rect.y
+   * }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
+   * ```
+   */
+  readonly ui: (view: Surfaced<unknown, unknown>, options?: PaintOptions) => Ui<E, R>
 }
 
 const padState = (button: number): GamepadState => ({
@@ -286,7 +325,15 @@ export function run<const V extends Browser.Root<unknown>, E = never, PR = never
       return undefined
     }
 
+    /** The surfaces that a test looked at, and how. A player acts on what is drawn, and here nothing is. */
+    const looked = new Map<Surfaced<unknown, unknown>, PaintOptions>("controls" in view ? [[view as unknown as Surfaced<unknown>, {}]] : [])
+    const layOut = (view: Surfaced<unknown, unknown>) => {
+      const { size, ...at } = looked.get(view)!, frame = page.frame()
+      return tree.nodes().filter(({ kind }) => kind.key === view.type)
+        .flatMap(live => view.controls(frame, { source: "", node: live.id }, at, size).map(one => ({ live, one })))
+    }
     const step = Effect.gen(function*() {
+      if (tree.controls) for (const view of looked.keys()) layOut(view)
       for (const source of down) {
         if (source._tag === "Key") seats.seats.forEach(seat => seat.key(source.code, true))
         else seats.seats.forEach(seat => seat.poll([padState(source.button)]))
@@ -366,7 +413,60 @@ export function run<const V extends Browser.Root<unknown>, E = never, PR = never
           yield* step
         }),
       display: seconds => Effect.sync(() => page.display(seconds)),
-      paint: painter(() => page.frame())
+      paint(view, { size, ...at } = {}) {
+        const frame = page.frame()
+        return tree.nodes().filter(({ kind }) => kind.key === view.type)
+          .flatMap(({ id }) => view.paint(frame, { source: "", node: id }, at, size))
+      },
+      ui(view, options = {}) {
+        looked.set(view, options)
+        const now = () => {
+          looked.set(view, options)
+          return layOut(view)
+        }
+        const called = ({ role, name }: Pick<UI.Settled, "role" | "name">) => `${role} ${JSON.stringify(name)}`
+        /** Do something as a pointer does, which is on the picture of the surface. */
+        const at = (id: number, within: boolean, doing: (picture: object, middle: { readonly x: number; readonly y: number }, node: Live) => void) => Effect.suspend(() => {
+          const found = now().find(({ one }) => one.node.id === id)
+          if (!found) throw new Error("It is not shown any more")
+          const { live, one } = found
+          if (!one.seen) throw new Error(`${called(one)} is scrolled out of sight. Turn the wheel over what holds it, or give it the focus`)
+          const { x, y, width, height } = one.seen, middle = { x: x + width / 2, y: y + height / 2 }
+          const over = page.hands.at(live, middle.x, middle.y)
+          // A wheel is for what scrolls, whichever of its controls is under it.
+          if (!over || !(within ? inside(over.node, one.node) : over.node === one.node)) throw new Error(`A press on ${called(one)} ${over ? `lands on ${called(over)}` : "goes through it"}`)
+          doing(live, middle, one.node)
+          return step
+        })
+        return {
+          all: Effect.sync(() => now().map(({ one }) => settledOf(one))),
+          focused: Effect.sync(() => {
+            const found = now().find(({ one }) => one.node === page.hands.focused)
+            return found?.one.name
+          }),
+          find: (role, name) => Effect.sync(() => {
+            const all = now().map(({ one }) => settledOf(one))
+            const [found, ...more] = all.filter(one => one.role === role && one.name === name)
+            const tapped = (then: (node: Live) => void) => found && at(found.node.node, false, (picture, middle, node) => {
+              for (const type of ["down", "up"] as const) page.hands.move(picture, { id: -1, type, device: "touch", buttons: 0, ...middle })
+              then(node)
+            })
+            const written = (then: (node: Live) => void) => Effect.suspend(() => {
+              if (role !== "textbox") throw new Error(`Nobody can write in ${called({ role, name })}`)
+              return tapped(then)!
+            })
+            if (found && more.length === 0) return {
+              ...found,
+              tap: tapped(() => {})!,
+              type: text => written(node => page.hands.write(node, text)),
+              enter: written(node => page.hands.press(node)),
+              wheel: ({ x = 0, y = 0 }) => at(found.node.node, true, (picture, middle) => void page.hands.turn(picture, middle, { x, y }))
+            }
+            const named = all.filter(one => one.name).map(called).join(", ") || "nothing with a name"
+            throw new Error(`There ${found ? `are ${more.length + 1}` : "is no"} ${role} ${JSON.stringify(name)}. There is ${named}`)
+          })
+        }
+      }
     } satisfies Local<unknown, E, PR>
   }) as never
 }

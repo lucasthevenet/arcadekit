@@ -6,7 +6,7 @@ import { type Node as Nodes, Node2D } from "arcadekit"
 import { Camera2D, Viewport } from "arcadekit/camera"
 import { Draw2D, Pictures, Renderer } from "arcadekit/browser"
 import { open } from "./device.js"
-import { draw, group, type Draw, type Node, type Sprite } from "./nodes.js"
+import { type Box, draw, group, type Draw, type Node, type Sprite } from "./nodes.js"
 import { sharing } from "./shared.js"
 
 export type { Draw, Node, Rect, Circle, Sprite, Instance, Bindings, FrameContext, Placed } from "./nodes.js"
@@ -39,34 +39,29 @@ export interface Settings extends Renderer.Resolution {
   readonly onError?: V.GpuErrorListener
   /**
    * Called before each frame of a canvas, with its live WebGPU context. `gpu` is the same for every canvas of this
-   * builder, and a new one after the device is lost. What you create on it stays when the canvas goes, so use `resource`
-   * for what should go with its canvas. What every `h.frame` draws is in `h.gpuCost`, and what this submits itself is
-   * not.
+   * layer, and a new one after the device is lost. What you create on it stays when the canvas goes, so use `resource`
+   * for what should go with its canvas. What every `h.frame` draws is in the `gpuCost` of `Browser.screen`, and what
+   * this submits itself is not.
    */
   readonly beforeRender?: (gpu: V.Gpu, surface: V.Surface) => void
 }
 
-interface Builder extends Renderer.Builder<Draw, Node, Node2D.Pose> {
+interface Configured {
   /** Draws the nodes of `Draw2D`, and what nodes {@link paint}, with these settings. */
   readonly layer: Layer.Layer<Draw2D.Renderer2D | Vgpu2D>
 }
 
-interface Box {
-  readonly x: number
-  readonly y: number
-  readonly width: number
-  readonly height: number
-}
-/** What a canvas draws, in the shapes of this adapter. */
+/** What a canvas draws, in the shapes of this renderer. */
 const plane: Draw2D.Vocabulary<Node> = {
   circle: (key, props) => draw.circle(key, props),
-  rect: (key, { fill, ...box }) => draw.rect(key, { ...upright(box), fill }),
+  rect: (key, props) => draw.rect(key, { ...props, ...upright(props) }),
   text: (key, props) => ({ _tag: "Text", key, props }),
   image: (key, { image, ...box }) => picture(key, image, upright(box)),
   sprite: (key, { image, region, ...box }) => picture(key, image, { ...upright(box), frame: region }),
   quads: (key, { image, ...props }) => image && !here(image) ? group(key, {}, [])
     : { _tag: "Batch", key, image: image ?? null, ...props },
-  fade: (_, alpha, shape) => ({ ...shape, props: { ...(shape as Extract<Node, { readonly props: unknown }>).props, alpha } }) as Node
+  clip: (key, box, shapes) => group(key, {}, shapes, { clip: upright(box) }),
+  fade: (key, opacity, shape) => group(key, {}, [shape], { opacity })
 }
 /** A canvas draws one with a width below zero to the left, and does not mirror it. */
 const upright = ({ x, y, width, height }: Box): Box =>
@@ -76,10 +71,10 @@ const picture = (key: string, image: CanvasImageSource, props: Sprite): Node =>
   here(image) ? { _tag: "Sprite", key, image, props } : group(key, {}, [])
 
 /**
- * Create WebGPU builders with shared settings. Select antialiasing, texture filtering and the background for each new surface.
+ * Draw with other settings than those of {@link layer}. Select antialiasing, texture filtering and the background.
  *
- * All views made with one builder share a device while a game runs, with its pipelines, resources and uploaded images.
- * Call this once per game.
+ * All canvases of one layer share a device while a game runs, with its pipelines, resources and uploaded images. Call this
+ * once per game.
  *
  * @example
  * ```ts
@@ -91,13 +86,8 @@ const picture = (key: string, image: CanvasImageSource, props: Sprite): Node =>
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export function configure(settings: Settings = {}): Builder {
+export function configure(settings: Settings = {}): Configured {
   const shared = sharing(settings)
-  const adapter: Renderer.Adapter<Draw, Node, Renderer.Unavailable, Node2D.Pose> = {
-    draw,
-    nodes: { space: Node2D.space },
-    open: (canvas, size, fade, host) => open(canvas, size, fade, settings, shared(host))
-  }
   const stage: Renderer.Stage<Node, Node2D.Pose> = {
     space: Node2D.space,
     place: group,
@@ -108,11 +98,14 @@ export function configure(settings: Settings = {}): Builder {
     },
     layer: (key, nodes) => group(key, {}, nodes)
   }
+  const drawer: Renderer.Drawer<Node, Node2D.Pose> = {
+    stage, open: (canvas, size, fade, host) => open(canvas, size, fade, settings, shared(host)),
+    opaque: settings.alphaMode !== "premultiplied" || settings.background !== undefined
+  }
   return {
-    ...Renderer.define(adapter),
     layer: Layer.mergeAll(
-      Layer.succeed(Draw2D.Renderer2D, { draw: plane as Draw2D.Vocabulary<unknown>, stage, open: adapter.open }),
-      Layer.succeed(Vgpu2D, { draw, stage, open: adapter.open })
+      Layer.succeed(Draw2D.Renderer2D, { draw: plane as Draw2D.Vocabulary<unknown>, ...drawer }),
+      Layer.succeed(Vgpu2D, { draw, ...drawer })
     )
   }
 }
@@ -123,34 +116,6 @@ export class Vgpu2D extends Context.Service<Vgpu2D, Renderer.Drawer<Node, Node2D
 }>()("@arcadekit/vgpu/Vgpu2D") {}
 
 const defaults = configure()
-/**
- * Say how one class of nodes looks. A view with a `size` has a canvas of its own, which the page shows. Any other one is
- * drawn on the canvas of such a view, with `h.nodes`. Such a view draws at `h.pose` itself.
- *
- * @example
- * ```ts
- * import { Effect } from "effect"
- * import { Node, Node2D } from "arcadekit"
- * import { Vgpu } from "@arcadekit/vgpu"
- *
- * class Buoy extends Node.Service<Buoy>()("Buoy", {
- *   make: () => Node2D.place({ x: 90, y: 100 })
- * }) {}
- * class Bay extends Node.Service<Bay>()("Bay", {
- *   make: Effect.fnUntraced(function*() {
- *     yield* Buoy.add("Buoy")
- *   })
- * }) {}
- *
- * const BuoyView = Vgpu.node(Buoy, h => h.circle("float", { x: h.pose.x, y: h.pose.y, radius: 12, fill: 0xeb796f }))
- * export const BayView = Vgpu.node(Bay, { size: [320, 180] }, h => h.nodes(BuoyView))
- * ```
- *
- * @category Constructors
- * @since 1.0.0-alpha.3
- */
-export const node: Builder["node"] = defaults.node
-
 /**
  * Draws the nodes of `Draw2D` with WebGPU. Provide it to the program that runs the page. `Vgpu.configure` gives one with
  * other settings, such as smooth edges or a background, which is black here.
@@ -169,7 +134,7 @@ export const node: Builder["node"] = defaults.node
  *   })
  * }) {}
  *
- * export const program = Browser.run(Draw2D.surface(Buoy, { size: [320, 180] }), document.body).pipe(
+ * export const program = Browser.run(Browser.surface(Buoy, { size: [320, 180] }), document.body).pipe(
  *   Effect.provide(Vgpu.layer), Effect.scoped
  * )
  * ```

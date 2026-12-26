@@ -11,7 +11,7 @@ A game is a tree of nodes, as in Godot. A car, a turret, a door and a match are 
 | --- | --- | --- |
 | **Node** | `class Car extends Node.Service<Car>()("Car", { make })`. Its state, its children, what it does on a tick and on a signal, and what it offers to others. | The node that adds it, its view, and tests |
 | **Game** | `Node.simulation(Match, { input, emits })`. The root node, with the controls it reads and the messages it announces. | The page, a server, a replay and tests |
-| **View** | `Canvas.node(Car, view)`, or `Browser`, `Pixi`, `Three` or `Vgpu`. How a node looks. | The view above it |
+| **View** | `class CarView`, a node of the page that follows a `Car` and draws it. `Browser.node` makes HTML. | The page |
 
 There are two kinds of tree, built from the same nodes. A **game** holds the rules everybody must agree on. It is deterministic, and it can be tested, replayed, saved and shared over a network. The **page** belongs to one machine. Menus, pause, a HUD and requests to services go there. A node of the page opens a game with `Session.add`.
 
@@ -60,7 +60,7 @@ For more specific requirements, see the following references.
 - `Random` and `Clock` from Effect are those of the match in a game, and give the same values on every machine. Never use `Math.random` or `Date.now`.
 - Whatever a node remembers belongs in `Node.state`. A rollback cannot put a plain variable back.
 - State is plain, frozen data. Set a new value instead of changing the old one.
-- Keep drawing independent of decisions. Frames can be skipped or repeated, and a view cannot change the game.
+- Keep drawing independent of decisions. Frames can be skipped or repeated, and what draws cannot change the game.
 
 ## Review a change
 

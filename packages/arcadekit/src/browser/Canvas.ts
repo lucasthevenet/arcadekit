@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Camera2D from "../camera/Camera2D.js"
 import * as Viewport from "../camera/Viewport.js"
+import { drawsElements } from "../internal/canvas.js"
 import type { Making } from "../internal/node/tree.js"
 import type { Stage } from "../internal/page/drawing.js"
 import { painting } from "../internal/page/scene.js"
@@ -12,7 +13,7 @@ import * as Sprites from "./sprites.js"
 import * as Mat3 from "../math/Mat3.js"
 import * as Vec2 from "../math/Vec2.js"
 import * as Node2D from "../Node2D.js"
-import { Renderer2D } from "./Draw2D.js"
+import { type ElementShape, Renderer2D } from "./Draw2D.js"
 import * as Renderer from "./Renderer.js"
 import { crossfade } from "./crossfade.js"
 
@@ -22,8 +23,14 @@ export interface Shape {
   readonly fill: string
 }
 export interface Circle extends Shape { readonly radius: number }
-export interface Rect extends Shape { readonly width: number; readonly height: number }
-export interface Image extends Omit<Rect, "fill"> { readonly image: CanvasImageSource }
+export interface Box { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+export interface Rect extends Shape, Box {
+  /** Rounds the corners, up to half of the shorter side. */
+  readonly radius?: number
+  /** A line inside the edge. The fill ends where it begins. */
+  readonly stroke?: { readonly color: string; readonly width: number }
+}
+export interface Image extends Box { readonly image: CanvasImageSource }
 export interface Text extends Shape { readonly value: string; readonly font: string }
 
 export type { Sprite, Slice, Tilemap, BitmapText, Backdrop } from "./sprites.js"
@@ -40,6 +47,8 @@ export interface Path {
 export interface Group {
   readonly transform?: Mat3.Mat3
   readonly mask?: Path2D
+  /** Only what lies in it is shown. It needs no `Path2D`. */
+  readonly clip?: Box
   readonly opacity?: number
   readonly filter?: string
   readonly blend?: GlobalCompositeOperation
@@ -61,41 +70,37 @@ export type Node =
   | (Rect & { readonly _tag: "Rect"; readonly key: string })
   | (Image & { readonly _tag: "Image"; readonly key: string })
   | (Text & { readonly _tag: "Text"; readonly key: string })
+  | (ElementShape & { readonly _tag: "Element"; readonly key: string })
 
 export interface Draw {
   /** Paint directly at this position in the display list. Canvas state is scoped to the callback. */
   readonly paint: (key: string, paint: (ctx: CanvasRenderingContext2D) => void) => Node
   readonly path: (key: string, props: Path) => Node
   readonly batch: (key: string, props: Batch) => Node
-  readonly group: <const C extends readonly Renderer.Child<Node>[]>(
-    key: string, props: Group, ...children: C
-  ) => Renderer.Parent<Node, C[number]>
+  readonly group: (key: string, props: Group, ...children: readonly Node[]) => Node
   readonly sprite: (key: string, props: Sprites.Sprite) => Node
   readonly nineSlice: (key: string, props: Sprites.Slice) => Node
   readonly tilemap: (key: string, props: Sprites.Tilemap) => Node
   readonly bitmapText: (key: string, props: Sprites.BitmapText) => Node
   readonly parallax: (key: string, props: Sprites.Backdrop) => Node
-  readonly camera: <const C extends readonly Renderer.Child<Node>[]>(
-    key: string, camera: Camera2D.Camera, ...children: C
-  ) => Renderer.Parent<Node, C[number]>
+  readonly camera: (key: string, camera: Camera2D.Camera, ...children: readonly Node[]) => Node
   readonly circle: (key: string, props: Circle) => Node
   readonly rect: (key: string, props: Rect) => Node
   readonly image: (key: string, props: Image) => Node
   readonly text: (key: string, props: Text) => Node
 }
 
-/** What the children need is only in their types, so a shape around them is made like any other. */
 export const draw: Draw = {
   paint: (key, paint) => ({ _tag: "Paint", key, paint }),
   path: (key, props) => ({ ...props, key, _tag: "Path" }),
   batch: (key, props) => ({ ...props, key, _tag: "Batch" }),
-  group: (key, props, ...children) => ({ ...props, key, _tag: "Group", children }) as never,
+  group: (key, props, ...children) => ({ ...props, key, _tag: "Group", children }),
   sprite: (key, props) => ({ ...props, key, _tag: "Sprite" }),
   nineSlice: (key, props) => ({ ...props, key, _tag: "NineSlice" }),
   tilemap: (key, props) => ({ ...props, key, _tag: "Tilemap" }),
   bitmapText: (key, props) => ({ ...props, key, _tag: "BitmapText" }),
   parallax: (key, props) => ({ ...props, key, _tag: "Parallax" }),
-  camera: (key, camera, ...children) => ({ _tag: "Camera", key, camera, children }) as never,
+  camera: (key, camera, ...children) => ({ _tag: "Camera", key, camera, children }),
   circle: (key: string, props: Circle): Node => ({ ...props, key, _tag: "Circle" }),
   rect: (key: string, props: Rect): Node => ({ ...props, key, _tag: "Rect" }),
   image: (key: string, props: Image): Node => ({ ...props, key, _tag: "Image" }),
@@ -103,8 +108,7 @@ export const draw: Draw = {
 }
 
 /**
- * Set the backing pixel ratio independently of the screen’s logical coordinates. A view without a size has that of the
- * surface it is drawn on.
+ * Set the backing pixel ratio independently of the screen’s logical coordinates.
  *
  * @example
  * ```ts
@@ -117,57 +121,50 @@ export const draw: Draw = {
  * @since 1.0.0-alpha.0
  */
 export function configure(options: Renderer.Resolution = {}) {
-  const adapter: Renderer.Adapter<Draw, Node, Renderer.Unavailable, Node2D.Pose> = {
-    draw,
-    nodes: {
-      space: Node2D.space,
-      place: (key, { x, y, angle }, nodes: readonly Node[]) => draw.group(key, { transform: Mat3.compose(Vec2.make(x, y), angle) }, ...nodes)
-    },
-    open: (canvas, size, duration) => Effect.gen(function*() {
-      const ctx = canvas.getContext("2d")
-      if (!ctx) {
-        return yield* new Renderer.Unavailable({ backend: "Canvas", cause: new Error("The canvas has no 2D context") })
-      }
-      const fade = crossfade(canvas, duration)
-      let presented: number | undefined
-      let [width, height] = size
-      let display: number | undefined
-      const buffer = () => {
-        const ratio = Renderer.pixelRatio(options, display)
-        return [Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(height * ratio))] as const
-      }
-      ;[canvas.width, canvas.height] = buffer()
-      const device: Renderer.Device<Node> = {
-        resize(size, ratio) {
-          [width, height] = size
-          display = ratio
-        },
-        present(nodes, foreground, time) {
-          // Keep the outgoing picture before a new buffer loses it.
-          if (presented !== undefined && presented !== foreground) fade.capture(time)
-          presented = foreground
-          const [across, down] = buffer()
-          // Setting either one clears the canvas and its state, even to the value it has.
-          if (canvas.width !== across) canvas.width = across
-          if (canvas.height !== down) canvas.height = down
-          ctx.clearRect(0, 0, across, down)
-          if (across === width && down === height) drawNodes(ctx, nodes)
-          else {
-            ctx.save()
-            try {
-              ctx.scale(across / width, down / height)
-              drawNodes(ctx, nodes)
-            } finally { ctx.restore() }
-          }
-          fade.blend(ctx, time)
+  const open: Renderer.Drawer<Node, Node2D.Pose>["open"] = (canvas, size, duration) => Effect.gen(function*() {
+    const ctx = canvas.getContext("2d")
+    if (!ctx) {
+      return yield* new Renderer.Unavailable({ backend: "Canvas", cause: new Error("The canvas has no 2D context") })
+    }
+    const fade = crossfade(canvas, duration)
+    let presented: number | undefined
+    let [width, height] = size
+    let display: number | undefined
+    const buffer = () => {
+      const ratio = Renderer.pixelRatio(options, display)
+      return [Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(height * ratio))] as const
+    }
+    ;[canvas.width, canvas.height] = buffer()
+    const device: Renderer.Device<Node> = {
+      resize(size, ratio) {
+        [width, height] = size
+        display = ratio
+      },
+      present(nodes, foreground, time) {
+        // Keep the outgoing picture before a new buffer loses it.
+        if (presented !== undefined && presented !== foreground) fade.capture(time)
+        presented = foreground
+        const [across, down] = buffer()
+        // Setting either one clears the canvas and its state, even to the value it has.
+        if (canvas.width !== across) canvas.width = across
+        if (canvas.height !== down) canvas.height = down
+        ctx.clearRect(0, 0, across, down)
+        if (across === width && down === height) drawNodes(ctx, nodes)
+        else {
+          ctx.save()
+          try {
+            ctx.scale(across / width, down / height)
+            drawNodes(ctx, nodes)
+          } finally { ctx.restore() }
         }
+        fade.blend(ctx, time)
       }
-      return device
-    })
-  }
+    }
+    return device
+  })
   const stage: Stage<Node, Node2D.Pose> = {
     space: Node2D.space,
-    place: adapter.nodes!.place!,
+    place: (key, { x, y, angle }, nodes) => draw.group(key, { transform: Mat3.compose(Vec2.make(x, y), angle) }, ...nodes),
     // It stays upright, whatever carries it.
     camera: (key, { zoom = 1 }: Pick<Partial<Camera2D.Camera>, "zoom">, { x, y }, nodes, [width, height]) => [draw.camera(key, Camera2D.make({
       center: Vec2.make(x, y), viewport: Viewport.make(width, height), zoom
@@ -175,26 +172,26 @@ export function configure(options: Renderer.Resolution = {}) {
     layer: (key, nodes) => draw.group(key, {}, ...nodes)
   }
   return {
-    ...Renderer.define(adapter),
     /** Draws the nodes of `Draw2D`, and what nodes {@link paint}, with these settings. */
     layer: Layer.mergeAll(
       Layer.succeed(Renderer2D, {
-        open: adapter.open,
+        open,
         draw: {
           ...draw, fade: (key, opacity, shape) => draw.group(key, { opacity }, shape as Node),
-          quads: (key, props) => draw.paint(key, ctx => quads(ctx, props))
+          clip: (key, clip, shapes) => draw.group(key, { clip }, ...shapes as readonly Node[]),
+          quads: (key, props) => draw.paint(key, ctx => quads(ctx, props)),
+          ...drawsElements() && { element: (key: string, props: ElementShape): Node => ({ ...props, key, _tag: "Element" }) }
         },
         stage
       }),
-      Layer.succeed(Canvas2D, { draw, stage })
+      Layer.succeed(Canvas2D, { draw, stage, open })
     )
   }
 }
 
 /** There for nodes that {@link paint}, which no other renderer can show. */
-export class Canvas2D extends Context.Service<Canvas2D, {
+export class Canvas2D extends Context.Service<Canvas2D, Renderer.Drawer<Node, Node2D.Pose> & {
   readonly draw: Draw
-  readonly stage: Stage<Node, Node2D.Pose>
 }>()("arcadekit/browser/Canvas/Canvas2D") {}
 
 /** What a node paints with. */
@@ -210,34 +207,6 @@ export interface Painting extends Draw, Renderer.Seen {}
 export const paint = <R = never>(
   view: (h: Painting) => Renderer.Content<Node> | Effect.Effect<Renderer.Content<Node>, never, R>
 ): Effect.Effect<void, never, Making | OnPage | Canvas2D | Deferred<R>> => painting(Canvas2D)(({ draw }) => draw)(view)
-
-/**
- * Say how one class of nodes looks. A view with a `size` has a canvas of its own, which the page shows. Any other one is
- * drawn on the canvas of such a view, with `h.nodes`.
- *
- * @example
- * ```ts
- * import { Effect } from "effect"
- * import { Node, Node2D } from "arcadekit"
- * import { Canvas } from "arcadekit/browser"
- *
- * class Buoy extends Node.Service<Buoy>()("Buoy", {
- *   make: () => Node2D.place({ x: 90, y: 100 })
- * }) {}
- * class Bay extends Node.Service<Bay>()("Bay", {
- *   make: Effect.fnUntraced(function*() {
- *     yield* Buoy.add("Buoy")
- *   })
- * }) {}
- *
- * const BuoyView = Canvas.node(Buoy, h => h.circle("float", { x: 0, y: 0, radius: 12, fill: "tomato" }))
- * export const BayView = Canvas.node(Bay, { size: [320, 180] }, h => h.nodes(BuoyView))
- * ```
- *
- * @category Constructors
- * @since 1.0.0-alpha.3
- */
-export const node = configure().node
 
 /**
  * Draws the nodes of `Draw2D` with the browser's 2D canvas. Provide it to the program that runs the page.
@@ -262,7 +231,41 @@ export function withCamera(ctx: CanvasRenderingContext2D, camera: Camera2D.Camer
   }
 }
 
+/** A rectangle with round corners, a line inside its edge, or both. */
+function rounded(ctx: CanvasRenderingContext2D, { x, y, width, height, radius = 0, stroke }: Rect) {
+  const half = Math.min(Math.abs(width), Math.abs(height)) / 2, round = Math.min(Math.max(radius, 0), half)
+  const line = Math.min(Math.max(stroke?.width ?? 0, 0), half)
+  const left = Math.min(x, x + width), top = Math.min(y, y + height)
+  const trace = (inset: number) => ctx.roundRect(
+    left + inset, top + inset, Math.abs(width) - 2 * inset, Math.abs(height) - 2 * inset, Math.max(0, round - inset)
+  )
+  // The fill goes on for half a pixel under the line, so that nothing shines through between them.
+  const { a, b } = ctx.getTransform(), under = Math.min(line, 0.5 / Math.hypot(a, b))
+  ctx.beginPath()
+  trace(line - under)
+  ctx.fill()
+  if (!stroke || line === 0) return
+  ctx.fillStyle = stroke.color
+  ctx.beginPath()
+  trace(0)
+  trace(line)
+  ctx.fill("evenodd")
+}
+
 /** Paint a sibling list without clearing the surface. */
+/** Its place for a pointer is not said here, because the page knows better what covers it. */
+function element(ctx: CanvasRenderingContext2D, { element, x, y, width, height }: ElementShape) {
+  try {
+    (ctx as unknown as Drawing).drawElementImage(element, x, y, width, height, { preserveElementGeometry: true })
+  } catch (cause) {
+    // The browser has not shown it yet.
+    if (!(cause instanceof DOMException && cause.name === "InvalidStateError")) throw cause
+  }
+}
+interface Drawing {
+  readonly drawElementImage: (element: Element, x: number, y: number, width: number, height: number, options: { readonly preserveElementGeometry: boolean }) => void
+}
+
 export function drawNodes(ctx: CanvasRenderingContext2D, nodes: readonly Node[]) {
   const keys = new Set<string>()
   for (const node of nodes) {
@@ -287,6 +290,12 @@ export function drawNodes(ctx: CanvasRenderingContext2D, nodes: readonly Node[])
         try {
           if (m) ctx.transform(m[0], m[1], m[3], m[4], m[6], m[7])
           if (node.mask) ctx.clip(node.mask)
+          if (node.clip) {
+            const { x, y, width, height } = node.clip
+            ctx.beginPath()
+            ctx.rect(x, y, width, height)
+            ctx.clip()
+          }
           if (node.filter !== undefined) ctx.filter = node.filter
           if (node.blend) ctx.globalCompositeOperation = node.blend
           if (node.smoothing !== undefined) ctx.imageSmoothingEnabled = node.smoothing
@@ -302,6 +311,7 @@ export function drawNodes(ctx: CanvasRenderingContext2D, nodes: readonly Node[])
       case "Tilemap": Sprites.tiles(ctx, node); continue
       case "BitmapText": Sprites.bitmap(ctx, node); continue
       case "Parallax": Sprites.backdrop(ctx, node); continue
+      case "Element": element(ctx, node); continue
       case "Sprite": ctx.drawImage(node.image, ...node.region, node.x, node.y, node.width, node.height); continue
     }
     if (node._tag === "Image") {
@@ -316,7 +326,8 @@ export function drawNodes(ctx: CanvasRenderingContext2D, nodes: readonly Node[])
         ctx.fill()
         break
       case "Rect":
-        ctx.fillRect(node.x, node.y, node.width, node.height)
+        if (node.radius || node.stroke) rounded(ctx, node)
+        else ctx.fillRect(node.x, node.y, node.width, node.height)
         break
       case "Text":
         ctx.font = node.font

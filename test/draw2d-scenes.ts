@@ -1,7 +1,8 @@
 /** What every renderer of `Draw2D` has to draw as a canvas does, and how to compare them. */
 import { Effect, Layer } from "effect"
 import { Node, Node2D } from "arcadekit"
-import { Browser, Canvas, Draw2D } from "arcadekit/browser"
+import { Browser, Canvas, Draw2D, Renderer } from "arcadekit/browser"
+import { UI } from "arcadekit/ui"
 import { presentUntil, services, stage } from "./surfaces.ts"
 
 export const size = [200, 160] as const
@@ -26,14 +27,14 @@ function spot() {
   return canvas
 }
 
-/** The pixels of the only canvas in an element, over black. */
+/** The pixels of the only canvas in an element, over black. Before the first drawing there is no canvas, and all is black. */
 export function pixels(element: Element, colorSpace: PredefinedColorSpace = "srgb") {
-  const from = element.querySelector("canvas")!, to = document.createElement("canvas")
-  to.width = from.width
-  to.height = from.height
+  const from = element.querySelector("canvas"), to = document.createElement("canvas")
+  to.width = from?.width ?? size[0]
+  to.height = from?.height ?? size[1]
   const ctx = to.getContext("2d", { colorSpace })!
   ctx.fillRect(0, 0, to.width, to.height)
-  ctx.drawImage(from, 0, 0)
+  if (from) ctx.drawImage(from, 0, 0)
   const { data } = ctx.getImageData(0, 0, to.width, to.height)
   return { data, at: (x: number, y: number) => [...data.slice((y * to.width + x) * 4, (y * to.width + x) * 4 + 3)] }
 }
@@ -72,13 +73,32 @@ export function apart(a: Pixels, b: Pixels) {
 /** Draw a node that has no game with one renderer, and give what is on the screen. */
 export const shown = (type: any, renderer: Layer.Layer<any>) => Effect.scoped(Effect.gen(function*() {
   const element = yield* stage
-  const handle = yield* Browser.attach(Draw2D.surface(type, { size }) as any, element) as any
+  const handle = yield* Browser.attach(Browser.surface(type, { size }) as any, element) as any
   // Particles are born with the ticks, and nothing else in these scenes moves.
   for (let i = 0; i < 6; i++) yield* handle.tick
   const drawn = () => { const { data } = pixels(element); return data.some((n, i) => i % 4 < 3 && n > 0) }
   yield* presentUntil(handle, drawn)
   return pixels(element)
 })).pipe(Effect.provide(Layer.merge(services, renderer))) as Effect.Effect<Pixels>
+
+type Box = Parameters<Draw2D.Vocabulary<unknown>["clip"]>[1]
+const drawn = Renderer.nodes(Draw2D.Renderer2D)
+/** What the vocabulary draws, for what no node of `Draw2D` shows yet. */
+export const drawnBy = (make: (draw: Draw2D.Vocabulary<unknown>, key: string) => unknown) =>
+  drawn.draw(({ draw }, key) => make(draw, key) as Renderer.Content<any>)
+
+/** Some of everything, over a box and out of it. */
+const all = (draw: Draw2D.Vocabulary<unknown>, { x, y, width, height }: Box, image: CanvasImageSource) => [
+  draw.rect("ground", { x: x - 20, y: y - 20, width: width + 40, height: height + 40, fill: "#204060" }),
+  draw.circle("disc", { x, y, radius: 14, fill: "orange" }),
+  draw.rect("card", { x: x + width - 14, y: y - 6, width: 30, height: 26, fill: "teal", radius: 8, stroke: { color: "white", width: 3 } }),
+  draw.text("name", { x: x - 6, y: y + height + 4, value: "Hidden", font: "bold 24px serif", fill: "lime" }),
+  draw.image("tiles", { x: x + width - 20, y: y + height - 14, width: 32, height: 32, image }),
+  draw.quads("light", {
+    image: undefined, blend: "add", count: 2,
+    write: (out, i) => Object.assign(out, { x: x + i * width - 6, y: y + height / 2, width: 12, height: 12, rotation: 0.4, tint: 0x804020, alpha: 1 })
+  })
+]
 
 export const scenes = {
   "shapes and colours": Effect.gen(function*() {
@@ -88,6 +108,91 @@ export const scenes = {
     yield* Draw2D.Circle.add("Clear", { x: 100, y: 90, radius: 40, fill: "rgba(255, 255, 0, 0.5)" })
     yield* Draw2D.Rect.add("Faded", { x: 130, y: 10, width: 50, height: 120, fill: "white", opacity: 0.4 })
     yield* Draw2D.Rect.add("Hidden", { x: 0, y: 0, width: 200, height: 160, fill: "white", visible: false })
+  }),
+  "round corners, and lines inside the edge": Effect.gen(function*() {
+    yield* Draw2D.Rect.add("Round", { x: 4, y: 4, width: 60, height: 40, fill: "tomato", radius: 14 })
+    yield* Draw2D.Rect.add("Pill", { x: 70, y: 4, width: 60, height: 24, fill: "#0f0", radius: 400 })
+    yield* Draw2D.Rect.add("Lined", { x: 136, y: 4, width: 60, height: 40, fill: "navy", stroke: { color: "white", width: 5 } })
+    yield* Draw2D.Rect.add("Both", { x: 4, y: 50, width: 60, height: 40, fill: "navy", radius: 14, stroke: { color: "yellow", width: 5 } })
+    // The line is wider than the corner is round, so the inside of it has none.
+    yield* Draw2D.Rect.add("Thick", { x: 70, y: 50, width: 60, height: 40, fill: "navy", radius: 5, stroke: { color: "aqua", width: 12 } })
+    yield* Draw2D.Rect.add("Full", { x: 136, y: 50, width: 60, height: 40, fill: "white", radius: 9, stroke: { color: "red", width: 90 } })
+    yield* Draw2D.Rect.add("Only", { x: 64, y: 154, width: -60, height: -56, fill: "transparent", radius: 20, stroke: { color: "#f0f", width: 4 } })
+    yield* Draw2D.Rect.add("Behind", { x: 70, y: 110, width: 126, height: 20, fill: "white" })
+    // What is behind the line shows through the line, and not the fill.
+    yield* Draw2D.Rect.add("Glass", { x: 76, y: 98, width: 50, height: 56, fill: "blue", radius: 10, stroke: { color: "rgba(255, 0, 0, 0.5)", width: 8 } })
+    yield* Draw2D.Rect.add("Faded", { x: 140, y: 98, width: 50, height: 56, fill: "blue", radius: 10, opacity: 0.4, stroke: { color: "red", width: 8 } })
+  }),
+  "controls in containers": Effect.gen(function*() {
+    const image = tiles(), skin = { image, region: [0, 0, 16, 16], insets: [6, 6, 6, 6] } as const
+    yield* UI.column({ skin: "panel", margin: 4, padding: 10, gap: 6, label: "Craft" })
+    yield* UI.Label.add("Title", { text: "Canyon", heading: 2, align: { x: "center" } })
+    yield* UI.Row.add("Health", { gap: 8 }, Effect.gen(function*() {
+      yield* UI.Label.add("Name", { text: "Hull", style: { font: "bold 16px serif" } })
+      yield* UI.ProgressBar.add("Bar", { label: "Hull", value: 0.6, grow: 1, align: { y: "center" } })
+    }))
+    yield* UI.Row.add("Rest", { gap: 6, grow: 1 }, Effect.gen(function*() {
+      yield* UI.TextureRect.add("Logo", { image, label: null, minWidth: 40, fit: "cover" })
+      yield* UI.Column.add("Text", { skin, grow: 1 }, UI.Label.add("Said", { text: "One two three four", wrap: true, style: { color: "black" } }))
+    }))
+  }),
+  "what lies in a box, also in a turned one in another": Effect.gen(function*() {
+    const image = tiles(), box = { x: 12, y: 12, width: 60, height: 50 }, far = { x: 0, y: 0, width: 100, height: 70 }
+    yield* drawnBy((draw, key) => draw.clip(key, box, all(draw, box, image)))
+    yield* drawnBy((draw, key) => draw.clip(key, { x: 0, y: 0, width: 0, height: 160 }, all(draw, far, image)))
+    class Turned extends Node.Service<Turned>()("Turned", {
+      make: Effect.fnUntraced(function*() {
+        yield* Node2D.place({ x: 110, y: 60, angle: 0.4 })
+        yield* drawnBy((draw, key) => draw.clip(key, far, [
+          draw.rect("all", { x: -99, y: -99, width: 400, height: 400, fill: "#333" }),
+          draw.clip("inner", { x: 80, y: 90, width: -60, height: -60 }, all(draw, { x: 20, y: 30, width: 60, height: 60 }, image)),
+          draw.circle("after", { x: 0, y: 0, radius: 12, fill: "white" })
+        ]))
+      })
+    }) {}
+    yield* Turned.add("Turned")
+  }),
+  "more boxes than there is room for at first": Effect.gen(function*() {
+    yield* drawnBy((draw, key) => draw.clip(key, { x: 0, y: 0, width: 190, height: 150 }, Array.from({ length: 80 }, (_, i) => {
+      const x = 20 * (i % 10), y = 20 * Math.floor(i / 10)
+      return draw.clip(`${i}`, { x: x + 4, y: y + 4, width: 4 + i % 10, height: 12 }, [
+        draw.circle("dot", { x: x + 10, y: y + 10, radius: 9, fill: `hsl(${i * 9}, 100%, 50%)` })
+      ])
+    })))
+  }),
+  "what lies in a box, under a camera": Effect.gen(function*() {
+    const image = tiles(), box = { x: -20, y: -16, width: 40, height: 32 }
+    yield* drawnBy((draw, key) => draw.clip(key, box, all(draw, box, image)))
+    yield* Draw2D.Camera.add("Camera", { zoom: 3 })
+  }),
+  "a node that lets light through, with all below it": Effect.gen(function*() {
+    const image = tiles(), box = { x: 20, y: 20, width: 60, height: 50 }
+    class Inner extends Node.Service<Inner>()("Inner", {
+      make: Effect.fnUntraced(function*() {
+        yield* Draw2D.item({ opacity: 0.5 })
+        yield* Node2D.place({ x: 100, y: 60 })
+        yield* drawnBy(draw => all(draw, box, image))
+        yield* Draw2D.Rect.add("Fainter", { x: 0, y: 0, width: 90, height: 16, fill: "white", opacity: 0.5 })
+        const sparks = yield* Draw2D.Particles.add("Sparks", { capacity: 9, lifetime: [900, 900], speed: [0, 0], size: [20, 20], opacity: [1, 1], colors: [0xffff00] })
+        yield* sparks.burst(1, { x: 20, y: 140 })
+      })
+    }) {}
+    class Outer extends Node.Service<Outer>()("Outer", {
+      make: Effect.fnUntraced(function*() {
+        yield* Draw2D.item({ opacity: 0.8 })
+        yield* Draw2D.Rect.add("Wall", { x: 10, y: 10, width: 180, height: 20, fill: "white" })
+        yield* drawnBy((draw, key) => draw.fade(key, 0.5, draw.clip("clip", box, all(draw, box, image))))
+        yield* Inner.add("Inner")
+      })
+    }) {}
+    class Gone extends Node.Service<Gone>()("Gone", {
+      make: Effect.fnUntraced(function*() {
+        yield* Draw2D.item({ visible: false })
+        yield* Draw2D.Rect.add("Wall", { x: 0, y: 0, width: 200, height: 160, fill: "white" })
+      })
+    }) {}
+    yield* Outer.add("Outer")
+    yield* Gone.add("Gone")
   }),
   // The first letter reaches out to the left, and the second has two accents.
   "text on its line": Effect.gen(function*() {

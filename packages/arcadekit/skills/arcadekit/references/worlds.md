@@ -90,7 +90,7 @@ import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit
 const Position = Component.struct("Position", { x: Field.f32() })
 const Speed = Component.struct("Speed", { value: Field.f32() })
 const Ferry = Prefab.make("Ferry", { position: Position, speed: Speed })
-export const ferries = Query.make({ read: { speed: Speed }, write: { position: Position } })
+const ferries = Query.make({ read: { speed: Speed }, write: { position: Position } })
 
 const Sail = System.define("Sail", { phase: Phase.motion, query: ferries })
   .make(({ rows, dt }) => {
@@ -110,7 +110,8 @@ export class Traffic extends Node.Service<Traffic>()("Traffic", {
         world.spawn(Ferry, { position: { x: place * 320 }, speed: { value: 8 + speeds[i]! * 12 } })
       })
     })
-    return { bay: bay.view }
+    // A view gets data. The world itself has functions, so it stays in here.
+    return { ferries: Effect.map(bay.view, bay => bay.rows(ferries)) }
   })
 }) {}
 

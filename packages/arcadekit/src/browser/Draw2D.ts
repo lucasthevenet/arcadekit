@@ -1,6 +1,6 @@
 /**
  * Nodes that draw themselves: sprites, shapes, text, particles and a camera. Add them to a node of a page, most often to one that
- * follows a node of a game, and put a {@link surface} on the page that shows them.
+ * follows a node of a game, and put them on the page with `Browser.surface`.
  *
  * They look the same with every renderer that provides `Renderer2D`: `Canvas.layer`, `Pixi.layer` from
  * `@arcadekit/pixi`, `Vgpu.layer` from `@arcadekit/vgpu`, or `Gpu.layer` from `@arcadekit/gpu`.
@@ -33,7 +33,7 @@
  *   })
  * }) {}
  *
- * export const program = Browser.run(Draw2D.surface(Page, { size: [320, 180] }), document.body).pipe(
+ * export const program = Browser.run(Browser.surface(Page, { size: [320, 180] }), document.body).pipe(
  *   Effect.provide(Canvas.layer), Effect.scoped
  * )
  * ```
@@ -43,7 +43,7 @@ import type * as Camera2D from "../camera/Camera2D.js"
 import * as Node from "../Node.js"
 import type * as Node2D from "../Node2D.js"
 import * as Emitter from "../particles/Particles.js"
-import type { Circle as CircleShape, Image as ImageShape, Rect as RectShape, Text as TextShape } from "./Canvas.js"
+import type { Box, Circle as CircleShape, Image as ImageShape, Rect as RectShape, Text as TextShape } from "./Canvas.js"
 import * as Renderer from "./Renderer.js"
 import type { Sprite as SpriteShape } from "./sprites.js"
 
@@ -63,15 +63,29 @@ export interface Quads {
 /** What a renderer can draw for the nodes of this module. `N` is a shape of it. */
 export interface Vocabulary<in out N> {
   readonly circle: (key: string, props: CircleShape) => N
+  /**
+   * `radius` rounds its corners, up to half of its shorter side. `stroke` is a line inside its edge, and the fill ends where
+   * that line begins.
+   */
   readonly rect: (key: string, props: RectShape) => N
   /** It is written from `x`, on a line at `y`. */
   readonly text: (key: string, props: TextShape) => N
   readonly image: (key: string, props: ImageShape) => N
   readonly sprite: (key: string, props: SpriteShape) => N
   readonly quads: (key: string, props: Quads) => N
-  /** Shapes that let through what is behind them. */
+  /** Show only what lies in the box. One in another shows what lies in both. */
+  readonly clip: (key: string, box: Box, shapes: readonly N[]) => N
+  /** A shape that lets through what is behind it. One in another lets through more. */
   readonly fade: (key: string, opacity: number, shape: N) => N
+  /**
+   * Draw an element that is in the canvas, as the browser showed it last. Nothing, before it did. Leave this out when the
+   * renderer or the browser cannot do that. Fields and HTML then lie over the canvas.
+   */
+  readonly element?: (key: string, props: ElementShape) => N
 }
+
+/** An element that is drawn, and where. */
+export interface ElementShape extends Box { readonly element: HTMLElement }
 
 /** What draws the nodes of this module. The program provides it, as a Layer. */
 export class Renderer2D extends Context.Service<Renderer2D, Renderer.Drawer<any, Node2D.Pose> & {
@@ -79,23 +93,28 @@ export class Renderer2D extends Context.Service<Renderer2D, Renderer.Drawer<any,
 }>()("arcadekit/browser/Draw2D/Renderer2D") {}
 
 /** Every prop of a shape, each fixed or bound. */
-export type Props<P> = Renderer.Props<P & {
+export type Props<P> = Renderer.Props<P & Seen>
+/** How much is seen of something. */
+export interface Seen {
   /** Whether it is drawn. It is unless this says otherwise. */
   readonly visible?: boolean
   /** From 0, which is not there, to 1. */
   readonly opacity?: number
-}>
+}
 /** A shape with a picture that may still be loading, and is not drawn before it is there. */
 type Pictured<P extends { readonly image: unknown }> = Omit<P, "image"> & { readonly image: P["image"] | undefined }
 
 const nodes = Renderer.nodes(Renderer2D)
 
+function opacityOf({ visible = true, opacity = 1 }: Seen) {
+  if (!(opacity >= 0 && opacity <= 1)) throw new RangeError(`Invalid opacity ${opacity}`)
+  return visible ? opacity : undefined
+}
 const shape = <P extends object>(draw: (vocabulary: Vocabulary<unknown>, key: string, props: P) => unknown) =>
-  nodes.shape<P & { readonly visible?: boolean; readonly opacity?: number }>(({ draw: vocabulary }, key, props) => {
-    const { visible = true, opacity = 1, ...own } = props
-    if (!(opacity >= 0 && opacity <= 1)) throw new RangeError(`Invalid opacity ${opacity}`)
-    const made = visible ? draw(vocabulary, key, own as unknown as P) : null
-    return made === null || opacity === 1 ? made : vocabulary.fade(`${key}/fade`, opacity, made)
+  nodes.shape<P & Seen>(({ draw: vocabulary }, key, props) => {
+    const { visible: _, opacity: __, ...own } = props, opacity = opacityOf(props)
+    const made = opacity === undefined ? null : draw(vocabulary, key, own as unknown as P)
+    return made === null || opacity === undefined || opacity === 1 ? made : vocabulary.fade(`${key}/fade`, opacity, made)
   })
 const pictured = <P extends { readonly image: unknown }>(draw: (vocabulary: Vocabulary<unknown>, key: string, props: P) => unknown) =>
   shape<Pictured<P>>((vocabulary, key, props) => props.image === undefined ? null : draw(vocabulary, key, props as unknown as P))
@@ -104,7 +123,7 @@ const pictured = <P extends { readonly image: unknown }>(draw: (vocabulary: Voca
 export class Circle extends Node.Service<Circle>()("Circle", {
   make: shape<CircleShape>((draw, key, props) => draw.circle(key, props))
 }) {}
-/** A filled rectangle. */
+/** A filled rectangle. `radius` rounds its corners, and `stroke` is a line inside its edge. */
 export class Rect extends Node.Service<Rect>()("Rect", {
   make: shape<RectShape>((draw, key, props) => draw.rect(key, props))
 }) {}
@@ -188,24 +207,38 @@ export class Camera extends Node.Service<Camera>()("Camera", {
  * camera of the rest does not move it. It can have a camera too, and without one it is drawn from the corner of the
  * surface.
  *
- * It can also lie over a world in space, if one renderer draws both. That is so for `Gpu.surface` of `@arcadekit/gpu`.
+ * What is drawn in the plane lies over a world in space without one, and this does nothing to that world.
  *
  * @category Nodes
  * @since 1.0.0-alpha.3
  */
 export const layer = nodes.layer
 
-export interface SurfaceOptions {
-  /** A fixed size in logical units, or `"fill"` to follow the element. */
-  readonly size: Renderer.PanelSize
-  /** Milliseconds to blend from what another node drew here before. */
-  readonly crossfadeMs?: number
-}
-
 /**
- * Show everything that a node of a page and the nodes below it draw. The page shows it like any HTML view.
+ * Hide this node with everything below it, or let what is behind them through. What `opacity` says multiplies with that of
+ * what is around the node. Each shape is faded by itself, so two of them that lie over each other show both.
  *
- * @category Constructors
+ * It is about what is drawn. A hidden node goes on, and a camera below it still looks. A world in space is not changed.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Draw2D } from "arcadekit/browser"
+ *
+ * export class Hint extends Node.Service<Hint>()("Hint", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const left = yield* Node.state(1)
+ *     yield* Node.process(left.update(n => Math.max(0, n - 0.02)))
+ *     yield* Draw2D.item({ opacity: left.get })
+ *     yield* Draw2D.Rect.add("Back", { x: 0, y: 0, width: 120, height: 24, fill: "#223", radius: 6 })
+ *     yield* Draw2D.Text.add("Text", { x: 8, y: 16, value: "Jump with Space", font: "12px sans-serif", fill: "white" })
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Nodes
  * @since 1.0.0-alpha.3
  */
-export const surface = nodes.surface
+export const item = nodes.item<Seen>(opacityOf, ({ draw }) => draw.fade)
+

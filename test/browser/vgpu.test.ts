@@ -5,7 +5,7 @@ import { prepareShader } from "@vgpu/wgsl/prepare"
 import * as V from "vgpu"
 import { Input, Node } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { Browser } from "arcadekit/browser"
+import { Browser, type Renderer } from "arcadekit/browser"
 import { Vgpu } from "@arcadekit/vgpu"
 import { presentUntil, services, stage } from "../surfaces.ts"
 import { guard } from "./guard.ts"
@@ -28,22 +28,55 @@ const fill = prepareShader(`
 
 const Step = Input.actions("Stage", { Next: Input.button() })
 
-/** What every view here draws. It counts how often a test went on. */
-class Stage extends Node.Service<Stage>()("Stage", {
-  make: Effect.fnUntraced(function*() {
-    const step = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Step.Next), () => step.update(n => n + 1))
-    return { step: step.get }
+/** What one canvas shows. `step` is how often the test went on, and `image` is what its page was given. */
+type Look = (h: Vgpu.Painting, step: number, image: Asset.Texture | undefined) => Renderer.Content<Vgpu.Node>
+interface Shown {
+  readonly look: Look
+  readonly step: Effect.Effect<number>
+  readonly image: Asset.Ref<Asset.Texture> | undefined
+}
+class Picture extends Node.Service<Picture>()("Picture", {
+  make: Effect.fnUntraced(function*({ look, step, image }: Shown) {
+    const loaded = image ? yield* Node.load(image) : Effect.undefined
+    yield* Vgpu.paint(Effect.fnUntraced(function*(h) { return look(h, yield* step, yield* loaded) }))
+    return { ready: Effect.map(loaded, one => !image || one !== undefined) }
   })
 }) {}
+const PictureView = Browser.surface(Picture, { size, until: picture => picture.ready })
 
-/** One builder, with what its surfaces opened and drew. `colors` fails when one of them reported a GPU error. */
+/** A page that shows each of these on a canvas of its own. */
+function beside(looks: readonly Look[], image?: Shown["image"]) {
+  class Stage extends Node.Service<Stage>()("Stage", {
+    make: Effect.fnUntraced(function*() {
+      const step = yield* Node.state(0), pictures = yield* Node.group("Pictures", Picture)
+      yield* Node.connect(Node.pressed(Step.Next), () => step.update(n => n + 1))
+      for (const look of looks) yield* pictures.spawn({ look, step: step.get, image })
+    })
+  }) {}
+  return Browser.node(Stage, h => h.main(...h.nodes(PictureView)))
+}
+
+/** A page that shows one of these at a time. Each time the test goes on, the next one gets a new canvas. */
+function inTurn(looks: readonly [Look, ...Look[]], image?: Shown["image"]) {
+  class Stage extends Node.Service<Stage>()("Stage", {
+    make: Effect.fnUntraced(function*() {
+      const step = yield* Node.state(0), pictures = yield* Node.group("Pictures", Picture)
+      const show = Effect.flatMap(step.get, n => pictures.spawn({ look: looks[n % looks.length]!, step: step.get, image }))
+      yield* Node.connect(Node.pressed(Step.Next), () =>
+        Effect.andThen(Effect.andThen(pictures.free(), step.update(n => n + 1)), show))
+      yield* show
+    })
+  }) {}
+  return Browser.node(Stage, h => h.main(...h.nodes(PictureView)))
+}
+
+/** One renderer, with what its surfaces opened and drew. `colors` fails when one of them reported a GPU error. */
 function game() {
   const devices: V.Gpu[] = [], errors: string[] = []
   const surfaces = new Map<unknown, V.Surface>()
   const drawn = new Set<unknown>()
   let frames = 0
-  const renderer = Vgpu.configure({
+  const { layer } = Vgpu.configure({
     pixelRatio: 1,
     onError: error => { errors.push(error.message) },
     beforeRender(gpu, surface) {
@@ -55,9 +88,11 @@ function game() {
       gpu.gpu.addEventListener("uncapturederror", ({ error }) => { errors.push(error.message) })
     }
   })
+  const attach = (page: ReturnType<typeof beside>) =>
+    Effect.provide(Effect.flatMap(stage, element => Browser.attach(page, element)), layer)
   return {
-    node: renderer.node, devices, surfaces, frames: () => frames,
-    play: <E, PR>(handle: Browser.Handle<E, PR>) => ({
+    devices, surfaces, frames: () => frames,
+    play: (page: ReturnType<typeof beside>) => Effect.map(attach(page), handle => ({
       next: Effect.suspend(() => {
         handle.page.raise({ _tag: "@arcadekit/raised", source: "", node: handle.page.root.id, doing: Step.Next })
         return handle.tick
@@ -80,16 +115,16 @@ function game() {
           return Array.from(data.subarray(at, at + 3), value => value.toString(16).padStart(2, "0")).join("")
         }))
       })
-    })
+    }))
   }
 }
 
-/** Go on to a view with another canvas, and wait until the page has put it in place. */
+/** Go on to a picture on another surface, and wait until the page has put it in place. Its canvas comes with a frame. */
 const swapped = <E, R>(next: Effect.Effect<void, E, R>) => Effect.suspend(() => {
-  const left = document.querySelector("canvas")
+  const surface = () => document.querySelector("[data-arcadekit-surface]"), left = surface()
   return Effect.andThen(next, Effect.promise(() => vi.waitFor(() => {
-    expect(document.querySelector("canvas")).toBeInstanceOf(HTMLCanvasElement)
-    expect(document.querySelector("canvas")).not.toBe(left)
+    expect(surface()).toBeInstanceOf(HTMLElement)
+    expect(surface()).not.toBe(left)
   })))
 })
 
@@ -151,26 +186,22 @@ it.live("Vgpu shows what a compute pass and an offscreen pass with depth have ju
     vertices: 6, instances: 2, set: { depths: use(depths) }
   }))
   const image = Vgpu.resource(gpu => V.target(gpu, { size, depth: true }))
-  const { node, play, frames } = game()
+  const { play, frames } = game()
   let runs = 0
-  const View = node(Stage, { size }, Effect.fnUntraced(function*(h, { step }) {
-    const near = yield* step
-    return [
-      h.frame("shapes", ({ frame, use }) => {
-        runs++
-        use(sort).set({ near })
-        frame.computePass(pass => pass.dispatch(use(sort), 1))
-        frame.pass(use(image), use(shapes))
-      }),
-      h.effect("show", show, { image })
-    ]
-  }))
-  const page = play(yield* Browser.attach(View, yield* stage))
+  const page = yield* play(beside([(h, near) => [
+    h.frame("shapes", ({ frame, use }) => {
+      runs++
+      use(sort).set({ near })
+      frame.computePass(pass => pass.dispatch(use(sort), 1))
+      frame.pass(use(image), use(shapes))
+    }),
+    h.effect("show", show, { image })
+  ]]))
   // The red shape is drawn last. It still stays behind the green one.
   expect(yield* page.colors(2, 8, 14)).toEqual([[green, green, red]])
   yield* page.next
   expect(yield* page.colors(2, 8, 14)).toEqual([[green, red, red]])
-  // What a view hands to `h.frame` runs for a frame and at no other time.
+  // What a node hands to `h.frame` runs for a frame and at no other time.
   expect(runs).toBe(frames())
 }).pipe(Effect.scoped, Effect.provide(services)))
 
@@ -180,18 +211,13 @@ it.live("Vgpu releases what a node used when it goes away, and keeps what anothe
     const source = painted("source", [0, 1, 0, 1])
     const copy = copied("copy", source)
     const shared = painted("shared", [0, 0, 1, 1])
-    const { node, play } = game()
-    const Left = node(Stage, { size }, Effect.fnUntraced(function*(h, { step }) {
-      return (yield* step) > 0 ? [] : [
-        h.effect("copy", show, { image: copy }),
-        h.frame("shared", ({ use }) => { use(shared) })
-      ]
-    }))
-    const Right = node(Stage, { size }, Effect.fnUntraced(function*(h, { step }) {
-      return (yield* step) > 1 ? [] : h.effect("shared", show, { image: shared })
-    }))
-    const Page = Browser.node(Stage, h => h.main(h.viewport(Left), h.viewport(Right)))
-    const page = play(yield* Browser.attach(Page, yield* stage))
+    const { play } = game()
+    const left: Look = (h, step) => step > 0 ? [] : [
+      h.effect("copy", show, { image: copy }),
+      h.frame("shared", ({ use }) => { use(shared) })
+    ]
+    const right: Look = (h, step) => step > 1 ? [] : h.effect("shared", show, { image: shared })
+    const page = yield* play(beside([left, right]))
     expect(yield* page.colors(8)).toEqual([[green], [blue]])
     expect(log.splice(0).toSorted()).toEqual(["make copy", "make shared", "make source"])
     yield* page.next
@@ -206,15 +232,14 @@ it.live("Vgpu makes the resources of every surface again on one new device after
   const requested = vi.spyOn(GPUAdapter.prototype, "requestDevice")
   const { log, painted } = gallery()
   const shared = painted("shared", [0, 0, 1, 1])
-  const { node, play, devices } = game()
-  const Left = node(Stage, { size }, h => h.effect("shared", show, { image: shared }))
-  const Right = node(Stage, { size }, h => [
+  const { play, devices } = game()
+  const left: Look = h => h.effect("shared", show, { image: shared })
+  const right: Look = h => [
     h.frame("use", ({ use }) => { use(shared) }),
     h.effect("shared", show, use => ({ image: use(shared) })),
     h.rect("mark", { x: 0, y: 0, width: 8, height: 8, fill: 0xffffff })
-  ])
-  const Page = Browser.node(Stage, h => h.main(h.viewport(Left), h.viewport(Right)))
-  const page = play(yield* Browser.attach(Page, yield* stage))
+  ]
+  const page = yield* play(beside([left, right]))
   const pictures = [[blue, blue], [white, blue]]
   expect(yield* page.colors(4, 12)).toEqual(pictures)
   const first = devices[0]!
@@ -227,7 +252,7 @@ it.live("Vgpu makes the resources of every surface again on one new device after
   expect(requested).toHaveBeenCalledTimes(2)
 }).pipe(Effect.scoped, Effect.provide(services)))
 
-it.live("Vgpu opens no device and compiles nothing when a game comes back to a view", () => Effect.gen(function*() {
+it.live("Vgpu opens no device and compiles nothing when a game comes back to a picture", () => Effect.gen(function*() {
   const requested = vi.spyOn(GPUAdapter.prototype, "requestDevice")
   const native = GPUDevice.prototype
   const compiled = [
@@ -242,17 +267,14 @@ it.live("Vgpu opens no device and compiles nothing when a game comes back to a v
     @group(0) @binding(0) var<storage, read_write> count: u32;
     @compute @workgroup_size(1) fn cs_main() { count += 1; }
   `), { set: { count: use(total) } }))
-  const { node, play } = game()
-  const Level = node(Stage, { size }, h => [
+  const { play } = game()
+  const level: Look = h => [
     h.frame("count", ({ frame, use }) => frame.computePass(pass => pass.dispatch(use(count), 1))),
     h.effect("image", show, { image }),
     h.rect("mark", { x: 0, y: 0, width: 8, height: 8, fill: 0xffffff })
-  ])
-  const Menu = node(Stage, { size }, h => h.rect("menu", { x: 0, y: 0, width: 8, height: 8, fill: 0xff0000 }))
-  const Page = Browser.node(Stage, Effect.fnUntraced(function*(h, { step }) {
-    return h.main(h.viewport((yield* step) === 1 ? Menu : Level))
-  }))
-  const page = play(yield* Browser.attach(Page, yield* stage))
+  ]
+  const menu: Look = h => h.rect("menu", { x: 0, y: 0, width: 8, height: 8, fill: 0xff0000 })
+  const page = yield* play(inTurn([level, menu]))
   expect(yield* page.colors(4, 12)).toEqual([[white, blue]])
   const first = pipelines()
   expect(first).toBeGreaterThan(0)
@@ -270,15 +292,12 @@ it.live("Vgpu makes a resource and uploads an image once for two surfaces", () =
   const uploaded = vi.spyOn(GPUQueue.prototype, "copyExternalImageToTexture")
   const { log, painted } = gallery()
   const shared = painted("shared", [0, 0, 1, 1])
-  const { node, play } = game()
-  const image = redImage()
-  const at = (x: number) => node(Stage, { size, assets: { image } }, h => [
+  const { play } = game()
+  const at = (x: number): Look => (h, _, image) => [
     h.effect("shared", show, { image: shared }),
-    h.sprite("image", h.assets.image, { x, y: 0, width: 8, height: 8 })
-  ])
-  const Left = at(0), Right = at(8)
-  const Page = Browser.node(Stage, h => h.main(h.viewport(Left), h.viewport(Right)))
-  const page = play(yield* Browser.attach(Page, yield* stage))
+    h.sprite("image", image!, { x, y: 0, width: 8, height: 8 })
+  ]
+  const page = yield* play(beside([at(0), at(8)], redImage()))
   expect(yield* page.colors(4, 12)).toEqual([[red, blue], [blue, red]])
   expect(log).toEqual(["make shared"])
   expect(uploaded).toHaveBeenCalledTimes(1)
@@ -298,16 +317,12 @@ it.live("Vgpu takes the images and instances of a closed surface off the device"
       instances: left(buffers.mock.results.map(({ value }) => value), vertex)
     }
   }
-  const { node, play } = game()
-  const Level = node(Stage, { size, assets: { image: redImage() } }, h => [
-    h.sprite("image", h.assets.image, { x: 0, y: 0, width: 8, height: 8 }),
+  const { play } = game()
+  const level: Look = (h, _, image) => [
+    h.sprite("image", image!, { x: 0, y: 0, width: 8, height: 8 }),
     h.rect("mark", { x: 8, y: 0, width: 8, height: 8, fill: 0x0000ff })
-  ])
-  const Empty = node(Stage, { size }, () => [])
-  const Page = Browser.node(Stage, Effect.fnUntraced(function*(h, { step }) {
-    return h.main(h.viewport((yield* step) % 2 ? Empty : Level))
-  }))
-  const page = play(yield* Browser.attach(Page, yield* stage))
+  ]
+  const page = yield* play(inTurn([level, () => []], redImage()))
   for (let visit = 0; visit < 2; visit++) {
     expect(yield* page.colors(4, 12)).toEqual([[red, blue]])
     // The picture, and the white square that rectangles are made of.
@@ -325,12 +340,11 @@ it.live("Vgpu releases everything once and disposes the device when the host clo
   const copy = copied("copy", source)
   const alive: boolean[] = []
   const watch = Vgpu.resource(gpu => gpu, gpu => { alive.push(!gpu.disposed) })
-  const { node, play, devices, surfaces } = game()
-  const Left = node(Stage, { size }, h => h.effect("copy", show, { image: copy }))
-  const Right = node(Stage, { size }, h => [h.frame("watch", ({ use }) => { use(watch) }), h.effect("source", show, { image: source })])
-  const Page = Browser.node(Stage, h => h.main(h.viewport(Left), h.viewport(Right)))
+  const { play, devices, surfaces } = game()
+  const left: Look = h => h.effect("copy", show, { image: copy })
+  const right: Look = h => [h.frame("watch", ({ use }) => { use(watch) }), h.effect("source", show, { image: source })]
   yield* Effect.scoped(Effect.gen(function*() {
-    const page = play(yield* Browser.attach(Page, yield* stage))
+    const page = yield* play(beside([left, right]))
     expect(yield* page.colors(8)).toEqual([[green], [green]])
     expect(log.splice(0)).toEqual(["make source", "make copy"])
     expect(devices.map(gpu => gpu.disposed)).toEqual([false])
@@ -345,14 +359,13 @@ it.live.each(["a frame", "a binding"])("a Vgpu resource can draw a frame of its 
   Effect.gen(function*() {
     const { painted } = gallery()
     const picture = painted("picture", [0, 1, 0, 1])
-    const { node, play } = game()
-    const View = node(Stage, { size }, h => [
+    const { play } = game()
+    const page = yield* play(beside([h => [
       first === "a frame" ? h.frame("use", ({ use }) => { use(picture) }) : null,
       h.rect("left", { x: 0, y: 0, width: 8, height: 8, fill: 0xff0000 }),
       h.effect("picture", show, { image: picture }),
       h.rect("right", { x: 8, y: 0, width: 8, height: 8, fill: 0xff0000 })
-    ])
-    const page = play(yield* Browser.attach(View, yield* stage))
+    ]]))
     expect(yield* page.colors(4, 12)).toEqual([[green, red]])
   }).pipe(Effect.scoped, Effect.provide(services)))
 
@@ -373,19 +386,15 @@ it.live("Vgpu reads bindings from a function after every frame node has run", ()
       return textureLoad(image, vec2i(at.xy), 0) * textureLoad(mask, vec2i(at.xy), 0);
     }
   `)
-  const { node, play } = game()
-  const View = node(Stage, { size }, Effect.fnUntraced(function*(h, { step }) {
-    const color = (yield* step) === 0 ? [1, 0, 1, 1] : [0, 1, 1, 1]
-    return [
-      h.effect("newest", both, use => ({ image: use(history).newest, mask })),
-      h.frame("history", ({ frame, use }) => {
-        const pictures = use(history)
-        ;[pictures.newest, pictures.other] = [pictures.other, pictures.newest]
-        frame.pass(pictures.newest, pictures.brush.set({ color }))
-      })
-    ]
-  }))
-  const page = play(yield* Browser.attach(View, yield* stage))
+  const { play } = game()
+  const page = yield* play(beside([(h, step) => [
+    h.effect("newest", both, use => ({ image: use(history).newest, mask })),
+    h.frame("history", ({ frame, use }) => {
+      const pictures = use(history)
+      ;[pictures.newest, pictures.other] = [pictures.other, pictures.newest]
+      frame.pass(pictures.newest, pictures.brush.set({ color: step === 0 ? [1, 0, 1, 1] : [0, 1, 1, 1] }))
+    })
+  ]]))
   expect(yield* page.colors(8)).toEqual([[red]])
   yield* page.next
   expect(yield* page.colors(8)).toEqual([[green]])
@@ -395,9 +404,8 @@ it.live("Vgpu reports the error that a frame callback throws in the middle of a 
   Effect.gen(function*() {
     const mine = new Error("mine")
     const image = Vgpu.resource(gpu => V.target(gpu, { size }))
-    const { node, play } = game()
-    const View = node(Stage, { size }, h => h.frame("broken", ({ frame, use }) => frame.pass(use(image), () => { throw mine })))
-    const page = play(yield* Browser.attach(View, yield* stage))
+    const { play } = game()
+    const page = yield* play(beside([h => h.frame("broken", ({ frame, use }) => frame.pass(use(image), () => { throw mine }))]))
     const exit = yield* Effect.exit(page.colors(8))
     expect(exit).toMatchObject({ _tag: "Failure" })
     if (exit._tag === "Failure") expect(Cause.squash(exit.cause)).toMatchObject({ _tag: "PaintFailed", cause: mine })

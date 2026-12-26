@@ -73,6 +73,12 @@ const fill = (world: World.Writer<typeof Local | typeof Orbit, typeof Clock, typ
   }
 }
 
+/** Where every satellite is on the chart, and whether it is the moon of another one. */
+function positions(world: World.View<typeof Local | typeof Orbit, typeof Clock, typeof Parent>) {
+  return Transform2D.hierarchy(world).entries.filter(({ entity }) => world.has(entity, Orbit)).map(({ entity, matrix }) =>
+    ({ id: entity.index, at: Mat3.position(matrix), moon: world.has(world.targets(entity, Parent)[0]!, Orbit) }))
+}
+
 /** The satellites are a crowd in a world. The node keeps what the scanner is set to and what it finds among them. */
 export class Survey extends Node.Service<Survey>()("Survey", {
   make: Effect.fnUntraced(function*() {
@@ -107,13 +113,10 @@ export class Survey extends Node.Service<Survey>()("Survey", {
         closest: matches[0]?.entity.index ?? -1, distance: matches[0]?.distance ?? 0
       })
     }))
-    return { space: space.view, settings: settings.get, cursor: cursor.get, found: found.get }
+    return {
+      satellites: Effect.map(space.view, positions), settings: settings.get, cursor: cursor.get, found: found.get
+    }
   })
 }) {}
 
 export const SurveyGame = Node.simulation(Survey, { input: [Scanner], emits: [Changed, Selected] })
-
-export function positions(world: World.View<typeof Local | typeof Orbit, typeof Clock, typeof Parent>) {
-  return Transform2D.hierarchy(world).entries.filter(({ entity }) => world.has(entity, Orbit)).map(({ entity, matrix }) =>
-    ({ id: entity.index, at: Mat3.position(matrix), moon: world.has(world.targets(entity, Parent)[0]!, Orbit) }))
-}

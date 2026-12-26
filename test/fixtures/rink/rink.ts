@@ -1,7 +1,7 @@
 /** One skater whose place the arrow keys decide, so a recording made in one engine is easy to check in another. */
 import { Effect } from "effect"
 import { Input, Node, Player } from "arcadekit"
-import { Canvas, Browser } from "arcadekit/browser"
+import { Browser, Draw2D } from "arcadekit/browser"
 
 export const Pad = Input.actions("Rink", {
   Steer: Input.axis([Input.keys("ArrowLeft", "ArrowRight")])
@@ -20,5 +20,8 @@ export class Rink extends Node.Service<Rink>()("Rink", {
 
 export const RinkGame = Node.simulation(Rink, { input: [Pad] })
 
-export const RinkView = Browser.game(RinkGame, Canvas.node(Rink, { size: [320, 180] }, h =>
-  h.circle("skater", { x: h.lerp(rink => rink.x), y: 90, radius: 8, fill: "#137c72" })))
+class Skater extends Node.Service<Skater>()("Skater", {
+  make: (rink: Node.Observed<typeof Rink>) =>
+    Draw2D.Circle.add("Body", { x: Node.between(rink.x), y: 90, radius: 8, fill: "#137c72" })
+}) {}
+export const RinkView = Browser.game(RinkGame, Skater, { size: [320, 180] })

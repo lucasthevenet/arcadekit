@@ -23,7 +23,8 @@ import { jsonOf, textOf } from "../json.js"
 import { byText, draw } from "../kernel/records.js"
 import type { Pressable } from "../../input/actions.js"
 import type { Frame } from "../../input/frame.js"
-import type { SystemClock } from "../kernel/records.js"
+import type { State, SystemClock } from "../kernel/records.js"
+import type { Hands } from "../page/hands.js"
 import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
 
 export type Run<A = void> = Effect.Effect<A, never, any>
@@ -75,6 +76,8 @@ export interface Kind {
   readonly props?: Schema.ConstraintCodec<unknown, unknown>
   /** The class of the members, for a group. */
   readonly of?: Kind
+  /** Set for a node that only holds what another one puts in it. */
+  readonly box?: true
 }
 
 export interface Listener {
@@ -147,6 +150,17 @@ interface Place {
   readonly free: boolean
 }
 
+/** Something with a size, which a layout puts somewhere before a page is drawn. */
+export interface Control<P = any> {
+  readonly space: Space<P>
+  /** Whether it says where the controls below it go. */
+  readonly arranges: boolean
+  /** Where the last layout put it, from what holds it. Nothing, while it is not shown. */
+  at: P | undefined
+  /** Whether what it is scrolled in shows nothing of it, so that it need not be drawn. */
+  away?: boolean
+}
+
 export interface Clocked {
   readonly cell: number
   readonly run: Run
@@ -173,6 +187,7 @@ export class Live {
   readonly reads: unknown[] = []
   children: Live[] = []
   place: Place | undefined
+  control: Control | undefined
   readonly processes: Run[] = []
   readonly timers: Clocked[] = []
   readonly captures: Capture[] = []
@@ -184,6 +199,8 @@ export class Live {
   readonly frames: ((seconds: number) => Run)[] = []
   /** What a node that follows another one still plays when that one is gone. */
   ending: Run | undefined
+  /** The surface it was last drawn on, with all below it. */
+  screen: Screen | undefined
   /** What a server keeps for this node, such as its body. */
   readonly parts = new Map<string, unknown>()
   /** Undone when the node ends. */
@@ -199,12 +216,16 @@ export class Live {
   ) {}
 }
 
-/** What one node of a page adds to a surface: shapes, the camera that looks at them, or that they are a picture of their own. */
+/** What one node of a page adds to a surface: shapes, the camera that looks at them, that they are a picture of their own, how much is seen of them, or what is around them. */
 export type Drawing = { readonly by: By } & (
+  /** Draws something around the shapes of all that is below the node, such as what cuts them. */
+  | { readonly _tag: "Around"; readonly around: (key: string, shapes: readonly any[]) => readonly unknown[] }
   /** What `stays` is drawn from the origin of the picture, whatever carries the node. */
   | { readonly _tag: "Shapes"; readonly stays: boolean; readonly draw: (at: Seen) => unknown }
   | { readonly _tag: "Camera"; readonly look: (at: Seen) => unknown }
   | { readonly _tag: "Layer" }
+  /** For the node and all below it. `opacity` gives a number, nothing to hide them, or an effect that gives those. `fade` draws a shape with it. */
+  | { readonly _tag: "Item"; readonly opacity: (at: Seen) => unknown; readonly fade: (key: string, opacity: number, shape: any) => unknown }
 )
 /** The renderer that a node draws with, and the name that a program provides it under. */
 export interface By<R = any> {
@@ -215,6 +236,25 @@ export interface By<R = any> {
 export interface Seen {
   readonly alpha: number
   readonly size: readonly [number, number]
+}
+
+/** What a node can know of the surface it is drawn on. */
+export interface Screen {
+  /**
+   * Its logical size. For a surface that fills its element it is the size of that element now, in CSS pixels, which can
+   * have a fraction.
+   */
+  readonly size: readonly [number, number]
+  /**
+   * Milliseconds of processor time that the last draw of it took. Time on the graphics card is not in it. It is zero
+   * before the first draw.
+   */
+  readonly cost: number
+  /**
+   * Milliseconds the graphics card needed for a recent draw of it. The number arrives some frames after that draw, and
+   * stays until a newer one does. Not every draw is timed, and Canvas 2D never is.
+   */
+  readonly gpuCost: number | undefined
 }
 
 /** Something that acts on the whole tree once per tick, after every node has processed, such as physics. */
@@ -233,11 +273,14 @@ export class Current extends Context.Service<Current, Live>()("arcadekit/Node/Cu
 /** Present while `make` runs. State, children and handlers can only be declared there. */
 export class Making extends Context.Service<Making, Live>()("arcadekit/Node/Making") {}
 
+/** Where the children go that are added while `make` runs: to the node that is made, or into a box that it fills. */
+export class Into extends Context.Service<Into, Live>()("arcadekit/Node/Into") {}
+
 /** Present while handlers may be connected: in `make`, and for each member that joins a group. The handler ends with `owner`. */
 export class Wiring extends Context.Service<Wiring, { readonly owner: Live }>()("arcadekit/Node/Wiring") {}
 
 /** What a node was given, without what only the `make` had that added it. */
-export const givenTo = (node: Live) => Context.omit(Current, Making, Wiring)(node.services as Context.Context<any>)
+export const givenTo = (node: Live) => Context.omit(Current, Making, Into, Wiring)(node.services as Context.Context<any>)
 
 export const pathOf = (node: Live): string => node.parent ? `${pathOf(node.parent)}/${node.name}` : node.name
 
@@ -371,10 +414,24 @@ export interface Page {
   /** Keep the members of a group those nodes of a game that are of one class. */
   readonly follow: (follow: Follow) => Run
   readonly press: (input: Pressable, player: string | undefined) => void
+  /** What the players do with the controls. */
+  readonly hands: Hands
   /** Open a session that lives as long as the node. */
   readonly hold: (node: Live, child: unknown, live: unknown) => unknown
   /** Told when a change to the tree is done. */
   readonly settled: () => void
+}
+
+/** The control of a page that has the focus. */
+export interface Focus {
+  readonly node: Live
+  /** The player whose keys it hears. Without one it is everybody. */
+  readonly player: string | undefined
+  /** The node that the focus stays in, if one holds it. */
+  readonly scope: Live | undefined
+  /** The actions that the control takes, and those that move the focus in `scope`. */
+  readonly uses: ReadonlySet<string>
+  readonly moves: ReadonlySet<string>
 }
 
 export class Tree {
@@ -409,6 +466,9 @@ export class Tree {
   depth = 0
   /** Counts what a node connects, so that its handlers keep their order. */
   seq = 0
+  /** Whether any node ever was a control, so that there is something to lay out. */
+  controls = false
+  focus: Focus | undefined
   /** How many nodes are being made, each inside the one before. */
   making = 0
   /** Set while signals are connected: the one node whose state is in reach, or null for none. */
@@ -513,7 +573,7 @@ export class Tree {
       this.making++
       const context = Context.mergeAll(
         services as Context.Context<any>, Context.make(Current, node), Context.make(Making, node),
-        Context.make(Wiring, { owner: node })
+        Context.make(Into, node), Context.make(Wiring, { owner: node })
       )
       const made = Effect.provideContext(Effect.suspend(() => kind.make(node.props)), context)
       return Effect.flatMap(Effect.catchCause(made, cause => blame(node, cause)), shape => {
@@ -623,6 +683,8 @@ export class Tree {
 
   /** Whether somebody in or below a node waits for this player to press a button. */
   waits(node: Live, player: string, action: string) {
+    const { focus } = this
+    if (focus && (focus.node === node && focus.uses.has(action) || focus.scope === node && focus.moves.has(action))) return true
     return [`${action}/${player}`, `${action}/`].some(name => this.channels.get(name)?.heardIn(node) === true)
   }
 
@@ -707,18 +769,20 @@ export class Tree {
   // Commits
   // -------------------------------------------------------------------------------------------------------------------
 
-  /** What a page showed at its last tick and at this one, as far as a renderer interpolates between the two. */
-  image: Image = Object.freeze({}) as Image
-  before: Image | undefined
+  /** Stands for the commit of a page, which has none. It is always at its newest tick. */
+  readonly image = Object.freeze({}) as Image
   /** How far the display is from the last tick to this one, while a page is drawn. Between two frames it shows this one. */
   alpha = 1
+  /** The surface that is drawn right now. */
+  screen: Screen | undefined
+  /** The element that the page has for a node on that surface, if its canvas holds it. */
+  elements: ((node: Live) => HTMLElement | undefined) | undefined
+  /** The earlier commits that a development tool wants drawn, by the path of their session, while a page is drawn. */
+  past: ReadonlyMap<string, State> | undefined
   /** Whether a page is asked for what it showed at the last tick. */
   earlier = false
-  /** A page takes one step on, and forgets how it stood. */
-  keep() {
-    this.before = this.image
-    this.image = Object.freeze({}) as Image
-  }
+  /** Whether a page is asked for what every machine agrees on, and not for what it predicts. */
+  agreed = false
 
   /** The servers in use, in an order that does not depend on which one was needed first. */
   private serving() {
@@ -927,10 +991,6 @@ function plain(value: unknown) {
   throw new TypeError("JSON does not hold this value. Give Node.state a `schema`, or the node a schema for its `props`")
 }
 
-/** Every node, or this one and those below it. */
-export const inOrder = (tree: Tree, part: Live | undefined): readonly Live[] =>
-  part ? tree.nodes().filter(node => inside(node, part)) : tree.nodes()
-
 /** Build a tree from nothing. */
 export function opened(
   kind: Kind, props: unknown, services: Context.Context<never>, options: Start
@@ -992,13 +1052,20 @@ export function parse(json: unknown): Image {
 }
 
 /** Add a child under a name that no sibling has. */
-export function adopt<Shape>(kind: Kind, name: string, props: unknown, parent: Live): Run<Shape> {
+export const adopt = <Shape>(kind: Kind, name: string, props: unknown): Run<Shape> =>
+  Effect.map(join(kind, name, props), made => made.shape!.of as Shape)
+
+const join = (kind: Kind, name: string, props: unknown): Run<Live> => Effect.flatMap(Into, parent => {
   if (!name.trim() || name.includes("/") || name.startsWith("#")) {
     throw new TypeError("A node needs a name without a slash that does not start with #")
   }
   if (parent.children.some(it => it.name === name)) throw new TypeError(`${pathOf(parent)} has two children named ${name}`)
-  return Effect.map(parent.tree.mount(kind, name, props, parent), made => made.shape!.of as Shape)
-}
+  return parent.tree.mount(kind, name, props, parent)
+})
+
+/** Add a child that `own` makes, and let the node that is made fill it. What `inside` declares is of that node. */
+export const fill = <A>(name: string, own: Run<unknown>, inside: Run<A>): Run<A> =>
+  Effect.flatMap(join({ key: "Node.box", make: () => Effect.asVoid(own), box: true }, name, {}), box => Effect.provideService(inside, Into, box))
 
 /** What only a page can do. */
 export function pageOf(node: Live): Page {
