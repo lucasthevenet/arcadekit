@@ -5,7 +5,7 @@ topics: [gpu, browser]
 
 `@arcadekit/gpu` draws a game from three answers: what there is, who looks at it, and what it looks like. The nodes of your page say what there is now. The renderer finds out what has changed, leaves out what nobody sees, and takes only the memory that this needs.
 
-It is made for worlds with many things in them and for looks of your own. For lit boxes, glTF models or 2D shapes without a shader, [PixiJS and Three.js](/guides/renderers/) get you there sooner. This is its first version, and [some things are still missing](#what-it-cannot-do-yet).
+It is made for worlds with many things in them and for looks of your own. For lit boxes or glTF models without a shader, [Three.js](/guides/renderers/) gets you there sooner. This is its first version, and [some things are still missing](#what-it-cannot-do-yet).
 
 ```sh
 pnpm add arcadekit@alpha @arcadekit/gpu@alpha effect
@@ -234,6 +234,27 @@ class Chimney extends Node.Service<Chimney>()("Chimney", {
 
 `rate`, `burst`, `drain` and the other settings are those of `Draw3D.Particles`. Several nodes can emit into one list, and rows from `Gpu.row` can be in it too.
 
+## Put a score over the world
+
+`Gpu.layer` also draws the nodes of [`Draw2D`](/api/browser/draw2d/): text, rectangles, circles, images, sprites and particles in the plane. Over a world, they go into a node with `Draw2D.layer`. It is a picture of its own on the same canvas, in units of the surface from its upper left corner, and nothing in the world moves it.
+
+```ts
+import { Draw2D } from "arcadekit/browser"
+
+class Hud extends Node.Service<Hud>()("Hud", {
+  make: Effect.fnUntraced(function*({ score, health }: { readonly score: Effect.Effect<number>; readonly health: Effect.Effect<number> }) {
+    yield* Draw2D.layer
+    yield* Draw2D.Text.add("Score", { x: 16, y: 36, value: Effect.map(score, String), font: "bold 24px sans-serif", fill: "white" })
+    yield* Draw2D.Rect.add("Empty", { x: 16, y: 48, width: 120, height: 8, fill: "black", opacity: 0.5 })
+    yield* Draw2D.Rect.add("Health", { x: 16, y: 48, width: Effect.map(health, part => 120 * part), height: 8, fill: "tomato" })
+  })
+}) {}
+```
+
+Add it to the page with `Hud.add`, next to the node that shows the picture. As long as nothing changes in the world or in the HUD, nothing is painted. Buttons and text for a screen reader belong in [HTML around the canvas](/guides/first-node/#put-html-around-the-canvas).
+
+A game without a world puts the same nodes on a `Draw2D.surface`, and needs no picture and no `load`. For pixel art, `Gpu.configure({ pixels: true })` keeps the pixels of its images and sprites hard.
+
 ## Light a place with many lamps
 
 `sum` adds up what the rows of a list do at a point, wherever their `reach` covers it. It looks only at rows nearby, so a thousand lamps cost about what the few cost that shine there:
@@ -364,8 +385,8 @@ const meadow = Gpu.thing({
 
 ## What it cannot do yet
 
-- Text, flat shapes and sprites on the canvas. Put [an HTML view](/guides/first-node/#put-html-around-the-canvas) around it for a score or a menu.
-- 2D cameras, split screen in one picture and levels of detail.
+- Shapes of `Draw2D` that stand in the world, such as a name over a head. They lie over the whole picture.
+- Split screen in one picture and levels of detail.
 - Loading and playing animated characters. A `corner` can read bones out of a table, and the game has to work them out.
 - Sorting see-through things of different kinds between each other. They are painted in the order of `sees`.
 - `"over"` for rows that a shader makes, because only the graphics card knows which is in front. `"add"` and `"multiply"` need no order.
