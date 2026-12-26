@@ -2,7 +2,8 @@
  * Nodes that draw themselves: sprites, shapes, text and a camera. Add them to a node of a page, most often to one that
  * follows a node of a game, and put a {@link surface} on the page that shows them.
  *
- * They work with every renderer that provides `Renderer2D`, such as `Canvas.layer`.
+ * They look the same with every renderer that provides `Renderer2D`: `Canvas.layer`, or `Pixi.layer` from
+ * `@arcadekit/pixi`.
  *
  * @example
  * ```ts
@@ -51,6 +52,7 @@ export type { Bound } from "./Renderer.js"
 export interface Vocabulary<in out N> {
   readonly circle: (key: string, props: CircleShape) => N
   readonly rect: (key: string, props: RectShape) => N
+  /** It is written from `x`, on a line at `y`. */
   readonly text: (key: string, props: TextShape) => N
   readonly image: (key: string, props: ImageShape) => N
   readonly sprite: (key: string, props: SpriteShape) => N
@@ -78,6 +80,7 @@ const nodes = Renderer.nodes(Renderer2D)
 const shape = <P extends object>(draw: (vocabulary: Vocabulary<unknown>, key: string, props: P) => unknown) =>
   nodes.shape<P & { readonly visible?: boolean; readonly opacity?: number }>(({ draw: vocabulary }, key, props) => {
     const { visible = true, opacity = 1, ...own } = props
+    if (!(opacity >= 0 && opacity <= 1)) throw new RangeError(`Invalid opacity ${opacity}`)
     const made = visible ? draw(vocabulary, key, own as unknown as P) : null
     return made === null || opacity === 1 ? made : vocabulary.fade(`${key}/fade`, opacity, made)
   })

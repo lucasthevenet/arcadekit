@@ -1,7 +1,11 @@
+import * as Context from "effect/Context"
+import type * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
 import * as P from "pixi.js"
-import { Node2D } from "arcadekit"
+import { type Node as Nodes, Node2D } from "arcadekit"
 import type { Asset } from "arcadekit/assets"
-import { Renderer, Retained, WebGL } from "arcadekit/browser"
+import { Camera2D, Viewport } from "arcadekit/camera"
+import { Draw2D, Renderer, Retained, WebGL } from "arcadekit/browser"
 
 export interface Settings extends WebGL.Options {
   /** Sampling for asset bitmaps. Native textures keep their own settings. */
@@ -21,7 +25,10 @@ export interface Transform {
   readonly blendMode?: P.BLEND_MODES
 }
 
-export type Image = Asset.Texture | P.Texture
+/** What the browser can paint is uploaded once. A canvas or a video can change, so it is uploaded before each frame. */
+export type Image = Asset.Texture | Exclude<CanvasImageSource, SVGImageElement> | P.Texture
+/** A CSS colour, or a number such as `0xff8800`. */
+export type Color = number | string
 export interface Sprite extends Transform {
   readonly anchor?: number | readonly [number, number]
   readonly width?: number
@@ -32,17 +39,20 @@ export interface Rect extends Transform {
   readonly width: number
   readonly height: number
   readonly radius?: number
-  readonly fill: number
+  readonly fill: Color
 }
 export interface Circle extends Transform {
   readonly radius: number
-  readonly fill: number
+  readonly fill: Color
 }
 export interface Text extends Transform {
+  /** A CSS font such as `"bold 12px serif"`, in place of a size and a family. */
+  readonly font?: string
   readonly fontSize?: number
   readonly fontFamily?: string
-  readonly fill?: number
-  readonly anchor?: number | readonly [number, number]
+  readonly fill?: Color
+  /** Which part of the text is at its place. `"baseline"` is where the pen starts, as on a canvas. */
+  readonly anchor?: number | readonly [number, number] | "baseline"
 }
 
 type Write = (particle: P.Particle, index: number) => void
@@ -100,17 +110,33 @@ function transform(object: P.Container, props: Transform) {
   object.blendMode = props.blendMode ?? "normal"
 }
 
-function place(parent: P.Container, child: P.Container, index: number) {
+function insert(parent: P.Container, child: P.Container, index: number) {
   if (parent.children[index] !== child) parent.addChildAt(child, index)
 }
 
+interface Elements {
+  readonly HTMLCanvasElement: HTMLCanvasElement
+  readonly HTMLImageElement: HTMLImageElement
+  readonly HTMLVideoElement: HTMLVideoElement
+  readonly OffscreenCanvas: OffscreenCanvas
+  readonly SVGImageElement: SVGImageElement
+}
+/** Whether it is one of these. A test without a browser has none of them. */
+function is<K extends keyof Elements>(kind: K, image: unknown): image is Elements[K] {
+  const type = (globalThis as unknown as Partial<Record<K, new() => Elements[K]>>)[kind]
+  return type !== undefined && image instanceof type
+}
+/** Whether its picture can change while it stays the same object. */
+const changes = (image: Image) =>
+  is("HTMLCanvasElement", image) || is("HTMLVideoElement", image) || is("OffscreenCanvas", image)
+
 function textures(scaleMode: "nearest" | "linear") {
-  const live = new Map<Asset.Texture, { texture: P.Texture; refs: number }>()
-  return (image: Image) => {
+  const live = new Map<Exclude<Image, P.Texture>, { texture: P.Texture; refs: number }>()
+  const acquire = (image: Image) => {
     if (image instanceof P.Texture) return { texture: image, release() {} }
     let slot = live.get(image)
     if (!slot) {
-      const source = new P.ImageSource({ resource: image, scaleMode })
+      const source = new P.ImageSource({ resource: image as P.ImageResource, scaleMode })
       slot = { texture: new P.Texture({ source }), refs: 0 }
       live.set(image, slot)
     }
@@ -126,13 +152,74 @@ function textures(scaleMode: "nearest" | "linear") {
       }
     }
   }
+  return {
+    acquire,
+    refresh() { for (const [image, { texture }] of live) if (changes(image)) texture.source.update() }
+  }
 }
 
-function item(node: Node, acquire: ReturnType<typeof textures>): Retained.Item<Node, P.Container> {
+interface Font extends Required<Pick<P.TextStyleOptions, "fontStyle" | "fontVariant" | "fontWeight">> {
+  readonly fontSize: number
+  readonly fontFamily: string
+}
+const plain = { fontStyle: "normal", fontVariant: "normal", fontWeight: "normal" } as const
+const fonts = new Map<string, Font>()
+let reader: { readonly ctx: CanvasRenderingContext2D; readonly style: CSSStyleDeclaration } | undefined
+
+/** The parts of a CSS font. A canvas reads it first, so what a canvas makes of it is what is drawn. */
+function fontOf(css: string): Font {
+  let font = fonts.get(css)
+  if (!font) {
+    const { ctx, style } = reader ??= {
+      ctx: document.createElement("canvas").getContext("2d")!, style: document.createElement("span").style
+    }
+    ctx.font = "10px sans-serif"
+    ctx.font = css
+    style.font = ctx.font
+    font = {
+      fontStyle: style.fontStyle as P.TextStyleFontStyle, fontVariant: style.fontVariant as P.TextStyleFontVariant,
+      fontWeight: style.fontWeight as P.TextStyleFontWeight, fontSize: parseFloat(style.fontSize), fontFamily: style.fontFamily
+    }
+    fonts.set(css, font)
+  }
+  return font
+}
+
+/** The most pixels one side of something is made for, however far a camera zooms in. */
+const widest = 2048
+const within = (step: number, side: number) => Math.min(step, Math.max(1, widest / side))
+
+/** How large everything in a container is drawn. */
+function scaleOf(object: P.Container, known: Map<P.Container, number>): number {
+  let scale = known.get(object)
+  if (scale === undefined) {
+    scale = Math.max(Math.abs(object.scale.x), Math.abs(object.scale.y)) * (object.parent ? scaleOf(object.parent, known) : 1)
+    known.set(object, scale)
+  }
+  return scale
+}
+
+/** The next power of two, so what follows a zoom is only made again each time that doubles or halves. */
+const stepOf = (scale: number) => scale > 0 && Number.isFinite(scale) ? 2 ** Math.ceil(Math.log2(scale)) : 1
+
+/** What Pixi makes for one size: the corners of a circle, and the pixels of a text. */
+interface Sized {
+  readonly object: P.Container
+  readonly fit: (step: number, resolution: number) => void
+}
+
+type Shape = Extract<Node, { readonly _tag: "Rect" | "Circle" }>
+function same(a: Shape, b: Shape) {
+  if (a.props.radius !== b.props.radius || a.props.fill !== b.props.fill) return false
+  return a._tag === "Circle" || (b._tag === "Rect" && a.props.width === b.props.width && a.props.height === b.props.height)
+}
+
+function item(node: Node, acquire: ReturnType<typeof textures>["acquire"], sized: Set<Sized>): Retained.Item<Node, P.Container> {
   let object: P.Container
   let release: (() => void) | undefined
   let compatible: ((next: Node) => boolean) | undefined
   let update: Retained.Item<Node, P.Container>["update"] | undefined
+  let fit: Sized["fit"] | undefined
   switch (node._tag) {
     case "Container":
       object = new P.Container()
@@ -140,31 +227,51 @@ function item(node: Node, acquire: ReturnType<typeof textures>): Retained.Item<N
     case "Rect":
     case "Circle": {
       const shape = new P.Graphics()
+      let now = node, made: typeof node | undefined, size = 1
       object = shape
-      update = (next, prev) => {
-        if (next._tag === "Rect") {
-          const { width, height, fill, radius = 0 } = next.props
-          if (prev?._tag === "Rect" && prev.props.width === width && prev.props.height === height &&
-            prev.props.fill === fill && (prev.props.radius ?? 0) === radius) return
-          shape.clear().roundRect(0, 0, width, height, radius).fill(fill)
-        } else if (next._tag === "Circle") {
-          const { radius, fill } = next.props
-          if (prev?._tag === "Circle" && prev.props.radius === radius && prev.props.fill === fill) return
-          shape.clear().circle(0, 0, radius).fill(fill)
-        }
+      update = next => { if (next._tag === node._tag) now = next as typeof node }
+      fit = step => {
+        const { radius = 0 } = now.props, next = radius > 0 ? within(step, radius) : 1
+        if (made && same(made, now) && next === size) return
+        made = now
+        size = next
+        // Pixi gives a curve as many corners as its radius asks for, so it is built at about the size it is seen at.
+        shape.clear().scaleTransform(1 / size)
+        if (now._tag === "Circle") shape.circle(0, 0, now.props.radius * size)
+        else shape.roundRect(0, 0, now.props.width * size, now.props.height * size, radius * size)
+        shape.fill(now.props.fill)
       }
       break
     }
     case "Text": {
       const label = new P.Text()
+      let sharp: number | undefined
       object = label
       update = next => {
         if (next._tag !== "Text") return
+        const { font, fontFamily = "sans-serif", fontSize = 16, fill = 0xffffff, anchor = 0 } = next.props
+        const { style } = label
         label.text = next.value
-        label.style.fontFamily = next.props.fontFamily ?? "sans-serif"
-        label.style.fontSize = next.props.fontSize ?? 16
-        label.style.fill = next.props.fill ?? 0xffffff
-        vector(label.anchor, next.props.anchor ?? 0)
+        Object.assign(style, font === undefined ? { ...plain, fontFamily, fontSize } : fontOf(font))
+        style.fill = fill
+        if (anchor === "baseline") {
+          // Letters may reach out of the box Pixi measures for them, which a canvas does not cut off.
+          style.padding = style.fontSize / 2
+          label.anchor.set(0)
+          label.pivot.y = P.CanvasTextMetrics.measureText(" ", style).fontProperties.ascent
+        } else {
+          style.padding = 0
+          vector(label.anchor, anchor)
+          label.pivot.y = 0
+        }
+      }
+      fit = (step, resolution) => {
+        const { width, height } = label.bounds, side = Math.max(width, height, 1) + 2 * label.style.padding
+        // Without one, Pixi takes that of the renderer.
+        const next = step === 1 ? undefined : resolution * within(step, side * resolution)
+        if (next === sharp) return
+        sharp = next
+        label.resolution = next ?? null as never
       }
       break
     }
@@ -213,6 +320,8 @@ function item(node: Node, acquire: ReturnType<typeof textures>): Retained.Item<N
     }
   }
   object.label = node.key
+  const own = fit && { object, fit }
+  if (own) sized.add(own)
   return {
     object, ...(compatible && { compatible }),
     update(next, previous) {
@@ -220,13 +329,38 @@ function item(node: Node, acquire: ReturnType<typeof textures>): Retained.Item<N
       update?.(next, previous)
     },
     destroy() {
+      if (own) sized.delete(own)
       object.destroy()
       release?.()
     }
   }
 }
 
-type Builder = Renderer.Builder<Draw, Node, Node2D.Pose>
+interface Builder extends Renderer.Builder<Draw, Node, Node2D.Pose> {
+  /** Draws the nodes of `Draw2D`, and what nodes {@link paint}, with these settings. */
+  readonly layer: Layer.Layer<Draw2D.Renderer2D | Pixi2D>
+}
+
+/** What a canvas draws, in the shapes of Pixi. */
+const plane: Draw2D.Vocabulary<Node> = {
+  circle: (key, props) => draw.circle(key, props),
+  // A canvas draws one with a width below zero to the left.
+  rect: (key, { x, y, width, height, fill }) => draw.rect(key, {
+    x: Math.min(x, x + width), y: Math.min(y, y + height), width: Math.abs(width), height: Math.abs(height), fill
+  }),
+  // It has one line on a canvas, so a line break is a space.
+  text: (key, { value, ...props }) => draw.text(key, value.replace(/[\t\n\f\r]/g, " "), { ...props, anchor: "baseline" }),
+  image: (key, { image, ...props }) => picture(key, image, props),
+  sprite: (key, { image, region, ...props }) => picture(key, image, { ...props, frame: region }),
+  fade: (_, alpha, shape) => ({ ...shape, props: { ...shape.props, alpha } }) as Node
+}
+function picture(key: string, image: CanvasImageSource, props: Sprite): Node {
+  if (is("SVGImageElement", image)) throw new TypeError("PixiJS cannot draw an SVG <image>. Use an <img> or an ImageBitmap")
+  // It is still loading, and a canvas draws nothing until it is there either.
+  if (is("HTMLImageElement", image) && !image.complete) return draw.container(key)
+  if (is("HTMLVideoElement", image) && image.readyState < image.HAVE_CURRENT_DATA) return draw.container(key)
+  return draw.sprite(key, image, props)
+}
 
 /**
  * Create PixiJS builders with shared settings. Use nearest-neighbour sampling to keep pixel art sharp when scaling bitmaps.
@@ -242,12 +376,11 @@ type Builder = Renderer.Builder<Draw, Node, Node2D.Pose>
  * @since 1.0.0-alpha.0
  */
 export function configure(settings: Settings = {}): Builder {
-  return Renderer.define({
+  const place = (key: string, { x, y, angle }: Node2D.Pose, nodes: readonly Node[]) =>
+    draw.container(key, { x, y, rotation: angle }, ...nodes)
+  const adapter: Renderer.Adapter<Draw, Node, Renderer.Unavailable, Node2D.Pose> = {
     draw,
-    nodes: {
-      space: Node2D.space,
-      place: (key, { x, y, angle }, nodes: readonly Node[]) => draw.container(key, { x, y, rotation: angle }, ...nodes)
-    },
+    nodes: { space: Node2D.space, place },
     open: (canvas, size, fade) => WebGL.open<Node>("PixiJS", canvas, size, fade, settings, async ratio => {
       const renderer = new P.WebGLRenderer()
       function close() {
@@ -267,13 +400,17 @@ export function configure(settings: Settings = {}): Builder {
         throw cause
       }
       const stage = new P.Container()
-      const acquire = textures(settings.scaleMode ?? "linear")
-      const tree = Retained.tree<Node, P.Container>(stage, node => item(node, acquire), place)
+      const { acquire, refresh } = textures(settings.scaleMode ?? "linear")
+      const sized = new Set<Sized>()
+      const tree = Retained.tree<Node, P.Container>(stage, node => item(node, acquire, sized), insert)
       return {
         setRatio: (next, [width, height]) => renderer.resize(width, height, next),
         resize: ([width, height]) => renderer.resize(width, height),
         present(nodes) {
           tree.update(nodes)
+          refresh()
+          const known = new Map<P.Container, number>()
+          for (const { object, fit } of sized) fit(stepOf(scaleOf(object, known)), renderer.resolution)
           settings.beforeRender?.(stage, renderer)
           renderer.render(stage)
         },
@@ -285,8 +422,30 @@ export function configure(settings: Settings = {}): Builder {
         }
       }
     })
-  })
+  }
+  const stage: Renderer.Stage<Node, Node2D.Pose> = {
+    space: Node2D.space, place,
+    // It stays upright, whatever carries it. The next camera to take over keeps the objects of this one.
+    camera: (_, { zoom = 1 }: { readonly zoom?: number }, { x, y }, nodes, [width, height]) => {
+      const { matrix } = Camera2D.make({ center: { x, y }, viewport: Viewport.make(width, height), zoom })
+      return [draw.container("camera", { x: matrix[6], y: matrix[7], scale: zoom }, ...nodes)]
+    },
+    layer: (key, nodes) => draw.container(key, ...nodes)
+  }
+  const { open } = adapter
+  return {
+    ...Renderer.define(adapter),
+    layer: Layer.mergeAll(
+      Layer.succeed(Draw2D.Renderer2D, { draw: plane as Draw2D.Vocabulary<unknown>, stage, open }),
+      Layer.succeed(Pixi2D, { draw, stage, open })
+    )
+  }
 }
+
+/** There for nodes that {@link paint}, which no other renderer can show. */
+export class Pixi2D extends Context.Service<Pixi2D, Renderer.Drawer<Node, Node2D.Pose> & {
+  readonly draw: Draw
+}>()("@arcadekit/pixi/Pixi2D") {}
 
 const defaults = configure()
 /**
@@ -316,3 +475,47 @@ const defaults = configure()
  * @since 1.0.0-alpha.3
  */
 export const node: Builder["node"] = defaults.node
+
+/**
+ * Draws the nodes of `Draw2D` with PixiJS. Provide it to the program that runs the page. `Pixi.configure` gives one with
+ * other settings, such as a background, which is black here.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node2D } from "arcadekit"
+ * import { Browser, Draw2D } from "arcadekit/browser"
+ * import { Pixi } from "@arcadekit/pixi"
+ *
+ * class Buoy extends Node.Service<Buoy>()("Buoy", {
+ *   make: Effect.fnUntraced(function*() {
+ *     yield* Node2D.place({ x: 90, y: 100 })
+ *     yield* Draw2D.Circle.add("Float", { x: 0, y: 0, radius: 12, fill: "tomato" })
+ *   })
+ * }) {}
+ *
+ * export const program = Browser.run(Draw2D.surface(Buoy, { size: [320, 180] }), document.body).pipe(
+ *   Effect.provide(Pixi.layer), Effect.scoped
+ * )
+ * ```
+ *
+ * @category Layers
+ * @since 1.0.0-alpha.3
+ */
+export const layer = defaults.layer
+
+/** What a node paints with. */
+export interface Painting extends Draw, Renderer.Seen {}
+
+/**
+ * Draw something for this node by hand, where the node is and behind what is below it. It runs before each displayed
+ * frame, so one node can draw thousands of equal things with `h.batch`. Objects are kept from frame to frame by their
+ * key.
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
+ */
+export const paint = <R = never>(
+  view: (h: Painting) => Renderer.Content<Node> | Effect.Effect<Renderer.Content<Node>, never, R>
+): Effect.Effect<void, never, Nodes.Making | Nodes.OnPage | Pixi2D | Nodes.Deferred<R>> =>
+  Renderer.nodes(Pixi2D).paint(({ draw }) => draw)(view)

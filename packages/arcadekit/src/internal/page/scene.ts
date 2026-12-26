@@ -134,11 +134,30 @@ export const drawing = <I, S>(service: Context.Service<I, S>) => <N, R = never>(
   node.drawings.push({ _tag: "Shapes", draw: at => make(renderer, key, at) })
 }) as never
 
+/** Let a node draw by hand, with what `tools` takes from the renderer. Its keys are its own. */
+export const painting = <I, S extends Pick<Drawer<any, any>, "stage">>(service: Context.Service<I, S>): Nodes<I, S>["paint"] =>
+  tools => view => drawing(service)<ShapeOf<S>, any>((renderer, key, at) => {
+    const { stage } = renderer
+    const whole = (made: Content<ShapeOf<S>>) => {
+      const shapes = (Array.isArray(made) ? made as readonly unknown[] : [made]).filter(one => one !== null)
+      return shapes.length > 0 ? stage.place(key, stage.space.identity, shapes) : null
+    }
+    const made = view({ ...tools(renderer), ...at })
+    return Effect.isEffect(made) ? Effect.map(made, whole) : whole(made)
+  }) as never
+
 /** What a module of nodes that draw themselves is made of. */
-export interface Nodes<I, S extends Drawer<any, any>> {
+export interface Nodes<I, S extends Pick<Drawer<any, any>, "stage">> {
   /** Draw something for the node that is being made, asked for before each displayed frame. */
   readonly draw: <R = never>(
     make: (renderer: S, key: string, at: Seen) => Content<ShapeOf<S>> | Effect.Effect<Content<ShapeOf<S>>, never, R>
+  ) => Effect.Effect<void, never, Making | OnPage | I | Deferred<R>>
+  /**
+   * Let a node draw by hand, before each displayed frame. `tools` says what it draws with, and its keys only have to
+   * differ from each other.
+   */
+  readonly paint: <H extends object>(tools: (renderer: S) => H) => <R = never>(
+    view: (h: H & Seen) => Content<ShapeOf<S>> | Effect.Effect<Content<ShapeOf<S>>, never, R>
   ) => Effect.Effect<void, never, Making | OnPage | I | Deferred<R>>
   /** The `make` of a node that is one shape. Its props may be bound. */
   readonly shape: <P extends object>(draw: (renderer: S, key: string, props: P) => Content<ShapeOf<S>>) =>
@@ -151,7 +170,7 @@ export interface Nodes<I, S extends Drawer<any, any>> {
   readonly surface: <const T extends Drawable>(type: T, options: { readonly size: PanelSize; readonly crossfadeMs?: number }) =>
     SurfaceView<never, unknown, I> & Showing<T>
 }
-type ShapeOf<S> = S extends Drawer<infer N, any> ? N : never
+type ShapeOf<S> = S extends { readonly stage: Stage<infer N, any> } ? N : never
 
 export function nodes<I, S extends Drawer<any, any>>(service: Context.Service<I, S>): Nodes<I, S> {
   const declare = (drawing: () => Drawing) => Effect.map(Making, node => {
@@ -168,6 +187,7 @@ export function nodes<I, S extends Drawer<any, any>>(service: Context.Service<I,
   const draw = drawing(service)
   return {
     draw,
+    paint: painting(service),
     shape: make => props => {
       const read = reading(props)
       return draw((renderer, key) => {

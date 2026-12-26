@@ -3,8 +3,8 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Camera2D from "../camera/Camera2D.js"
 import * as Viewport from "../camera/Viewport.js"
-import type { Making, Seen } from "../internal/node/tree.js"
-import { drawing } from "../internal/page/scene.js"
+import type { Making } from "../internal/node/tree.js"
+import { painting, type Stage } from "../internal/page/scene.js"
 import type { Deferred, OnPage } from "../Node.js"
 import * as Sprites from "./sprites.js"
 import * as Mat3 from "../math/Mat3.js"
@@ -163,6 +163,15 @@ export function configure(options: Renderer.Resolution = {}) {
       return device
     })
   }
+  const stage: Stage<Node, Node2D.Pose> = {
+    space: Node2D.space,
+    place: adapter.nodes!.place!,
+    // It stays upright, whatever carries it.
+    camera: (key, { zoom = 1 }: Pick<Partial<Camera2D.Camera>, "zoom">, { x, y }, nodes, [width, height]) => [draw.camera(key, Camera2D.make({
+      center: Vec2.make(x, y), viewport: Viewport.make(width, height), zoom
+    }), ...nodes)],
+    layer: (key, nodes) => draw.group(key, {}, ...nodes)
+  }
   return {
     ...Renderer.define(adapter),
     /** Draws the nodes of `Draw2D`, and what nodes {@link paint}, with these settings. */
@@ -170,26 +179,21 @@ export function configure(options: Renderer.Resolution = {}) {
       Layer.succeed(Renderer2D, {
         open: adapter.open,
         draw: { ...draw, fade: (key, opacity, shape) => draw.group(key, { opacity }, shape as Node) },
-        stage: {
-          space: Node2D.space,
-          place: adapter.nodes!.place!,
-          // It stays upright, whatever carries it.
-          camera: (key, { zoom = 1 }: Pick<Partial<Camera2D.Camera>, "zoom">, { x, y }, nodes, [width, height]) => [draw.camera(key, Camera2D.make({
-            center: Vec2.make(x, y), viewport: Viewport.make(width, height), zoom
-          }), ...nodes)],
-          layer: (key, nodes) => draw.group(key, {}, ...nodes)
-        }
+        stage
       }),
-      Layer.succeed(Canvas2D, { draw })
+      Layer.succeed(Canvas2D, { draw, stage })
     )
   }
 }
 
 /** There for nodes that {@link paint}, which no other renderer can show. */
-export class Canvas2D extends Context.Service<Canvas2D, { readonly draw: Draw }>()("arcadekit/browser/Canvas/Canvas2D") {}
+export class Canvas2D extends Context.Service<Canvas2D, {
+  readonly draw: Draw
+  readonly stage: Stage<Node, Node2D.Pose>
+}>()("arcadekit/browser/Canvas/Canvas2D") {}
 
 /** What a node paints with. */
-export interface Painting extends Draw, Seen {}
+export interface Painting extends Draw, Renderer.Seen {}
 
 /**
  * Draw something for this node by hand, where the node is and behind what is below it. It runs before each displayed
@@ -200,14 +204,7 @@ export interface Painting extends Draw, Seen {}
  */
 export const paint = <R = never>(
   view: (h: Painting) => Renderer.Content<Node> | Effect.Effect<Renderer.Content<Node>, never, R>
-): Effect.Effect<void, never, Making | OnPage | Canvas2D | Deferred<R>> => drawing(Canvas2D)(({ draw }, key, at) => {
-  const whole = (made: Renderer.Content<Node>) => {
-    const shapes = (Array.isArray(made) ? made : [made]).filter(one => one !== null) as readonly Node[]
-    return shapes.length > 0 ? draw.group(key, {}, ...shapes) : null
-  }
-  const made = view({ ...draw, ...at })
-  return Effect.isEffect(made) ? Effect.map(made, whole) : whole(made)
-})
+): Effect.Effect<void, never, Making | OnPage | Canvas2D | Deferred<R>> => painting(Canvas2D)(({ draw }) => draw)(view)
 
 /**
  * Say how one class of nodes looks. A view with a `size` has a canvas of its own, which the page shows. Any other one is

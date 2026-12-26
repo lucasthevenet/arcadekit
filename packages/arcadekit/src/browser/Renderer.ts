@@ -1,6 +1,6 @@
 import type * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
-import type { Current } from "../internal/node/tree.js"
+import type { Current, Seen } from "../internal/node/tree.js"
 import { type Painter, painter } from "../internal/page/paint.js"
 import type { Needing, NeedsOf } from "../internal/page/views.js"
 import type { Space } from "../internal/node/tree.js"
@@ -8,6 +8,8 @@ import type { Space } from "../internal/node/tree.js"
 export { Unavailable } from "../internal/errors.js"
 
 export { type Drawer, nodes, type Nodes, type Stage } from "../internal/page/scene.js"
+
+export type { Seen }
 
 export type { NodeHelper, NodeView, SurfaceHelper, SurfaceView } from "../internal/page/paint.js"
 

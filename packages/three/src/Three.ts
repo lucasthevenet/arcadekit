@@ -602,11 +602,7 @@ export const layer = defaults.layer
 const drawn = Renderer.nodes(Renderer3D)
 
 /** What a node paints with. A camera and a layer are nodes of their own, `Draw3D.Camera` and `Draw3D.layer`. */
-export interface Painting extends Omit<Draw, "camera" | "layer"> {
-  readonly size: Renderer.Size
-  /** How far the display is from the last tick to this one. */
-  readonly alpha: number
-}
+export interface Painting extends Omit<Draw, "camera" | "layer">, Renderer.Seen {}
 
 /**
  * Draw something for this node by hand, where the node is. It runs before each displayed frame, so one node can draw
@@ -617,11 +613,4 @@ export interface Painting extends Omit<Draw, "camera" | "layer"> {
  */
 export const paint = <R = never>(
   view: (h: Painting) => Renderer.Content<Node> | Effect.Effect<Renderer.Content<Node>, never, R>
-): Effect.Effect<void, never, Nodes.Making | Nodes.OnPage | Renderer3D | Nodes.Deferred<R>> => drawn.draw(({ draw }, key, at) => {
-  const whole = (made: Renderer.Content<Node>) => {
-    const shapes = (Array.isArray(made) ? made : [made]).filter(one => one !== null) as readonly Node[]
-    return shapes.length > 0 ? draw.group(key, {}, ...shapes) : null
-  }
-  const made = view({ ...draw, ...at })
-  return Effect.isEffect(made) ? Effect.map(made, whole) : whole(made)
-})
+): Effect.Effect<void, never, Nodes.Making | Nodes.OnPage | Renderer3D | Nodes.Deferred<R>> => drawn.paint(({ draw }) => draw)(view)
