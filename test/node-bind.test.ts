@@ -151,29 +151,6 @@ describe("a node that is where an Effect says", () => {
   })))
 })
 
-it("is drawn, or not, in a view of the canvas too", () => run(Effect.gen(function*() {
-  class Boat extends Node.Service<Boat>()("Boat", {
-    make: Effect.fnUntraced(function*() {
-      const x = yield* Node.state(0)
-      yield* Node.process(x.update(n => n + 1))
-      yield* Node2D.bind(Effect.map(x.get, x => x < 3 ? { x, y: 7 } : undefined))
-      yield* Flag.add("Flag")
-    })
-  }) {}
-  class Flag extends Node.Service<Flag>()("Flag", { make: () => Node2D.place({ x: 0, y: 1 }) }) {}
-  class Sea extends Node.Service<Sea>()("Sea", { make: () => Boat.add("Boat") }) {}
-  const SeaView = Canvas.node(Sea, { size: [100, 100] }, h => h.nodes(
-    Canvas.node(Boat, h => h.circle("hull", { x: 0, y: 0, radius: 1, fill: "red" })),
-    Canvas.node(Flag, h => h.rect("cloth", { x: 0, y: 0, width: 1, height: 1, fill: "red" }))))
-  const story = yield* Story.run(SeaView)
-  yield* story.tick(2)
-  const drawn = () => spots(story.paint(SeaView) as readonly Canvas.Node[])
-  const [hull, cloth] = drawn()
-  expect([hull, cloth]).toEqual([["Circle", near({ x: hull![1].x, y: 7, angle: 0 })], ["Rect", near({ x: hull![1].x, y: 8, angle: 0 })]])
-  yield* story.tick(3)
-  expect(drawn()).toEqual([])
-})))
-
 it("turns in space, and a camera can be on it", () => run(Effect.gen(function*() {
   const turned = Quat.fromAxisAngle(Vec3.unitY, Math.PI / 2)
   class Eye extends Node.Service<Eye>()("Eye", {

@@ -85,7 +85,6 @@ export const place = (at: At): Effect.Effect<State<Pose>, never, Making> => own.
 /**
  * Put this node of a page where `pose` says. It is asked before each displayed frame, so it can follow what the game shows,
  * with `Node.between`, or what moves with `Node.frame`. While it says nothing, the node and those below it are not drawn.
- * What `Canvas.node` draws goes straight from its place at one tick to that at the next.
  *
  * @example
  * ```ts

@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "@effect/vitest"
 import { Effect, Layer, Scope } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node } from "arcadekit"
-import { Canvas, Browser, Renderer } from "arcadekit/browser"
+import { Canvas, Browser, Draw2D } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
 import { Draw3D, Three } from "@arcadekit/three"
 import { Vgpu } from "@arcadekit/vgpu"
@@ -69,15 +69,18 @@ class ThreeBox extends Node.Service<ThreeBox>()("ThreeBox", {
   })
 }) {}
 
-const VgpuBox = Vgpu.node(Slider, { size }, h =>
-  h.rect("box", { x: watch("Vgpu", h.lerp(slider => slider.x)), y: 24, width: 16, height: 16, fill: 0x44ddaa }))
+class VgpuBox extends Node.Service<VgpuBox>()("VgpuBox", {
+  make: ({ x }: Node.Observed<typeof Slider>) => Vgpu.paint(Effect.fnUntraced(function*(h) {
+    return h.rect("box", { x: watch("Vgpu", yield* Node.between(x)), y: 24, width: 16, height: 16, fill: 0x44ddaa })
+  }))
+}) {}
 
 const label = "A sliding box"
 const pages = {
   Canvas: { view: Browser.game(Game, CanvasBox, { size, label }), layer: Canvas.layer },
   Pixi: { view: Browser.game(Game, PixiBox, { size, label }), layer: Pixi.layer },
   Three: { view: Browser.game(Game, ThreeBox, { size, label }), layer: Three.layer },
-  Vgpu: { view: Browser.game(Game, VgpuBox, { label }), layer: Layer.empty }
+  Vgpu: { view: Browser.game(Game, VgpuBox, { size, label }), layer: Vgpu.layer }
 }
 const play = (name: keyof typeof pages, element: Element) =>
   Browser.run(pages[name].view, element).pipe(Effect.provide([memory, pages[name].layer]))
@@ -142,25 +145,26 @@ it.live("a frame draws the commit its own tick just made", () =>
     }
   }).pipe(Effect.scoped, Effect.provide([memory, Canvas.layer])), 20_000)
 
-class Hall extends Node.Service<Hall>()("Hall", { make: () => Effect.succeed({}) }) {}
+class Hall extends Node.Service<Hall>()("Hall", {
+  make: () => Draw2D.Rect.add("Floor", { x: 0, y: 0, width: 8, height: 8, fill: "white" })
+}) {}
 
-it.live("an adapter keeps what its surfaces share until the last one has closed", () => Effect.gen(function*() {
+it.live("a renderer keeps what its surfaces share until the last one has closed", () => Effect.gen(function*() {
   const log: string[] = []
   const closes = (name: string) =>
     Effect.andThen(Effect.sleep("10 millis"), Effect.sync(() => { log.push(name) }))
-  const Shared = Renderer.define<object, never, never>({
-    draw: {},
-    open: (_canvas, _size, _crossfade, host) => Effect.gen(function*() {
+  const shared = Layer.effect(Draw2D.Renderer2D, Effect.map(Draw2D.Renderer2D, one => ({
+    ...one,
+    open: (...[, , , host]: Parameters<typeof one.open>) => Effect.gen(function*() {
       if (log.push("open") === 1) yield* Scope.addFinalizer(host, closes("host"))
       yield* Effect.addFinalizer(() => closes("surface"))
       return { present() {} }
     })
-  })
-  const left = Shared.node(Hall, { size: [8, 8] }, () => [])
-  const right = Shared.node(Hall, { size: [8, 8] }, () => [])
+  }))).pipe(Layer.provide(Canvas.layer))
+  const left = Browser.surface(Hall, { size: [8, 8] }), right = Browser.surface(Hall, { size: [8, 8] })
   const Page = Browser.node(Hall, h => h.main(h.viewport(left), h.viewport(right)))
   yield* Effect.scoped(Effect.gen(function*() {
-    const handle = yield* Browser.attach(Page, yield* mount)
+    const handle = yield* Effect.provide(Browser.attach(Page, yield* mount), shared)
     yield* presentUntil(handle, () => log.length === 2)
   }))
   expect(log).toEqual(["open", "open", "surface", "surface", "host"])

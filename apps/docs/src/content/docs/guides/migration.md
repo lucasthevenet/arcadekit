@@ -194,8 +194,7 @@ Names of controls and their groups are written in PascalCase. Nothing enforces i
 | `BrowserHost.run(view, props, element)` | `Browser.run(view, element, { props, actions, seats })` |
 | `BrowserHost.attach` | `Browser.attach`, whose handle also pauses and steps the clock |
 | `Browser.scene(Logic).make({ view: (h, model) => … })` | `Browser.node(Car, (h, car) => …)`. A view that reads something is an Effect |
-| `Canvas.scene(Logic).make({ size, view })`, and the same for Pixi and Three | A node that draws and follows the game, shown by a `Browser.surface` with the `size` |
-| `Vgpu.scene(Logic).make({ size, view })` | `Vgpu.node(Car, { size }, (h, car) => …)` |
+| `Canvas.scene(Logic).make({ size, view })`, and the same for Pixi, Three and Vgpu | A node that draws and follows the game, shown by a `Browser.surface` with the `size` |
 | `h.children.race(Track)` | `h.session(match, TrackHud)` for HTML, `Node.follow(Track, TrackView, { in: match })` for what is drawn |
 | `h.children.boats.each(Boat)` | `h.nodes(BoatRow)` for HTML, `Node.follow(Boat, BoatView)` for what is drawn |
 | A child that Three.js drew over another one, with its own camera | A node with [`Draw3D.layer`](/guides/renderers/#put-a-hud-or-a-weapon-over-a-3d-world) |
@@ -210,7 +209,7 @@ The `open` of a custom renderer receives the size, and `present` gets one list o
 
 ### From `Canvas.node` to nodes that draw
 
-Snapshots of the main branch had views for canvases too: `Canvas.node`, `Pixi.node`, `Three.node` and the `node` of what `configure` returns. They still work, but they are on their way out, so do not write new ones. `Vgpu.node` and `Browser.node` stay. The `CourtView` above was this:
+Snapshots of the main branch had views for canvases too: `Canvas.node`, `Pixi.node`, `Three.node`, `Vgpu.node` and the `node` of what `configure` returned. They are gone, and so is `Renderer.define`. `Browser.node`, the view in HTML, stays. The `CourtView` above was this:
 
 ```ts title="before.ts"
 const CourtView = Canvas.node(Court, { size: [320, 180] }, h =>
@@ -232,7 +231,8 @@ const CourtView = Canvas.node(Court, { size: [320, 180] }, h =>
 | `h.confirmed(flag => flag.owner)` | `Node.confirmed(flag.owner)` |
 | `h.size`, `h.cost`, `h.gpuCost` | `Browser.screen`. A paint has `h.size` too |
 | `h.tick`, `h.seats` | `tick: Node.tick` in what the game node returns, `match.seats` |
-| `h.camera(…)`, `h.layer(…)` | `Draw2D.Camera`, `Draw3D.Camera` and `Draw3D.layer`. A paint keeps `h.camera` |
+| `h.effect`, `h.draw` and `h.frame` of vgpu | The same in [`Vgpu.paint`](/guides/renderers/#run-compute-and-offscreen-passes-in-vgpu) |
+| `h.camera(…)`, `h.layer(…)` | `Draw2D.Camera`, `Draw3D.Camera` and `Draw3D.layer`. `Canvas.paint` has an `h.camera` too |
 | `size`, `label` and `crossfadeMs` of a view | Options of `Browser.surface` and `Browser.game` |
 | `Pixi.configure({ … }).node` | `Effect.provide(Pixi.configure({ … }).layer)` |
 | `Browser.game(RaceGame, RaceView)` | `Browser.game(RaceGame, RaceView, { size })` |

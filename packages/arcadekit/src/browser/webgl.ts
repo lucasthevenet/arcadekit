@@ -56,7 +56,7 @@ export function open<N>(
   let ratio: number
   const failure = (cause: unknown) => new Renderer.Unavailable({ backend, cause })
   try { ratio = Renderer.pixelRatio(options) } catch (cause) { return Effect.fail(failure(cause)) }
-  if (fade > 0) return Effect.fail(failure("Crossfades require the Canvas 2D adapter"))
+  if (fade > 0) return Effect.fail(failure("Crossfades require Canvas.layer"))
   return Effect.gen(function*() {
     const ctx = yield* Effect.acquireRelease(
       Effect.tryPromise({ try: () => create(ratio), catch: failure }),
@@ -105,7 +105,7 @@ export function open<N>(
         else draw()
       },
       gpuCost: () => watch?.cost(),
-      // A view that fills its element has the display's own pixels, which takes a context whose ratio can change.
+      // A surface that fills its element has the display's own pixels, which takes a context whose ratio can change.
       ...(ctx.setRatio && {
         resize(size: Renderer.Size, ratio: number) {
           current = size

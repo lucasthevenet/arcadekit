@@ -3,7 +3,7 @@ import type * as Context from "effect/Context"
 import type * as Effect from "effect/Effect"
 import type { Id as PlayerId } from "../../Player.js"
 import type { Seat, State } from "../kernel/records.js"
-import { inOrder, type Current, type Live, type Tree, type View } from "../node/tree.js"
+import type { Current, Live, Tree, View } from "../node/tree.js"
 import type { Match, Shown, Watched } from "./match.js"
 
 /** A class of nodes, or a contract that several of them have. */
@@ -77,26 +77,15 @@ export function rootOf(frame: Frame, source: string): Spot | undefined {
   return game && { source, node: game.tree.lease(game).root.id }
 }
 
-let depth = 0
-/** Whether a view draws right now. A view that is made then is a new one on every draw. */
-export const drawing = () => depth > 0
-/** Run a view. */
-export function draw<A>(view: () => A): A {
-  depth++
-  try { return view() } finally { depth-- }
-}
-
-/** The nodes that a list of views draws, from one node down. `nested` stops at the first one on each way down. */
+/** The nodes that a list of views draws, from one node down. It stops at the first one on each way down. */
 export function placed<V extends { readonly type: string }>(
-  tree: Tree, from: Live, views: readonly V[], nested: boolean
+  from: Live, views: readonly V[]
 ): readonly { readonly live: Live; readonly view: V }[] {
   const byType = new Map<string, V[]>()
   for (const view of views) byType.set(view.type, [...byType.get(view.type) ?? [], view])
-  const shown = (live: Live) => (byType.get(live.kind.key) ?? []).map(view => ({ live, view }))
-  if (!nested) return inOrder(tree, from === tree.root ? undefined : from).flatMap(shown)
-  const down = (live: Live): ReturnType<typeof shown> => live.freed ? [] : live.children.flatMap(child => {
+  const down = (live: Live): readonly { readonly live: Live; readonly view: V }[] => live.freed ? [] : live.children.flatMap(child => {
     if (child.freed) return []
-    const own = shown(child)
+    const own = (byType.get(child.kind.key) ?? []).map(view => ({ live: child, view }))
     return own.length > 0 ? own : down(child)
   })
   return down(from)

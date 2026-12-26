@@ -128,7 +128,7 @@ class RaceView extends Node.Service<RaceView>()("RaceView", {
 }) {}
 ```
 
-`Browser.surface` shows what a node and those below it draw. `Browser.node` says how a node looks in HTML. There, `h.viewport` shows the surface of the same node, and `h.nodes` the nodes below with a view in the list.
+`Browser.surface` shows what a node and those below it draw. `Browser.node` says how a node looks in HTML. There, `h.viewport` shows the surface of the same node, and `h.nodes` the nodes below with a view in the list. Make a surface once, outside the view, because a new one also opens a new canvas.
 
 ```ts
 const picture = Browser.surface(Run, { size: [480, 160], label: "The race. Press Space to boost." })

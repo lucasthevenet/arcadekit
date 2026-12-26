@@ -54,7 +54,7 @@ export interface Instance {
 
 /** What the callback of `h.frame` receives. */
 export interface FrameContext {
-  /** The open frame. The adapter draws the canvas in it after the callbacks, and then submits it. */
+  /** The open frame. The renderer draws the canvas in it after the callbacks, and then submits it. */
   readonly frame: V.Frame
   readonly use: Use
   readonly gpu: V.Gpu
@@ -109,8 +109,8 @@ export interface Draw {
   ) => Node
   /**
    * Run compute and offscreen passes of your own. `run` is called each time the canvas is drawn, and not when a test
-   * paints the view. Every `h.frame` runs before the canvas is drawn, in paint order, so it can come after the shapes
-   * that show its result. It keeps the resources it has used until the view stops returning it.
+   * paints the surface. Every `h.frame` runs before the canvas is drawn, in paint order, so it can come after the shapes
+   * that show its result. It keeps the resources it has used until the node stops returning it.
    */
   readonly frame: (key: string, run: (context: FrameContext) => void) => Node
 }

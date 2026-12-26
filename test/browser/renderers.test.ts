@@ -72,29 +72,38 @@ const looks: readonly {
     effect: [1, .25, 0, 1], sprite: red, empty: [0, 0, 1, 1]
   }
 ]
-class Swatch extends Node.Service<Swatch>()("Swatch", { make: () => Effect.succeed({}) }) {}
+class Swatch extends Node.Service<Swatch>()("Swatch", {
+  make: Effect.fnUntraced(function*() {
+    const image = yield* Node.load(Asset.texture(swatch("#ff0000")))
+    yield* Vgpu.paint(Effect.fnUntraced(function*(h) {
+      return [
+        h.effect("glow", glow),
+        h.rect("rect", { x: 8, y: 0, width: 8, height: 8, fill: 0x00ff00 }),
+        h.sprite("sprite", (yield* image)!, { x: 16, y: 0, width: 8, height: 8 }),
+        h.batch("batch", null, 1, out => {
+          out.x = 24
+          out.width = out.height = 8
+          out.tint = 0xff00ff
+        })
+      ]
+    }))
+    return { ready: Effect.map(image, one => one !== undefined) }
+  })
+}) {}
+const SwatchView = Browser.surface(Swatch, { size: [40, 8], until: swatch => swatch.ready })
 
 it.live.each(looks)(
   "Vgpu draws shapes, images and shaders with $name", ({ settings, effect, sprite, empty }) =>
     Effect.gen(function*() {
       const failures: string[] = []
       let surface: Surface | undefined
-      const View = Vgpu.configure({
+      const { layer } = Vgpu.configure({
         ...settings,
         onError: error => { failures.push(error.message) },
         beforeRender: (_gpu, target) => { surface = target }
-      }).node(Swatch, { size: [40, 8], assets: { image: Asset.texture(swatch("#ff0000")) } }, h => [
-        h.effect("glow", glow),
-        h.rect("rect", { x: 8, y: 0, width: 8, height: 8, fill: 0x00ff00 }),
-        h.sprite("sprite", h.assets.image, { x: 16, y: 0, width: 8, height: 8 }),
-        h.batch("batch", null, 1, out => {
-          out.x = 24
-          out.width = out.height = 8
-          out.tint = 0xff00ff
-        })
-      ])
+      })
       const element = yield* stage
-      const handle = yield* Browser.attach(View, element)
+      const handle = yield* Effect.provide(Browser.attach(SwatchView, element), layer)
       yield* presentUntil(handle, () => surface !== undefined)
       present(handle)
       const { width } = surface!.canvas
@@ -154,20 +163,26 @@ it.live("all GPU hosts paint two nodes of one class in tree order on one surface
         yield* Node.follow(Tile, ThreeTile)
       })
     }) {}
-    const VgpuTile = Vgpu.node(Tile, (h, { x }) => h.rect("tile", shape(x)))
-    const VgpuPair = Vgpu.node(Pair, { size: small }, h => [
-      h.rect("divider", { x: 24, y: 0, width: 1, height: 48, fill: 0xffffff }), ...h.nodes(VgpuTile)
-    ])
+    class VgpuTile extends Node.Service<VgpuTile>()("VgpuTile", {
+      make: ({ x }: Node.Observed<typeof Tile>) => Vgpu.paint(h => h.rect("tile", shape(x)))
+    }) {}
+    class VgpuPair extends Node.Service<VgpuPair>()("VgpuPair", {
+      make: Effect.fnUntraced(function*(_: Node.Observed<typeof Pair>) {
+        yield* Draw2D.Rect.add("Divider", { x: 24, y: 0, width: 1, height: 48, fill: "white" })
+        yield* Node.follow(Tile, VgpuTile)
+      })
+    }) {}
     const screens = {
       Pixi: (at: Element) => Effect.provide(Browser.attach(Browser.game(PairGame, PixiPair, { size: small }), at), Pixi.layer),
       Three: (at: Element) => Effect.provide(Browser.attach(Browser.game(PairGame, ThreePair, { size: small }), at), Three.layer),
-      Vgpu: (at: Element) => Browser.attach(Browser.game(PairGame, VgpuPair), at)
+      Vgpu: (at: Element) => Effect.provide(Browser.attach(Browser.game(PairGame, VgpuPair, { size: small }), at), Vgpu.layer)
     }
     for (const [name, open] of Object.entries(screens)) {
       yield* Effect.scoped(Effect.gen(function*() {
         const element = yield* stage
         const handle = yield* open(element)
-        yield* presentUntil(handle, () => order.length > 0 && element.querySelector("canvas") !== null)
+        // The canvas gets this size with its device, which opens after the shapes are asked for.
+        yield* presentUntil(handle, () => order.length > 0 && element.querySelector("canvas")?.width === small[0])
         order.length = 0
         present(handle)
         expect(order, name).toEqual([24, 0])

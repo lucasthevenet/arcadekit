@@ -49,7 +49,7 @@ async function open(settings: Settings, forget: () => void) {
   }
 }
 
-/** One device per running game for all canvases of a builder. */
+/** One device per running game for all canvases of a layer. */
 export function sharing(settings: Settings) {
   const devices = new WeakMap<Scope.Scope, Promise<Shared>>()
   /** Canvases that ask at the same time wait for the same device. The first to ask after a loss opens another. */

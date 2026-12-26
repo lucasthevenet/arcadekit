@@ -221,19 +221,16 @@ it.live("a page draws a match that has layers, and a layer of its own beside the
   expect([at(4, 4), at(20, 20), at(32, 32)]).toEqual([blue, red, red])
 }).pipe(Effect.scoped, Effect.provide(services)))
 
-class Street extends Node.Service<Street>()("Street", { make: () => Tile.add("Tile") }) {}
-const misplaced = Three.node(Tile, h => h.layer("hud", h.camera("eye")))
-const nested = /The layer hud is in a group, in another layer or in the view of a placed node/
+const nested = /The layer (hud|menu) is in a group or in another layer/
+/** The types of a paint offer no camera and no layer, which are nodes. This is what the renderer says to a program that has no types. */
 it.live.each([
-  { name: "a layer in a group", view: (h: Three.Draw) => h.group("all", h.layer("hud")), message: nested },
-  { name: "a layer in another one", view: (h: Three.Draw) => h.layer("menu", h.layer("hud")), message: nested },
-  { name: "two cameras in one layer", view: (h: Three.Draw) => [h.camera("eye"), h.layer("hud", h.camera("a"), h.camera("b"))],
-    message: /Expected one camera per layer/ },
-  { name: "two layers of one name", view: (h: Three.Draw) => [h.layer("hud"), h.layer("hud")], message: /Duplicate render key hud/ },
-  { name: "a layer of a placed node", view: undefined, message: nested }
-])("refuses $name", ({ view, message }) => Effect.gen(function*() {
-  const page = Three.node(Street, { size }, h => view ? view(h) : h.nodes(misplaced))
-  const handle = yield* Browser.attach(page, yield* stage)
+  { name: "a layer in a group", paint: (h: Three.Draw) => h.group("all", h.layer("hud")), message: nested },
+  { name: "a layer in another one", paint: (h: Three.Draw) => h.layer("menu", h.layer("hud")), message: nested },
+  { name: "two cameras in one picture", paint: (h: Three.Draw) => [h.camera("a"), h.camera("b")], message: /Expected one camera per layer/ },
+  { name: "two shapes of one name", paint: (h: Three.Draw) => [h.box("crate"), h.sphere("crate")], message: /Duplicate render key crate/ }
+])("refuses $name", ({ paint, message }) => Effect.gen(function*() {
+  class Street extends Node.Service<Street>()("Street", { make: () => Three.paint(h => paint(h as unknown as Three.Draw)) }) {}
+  const handle = yield* Browser.attach(Browser.surface(Street, { size }), yield* stage).pipe(Effect.provide(Three.layer))
   const failed = yield* Effect.promise(() => vi.waitFor(() => {
     const failed = handle.draw({ alpha: 1, dropped: 0, backlog: 0 }, 0)
     expect(failed).toBeDefined()

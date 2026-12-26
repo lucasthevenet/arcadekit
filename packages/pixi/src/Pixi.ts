@@ -72,10 +72,8 @@ export interface Draw {
   readonly text: (key: string, value: string, props?: Text) => Node
   readonly sprite: (key: string, image: Image, props?: Sprite) => Node
   readonly container: {
-    <const C extends readonly Renderer.Child<Node>[]>(key: string, ...children: C): Renderer.Parent<Node, C[number]>
-    <const C extends readonly Renderer.Child<Node>[]>(
-      key: string, props: Transform, ...children: C
-    ): Renderer.Parent<Node, C[number]>
+    (key: string, ...children: readonly Node[]): Node
+    (key: string, props: Transform, ...children: readonly Node[]): Node
   }
   /** Reuse native particles by index. Write all changing fields each frame. */
   readonly batch: (key: string, image: Image, count: number, write: Write, props?: Transform) => Node
@@ -337,7 +335,7 @@ function item(node: Node, acquire: ReturnType<typeof textures>["acquire"], sized
   }
 }
 
-interface Builder extends Renderer.Builder<Draw, Node, Node2D.Pose> {
+interface Configured {
   /** Draws the nodes of `Draw2D`, and what nodes {@link paint}, with these settings. */
   readonly layer: Layer.Layer<Draw2D.Renderer2D | Pixi2D>
 }
@@ -387,7 +385,7 @@ const picture = (key: string, image: CanvasImageSource, props: Sprite): Node =>
   here(image) ? draw.sprite(key, image, props) : draw.container(key)
 
 /**
- * Create PixiJS builders with shared settings. Use nearest-neighbour sampling to keep pixel art sharp when scaling bitmaps.
+ * Draw with other settings than those of {@link layer}. Use nearest-neighbour sampling to keep pixel art sharp when scaling bitmaps.
  *
  * @example
  * ```ts
@@ -399,58 +397,53 @@ const picture = (key: string, image: CanvasImageSource, props: Sprite): Node =>
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export function configure(settings: Settings = {}): Builder {
+export function configure(settings: Settings = {}): Configured {
   const opaque = settings.background !== undefined
-  const place = (key: string, { x, y, angle }: Node2D.Pose, nodes: readonly Node[]) =>
-    draw.container(key, { x, y, rotation: angle }, ...nodes)
-  const adapter: Renderer.Adapter<Draw, Node, Renderer.Unavailable, Node2D.Pose> = {
-    draw,
-    nodes: { space: Node2D.space, place },
-    open: (canvas, size, fade) => WebGL.open<Node>("PixiJS", canvas, size, fade, settings, async ratio => {
-      const renderer = new P.WebGLRenderer()
-      function close() {
-        // Pixi normally forces context loss on destroy. The host borrows the caller's
-        // canvas and needs a live context for the next mount, including after failure.
-        delete renderer.context.extensions.loseContext
-        renderer.destroy(false)
+  const open: Renderer.Drawer<Node, Node2D.Pose>["open"] = (canvas, size, fade) => WebGL.open<Node>("PixiJS", canvas, size, fade, settings, async ratio => {
+    const renderer = new P.WebGLRenderer()
+    function close() {
+      // Pixi normally forces context loss on destroy. The host borrows the caller's
+      // canvas and needs a live context for the next mount, including after failure.
+      delete renderer.context.extensions.loseContext
+      renderer.destroy(false)
+    }
+    try {
+      await renderer.init({
+        canvas, width: size[0], height: size[1], resolution: ratio,
+        // Without a background it shows what is behind it, such as a world that another renderer draws.
+        background: settings.background ?? 0, backgroundAlpha: opaque ? 1 : 0, antialias: settings.antialias ?? false,
+        preserveDrawingBuffer: settings.preserveDrawingBuffer ?? false
+      })
+    } catch (cause) {
+      try { close() } catch { /* Only some systems may have initialized. */ }
+      throw cause
+    }
+    const stage = new P.Container()
+    const { acquire, refresh } = textures(settings.scaleMode ?? "linear")
+    const sized = new Set<Sized>()
+    const tree = Retained.tree<Node, P.Container>(stage, node => item(node, acquire, sized), insert)
+    return {
+      setRatio: (next, [width, height]) => renderer.resize(width, height, next),
+      resize: ([width, height]) => renderer.resize(width, height),
+      present(nodes) {
+        tree.update(nodes)
+        refresh()
+        const known = new Map<P.Container, number>()
+        for (const { object, fit } of sized) fit(stepOf(scaleOf(object, known)), renderer.resolution)
+        settings.beforeRender?.(stage, renderer)
+        renderer.render(stage)
+      },
+      reset: tree.destroy,
+      destroy() {
+        tree.destroy()
+        stage.destroy()
+        close()
       }
-      try {
-        await renderer.init({
-          canvas, width: size[0], height: size[1], resolution: ratio,
-          // Without a background it shows what is behind it, such as a world that another renderer draws.
-          background: settings.background ?? 0, backgroundAlpha: opaque ? 1 : 0, antialias: settings.antialias ?? false,
-          preserveDrawingBuffer: settings.preserveDrawingBuffer ?? false
-        })
-      } catch (cause) {
-        try { close() } catch { /* Only some systems may have initialized. */ }
-        throw cause
-      }
-      const stage = new P.Container()
-      const { acquire, refresh } = textures(settings.scaleMode ?? "linear")
-      const sized = new Set<Sized>()
-      const tree = Retained.tree<Node, P.Container>(stage, node => item(node, acquire, sized), insert)
-      return {
-        setRatio: (next, [width, height]) => renderer.resize(width, height, next),
-        resize: ([width, height]) => renderer.resize(width, height),
-        present(nodes) {
-          tree.update(nodes)
-          refresh()
-          const known = new Map<P.Container, number>()
-          for (const { object, fit } of sized) fit(stepOf(scaleOf(object, known)), renderer.resolution)
-          settings.beforeRender?.(stage, renderer)
-          renderer.render(stage)
-        },
-        reset: tree.destroy,
-        destroy() {
-          tree.destroy()
-          stage.destroy()
-          close()
-        }
-      }
-    })
-  }
+    }
+  })
   const stage: Renderer.Stage<Node, Node2D.Pose> = {
-    space: Node2D.space, place,
+    space: Node2D.space,
+    place: (key, { x, y, angle }, nodes) => draw.container(key, { x, y, rotation: angle }, ...nodes),
     // It stays upright, whatever carries it. The next camera to take over keeps the objects of this one.
     camera: (_, { zoom = 1 }: { readonly zoom?: number }, { x, y }, nodes, [width, height]) => {
       const { matrix } = Camera2D.make({ center: { x, y }, viewport: Viewport.make(width, height), zoom })
@@ -458,9 +451,8 @@ export function configure(settings: Settings = {}): Builder {
     },
     layer: (key, nodes) => draw.container(key, ...nodes)
   }
-  const drawer = { stage, open: adapter.open, opaque }
+  const drawer = { stage, open, opaque }
   return {
-    ...Renderer.define(adapter),
     layer: Layer.mergeAll(
       Layer.succeed(Draw2D.Renderer2D, { draw: plane as Draw2D.Vocabulary<unknown>, ...drawer }),
       Layer.succeed(Pixi2D, { draw, ...drawer })
@@ -474,34 +466,6 @@ export class Pixi2D extends Context.Service<Pixi2D, Renderer.Drawer<Node, Node2D
 }>()("@arcadekit/pixi/Pixi2D") {}
 
 const defaults = configure()
-/**
- * Say how one class of nodes looks. A view with a `size` has a canvas of its own, which the page shows. Any other one is
- * drawn on the canvas of such a view, with `h.nodes`.
- *
- * @example
- * ```ts
- * import { Effect } from "effect"
- * import { Node, Node2D } from "arcadekit"
- * import { Pixi } from "@arcadekit/pixi"
- *
- * class Buoy extends Node.Service<Buoy>()("Buoy", {
- *   make: () => Node2D.place({ x: 90, y: 100 })
- * }) {}
- * class Bay extends Node.Service<Bay>()("Bay", {
- *   make: Effect.fnUntraced(function*() {
- *     yield* Buoy.add("Buoy")
- *   })
- * }) {}
- *
- * const BuoyView = Pixi.node(Buoy, h => h.circle("float", { radius: 12, fill: 0xeb796f }))
- * export const BayView = Pixi.node(Bay, { size: [320, 180] }, h => h.nodes(BuoyView))
- * ```
- *
- * @category Constructors
- * @since 1.0.0-alpha.3
- */
-export const node: Builder["node"] = defaults.node
-
 /**
  * Draws the nodes of `Draw2D` with PixiJS. Provide it to the program that runs the page. `Pixi.configure` gives one with
  * other settings, such as a background. There is none here, so the page or a world shows through.

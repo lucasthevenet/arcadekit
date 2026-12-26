@@ -114,7 +114,7 @@ it.live("takes its canvases with it, and says why a renderer cannot open", () =>
       yield* Node.connect(Node.pressed(Pad.Next), () => race.free())
     })
   }) {}
-  const view = Browser.node(Screens, h => h.main(...h.nodes(Browser.surface(Race, { size }))))
+  const shown = Browser.surface(Race, { size }), view = Browser.node(Screens, h => h.main(...h.nodes(shown)))
   const { element, handle } = yield* opened(view, Layer.merge(Three.layer, Canvas.layer))
   yield* presentUntil(handle, () => canvases(element).length === 2)
   const kept = canvases(element)
