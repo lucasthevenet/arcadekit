@@ -15,6 +15,7 @@ import type * as Relation from "../Relation.js"
 import type * as Resource from "../Resource.js"
 import type { Random } from "../../internal/world.js"
 import type { KeyOf } from "./names.js"
+import type { Owner } from "./owner.js"
 
 /**
  * When the step of a rule runs. The phases of a tick run in this order. In one phase, what writes a component runs
@@ -52,7 +53,7 @@ export interface Facts {
   readonly before: string
   /** The rules that sleep while an entity has this one. */
   readonly suspends: string
-  /** Whether it hears the player of its entity. */
+  /** Whether it hears the owner of its entity. */
   readonly hears: boolean
   /** Everything a world with this rule has: components, resources, relations, entities, messages and engines. */
   readonly holds: unknown
@@ -107,6 +108,11 @@ type Brought<P> = unknown extends FactsOf<P>["holds"] ? never : FactsOf<P>["hold
 /** A part, and what comes with it when it is a rule. */
 export type Holding<P> = P extends unknown ? P | EngineOf<P> | Brought<P> : never
 export type HeldBy<L extends Layout> = Holding<Unwrapped<L[number]>>
+/** The parts of a kind, and its owner after them when a rule that it has or can have hears a player. */
+export type Owned<L extends Layout, O extends Layout, I> =
+  NameOf<typeof Owner> extends NameOf<L[number]> ? L
+    : true extends FactsOf<Unwrapped<L[number] | O[number]>>["hears"] | (keyof I extends never ? never : true) ? readonly [...L, typeof Owner]
+    : L
 export type Asked<Q> = { [K in keyof Q]: Holding<Query.Named<Q[K]> | Query.Excluded<Q[K]>> }[keyof Q]
 export type Spawned<S extends readonly unknown[]> = Holding<S[number]>
 
@@ -206,10 +212,6 @@ export type Props<D> = D extends { readonly has: infer L extends Layout; readonl
   & { readonly [P in L[number] as Must<P> extends true ? KeyIn<P> : never]: Say<P> }
   & { readonly [P in L[number] as IsMark<P> extends true ? never : Must<P> extends true ? never : KeyIn<P>]?: Say<P> }
   & { readonly [P in O[number] as KeyIn<P>]?: Maybe<P> }
-  & (FactsOf<D>["hears"] extends true ? {
-    /** Whose entity this is. Its rules hear that player's input, and `"anyone"` hears them all. */
-    readonly owner: Player.Id | "anyone"
-  } : {})
   & (keyof FieldsOf<D> extends never ? {}
     : [Unset<FieldsOf<D>, never>] extends [never] ? { readonly state?: ValuesFor<FieldsOf<D>, never> }
     : { readonly state: ValuesFor<FieldsOf<D>, never> })
@@ -237,11 +239,15 @@ export type Writes<P> =
   & { -readonly [One in Exclude<P, Component.Struct> as KeyIn<One>]: DataOf<One> }
 export type State<F> = keyof F extends never ? unknown
   : { readonly state: { -readonly [K in keyof F]: F[K] extends Field.Field ? Field.Data<F[K]> : never } }
-export type Hearing<I> = keyof I extends never ? unknown : {
-  /** What the player of this entity holds. */
-  readonly input: Input.Values<I>
-  readonly owner: Player.Id | "anyone"
-}
+/** What `$` has of the player in a rule with `input`. One that writes the owner has it from there. */
+export type Hearing<I, W> = keyof I extends never ? unknown
+  : {
+    /** What the owner of this entity holds. */
+    readonly input: Input.Values<I>
+  } & (NameOf<typeof Owner> extends NameOf<W> ? unknown : {
+    /** Whose entity this is. List `Entity.Owner` in `write` to change it. */
+    readonly owner: Player.Id | "anyone"
+  })
 export type Finding<Q> = keyof Q extends never ? unknown : { readonly queries: { readonly [K in keyof Q]: Query.Rows<Q[K]> } }
 
 export type MessageOf<A> = A extends Messages ? A[number]["Type"] : never

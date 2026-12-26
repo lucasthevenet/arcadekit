@@ -12,8 +12,9 @@ import { type ContactSource, type Frame, PhysicsContacts, type Press } from "../
 import type * as Component from "../Component.js"
 import type { Column } from "../Field.js"
 import { type Actor, actor, type Now, type Turn } from "./actor.js"
-import { type Catalog, Owner, type Running } from "./catalog.js"
+import type { Catalog, Running } from "./catalog.js"
 import { ordered } from "./order.js"
+import { Owner } from "./owner.js"
 import { ranges } from "./rows.js"
 import { phases, type Ruled, timersOf } from "./spec.js"
 import { alive, type Draft, table } from "./storage.js"
@@ -148,14 +149,16 @@ export function runner(catalog: Catalog, systems: readonly Ruled[]) {
     }
   }
 
+  /** Tell what belongs to a player when they press. What a handler gives them does not hear the press that got it. */
   function press(at: Turn, { player, action, first, data }: Press) {
-    for (const { name, one } of pressing.get(action) ?? []) {
+    const heard = (pressing.get(action) ?? []).flatMap(({ name, one }) => {
       const { values } = table(at.draft.store, Owner)
-      for (const index of having(at.draft, one.rule.holder!)) {
+      return having(at.draft, one.rule.holder!).flatMap(index => {
         const owner = values.get(index)
-        if (owner === player || (owner === "anyone" && (first || data !== undefined))) one.actor.handle(at, index, name, data)
-      }
-    }
+        return owner === player || (owner === "anyone" && (first || data !== undefined)) ? [{ name, one, index }] : []
+      })
+    })
+    for (const { name, one, index } of heard) one.actor.handle(at, index, name, data)
   }
 
   function contacts(at: Turn, scene: Pick<Frame, "tell" | "accepts">) {

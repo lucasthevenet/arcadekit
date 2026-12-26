@@ -2,15 +2,17 @@ import type * as Input from "../input/actions.js"
 import type * as Component from "./Component.js"
 import type { Beginning, Context } from "./Behavior.js"
 import type {
-  Acting, Announced, Asked, Distinct, Earlier, Facts, FactsOf, Fitting, Handling, HeldBy, Holding, Kind, Known, Later, Layout, Messages,
-  Nothing, Phase, Queries, Resources, Ruled, Ruling, Sent, Spawned, Told, Unwrapped
+  Acting, Announced, Asked, Distinct, Earlier, Facts, Fitting, Handling, HeldBy, Holding, Kind, Known, Later, Layout, Messages,
+  Nothing, Owned, Phase, Queries, Resources, Ruled, Ruling, Sent, Spawned, Told, Unwrapped
 } from "./internal/facts.js"
 import { type Free, named } from "./internal/names.js"
+import { owned } from "./internal/owner.js"
 import type * as Relation from "./Relation.js"
 import { distinct, ruled } from "./internal/rule.js"
 import { hasRule, isResource, partOf, Rule, type Layout as Listed } from "./internal/spec.js"
 
 export { Id, same } from "./Id.js"
+export { Owner } from "./internal/owner.js"
 export type { Props } from "./internal/facts.js"
 
 /**
@@ -31,7 +33,6 @@ type Options =
 
 type Parts<L extends Layout> = Unwrapped<L[number]>
 type Settable<L extends Layout> = Extract<Parts<L>, Component.Struct | Component.Value>
-type AnyHears<L extends Layout> = true extends FactsOf<Parts<L>>["hears"] ? true : false
 /** What an entity holds itself, when a row shows it beside its parts. */
 type Own<N extends string, F extends Component.Fields> = keyof F extends never ? never : Component.Struct<N, F>
 
@@ -59,6 +60,8 @@ function fitting(name: string, state: object, has: Listed, can: Listed) {
  * `has` lists its parts. A behavior among them brings its rule, and `Spin({ rate: 3 })` says how this kind differs.
  * `can` lists parts it may be given for a while, such as `Frozen`. Whoever spawns one says the rest, and calls each part
  * by its name with a small first letter. A list that several kinds share spreads into both.
+ *
+ * A kind with a rule that hears `input` has `Entity.Owner` too, so whoever spawns one says whose it is.
  *
  * A rule that no other kind has needs no behavior. Write `state`, `on` and `step` here, as in a scene. `$` has every part,
  * and the rule has the last word in its phase, because it runs after the behaviors.
@@ -104,9 +107,9 @@ export function make<
     & Ruling<Q, E, T, S, P, Before, After>
     & {
       /** The parts every entity of this kind has. */
-      readonly has?: Fitting<L, L[number], L[number] | O[number] | Own<N, F>>
+      readonly has?: Fitting<L, Owned<L, O, I>[number], L[number] | O[number] | Own<N, F>>
       /** Parts it may have for a while. `$.attach` and `$.detach` add and remove them. */
-      readonly can?: Fitting<O, L[number], L[number] | O[number] | Own<N, F>>
+      readonly can?: Fitting<O, Owned<L, O, I>[number], L[number] | O[number] | Own<N, F>>
       /** What only the rule below holds, for each entity on its own. */
       readonly state?: F
       /** Resources the rule looks at. It has every part of its entity without a list. */
@@ -116,12 +119,12 @@ export function make<
       readonly input?: I
       readonly accepts?: A
       /** Runs once, when the entity is spawned, after the `init` of its behaviors. */
-      readonly init?: ($: NoInfer<Beginning<Self<L, F, R, W, Q, I, S, E, T>>>) => Nothing
+      readonly init?: ($: NoInfer<Beginning<Self<Owned<L, O, I>, F, R, W, Q, I, S, E, T>>>) => Nothing
       /** Runs once per tick, after its behaviors in the same phase. */
-      readonly step?: ($: NoInfer<Self<L, F, R, W, Q, I, S, E, T>>) => Nothing
+      readonly step?: ($: NoInfer<Self<Owned<L, O, I>, F, R, W, Q, I, S, E, T>>) => Nothing
     }
-    & Handling<NoInfer<Self<L, F, R, W, Q, I, S, E, T>>, NoInfer<F>, NoInfer<A>, NoInfer<I>>
-): Entity<N, F, L, O, {
+    & Handling<NoInfer<Self<Owned<L, O, I>, F, R, W, Q, I, S, E, T>>, NoInfer<F>, NoInfer<A>, NoInfer<I>>
+): Entity<N, F, Owned<L, O, I>, O, {
   readonly needs: never
   readonly phase: P
   readonly steps: false
@@ -130,13 +133,14 @@ export function make<
   readonly after: Earlier<After>
   readonly before: Later<Before>
   readonly suspends: never
-  readonly hears: keyof I extends never ? AnyHears<readonly [...L, ...O]> : true
-  readonly holds: HeldBy<L> | HeldBy<O> | Holding<R[number] | W[number]> | Asked<Q> | Spawned<S> | Announced<E> | Sent<T> | Told<A>
+  readonly hears: keyof I extends never ? false : true
+  readonly holds: HeldBy<Owned<L, O, I>> | HeldBy<O> | Holding<R[number] | W[number]> | Asked<Q> | Spawned<S> | Announced<E> | Sent<T> | Told<A>
 }> {
-  const { state = {}, has = [], can = [], ...rest } = options as unknown as {
-    readonly state?: Component.Fields; readonly has?: Listed; readonly can?: Listed
+  const { state = {}, has: listed = [], can = [], ...rest } = options as unknown as {
+    readonly state?: Component.Fields; readonly has?: Listed; readonly can?: Listed; readonly input?: Input.Group
   }
   named(name, "An entity")
+  const has = owned(listed, can, rest.input)
   fitting(name, state, has, can)
   // An entity is spawned and not listed in `has`, so its definition takes no other values.
   const base = Object.keys(state).length === 0

@@ -48,10 +48,15 @@ const Aging = Behavior.make("Aging", {
   }
 })
 const Slow = Behavior.make("Slow", { change: [Position], step: ({ position }) => { position.x /= 2 } })
-/** Moves for its own player, and jumps on a press. */
+/** Moves for its own player. A press makes it jump, and gives it to another player. */
 const Walk = Behavior.make("Walk", {
-  write: [Position], input: Pad, phase: "decide",
-  on: { Spawn: ({ position }, { n }) => { position.x += n } },
+  write: [Position, Entity.Owner], input: Pad, phase: "decide",
+  on: {
+    Spawn: ($, { n }) => {
+      $.position.x += n
+      $.owner = Player.Id.make(String(n % 3))
+    }
+  },
   step: ({ position, input }) => { position.x += input.Push }
 })
 const Mover = Entity.make("Mover", { has: [Position, Aging], can: [Slow] })

@@ -10,7 +10,8 @@ import { Body as Flat, Physics2D, Shape as Shape2 } from "arcadekit/physics/2d"
 import { Body as Solid, Physics3D, Shape as Shape3 } from "arcadekit/physics/3d"
 import { Story } from "arcadekit/testing"
 
-const you = Player.Id.make("0")
+const you = Player.Id.make("0"), other = Player.Id.make("1")
+const Pad = Input.actions("Parts", { Push: Input.axis([Input.keys("KeyA", "KeyD")]), Use: Input.button() })
 const Position = Component.make("Position", { x: Field.f32(), y: Field.f32(0) })
 const Open = Component.value("Open", Schema.Boolean)
 const namesOf = (members: Parameters<typeof World.make>[0]) => World.make(members).plan.map(step => step.name)
@@ -95,6 +96,111 @@ it.effect("a game can have a component called Player, beside the player that an 
   story.press(you, Pad.Go)
   assert.deepEqual(story.now()!.player, { lives: 8 })
 }))
+
+it("a kind has an owner when one of its rules hears a player, or when it lists one", () => {
+  const Push = Behavior.make("Push", { input: { Push: Pad.Push }, step: () => {} })
+  const Name = Behavior.make("Name", { read: [Entity.Owner], step: () => {} })
+  const Always = Entity.make("Always", { has: [Push, Name] }), Maybe = Entity.make("Maybe", { can: [Push] })
+  const Own = Entity.make("Own", { input: { Push: Pad.Push } })
+  const Listed = Entity.make("Listed", { has: [Entity.Owner, Name] }), Both = Entity.make("Both", { has: [Entity.Owner, Push] })
+  const Free = Entity.make("Free", { has: [Entity.Owner("anyone"), Push] })
+  const Flag = Entity.make("Flag", { can: [Entity.Owner] }), Rock = Entity.make("Rock", {})
+  const kinds = [Always, Maybe, Own, Listed, Both] as const
+  const world = World.make({ entities: [...kinds, Free, Flag, Rock] })
+  const full = world.initial(w => {
+    for (const kind of kinds) w.spawn(kind, { owner: you })
+    w.spawn(Free)
+    w.spawn(Free, { owner: other })
+    w.spawn(Flag)
+    w.spawn(Flag, { owner: other })
+    w.spawn(Rock)
+  })
+  for (const kind of kinds) assert.deepEqual(full.rows(kind).map(row => row.owner), [you])
+  assert.deepEqual(full.rows(Free).map(row => row.owner), ["anyone", other])
+  assert.deepEqual(full.rows(Flag).map(row => row.owner), [undefined, other])
+  assert.deepEqual(Object.keys(full.rows(Rock)[0]!), ["entity"])
+  assert.equal(full.count({ with: [Entity.Owner] }), 8)
+  assert.throws(() => world.initial(w => { w.spawn(Always, {} as never) }), /Always\.owner: Say whose entity it is, or "anyone"/)
+  assert.throws(() => world.initial(w => { w.spawn(Always, { owner: 3 } as never) }), /Always\.owner/)
+  assert.throws(() => Entity.make("Crate", { has: [Name] } as never), /Name needs Entity\.Owner\. Add it to has of Crate/)
+  // It is there from the start and stays, so it cannot come and go as well.
+  assert.throws(() => Entity.make("Car", { has: [Push], can: [Entity.Owner] } as never), /Entity\.Owner/)
+})
+
+it.effect("an owner can change, and input follows in the same tick", () => Effect.gen(function*() {
+  const Push = Behavior.make("Push", {
+    write: [Position], input: { Push: Pad.Push }, step: ({ position, input }) => { position.x += input.Push }
+  })
+  // It is listed last, and runs first because the other one hears whoever it chooses.
+  const Turn = Behavior.make("Turn", { write: [Entity.Owner], step: $ => { if ($.tick === 2) $.owner = other } })
+  const Car = Entity.make("Car", { has: [Position, Push, Turn] })
+  const Take = System.make("Take", {
+    queries: { cars: { write: [Entity.Owner] } },
+    step: ({ queries, tick }) => { if (tick === 4) queries.cars.forEach(car => { car.owner = "anyone" }) }
+  })
+  const Road = Scene.simulation({ name: "Road", entities: [Car], systems: [Take] })
+  const story = yield* Story.simulate(Road.logic({
+    init: ({ world }) => { world.spawn(Car, { owner: you, position: { x: 0 } }) },
+    step: $ => $.tick === 6 ? $.write(world => { world.set(world.rows(Car)[0]!.entity, Entity.Owner, you) }) : $
+  }))
+  const car = () => {
+    const { owner, position } = story.world(Road)!.rows(Car)[0]!
+    return [owner, position.x]
+  }
+  story.hold(you, Pad.Push, 1)
+  story.hold(other, Pad.Push, -0.5)
+  const commits = [0, 1, 2, 3, 4, 5, 6, 7].map(() => {
+    story.tick()
+    return car()
+  })
+  assert.deepEqual(commits, [
+    [you, 1], [other, 0.5], [other, 0], ["anyone", -0.5], ["anyone", 0.5], [you, 1.5], [you, 2.5], [you, 3.5]
+  ])
+  assert.deepEqual(World.make({ entities: [Car] }).plan.map(({ name, reads, writes }) => ({ name, reads, writes })), [
+    { name: "Turn", reads: [], writes: ["Entity.Owner"] }, { name: "Push", reads: ["Entity.Owner"], writes: ["Position"] }
+  ])
+}))
+
+it.effect("what a press gives to a player does not hear that press", () => Effect.gen(function*() {
+  const heard: string[] = []
+  const Horse = Entity.make("Horse", {
+    input: { Use: Pad.Use }, on: { Use: ({ owner }) => { heard.push(owner) } }
+  })
+  const Rider = Entity.make("Rider", {
+    input: { Use: Pad.Use }, queries: { horses: { write: [Entity.Owner], with: [Horse] } },
+    on: { Use: ({ owner, queries }) => queries.horses.forEach(horse => { horse.owner = owner }) }
+  })
+  for (const entities of [[Rider, Horse], [Horse, Rider]] as const) {
+    const Stable = Scene.simulation({ name: "Stable", entities })
+    const story = yield* Story.simulate(Stable.logic({
+      init: ({ world }) => { world.spawn(Rider, { owner: you }); world.spawn(Horse, { owner: other }) }
+    }))
+    story.press(you, Pad.Use)
+    assert.deepEqual(heard.splice(0), [])
+    story.press(you, Pad.Use)
+    assert.deepEqual(heard.splice(0), [you])
+  }
+}))
+
+it("a value that a draft sets is the old one in the world before it", () => {
+  const Door = Entity.make("Door", { has: [Open, Entity.Owner] })
+  const world = World.make({ entities: [Door] })
+  let door!: Entity.Id
+  const first = world.initial(w => {
+    door = w.spawn(Door, { open: false, owner: you })
+    w.spawn(Door, { open: false, owner: you })
+  })
+  const second = world.edit(first, w => { w.set(door, Entity.Owner, other) })
+  const third = world.edit(second, w => { w.set(door, Open, true); w.spawn(Door, { open: true, owner: "anyone" }) })
+  const fourth = world.edit(third, w => { w.despawn(door) })
+  const seen = (one: typeof first) => one.rows(Door).map(({ open, owner }) => [open, owner])
+  assert.deepEqual([first, second, third, fourth].map(seen), [
+    [[false, you], [false, you]],
+    [[false, other], [false, you]],
+    [[true, other], [false, you], [true, "anyone"]],
+    [[false, you], [true, "anyone"]]
+  ])
+})
 
 it.effect("a rule that sleeps still suspends what it lists, and may name a rule the scene does not have", () => Effect.gen(function*() {
   const steps: string[] = []

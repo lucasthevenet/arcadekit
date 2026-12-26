@@ -23,7 +23,7 @@ export type Any = Component.Any & Ruled
 /** `$` in a behavior: the entity it runs for, with each part under its name. */
 export type Context<
   F, R extends Readable, W extends Readable, Q, I, S extends readonly unknown[], E extends Messages, T extends Messages
-> = & Being & Doing<S, E, T> & Moment & Asking & Reads<R[number]> & Writes<W[number]> & State<F> & Hearing<I> & Finding<Q>
+> = & Being & Doing<S, E, T> & Moment & Asking & Reads<R[number]> & Writes<W[number]> & State<F> & Hearing<I, W[number]> & Finding<Q>
 
 /** What a rule can do before anybody can hear it. */
 export type Beginning<$> = Omit<$, "send" | "emit" | "input">
@@ -111,7 +111,7 @@ export function make<
       readonly change?: Distinct<C, R[number] | W[number] | C[number]>
       /** What sleeps while an entity has this behavior: its steps, its handlers and its timers. */
       readonly suspends?: X
-      /** What this behavior hears of the player its entity belongs to. */
+      /** What this behavior hears of the owner of its entity. `$` has that `owner` too. */
       readonly input?: I
       /** What an entity or the scene may tell it. `on` handles every one of them. */
       readonly accepts?: A

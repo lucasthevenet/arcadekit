@@ -1,6 +1,4 @@
-import * as Schema from "effect/Schema"
-import * as PlayerId from "../../Player.js"
-import * as Component from "../Component.js"
+import type * as Component from "../Component.js"
 import type { Compiled } from "../Query.js"
 import { keyOf } from "./names.js"
 import type * as Relation from "../Relation.js"
@@ -8,9 +6,6 @@ import type * as Resource from "../Resource.js"
 import {
   hasRule, isComponent, isKind, isRelation, type Kinded, type Layout, partOf, type Ruled, Rule, type Source, type Spec
 } from "./spec.js"
-
-/** Whose an entity is. Each entity whose rules hear a player has one, and a spawn calls it `owner`. */
-export const Owner = Component.value("arcadekit/Owner", Schema.Union([Schema.Literal("anyone"), PlayerId.Id]))
 
 /** One part of a kind of entity, under its name in a spawn. */
 export interface Entry {
@@ -26,7 +21,6 @@ export interface Kind {
   readonly definition: Kinded
   readonly has: readonly Entry[]
   readonly can: readonly Entry[]
-  readonly hears: boolean
   /** Components every entity of the kind has, itself included. */
   readonly always: ReadonlySet<Component.Any>
   readonly possible: ReadonlySet<Component.Any>
@@ -114,13 +108,9 @@ export function catalog(entities: readonly Kinded[], systems: readonly Ruled[]):
     const has = entries(definition.has), can = entries(definition.can)
     const parts = [...has, ...can].map(entry => entry.part)
     for (const part of parts) visit(part)
-    const hears = [definition, ...parts].some(part => hasRule(part) && Object.keys(part[Rule].input).length > 0)
-    if (hears) visit(Owner)
-    const always = new Set<Component.Any>([
-      definition, ...has.map(({ part }) => part).filter(isComponent), ...hears ? [Owner] : []
-    ])
+    const always = new Set<Component.Any>([definition, ...has.map(({ part }) => part).filter(isComponent)])
     kinds.push({
-      name: definition.name, definition, has, can, hears, always,
+      name: definition.name, definition, has, can, always,
       possible: new Set([...always, ...can.map(({ part }) => part).filter(isComponent)])
     })
     follow(definition, own(definition), definition)

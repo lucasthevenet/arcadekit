@@ -1,10 +1,11 @@
-/** Ten small games whose entities say what they do, each played as a scene, and their behaviors played alone. */
+/** Eleven small games whose entities say what they do, each played as a scene, and their behaviors played alone. */
 import { Effect } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Entity, Player } from "arcadekit"
 import { Physics2D } from "arcadekit/physics/2d"
 import { Story } from "arcadekit/testing"
+import { Cart, Controls, Walker, Yard, YardLogic } from "./fixtures/entities/cart.ts"
 import { Convoy, ConvoyLogic, RoofGun, Truck, Weather } from "./fixtures/entities/convoy.ts"
 import { Boost, Car, Ignite, Intent, Rival, Street, StreetLogic, Wheel } from "./fixtures/entities/driving.ts"
 import { Frozen, Gate, GateLogic, Guard, Magic } from "./fixtures/entities/frozen.ts"
@@ -106,6 +107,48 @@ describe("two players run for one coin", () => {
     story.hold(two, Feet.Run, -1)
     story.tick(60)
     expect(story.emitted.map(fact => fact.tag)).toEqual(["Scored"])
+  }))
+})
+
+describe("a player gets into a cart", () => {
+  const play = Effect.map(Story.simulate(YardLogic), story => ({
+    story,
+    cart: () => story.world(Yard)!.rows(Cart)[0]!,
+    walkers: () => story.world(Yard)!.rows(Walker).map(({ owner, position }) => [owner, position.x])
+  }))
+
+  it.effect("and it obeys them until they get out", () => Effect.gen(function*() {
+    const { story, cart, walkers } = yield* play
+    story.hold(two, Controls.Go, 1)
+    story.tick(5)
+    expect(cart()).toMatchObject({ owner: "anyone", position: { x: 0 }, steer: undefined })
+    story.hold(two, Controls.Go, 0)
+    story.hold(one, Controls.Go, 1)
+    // Input follows in the tick of the press.
+    repeats(story, () => {
+      story.raise(one, Controls.Use)
+      story.tick()
+      expect(cart()).toMatchObject({ owner: one, position: { x: expect.closeTo(8 / 60) } })
+      expect(walkers().map(([owner]) => owner)).toEqual([two])
+      story.tick(29)
+    })
+    expect(cart().position.x).toBeCloseTo(4)
+    // It is taken, and out of reach.
+    story.press(two, Controls.Use)
+    expect(cart().owner).toBe(one)
+    story.hold(one, Controls.Go, 0)
+    const { x } = cart().position
+    repeats(story, () => story.press(one, Controls.Use))
+    expect(cart()).toMatchObject({ owner: "anyone", position: { x }, steer: undefined })
+    expect(walkers()).toEqual([[one, x], [two, expect.anything()]])
+  }))
+  it.effect("and of two who ask in one tick the first gets it", () => Effect.gen(function*() {
+    const { story, cart, walkers } = yield* play
+    story.raise(two, Controls.Use)
+    story.raise(one, Controls.Use)
+    story.tick()
+    expect(cart().owner).toBe(one)
+    expect(walkers()).toEqual([[two, 1]])
   }))
 })
 

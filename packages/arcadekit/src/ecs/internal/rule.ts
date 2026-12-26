@@ -2,6 +2,7 @@ import { build } from "./build.js"
 import type * as Component from "../Component.js"
 import * as Query from "../Query.js"
 import { keyOf } from "./names.js"
+import { Owner } from "./owner.js"
 import { Build, type Kinded, phases, Rule, type Source, type Spec, timersOf } from "./spec.js"
 
 const options = {
@@ -45,7 +46,10 @@ export function ruled<A extends { readonly name: string }>(value: A, role: Spec[
   if (!Number.isSafeInteger(every) || every < 1) throw new RangeError(`${name} cannot step every ${every} ticks`)
   if (step && chunk) throw new TypeError(`${name} has both a step and a chunk. Keep one`)
 
-  const read: readonly Source[] = list(from.read), write: readonly Source[] = list(from.write), change: readonly Source[] = list(from.change)
+  const write: readonly Source[] = list(from.write), change: readonly Source[] = list(from.change)
+  // A behavior that hears a player looks at whose entity it is on, so it runs after whatever changes that.
+  const implied = role === "behavior" && Object.keys(input).length > 0 && ![...from.read ?? [], ...write, ...change].includes(Owner)
+  const read: readonly Source[] = list(implied ? [...from.read ?? [], Owner] : from.read)
   distinct(name, [...read, ...write, ...change])
   for (const { kind, name: mark } of [...write, ...change]) {
     if (kind === "Tag") throw new TypeError(`${name} writes the mark ${mark}. Use attach and detach`)

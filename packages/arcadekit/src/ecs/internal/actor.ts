@@ -5,9 +5,10 @@ import { freeze } from "../../internal/data.js"
 import type * as Component from "../Component.js"
 import type { Id } from "../Id.js"
 import type * as Relation from "../Relation.js"
-import { Owner, type Running } from "./catalog.js"
+import type { Running } from "./catalog.js"
 import { type Aim, define, part, type Place, pointer, seal } from "./lens.js"
 import { keyOf } from "./names.js"
+import { Owner } from "./owner.js"
 import { chunks, finds, lease, type Lease, present, ranges, rows, strips, synchronous } from "./rows.js"
 import { isComponent, isRelation, isResource, type Kinded, type Source } from "./spec.js"
 import { type Draft, read, related, table } from "./storage.js"
@@ -125,7 +126,6 @@ export function actor({ name, spec, holder, query }: Running) {
       }
       return values
     }
-    if (holder) define(prototype, "owner", { get: ownerOf })
     define(prototype, "input", { get: () => inputOf(holder ? ownerOf() : "anyone") })
     if (!holder) {
       define(prototype, "seats", {

@@ -1,14 +1,11 @@
 /** Two players and one coin. Who gets it is a question about both of them, so a system answers it. */
 import { Schema } from "effect"
-import { Behavior, Component, Entity, Field, Input, Message, Player, Scene, System } from "arcadekit"
+import { Behavior, Entity, Field, Input, Message, Player, Scene, System } from "arcadekit"
 import { Vec2 } from "arcadekit/math"
 import { Position } from "./parts.ts"
 import { Coin } from "./spin.ts"
 
 export const Feet = Input.actions("Feet", { Run: Input.axis([Input.keys("KeyA", "KeyD")]) })
-
-/** Whose score a coin counts for. */
-export const Runner = Component.value("Runner", Player.Id)
 
 export const Run = Behavior.make("Run", {
   state: { speed: Field.f32(4) },
@@ -16,7 +13,7 @@ export const Run = Behavior.make("Run", {
   input: Feet,
   step: ({ state, position, input, dt }) => { position.x += input.Run * state.speed * dt }
 })
-export const Racer = Entity.make("Racer", { has: [Position, Runner, Run] })
+export const Racer = Entity.make("Racer", { has: [Position, Run] })
 
 /** A racer has got a coin. */
 export class Taken extends Message.make("Taken", { player: Player.Id }) {}
@@ -30,11 +27,11 @@ export const Collect = System.make("Collect", {
   step: ({ queries, despawn, emit }) => {
     queries.coins.forEach(coin => {
       let best: Player.Id | undefined, reach = 0.5
-      queries.racers.forEach(({ position, runner }) => {
+      queries.racers.forEach(({ position, owner }) => {
         const distance = Vec2.distance(position, coin.position)
-        if (distance >= reach) return
+        if (distance >= reach || owner === "anyone") return
         reach = distance
-        best = runner
+        best = owner
       })
       if (best === undefined) return
       despawn(coin.entity)
@@ -54,7 +51,7 @@ export const Track = Scene.simulation({
 
 export const TrackLogic = Track.logic({
   init: ({ world, players }) => {
-    players.forEach((owner, i) => world.spawn(Racer, { owner, runner: owner, position: { x: i === 0 ? -2 : 2.05, y: 0 } }))
+    players.forEach((owner, i) => world.spawn(Racer, { owner, position: { x: i === 0 ? -2 : 2.05, y: 0 } }))
     world.spawn(Coin, { position: { x: 0, y: 0 } })
     return { points: Object.fromEntries(players.map(player => [player, 0])) }
   },

@@ -7,17 +7,40 @@ import type { Id } from "../Id.js"
 import type * as Query from "../Query.js"
 import type * as Relation from "../Relation.js"
 import type * as Resource from "../Resource.js"
-import { type Entry, type Kind, Owner } from "./catalog.js"
+import type { Entry, Kind } from "./catalog.js"
 import { emptyGraph, graph, link, Links, neighbors, unlink, type Graphs } from "./links.js"
+import { Owner } from "./owner.js"
 import { isRelation, type Kinded } from "./spec.js"
 
 /** A field that is not a number is kept in an ordinary array, beside the packed columns. */
 export type Cells = Column | unknown[]
 
+/**
+ * What the entities have of a component that is one value. A draft shares it with the tick before until it sets one,
+ * because the rule of an entity may set any of its parts and hardly ever sets all of them.
+ */
+export class Values {
+  private held: ReadonlyMap<number, unknown>
+  private own: Map<number, unknown> | undefined
+
+  constructor(shared?: Values) {
+    this.held = shared?.held ?? new Map()
+  }
+
+  get(index: number) { return this.held.get(index) }
+  set(index: number, value: unknown) { this.mine().set(index, value) }
+  delete(index: number) { if (this.held.has(index)) this.mine().delete(index) }
+
+  private mine() {
+    this.held = this.own ??= new Map(this.held)
+    return this.own
+  }
+}
+
 export interface Table {
   readonly present: Uint8Array
   readonly columns: Record<string, Cells>
-  readonly values: Map<number, unknown>
+  readonly values: Values
   /** The timers that ended in this tick and were not told yet, by field. Setting one again takes it out. */
   due?: ReadonlyMap<string, Set<number>> | undefined
 }
@@ -146,14 +169,14 @@ export function table(store: Store, component: Component.Any): Table {
   return result
 }
 
-export function allocate(component: Component.Any, length: number): Table {
+export function allocate(component: Component.Any, length: number, values = new Values()): Table {
   const columns: Record<string, Cells> = Object.create(null)
   if (component.kind === "Struct") {
     for (const [name, { kind }] of Object.entries(component.fields)) {
       columns[name] = kind === "value" ? new Array<unknown>(length).fill(undefined) : new (arrayOf(kind))(length)
     }
   }
-  return { present: new Uint8Array(length), columns, values: new Map() }
+  return { present: new Uint8Array(length), columns, values }
 }
 
 export function empty(components: readonly Component.Any[], relations: readonly Relation.Any[]): Store {
@@ -273,14 +296,13 @@ export class Draft {
     const capacity = prior.present.length
     if (this.owned.has(component) && capacity >= length) return prior
     const size = length <= capacity ? capacity : Math.max(16, capacity * 2, length)
-    const next = allocate(component, size)
+    const next = allocate(component, size, new Values(prior.values))
     next.present.set(prior.present)
     for (const [name, column] of Object.entries(prior.columns)) {
       const copy = next.columns[name]!
       if (Array.isArray(column)) for (let i = 0; i < capacity; i++) copy[i] = column[i] as never
       else (copy as Column).set(column)
     }
-    for (const [index, value] of prior.values) next.values.set(index, value)
     if (prior.due) next.due = prior.due
     this.store.tables.set(component, next)
     this.owned.add(component)
@@ -329,6 +351,7 @@ export class Draft {
     const targets: [Relation.Any, readonly Id[]][] = []
     const add = ({ name, part, preset }: Entry, value: unknown) => {
       try {
+        if (part === Owner && (value ?? preset) === undefined) throw new TypeError('Say whose entity it is, or "anyone"')
         if (!isRelation(part)) rows.push([part, cellsOf(part, value, preset)])
         else if (value === undefined) throw new TypeError(`Say which entity ${part.name} points at, or null`)
         else targets.push([part, value === null ? [] : Array.isArray(value) ? value : [value]])
@@ -340,11 +363,6 @@ export class Draft {
     for (const entry of kind.can) {
       const value = take(entry.name)
       if (value !== undefined) add(entry, value)
-    }
-    if (kind.hears) {
-      const owner = take("owner")
-      if (owner === undefined) throw new TypeError(`${definition.name} hears a player. Spawn it with owner, which may be "anyone"`)
-      rows.push([Owner, cellsOf(Owner, owner)])
     }
     const [unknown] = Object.keys(given)
     if (unknown !== undefined) throw new TypeError(`${definition.name} has no part ${unknown}`)

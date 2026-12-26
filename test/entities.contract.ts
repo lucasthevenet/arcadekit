@@ -3,7 +3,7 @@
  * check when the mistake below it compiles. A sentence in quotes is what the compiler answers.
  */
 import { Schema } from "effect"
-import { Behavior, Component, Entity, Field, Input, Message, Relation, Resource, Scene, System, World } from "arcadekit"
+import { Behavior, Component, Entity, Field, Input, Message, Player, Relation, Resource, Scene, System, World } from "arcadekit"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Story } from "arcadekit/testing"
 import { Mount, RoofGun, Wind } from "./fixtures/entities/convoy.ts"
@@ -11,7 +11,6 @@ import { Boost, Bot, Car, chassis, Drive, Human, Intent } from "./fixtures/entit
 import { Frozen, Guard } from "./fixtures/entities/frozen.ts"
 import { Mine } from "./fixtures/entities/mine.ts"
 import { Heading, Position, Velocity } from "./fixtures/entities/parts.ts"
-import { Runner } from "./fixtures/entities/race.ts"
 import { Coin, Spin } from "./fixtures/entities/spin.ts"
 import { Health, Hurt, Wrecked } from "./fixtures/entities/turret.ts"
 
@@ -47,6 +46,49 @@ const frame = [Position, Heading, Velocity, Intent, Boost]
 const Kart = Entity.make("Kart", { has: [...frame, Drive({ speed: 7 }), Bot] })
 // @ts-expect-error And finds the same mistakes, though it cannot say at which part
 Entity.make("Kart", { has: [...frame, Human, Bot] })
+
+// --- Whose an entity is -----------------------------------------------------------------------------------------------
+
+const Stick = Input.actions("Stick", { Pull: Input.axis([Input.keys("KeyA", "KeyD")]) })
+const Label = Behavior.make("Label", { read: [Entity.Owner], step: ({ owner }) => { owner satisfies Player.Id | "anyone" } })
+const Row = Behavior.make("Row", { input: Stick, step: ({ owner }) => { owner satisfies Player.Id | "anyone" } })
+// @ts-expect-error "Label needs Entity.Owner. Add it to has"
+Entity.make("Crate", { has: [Position, Label] })
+// @ts-expect-error A part that may only come later does not bring it
+Entity.make("Crate", { has: [Label], can: [Entity.Owner] })
+// It is there when somebody lists it, and when a rule hears a player: one it has, one it may have, or its own.
+const Bolt = Entity.make("Bolt", { has: [Position, Label, Entity.Owner] })
+Entity.make("Boat", { has: [Label, Row] })
+Entity.make("Boat", { has: [Label], can: [Row] })
+const Boat = Entity.make("Boat", { has: [Label], input: Stick })
+const Ferry = Entity.make("Ferry", { has: [Entity.Owner("anyone"), Row] })
+// @ts-expect-error A rule that hears its player can read whose it is, and not change that
+Behavior.make("Thief", { input: Stick, step: $ => { $.owner = "anyone" } })
+Behavior.make("Thief", { input: Stick, write: [Entity.Owner], step: $ => { $.owner = "anyone" } })
+// @ts-expect-error An owner is a player or anyone
+Behavior.make("Thief", { write: [Entity.Owner], step: $ => { $.owner = "somebody" } })
+// The own rule of an entity can set each of its parts, and this one too.
+Entity.make("Boat", { has: [Row], step: $ => { $.owner = "anyone" } })
+const Pirate = Behavior.make("Pirate", { write: [Entity.Owner], step: () => {} })
+const Captain = Behavior.make("Captain", { write: [Entity.Owner], step: () => {} })
+// @ts-expect-error "Pirate and Captain both write Entity.Owner. …"
+Entity.make("Boat", { has: [Row, Pirate, Captain] })
+
+declare const harbor: World.Writer<typeof Bolt | typeof Boat | typeof Ferry | typeof Coin | typeof Entity.Owner>
+// @ts-expect-error A bolt that knows whose it is has to be told
+harbor.spawn(Bolt, { position: { x: 0, y: 0 } })
+// @ts-expect-error
+harbor.spawn(Boat)
+harbor.spawn(Boat, { owner: "anyone" })
+harbor.spawn(Ferry)
+harbor.rows(Bolt)[0]!.owner satisfies Player.Id | "anyone"
+harbor.rows(Boat)[0]!.owner satisfies Player.Id | "anyone"
+harbor.rows({ read: [Entity.Owner] })[0]!.owner satisfies Player.Id | "anyone"
+harbor.set(harbor.rows(Boat)[0]!.entity, Entity.Owner, "anyone")
+// @ts-expect-error A coin is nobody's
+harbor.rows(Coin)[0]!.owner
+// @ts-expect-error
+harbor.spawn(Coin, { position: { x: 0, y: 0 }, owner: "anyone" })
 
 // --- Names -------------------------------------------------------------------------------------------------------------
 
@@ -173,8 +215,8 @@ Scene.simulation({ name: "Circus", entities: [Clown, Ear] })
 // @ts-expect-error A system is held to the same
 Scene.simulation({ name: "Circus", entities: [Coin], systems: [System.make("Bell", { sends: [Rang], step: () => {} })] })
 
-const Score = System.make("Score", { queries: { all: { read: [Runner] } }, step: () => {} })
-// @ts-expect-error "Score looks for Runner, which no entity of this scene has"
+const Score = System.make("Score", { queries: { all: { read: [Entity.Owner] } }, step: () => {} })
+// @ts-expect-error "Score looks for Entity.Owner, which no entity of this scene has"
 Scene.simulation({ name: "Track", entities: [Coin], systems: [Score] })
 // @ts-expect-error Also of an entity that is defined on the spot
 Scene.simulation({ name: "Track", entities: [Entity.make("Dot", { has: [Position] })], systems: [Score] })
@@ -202,7 +244,7 @@ const Pad = Input.actions("Pad", { Go: Input.axis([Input.keys("KeyA", "KeyD")]),
 const Stage = Resource.make("Stage", Schema.Int, () => 1)
 const Everything = Behavior.make("Everything", {
   state: { left: Field.u8(3), rest: Field.timer(9), mode: Field.value(Schema.Literals(["up", "down"]), "up") },
-  read: [Mount, Wind, Relation.many("Crew"), Runner],
+  read: [Mount, Wind, Relation.many("Crew")],
   write: [Position, Stage],
   change: [Heading],
   input: Pad,
@@ -244,7 +286,7 @@ const Everything = Behavior.make("Everything", {
 })
 // The own rule of an entity finds all that the entity has, without a list.
 Entity.make("Whole", {
-  has: [Position, Heading, Mount, Relation.many("Crew"), Runner, Everything], can: [Velocity], state: { n: Field.u8(0) },
+  has: [Position, Heading, Mount, Relation.many("Crew"), Everything], can: [Velocity], state: { n: Field.u8(0) },
   step: ({ position, everything, state }) => { state.n = position.x > 0 ? everything.left : 0 }
 })
 // A function can define entities for a caller and still knows every part.

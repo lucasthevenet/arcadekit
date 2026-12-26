@@ -9,7 +9,7 @@ import type * as Component from "../Component.js"
 import type { Column } from "../Field.js"
 import type * as Relation from "../Relation.js"
 import { keyOf } from "./names.js"
-import { cell, type Cells, numeric, pointed, type Store, type Table } from "./storage.js"
+import { cell, type Cells, numeric, pointed, type Store, type Table, Values } from "./storage.js"
 
 /** The slot a rule is at. It is -1 while no callback runs, so nothing kept from one can read or write. */
 export interface Place {
@@ -103,7 +103,7 @@ export function part(
       return aimed(aim)
     }
     case "Value": {
-      let { values } = { values: new Map<number, unknown>() }
+      let values = new Values()
       define(target, name, {
         get() {
           if (place.index < 0) expired()
