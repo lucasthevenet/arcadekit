@@ -575,7 +575,7 @@ const defaults = configure()
  * import { Pixi } from "@arcadekit/pixi"
  *
  * class Buoy extends Node.Service<Buoy>()("Buoy", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     yield* Node2D.place({ x: 90, y: 100 })
  *     yield* Draw2D.Circle.add("Float", { x: 0, y: 0, radius: 12, fill: "tomato" })
  *   })

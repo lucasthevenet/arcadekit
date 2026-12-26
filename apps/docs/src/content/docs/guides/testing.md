@@ -18,12 +18,12 @@ class Finished extends Message.make("Finished", { runId: Schema.String, ticks: S
 
 class Race extends Node.Service<Race>()("Race", {
   props: Schema.Struct({ runId: Schema.String }),
-  make: Effect.fnUntraced(function*({ runId }: { readonly runId: string }) {
+  make: Effect.fn(function*({ runId }: { readonly runId: string }) {
     const distance = yield* Node.state(0), charges = yield* Node.state(2)
     const loading = yield* Node.timer("500 millis")
     const finished = Effect.map(distance.get, distance => distance === 100)
 
-    yield* Node.connect(Node.pressed(Pad.Boost), Effect.fnUntraced(function*() {
+    yield* Node.connect(Node.pressed(Pad.Boost), Effect.fn(function*() {
       if ((yield* finished) || (yield* charges.get) === 0) return
       if ((yield* loading.left) > 0) return yield* Node.announce(new CoolingDown())
       yield* distance.update(n => Math.min(99, n + 12))
@@ -91,7 +91,7 @@ import { Browser } from "arcadekit/browser"
 const Keys = Input.actions("Keys", { Pause: Input.button([Input.key("KeyP")]) })
 
 class Screen extends Node.Service<Screen>()("Screen", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const paused = yield* Node.state(false)
     yield* Node.connect(Node.pressed(Keys.Pause), () => paused.update(now => !now))
     const race = Session.local(RaceGame, { props: { runId: "today" } })

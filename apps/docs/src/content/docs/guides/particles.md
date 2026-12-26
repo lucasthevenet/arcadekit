@@ -11,7 +11,7 @@ import { Node, Node2D, Session } from "arcadekit"
 import { Draw2D } from "arcadekit/browser"
 
 class Kart extends Node.Service<Kart>()("Kart", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const place = yield* Node2D.place({ x: 0, y: 40 })
     const speed = yield* Node.state(3)
     const crashed = yield* Node.signal()
@@ -22,7 +22,7 @@ class Kart extends Node.Service<Kart>()("Kart", {
 }) {}
 
 class KartView extends Node.Service<KartView>()("KartView", {
-  make: Effect.fnUntraced(function*(kart: Node.Observed<typeof Kart>) {
+  make: Effect.fn(function*(kart: Node.Observed<typeof Kart>) {
     yield* Draw2D.Rect.add("Body", { x: -8, y: -4, width: 16, height: 8, fill: "tomato" })
     const smoke = yield* Draw2D.Particles.add("Smoke", {
       capacity: 300, rate: Effect.map(kart.speed, speed => speed / 4),
@@ -37,14 +37,14 @@ class KartView extends Node.Service<KartView>()("KartView", {
 }) {}
 
 class Track extends Node.Service<Track>()("Track", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const karts = yield* Node.group("Karts", Kart)
     yield* karts.spawn()
   })
 }) {}
 
 export class Page extends Node.Service<Page>()("Page", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const match = yield* Session.add("Match", Session.local(Node.simulation(Track)))
     yield* Node.follow(Kart, KartView, { in: match })
   })
@@ -68,7 +68,7 @@ import { Node3D } from "arcadekit"
 import { Draw3D } from "@arcadekit/three"
 
 export class Torch extends Node.Service<Torch>()("Torch", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Node3D.place({ x: 0, y: 2, z: 0 })
     yield* Draw3D.Particles.add("Flame", {
       capacity: 200, rate: 4, lifetime: [15, 35], speed: [0.01, 0.04], direction: { x: 0, y: 1, z: 0 }, spread: 0.7,

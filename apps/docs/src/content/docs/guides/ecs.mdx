@@ -43,7 +43,7 @@ const Course = World.define({
 })
 
 class Road extends Node.Service<Road>()("Road", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const couriers = yield* World.add("Couriers", Course, world => {
       world.spawn(Courier, {
         position: { x: 32, y: 18 }, velocity: { x: 1, y: 0 }
@@ -150,7 +150,7 @@ const Battle = World.define({
 const Arm = Input.actions("Arm", { Throw: Input.button([Input.key("Space")]) })
 
 class Yard extends Node.Service<Yard>()("Yard", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const battle = yield* World.add("Battle", Battle, world => {
       world.spawn(Wall, { at: { x: 12, y: 0 }, strength: { left: 2 } })
     })

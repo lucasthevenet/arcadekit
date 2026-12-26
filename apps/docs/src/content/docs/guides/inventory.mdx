@@ -31,9 +31,9 @@ class Crafted extends Message.make("Crafted", { pack: Pack.schema }) {}
 class Blocked extends Message.make("Blocked", { reason: Pack.failure }) {}
 
 class Workshop extends Node.Service<Workshop>()("Workshop", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const pack = yield* Node.state(Pack.initial({ Clay: 4, Mold: 1 }))
-    yield* Node.connect(Node.pressed(Kiln.Craft), Effect.fnUntraced(function*({ data: { recipe, batches } }) {
+    yield* Node.connect(Node.pressed(Kiln.Craft), Effect.fn(function*({ data: { recipe, batches } }) {
       const made = Pottery.craft(yield* pack.get, recipe, batches)
       if (Result.isFailure(made)) return yield* Node.announce(new Blocked({ reason: made.failure }))
       yield* pack.set(made.success)

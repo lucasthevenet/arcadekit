@@ -18,7 +18,7 @@
  * import { UI } from "arcadekit/ui"
  *
  * class Craft extends Node.Service<Craft>()("Craft", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const health = yield* Node.state(100)
  *     yield* Node.every("1 second", health.update(n => n - 1))
  *     return { health: health.get }
@@ -26,7 +26,7 @@
  * }) {}
  *
  * class Status extends Node.Service<Status>()("Status", {
- *   make: Effect.fnUntraced(function*(craft: Node.Observed<typeof Craft>) {
+ *   make: Effect.fn(function*(craft: Node.Observed<typeof Craft>) {
  *     yield* UI.column({ align: { x: "start", y: "end" }, margin: 16, gap: 4 })
  *     yield* UI.Label.add("Title", { text: Effect.map(craft.health, health => `Hull ${health}%`) })
  *     yield* UI.ProgressBar.add("Hull", { label: "Hull", value: Node.between(craft.health), max: 100, minWidth: 180 })
@@ -34,7 +34,7 @@
  * }) {}
  *
  * class Page extends Node.Service<Page>()("Page", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const match = yield* Session.add("Match", Session.local(Node.simulation(Craft)))
  *     yield* Node.follow(Craft, Status, { in: match })
  *   })
@@ -365,7 +365,7 @@ const skinOf = ({ normal, ...skins }: Skins, { disabled, held, hovered }: Now) =
  * import { UI } from "arcadekit/ui"
  *
  * export class Lamp extends Node.Service<Lamp>()("Lamp", {
- *   make: Effect.fnUntraced(function*({ on }: { readonly on: Node.Reading<boolean> }) {
+ *   make: Effect.fn(function*({ on }: { readonly on: Node.Reading<boolean> }) {
  *     yield* UI.control({
  *       role: "image", label: Effect.map(on, on => on ? "On" : "Off"), size: { width: 16, height: 16 }, align: { x: "start", y: "center" }
  *     })
@@ -374,7 +374,7 @@ const skinOf = ({ normal, ...skins }: Skins, { disabled, held, hovered }: Now) =
  * }) {}
  *
  * export class Swatch extends Node.Service<Swatch>()("Swatch", {
- *   make: Effect.fnUntraced(function*({ color }: { readonly color: string }) {
+ *   make: Effect.fn(function*({ color }: { readonly color: string }) {
  *     const { now, pressed } = yield* UI.control({ role: "button", label: `Paint it ${color}`, size: { width: 32, height: 32 } })
  *     yield* Draw2D.Circle.add("Drop", { x: 16, y: 16, radius: Effect.map(now, ({ hovered }) => hovered ? 15 : 12), fill: color })
  *     return { pressed }
@@ -627,7 +627,7 @@ export interface TextFieldProps extends Cell {
  * import { UI } from "arcadekit/ui"
  *
  * export class Name extends Node.Service<Name>()("Name", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const name = yield* Node.state("Ada")
  *     yield* UI.column({ align: { x: "center", y: "center" }, skin: "panel", label: "Your name" })
  *     const field = yield* UI.TextField.add("Name", { label: "Your name", value: name, maxLength: 20, autocomplete: "nickname" })
@@ -695,9 +695,9 @@ const htmlView = htmlViews(Tags.component as never)
  * import { UI } from "arcadekit/ui"
  *
  * export class News extends Node.Service<News>()("News", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const likes = yield* Node.state(0)
- *     yield* UI.Html.add("Article", { margin: 24, maxWidth: 480 }, Effect.fnUntraced(function*(h) {
+ *     yield* UI.Html.add("Article", { margin: 24, maxWidth: 480 }, Effect.fn(function*(h) {
  *       return h.article(
  *         h.h2("The canyon opens"),
  *         h.p("Read the ", h.a.attr("href", "https://example.com/notes").children("notes"), "."),
@@ -777,7 +777,7 @@ const part = <P>(arrange: Arrange<P>): Container<P> =>
  * import { UI } from "arcadekit/ui"
  *
  * export class Scores extends Node.Service<Scores>()("Scores", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     yield* UI.column({ align: { x: "end", y: "start" }, margin: 16, skin: "panel", label: "Scores" })
  *     yield* UI.Label.add("Title", { text: "Scores", heading: 2 })
  *     yield* UI.Row.add("First", { gap: 24 }, Effect.gen(function*() {
@@ -849,7 +849,7 @@ const wide = 4
  * import { UI } from "arcadekit/ui"
  *
  * export class Credits extends Node.Service<Credits>()("Credits", {
- *   make: Effect.fnUntraced(function*({ names }: { readonly names: readonly string[] }) {
+ *   make: Effect.fn(function*({ names }: { readonly names: readonly string[] }) {
  *     yield* UI.scroll({ label: "Credits", skin: "panel", maxHeight: 240, align: { x: "center", y: "center" } })
  *     yield* UI.Column.add("Names", {}, Effect.forEach(names, (text, i) => UI.Label.add(`Name ${i}`, { text }), { discard: true }))
  *   })
@@ -912,7 +912,7 @@ export interface ButtonProps extends Cell {
  * import { UI } from "arcadekit/ui"
  *
  * export class PauseMenu extends Node.Service<PauseMenu>()("PauseMenu", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     // Nothing else hears the player now, and the focus stays in here until this node ends.
  *     yield* Node.capture("all")
  *     yield* Draw2D.layer

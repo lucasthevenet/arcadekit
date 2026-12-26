@@ -16,7 +16,7 @@ import { graphics } from "./art.ts"
 
 // The world around a race, without a menu, a HUD or a graphics card.
 class Page extends Node.Service<Page>()("Page", {
-  make: Effect.fnUntraced(function* () {
+  make: Effect.gen(function* () {
     yield* World.add("World", { race: yield* Session.add("Race", Session.local(RaceGame)) })
   })
 }) {}

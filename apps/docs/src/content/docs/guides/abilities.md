@@ -52,7 +52,7 @@ const Controls = Input.actions("Controls", {
 })
 
 class Pilot extends Node.Service<Pilot>()("Pilot", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
     const flight = yield* Node.state(Flight.initial(), { schema: Flight.schema })
     const pulsed = yield* Node.signal<typeof Flight.pulse.Type>()
     yield* Node.connect(Node.pressed(Controls.Cast, player), ({ request }) =>

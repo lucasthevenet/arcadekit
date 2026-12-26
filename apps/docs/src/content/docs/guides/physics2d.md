@@ -20,7 +20,7 @@ import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 
 class Floor extends Node.Service<Floor>()("Floor", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Body2D.make(Body.fixed({ shape: Shape.box(12, 0.5) }), { x: 0, y: -0.25 })
   })
 }) {}
@@ -28,7 +28,7 @@ class Floor extends Node.Service<Floor>()("Floor", {
 const rubber = Body.dynamic({ shape: Shape.circle(0.25), restitution: 0.5, ccd: true })
 
 class Ball extends Node.Service<Ball>()("Ball", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const body = yield* Body2D.make(rubber, { x: 0, y: 5 })
     const bounces = yield* Node.state(0)
     yield* Node.connect(body.entered, () => bounces.update(n => n + 1))
@@ -37,7 +37,7 @@ class Ball extends Node.Service<Ball>()("Ball", {
 }) {}
 
 class Drop extends Node.Service<Drop>()("Drop", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Body2D.setup({ gravity: { x: 0, y: -9.81 }, substeps: 2 })
     yield* Floor.add("Floor")
     return yield* Ball.add("Ball")
@@ -81,16 +81,16 @@ The solver runs once per tick, after every `Node.process`. So a push counts in t
 import { Option } from "effect"
 
 class Health extends Node.Service<Health>()("Health", {
-  make: Effect.fnUntraced(function*({ max }: { readonly max: number }) {
+  make: Effect.fn(function*({ max }: { readonly max: number }) {
     const points = yield* Node.state(max)
     return { points: points.get, damage: (n: number) => points.update(now => now - n) }
   })
 }) {}
 
 class Mine extends Node.Service<Mine>()("Mine", {
-  make: Effect.fnUntraced(function*({ x }: { readonly x: number }) {
+  make: Effect.fn(function*({ x }: { readonly x: number }) {
     const body = yield* Body2D.make(Body.fixed({ shape: Shape.box(1, 0.2) }), { x, y: 0.1 })
-    yield* Node.connect(body.entered, Effect.fnUntraced(function*(other) {
+    yield* Node.connect(body.entered, Effect.fn(function*(other) {
       const health = yield* Node.part(other, Health)
       if (Option.isNone(health)) return
       yield* health.value.damage(2)
@@ -112,11 +112,11 @@ class Reach extends Node.Service<Reach>()("Reach", {
 }) {}
 
 class Guard extends Node.Service<Guard>()("Guard", {
-  make: Effect.fnUntraced(function*({ x }: { readonly x: number }) {
+  make: Effect.fn(function*({ x }: { readonly x: number }) {
     yield* Body2D.make(Body.kinematic({ shape: Shape.box(1, 2) }), { x, y: 1 })
     const reach = yield* Reach.add("Reach")
     const seen = yield* Node.state(false)
-    yield* Node.connect(reach.entered, Effect.fnUntraced(function*(other) {
+    yield* Node.connect(reach.entered, Effect.fn(function*(other) {
       if (other.node !== (yield* Node.self).node) yield* seen.set(true)
     }))
     return { seen: seen.get }
@@ -159,7 +159,7 @@ const physics = Physics2D.define({ gravity: { x: 0, y: -9.81 }, substeps: 2 })
 const Marbles = World.define(physics)
 
 class Board extends Node.Service<Board>()("Board", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const marbles = yield* World.add("Marbles", Marbles, world => {
       world.spawn(Body.prefab, Body.at(Body.fixed({ shape: Shape.box(12, 0.5) }), { x: 0, y: -0.25 }))
       for (let i = 0; i < 200; i++) {

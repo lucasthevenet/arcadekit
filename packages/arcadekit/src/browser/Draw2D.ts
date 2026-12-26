@@ -12,7 +12,7 @@
  * import { Browser, Canvas, Draw2D } from "arcadekit/browser"
  *
  * class Buoy extends Node.Service<Buoy>()("Buoy", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const size = yield* Node.state(4)
  *     yield* Node2D.place({ x: 90, y: 100 })
  *     yield* Node.process(size.update(n => n + 0.01))
@@ -21,13 +21,13 @@
  * }) {}
  *
  * class BuoyView extends Node.Service<BuoyView>()("BuoyView", {
- *   make: Effect.fnUntraced(function*(buoy: Node.Observed<typeof Buoy>) {
+ *   make: Effect.fn(function*(buoy: Node.Observed<typeof Buoy>) {
  *     yield* Draw2D.Circle.add("Body", { x: 0, y: 0, radius: buoy.size, fill: "tomato" })
  *   })
  * }) {}
  *
  * class Page extends Node.Service<Page>()("Page", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const match = yield* Session.add("Match", Session.local(Node.simulation(Buoy)))
  *     yield* Node.follow(Buoy, BuoyView, { in: match })
  *   })
@@ -164,7 +164,7 @@ export interface ParticlesProps extends Omit<Emitter.Config, "rate"> {
  * import { Draw2D } from "arcadekit/browser"
  *
  * class Kart extends Node.Service<Kart>()("Kart", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const place = yield* Node2D.place({ x: 0, y: 40 }), crashed = yield* Node.signal()
  *     yield* Node.process(place.update(at => ({ ...at, x: at.x + 3 })))
  *     yield* Node.after("1 second", Effect.andThen(crashed.emit(), Node.free))
@@ -173,7 +173,7 @@ export interface ParticlesProps extends Omit<Emitter.Config, "rate"> {
  * }) {}
  *
  * export class KartView extends Node.Service<KartView>()("KartView", {
- *   make: Effect.fnUntraced(function*(kart: Node.Observed<typeof Kart>) {
+ *   make: Effect.fn(function*(kart: Node.Observed<typeof Kart>) {
  *     yield* Draw2D.Rect.add("Body", { x: -8, y: -4, width: 16, height: 8, fill: "tomato" })
  *     const smoke = yield* Draw2D.Particles.add("Smoke", {
  *       capacity: 300, rate: 1, lifetime: [20, 40], speed: [0.2, 1], size: [4, 12], colors: [0x888888]
@@ -227,7 +227,7 @@ export const layer = nodes.layer
  * import { Draw2D } from "arcadekit/browser"
  *
  * export class Hint extends Node.Service<Hint>()("Hint", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const left = yield* Node.state(1)
  *     yield* Node.process(left.update(n => Math.max(0, n - 0.02)))
  *     yield* Draw2D.item({ opacity: left.get })

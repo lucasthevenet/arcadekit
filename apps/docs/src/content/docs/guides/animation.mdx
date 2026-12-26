@@ -36,7 +36,7 @@ const Wings = Input.actions("Wings", { Flap: Input.button([Input.key("Space")]) 
 const you = Player.Id.make("0")
 
 class Flyer extends Node.Service<Flyer>()("Flyer", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const pose = yield* Node.state(Bird.initial())
     const peaked = yield* Node.signal()
     yield* Node.connect(Node.pressed(Wings.Flap, you), () => pose.update(now => Bird.send(now, "Jump")))
@@ -50,9 +50,9 @@ class Flyer extends Node.Service<Flyer>()("Flyer", {
 }) {}
 
 class FlyerView extends Node.Service<FlyerView>()("FlyerView", {
-  make: Effect.fnUntraced(function*(flyer: Node.Observed<typeof Flyer>) {
+  make: Effect.fn(function*(flyer: Node.Observed<typeof Flyer>) {
     const atlas = yield* Node.load(Asset.texture("/bird.png"))
-    yield* Canvas.paint(Effect.fnUntraced(function*(h) {
+    yield* Canvas.paint(Effect.fn(function*(h) {
       const image = yield* atlas
       return image ? Bird.sample(yield* flyer.pose, h.alpha).map((p, i) =>
         h.group("pose" + i, { opacity: p.weight },

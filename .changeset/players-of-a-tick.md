@@ -7,7 +7,7 @@ A tick now takes one record: who is in the match, a frame for each of them, and 
 **Players keep their slot.** `Player.all` lists everybody with their `id`, their `slot` and `here`. A slot is the lowest place that was free when the player joined, and it stays when somebody else leaves. Before, a game had to use the place in `Node.players`. When the first of two players left and a third joined, two cars ended in the same lane.
 
 ```ts
-yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
+yield* Node.connect(Node.joined, Effect.fn(function*(player) {
   const { slot } = (yield* Player.all).find(({ id }) => id === player)!
   yield* cars.spawn({ player, lane: lanes[slot] })
 }))

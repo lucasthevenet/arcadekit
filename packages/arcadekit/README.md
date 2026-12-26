@@ -27,7 +27,7 @@ const Pad = Input.actions("Pad", {
 class Finished extends Message.make("Finished") {}
 
 class Skater extends Node.Service<Skater>()("Skater", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
     const x = yield* Node.state(160)
     const finished = yield* Node.signal()
     yield* Node.process(Effect.gen(function*() {
@@ -41,7 +41,7 @@ class Skater extends Node.Service<Skater>()("Skater", {
 }) {}
 
 class Rink extends Node.Service<Rink>()("Rink", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     // One skater for each player, and the rink decides what a finish means.
     const skaters = yield* Node.group("Skaters", Skater, skater =>
       Node.connect(skater.finished, () => Node.announce(new Finished())))
@@ -138,7 +138,7 @@ class SkaterView extends Node.Service<SkaterView>()("SkaterView", {
 }) {}
 
 class App extends Node.Service<App>()("App", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const match = yield* Session.add("Match", Session.local(RinkGame, { seed: 7 }))
     yield* Node.follow(Skater, SkaterView, { in: match })
     const done = yield* Node.state(false)
@@ -147,7 +147,7 @@ class App extends Node.Service<App>()("App", {
   })
 }) {}
 const picture = Browser.surface(App, { size: [320, 180], label: "The rink" })
-const AppView = Browser.node(App, Effect.fnUntraced(function*(h, { done }) {
+const AppView = Browser.node(App, Effect.fn(function*(h, { done }) {
   return h.main(h.h1((yield* done) ? "Finished" : "Rink"), h.viewport(picture))
 }))
 
@@ -183,7 +183,7 @@ Screens, menus and dialogs are nodes. Opening one spawns it, and freeing it ends
 const Menu = Input.actions("Menu", { Again: Input.button([Input.key("Enter")]) })
 
 class Round extends Node.Service<Round>()("Round", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const over = yield* Node.state(false)
     const match = yield* Session.add("Match", Session.local(RinkGame), { frozen: over.get })
     yield* Node.connect(match.heard(Finished), () => over.set(true))
@@ -192,7 +192,7 @@ class Round extends Node.Service<Round>()("Round", {
 }) {}
 
 class Cup extends Node.Service<Cup>()("Cup", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const rounds = yield* Node.group("Rounds", Round)
     yield* rounds.spawn()
     yield* Node.connect(Node.pressed(Menu.Again), () => Effect.andThen(rounds.free(), rounds.spawn()))

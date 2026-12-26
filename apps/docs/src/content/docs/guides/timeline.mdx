@@ -46,10 +46,10 @@ import { Effect } from "effect"
 import { Node } from "arcadekit"
 
 class Banner extends Node.Service<Banner>()("Banner", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const cursor = yield* Node.state(Entrance.initial())
     const ready = yield* Node.signal()
-    const show = Effect.fnUntraced(function*({ state, cues }: ReturnType<typeof Entrance.skip>) {
+    const show = Effect.fn("Banner.show")(function*({ state, cues }: ReturnType<typeof Entrance.skip>) {
       yield* cursor.set(state)
       if (cues.includes("Ready")) yield* ready.emit()
     })

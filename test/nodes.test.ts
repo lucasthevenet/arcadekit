@@ -366,6 +366,32 @@ const failing = (handler: Effect.Effect<unknown>) => Effect.runPromise(Effect.ge
   return "nothing"
 }))
 
+it("makes a node without props from an Effect, anew each time", () => Effect.runPromise(Effect.gen(function*() {
+  class Lamp extends Node.Service<Lamp>()("Lamp", {
+    make: Effect.gen(function*() {
+      const lit = yield* Node.state(0)
+      yield* Node.process(lit.update(n => n + 1))
+      return { lit: lit.get, reset: lit.set(0) }
+    })
+  }) {}
+  class Street extends Node.Service<Street>()("Street", {
+    make: Effect.gen(function*() {
+      const near = yield* Lamp.add("Near"), far = yield* Lamp.add("Far")
+      yield* Node.after("0.05 seconds", near.reset)
+      return { lamps: Effect.all([near.lit, far.lit]) }
+    })
+  }) {}
+  const Game = Node.simulation(Street)
+  const story = yield* Story.simulate(Game)
+  story.tick(4)
+  expect(story.read(street => street.lamps)).toEqual([2, 4])
+  const other = yield* Story.simulate(Game)
+  other.tick()
+  expect(other.read(street => street.lamps)).toEqual([1, 1])
+  other.restore(story.checkpoint())
+  expect(other.read(street => street.lamps)).toEqual([2, 4])
+})))
+
 it("names the node that fails", async () => {
   expect(await failing(Effect.die(new Error("no fuel")))).toBe("Game/Child: no fuel")
   expect(await failing(Effect.sleep("1 second"))).toMatch(/^Game\/Child: A node cannot wait/)
@@ -400,6 +426,28 @@ it("finishes a long tick in one piece", () => Effect.runPromise(Effect.gen(funct
   story.tick()
   expect(story.read(count => count)).toBe(20_001)
 })))
+
+it("says which functions a node had called when it fails", async () => {
+  const broken = new Error("no armor")
+  const damage = Effect.fn("Armor.damage")(function*() {
+    yield* Effect.die(broken)
+  })
+  const hit = Effect.fn("Tank.hit")(function*() {
+    yield* damage()
+  })
+  const story = await Effect.runPromise(Story.simulate(Node.simulation(only("Tank", () => Node.process(hit())))))
+  const Hangar = Node.simulation(only("Hangar", hit))
+  for (const [node, fail] of [
+    ["Tank", async () => story.tick()], ["Hangar", () => Effect.runPromise(Story.simulate(Hangar))]
+  ] as const) {
+    const failed = await fail().then(() => undefined, (error: unknown) => error) as Session.NodeFailed
+    const calls = failed.stack!.split("\n").filter(line => !line.includes("(definition)"))
+    expect(calls[0]).toBe(`NodeFailed: ${node}: no armor`)
+    expect(calls[1]).toMatch(/at Armor\.damage \(.*nodes\.test\.ts:\d+:\d+\)$/)
+    expect(calls[2]).toMatch(/at Tank\.hit \(/)
+    expect(failed.cause).toBe(broken)
+  }
+})
 
 it("refuses what a node could not repeat, and what a view must not do", () => Effect.runPromise(Effect.gen(function*() {
   const Nosy = only("Nosy", () => Effect.asVoid(Node.players as Effect.Effect<unknown, never, never>))

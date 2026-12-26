@@ -62,7 +62,9 @@ const rules: readonly Sabotage[] = [
     edits: [["      tree.running = before\n      tree.depth--\n      return value",
       "      tree.running = before\n      return value"]] },
   { rule: "whoever is above a node that fails is blamed for it", breaks: "names the node that fails", file: tree,
-    edits: [["error instanceof NodeFailed ? error : new NodeFailed(", "new NodeFailed("]] },
+    edits: [["error instanceof NodeFailed ? error : traced(", "traced("]] },
+  { rule: "a node that fails does not say what it had called", breaks: "says which functions a node had called", file: tree,
+    edits: [["Option.isSome(Context.getOption(calls, Cause.StackTrace))", "Option.isNone(Context.getOption(calls, Cause.StackTrace))"]] },
   { rule: "a game has the clock of its machine", breaks: "has the time of the match", file: tree,
     edits: [["const millis = () => Math.round(this.tick * this.dt * 1000)", "const millis = () => Date.now()"]] },
 

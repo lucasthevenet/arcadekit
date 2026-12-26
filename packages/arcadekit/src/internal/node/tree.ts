@@ -14,6 +14,7 @@ import * as Clock from "effect/Clock"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import * as Option from "effect/Option"
 import * as Random from "effect/Random"
 import * as Scheduler from "effect/Scheduler"
 import * as Schema from "effect/Schema"
@@ -355,7 +356,16 @@ function onlyData(kind: Kind, props: unknown) {
 /** Name the node something went wrong in. The innermost one wins. */
 function blame(node: Live, cause: Cause.Cause<never>) {
   const error = Cause.squash(cause)
-  return Effect.die(error instanceof NodeFailed ? error : new NodeFailed({ node: pathOf(node), cause: error }))
+  return Effect.die(error instanceof NodeFailed ? error : traced(new NodeFailed({ node: pathOf(node), cause: error }), cause))
+}
+
+/** `Effect.fn` writes in the cause which function called which. Only the error goes on from here, so its stack says it. */
+function traced(failed: NodeFailed, cause: Cause.Cause<never>) {
+  const calls = Cause.annotations(cause), { name, message } = failed
+  if (Option.isSome(Context.getOption(calls, Cause.StackTrace))) {
+    failed.stack = Cause.prettyErrors(Cause.annotate(Cause.die({ name, message }), calls))[0]!.stack!
+  }
+  return failed
 }
 
 /** What a handler of this node can ask for: the services of the program, and every node from this one up. */

@@ -35,7 +35,7 @@ class BeaconView extends Node.Service<BeaconView>()("BeaconView", {
 }) {}
 
 export class RunView extends Node.Service<RunView>()("RunView", {
-  make: Effect.fnUntraced(function*(run: Node.Observed<typeof Run>) {
+  make: Effect.fn(function*(run: Node.Observed<typeof Run>) {
     yield* Node.follow(Beacon, BeaconView)
     yield* Node.follow(Boat, BoatView)
     const hint = Effect.gen(function*() {
@@ -55,7 +55,7 @@ import { Canvas } from "arcadekit/browser"
 import type { Traffic } from "./traffic.ts"
 
 export class TrafficView extends Node.Service<TrafficView>()("TrafficView", {
-  make: ({ ferries }: Node.Observed<typeof Traffic>) => Canvas.paint(Effect.fnUntraced(function*(h) {
+  make: ({ ferries }: Node.Observed<typeof Traffic>) => Canvas.paint(Effect.fn(function*(h) {
     return (yield* ferries).map(({ position }, i) =>
       h.rect(`ferry-${i}`, { x: position.x, y: 4 + i * 4, width: 8, height: 2, fill: "#c1d6e8" }))
   }))
@@ -85,7 +85,7 @@ const PauseView = Browser.node(PauseMenu, h =>
 
 const VoyageView = Browser.node(Voyage, h => h.section(h.viewport(sea), ...h.nodes(PauseView)))
 
-const HarborView = Browser.node(Harbor, Effect.fnUntraced(function*(h, { course }) {
+const HarborView = Browser.node(Harbor, Effect.fn(function*(h, { course }) {
   return h.section(
     h.viewport(bay),
     h.button.on("click", Menu.Switch).children(`Course: ${yield* course}`),
@@ -140,7 +140,7 @@ import { UI } from "arcadekit/ui"
 
 /** Lies at the lower left of the surface, over the sea. */
 export class RunStatus extends Node.Service<RunStatus>()("RunStatus", {
-  make: Effect.fnUntraced(function*({ lit, beacons }: { readonly lit: Node.Reading<number>; readonly beacons: number }) {
+  make: Effect.fn(function*({ lit, beacons }: { readonly lit: Node.Reading<number>; readonly beacons: number }) {
     yield* UI.column({ align: { x: "start", y: "end" }, margin: 8, gap: 2 })
     yield* UI.Label.add("Text", { text: Effect.map(lit, lit => `${lit} of ${beacons} lit`), style: { font: "10px sans-serif" } })
     yield* UI.ProgressBar.add("Bar", { label: "Beacons lit", value: lit, max: beacons, minWidth: 80, maxHeight: 6 })

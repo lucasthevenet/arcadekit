@@ -20,10 +20,10 @@ import { Transport } from "arcadekit/transport"
 const Cards = Input.actions("Cards", { Play: Input.choice({ card: Schema.String }) })
 
 class Hand extends Node.Service<Hand>()("Hand", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
     const deck = yield* Random.shuffle(["Fox", "Hare", "Owl"])
     const cards = yield* Node.state(deck.slice(0, 2)), played = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Cards.Play, player), Effect.fnUntraced(function*({ card }) {
+    yield* Node.connect(Node.pressed(Cards.Play, player), Effect.fn(function*({ card }) {
       if (!(yield* cards.get).includes(card)) return
       yield* cards.update(all => all.filter(it => it !== card))
       yield* played.update(n => n + 1)
@@ -32,7 +32,7 @@ class Hand extends Node.Service<Hand>()("Hand", {
   })
 }) {}
 class Duel extends Node.Service<Duel>()("Duel", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const hands = yield* Node.group("Hands", Hand)
     yield* Node.connect(Node.joined, player => hands.spawn({ player }))
     yield* Node.connect(Node.left, player => hands.free(hand => hand.player === player))
@@ -47,12 +47,12 @@ const DuelView = Replica.define({
 })
 
 const dealt = DuelView.project(DuelGame, {
-  shared: ({ read }) => read(Effect.fnUntraced(function*({ hands }) {
+  shared: ({ read }) => read(Effect.fn(function*({ hands }) {
     let played = 0
     for (const hand of yield* hands) played += yield* hand.played
     return played
   })),
-  owner: ({ read }, { member }) => read(Effect.fnUntraced(function*({ hands }) {
+  owner: ({ read }, { member }) => read(Effect.fn(function*({ hands }) {
     const mine = (yield* hands).find(hand => hand.player === member)
     return mine ? yield* mine.cards : []
   }))
@@ -89,12 +89,12 @@ const table = Effect.gen(function*() {
 
 ```ts
 class Lounge extends Node.Service<Lounge>()("Lounge", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const table = yield* Session.add("Table", Session.replica(DuelView, { room: "table-1" }))
     return { felt: table.model, link: table.link }
   })
 }) {}
-const LoungeView = Browser.node(Lounge, Effect.fnUntraced(function*(h, { felt }) {
+const LoungeView = Browser.node(Lounge, Effect.fn(function*(h, { felt }) {
   const seen = yield* felt
   if (Option.isNone(seen)) return h.p("Finding a table")
   const { owner = [], shared } = seen.value
@@ -119,14 +119,14 @@ Give the definition an `entity` codec and the projection an `entities` source to
 
 ```ts
 class Boat extends Node.Service<Boat>()("Boat", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
     const x = yield* Node.state(0)
     yield* Node.process(x.update(x => x + 1))
     return { spot: Effect.map(x.get, x => ({ player, x, y: 0 })) }
   })
 }) {}
 class Bay extends Node.Service<Bay>()("Bay", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const boats = yield* Node.group("Boats", Boat)
     yield* Node.connect(Node.joined, player => boats.spawn({ player }))
     return { spots: Effect.flatMap(boats.all, Effect.forEach(boat => boat.spot)) }

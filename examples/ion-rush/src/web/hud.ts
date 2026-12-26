@@ -17,7 +17,7 @@ export const outline = Array.from({ length: 160 }, (_, i) => position((i * lengt
 
 export const hud = Browser.node(
   Race,
-  Effect.fnUntraced(function* (h, race) {
+  Effect.fn(function* (h, race) {
     const m = yield* race.pilot
     const ticks = yield* race.clock
     const rivals = yield* race.rivals

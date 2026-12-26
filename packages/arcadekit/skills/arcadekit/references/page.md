@@ -57,7 +57,7 @@ import { Results } from "./results.ts"
 import { Voyage } from "./voyage.ts"
 
 export const CampaignPage = Node.implement(Campaign, {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const harbor = yield* Node.group("Harbor", Harbor)
     // This node outlives the voyage, so the record is still written after the screen has changed.
     const voyage = yield* Node.group("Voyage", Voyage, ({ run }) =>
@@ -88,12 +88,12 @@ import { Traffic, TrafficGame } from "./traffic.ts"
 import { TrafficView } from "./traffic-view.ts"
 
 export class Harbor extends Node.Service<Harbor>()("Harbor", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const course = yield* Node.state<CourseId>("cove")
     const traffic = yield* Session.add("Traffic", Session.local(TrafficGame))
     yield* Node.follow(Traffic, TrafficView, { in: traffic })
     yield* Node.connect(Node.pressed(Menu.Switch), () => course.update(now => now === "cove" ? "strait" : "cove"))
-    yield* Node.connect(Node.pressed(Menu.Confirm), Effect.fnUntraced(function*() {
+    yield* Node.connect(Node.pressed(Menu.Confirm), Effect.fn(function*() {
       yield* (yield* Campaign).sail(yield* course.get)
     }))
     return { course: course.get }
@@ -117,14 +117,14 @@ import { Campaign } from "./campaign.ts"
 import { PauseMenu } from "./pause-menu.ts"
 
 export class Voyage extends Node.Service<Voyage>()("Voyage", {
-  make: Effect.fnUntraced(function*({ course }: { readonly course: CourseId }) {
+  make: Effect.fn(function*({ course }: { readonly course: CourseId }) {
     const pause = yield* Node.group("Pause", PauseMenu)
     const run = yield* Session.add("Run", Session.local(RunGame, { props: { course } }), {
       frozen: Effect.map(pause.all, menus => menus.length > 0)
     })
     yield* Node.follow(Run, RunView, { in: run })
     yield* Node.connect(Node.pressed(Menu.Pause), () => pause.spawn())
-    yield* Node.connect(run.heard(RunEnded), Effect.fnUntraced(function*(outcome) {
+    yield* Node.connect(run.heard(RunEnded), Effect.fn(function*(outcome) {
       const campaign = yield* Campaign
       yield* campaign.toResults(outcome)
     }))
@@ -157,7 +157,7 @@ import { Node } from "arcadekit"
 import { Menu } from "../run/controls.ts"
 
 export class PauseMenu extends Node.Service<PauseMenu>()("PauseMenu", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Node.capture("all")
     yield* Node.connect(Node.pressed(Menu.Confirm), () => Node.free)
     yield* Node.connect(Node.pressed(Menu.Pause), () => Node.free)

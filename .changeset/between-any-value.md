@@ -8,7 +8,7 @@ A node that draws can blend any value between two ticks, not only one number. `N
 import { Quat, Vec3 } from "arcadekit/math"
 
 class DroneView extends Node.Service<DroneView>()("DroneView", {
-  make: Effect.fnUntraced(function*(drone: Node.Observed<typeof Drone>) {
+  make: Effect.fn(function*(drone: Node.Observed<typeof Drone>) {
     // A rotation turns the short way round.
     const rotation = Node.between(drone.facing, Quat.slerp), at = Node.between(drone.at, Vec3.lerp)
     yield* Node3D.bind(Effect.map(Effect.all({ at, rotation }), ({ at, rotation }) => ({ ...at, rotation })))

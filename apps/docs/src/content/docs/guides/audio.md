@@ -16,9 +16,9 @@ class Boosted extends Message.make("Boosted") {}
 class Finished extends Message.make("Finished") {}
 
 class Race extends Node.Service<Race>()("Race", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const charges = yield* Node.state(3)
-    yield* Node.connect(Node.pressed(Pad.Boost), Effect.fnUntraced(function*() {
+    yield* Node.connect(Node.pressed(Pad.Boost), Effect.fn(function*() {
       if ((yield* charges.get) === 0) return
       yield* charges.update(n => n - 1)
       yield* Node.announce(new Boosted())
@@ -32,7 +32,7 @@ const boost = Asset.sound("/boost.ogg")
 const finish = Asset.sound("/finish.ogg")
 
 class Practice extends Node.Service<Practice>()("Practice", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const race = yield* Session.add("Race", Session.local(RaceGame))
     yield* Node.connect(race.heard(Boosted), () =>
       Node.fork(Audio.cue(boost, { bus: "effects" })))

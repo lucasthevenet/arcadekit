@@ -40,15 +40,15 @@ const Cards = Input.actions("Cards", {
 })
 
 class Table extends Node.Service<Table>()("Table", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const draft = yield* Node.state(Draft.initial(), { schema: Draft.schema })
     const picks = yield* Node.state<readonly string[]>([])
-    const settle = Effect.fnUntraced(function*({ state, resolved }: ReturnType<typeof Draft.step>) {
+    const settle = Effect.fn("Table.settle")(function*({ state, resolved }: ReturnType<typeof Draft.step>) {
       yield* draft.set(state)
       if (resolved?.phase !== "Pick") return
       yield* picks.update(all => [...all, ...resolved.answers.map(a => `${a.player}: ${a.decision}`)])
     })
-    yield* Node.connect(Node.pressed(Cards.Decide), Effect.fnUntraced(function*({ player, data }) {
+    yield* Node.connect(Node.pressed(Cards.Decide), Effect.fn(function*({ player, data }) {
       const name = names[(yield* Player.all).find(({ id }) => id === player)!.slot]
       if (name === undefined) return
       const change = Draft.submit(yield* draft.get, { ...data, player: name })

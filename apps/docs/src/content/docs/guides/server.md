@@ -72,7 +72,7 @@ import { Message, Node, Policy } from "arcadekit"
 
 class Finished extends Message.make("Finished", { ticks: Schema.Int }) {}
 class Sprint extends Node.Service<Sprint>()("Sprint", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const ticks = yield* Node.state(0)
     yield* Node.process(Effect.gen(function*() {
       yield* ticks.update(n => n + 1)

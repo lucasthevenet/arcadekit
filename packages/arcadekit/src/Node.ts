@@ -19,10 +19,10 @@
  * import { Node, Session } from "arcadekit"
  *
  * class Health extends Node.Service<Health>()("Health", {
- *   make: Effect.fnUntraced(function*({ max }: { readonly max: number }) {
+ *   make: Effect.fn(function*({ max }: { readonly max: number }) {
  *     const points = yield* Node.state(max)
  *     const died = yield* Node.signal()
- *     const damage = Effect.fnUntraced(function*(amount: number) {
+ *     const damage = Effect.fn("Health.damage")(function*(amount: number) {
  *       const before = yield* points.get, after = Math.max(0, before - amount)
  *       yield* points.set(after)
  *       if (before > 0 && after === 0) yield* died.emit()
@@ -32,7 +32,7 @@
  * }) {}
  *
  * class Barrel extends Node.Service<Barrel>()("Barrel", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const health = yield* Health.add("Health", { max: 3 })
  *     yield* Node.every("1 second", health.damage(1))
  *     return { health: health.points }
@@ -164,8 +164,8 @@ export interface Contract<in out Self, in out Shape, out Id extends string = str
 }
 
 export interface Options<Shape, Props, R> {
-  /** Runs once, when a node joins the tree. */
-  readonly make: (props: Props) => Effect.Effect<Shape, never, R>
+  /** Runs once, when a node joins the tree. A node without props can give the Effect itself. */
+  readonly make: Effect.Effect<Shape, never, R> | ((props: Props) => Effect.Effect<Shape, never, R>)
   /**
    * The schema of the props. A node that joins a group is saved with its props, so it needs one when they hold something
    * JSON does not, such as an `Option` or a class.
@@ -189,7 +189,7 @@ export interface Options<Shape, Props, R> {
  * }) {}
  *
  * export const MatchScene = Node.implement(Match, {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const points = yield* Node.state(0)
  *     yield* Coin.add("Coin")
  *     return { score: more => points.update(n => n + more) }
@@ -215,8 +215,9 @@ export const Contract = <Self, Shape>() => <const Id extends string>(id: Id): Co
 export function implement<Self, Shape, Id extends string, Made extends Shape, R, Props = {}>(
   contract: Contract<Self, Shape, Id>, options: Options<Made, Props, R>
 ): Class<Self, Shape, Props, R, Id, Made> {
+  const { make } = options
   const type = Object.assign(Context.Service<Self, Shape>()(contract.key) as object, {
-    make: options.make, ...(options.props && { props: options.props }),
+    make: Effect.isEffect(make) ? () => make : make, ...(options.props && { props: options.props }),
     add: (name: string, props?: Props) => adopt(kindOf(type), name, props ?? {})
   }) as unknown as Class<Self, Shape, Props, R, Id, Made>
   return type
@@ -424,7 +425,7 @@ export const all = <Self, Shape>(type: Context.Service<Self, Shape>): Effect.Eff
  * import { Draw2D } from "arcadekit/browser"
  *
  * export class Tank extends Node.Service<Tank>()("Tank", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const heat = yield* Node.state(1)
  *     yield* Draw2D.Rect.add("Hull", { x: -12, y: -8, width: 24, height: 16, fill: "olive" })
  *     yield* Node.box("Turret", Node2D.place({ x: 4, y: 0, angle: 0.3 }), Effect.gen(function*() {
@@ -522,7 +523,7 @@ type ListensTo<G> = { readonly [K in keyof G]: G[K] extends Action<infer Id> ? L
  * const Drive = Input.actions("Drive", { Steer: Input.axis([Input.keys("KeyA", "KeyD")]) })
  *
  * class Car extends Node.Service<Car>()("Car", {
- *   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+ *   make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
  *     const heading = yield* Node.state(0)
  *     yield* Node.process(Effect.gen(function*() {
  *       const { Steer } = yield* Node.input(Drive, player)
@@ -532,7 +533,7 @@ type ListensTo<G> = { readonly [K in keyof G]: G[K] extends Action<infer Id> ? L
  * }) {}
  *
  * class Track extends Node.Service<Track>()("Track", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const cars = yield* Node.group("Cars", Car)
  *     yield* Node.connect(Node.joined, player => cars.spawn({ player }))
  *     yield* Node.connect(Node.left, player => cars.free(car => car.player === player))
@@ -589,7 +590,7 @@ export const pressed: {
  * const Drive = Input.actions("Drive", { Gas: Input.button([Input.key("KeyW")]) })
  *
  * export class Countdown extends Node.Service<Countdown>()("Countdown", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     yield* Node.capture([Drive])
  *     yield* Node.after("3 seconds", Node.free)
  *   })
@@ -647,7 +648,7 @@ export const announce = <T extends string>(
  * import { Node } from "arcadekit"
  *
  * export class News extends Node.Service<News>()("News", {
- *   make: Effect.fnUntraced(function*({ load }: { readonly load: Effect.Effect<string> }) {
+ *   make: Effect.fn(function*({ load }: { readonly load: Effect.Effect<string> }) {
  *     const text = yield* Node.state(Option.none<string>())
  *     yield* Node.fork(Effect.flatMap(load, news => text.set(Option.some(news))))
  *     return { text: text.get }
@@ -678,7 +679,7 @@ type Forked<R> = R extends OnPage | Scope.Scope ? never : Deferred<R>
  * import { Asset } from "arcadekit/assets"
  *
  * export class Credits extends Node.Service<Credits>()("Credits", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const text = yield* Node.load(Asset.text("credits.txt"))
  *     return { text: Effect.map(text, text => text ?? "Loading…") }
  *   })
@@ -748,7 +749,7 @@ export type Observed<T> = T extends Class<any, any, any, any, any, infer Made> ?
  * import { Node, Node2D, Session } from "arcadekit"
  *
  * class Buoy extends Node.Service<Buoy>()("Buoy", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const rung = yield* Node.signal()
  *     yield* Node2D.place({ x: 90, y: 100 })
  *     yield* Node.every("1 second", rung.emit())
@@ -757,7 +758,7 @@ export type Observed<T> = T extends Class<any, any, any, any, any, infer Made> ?
  * }) {}
  *
  * class BuoyView extends Node.Service<BuoyView>()("BuoyView", {
- *   make: Effect.fnUntraced(function*(buoy: Node.Observed<typeof Buoy>) {
+ *   make: Effect.fn(function*(buoy: Node.Observed<typeof Buoy>) {
  *     const rings = yield* Node.state(0)
  *     yield* Node.connect(buoy.rung, () => rings.update(n => n + 1))
  *     return { rings: rings.get }
@@ -765,7 +766,7 @@ export type Observed<T> = T extends Class<any, any, any, any, any, infer Made> ?
  * }) {}
  *
  * export class Page extends Node.Service<Page>()("Page", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const match = yield* Session.add("Match", Session.local(Node.simulation(Buoy)))
  *     yield* Node.follow(Buoy, BuoyView, { in: match })
  *   })
@@ -808,7 +809,7 @@ export const follow = <T extends Context.Service<any, any>, Self, Offered, Shape
  * }) {}
  *
  * export class Rooms extends Node.Service<Rooms>()("Rooms", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const rooms = yield* Node.state<readonly Room[]>([])
  *     yield* UI.column({ gap: 4 })
  *     yield* Node.each("Room", RoomRow, rooms.get, room => room.id)
@@ -912,7 +913,7 @@ export const frame = <R>(
  * import { Draw2D } from "arcadekit/browser"
  *
  * export class Needle extends Node.Service<Needle>()("Needle", {
- *   make: Effect.fnUntraced(function*({ speed }: { readonly speed: Node.Reading<number> }) {
+ *   make: Effect.fn(function*({ speed }: { readonly speed: Node.Reading<number> }) {
  *     yield* Draw2D.Rect.add("Bar", { x: 0, y: 0, height: 4, width: Effect.map(speed, speed => speed * 10), fill: "red" })
  *   })
  * }) {}
@@ -943,7 +944,7 @@ const numbers = (from: number, to: number, t: number) => from + (to - from) * t
  * import { Node } from "arcadekit"
  *
  * class Car extends Node.Service<Car>()("Car", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const speed = yield* Node.state(0)
  *     yield* Node.process(speed.update(n => n + 1))
  *     return { speed: speed.get }
@@ -951,7 +952,7 @@ const numbers = (from: number, to: number, t: number) => from + (to - from) * t
  * }) {}
  *
  * export class Dial extends Node.Service<Dial>()("Dial", {
- *   make: Effect.fnUntraced(function*(car: Node.Observed<typeof Car>) {
+ *   make: Effect.fn(function*(car: Node.Observed<typeof Car>) {
  *     yield* Effect.void
  *     return { angle: Effect.map(Node.between(car.speed), speed => speed / 100) }
  *   })
@@ -986,14 +987,14 @@ export const between: {
  * import { Draw2D } from "arcadekit/browser"
  *
  * class Flag extends Node.Service<Flag>()("Flag", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const owner = yield* Node.state("nobody")
  *     return { owner: owner.get }
  *   })
  * }) {}
  *
  * export class FlagView extends Node.Service<FlagView>()("FlagView", {
- *   make: Effect.fnUntraced(function*(flag: Node.Observed<typeof Flag>) {
+ *   make: Effect.fn(function*(flag: Node.Observed<typeof Flag>) {
  *     const owner = Effect.map(Node.confirmed(flag.owner), owner => owner ?? "nobody")
  *     yield* Draw2D.Text.add("Owner", { x: 0, y: 0, value: owner, font: "16px sans-serif", fill: "white" })
  *   })

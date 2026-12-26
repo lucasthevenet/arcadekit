@@ -15,7 +15,7 @@ export const Menu = Input.actions("Menu", {
 
 // The page. Without a run it shows the title.
 export class IonRush extends Node.Service<IonRush>()("IonRush", {
-  make: Effect.fnUntraced(function* () {
+  make: Effect.gen(function* () {
     const { best: saved } = yield* Platform
     const controls = yield* Node.state(false)
     const muted = yield* Node.state(false)
@@ -27,7 +27,7 @@ export class IonRush extends Node.Service<IonRush>()("IonRush", {
     const runs = yield* Node.group("Runs", Run, ({ finished }) =>
       Node.connect(
         finished,
-        Effect.fnUntraced(function* (ticks) {
+        Effect.fn(function* (ticks) {
           yield* audio("stop")
           const before = yield* best.get
           if (before !== null && ticks >= before) return
@@ -91,20 +91,20 @@ export class IonRush extends Node.Service<IonRush>()("IonRush", {
     )
     yield* Node.connect(
       Node.pressed(Menu.Restart),
-      Effect.fnUntraced(function* () {
+      Effect.fn(function* () {
         if ((yield* screen) !== "title" && !(yield* controls.get)) yield* start
       })
     )
     yield* Node.connect(Node.pressed(Menu.Leave), () => leave)
     yield* Node.connect(
       Node.pressed(Menu.Controls),
-      Effect.fnUntraced(function* () {
+      Effect.fn(function* () {
         if ((yield* screen) !== "race") yield* controls.update(open => !open)
       })
     )
     yield* Node.connect(
       Node.pressed(Menu.Sound),
-      Effect.fnUntraced(function* () {
+      Effect.fn(function* () {
         yield* muted.update(now => !now)
         const silent = yield* muted.get
         yield* Node.fork(Platform.use(platform => platform.mute(silent)))

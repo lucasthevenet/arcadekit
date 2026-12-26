@@ -29,7 +29,7 @@ class Side extends Node.Service<Side>()("Side", {
 }) {}
 
 class Front extends Node.Service<Front>()("Front", {
-  make: Effect.fnUntraced(function*(rink: Node.Observed<typeof Rink>) {
+  make: Effect.fn(function*(rink: Node.Observed<typeof Rink>) {
     yield* Draw3D.Camera.add("Eye", { projection: "orthographic", height: 180 })
     yield* Draw3D.DirectionalLight.add("Sun", { position: [2, 3, 5], intensity: 3 })
     yield* Draw3D.Sphere.add("Skater", {
@@ -59,7 +59,7 @@ body { margin: 0 }
 
 ```ts
 class Full extends Node.Service<Full>()("Full", {
-  make: Effect.fnUntraced(function*(rink: Node.Observed<typeof Rink>) {
+  make: Effect.fn(function*(rink: Node.Observed<typeof Rink>) {
     const zoom = Effect.map(Browser.screen, ({ size: [width, height] }) => Math.min(width / 320, height / 180))
     yield* Draw2D.Camera.add("Camera", { zoom })
     const x = Effect.map(Node.between(rink.x), x => x - 160)
@@ -89,26 +89,26 @@ The size belongs to one machine. Keep it out of the rules of the game, which hav
 import { Node2D } from "arcadekit"
 
 class Buoy extends Node.Service<Buoy>()("Buoy", {
-  make: Effect.fnUntraced(function*({ at }: { readonly at: Node2D.At }) {
+  make: Effect.fn(function*({ at }: { readonly at: Node2D.At }) {
     const place = yield* Node2D.place(at)
     yield* Node.process(place.update(pose => ({ ...pose, angle: pose.angle + 0.01 })))
   })
 }) {}
 class Bay extends Node.Service<Bay>()("Bay", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Buoy.add("Left", { at: { x: 90, y: 100 } })
     yield* Buoy.add("Right", { at: { x: 230, y: 100 } })
   })
 }) {}
 
 class BuoyView extends Node.Service<BuoyView>()("BuoyView", {
-  make: Effect.fnUntraced(function*(_: Node.Observed<typeof Buoy>) {
+  make: Effect.fn(function*(_: Node.Observed<typeof Buoy>) {
     yield* Draw2D.Rect.add("Mast", { x: -2, y: -30, width: 4, height: 30, fill: "#fff4cd" })
     yield* Draw2D.Circle.add("Float", { x: 0, y: 0, radius: 12, fill: "#eb796f" })
   })
 }) {}
 class BayView extends Node.Service<BayView>()("BayView", {
-  make: Effect.fnUntraced(function*(_: Node.Observed<typeof Bay>) {
+  make: Effect.fn(function*(_: Node.Observed<typeof Bay>) {
     yield* Draw2D.Rect.add("Water", { x: 0, y: 90, width: 320, height: 90, fill: "#2f96a0" })
     yield* Node.follow(Buoy, BuoyView)
     yield* Draw2D.Text.add("Name", { x: 12, y: 26, value: "Coral Bay", font: "14px sans-serif", fill: "white" })
@@ -170,13 +170,13 @@ What `Draw2D` draws lies over what `Draw3D` draws, so a HUD needs nothing to be 
 import { Node3D } from "arcadekit"
 
 class Eye extends Node.Service<Eye>()("Eye", {
-  make: Effect.fnUntraced(function*({ x }: { readonly x: Node.Reading<number> }) {
+  make: Effect.fn(function*({ x }: { readonly x: Node.Reading<number> }) {
     yield* Node3D.bind(Effect.map(x, x => ({ x: x / 40 - 4, y: 0.5, z: 4 })))
     yield* Draw3D.Camera.add("Camera")
   })
 }) {}
 class Hand extends Node.Service<Hand>()("Hand", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Draw3D.layer
     yield* Draw3D.Camera.add("Camera", { fov: 40 })
     yield* Draw3D.AmbientLight.add("Fill", { intensity: 2 })
@@ -185,7 +185,7 @@ class Hand extends Node.Service<Hand>()("Hand", {
 }) {}
 
 class Cockpit extends Node.Service<Cockpit>()("Cockpit", {
-  make: Effect.fnUntraced(function*(rink: Node.Observed<typeof Rink>) {
+  make: Effect.fn(function*(rink: Node.Observed<typeof Rink>) {
     const x = Node.between(rink.x)
     yield* Eye.add("Eye", { x })
     yield* Draw3D.DirectionalLight.add("Sun", { position: [2, 3, 5], intensity: 3 })
@@ -227,7 +227,7 @@ const you = Player.Id.make("0")
 const pace = 1.4, airborne = 42
 
 class Hiker extends Node.Service<Hiker>()("Hiker", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const distance = yield* Node.state(0)
     /** Ticks since the jump, or 0 on the ground. */
     const air = yield* Node.state(0)
@@ -244,7 +244,7 @@ class Hiker extends Node.Service<Hiker>()("Hiker", {
 export const HikerGame = Node.simulation(Hiker, { input: [Trail] })
 
 export class HikerView extends Node.Service<HikerView>()("HikerView", {
-  make: Effect.fnUntraced(function*(hiker: Node.Observed<typeof Hiker>) {
+  make: Effect.fn(function*(hiker: Node.Observed<typeof Hiker>) {
     const model = yield* Node.load(Three.gltf("/hiker.glb"))
     const distance = Node.between(hiker.distance)
     yield* Draw3D.Camera.add("Eye")
@@ -320,9 +320,9 @@ const drawing = Vgpu.resource((gpu, use) =>
   V.draw(gpu, { shader: snow, vertices: 3, instances: count, set: { flakes: use(flakes) } }))
 
 class SnowyRink extends Node.Service<SnowyRink>()("SnowyRink", {
-  make: Effect.fnUntraced(function*({ x }: Node.Observed<typeof Rink>) {
+  make: Effect.fn(function*({ x }: Node.Observed<typeof Rink>) {
     yield* Draw2D.Circle.add("Skater", { x: Node.between(x), y: 90, radius: 8, fill: "#52dfc4" })
-    yield* Vgpu.paint(Effect.fnUntraced(function*(h) {
+    yield* Vgpu.paint(Effect.fn(function*(h) {
       const time = (yield* Node.tick) + h.alpha
       return [
         h.frame("snow", ({ frame, use, surface }) => {

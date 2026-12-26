@@ -14,7 +14,7 @@ Saves, recordings and packets from earlier versions are refused. Checkpoints use
 
 ```ts
 class Car extends Node.Service<Car>()("Car", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
     const x = yield* Node.state(0)
     yield* Node.process(Effect.gen(function*() {
       const { Steer } = yield* Node.input(Drive, player)

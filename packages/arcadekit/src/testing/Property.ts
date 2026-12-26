@@ -242,7 +242,7 @@ export function run<S extends Shape, R>(
  * import { Property } from "arcadekit/testing"
  *
  * class Counter extends Node.Service<Counter>()("Counter", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const ticks = yield* Node.state(0)
  *     yield* Node.process(ticks.update(n => n + 1))
  *     return { ticks: ticks.get }

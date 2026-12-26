@@ -29,7 +29,7 @@ class BuoyView extends Node.Service<BuoyView>()("BuoyView", {
     Draw2D.Circle.add("Float", { x: 0, y: 0, radius: 12, fill: "#eb796f" })
 }) {}
 class BayView extends Node.Service<BayView>()("BayView", {
-  make: Effect.fnUntraced(function*(_: Node.Observed<typeof Bay>) {
+  make: Effect.fn(function*(_: Node.Observed<typeof Bay>) {
     yield* Draw2D.Rect.add("Water", { x: 0, y: 0, width: 320, height: 180, fill: "#2f96a0" })
     yield* Node.follow(Buoy, BuoyView)
   })

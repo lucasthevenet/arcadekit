@@ -48,7 +48,7 @@ class Ferry extends Node.Service<Ferry>()("Ferry", {
 }) {}
 
 class Dock extends Node.Service<Dock>()("Dock", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Body2D.setup({ gravity: { x: 0, y: 0 } })
     const touched = yield* Node.state(false)
     yield* Pier.add("Pier")
@@ -102,7 +102,7 @@ const Sail = System.define("Sail", { phase: Phase.motion, query: ferries })
 const Bay = World.define({ components: [Position, Speed], systems: [Sail] })
 
 export class Traffic extends Node.Service<Traffic>()("Traffic", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const places = yield* Effect.replicateEffect(Random.next, 12)
     const speeds = yield* Effect.replicateEffect(Random.next, 12)
     const bay = yield* World.add("Bay", Bay, world => {
