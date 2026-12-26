@@ -1,6 +1,7 @@
 import type * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
-import type { Current, Seen } from "../internal/node/tree.js"
+import type { Seen } from "../internal/node/tree.js"
+import type { Reading } from "../Node.js"
 import { type Painter, painter } from "../internal/page/paint.js"
 import type { Needing, NeedsOf } from "../internal/page/views.js"
 import type { Space } from "../internal/node/tree.js"
@@ -96,7 +97,7 @@ export interface Builder<H, N, P = never> {
 export const define = <H, N, F, P = never>(adapter: Adapter<H, N, F, P>): Builder<H, N, P> => ({ node: painter(adapter) })
 
 /** A value, or an Effect that is asked for it before each displayed frame, such as the health of a tank. */
-export type Bound<A> = A | Effect.Effect<A, never, Current>
+export type Bound<A> = A | Reading<A>
 /** Every prop of a node that draws itself, each fixed or bound. */
 export type Props<P> = { readonly [K in keyof P]: Bound<P[K]> }
 

@@ -18,8 +18,8 @@ export function glide<C extends Craft>(from: C, to: C, t: number): C {
 
 interface Flying {
   readonly slot: number
-  readonly craft: Effect.Effect<Craft, never, Node.Current>
-  readonly lean: Effect.Effect<number, never, Node.Current>
+  readonly craft: Node.Reading<Craft>
+  readonly lean: Node.Reading<number>
 }
 
 // Hovers over the node that adds it, and leans into a bend.

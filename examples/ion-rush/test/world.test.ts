@@ -28,6 +28,7 @@ interface Found {
 function flat(nodes: readonly Three.Node[], above = new T.Matrix4()): readonly Found[] {
   return nodes.flatMap(node => {
     if (node._tag === "Layer") return flat(node.children)
+    if (node._tag === "Fog") return []
     const { position = [0, 0, 0], quaternion = [0, 0, 0, 1] } = node.props
     const own = new T.Matrix4().compose(
       new T.Vector3(...position),

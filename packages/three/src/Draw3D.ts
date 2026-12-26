@@ -1,5 +1,5 @@
 /**
- * Nodes that draw themselves in space: boxes, meshes, glTF models, lights and a camera. Add them to a node of a page, most
+ * Nodes that draw themselves in space: boxes, meshes, glTF models, lights, fog and a camera. Add them to a node of a page, most
  * often to one that follows a node of a game, and put a {@link surface} on the page that shows them. `Three.layer` draws
  * them.
  *
@@ -113,6 +113,13 @@ export class DirectionalLight extends Node.Service<DirectionalLight>()("Directio
 /** Light from one point into all directions. */
 export class PointLight extends Node.Service<PointLight>()("PointLight", {
   make: nodes.shape<Three.Light>(({ draw }, key, props) => draw.pointLight(key, props))
+}) {}
+/**
+ * Fog in the whole picture, wherever its node is. It has a `density`, or goes from `near` to `far`. The first one of a
+ * picture is used, and the next one when that is gone. A {@link layer} has its own, or none.
+ */
+export class Fog extends Node.Service<Fog>()("Fog", {
+  make: nodes.shape<Three.Fog>(({ draw }, key, props) => draw.fog(key, props))
 }) {}
 
 /** How a camera sees. Where it is and which way it looks is up to the node that adds it. */

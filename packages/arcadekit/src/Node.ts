@@ -779,6 +779,30 @@ export const frame = <R>(
   node.frames.push(seconds => Effect.asVoid(effect(seconds)) as Effect.Effect<void>)
 }) as never
 
+/**
+ * An Effect that a node asks for a value, such as `Node.between(car.speed)`, `Node2D.pose` or what a state gives with
+ * `get`. It is the type of a prop that a node hands to one below it, which then sees the value of the moment.
+ *
+ * `Renderer.Bound` also takes a value that never changes.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Draw2D } from "arcadekit/browser"
+ *
+ * export class Needle extends Node.Service<Needle>()("Needle", {
+ *   make: Effect.fnUntraced(function*({ speed }: { readonly speed: Node.Reading<number> }) {
+ *     yield* Draw2D.Rect.add("Bar", { x: 0, y: 0, height: 4, width: Effect.map(speed, speed => speed * 10), fill: "red" })
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export type Reading<A> = Effect.Effect<A, never, Current>
+
 const numbers = (from: number, to: number, t: number) => from + (to - from) * t
 
 /**

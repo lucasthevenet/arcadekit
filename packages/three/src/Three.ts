@@ -58,6 +58,14 @@ export interface Light extends Transform {
   readonly intensity?: number
 }
 
+/**
+ * What is far away takes on this color: more and more from here on with a `density`, or evenly from `near` to `far`. The
+ * background has no fog, so give it a color that goes with this one.
+ */
+export type Fog =
+  | { readonly color: number; readonly density: number; readonly near?: never; readonly far?: never }
+  | { readonly color: number; readonly near: number; readonly far: number; readonly density?: never }
+
 export interface Shape extends Transform {
   readonly color?: number
   readonly lit?: boolean
@@ -94,6 +102,7 @@ export type Node = { readonly key: string } & (
   | { readonly _tag: "Group"; readonly props: Transform; readonly children: readonly Node[] }
   | { readonly _tag: "Camera"; readonly props: Camera }
   | { readonly _tag: "Ambient" | "Directional" | "Point"; readonly props: Light }
+  | { readonly _tag: "Fog"; readonly props: Fog }
   | { readonly _tag: "Box" | "Sphere" | "Plane"; readonly props: Shape }
   | { readonly _tag: "Mesh"; readonly props: Transform; readonly geometry: T.BufferGeometry; readonly material: Material }
   | { readonly _tag: "Instances"; readonly props: Transform; readonly geometry: T.BufferGeometry; readonly material: Material
@@ -119,6 +128,8 @@ export interface Draw {
   readonly ambientLight: (key: string, props?: Light) => Node
   readonly directionalLight: (key: string, props?: Light) => Node
   readonly pointLight: (key: string, props?: Light) => Node
+  /** Fog in the whole picture, wherever it is in the list. The first one is used. A layer has its own, or none. */
+  readonly fog: (key: string, props: Fog) => Node
   readonly box: (key: string, props?: Shape) => Node
   readonly sphere: (key: string, props?: Shape) => Node
   readonly plane: (key: string, props?: Shape) => Node
@@ -140,6 +151,7 @@ const draw: Draw = {
   ambientLight: (key, props = {}) => ({ _tag: "Ambient", key, props }),
   directionalLight: (key, props = {}) => ({ _tag: "Directional", key, props }),
   pointLight: (key, props = {}) => ({ _tag: "Point", key, props }),
+  fog: (key, props) => ({ _tag: "Fog", key, props }),
   box: (key, props = {}) => ({ _tag: "Box", key, props }),
   sphere: (key, props = {}) => ({ _tag: "Sphere", key, props }),
   plane: (key, props = {}) => ({ _tag: "Plane", key, props }),
@@ -215,6 +227,7 @@ interface Viewport {
   aspect: number
   camera: CameraObject | undefined
   panel: RenderGraph.Panel | undefined
+  fog: T.Fog | T.FogExp2 | undefined
 }
 
 function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
@@ -263,6 +276,24 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
         if (next._tag === "Directional" && !next.props.position) light.position.y = 1
       }
       release = () => light.dispose()
+      break
+    }
+    case "Fog": {
+      const dense = node.props.density !== undefined, fog = dense ? new T.FogExp2(0) : new T.Fog(0)
+      // Fog belongs to the scene. This only keeps its place among the objects.
+      object = new T.Object3D()
+      compatible = next => next._tag === "Fog" && (next.props.density !== undefined) === dense
+      update = next => {
+        if (next._tag !== "Fog") return
+        const { color, density, near, far } = next.props
+        fog.color.setHex(color)
+        if (fog instanceof T.FogExp2) fog.density = density!
+        else {
+          fog.near = near!
+          fog.far = far!
+        }
+        view.fog ??= fog
+      }
       break
     }
     case "Box":
@@ -368,7 +399,7 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
   return {
     object, ...(compatible && { compatible }),
     update(next) {
-      if (next._tag !== "Layer") transform(object, next.props)
+      if (next._tag !== "Layer" && next._tag !== "Fog") transform(object, next.props)
       update?.(next)
     },
     destroy() {
@@ -392,14 +423,18 @@ function picture(name: string, plan: Plan) {
   const scene = new T.Scene()
   scene.name = name
   const fallback = new T.PerspectiveCamera()
-  const view: Viewport = { camera: undefined, panel: undefined, aspect: 1 }
+  const view: Viewport = { camera: undefined, panel: undefined, fog: undefined, aspect: 1 }
   const graph = Retained.tree<Node, T.Object3D>(scene, node => item(node, view), place)
   return {
     update(nodes: readonly Node[], aspect: number): View {
       view.panel = undefined
       view.camera = undefined
       view.aspect = aspect
+      const before = view.fog
+      view.fog = undefined
       graph.update(nodes)
+      // Without a fog in the drawing, the one that `beforeRender` may have set stays.
+      if (view.fog !== before) scene.fog = view.fog ?? null
       if (!view.camera) project(fallback, {}, aspect)
       if (plan?.matches(view.panel)) effect ??= Passes.open(plan)
       else if (effect) {
@@ -601,8 +636,8 @@ export const layer = defaults.layer
 
 const drawn = Renderer.nodes(Renderer3D)
 
-/** What a node paints with. A camera and a layer are nodes of their own, `Draw3D.Camera` and `Draw3D.layer`. */
-export interface Painting extends Omit<Draw, "camera" | "layer">, Renderer.Seen {}
+/** What a node paints with. A camera, fog and a layer are said by nodes: `Draw3D.Camera`, `Draw3D.Fog` and `Draw3D.layer`. */
+export interface Painting extends Omit<Draw, "camera" | "fog" | "layer">, Renderer.Seen {}
 
 /**
  * Draw something for this node by hand, where the node is. It runs before each displayed frame, so one node can draw

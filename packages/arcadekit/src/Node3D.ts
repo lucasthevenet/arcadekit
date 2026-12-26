@@ -5,8 +5,8 @@
 import * as Effect from "effect/Effect"
 import type { State } from "./internal/node/cell.js"
 import { placed } from "./internal/node/place.js"
-import type { Current, Making, Space } from "./internal/node/tree.js"
-import type { Deferred, OnPage } from "./Node.js"
+import type { Making, Space } from "./internal/node/tree.js"
+import type { Deferred, OnPage, Reading } from "./Node.js"
 import * as Quat from "./math/Quat.js"
 import * as Vec3 from "./math/Vec3.js"
 
@@ -109,4 +109,4 @@ export const bind = <R>(pose: Effect.Effect<At | undefined, never, R>): Effect.E
  * @category Places
  * @since 1.0.0-alpha.3
  */
-export const pose: Effect.Effect<Pose, never, Current> = own.pose
+export const pose: Reading<Pose> = own.pose

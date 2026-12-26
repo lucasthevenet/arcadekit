@@ -26,6 +26,7 @@ export class World extends Node.Service<World>()("World", {
     const { rocks, track, batches } = yield* Art
     yield* Draw3D.AmbientLight.add("Fill", { color: 0xd7e6ff, intensity: 1.6 })
     yield* Draw3D.DirectionalLight.add("Sun", { position: [-45, 60, 25], color: 0xffedd7, intensity: 2.4 })
+    yield* Draw3D.Fog.add("Haze", { color: 0xf6c5a3, density: 0.0029 })
     yield* Draw3D.Mesh.add("Rocks", rocks)
     yield* Effect.forEach(track, (part, i) => Draw3D.Mesh.add(`Track ${i + 1}`, part))
     yield* Effect.forEach(batches, ({ geometry, material, matrices }, i) =>

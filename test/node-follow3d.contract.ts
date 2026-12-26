@@ -22,6 +22,14 @@ class Page extends Node.Service<Page>()("Page", {
     Node.between(Effect.succeed("a"))
     // @ts-expect-error a camera is a node of its own
     yield* Three.paint(h => h.camera("eye"))
+    yield* Draw3D.Fog.add("Haze", { color: 0xffffff, density: Node.between(x.get) })
+    yield* Draw3D.Fog.add("Bank", { color: 0xffffff, near: 1, far: x.get })
+    // @ts-expect-error fog has a density, or a distance where it begins and ends
+    yield* Draw3D.Fog.add("Clear", { color: 0xffffff })
+    // @ts-expect-error and not both of them
+    yield* Draw3D.Fog.add("Both", { color: 0xffffff, density: 1, near: 1, far: 2 })
+    // @ts-expect-error fog is a node of its own
+    yield* Three.paint(h => h.fog("haze", { color: 0xffffff, density: 1 }))
     // @ts-expect-error a layer is said by a node
     yield* Three.paint(h => h.layer("map"))
   })

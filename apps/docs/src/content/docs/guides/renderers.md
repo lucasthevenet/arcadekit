@@ -151,7 +151,7 @@ const Cockpit = Three.node(Rink, { size: [320, 180] }, h => {
 
 - **Order.** Layers lie over each other in the order of the list. What is in no layer is one picture as well, and always lies below them.
 - **One camera each.** A second camera in one layer stops the page with an error. Without a camera, a layer has the default one.
-- **Lights.** A light reaches only its own layer. The `environment` of `Three.configure` is in every layer.
+- **Lights and fog.** A light reaches only its own layer, and so does `h.fog("haze", { color: 0xbcd6de, density: 0.02 })`. The `environment` of `Three.configure` is in every layer.
 - **At the top level only.** Return a layer beside the other shapes of a view with a `size`. In a group, in another layer or in the view of a node that `h.nodes` places, it stops the page with an error. Put `h.nodes(...)` into the layer instead. A match drawn there by `h.session` with a view that has a `size` brings its own layers along.
 
 Each layer is a render pass of its own, so keep to a few. Buttons and text for a screen reader belong in [HTML around the canvas](/guides/first-node/#put-html-around-the-canvas).

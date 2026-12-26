@@ -60,7 +60,7 @@ export const air = () => ({
 export const surge = (speed: number) => Math.max(0, (speed - cruiseSpeed) / (boostSpeed - cruiseSpeed))
 
 interface Props {
-  readonly flight: Effect.Effect<Flight, never, Node.Current>
+  readonly flight: Node.Reading<Flight>
 }
 
 // Fly off the rail that the pilot has hit, whichever side that is on.

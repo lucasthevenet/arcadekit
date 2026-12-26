@@ -50,6 +50,25 @@ class BoxView extends Node.Service<BoxView>()("BoxView", {
     yield* Draw2D.Circle.add("Wrong", { x: 0, y: 0, radius: box.open.get, fill: "red" })
   })
 }) {}
+/** What a view hands to one below it: a value of the moment, wherever it comes from. */
+class Tag extends Node.Service<Tag>()("Tag", {
+  make: ({ size }: { readonly size: Node.Reading<number> }) =>
+    Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: Effect.map(size, size => size / 2), fill: "red" })
+}) {}
+class TagView extends Node.Service<TagView>()("TagView", {
+  make: Effect.fnUntraced(function*(box: Node.Observed<typeof Box>) {
+    const count = yield* Node.state(1)
+    yield* Tag.add("Own", { size: count.get })
+    yield* Tag.add("Moving", { size: Node.between(Effect.map(box.open.get, open => open ? 1 : 0)) })
+    yield* Tag.add("Turned", { size: Effect.map(Node2D.pose, ({ angle }) => angle) })
+    // @ts-expect-error it is no number
+    yield* Tag.add("Wrong", { size: box.open.get })
+    // @ts-expect-error a value that never changes is an Effect too here
+    yield* Tag.add("Fixed", { size: 3 })
+  })
+}) {}
+is<Is<typeof Node2D.pose, Node.Reading<Node2D.Pose>>>()
+void TagView
 class PaintedView extends Node.Service<PaintedView>()("PaintedView", {
   make: (_: Node.Observed<typeof Box>) => Canvas.paint(h => h.circle("dot", { x: 0, y: 0, radius: 1, fill: "red" }))
 }) {}

@@ -16,7 +16,7 @@ interface View {
 }
 
 class Eye extends Node.Service<Eye>()("Eye", {
-  make: Effect.fnUntraced(function* ({ view }: { readonly view: Effect.Effect<View, never, Node.Current> }) {
+  make: Effect.fnUntraced(function* ({ view }: { readonly view: Node.Reading<View> }) {
     yield* Node3D.bind(Effect.map(view, ({ eye: { x, y, z }, rotation }) => ({ x, y, z, rotation })))
     yield* Draw3D.Camera.add("Camera", { far: 1750, fov: Effect.map(view, ({ fov }) => fov) })
   })

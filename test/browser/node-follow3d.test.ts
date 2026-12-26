@@ -99,6 +99,62 @@ it.live("draws in space what follows the game, and keeps one object for as long 
   expect(disposed).toHaveBeenCalledTimes(1)
 }).pipe(Effect.scoped))
 
+/** A wall and a post before it in red fog, and a sign over them that is as far away as the wall. */
+class Moor extends Node.Service<Moor>()("Moor", {
+  make: Effect.fnUntraced(function*() {
+    const banks = yield* Node.group("Banks", Bank), density = yield* Node.state(0)
+    yield* Draw3D.Camera.add("Camera", { projection: "orthographic", height: 10 })
+    yield* Draw3D.Plane.add("Wall", { position: [0, 0, -50], scale: 20, color: 0x0000ff })
+    yield* Draw3D.Plane.add("Post", { position: [2, 2, -1], scale: 1, color: 0x0000ff })
+    yield* Draw3D.Fog.add("Haze", { color: 0x00ff00, density: density.get })
+    yield* Node.connect(Node.pressed(Pad.Light), () => density.set(0.1))
+    yield* Node.connect(Node.pressed(Pad.Sink), () => banks.free())
+    yield* banks.spawn()
+    yield* Clear.add("Clear")
+  })
+}) {}
+class Bank extends Node.Service<Bank>()("Bank", {
+  make: () => Draw3D.Fog.add("Fog", { color: 0xff0000, near: 10, far: 40 })
+}) {}
+class Clear extends Node.Service<Clear>()("Clear", {
+  make: Effect.fnUntraced(function*() {
+    yield* Draw3D.layer
+    yield* Draw3D.Camera.add("Camera", { projection: "orthographic", height: 10 })
+    yield* Draw3D.Plane.add("Sign", { position: [-3, 3, -50], scale: 1, color: 0xffff00 })
+  })
+}) {}
+it.live("puts fog between the camera and what is far away, and none into a layer", () => Effect.gen(function*() {
+  const at = yield* element, scenes = new Map<string, T.Scene>(), own = new T.Fog(0)
+  const { layer } = Three.configure({
+    preserveDrawingBuffer: true,
+    beforeRender: scene => {
+      // A layer without fog keeps what is set here once.
+      if (scene.name !== "" && !scenes.has(scene.name)) scene.fog = own
+      scenes.set(scene.name, scene)
+    }
+  })
+  own.near = 1000
+  own.far = 2000
+  yield* Effect.forkScoped(Effect.provide(Browser.run(Draw3D.surface(Moor, { size: [100, 100] }), at, { actions: [Pad] }), layer))
+  const colors = () => [[0, 0], [2, 2], [-3, 3]].map(([x, y]) => {
+    const gl = at.querySelector("canvas")!.getContext("webgl2")!, pixel = new Uint8Array(4)
+    gl.readPixels(50 + x! * 10, 50 + y! * 10, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)
+    return [...pixel.slice(0, 3)].map(n => n > 128 ? 1 : 0).join("")
+  })
+  const press = (key: string) => Effect.promise(() => userEvent.keyboard(key))
+  yield* until(() => expect(colors()).toEqual(["100", "001", "110"]))
+  // The first fog is used for as long as it is there. The other one has no density yet.
+  at.querySelector("canvas")!.focus()
+  yield* press("s")
+  yield* until(() => expect(colors()).toEqual(["001", "001", "110"]))
+  const haze = scenes.get("")!.fog
+  yield* press("l")
+  yield* until(() => expect(colors()).toEqual(["010", "001", "110"]))
+  // Three.js compiles its materials again for another fog, so this one stays.
+  expect(scenes.get("")!.fog).toBe(haze)
+  expect([...scenes].find(([name]) => name !== "")![1].fog).toBe(own)
+}).pipe(Effect.scoped))
+
 class Shelf extends Node.Service<Shelf>()("Shelf", {
   make: Effect.fnUntraced(function*({ url }: { readonly url: "good" | "bad" }) {
     const thing = yield* Node.load(url === "good" ? puppet : Three.gltf("data:broken"))
