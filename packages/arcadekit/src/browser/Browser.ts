@@ -17,6 +17,7 @@ import { type Args, type Closed, compiledOf, type Game, type InScope, type Place
 import { keyDown, padPresses, type Options as SeatOptions, stations } from "../internal/kernel/station.js"
 import { placeOf } from "../internal/node/look.js"
 import { Current, type Kind, type Live, pageOf, type Screen } from "../internal/node/tree.js"
+import { Keys } from "../internal/page/hands.js"
 import { type Options as PageOptions, page as open, type Page } from "../internal/page/page.js"
 import { type Failure, painting, Painting, type Timing } from "../internal/page/painting.js"
 import { type HtmlView, htmlViews, type Labelled, type Props, type Raised, type Showing } from "../internal/page/screen.js"
@@ -334,7 +335,10 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
       found => found._tag === "Some" ? found.value : live(win)
     )
     // Gamepads come from the host's shared poll; keys and pointers from the element this tree is mounted on.
-    const keys = inputs({ element, win }, { drives: seats.drives, waiting: () => seats.listening() !== null }, options)
+    const keys = inputs({ element, win }, {
+      drives: seats.drives, waiting: () => seats.listening() !== null, clear: () => page.hands.clear(),
+      point: (canvas, sample) => page.hands.point(canvas, sample), keyed: () => actions.some(({ id }) => id === Keys.Accept.id)
+    }, options)
     yield* Effect.addFinalizer(() => Effect.sync(() => keys.close()))
     const stop = seats.seats.flatMap(seat => [devices.listen(seat, { gamepad: true }), keys.listen(seat)])
     // While a seat waits for a binding it is mute, and the next source it drives becomes the binding.

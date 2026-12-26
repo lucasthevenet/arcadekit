@@ -108,11 +108,18 @@ export function hold(box: HTMLElement, size: PanelSize) {
   pile.style.cssText = "display:grid;grid-template:100%/100%;width:100%;height:100%"
   // Round corners cut a canvas, and what is in another element only when it clips.
   if (getComputedStyle(box).overflow === "visible") box.style.overflow = "clip"
+  // What stands for the drawing to a screen reader. Nobody sees it, and a pointer goes through it to the canvas.
+  const over = box.ownerDocument.createElement("span")
+  over.style.cssText = "grid-area:1/1;position:relative;z-index:1;contain:strict;opacity:0;pointer-events:none;user-select:none"
+  pile.append(over)
   box.append(pile)
-  return (over: boolean) => {
-    const canvas = box.ownerDocument.createElement("canvas")
-    canvas.style.cssText = "grid-area:1/1;display:block;width:100%;height:100%"
-    pile[over ? "append" : "prepend"](canvas)
-    return canvas
+  return {
+    over,
+    put(front: boolean) {
+      const canvas = box.ownerDocument.createElement("canvas")
+      canvas.style.cssText = "grid-area:1/1;display:block;width:100%;height:100%"
+      pile[front ? "append" : "prepend"](canvas)
+      return canvas
+    }
   }
 }

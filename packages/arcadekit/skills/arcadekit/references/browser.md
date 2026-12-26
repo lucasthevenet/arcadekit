@@ -155,9 +155,12 @@ export class RunStatus extends Node.Service<RunStatus>()("RunStatus", {
 | Say how a control lies in its cell | `align: { x, y }` with `"fill"`, `"start"`, `"center"` or `"end"`, then `margin`, `grow` and `minWidth` and the like |
 | Something over a unit | A control below a node with a `Node2D` place, or one that follows it, is at that point |
 | A menu over the whole surface | `Draw2D.layer` and `UI.column({ align, skin: "panel" })` on the same node |
+| A button | `const { pressed } = yield* UI.Button.add("Resume", { label: "Go on" })`, then `Node.connect(pressed, () => …)`. An icon goes inside, as the third argument. |
+| A setting | `UI.Slider.add("Volume", { label, value: state, min, max, step })`, where `value` is a `Node.state` or any `{ get, set }` |
+| Gamepad and keys in a menu | `actions: [UI.Keys]` on the page, and `Node.capture("all")` in the menu. The focus stays in it. |
 | A control of your own | `const { size } = yield* UI.control({ role, label, size })`, then draw from 0, 0 to `size` |
 | Another look for a part of the page | `Effect.provideServiceEffect(UI.Theme, Effect.map(UI.Theme, theme => ({ ...theme, gap: 4 })))` around `add` |
-| Test it | `story.ui(view, { size }).find("progressbar", "Beacons lit")` gives its `rect` and `value` |
+| Test it | `story.ui(view, { size }).find("progressbar", "Beacons lit")` gives its `rect` and `value`, and its `tap` presses it |
 
 ## Bind devices to player intent
 

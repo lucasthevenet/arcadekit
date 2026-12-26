@@ -22,6 +22,7 @@ import type { Seat, SystemClock } from "../kernel/records.js"
 import { inside, route } from "../node/routing.js"
 import { contextOf, type Kind, type Live, pathOf, type Page as Host, type Start, Tree, View, within } from "../node/tree.js"
 import { Followers } from "./follow.js"
+import { Hands } from "./hands.js"
 import { type Held, held, Matches, type MatchHost, type Opened, type Shown } from "./match.js"
 import type { Raised } from "./screen.js"
 import type { Commits, Frame as Drawn } from "./views.js"
@@ -49,6 +50,8 @@ export interface Page<E = never, R = never> {
   /** The node the program gave, below the one that holds the bindings. */
   readonly root: Live
   readonly bindings: Bound
+  /** What the players do with the controls. */
+  readonly hands: Hands
   readonly tick: number
   readonly seats: readonly Seat<PlayerId>[]
   readonly sessions: ReadonlyMap<string, Held<E, R>>
@@ -135,7 +138,8 @@ export function page<E = never, R = never>(
     closing: effect => void closing.push(effect)
   }
   const followers = new Followers(matches, fork)
-  const open: Host = { fork, press, settled, follow: followers.add, hold: (node, session, live) => held(host, node, session as Opened, live as never) }
+  const hands = new Hands(() => tree, players[0]!)
+  const open: Host = { fork, press, hands, settled, follow: followers.add, hold: (node, session, live) => held(host, node, session as Opened, live as never) }
   const start: Start = { dt, globals, page: open, tick: 0, random: 0 }
   const tree = new Tree(services, start)
   tree.root = tree.now(tree.mount(kind, "Page", props, undefined))
@@ -166,6 +170,7 @@ export function page<E = never, R = never>(
     last = raw
     const heard: Effect.Effect<void>[] = []
     try {
+      hands.settle()
       tree.routing = route(tree, raw, tree.spent, globals)
       for (const match of matches.all()) {
         match.follow()
@@ -185,7 +190,7 @@ export function page<E = never, R = never>(
         announce(message) {
           throw new TypeError(`A page announces nothing, and ${message._tag} is for a game. Emit a signal`)
         }
-      }, Effect.andThen(followers.beat, Effect.forEach(heard, tell => tell, { discard: true })))
+      }, Effect.andThen(followers.beat, Effect.andThen(Effect.forEach(heard, tell => tell, { discard: true }), hands.beat)))
     } catch (cause) {
       return yield* Effect.fail(failed(cause))
     }
@@ -197,7 +202,7 @@ export function page<E = never, R = never>(
   const closed = Effect.suspend(() => Effect.forEach(closing.splice(0), one => one, { discard: true }))
 
   return {
-    tree, root, bindings, seats: stations, sessions: matches.byPath,
+    tree, root, bindings, hands, seats: stations, sessions: matches.byPath,
     get tick() { return tick },
     read: what => tree.read(root, what as never) as never,
     beat,

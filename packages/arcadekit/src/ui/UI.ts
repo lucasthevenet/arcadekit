@@ -2,6 +2,9 @@
  * Controls: nodes of a page that have a size, are laid out, and draw themselves with whatever provides
  * `Draw2D.Renderer2D`. Put a HUD or a menu together from them, and show it with `Browser.surface`.
  *
+ * A player uses them with a pointer, with the keys of {@link Keys}, or with Tab and a screen reader, for which the page has
+ * an element at the place of each control.
+ *
  * A container gives each control in it a cell, and the control says how it lies in there with `align`, `margin` and
  * `grow`. A control that is in no container has the whole picture as its cell. When a `Node2D` place carries it, or it
  * follows something that has one, it is at that point, such as a name over a tank. Nodes in between that are no controls
@@ -49,12 +52,16 @@ import { sizeOf, type Image } from "../browser/pictures.js"
 import * as Renderer from "../browser/Renderer.js"
 import { pieces } from "../browser/sprites.js"
 import { refOf } from "../internal/node/cell.js"
-import { Making, pageOf, pathOf } from "../internal/node/tree.js"
+import { Channel, Making, pageOf, pathOf, type Run } from "../internal/node/tree.js"
 import { reading } from "../internal/page/drawing.js"
+import type { Now as Used } from "../internal/page/hands.js"
 import type * as Layout from "../internal/page/layout.js"
 import { cut, linesOf, metrics, widthOf } from "../internal/page/letters.js"
 import * as Node from "../Node.js"
 import * as Node2D from "../Node2D.js"
+import type * as Player from "../Player.js"
+
+export { Keys } from "../internal/page/hands.js"
 
 /** In logical units of the surface, like everything that `Draw2D` draws. */
 export interface Size {
@@ -111,11 +118,25 @@ export type Skin =
     /** The borders, in pixels of the picture. */
     readonly insets: readonly [top: number, right: number, bottom: number, left: number]
   }
+/** What is painted behind a control that can be used. What is left out looks as `normal`. */
+export interface Skins {
+  readonly normal: Skin
+  /** While a mouse or a pen is over it. */
+  readonly hovered?: Skin
+  /** While it is pressed. */
+  readonly held?: Skin
+  /** While it cannot be used. Without this it is drawn at half its opacity then, with everything in it. */
+  readonly disabled?: Skin
+}
 export interface Theme {
   readonly text: TextStyle
   /** The fonts of a heading of level 1, 2 and 3. */
   readonly headings: readonly [string, string, string]
   readonly panel: Skin
+  /** A button, and the knob of a slider. */
+  readonly button: Skins
+  /** A line around the control that has the focus. */
+  readonly focus: { readonly color: string; readonly width: number }
   /** What a bar runs in. */
   readonly track: Skin
   readonly bar: Skin
@@ -128,6 +149,12 @@ const plain: Theme = {
   text: { font: "16px sans-serif", color: "#f4f6fb" },
   headings: ["bold 28px sans-serif", "bold 22px sans-serif", "bold 18px sans-serif"],
   panel: { fill: "#1b2233", radius: 8, stroke: { color: "#4a5674", width: 1 } },
+  button: {
+    normal: { fill: "#2b3a5c", radius: 8, stroke: { color: "#5b6b92", width: 1 } },
+    hovered: { fill: "#374a75", radius: 8, stroke: { color: "#8092bd", width: 1 } },
+    held: { fill: "#1f2b47", radius: 8, stroke: { color: "#5b6b92", width: 1 } }
+  },
+  focus: { color: "#ffd166", width: 2 },
   track: { fill: "#0d1220", radius: 6, stroke: { color: "#4a5674", width: 1 } },
   bar: { fill: "#6cb2ff", radius: 6 },
   gap: 8, padding: 12
@@ -159,16 +186,30 @@ export const Theme: Context.Reference<Theme> = Context.Reference<Theme>("arcadek
 /** A control needs a page and something that draws. A game with one in it does not compile. */
 type Drawn = Node.Making | Node.OnPage | Draw2D.Renderer2D
 
-/** What it is to a player who does not see it. Decoration cannot have a name. */
+/** What it is to a player who does not see it. What can be used needs a name, and decoration cannot have one. */
 export type Role =
+  | { readonly role: "button"; readonly label: Bound<string>; readonly disabled?: Bound<boolean> }
   | { readonly role: "image"; readonly label: Bound<string> }
   | { readonly role: "group"; readonly label?: Bound<string> }
   | { readonly role: "none"; readonly label?: never }
 
+/** What is done with a control now. */
+export interface Now extends Used {}
+
 export interface Handle {
   /** The room it has, as of the last drawing. What its node draws starts at 0, 0. */
   readonly size: Node.Reading<Size>
+  readonly now: Node.Reading<Now>
+  /**
+   * It was used: with a click, a tap, `Keys.Accept`, or by a screen reader. It says who did it. A pointer belongs to the
+   * first player at the machine. Only a button is ever used.
+   */
+  readonly pressed: Node.Heard<Player.Id>
+  /** Give it the focus. */
+  readonly focus: Effect.Effect<void, never, Node.Current | Node.OnPage>
 }
+/** What a container says of itself. */
+export interface Sized extends Pick<Handle, "size"> {}
 
 /** One control as it is on the surface. Everything that has to know where a control is reads this. */
 export interface Settled {
@@ -178,22 +219,27 @@ export interface Settled {
   readonly name: string
   readonly value?: number
   readonly rect: Rect
+  readonly now: Now
 }
 /** For a test or a tool, which gets the nodes themselves from the layout. */
-export const settledOf = ({ node, ...rest }: Layout.Settled): Settled => ({ ...rest, node: refOf(node) })
+export const settledOf = ({ node, role, name, value, rect, disabled = false }: Layout.Settled): Settled => ({
+  node: refOf(node), role, name, ...(value !== undefined && { value }), rect, now: pageOf(node).hands.now(node, disabled)
+})
 
 /** The props of a control when each has been asked for. */
-type Now<P> = { readonly [K in keyof P]: P[K] extends infer A ? Exclude<A, Effect.Effect<any, any, any>> : never }
+type Said<P> = { readonly [K in keyof P]: P[K] extends infer A ? Exclude<A, Effect.Effect<any, any, any>> : never }
 type Draw = Draw2D.Vocabulary<unknown>
 
 interface Kind<P extends Cell> {
   /** What it needs on one axis. It is asked for its height once it knows its width. */
-  readonly content?: (now: Now<P>, axis: Layout.Axis, width: number) => Layout.Need
-  readonly about: (now: Now<P>) => Layout.About
+  readonly content?: (now: Said<P>, axis: Layout.Axis, width: number) => Layout.Need
+  readonly about: (now: Said<P>) => Layout.About
   /** What it draws behind the nodes below it. */
-  readonly draw?: (draw: Draw, key: string, now: Now<P>, size: Size) => Renderer.Content<unknown>
-  readonly padding?: (now: Now<P>) => Edges
-  readonly flow?: (now: Now<P>) => Layout.Flow
+  readonly draw?: (draw: Draw, key: string, now: Said<P>, size: Size, used: Now) => Renderer.Content<unknown>
+  /** What a player can do with it, when it is one that can be used. `press` tells whoever listens. */
+  readonly acts?: (now: () => Said<P>, press: (player: string) => Run, size: () => Size) => Layout.Acts
+  readonly padding?: (now: Said<P>) => Edges
+  readonly flow?: (now: Said<P>) => Layout.Flow
 }
 
 const drawings = Renderer.nodes(Draw2D.Renderer2D)
@@ -213,14 +259,13 @@ const sides = (name: string, edges: Edges): Record<Layout.Axis, Layout.Sides> =>
 /** Make the node that is being made a control. */
 const become = <P extends Cell>(props: P, kind: Kind<P>): Effect.Effect<Handle, never, Drawn> => Effect.gen(function*() {
   yield* Draw2D.Renderer2D
-  const node = yield* Making
-  pageOf(node)
+  const node = yield* Making, { hands } = pageOf(node), { focus } = yield* Theme, pressed = new Channel<Player.Id>()
   if (node.control) throw new TypeError(`${pathOf(node)} is a control already. Give another one a node of its own, with \`add\``)
   const { align, ...rest } = props, read = reading<object>({ ...rest, alignX: align?.x, alignY: align?.y })
-  let now = {} as Now<P>, fixed: Layout.Asked | undefined
-  const asked = (all: Now<Omit<Cell, "align">> & { readonly alignX?: Align; readonly alignY?: Align }): Layout.Asked => {
+  let now = {} as Said<P>, fixed: Layout.Asked | undefined
+  const asked = (all: Said<Omit<Cell, "align">> & { readonly alignX?: Align; readonly alignY?: Align }): Layout.Asked => {
     const { alignX = "fill", alignY = "fill", ...others } = all
-    now = others as unknown as Now<P>
+    now = others as unknown as Said<P>
     return {
       visible: all.visible ?? true, align: { x: alignX, y: alignY }, grow: amount("grow", all.grow ?? 0),
       margin: sides("margin", all.margin ?? 0), padding: sides("padding", kind.padding?.(now) ?? 0),
@@ -231,7 +276,7 @@ const become = <P extends Cell>(props: P, kind: Kind<P>): Effect.Effect<Handle, 
   }
   const control: Layout.Laid = {
     space: Node2D.space, arranges: kind.flow !== undefined, at: undefined, size: { width: 0, height: 0 },
-    about: () => kind.about(now),
+    about: () => kind.about(now), acts: kind.acts?.(() => now, player => pressed.tell(player), () => control.size),
     ask() {
       if (fixed) return fixed
       const made = read()
@@ -241,23 +286,51 @@ const become = <P extends Cell>(props: P, kind: Kind<P>): Effect.Effect<Handle, 
   }
   node.control = control
   node.tree.controls = true
-  const { draw } = kind
+  const { draw } = kind, used = () => hands.now(node, kind.about(now).disabled === true)
   // The layout has asked for the props just before, so what is drawn is what was laid out.
-  if (draw) yield* drawings.draw((renderer, key) => draw(renderer.draw, key, now, control.size))
-  return { size: Effect.sync(() => control.size) }
+  if (draw || kind.acts) yield* drawings.draw((renderer, key) => {
+    const state = used(), made = draw?.(renderer.draw, key, now, control.size, state) ?? []
+    return state.focused ? [...Array.isArray(made) ? made : [made], around(renderer.draw, `${key}/focus`, control.size, focus)] : made
+  })
+  return {
+    size: Effect.sync(() => control.size), now: Effect.sync(used), pressed: { "~arcadekit/Node/Signal": pressed },
+    focus: Effect.sync(() => hands.focus(node))
+  }
 }) as never
 
-const painted = (draw: Draw, key: string, skin: Skin, { width, height }: Size): readonly unknown[] => {
+/** Show that a control has the focus, with a line that does not touch it. */
+const around = (draw: Draw, key: string, { width, height }: Size, stroke: Theme["focus"]) => {
+  const out = stroke.width + 2
+  return draw.rect(key, { x: -out, y: -out, width: width + 2 * out, height: height + 2 * out, radius: 10, fill: "transparent", stroke })
+}
+
+const painted = (draw: Draw, key: string, skin: Skin, { width, height, x = 0, y = 0 }: Size & Partial<Rect>): readonly unknown[] => {
   if (width <= 0 || height <= 0) return []
-  if ("fill" in skin) return [draw.rect(key, { x: 0, y: 0, width, height, ...skin })]
+  if ("fill" in skin) return [draw.rect(key, { x, y, width, height, ...skin })]
   const { image, region, insets } = skin
   return image === undefined ? []
-    : pieces({ image, region, insets, x: 0, y: 0, width, height }).map((piece, i) => draw.sprite(`${key}/${i}`, piece))
+    : pieces({ image, region, insets, x, y, width, height }).map((piece, i) => draw.sprite(`${key}/${i}`, piece))
 }
+
+/** Draw this node and what is in it at half its opacity while it cannot be used, unless its skin shows that. */
+const dimmed = ({ button }: Theme, disabled: Bound<boolean> = false, skins: Bound<Partial<Skins>> = {}) => {
+  const read = reading<{ readonly off: boolean; readonly skins: Partial<Skins> }>({ off: disabled, skins })
+  const opacity = ({ off, skins }: { readonly off: boolean; readonly skins: Partial<Skins> }) =>
+    off && !(skins.disabled ?? button.disabled) ? 0.5 : 1
+  return Draw2D.item({ opacity: Effect.suspend(() => {
+    const now = read()
+    return Effect.isEffect(now) ? Effect.map(now, opacity) : Effect.succeed(opacity(now))
+  }) })
+}
+const skinOf = ({ normal, ...skins }: Skins, { disabled, held, hovered }: Now) =>
+  (disabled ? skins.disabled : held ? skins.held ?? skins.hovered : hovered ? skins.hovered : undefined) ?? normal
 
 /**
  * Make this node a control. Every class below is written with it, and a control of your own is too. `size` is the least it
  * needs. The node draws itself with `Draw2D` or `Canvas.paint`, as any other does.
+ *
+ * One with the role of a button can be used. Its handle says when it was, and what to show of it. The page draws a line
+ * around it while it has the focus.
  *
  * It says nothing about where the controls below it go. Each of them has all of its room as a cell.
  *
@@ -276,6 +349,14 @@ const painted = (draw: Draw, key: string, skin: Skin, { width, height }: Size): 
  *     yield* Draw2D.Circle.add("Bulb", { x: 8, y: 8, radius: 8, fill: Effect.map(on, on => on ? "gold" : "#444") })
  *   })
  * }) {}
+ *
+ * export class Swatch extends Node.Service<Swatch>()("Swatch", {
+ *   make: Effect.fnUntraced(function*({ color }: { readonly color: string }) {
+ *     const { now, pressed } = yield* UI.control({ role: "button", label: `Paint it ${color}`, size: { width: 32, height: 32 } })
+ *     yield* Draw2D.Circle.add("Drop", { x: 16, y: 16, radius: Effect.map(now, ({ hovered }) => hovered ? 15 : 12), fill: color })
+ *     return { pressed }
+ *   })
+ * }) {}
  * ```
  *
  * @category Constructors
@@ -285,10 +366,12 @@ export const control = (options: Cell & Role & { readonly size?: Bound<Size> }):
   interface All extends Cell {
     readonly role: Role["role"]
     readonly label?: Bound<string>
+    readonly disabled?: Bound<boolean>
     readonly size?: Bound<Size>
   }
   return become<All>(options, {
-    about: ({ role, label = "" }) => ({ role, name: label }),
+    ...(options.role === "button" && { acts: (_, press) => ({ press }) }),
+    about: ({ role, label = "", disabled = false }) => ({ role, name: label, disabled }),
     content: ({ size = { width: 0, height: 0 } }, axis) => {
       const needs = amount(axis === "x" ? "width" : "height", axis === "x" ? size.width : size.height)
       return [needs, needs]
@@ -307,14 +390,16 @@ export interface LabelProps extends Cell {
   readonly wrap?: boolean
   /** A heading of this level, to a screen reader and in its look. */
   readonly heading?: 1 | 2 | 3
+  /** Let a screen reader say it each time it changes, such as what became of something that the player did. */
+  readonly live?: boolean
 }
 const beside: Readonly<Record<Align, number>> = { fill: 0, start: 0, center: 0.5, end: 1 }
 
 /** A text. Its lines lie as `align` says that the label does, and in the middle of a room that is higher than they are. */
 export class Label extends Node.Service<Label>()("Label", {
   make: (props: LabelProps): Effect.Effect<void, never, Drawn> => Effect.gen(function*() {
-    const theme = yield* Theme, { heading, wrap = false } = props
-    type Own = Now<LabelProps>
+    const theme = yield* Theme, { heading, wrap = false, live = false } = props
+    type Own = Said<LabelProps>
     const styled = ({ style }: Own): TextStyle =>
       ({ ...theme.text, ...(heading && { font: theme.headings[heading - 1]! }), ...style })
     const high = (font: string) => {
@@ -331,7 +416,7 @@ export class Label extends Node.Service<Label>()("Label", {
       return broken.lines
     }
     yield* become<LabelProps & { readonly lies: Bound<Align> }>({ ...props, lies: props.align?.x ?? "fill" }, {
-      about: ({ text }) => ({ role: heading ? "heading" : "text", name: text }),
+      about: ({ text }) => ({ role: heading ? "heading" : "text", name: text, live, ...(heading && { level: heading }) }),
       content(now, axis, width) {
         const { font } = styled(now)
         if (axis === "x") {
@@ -407,7 +492,7 @@ export interface ProgressBarProps extends Cell {
 /** How much there is of something, such as health. A `value` outside of 0 to `max` is drawn as the nearer end. */
 export class ProgressBar extends Node.Service<ProgressBar>()("ProgressBar", {
   make: (props: ProgressBarProps): Effect.Effect<void, never, Drawn> => Effect.flatMap(Theme, theme => Effect.asVoid(become(props, {
-    about: ({ label, value }) => ({ role: "progressbar", name: label, value }),
+    about: ({ label, value, max = 1 }) => ({ role: "progressbar", name: label, value, range: { min: 0, max } }),
     content: (_, axis) => axis === "x" ? [0, 120] : [12, 12],
     draw(draw, key, { value, max = 1, track = theme.track, bar = theme.bar }, size) {
       const part = Math.min(1, Math.max(0, value / max))
@@ -420,6 +505,77 @@ export class ProgressBar extends Node.Service<ProgressBar>()("ProgressBar", {
   })))
 }) {}
 
+/**
+ * A value that a control shows and changes. It belongs to whoever made it, and the control has no copy. What `Node.state`
+ * gives is one, and so is a pair of Effects that reads and sets something of a service.
+ */
+export interface Value<A> {
+  readonly get: Node.Reading<A>
+  readonly set: (value: A) => Effect.Effect<void, never, Node.Current | Node.OnPage>
+}
+
+export interface SliderProps extends Cell {
+  readonly label: Bound<string>
+  readonly value: Value<number>
+  /** 0 by default. */
+  readonly min?: number
+  /** 1 by default. */
+  readonly max?: number
+  /** What the value goes up and down by, counted from `min`. Without this a pointer sets any value, and a key a twentieth more or less. */
+  readonly step?: number
+  readonly disabled?: Bound<boolean>
+}
+const knob = { width: 18, height: 20 }, rail = 6
+/** Sets a number between two others, with a pointer or with `Keys.Left` and `Keys.Right`. */
+export class Slider extends Node.Service<Slider>()("Slider", {
+  make: ({ value, min = 0, max = 1, step, ...props }: SliderProps): Effect.Effect<void, never, Drawn> => Effect.gen(function*() {
+    if (!(min < max) || !Number.isFinite(max - min)) throw new RangeError(`Invalid range from ${min} to ${max}`)
+    if (step !== undefined && !(step > 0)) throw new RangeError(`Invalid step ${step}`)
+    const theme = yield* Theme
+    interface All extends Cell {
+      readonly label: Bound<string>
+      readonly current: Node.Reading<number>
+      readonly disabled?: Bound<boolean>
+    }
+    yield* dimmed(theme, props.disabled)
+    const held = (to: number) => {
+      const near = step === undefined ? to : min + Math.round((to - min) / step) * step
+      // Adding up steps leaves an error in the last digits.
+      return Number(Math.min(max, Math.max(min, near)).toPrecision(12))
+    }
+    yield* become<All>({ ...props, current: value.get }, {
+      about: ({ label, current, disabled = false }) => ({ role: "slider", name: label, value: current, disabled, range: { min, max, step } }),
+      content: (_, axis) => axis === "x" ? [3 * knob.width, 160] : [knob.height, knob.height],
+      acts(now, press, size) {
+        const set = (to: number) => Number.isFinite(to) && held(to) !== now().current ? value.set(held(to)) : Effect.void
+        return {
+          press,
+          value: {
+            set, step: by => set(now().current + by * (step ?? (max - min) / 20)),
+            // The middle of the knob goes to the pointer, and it stops at both ends.
+            at: part => {
+              const width = size().width, room = width - knob.width
+              return set(min + (max - min) * (room > 0 ? (part * width - knob.width / 2) / room : 0))
+            }
+          }
+        }
+      },
+      draw(draw, key, { current }, { width, height }, used) {
+        const part = Math.min(1, Math.max(0, (current - min) / (max - min))), room = Math.max(0, width - knob.width)
+        if (Number.isNaN(part)) throw new RangeError(`Invalid value ${current}`)
+        const y = (height - rail) / 2, x = room * part, bar = { x: 0, y, width, height: rail }, right = x + knob.width - 1
+        const track = (key: string) => painted(draw, key, theme.track, bar)
+        return [
+          // Nothing is drawn under the knob, because that can be seen through.
+          draw.clip(`${key}/left`, { ...bar, width: x + 1 }, [...track(`${key}/run`), ...painted(draw, `${key}/bar`, theme.bar, bar)]),
+          draw.clip(`${key}/right`, { ...bar, x: right, width: Math.max(0, width - right) }, track(`${key}/rest`)),
+          ...painted(draw, `${key}/knob`, skinOf(theme.button, used), { ...knob, x, y: (height - knob.height) / 2 })
+        ]
+      }
+    })
+  }) as never
+}) {}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Containers
 // ---------------------------------------------------------------------------------------------------------------------
@@ -427,9 +583,9 @@ export class ProgressBar extends Node.Service<ProgressBar>()("ProgressBar", {
 export interface ContainerProps extends Cell {
   /** The room between its edge and what is in it. That of the theme when it has a skin, and none without one. */
   readonly padding?: Bound<Edges>
-  /** What is painted behind it. `"panel"` is the one of the theme. */
+  /** What is painted behind it. `"panel"` is the one of the theme. With one, it keeps a pointer from what is behind it. */
   readonly skin?: Bound<Skin | "panel" | undefined>
-  /** What a screen reader calls it. */
+  /** What a screen reader calls it. One in a node that captures everything is a dialog, and needs it. */
   readonly label?: Bound<string>
 }
 export interface LineProps extends ContainerProps {
@@ -441,7 +597,7 @@ export interface GridProps extends LineProps {
 }
 
 /** How a node arranges the controls below it. */
-export type Arrange<Props> = (props: Props) => Effect.Effect<Handle, never, Drawn>
+export type Arrange<Props> = (props: Props) => Effect.Effect<Sized, never, Drawn>
 /** The same for a part of a node, which needs no class of its own. */
 export interface Container<Props> {
   /**
@@ -452,12 +608,12 @@ export interface Container<Props> {
     Effect.Effect<A, never, R | Node.Current | Drawn>
 }
 
-const container = <P extends ContainerProps>(flow: (now: Now<P>, theme: Theme) => Layout.Flow): Arrange<P> => props =>
+const container = <P extends ContainerProps>(flow: (now: Said<P>, theme: Theme) => Layout.Flow): Arrange<P> => props =>
   Effect.flatMap(Theme, theme => become<P>(props, {
-    about: ({ label = "" }: Now<ContainerProps>) => ({ role: "group", name: label }),
+    about: ({ label = "", skin }: Said<ContainerProps>) => ({ role: "group", name: label, solid: skin !== undefined }),
     flow: now => flow(now, theme),
-    padding: ({ padding, skin }: Now<ContainerProps>) => padding ?? (skin ? theme.padding : 0),
-    draw: (draw, key, { skin }: Now<ContainerProps>, size) => skin ? painted(draw, key, skin === "panel" ? theme.panel : skin, size) : null
+    padding: ({ padding, skin }: Said<ContainerProps>) => padding ?? (skin ? theme.padding : 0),
+    draw: (draw, key, { skin }: Said<ContainerProps>, size) => skin ? painted(draw, key, skin === "panel" ? theme.panel : skin, size) : null
   }))
 const part = <P>(arrange: Arrange<P>): Container<P> =>
   ({ add: (name, props, inside) => Node.box(name, arrange(props), inside) as never })
@@ -523,3 +679,64 @@ export const Row: Container<LineProps> = part(row)
 export const Grid: Container<GridProps> = part(grid)
 /** Controls one over the other, as a part of this node. */
 export const Stack: Container<ContainerProps> = part(stack)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Buttons
+// ---------------------------------------------------------------------------------------------------------------------
+
+export interface ButtonProps extends Cell {
+  /** What it is called. It is written on the button, unless there is something inside. */
+  readonly label: Bound<string>
+  readonly disabled?: Bound<boolean>
+  /** What is painted behind it, for as far as that differs from the theme. */
+  readonly skins?: Bound<Partial<Skins>>
+  /** The room between its edge and what is in it. That of the theme by default. */
+  readonly padding?: Bound<Edges>
+}
+/**
+ * A button, as a part of this node. What `inside` adds is drawn on it in place of its label, one over the other, such as an
+ * icon in a row. A player hears its label all the same.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Draw2D } from "arcadekit/browser"
+ * import { UI } from "arcadekit/ui"
+ *
+ * export class PauseMenu extends Node.Service<PauseMenu>()("PauseMenu", {
+ *   make: Effect.fnUntraced(function*() {
+ *     // Nothing else hears the player now, and the focus stays in here until this node ends.
+ *     yield* Node.capture("all")
+ *     yield* Draw2D.layer
+ *     yield* UI.column({ align: { x: "center", y: "center" }, skin: "panel", label: "Paused" })
+ *     yield* UI.Label.add("Title", { text: "Paused", heading: 1 })
+ *     const resume = yield* UI.Button.add("Resume", { label: "Go on" })
+ *     yield* Node.connect(resume.pressed, () => Node.free)
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Controls
+ * @since 1.0.0-alpha.3
+ */
+export const Button: {
+  readonly add: <R = never>(name: string, props: ButtonProps, inside?: Effect.Effect<unknown, never, R>) =>
+    Effect.Effect<Pick<Handle, "now" | "pressed" | "focus">, never, R | Node.Current | Drawn>
+} = {
+  add: (name, props, inside) => Effect.gen(function*() {
+    const theme = yield* Theme, skins = ({ skins }: Said<ButtonProps>): Skins => ({ ...theme.button, ...skins })
+    let handle: Handle | undefined
+    const own = Effect.andThen(dimmed(theme, props.disabled, props.skins), Effect.map(become<ButtonProps>(props, {
+      about: ({ label, disabled = false }) => ({ role: "button", name: label, disabled }),
+      flow: () => ({ _tag: "Stack" }), padding: ({ padding }) => padding ?? theme.padding,
+      acts: (_, press) => ({ press }),
+      draw(draw, key, now, size, used) {
+        return painted(draw, key, skinOf(skins(now), used), size)
+      }
+    }), made => { handle = made }))
+    const written = Label.add("Label", { text: props.label, align: { x: "center" } })
+    yield* Node.box(name, own, (inside ?? written) as Effect.Effect<unknown, never, Drawn>)
+    return handle!
+  }) as never
+}

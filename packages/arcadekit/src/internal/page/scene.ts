@@ -145,12 +145,12 @@ export interface Sheet {
 /**
  * What a node and all below it draw, for each canvas that it takes, back to front. There is one for what is in space and
  * one for the plane over it, or a single one when one renderer can draw both. Before it is `ready` they are empty, and
- * nothing is asked what it draws.
+ * nothing is asked what it draws. `placed` hears where the controls are before anything is drawn.
  */
-export function sheets(root: Live, at: Seen, screen: Screen, ready = true): readonly Sheet[] {
+export function sheets(root: Live, at: Seen, screen: Screen, ready: boolean, placed: (all: readonly Settled[]) => void): readonly Sheet[] {
   const made: Sheet[] = []
   return looking(root, at, screen, () => {
-    if (ready) layOut(root, at)
+    if (ready && root.tree.controls) placed(layOut(root, at))
     for (const painter of painters(root)) {
       const { open, opaque } = painter.renderer, below = made[0], over = below?.open === open
       if (below && !over && opaque) {
@@ -179,15 +179,15 @@ function looking<A>(root: Live, at: Seen, screen: Screen, what: () => A): A {
   }
 }
 
-const layOut = (root: Live, at: Seen) => {
-  if (root.tree.controls) lay(root, at.size, asking(root.tree, at))
+/** Put every control where it goes, and say where that is. */
+const layOut = (root: Live, at: Seen): readonly Settled[] => {
+  const ask = asking(root.tree, at)
+  lay(root, at.size, ask)
+  return settled(root, at, ask)
 }
 
 /** Every control of a node and all below it as it is drawn at this moment, back to front. */
-export const controls = (root: Live, at: Seen, screen: Screen): readonly Settled[] => looking(root, at, screen, () => {
-  layOut(root, at)
-  return settled(root, at, asking(root.tree, at))
-})
+export const controls = (root: Live, at: Seen, screen: Screen): readonly Settled[] => looking(root, at, screen, () => layOut(root, at))
 
 /** Let a node draw by hand, with what `tools` takes from the renderer. Its keys are its own. */
 export const painting = <I, S extends Pick<Drawer<any, any>, "stage">>(service: Context.Service<I, S>): Nodes<I, S>["paint"] =>
