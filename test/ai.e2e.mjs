@@ -4,18 +4,18 @@ import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Controls, flowers, height, Meadow, MeadowLogic, width } from "./fixtures/ai/ai.ts"
+import { Controls, flowers, height, MeadowGame, width } from "./fixtures/ai/ai.ts"
 
 test("the garden simulation matches Node for 610 ticks and reacts to pointer and touch", async ({ browser }) => {
   // The bee takes shelter with nectar, then finishes its delivery and changes destination.
   const run = await Effect.runPromise(Effect.gen(function*() {
-    const session = yield* Session.run(Session.local(MeadowLogic), { record: true, checkpointInterval: 30 })
+    const session = yield* Session.run(Session.local(MeadowGame), { record: true, checkpointInterval: 30 })
     const checkpoints = []
     for (let tick = 1; tick <= 610; tick++) {
       if (tick === 116) session.press("0", Controls.Weather)
       if (tick === 220) session.press("0", Controls.Select({ flower: 2 }))
       yield* session.tick()
-      const model = session.model(Meadow)
+      const model = session.read(Effect.all)
       if (tick === 388) {
         assert.equal(model.sky.value, "Drizzle")
         assert.equal(model.bee.active, "Shelter")
@@ -34,12 +34,12 @@ test("the garden simulation matches Node for 610 ticks and reacts to pointer and
     stdin: {
       contents: `import { Effect } from "effect"
         import { Replay } from "arcadekit/replay"
-        import { MeadowLogic } from "./test/fixtures/ai/ai.ts"
+        import { MeadowGame } from "./test/fixtures/ai/ai.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
-          const gather = yield* Replay.run(MeadowLogic, tape, { at: 78, seek: true })
-          const shower = yield* Replay.run(MeadowLogic, tape, { at: 388, seek: true })
-          const final = yield* Replay.run(MeadowLogic, tape)
+          const gather = yield* Replay.run(MeadowGame, tape, { at: 78, seek: true })
+          const shower = yield* Replay.run(MeadowGame, tape, { at: 388, seek: true })
+          const final = yield* Replay.run(MeadowGame, tape)
           if (final.diverged.length > 0) throw new Error("Diverged at " + final.diverged.join())
           return [gather.checkpoint, shower.checkpoint, final.checkpoint]
         }))`,

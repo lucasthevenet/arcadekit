@@ -3,11 +3,11 @@ import { Effect } from "effect"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { BellWalk, BellWalkLogic, Hike } from "../test/fixtures/constraints/constraints.ts"
+import { BellWalkGame, Hike } from "../test/fixtures/constraints/constraints.ts"
 
 const hiker = Player.Id.make("hiker")
 await Effect.runPromise(Effect.gen(function*() {
-  const open = Story.simulate(BellWalkLogic, { roster: [hiker] })
+  const open = Story.simulate(BellWalkGame, { roster: [hiker] })
   const live = yield* open
   live.hold(hiker, Hike.Walk, 1)
   live.tick(120)
@@ -27,7 +27,7 @@ await Effect.runPromise(Effect.gen(function*() {
     replay.tick()
   }
   assert.equal(replay.checkpoint(), live.checkpoint())
-  const { rings } = live.model(BellWalk)!
+  const rings = live.read(walk => walk.rings)
   assert.ok(rings >= 3)
   times.sort((a, b) => a - b)
   const ms = (p: number) => +times[Math.ceil(p * times.length) - 1]!.toFixed(3)

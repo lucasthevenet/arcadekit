@@ -1,6 +1,6 @@
 /**
  * The static markup of the inspector. Only static text lives here: node paths, tags and every game value are
- * inserted as text nodes, so nothing a scene holds can become markup.
+ * inserted as text, so nothing a game holds can become markup.
  */
 import { icon } from "./icons.js"
 import { logo } from "./assets.js"
@@ -44,17 +44,17 @@ export const frame = `
     <div class="scale"><span id="oldest"></span><span id="notice" role="status"></span><span id="newest"></span></div>
   </section>
   <nav aria-label="Inspect">
-    <button id="scenes">${icon("stack")} Tree</button>
+    <button id="nodes">${icon("stack")} Nodes</button>
     <button id="activity">${icon("activity")} Activity <span id="count"></span></button>
     <button id="world">${icon("world")} World</button>
     <button id="profile">${icon("profile")} Profile</button>
     ${button("clear", "Clear history", "clear")}
   </nav>
   <div class="filters" hidden>
-    <input type="search" id="query" placeholder="Filter by name or scene" aria-label="Filter activity"/>
+    <input type="search" id="query" placeholder="Filter by name or node" aria-label="Filter activity"/>
     <select id="kind" aria-label="Activity kind">
       <option value="">All activity</option><option>Input</option>
-      <option>Sent</option><option>Emitted</option><option>Transition</option>
+      <option>Emitted</option><option>Transition</option>
     </select>
   </div>
   <div id="content" tabindex="0"></div>

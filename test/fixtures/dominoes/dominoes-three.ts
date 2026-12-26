@@ -1,11 +1,11 @@
-import { Effect, Schema } from "effect"
+import { Effect } from "effect"
 import * as T from "three"
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js"
 import { Three } from "@arcadekit/three"
-import { Input, Scene } from "arcadekit"
+import { Node, Session } from "arcadekit"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Body } from "arcadekit/physics/3d"
-import { board, count, DominoRunLogic, size, tiles } from "./dominoes.ts"
+import { board, count, DominoRun, DominoRunGame, size, tiles } from "./dominoes.ts"
 
 // A single texture and beveled mesh serve the entire line of tiles.
 function pieces() {
@@ -40,27 +40,30 @@ function pieces() {
   }
 }
 
-/** The page's button turns the table. No key does. */
-export const Tripod = Input.actions("Tripod", { Turn: Input.button() })
-
 /**
- * Where this machine looks from. No tick depends on it, so it is a local scene that the page places beside the board,
- * and turning it never reaches the physics.
+ * The page: the run, and where this machine looks at it from. No tick of the game depends on that, so the page keeps it
+ * and turning the table never reaches the physics.
  */
-export const Camera = Scene.local({
-  name: "Camera", input: Tripod, model: Schema.Struct({ overhead: Schema.Boolean }),
-  shares: ({ model }) => model.overhead
-})
-export const CameraLogic = Camera.logic({
-  init: () => ({ overhead: false }),
-  on: { Turn: $ => $.evolve({ overhead: overhead => !overhead }) }
-})
+export class DominoPage extends Node.Service<DominoPage>()("DominoPage", {
+  make: Effect.fnUntraced(function*() {
+    const match = yield* Session.add("Match", Session.local(DominoRunGame))
+    const overhead = yield* Node.state(false)
+    return { match, overhead: overhead.get, turn: overhead.update(above => !above) }
+  })
+}) {}
 
 /** The board. The scope that opens it owns the mesh and the materials every tile shares. */
 export const boardView = Effect.gen(function*() {
   const { geometry, materials } = yield* Effect.acquireRelease(
     Effect.sync(pieces), assets => Effect.sync(assets.dispose)
   )
+  const Tiles = Three.node(DominoRun, (h, { table }) => Effect.map(table, view =>
+    view.rows(tiles).map(({ order, pose }) => {
+      const color = Math.floor(order.index * materials.length / count)
+      return h.mesh("tile" + order.index, geometry, materials[color]!, {
+        position: Vec3.toTuple(pose), quaternion: Quat.toTuple(Body.rotation(pose))
+      })
+    })))
   return Three.configure({
     background: 0x113546, antialias: true,
     beforeRender(stage, _, renderer) {
@@ -79,28 +82,17 @@ export const boardView = Effect.gen(function*() {
         }
       })
     }
-  }).scene(DominoRunLogic).make({
-    size: [1080, 540],
-    uses: [Camera],
-    view(h) {
-      const { world } = h
-      return h.group("table",
-        h.camera("eye", {
-          projection: "orthographic", height: 0.32, far: 2,
-          position: h.get(Camera) ? [0, 0.8, 0.001] : [0.14, 0.5, 0.67], lookAt: [0, 0.007, 0]
-        }),
-        h.ambientLight("sky", { intensity: 1.8 }),
-        h.directionalLight("sun", { position: [-0.2, 0.4, 0.23], intensity: 2.15 }),
-        h.box("base", { position: [0, -board.y / 2, 0], scale: Vec3.toTuple(board), color: 0x235163, lit: true }),
-        ...[-1, 1].map(sign => h.box("trim" + sign, {
-          position: [0, -0.007, sign * board.z / 2], scale: [board.x, 0.002, 0.0004], color: 0x77aca5
-        })),
-        ...world.rows(tiles).map(({ order, pose }) => {
-          const color = Math.floor(order.index * materials.length / count)
-          return h.mesh("tile" + order.index, geometry, materials[color]!, {
-            position: Vec3.toTuple(pose), quaternion: Quat.toTuple(Body.rotation(pose))
-          })
-        }))
-    }
-  })
+  }).node(DominoPage, { size: [1080, 540] }, (h, { match, overhead }) => Effect.map(overhead, above => h.group("table",
+    h.camera("eye", {
+      projection: "orthographic", height: 0.32, far: 2,
+      position: above ? [0, 0.8, 0.001] : [0.14, 0.5, 0.67], lookAt: [0, 0.007, 0]
+    }),
+    h.ambientLight("sky", { intensity: 1.8 }),
+    h.directionalLight("sun", { position: [-0.2, 0.4, 0.23], intensity: 2.15 }),
+    h.box("base", { position: [0, -board.y / 2, 0], scale: Vec3.toTuple(board), color: 0x235163, lit: true }),
+    ...[-1, 1].map(sign => h.box("trim" + sign, {
+      position: [0, -0.007, sign * board.z / 2], scale: [board.x, 0.002, 0.0004], color: 0x77aca5
+    })),
+    ...h.session(match, Tiles)
+  )))
 })

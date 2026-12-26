@@ -1,4 +1,3 @@
-import type { Three } from "@arcadekit/three"
 import {
   AdditiveBlending,
   BufferGeometry,
@@ -6,10 +5,12 @@ import {
   DoubleSide,
   Float32BufferAttribute,
   MeshBasicMaterial,
-  MeshPhongMaterial
+  MeshPhongMaterial,
+  PlaneGeometry
 } from "three"
+import { texture } from "./track.ts"
 
-type Point = Three.Vec3
+type Point = readonly [x: number, y: number, z: number]
 type Section = readonly [z: number, x: number, y: number, halfWidth: number, halfHeight: number]
 
 const carbon = 0x171d29
@@ -272,21 +273,30 @@ function plumes() {
   return jets.geometry()
 }
 
-export function createShip(accent: number, player: boolean) {
+export function shadow() {
+  const map = texture(128, 128, c => {
+    const fade = c.createRadialGradient(64, 64, 5, 64, 64, 64)
+    fade.addColorStop(0, "#050715ed")
+    fade.addColorStop(0.6, "#070a17a8")
+    fade.addColorStop(1, "#06071900")
+    c.fillStyle = fade
+    c.fillRect(0, 0, 128, 128)
+  })
+  return {
+    material: new MeshBasicMaterial({ map, transparent: true, depthWrite: false }),
+    geometry: new PlaneGeometry(6, 8).rotateX(-Math.PI / 2)
+  }
+}
+
+export function ship(accent: number, player: boolean) {
   const body = new Panels()
-  const lights = new Panels()
+  const lamps = new Panels()
   fuselage(body, accent)
   for (const side of [-1, 1]) {
-    wing(body, lights, side, accent, player)
+    wing(body, lamps, side, accent, player)
     if (player) raceNumber(body, side)
-    engine(body, lights, side * 0.54)
+    engine(body, lamps, side * 0.54)
   }
-
-  const hull = body.geometry()
-  const lamps = lights.geometry()
-  const flame = plumes()
-  const paint = new MeshPhongMaterial({ vertexColors: true, side: DoubleSide, shininess: 45 })
-  const neon = new MeshBasicMaterial({ vertexColors: true, side: DoubleSide })
   const plasma = new MeshBasicMaterial({
     vertexColors: true,
     transparent: true,
@@ -296,21 +306,15 @@ export function createShip(accent: number, player: boolean) {
     opacity: 0.45
   })
   plasma.forceSinglePass = true
-
   return {
-    draw(h: Three.Draw, power: number, time: number): Three.Node[] {
-      const flare = 1 + 0.04 * Math.sin(time * 64) + 0.06 * Math.sin(time * 39)
-      return [
-        h.mesh("hull", hull, paint),
-        h.mesh("lights", lamps, neon),
-        h.mesh("plumes", flame, plasma, {
-          position: [0, -0.123, 2.68],
-          scale: [1, flare, (0.19 + power * power * 2.36) * flare]
-        })
-      ]
+    hull: {
+      geometry: body.geometry(),
+      material: new MeshPhongMaterial({ vertexColors: true, side: DoubleSide, shininess: 45 })
     },
-    dispose() {
-      for (const resource of [hull, lamps, flame, paint, neon, plasma]) resource.dispose()
-    }
+    lights: {
+      geometry: lamps.geometry(),
+      material: new MeshBasicMaterial({ vertexColors: true, side: DoubleSide })
+    },
+    plumes: { geometry: plumes(), material: plasma }
   }
 }

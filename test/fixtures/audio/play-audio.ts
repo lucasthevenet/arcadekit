@@ -1,5 +1,5 @@
 /**
- * Wind Sprint without a browser: the tree runs on the silent device and the trace prints what it would have played.
+ * Wind Sprint without a browser: the page runs on the silent device and the trace prints what it would have played.
  *
  * `Story.run` is the host that needs no document, so it is also how a game checks its own sound in a script.
  */
@@ -29,10 +29,10 @@ const play = Effect.gen(function*() {
   yield* Deferred.await(finished)
 })
 
-// Closing the tree's scope retires every voice and every lease the cues took.
+// Closing the page's scope retires every voice and every lease the cues took.
 const report = Effect.gen(function*() {
   yield* Effect.scoped(play)
-  console.log("After the tree", (yield* Audio.stats).voices, "voices and", (yield* Asset.stats).leases, "leases")
+  console.log("After the page", (yield* Audio.stats).voices, "voices and", (yield* Asset.stats).leases, "leases")
 })
 
 await Effect.runPromise(report.pipe(

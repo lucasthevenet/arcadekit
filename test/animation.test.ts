@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { Player } from "arcadekit"
 import { Animation } from "arcadekit/animation"
 import { Story } from "arcadekit/testing"
-import { end, flight, Post, PostLogic, Wings } from "./fixtures/animation/animation.ts"
+import { end, flight, PostGame, Wings } from "./fixtures/animation/animation.ts"
 
 const sheet = Animation.sheet({ width: 32, height: 16, columns: 3, rows: 2, margin: 1, spacing: 2 })
 const pet = Animation.define({
@@ -85,7 +85,7 @@ it("invalid transitions, clips, blend weights and cursors are rejected", () => {
 })
 
 it.effect("the catch marker awards each on-time letter once and rejects a second jump", () => Effect.gen(function*() {
-  const story = yield* Story.simulate(PostLogic)
+  const story = yield* Story.simulate(PostGame)
   const keeper = Player.Id.make("0")
   const ticks: number[] = []
   let seen = 0
@@ -99,6 +99,6 @@ it.effect("the catch marker awards each on-time letter once and rejects a second
     if (again) assert.equal(facts[0]?.tag, "Busy")
     if (facts.some(fact => fact.tag === "Delivered")) ticks.push(story.state.tick)
   }
-  assert.equal(story.model(Post)?.score, 5)
+  assert.equal(story.read(post => post.score), 5)
   assert.deepEqual(ticks, [36, 108, 180, 252, 324])
 }))

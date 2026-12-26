@@ -1,21 +1,28 @@
+import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
 import * as T from "three"
 import { clone } from "three/addons/utils/SkeletonUtils.js"
+import { type Node as Nodes, Node3D } from "arcadekit"
 import { Renderer, Retained, WebGL } from "arcadekit/browser"
 import type * as RenderGraph from "./RenderGraph.js"
 import * as Passes from "./passes.js"
 import { poser, type Clip } from "./clips.js"
+import { Renderer3D } from "./Draw3D.js"
 import type { Model } from "./gltf.js"
 
 export type { Clip } from "./clips.js"
 export { gltf, type Model } from "./gltf.js"
 
 export interface Settings extends WebGL.Options {
-  /** Final color image for the surface or each camera bound to its source panel. */
+  /** Final color image for the surface, or for the camera bound to its source panel. */
   readonly graph?: RenderGraph.Color
   readonly shadows?: boolean
   /** Caller-owned environment map for physical materials. */
   readonly environment?: T.Texture
-  /** Runs once per visible panel, after reconciliation and before presentation. */
+  /**
+   * Runs before each frame, after reconciliation: once for what is in no layer, and once for every `h.layer`. The name of
+   * the scene is the key of its layer.
+   */
   readonly beforeRender?: (scene: T.Scene, camera: T.Camera, renderer: T.WebGLRenderer) => void
 }
 
@@ -33,7 +40,7 @@ export interface Transform {
 }
 
 export interface Camera extends Transform {
-  /** Run the configured graph at this panel’s position in the draw order. */
+  /** Run the configured graph on what this camera draws. */
   readonly panel?: RenderGraph.Panel
   readonly projection?: "perspective" | "orthographic"
   readonly fov?: number
@@ -50,6 +57,14 @@ export interface Light extends Transform {
   readonly color?: number
   readonly intensity?: number
 }
+
+/**
+ * What is far away takes on this color: more and more from here on with a `density`, or evenly from `near` to `far`. The
+ * background has no fog, so give it a color that goes with this one.
+ */
+export type Fog =
+  | { readonly color: number; readonly density: number; readonly near?: never; readonly far?: never }
+  | { readonly color: number; readonly near: number; readonly far: number; readonly density?: never }
 
 export interface Shape extends Transform {
   readonly color?: number
@@ -87,22 +102,34 @@ export type Node = { readonly key: string } & (
   | { readonly _tag: "Group"; readonly props: Transform; readonly children: readonly Node[] }
   | { readonly _tag: "Camera"; readonly props: Camera }
   | { readonly _tag: "Ambient" | "Directional" | "Point"; readonly props: Light }
+  | { readonly _tag: "Fog"; readonly props: Fog }
   | { readonly _tag: "Box" | "Sphere" | "Plane"; readonly props: Shape }
   | { readonly _tag: "Mesh"; readonly props: Transform; readonly geometry: T.BufferGeometry; readonly material: Material }
   | { readonly _tag: "Instances"; readonly props: Transform; readonly geometry: T.BufferGeometry; readonly material: Material
       readonly count: number; readonly write: Write }
   | { readonly _tag: "Model"; readonly props: ModelProps; readonly model: Model }
+  | { readonly _tag: "Layer"; readonly children: readonly Node[] }
 )
 
 export interface Draw {
   readonly group: {
-    (key: string, ...children: Node[]): Node
-    (key: string, props: Transform, ...children: Node[]): Node
+    <const C extends readonly Renderer.Child<Node>[]>(key: string, ...children: C): Renderer.Parent<Node, C[number]>
+    <const C extends readonly Renderer.Child<Node>[]>(
+      key: string, props: Transform, ...children: C
+    ): Renderer.Parent<Node, C[number]>
   }
+  /**
+   * Draw a picture of its own over what comes before it in the list, such as a HUD or a weapon in the hand. It has its own
+   * camera, lights and depth, so nothing below it can cover it. A layer has to be at the top level of a drawing. What is in
+   * no layer is one picture as well, and lies below all of them.
+   */
+  readonly layer: <const C extends readonly Renderer.Child<Node>[]>(key: string, ...children: C) => Renderer.Parent<Node, C[number]>
   readonly camera: (key: string, props?: Camera) => Node
   readonly ambientLight: (key: string, props?: Light) => Node
   readonly directionalLight: (key: string, props?: Light) => Node
   readonly pointLight: (key: string, props?: Light) => Node
+  /** Fog in the whole picture, wherever it is in the list. The first one is used. A layer has its own, or none. */
+  readonly fog: (key: string, props: Fog) => Node
   readonly box: (key: string, props?: Shape) => Node
   readonly sphere: (key: string, props?: Shape) => Node
   readonly plane: (key: string, props?: Shape) => Node
@@ -118,10 +145,13 @@ const draw: Draw = {
     const [props, children] = "_tag" in first ? [{}, [first, ...rest]] : [first, rest]
     return { _tag: "Group", key, props, children }
   },
+  // What the children need is only in their types.
+  layer: (key, ...children) => ({ _tag: "Layer", key, children }) as never,
   camera: (key, props = {}) => ({ _tag: "Camera", key, props }),
   ambientLight: (key, props = {}) => ({ _tag: "Ambient", key, props }),
   directionalLight: (key, props = {}) => ({ _tag: "Directional", key, props }),
   pointLight: (key, props = {}) => ({ _tag: "Point", key, props }),
+  fog: (key, props) => ({ _tag: "Fog", key, props }),
   box: (key, props = {}) => ({ _tag: "Box", key, props }),
   sphere: (key, props = {}) => ({ _tag: "Sphere", key, props }),
   plane: (key, props = {}) => ({ _tag: "Plane", key, props }),
@@ -197,6 +227,7 @@ interface Viewport {
   aspect: number
   camera: CameraObject | undefined
   panel: RenderGraph.Panel | undefined
+  fog: T.Fog | T.FogExp2 | undefined
 }
 
 function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
@@ -215,7 +246,7 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
       compatible = next => next._tag === "Camera" && (next.props.projection === "orthographic") === ortho
       update = next => {
         if (next._tag !== "Camera") return
-        if (view.camera) throw new TypeError("Expected one camera per panel")
+        if (view.camera) throw new TypeError("Expected one camera per layer. Put what another camera draws in an h.layer")
         project(camera, next.props, view.aspect)
         view.camera = camera
         view.panel = next.props.panel
@@ -245,6 +276,24 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
         if (next._tag === "Directional" && !next.props.position) light.position.y = 1
       }
       release = () => light.dispose()
+      break
+    }
+    case "Fog": {
+      const dense = node.props.density !== undefined, fog = dense ? new T.FogExp2(0) : new T.Fog(0)
+      // Fog belongs to the scene. This only keeps its place among the objects.
+      object = new T.Object3D()
+      compatible = next => next._tag === "Fog" && (next.props.density !== undefined) === dense
+      update = next => {
+        if (next._tag !== "Fog") return
+        const { color, density, near, far } = next.props
+        fog.color.setHex(color)
+        if (fog instanceof T.FogExp2) fog.density = density!
+        else {
+          fog.near = near!
+          fog.far = far!
+        }
+        view.fog ??= fog
+      }
       break
     }
     case "Box":
@@ -336,12 +385,21 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
       })
       break
     }
+    case "Layer":
+      throw new TypeError(
+        `The layer ${node.key} is in a group, in another layer or in the view of a placed node. `
+        + "Return it at the top level of a view with a canvas"
+      )
+    default: {
+      const never: never = node
+      throw new TypeError(`Unknown node ${JSON.stringify(never)}`)
+    }
   }
   object.name = node.key
   return {
     object, ...(compatible && { compatible }),
     update(next) {
-      transform(object, next.props)
+      if (next._tag !== "Layer" && next._tag !== "Fog") transform(object, next.props)
       update?.(next)
     },
     destroy() {
@@ -357,19 +415,26 @@ interface View {
   readonly effect: ReturnType<typeof Passes.open> | undefined
 }
 
-function layer(id: number, plan: ReturnType<typeof Passes.plan> | undefined) {
+type Plan = ReturnType<typeof Passes.plan> | undefined
+
+/** What one camera draws: one layer, or everything that is in none. */
+function picture(name: string, plan: Plan) {
   let effect: View["effect"]
   const scene = new T.Scene()
-  scene.name = String(id)
+  scene.name = name
   const fallback = new T.PerspectiveCamera()
-  const view: Viewport = { camera: undefined, panel: undefined, aspect: 1 }
+  const view: Viewport = { camera: undefined, panel: undefined, fog: undefined, aspect: 1 }
   const graph = Retained.tree<Node, T.Object3D>(scene, node => item(node, view), place)
   return {
     update(nodes: readonly Node[], aspect: number): View {
       view.panel = undefined
       view.camera = undefined
       view.aspect = aspect
+      const before = view.fog
+      view.fog = undefined
       graph.update(nodes)
+      // Without a fog in the drawing, the one that `beforeRender` may have set stays.
+      if (view.fog !== before) scene.fog = view.fog ?? null
       if (!view.camera) project(fallback, {}, aspect)
       if (plan?.matches(view.panel)) effect ??= Passes.open(plan)
       else if (effect) {
@@ -385,6 +450,41 @@ function layer(id: number, plan: ReturnType<typeof Passes.plan> | undefined) {
   }
 }
 
+/** The pictures of one canvas, from the bottom to the top. A layer keeps its objects for as long as its key is there. */
+function pictures(plan: Plan) {
+  /** What is in no layer has no name. */
+  const live = new Map<string | undefined, ReturnType<typeof picture>>()
+  return {
+    update(nodes: readonly Node[], aspect: number): View[] {
+      const drawn = new Map<string | undefined, readonly Node[]>()
+      const loose = nodes.filter(node => node._tag !== "Layer")
+      if (loose.length > 0) drawn.set(undefined, loose)
+      for (const node of nodes) {
+        if (node._tag !== "Layer") continue
+        if (drawn.has(node.key)) throw new TypeError(`Duplicate render key ${node.key}`)
+        drawn.set(node.key, node.children)
+      }
+      for (const [key, one] of live) {
+        if (drawn.has(key)) continue
+        live.delete(key)
+        one.destroy()
+      }
+      return Array.from(drawn, ([key, children]) => {
+        let one = live.get(key)
+        if (!one) {
+          one = picture(key ?? "", plan)
+          live.set(key, one)
+        }
+        return one.update(children, aspect)
+      })
+    },
+    clear() {
+      for (const one of live.values()) one.destroy()
+      live.clear()
+    }
+  }
+}
+
 /**
  * Three rounds a drawing buffer down and its viewport to the nearest pixel. This is the length whose buffer has the
  * nearest whole pixel as well, so a size with a fraction neither loses its last row nor draws past it.
@@ -394,7 +494,10 @@ function whole(length: number, ratio: number) {
   return Math.floor(length * ratio) === pixels ? length : (pixels + 0.001) / ratio
 }
 
-type Builder = Renderer.Builder<Draw, Node>
+interface Builder extends Renderer.Builder<Draw, Node, Node3D.Pose> {
+  /** Draws the nodes of `Draw3D`, and what nodes {@link paint}, with these settings. */
+  readonly layer: Layer.Layer<Renderer3D>
+}
 
 /**
  * Create Three.js builders with shared settings. Enable shadows here before configuring lights and meshes that cast them.
@@ -411,10 +514,13 @@ type Builder = Renderer.Builder<Draw, Node>
  */
 export function configure(settings: Settings = {}): Builder {
   const plan = settings.graph && Passes.plan(settings.graph)
-  return Renderer.define({
+  const at = ({ x, y, z, rotation: q }: Node3D.Pose) => ({ position: [x, y, z], quaternion: [q.x, q.y, q.z, q.w] }) as const
+  const place = (key: string, pose: Node3D.Pose, nodes: readonly Node[]) => draw.group(key, at(pose), ...nodes)
+  const adapter: Renderer.Adapter<Draw, Node, Renderer.Unavailable, Node3D.Pose> = {
     draw,
+    nodes: { space: Node3D.space, place },
     open: (canvas, size, fade) => WebGL.open<Node>("Three.js", canvas, size, fade, settings, async ratio => {
-      const panels = Retained.layers<Node, ReturnType<typeof layer>>(id => layer(id, plan))
+      const layers = pictures(plan)
       let current = size
       let surface: ReturnType<typeof Passes.open> | undefined
       function fit(device: T.WebGLRenderer) {
@@ -442,7 +548,7 @@ export function configure(settings: Settings = {}): Builder {
       // Retire the old context's buffer listeners even on shared, caller-owned geometries.
       // Disposing those listeners after restoration would delete obsolete GL handles.
       function clear() {
-        panels.clear()
+        layers.clear()
         surface?.dispose()
         surface = undefined
         device?.dispose()
@@ -457,15 +563,13 @@ export function configure(settings: Settings = {}): Builder {
           current = size
           if (device) fit(device)
         },
-        present(batches, _focus, time) {
+        present(nodes, _foreground, time) {
           const renderer = device ??= create()
-          const views: View[] = []
-          panels.sync(batches, (panel, batch) => {
-            const view = panel.update(batch.nodes, current[0] / current[1])
-            if (settings.environment) view.scene.environment = settings.environment
-            settings.beforeRender?.(view.scene, view.camera, renderer)
-            views.push(view)
-          })
+          const views = layers.update(nodes, current[0] / current[1])
+          for (const { scene, camera } of views) {
+            if (settings.environment) scene.environment = settings.environment
+            settings.beforeRender?.(scene, camera, renderer)
+          }
           const render = () => views.forEach((view, index) => {
             if (index > 0) renderer.clearDepth()
             if (view.effect) view.effect.render(renderer, time / 1000, view)
@@ -478,14 +582,70 @@ export function configure(settings: Settings = {}): Builder {
         destroy: clear
       }
     })
-  })
+  }
+  return {
+    ...Renderer.define(adapter),
+    layer: Layer.succeed(Renderer3D, {
+      draw, open: adapter.open,
+      stage: {
+        space: Node3D.space, place,
+        camera: (key, look: Camera, pose, nodes) => [draw.camera(key, { ...look, ...at(pose) }), ...nodes],
+        layer: (key, nodes) => draw.layer(key, ...nodes)
+      }
+    })
+  }
 }
 
 const defaults = configure()
 /**
- * Start a Three.js view for a scene or scene tree with the default settings. Call `make` to supply the screen size, input bindings and view.
+ * Say how one class of nodes looks. A view with a `size` has a canvas of its own, which the page shows. Any other one is
+ * drawn on the canvas of such a view, with `h.nodes`.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node3D } from "arcadekit"
+ * import { Three } from "@arcadekit/three"
+ *
+ * class Buoy extends Node.Service<Buoy>()("Buoy", {
+ *   make: () => Node3D.place({ x: 0, y: 1, z: 0 })
+ * }) {}
+ * class Bay extends Node.Service<Bay>()("Bay", {
+ *   make: Effect.fnUntraced(function*() {
+ *     yield* Buoy.add("Buoy")
+ *   })
+ * }) {}
+ *
+ * const BuoyView = Three.node(Buoy, h => h.sphere("float", { scale: 0.5, color: 0xeb796f }))
+ * export const BayView = Three.node(Bay, { size: [320, 180] }, h => h.nodes(BuoyView))
+ * ```
  *
  * @category Constructors
- * @since 1.0.0-alpha.0
+ * @since 1.0.0-alpha.3
  */
-export const scene: Builder["scene"] = defaults.scene
+export const node: Builder["node"] = defaults.node
+
+/**
+ * Draws the nodes of `Draw3D` with Three.js. Provide it to the program that runs the page. `Three.configure` gives one
+ * with other settings.
+ *
+ * @category Layers
+ * @since 1.0.0-alpha.3
+ */
+export const layer = defaults.layer
+
+const drawn = Renderer.nodes(Renderer3D)
+
+/** What a node paints with. A camera, fog and a layer are said by nodes: `Draw3D.Camera`, `Draw3D.Fog` and `Draw3D.layer`. */
+export interface Painting extends Omit<Draw, "camera" | "fog" | "layer">, Renderer.Seen {}
+
+/**
+ * Draw something for this node by hand, where the node is. It runs before each displayed frame, so one node can draw
+ * thousands of equal things with `h.instances`. Objects are kept from frame to frame by their key.
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
+ */
+export const paint = <R = never>(
+  view: (h: Painting) => Renderer.Content<Node> | Effect.Effect<Renderer.Content<Node>, never, R>
+): Effect.Effect<void, never, Nodes.Making | Nodes.OnPage | Renderer3D | Nodes.Deferred<R>> => drawn.paint(({ draw }) => draw)(view)

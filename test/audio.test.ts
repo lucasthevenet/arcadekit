@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Deferred, Effect, Exit, Fiber, Layer, Scope } from "effect"
 import { TestClock } from "effect/testing"
-import { Message, Scene, Session } from "arcadekit"
+import { Message, Node, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { WebAudio } from "arcadekit/browser"
@@ -338,26 +338,25 @@ it.live("failed preparation and failed playback release partial work in a live c
     assert.equal((yield* Effect.flip(mixer.unlock)).reason, "closed")
   })), 4000)
 
-it.live("one cue per fact, even when the same event object is emitted twice", () => {
+it.live("one cue per fact, even when the same event object is announced twice", () => {
   class Bell extends Message.make("Bell") {}
-  // One instance, emitted twice in the same transition: a cue follows the fact, not the object.
-  const bell = new Bell()
-  const Round = Scene.simulation({ name: "Round", emits: [Bell] })
-  const RoundLogic = Round.logic({ step: $ => $.emit(bell).emit(bell) })
-  const Hall = Scene.local({ name: "Hall" })
-  const HallLogic = Hall.logic({
-    uses: [Scene.optional(Round)],
-    children: () => ({ round: Session.local(RoundLogic) }),
-    on: { Round: { Bell: $ => $.run(Audio.cue(sound)) } }
-  })
+  // One instance, announced twice in the same tick: a cue follows the fact, not the object.
+  const ring = Node.announce(new Bell())
+  class Round extends Node.Service<Round>()("Round", { make: () => Node.process(Effect.andThen(ring, ring)) }) {}
+  class Hall extends Node.Service<Hall>()("Hall", {
+    make: Effect.fnUntraced(function*() {
+      const match = yield* Session.add("Round", Session.local(Node.simulation(Round, { emits: [Bell] })))
+      yield* Node.connect(match.heard(Bell), () => Node.fork(Audio.cue(sound)))
+    })
+  }) {}
   let played = 0
   const device = Audio.silent({ trace: event => { if (event._tag === "Play") played++ } })
   return Effect.scoped(Effect.gen(function*() {
-    const story = yield* Story.run(Browser.scene(HallLogic).make({ view: h => h.p("") }))
+    const story = yield* Story.run(Browser.node(Hall, h => h.p("")))
     yield* story.tick()
     yield* story.tick()
     while (played < 4) yield* Effect.sleep(1)
-    // Two facts a tick, two cues a tick: the second emit of the same object is its own fact.
+    // Two facts a tick, two cues a tick: the second announcement of the same object is its own fact.
     yield* Effect.sleep(50)
     assert.equal(played, 4)
     yield* story.tick()

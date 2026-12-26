@@ -1,12 +1,12 @@
 /**
  * Wind Relay: one runner per member of the match, and an arena that counts the laps they finish.
  *
- * Nothing here keeps a list of runners, because a `Scene.simulation` keyed by `Player.Id` follows the roster: a member of the roster has a runner, a member that leaves takes its runner
- * with it, and whoever holds that member next starts at the line. The laps live in the arena, which outlives every
- * runner, so a lap stays counted after the runner who finished it has gone.
+ * A member that joins gets a runner, a member that leaves takes its runner with it, and whoever holds that member next
+ * starts at the line. The laps live in the arena, which outlives every runner, so a lap stays counted after the runner
+ * who finished it has gone.
  */
-import { Schema } from "effect"
-import { Input, Message, Player, Scene } from "arcadekit"
+import { Effect } from "effect"
+import { Input, Message, Node, Player } from "arcadekit"
 
 export const Pad = Input.actions("Relay", {
   Move: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX")], { steps: 127 }),
@@ -14,45 +14,40 @@ export const Pad = Input.actions("Relay", {
   Sprint: Input.button([Input.key("Space"), Input.pad("South")])
 })
 
-/** A runner crossed the line. The fact names the member, because the runner that emitted it is keyed by one. */
-export class Lap extends Message.make("Lap") {}
+/** A runner crossed the line. */
+export class Lap extends Message.make("Lap", { by: Player.Id }) {}
 
-export const Runner = Scene.simulation({
-  name: "Runner",
-  key: Player.Id,
-  props: Schema.Struct({ length: Schema.Int }),
-  model: Schema.Struct({ distance: Schema.Finite, cooldown: Schema.Int }),
-  emits: [Lap],
-  input: Pad,
-  shares: ({ model }) => model
-})
+export class Runner extends Node.Service<Runner>()("Runner", {
+  make: Effect.fnUntraced(function*({ player, length }: { readonly player: Player.Id; readonly length: number }) {
+    const distance = yield* Node.state(0)
+    const cooldown = yield* Node.timer("0.2 seconds")
+    const lap = yield* Node.signal()
 
-export const RunnerLogic = Runner.logic({
-  init: () => ({ distance: 0, cooldown: 0 }),
-  on: {
-    Sprint: $ => $.model.cooldown > 0 ? $ : $.evolve({ distance: d => d + 5, cooldown: 12 })
-  },
-  step: $ => {
-    const distance = Math.max(0, $.model.distance + $.input.Move)
-    const crossed = distance >= $.props.length
-    const next = $.set({ distance: crossed ? 0 : distance, cooldown: Math.max(0, $.model.cooldown - 1) })
-    return crossed ? next.emit(new Lap()) : next
-  }
-})
+    yield* Node.connect(Node.pressed(Pad.Sprint, player), Effect.fnUntraced(function*() {
+      if ((yield* cooldown.left) > 0) return
+      yield* cooldown.start()
+      yield* distance.update(d => d + 5)
+    }))
+    yield* Node.process(Effect.gen(function*() {
+      const { Move } = yield* Node.input(Pad, player)
+      const next = Math.max(0, (yield* distance.get) + Move * 60 * (yield* Node.delta))
+      yield* distance.set(next >= length ? 0 : next)
+      if (next >= length) yield* lap.emit()
+    }))
+    return { player, distance: distance.get, cooldown: cooldown.left, lap }
+  })
+}) {}
 
-export const Arena = Scene.simulation({
-  name: "Relay",
-  props: Schema.Struct({ length: Schema.Int }),
-  model: Schema.Struct({ laps: Schema.Int }),
-  shares: ({ model }) => model.laps
-})
+export class Arena extends Node.Service<Arena>()("Relay", {
+  make: Effect.fnUntraced(function*({ length }: { readonly length: number }) {
+    const laps = yield* Node.state(0)
+    // The laps are banked here, so a runner that leaves does not take the laps it finished with it.
+    const runners = yield* Node.group("Runners", Runner, ({ player, lap }) =>
+      Node.connect(lap, () => Effect.andThen(laps.update(n => n + 1), Node.announce(new Lap({ by: player })))))
+    yield* Node.connect(Node.joined, player => runners.spawn({ player, length }))
+    yield* Node.connect(Node.left, player => runners.free(runner => runner.player === player))
+    return { laps: laps.get, runners: runners.all }
+  })
+}) {}
 
-export const ArenaLogic = Arena.logic({
-  uses: [Runner],
-  children: ({ players, props }) => ({
-    runners: players.map(key => Scene.child(RunnerLogic, { key, props: { length: props.length } }))
-  }),
-  init: () => ({ laps: 0 }),
-  // The laps are banked here, so a runner that leaves the roster does not take the laps it finished with it.
-  on: { Runner: { Lap: $ => $.evolve({ laps: n => n + 1 }) } }
-})
+export const ArenaGame = Node.simulation(Arena, { input: [Pad], emits: [Lap] })

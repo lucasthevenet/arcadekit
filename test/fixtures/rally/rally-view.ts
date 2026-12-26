@@ -1,9 +1,9 @@
 /**
  * The standalone page: Slipstream, with a test room beside it.
  *
- * The panel on the right is not part of the tree. It picks the scenario, breaks the link and ends the run, and it
+ * The panel on the right is not part of the page. It picks the scenario, breaks the link and ends the run, and it
  * never sends a gameplay message. The room it stands for is a `SessionHost` in this same page: the queue reserves it,
- * `Session.Transport` hands the tree the socket for it, and a pacer plays the other member.
+ * `Session.Transport` hands the page the socket for it, and a pacer plays the other member.
  */
 import { Deferred, Effect, Layer, Schema, Stream } from "effect"
 import { KeyValueStore } from "effect/persistence"
@@ -13,7 +13,7 @@ import { Input, Session, Tick } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { ArenaLogic, Found, Matchmaking, Pad, Parted, Party } from "./rally.ts"
+import { ArenaGame, Matchmaking, type News, Pad, Party } from "./rally.ts"
 import { WebRally } from "./rally-track.ts"
 
 const signature = "slipstream/1"
@@ -81,7 +81,7 @@ const demo = Effect.scoped(Effect.gen(function*() {
 
   /**
    * The room each search reserved, by its name. The queue opens the socket and `Session.Transport` hands it to the
-   * tree; `over` is how the queue hears that the tree has let go of it.
+   * page; `over` is how the queue hears that the page has let go of it.
    */
   const rooms = new Map<string, {
     readonly connection: Transport.Connection
@@ -105,7 +105,7 @@ const demo = Effect.scoped(Effect.gen(function*() {
         return { room, over }
       }
       const host = yield* SessionHost.host(
-        Session.online(ArenaLogic, { props: { map: "circuit" }, room, seats: 2 }),
+        Session.online(ArenaGame, { props: { map: "circuit" }, room, seats: 2 }),
         { match: room, signature, maxPlayers: 2, dt: 1 / 30, confirmationDelay: 2 }
       )
       const seat = yield* host.admit()
@@ -134,7 +134,7 @@ const demo = Effect.scoped(Effect.gen(function*() {
       () => Effect.sync(() => panel.send(Message.Party({ id: null })))
     )),
     Layer.succeed(Matchmaking, {
-      // The search owns its reservation, so cancelling the feed closes this scope and the room with it.
+      // The search owns its reservation, so canceling it closes this scope and the room with it.
       find: () =>
         Stream.unwrap(Effect.gen(function*() {
           const simulation = panel.model()?.scenario
@@ -148,10 +148,10 @@ const demo = Effect.scoped(Effect.gen(function*() {
           if (simulation === "queue-error") {
             reached = true
             display("practice", "Queue unavailable. Practice continues.")
-            return Stream.make(new Parted({ played: false }))
+            return Stream.make<News[]>({ _tag: "Parted", played: false })
           }
           const { room, over } = yield* Effect.orDie(reserve(simulation === "bad-snapshot"))
-          const ended = Effect.gen(function*() {
+          const ended = Effect.gen(function*(): Generator<Effect.Effect<void>, News> {
             yield* Deferred.await(over)
             reached = true
             disconnect = undefined
@@ -160,9 +160,9 @@ const demo = Effect.scoped(Effect.gen(function*() {
               : "Back in practice. Your party is still here.")
             dropped = false
             // A room this page never reached was no match, so the practice it was in carries on.
-            return new Parted({ played: simulation !== "bad-snapshot" })
+            return { _tag: "Parted", played: simulation !== "bad-snapshot" }
           })
-          return Stream.make(new Found({ room })).pipe(Stream.concat(Stream.fromEffect(ended)))
+          return Stream.make<News[]>({ _tag: "Found", room }).pipe(Stream.concat(Stream.fromEffect(ended)))
         }))
     }),
     // The room this page already reached. Letting go of the link is what ends the match.

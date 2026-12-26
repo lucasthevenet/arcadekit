@@ -8,10 +8,8 @@
 A panel can follow the size of its element. Give it `size: "fill"`, and let the page stretch the canvas:
 
 ```ts
-const View = Three.scene(GameLogic).make({
-  size: "fill",
-  view: h => h.group("world", h.camera("eye"), h.box("crate"))
-})
+const View = Three.node(Yard, { size: "fill" }, h =>
+  h.group("world", h.camera("eye"), h.box("crate")))
 ```
 
 - `h.size` is the size of the element now, in CSS pixels, and the drawing buffer has the display's own pixels. `pixelRatio` replaces the display's ratio, and `resolution` multiplies either one.

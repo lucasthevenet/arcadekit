@@ -1,45 +1,38 @@
-import { Schema } from "effect"
-import { Input, Message, Scene } from "arcadekit"
+import { Effect } from "effect"
+import { Input, Node, type Player } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Ui } from "./controls.ts"
 
-export class Done extends Message.make("Done", {}) {}
+/** The rebinding screen, on top of whatever opened it. It rebinds the seat of the player who did. */
+export class Settings extends Node.Service<Settings>()("Settings", {
+  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+    yield* Node.capture("all")
+    const row = yield* Node.state(0)
+    yield* Node.connect(Node.pressed(Ui.Up, player), () => row.update(i => Math.max(0, i - 1)))
+    yield* Node.connect(Node.pressed(Ui.Down, player), Effect.fnUntraced(function*() {
+      const { actions } = yield* Input.Bindings
+      yield* row.update(i => Math.min(actions.length - 1, i + 1))
+    }))
+    yield* Node.connect(Node.pressed(Ui.Confirm, player), Effect.fnUntraced(function*() {
+      const { actions, listen } = yield* Input.Bindings, action = actions[yield* row.get]
+      if (action) yield* listen((yield* Node.players).indexOf(player), action)
+    }))
+    yield* Node.connect(Node.pressed(Ui.Back, player), () => Node.free)
+    return { row: row.get }
+  })
+}) {}
 
-/** Rebinding screen, stacked on whatever selected it. It rebinds the seat that opened it. */
-export const Settings = Scene.local({
-  name: "Settings",
-  model: Schema.Struct({ row: Schema.Int }),
-  emits: [Done],
-  input: Ui,
-  captures: "all"
-})
-
-export const SettingsLogic = Settings.logic({
-  uses: [Input.Bindings],
-  init: () => ({ row: 0 }),
-  on: {
-    Up: $ => $.evolve({ row: i => Math.max(0, i - 1) }),
-    Down: $ => $.evolve({ row: i => Math.min($.get(Input.Bindings).actions.length - 1, i + 1) }),
-    Confirm: $ => {
-      const action = $.get(Input.Bindings).actions[$.model.row]
-      return action ? $.send(Input.Bindings, new Input.Listen({ seat: $.seat, action: action.id })) : $
-    },
-    Back: $ => $.emit(new Done())
-  }
-})
-
-export const SettingsView = Browser.scene(SettingsLogic).make({
-  view: (h, model) => {
-    const { actions, label, listening } = h.get(Input.Bindings)
-    return h.table.attrs({ class: "settings" }).children(
-      h.tbody(...actions.map((action, i) =>
-        h.tr.key(action.id).attrs({ "data-action": action.id, "data-at": i === model.row ? "on" : "off" }).children(
-          h.th(i === model.row ? `> ${action.id}` : action.id),
-          ...h.seats.map(({ seat }) =>
-            h.td.key(String(seat)).attrs({ "data-seat": String(seat) }).children(
-              listening?.action === action.id && listening.seat === seat ? "Press a key..." : label(seat, action)
-            ))
-        )))
-    )
-  }
-})
+export const SettingsView = Browser.node(Settings, Effect.fnUntraced(function*(h, settings) {
+  const { actions, label, listening } = yield* Input.Bindings
+  const row = yield* settings.row, waiting = yield* listening
+  const cells = yield* Effect.forEach(actions, action =>
+    Effect.forEach(h.seats, ({ seat }) =>
+      waiting?.action === action.id && waiting.seat === seat ? Effect.succeed("Press a key...") : label(seat, action)))
+  return h.table.attrs({ class: "settings" }).children(
+    h.tbody(...actions.map((action, i) =>
+      h.tr.key(action.id).attrs({ "data-action": action.id, "data-at": i === row ? "on" : "off" }).children(
+        h.th(i === row ? `> ${action.id}` : action.id),
+        ...cells[i]!.map((text, seat) => h.td.key(String(seat)).attrs({ "data-seat": String(seat) }).children(text))
+      )))
+  )
+}))

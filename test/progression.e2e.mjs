@@ -2,15 +2,14 @@ import { strict as assert } from "node:assert"
 import { Effect } from "effect"
 import { Player, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { ReefRunnerLogic, Sub } from "./fixtures/progression/progression.ts"
+import { ReefRunnerGame, Sub } from "./fixtures/progression/progression.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 const diver = Player.Id.make("0")
-const read = game => game.state.nodes.find(node => node.path === "ReefRunner").model
 
 /** A whole dive in Node, one input a tick: two respecs, every upgrade and the vault at the end. */
 const record = Effect.gen(function*() {
-  const game = yield* Session.run(Session.local(ReefRunnerLogic, { seats: 1 }), { record: true })
+  const game = yield* Session.run(Session.local(ReefRunnerGame, { seats: 1 }), { record: true })
   const move = to => Sub.Move({ to })
   const tank = Sub.Train({ skill: "Tank" })
   const inputs = [
@@ -24,17 +23,17 @@ const record = Effect.gen(function*() {
     yield* game.tick()
     for (const fact of game.heard.slice(seen)) {
       if (["NeedFins", "Locked", "Finished", "Unreachable", "OutOfAir", "Blocked"].includes(fact.tag)) {
-        refusals.push(fact.body?.reason?._tag ?? fact.tag)
+        refusals.push(fact.message.reason?._tag ?? fact.tag)
       }
-      if (fact.tag === "LeveledUp") levels.push(fact.body.level)
-      if (fact.tag === "Unlocked") unlocks.push(fact.body.reward)
+      if (fact.tag === "LeveledUp") levels.push(fact.message.level)
+      if (fact.tag === "Unlocked") unlocks.push(fact.message.reward)
     }
     seen = game.heard.length
   }
   assert.deepEqual(refusals, ["InsufficientPoints", "NeedFins", "Finished"])
   assert.deepEqual(levels, [2, 3, 4, 5])
   assert.deepEqual(unlocks, ["Vault"])
-  assert.equal(read(game).position, 34)
+  assert.equal(game.read(reef => reef.dive).position, 34)
   return Replay.encode(game.recording())
 })
 
@@ -49,7 +48,7 @@ browserTest("progression", async open => {
 
   const page = await open(1180)
   await page.locator("#cell-1:enabled").waitFor()
-  await checkSessionReplay(page, "progression", "ReefRunnerLogic", record, 5)
+  await checkSessionReplay(page, "progression", "ReefRunnerGame", record, 5)
 
  /** Each key is one turn, so the submarine has to arrive before the next one is sent. */
   const key = k => page.keyboard.press(k)

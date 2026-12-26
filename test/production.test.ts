@@ -11,7 +11,7 @@ import { targets } from "./production/targets.ts"
 function tick(tick: number, ms = 2): Profiler.Tick {
   return {
     tick, ms, nodes: [], network: undefined,
-    memory: { entities: 4, slots: 12, columnBytes: 80, physicsBytes: 24, bodies: 2, contacts: 0 }
+    memory: { nodes: 1, entities: 4, slots: 12, columnBytes: 80, physicsBytes: 24, bodies: 2, contacts: 0 }
   }
 }
 
@@ -21,7 +21,7 @@ function frame(tick: number, steps: number, intervalMs: number | null, dropped =
 
 function report(ticks: Profiler.Tick[], frames: Profiler.Frame[], sampleErrors = 0): Profiler.Report {
   return {
-    format: 2, ticks, frames, network: undefined,
+    format: 3, ticks, frames, network: undefined,
     summary: { budgetMs: 16, meanMs: 0, p95Ms: 0, peakMs: 0, overBudget: 0, dropped: 0, sampleErrors }
   }
 }

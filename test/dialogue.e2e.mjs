@@ -4,13 +4,13 @@ import { buildExample, soon, tabs, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Ferry, FerryLogic, Watch } from "./fixtures/dialogue/dialogue.ts"
+import { FerryGame, Watch } from "./fixtures/dialogue/dialogue.ts"
 
 const blocked = ["RadioBlocked", "QuestBlocked", "WrongSignal", "WaitForOrders"]
 
 test("The Last Ferry preserves dialogue choices across replay and reload", async ({ browser }) => {
   const run = await Effect.runPromise(Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(FerryLogic), { record: true, checkpointInterval: 4 })
+    const game = yield* Session.run(Session.local(FerryGame), { record: true, checkpointInterval: 4 })
     const say = (node, turn, choice) => Watch.Answer({ reply: { node, turn, choice } })
     const flash = lamp => Watch.Signal({ lamp })
     const inputs = [
@@ -24,12 +24,12 @@ test("The Last Ferry preserves dialogue choices across replay and reload", async
       game.press("0", input)
       yield* game.tick()
       for (const fact of game.drain()) {
-        if (blocked.includes(fact.tag)) refusals.push(fact.body.reason?._tag ?? fact.tag)
+        if (blocked.includes(fact.tag)) refusals.push(fact.message.reason?._tag ?? fact.tag)
       }
       if ([5, 13, inputs.length].includes(game.state.tick)) checkpoints.push(game.checkpoint())
     }
     assert.deepEqual(refusals, ["Stale", "Unavailable", "WrongSignal", "Stale"])
-    assert.equal(game.model(Ferry).badges, 2)
+    assert.equal(game.state.model.badges, 2)
     return { json: Replay.encode(game.recording()), checkpoints }
   }))
 
@@ -37,12 +37,12 @@ test("The Last Ferry preserves dialogue choices across replay and reload", async
     stdin: {
       contents: `import { Effect } from "effect"
         import { Replay } from "arcadekit/replay"
-        import { FerryLogic } from "./test/fixtures/dialogue/dialogue.ts"
+        import { FerryGame } from "./test/fixtures/dialogue/dialogue.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
-          const lights = yield* Replay.run(FerryLogic, tape, { at: 5, seek: true })
-          const crossing = yield* Replay.run(FerryLogic, tape, { at: 13, seek: true })
-          const end = yield* Replay.run(FerryLogic, tape)
+          const lights = yield* Replay.run(FerryGame, tape, { at: 5, seek: true })
+          const crossing = yield* Replay.run(FerryGame, tape, { at: 13, seek: true })
+          const end = yield* Replay.run(FerryGame, tape)
           if (end.diverged.length > 0) throw new Error("Diverged at " + end.diverged.join())
           return [lights.checkpoint, crossing.checkpoint, end.checkpoint]
         }))`,
@@ -95,9 +95,9 @@ test("The Last Ferry preserves dialogue choices across replay and reload", async
   for (const width of [320, 365, 366, 390, 620, 621, 850, 851, 1080]) {
     await phone.setViewportSize({ width, height: 844 })
     assert.ok(await phone.evaluate(() => {
-      const sea = document.getElementById("scene").getBoundingClientRect()
+      const bay = document.getElementById("bay").getBoundingClientRect()
       return document.body.scrollWidth <= innerWidth &&
-        [...document.querySelectorAll(".lamp")].every(b => b.getBoundingClientRect().bottom < sea.bottom) &&
+        [...document.querySelectorAll(".lamp")].every(b => b.getBoundingClientRect().bottom < bay.bottom) &&
         [...document.querySelectorAll("button")].every(b => b.scrollWidth <= b.clientWidth)
     }), "Layout at " + width)
   }

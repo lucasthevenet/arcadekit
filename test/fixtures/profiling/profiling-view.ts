@@ -1,17 +1,17 @@
 /**
  * The Peg Drop page: the board on a canvas, the score beside it, and the inspector over both.
  *
- * The page is a local scene and the marbles are a session, so the panel's clock, checkpoint and profile all belong
- * to the board. The collision overlay is drawn over the canvas the viewport opened, which is why the page says
- * which canvas and how big it is in logical units.
+ * The marbles are a session that a node of the page holds, so the panel's checkpoint and profile belong to the board.
+ * The collision overlay is drawn over the canvas that shows the session, which is why the page says which canvas and
+ * how big it is in logical units.
  */
-import { Cause, Effect, Layer, Schema } from "effect"
+import { Cause, Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Scene, Session } from "arcadekit"
+import { Input, Node, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { Feed, marbles, PegDrop, PegDropLogic, pegs, scale, scores } from "./profiling.ts"
+import { Feed, PegDrop, PegDropGame, pegs, scale, Scored, scores } from "./profiling.ts"
 
 const panel = document.getElementById("ui")!
 const size = [560, 420] as const
@@ -72,53 +72,40 @@ export const Pad = Input.actions("Pegdrop", {
   Burst: Input.button([Input.key("Space")])
 })
 
-const Arcade = Scene.local({
-  name: "Arcade",
-  model: Schema.Struct({ score: Schema.Int, landed: Schema.Int }),
-  input: Pad,
-  shares: ({ model }) => model
-})
-
-const Board = Canvas.configure({ pixelRatio: 2 }).scene(PegDropLogic).make({
-  size,
-  view(h) {
-    const nodes = [h.image("board", { image: board, x: 0, y: 0, width: 560, height: 420 })]
-    for (const { entity, pose } of h.world.rows(marbles)) {
-      const x = pose.x * scale, y = pose.y * scale
-      const key = "ball" + entity.index
-      nodes.push(
-        h.circle(key + "-halo", { x, y, radius: 14, fill: "#ffbc4726" }),
-        h.circle(key, { x, y, radius: 8.5, fill: "#de7122" }),
-        h.circle(key + "-gold", { x, y: y - 1, radius: 7.5, fill: "#ffc15b" }),
-        h.circle(key + "-light", { x: x - 2, y: y - 3, radius: 3, fill: "#fff7c9" })
-      )
-    }
-    return nodes
+const Board = Canvas.configure({ pixelRatio: 2 }).node(PegDrop, { size }, (h, game) => Effect.gen(function*() {
+  const nodes = [h.image("board", { image: board, x: 0, y: 0, width: 560, height: 420 })]
+  for (const { entity, pose } of yield* game.marbles) {
+    const x = pose.x * scale, y = pose.y * scale
+    const key = "ball" + entity.index
+    nodes.push(
+      h.circle(key + "-halo", { x, y, radius: 14, fill: "#ffbc4726" }),
+      h.circle(key, { x, y, radius: 8.5, fill: "#de7122" }),
+      h.circle(key + "-gold", { x, y: y - 1, radius: 7.5, fill: "#ffc15b" }),
+      h.circle(key + "-light", { x: x - 2, y: y - 3, radius: 3, fill: "#fff7c9" })
+    )
   }
-})
-
-const Stage = Browser.scene(PegDropLogic).make({
-  view: h => h.viewport(Board, { label: "Pegboard. Tap to drop a marble or press space for a burst." })
-})
+  return nodes
+}))
 
 /** The pointer axis reads -1 to 1 across the surface; the board is 11.2 units wide. */
 const aimed = (aim: number) => Math.max(.4, Math.min(10.8, (aim + 1) / 2 * 11.2))
 
-const ArcadeLogic = Arcade.logic({
-  uses: [Scene.optional(PegDrop)],
-  children: () => ({ board: Session.local(PegDropLogic, { seats: 1 }) }),
-  init: () => ({ score: 0, landed: 0 }),
-  on: {
-    Drop: $ => $.press(Feed.Drop({ x: aimed($.input.Aim), burst: false })),
-    Burst: $ => $.press(Feed.Drop({ x: 5.6, burst: true })),
-    PegDrop: {
-      Scored: ($, { points }) => $.evolve({ score: score => score + points, landed: landed => landed + 1 })
-    }
-  }
-})
+class Arcade extends Node.Service<Arcade>()("Arcade", {
+  make: Effect.fnUntraced(function*() {
+    const match = yield* Session.add("Board", Session.local(PegDropGame))
+    const score = yield* Node.state(0)
+    yield* Node.connect(Node.pressed(Pad.Drop), Effect.fnUntraced(function*({ player }) {
+      const { Aim } = yield* Node.input(Pad, player)
+      yield* Node.press(Feed.Drop({ x: aimed(Aim), burst: false }), player)
+    }))
+    yield* Node.connect(Node.pressed(Pad.Burst), ({ player }) => Node.press(Feed.Drop({ x: 5.6, burst: true }), player))
+    yield* Node.connect(match.heard(Scored), ({ points }) => score.update(n => n + points))
+    return { match, score: score.get }
+  })
+}) {}
 
-const ArcadeView = Browser.scene(ArcadeLogic).make({
-  view: (h, model) =>
+const ArcadeView = Browser.node(Arcade, (h, { match, score }) =>
+  Effect.map(score, score =>
     h.div(
       h.header(
         h.div(
@@ -127,10 +114,12 @@ const ArcadeView = Browser.scene(ArcadeLogic).make({
         ),
         h.div.attrs({ class: "score" }).children(
           h.span("LIVE SCORE"),
-          h.output.attrs({ id: "score" }).children(String(model.score).padStart(6, "0"))
+          h.output.attrs({ id: "score" }).children(String(score).padStart(6, "0"))
         )
       ),
-      h.div.attrs({ class: "board" }).children(h.children.board(Stage)),
+      h.div.attrs({ class: "board" }).children(
+        h.session(match, Board, { label: "Pegboard. Tap to drop a marble or press space for a burst." })
+      ),
       h.section(
         h.div(
           h.strong("Tap the board to drop a marble."),
@@ -146,8 +135,7 @@ const ArcadeView = Browser.scene(ArcadeLogic).make({
           "Burst ×20"
         )
       )
-    )
-})
+    )))
 
 export const play = Effect.gen(function*() {
   const handle = yield* Browser.attach(ArcadeView, panel, { actions: [Pad] })

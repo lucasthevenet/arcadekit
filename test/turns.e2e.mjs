@@ -1,9 +1,8 @@
 import { strict as assert } from "node:assert"
-import { Effect } from "effect"
-import { Player } from "arcadekit"
+import { Effect, Option } from "effect"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
-import { Draw, fruit, Keys, Orchard, TableView } from "./fixtures/turns/turns.ts"
+import { Draw, fruit, Keys, ParlorView, Table } from "./fixtures/turns/turns.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 /** The six choices the page makes, as the keys the page presses and the fruit each one stands for. */
@@ -11,25 +10,24 @@ const win = "333123"
 
 /** Play the same draft headless, and answer with the recording of the session the tree opened. */
 const record = Effect.gen(function*() {
-  const story = yield* Story.run(TableView, { actions: [Keys], roster: [Player.Id.make("0")] })
+  const story = yield* Story.run(ParlorView, { actions: [Keys] })
   yield* story.tick()
   for (const [at, digit] of [...win].entries()) {
     yield* story.press(0, Draw.Choose({ decision: fruit[Number(digit) - 1] }))
     // The harvest screen that choice may have opened closes again.
     if (at < win.length - 1) yield* story.press(0, Keys.Next)
   }
-  const draft = yield* story.model(Orchard)
-  assert.deepEqual(draft?.scores, { Fox: 13, Hare: 12 })
-  const taken = yield* story.recording(Orchard)
-  assert.ok(taken)
-  return Replay.encode(taken)
+  const draft = yield* story.look(Table, table => table.match.read(orchard => orchard.draft))
+  assert.deepEqual(Option.getOrThrow(draft).scores, { Fox: 13, Hare: 12 })
+  const taken = yield* story.look(Table, table => table.match.recording)
+  return Replay.encode(Option.getOrThrow(taken))
 })
 
 browserTest("turns", async open => {
   const page = await open()
   await page.locator("#prompt", { hasText: "Which fruit will be left?" }).waitFor()
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth), "Horizontal overflow")
-  await checkSessionReplay(page, "turns", "OrchardLogic", record, 4)
+  await checkSessionReplay(page, "turns", "OrchardGame", record, 4)
 
   // Six choices and two harvest screens, each one waited for rather than timed.
   const beats = [

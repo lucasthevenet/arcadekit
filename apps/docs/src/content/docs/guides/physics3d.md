@@ -11,56 +11,65 @@ Add the 3D solver to your project.
 pnpm add @dimforge/rapier3d-compat@0.21.0
 ```
 
-Use `Story.simulate` to step the world without a renderer. Drop a crate onto a floor and cast a ray to check what it hits.
+`Body3D.make` turns the node that is being made into a body. Use `Story.simulate` to run the game without a renderer. Drop a crate onto a floor and cast a ray to check what it hits.
 
 ```ts
 import { Effect, Option } from "effect"
-import { Scene } from "arcadekit"
-import { World } from "arcadekit/ecs"
+import { Node } from "arcadekit"
 import { Quat, Vec3 } from "arcadekit/math"
-import { Body, Physics3D, Shape } from "arcadekit/physics/3d"
+import { Body, Body3D, Shape } from "arcadekit/physics/3d"
 import { Story } from "arcadekit/testing"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 
-const physics = Physics3D.define({ substeps: 2 })
-const floor = Body.fixed({ shape: Shape.box(10, 0.5, 10) })
-const crate = Body.dynamic({ shape: Shape.box(1, 1, 1), friction: 0.7, ccd: true })
+class Floor extends Node.Service<Floor>()("Floor", {
+  make: Effect.fnUntraced(function*() {
+    yield* Body3D.make(Body.fixed({ shape: Shape.box(10, 0.5, 10) }), { x: 0, y: -0.25, z: 0 })
+  })
+}) {}
 
-const Tumble = Scene.simulation({ name: "Tumble", world: World.define(physics) })
-const TumbleLogic = Tumble.logic({
-  init({ world }) {
-    world.spawn(Body.prefab, Body.at(floor, Vec3.make(0, -0.25, 0)))
-    world.spawn(Body.prefab, Body.at(crate, {
+const wood = Body.dynamic({ shape: Shape.box(1, 1, 1), friction: 0.7, ccd: true })
+
+class Crate extends Node.Service<Crate>()("Crate", {
+  make: Effect.fnUntraced(function*() {
+    const body = yield* Body3D.make(wood, {
       x: 0, y: 3, z: 0,
       rotation: Quat.fromAxisAngle(Vec3.unitY, Math.PI / 4),
       angular: Vec3.make(0, 0, 1)
-    }))
-    return {}
-  }
-})
+    })
+    return { pose: body.pose.get, me: yield* Node.self }
+  })
+}) {}
+
+class Tumble extends Node.Service<Tumble>()("Tumble", {
+  make: Effect.fnUntraced(function*() {
+    yield* Body3D.setup({ substeps: 2 })
+    yield* Floor.add("Floor")
+    return yield* Crate.add("Crate")
+  })
+}) {}
 
 const run = Effect.gen(function*() {
-  const story = yield* Story.simulate(TumbleLogic)
+  const story = yield* Story.simulate(Node.simulation(Tumble))
   story.tick(90)
-  const frame = story.world(Tumble)!.resource(physics.frame)
-  const hit = frame.raycast(Vec3.make(0, 8, 0), Vec3.make(0, -1, 0), 12)
-  if (Option.isSome(hit)) console.log(hit.value.entity, hit.value.point)
+  const crate = story.read(crate => crate.me)
+  const hit = story.read(() => Body3D.raycast({ x: 0, y: 8, z: 0 }, { x: 0, y: -1, z: 0 }, 12))
+  if (Option.isSome(hit)) console.log(hit.value.node.node === crate.node) // true
 })
 
 await Effect.runPromise(run.pipe(Effect.provide(Rapier3D.layer)))
 ```
 
-The definition names no solver, so you can declare it, the scenes, the logic and the views at the top of a module. Provide `Rapier3D.layer` once, where the program runs. If you forget it, the program does not compile. Keep it provided for the entire session, including restores and queries on earlier frames.
+A body names no solver, so you can declare the nodes and the views at the top of a module. Provide `Rapier3D.layer` once, where the program runs. If you forget it, the program does not compile. Keep it provided for the entire session, including restores and queries on earlier ticks.
 
-The same [physics phase, contact ordering, groups and snapshot rules](/guides/physics2d/#connecting-game-systems) apply in 3D. The default gravity is `{ x: 0, y: -9.81, z: 0 }`. A restore requires the same dimension, solver version and settings.
+A body in 3D has the same members as one [in 2D](/guides/physics2d/#move-a-body), and areas, contacts, groups and snapshots follow the same rules. The default gravity is `{ x: 0, y: -9.81, z: 0 }`. A restore requires the same dimension, solver version and settings.
 
-Set `lengthUnit` to the typical size of a dynamic body in metres (default `1`). Rapier uses it to scale contact prediction and solver tolerances. For 5 cm tiles, set `lengthUnit: 0.05` to keep the prediction distance smaller than the gap between neighbours. Gravity and the simulation clock stay the same.
+Set `lengthUnit` in `Body3D.setup` to the typical size of a dynamic body in metres (default `1`). Rapier uses it to scale contact prediction and solver tolerances. For 5 cm tiles, set `lengthUnit: 0.05` to keep the prediction distance smaller than the gap between neighbours. Gravity and the simulation clock stay the same.
 
 ## Poses and motion
 
-The packed `Body.Pose` stores `x`, `y`, `z`, `qx`, `qy`, `qz` and `qw` as f32 columns. Use `Body.pose(position, rotation)` to teleport a body and `Body.rotation(pose)` to read a unit quaternion. For a Three.js node pass `position: Vec3.toTuple(pose)` and `quaternion: Quat.toTuple(Body.rotation(pose))`. The solver owns world-space poses. Parent transforms and visual scale do not change a collider.
+The `pose` of a body is `{ x, y, z, rotation }`, where `rotation` is a unit quaternion. Its `velocity` and what you give to `push` have `x`, `y`, `z` in metres per second and `angularX`, `angularY`, `angularZ` in radians per second. `push` takes any of the six, for example `body.push({ y: 2, angularY: 0.5 })`. Only dynamic bodies accept impulses. The solver consumes them once, including when a tick has multiple substeps. `Body3D.make` accepts initial linear velocity as `vx`, `vy`, `vz` and angular velocity as a vector.
 
-`Body.at` accepts initial linear velocity as `vx`, `vy`, `vz` and angular velocity as a vector in radians per second. Use `Body.motion(linear, angular)` to set all six columns of `Body.Velocity` or `Body.Impulse`. In a writing query, assign individual columns directly, for example `velocity.z = -2` or `impulse.angularY += 0.5`. Only dynamic bodies accept impulses. The physics phase consumes them once, including when a tick has multiple substeps.
+`h.nodes` in a [Three.js view](/guides/renderers/) puts what a node draws at the pose of its body. For an object that you place yourself, pass `position: Vec3.toTuple(pose)` and `quaternion: Quat.toTuple(pose.rotation)`. The solver owns the pose of a body in the game. The node above it and visual scale do not change a collider.
 
 ## Shapes and contacts
 
@@ -74,6 +83,12 @@ const dumbbell = Shape.compound([
 ])
 ```
 
-Compound parts accept local positions and quaternion rotations. They share material, sensor settings, collision masks and one entity reference. Parts must be primitives. For a sweep or overlap, pass either a packed pose or `{ x, y, z, rotation }`. Omit the rotation for an axis-aligned query. The [frame methods](/guides/physics2d/#filtering-and-queries) return 3D points and normals. To handle contacts in scene logic, declare `messages: [Physics3D.Contact]` on the scene and implement `update.Contact`.
+Compound parts accept local positions and quaternion rotations. They share material, sensor settings, collision masks and one node. Parts must be primitives. For a sweep or overlap, pass `{ x, y, z, rotation }`. Omit the rotation for an axis-aligned query. The [queries](/guides/physics2d/#filtering-and-queries) return 3D points and normals.
+
+## Hundreds of bodies
+
+For a crowd of equal bodies, such as a field of dominoes, put them in an [ECS world](/guides/ecs/). Describe the physics with `Physics3D.define({ lengthUnit, substeps })`, pass it to `World.define`, and add the world to a node, as [in 2D](/guides/physics2d/#hundreds-of-bodies). The node hears contacts with `heard(Physics3D.Contact)`.
+
+In a world, the packed `Body.Pose` stores `x`, `y`, `z`, `qx`, `qy`, `qz` and `qw` as f32 columns. Use `Body.pose(position, rotation)` to teleport a body and `Body.rotation(pose)` to read a unit quaternion. Use `Body.motion(linear, angular)` to set all six columns of `Body.Velocity` or `Body.Impulse`. In a writing query, assign individual columns directly, for example `velocity.z = -2` or `impulse.angularY += 0.5`.
 
 Run `pnpm run test:physics3d` to replay 300 recorded ticks in Chromium and exercise the Three.js controls. `pnpm run bench:physics3d` measures 600 simulation ticks with ECS, contacts and binary snapshots, then repeats those ticks from a checkpoint and checks the final state. Rendering and explicit JSON serialization are excluded from the timing.

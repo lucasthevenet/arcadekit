@@ -1,15 +1,14 @@
 /**
- * Rally Bay on the scene tree: a court every peer runs, one paddle per member of the match, and a page that joins it.
+ * Rally Bay: a court with a paddle on each side and a ball between them, which every machine in the room runs.
  *
- * The court is a `Scene.simulation`, so this one file serves the authority behind a WebSocket and the client in the
- * page. A paddle is keyed by `Player.Id`, which is how each member's own controls reach its own paddle; a side the
- * room has given nobody is played by the court itself.
+ * The first member of the match plays coral and the second one blue. A side the room has given nobody is played by the
+ * court itself. This one file serves the authority behind a WebSocket and the client in the page.
  */
-import { Schema } from "effect"
-import { Input, Message, Player, Scene } from "arcadekit"
+import { Effect, Random, Schema } from "effect"
+import { Input, Message, Node, Node2D, Player } from "arcadekit"
 
 /**
- * The room both ends name. A session takes the match id from the room its tree asked for, so the page and the
+ * The room both ends name. A session takes the match id from the room its page asked for, so the page and the
  * server have to agree on it: the signature tells two builds apart, not the name.
  */
 export const room = "bay"
@@ -24,7 +23,7 @@ export const Pad = Input.actions("Rally", {
     Input.keys("KeyW", "KeyS"),
     Input.padAxis("LeftY")
   ], { steps: 127 }),
-  /** A control is in hand. While none is, the court plays this side. */
+  /** A control is in hand. While none is, the paddle stays where it was sent. */
   Hold: Input.button([
     Input.press({ zone: field }), Input.key("ArrowUp"), Input.key("ArrowDown"),
     Input.key("KeyW"), Input.key("KeyS")
@@ -36,98 +35,122 @@ export const Pad = Input.actions("Rally", {
 
 export class Served extends Message.make("Served", { by: Player.Id }) {}
 
-const clamp = (n: number, limit: number) => Math.max(-limit, Math.min(n, limit))
-/** How far from the middle a paddle reaches. */
+export type Side = "coral" | "blue"
+const middle = { x: 400, y: 200 }
+/** How far from the middle of the court a paddle reaches. */
 const reach = 152
+const clamp = (n: number, limit: number) => Math.max(-limit, Math.min(n, limit))
+const reached = (y: number) => middle.y + clamp(y - middle.y, reach)
 
-export const Paddle = Scene.simulation({
-  name: "Paddle",
-  key: Player.Id,
-  props: Schema.Struct({ side: Schema.Literals(["coral", "blue"]) }),
-  model: Schema.Struct({ target: Schema.Int }),
-  input: { Aim: Pad.Aim, Hold: Pad.Hold, Nudge: Pad.Nudge },
-  shares: ({ model, props }) => ({ side: props.side, target: model.target })
+/** What the ball and the paddles ask of the court they are on. */
+export class Court extends Node.Contract<Court, {
+  readonly ball: Effect.Effect<Node2D.Pose>
+  /** How high the paddle of a side stands. */
+  readonly paddle: (side: Side) => Effect.Effect<number>
+}>()("RallyBay") {}
+
+/** One side of the court. The member in its slot drives it. While there is none it drifts after the ball, and slower. */
+export class Paddle extends Node.Service<Paddle>()("Paddle", {
+  make: Effect.fnUntraced(function*({ side, slot }: { readonly side: Side; readonly slot: number }) {
+    const place = yield* Node2D.place({ x: side === "coral" ? 38 : 762, y: middle.y })
+    /** Where it is going. */
+    const goal = yield* Node.state(middle.y)
+    const player = Effect.map(Node.players, players => players[slot])
+
+    yield* Node.connect(Node.pressed(Pad.Nudge), Effect.fnUntraced(function*({ data, player: by }) {
+      if (by === (yield* player)) yield* goal.update(y => reached(y + data.by))
+    }))
+    yield* Node.process(Effect.gen(function*() {
+      const own = yield* player
+      if (own === undefined) yield* goal.set(reached((yield* (yield* Court).ball).y))
+      else {
+        const { Aim, Hold } = yield* Node.input(Pad, own)
+        if (Hold) yield* goal.set(middle.y + Aim * reach)
+      }
+      const to = yield* goal.get, step = (own === undefined ? 210 : 600) * (yield* Node.delta)
+      yield* place.update(at => ({ ...at, y: at.y + clamp(to - at.y, step) }))
+    }))
+    return { side, player, goal: goal.get, y: Effect.map(place.get, at => at.y) }
+  })
+}) {}
+
+export class Ball extends Node.Service<Ball>()("Ball", {
+  make: Effect.fnUntraced(function*() {
+    const place = yield* Node2D.place(middle)
+    const velocity = yield* Node.state({ x: 0, y: 0 })
+    /** Hits since the serve. */
+    const rally = yield* Node.state(0)
+    /** It went past the paddle of this side. */
+    const passed = yield* Node.signal<Side>()
+
+    const rest = Effect.all([place.set({ ...middle, angle: 0 }), velocity.set({ x: 0, y: 0 }), rally.set(0)], { discard: true })
+    const serve = Effect.fnUntraced(function*(to: Side) {
+      const y = yield* Random.nextBetween(90, 270)
+      yield* velocity.set({ x: to === "coral" ? -360 : 360, y: (yield* Random.nextBoolean) ? y : -y })
+    })
+
+    yield* Node.process(Effect.gen(function*() {
+      let { x: vx, y: vy } = yield* velocity.get
+      if (vx === 0) return
+      const dt = yield* Node.delta, from = yield* place.get, side = vx < 0 ? "coral" : "blue"
+      let x = from.x + vx * dt, y = from.y + vy * dt
+      if (y < 10 || y > 390) {
+        y = y < 10 ? 20 - y : 780 - y
+        vy = -vy
+      }
+      const line = side === "coral" ? 58 : 742
+      const crossed = side === "coral" ? from.x > line && x <= line : from.x < line && x >= line
+      const offset = y - (yield* (yield* Court).paddle(side))
+      if (crossed && Math.abs(offset) <= 55) {
+        x = line
+        vx = (side === "coral" ? 1 : -1) * Math.min(660, Math.abs(vx) + 30)
+        vy = clamp(offset * 7.5 + Math.sign(vy) * 60, 420)
+        yield* rally.update(n => n + 1)
+      }
+      yield* place.set({ ...from, x, y })
+      yield* velocity.set({ x: vx, y: vy })
+      if (x < 0 || x > 800) yield* passed.emit(side)
+    }))
+    return { at: place.get, velocity: velocity.get, rally: rally.get, passed, rest, serve }
+  })
+}) {}
+
+export const RallyBay = Node.implement(Court, {
+  make: Effect.fnUntraced(function*() {
+    const score = yield* Node.state({ coral: 0, blue: 0 })
+    const playing = yield* Node.state(false)
+    const coral = yield* Paddle.add("Coral", { side: "coral", slot: 0 })
+    const blue = yield* Paddle.add("Blue", { side: "blue", slot: 1 })
+    const ball = yield* Ball.add("Ball")
+    /** The sides take turns at the serve. */
+    const serving = yield* Node.timer("1 second", Effect.flatMap(score.get, now =>
+      ball.serve((now.coral + now.blue) % 2 ? "coral" : "blue")))
+
+    yield* Node.connect(Node.pressed(Pad.Serve), Effect.fnUntraced(function*({ player }) {
+      if (yield* playing.get) return
+      yield* playing.set(true)
+      yield* score.set({ coral: 0, blue: 0 })
+      yield* serving.start("333 millis")
+      yield* Node.announce(new Served({ by: player }))
+    }))
+    yield* Node.connect(ball.passed, Effect.fnUntraced(function*(side) {
+      yield* ball.rest
+      yield* score.update(now => side === "coral" ? { ...now, blue: now.blue + 1 } : { ...now, coral: now.coral + 1 })
+      const now = yield* score.get
+      if (Math.max(now.coral, now.blue) < 5) yield* serving.start()
+      else yield* playing.set(false)
+    }))
+    // Nobody is left, so the rally stops and the court waits for the next serve.
+    yield* Node.connect(Node.left, Effect.fnUntraced(function*() {
+      if ((yield* Node.players).length > 0) return
+      yield* Effect.all([playing.set(false), serving.stop, ball.rest], { discard: true })
+    }))
+    return {
+      ball: ball.at, paddle: side => (side === "coral" ? coral : blue).y,
+      velocity: ball.velocity, rally: ball.rally, serving: serving.left,
+      score: score.get, playing: playing.get, paddles: { coral, blue }
+    }
+  })
 })
 
-/** A paddle holds where its own player wants to be. The court moves it, so one set of rules meets the ball. */
-export const PaddleLogic = Paddle.logic({
-  init: () => ({ target: 200 }),
-  on: { Nudge: ($, { by }) => $.evolve({ target: y => 200 + clamp(y - 200 + by, reach) }) },
-  step: $ => ($.input.Hold ? $.evolve({ target: 200 + Math.round($.input.Aim * reach) }) : $)
-})
-
-const bat = Schema.Struct({ y: Schema.Int, score: Schema.Int })
-const ball = Schema.Struct({
-  coral: bat, blue: bat, playing: Schema.Boolean, serveAt: Schema.Int, tick: Schema.Int,
-  x: Schema.Int, y: Schema.Int, dx: Schema.Int, dy: Schema.Int, rally: Schema.Int
-})
-export type Model = typeof ball.Type
-const idle = { playing: false, x: 400, y: 200, dx: 0, dy: 0, rally: 0 }
-
-export const Court = Scene.simulation({
-  name: "RallyBay",
-  model: ball,
-  emits: [Served],
-  input: { Serve: Pad.Serve },
-  shares: ({ model }) => model
-})
-
-export const CourtLogic = Court.logic({
-  uses: [Paddle],
-  // Slot zero plays coral. A member the room has not admitted has no paddle, and the court plays that side.
-  children: ({ players }) => ({
-    paddles: players.map((key, slot) =>
-      Scene.child(PaddleLogic, { key, props: { side: slot === 0 ? "coral" as const : "blue" as const } }))
-  }),
-  init: () => ({ coral: { y: 200, score: 0 }, blue: { y: 200, score: 0 }, serveAt: 0, tick: 0, ...idle }),
-  on: {
-    // A serve clears the scores and puts the ball in play ten ticks later, whoever asked for it.
-    Serve: $ => $.model.playing ? $ : $.evolve({
-      ...idle, playing: true, serveAt: $.tick + 10,
-      coral: { ...$.model.coral, score: 0 }, blue: { ...$.model.blue, score: 0 }
-    }).emit(new Served({ by: $.player }))
-  },
-  step($) {
-    // The court carries its own tick, so a page can show the clock it runs on and two peers can be compared by eye.
-    const m = { ...$.model, tick: $.tick }
-    const paddles = [...$.all(Paddle).values()]
-    // A side its member plays follows that member's paddle; one nobody plays drifts after the ball, and slower.
-    const move = (at: typeof bat.Type, which: "coral" | "blue") => {
-      const played = paddles.find(paddle => paddle.side === which)
-      const goal = played ? played.target : 200 + clamp(m.y - 200, reach)
-      return { ...at, y: at.y + clamp(goal - at.y, played ? 20 : 7) }
-    }
-    const coral = move(m.coral, "coral")
-    const blue = move(m.blue, "blue")
-    // Nobody is in the match, so the rally stops and the court waits for the next serve.
-    if (!m.playing || paddles.length === 0) return $.set({ ...m, coral, blue, ...idle })
-    if ($.tick < m.serveAt) return $.set({ ...m, coral, blue })
-    if ($.tick === m.serveAt) {
-      const dx = (coral.score + blue.score) % 2 ? -12 : 12
-      const dy = Math.round($.random() * 6) + 3
-      return $.set({ ...m, coral, blue, dx, dy: $.random() < .5 ? dy : -dy })
-    }
-    let { dx, dy, rally } = m
-    let x = m.x + dx, y = m.y + dy
-    if (y < 10 || y > 390) {
-      y = y < 10 ? 20 - y : 780 - y
-      dy = -dy
-    }
-    const left = dx < 0
-    const offset = y - (left ? coral.y : blue.y)
-    if (Math.abs(offset) <= 55 && (left ? m.x > 58 && x <= 58 : m.x < 742 && x >= 742)) {
-      x = left ? 58 : 742
-      dx = (left ? 1 : -1) * Math.min(22, Math.abs(dx) + 1)
-      dy = clamp(Math.round(offset / 4) + Math.sign(dy) * 2, 14)
-      rally++
-    }
-    if (x < 0 || x > 800) {
-      const score = (left ? blue.score : coral.score) + 1
-      return $.set({
-        ...m, ...idle, playing: score < 5, serveAt: $.tick + 30,
-        coral: left ? coral : { ...coral, score }, blue: left ? { ...blue, score } : blue
-      })
-    }
-    return $.set({ ...m, coral, blue, x, y, dx, dy, rally })
-  }
-})
+export const CourtGame = Node.simulation(RallyBay, { input: [Pad], emits: [Served] })

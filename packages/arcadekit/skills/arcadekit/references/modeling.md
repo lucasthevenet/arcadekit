@@ -4,90 +4,77 @@
 
 Write down what the player sees, what they can do, what could prevent it and how they learn the outcome. Identify the initial state, the choices that advance play, the end conditions and what survives a restart. Turn that description into [a story](./testing.md) as you implement it.
 
-In **Beacon Run**, a boat leaves the harbor and lights a course's beacons in order before fog closes the route. One player can steer and light the beacons. A crew shares the same boat, and anyone aboard can do either. Both modes run the same `Run` scene.
+In **Beacon Run**, a boat leaves the harbor and lights a course's beacons in order before fog closes the route. One player can steer and light the beacons. A crew shares the same boat, and anyone aboard can do either. Both modes run the same game.
 
 Trace a single interaction. The keeper presses the lamp control. If the boat is close enough, the next beacon lights. The last light ends the run, shows the time and can improve the course record. Pressing too early leaves the beacon dark. The player can keep moving and try again.
 
-## Classify each value
+## Find the nodes
+
+Name the things in the playthrough. A thing with state or behavior of its own is a node.
+
+- **One owner per value.** The boat owns where it is. The run asks for it and never sets it.
+- **Compose instead of adding flags.** When cars, crates and doors can all break, write one `Health` node and add it to each. `Node.part(ref, Health)` finds it on whatever a shell hit.
+- **The scene above decides.** A beacon knows whether it is lit. Which one is next, and when the run is over, belongs to the run.
+- **Fixed data is not state.** Levels, stats and courses are constants or props.
+- **A crowd is one node.** Hundreds of equal things with the same rule are entities of an [ECS world](./worlds.md) in one node. Do not start with one.
+- **What only this machine knows is on the [page](./page.md).** Menus, settings, sound and the network are there, never in the game.
 
 | Question | Representation |
 | --- | --- |
 | Does it stay fixed for every run? | A constant shared by the rules and the view |
-| Does the caller choose it at the start of a run? | A field in the contract's `props` schema |
-| Does it require loading before the rules can run? | Load it in a local scene first, then pass it as `props`. Supply a fixture in tests. |
-| Must a future tick remember it? | A field in the `model` or a component in the world |
-| Can it be computed from the current state? | A pure selector shared by rules and presentation |
-| Does another scene need it? | A field in the contract's `shares`, projected from the model and props |
-| Does it exist only on this machine? | The model of a local scene, or a resource owned by the view |
+| Does the caller choose it at the start? | A prop of the node |
+| Does it require loading before the rules can run? | Load it on the page first, then pass it as a prop of the game. Supply a fixture in tests. |
+| Must a future tick remember it? | A `Node.state` of the node that owns it |
+| Can it be computed from the current state? | An Effect the node offers. Do not store it as well. |
+| Does the page or HTML need it? | `match.read(root => ...)`, or `shows` when it has to leave the machine |
 
-For each value with a lifetime, decide who can change it and when it resets. Avoid storing a derived flag alongside the data that determines it. The view and the decision should agree about whether a move is available.
-
-The harbor passes the chosen course to the run. The number of lit beacons determines the next target, and the boat's position determines whether it's in reach. Both the lamp decision and the [prompt](./browser.md) use this selector. A finish or a timeout sets `finishedAt` and makes the lamp unavailable.
+Beacon Run has fixed courses and three kinds of nodes.
 
 ```ts
-// src/run/Course.ts
+// src/run/course.ts
 import { Schema } from "effect"
 
 export const CourseId = Schema.Literals(["cove", "strait"])
 export type CourseId = typeof CourseId.Type
 
-export const hz = 60
-export const fogTick = 20 * hz
+/** Where the beacons of a course stand, in the order they are lit. */
 export const beacons = { cove: [280, 40, 160], strait: [120, 260, 60, 220] } as const
-export const RunModel = Schema.Struct({
-  x: Schema.Finite,
-  lit: Schema.Int,
-  finishedAt: Schema.NullOr(Schema.Int)
-})
-
-export function lampTarget(course: CourseId, model: typeof RunModel.Type) {
-  const x = beacons[course][model.lit]
-  if (model.finishedAt !== null || x === undefined) return undefined
-  return { x, inReach: Math.abs(model.x - x) <= 12 }
-}
+/** Seconds until the fog closes the route. */
+export const fog = 20
+export const reach = 12
 ```
 
-Read [A first scene](https://arcadekit.dev/guides/scene/) and [Load assets](https://arcadekit.dev/guides/assets/).
+Read [A first node](https://arcadekit.dev/guides/first-node/) and [Build bigger games with nodes](https://arcadekit.dev/guides/nodes/).
 
 ## Name intent and outcomes
 
 - Everything a player does is input. Name an action for the intent, such as `Steer` or `Lamp`, so the same rule works with a keyboard, gamepad or touchscreen. Write the names in PascalCase.
 - Use a choice for a request that carries data. Name it with a verb. List every condition that could refuse it. Give a refusal enough data to explain it to the player.
-- What a scene tells others is a message. Name one it emits in the past tense and include the result that other scenes need. For continuous motion, return the updated model from `step`. Emit when something significant happens, such as crossing a finish line.
-- Reserve `invariants` for states that should be impossible. A missed jump or a refused move is ordinary play. Test that the player can recover from it.
+- Name a signal or a message in the past tense, such as `died` or `RunEnded`, and include what listeners need. Announce something significant, such as crossing a finish line, not the motion of every tick.
+- A missed jump or a refused move is ordinary play. Test that the player can recover from it.
 
-Here the lamp is a press. The scene emits `OutOfReach` for an attempt that failed and `BeaconLit` for one that worked. The last accepted press also emits `RunEnded`. The [campaign](./runtime.md) listens for it to show results and [save the best time](./persistence.md). Neither the controls nor the view write a score.
-
-Read [Handle input and messages](https://arcadekit.dev/guides/messages/).
+Here the lamp is a press. The run announces `OutOfReach` for an attempt that failed and `BeaconLit` for one that worked. The last accepted press also announces `RunEnded`. The [page](./page.md) listens for it to show results and [save the best time](./persistence.md). Neither the controls nor the view write a score.
 
 ## Decide when a rule takes effect
 
-Consider the tick a player enters a target area while pressing the lamp. A press is handled before movement in the scene's `step`. It sees the previous position plus any changes made by earlier handlers. An automatic pickup on arrival belongs after movement, in `step` or a contacts system. If a press should stay valid for a few ticks, model its expiry explicitly.
+Consider the tick a player enters a target area while pressing the lamp. A press is handled before anything moves, so it sees the previous position. An automatic pickup on arrival belongs after movement, in `Node.process` or in an area's `entered` signal. If a press should stay valid for a few ticks, remember it with a `Node.timer`.
 
-Specify simultaneous requests, ties and the exact tick a cooldown expires. Use ticks for deadlines and seconds for rates. Keep input buffering and grace periods in the simulation so a replay makes the same decisions.
+Specify simultaneous requests, ties and the exact tick a cooldown expires. Keep input buffering and grace periods in the game, so a replay makes the same decisions.
 
-Read [Tick timers](https://arcadekit.dev/guides/time/) and [the order of a tick](./building-blocks.md).
-
-## Choose where state lives
-
-- **A few objects.** A schema-backed model and pure helpers often cover a whole game. Start here for a board, a runner or a single vehicle.
-- **One of something per player.** Give a scene a `key` and select one child for each member of `players`. Each has its own model and receives its owner's input.
-- **Many objects sharing behaviors.** Keep score and match rules in the model. Give moving objects components and process them in systems. See [Worlds and physics](./worlds.md).
-- **A separate lifetime.** Use a child scene when a menu, level or phase starts and ends on its own. For a score label, read the existing state in a view. See [Compose the game](./runtime.md).
-- **Progress across sessions.** A run's current position belongs in its checkpoint. Preferences and unlocked courses belong in a versioned profile. See [Saves and replay](./persistence.md).
+Read [the order of a tick](./nodes.md) and [Timers](https://arcadekit.dev/guides/time/).
 
 ## Match a mechanic to an existing module
 
-Define a ruleset once. For definitions that expose `.schema` and `.initial()`, use the schema for the model field and create a fresh initial value for each player. When an operation returns an Effect `Result` synchronously, match its success and failure in the handler. Return the updated model on success or `$.emit` a refusal.
+Define a ruleset once. For definitions that expose `.schema` and `.initial()`, keep a fresh initial value in a `Node.state` of the node it belongs to, such as the inventory of a player. When an operation returns an Effect `Result`, match its success and failure in the handler. Set the state on success, or announce a refusal.
 
 | Mechanic | Design choice |
 | --- | --- |
 | [Items and crafting](https://arcadekit.dev/guides/inventory/) | `Inventory` and `Crafting` from `arcadekit/inventory` check capacity and ingredients together. Test that a refused batch preserves every slot. |
-| [Abilities](https://arcadekit.dev/guides/abilities/) | Use `Ability` from `arcadekit/abilities` for costs, charges, cooldowns and channels. Process requests, step each actor once per tick and apply each pulse in the scene. |
-| [Turn order](https://arcadekit.dev/guides/turns/) | Use `Turns` from `arcadekit/turns` for simultaneous or sequential choices. Check the turn number and player. Advance timed windows in simulation ticks. |
-| [Dialogue and quests](https://arcadekit.dev/guides/dialogue/) | Use `Dialogue` from `arcadekit/dialogue` for guarded replies and `Quest` from `arcadekit/quests` for objectives and one-time claims. A reply can emit a message that advances a quest. |
+| [Abilities](https://arcadekit.dev/guides/abilities/) | Use `Ability` from `arcadekit/abilities` for costs, charges, cooldowns and channels. Process requests, step each actor once per tick and apply each pulse in the node. |
+| [Turn order](https://arcadekit.dev/guides/turns/) | Use `Turns` from `arcadekit/turns` for simultaneous or sequential choices. Check the turn number and player. Advance timed windows in ticks. |
+| [Dialogue and quests](https://arcadekit.dev/guides/dialogue/) | Use `Dialogue` from `arcadekit/dialogue` for guarded replies and `Quest` from `arcadekit/quests` for objectives and one-time claims. |
 | [Progression](https://arcadekit.dev/guides/progression/) | Use `Progression` from `arcadekit/progression` for XP, unlocks and ranks. Derive available points from the track and bought ranks. |
 
 ## Check the design
 
-Can a headless test reach the goal using only props, a seed and ordered inputs? Can the same test explain a refusal? If an answer depends on frame rate, a DOM read or a pending request, move that dependency to a local scene and give the simulation the result as input or props.
+Can a headless test reach the goal using only props, a seed and ordered inputs? Can the same test explain a refusal? If an answer depends on frame rate, a DOM read or a pending request, move that dependency to the page and give the game the result as input or props.

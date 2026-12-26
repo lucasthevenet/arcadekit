@@ -1,72 +1,61 @@
 /**
- * A 64-player round: the arena waits for forty members, counts down, and starts.
+ * A 64-player round: it waits for forty members, counts down, and starts.
  *
  * Admission belongs to the room, which hands out the members of the match. The game decides when to start and who may
- * play. Eligibility lives in each entrant, so a member the
- * room hands to somebody else is a new entrant that never heard the start and cannot play this round.
+ * play. Eligibility lives in each entrant, so a member the room hands to somebody else is a new entrant that never heard
+ * the start and cannot play this round.
  */
-import { Schema } from "effect"
-import { Input, Message, Player, Scene, Tick } from "arcadekit"
+import { Effect } from "effect"
+import { Input, Message, Node, type Player } from "arcadekit"
 
-const clock = Tick.fixed(30)
-export const countdown = 30 * clock.hz
+/** Seconds from the fortieth member to the start. */
+export const countdown = 30
 /** How many members have to be in the match before it counts down. */
 export const quorum = 40
 
 export const Pad = Input.actions("Entrant", { Play: Input.button([Input.key("Space")]) })
 
-class Launch extends Message.make("Launch") {}
-export class Played extends Message.make("Played") {}
 export class RoundStarted extends Message.make("RoundStarted") {}
 
-export const Round = Scene.simulation({
-  name: "Round",
-  model: Schema.Struct({
-    phase: Schema.Literals(["Waiting", "Countdown", "Playing"]),
-    plays: Schema.Int
-  }),
-  accepts: [Launch],
-  emits: [RoundStarted],
-  shares: ({ model }) => model.phase
-})
+/** One member of the match. It may play once the round has let it in. */
+export class Entrant extends Node.Service<Entrant>()("Entrant", {
+  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+    const eligible = yield* Node.state(false)
+    const played = yield* Node.signal()
+    yield* Node.connect(Node.pressed(Pad.Play, player), () => Effect.when(played.emit(), eligible.get))
+    return { player, eligible: eligible.get, admit: eligible.set(true), played }
+  })
+}) {}
 
-/**
- * One member of the match. It is eligible once it has heard the round start, and a fresh entrant has not: an entrant
- * mounted after the launch, or one that replaced the member's last holder, sits this round out.
- */
-export const Entrant = Scene.simulation({
-  name: "Entrant",
-  key: Player.Id,
-  model: Schema.Struct({ eligible: Schema.Boolean }),
-  input: Pad,
-  emits: [Played],
-  shares: ({ model }) => model.eligible
-})
+export class Round extends Node.Service<Round>()("Round", {
+  make: Effect.fnUntraced(function*() {
+    const playing = yield* Node.state(false), plays = yield* Node.state(0)
+    const entrants = yield* Node.group("Entrants", Entrant, ({ played }) =>
+      Node.connect(played, () => plays.update(n => n + 1)))
 
-export const EntrantLogic = Entrant.logic({
-  uses: [Round],
-  init: () => ({ eligible: false }),
-  on: {
-    Play: $ => $.model.eligible ? $.emit(new Played()) : $,
-    Round: { RoundStarted: $ => $.evolve({ eligible: true }) }
-  }
-})
+    const launch = yield* Node.timer(`${countdown} seconds`, Effect.gen(function*() {
+      yield* playing.set(true)
+      // The members of this moment play. One that joins later sits this round out.
+      yield* Effect.forEach(yield* entrants.all, ({ admit }) => admit)
+      yield* Node.announce(new RoundStarted())
+    }))
+    const phase = Effect.gen(function*() {
+      return (yield* playing.get) ? "Playing" : (yield* launch.left) > 0 ? "Countdown" : "Waiting"
+    })
+    const enough = Effect.map(entrants.all, all => all.length >= quorum)
 
-export const RoundLogic = Round.logic({
-  uses: [Entrant],
-  children: ({ players }) => ({ entrants: players.map(key => Scene.child(EntrantLogic, { key })) }),
-  init: () => ({ phase: "Waiting" as const, plays: 0 }),
-  on: {
-    // The members were selected before this tick, so the entrants that hear the start are the ones in the match now.
-    Launch: $ => $.model.phase === "Countdown" ? $.evolve({ phase: "Playing" }).emit(new RoundStarted()) : $,
-    Entrant: { Played: $ => $.evolve({ plays: n => n + 1 }) }
-  },
-  step: $ => {
-    if ($.model.phase === "Playing") return $
-    const enough = $.all(Entrant).size >= quorum
-    // More arrivals keep the deadline the first forty set; a drop below forty cancels it, launch tick included.
-    if (!enough) return $.model.phase === "Waiting" ? $ : $.cancel("launch").evolve({ phase: "Waiting" })
-    if ($.model.phase === "Countdown") return $
-    return $.after("launch", countdown, new Launch()).evolve({ phase: "Countdown" })
-  }
-})
+    // More arrivals keep the deadline that the first forty set.
+    yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
+      yield* entrants.spawn({ player })
+      if ((yield* enough) && (yield* phase) === "Waiting") yield* launch.start()
+    }))
+    // A drop below forty cancels it, even in the tick it was due.
+    yield* Node.connect(Node.left, Effect.fnUntraced(function*(player) {
+      yield* entrants.free(entrant => entrant.player === player)
+      if (!(yield* enough)) yield* launch.stop
+    }))
+    return { phase, plays: plays.get, launchIn: launch.left, entrants: entrants.all }
+  })
+}) {}
+
+export const RoundGame = Node.simulation(Round, { input: [Pad], emits: [RoundStarted] })

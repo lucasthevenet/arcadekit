@@ -233,7 +233,7 @@ export interface Axis {
 
 /**
  * A button. A frame carries it as `{ held, pressed }`, with the press found when the device is sampled.
- * A global button reaches every scene that lists it, and no scene can capture it.
+ * A global button reaches every node that listens to it, and no node can capture it.
  */
 export interface Button<out Global extends boolean = boolean> {
   readonly _tag: "Button"
@@ -245,11 +245,11 @@ export interface Button<out Global extends boolean = boolean> {
 
 /**
  * Something a player picks that comes with data, such as the card they played. No device drives it: a view raises it,
- * or a local scene does. A frame carries every choice of the tick, in the order they were made.
+ * or a node of the page does. A frame carries every choice of the tick, in the order they were made.
  */
 export interface Choice<out A = unknown, in In = never> {
   readonly _tag: "Choice"
-  /** What a scene that handles the choice receives, and how a frame carries it. */
+  /** What a node that handles the choice receives, and how a frame carries it. */
   readonly schema: Schema.Codec<A, Schema.Json>
   /** The data as a frame carries it. Data that does not fit the schema throws here, where the choice is made. */
   readonly encode: (data: In) => Schema.Json
@@ -443,7 +443,7 @@ export type DataOf<A> = A extends Action<string, Choice<infer D>> ? D : never
 
 type Capturable = Action<string, Axis | Button<false> | Choice>
 
-/** What a scene keeps inside its subtree. A global action is not capturable, and `"all"` does not include it. */
+/** What a node keeps for itself and the nodes below it. A global action is not capturable, and `"all"` does not include it. */
 export type Captures = "all" | readonly (Capturable | Readonly<Record<string, Capturable>>)[]
 
 type SourceOf<C> = C extends Axis ? AxisSource : C extends Button ? ButtonSource : never

@@ -3,61 +3,63 @@ import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Rapier3D } from "@arcadekit/rapier/3d"
-import { count, DominoRunLogic, Tabletop } from "./dominoes.ts"
-import { boardView, CameraLogic, Tripod } from "./dominoes-three.ts"
+import { count, DominoRun, Tabletop } from "./dominoes.ts"
+import { boardView, DominoPage } from "./dominoes-three.ts"
 
 const panel = document.getElementById("ui")!
 // A click leaves the focus on its button, and the next Space would press that button instead of the first tile.
 const focus = () => panel.querySelector("canvas")?.focus({ preventScroll: true })
 
-const Angle = Browser.scene(CameraLogic).make({
-  view: (h, { overhead }) => h.button.attr("id", "angle").on("click", () => {
+const ResetButton = Browser.node(DominoRun, h => h.button.attr("id", "reset").on("click", () => {
+  focus()
+  return Tabletop.Reset
+}).children("Reset"))
+
+const PushButton = Browser.node(DominoRun, (h, { run }) => Effect.map(run, ({ running, fallen }) =>
+  h.button.attr("id", "push").disabled(running).on("click", () => {
     focus()
-    return Tripod.Turn
-  }).children(overhead ? "Side view" : "Top view")
-})
+    return Tabletop.Push
+  }).children(fallen === count ? "Complete" : running ? "Running…" : "Push first tile")))
+
+const Timer = Browser.node(DominoRun, (h, { run }) => Effect.map(run, ({ elapsed }) =>
+  h.div.class("timer").children(h.span.attr("id", "time").children((elapsed / 60).toFixed(2)), " s")))
+
+const Score = Browser.node(DominoRun, (h, { run }) => Effect.map(run, ({ fallen, impacts }) =>
+  h.section(
+    h.div(
+      h.small("Tiles down"),
+      h.div.class("counter").children(
+        h.strong.attr("id", "fallen").children(String(fallen)),
+        h.span("/"), h.span.attr("id", "total").children(String(count)),
+        h.div.class("bar").children(h.div.attr("id", "progress").style({ width: fallen / count * 100 + "%" }))
+      )
+    ),
+    h.div(h.small("Impacts"), h.strong.attr("id", "hits").children(String(impacts)))
+  )))
 
 const play = Effect.scoped(Effect.gen(function*() {
   const Board = yield* boardView
-  const DominoRunView = Browser.scene(DominoRunLogic).make({
-    view: (h, model) => h.div(
+  const Page = Browser.node(DominoPage, (h, { match, overhead, turn }) => Effect.map(overhead, above =>
+    h.div(
       h.header(
         h.h1("Domino Run"),
         h.nav.attr("aria-label", "Playback controls").children(
-          h.place(Angle),
-          h.button.attr("id", "reset").on("click", () => {
+          h.button.attr("id", "angle").on("click", () => {
             focus()
-            return Tabletop.Reset
-          }).children("Reset"),
-          h.button.attr("id", "push").disabled(model.running).on("click", () => {
-            focus()
-            return Tabletop.Push
-          }).children(model.fallen === count ? "Complete" : model.running ? "Running…" : "Push first tile")
+            return turn
+          }).children(above ? "Side view" : "Top view"),
+          h.session(match, ResetButton),
+          h.session(match, PushButton)
         )
       ),
       h.div.class("table").children(
         h.viewport(Board, { label: "A winding row of colored dominoes. Press Space to start and R to reset." }),
-        h.div.class("timer").children(
-          h.span.attr("id", "time").children((model.elapsed / 60).toFixed(2)), " s"
-        )
+        h.session(match, Timer)
       ),
-      h.section(
-        h.div(
-          h.small("Tiles down"),
-          h.div.class("counter").children(
-            h.strong.attr("id", "fallen").children(String(model.fallen)),
-            h.span("/"), h.span.attr("id", "total").children(String(count)),
-            h.div.class("bar").children(
-              h.div.attr("id", "progress").style({ width: model.fallen / count * 100 + "%" })
-            )
-          )
-        ),
-        h.div(h.small("Impacts"), h.strong.attr("id", "hits").children(String(model.impacts)))
-      )
-    )
-  })
+      h.session(match, Score)
+    )))
 
-  yield* Browser.run(Browser.game(DominoRunView), panel, { actions: [Tabletop] })
+  yield* Browser.run(Page, panel, { actions: [Tabletop] })
 })).pipe(Effect.provide([
   Rapier3D.layer,
   Layer.provide(Input.layerBindings({ key: "dominoes" }), KeyValueStore.layerMemory)

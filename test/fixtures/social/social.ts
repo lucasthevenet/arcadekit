@@ -1,7 +1,6 @@
-import { Schema, Stream } from "effect"
+import { Effect, Queue, Schema, Stream } from "effect"
 import { Rpc, type RpcClient, type RpcClientError, RpcGroup } from "effect/rpc"
-import { Input, Message, Scene } from "arcadekit"
-import { Command } from "arcadekit/commands"
+import { Node } from "arcadekit"
 
 const Failure = Schema.Literals(["Muted", "Unavailable"])
 const Text = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(280))
@@ -21,56 +20,35 @@ export const Social = RpcGroup.make(
 
 type SocialClient = RpcClient.FromGroup<typeof Social, RpcClientError.RpcClientError>
 
-/** What a player does in the panel. The rest it hears from the party service. */
-export const Chat = Input.actions("Chat", {
-  Say: Input.choice({ text: Text }),
-  Join: Input.choice({ party: Schema.String }),
-  Leave: Input.button()
-})
-class Received extends Message.make("Received", { notice: Notice }) {}
-class Offline extends Message.make("Offline") {}
-class PostFailed extends Message.make("PostFailed", { reason: Failure }) {}
+/** What one party says to this player. It listens for as long as it lives, so leaving the party ends the feed. */
+class Inbox extends Node.Service<Inbox>()("Inbox", {
+  make: Effect.fnUntraced(function*({ party, client }: { readonly party: string; readonly client: SocialClient }) {
+    const last = yield* Node.state<typeof Notice.Type | null>(null)
+    const online = yield* Node.state(true)
+    yield* Node.fork(client.Inbox().pipe(Stream.runForEach(last.set), Effect.catch(() => online.set(false))))
+    return { party, last: last.get, online: online.get }
+  })
+}) {}
 
-/** One feed per party, so joining another one retires the first. */
-const feed = (party: string) => "inbox:" + party
-
-export const ChatPanel = Scene.local({
-  name: "ChatPanel",
-  model: Schema.Struct({
-    party: Schema.NullOr(Schema.String),
-    last: Schema.NullOr(Notice),
-    failure: Schema.NullOr(Failure),
-    online: Schema.Boolean
-  }),
-  input: Chat,
-  accepts: [Received, Offline, PostFailed]
-})
-
-export const makePanel = (client: SocialClient) => {
-  const inbox = client.Inbox().pipe(
-    Stream.map(notice => new Received({ notice })),
-    Stream.catch(() => Stream.make(new Offline()))
-  )
-  return ChatPanel.logic({
-    init: () => ({ party: null, last: null, failure: null, online: true }),
-    on: {
-      Join: ($, { party }) =>
-        $.model.party === party ? $ : $.evolve({ party, last: null, online: true })
-          .unwatch(feed($.model.party ?? party)).watch(feed(party), inbox),
-      Leave: $ =>
-        $.model.party === null ? $ : $.evolve({ party: null }).unwatch(feed($.model.party)),
-      Say: ($, { text }) => $.evolve({ failure: null }).run(
-        Command.make("social.post", client.PostChat({ text })).pipe(
-          Command.serial("social.post"),
-          Command.match({
-            onSuccess: () => undefined,
-            onFailure: reason => new PostFailed({ reason: reason === "Muted" ? "Muted" : "Unavailable" })
-          })
-        )
-      ),
-      Received: ($, { notice }) => $.evolve({ last: notice }),
-      Offline: $ => $.evolve({ online: false }),
-      PostFailed: ($, { reason }) => $.evolve({ failure: reason })
+export class ChatPanel extends Node.Service<ChatPanel>()("ChatPanel", {
+  make: Effect.fnUntraced(function*({ client }: { readonly client: SocialClient }) {
+    const inboxes = yield* Node.group("Inboxes", Inbox)
+    const inbox = Effect.map(inboxes.all, ([inbox]) => inbox)
+    const failure = yield* Node.state<typeof Failure.Type | null>(null)
+    const posts = yield* Queue.make<string>()
+    // One line at a time, so they arrive in the order they were said.
+    yield* Node.fork(Effect.forever(Effect.flatMap(Queue.take(posts), text => client.PostChat({ text }).pipe(
+      Effect.catch(reason => failure.set(reason === "Muted" ? "Muted" : "Unavailable"))
+    ))))
+    return {
+      inbox, failure: failure.get,
+      say: (text: string) => Effect.andThen(failure.set(null), Queue.offer(posts, text)),
+      join: Effect.fnUntraced(function*(party: string) {
+        if ((yield* inbox)?.party === party) return
+        yield* inboxes.free()
+        yield* inboxes.spawn({ party, client })
+      }),
+      leave: inboxes.free()
     }
   })
-}
+}) {}

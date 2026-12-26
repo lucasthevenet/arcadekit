@@ -1,5 +1,5 @@
-import { Schema } from "effect"
-import { Input, Message, Player, Scene } from "arcadekit"
+import { Effect } from "effect"
+import { Input, Node, type Player } from "arcadekit"
 
 // Each lane has the same controls, whatever the player holding them is using.
 export const lanes = ["coral", "mint"] as const
@@ -28,64 +28,63 @@ export const Pilot = Input.actions("Rush", {
   })
 })
 
-const start = { x: 0, score: 0, run: 0 }
+/** What a lane has to know about the run. The race spawns the lanes, so this half of it comes before them. */
+export class Rush extends Node.Contract<Rush, {
+  /** Ticks since the start of this run. */
+  readonly time: Effect.Effect<number>
+  readonly running: Effect.Effect<boolean>
+  /** The score of each lane. */
+  readonly scores: Effect.Effect<readonly number[]>
+}>()("GateRush") {}
 
-/** One lane. It is keyed by the player who steers it, so each one reads its own seat's controls. */
-export const Vehicle = Scene.simulation({
-  name: "Vehicle",
-  key: Player.Id,
-  props: Schema.Struct({ lane: Schema.Int }),
-  model: Schema.Struct({ x: Schema.Finite, score: Schema.Int, run: Schema.Int }),
-  input: { Move: Pilot.Move, Reach: Pilot.Reach, Touching: Pilot.Touching },
-  shares: ({ model, props }) => ({ x: model.x, score: model.score, lane: props.lane })
-})
+/** One lane. It knows the player who steers it, so each one reads its own seat's controls. */
+export class Vehicle extends Node.Service<Vehicle>()("Vehicle", {
+  make: Effect.fnUntraced(function*({ player, lane }: { readonly player: Player.Id; readonly lane: number }) {
+    const x = yield* Node.state(0), score = yield* Node.state(0)
+    yield* Node.process(Effect.gen(function*() {
+      const race = yield* Rush
+      if (!(yield* race.running)) return
+      const { Move, Reach, Touching } = yield* Node.input(Pilot, player)
+      const target = Touching ? Reach : (yield* x.get) + Move * 1.8 * (yield* Node.delta)
+      yield* x.set(Math.min(0.9, Math.max(-0.9, target)))
+    }))
+    return {
+      lane, x: x.get, score: score.get,
+      /** Go through a gate, or miss it. */
+      pass: Effect.fnUntraced(function*(gate: number) {
+        if (Math.abs((yield* x.get) - gate) <= halfGap) yield* score.update(n => n + 1)
+      }),
+      restart: Effect.andThen(x.set(0), score.set(0))
+    }
+  })
+}) {}
 
-export class Toggled extends Message.make("Toggled") {}
-
-const race = Schema.Struct({ time: Schema.Int, running: Schema.Boolean, run: Schema.Int })
-
-export const Rush = Scene.simulation({
-  name: "GateRush",
-  model: race,
-  emits: [Toggled],
-  input: { Toggle: Pilot.Toggle },
-  // The gate a lane can score on this tick, so that a lane needs nothing else about the run.
-  shares: ({ model }) => ({
-    time: model.time, running: model.running, run: model.run,
-    gate: model.time > 0 && model.time % period === 0 ? gates[model.time / period - 1] : undefined
+const RushNode = Node.implement(Rush, {
+  make: Effect.fnUntraced(function*() {
+    const time = yield* Node.state(0), running = yield* Node.state(false)
+    const cars = yield* Node.group("Cars", Vehicle)
+    yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
+      const lane = (yield* Node.players).indexOf(player)
+      if (lane < lanes.length) yield* cars.spawn({ player, lane })
+    }))
+    yield* Node.connect(Node.pressed(Pilot.Toggle), Effect.fnUntraced(function*() {
+      if ((yield* time.get) < finish) return yield* running.update(on => !on)
+      // A new run starts every lane over, wherever it had got to.
+      for (const car of yield* cars.all) yield* car.restart
+      yield* time.set(0)
+      yield* running.set(true)
+    }))
+    yield* Node.process(Effect.gen(function*() {
+      if (!(yield* running.get)) return
+      const now = (yield* time.get) + 1
+      yield* time.set(now)
+      yield* running.set(now < finish)
+      if (now % period === 0) for (const car of yield* cars.all) yield* car.pass(gates[now / period - 1]!)
+    }))
+    return {
+      time: time.get, running: running.get, scores: Effect.flatMap(cars.all, Effect.forEach(car => car.score))
+    }
   })
 })
 
-const toggled = (m: typeof race.Type) =>
-  m.time === finish ? { time: 0, running: true, run: m.run + 1 } : { ...m, running: !m.running }
-
-export const VehicleLogic = Vehicle.logic({
-  uses: [Rush],
-  init: () => start,
-  step($) {
-    const race = $.get(Rush)
-    // A new run starts every lane over, wherever it had got to.
-    if (race.run !== $.model.run) return $.set({ ...start, run: race.run })
-    if (!race.running) return $.model
-    const { x: previous, score } = $.model
-    const target = $.input.Touching ? $.input.Reach : previous + $.input.Move * 1.8 * $.dt
-    const x = Math.min(0.9, Math.max(-0.9, target))
-    const point = race.gate !== undefined && Math.abs(x - race.gate) <= halfGap
-    return $.evolve({ x, score: score + Number(point) })
-  }
-})
-
-export const RushLogic = Rush.logic({
-  uses: [Vehicle],
-  children: ({ players }) => ({
-    cars: players.slice(0, lanes.length).map((key, lane) => Scene.child(VehicleLogic, { key, props: { lane } }))
-  }),
-  init: () => ({ time: 0, running: false, run: 0 }),
-  on: { Toggle: $ => $.set(toggled($.model)).emit(new Toggled()) },
-  step($) {
-    const m = $.model
-    if (!m.running) return m
-    const time = m.time + 1
-    return $.set({ ...m, time, running: time < finish })
-  }
-})
+export const GateRush = Node.simulation(RushNode, { input: [Pilot] })

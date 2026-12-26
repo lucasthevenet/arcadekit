@@ -84,22 +84,32 @@ export const snapshot = (levels: Readonly<Record<string, number>>, ms = 0) =>
     ([name, gain]) => mixer.fade(name, gain, ms), { discard: true }))
 
 /**
- * One sound, started and forgotten: the cue a scene hands to `$.run`.
+ * One sound, started and forgotten: what a node of a page gives to `Node.fork`.
  *
- * A handler cannot await a device, so this never fails and never returns a message. The voice is released when it
- * ends, and a sound outlives the scene that started it, as the last shot of a level that just ended should.
+ * A handler cannot wait for a device, so this never fails and answers nothing. The voice is released when it ends, and no
+ * later than the node that forked it. A sound that outlives what it is about, as the last shot of a level that just ended
+ * should, is forked by a node above that.
  *
- * A local scene that cues on a message of a simulation sounds it exactly once: it hears the message only when the
- * session confirms the tick, so a prediction that is rolled back never reaches a cue at all. A cue for input, or from
- * `step`, sounds what this machine believes right now, which is what a local sound is for.
+ * A node that cues on what it `heard` of a match sounds it exactly once: it hears an announcement only when the session
+ * confirms the tick, so a prediction that is rolled back never reaches a cue at all. A cue for a press, or for what a node
+ * reads with `match.predicted`, sounds what this machine believes right now, which is what a local sound is for.
  *
  * @example
  * ```ts
+ * import { Message, Node, type Session } from "arcadekit"
  * import { Audio } from "arcadekit/audio"
  *
  * declare const ping: Audio.Clip
- * // on: { LumenCourt: { Scored: $ => $.run(Audio.cue(ping, { bus: "sfx" })) } }
- * const sound = Audio.cue(ping, { bus: "sfx" })
+ * class Scored extends Message.make("Scored") {}
+ * class Court extends Node.Service<Court>()("Court", {
+ *   make: () => Node.every("5 seconds", Node.announce(new Scored()))
+ * }) {}
+ * const Rally = Node.simulation(Court, { emits: [Scored] })
+ *
+ * export class Sounds extends Node.Service<Sounds>()("Sounds", {
+ *   make: ({ match }: { readonly match: Session.MatchOf<typeof Rally> }) =>
+ *     Node.connect(match.heard(Scored), () => Node.fork(Audio.cue(ping, { bus: "sfx" })))
+ * }) {}
  * ```
  *
  * @category Cues

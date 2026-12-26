@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { Effect } from "effect"
 import { Property } from "arcadekit/testing"
-import { Flight, FlightLogic } from "./fixtures/testing/testing.ts"
+import { FlightGame } from "./fixtures/testing/testing.ts"
 import { browserTest, soon } from "./example-browser.mjs"
 
 browserTest("testing", async open => {
@@ -31,9 +31,9 @@ browserTest("testing", async open => {
   assert.match(await phone.textContent("#summary"), /tick 3.*3 inputs/)
   const replay = await phone.getAttribute("aside", "data-replay")
   // Replay the browser's actual shrink path on Node.
-  const error = await Effect.runPromise(Effect.flip(Property.check(FlightLogic, {
+  const error = await Effect.runPromise(Effect.flip(Property.check(FlightGame, {
     roster: ["0"], maxTicks: 40, checkpointEvery: 10, replay,
-    invariant: now => Math.abs(now.model(Flight).velocity) <= 2
+    invariant: now => Math.abs(now.state.model.velocity) <= 2
   })))
   assert.equal(error.result._tag, "Falsified")
   assert.equal(error.result.shrunkInput.ticks.length, 3)

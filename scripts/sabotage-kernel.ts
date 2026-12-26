@@ -1,135 +1,230 @@
 /**
- * The rules of the shipped kernel.
- *
- * Each rule is edited in the package source and checked through the `production` half of `test/scene-kernel.test.ts`.
+ * The rules of the node kernel: what a tick runs and in which order, who hears which input, and that going back to a
+ * commit or loading a checkpoint gives the same game.
  *
  * node --experimental-strip-types scripts/sabotage-kernel.ts [--only <text>] [--from <text>] [--check]
  */
 import { sabotage, type Sabotage } from "./sabotage.ts"
 
-/** Fixtures of the suite: what surrounds a simulation there, and a record the kernel must read `owner` from. */
-const scenePeers = "./test/scene-peers.ts"
-const harbor = "./test/scene-kernel-model/harbor.ts"
+const tree = "internal/node/tree.ts"
+const provided = "is that of the nodes below, also of those that join later, and of no other node"
+const routing = "internal/node/routing.ts"
+const cell = "internal/node/cell.ts"
+const program = "internal/kernel/program.ts"
+const checkpoint = "internal/kernel/checkpoint.ts"
+const world = "ecs/internal/node.ts"
+
+/** Titles that several rules name. */
+const order = "runs who left, who joined, the authority, presses, timers and then every process"
+const frozen = "freezes a choice, a message and state before the next handler sees them"
+const again = "makes a node again just as it was made first"
+const views = "refuses what a node could not repeat, and what a view must not do"
+const ends = "ends a node and everything below it at once"
+const member = "is heard by everybody who listens, and ignored from a player who is not in the match"
+const choices = "brings every choice of a tick, by slot and then in the order made, without data that does not fit"
+const joins = "gives a player who joins a boat, takes it away with all it has"
+const reborn = "makes a member again when another history made it at another tick"
+const turn = "processes from the next tick on, whoever adds it"
+const shared = "are one press for a panel that waits for it, and stay with the panel until the button is let go"
 
 const rules: readonly Sabotage[] = [
-  // Rounds and reads
-  { rule: "reads see live models", breaks: "in round 0 every scene reads", file: "internal/kernel/program.ts",
-    edits: [["const model = (live: Live) => settled.get(live)", "const model = (live: Live) => desk.get(live)?.model ?? settled.get(live)"]] },
-  { rule: "reads stay at the last commit in later rounds", breaks: "a listener that handles LapCompleted",
-    file: "internal/kernel/program.ts",
-    edits: [["      settled = new Map(order.map(live => [live, desk.get(live)!.model]))\n", ""]] },
-  { rule: "inboxes are not sorted", breaks: "an inbox is sorted", file: "internal/kernel/program.ts",
-    edits: [["sent.toSorted((a, b) => order.indexOf(a.sender) - order.indexOf(b.sender))", "sent"]] },
-  { rule: "no round limit", breaks: "64 rounds settle", file: "internal/kernel/records.ts",
-    edits: [["export const MaxRounds = 64", "export const MaxRounds = Infinity"]] },
-  { rule: "a round limit of 63", breaks: "64 rounds settle", file: "internal/kernel/records.ts",
-    edits: [["export const MaxRounds = 64", "export const MaxRounds = 63"]] },
-  { rule: "nothing sent is delivered within the tick", breaks: "a photo finish", file: "internal/kernel/program.ts",
-    edits: [["for (let round = 1, inbox = turn(); inbox", "for (let round = 1, inbox = turn().slice(0, 0); inbox"]] },
+  // The order of a tick
+  { rule: "whoever joins is told before whoever left", breaks: order, file: tree, edits: [
+    ["        for (const player of gone) yield* this.channel(\"left\").tell(player)\n", ""],
+    ["        yield* mail\n",
+      "        for (const player of gone) yield* this.channel(\"left\").tell(player)\n        yield* mail\n"]
+  ] },
+  { rule: "the authority is heard after the presses", breaks: order, file: tree, edits: [
+    ["        yield* mail\n", ""],
+    ["        for (const count of running) yield* count()\n", "        yield* mail\n        for (const count of running) yield* count()\n"]
+  ] },
+  { rule: "timers run after the processes", breaks: order, file: tree, edits: [
+    ["        for (const count of running) yield* count()\n", ""],
+    ["        for (const [name, { step }] of this.serving()) {",
+      "        for (const count of running) yield* count()\n        for (const [name, { step }] of this.serving()) {"]
+  ] },
+  { rule: "children process before their parent",
+    breaks: "runs parents before children, and children in the order they were added",
+    file: tree,
+    edits: [["      order.push(at)\n      at.children.forEach(visit)",
+      "      at.children.forEach(visit)\n      order.push(at)"]] },
+  { rule: "listeners hear in the order they connected", breaks: "tells listeners in the order in which nodes joined",
+    file: tree, edits: [["a.node.id - b.node.id || a.owner.id - b.owner.id || a.seq - b.seq", "a.seq - b.seq"]] },
+  { rule: "a node is told the number of the tick before", breaks: "a node knows the number of the tick, and the first is 1",
+    file: "Node.ts",
+    edits: [["Effect.map(Current, node => node.tree.tick)", "Effect.map(Current, node => node.tree.tick - 1)"]] },
+  { rule: "signals may answer each other for much longer", breaks: "fails on signals that answer each other for ever",
+    file: tree, edits: [["const MaxDepth = 256", "const MaxDepth = 257"]] },
+  { rule: "a handler that is done still counts as a call", breaks: "finishes a long tick in one piece",
+    file: tree,
+    edits: [["      tree.running = before\n      tree.depth--\n      return value",
+      "      tree.running = before\n      return value"]] },
+  { rule: "whoever is above a node that fails is blamed for it", breaks: "names the node that fails", file: tree,
+    edits: [["error instanceof NodeFailed ? error : new NodeFailed(", "new NodeFailed("]] },
+  { rule: "a game has the clock of its machine", breaks: "has the time of the match", file: tree,
+    edits: [["const millis = () => Math.round(this.tick * this.dt * 1000)", "const millis = () => Date.now()"]] },
 
-  // Scene invariants
-  { rule: "a commit is not held to the rules of its scenes", breaks: "stops the tick that breaks a rule",
-    file: "internal/kernel/program.ts",
-    edits: [["        judge(child.scene, made.node, child.props ?? {}, state.tick, made.next.live)\n", ""]] },
-  { rule: "a model its own schema refuses is committed", breaks: "refuses a model or props its own schema refuses",
-    file: "internal/kernel/program.ts", edits: [["check?.(value, held)", "void check"]] },
-  { rule: "a field that a tick adds is not looked up in the schema", breaks: "refuses in a later tick",
-    file: "internal/kernel/checks.ts", edits: [["if (!field?.fits(", "if (field && !field.fits("]] },
-  { rule: "a field that a tick takes away is not missed", breaks: "refuses in a later tick",
-    file: "internal/kernel/checks.ts", edits: [["(!optional || name in now)", "(optional && name in now)"]] },
-  { rule: "a tick that adds to a list is taken at its word", breaks: "refuses in a later tick",
-    file: "internal/kernel/checks.ts", edits: [["i < before.length ? before[i] : nothing", "i < before.length ? before[i] : value[i]"]] },
-  { rule: "a rule over a whole value is not asked again", breaks: "refuses in a later tick",
-    file: "internal/kernel/checks.ts", edits: [["if (ast.checks || ast.encoding)", "if (ast.encoding)"]] },
-  { rule: "a handler can write into a commit", breaks: "freezes a commit",
-    file: "internal/kernel/program.ts", edits: [
-      ["        if (part === \"props\" || last === undefined) freeze(value)\n", ""], ["own.model = freeze(end.model)", "own.model = end.model"]
-    ] },
-  { rule: "a tick runs the tree of the newest commit instead of the state it was given",
-    breaks: "carries on exactly where it was saved", file: "internal/kernel/program.ts",
-    edits: [["derived.of === state)", "derived.of !== undefined)"]] },
-  { rule: "a checkpoint is not held to the rules of its scenes", breaks: "refuses a checkpoint that breaks a rule",
-    file: "internal/kernel/checkpoint.ts", edits: [["  program.judge(loaded)\n", ""]] },
-
-  // What a renderer panel knows while the commit asks it for children
-  { rule: "a panel with no size of its own reads no surface",
-    breaks: "a panel drawn inside another reads that surface's size",
-    file: "internal/kernel/paint.ts",
-    edits: [["size: surfaceAt(at.measured) ?? at.surface ?? [0, 0]", "size: surfaceAt(at.measured) ?? [0, 0]"]] },
-  { rule: "a surface stops at the panel that opened it",
-    breaks: "a panel drawn inside another reads that surface's size",
-    file: "internal/kernel/program.ts",
-    edits: [["view.surface(panel => measured?.(path, panel)) : above",
-      "view.surface(panel => measured?.(path, panel)) : above && undefined"]] },
-
-  // Scope
-  { rule: "a lookup may answer the reader itself", breaks: "scope: a boat sees its rivals",
-    file: "internal/kernel/turn.ts",
-    edits: [["live.scene.name === name && placeOf(live) !== self", "live.scene.name === name && (self !== undefined || placeOf(live) === self)"]] },
-  { rule: "a lookup skips the reader's children", breaks: "scope: own children come first",
-    file: "internal/kernel/turn.ts",
-    edits: [["let at: Live | undefined = reader; at;", "let at: Live | undefined = reader.parent; at;"]] },
-
-  // Captures
-  { rule: "a capture blocks only what is declared before it", breaks: "the countdown, declared first",
-    file: "internal/kernel/routing.ts",
+  // What leaves the game
+  { rule: "a game announces what it does not list", breaks: "keeps every announcement in order", file: program,
+    edits: [["if (!emits.has(message._tag)) throw", "if (emits.has(\"\")) throw"]] },
+  { rule: "announcements leave in another order", breaks: "keeps every announcement in order", file: program,
+    edits: [["for (const fact of said)", "for (const fact of said.toReversed())"]] },
+  { rule: "a page hears what a prediction announced",
+    breaks: "is corrected when everybody else is 9 ticks late, and confirms each announcement once",
+    file: "internal/kernel/timeline.ts",
     edits: [[
-      "      return winner === undefined || inside(live, winner)",
-      "      return winner === undefined || inside(live, winner) || order.indexOf(live) > order.indexOf(winner)"
+      "      const made = step(tip().state, plan(tick))\n      tail.push(made)\n      return made.state",
+      "      const made = step(tip().state, plan(tick))\n      tail.push(made)\n" +
+        "      onConfirmed?.(Object.freeze({ tick, state: made.state, input: made.input, hash: undefined,\n" +
+        "        facts: Object.freeze(made.facts), corrected: false }))\n      return made.state"
     ]] },
-  { rule: "only the captor hears, not its subtree", breaks: "an owned modal: two seats confirm on the same tick",
-    file: "internal/kernel/routing.ts",
-    edits: [[
-      "      return winner === undefined || inside(live, winner)",
-      "      return winner === undefined || live === winner"
-    ]] },
-  { rule: "unowned does not beat player-owned", breaks: "a race-wide modal beats", file: "internal/kernel/routing.ts",
-    edits: [[
-      "      if ((best.owner === null) !== (next.owner === null)) return best.owner === null ? best : next\n", ""
-    ]] },
-  { rule: "an unowned captor beats player-owned captors inside its subtree too",
-    breaks: "a player's panel inside a race-wide dialog", file: "internal/kernel/routing.ts",
-    edits: [
-      [
-        "    const outer = captors.filter(live => !captors.some(other => other !== live && inside(live, other)))",
-        "    const outer = captors"
-      ],
-      ["    return nested.length > 0 ? front(nested) : winner", "    return nested.length >= 0 ? winner : front(nested)"]
-    ] },
-  { rule: "tree order decides instead of recency", breaks: "the modal opened last", file: "internal/kernel/routing.ts",
-    edits: [["      return best.node.mounted > next.node.mounted ? best : next", "      return next"]] },
-  { rule: "the earlier in tree order wins a tie", breaks: "two modals of one commit", file: "internal/kernel/routing.ts",
-    edits: [["best.node.mounted > next.node.mounted", "best.node.mounted >= next.node.mounted"]] },
-  { rule: "global actions can be captured", breaks: "a global action passes", file: "internal/kernel/routing.ts",
-    edits: [[
-      "    (owner === null || owner === player) && !globals.includes(action) &&",
-      "    (owner === null || owner === player) &&"
-    ]] },
-  { rule: "handling a press consumes it", breaks: "handling a press does not consume it",
-    file: "internal/kernel/program.ts",
-    edits: [
-      ["      const handled = new Set<string>()\n", ""],
-      [
-        "    const changed = new Map<Live, string>()\n",
-        "    const changed = new Map<Live, string>()\n    const handled = new Set<string>()\n"
-      ]
-    ] },
-  { rule: "a player hears everybody's input", breaks: "an inventory takes its owner's",
-    file: "internal/kernel/routing.ts",
-    edits: [["(owner === null || owner === player) && (opener", "(owner === null || owner === player || true) && (opener"]] },
 
-  // Frames and press groups
-  { rule: "a press is any tick a button is held", breaks: "a held button is pressed once",
-    file: "internal/kernel/program.ts", edits: [["!entry.pressed || handled", "!entry.held || handled"]] },
-  { rule: "a prediction repeats the press", breaks: "a held button is pressed once", file: "input/frame.ts",
+  // Commits
+  { rule: "a handler can write into the state of its node", breaks: frozen, file: cell,
+    edits: [["node.tree.page ? (value: A) => value : freezeState", "node.tree.page || freezeState.length > 0 ? (value: A) => value : freeze"]] },
+  { rule: "a handler can write into the data of a choice", breaks: frozen, file: "internal/kernel/game.ts",
+    edits: [["freeze(codec.decode(data))", "(void freeze, codec.decode(data))"]] },
+  { rule: "a handler can write into what the authority sent", breaks: frozen, file: program,
+    edits: [["attempt(() => freeze(jsonOf(message, \"ignore\").decode((note as unknown as Note).body)))",
+      "attempt(() => jsonOf(message, \"ignore\").decode((note as unknown as Note).body))"]] },
+  { rule: "an announcement can still be written into", breaks: frozen, file: program,
+    edits: [["message: freeze(message)", "message"]] },
+  { rule: "a tick goes on from where the tree stands instead of the commit it is given",
+    breaks: "goes back to every tick and plays on the same way", file: program,
+    edits: [["  const there = tree.at === view\n", "  const there = tree.at !== undefined\n"]] },
+  { rule: "a failed tick is part of the next one", breaks: "fails on signals that answer each other for ever", file: program,
+    edits: [["  tree.at = undefined\n", ""]] },
+  { rule: "a commit forgets the random numbers that were drawn", breaks: "takes on the random numbers a handler drew",
+    file: tree, edits: [["      this.random = state\n", "      void state\n"]] },
+  { rule: "going back keeps the random numbers of later", breaks: "takes on the random numbers a handler drew", file: tree,
+    edits: [["    this.random = image.random\n", ""]] },
+  { rule: "going back makes every value anew", breaks: "keeps the identity of what no handler touched", file: tree,
+    edits: [["      if (!decode) return value\n", "      if (!decode) return structuredClone(value)\n"]] },
+  { rule: "a node is made again with another id", breaks: again, file: tree, edits: [["    this.next = saved.id\n", ""]] },
+  { rule: "a node is made again with other random numbers", breaks: again, file: tree,
+    edits: [["    this.random = saved.born!.random\n", ""]] },
+  { rule: "a node is made again in the tick the tree is at", breaks: again, file: tree,
+    edits: [["    this.tick = saved.born!.tick\n", ""]] },
+  { rule: "a node that is gone still listens", breaks: "forgets who listened once they are gone", file: tree,
+    edits: [["      for (const undo of at.undo.splice(0)) undo()\n", ""]] },
+  { rule: "a node may look at the game while it is made", breaks: views, file: tree,
+    edits: [["if (tree.making > 0 && !tree.page) {", "if (tree.making < 0 && !tree.page) {"]] },
+  { rule: "a view may change the game", breaks: views, file: tree,
+    edits: [["  if (node.tree.reading) throw new TypeError(\"A view reads the game. Only the game's own handlers can change it\")\n",
+      ""]] },
+  { rule: "two children may have one name", breaks: views, file: tree,
+    edits: [["parent.children.some(it => it.name === name)", "parent.children.some(it => it.name === name && it.freed)"]] },
+  { rule: "a node that ends leaves those below it", breaks: ends, file: tree,
+    edits: [["      at.touched = true\n      at.children.forEach(mark)", "      at.touched = true"]] },
+  { rule: "a member of another history is taken for this one", breaks: reborn, file: tree,
+    edits: [["    if (node.born?.tick !== saved.born?.tick || node.born?.random !== saved.born?.random) return false\n", ""]] },
+  { rule: "a load makes what `make` spawned once more", breaks: "answers in a view of an older tick, and in a game that was loaded",
+    file: tree, edits: [["(decode ? !own.freed && this.same(own, member, true) : this.fits(own, member))", "!decode && this.fits(own, member)"]] },
+  { rule: "a rollback knows a member only by the object of its props", breaks: "is the one its parent kept, after a load and after a rollback",
+    file: tree, edits: [["    return write(node.props) === (decode ? textOf(saved.props) : write(saved.props))",
+      "    return decode && write(node.props) === textOf(saved.props)"]] },
+  { rule: "a node that is gone still answers", breaks: "does not answer for a member that ended with what it was at the end",
+    file: tree, edits: [["  if (node.gone) {", "  if (false as boolean) {"]] },
+  { rule: "a state holds what a node offers", breaks: "does not go into a state, because no commit can hold it", file: cell,
+    edits: [["(value: A) => value : freezeState", "(value: A) => value : freeze"], ["import { freeze, freezeState }", "import { freeze }"]] },
+  { rule: "a group reads the game for each member", breaks: "cannot read what is outside of it, which would have another answer in a rollback",
+    file: tree, edits: [["  if (wiring !== undefined && !(wiring && inside(node, wiring))) throw", "  if (wiring === null) throw"]] },
+  { rule: "a child that ended is forgotten by a checkpoint", breaks: "still offers what it was, and the same after a checkpoint",
+    file: tree, edits: [["const kept = (node: Live) => node.join ? node.children.filter(it => !it.freed) : node.children",
+      "const kept = (node: Live) => node.children.filter(it => !it.freed)"]] },
+  { rule: "a node processes in the tick it joins", breaks: turn, file: tree,
+    edits: [["        for (const node of there) {", "        for (const node of this.nodes()) {"]] },
+  { rule: "a timer counts the tick that starts it", breaks: "has a timer wait as long, whoever starts it", file: tree, edits: [
+    ["        for (const count of running) yield* count()\n",
+      "        for (const node of there) for (const timer of node.timers) {\n          const now = node.cells[timer.cell] as Countdown\n" +
+      "          if (now) yield* this.count(node, timer, now)\n        }\n"]
+  ] },
+  { rule: "an unused solver stays", breaks: "goes on from a checkpoint after the last body left", file: tree,
+    edits: [["    for (const [name, { idle }] of this.servers) if (idle()) this.servers.delete(name)\n", ""]] },
+  { rule: "a node that ended still hears", breaks: ends, file: tree, edits: [
+    ["      owner.freed || may && !may(node) ?", "      owner === undefined || may && !may(node) ?"],
+    ["  if (node.freed) return Effect.void\n  const { tree } = node, before", "  const { tree } = node, before"]
+  ] },
+  { rule: "a node that ended is still found", breaks: ends, file: "Node.ts",
+    edits: [["find(it => it.kind.key === type.key && !it.freed)", "find(it => it.kind.key === type.key)"]] },
+
+  // Timers
+  { rule: "a timer takes a tick more", breaks: "counts time in ticks of the match", file: "Node.ts",
+    edits: [["Math.max(1, Math.round(", "1 + Math.max(1, Math.round("]] },
+  { rule: "an interval runs once", breaks: "counts time in ticks of the match", file: tree,
+    edits: [["now.every > 0 ? { ...now, left: now.every } : null", "null"]] },
+  { rule: "a timer counts from the start of the match", breaks: "counts from when its node joined", file: "Node.ts",
+    edits: [["    const left = ticksIn(tree, time)\n    return { left,",
+      "    const left = ticksIn(tree, time)\n    return { left: Math.max(1, left - tree.tick),"]] },
+  { rule: "a timer that starts again keeps the time it had", breaks: "moves when it starts again", file: "Node.ts",
+    edits: [["cell.set(from(time))", "Effect.flatMap(cell.get, now => cell.set(now ?? from(time)))"]] },
+  { rule: "a timer that was stopped still runs", breaks: "moves when it starts again", file: "Node.ts",
+    edits: [["    stop: cell.set(null)", "    stop: Effect.void"]] },
+  { rule: "a timer may have no end", breaks: "needs an end", file: "Node.ts",
+    edits: [["if (!Number.isSafeInteger(ticks)) throw", "if (Number.isNaN(ticks)) throw"]] },
+
+  // Members and what they do
+  { rule: "the frame of somebody who is not in the match leaves a trace", breaks: member, file: tree,
+    edits: [["route(this, frames, this.spent, this.globals)",
+      "route(this, { ...frames, ...beat.frames }, this.spent, this.globals)"]] },
+  { rule: "somebody who is not in the match presses buttons", breaks: member, file: program,
+    edits: [["      for (const player of roster) {\n        for (const [action",
+      "      for (const player of Object.keys(frames)) {\n        for (const [action"]] },
+  { rule: "a player who left goes on playing", breaks: joins, file: tree,
+    edits: [["const gone = before.filter(player => !roster.includes(player))", "const gone: readonly string[] = []"]] },
+  { rule: "whoever comes later never joins", breaks: joins, file: tree,
+    edits: [["came = roster.filter(player => !before.includes(player))", "came = before.length > 0 ? [] : roster"]] },
+  { rule: "choices come in another order than the slots", breaks: choices, file: program,
+    edits: [["      for (const player of roster) {\n        for (const [action",
+      "      for (const player of roster.toReversed()) {\n        for (const [action"]] },
+  { rule: "a tick hears one choice of each action", breaks: choices, file: program,
+    edits: [["for (const data of entry) {", "for (const data of entry.slice(0, 1)) {"]] },
+  { rule: "every tick a button is held is a press", breaks: "is a press when a tap is shorter than a tick", file: program,
+    edits: [["if (isPress(entry) && entry.pressed) events.push", "if (isPress(entry) && entry.held) events.push"]] },
+
+  // Holding input back
+  { rule: "a capture holds from the tick it was made in", breaks: "holds back from the tick after it was made", file: tree,
+    edits: [["return this.routing?.hears(node, player, action) !== false",
+      "return route(this, this.beat?.frames ?? {}, this.spent, this.globals).hears(node, player, action)"]] },
+  { rule: "a captor keeps input from the nodes below it", breaks: "of a player inside one of everybody keeps the input",
+    file: routing,
+    edits: [["return !winner || inside(node, winner.node)", "return !winner || node === winner.node"]] },
+  { rule: "a capture of one player holds back everybody", breaks: "of one player leaves everybody else alone", file: routing,
+    edits: [["(one.player === undefined || one.player === player) && ", "(one.player === undefined || player !== \"\") && "]] },
+  { rule: "a capture that was made last for one player beats one of everybody",
+    breaks: "of everybody beats one of a single player that was made later", file: routing,
+    edits: [["    if ((best.player === undefined) !== (next.player === undefined)) return best.player === undefined ? best : next\n",
+      ""]] },
+  { rule: "the first capture is in front", breaks: "made last is in front", file: routing,
+    edits: [["best.node.id > next.node.id ? best : next", "best.node.id < next.node.id ? best : next"]] },
+  { rule: "a captor beats those inside it", breaks: "of a player inside one of everybody keeps the input", file: routing,
+    edits: [["return nested.length > 0 ? front(nested) : winner", "return nested.length > 0 ? winner : winner"]] },
+  { rule: "a node may hold back a global action by its name", breaks: "is refused for a global action", file: "Node.ts",
+    edits: [["control._tag === \"Button\" && control.global) throw", "control._tag === \"Button\" && id === \"\") throw"]] },
+  { rule: "a shared button does everything it can mean", breaks: shared, file: routing,
+    edits: [["for (const group of groups) {", "for (const group of groups.slice(0, 0)) {"]] },
+  { rule: "a captor keeps a press for one tick", breaks: shared, file: routing,
+    edits: [["new Set(spent[player]?.filter(held))", "new Set(spent[player]?.filter(held).slice(0, 0))"]] },
+  { rule: "a node takes a shared button for which nobody in it waits",
+    breaks: "are not taken by a node that holds one back and waits for neither", file: routing,
+    edits: [["one && tree.waits(one.node, player, action) ? [one] : []", "one && action !== \"\" ? [one] : []"]] },
+  { rule: "a shared button holds back a global one", breaks: "do not hold back a global one", file: routing,
+    edits: [["if (!globals.has(action) && one?.node !== winner.node)", "if (one?.node !== winner.node)"]] },
+  { rule: "a checkpoint forgets which held buttons are spent",
+    breaks: shared, file: tree,
+    edits: [["    this.spent = image.spent ?? nobody\n", "    this.spent = nobody\n"]] },
+
+  // Devices and frames
+  { rule: "a prediction repeats the press", breaks: "is a press when a tap is shorter than a tick", file: "input/frame.ts",
     edits: [["{ held: value.held, pressed: false }", "{ held: value.held, pressed: value.pressed }"]] },
-  { rule: "a prediction repeats a choice", breaks: "a held button is pressed once", file: "input/frame.ts",
-    edits: [["if (!isChosen(value)) actions[action] = isPress(value)", "actions[action] = isChosen(value) ? value : isPress(value)"]] },
+  { rule: "a prediction repeats a choice", breaks: "is a press when a tap is shorter than a tick", file: "input/frame.ts",
+    edits: [["if (!isChosen(value)) actions[action] = isPress(value)",
+      "actions[action] = isChosen(value) ? value : isPress(value)"]] },
   { rule: "a wheel holds the axis it moves", breaks: "an axis that a wheel moved says so", file: "input/sampler.ts",
     edits: [["            if (wheel) turned", "            if (wheel && best === 0) turned"]] },
   { rule: "a turn lets go of what the later sample holds", breaks: "merging two samples adds what a wheel turned",
     file: "input/frame.ts", edits: [["const at = restOf(second, action)", "const at = 0 * restOf(second, action)"]] },
-  { rule: "sampling misses short taps", breaks: "a tap shorter than a tick", file: "input/sampler.ts",
+  { rule: "sampling misses short taps", breaks: "is a press when a tap is shorter than a tick", file: "input/sampler.ts",
     edits: [[
       "        if (holding || pressed) actions[action.id] = { held: holding, pressed }",
       "        if (holding) actions[action.id] = { held: holding, pressed }"
@@ -139,145 +234,6 @@ const rules: readonly Sabotage[] = [
     edits: [["let pressed = starts.has(action.id)", "let pressed = action.age === 0 && starts.has(action.id)"]] },
   { rule: "a second source of a held button presses it again", breaks: "a button let go and pressed again",
     file: "input/sampler.ts", edits: [[" && !action.buttons.some(isDown)) starts", ") starts"]] },
-  { rule: "no press groups", breaks: "confirm and boost on one button", file: "internal/kernel/routing.ts",
-    edits: [[
-      "      if (winner) {\n        for (const action of group) {",
-      "      if (winner && false) {\n        for (const action of group) {"
-    ]] },
-  { rule: "a group is blocked for one tick only", breaks: "the press stays with the captor",
-    file: "internal/kernel/routing.ts",
-    edits: [["later: [...now].filter(isHeld).sort(byText)", "later: [...now].filter(isHeld).sort(byText).slice(0, 0)"]] },
-  { rule: "a group blocks global actions", breaks: "a global action passes", file: "internal/kernel/routing.ts",
-    edits: [[
-      "          if (!globals.includes(action) && captor(player, action) !== winner) now.add(action)",
-      "          if (captor(player, action) !== winner) now.add(action)"
-    ]] },
-  { rule: "the local pass does not filter groups", breaks: "a local captor keeps the whole group",
-    file: "internal/kernel/program.ts",
-    edits: [["groups: groups.map(group => group.filter(open)).filter(group => group.length > 1)", "groups"]] },
-  { rule: "no local pass", breaks: "a pause menu empties", file: "internal/kernel/program.ts",
-    edits: [[
-      "      const open = (action: string) => session !== undefined && hears(session, player, action)",
-      "      const open = (action: string) => Boolean(action) || (session !== undefined && hears(session, player, action))"
-    ]] },
-  { rule: "the local pass lets every choice through", breaks: "a pause menu empties", file: "internal/kernel/program.ts",
-    edits: [["Object.entries(actions).filter(([action]) => open(action))",
-      "Object.entries(actions).filter(([action, entry]) => isChosen(entry) || open(action))"]] },
-
-  // Who a scene belongs to
-  { rule: "every seat operates every modal, and every press counts",
-    breaks: "an owned modal: two seats confirm on the same tick", file: "internal/kernel/routing.ts",
-    edits: [[" && (opener === null || opener === player)", " && (opener === null || opener === player || true)"]],
-    also: { file: "internal/kernel/program.ts", edits: [[" || handled.has(action)", ""]] } },
-  { rule: "every seat operates an owned modal", breaks: "an owned modal: two seats confirm on consecutive ticks",
-    file: "internal/kernel/routing.ts",
-    edits: [[" && (opener === null || opener === player)", " && (opener === null || opener === player || true)"]] },
-  { rule: "an owned modal takes only its owner's input", breaks: "an owned modal hears only",
-    file: "internal/kernel/routing.ts",
-    edits: [[
-      "  const withholds = ({ owner, scene: { captures } }: Live, player: string, action: string) =>\n",
-      "  const withholds = ({ owner, node: { opener }, scene: { captures } }: Live, player: string, action: string) =>\n" +
-        "    (opener === null || opener === player) &&\n"
-    ]] },
-  { rule: "a shared modal handles every press", breaks: "a shared modal takes one press",
-    file: "internal/kernel/program.ts", edits: [[" || handled.has(action)", ""]] },
-  { rule: "`owner: \"shared\"` is ignored", breaks: "`owner: \"shared\"`", file: "internal/kernel/program.ts",
-    edits: [[' || scene.owner === "shared"', ""]] },
-  { rule: "a session belongs to the seat that started it", breaks: "a race that one seat started", file: harbor,
-    edits: [['name: "Race", owner: "shared",', 'name: "Race",']] },
-  { rule: "a message does not carry the seat that caused it", breaks: "a scene opened by a chain of messages",
-    file: "internal/kernel/program.ts",
-    edits: [["({ ...mail, sender: live, cause })", "({ ...mail, sender: live, cause: null })"]] },
-
-  // Roster, timers, choices, messages from outside the tick
-  { rule: "a commit uses the old roster", breaks: "a player who joins", file: "internal/kernel/program.ts",
-    edits: [[
-      "commit({ tick: now, seed: state.seed, roster, spent }",
-      "commit({ tick: now, seed: state.seed, roster: state.roster, spent }"
-    ]] },
-  { rule: "a player who leaves keeps the boat", breaks: "a player who leaves", file: "internal/kernel/program.ts",
-    edits: [[
-      "commit({ tick: now, seed: state.seed, roster, spent }",
-      "commit({ tick: now, seed: state.seed, roster: [...new Set([...state.roster, ...roster])], spent }"
-    ]] },
-  { rule: "the frames of non-members count", breaks: "a player who returns", file: "internal/kernel/program.ts",
-    edits: [[
-      "    const { roster, frames, confirmed = [], authority } = input\n",
-      "    const { frames, confirmed = [], authority } = input\n" +
-        "    const roster = [...new Set([...input.roster, ...Object.keys(frames)])]\n"
-    ]] },
-  { rule: "timers fire a tick late", breaks: "a timer fires on its tick", file: "internal/kernel/program.ts",
-    edits: [["node.timers.filter(timer => timer.due <= now)", "node.timers.filter(timer => timer.due < now)"]] },
-  { rule: "scheduling a key again adds a timer", breaks: "a timer fires on its tick",
-    file: "internal/kernel/turn.ts", edits: [["timers: [...this.without(key), { key, due,", "timers: [...this.draft.timers, { key, due,"]] },
-  { rule: "timers run in scheduling order", breaks: "round 0 runs timers", file: "internal/kernel/turn.ts",
-    edits: [[".sort((a, b) => byText(a.key, b.key))", '.sort(() => byText("", ""))']] },
-  { rule: "a cancelled timer still fires", breaks: "round 0 runs timers", file: "internal/kernel/program.ts",
-    edits: [["due = own.timers.find(", "due = node.timers.find("]] },
-  { rule: "a choice reaches the scenes of every player", breaks: "a choice reaches the scenes of the player who made it",
-    file: "internal/kernel/program.ts",
-    edits: [["isChosen(entry) && hears(live, player, action)", "isChosen(entry)"]] },
-  { rule: "a tick hears one choice of each action", breaks: "every choice of a tick is heard",
-    file: "internal/kernel/program.ts", edits: [["for (const data of entry) {\n              const body", "for (const data of entry.slice(0, 1)) {\n              const body"]] },
-  { rule: "any player may message a simulation", breaks: "a simulation takes a message only from its authority",
-    file: "internal/kernel/program.ts", edits: [["authority === undefined ? [] : [authority]", "authority === undefined ? [] : roster"]] },
-  { rule: "the authority may send a scene any message", breaks: "a simulation takes a message only from its authority",
-    file: "internal/kernel/program.ts", edits: [["scene.authorized?.includes(note.tag) === true", "note.tag !== \"\""]] },
-  { rule: "a local scene takes a message from every seat", breaks: "a local scene takes a message only from the seat",
-    file: "internal/kernel/program.ts",
-    edits: [["scene.update?.[note.tag] !== undefined && listens(live, speaker)",
-      "scene.update?.[note.tag] !== undefined && (listens(live, speaker) || true)"]] },
-
-  // Transitions, random, checkpoint
-  { rule: "no check for discarded transitions", breaks: "a handler that drops", file: "internal/kernel/program.ts",
-    edits: [["if (end.depth !== call.built) throw", "if (end.depth !== call.built && (false as boolean)) throw"]] },
-  { rule: "only a handler that returns the untouched context counts as dropping one",
-    breaks: "a handler that drops", file: "internal/kernel/program.ts",
-    edits: [["if (end.depth !== call.built) throw", "if (call.built > 0 && end.depth === 0) throw"]] },
-  { rule: "random streams depend on the scenes mounted before", breaks: "another scene's draws",
-    file: "internal/kernel/program.ts",
-    edits: [["hash(`${state.seed}/${path}/${state.tick}`)", "hash(`${state.seed}/${nodes.length}/${state.tick}`)"]] },
-  { rule: "mount serials live outside the checkpoint", breaks: "replaying the inputs from the start",
-    file: "internal/kernel/program.ts",
-    edits: [
-      ["export function program(", "let serial = 0\nexport function program("],
-      ["mounted: state.tick,", "mounted: serial++,"]
-    ] },
-  { rule: "held buttons blocked by a group are not saved", breaks: "replaying from the serialized checkpoint",
-    file: "internal/kernel/program.ts",
-    edits: [
-      ["export function program(", "let memory: State[\"spent\"] = {}\nexport function program("],
-      [
-        "route(here, state.spent, input, globals)\n    const desk",
-        "route(here, memory, input, globals)\n    memory = spent\n    const desk"
-      ]
-    ] },
-  { rule: "a checkpoint is trusted without looking at its tree", breaks: "a checkpoint whose tree",
-    file: "internal/kernel/program.ts", edits: [["if (orphan) throw", 'if (orphan && orphan.path === "") throw']] },
-  { rule: "the recording is taken before local routing", breaks: "the recording replays",
-    file: scenePeers, edits: [["recording.push(passed)", "recording.push(input)"]] },
-
-  // Rollback
-  { rule: "late frames do not correct the past", breaks: "rollback with 4 ticks", file: scenePeers,
-    edits: [[
-      "for (const player of roster) line.submit(tickOf(late), player, frames[player] ?? neutral)",
-      "for (const player of roster) line.submit(tickOf(late), player, player === own ? frames[player] ?? neutral : neutral)"
-    ]] },
-  { rule: "local scenes hear what a prediction emitted", breaks: "rollback with 9 ticks",
-    file: "internal/kernel/timeline.ts",
-    edits: [[
-      "      const made = step(tip().state, plan(tick))\n      tail.push(made)\n      return made.state",
-      "      const made = step(tip().state, plan(tick))\n      tail.push(made)\n" +
-        "      onConfirmed?.(Object.freeze({ tick, state: made.state, input: made.input, hash: undefined,\n" +
-        "        facts: Object.freeze(made.facts), corrected: false }))\n      return made.state"
-    ]] },
-  { rule: "a HUD hears every player's laps", breaks: "a HUD hears", file: scenePeers,
-    edits: [[
-      "{ ...input, confirmed }",
-      "{ ...input, confirmed: confirmed.flatMap(fact => seats.map(key => ({ ...fact, key }))) }"
-    ]] },
-
-  // Devices
   { rule: "a zoned pointer is read where it is and not where it went down",
     breaks: "a zoned axis follows a finger dragged across its own half", file: "input/sampler.ts",
     edits: [["for (const at of touching.values()) if (within(zone, at.from)) return at",
@@ -289,11 +245,45 @@ const rules: readonly Sabotage[] = [
   { rule: "a rebind starts a held button's repeat again", breaks: "a rebind keeps what is held", file: "input/sampler.ts",
     edits: [["action.age = ages.get(action.id) ?? 0", "action.age = ages.size * 0"]] },
 
-  // What arrives from outside the types
-  { rule: "a checkpoint may hold a timer no tick could have left", breaks: "refuses a timer already due and keeps the game it had",
-    file: "internal/kernel/checkpoint.ts", edits: [["      plausible(scene, own, state.tick)", "      void plausible"]] },
-  { rule: "a checkpoint may give a node another key than its path", breaks: "refuses another key than the path says and keeps the game it had",
-    file: "internal/kernel/program.ts", edits: [["own?.path !== path || own.key !== (child.key ?? null)", "own?.path !== path"]] },
+  // Checkpoints that no tick could have left behind
+  { rule: "a checkpoint may have fields nobody knows", breaks: "refuses a field nobody knows and keeps", file: checkpoint,
+    edits: [["{ onExcessProperty: \"error\" }", "{ onExcessProperty: \"ignore\" }"]] },
+  { rule: "a node may have fields nobody knows", breaks: "refuses a field nobody knows in a node", file: tree,
+    edits: [["{ onExcessProperty: \"error\" }", "{ onExcessProperty: \"ignore\" }"]] },
+  { rule: "a checkpoint may belong to another game", breaks: "refuses another game", file: checkpoint,
+    edits: [["if (game !== program.name) throw", "if (game === \"\") throw"]] },
+  { rule: "a checkpoint may be of another tick than its nodes", breaks: "refuses a tick that is not the tree's",
+    file: checkpoint, edits: [["if (state.tick !== tick) throw", "if (state.tick < 0) throw"]] },
+  { rule: "a checkpoint may list a member twice", breaks: "refuses a member twice", file: checkpoint,
+    edits: [[".check(Schema.isUnique())", ""]] },
+  { rule: "a checkpoint may name other members than its nodes know", breaks: "refuses members that are not the tree's",
+    file: checkpoint,
+    edits: [["if (textOf(state.game.image.roster) !== textOf(joined)) throw", "if (textOf(joined) === \"\") throw"]] },
+  { rule: "an id may be given out again", breaks: "refuses an id that is given out again", file: tree,
+    edits: [["if (ids.has(id) || id >= image.next) throw", "if (ids.has(id)) throw"]] },
+  { rule: "a node may be made after the save", breaks: "refuses a node made after the save", file: tree,
+    edits: [["if (born && born.tick > image.tick) throw", "if (born && born.tick < 0) throw"]] },
+  { rule: "members of a group may stand in another order than they joined", breaks: "refuses group members in another order",
+    file: tree,
+    edits: [["if (children.some((child, i) => child.id <= (children[i - 1]?.id ?? id))) {", "if (children.length < 0) {"]] },
+  { rule: "a node takes the values of another class", breaks: "refuses a child of another class", file: tree,
+    edits: [["    if (node.kind.key !== saved.type) throw", "    if (saved.type === \"\") throw"]] },
+  { rule: "a node may keep other state than the game declares", breaks: "refuses a value too few", file: tree,
+    edits: [["    if (node.cells.length !== saved.cells.length) throw", "    if (saved.cells.length < 0) throw"]] },
+  { rule: "a node the game does not add is left out", breaks: "refuses a child the game does not add", file: tree,
+    edits: [["      if (saved.children.length !== node.children.length ||", "      if ("]] },
+  { rule: "what no part of the game uses is left out", breaks: "refuses a part that nothing uses", file: tree,
+    edits: [["    if (unknown !== undefined) throw", "    if (unknown === \"\") throw"]] },
+  { rule: "a timer may be due already", breaks: "refuses a timer already due", file: tree,
+    edits: [["left: Schema.Int.check(Schema.isGreaterThan(0))", "left: Schema.Int"]] },
+  { rule: "a member takes its props as they were written", breaks: "gives back a bigint", file: tree,
+    edits: [["decode && codec ? jsonOf(codec).decode(saved.props) : saved.props",
+      "decode && codec ? jsonOf(codec).decode(saved.props) && saved.props : saved.props"]] },
+  { rule: "a value JSON does not hold is saved without a schema",
+    breaks: "asks for a schema where JSON does not hold a value", file: tree,
+    edits: [["  if (isJson(value)) return value\n", "  if (isJson(value) || value !== null) return value\n"]] },
+
+  // Values that JSON does not hold
   { rule: "a checkpoint writes what JSON does not hold as plain JSON", breaks: "gives back a bigint",
     file: "internal/json.ts", edits: [["      return json\n", "      return json && written as Schema.Json\n"]] },
   { rule: "a checkpoint reads the form of a bigint as the text it is", breaks: "gives back a bigint",
@@ -307,70 +297,56 @@ const rules: readonly Sabotage[] = [
   { rule: "a checkpoint reads what JSON holds as the form of something else",
     breaks: "gives back a null where undefined fits too",
     file: "internal/json.ts", edits: [["return decode(json)", "return decode(json) && fromJson(json)"]] },
-  { rule: "a checkpoint may list a player twice", breaks: "refuses a member twice in a scene with no children",
-    file: "internal/kernel/checkpoint.ts", edits: [["new Set(read.roster).size !== read.roster.length", "false"]] },
-  { rule: "a handler may wait", breaks: "refuses a handler that waits",
-    file: "internal/kernel/contract.ts", edits: [["    sync(next)\n", "    void sync\n"]] },
-  { rule: "a scene may emit a message it does not list", breaks: "refuses to emit what the scene did not declare",
-    file: "internal/kernel/contract.ts", edits: [["!compiled.emits.has(message._tag)", "false"]] },
-  { rule: "an unknown logic option is ignored", breaks: "names an option that does not exist, on a contract and on its logic",
-    file: "internal/kernel/contract.ts", edits: [["!behavior.includes(option)", "!behavior.includes(option) && !option"]] },
-  { rule: "a button may share its name with a message of the scene", breaks: "names what two of its lists would call the same",
-    file: "internal/kernel/contract.ts", edits: [["Object.hasOwn(options.input ?? {}, message.tag)", "Object.hasOwn({}, message.tag)"]] },
-  { rule: "a button may share its name with a scene that is heard", breaks: "names what two of its lists would call the same",
-    file: "internal/kernel/contract.ts", edits: [["emitted !== undefined && emitted.size > 0", "emitted !== undefined && emitted.size < 0"]] },
-  { rule: "a scene may listen to what another never emits", breaks: "names a message a scene in its uses does not emit",
-    file: "internal/kernel/contract.ts", edits: [["emitted?.has(tag) === false", "emitted?.has(tag) === null"]] },
-  // An ECS world inside a simulation scene
-  { rule: "a world is not carried through its codec in a checkpoint",
-    breaks: "saves, restores and replays the world with its node", file: "internal/kernel/checkpoint.ts",
-    edits: [["\"encode\", saveWorld)", "\"encode\", (plan, world) => world ?? saveWorld(plan, world))"]] },
+
+  // What a game shows
+  { rule: "a game may show what its schema refuses", breaks: "stops the tick that does not fit", file: program,
+    edits: [["      fits!(now, last)\n", "      fits!(last ?? now)\n"]] },
+  { rule: "a field that a tick adds is not looked up in the schema", breaks: "is refused in a later tick",
+    file: "internal/kernel/checks.ts", edits: [["if (!field?.fits(", "if (field && !field.fits("]] },
+  { rule: "a field that a tick takes away is not missed", breaks: "is refused in a later tick",
+    file: "internal/kernel/checks.ts", edits: [["(!optional || name in now)", "(optional && name in now)"]] },
+  { rule: "a tick that adds to a list is taken at its word", breaks: "is refused in a later tick",
+    file: "internal/kernel/checks.ts",
+    edits: [["i < before.length ? before[i] : nothing", "i < before.length ? before[i] : value[i]"]] },
+  { rule: "a rule over a whole value is not asked again", breaks: "is refused in a later tick",
+    file: "internal/kernel/checks.ts", edits: [["if (ast.checks || ast.encoding)", "if (ast.encoding)"]] },
+
+  // ECS worlds
+  { rule: "every system sees only the first member's input", breaks: "gives every system the routed actions of each member",
+    file: world, edits: [["tree.roster.map((player, slot) => {", "tree.roster.slice(0, 1).map((player, slot) => {"]] },
+  { rule: "a world hears what another node holds back", breaks: "gets no action that another node holds back", file: world,
+    edits: [["tree.hears(node, player, action) ? beat.level(player, action) : 0", "beat.level(player, action)"]] },
+  { rule: "a commit does not notice that a world has changed", breaks: "is corrected when a late frame contradicts",
+    file: world,
+    edits: [["      touch(node)\n      node.cells[0] = within(tx => tx.execute",
+      "      node.cells[0] = within(tx => tx.execute"]] },
+  { rule: "a commit keeps the open world instead of the finished one", breaks: "is saved, restored and replayed with the game",
+    file: world, edits: [["        return tx.finish()\n", "        tx.finish()\n        return tx.reader\n"]] },
+  { rule: "a node hears nothing of what its systems send", breaks: "runs its systems once per tick", file: world,
+    edits: [["        send: tell,", "        send: () => {},"]] },
   { rule: "a world writes what JSON does not hold as plain JSON", breaks: "saves what JSON cannot hold as it is",
     file: "ecs/internal/storage.ts",
     edits: [["  ...jsonOf(data.schema)", "  ...jsonOf(data.schema),\n  encode: Schema.encodeUnknownSync(data.schema, strict)"]] },
   { rule: "a world reads the form of a bigint as the text it is", breaks: "saves what JSON cannot hold as it is",
     file: "ecs/internal/storage.ts",
     edits: [["  ...jsonOf(data.schema)", "  ...jsonOf(data.schema),\n  decode: Schema.decodeUnknownSync(data.schema, strict)"]] },
-  { rule: "a world is compared as an opaque handle",
-    breaks: "notices a world that a rollback changed", file: "internal/kernel/program.ts",
-    edits: [["      if (!state.nodes.some(node => node.world !== undefined)) return textOf(state)",
-      "      if (state.nodes.length >= 0) return textOf(state)"]] },
-  { rule: "a world's systems all run after the step",
-    breaks: "runs its systems in round 0, around the messages and the step", file: "internal/kernel/program.ts",
-    edits: [["      if (soil !== undefined) return soil.round(worldFrame(live), () => outside(live), step)\n      outside(live)\n      step()\n",
-      "      outside(live)\n      step()\n      soil?.round(worldFrame(live), () => {}, () => {})\n"]] },
-  { rule: "a delay that is no number of ticks is taken", breaks: "refuses a delay that is not a whole number of ticks",
-    file: "internal/kernel/records.ts",
-    edits: [["  if (!Number.isSafeInteger(ticks) || ticks < 1 ||", "  if (ticks < -Infinity ||"]] },
-  { rule: "a scene with no world accepts an edit and drops it",
-    breaks: "refuses a world on a local scene", file: "internal/kernel/program.ts",
-    edits: [["      if (end.writes.length > 0 && soil === undefined) {",
-      "      if (false && end.writes.length > 0 && soil === undefined) {"]] },
-  { rule: "every system sees only the first member's input",
-    breaks: "gives every system the routed actions of each member", file: "internal/kernel/program.ts",
-    edits: [["        seats,\n", "        seats: seats.slice(0, 1),\n"]] },
-  { rule: "the commit keeps the open reader instead of the finished world",
-    breaks: "saves, restores and replays the world with its node", file: "internal/kernel/world.ts",
-    edits: [["      return transaction.finish()", "      transaction.finish()\n      return transaction.reader"]] },
-  { rule: "a timer set in init counts from the node's own mount", breaks: "a node mounted long after the start",
-    file: "internal/kernel/program.ts",
-    edits: [["{ key, due: dueIn(state.tick, ticks), tag, ...(body !== undefined && { body }) }",
-      "{ key, due: dueIn(0, ticks), tag, ...(body !== undefined && { body }) }"]] }
-]
 
-/** The conformance half of `scene-kernel` that runs the shipped kernel, and the suites only the shipped kernel has. */
-const groups = ["scene invariants", "scene rounds", "scene checkpoint"]
-const whole = ["scene-timers.test.ts", "actions.test.ts", "devices.test.ts"]
+  // What a node provides to those below it
+  { rule: "a child is not given what the node above provides", breaks: provided, file: tree,
+    edits: [["Effect.succeed(parent.services) : Effect.context<never>()", "Effect.succeed(parent.services) : Effect.succeed(this.services)"]] },
+  { rule: "a member is not given what its group was given", breaks: provided, file: tree,
+    edits: [["parent.join ? Effect.succeed(parent.services)", "parent.join ? Effect.succeed(this.services)"]] },
+  { rule: "a handler finds what the program provides instead", breaks: provided, file: tree,
+    edits: [["    givenTo(node),\n", "    node.tree.services as Context.Context<any>,\n"]] },
+  { rule: "what a group does for a member finds what the program provides instead", breaks: provided, file: "Node.ts",
+    edits: [["givenTo(holder)", "givenTo(tree.root)"]] }
+]
 
 sabotage({
   name: "kernel",
   rules,
   suites: [
-    "test/scene-kernel.test.ts", "test/scene-world.test.ts", "test/scene-timers.test.ts", "test/actions.test.ts",
-    "test/devices.test.ts", "test/scene-invariants.test.ts", "test/scene-rounds.test.ts",
-    "test/scene-checkpoint.test.ts", "test/scene-paint.test.ts"
-  ],
-  keep: (file, { title, ancestorTitles }) =>
-    whole.some(name => file.endsWith(name)) || title.startsWith("a panel drawn inside another reads that surface's size") ||
-    ancestorTitles.some(group => group.includes("(production)") || group.includes("ECS world") || groups.includes(group))
+    "test/node-kernel.test.ts", "test/node-rollback.test.ts", "test/nodes.test.ts", "test/node-shows.test.ts", "test/world-node.test.ts",
+    "test/session-checkpoint.test.ts", "test/actions.test.ts"
+  ]
 })

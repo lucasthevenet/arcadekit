@@ -2,24 +2,21 @@
  * Lantern Reef: a survey two pilots dive, where neither page is ever told the whole reef.
  *
  * The simulation runs on the authority alone. Every peer selects `Session.replica`, so what reaches it is a
- * projection of the committed tree made for its own member: the public scores, the submarines, the specimens inside
+ * projection of the committed game made for its own member: the public scores, the submarines, the specimens inside
  * its own sonar ring, and its own next order. A pilot's order and its progress toward a set never leave the host for
  * anyone else, and a spectator is told nothing of either pilot's orders at all.
  */
-import { Schema } from "effect"
-import { Input, Message, Player, Scene } from "arcadekit"
+import { Effect, Random, Schema } from "effect"
+import { Input, Node, Node2D, type Player } from "arcadekit"
 import { Interest, Replica } from "arcadekit/replication"
 
-/** The room both ends name. A session takes its match id from the room the tree asked for. */
+/** The room both ends name. A session takes its match id from the room its page asked for. */
 export const room = "reef"
 export const signature = "lantern-reef/1"
 export const width = 960, height = 480, range = 210, hz = 30
 
 const kinds = ["Starfish", "Scallop", "Pearl"] as const
-const kind = Schema.Literals(kinds)
-const point = { x: Schema.Finite, y: Schema.Finite }
-const hull = { ...point, facing: Schema.Finite }
-export type Treasure = typeof kind.Type
+export type Treasure = typeof kinds[number]
 
 /** The sonar inside the page, in fractions of it, so a finger dragged over the reef aims a submarine. */
 const sonar = { x: 0, y: 0.2, width: 1, height: 0.72 }
@@ -34,10 +31,6 @@ export const Dive = Input.actions("Reef", {
   Point: Input.button([Input.press({ zone: sonar })])
 })
 
-/** One pilot took one specimen, so the reef puts that site on its cooldown. */
-export class Taken extends Message.make("Taken", { site: Schema.Int }) {}
-
-const site = Schema.Struct({ ...point, kind, ready: Schema.Int })
 const places = [
   [400, 240], [560, 240], [165, 225], [785, 225], [310, 364], [650, 364],
   [95, 114], [220, 96], [340, 116], [466, 80], [602, 116], [740, 96], [865, 114],
@@ -46,69 +39,75 @@ const places = [
 ] as const
 const clamp = (x: number, low: number, high: number) => Math.max(low, Math.min(x, high))
 
-/** The reef itself: where the specimens are, and which of them are still there. */
-export const Reef = Scene.simulation({
-  name: "LanternReef",
-  model: Schema.Struct({ sites: Schema.Array(site) }),
-  accepts: [Taken],
-  shares: ({ model }) => model
-})
+/** One thing to find. Once a pilot took it, its site stays empty for ten seconds. */
+export class Specimen extends Node.Service<Specimen>()("Specimen", {
+  make: Effect.fnUntraced(function*(at: { readonly x: number; readonly y: number; readonly kind: Treasure }) {
+    const empty = yield* Node.timer("10 seconds")
+    return { ...at, there: Effect.map(empty.left, left => left === 0), take: empty.start() }
+  })
+}) {}
 
 /**
- * One pilot. Its model carries its own order and its progress, which is exactly the part no other member may know,
- * and the key is the member the room gave it, so each pilot's own controls reach its own submarine.
+ * One pilot in its submarine. Its order and its progress are state of its own, which is exactly the part no other member
+ * may know.
  */
-export const Pilot = Scene.simulation({
-  name: "Pilot",
-  key: Player.Id,
-  props: Schema.Struct({ slot: Schema.Int }),
-  model: Schema.Struct({ ...hull, target: kind, count: Schema.Int }),
-  input: { X: Dive.X, Y: Dive.Y, AimX: Dive.AimX, AimY: Dive.AimY, Point: Dive.Point },
-  shares: ({ model }) => ({ x: model.x, y: model.y, facing: model.facing }),
-  invariants: { onTheReef: ({ model }) => model.x >= 36 && model.x <= width - 36 }
-})
+export class Pilot extends Node.Service<Pilot>()("Pilot", {
+  make: Effect.fnUntraced(function*({ player, slot }: { readonly player: Player.Id; readonly slot: number }) {
+    // Each seat dives on its own side of the reef, with a first order of its own.
+    const place = yield* Node2D.place({ x: slot === 0 ? 300 : 660, y: 240 })
+    const facing = yield* Node.state(slot === 0 ? 1 : -1)
+    const target = yield* Node.state<Treasure>(slot === 0 ? "Starfish" : "Scallop")
+    const count = yield* Node.state(0)
 
-export const PilotLogic = Pilot.logic({
-  uses: [Reef],
-  // Each seat dives on its own side of the reef, with a first order of its own.
-  init: $ => $.props.slot === 0
-    ? { x: 300, y: 240, facing: 1, target: "Starfish" as const, count: 0 }
-    : { x: 660, y: 240, facing: -1, target: "Scallop" as const, count: 0 },
-  step($) {
-    const steering = $.input.Point
-    const dx = steering ? (($.input.AimX + 1) * width / 2 - $.model.x) / 6 : $.input.X
-    const dy = steering ? (($.input.AimY + 1) * height / 2 - $.model.y) / 6 : $.input.Y
-    const speed = 6 / Math.max(1, Math.hypot(dx, dy))
-    const x = clamp($.model.x + dx * speed, 36, width - 36)
-    const y = clamp($.model.y + dy * speed, 40, height - 40)
-    const facing = Math.abs(dx) < 0.01 ? $.model.facing : Math.sign(dx)
-    const found = $.get(Reef).sites.findIndex(it =>
-      it.kind === $.model.target && it.ready <= $.tick && Math.hypot(x - it.x, y - it.y) < 27)
-    if (found < 0) return $.evolve({ x: () => x, y: () => y, facing: () => facing })
-    // Keep the next order private and choose a different specimen on each pickup.
-    const target = kinds[(kinds.indexOf($.model.target) + 1 + Math.floor($.random() * 2)) % kinds.length]!
-    return $.set({ x, y, facing, target, count: $.model.count + 1 }).send(Reef, new Taken({ site: found }))
-  }
-})
+    yield* Node.process(Effect.gen(function*() {
+      const { X, Y, AimX, AimY, Point } = yield* Node.input(Dive, player)
+      const at = yield* place.get, step = 180 * (yield* Node.delta)
+      const dx = Point ? ((AimX + 1) * width / 2 - at.x) / step : X
+      const dy = Point ? ((AimY + 1) * height / 2 - at.y) / step : Y
+      const speed = step / Math.max(1, Math.hypot(dx, dy))
+      const x = clamp(at.x + dx * speed, 36, width - 36), y = clamp(at.y + dy * speed, 40, height - 40)
+      yield* place.set({ ...at, x, y })
+      if (Math.abs(dx) >= 0.01) yield* facing.set(Math.sign(dx))
 
-export const ReefLogic = Reef.logic({
-  uses: [Pilot],
-  children: ({ players }) => ({ pilots: players.map((key, slot) => Scene.child(PilotLogic, { key, props: { slot } })) }),
-  init: $ => {
-    const offset = () => Math.floor($.random() * 17) - 8
-    return { sites: places.map(([x, y], i) => ({ x: x + offset(), y: y + offset(), kind: kinds[i % 3]!, ready: 0 })) }
-  },
-  on: {
-    Taken: ($, { site }) =>
-      $.evolve({ sites: all => all.map((it, i) => i === site ? { ...it, ready: $.tick + 10 * hz } : it) })
-  }
-})
+      const wanted = yield* target.get
+      for (const it of yield* Node.all(Specimen)) {
+        if (it.kind !== wanted || Math.hypot(x - it.x, y - it.y) >= 27 || !(yield* it.there)) continue
+        yield* it.take
+        yield* count.update(n => n + 1)
+        // The next order is another kind each time, and nobody else hears which.
+        const next = kinds.indexOf(wanted) + (yield* Random.nextIntBetween(1, 2))
+        return yield* target.set(kinds[next % kinds.length]!)
+      }
+    }))
+    return { player, slot, at: place.get, facing: facing.get, target: target.get, count: count.get }
+  })
+}) {}
+
+/** The reef itself: where the specimens are, and who dives for them. */
+export class Reef extends Node.Service<Reef>()("LanternReef", {
+  make: Effect.fnUntraced(function*() {
+    const specimens = yield* Effect.forEach(places, Effect.fnUntraced(function*([x, y], i) {
+      const dx = yield* Random.nextIntBetween(-8, 8), dy = yield* Random.nextIntBetween(-8, 8)
+      return yield* Specimen.add("Site " + i, { x: x + dx, y: y + dy, kind: kinds[i % kinds.length]! })
+    }))
+    const pilots = yield* Node.group("Pilots", Pilot)
+    yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
+      yield* pilots.spawn({ player, slot: (yield* Node.players).indexOf(player) })
+    }))
+    yield* Node.connect(Node.left, player => pilots.free(pilot => pilot.player === player))
+    return { specimens, pilots: pilots.all }
+  })
+}) {}
+
+export const ReefGame = Node.simulation(Reef, { input: [Dive] })
 
 // ---------------------------------------------------------------------------------------------------------------------
 // What a peer is allowed to know, and nothing besides.
 // ---------------------------------------------------------------------------------------------------------------------
 
-const sub = Schema.TaggedStruct("Sub", { ...hull, slot: Schema.Int })
+const kind = Schema.Literals(kinds)
+const point = { x: Schema.Finite, y: Schema.Finite }
+const sub = Schema.TaggedStruct("Sub", { ...point, facing: Schema.Finite, slot: Schema.Int })
 const find = Schema.TaggedStruct("Find", { ...point, kind })
 const entity = Schema.Union([sub, find])
 const score = Schema.Struct({ amber: Schema.Int, aqua: Schema.Int })
@@ -116,39 +115,38 @@ const order = Schema.Struct({ target: kind, count: Schema.Int })
 export type Contact = typeof entity.Type
 export type Chart = Replica.View<typeof score.Type, Contact, typeof order.Type>
 
-export const ChartView = Replica.define({
-  name: "Chart", version: 1, entity, shared: score, owner: order
-})
+/** What every peer is sent: the newest chart made for its member. */
+export const ChartView = Replica.define({ name: "Chart", version: 1, entity, shared: score, owner: order })
 
-/** The scene every peer shows: one node whose model is the newest chart its member was sent. */
-export const Chart = ChartView.scene
-
-/** Completed sets are public; the order that earns them is not. */
-const sets = (count: number | undefined) => Math.floor((count ?? 0) / 5)
-
-export const survey = ChartView.project(ReefLogic, {
+export const survey = ChartView.project(ReefGame, {
   keyframeEvery: hz * 5,
-  shared: $ => ({
-    amber: sets($.roster[0] === undefined ? 0 : $.get(Pilot, $.roster[0])?.count),
-    aqua: sets($.roster[1] === undefined ? 0 : $.get(Pilot, $.roster[1])?.count)
-  }),
-  owner($, { member }) {
-    const mine = $.get(Pilot, member)
-    return { target: mine?.target ?? "Starfish", count: (mine?.count ?? 0) % 5 }
-  },
-  *entities($, player) {
-    for (const [member, { x, y, facing }] of $.all(Pilot)) {
-      yield { id: member as string, value: { _tag: "Sub", x, y, facing, slot: $.roster.indexOf(member) } as const }
+  // Completed sets are public. The order that earns them is not.
+  shared: ({ read }) => read(Effect.fnUntraced(function*({ pilots }) {
+    const sets = { amber: 0, aqua: 0 }
+    for (const { slot, count } of yield* pilots) sets[slot === 0 ? "amber" : "aqua"] = Math.floor((yield* count) / 5)
+    return sets
+  })),
+  owner: ({ read }, { member }) => read(Effect.fnUntraced(function*({ pilots }) {
+    const mine = (yield* pilots).find(pilot => pilot.player === member)
+    return mine ? { target: yield* mine.target, count: (yield* mine.count) % 5 } : { target: "Starfish" as const, count: 0 }
+  })),
+  entities: ({ read }, player) => read(Effect.fnUntraced(function*({ pilots, specimens }) {
+    const rows: { readonly id: string; readonly value: Contact }[] = []
+    for (const pilot of yield* pilots) {
+      const { x, y } = yield* pilot.at
+      rows.push({ id: pilot.player, value: { _tag: "Sub", x, y, facing: yield* pilot.facing, slot: pilot.slot } })
     }
     // A spectator sees the submarines and the scores. The specimens are what the pilots are paid to find.
-    if (player === null) return
-    for (const [index, { x, y, ready, kind }] of $.model.sites.entries()) {
-      if (ready <= $.tick) yield { id: "site-" + index, value: { _tag: "Find", x, y, kind } as const }
+    if (player === null) return rows
+    for (const [index, { x, y, kind, there }] of specimens.entries()) {
+      if (yield* there) rows.push({ id: "site-" + index, value: { _tag: "Find", x, y, kind } })
     }
-  },
+    return rows
+  })),
   id: row => row.id,
-  interest($, player) {
-    const mine = player === null ? undefined : $.get(Pilot, player)
+  interest({ read }, player) {
+    const mine = read(({ pilots }) => Effect.flatMap(pilots, all =>
+      all.find(pilot => pilot.player === player)?.at ?? Effect.succeed(undefined)))
     const nearby = mine && Interest.radius(mine, { enter: range, exit: range + 12 })
     return ({ value }, known) => value._tag === "Sub" || (nearby !== undefined && nearby(value, known))
   },

@@ -1,5 +1,5 @@
-import { Schema } from "effect"
-import { Input, Message, Scene } from "arcadekit"
+import { Effect, Schema } from "effect"
+import { Input, Message, Node } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 
 export const Position = Component.struct("Position", { x: Field.i32(), y: Field.i32() })
@@ -28,11 +28,13 @@ export const Drift = System.define("Drift", { phase: Phase.motion, query: Movers
 
 export const Packages = Query.make({ read: { at: Position, cargo: Cargo } })
 const Delivery = System.define("Delivery", {
-  phase: Phase.contacts, query: Packages, read: { line: FinishLine }, commands: true, sends: [RecordDelivery]
-}).make(({ rows, resources, send, despawn }) => {
-  rows.forEach(({ entity, at, cargo }) => {
+  phase: Phase.contacts, query: Packages, read: { line: FinishLine }, commands: true,
+  sends: [RecordDelivery], emits: [Delivered]
+}).make(({ rows, resources, tick, send, emit, despawn }) => {
+  rows.forEach(({ entity, at, cargo: { parcel } }) => {
     if (at.x >= resources.line) {
-      send(new RecordDelivery({ parcel: cargo.parcel }))
+      send(new RecordDelivery({ parcel }))
+      emit(new Delivered({ parcel, tick }))
       despawn(entity)
     }
   })
@@ -44,34 +46,22 @@ export const Course = World.define({
   systems: [Drift, Delivery]
 })
 
-export const Couriers = Scene.simulation({
-  name: "Couriers",
-  props: Schema.Struct({ distance: Schema.Int }),
-  model: Schema.Struct({ delivered: Schema.Int }),
-  world: Course,
-  input: Orders,
-  accepts: [RecordDelivery],
-  emits: [Dispatched, InvalidSpeed, Delivered],
-  invariants: {
-    NoMissedDeliveries: ({ world }) => world.rows(Packages).every(row => row.at.x < world.resource(FinishLine))
-  }
-})
+/** Sends couriers down a course and counts what they deliver. */
+export class Couriers extends Node.Service<Couriers>()("Couriers", {
+  make: Effect.fnUntraced(function*({ distance }: { readonly distance: number }) {
+    const course = yield* World.add("Course", Course, world => world.setResource(FinishLine, distance))
+    const delivered = yield* Node.state(0)
+    const arrived = course.heard(RecordDelivery)
+    yield* Node.connect(arrived, () => delivered.update(n => n + 1))
+    yield* Node.connect(Node.pressed(Orders.Dispatch), Effect.fnUntraced(function*({ data: { parcel, speed } }) {
+      if (speed <= 0 || speed > 12) return yield* Node.announce(new InvalidSpeed())
+      yield* course.change(world => void world.spawn(Courier, {
+        position: { x: 0, y: 0 }, velocity: { x: speed, y: 0 }, cargo: { parcel }
+      }))
+      yield* Node.announce(new Dispatched({ parcel, speed }))
+    }))
+    return { course: course.view, delivered: delivered.get, arrived }
+  })
+}) {}
 
-export const CouriersLogic = Couriers.logic({
-  init({ props, world }) {
-    world.setResource(FinishLine, props.distance)
-    return { delivered: 0 }
-  },
-  on: {
-    Dispatch($, { parcel, speed }) {
-      if (speed <= 0 || speed > 12) return $.emit(new InvalidSpeed())
-      return $.write(world => {
-        world.spawn(Courier, {
-          position: { x: 0, y: 0 }, velocity: { x: speed, y: 0 }, cargo: { parcel }
-        })
-      }).emit(new Dispatched({ parcel, speed }))
-    },
-    RecordDelivery: ($, { parcel }) => $.evolve({ delivered: n => n + 1 })
-      .emit(new Delivered({ parcel, tick: $.tick }))
-  }
-})
+export const CouriersGame = Node.simulation(Couriers, { input: [Orders], emits: [Dispatched, InvalidSpeed, Delivered] })

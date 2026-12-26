@@ -70,8 +70,8 @@ button[value=BottomLeft] svg { transform: scaleX(-1) }
   margin: 0 5px 0 auto; display: inline-flex; gap: 6px; align-items: center;
   font: 600 11px var(--mono); text-transform: uppercase; letter-spacing: .7px
 }
-#status::before, .lamp { content: ""; border-radius: 50%; background: currentColor; width: 7px; height: 7px }
-.idle, .pending, .changed, .lamp.paused, #notice { color: var(--gold) }
+#status::before { content: ""; border-radius: 50%; background: currentColor; width: 7px; height: 7px }
+.idle, .changed, #notice { color: var(--gold) }
 .transport { padding: 13px 16px 9px; font: 12px var(--mono) }
 .line { gap: 4px }
 .line .icon, #tick { color: var(--ink) }
@@ -112,18 +112,19 @@ nav button[aria-pressed=true] #count { background: var(--tint) }
   min-height: 0; padding: 8px 14px 12px; scrollbar-width: thin; scrollbar-color: var(--rim) transparent
 }
 .stack { display: grid; gap: 4px; margin: 5px 0 9px }
-.scene, .log {
+.node, .log {
   display: flex; width: 100%; justify-content: flex-start; text-align: left; gap: 9px;
   padding: 9px 10px; border: 1px solid transparent
 }
-.scene { background: var(--panel); border-color: var(--edge); border-radius: 6px }
-.scene[aria-pressed=true] { border-color: var(--rim); background: var(--tint) }
-.scene strong, .log strong, .log .muted { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-.scene strong { font-size: 14px }
-.scene .status { margin-left: auto; font-size: 12px; text-transform: capitalize }
-.scene .muted, .log .muted, .pending { font: 12px var(--mono); white-space: nowrap }
-.lamp { color: var(--muted); flex-shrink: 0 }
-.lamp.active { color: var(--accent) }
+.node { background: var(--panel); border-color: var(--edge); border-radius: 6px; width: auto; padding-block: 6px }
+.node[aria-pressed=true] { border-color: var(--rim); background: var(--tint) }
+.node strong, .node .muted, .log strong, .log .muted { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.node strong { font-size: 13px }
+.node .status { margin-left: auto; font-size: 12px; text-transform: capitalize; color: var(--accent) }
+.node .muted, .log .muted { font: 12px var(--mono); white-space: nowrap }
+.node .muted:last-child { flex-shrink: 0 }
+.held { padding: 0 2px 6px }
+p.muted { margin: 4px 5px }
 .entities { padding: 2px 0 8px }
 .entity { width: 7ch; padding: 4px 6px; background: var(--panel); border: 1px solid var(--rim); border-radius: 5px; font: 12px var(--mono); appearance: textfield }
 .entity::-webkit-inner-spin-button { appearance: none }
@@ -141,11 +142,10 @@ nav button[aria-pressed=true] #count { background: var(--tint) }
 .leaf code, del { font: inherit; white-space: pre-wrap; text-align: right }
 .leaf:hover { background: #ffffff07; border-radius: 5px }
 del { color: var(--muted) }
-.number, .Sent { color: #8fc2ff }
+.number { color: #8fc2ff }
 .boolean, .Transition { color: var(--accent) }
 .string, .Emitted { color: ${green} }
 .Input { color: var(--ink) }
-.Failed { color: #ff9a94 }
 .log { padding-inline: 5px; border-bottom-color: var(--edge); border-radius: 0; font-size: 12px }
 .log[aria-expanded=true] { background: var(--panel) }
 .log .muted:first-child { min-width: 45px; flex-shrink: 0 }
@@ -178,7 +178,7 @@ footer button:hover:enabled { border-color: var(--accent); color: var(--accent) 
 .system span { flex: 1 }
 .system code { min-width: 9ch; text-align: right }
 .trackTime { width: 30%; height: 6px; border-radius: 2px; position: relative; overflow: hidden; background: var(--edge) }
-.trackTime i { position: absolute; top: 0; bottom: 0; min-width: 1px; background: var(--accent) }
+.trackTime i { position: absolute; left: 0; top: 0; bottom: 0; min-width: 1px; background: var(--accent) }
 @media (max-width: 456px) {
   nav { padding: 0 6px }
   nav button:not(.icon) { padding: 0 6px }

@@ -1,14 +1,12 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
-import { Input, Player, Scene, Session } from "arcadekit"
+import { Input, Node, Player, Session } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
 import { Component, Entity, Prefab, Query, World } from "arcadekit/ecs"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
-import {
-  Keeper, type Model, Skybloom, SkybloomLogic
-} from "./fixtures/abilities/abilities.ts"
+import { Blocked, Keeper, SkybloomGame } from "./fixtures/abilities/abilities.ts"
 
 const Kit = Ability.define({
   name: "Flight",
@@ -198,41 +196,45 @@ it.effect("ECS actors keep separate timers and typed targets in checkpoint and d
   const powers = Component.value("Powers", Kit.schema)
   const player = Prefab.make("Player", { powers })
   const actors = Query.make({ read: { powers } })
-  const Formation = Scene.simulation({
-    name: "Formation", model: Schema.Int, world: World.define({ components: [powers] })
-  })
-  const FormationLogic = Formation.logic({
-    init({ world }) {
-      world.spawn(player, { powers: use(Kit.initial(), land) })
-      world.spawn(player, { powers: Kit.initial() })
-      return 0
-    },
-    step($) {
-      let total = $.model
-      const next: [Entity.Entity, State][] = []
-      for (const row of $.world.rows(actors)) {
-        const { state, pulse } = Kit.step(row.powers)
-        if (pulse?.request._tag === "Land") total += pulse.request.target.pad
-        next.push([row.entity, state])
-      }
-      return $.write(world => {
-        for (const [entity, state] of next) world.set(entity, powers, state)
-      }).set(total)
-    }
-  })
-  const live = yield* Story.simulate(FormationLogic)
+  const Hangar = World.define({ components: [powers] })
+  class Formation extends Node.Service<Formation>()("Formation", {
+    make: Effect.fnUntraced(function*() {
+      const hangar = yield* World.add("Hangar", Hangar, world => {
+        world.spawn(player, { powers: use(Kit.initial(), land) })
+        world.spawn(player, { powers: Kit.initial() })
+      })
+      const landed = yield* Node.state(0)
+      yield* Node.process(Effect.gen(function*() {
+        let total = yield* landed.get
+        const next: [Entity.Entity, State][] = []
+        for (const row of (yield* hangar.view).rows(actors)) {
+          const { state, pulse } = Kit.step(row.powers)
+          if (pulse?.request._tag === "Land") total += pulse.request.target.pad
+          next.push([row.entity, state])
+        }
+        yield* hangar.change(world => {
+          for (const [entity, state] of next) world.set(entity, powers, state)
+        })
+        yield* landed.set(total)
+      }))
+      return { actors: Effect.map(hangar.view, world => world.rows(actors)), landed: landed.get }
+    })
+  }) {}
+  const Game = Node.simulation(Formation)
+  const live = yield* Story.simulate(Game)
   live.tick(4)
-  assert.equal(live.model(Formation), 7)
-  const mid = live.world(Formation)!.rows(actors)[0]!.powers
-  assert.equal(live.world(Formation)!.rows(actors)[1]!.powers.resources.energy, 8)
-  const restored = yield* Story.simulate(FormationLogic)
+  assert.equal(live.read(formation => formation.landed), 7)
+  const [first, second] = live.read(formation => formation.actors)
+  const mid = first!.powers
+  assert.equal(second!.powers.resources.energy, 8)
+  const restored = yield* Story.simulate(Game)
   restored.restore(live.checkpoint())
   for (let i = 0; i < 8; i++) {
     live.tick()
     restored.tick()
     assert.equal(live.checkpoint(), restored.checkpoint())
   }
-  assert.equal(restored.model(Formation), 21)
+  assert.equal(restored.read(formation => formation.landed), 21)
   const profile = Save.define("flight", { version: 1, schema: Kit.schema })
   yield* Effect.gen(function*() {
     yield* profile.write({ slot: "A", expectedRevision: 0, value: mid })
@@ -245,36 +247,34 @@ it.effect("ECS actors keep separate timers and typed targets in checkpoint and d
 const keeper = Player.Id.make("keeper")
 const wind = Player.Id.make("wind")
 
-/** The garden as one session predicts it now. */
-const read = (game: { readonly state: { readonly nodes: readonly { readonly path: string; readonly model: unknown }[] } }) =>
-  game.state.nodes.find(node => node.path === "Skybloom")!.model as Model
-
 it.effect("restarting a partly completed channel awards light only for new growth", () => Effect.gen(function*() {
   const rain = Keeper.Cast({ request: { _tag: "Rain", target: 1 } })
   const beam = Keeper.Cast({ request: { _tag: "Sunbeam", target: 1 } })
-  const story = yield* Story.simulate(SkybloomLogic, { roster: [keeper] })
+  const story = yield* Story.simulate(SkybloomGame, { roster: [keeper] })
   let seen = 0
   const step = (...input: readonly Input.Pressable[]) => {
     for (const one of input) story.raise(keeper, one)
     story.tick()
+    // Light tracks growth until Bloom spends it, and nobody casts Bloom here.
+    const { spells, trees } = garden()
+    assert.equal(spells.resources.light, trees.reduce((total, tree) => total + tree.growth, 0))
     const fresh = story.emitted.slice(seen)
     seen = story.emitted.length
-    return fresh.map(fact =>
-      fact.tag === "Blocked" ? (fact.body as { readonly reason: { readonly _tag: string } }).reason._tag : fact.tag)
+    return fresh.map(({ tag, message }) => message instanceof Blocked ? message.reason._tag : tag)
   }
-  const garden = () => story.model(Skybloom)!
+  const garden = () => story.read(sky => sky.garden)
   assert.deepEqual(step(beam, rain, rain), ["InvalidTarget", "Started", "Busy", "Pulsed"])
   while (story.state.tick < 36) step()
   step(beam)
   while (story.state.tick < 72) step()
-  assert.equal(garden().trees[1].growth, 1)
-  assert.deepEqual(step(beam, Keeper.Cancel), ["Interrupted", "Started"])
+  assert.equal(garden().trees[1]!.growth, 1)
+  assert.deepEqual(step(Keeper.Cancel, beam), ["Interrupted", "Started"])
   // At tick 130 the second pulse finishes the tree. The third pulse at 157 has no work left.
   while (story.state.tick < 130) step()
   assert.equal(garden().spells.resources.light, 3)
   assert.equal(garden().spells.active?.request._tag, "Sunbeam")
   while (story.state.tick < 165) step()
-  assert.equal(garden().trees[1].grewAt, 130)
+  assert.equal(garden().trees[1]!.grewAt, 130)
   assert.equal(garden().spells.resources.light, 3)
   assert.deepEqual(step(beam), ["InvalidTarget"])
 }))
@@ -285,7 +285,7 @@ it.effect("a late cancellation rolls back predicted growth and light, and every 
   const length = 70
   const stopped = 64
   const open = () =>
-    Session.run(Session.online(SkybloomLogic, { room: "garden", seats: 2 }), { role: "client", authority: keeper })
+    Session.run(Session.online(SkybloomGame, { room: "garden", seats: 2 }), { role: "client", authority: keeper })
 
   /** One member's frame of one press, as it looks once it has crossed a network. */
   const framed = (player: Player.Id, input: Input.Pressable) => Effect.gen(function*() {
@@ -299,7 +299,7 @@ it.effect("a late cancellation rolls back predicted growth and light, and every 
 
   const mine = (tick: number) => tick === 1 ? rain : tick === 37 ? beam : empty
   /** Every tick up to `through`, with both members' frames in on time. */
-  const play = (game: Session.Running, through: number) => Effect.gen(function*() {
+  const play = (game: Effect.Success<ReturnType<typeof open>>, through: number) => Effect.gen(function*() {
     for (let tick = 1; tick <= through; tick++) {
       game.line.enroll(tick, roster)
       game.line.submit(tick, keeper, mine(tick))
@@ -321,16 +321,16 @@ it.effect("a late cancellation rolls back predicted growth and light, and every 
   }
 
   // Without the cancellation the beam ran to its second pulse, so the tree grew and paid a light.
-  const predicted = read(slow)
+  const predicted = slow.read(sky => sky.garden)
   assert.equal(predicted.spells.resources.light, 1)
-  assert.equal(predicted.trees[0].growth, 1)
+  assert.equal(predicted.trees[0]!.growth, 1)
   for (let tick = stopped; tick <= length; tick++) {
     slow.line.submit(tick, wind, tick === stopped ? cancel : empty)
   }
   yield* slow.confirm(length)
-  const corrected = read(slow)
+  const corrected = slow.read(sky => sky.garden)
   assert.equal(corrected.spells.resources.light, 0)
-  assert.equal(corrected.trees[0].growth, 0)
+  assert.equal(corrected.trees[0]!.growth, 0)
   assert.ok(slow.progress().rollbacks > 0)
   assert.equal(slow.checkpoint(), clean.checkpoint())
   assert.deepEqual(slow.heard, clean.heard)
