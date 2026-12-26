@@ -198,6 +198,42 @@ The function runs when a thing is another object than before. A game keeps the o
 
 No list has a size to declare. Its memory doubles when it is full and goes back after a while when most of it is empty. The same holds for meshes and images: they go up when they first appear and leave when nothing uses them. `null` switches something off. A list has no rows then, an eye sees nothing and throws no shadow, and a row without a mesh is not drawn.
 
+## Emit sparks and smoke
+
+`Gpu.particles` lets a node emit [particles](/guides/particles/), and gives a list a row for each of them. They are born where the node is and stay behind in the world while it moves on. `row` turns a particle into a row, so your shader decides what it looks like. Here `corner` turns each square to the camera:
+
+```ts
+const harbour = Gpu.given({
+  camera: Gpu.eye(),
+  fumes: Gpu.list({ at: "vec3f", size: "f32", shade: "color", cover: "f32" })
+})
+const fumes = Gpu.thing({
+  each: harbour.fumes,
+  shape: Gpu.square(),
+  blend: "over",
+  moves: 0,
+  corner: ({ each, mesh }) => Gpu.wgsl`
+    let way = ${harbour.camera.toward}(${each.at});
+    let right = normalize(cross(vec3f(0., 1., 0.), way));
+    return ${each.at} + (right * ${mesh.position}.x + cross(way, right) * ${mesh.position}.y) * ${each.size};`,
+  color: ({ each, mesh }) => Gpu.wgsl`vec4f(${each.shade}, ${each.cover} * smoothstep(.5, .1, length(${mesh.uv} - .5)))`
+})
+
+class Chimney extends Node.Service<Chimney>()("Chimney", {
+  make: Effect.fnUntraced(function*() {
+    yield* Node3D.place({ x: 0, y: 3, z: 0 })
+    const smoke = yield* Gpu.particles(harbour.fumes, {
+      capacity: 400, rate: 2, lifetime: [60, 120], speed: [0.01, 0.03], spread: 0.5,
+      size: [0.4, 2], opacity: [0.5, 0], colors: [0x777777, 0x999999],
+      row: ({ size, tint, alpha, ...at }) => ({ at, size, shade: tint, cover: alpha })
+    })
+    yield* Node.ending(smoke.drain)
+  })
+}) {}
+```
+
+`rate`, `burst`, `drain` and the other settings are those of `Draw3D.Particles`. Several nodes can emit into one list, and rows from `Gpu.row` can be in it too.
+
 ## Light a place with many lamps
 
 `sum` adds up what the rows of a list do at a point, wherever their `reach` covers it. It looks only at rows nearby, so a thousand lamps cost about what the few cost that shine there:

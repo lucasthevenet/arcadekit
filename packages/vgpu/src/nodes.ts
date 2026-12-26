@@ -71,7 +71,9 @@ export type Node = { readonly key: string } & (
   | { readonly _tag: "Circle"; readonly props: Circle }
   | { readonly _tag: "Sprite"; readonly image: Image; readonly props: Sprite }
   | { readonly _tag: "Text"; readonly props: Text }
-  | { readonly _tag: "Batch"; readonly image: Asset.Texture | null; readonly count: number; readonly write: Write }
+  | { readonly _tag: "Batch"; readonly image: Image | null; readonly count: number; readonly write: Write
+      /** `"add"` makes what is behind them brighter. */
+      readonly blend: "normal" | "add" }
   | { readonly _tag: "Effect"; readonly shader: V.ShaderSource; readonly set: Bound; readonly blend: V.BlendPreset }
   | { readonly _tag: "Draw"; readonly options: V.DrawOptions; readonly set: Bound; readonly call: Call }
   | { readonly _tag: "Frame"; readonly run: (context: FrameContext) => void }
@@ -115,7 +117,7 @@ export const draw: Draw = {
   sprite: (key, image, props) => ({ _tag: "Sprite", key, image, props }),
   batch(key, image, count, write) {
     if (!Number.isSafeInteger(count) || count < 0) throw new RangeError("Invalid instance count")
-    return { _tag: "Batch", key, image, count, write }
+    return { _tag: "Batch", key, image, count, write, blend: "normal" }
   },
   effect: (key, shader, set = {}, blend = "alpha") => ({ _tag: "Effect", key, shader, set, blend }),
   draw: (key, options, set = {}, call = {}) => ({ _tag: "Draw", key, options, set, call }),

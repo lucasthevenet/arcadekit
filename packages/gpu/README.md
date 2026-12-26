@@ -30,6 +30,7 @@ const picture = Gpu.picture({
 
 - `Gpu.show(loaded, { camera: Gpu.fromNodes, sun, crates: Gpu.fromNodes })` puts the picture on the canvas. Each entry is a value, or an Effect that is asked for one before each displayed frame.
 - `Gpu.row(world.crates, { color })` gives a list a row where its node is, for as long as the node is there.
+- `Gpu.particles(world.sparks, { capacity, rate, lifetime, speed, size, row })` emits from where its node is, and gives a list a row for each particle.
 - `Gpu.look(world.camera, { near, far, projection })` looks from where its node is.
 - `Gpu.surface(Page, { size: "fill" })` is the view for `Browser.run`, and `Gpu.layer` paints it.
 

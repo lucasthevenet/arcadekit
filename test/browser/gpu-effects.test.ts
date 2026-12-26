@@ -294,6 +294,40 @@ it.live("Gpu knows how far the row of a node has moved with it", () => Effect.ge
   near((yield* show)(3, 0), [0, -2, 1, 1], 5e-3)
 }).pipe(Effect.provide(Gpu.layer), Effect.scoped, Effect.provide(services)))
 
+it.live("Gpu knows how far a particle has moved, also when another one before it is gone", () => Effect.gen(function*() {
+  const yard = Gpu.given({ camera: Gpu.eye({ edges: "hard", size: screen }), sparks: Gpu.list({ at: "vec3f" }) })
+  const box = Gpu.thing({ each: yard.sparks, shape: Gpu.box(), color: () => Gpu.wgsl`vec3f(1.)` })
+  const loaded = yield* Gpu.load(Gpu.picture({ given: yard, sees: { camera: [box] }, show: told(drift(yard.camera), 64) }))
+  const element = yield* stage
+  let burst: (x: number, y: number) => Effect.Effect<void>
+  const handle = yield* Browser.attach(Gpu.surface(room(Effect.gen(function*() {
+    const sparks = yield* Gpu.particles(yard.sparks, {
+      capacity: 9, lifetime: [6, 6], speed: [0.25, 0.25], direction: { x: 1, y: 0, z: 0 }, spread: 0, size: [1, 1], row: at => ({ at })
+    })
+    burst = (x, y) => sparks.burst(1, { x, y, z: 0 })
+    yield* Gpu.show(loaded, { camera: plain(), sparks: Gpu.fromNodes })
+  })), { size: four }), element)
+  const canvas = () => element.querySelector("canvas")
+  yield* presentUntil(handle, () => painted(canvas()) > 0)
+  let time = 1000, dies = 0
+  const show = Effect.gen(function*() {
+    yield* handle.tick
+    present(handle, time += 1000)
+    const says = tells(Shot.of(canvas()!), 64)
+    return (x: number, y: number) => says(0.5 + x / 12, 0.5 - y / 8)
+  })
+  yield* burst!(-4, 2)
+  yield* show
+  yield* burst!(-4, -2)
+  let says = yield* show
+  for (let step = 1; step < 6; step++) {
+    says = yield* show
+    near(says(-4 + step / 4, -2), [2, 0, 1, 1], 5e-3)
+    if (says(-3.75 + step / 4, 2)[2] === 0) dies++
+  }
+  expect(dies).toBeGreaterThan(0)
+}).pipe(Effect.provide(Gpu.layer), Effect.scoped, Effect.provide(services)))
+
 it.live("Gpu does not ask what a row that is new was before", () => Effect.gen(function*() {
   const room = Gpu.given({
     camera: Gpu.eye({ edges: "hard", size: screen }), time: "f32", bones: Gpu.table({ off: "vec3f" }),

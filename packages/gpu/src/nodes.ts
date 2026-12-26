@@ -1,5 +1,6 @@
 import { Node3D } from "arcadekit"
 import { Quat, Vec3 } from "arcadekit/math"
+import type { Particles3D } from "arcadekit/particles"
 import type { Lens, Look, Three } from "./types.js"
 import { cast, type EyeNode, type ListNode } from "./declare.js"
 import { cellOf, present, three, type Values } from "./kinds.js"
@@ -8,19 +9,23 @@ import type { Plan } from "./plan.js"
 type Pose = Node3D.Pose
 interface Show { readonly _tag: "Show"; readonly key: string; readonly plan: Plan; readonly data: Values }
 interface Given { readonly _tag: "Row"; readonly key: string; readonly list: ListNode; readonly gives: Values }
+interface Cloud { readonly _tag: "Cloud"; readonly list: ListNode; readonly rows: readonly ReadyRow[] }
 interface Looking { readonly _tag: "Look"; readonly eye: EyeNode; readonly lens: Lens }
 interface Placed { readonly _tag: "Placed"; readonly pose: Pose; readonly nodes: readonly Said[] }
 /** What the nodes of a page say, before each displayed frame. A `key` is a name that nothing else on the canvas has. */
-export type Said = Show | Given | Looking | Placed
+export type Said = Show | Given | Cloud | Looking | Placed
 
 /** Says that nodes give a list its rows, or an eye its look. */
 export const fromNodes = Object.freeze({ kind: "from nodes" })
 
-/** A row that a node gives. It is another object when something in it has changed, as `Rows` wants to have it. */
-export class NodeRow {
-  readonly gives: Values
-  constructor(readonly id: string, private readonly own: Values, private readonly pose: Pose, list: ListNode) {
-    this.gives = placed(own, pose, list)
+/** A thing of a list that is a row already, so `from` does not run for it. */
+export class ReadyRow {
+  constructor(readonly id: string, readonly gives: Values) {}
+}
+/** The row of a node. It is another object when something in it has changed, as `Rows` wants to have it. */
+class NodeRow extends ReadyRow {
+  constructor(id: string, private readonly own: Values, private readonly pose: Pose, list: ListNode) {
+    super(id, placed(own, pose, list))
   }
   is(own: Values, pose: Pose) {
     return samePose(pose, this.pose) && Object.keys(own).every(name => own[name] === this.own[name])
@@ -48,6 +53,16 @@ function heading(name: string, { x, y, z, w }: Quat.Quat) {
   return 2 * Math.atan2(y, w)
 }
 
+/** A row for each particle that there is. */
+export function cloud(key: string, list: ListNode, { count, id, write }: Particles3D.Emitter, alpha: number, row: (one: Particles3D.Billboard) => unknown): Said {
+  const rows = Array.from({ length: count }, (_, index) => {
+    const one = { x: 0, y: 0, z: 0, size: 0, rotation: 0, tint: 0, alpha: 0 }
+    write(one, index, alpha)
+    return new ReadyRow(`${key}/${id(index)}`, cast(row(one)))
+  })
+  return { _tag: "Cloud", list, rows }
+}
+
 function lookFrom({ rotation, ...eye }: Pose, lens: Lens): Look {
   if ("sun" in lens) return { ...lens, around: eye }
   const ahead = () => Vec3.add(eye, Quat.rotate(rotation, Vec3.make(0, 0, -1)))
@@ -61,7 +76,12 @@ export function gathering(loaded: ReadonlySet<Plan>) {
   let known: ReadonlyMap<string, NodeRow> = new Map()
   return (said: readonly Said[]): readonly Shown[] => {
     const shows: Show[] = [], next = new Map<string, NodeRow>()
-    const rows = new Map<ListNode, NodeRow[]>(), looks = new Map<EyeNode, Look>()
+    const rows = new Map<ListNode, ReadyRow[]>(), looks = new Map<EyeNode, Look>()
+    const rowsOf = (list: ListNode) => {
+      const known = rows.get(list) ?? []
+      rows.set(list, known)
+      return known
+    }
     const visit = (nodes: readonly Said[], pose: Pose) => {
       for (const node of nodes) {
         switch (node._tag) {
@@ -78,9 +98,13 @@ export function gathering(loaded: ReadonlySet<Plan>) {
             const { key, list, gives } = node, before = known.get(key)
             const row = before?.is(gives, pose) ? before : new NodeRow(key, gives, pose, list)
             next.set(key, row)
-            const others = rows.get(list)
-            if (others) others.push(row)
-            else rows.set(list, [row])
+            rowsOf(list).push(row)
+            break
+          }
+          case "Cloud": {
+            // Particles know where they are in the world, and what carries their node now does not matter to them.
+            const others = rowsOf(node.list)
+            for (const row of node.rows) others.push(row)
             break
           }
           default: {

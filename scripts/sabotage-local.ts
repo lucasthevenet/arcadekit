@@ -12,6 +12,8 @@ const paint = "internal/page/paint.ts"
 const poses = "internal/page/poses.ts"
 const follow = "internal/page/follow.ts"
 const scene = "internal/page/scene.ts"
+const standing = "internal/page/standing.ts"
+const particles = "internal/page/particles.ts"
 
 /** Titles that several rules name. */
 const online = "pauses an online one for everybody"
@@ -227,20 +229,46 @@ const rules: readonly Sabotage[] = [
 
   // Nodes that draw themselves
   { rule: "a part is drawn as if its carrier stood at the origin of the game",
-    breaks: "draws each part where the game has it, and lets the chase camera ride along", file: scene,
+    breaks: "draws each part where the game has it, and lets the chase camera ride along", file: standing,
     edits: [["holder && holder.match === own.match ? space.relative(stands, pose) : pose", "pose"]] },
   { rule: "a layer is moved by what carries its node", breaks: layered, file: scene,
-    edits: [["      here = space.identity\n      inner = picture.nodes\n",
-      "      inner = [];\n      picture.nodes.push(stage.place(\"moved\", here, inner))\n"]] },
+    edits: [["    const inner = picture !== outer ? picture.nodes : moved ? [] : into\n",
+      "    const inner: N[] = picture !== outer || moved ? [] : into\n    if (picture !== outer) picture.nodes.push(stage.place(\"moved\", around.here, inner))\n"]] },
   { rule: "a layer is drawn where its node was added", breaks: "draws the small map in a picture of its own", file: scene,
     edits: [["    pictures.push(picture)\n", "    pictures.unshift(picture)\n"]] },
   { rule: "the last camera is used", breaks: layered, file: scene, edits: [["        if (picture.look) return\n", ""]] },
   { rule: "a number of the game jumps from tick to tick",
     breaks: "moves everything with the display between two ticks, also a number of the game", file: scene,
     edits: [["  tree.alpha = at.alpha\n", ""]] },
-  { rule: "a node that is nowhere is drawn where its carrier is", breaks: nowhere, file: scene,
-    edits: [["if (placed === undefined) return\n      moved = moved ? space.compose(moved, placed) : placed",
+  { rule: "a node that is nowhere is drawn where its carrier is", breaks: nowhere, file: standing,
+    edits: [["if (placed === undefined) return undefined\n    moved = moved ? space.compose(moved, placed) : placed",
       "if (placed !== undefined) moved = moved ? space.compose(moved, placed) : placed"]] },
+
+  // Particles
+  { rule: "particles go where their node goes", breaks: "are born where the game has it, and stay there while it goes on", file: scene,
+    edits: [["if (!drawing.stays) into.push", "if (!drawing.stays || shapes.length > 0) into.push"]] },
+  { rule: "particles are drawn from the corner of whatever surface shows them",
+    breaks: "are where they were on a surface that shows only a part of the page", file: scene,
+    edits: [["const all = standing(space, node, at.alpha)", "const all = standing(space, node, at.alpha) && here"]] },
+  { rule: "particles are in the picture around the layer of their node", breaks: "keep their place among what the others draw", file: standing,
+    edits: [["return isPicture(node) ? {", "return isPicture(node) && first ? {"]] },
+  { rule: "a node that drains goes on emitting", breaks: "keep their node until the last of them is gone", file: particles,
+    edits: [["rate !== 0 && !drained && waiting.size === 0", "rate !== 0 && !drained"]] },
+  { rule: "a node that has drained emits again", breaks: "emit only bursts once their node has drained them", file: particles,
+    edits: [["rate !== 0 && !drained && waiting.size === 0", "rate !== 0 && (drained || waiting.size === 0)"]] },
+  { rule: "a node that came back emits nothing more", breaks: "goes on emitting when a rollback brings back the node", file: particles,
+    edits: [["Effect.sync(() => { waiting.delete(done) })", "Effect.sync(() => { drained = waiting.has(done) })"]] },
+  { rule: "a node is empty while a burst is still to come", breaks: "can be waited for by a node that then ends itself", file: particles,
+    edits: [["emitter.count === 0 && bursts.length === 0", "emitter.count === 0 || bursts.length < 0"]] },
+  { rule: "a burst does not turn with its place", breaks: "leave in the direction of the node, and a burst from a place beside it", file: particles,
+    edits: [["one.at ? space.compose(at, whole(one.at)) : at", "one.at ? whole(one.at) : at"]] },
+  { rule: "a view changes the page while it is drawn", breaks: "cannot be emitted while the page is drawn", file: particles,
+    edits: [["        touch(node)\n", "        if (node.freed) touch(node)\n"]] },
+  { rule: "a particle jumps from tick to tick", breaks: "a particle is drawn on its way between two ticks", file: "particles/pool.ts",
+    edits: [["return born ? left : 0", "return born ? 0 : left"]] },
+  { rule: "a particle is there before it is born", breaks: "a particle is drawn on its way between two ticks", file: "particles/pool.ts",
+    edits: [["out.size = born ? small + (large - small) * t : 0", "out.size = small + (large - small) * t"]] },
+
   { rule: "a view of a node that is nowhere is drawn", breaks: "is drawn, or not, in a view of the canvas too", file: paint,
     edits: [["?.nowhere) return []", "?.nowhere && size[0] < 0) return []"]] },
   { rule: "what a node that is nowhere carries is drawn", breaks: "is drawn, or not, in a view of the canvas too", file: poses,
@@ -290,6 +318,7 @@ const suites = [
   "test/harbor-page.test.ts", "test/page-nodes.test.ts", "test/page-confirmed.test.ts", "test/page-steering.test.ts",
   "test/page-feeds.test.ts", "test/page-paint.test.ts", "test/page-pause.test.ts", "test/node-drawing.test.ts",
   "test/node-follow.test.ts", "test/node-follow3d.test.ts", "test/node-bind.test.ts",
+  "test/node-particles.test.ts", "test/particles.test.ts",
   "test/session-joining.test.ts", "test/session-link.test.ts", "test/session-memory.test.ts", "test/session-online.test.ts",
   "test/session-policy.test.ts", "test/session-replica.test.ts", "test/session-save.test.ts", "test/timers.test.ts",
   "test/actions.test.ts"

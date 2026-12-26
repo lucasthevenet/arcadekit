@@ -195,3 +195,11 @@ Gpu.look(world.sun, { sun: [0.5, 1, 0.3], reach: 17 })
 Gpu.look(world.camera, { near: 1, far: 100 })
 // @ts-expect-error a list does not look
 Gpu.look(world.cubes, { sun: [0.5, 1, 0.3], reach: 17 })
+
+const sprayed = Gpu.given({ dots })
+const spray = { capacity: 100, lifetime: [10, 20], speed: [0.1, 0.2], size: [1, 0] } as const
+Gpu.particles(sprayed.dots, { ...spray, rate: Effect.succeed(2), row: ({ size, ...at }) => ({ at, heat: size }) })
+// @ts-expect-error a row has every field
+Gpu.particles(sprayed.dots, { ...spray, row: at => ({ at }) })
+// @ts-expect-error nobody says how a particle becomes a row
+Gpu.particles(sprayed.dots, spray)
