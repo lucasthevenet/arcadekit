@@ -32,7 +32,7 @@ function forCard(kind: Kind, from: Numbers): Numbers {
   return from instanceof Float32Array ? from : Float32Array.from(from)
 }
 
-/** What the view gave for a table, in one buffer. `tableNode` says how it lies there. */
+/** What the page gave for a table, in one buffer. `tableNode` says how it lies there. */
 class Sheet {
   readonly room: Room
   private data: TableData | null = null

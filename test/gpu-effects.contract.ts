@@ -151,7 +151,7 @@ export const refused = () => {
   Gpu.thing({ shape: Gpu.box(),
     // @ts-expect-error Only what lets light through has something behind it.
     color: ({ behind }) => Gpu.wgsl`vec3f(${behind})` })
-  // @ts-expect-error A lamp grid is made from what the view gives.
+  // @ts-expect-error A lamp grid is made from what the page gives.
   Gpu.sum(sparks, () => Gpu.wgsl`vec3f(1.)`)
   // @ts-expect-error A plain number of the game would be read once.
   Gpu.rows({ name: "a", many: world.dt, fields: { at: "vec3f" }, make: () => Gpu.wgsl`return true;` })

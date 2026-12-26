@@ -25,7 +25,7 @@ it("lays out structs as WGSL does", () => {
   expect(at({})).toEqual({ stride: 4 })
 })
 
-it("packs what the view gives, however it is written", () => {
+it("packs what the page gives, however it is written", () => {
   const packed = (fields: Parameters<typeof layoutOf>[0], values: object) => {
     const { cells, stride } = layoutOf(fields), bytes = new ArrayBuffer(stride)
     const floats = new Float32Array(bytes), words = new Uint32Array(bytes)
@@ -326,7 +326,7 @@ it("refuses rows that cannot be made, and says why", () => {
     Gpu.wgsl`${room.camera.moved}(vec2f(.5)).x`, Gpu.wgsl`${room.sun.lit}(vec3f(0.), vec3f(0.))`, Gpu.wgsl`${Gpu.glow(paint)}(vec2f(.5)).x`
   ]) {
     expect(() => plan(rows("late", () => read))).toThrow(
-      'The rows "late" read an image that this picture paints, and all rows are made before that. They can read what the view gives, and other rows')
+      'The rows "late" read an image that this picture paints, and all rows are made before that. They can read what the page gives, and other rows')
   }
   expect(plan(rows("near", () => Gpu.wgsl`${room.camera.at}.x + ${room.camera.project}(vec3f(0.)).x`)).makes).toHaveLength(1)
 

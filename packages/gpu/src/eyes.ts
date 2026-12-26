@@ -35,9 +35,11 @@ function sunNumbers({ sun, around, reach }: Sun, [width, height]: Size) {
 }
 
 const vector = (v: Three) => Vec3.make(...three(v))
-function cameraNumbers({ eye, target, up = [0, 1, 0], ...lens }: Camera, size: Size) {
-  const at = vector(eye)
-  const { matrix } = Camera3D.make({ ...lens, viewport: Viewport.make(...size), eye: at, target: vector(target), up: vector(up) })
+/** Up, or what a camera that tips over to look straight down or up comes to have there. */
+const upright = (at: Vec3.Vec3, to: Vec3.Vec3) => at.x !== to.x || at.z !== to.z ? Vec3.unitY : Vec3.make(0, 0, at.y > to.y ? -1 : 1)
+function cameraNumbers({ eye, target, up, ...lens }: Camera, size: Size) {
+  const at = vector(eye), to = vector(target)
+  const { matrix } = Camera3D.make({ ...lens, viewport: Viewport.make(...size), eye: at, target: to, up: up ? vector(up) : upright(at, to) })
   return [...matrix, at.x, at.y, at.z]
 }
 
@@ -103,7 +105,7 @@ function spread(i: number, base: number) {
 /** How many pictures it takes until the places inside of a pixel begin again. */
 const places = 16
 
-/** Where an eye looks from and what it can see, as the view last gave it. */
+/** Where an eye looks from and what it can see, as the page last gave it. */
 export class View {
   /** The picture in which it last changed, and the one in which either it or what it was in the picture before did. */
   changed = 0

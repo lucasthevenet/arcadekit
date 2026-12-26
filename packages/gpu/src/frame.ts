@@ -55,7 +55,7 @@ class Numbers {
   keep() { this.keeps = true }
   get buffer() {
     const size = this.given.layout.stride * (this.keeps ? 2 : 1)
-    return this.held ??= this.store.device.createBuffer({ label: "The numbers of the view", size, usage: usage.rows })
+    return this.held ??= this.store.device.createBuffer({ label: "The numbers of a picture", size, usage: usage.rows })
   }
   take(data: Values, now: number) {
     const { fresh, freshFloats, words, was, given: { numbers, layout: { stride } }, store: { device: { queue } } } = this
@@ -82,7 +82,7 @@ class Numbers {
     }
     return changed
   }
-  /** A `"u32"` as the view gave it. */
+  /** A `"u32"` as the page gave it. */
   readonly valueOf = ({ cell }: NumberNode) => this.words[cell.at]!
   changed({ numbers, pastNumbers }: Binds) {
     let most = 0
@@ -273,7 +273,7 @@ class Blurred implements Stage {
   destroy() { this.blur?.destroy() }
 }
 
-/** One picture that a node shows, with all that it holds on the card. It makes the next one out of what the view gives. */
+/** One picture that a node shows, with all that it holds on the card. It makes the next one out of what the page gives. */
 export class Frame {
   /** The picture that is being made. */
   private now = 0
@@ -421,12 +421,12 @@ export class Frame {
     return seen
   }
 
-  /** What the panel shows, and the picture in which that was last painted. */
+  /** The image that goes onto the canvas, and the picture in which it was last painted. */
   get shown(): Pick<Stage, "view" | "size" | "changed"> { return this.stages.get(this.plan.show)! }
   /** Whether that shows as squares when it is painted larger. */
   get hard() { return this.plan.show.kind === "eye" && this.plan.show.options.edges === "hard" }
 
-  /** Take what the view gives and find out what has to be painted. */
+  /** Take what the page gives and find out what has to be painted. */
   prepare(data: Values, screen: Size) {
     const now = ++this.now, { given } = this.plan
     this.numbers.take(data, now)
@@ -437,7 +437,7 @@ export class Frame {
     for (const [eye, view] of this.views) view.look(cast<Look | null>(present(data, eye.name)), sizeOf(eye.options.size, screen), now)
     for (const maker of this.makers) maker.prepare(now)
     for (const [{ shape }, copies] of this.copies) {
-      copies.update(shape.from === "code" ? shape.data : shape.from === "view" ? cast<MeshData | null>(present(data, shape.name)) : null, now)
+      copies.update(shape.from === "code" ? shape.data : shape.from === "given" ? cast<MeshData | null>(present(data, shape.name)) : null, now)
     }
     for (const stage of this.stages.values()) stage.prepare(now, screen)
   }

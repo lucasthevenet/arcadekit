@@ -47,7 +47,7 @@ export function given<const D extends Declared>(declared: D): Given<D> { return 
 /**
  * Rows, one for each thing of the game. The page gives the things as the game has them, and `from` turns one into a
  * row. It runs when a thing is another object than before, so it may use nothing but that thing. A thing with an `id` is
- * known by it, and any other by its place in the list.
+ * known by it, and any other by its place in the list. What a node gives with {@link row} is a row already, without `from`.
  */
 export function list<const F extends Fields>(fields: F): ListField<F, Row<F> & { readonly id?: string | number }>
 export function list<const F extends Fields, T>(fields: F, from: (thing: T) => Row<NoInfer<F>>): ListField<F, T>
@@ -79,7 +79,7 @@ export function image(options: ImageOptions & { readonly size?: Size } = {}): Im
 
 /**
  * A mesh by what each corner has, at least a `position`, from which the renderer also knows how large it is. Give its
- * numbers here and it never changes, or leave them for the view or a row.
+ * numbers here and it never changes, or leave them for the page or a row.
  */
 export function mesh<const C extends Corners>(corners: C): MeshField<C>
 export function mesh<const C extends Corners>(corners: C, data: MeshData<NoInfer<C>>): Mesh<C>
@@ -151,9 +151,9 @@ export interface Settings extends Renderer.Resolution {
   /** What the graphics card refuses while a game runs. Defaults to `console.error`. */
   readonly onError?: (error: Error) => void
   /**
-   * Hears after each picture how many milliseconds the processor took for it, or the graphics card for a recent one if that
-   * took longer. `Gpu.configure(Quality.adaptive())` paints fewer pixels whenever that is too much. A picture that stays
-   * as it is costs nothing, and is not counted.
+   * Hears after each painted canvas how many milliseconds the processor took to paint it, or the graphics card for a
+   * recent one if that took longer. `Gpu.configure(Quality.adaptive())` paints fewer pixels whenever that is too much. A
+   * canvas on which nothing has changed is not counted. When a page has several, give each a `configure` of its own.
    */
   readonly sample?: (cost: number) => void
 }

@@ -68,7 +68,7 @@ export class Copies {
     this.of = new Room(store, "The meshes of rows", usage.rows)
   }
 
-  /** Rows that the view gives, of which more is known here than of others. */
+  /** Rows that the page gives, of which more is known here than of others. */
   get list() {
     if (!(this.rows instanceof Rows)) throw new TypeError("Only the graphics card knows these rows")
     return this.rows

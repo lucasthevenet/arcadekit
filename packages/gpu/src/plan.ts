@@ -238,7 +238,7 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
   function writeEye(eye: EyeNode, map: boolean, motion: boolean): Step {
     const things = sees[eye.name] ?? []
     for (const { shape } of things) {
-      if (shape.from === "view" && !given.names.has(shape.mesh)) throw foreign(`the mesh ${JSON.stringify(shape.name)}`)
+      if (shape.from === "given" && !given.names.has(shape.mesh)) throw foreign(`the mesh ${JSON.stringify(shape.name)}`)
     }
     const solid = things.filter(thing => !thing.blend)
     const draws = (map ? solid : [...solid, ...things.filter(thing => thing.blend)]).map(thing => {
@@ -300,7 +300,7 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
   function need(place: Place, by: SourceNode | MadeNode) {
     if (by.kind === "rows" && pictures.has(place.of)) {
       throw new TypeError(`The rows ${JSON.stringify(by.name)} read an image that this picture paints, and all rows are made before that. ` +
-        "They can read what the view gives, and other rows")
+        "They can read what the page gives, and other rows")
     }
     switch (place.of) {
       case "world":

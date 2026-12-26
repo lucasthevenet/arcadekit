@@ -652,7 +652,7 @@ it.live("Gpu lets bright things glow, and never shows more than a screen can", (
   expect(apart(glowing.show(dark), plain.show(dark), 1)).toBe(0)
 }).pipe(Effect.scoped, Effect.provide(services)))
 
-it.live("Gpu shows nothing where the view gives null", () => Effect.gen(function*() {
+it.live("Gpu shows nothing where the page gives null", () => Effect.gen(function*() {
   const solid = { position: "vec3f" } as const
   const plate = (y: number): Gpu.MeshData<typeof solid> => ({
     position: new Float32Array([-1, y - 0.4, 0, 1, y - 0.4, 0, 1, y + 0.4, 0, -1, y + 0.4, 0]), indices: new Uint16Array([0, 1, 2, 0, 2, 3])
@@ -939,6 +939,64 @@ it.live("Gpu looks from the first node that says so, along -z of it or at its ta
   expect([see(3, 0), see(0, -3)]).toEqual(["000000", "000000"])
 }).pipe(Effect.scoped, Effect.provide(services)))
 
+it.live("Gpu looks straight down at a target, and straight up", () => Effect.gen(function*() {
+  let gone = false
+  const eye = (y: number) => {
+    class Eye extends Node.Service<Eye>()("Eye", { make: Effect.fnUntraced(function*() {
+      yield* Node3D.place({ x: 1, y, z: 0 })
+      yield* Gpu.look(bay.camera, { ...wide, target: [1, 0, 0] })
+    }) }) {}
+    return Eye
+  }
+  const Above = eye(20), Below = eye(-20)
+  const { handle, paint, ready, see } = yield* page(loaded => Effect.gen(function*() {
+    yield* Gpu.show(loaded, { ...fromAll, posts: [{ at: [3, 0, 2], turn: 0, color: red }, { at: [1, 0, -2], turn: 0, color: green }] })
+    const above = yield* Node.group("Above", Above)
+    yield* above.spawn()
+    yield* Below.add("Below")
+    yield* Node.process(Effect.suspend(() => gone ? above.free() : Effect.void))
+  }))
+  yield* ready
+  // North, along -z, is up from above, and down from below.
+  expect([see(2, 2), see(0, -2)]).toEqual(["ff0000", "00ff00"])
+  gone = true
+  yield* handle.tick
+  paint()
+  expect([see(2, -2), see(0, 2)]).toEqual(["ff0000", "00ff00"])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("Gpu lets nodes give something to a picture that is not there right now", () => Effect.gen(function*() {
+  let there = false
+  const { handle, paint, ready, see } = yield* page(loaded => Effect.gen(function*() {
+    const Rain = room(Gpu.show(loaded, { ...fromAll, camera: above(8) }), "Rain"), weather = yield* Node.group("Weather", Rain)
+    yield* Gpu.row(bay.posts, { at: [1, 0, 1], color: red })
+    yield* Node.process(Effect.suspend(() => there ? weather.spawn() : weather.free()))
+  }))
+  yield* ready
+  expect(see(1, 1)).toBe("000000")
+  for (const color of ["ff0000", "000000"]) {
+    there = !there
+    yield* handle.tick
+    paint()
+    expect(see(1, 1)).toBe(color)
+  }
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("Gpu shows one picture twice, once as nodes look at it and once as the page does", () => Effect.gen(function*() {
+  class Eye extends Node.Service<Eye>()("Eye", { make: Effect.fnUntraced(function*() {
+    yield* Node3D.place({ x: 0, y: 0, z: 20 })
+    yield* Gpu.look(bay.camera, wide)
+  }) }) {}
+  const posts = [{ at: [1, 0, 0], turn: 0, color: red }] as const
+  const { ready, see } = yield* page(loaded => Effect.gen(function*() {
+    yield* Gpu.show(loaded, { ...fromAll, posts })
+    yield* Gpu.show(loaded, { ...fromAll, posts, camera: above(8, 4) })
+    yield* Eye.add("Eye")
+  }))
+  yield* ready
+  expect([see(1, 0), see(-3, 0), see(3, 0)]).toEqual(["ff0000", "ff0000", "000000"])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
 it.live("Gpu says when what a node gives has nowhere to go or does not fit", () => Effect.gen(function*() {
   class Leaning extends Node.Service<Leaning>()("Leaning", { make: Effect.fnUntraced(function*() {
     yield* Node3D.place({ x: 0, y: 0, z: 0, rotation: down })
@@ -947,7 +1005,7 @@ it.live("Gpu says when what a node gives has nowhere to go or does not fit", () 
   const all = { ...fromAll, camera: above(8) }
   for (const [make, says] of [
     [(loaded: Gpu.Loaded<typeof bay>) => Gpu.show(loaded, { ...all, posts: [] }).pipe(Effect.andThen(Gpu.row(bay.posts, { color: red }))), "`posts: Gpu.fromNodes`"],
-    [(loaded: Gpu.Loaded<typeof bay>) => Gpu.show(loaded, all).pipe(Effect.andThen(Gpu.row(field.dots, { color: red }))), '"dots", and no picture on this canvas has that'],
+    [(loaded: Gpu.Loaded<typeof bay>) => Gpu.show(loaded, all).pipe(Effect.andThen(Gpu.row(field.dots, { color: red }))), '"dots", and no picture that is loaded has that'],
     [(loaded: Gpu.Loaded<typeof bay>) => Gpu.show(loaded, all).pipe(Effect.andThen(Leaning.add("Leaning")), Effect.asVoid), 'a row of "posts" leans']
   ] as const) {
     const says_ = yield* page(make).pipe(Effect.flatMap(({ ready }) => ready), Effect.scoped, Effect.exit,
