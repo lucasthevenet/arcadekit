@@ -1,48 +1,56 @@
 /**
  * An online race with two lanes. Every member of the match drives one car.
  *
- * A car is keyed by its player, so nobody can move or dash for somebody else. The room decides which member a
- * connection plays, and `$.input` holds only that member's controls.
+ * A car hears only its own player, so nobody can move or dash for somebody else. The room decides which member a
+ * connection plays.
  */
-import { Schema } from "effect"
-import { Input, Message, Player, Scene } from "arcadekit"
+import { Effect, Random } from "effect"
+import { Input, Message, Node, Player } from "arcadekit"
 
 export const lanes = ["coral", "mint"] as const
-const cooldown = 30
 
-export class Dashed extends Message.make("Dashed") {}
-export class Tired extends Message.make("Tired") {}
+export class Dashed extends Message.make("Dashed", { by: Player.Id }) {}
+export class Tired extends Message.make("Tired", { by: Player.Id }) {}
 
 export const Pad = Input.actions("Race", {
   Move: Input.axis([Input.keys("KeyD", "KeyA"), Input.padAxis("LeftX", { deadZone: 0.15 })], { steps: 127 }),
   Dash: Input.button([Input.key("Space"), Input.pad("South")])
 })
 
-export const Car = Scene.simulation({
-  name: "Car",
-  key: Player.Id,
-  props: Schema.Struct({ lane: Schema.Literals(lanes) }),
-  model: Schema.Struct({ x: Schema.Finite, ready: Schema.Int }),
-  emits: [Dashed, Tired],
-  input: Pad
-})
-export const Track = Scene.simulation({ name: "Track" })
+export class Car extends Node.Service<Car>()("Car", {
+  make: Effect.fnUntraced(function*({ player, lane }: {
+    readonly player: Player.Id
+    readonly lane: typeof lanes[number]
+  }) {
+    const x = yield* Node.state(0)
+    const cooldown = yield* Node.timer("0.5 seconds")
 
-export const CarLogic = Car.logic({
-  init: () => ({ x: 0, ready: 0 }),
-  on: {
-    Dash($) {
-      if ($.model.ready > $.tick) return $.emit(new Tired())
+    yield* Node.connect(Node.pressed(Pad.Dash, player), Effect.fnUntraced(function*() {
+      if ((yield* cooldown.left) > 0) return yield* Node.announce(new Tired({ by: player }))
+      yield* cooldown.start()
       // The random jump is the same on every peer, because the stream is part of the replicated state.
-      const jump = 6 + Math.floor($.random() * 3)
-      return $.evolve({ x: x => x + jump, ready: $.tick + cooldown }).emit(new Dashed())
-    }
-  },
-  step: $ => $.evolve({ x: x => x + $.input.Move })
-})
-
-export const TrackLogic = Track.logic({
-  children: ({ players }) => ({
-    cars: players.map((key, slot) => Scene.child(CarLogic, { key, props: { lane: lanes[slot] ?? "mint" } }))
+      const jump = yield* Random.nextIntBetween(6, 8)
+      yield* x.update(x => x + jump)
+      yield* Node.announce(new Dashed({ by: player }))
+    }))
+    yield* Node.process(Effect.gen(function*() {
+      const { Move } = yield* Node.input(Pad, player)
+      yield* x.update(x => x + Move)
+    }))
+    return { player, lane, x: x.get }
   })
-})
+}) {}
+
+export class Track extends Node.Service<Track>()("Track", {
+  make: Effect.fnUntraced(function*() {
+    const cars = yield* Node.group("Cars", Car)
+    yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
+      const lane = lanes[(yield* Node.players).indexOf(player)] ?? "mint"
+      yield* cars.spawn({ player, lane })
+    }))
+    yield* Node.connect(Node.left, player => cars.free(car => car.player === player))
+    return { cars: cars.all }
+  })
+}) {}
+
+export const TrackGame = Node.simulation(Track, { input: [Pad], emits: [Dashed, Tired] })

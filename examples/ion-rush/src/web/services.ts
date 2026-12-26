@@ -1,7 +1,7 @@
-import { Effect } from "effect"
+import { Effect, Layer } from "effect"
 import { Audio } from "arcadekit/audio"
 import { Asset } from "arcadekit/assets"
-import type { Services } from "../game/game.ts"
+import { Platform } from "../game/platform.ts"
 
 const key = "ion-rush:solstice:v1"
 function readBest() {
@@ -24,7 +24,7 @@ const clips = Asset.bundle("ion-rush", {
 
 const cueGain = { signal: 3, rush: 0.8, impact: 1.2 }
 
-export const services = Effect.gen(function* () {
+export const platform = Layer.effect(Platform)(Effect.gen(function* () {
   const engine = yield* Audio.music
   const soundtrack = yield* Audio.music
   const mixer = yield* Audio.Mixer
@@ -43,7 +43,7 @@ export const services = Effect.gen(function* () {
     { concurrency: "unbounded", discard: true }
   )
 
-  return {
+  return Platform.of({
     best: readBest(),
     save: ticks =>
       Effect.sync(() => {
@@ -68,5 +68,5 @@ export const services = Effect.gen(function* () {
     },
     sound: (name, rate = 1) =>
       Audio.cue(clips[name], { rate, gain: cueGain[name] }).pipe(provide, Effect.provideService(Audio.Mixer, mixer))
-  } satisfies Services
-})
+  })
+}))

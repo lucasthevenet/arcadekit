@@ -7,7 +7,12 @@ browserTest("accessibility", async open => {
   await soon(async () => assert.equal(await page.getAttribute("main", "data-reduced-motion"), "true"))
   await buttons.first().waitFor()
   assert.ok(await page.evaluate(() => document.activeElement === document.body), "The page leaves the focus alone")
-  await page.uncheck("#sound")
+  // The page takes a change on its next tick, and until then the box shows what the page holds.
+  const choose = async (box, on) => {
+    await page.click(box)
+    await soon(async () => assert.equal(await page.isChecked(box), on))
+  }
+  await choose("#sound", false)
   await buttons.first().focus()
   await page.keyboard.press("Enter")
   await page.waitForFunction(() => document.querySelector("#caption").textContent === "Low bell rings")
@@ -20,8 +25,8 @@ browserTest("accessibility", async open => {
   await page.click("#reset")
   await page.selectOption("select", "ar")
   await soon(async () => assert.equal(await page.getAttribute("main", "dir"), "rtl"))
-  await page.check("#large")
-  await page.check("#contrast")
+  await choose("#large", true)
+  await choose("#contrast", true)
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))
   await buttons.first().focus()
   await page.keyboard.press("ArrowLeft")

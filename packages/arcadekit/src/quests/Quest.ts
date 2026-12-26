@@ -61,7 +61,7 @@ export interface Definition<N extends string, Q extends Quests> {
   readonly advance: (state: State<N, Q>, objective: Objective<Q>, amount?: number) => Change<N, Q>
   /** Clear an unclaimed quest and its progress. */
   readonly abandon: (state: State<N, Q>, quest: Id<Q>) => Change<N, Q>
-  /** Complete a ready quest exactly once. The scene applies the reward. */
+  /** Complete a ready quest exactly once. The game applies the reward. */
   readonly claim: (state: State<N, Q>, quest: Id<Q>) => Change<N, Q>
 }
 

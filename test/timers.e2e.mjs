@@ -1,28 +1,26 @@
 import { strict as assert } from "node:assert"
-import { Effect } from "effect"
-import { Player } from "arcadekit"
+import { Effect, Option } from "effect"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
-import { Hand, Keys, NightView, period, rounds, Sky, Starfall } from "./fixtures/timers/timers.ts"
+import { Hand, Keys, NightView, period, rounds, Run, Sky } from "./fixtures/timers/timers.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 /** A whole night in Node, repainted now and then, as the frames one session recorded. */
 const record = Effect.gen(function*() {
-  const story = yield* Story.run(NightView, { actions: [Keys], roster: [Player.Id.make("P")] })
+  const story = yield* Story.run(NightView, { actions: [Keys] })
   yield* story.press(0, Keys.Go)
   for (let i = 0; i < rounds * period; i++) {
     if (i % 8 === 0) yield* story.click(Sky, Hand.Paint)
-    yield* story.tick(1)
+    yield* story.tick()
   }
-  assert.equal((yield* story.model(Starfall))?.finished, true)
-  const taken = yield* story.recording(Starfall)
-  assert.ok(taken, "the night recorded nothing")
+  assert.equal((yield* story.read(night => night.seen))?.finished, true)
+  const taken = Option.getOrThrow(yield* story.look(Run, run => run.match.recording))
   return Replay.encode(taken)
 })
 
 browserTest("timers", async open => {
   const page = await open(390, true)
-  await checkSessionReplay(page, "timers", "StarfallLogic", record, 75)
+  await checkSessionReplay(page, "timers", "StarfallGame", record, 75)
   await page.tap("#go")
   await page.waitForSelector(".lit")
   await page.tap(".lit")

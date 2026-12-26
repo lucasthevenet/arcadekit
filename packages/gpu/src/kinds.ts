@@ -1,10 +1,12 @@
-import type { Group, Kind, Kinds } from "./types.js"
+import type { Group, Kind, Kinds, Three } from "./types.js"
 
 type Vector = ArrayLike<number> | { readonly x: number; readonly y: number; readonly z?: number; readonly w?: number }
 /** Puts a value into its place. Both arrays are the same bytes, and `at` counts in numbers. */
 type Write<T> = (floats: Float32Array, words: Uint32Array, at: number, value: T) => void
 /** Values by name. They come from the view, whose types have checked them. */
 export type Values = Readonly<Record<string, never>>
+
+export const three = (v: Three) => "x" in v ? [v.x, v.y, v.z] as const : v
 
 const curve = Float32Array.from({ length: 256 }, (_, i) => {
   const c = i / 255

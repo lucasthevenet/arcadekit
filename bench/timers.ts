@@ -1,64 +1,56 @@
 /**
- * What a kernel tick costs with 512 timers on one node, each rescheduling itself as it comes due.
+ * What a tick costs with 512 repeating timers on one node.
  *
- * The kernel has one-shot timers, so a repeating timer is a handler that asks for the next one. Every timer that
- * comes due turns into a message the scene handles in round 0, which is what this measures, together with the random
- * draw each handler makes and the commit around them. The same ticks replayed from a checkpoint must land on the
- * same commit, timers and all.
+ * Every timer that comes due runs a handler that draws a random number, writes one cell and announces it, which is
+ * what this measures together with the commit around them. The same ticks from a checkpoint must land on the same
+ * commit, timers and all.
  *
  * Run with `node bench/timers.ts`.
  */
 import { strict as assert } from "node:assert"
-import { Effect, Schema } from "effect"
-import { Message, Scene, Session } from "arcadekit"
+import { Duration, Effect, Random, Schema } from "effect"
+import { Message, Node, Session } from "arcadekit"
 
-class Drew extends Message.make("Drew", { stream: Schema.String }) {}
-class Draw extends Message.make("Draw", { key: Schema.String, stream: Schema.String, period: Schema.Int }) {}
+class Drew extends Message.make("Drew", { timer: Schema.Int }) {}
 
-const Timers = Scene.simulation({ name: "Timers", model: Schema.Finite, accepts: [Draw], emits: [Drew] })
-const TimersLogic = Timers.logic({
-  init($) {
-    for (let i = 0; i < 512; i++) {
-      const period = 12 + i % 60
-      $.after(String(i), period, new Draw({ key: String(i), stream: String(i % 16), period }))
-    }
-    return 0
-  },
-  on: {
-    Draw: ($, message) =>
-      $.set($.model + $.random()).emit(new Drew({ stream: message.stream }))
-        .after(message.key, message.period, message)
-  }
-})
+const count = 512
+class Timers extends Node.Service<Timers>()("Timers", {
+  make: Effect.fnUntraced(function*() {
+    const sum = yield* Node.state(0)
+    const timers = yield* Effect.forEach(Array.from({ length: count }, (_, i) => i), i =>
+      Node.every(Duration.seconds((12 + i % 60) / 60), Effect.gen(function*() {
+        const drawn = yield* Random.next
+        yield* sum.update(n => n + drawn)
+        yield* Node.announce(new Drew({ timer: i }))
+      })))
+    return { sum: sum.get, waiting: Effect.map(Effect.forEach(timers, timer => timer.left), left => left.filter(s => s > 0).length) }
+  })
+}) {}
+const Game = Node.simulation(Timers, { emits: [Drew] })
 
-const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runSync(effect as Effect.Effect<A, never>)
 const open = (checkpoint?: string) =>
-  run(Session.run(Session.local(TimersLogic, { seats: 1, seed: 7 }), checkpoint === undefined ? {} : { checkpoint }))
+  Session.run(Session.local(Game, { seats: 1, seed: 7 }), checkpoint === undefined ? {} : { checkpoint })
 
-const game = open()
-for (let i = 0; i < 120; i++) run(game.tick())
-const checkpoint = game.checkpoint()
+await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  const game = yield* open()
+  for (let i = 0; i < 120; i++) yield* game.tick()
+  game.drain()
+  const checkpoint = game.checkpoint()
 
-const times: number[] = []
-let draws = 0
-for (let i = 0; i < 600; i++) {
-  const next = game.state.tick + 1
-  draws += game.state.nodes[0]!.timers.filter(timer => timer.due <= next).length
-  const start = performance.now()
-  run(game.tick())
-  times.push(performance.now() - start)
-}
+  const times: number[] = []
+  let draws = 0
+  for (let i = 0; i < 600; i++) {
+    const start = performance.now()
+    yield* game.tick()
+    times.push(performance.now() - start)
+    draws += game.drain().length
+  }
 
-const copy = open(checkpoint)
-for (let i = 0; i < times.length; i++) run(copy.tick())
-assert.equal(copy.checkpoint(), game.checkpoint())
+  const copy = yield* open(checkpoint)
+  for (let i = 0; i < times.length; i++) yield* copy.tick()
+  assert.equal(copy.checkpoint(), game.checkpoint())
 
-times.sort((a, b) => a - b)
-const ms = (p: number) => +times[Math.ceil(p * times.length) - 1]!.toFixed(3)
-console.table({
-  timers: game.state.nodes[0]!.timers.length,
-  draws,
-  p50ms: ms(.5),
-  p95ms: ms(.95),
-  p99ms: ms(.99)
-})
+  times.sort((a, b) => a - b)
+  const ms = (p: number) => +times[Math.ceil(p * times.length) - 1]!.toFixed(3)
+  console.table({ timers: game.read(timers => timers.waiting), draws, p50ms: ms(.5), p95ms: ms(.95), p99ms: ms(.99) })
+})))

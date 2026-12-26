@@ -210,6 +210,9 @@ importers:
       arcadekit:
         specifier: workspace:*
         version: link:../arcadekit
+      effect:
+        specifier: 4.2.1
+        version: 4.2.1
       pixi.js:
         specifier: 8.23.0
         version: 8.23.0

@@ -1,14 +1,16 @@
 /** Pictures of `@arcadekit/gpu`, read back as pixels from a real WebGPU device. */
 import { expect, it, vi } from "@effect/vitest"
 import { Cause, Effect, Exit } from "effect"
+import { Node, Node3D } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { Browser } from "arcadekit/browser"
+import { Browser, type Renderer } from "arcadekit/browser"
 import { Camera3D, Viewport } from "arcadekit/camera"
-import { Vec3 } from "arcadekit/math"
+import { Quat, Vec3 } from "arcadekit/math"
 import { Gpu } from "@arcadekit/gpu"
 import { present, presentUntil, services, stage } from "../surfaces.ts"
 import {
-  above, apart, below, bitmap, blue, census, devices, facing, fault, green, hex, play, red, refused, RoomLogic, screen, Shot, shown, usage, white
+  above, apart, below, bitmap, blue, bound, census, devices, facing, fault, green, hex, painted, play, red, refused, room, screen, Shot, shown,
+  usage, white
 } from "./gpu-pictures.ts"
 import { guard } from "./guard.ts"
 
@@ -16,10 +18,11 @@ guard()
 
 // ---- The same scene twice
 
-const camera = Camera3D.make({
-  viewport: Viewport.make(...screen), eye: Vec3.make(1.6, 3.4, 4.4), target: Vec3.make(-0.2, 0.3, 0), up: Vec3.make(0, 1, 0),
+const lens = {
+  eye: Vec3.make(1.6, 3.4, 4.4), target: Vec3.make(-0.2, 0.3, 0), up: Vec3.make(0, 1, 0),
   near: 0.1, far: 50, projection: { kind: "perspective", fov: 0.8 }
-})
+} as const
+const camera: Gpu.Camera = lens
 const sun = { sun: [0.9, 1, -0.4], around: [0, 0, 0], reach: 6 } as const
 type Three = readonly [number, number, number]
 interface Cube { readonly at: Three; readonly turn: number; readonly size: Three; readonly color: number }
@@ -114,7 +117,7 @@ const byHand = (cubes: readonly Cube[], shadows = true) => Effect.promise(async 
   }
   const seen = texture(screen, "rgba16float", usage.seen)
   draw(pipeline(false), light, [], map)
-  draw(pipeline(true), uniform(camera.matrix), [{
+  draw(pipeline(true), uniform(Camera3D.make({ ...lens, viewport: Viewport.make(...screen) }).matrix), [{
     view: texture(screen, "rgba16float", usage.attached, 4), resolveTarget: seen, clearValue: [0, 0, 0, 1], loadOp: "clear", storeOp: "discard"
   }], texture(screen, "depth32float", usage.attached, 4))
   const copy = device.createRenderPipeline({
@@ -483,25 +486,27 @@ it.live("Gpu shows a file of the assets as it shows the same pixels from the gam
     ink.fillStyle = `#${hex(color(x, y))}`
     ink.fillRect(x, y, 1, 1)
   }
-  const renderer = Gpu.configure({ pixelRatio: 1 })
-  const loaded = yield* renderer.load(Gpu.picture({ given: wall, sees: { camera: [alone, card] }, show: wall.camera }))
-  let from: "file" | "game" = "file", drawn = 0
-  const Panel = renderer.scene(RoomLogic).withAssets({ image: Asset.texture(file.toDataURL()) }).make({
-    size: screen,
-    view: h => h.show("main", loaded.with(() => {
-      drawn++
-      const skin = from === "file" ? h.assets.image : bitmap(2, 2, color)
-      return { camera: facing(2), one: skin, cards: [{ at: [1.2, 0, 0], skin }] }
-    }))
+  const picture = Gpu.picture({ given: wall, sees: { camera: [alone, card] }, show: wall.camera })
+  const loaded = yield* Gpu.load(picture)
+  let from: "file" | "game" = "file"
+  const Page = room(Effect.gen(function*() {
+    const image = yield* Node.load(Asset.texture(file.toDataURL()))
+    // Until it is there, the picture shows one that the game has made.
+    const skin = Effect.map(image, image => from === "file" && image || bitmap(2, 2, from === "file" ? () => 0 : color))
+    yield* Gpu.show(loaded, { camera: facing(2), one: skin, cards: Effect.map(skin, skin => [{ at: [1.2, 0, 0], skin }]) })
+  }))
+  const element = yield* stage, canvas = () => element.querySelector("canvas")!
+  const handle = yield* Effect.provide(Browser.attach(Gpu.surface(Page, { size: screen }), element), Gpu.layer)
+  let shot: Shot | undefined
+  yield* presentUntil(handle, () => {
+    if (painted(canvas())) shot = Shot.of(canvas())
+    return shot !== undefined && shot.hex(0.45, 0.3) !== "000000"
   })
-  const element = yield* stage, handle = yield* Browser.attach(Panel, element)
-  yield* presentUntil(handle, () => drawn > 0)
-  const shot = Shot.of(element.querySelector("canvas")!)
-  const corners = [[0.45, 0.3], [0.55, 0.3], [0.45, 0.7], [0.55, 0.7]].map(([x, y]) => shot.hex(x!, y!))
+  const corners = [[0.45, 0.3], [0.55, 0.3], [0.45, 0.7], [0.55, 0.7]].map(([x, y]) => shot!.hex(x!, y!))
   expect(corners).toEqual(["ff0000", "00ff00", "0000ff", "808080"])
   from = "game"
   present(handle, 16)
-  expect(apart(shot, Shot.of(element.querySelector("canvas")!))).toBe(0)
+  expect(apart(shot!, Shot.of(canvas()))).toBe(0)
 }).pipe(Effect.scoped, Effect.provide(services)))
 
 it.live("Gpu makes smaller sizes of an image, so from afar it is as bright as from near", () => Effect.gen(function*() {
@@ -750,10 +755,9 @@ it.live("Gpu fails to load without WebGPU or what it needs of it", () => Effect.
 it.live("Gpu refuses a picture of another renderer, or one whose scope has closed", () => Effect.gen(function*() {
   const one = Gpu.configure({ pixelRatio: 1 }), other = Gpu.configure({ pixelRatio: 1 })
   const show = (loaded: Gpu.Loaded<typeof field>, options = {}) => Effect.gen(function*() {
-    const Panel = one.scene(RoomLogic).make({ size: screen, ...options, view: h => h.show("main", loaded.with(() => ({ ...calm, dots: null }))) })
-    const handle = yield* Browser.attach(Panel, yield* stage)
+    const handle = yield* Browser.attach(Gpu.surface(room(Gpu.show(loaded, { ...calm, dots: null })), { size: screen, ...options }), yield* stage)
     yield* presentUntil(handle, () => false)
-  }).pipe(Effect.scoped, Effect.exit, Effect.map(exit => Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "It goes on"))
+  }).pipe(Effect.provide(one.layer), Effect.scoped, Effect.exit, Effect.map(exit => Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "It goes on"))
   const ours = yield* one.load(fieldPicture)
   expect(yield* show(yield* other.load(fieldPicture))).toContain("loaded in a scope that has closed, or by another renderer")
   expect(yield* show(yield* Effect.scoped(one.load(fieldPicture)))).toContain("loaded in a scope that has closed, or by another renderer")
@@ -774,7 +778,7 @@ it.live("Gpu names the list that has outgrown the card", () => Effect.gen(functi
   expect(fault(() => crowded.show(rows(40_000)))).toContain('The list "dots" needs 1.2 MB, and this graphics card has 1 MB for one list')
 }).pipe(Effect.scoped, Effect.provide(services)))
 
-it.live("Gpu says what is wrong with what the view gives", () => Effect.gen(function*() {
+it.live("Gpu says what is wrong with what a picture is shown with", () => Effect.gen(function*() {
   const wrong = [{ at: undefined as never, color: red }], right = { ...calm, camera: above(4) }
   const twins = [{ id: 1, at: [0, 0, 0], color: red }, { id: 1, at: [1, 0, 0], color: red }] as const
   for (const [data, says] of [
@@ -789,35 +793,31 @@ it.live("Gpu says what is wrong with what the view gives", () => Effect.gen(func
   }
 }).pipe(Effect.scoped, Effect.provide(services)))
 
-it.live("Gpu drops a picture that a view has broken off, and other panels go on", () => Effect.gen(function*() {
+it.live("Gpu drops a picture that was broken off half way, and other canvases go on", () => Effect.gen(function*() {
   const wall = Gpu.given({ camera: Gpu.eye({ edges: "hard" }), poster: Gpu.image() }), errors: string[] = []
   const box = Gpu.thing({ shape: Gpu.box(), color: ({ mesh }) => Gpu.wgsl`${wall.poster}(${mesh.uv}).rgb` })
   const renderer = Gpu.configure({ pixelRatio: 1, onError: error => { errors.push(error.message) } })
   const loaded = yield* renderer.load(Gpu.picture({ given: wall, sees: { camera: [box] }, show: wall.camera }))
   const panel = (view: () => { readonly tint: number; readonly breaks?: true }) => Effect.gen(function*() {
-    let drawn = 0
-    const Panel = renderer.scene(RoomLogic).make({ size: screen, view: h => {
-      const { tint, breaks } = view(), data = { camera: facing(), poster: bitmap(8, 8, () => tint) }
-      return [h.show("one", loaded.with(() => data)), h.show("two", loaded.with(() => {
-        if (breaks) throw new Error("The view is broken")
-        drawn++
-        return data
-      }))]
-    } })
-    const element = yield* stage, handle = yield* Browser.attach(Panel, element)
-    yield* presentUntil(handle, () => drawn > 0)
+    const poster = Effect.sync(() => bitmap(8, 8, () => view().tint))
+    const Page = room(Effect.gen(function*() {
+      yield* Gpu.show(loaded, { camera: facing(), poster })
+      yield* Gpu.show(loaded, { camera: facing(), poster: Effect.map(poster, poster => view().breaks ? undefined as never : poster) })
+    }))
+    const element = yield* stage, handle = yield* Browser.attach(Gpu.surface(Page, { size: screen }), element)
+    yield* presentUntil(handle, () => painted(element.querySelector("canvas")) > 0)
     return () => {
       present(handle)
       return Shot.of(element.querySelector("canvas")!).hex(0.5, 0.5)
     }
-  })
+  }).pipe(Effect.provide(renderer.layer))
   const other = yield* panel(() => ({ tint: green }))
   yield* Effect.scoped(Effect.gen(function*() {
     let breaks = false
     const broken = yield* panel(() => ({ tint: red, ...breaks && { breaks } }))
     expect(broken()).toBe("ff0000")
     breaks = true
-    expect(fault(broken)).toContain("The view is broken")
+    expect(fault(broken)).toContain('"poster" is missing')
   }))
   expect(other()).toBe("00ff00")
   yield* Effect.sleep("50 millis")
@@ -833,6 +833,128 @@ it.live("Gpu reports what the card refuses while the game goes on", () => Effect
   expect(game.errors[1]).toContain("The card is full")
   expect(game.show({ ...data, dots: [{ at: [0, 0, 0], color: blue }] }).hex(0.5, 0.5)).toBe("0000ff")
 }).pipe(Effect.scoped, Effect.provide(services)))
+
+// ---- What nodes give
+
+const bay = Gpu.given({
+  camera: Gpu.eye({ edges: "hard" }), sun: Gpu.eye({ size: [64, 64] }),
+  boats: Gpu.list({ at: "vec3f", turn: "quat", size: "vec3f", color: "color" }), posts: Gpu.list({ at: "vec3f", turn: "angle", color: "color" })
+})
+const paintOf = (each: { readonly color: Gpu.Value<"color"> }) => Gpu.wgsl`${each.color}`
+const boat = Gpu.thing({ each: bay.boats, shape: Gpu.box(), color: ({ each }) => paintOf(each) })
+const post = Gpu.thing({ each: bay.posts, shape: Gpu.box(), color: ({ each }) => paintOf(each) })
+const bayPicture = Gpu.picture({ given: bay, sees: { camera: [boat, post], sun: [boat, post] }, show: bay.camera })
+const fromAll = { camera: Gpu.fromNodes, sun: Gpu.fromNodes, boats: Gpu.fromNodes, posts: Gpu.fromNodes }
+const down = Quat.fromAxisAngle(Vec3.unitX, -Math.PI / 2), left = Quat.fromAxisAngle(Vec3.unitY, Math.PI / 2)
+const wide = { near: 1, far: 100, projection: { kind: "orthographic", height: 8 } } as const
+
+/** A page of nodes that is ticked and painted by hand. */
+const page = <R>(make: (loaded: Gpu.Loaded<typeof bay>) => Effect.Effect<void, never, R>) => Effect.gen(function*() {
+  const loaded = yield* Gpu.load(bayPicture), element = yield* stage, canvas = () => element.querySelector("canvas")!
+  const handle = yield* Browser.attach(Gpu.surface(room(make(loaded)), { size: screen }), element)
+  let shot: Shot | undefined
+  const paint = () => {
+    const before = painted(canvas())
+    present(handle)
+    if (painted(canvas()) > before) shot = Shot.of(canvas())
+  }
+  return {
+    handle, paint, canvas,
+    ready: presentUntil(handle, () => {
+      if (painted(canvas())) shot = Shot.of(canvas())
+      return shot !== undefined
+    }),
+    /** The color at a place of the bay, of which 12 by 8 can be seen. */
+    see: (x: number, z: number) => shot!.hex(0.5 + x / 12, 0.5 + z / 8)
+  }
+}).pipe(Effect.provide(Gpu.layer))
+
+it.live("Gpu puts the row of a node where the node is, and takes it away with the node", () => Effect.gen(function*() {
+  let turned = false, sunk = false, tint = red
+  class Flag extends Node.Service<Flag>()("Flag", { make: Effect.fnUntraced(function*() {
+    yield* Node3D.place({ x: 2, y: 0, z: 0 })
+    yield* Gpu.row(bay.posts, { color: blue })
+  }) }) {}
+  class Boat extends Node.Service<Boat>()("Boat", { make: Effect.fnUntraced(function*() {
+    const place = yield* Node3D.place({ x: 1, y: 0, z: 1 })
+    yield* Node.process(Effect.suspend(() => place.update(pose => ({ ...pose, rotation: turned ? left : Quat.identity }))))
+    // As seen from the boat, so it goes around with it.
+    yield* Gpu.row(bay.boats, { at: [0, 0, 1], size: [3, 1, 0.5], color: Effect.sync(() => tint) })
+    yield* Flag.add("Flag")
+  }) }) {}
+  const { handle, paint, ready, see, canvas } = yield* page(loaded => Effect.gen(function*() {
+    const boats = yield* Node.group("Boats", Boat)
+    yield* boats.spawn()
+    yield* Node.process(Effect.suspend(() => sunk ? boats.free() : Effect.void))
+    yield* Gpu.show(loaded, { ...fromAll, camera: above(8) })
+  }))
+  yield* ready
+  expect([see(1, 2), see(2.2, 2), see(3, 1), see(1, 1)]).toEqual(["ff0000", "ff0000", "0000ff", "000000"])
+  const still = painted(canvas())
+  yield* handle.tick
+  paint()
+  expect(painted(canvas())).toBe(still)
+  tint = green
+  paint()
+  expect(see(1, 2)).toBe("00ff00")
+  turned = true
+  yield* handle.tick
+  paint()
+  // A quarter turn to the left: what was to the right is ahead, and what was behind is to the right.
+  expect([see(2, 1), see(2, 2.2), see(1, -1), see(1, 2), see(3, 1)]).toEqual(["00ff00", "00ff00", "0000ff", "000000", "000000"])
+  sunk = true
+  yield* handle.tick
+  paint()
+  expect([see(2, 1), see(1, -1)]).toEqual(["000000", "000000"])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("Gpu looks from the first node that says so, along -z of it or at its target, and from the next one after it", () => Effect.gen(function*() {
+  let gone = 0
+  const eye = (at: Node3D.At, target?: Vec3.Vec3) => {
+    class Eye extends Node.Service<Eye>()("Eye", { make: Effect.fnUntraced(function*() {
+      yield* Node3D.place(at)
+      yield* Gpu.look(bay.camera, { ...wide, ...target && { target } })
+    }) }) {}
+    return Eye
+  }
+  const One = eye({ x: 3, y: 20, z: 0, rotation: down }), Two = eye({ x: 0, y: 0, z: 20 }, Vec3.zero)
+  const { handle, paint, ready, see } = yield* page(loaded => Effect.gen(function*() {
+    yield* Gpu.show(loaded, { ...fromAll, posts: [{ at: [3, 0, 2], turn: 0, color: red }, { at: [0, 3, 0], turn: 0, color: green }] })
+    const ones = yield* Node.group("Ones", One), twos = yield* Node.group("Twos", Two)
+    yield* ones.spawn()
+    yield* twos.spawn()
+    yield* Node.process(Effect.suspend(() => gone > 0 ? ones.free() : Effect.void))
+    yield* Node.process(Effect.suspend(() => gone > 1 ? twos.free() : Effect.void))
+  }))
+  yield* ready
+  expect([see(0, 2), see(-3, 0)]).toEqual(["ff0000", "00ff00"])
+  gone = 1
+  yield* handle.tick
+  paint()
+  expect([see(3, 0), see(0, -3), see(0, 2)]).toEqual(["ff0000", "00ff00", "000000"])
+  // An eye that nobody has sees nothing.
+  gone = 2
+  yield* handle.tick
+  paint()
+  expect([see(3, 0), see(0, -3)]).toEqual(["000000", "000000"])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("Gpu says when what a node gives has nowhere to go or does not fit", () => Effect.gen(function*() {
+  class Leaning extends Node.Service<Leaning>()("Leaning", { make: Effect.fnUntraced(function*() {
+    yield* Node3D.place({ x: 0, y: 0, z: 0, rotation: down })
+    yield* Gpu.row(bay.posts, { color: red })
+  }) }) {}
+  const all = { ...fromAll, camera: above(8) }
+  for (const [make, says] of [
+    [(loaded: Gpu.Loaded<typeof bay>) => Gpu.show(loaded, { ...all, posts: [] }).pipe(Effect.andThen(Gpu.row(bay.posts, { color: red }))), "`posts: Gpu.fromNodes`"],
+    [(loaded: Gpu.Loaded<typeof bay>) => Gpu.show(loaded, all).pipe(Effect.andThen(Gpu.row(field.dots, { color: red }))), '"dots", and no picture on this canvas has that'],
+    [(loaded: Gpu.Loaded<typeof bay>) => Gpu.show(loaded, all).pipe(Effect.andThen(Leaning.add("Leaning")), Effect.asVoid), 'a row of "posts" leans']
+  ] as const) {
+    const says_ = yield* page(make).pipe(Effect.flatMap(({ ready }) => ready), Effect.scoped, Effect.exit,
+      Effect.map(exit => Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "It goes on"))
+    expect(says_).toContain(says)
+  }
+}).pipe(Effect.provide(services)))
 
 // ---- Devices
 
@@ -866,28 +988,35 @@ it.live("Gpu loads a picture although the device is lost in the middle of it", (
   expect((yield* game.ready({ camera, sun, cubes })).at(0.5, 0.5)).not.toEqual([0, 0, 0])
 }).pipe(Effect.scoped, Effect.provide(services)))
 
-it.live("Gpu shares one device between panels and pictures, and leaves nothing behind", () => Effect.gen(function*() {
+it.live("Gpu shares one device between canvases and pictures, and leaves nothing behind", () => Effect.gen(function*() {
   const opened = devices(), all = census(), closed = vi.spyOn(GPUDevice.prototype, "destroy")
   yield* Effect.scoped(Effect.gen(function*() {
     const renderer = Gpu.configure({ pixelRatio: 1 })
     const [one, two] = yield* Effect.all([renderer.load(yardPicture), renderer.load(fieldPicture)], { concurrency: 2 })
-    let keys: readonly string[] = ["a", "b"], drawn = 0
-    const dots = [{ at: [0, 0, 0], color: green }] as const
-    const Left = renderer.scene(RoomLogic).make({ size: screen, view: h => [
-      keys.includes("a") ? h.show("a", one.with(() => { drawn++; return { camera, sun, cubes } })) : null,
-      keys.includes("b") ? h.show("b", two.with(() => ({ ...calm, camera: above(4), dots }))) : null
-    ] })
-    const Right = renderer.scene(RoomLogic).make({ size: [32, 32], view: h => h.show("a", two.with(({ screen }) => {
-      expect(screen).toEqual([32, 32])
-      drawn++
-      return { ...calm, camera: above(4), dots }
-    })) })
-    const element = yield* stage
-    const handle = yield* Browser.attach(Browser.scene(RoomLogic).make({ view: h => h.div([], [h.viewport(Left), h.viewport(Right)]) }), element)
+    let gone = false
+    const dots = [{ at: [0, 0, 0], color: green }] as const, field = Gpu.show(two, { ...calm, camera: above(4), dots })
+    class Yard extends Node.Service<Yard>()("Yard", { make: () => Gpu.show(one, { camera, sun, cubes }) }) {}
+    class Field extends Node.Service<Field>()("Field", { make: () => field }) {}
+    const Left = room(Effect.gen(function*() {
+      const yards = yield* Node.group("Yards", Yard)
+      yield* yards.spawn()
+      yield* Field.add("Field")
+      yield* Node.process(Effect.suspend(() => gone ? yards.free() : Effect.void))
+    }))
+    const Right = room(field, "Other")
+    const element = yield* stage, canvases = () => Array.from(element.querySelectorAll("canvas"))
+    class Desk extends Node.Service<Desk>()("Desk", { make: Effect.fnUntraced(function*() {
+      yield* Left.add("Left")
+      yield* Right.add("Right")
+    }) }) {}
+    const views = [Gpu.surface(Left, { size: screen }), Gpu.surface(Right, { size: [32, 32] })] as const
+    const Page = Browser.node(Desk, h => h.div([], h.nodes(...views)))
+    const handle = yield* Effect.provide(Browser.attach(Page, element), renderer.layer)
     let shots: readonly Shot[] = []
     yield* presentUntil(handle, () => {
-      if (drawn >= 2) shots = Array.from(element.querySelectorAll("canvas"), Shot.of)
-      return drawn >= 2
+      const all = canvases()
+      if (all.length === 2 && all.every(painted)) shots = all.map(Shot.of)
+      return shots.length > 0
     })
     // The second picture stands on the first, which shows around it.
     expect([shots[0]!.hex(0.5, 0.5), shots[1]!.hex(0.5, 0.5)]).toEqual(["00ff00", "00ff00"])
@@ -895,7 +1024,8 @@ it.live("Gpu shares one device between panels and pictures, and leaves nothing b
     expect(shots[1]!.hex(0.1, 0.9)).toBe("000000")
     expect(opened.length).toBe(1)
     const both = all.bytes
-    keys = ["b"]
+    gone = true
+    yield* handle.tick
     present(handle, 16)
     expect(Shot.of(element.querySelector("canvas")!).hex(0.1, 0.9)).toBe("000000")
     // The map of the sun and the images of the camera have gone with their key.
@@ -910,20 +1040,13 @@ it.live("Gpu shares one device between panels and pictures, and leaves nothing b
 it.live("Gpu follows the size of its element", () => Effect.gen(function*() {
   const game = yield* play(fieldPicture, { size: "fill", settings: { pixelRatio: 0.5 } })
   game.element.style.cssText = "position:fixed;left:0;top:0;width:200px;height:100px"
-  let seen: Gpu.Moment["screen"] = [0, 0], night = 0
-  const data = ({ screen }: Gpu.Moment) => {
-    seen = screen
-    // Another number each time, so that there is a picture to look at.
-    return { ...calm, night: night += 1e-6, camera: Camera3D.make({
-      viewport: Viewport.make(...screen), eye: Vec3.make(0, 50, 0), target: Vec3.zero, up: Vec3.make(0, 0, -1), near: 1, far: 100,
-      projection: { kind: "orthographic", height: 4 }
-    }), dots: [{ at: [0, 0, 0], color: green }] } as const
-  }
+  let night = 0
+  // Another number each time, so that there is a picture to look at.
+  const data = () => ({ ...calm, night: night += 1e-6, camera: above(4), dots: [{ at: [0, 0, 0], color: green }] }) as const
   yield* game.ready({ ...calm, dots: [] })
   const sized = (width: number, height: number) => Effect.promise(() => vi.waitFor(() => {
-    const shot = game.show(data)
+    const shot = game.show(data())
     expect([shot.width, shot.height]).toEqual([width, height])
-    expect(seen).toEqual([width, height])
     // The dot is a quarter as high as the picture, whatever its shape.
     expect([shot.hex(0.5, 0.5), shot.hex(0.5, 0.42), shot.hex(0.5, 0.35), shot.hex(0.02, 0.5)]).toEqual(["00ff00", "00ff00", "000000", "000000"])
   }))
@@ -937,13 +1060,15 @@ it.live("Gpu measures what a picture costs the card", () => Effect.gen(function*
   const slow = Gpu.given({ camera: Gpu.eye(), turns: "u32", other: "f32" })
   const work = Gpu.paint({ name: "work", color: () => Gpu.wgsl`
     var x = ${slow.other}; for (var i = 0u; i < ${slow.turns}; i++) { x = sin(x + 1.); } return vec4f(x);` })
-  const game = yield* play(Gpu.picture({ given: slow, sees: { camera: [] }, show: work }))
+  let cost = 0
+  const sample = (ms: number) => { cost = ms }
+  const game = yield* play(Gpu.picture({ given: slow, sees: { camera: [] }, show: work }), { settings: { sample } })
   const measure = (turns: number) => Effect.gen(function*() {
     const costs: number[] = []
     for (let i = 0; i < 12; i++) {
       game.show({ camera: null, turns, other: i })
       yield* Effect.sleep("20 millis")
-      if (i > 3) costs.push(game.cost()!)
+      if (i > 3) costs.push(cost)
     }
     return costs.toSorted((a, b) => a - b)[4]!
   })

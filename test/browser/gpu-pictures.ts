@@ -1,15 +1,31 @@
-/** What the tests of `@arcadekit/gpu` share: a panel to paint on, its pixels, and what the device is asked for. */
+/** What the tests of `@arcadekit/gpu` share: a canvas to paint on, its pixels, and what the device is asked for. */
 import { expect, vi } from "@effect/vitest"
 import { Effect } from "effect"
-import { Scene } from "arcadekit"
+import { Node } from "arcadekit"
 import { Browser, type Renderer } from "arcadekit/browser"
-import { Camera3D, Viewport } from "arcadekit/camera"
 import { Vec3 } from "arcadekit/math"
 import { Gpu } from "@arcadekit/gpu"
 import { present, presentUntil, stage } from "../surfaces.ts"
 
 export const screen = [96, 64] as const
-export const RoomLogic = Scene.local({ name: "Room" }).logic({})
+
+/** A node of a page that says this. */
+export function room<R>(make: Effect.Effect<void, never, R>, name = "Room") {
+  class Room extends Node.Service<Room>()(name, { make: () => make }) {}
+  return Room
+}
+/** What a picture is shown with, read again before each frame. */
+export const bound = <D extends object>(read: () => D, names: readonly string[] = Object.keys(read())) =>
+  Object.fromEntries(names.map(name => [name, Effect.sync(() => read()[name as keyof D])])) as never
+
+/** How often each canvas was painted. */
+const paints = new WeakMap<HTMLCanvasElement | OffscreenCanvas, number>()
+const { getCurrentTexture } = GPUCanvasContext.prototype
+GPUCanvasContext.prototype.getCurrentTexture = function() {
+  paints.set(this.canvas, (paints.get(this.canvas) ?? 0) + 1)
+  return getCurrentTexture.call(this)
+}
+export const painted = (canvas: HTMLCanvasElement | null) => canvas ? paints.get(canvas) ?? 0 : 0
 
 // ---- Pictures
 
@@ -38,42 +54,34 @@ export function apart(a: Shot, b: Shot, more = 2) {
   return count
 }
 
-/** A panel of one picture. `show` paints it from this data and says what the canvas shows. */
+/** A canvas with one picture. `show` paints it from this data and says what the canvas shows. */
 export const play = <G>(picture: Gpu.Picture<G>, { size = screen, settings = {} }: {
   readonly size?: Renderer.PanelSize; readonly settings?: Gpu.Settings
 } = {}) => Effect.gen(function*() {
   const errors: string[] = []
   const renderer = Gpu.configure({ pixelRatio: 1, onError: error => { errors.push(error.message) }, ...settings })
-  const loaded = yield* renderer.load(picture)
-  let current: ((at: Gpu.Moment) => Gpu.Data<G>) | undefined, given = 0, time = 0, cost: number | undefined
-  const Panel = renderer.scene(RoomLogic).make({
-    size,
-    view: h => {
-      cost = h.gpuCost
-      return current ? h.show("main", loaded.with(at => { given++; return current!(at) })) : null
-    }
-  })
-  const element = yield* stage
-  const handle = yield* Browser.attach(Panel, element)
+  const loaded = yield* renderer.load(picture), element = yield* stage
+  let current: Gpu.Data<G> | undefined, time = 0
+  const open = Effect.suspend(() => Effect.provide(
+    Browser.attach(Gpu.surface(room(Gpu.show(loaded, bound(() => current as object))), { size }), element), renderer.layer))
+  let handle: Effect.Success<typeof open> | undefined
   const canvas = () => element.querySelector("canvas")!
   return {
-    errors, canvas, element, cost: () => cost,
-    /** Show the first picture, as soon as the panel is open or has another device after a loss. */
+    errors, canvas, element,
+    /** Show the first picture, as soon as the canvas is open or has another device after a loss. */
     ready: (data: Gpu.Data<G>) => Effect.gen(function*() {
-      const before = given
+      current = data
+      const before = painted(canvas()), on = handle ??= yield* open
       let shot: Shot | undefined
-      current = () => data
-      yield* presentUntil(handle, () => {
-        if (given > before) shot = Shot.of(canvas())
+      yield* presentUntil(on, () => {
+        if (painted(canvas()) > before) shot = Shot.of(canvas())
         return shot !== undefined
       })
       return shot!
     }),
-    show(data: Gpu.Data<G> | ((at: Gpu.Moment) => Gpu.Data<G>)) {
-      const before = given
-      current = typeof data === "function" ? data as (at: Gpu.Moment) => Gpu.Data<G> : () => data
-      present(handle, time += 16)
-      expect(given).toBe(before + 1)
+    show(data: Gpu.Data<G>) {
+      current = data
+      present(handle!, time += 16)
       return Shot.of(canvas())
     }
   }
@@ -154,13 +162,13 @@ export function census() {
 export const usage = { read: 0x01, uniform: 0x40 | 0x80 | 0x08, attached: 0x10, seen: 0x10 | 0x04 }
 
 /** From above, `wide` of the world along the shorter side. */
-export const above = (wide: number, x = 0) => Camera3D.make({
-  viewport: Viewport.make(...screen), eye: Vec3.make(x, 50, 0), target: Vec3.make(x, 0, 0), up: Vec3.make(0, 0, -1),
+export const above = (wide: number, x = 0): Gpu.Camera => ({
+  eye: Vec3.make(x, 50, 0), target: Vec3.make(x, 0, 0), up: Vec3.make(0, 0, -1),
   near: 1, far: 100, projection: { kind: "orthographic", height: wide }
 })
 /** From the front. Two units high it is three wide, so a square of 2 by 2 goes from 1/6 to 5/6. */
-export const facing = (height = 2, z = 10) => Camera3D.make({
-  viewport: Viewport.make(...screen), eye: Vec3.make(0, 0, z), target: Vec3.make(0, 0, 0), up: Vec3.make(0, 1, 0),
+export const facing = (height = 2, z = 10): Gpu.Camera => ({
+  eye: Vec3.make(0, 0, z), target: Vec3.make(0, 0, 0), up: Vec3.make(0, 1, 0),
   near: 1, far: 100, projection: { kind: "orthographic", height }
 })
 export const bitmap = (width: number, height: number, color: (x: number, y: number) => number): Gpu.Bitmap => ({
@@ -186,7 +194,7 @@ export const refused = <G>(picture: Gpu.Picture<G>) => Effect.gen(function*() {
 /** How a line ends that names the test, some lines below the one that asks. */
 export const below = (down: number) => `:${Number(/\.test\.ts[^:]*:(\d+)/.exec(new Error().stack!.split("\n")[2]!)![1]) + down}\n`
 
-/** Why a panel stopped. */
+/** Why a canvas stopped. */
 export function fault(show: () => unknown) {
   try { show() } catch (error) { return String(error instanceof Error ? error.cause : error) }
   throw new Error("Nothing went wrong")

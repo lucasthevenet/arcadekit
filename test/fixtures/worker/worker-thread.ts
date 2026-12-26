@@ -8,13 +8,13 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { CurrentLogic, room, signature } from "./worker.ts"
+import { room, ShoalGame, signature } from "./worker.ts"
 
 declare const self: Transport.PortLike
 
 Effect.runFork(Effect.scoped(Effect.gen(function*() {
   const link = yield* Transport.port(self)
-  const host = yield* SessionHost.host(Session.online(CurrentLogic, { room, seats: 1 }), {
+  const host = yield* SessionHost.host(Session.online(ShoalGame, { room, seats: 1 }), {
     match: room, signature, dt: 1 / 30, authority: "current"
   })
   const seat = yield* host.admit({ player: "0" })

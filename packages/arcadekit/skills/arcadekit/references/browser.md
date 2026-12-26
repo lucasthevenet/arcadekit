@@ -1,87 +1,102 @@
 # Browser input, drawing and cleanup
 
-## Give each scene a view
+## Give each node a view
 
-`Canvas.scene(logic).make({ view })` draws a scene. The view receives `h` and the scene's `model`. It returns nodes and placed children in paint order. Return `null` or `false` for gaps. Keep views pure. A frame can be skipped or drawn twice, and a view also runs once per tick without drawing, to say which children it places. Put what must happen only when it is drawn, such as moving a film on, in a callback that draws: the one of `h.paint`, `h.frame` in vgpu, or `beforeRender` of another GPU renderer. `h.frame` also runs compute and offscreen passes, with buffers, targets and pipelines from `Vgpu.resource`.
+`Canvas.node(Boat, (h, boat) => shapes)` says how one class of nodes looks. The view gets the drawing helper `h` and what the node offers. It returns one shape, an array in paint order, or `null` for nothing. Write a view that reads Effects as `Effect.fnUntraced(function*(h, boat) { ... })`. It can ask for a node above with `yield* Match`, as a handler does. `Pixi`, `Three` and `Vgpu` from their own packages work the same way.
+
+| Form | What it makes |
+| --- | --- |
+| `Canvas.node(Boat, view)` | Drawn on the surface of another view. The renderer puts it where the node is. |
+| `Canvas.node(Run, { size: [320, 180] }, view)` | A view with a surface of its own. `size: "fill"` follows the element, and `h.size` is its size now in CSS pixels. |
+| `Browser.node(Voyage, view)` | HTML. `h.div`, `h.button` and the other elements come from Effect UI. |
+
+One view with a surface draws the nodes below it. HTML shows the page around it.
+
+```ts
+// src/web/views.ts
+import { Effect } from "effect"
+import { Browser, Canvas } from "arcadekit/browser"
+import { CampaignPage } from "../game/page.ts"
+import { PauseMenu } from "../game/pause-menu.ts"
+import { Results } from "../game/results.ts"
+import { Voyage } from "../game/voyage.ts"
+import { Harbor } from "../harbor/harbor.ts"
+import { ferries, Traffic } from "../harbor/traffic.ts"
+import { Beacon } from "../run/beacon.ts"
+import { Boat } from "../run/boat.ts"
+import { Menu } from "../run/controls.ts"
+import { Run } from "../run/run.ts"
+
+const BoatView = Canvas.node(Boat, h =>
+  h.circle("boat", { x: h.lerp(boat => boat.x), y: 110, radius: 6, fill: "#7cedcf" }))
+
+const BeaconView = Canvas.node(Beacon, Effect.fnUntraced(function*(h, { x, lit }) {
+  return h.circle("beacon", { x, y: 80, radius: 4, fill: (yield* lit) ? "#ffd166" : "#527692" })
+}))
+
+const RunView = Canvas.node(Run, { size: [320, 180] }, Effect.fnUntraced(function*(h, run) {
+  const next = yield* run.target, x = yield* run.boat
+  const hint = !next ? "" : next.inReach ? "Light the beacon" : next.x > x ? "Steer right" : "Steer left"
+  return [
+    ...h.nodes(BeaconView, BoatView),
+    h.text("hint", { x: 16, y: 26, font: "16px sans-serif", fill: "#fff", value: hint })
+  ]
+}))
+
+const PauseView = Browser.node(PauseMenu, h =>
+  h.div.attrs({ role: "dialog", "aria-label": "Paused" }).children(h.button.on("click", Menu.Confirm).children("Sail on")))
+
+const VoyageView = Browser.node(Voyage, (h, { run }) => h.section(
+  h.session(run, RunView, { label: "Steer with the arrow keys and light beacons with Space" }),
+  ...h.nodes(PauseView)
+))
+
+const TrafficView = Canvas.node(Traffic, { size: [320, 60] }, Effect.fnUntraced(function*(h, { bay }) {
+  return (yield* bay).rows(ferries).map(({ position }, i) =>
+    h.rect(`ferry-${i}`, { x: position.x, y: 4 + i * 4, width: 8, height: 2, fill: "#c1d6e8" }))
+}))
+
+const HarborView = Browser.node(Harbor, Effect.fnUntraced(function*(h, { course, traffic }) {
+  return h.section(
+    h.session(traffic, TrafficView),
+    h.button.on("click", Menu.Switch).children(`Course: ${yield* course}`),
+    h.button.on("click", Menu.Confirm).children("Set sail")
+  )
+}))
+
+const ResultsView = Browser.node(Results, (h, { millis, cleared }) => h.section(
+  h.h2(cleared ? `Cleared in ${(millis / 1000).toFixed(2)} s` : "The fog closed in"),
+  h.button.on("click", Menu.Confirm).children("Back to the harbor")
+))
+
+export const CampaignScreen = Browser.node(CampaignPage, h =>
+  h.main(...h.nodes(HarborView, VoyageView, ResultsView)))
+```
 
 | Helper | Use |
 | --- | --- |
-| `h.children.run(RunView)` | Draw a child the logic selected. It draws nothing while there is none, so the view needs no condition. |
-| `h.children.boats.each(BoatView)` | Draw every child of a list, in tree order. `h.children.boats(BoatView, { key })` draws one of them. |
-| `h.place(Hud, { key, props })` | Add a local scene that only this view needs, such as a HUD. It lives while the view keeps placing it. |
-| `h.get(Other)`, `h.all(Other)` | Read what a scene in `uses` shares. In an online match a local scene reads what is confirmed, and a view inside the match reads what is predicted, like its `model`. |
-| `h.predicted.get(Other)`, `h.confirmed.get(Other)`, `h.confirmed.model` | Read the other state: `predicted` in the view of a local scene, `confirmed` in a view inside the match. See [Multiplayer](./multiplayer.md). |
-| `h.props`, `h.key`, `h.tick`, `h.world` | This scene's own data |
-| `h.lerp(m => m.x)` | A value between the last two ticks, for smooth motion. Renderer views only |
-| `h.lerp(Other, o => o.x)`, `h.lerp(Boat, key, b => b.x)` | The same for a scene in `uses`, over what it shares. `h.predicted.lerp(Other, …)` and `h.confirmed.lerp(…)` blend the other state. It is `undefined` where `get` is. |
-| `h.between(m => m.facing, Quat.slerp)` | `h.lerp` for what is not one number. The last function gets the previous value, the value now and the share between them, and returns what to draw. `Scalar.lerpAngle`, `Vec2.lerp`, `Vec3.lerp` and `Quat.slerp` fit. For a list, match its things by id there. It takes a scene and a key in front like `h.lerp`. `h.predicted.between` and `h.confirmed.between` blend the other state. |
-| `h.cost` | Milliseconds of processor time the previous draw of this surface took, for `Quality.adaptive`. It is 0 when the view runs without drawing, and the controller skips a 0. |
-| `h.gpuCost` | Milliseconds the graphics card needed for a recent draw of this surface, in `Pixi`, `Three`, `Gpu` and `Vgpu`. It is `undefined` where it cannot be measured, so feed `quality.sample(Math.max(h.cost, h.gpuCost ?? 0))`. |
-| `h.seats` | The players of this machine. Place one HUD for each. |
-| `h.viewport(Board)` | Draw this scene with a renderer inside an HTML view |
+| `...h.nodes(BoatView, BeaconView)` | Draw every node below this one that has a view in the list, in tree order. Call it again for another layer. In HTML it shows the nearest ones on each way down. |
+| `h.session(match, RunView, { label })` | Show a game with the view of its root. Nothing, while there is no match. A renderer view gives a list and takes no label: `...h.session(match, RunView)`. |
+| `h.layer("hud", h.camera("flat"), …)` | In Three.js, a HUD or a held weapon with its own camera, lights and depth. Only at the top level of a view with a `size`. |
+| `h.viewport(Board, { label })` | In HTML, draw this same node with a renderer view |
+| `h.lerp(boat => boat.x)` | A number of this node between the last two ticks, for smooth motion. Renderer views only. |
+| `h.between(car => car.facing, Quat.slerp)` | The same for what is not one number. The last function gets the previous value, the value now and the share between them. `Scalar.lerpAngle`, `Vec2.lerp`, `Vec3.lerp` and `Quat.slerp` fit. |
+| `h.pose`, `h.poseOf(ref)` | Where this node or another one is, between the last two ticks. Use `h.poseOf` for a camera that follows a car. |
+| `h.confirmed(run => run.lit)` | The same question about the last tick every machine agrees on. See [Multiplayer](./multiplayer.md). |
+| `h.tick`, `h.alpha`, `h.seats` | The tick that is shown, where the display is between two ticks, and the players of this machine |
+| `h.cost`, `h.gpuCost` | Milliseconds of processor and graphics time of an earlier draw. Feed `quality.sample(Math.max(h.cost, h.gpuCost ?? 0))` to `Quality.adaptive`. `h.gpuCost` is `undefined` where it cannot be measured. |
 
-The root view sets the logical `size`: a fixed one such as `[320, 180]`, or `"fill"` to follow the element, where `h.size` is its size now in CSS pixels and the buffer has the display's own pixels. The commit reads `[0, 0]` there before the canvas is on the page, and `Story.run` always does. Children draw in the same coordinates. Use `Browser.scene(logic)` for an HTML view, where `h.div` and the other elements come from Effect UI. A click does what the player could do with a key, so `.on("click", Boat.Lamp)` presses the lamp and `.on("click", Shop.Buy({ item }))` makes a choice. A function such as `({ value }) => Settings.Name({ name: value })` reads the element first. `Pixi`, `Three` and `Vgpu` from their own packages work the same way as `Canvas`. Handle `Renderer.Unavailable` when a GPU renderer may not start.
+A click does what the player could do with a key, so `.on("click", Helm.Lamp)` presses the lamp and `.on("click", Shop.Buy({ item }))` makes a choice. On the page it can also run an Effect the node offers, such as `.on("click", door.toggle)`. A function such as `({ value }) => Settings.Name({ name: value })` reads the element first.
 
-The lamp prompt uses [the decision's selector](./modeling.md) with the committed position. The next press is decided on `h.tick + 1`, so the prompt goes away one tick before the fog closes the course.
+A view cannot change the game, and an attempt fails the frame. A frame can be skipped or drawn twice. Handle `Renderer.Unavailable` when a GPU renderer may not start.
 
-```ts
-// src/web/CampaignScreen.ts
-import { Canvas } from "arcadekit/browser"
-import { CampaignLogic } from "../game/Campaign.ts"
-import { beacons, fogTick, lampTarget } from "../run/Course.ts"
-import { RunLogic } from "../run/Run.ts"
-import { HarborView, PauseView, ResultsView } from "./panels.ts"
+The hint on the screen asks the run for the same `target` that the lamp uses, so the two never disagree.
 
-const RunView = Canvas.scene(RunLogic).make({
-  view: (h, model) => {
-    const { course } = h.props
-    const target = h.tick + 1 < fogTick ? lampTarget(course, model) : undefined
-    return [
-      ...beacons[course].map((x, i) =>
-        h.circle(`beacon-${i}`, { x, y: 80, radius: 4, fill: i < model.lit ? "#ffd166" : "#527692" })),
-      h.circle("boat", { x: h.lerp(m => m.x), y: 110, radius: 6, fill: "#7cedcf" }),
-      h.text("hint", { x: 16, y: 26, font: "16px sans-serif", fill: "#fff",
-        value: !target ? "" : target.inReach ? "Light the beacon"
-          : target.x > model.x ? "Steer right" : "Steer left" })
-    ]
-  }
-})
-
-export const CampaignScreen = Canvas.scene(CampaignLogic).make({
-  size: [320, 180],
-  view: h => [
-    h.rect("sea", { x: 0, y: 0, width: h.size[0], height: h.size[1], fill: "#102a43" }),
-    h.children.harbor(HarborView),
-    h.children.run(RunView),
-    h.children.pause(PauseView),
-    h.children.results(ResultsView)
-  ]
-})
-```
-
-A child's view looks like any other. The harbor draws its ferries from their ECS world.
-
-```ts
-// src/web/panels.ts, continued
-import { ferries, TrafficLogic } from "../harbor/Traffic.ts"
-
-const TrafficView = Canvas.scene(TrafficLogic).make({
-  view: h => h.world.rows(ferries).map((row, i) =>
-    h.rect(`ferry-${i}`, { x: row.position.x, y: 120 + i * 4, width: 8, height: 2, fill: "#c1d6e8" }))
-})
-export const HarborView = Canvas.scene(HarborLogic).make({
-  view: (h, model) => [
-    h.children.traffic(TrafficView),
-    h.text("course", { x: 16, y: 40, font: "16px sans-serif", fill: "#fff", value: `Enter to sail the ${model.course}` })
-  ]
-})
-```
-
-Read [Scenes and rendering](https://arcadekit.dev/guides/scene/) and [GPU renderers](https://arcadekit.dev/guides/renderers/).
+Read [GPU renderers](https://arcadekit.dev/guides/renderers/) and [HUDs](https://arcadekit.dev/guides/ui/).
 
 ## Bind devices to player intent
 
-Bindings live on [the action](./building-blocks.md), so the rules and the view never name a key.
+Bindings live on [the action](./nodes.md), so the rules and the view never name a key.
 
 | Source | For |
 | --- | --- |
@@ -93,45 +108,45 @@ Bindings live on [the action](./building-blocks.md), so the rules and the view n
 
 The strongest source wins, so a keyboard and a pad can both be plugged in. Give a second local player their own keys with `{ seats: { 1: [...] } }`. Add `{ repeat: { delay, interval } }` to a button for menu movement. Pass `{ steps }` to an axis to round it, which keeps network frames small.
 
-A wheel says how far it turned, and every other axis source says where it is. Add up a wheel axis in `step`: `zoom: zoom => zoom + $.input.Zoom`. An online session counts every notch once. In a frame built by hand, name the axis in `turned` as well as in `actions`: `{ actions: { [Lens.Zoom.id]: 1 }, turned: { [Lens.Zoom.id]: 0 }, groups: [], messages: [] }`.
+A wheel says how far it turned, and every other axis source says where it is. Add up a wheel axis in `Node.process`. An online session counts every notch once. In a frame built by hand, name the axis in `turned` as well as in `actions`: `{ actions: { [Lens.Zoom.id]: 1 }, turned: { [Lens.Zoom.id]: 0 }, groups: [], messages: [] }`.
 
-When the camera turns, turn the stick before the session gets it. `Input.map(group, change)` returns new values for the axes of a group, and every session takes it as the live option `input`. Rotate with `Vec2.rotate` from `arcadekit/math`. If the rules need to know where the player looks, map the angle onto an axis without sources, `Look: Input.axis([])`, and rotate in `step`. Keep `Math.sin` and `Math.cos` out of a simulation, because browsers round them differently. Read [Turn a stick by the camera](https://arcadekit.dev/guides/input/#turn-a-stick-by-the-camera).
+When the camera turns, turn the stick before the session gets it. `Input.map(group, change)` returns new values for the axes of a group, and `Session.add` takes an Effect of it as `input`. Rotate with `Vec2.rotate` from `arcadekit/math`. If the rules need to know where the player looks, map the angle onto an axis without sources, `Look: Input.axis([])`, and rotate in the node. Keep `Math.sin` and `Math.cos` of such input out of an online game, because browsers round them differently. Read [Turn a stick by the camera](https://arcadekit.dev/guides/input/#turn-a-stick-by-the-camera).
 
-Pass every group to `Browser.run(view, element, { actions })`. Draw controls that show where to touch. Focus the game for keyboard input. Losing focus releases every control. Provide `Input.layerBindings` to let players rebind actions and keep their choices.
+Pass every group to `Browser.run(view, element, { actions })`. Draw controls that show where to touch. Focus the game for keyboard input. Losing focus releases every control. `yield* Input.Bindings` in a node of the page lets players rebind actions, and `Input.layerBindings` keeps their choices.
 
 Read [Input and local players](https://arcadekit.dev/guides/input/).
 
 ## Draw a readable frame
 
-- Give every node a stable ID unique among its siblings. For a changing list, use entity identity so that reordering keeps the intended object.
-- Use `model` for decisions and `h.lerp` for display. Snap across teleports. Do not keep a previous model in a view: a view also runs without drawing, and `h.lerp` already starts from what the last tick showed, also after a rollback. A redraw must leave hits and score untouched.
+- Give every shape a key unique within its view. For a changing list, use the identity of the entity so that reordering keeps the intended object.
+- Decide with the state and move with `h.lerp`. Snap across teleports. Do not keep a previous value in a view: `h.lerp` already starts from what the last tick showed, also after a rollback.
 - For picking, map the pointer through `Viewport.pointer` and the displayed `Camera2D` or `Camera3D` from `arcadekit/camera`. Use `arcadekit/quality` for resolution scaling and culling.
-- Step gameplay markers from `arcadekit/animation` once per tick and sample poses for display. Use `arcadekit/timeline` for sequences and `arcadekit/particles` for bounded effects with their own randomness.
-- To animate a glTF model in Three, pass `clips` to `h.model`, each with a `time` that comes from the model, or from `h.tick` and `h.alpha`. Do not run an `AnimationMixer` of your own. Read [Animate a model](https://arcadekit.dev/guides/renderers/#animate-a-model).
+- Step gameplay markers from `arcadekit/animation` once per tick in a node and sample poses for display. Use `arcadekit/timeline` for sequences and `arcadekit/particles` for bounded effects with their own randomness.
+- To animate a glTF model in Three, pass `clips` to `h.model`, each with a `time` that comes from the node, or from `h.tick` and `h.alpha`. Do not run an `AnimationMixer` of your own. Read [Animate a model](https://arcadekit.dev/guides/renderers/#animate-a-model).
 - Show the goal, the available controls and the outcome of the last interaction. `arcadekit/accessibility` supports focus, preferences, localized messages and captions. Provide feedback beyond color and sound.
 
-Read [Sprites](https://arcadekit.dev/guides/sprites/), [Cameras](https://arcadekit.dev/guides/camera/), [HUDs](https://arcadekit.dev/guides/ui/) and [Accessibility](https://arcadekit.dev/guides/accessibility/).
+Read [Sprites](https://arcadekit.dev/guides/sprites/), [Cameras](https://arcadekit.dev/guides/camera/) and [Accessibility](https://arcadekit.dev/guides/accessibility/).
 
 ## Own the mount for its entire lifetime
 
-`Browser.run(view, element, options)` owns the game until it is interrupted or fails. It needs a scope, so wrap it in `Effect.scoped`. Give it an empty element once that element exists. Keep the fiber, observe its errors and interrupt it with `Fiber.interrupt` on disposal or hot reload. The [entry](./layout.md) does this.
+`Browser.run(view, element, options)` owns the page until it is interrupted or fails. It needs a scope, so wrap it in `Effect.scoped`. Give it an empty element once that element exists. Keep the fiber, observe its errors and interrupt it with `Fiber.interrupt` on disposal or hot reload. The [entry](./layout.md) does this.
 
-For a page that is one simulation and nothing else, `Browser.game(RunView, { props })` makes the root view. Write a `Scene.local` root once there is a menu or a pause.
+For a page that is one game and nothing else, `Browser.game(RunGame, RunView, { props })` makes the root view. Write a node for the page once there is a menu or a pause.
 
-`Browser.attach(view, element, options)` mounts the same tree without a clock. Its handle has `tick` and `draw`, for a test or a host that keeps its own time. Nothing moves until you call them. Closing the scope unmounts the game.
+`Browser.attach(view, element, options)` mounts the same page without a clock. Its handle has `tick` and `draw`, for a test or a host that keeps its own time. Nothing moves until you call them. Closing the scope unmounts the page.
 
 Read [Run a game](https://arcadekit.dev/guides/game/).
 
 ## Load art and play sounds
 
-Declare reusable `Asset` references from `arcadekit/assets` once. Apply `.withAssets(assets)` before `.make` on the view that uses them and read `h.assets` there. Define each view once at the top of a module so its leases survive redraws. Provide `Asset.layer()` at the entry.
+Declare reusable `Asset` references from `arcadekit/assets` once. Pass them to the view that uses them, as `Canvas.node(Boat, { assets: { hull } }, view)`, and read `h.assets.hull` there. Nothing is drawn before they are loaded. Define each view once at the top of a module so its leases survive redraws. Provide `Asset.layer()` at the entry.
 
-Start a sound from the local scene that hears what happened, with `$.run(Audio.cue(clip))` from `arcadekit/audio`. Provide `WebAudio.layer()` from `arcadekit/browser` next to the asset layer and run `const ready = yield* WebAudio.unlockOn(document)` in the same scope for the first user gesture. `ready` is an effect that waits until the device is unlocked. To start music then, fork `Effect.andThen(ready, music.transition(url))` in that scope. In headless tests, provide `Audio.silent()`. A sound started in a view would play again on every redraw.
+Start a sound from the node of the page that hears what happened, with `Node.fork(Audio.cue(clip))` from `arcadekit/audio`. Provide `WebAudio.layer()` from `arcadekit/browser` next to the asset layer and run `const ready = yield* WebAudio.unlockOn(document)` in the same scope for the first user gesture. `ready` is an effect that waits until the device is unlocked. To start music then, fork `Effect.andThen(ready, music.transition(url))` in that scope. In headless tests, provide `Audio.silent()`. A sound started in a view would play again on every redraw.
 
 Start the layers of adaptive music with `Audio.playTogether([{ clip, bus: "music", loop: true }, ...])`, which starts all of them on the same sample or fails without starting any. Separate `Audio.play` calls can be a few milliseconds apart.
 
 Move a sounding voice with `voice.fade(gain, ms)`, `voice.rate(value, ms)` for speed and pitch and `voice.lowpass(hertz, ms)` for a filter of its own, for example for an engine or wind. Each call glides from the current value, so it can follow a value on every frame. A speed must be above 0 and a cutoff at least 10. A stream changes its speed at once and keeps its pitch. Start a muffled sound with the option `lowpass`.
 
-Read [Load assets](https://arcadekit.dev/guides/assets/) and [Play sounds](https://arcadekit.dev/guides/audio/).
-
 Describe effects in the settings of a bus, as in `WebAudio.layer({ buses: { effects: { sends: { hall: 0.3 } }, hall: { reverb: { impulse } } } })`. Run `Audio.bus("hall").prepare` once, because the reverb is silent until then. `Audio.bus("music").lowpass(500, 250)` muffles music behind a menu and `lowpass(20_000, 250)` opens it again.
+
+Read [Load assets](https://arcadekit.dev/guides/assets/) and [Play sounds](https://arcadekit.dev/guides/audio/).

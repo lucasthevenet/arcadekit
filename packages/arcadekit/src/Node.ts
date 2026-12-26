@@ -1,0 +1,914 @@
+/**
+ * Build a game as a tree of nodes. A node is an Effect service that is part of a tree, and a scene is a node that adds
+ * other nodes.
+ *
+ * A class says what the node offers and how it is made. `make` runs once, when the node joins the tree. It declares the
+ * node's state, adds its children and connects what it does on each tick and on each signal. What `make` returns is
+ * what other nodes can use.
+ *
+ * Inside a handler, `yield*` finds any node above: `yield* Match` in a car is the match the car is in. A game in which a
+ * node asks for something that is not above it does not compile, and neither does one that lacks a Layer.
+ *
+ * State declared with `Node.state` is saved, rolled back and replayed. Nothing has to be written for it. For the same
+ * reason handlers cannot wait. `Random` and `Clock` of Effect are those of the match in here, so they are the same on
+ * every machine.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Session } from "arcadekit"
+ *
+ * class Health extends Node.Service<Health>()("Health", {
+ *   make: Effect.fnUntraced(function*({ max }: { readonly max: number }) {
+ *     const points = yield* Node.state(max)
+ *     const died = yield* Node.signal()
+ *     const damage = Effect.fnUntraced(function*(amount: number) {
+ *       const before = yield* points.get, after = Math.max(0, before - amount)
+ *       yield* points.set(after)
+ *       if (before > 0 && after === 0) yield* died.emit()
+ *     })
+ *     return { points: points.get, died, damage }
+ *   })
+ * }) {}
+ *
+ * class Barrel extends Node.Service<Barrel>()("Barrel", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const health = yield* Health.add("Health", { max: 3 })
+ *     yield* Node.every("1 second", health.damage(1))
+ *     return { health: health.points }
+ *   })
+ * }) {}
+ *
+ * const Game = Node.simulation(Barrel)
+ *
+ * export const program = Effect.gen(function*() {
+ *   const session = yield* Session.run(Session.local(Game))
+ *   yield* session.tick()
+ *   return session.read(barrel => barrel.health)
+ * })
+ * ```
+ */
+import * as Context from "effect/Context"
+import * as Duration from "effect/Duration"
+import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
+import * as Option from "effect/Option"
+import type * as Schema from "effect/Schema"
+import type * as Scope from "effect/Scope"
+import type { Action, Button, Choice, DataOf, Group as Actions, Pressable, Values } from "./input/actions.js"
+import { jsonOf } from "./internal/json.js"
+import { type Game, gameOf, type InScope } from "./internal/kernel/game.js"
+import { cellOf, type Heard, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
+import {
+  adopt, pageOf, Channel, Countdown, Current, givenTo, type Kind, type Live, Making, reach, rest, type Tree,
+  Wiring, within
+} from "./internal/node/tree.js"
+import { acquire, type Store } from "./assets/Asset.js"
+import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
+import { followedBy, type Shown } from "./internal/page/follow.js"
+import type { Match } from "./internal/page/match.js"
+import type * as Message from "./Message.js"
+import type { Id as PlayerId } from "./Player.js"
+
+export { NodeFailed } from "./internal/errors.js"
+export type { Heard, Ref, Signal, State } from "./internal/node/cell.js"
+export type { View } from "./internal/node/tree.js"
+export {
+  /** The node whose code runs. Everything that acts on "this node" asks for it. */
+  type Current,
+  /** Only `make` has it. State, children and handlers are declared there and nowhere else. */
+  type Making,
+  /** `make` has it, and so does what a group does for each member. Handlers can be connected there. */
+  type Wiring
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What a node needs
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Something a handler asks for. A handler runs when the whole tree is there, so it may ask for a node above it. `make`
+ * may not, because a node is made before the one that adds it is ready.
+ */
+export interface Later<in out R> {
+  readonly "~arcadekit/Node/Later": (_: R) => R
+}
+/** What connecting a handler that needs `R` asks of `make`. */
+export type Deferred<R> = R extends Current ? never : R extends Later<any> ? R : Later<R>
+type Inside = Current | Making | Wiring
+/** What a node of this class, with all below it, still asks for. */
+export type Open<Self, R> = Exclude<R, Inside | Later<Self>>
+/** What is left at the root. A service is what the program has to provide, and anything else is a mistake by name. */
+export type Settled<R> = R extends Later<infer A> ? Named<A> : Named<R>
+/** What the root of a page still asks for. The page listens to every action, and holds the bindings of its seats. */
+export type Paged<T> = T extends Class<infer Self, any, any, infer R, any, any>
+  ? Settled<Exclude<Open<Self, R>, OnPage | Later<OnPage> | Listens<any> | Later<Listens<any>>>> : never
+type Named<R> =
+  R extends OnPage ? InScope<"Browser.run">
+  : R extends { readonly "~arcadekit/Node": infer Id extends string } ? InScope<Id>
+  : R extends Listens<infer Id> | Announces<infer Id> | Accepts<infer Id> ? InScope<Id>
+  : R extends Making | Wiring ? InScope<"Node.Making"> : R
+
+/** Asks the game to list an action in `input`. */
+export interface Listens<in out Id extends string> {
+  readonly "~arcadekit/Node/Listens": (_: Id) => Id
+}
+/**
+ * Asks for a page. What belongs to one machine, such as something that waits, a session or a click, cannot be part of a
+ * game, which has to run the same way on every machine.
+ */
+export interface OnPage {
+  readonly "~arcadekit/Node/OnPage": "Only a page can do this"
+}
+/** Asks the game to list a message in `emits`. */
+export interface Announces<in out Tag extends string> {
+  readonly "~arcadekit/Node/Announces": (_: Tag) => Tag
+}
+/** Asks the game to list a message in `accepts`. */
+export interface Accepts<in out Tag extends string> {
+  readonly "~arcadekit/Node/Accepts": (_: Tag) => Tag
+}
+// A handler may choose between several of them, and then it asks for each one.
+type EachListens<Id extends string> = Id extends string ? Listens<Id> : never
+type EachAnnounces<Tag extends string> = Tag extends string ? Announces<Tag> : never
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Node classes
+// ---------------------------------------------------------------------------------------------------------------------
+
+type Given<Props> = {} extends Props ? [props?: Props] : [props: Props]
+
+/**
+ * A class of nodes: the service it is, and how to make one. `Made` is all that `make` returns, which the node that adds
+ * this one can use. The nodes below it see `Shape`, what its contract says.
+ */
+export interface Class<
+  in out Self, in out Shape, in out Props, out R, out Id extends string = string, out Made extends Shape = Shape
+>
+  extends Context.Service<Self, Shape>
+{
+  new (_: never): { readonly "~arcadekit/Node": Id }
+  readonly key: Id
+  readonly make: (props: Props) => Effect.Effect<Made, never, R>
+  /** The schema of the props, when it has one. */
+  readonly props?: Schema.ConstraintCodec<Props, unknown>
+  /** Add such a node, with everything below it, as a child of this one. */
+  readonly add: (name: string, ...props: Given<Props>) => Effect.Effect<Made, never, Current | Making | Open<Self, R>>
+}
+
+/** What a node offers and nothing else. `implement` gives it a way to be made. */
+export interface Contract<in out Self, in out Shape, out Id extends string = string> extends Context.Service<Self, Shape> {
+  new (_: never): { readonly "~arcadekit/Node": Id }
+  readonly key: Id
+}
+
+export interface Options<Shape, Props, R> {
+  /** Runs once, when a node joins the tree. */
+  readonly make: (props: Props) => Effect.Effect<Shape, never, R>
+  /**
+   * The schema of the props. A node that joins a group is saved with its props, so it needs one when they hold something
+   * JSON does not, such as an `Option` or a class.
+   */
+  readonly props?: Schema.ConstraintCodec<Props, unknown>
+}
+
+/**
+ * Say what a node offers without saying how it is made. Two nodes that know each other need one of these: a match adds
+ * cars, and a car in it asks for the match.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ *
+ * class Match extends Node.Contract<Match, { readonly score: (points: number) => Effect.Effect<void> }>()("Match") {}
+ *
+ * class Coin extends Node.Service<Coin>()("Coin", {
+ *   make: () => Node.after("2 seconds", Effect.flatMap(Match, match => match.score(1)))
+ * }) {}
+ *
+ * export const MatchScene = Node.implement(Match, {
+ *   make: Effect.fnUntraced(function*() {
+ *     const points = yield* Node.state(0)
+ *     yield* Coin.add("Coin")
+ *     return { score: more => points.update(n => n + more) }
+ *   })
+ * })
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export const Contract = <Self, Shape>() => <const Id extends string>(id: Id): Contract<Self, Shape, Id> => {
+  if (!id.trim()) throw new TypeError("A node needs a name")
+  return Context.Service<Self, Shape>()(id) as unknown as Contract<Self, Shape, Id>
+}
+
+/**
+ * Give a contract a way to be made. `make` may return more than the contract says, for the node that adds this one and
+ * for the view of the game.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export function implement<Self, Shape, Id extends string, Made extends Shape, R, Props = {}>(
+  contract: Contract<Self, Shape, Id>, options: Options<Made, Props, R>
+): Class<Self, Shape, Props, R, Id, Made> {
+  const type = Object.assign(Context.Service<Self, Shape>()(contract.key) as object, {
+    make: options.make, ...(options.props && { props: options.props }),
+    add: (name: string, props?: Props) => Effect.flatMap(Making, parent => child(type, name, props ?? {}, parent))
+  }) as unknown as Class<Self, Shape, Props, R, Id, Made>
+  return type
+}
+
+/**
+ * Define a node: what it offers, which is what `make` returns, and how it is made.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export const Service = <Self>() => <const Id extends string, Shape, R, Props = {}>(
+  id: Id, options: Options<Shape, Props, R>
+): Class<Self, Shape, Props, R, Id> => implement(Contract<Self, Shape>()(id), options)
+
+const kindOf = (type: unknown) => type as Kind
+
+const child = <Shape>(type: unknown, name: string, props: unknown, parent: Live) =>
+  adopt<Shape>(kindOf(type), name, props, parent)
+
+// ---------------------------------------------------------------------------------------------------------------------
+// State and signals
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Give this node a value of its own. It is part of every checkpoint, and a rollback puts it back. A plain variable
+ * is not, so whatever a node remembers belongs in here.
+ *
+ * Values are plain, frozen data. One that JSON does not hold needs a `schema`.
+ *
+ * @category State
+ * @since 1.0.0-alpha.3
+ */
+export const state = <A>(
+  initial: A, options: { readonly schema?: Schema.ConstraintCodec<NoInfer<A>, unknown> } = {}
+): Effect.Effect<State<A>, never, Making> =>
+  Effect.map(Making, node => cellOf(node, initial, options.schema && jsonOf(options.schema)))
+
+/**
+ * Declare something other nodes can hear. The node that declares it does not know who listens.
+ *
+ * @category Signals
+ * @since 1.0.0-alpha.3
+ */
+export const signal = <A = void>(): Effect.Effect<Signal<A>, never, Making> =>
+  Effect.map(Making, node => signalOf<A>(new Channel({ node, at: node.signals++ })))
+
+/**
+ * Do something each time a signal is emitted, for as long as this node lives. The signal is that of a child, or an
+ * Effect that finds one in a node above, such as `Effect.map(Match, match => match.ended)`.
+ *
+ * @category Signals
+ * @since 1.0.0-alpha.3
+ */
+export const connect = <A, R, R2 = never>(
+  signal: Heard<A> | Effect.Effect<Heard<A>, never, R2>, handler: (value: A) => Effect.Effect<unknown, never, R>
+): Effect.Effect<void, never, Current | Wiring | Deferred<R> | Deferred<R2>> => Effect.gen(function*() {
+  const node = yield* Current, { owner } = yield* Wiring
+  const seq = node.tree.seq++
+  const join = (to: Heard<A>) => {
+    if (!owner.freed) owner.undo.push(to["~arcadekit/Node/Signal"].add({ node, owner, seq, hear: handler as never }))
+  }
+  if (!Effect.isEffect(signal)) return join(signal)
+  yield* node.tree.later(() =>
+    node.tree.connecting(null, within(node, () => Effect.map(signal as Effect.Effect<Heard<A>>, join))))
+}) as never
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Time
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Do something on every tick. A node runs before its children, and children run in the order they were added.
+ *
+ * @category Time
+ * @since 1.0.0-alpha.3
+ */
+export const process = <R>(effect: Effect.Effect<unknown, never, R>): Effect.Effect<void, never, Making | Deferred<R>> =>
+  Effect.map(Making, node => void node.processes.push(Effect.asVoid(effect))) as never
+
+/**
+ * The number of this tick. The first one is 1. A page counts its own.
+ *
+ * @category Time
+ * @since 1.0.0-alpha.3
+ */
+export const tick: Effect.Effect<number, never, Current> = Effect.map(Current, node => node.tree.tick)
+
+/** Seconds one tick stands for. */
+export const delta: Effect.Effect<number, never, Current> = Effect.map(Current, node => node.tree.dt)
+
+/** A countdown in the time of the match. */
+export interface Timer {
+  /** Start it, or start it over. Without a time it takes the one it was declared with. */
+  readonly start: (duration?: Duration.Input) => Effect.Effect<void>
+  readonly stop: Effect.Effect<void>
+  /** Seconds until it is due, and zero when it is stopped. */
+  readonly left: Effect.Effect<number>
+}
+
+const ticksIn = (tree: Tree, duration: Duration.Input) => {
+  const ticks = Math.max(1, Math.round(Duration.toSeconds(Duration.fromInputUnsafe(duration)) / tree.dt))
+  if (!Number.isSafeInteger(ticks)) throw new RangeError("A timer needs an end")
+  return ticks
+}
+
+const countdown = <R>(effect: Effect.Effect<unknown, never, R>, given: {
+  readonly duration?: Duration.Input
+  readonly every?: boolean
+  readonly started?: boolean
+}): Effect.Effect<Timer, never, Making | Deferred<R>> => Effect.map(Making, node => {
+  const { tree } = node, { duration = 0, every = false, started = false } = given
+  const from = (time: Duration.Input): Countdown => {
+    const left = ticksIn(tree, time)
+    return { left, every: every ? left : 0 }
+  }
+  const cell = cellOf<Countdown>(node, started ? from(duration) : null, jsonOf(Countdown))
+  node.timers.push({ cell: cell.at, run: Effect.asVoid(effect) as Effect.Effect<void> })
+  return {
+    start: (time = duration) => Effect.suspend(() => cell.set(from(time))),
+    stop: cell.set(null),
+    left: Effect.map(cell.get, now => (now?.left ?? 0) * tree.dt)
+  }
+}) as never
+
+/**
+ * Do something once, this long after the node joined. The timer it returns can be stopped, or started again.
+ *
+ * @category Time
+ * @since 1.0.0-alpha.3
+ */
+export const after = <R>(duration: Duration.Input, effect: Effect.Effect<unknown, never, R>) =>
+  countdown(effect, { duration, started: true })
+
+/**
+ * Do something again and again, this long apart. The first time is one such stretch after the node joined.
+ *
+ * @category Time
+ * @since 1.0.0-alpha.3
+ */
+export const every = <R>(duration: Duration.Input, effect: Effect.Effect<unknown, never, R>) =>
+  countdown(effect, { duration, every: true, started: true })
+
+/**
+ * A timer that waits until it is started, such as the time before a weapon can fire again.
+ *
+ * @category Time
+ * @since 1.0.0-alpha.3
+ */
+export const timer = <R = never>(duration: Duration.Input, effect: Effect.Effect<unknown, never, R> = Effect.void) =>
+  countdown(effect, { duration })
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The tree
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** This node, for another one to remember. */
+export const self: Effect.Effect<Ref, never, Current> = Effect.map(Current, refOf)
+
+/**
+ * End this node and everything below it. It hears nothing more, and it leaves the tree when the tick is over.
+ *
+ * @category Tree
+ * @since 1.0.0-alpha.3
+ */
+export const free: Effect.Effect<void, never, Current> = Effect.map(Current, node => node.tree.free(node))
+
+/**
+ * The part of a node that is of this class: the node itself, or a child of it. This is how a shell finds out whether what
+ * it hit has health.
+ *
+ * @category Tree
+ * @since 1.0.0-alpha.3
+ */
+export const part = <Self, Shape>(
+  ref: Ref, type: Context.Service<Self, Shape>
+): Effect.Effect<Option.Option<Shape>, never, Current> => Effect.map(Current, asker => {
+  const node = rest(asker).byId.get(ref.node)
+  const found = node && [node, ...node.children].find(it => it.kind.key === type.key && !it.freed)
+  return found?.shape ? Option.some(found.shape.of as Shape) : Option.none()
+})
+
+/**
+ * Every node of this class in the game, in tree order.
+ *
+ * @category Tree
+ * @since 1.0.0-alpha.3
+ */
+export const all = <Self, Shape>(type: Context.Service<Self, Shape>): Effect.Effect<readonly Shape[], never, Current> =>
+  Effect.map(Current, node =>
+    rest(node).nodes().filter(it => it.kind.key === type.key && !it.freed).map(it => it.shape!.of as Shape))
+
+/** Nodes of one class that come and go. */
+export interface Group<Props, Shape> {
+  readonly spawn: (...props: Given<Props>) => Effect.Effect<Shape>
+  /** The members, in the order they joined. */
+  readonly all: Effect.Effect<readonly Shape[]>
+  /** The first member whose props pass, such as the car of one player. */
+  readonly find: (test: (props: Props) => boolean) => Effect.Effect<Option.Option<Shape>>
+  /** End every member, or only those whose props pass. */
+  readonly free: (test?: (props: Props) => boolean) => Effect.Effect<void>
+}
+
+/**
+ * Add a child that holds nodes which come and go, such as the shells in the air or the cars of the players. `each` runs
+ * for every member that joins, and connects to its signals. It runs again after a rollback, so it cannot read or change
+ * the rest of the game.
+ *
+ * A member is there at once, and its `process` and timers run from the next tick on. What `spawn` returns is good for as
+ * long as the member lives. To come back to it later, keep its {@link self} in a state and find it with {@link part}.
+ *
+ * @category Tree
+ * @since 1.0.0-alpha.3
+ */
+export const group = <Self, Offered, Shape extends Offered, Props, R, R2 = never>(
+  name: string, type: Class<Self, Offered, Props, R, string, Shape>,
+  each?: (member: Shape, props: Props) => Effect.Effect<void, never, R2>
+): Effect.Effect<Group<Props, Shape>, never, Current | Making | Wiring | Open<Self, R> | R2> =>
+  Effect.flatMap(Making, parent => {
+    const make = Effect.map(Making, (holder): Group<Props, Shape> => {
+      const { tree } = holder
+      holder.join = props => Effect.tap(tree.mount(kindOf(type), "#", props, holder), member => {
+        const wired = each?.(member.shape!.of as Shape, member.props as Props)
+        return wired === undefined ? Effect.void : tree.connecting(member, Effect.provideContext(wired, Context.mergeAll(
+          givenTo(holder), Context.make(Current, parent), Context.make(Wiring, { owner: member })
+        )))
+      })
+      const living = () => {
+        reach(holder)
+        return holder.children.filter(it => !it.freed)
+      }
+      const those = (test: (props: Props) => boolean) => living().filter(it => test(it.props as Props))
+      return {
+        spawn: (...[props]) => Effect.map(Effect.suspend(() => holder.join!(props ?? {}) as Effect.Effect<Live>), it => it.shape!.of as Shape),
+        all: Effect.sync(() => living().map(it => it.shape!.of as Shape)),
+        find: test => Effect.sync(() => Option.map(Option.fromUndefinedOr(those(test)[0]), it => it.shape!.of as Shape)),
+        free: (test = () => true) => Effect.sync(() => those(test).forEach(it => tree.free(it)))
+      }
+    })
+    return child<Group<Props, Shape>>({ key: `Group/${type.key}`, make: () => make, of: kindOf(type) }, name, {}, parent)
+  }) as never
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Players and what comes from outside
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** The players in the match, in slot order. */
+export const players: Effect.Effect<readonly PlayerId[], never, Current> =
+  Effect.map(Current, node => rest(node).roster as readonly PlayerId[])
+
+const from = <A>(name: string): Effect.Effect<Signal<A>, never, Current> =>
+  Effect.map(Current, node => signalOf<A>(node.tree.channel(name)))
+
+/** A player is in the match from now on. Everyone who is there at the start joins on the first tick. */
+export const joined: Effect.Effect<Signal<PlayerId>, never, Current> = from("joined")
+/** A player has left the match. */
+export const left: Effect.Effect<Signal<PlayerId>, never, Current> = from("left")
+
+type ListensTo<G> = { readonly [K in keyof G]: G[K] extends Action<infer Id> ? Listens<Id> : never }[keyof G]
+
+/**
+ * What the axes and buttons of a group read for one player on this tick.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Node, type Player } from "arcadekit"
+ *
+ * const Drive = Input.actions("Drive", { Steer: Input.axis([Input.keys("KeyA", "KeyD")]) })
+ *
+ * class Car extends Node.Service<Car>()("Car", {
+ *   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+ *     const heading = yield* Node.state(0)
+ *     yield* Node.process(Effect.gen(function*() {
+ *       const { Steer } = yield* Node.input(Drive, player)
+ *       yield* heading.update(angle => angle + Steer * 0.05)
+ *     }))
+ *   })
+ * }) {}
+ *
+ * class Track extends Node.Service<Track>()("Track", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const cars = yield* Node.group("Cars", Car)
+ *     yield* Node.connect(Node.joined, player => cars.spawn({ player }))
+ *     yield* Node.connect(Node.left, player => cars.free(car => car.player === player))
+ *   })
+ * }) {}
+ *
+ * export const Game = Node.simulation(Track, { input: [Drive] })
+ * ```
+ *
+ * @category Players
+ * @since 1.0.0-alpha.3
+ */
+export const input = <const G extends Actions>(
+  group: G, player: PlayerId
+): Effect.Effect<Values<G>, never, Current | ListensTo<G>> => Effect.map(Current, node => {
+  const { tree } = node, { beat } = rest(node)
+  if (!beat) throw new TypeError("There is input only while the game ticks")
+  return Object.fromEntries(Object.entries(group).flatMap(([name, { id, control }]) => {
+    if (control._tag === "Choice") return []
+    const value = tree.hears(node, player, id) ? beat.level(player, id) : 0
+    return [[name, control._tag === "Axis" ? value : value !== 0]]
+  })) as Values<G>
+}) as never
+
+type Pressed<Id extends string, C extends Button | Choice> = C extends Choice ? DataOf<Action<Id, C>> : void
+
+/**
+ * A player presses this button, or makes this choice. A choice brings its data. Without a player it is anybody, and the
+ * signal says who.
+ *
+ * The players of a page may share a keyboard. When several of them press a button in one beat, a node of a page that
+ * listens to anybody hears it once, as the first of them. So a menu moves by one item. Name a player to hear that one.
+ */
+export const pressed: {
+  <Id extends string, C extends Button | Choice>(
+    action: Action<Id, C>, player: PlayerId
+  ): Effect.Effect<Signal<Pressed<Id, C>>, never, Current | EachListens<Id>>
+  <Id extends string, C extends Button | Choice>(action: Action<Id, C>): Effect.Effect<
+    Signal<{ readonly player: PlayerId; readonly data: Pressed<Id, C> }>, never, Current | EachListens<Id>
+  >
+} = ((action: Action, player = "") => from(`${action.id}/${player}`)) as never
+
+/**
+ * Hold input back from every node that is neither this one nor below it, for as long as this node lives. A menu over a
+ * game takes `"all"`, and a countdown takes the actions that steer. Name a player to hold back only theirs.
+ *
+ * It starts with the next tick. A button that was pressed under it stays with it until the button is let go.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Node } from "arcadekit"
+ *
+ * const Drive = Input.actions("Drive", { Gas: Input.button([Input.key("KeyW")]) })
+ *
+ * export class Countdown extends Node.Service<Countdown>()("Countdown", {
+ *   make: Effect.fnUntraced(function*() {
+ *     yield* Node.capture([Drive])
+ *     yield* Node.after("3 seconds", Node.free)
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Players
+ * @since 1.0.0-alpha.3
+ */
+export const capture = (
+  what: "all" | readonly (Action | Actions)[], player?: PlayerId
+): Effect.Effect<void, never, Making> => Effect.map(Making, node => {
+  const actions = what === "all" ? what : new Set(what.flatMap(one =>
+    "id" in one && "control" in one ? [one as Action] : Object.values(one as Actions)).map(({ id, control }) => {
+      if (control._tag === "Button" && control.global) throw new TypeError(`Nobody can hold back a global action: ${id}`)
+      return id
+    }))
+  node.captures.push({ actions, player })
+})
+
+/** The authority of the session sends this message, such as the answer of a policy. */
+export const told = <T extends string, A extends { readonly _tag: T }>(
+  message: Message.Any & { readonly tag: T; readonly Type: A }
+): Effect.Effect<Signal<A>, never, Current | Accepts<T>> => from(`told/${message.tag}`) as never
+
+/**
+ * Tell everything outside the game that something happened: the page that plays a sound for it, or a policy on the
+ * server. Each announcement leaves once, when the tick is confirmed.
+ *
+ * @category Players
+ * @since 1.0.0-alpha.3
+ */
+export const announce = <T extends string>(
+  message: { readonly _tag: T }
+): Effect.Effect<void, never, Current | EachAnnounces<T>> => Effect.map(Current, node => {
+  const { beat } = rest(node)
+  if (!beat) throw new TypeError("A game announces something only while it ticks")
+  beat.announce(message)
+}) as never
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Pages
+// ---------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Run something that takes time, such as loading a picture or listening to a stream, beside the page. It sees the
+ * services of the program and every node above, and it is interrupted when this node ends.
+ *
+ * Handlers of a page run at once, like those of a game. This is the one way to wait. It exists on pages only, because a
+ * rollback cannot take back what happened outside.
+ *
+ * @example
+ * ```ts
+ * import { Effect, Option } from "effect"
+ * import { Node } from "arcadekit"
+ *
+ * export class News extends Node.Service<News>()("News", {
+ *   make: Effect.fnUntraced(function*({ load }: { readonly load: Effect.Effect<string> }) {
+ *     const text = yield* Node.state(Option.none<string>())
+ *     yield* Node.fork(Effect.flatMap(load, news => text.set(Option.some(news))))
+ *     return { text: text.get }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const fork = <R>(
+  effect: Effect.Effect<unknown, never, R>
+): Effect.Effect<void, never, Current | OnPage | Forked<R>> =>
+  Effect.map(Current, node => pageOf(node).fork(node, effect)) as never
+type Forked<R> = R extends OnPage | Scope.Scope ? never : Deferred<R>
+
+/**
+ * Load an asset, and keep it for as long as this node lives. What it gives is undefined until the asset is there, and a
+ * shape that is bound to it is not drawn before. Nodes that load the same asset share it.
+ *
+ * Asking for one that could not be loaded fails with the reason. To do something else then, load it with
+ * `Asset.acquire` in {@link fork}.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Asset } from "arcadekit/assets"
+ *
+ * export class Credits extends Node.Service<Credits>()("Credits", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const text = yield* Node.load(Asset.text("credits.txt"))
+ *     return { text: Effect.map(text, text => text ?? "Loading…") }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const load = <A>(ref: AssetRef<A>): Effect.Effect<Effect.Effect<A | undefined>, never, Making | OnPage | Deferred<Store>> =>
+  Effect.map(Making, node => {
+    let loaded: Exit.Exit<A, LoadError> | undefined
+    pageOf(node).fork(node, Effect.flatMap(Effect.exit(acquire(ref)), exit => {
+      loaded = exit
+      return Exit.isSuccess(exit) ? Effect.never : Effect.void
+    }))
+    return Effect.suspend(() => loaded ? Effect.orDie(loaded) : Effect.undefined)
+  }) as never
+
+/**
+ * Press a button, or make a choice, as a key does. A view gives it to `on`. The next tick hears it, unless a node holds
+ * it back. Without a player it is the first one of this machine.
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const press = (input: Pressable, player?: PlayerId): Effect.Effect<void, never, Current | OnPage> =>
+  Effect.map(Current, node => pageOf(node).press(input, player)) as never
+
+/** Whether a value has nodes in it, which could be told to change. */
+type HasNodes<A> = A extends Option.Option<infer B> ? HasNodes<B>
+  : A extends readonly (infer B)[] ? HasNodes<B>
+  : A extends object ? { readonly [K in keyof A]: A[K] extends Effect.Effect<any, any, any> | ((...args: any) => any) ? true : never }[keyof A]
+  : never
+type Sight<V> = V extends Heard<infer A> ? Shown<A>
+  : V extends Effect.Effect<infer A, infer E, any> ? [void] extends [A] ? never : [HasNodes<A>] extends [never] ? Effect.Effect<A, E> : never
+  : V extends (...args: any) => any ? never
+  : V extends string | number | boolean | null | undefined | bigint | readonly any[] | Option.Option<any> ? V
+  : V extends object ? Sights<V> : V
+type Sights<Shape> = { readonly [K in keyof Shape as [Sight<Shape[K]>] extends [never] ? never : K]: Sight<Shape[K]> }
+
+/**
+ * What a page sees of a node of a game: `Node.Observed<typeof Tank>`. It has the data the node offers, the Effects that
+ * answer with data, and the signals. What could change the game is not there: functions, and Effects without an answer.
+ */
+export type Observed<T> = T extends Class<any, any, any, any, any, infer Made> ? Sights<Made>
+  : T extends Context.Service<any, infer Shape> ? Sights<Shape> : never
+
+/**
+ * Add a child whose members follow the nodes of a game that are of one class. A member is made when its game node comes,
+ * and ends when that one is gone. It is an ordinary node of the page, so it holds state, plays and waits as any other.
+ * Its props are what the page sees of the game node.
+ *
+ * It looks below the game node that this node follows itself, or, with `in`, in a whole match. What is drawn for the
+ * members is in front of what this node added before, and behind what it adds after.
+ *
+ * A rollback does not make a member again. It stays as long as its game node is the same one.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node2D, Session } from "arcadekit"
+ *
+ * class Buoy extends Node.Service<Buoy>()("Buoy", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const rung = yield* Node.signal()
+ *     yield* Node2D.place({ x: 90, y: 100 })
+ *     yield* Node.every("1 second", rung.emit())
+ *     return { rung }
+ *   })
+ * }) {}
+ *
+ * class BuoyView extends Node.Service<BuoyView>()("BuoyView", {
+ *   make: Effect.fnUntraced(function*(buoy: Node.Observed<typeof Buoy>) {
+ *     const rings = yield* Node.state(0)
+ *     yield* Node.connect(buoy.rung, () => rings.update(n => n + 1))
+ *     return { rings: rings.get }
+ *   })
+ * }) {}
+ *
+ * export class Page extends Node.Service<Page>()("Page", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const match = yield* Session.add("Match", Session.local(Node.simulation(Buoy)))
+ *     yield* Node.follow(Buoy, BuoyView, { in: match })
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const follow = <T extends Context.Service<any, any>, Self, Offered, Shape extends Offered, R>(
+  type: T, view: Class<Self, Offered, Observed<T>, R, string, Shape>, options: { readonly in?: Pick<Match<any>, "~arcadekit/Match"> } = {}
+): Effect.Effect<void, never, Making | OnPage | Exclude<Open<Self, R>, OnPage>> => Effect.flatMap(Making, parent => {
+  const page = pageOf(parent), kind = kindOf(view)
+  const make = () => Effect.flatMap(Making, holder => {
+    holder.join = props => holder.tree.mount(kind, "#", props, holder)
+    return page.follow({ holder, type: type.key, from: options.in?.["~arcadekit/Match"] })
+  })
+  const name = `${type.key}/${view.key}`.replaceAll("/", ".")
+  return child<void>({ key: `Follow/${view.key}`, make, of: kind }, name, {}, parent)
+}) as never
+
+/**
+ * What this node still does when the game node it follows is gone, such as playing an explosion. It ends when that is
+ * done. When a rollback brings the game node back, this is interrupted, and the node goes on as if nothing had happened.
+ *
+ * What follows a part of that game node stays until then too.
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const ending = <R>(effect: Effect.Effect<unknown, never, R>): Effect.Effect<void, never, Making | OnPage | Forked<R>> =>
+  Effect.map(Making, node => {
+    pageOf(node)
+    node.ending = Effect.asVoid(effect) as Effect.Effect<void>
+  }) as never
+
+/** Whether the game node that this one follows is gone, so that this one plays its {@link ending}. */
+export const leaving: Effect.Effect<boolean, never, Current> = Effect.map(Current, node => followedBy(node)?.last() !== undefined)
+
+/**
+ * Do something before each frame of the display, with the seconds since the last one, such as moving sparks. What the
+ * page shows in HTML follows with the next tick.
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const frame = <R>(
+  effect: (seconds: number) => Effect.Effect<unknown, never, R>
+): Effect.Effect<void, never, Making | OnPage | Deferred<R>> => Effect.map(Making, node => {
+  pageOf(node)
+  node.frames.push(seconds => Effect.asVoid(effect(seconds)) as Effect.Effect<void>)
+}) as never
+
+/**
+ * An Effect that a node asks for a value, such as `Node.between(car.speed)`, `Node2D.pose` or what a state gives with
+ * `get`. It is the type of a prop that a node hands to one below it, which then sees the value of the moment.
+ *
+ * `Renderer.Bound` also takes a value that never changes.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Draw2D } from "arcadekit/browser"
+ *
+ * export class Needle extends Node.Service<Needle>()("Needle", {
+ *   make: Effect.fnUntraced(function*({ speed }: { readonly speed: Node.Reading<number> }) {
+ *     yield* Draw2D.Rect.add("Bar", { x: 0, y: 0, height: 4, width: Effect.map(speed, speed => speed * 10), fill: "red" })
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export type Reading<A> = Effect.Effect<A, never, Current>
+
+const numbers = (from: number, to: number, t: number) => from + (to - from) * t
+
+/**
+ * A value of the game as the display shows it, on its way from the last tick to this one, such as the speed of a car.
+ * Without a function that mixes two values it is a number. Where a node is needs none of this: what follows it already
+ * moves with the display.
+ *
+ * It gives the value of this tick outside of a drawing, for a node that was not there at the last tick, and for the state
+ * of a page.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ *
+ * class Car extends Node.Service<Car>()("Car", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const speed = yield* Node.state(0)
+ *     yield* Node.process(speed.update(n => n + 1))
+ *     return { speed: speed.get }
+ *   })
+ * }) {}
+ *
+ * export class Dial extends Node.Service<Dial>()("Dial", {
+ *   make: Effect.fnUntraced(function*(car: Node.Observed<typeof Car>) {
+ *     yield* Effect.void
+ *     return { angle: Effect.map(Node.between(car.speed), speed => speed / 100) }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const between: {
+  <R>(value: Effect.Effect<number, never, R>): Effect.Effect<number, never, R | Current>
+  <A, R>(value: Effect.Effect<A, never, R>, mix: (from: A, to: A, t: number) => A): Effect.Effect<A, never, R | Current>
+} = <A, R>(value: Effect.Effect<A, never, R>, mix: (from: A, to: A, t: number) => A = numbers as never) =>
+  Effect.flatMap(Current, ({ tree }) => Effect.flatMap(value, now => {
+    const { alpha, earlier } = tree
+    if (alpha === 1 || earlier) return Effect.succeed(now)
+    tree.earlier = true
+    return Effect.map(Effect.ensuring(value, Effect.sync(() => { tree.earlier = false })), then => mix(then, now, alpha))
+  }))
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Running a tree
+// ---------------------------------------------------------------------------------------------------------------------
+
+type TypeOf<M> = M extends readonly { readonly Type: infer A }[] ? A : never
+type Tagged<A> = A extends { readonly _tag: infer T extends string } ? T : never
+
+type Provided<Sent, Heard> =
+  | { readonly [T in Tagged<Sent>]: Later<Announces<T>> }[Tagged<Sent>]
+  | { readonly [T in Tagged<Heard>]: Later<Accepts<T>> }[Tagged<Heard>]
+export type Asks<G extends readonly Actions[]> = {
+  readonly [I in keyof G]: { readonly [K in keyof G[I]]: G[I][K] extends Action<infer Id> ? Later<Listens<Id>> : never }[keyof G[I]]
+}[number]
+
+/** What `Message.authority` declares. */
+type FromAuthority = Message.Any & { readonly source: "authority" }
+
+export interface SimulationOptions<
+  Shape, Model, G extends readonly Actions[], E extends readonly Message.Any[], A extends readonly FromAuthority[]
+> {
+  /** Every group of actions a node of this game reads. */
+  readonly input?: G
+  /** Every message a node of this game announces. */
+  readonly emits?: E
+  /** Every message of the authority that a node of this game hears. */
+  readonly accepts?: A
+  /**
+   * What the rest of the program sees of the game: a menu, a score in HTML, or the players of a replicated match. It is
+   * read after each tick and has a schema, because it can leave this machine.
+   */
+  readonly shows?: {
+    readonly model: Schema.ConstraintCodec<Model, unknown>
+    readonly read: (root: Shape) => Effect.Effect<Model>
+  }
+}
+
+/** The types of the game a class of nodes makes. */
+export interface Simulated<Shape, Props, Model, Sent, Heard> {
+  readonly root: Shape
+  readonly props: Props
+  readonly model: Model
+  readonly sent: Sent & { readonly _tag: string }
+  readonly heard: Heard & { readonly _tag: string }
+}
+
+/**
+ * Make a tree of nodes the simulation of a session. Give the result to `Session.local`, `Session.online` or
+ * `Story.simulate`.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export function simulation<
+  Self, Offered, Shape extends Offered, Props, R, Id extends string, Model = undefined,
+  const G extends readonly Actions[] = readonly [], const E extends readonly Message.Any[] = readonly [],
+  const A extends readonly FromAuthority[] = readonly []
+>(
+  type: Class<Self, Offered, Props, R, Id, Shape>, options: SimulationOptions<Shape, Model, G, E, A> = {}
+): Game<
+  Simulated<Shape, Props, Model, TypeOf<E>, TypeOf<A>>,
+  Settled<Exclude<Open<Self, R>, Asks<G> | Provided<TypeOf<E>, TypeOf<A>>>>
+> {
+  return gameOf(kindOf(type), options as never) as never
+}

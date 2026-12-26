@@ -1,6 +1,6 @@
-import type { Model } from "./rollback-scene.ts"
+import type { Reached } from "./rollback-sprint.ts"
 
-export function draw(ctx: CanvasRenderingContext2D, predicted: Model, confirmed: Model) {
+export function draw(ctx: CanvasRenderingContext2D, predicted: Reached, confirmed: Reached) {
   const rect = (color: string, x: number, y: number, w: number, h: number) => {
     ctx.fillStyle = color
     ctx.fillRect(x, y, w, h)
@@ -38,7 +38,7 @@ export function draw(ctx: CanvasRenderingContext2D, predicted: Model, confirmed:
     for (let n = 0; n < 8; n++) {
       rect("#bebed2", 922 + n % 2 * 6, y - 24 + n * 6, 6, 6)
     }
-    const at = (model: Model) => 112 + Math.round((model[lane] % 200) * 4)
+    const at = (reached: Reached) => 112 + Math.round((reached[lane] % 200) * 4)
     const x = at(predicted)
     const shadow = at(confirmed)
     rect("#070c18", x - 21, y + 13, 50, 4)

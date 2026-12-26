@@ -1,5 +1,7 @@
 /** Define fixed, dynamic and kinematic bodies and provide their starting positions and velocities in the plane. */
 export * as Body from "./Body.js"
+/** Make a node a body or an area, and ask what is where. */
+export * as Body2D from "./Body2D.js"
 /** Connect a pair of bodies with a hinge, slider, spring, rope or rigid constraint in the plane. */
 export * as Joint from "./Joint.js"
 /** Filter collisions by assigning membership and interaction masks to each collider. */

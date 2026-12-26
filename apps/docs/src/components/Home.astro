@@ -4,11 +4,11 @@ import Pixel from "./Pixel.astro"
 import { version } from "../../../../packages/arcadekit/package.json"
 import { repository } from "../catalog"
 const paths = [
-  ["scene", "Scenes & game loop", "Define your game state and advance it one tick at a time.", "flag"],
+  ["first-node", "Nodes & game loop", "Build a game from small parts and advance it one tick at a time.", "flag"],
   ["ecs", "Entity component system", "Organize entities, query components and schedule systems.", "blocks"],
   ["physics2d", "Physics & collisions", "Simulate bodies, joints and contacts with Rapier in 2D and 3D.", "gem"],
   ["input", "Player input", "Map keys, pointers, touch and gamepads to the same controls.", "pad"],
-  ["renderers", "Rendering", "Draw your scene with Canvas, PixiJS, Three.js or WebGPU.", "island"],
+  ["renderers", "Rendering", "Draw your game with Canvas, PixiJS, Three.js or WebGPU.", "island"],
   ["multiplayer", "Multiplayer", "Predict local input and roll back when the server corrects a frame.", "heart"]
 ] as const
 ---
@@ -24,7 +24,7 @@ const paths = [
           v{version}
         </a>
         <h1 id="_top">Build games<br/>with <span>Effect.</span></h1>
-        <p>Arcadekit is a TypeScript toolkit for web games. Compose scenes, run deterministic simulations, and share game logic between browser and server.</p>
+        <p>Arcadekit is a TypeScript toolkit for web games. Build a game from a tree of nodes, run deterministic simulations, and share game logic between browser and server.</p>
         <div class="actions">
           <a class="primary" href="/onboarding/">Get started <Pixel name="arrow" /></a>
           <a href="/api/"><Pixel name="code" />API Reference</a>

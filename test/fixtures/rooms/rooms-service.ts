@@ -4,7 +4,7 @@ import { SessionAuth } from "arcadekit/rooms"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import * as Rooms from "./directory.ts"
-import { CourseLogic, countdown, Pad } from "./rooms.ts"
+import { CupGame, Pad } from "./rooms.ts"
 
 const Hello = Schema.fromJsonString(Schema.Struct({
   mode: Schema.Literals(["solo", "quick", "private", "invite", "resume"]),
@@ -42,12 +42,12 @@ function pacer(member: Member, seat: number) {
   return Effect.scoped(Effect.gen(function*() {
     const [boat, server] = yield* Transport.pair()
     yield* Effect.forkScoped(member.serve(server))
-    const client = yield* SessionHost.join(CourseLogic, boat, {
+    const client = yield* SessionHost.join(CupGame, boat, {
       ...wire, match: member.room, player: String(seat)
     })
     while (true) {
       const tick = client.session.progress().predicted + 1
-      const pull = tick >= countdown && tick % 38 === 0
+      const pull = tick % 38 === 0
       yield* Effect.orDie(client.advance({
         actions: { [Pad.Trim.id]: { held: pull, pressed: pull } },
         groups: pull ? [[Pad.Trim.id]] : [], messages: []
@@ -59,7 +59,7 @@ function pacer(member: Member, seat: number) {
 
 export const club = Effect.gen(function*() {
   const guests = yield* SessionAuth.guests()
-  const rooms = yield* Rooms.open(at => Session.online(CourseLogic, at), {
+  const rooms = yield* Rooms.open(at => Session.online(CupGame, at), {
     authenticate: guests.authenticate, teams: ["Coral", "Azure"],
     graceMs: 30_000, inviteMs: 300_000, server: { ...wire, confirmationDelay: 2 }
   })

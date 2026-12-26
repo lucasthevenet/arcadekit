@@ -1,6 +1,6 @@
 # @arcadekit/gpu
 
-WebGPU views for [Arcadekit](https://github.com/lucasthevenet/arcadekit), without another rendering library. Install with the matching version of `arcadekit` and `effect@^4.2.1`. Use a browser with WebGPU on HTTPS or localhost.
+WebGPU nodes for [Arcadekit](https://github.com/lucasthevenet/arcadekit), without another rendering library. Install with the matching version of `arcadekit` and `effect@^4.2.1`. Use a browser with WebGPU on HTTPS or localhost.
 
 A game says what there is, who looks at it and what it looks like. The renderer finds out what has changed, leaves out what nobody sees and takes only the memory that this needs.
 
@@ -26,13 +26,20 @@ const picture = Gpu.picture({
 })
 ```
 
-`yield* Gpu.load(picture)` compiles its shaders. In a view, `h.show("yard", loaded.with(({ screen }) => ({ camera, sun, crates: model.crates })))` hands over what there is now.
+`yield* Gpu.load(picture)` compiles its shaders. The nodes of a page then say what there is:
+
+- `Gpu.show(loaded, { camera: Gpu.fromNodes, sun, crates: Gpu.fromNodes })` puts the picture on the canvas. Each entry is a value, or an Effect that is asked for one before each displayed frame.
+- `Gpu.row(world.crates, { color })` gives a list a row where its node is, for as long as the node is there.
+- `Gpu.look(world.camera, { near, far, projection })` looks from where its node is.
+- `Gpu.surface(Page, { size: "fill" })` is the view for `Browser.run`, and `Gpu.layer` paints it.
+
+What the renderer takes care of:
 
 - A list has no size to declare. Its memory grows when it is full and goes back when it is mostly empty.
 - A row goes up when its thing is another object than before, and a mesh or an image when its arrays are. A picture in which nothing has changed is not painted.
 - An eye knows how far away things are, where they are and how they have moved. A paint can read its last picture as `before`.
 - `Gpu.rows` makes rows in a shader, such as grass, sparks or a cloth, and `Gpu.table` hands over numbers in bulk, such as bones.
 - `Gpu.wgsl` takes numbers, images and functions in `${}`. A name that does not exist is a type error, and a shader that the browser refuses makes `load` fail with the line in your file.
-- `Gpu.configure({ background, pixelRatio, resolution, onError })` makes a builder. All of its panels and pictures share one device.
+- `Gpu.configure({ background, pixelRatio, resolution, onError, sample })` gives a `layer` and a `load` with other settings. All of its canvases and pictures share one device.
 
 [The guide](https://arcadekit.dev/guides/gpu/) builds a whole game, and lists what this first version cannot do yet.

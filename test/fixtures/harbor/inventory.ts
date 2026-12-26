@@ -1,29 +1,23 @@
-import { Schema } from "effect"
-import { Message, Scene } from "arcadekit"
+import { Effect } from "effect"
+import { Node, type Player } from "arcadekit"
 import { Sail, Ui } from "./controls.ts"
 
-export const Item = Schema.Literals(["Turbo", "Anchor"])
+export const items = ["Turbo", "Anchor"] as const
+export type Item = typeof items[number]
 
-export class Used extends Message.make("Used", { item: Item }) {}
-export class Closed extends Message.make("Closed", {}) {}
-
-/** Child of one boat, so it belongs to that boat's player and captures only that player's actions. */
-export const Inventory = Scene.simulation({
-  name: "Inventory",
-  model: Schema.Struct({ index: Schema.Int }),
-  emits: [Used, Closed],
-  input: Ui,
-  captures: [Ui, Sail.Steer]
-})
-
-const items = Item.literals
-
-export const InventoryLogic = Inventory.logic({
-  init: () => ({ index: 0 }),
-  on: {
-    Up: $ => $.evolve({ index: i => (i + items.length - 1) % items.length }),
-    Down: $ => $.evolve({ index: i => (i + 1) % items.length }),
-    Confirm: $ => $.emit(new Used({ item: items[$.model.index] ?? "Anchor" })),
-    Back: $ => $.emit(new Closed())
-  }
-})
+/** A child of one boat. It holds back the actions of that boat's player and of nobody else. */
+export class Inventory extends Node.Service<Inventory>()("Inventory", {
+  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+    yield* Node.capture([Ui, Sail.Steer], player)
+    const index = yield* Node.state(0)
+    const used = yield* Node.signal<Item>()
+    yield* Node.connect(Node.pressed(Ui.Up, player), () => index.update(i => (i + items.length - 1) % items.length))
+    yield* Node.connect(Node.pressed(Ui.Down, player), () => index.update(i => (i + 1) % items.length))
+    yield* Node.connect(Node.pressed(Ui.Confirm, player), Effect.fnUntraced(function*() {
+      yield* used.emit(items[yield* index.get] ?? "Anchor")
+      yield* Node.free
+    }))
+    yield* Node.connect(Node.pressed(Ui.Back, player), () => Node.free)
+    return { index: index.get, used }
+  })
+}) {}

@@ -1,6 +1,6 @@
 # arcadekit
 
-Write deterministic game scenes in TypeScript. Step them directly in tests, run a headless match with Effect services or mount them in a browser.
+Build games in TypeScript as trees of nodes, as in Godot, on top of Effect. A game is deterministic, so the same nodes run in a test, in a browser, on a server and in a replay.
 
 Install `arcadekit` alongside `effect@^4.2.1`. Use the same version for the core and any optional adapters.
 
@@ -12,61 +12,91 @@ The core package includes an [agent skill](./skills/arcadekit/SKILL.md) with foc
 
 If you use the [Skills CLI](https://skills.sh/), run `npx skills sync` from your game project to link skills from installed dependencies. Installing Arcadekit alone leaves your agent settings untouched.
 
-## Define a scene
+## Write a node
 
-A scene has a contract, its logic and any number of views. The contract says what other scenes may know. The logic holds the rules. A simulation reads no clock and starts no effects, so it runs the same way in a test, in a browser, on a server and in a replay.
+A car, a door and a match are nodes. Each one is an Effect service with its own state, children and behavior in one class. A scene is a node that adds other nodes.
 
 ```ts
-import { Effect, Schema } from "effect"
-import { Input, Player, Scene } from "arcadekit"
+import { Effect } from "effect"
+import { Input, Message, Node, Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
 const Pad = Input.actions("Pad", {
   Steer: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX", { deadZone: 0.15 })])
 })
-const Rink = Scene.simulation({
-  name: "Rink", input: Pad, model: Schema.Struct({ x: Schema.Finite })
-})
-const RinkLogic = Rink.logic({
-  init: () => ({ x: 160 }),
-  step: $ => $.evolve({ x: x => x + $.input.Steer * 2 })
-})
+class Finished extends Message.make("Finished") {}
+
+class Skater extends Node.Service<Skater>()("Skater", {
+  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+    const x = yield* Node.state(160)
+    const finished = yield* Node.signal()
+    yield* Node.process(Effect.gen(function*() {
+      const { Steer } = yield* Node.input(Pad, player)
+      const before = yield* x.get, now = Math.min(before + Steer * 2, 300)
+      yield* x.set(now)
+      if (now === 300 && before < 300) yield* finished.emit()
+    }))
+    return { x: x.get, finished }
+  })
+}) {}
+
+class Rink extends Node.Service<Rink>()("Rink", {
+  make: Effect.fnUntraced(function*() {
+    // One skater for each player, and the rink decides what a finish means.
+    const skaters = yield* Node.group("Skaters", Skater, skater =>
+      Node.connect(skater.finished, () => Node.announce(new Finished())))
+    yield* Node.connect(Node.joined, player => skaters.spawn({ player }))
+    yield* Node.connect(Node.left, left => skaters.free(({ player }) => player === left))
+    return { skaters: skaters.all }
+  })
+}) {}
+const RinkGame = Node.simulation(Rink, { input: [Pad], emits: [Finished] })
 
 const player = Player.Id.make("0")
 const glide = Effect.gen(function*() {
-  const story = yield* Story.simulate(RinkLogic, { roster: [player] })
+  const story = yield* Story.simulate(RinkGame, { roster: [player] })
   story.hold(player, Pad.Steer, 1)
   story.tick()
-  return story.model(Rink)?.x
+  return story.read(rink => Effect.flatMap(rink.skaters, ([skater]) => skater!.x))
 })
 console.log(Effect.runSync(glide)) // 162
 ```
 
+- `make` runs once, when a node joins the tree. It declares state, children and handlers. `Node.process` runs every tick, and `Node.connect` when something happens.
+- What `make` returns is what other nodes may use. A node finds one above it with `yield* Rink`. A game that lacks a node somebody asks for does not compile.
+- Signals go up and calls go down, so a node never imports its parent.
+- `Node.state` holds what a node remembers. Saves, replays, rollback and online play need no code for it.
+- `Node.after`, `Node.every` and `Node.timer` count ticks. `Random` and `Clock` from Effect are those of the match.
+
+See [Build bigger games with nodes](https://arcadekit.dev/guides/nodes/).
+
+## Find what you need
+
 The core includes `arcadekit/testing`, `arcadekit/ecs`, `arcadekit/assets`, `arcadekit/audio` and `arcadekit/browser`.
 
-Define bodies, shapes and joints with `arcadekit/physics/2d` or `arcadekit/physics/3d`, and the physics of a world with `Physics2D.define` or `Physics3D.define`. Your program provides the solver as an Effect layer. For Rapier, install [`@arcadekit/rapier`](https://github.com/lucasthevenet/arcadekit/tree/main/packages/rapier) and the solver for your dimension. Provide `Rapier2D.layer` from `@arcadekit/rapier/2d` with `@dimforge/rapier2d-compat@0.21.0`, or `Rapier3D.layer` from `@arcadekit/rapier/3d` with `@dimforge/rapier3d-compat@0.21.0`.
+Make a node a physics body with `Body2D.make` from `arcadekit/physics/2d` or `Body3D.make` from `arcadekit/physics/3d`, or a trigger with `area`. Your program provides the solver as an Effect layer. For Rapier, install [`@arcadekit/rapier`](https://github.com/lucasthevenet/arcadekit/tree/main/packages/rapier) and the solver for your dimension. Provide `Rapier2D.layer` from `@arcadekit/rapier/2d` with `@dimforge/rapier2d-compat@0.21.0`, or `Rapier3D.layer` from `@arcadekit/rapier/3d` with `@dimforge/rapier3d-compat@0.21.0`.
+
+For hundreds of equal things, put an ECS world in one node with `World.add` from `arcadekit/ecs`. A game does not need one otherwise.
 
 Import `Vec2`, `Vec3`, `Quat`, `Mat3`, `Mat4`, `Bounds2`, `Bounds3` and `Scalar` from `arcadekit/math`. Use `Transform2D` and `Transform3D` from `arcadekit/spatial` to resolve parented entities, then build an immutable `Spatial2D` or `Spatial3D` grid or BVH for overlap, radius, nearest and ray queries.
 
-Import `Nav` and `Steering` from `arcadekit/navigation` for weighted grids and convex 2D navigation meshes. Call `Nav.findPath(map, from, to)` for an immediate route, or keep `Nav.start(map, from, to)` in a model with `Nav.searchSchema` and call `Nav.advance(search, budget)` each tick. Once the route is found, `Steering.follow(position, route.path, next, speed * dt)` moves along the waypoints.
+Import `Nav` and `Steering` from `arcadekit/navigation` for weighted grids and convex 2D navigation meshes. Call `Nav.findPath(map, from, to)` for an immediate route, or keep `Nav.start(map, from, to)` in a `Node.state` with `Nav.searchSchema` and call `Nav.advance(search, budget)` each tick. Once the route is found, `Steering.follow(position, route.path, next, speed * dt)` moves along the waypoints.
 
-Use `Statechart.make` and `Behavior.tree` from `arcadekit/ai` for modes that react to messages and for agent decisions. Store each definition's `schema` in your scene model or an ECS value component. Share one definition across agents and step their individual states each tick.
+Use `Statechart.make` and `Behavior.tree` from `arcadekit/ai` for modes that react to messages and for agent decisions. Share one definition across agents, keep the state of each in its node or in an ECS value component, and step it each tick.
 
 Import `Level`, `Partition` and `Region` from `arcadekit/level` to turn Tiled, LDtk or glTF JSON metadata into typed spawn plans. Query nearby sections with `Partition.interest`, load them in an Effect scope and apply `Region.schedule` and `Region.activate` on simulation ticks.
 
-Use `Inventory.define` and `Crafting.define` from `arcadekit/inventory` for stack limits, slot moves, transfers and recipe batches. Share the definitions and store separate inventories in your model, ECS or save profile. Inventory edits return a synchronous Effect `Result`.
+Use `Inventory.define` and `Crafting.define` from `arcadekit/inventory` for stack limits, slot moves, transfers and recipe batches. Share the definitions and store separate inventories in your nodes, ECS or save profile. Inventory edits return a synchronous Effect `Result`.
 
-Use `Ability.define` from `arcadekit/abilities` for typed targets, resource costs, charges and shared cooldowns. Process casts and interruptions, then step each actor once per tick. The scene applies each pulse.
+Use `Ability.define` from `arcadekit/abilities` for typed targets, resource costs, charges and shared cooldowns. Process casts and interruptions, then step each actor once per tick. The node applies each pulse.
 
-Use `Dialogue.define` from `arcadekit/dialogue` for branching conversations with guarded replies. Use `Quest.define` from `arcadekit/quests` for prerequisites, objective counts and one-time claims. Store each definition’s `schema` in your model or save profile.
+Use `Dialogue.define` from `arcadekit/dialogue` for branching conversations with guarded replies. Use `Quest.define` from `arcadekit/quests` for prerequisites, objective counts and one-time claims. Keep their state in a node or a save profile, with the `schema` of the definition.
 
-Use `Progression.define` from `arcadekit/progression` for XP thresholds, level rewards and ranked skills. Store the track's `schema` in your model or save profile.
+Use `Progression.define` from `arcadekit/progression` for XP thresholds, level rewards and ranked skills. Keep a track in a node or a save profile, with the `schema` of the definition.
 
 Use `Turns.define` from `arcadekit/turns` for turn order, rounds, simultaneous choices and tick deadlines.
 
-Use `$.after` and `$.cancel` to schedule messages in simulation ticks. Every scene draws from its own `$.random()` stream.
-
-Both Rapier adapters support constrained bodies through `Joint` and kinematic movement through `frame.moveCharacter`.
+Both dimensions support constrained bodies through `Joint` and kinematic movement with `slide`.
 
 Use `Animation.define` from `arcadekit/animation` for frame timing, transitions, weighted blends and tick markers.
 
@@ -86,7 +116,7 @@ Use [`RenderGraph`](https://arcadekit.dev/guides/lighting/) from `@arcadekit/thr
 
 `Command` and `Subscription` from `arcadekit/commands` run typed requests and keyed streams within an Effect scope.
 
-A plugin is a module that exports a scene. `uses` names the scenes it reads, so a missing one is a type error where the tree is built. `Plugin.assemble` from `arcadekit/plugins` composes ECS declarations and Layers from several packages into one world.
+A plugin is a module that exports a node. What it needs of the game around it is a `Node.Contract`, so a missing one is a type error. `Plugin.assemble` from `arcadekit/plugins` composes ECS declarations and Layers from several packages into one world.
 
 Run a match on a dedicated worker with `Transport.port` and `SessionHost`. The page joins it like any other room and draws from its own prediction.
 
@@ -96,98 +126,87 @@ Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/
 
 ## Put it on a page
 
-Each action lists its keys, gamepad buttons, sticks and pointers. A view draws one scene. The root of a page is a local scene, which belongs to this machine and holds the menus. It opens the simulation as a session.
+Each action lists its keys, gamepad buttons, sticks and pointers. A view says how one class of nodes looks. The page around a game is a tree of nodes too. It belongs to this machine, holds the menus and opens the game as a session.
 
 ```ts
-import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 
-const RinkView = Canvas.scene(RinkLogic).make({
-  size: [320, 180],
-  view: h => h.circle("skater", { x: h.lerp(model => model.x), y: 90, radius: 8, fill: "teal" })
-})
+const SkaterView = Canvas.node(Skater, h =>
+  h.circle("skater", { x: h.lerp(skater => skater.x), y: 90, radius: 8, fill: "teal" }))
+const RinkView = Canvas.node(Rink, { size: [320, 180] }, h => h.nodes(SkaterView))
 
-const App = Scene.local({ name: "App" })
-const AppLogic = App.logic({ children: () => ({ rink: Session.local(RinkLogic, { seed: 7 }) }) })
-const AppView = Browser.scene(AppLogic).make({
-  view: h => h.main(h.h1("Rink"), h.children.rink(RinkView))
-})
+class App extends Node.Service<App>()("App", {
+  make: Effect.fnUntraced(function*() {
+    const match = yield* Session.add("Match", Session.local(RinkGame, { seed: 7 }))
+    const done = yield* Node.state(false)
+    yield* Node.connect(match.heard(Finished), () => done.set(true))
+    return { match, done: done.get }
+  })
+}) {}
+const AppView = Browser.node(App, Effect.fnUntraced(function*(h, { match, done }) {
+  return h.main(h.h1((yield* done) ? "Finished" : "Rink"), h.session(match, RinkView))
+}))
 
 const element = document.getElementById("game")!
 const page = Effect.runFork(Effect.scoped(Browser.run(AppView, element, { actions: [Pad] })))
 ```
 
-`Browser.run` owns the clock, the devices and the surfaces. Interrupt the fiber to release them. `Browser.attach` returns a scoped handle instead, for a page that does more than show the game. Canvas, Pixi, Three and VGPU use the same `view(h, model)`, which may return one node, `null` or an array that mixes drawing nodes and child views.
+`Browser.run` owns the clock, the devices and the surfaces. Interrupt the fiber to release them. `Browser.attach` returns a scoped handle instead, for a page that does more than show the game. Canvas, Pixi, Three and VGPU take the same views, which return one shape, `null` or an array of shapes. `Browser.game(RinkGame, RinkView)` makes a page of one game and nothing else.
 
-For two players on one machine pass `seats: 2` to the session and to the page and give an action other keys for seat 1. `Input.Bindings` is a built-in scene that lets a player change them.
+For two players on one machine pass `seats: 2` to the session and to the page and give an action other keys for seat 1. `Input.Bindings` lets a player change them.
 
-When the camera can turn, `Input.map` turns the stick before the rules, a recording or another machine gets it. Give the result to the session as `input`. See [Turn a stick by the camera](https://arcadekit.dev/guides/input/#turn-a-stick-by-the-camera).
+When the camera can turn, `Input.map` turns the stick before the rules, a recording or another machine gets it. Give the result to `Session.add` as `input`. See [Turn a stick by the camera](https://arcadekit.dev/guides/input/#turn-a-stick-by-the-camera).
 
 ## Save and resume
 
-A session's checkpoint is a JSON string. A local scene reads it with `$.checkpoint("rink")` and passes it back as `resume` on the next `Session.local`.
+A session's checkpoint is a JSON string. A page reads it with `yield* match.checkpoint` and passes it back as `resume` to the next `Session.local`.
 
 Use `Save.define` from `arcadekit/save` for schema-checked profiles, settings and checkpoints. Provide `IndexedDB.layer("my-game")` in the browser or `Save.memory` for headless tests. Writes check the slot revision and keep the previous value for recovery.
 
-Import `Replay` and `Snapshot` from `arcadekit/replay`. Open a session with `record: true` and take `session.recording()`. `Replay.verify` runs every tick and compares each checkpoint. `Replay.run(logic, recording, { at })` stops at one tick. `Replay.diff` finds where two recordings part. Replaying starts no effects.
+Import `Replay` and `Snapshot` from `arcadekit/replay`. Open a session with `record: true` and take `session.recording()`. `Replay.verify` runs every tick and compares each checkpoint. `Replay.run(game, recording, { at })` stops at one tick. `Replay.diff` finds where two recordings part. Replaying starts no effects.
 
-For local debugging, import `Inspector` from `arcadekit/inspector`. Mount the page with `const handle = yield* Browser.attach(screen, element)`, the panel with `yield* Inspector.mount(handle, { open: true })`, and run both with `yield* Browser.drive(handle, element)`. You can pause and step the game, read every scene, message and ECS entity, scrub back through its history, and export a checkpoint or a recording. The panel goes away when its scope closes.
+For local debugging, import `Inspector` from `arcadekit/inspector`. Mount the page with `const handle = yield* Browser.attach(screen, element)`, the panel with `yield* Inspector.mount(handle, { open: true })`, and run both with `yield* Browser.drive(handle, element)`. You can pause and step the game, read every node, message and ECS entity, scrub back through its history, and export a checkpoint or a recording. The panel goes away when its scope closes.
 
-Open **Profile** to select a slow tick and see its ECS systems, display frames, memory and network counters. Pass `collisions` to draw the solver geometry over your canvas. Without a page, use `const profile = yield* Profiler.attach(session)` and `yield* profile.snapshot`. `Profiler.traffic()` counts transport packets without storing them. See the [profiling guide](https://arcadekit.dev/guides/profiling/).
+Open **Profile** to select a slow tick and see its nodes and ECS systems, display frames, memory and network counters. Pass `collisions` to draw the solver geometry over your canvas. Without a page, use `const profile = yield* Profiler.attach(session)` and `yield* profile.snapshot`. `Profiler.traffic()` counts transport packets without storing them. See the [profiling guide](https://arcadekit.dev/guides/profiling/).
 
-## Compose scenes
+## Compose the page
 
-A parent selects its children from its model. Selecting a scene mounts it and leaving it out removes it. The key gives a scene its identity, so a new key is a new game.
-
-A logic has two places for rules. `step` runs every tick. `on` runs when something happens, which is a press, a message to this scene or a message another scene emits.
+Screens, menus and dialogs are nodes. Opening one spawns it, and freeing it ends its session, its timers and the work it started.
 
 ```ts
-import { Message } from "arcadekit"
-
-class Finished extends Message.make("Finished", { ticks: Schema.Int }) {}
-
-const Race = Scene.simulation({
-  name: "Race", model: Schema.Struct({ ticks: Schema.Int }), emits: [Finished]
-})
-const RaceLogic = Race.logic({
-  init: () => ({ ticks: 0 }),
-  step($) {
-    const next = $.evolve({ ticks: n => n + 1 })
-    return $.model.ticks === 599 ? next.emit(new Finished({ ticks: 600 })) : next
-  }
-})
-
 const Menu = Input.actions("Menu", { Again: Input.button([Input.key("Enter")]) })
-const Cup = Scene.local({
-  name: "Cup", input: Menu,
-  model: Schema.Struct({ run: Schema.Int, result: Schema.NullOr(Schema.Int) })
-})
-const CupLogic = Cup.logic({
-  uses: [Scene.optional(Race)],
-  init: () => ({ run: 1, result: null }),
-  children: ({ model }) => ({ race: Session.local(RaceLogic, { key: model.run, frozen: model.result !== null }) }),
-  on: {
-    Again: $ => $.set({ run: $.model.run + 1, result: null }),
-    Race: { Finished: ($, { ticks }) => $.evolve({ result: ticks }) }
-  }
-})
+
+class Round extends Node.Service<Round>()("Round", {
+  make: Effect.fnUntraced(function*() {
+    const over = yield* Node.state(false)
+    const match = yield* Session.add("Match", Session.local(RinkGame), { frozen: over.get })
+    yield* Node.connect(match.heard(Finished), () => over.set(true))
+    return { match, over: over.get }
+  })
+}) {}
+
+class Cup extends Node.Service<Cup>()("Cup", {
+  make: Effect.fnUntraced(function*() {
+    const rounds = yield* Node.group("Rounds", Round)
+    yield* rounds.spawn()
+    yield* Node.connect(Node.pressed(Menu.Again), () => Effect.andThen(rounds.free(), rounds.spawn()))
+  })
+}) {}
 ```
 
 - What a player does is input, and a button on the page counts. `h.button.on("click", Menu.Again)` does what Enter does. `Input.choice` is input with data, such as the card to play.
-- What scenes tell each other is a message. A contract lists what a scene `accepts` and what it `emits`.
-- `uses` names the other scenes of a logic. `$.get(Race)` reads what a scene `shares`, `on: { Race: ... }` hears what it emits and `$.send(Other, message)` tells it something.
-- `captures` on a contract makes a dialog modal. The scenes outside it stop hearing the actions it captures.
-- A local scene runs Effects with `$.run` and streams with `$.watch`. A `Policy` runs one for a confirmed message of a simulation, on the authority alone.
-- Several views can show one scene. Place each with `h.children.<name>(View)`.
+- `frozen` stops the clock of a session. `Node.capture` makes a dialog modal: the nodes outside it stop hearing the actions it captures.
+- A page reads a game with `match.read` and hears what it announces with `match.heard`. It cannot change a game, only do what a player could.
+- A node of the page runs an Effect beside it with `Node.fork`. `arcadekit/commands` adds queues and cancellation. A `Policy` runs one for a confirmed message of a game, on the authority alone.
 
-See [Compose scenes](https://arcadekit.dev/guides/composition/) for menus, pause controls and child views.
+See [Build the page around a game](https://arcadekit.dev/guides/page/) for menus, pause controls and services.
 
 ## Play online
 
-Change `Session.local` to `Session.online(RaceLogic, { room, seats })` and give the page a `Session.Transport` layer. The page predicts its own player and rolls back when the authority disagrees. Key a scene by `Player.Id` to give each member a scene with their own controls.
+Change `Session.local` to `Session.online(RinkGame, { room, seats })` and give the page a `Session.Transport` layer. The page predicts its own player and rolls back when the authority disagrees. The nodes do not change.
 
-The views of the race draw what the page predicts. The scenes around it read what the match has confirmed, so a score or a winner is never taken back. `$.predicted.get(Race)` reads what the player sees, for a camera that follows a car. In a view of the race, `h.confirmed.model` is what the match has confirmed.
+The views of the game draw what the page predicts. The page around it reads what the match has confirmed, so a score or a winner is never taken back. `match.predicted` reads what the player sees, for a camera that follows a car. In a view of the game, `h.confirmed` reads what the match has confirmed.
 
 `SessionHost.host` from `arcadekit/server` runs the authority, `host.admit` hands out members and `SessionHost.pace` is its clock. `Transport` from `arcadekit/transport` has bounded WebSocket, WebRTC, worker and in-memory connections. Over WebRTC, one player's page can [host the match without a server](https://arcadekit.dev/guides/multiplayer/#connect-two-browsers-without-a-server). Run `pnpm run bench:rollback` for [capacity measurements](https://github.com/lucasthevenet/arcadekit/blob/main/bench/rollback.md).
 
@@ -195,6 +214,6 @@ Use `SessionAuth` from `arcadekit/rooms` to verify sessions. Implement matchmaki
 
 Use `Replica` and `Interest` from `arcadekit/replication` to send each connection a filtered view of confirmed state. Pass the projection to `SessionHost` as `replication`, which then serves every connection a view of its own member and never the committed tree. Show what arrives with `Session.replica`.
 
-Import `Story`, `Property`, `TestDevices`, `TestNetwork` and `Leaks` from `arcadekit/testing` to write scene assertions, shrink generated inputs, simulate device events and packet faults, and verify cleanup after scope exit.
+Import `Story`, `Property`, `TestDevices`, `TestNetwork` and `Leaks` from `arcadekit/testing` to write assertions about a game, shrink generated inputs, simulate device events and packet faults, and verify cleanup after scope exit.
 
-See the [Arcadekit guides](https://arcadekit.dev/guides/) for scene composition, scoped sessions, rendering and testing.
+See the [Arcadekit guides](https://arcadekit.dev/guides/) for nodes, pages, sessions, rendering and testing.

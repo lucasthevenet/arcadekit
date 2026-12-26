@@ -1,25 +1,31 @@
 import type * as Effect from "effect/Effect"
+import type * as Layer from "effect/Layer"
 import type * as Scope from "effect/Scope"
-import type { Renderer } from "arcadekit/browser"
+import type { Node } from "arcadekit"
+import { Renderer } from "arcadekit/browser"
 import type {
-  Blend, Corners, Declared, Draw, EyeField, EyeOptions, Fields, Given, Group, Hole, Image, ImageField,
-  ImageOptions, InSum, Lights, List, ListField, Loaded, Mesh, MeshData, MeshField, Node, PaintOptions, Picture,
-  PictureOptions, Row, Rows, RowsOptions, Shapes, Size, TableField, Thing, ThingOptions, Three, Usual, Wgsl
+  Blend, Corners, Declared, Eye, EyeField, EyeOptions, Fields, FromNodes, Given, Gives, Group, Hole, Image,
+  ImageField, ImageOptions, InSum, Lens, Lights, List, ListField, Loaded, Mesh, MeshData, MeshField,
+  PaintOptions, Picture, PictureOptions, Row, RowOf, Rows, RowsOptions, Shapes, Size, TableField, Thing,
+  ThingOptions, Three, Usual, Wgsl
 } from "./types.js"
 import * as Declare from "./declare.js"
-import { builder } from "./panel.js"
+import { fromNodes as marker, type Said } from "./nodes.js"
+import { builder, Gpu3D } from "./panel.js"
 import * as Made from "./shapes.js"
 import * as Shader from "./wgsl.js"
 
 const { cast } = Declare
 
 export type {
-  Bitmap, Data, Declared, Draw, Eye, Field, Fields, Given, Hole, Image, Kind, Kinds, List, Loaded, Look, Mesh, MeshData,
-  Moment, Node, Picture, Pixels, Row, Rows, Shot, Size, Sun, Table, TableData, Thing, Value, Wgsl
+  Bitmap, Camera, CameraLens, Data, Declared, Eye, Field, Fields, FromNodes, Given, Gives, Hole, Image, Kind,
+  Kinds, Lens, List, Loaded, Look, Mesh, MeshData, Picture, Pixels, Row, RowOf, Rows, Size, Sun, SunLens, Table,
+  TableData, Thing, Value, Wgsl
 } from "./types.js"
+export { Gpu3D } from "./panel.js"
 
 /**
- * Declare all that the view hands over: numbers, lists, images, meshes and eyes. Nothing else of the game can get into a
+ * Declare all that the page hands over: numbers, lists, images, meshes and eyes. Nothing else of the game can get into a
  * shader.
  *
  * @example
@@ -34,12 +40,12 @@ export type {
  * ```
  *
  * @category Constructors
- * @since 1.0.0-alpha.2
+ * @since 1.0.0-alpha.3
  */
 export function given<const D extends Declared>(declared: D): Given<D> { return cast(Declare.given(declared)) }
 
 /**
- * Rows, one for each thing of the game. The view gives the things as the model has them, and `from` turns one into a
+ * Rows, one for each thing of the game. The page gives the things as the game has them, and `from` turns one into a
  * row. It runs when a thing is another object than before, so it may use nothing but that thing. A thing with an `id` is
  * known by it, and any other by its place in the list.
  */
@@ -144,9 +150,17 @@ export interface Settings extends Renderer.Resolution {
   readonly background?: number
   /** What the graphics card refuses while a game runs. Defaults to `console.error`. */
   readonly onError?: (error: Error) => void
+  /**
+   * Hears after each picture how many milliseconds the processor took for it, or the graphics card for a recent one if that
+   * took longer. `Gpu.configure(Quality.adaptive())` paints fewer pixels whenever that is too much. A picture that stays
+   * as it is costs nothing, and is not counted.
+   */
+  readonly sample?: (cost: number) => void
 }
 
-export interface Builder extends Renderer.Builder<Draw, Node> {
+export interface Configured {
+  /** Paints what nodes {@link show}, with these settings. */
+  readonly layer: Layer.Layer<Gpu3D>
   /**
    * Compile every shader that the picture can need, so the first picture is as fast as any other. It fails for a shader
    * that the browser refuses, with the line in your file.
@@ -155,7 +169,8 @@ export interface Builder extends Renderer.Builder<Draw, Node> {
 }
 
 /**
- * Create builders with shared settings. All panels and pictures of one builder share a device, so call this once per game.
+ * The renderer with other settings. All surfaces and pictures of one share a device, so call this once per game, and use
+ * its `load` together with its `layer`.
  *
  * @example
  * ```ts
@@ -165,17 +180,103 @@ export interface Builder extends Renderer.Builder<Draw, Node> {
  * ```
  *
  * @category Constructors
- * @since 1.0.0-alpha.2
+ * @since 1.0.0-alpha.3
  */
-export function configure(settings: Settings = {}): Builder { return builder(settings) }
+export function configure(settings: Settings = {}): Configured { return builder(settings) }
 
 const defaults = configure()
 /**
- * Start a view for a scene with the default settings. Call `make` to supply the screen size, input bindings and view.
+ * Paints what nodes {@link show}. Provide it to the program that runs the page. `Gpu.configure` gives one with other
+ * settings.
+ *
+ * @category Layers
+ * @since 1.0.0-alpha.3
+ */
+export const layer = defaults.layer
+/** Get a picture ready with the default settings. */
+export const load: Configured["load"] = defaults.load
+
+// ---- The nodes of a page
+
+const nodes = Renderer.nodes(Gpu3D)
+type Showing = Effect.Effect<void, never, Node.Making | Node.OnPage | Gpu3D>
+
+/**
+ * Show a picture for as long as this node is there, over the whole surface and on top of the pictures before it. `gives` has
+ * all that its `given` declares. Each entry is a value, or an Effect that is asked for it before each displayed frame. A list
+ * or an eye can be {@link fromNodes}.
+ *
+ * @example
+ * ```ts
+ * import { Context, Effect } from "effect"
+ * import { Node, Node3D } from "arcadekit"
+ * import { Gpu } from "@arcadekit/gpu"
+ *
+ * const world = Gpu.given({ camera: Gpu.eye(), buoys: Gpu.list({ at: "vec3f", color: "color" }) })
+ * const buoys = Gpu.thing({ each: world.buoys, shape: Gpu.ball(), color: ({ each }) => Gpu.wgsl`${each.color}` })
+ * const picture = Gpu.picture({ given: world, sees: { camera: [buoys] }, show: world.camera })
+ * class Bay extends Context.Service<Bay>()("Bay", { make: Gpu.load(picture) }) {}
+ *
+ * class Buoy extends Node.Service<Buoy>()("Buoy", {
+ *   make: Effect.fnUntraced(function*({ x }: { readonly x: number }) {
+ *     yield* Node3D.place({ x, y: 0, z: 0 })
+ *     yield* Gpu.row(world.buoys, { color: 0xeb796f })
+ *   })
+ * }) {}
+ * class Eye extends Node.Service<Eye>()("Eye", {
+ *   make: Effect.fnUntraced(function*() {
+ *     yield* Node3D.place({ x: 0, y: 1, z: 6 })
+ *     yield* Gpu.look(world.camera, { near: 0.1, far: 100, projection: { kind: "perspective", fov: 0.9 } })
+ *   })
+ * }) {}
+ * export class Page extends Node.Service<Page>()("Page", {
+ *   make: Effect.fnUntraced(function*() {
+ *     yield* Gpu.show(yield* Bay, { camera: Gpu.fromNodes, buoys: Gpu.fromNodes })
+ *     yield* Buoy.add("Left", { x: -1 })
+ *     yield* Buoy.add("Right", { x: 1 })
+ *     yield* Eye.add("Eye")
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
+ */
+export const show = <G>(loaded: Loaded<G>, gives: Renderer.Props<Gives<NoInfer<G>>>): Showing =>
+  nodes.shape<object>((_, key, data): Said => ({ _tag: "Show", key, plan: cast(loaded), data: cast(data) }))(gives)
+
+/**
+ * Give a list a row for as long as this node is there. It stands where the node is. Each field is a value, or an Effect that is
+ * asked for it before each displayed frame. The picture that has the list gives {@link fromNodes} for it.
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
+ */
+export const row = <F extends Fields>(list: List<F>, gives: Renderer.Props<RowOf<NoInfer<F>>>): Showing =>
+  nodes.shape<object>((_, key, now): Said => ({ _tag: "Row", key, list: cast(list), gives: cast(now) }))(gives)
+
+/**
+ * Let an eye look from where this node is, so one in the node of a car goes with the car. If several nodes do that for one
+ * eye, the first one is used, and the next one when that is gone. The picture gives {@link fromNodes} for the eye.
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
+ */
+export const look = (eye: Eye, lens: Renderer.Props<Lens>): Showing =>
+  nodes.shape<Lens>((_, __, now): Said => ({ _tag: "Look", eye: cast(eye), lens: now }))(lens)
+
+/**
+ * Says in {@link show} that nodes give a list its rows with {@link row}, or an eye its place with {@link look}.
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
+ */
+export const fromNodes: FromNodes = cast(marker)
+
+/**
+ * Show every picture of a node of a page and of the nodes below it. The page shows it like any HTML view.
  *
  * @category Constructors
- * @since 1.0.0-alpha.2
+ * @since 1.0.0-alpha.3
  */
-export const scene: Builder["scene"] = defaults.scene
-/** Get a picture ready with the default settings. */
-export const load: Builder["load"] = defaults.load
+export const surface: Renderer.Nodes<Gpu3D, Gpu3D["Service"]>["surface"] = nodes.surface

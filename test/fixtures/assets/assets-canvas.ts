@@ -1,43 +1,35 @@
 import { Effect, Fiber } from "effect"
 import { Asset } from "arcadekit/assets"
 import { Canvas, Browser } from "arcadekit/browser"
-import { Art, GarageLogic, Pad, SprintLogic } from "./assets.ts"
+import { Art, Garage, Pad, Run, Sprint } from "./assets.ts"
 
 /**
- * The track. `withAssets` names the manifest this panel draws with, and `h.assets` holds its loaded values.
+ * The track. `assets` names the manifest this view draws with, and `h.assets` holds its loaded values.
  *
- * The surface acquires that manifest before the first draw, so the panel never shows a frame without its car.
+ * The surface acquires that manifest before the first draw, so it never shows a frame without its car.
  */
-export const track = Canvas.scene(SprintLogic).withAssets({ car: Art.car }).make({
-  size: [480, 160],
-  view(h, model) {
-    const { finish, name } = h.props.course
-    const done = model.x === finish
-    return [
-      h.rect("sky", { x: 0, y: 0, width: 480, height: 160, fill: "#102940" }),
-      h.text("name", { x: 16, y: 31, font: "bold 20px sans-serif", fill: "#fff7df", value: name }),
-      h.rect("track", { x: 0, y: 54, width: 480, height: 60, fill: "#294567" }),
-      h.rect("line", { x: finish, y: 54, width: 5, height: 60, fill: "#68ebe2" }),
-      h.image("car", { image: h.assets.car, x: h.lerp(m => m.x), y: 68, width: 48, height: 32 }),
-      h.text("status", { x: 16, y: 141, font: "16px sans-serif", fill: "#68ebe2",
-        value: done ? "Finished! Press Space to race again" : "Go!" })
-    ]
-  }
-})
+export const track = Canvas.node(Sprint, { size: [480, 160], assets: { car: Art.car } }, Effect.fnUntraced(function*(h, sprint) {
+  const { finish, name } = sprint.course
+  const done = (yield* sprint.x) === finish
+  return [
+    h.rect("sky", { x: 0, y: 0, width: 480, height: 160, fill: "#102940" }),
+    h.text("name", { x: 16, y: 31, font: "bold 20px sans-serif", fill: "#fff7df", value: name }),
+    h.rect("track", { x: 0, y: 54, width: 480, height: 60, fill: "#294567" }),
+    h.rect("line", { x: finish, y: 54, width: 5, height: 60, fill: "#68ebe2" }),
+    h.image("car", { image: h.assets.car, x: h.lerp(sprint => sprint.x), y: 68, width: 48, height: 32 }),
+    h.text("status", { x: 16, y: 141, font: "16px sans-serif", fill: "#68ebe2",
+      value: done ? "Finished! Press Space to race again" : "Go!" })
+  ]
+}))
 
-/** The page around the track. The canvas and this HTML are two views of one scene. */
-export const sprint = Browser.scene(SprintLogic).make({
-  view: h => h.div(h.viewport(track, { label: "Coral Loop. Press Space to send the car back to the start." }))
-})
+/** The page around the track. */
+const RunView = Browser.node(Run, (h, { match }) =>
+  h.div(h.session(match, track, { label: "Coral Loop. Press Space to send the car back to the start." })))
 
-/** The root. It shows nothing until the garage has the course, because the sprint has no props before then. */
-export const screen = Browser.scene(GarageLogic).make({
-  view: (h, model) => h.main(
-    model.course === undefined
-      ? h.p.attrs({ id: "loading" }).children("Loading the course…")
-      : h.children.sprint(sprint)
-  )
-})
+/** The root. There is no sprint to show until the garage has the course. */
+export const screen = Browser.node(Garage, Effect.fnUntraced(function*(h, { ready }) {
+  return h.main((yield* ready) ? h.nodes(RunView) : h.p.attrs({ id: "loading" }).children("Loading the course…"))
+}))
 
 /** Mount on localhost or HTTPS so Web Crypto can verify the course. */
 export const play = (element: HTMLElement) =>

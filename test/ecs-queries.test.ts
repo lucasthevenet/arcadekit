@@ -1,12 +1,12 @@
 /** Systems with several queries: what each query sees and when, and which declarations are refused. */
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
-import { Player, Scene } from "arcadekit"
+import { Duration, Effect, Random, Schema } from "effect"
+import { Node, Player } from "arcadekit"
 import { Component, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
 import {
-  Balls, Collapse, Fly, Position, Snowball, Snowballs, SnowballsLogic, Splat, Strength, Toppled, Velocity, Wall, Walls, Yard
+  Balls, Collapse, Fly, Position, Snowball, SnowballsGame, Splat, Strength, Toppled, Velocity, Wall, Walls, Yard
 } from "./fixtures/snowballs/snowballs.ts"
 
 const [left, right] = [Player.Id.make("0"), Player.Id.make("1")]
@@ -22,34 +22,38 @@ const Signs = Query.make({ read: { at: Position, label: Label } })
 const ball = (x: number, speed = 0) => ({ at: { x }, velocity: { x: speed } })
 const wall = (x: number, left = 2) => ({ at: { x }, strength: { left } })
 
-/** Run systems on the entities that `init` spawns. */
+/** Run systems on the entities that `setup` spawns. */
 const simulate = (
   systems: readonly System.System<System.Spec<Registered, never, never>>[],
-  init: (world: World.Writer<Registered, never>) => void
+  setup: (world: World.Writer<Registered, never>) => undefined
 ) => Effect.gen(function*() {
-  const Test = Scene.simulation({ name: "Test", world: World.define({ components, systems }) })
-  const story = yield* Story.simulate(Test.logic({ init({ world }) { init(world); return {} } }))
-  return { tick: story.tick, checkpoint: story.checkpoint, world: () => story.world(Test)! }
+  const world = World.define({ components, systems })
+  const Test = Node.Service<{ readonly Test: true }>()("Test", {
+    make: () => Effect.map(World.add("World", world, setup), held => held.view)
+  })
+  const story = yield* Story.simulate(Node.simulation(Test))
+  return { tick: story.tick, checkpoint: story.checkpoint, world: () => story.read(view => view) }
 })
 
 it.effect("two balls wear down the same wall in one tick, and the ball behind them flies on", () => Effect.gen(function*() {
-  const story = yield* Story.simulate(SnowballsLogic, { roster: [left, right] })
+  const story = yield* Story.simulate(SnowballsGame, { roster: [left, right] })
+  const world = () => story.read(({ battle }) => battle)
   story.raise(left, Yard.Toss({ from: "left" }))
   story.raise(right, Yard.Toss({ from: "right" }))
   story.raise(right, Yard.Toss({ from: "right" }))
   story.tick(3)
-  const before = story.world(Snowballs)!
+  const before = world()
   assert.deepEqual(before.rows(Balls).map(row => row.at.x), [9, 15, 15])
   assert.equal(story.emitted.length, 0)
   story.tick()
   // A second ball that missed the first hit would leave the wall at 1. A third that missed them would be spent.
-  assert.deepEqual(story.emitted.map(fact => fact.body), [new Toppled({ tick: 4 })])
-  const after = story.world(Snowballs)!
+  assert.deepEqual(story.emitted.map(fact => fact.message), [new Toppled({ tick: 4 })])
+  const after = world()
   assert.deepEqual(after.rows(Places).map(row => row.entity), [before.rows(Balls)[2]!.entity])
   assert.deepEqual(before.rows(Walls).map(row => row.strength.left), [2])
   assert.equal(before.count(Balls), 3)
   story.tick(5)
-  assert.equal(story.world(Snowballs)!.size, 0)
+  assert.equal(world().size, 0)
 }))
 
 it.effect("later systems see writes at once and structural changes once the phase is over", () => Effect.gen(function*() {
@@ -205,12 +209,12 @@ it.effect("a throw in a nested pass undoes the tick, unless the system catches i
       queries.b.forEach(({ at }) => { at.x += 10 })
       queries.a.chunks(({ at }) => { at.x[0]! += 100 })
     })
-  const init = (w: World.Writer<Registered, never>) => { w.spawn(Snowball, ball(1)); w.spawn(Snowball, ball(2)) }
-  const broken = yield* simulate([hit("Broken", error => { throw error })], init)
+  const setup = (w: World.Writer<Registered, never>): undefined => { w.spawn(Snowball, ball(1)); w.spawn(Snowball, ball(2)) }
+  const broken = yield* simulate([hit("Broken", error => { throw error })], setup)
   const saved = broken.checkpoint()
   assert.throws(() => broken.tick(), /simulated failure/)
   assert.equal(broken.checkpoint(), saved)
-  const patient = yield* simulate([hit("Patient", () => {})], init)
+  const patient = yield* simulate([hit("Patient", () => {})], setup)
   patient.tick()
   assert.deepEqual(patient.world().rows(Moves).map(row => row.at.x), [112, 13])
 }))
@@ -250,22 +254,27 @@ it.effect("a restored checkpoint goes on to visit the same rows in the same orde
           queries.walls.forEach(({ entity, strength }) => { visits.push([tick, index, entity.index, at.x, strength.left]) })
         })
       })
-    const Test = Scene.simulation({
-      name: "Test", world: World.define({ components, systems: [Fly, Trace, Splat, Collapse] }), emits: [Toppled]
-    })
-    const story = yield* Story.simulate(Test.logic({
-      step: $ => $.tick % 5 ? $ : $.write(world => {
-        const pick = () => 1 + Math.floor($.random() * 4)
-        world.spawn(Wall, wall(4 * pick()))
-        for (let i = 0; i < 5; i++) world.spawn(Snowball, ball(0, pick()))
+    const Yard = World.define({ components, systems: [Fly, Trace, Splat, Collapse] })
+    const Test = Node.Service<{ readonly Test: true }>()("Test", {
+      make: Effect.fnUntraced(function*() {
+        const world = yield* World.add("World", Yard)
+        const pick = Random.nextIntBetween(1, 5)
+        yield* Node.every(Duration.seconds(1 / 12), Effect.gen(function*() {
+          const at = 4 * (yield* pick), speeds = yield* Effect.replicateEffect(pick, 5)
+          yield* world.change(world => {
+            world.spawn(Wall, wall(at))
+            for (const speed of speeds) world.spawn(Snowball, ball(0, speed))
+          })
+        }))
       })
-    }), { seed: 3 })
+    })
+    const story = yield* Story.simulate(Node.simulation(Test, { emits: [Toppled] }), { seed: 3 })
     return { story, visits }
   })
   const live = yield* play
   live.story.tick(54)
   const saved = live.story.checkpoint()
-  const { free } = JSON.parse(saved).nodes[0].world as { free: number[] }
+  const { free } = JSON.parse(saved).tree.root.children[0].cells[0] as { free: number[] }
   assert.notDeepEqual(free, free.toSorted((a, b) => a - b), "the next spawns must reuse slots out of order")
   // The other story has a past of its own, which must leave no trace.
   const copy = yield* play

@@ -4,7 +4,7 @@ import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Input, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { arrived, chart, Controls, Harbor, HarborLogic } from "./fixtures/navigation/navigation.ts"
+import { chart, Controls, HarborGame } from "./fixtures/navigation/navigation.ts"
 
 /** The frame of a tap in the middle of a cell, which drops a buoy there or takes one away. */
 const tap = (x, y) => Input.raise({
@@ -15,7 +15,7 @@ const tap = (x, y) => Input.raise({
 test("route changes during a search survive checkpoint restore and replay", async ({ browser }) => {
   // Record a detour with checkpoints during both searches.
   const run = await Effect.runPromise(Effect.gen(function*() {
-    const session = yield* Session.run(Session.local(HarborLogic), { record: true, checkpointInterval: 10 })
+    const session = yield* Session.run(Session.local(HarborGame), { record: true, checkpointInterval: 10 })
     let midway
     for (let i = 0; i < 450; i++) {
       if (i === 0) session.press("0", Controls.Sail)
@@ -23,15 +23,15 @@ test("route changes during a search survive checkpoint restore and replay", asyn
       yield* session.tick({ 0: i === 60 ? tap(8, 4) : Input.neutral })
       if (i === 74) midway = session.checkpoint()
       if (i === 69) {
-        const route = session.model(Harbor).route
+        const route = session.read(harbor => harbor.boat.route)
         assert.equal(route._tag, "Searching")
         assert.equal(route.expanded, 10)
       }
     }
-    const model = session.model(Harbor)
-    assert.ok(arrived(model))
-    assert.equal(model.route._tag, "Found")
-    assert.ok(model.route.path.some(p => p.x === 8 && p.y === 2))
+    assert.ok(session.read(harbor => harbor.arrived))
+    const route = session.read(harbor => harbor.boat.route)
+    assert.equal(route._tag, "Found")
+    assert.ok(route.path.some(p => p.x === 8 && p.y === 2))
     return { json: Replay.encode(session.recording()), midway, checkpoint: session.checkpoint() }
   }))
 
@@ -39,11 +39,11 @@ test("route changes during a search survive checkpoint restore and replay", asyn
     stdin: {
       contents: `import { Effect } from "effect"
         import { Replay } from "arcadekit/replay"
-        import { HarborLogic } from "./test/fixtures/navigation/navigation.ts"
+        import { HarborGame } from "./test/fixtures/navigation/navigation.ts"
         export const verify = json => Effect.runPromise(Effect.gen(function*() {
           const tape = yield* Replay.decode(json)
-          const midway = yield* Replay.run(HarborLogic, tape, { at: 75, seek: true })
-          const result = yield* Replay.run(HarborLogic, tape)
+          const midway = yield* Replay.run(HarborGame, tape, { at: 75, seek: true })
+          const result = yield* Replay.run(HarborGame, tape)
           if (result.diverged.length > 0) throw new Error("Diverged at " + result.diverged.join())
           return [midway.checkpoint, result.checkpoint]
         }))`,

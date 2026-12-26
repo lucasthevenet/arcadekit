@@ -19,7 +19,8 @@ interface Bar {
 }
 
 export function charts(
-  doc: Document, collisions: ReturnType<typeof overlay> | undefined, render: () => void, select: (tick: number) => void
+  doc: Document, hosted: boolean, collisions: ReturnType<typeof overlay> | undefined, render: () => void,
+  select: (tick: number) => void
 ) {
   const viewport = doc.getElementById("content")!
   let mode: typeof modes[number] = "Ticks"
@@ -124,20 +125,19 @@ export function charts(
     summary(["Mean", ms(stats.meanMs)], ["P95", ms(stats.p95Ms)], ["Over budget", stats.overBudget + " / " + ticks.length])
     chart(ticks.map(t => ({ tick: t.tick, value: t.ms })), tick, "Simulation · " + ms(stats.budgetMs) + " budget", stats.budgetMs)
     if (!sample) return row("No timing for this tick", "—")
-    if (!sample.nodes.length) row("No scene with an ECS world ran", "—")
-    for (const scene of sample.nodes) {
-      row(scene.path, ms(scene.ms), "groupTitle")
-      for (const system of scene.systems) {
+    if (!sample.nodes.length) row("No node processed in this tick", "—")
+    for (const { at, ms: total, timings } of sample.nodes) {
+      row(at === "" ? hosted ? "Page" : "Session" : at, ms(total), "groupTitle")
+      for (const { count, ms: spent, name, phase } of timings) {
         const track = node("div", "trackTime", node("i", ""))
         const block = track.firstElementChild as HTMLElement
-        block.style.left = 100 * system.offsetMs / (scene.ms || 1) + "%"
-        block.style.width = 100 * system.ms / (scene.ms || 1) + "%"
+        block.style.width = 100 * spent / (total || 1) + "%"
         const line = node("div", "metric system",
-          node("span", "", system.name, node("small", "muted", system.phase)), track, node("code", "", ms(system.ms)))
-        line.title = system.name + " · " + ms(system.offsetMs) + " after step start"
+          node("span", "", name, node("small", "muted", phase + (count > 1 ? " × " + count : ""))), track,
+          node("code", "", ms(spent)))
+        line.title = name + " · " + count + " in " + ms(spent)
         content.append(line)
       }
-      if (!scene.systems.length) row("No ECS systems ran", "—")
     }
     if (sample.ms === null) row("Unmeasured tick", "—")
     else row("Whole tick", ms(sample.ms))
@@ -169,6 +169,7 @@ export function charts(
     chart(report.ticks.map(({ tick, memory: m }) => ({
       tick, value: m.columnBytes + m.physicsBytes, part: m.physicsBytes
     })), tick, "ECS + physics · physics in green")
+    row("Nodes", mem.nodes)
     row("ECS columns and presence", bytes(mem.columnBytes))
     row("Entity slots", mem.slots)
     row("Physics snapshots", bytes(mem.physicsBytes))

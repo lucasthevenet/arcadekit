@@ -5,7 +5,7 @@ import { Replay } from "arcadekit/replay"
 import { Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { ArenaLogic, Pad } from "../test/fixtures/players/arena.ts"
+import { ArenaGame, Pad } from "../test/fixtures/players/arena.ts"
 
 // Run the authority, the transport queues and every peer in one process.
 // Packet delays are counted in simulation steps, independent of workstation speed.
@@ -45,7 +45,7 @@ function run(size: number, stress: boolean) {
     let step = -warmup
     const traffic = Profiler.traffic()
     const host = yield* SessionHost.host(
-      Session.online(ArenaLogic, { room, seats: size, props: { length: 32 } }),
+      Session.online(ArenaGame, { room, seats: size, props: { length: 32 } }),
       {
         match: room, signature, authority: "relay", dt: 1 / hz, record: true,
         ...(delay > 0 && { confirmationDelay: delay })
@@ -60,7 +60,7 @@ function run(size: number, stress: boolean) {
         const held: Held[] = []
         // One peer in six sends late, and under stress every peer does now and then.
         const lag = () => stress && (step + Number(player)) % 23 === 0 ? 1 + Math.abs(step) % 2 : 0
-        const client = yield* SessionHost.join(ArenaLogic, holding(remote, held, () => step, lag), {
+        const client = yield* SessionHost.join(ArenaGame, holding(remote, held, () => step, lag), {
           match: room, signature, player, maxPlayers: size, dt: 1 / hz
         }).pipe(Scope.provide(scope))
         return { scope, player, wire: remote, client, held, unread: 0 }
@@ -127,7 +127,7 @@ function run(size: number, stress: boolean) {
     for (const peer of peers) assert.equal(peer.client.session.checkpoint(), checkpoint)
     const tape = host.session.recording()!
     const start = performance.now()
-    const end = yield* Replay.run(ArenaLogic, tape)
+    const end = yield* Replay.run(ArenaGame, tape)
     const replayMs = performance.now() - start
     assert.deepEqual(end.diverged, [])
     assert.equal(end.checkpoint, checkpoint)

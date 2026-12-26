@@ -1,10 +1,12 @@
-/** Complete the logic of a scene with an HTML view, mount a tree and run it at a fixed rate. */
+/** Say how a node looks in HTML, mount a page and run it at a fixed rate. */
 export * as Browser from "./Browser.js"
-/** Draw a scene with the browser’s 2D canvas, including sprites, text, paths and camera views. */
+/** Draw nodes with the browser’s 2D canvas, including sprites, text, paths and camera views. */
 export * as Canvas from "./Canvas.js"
-/** Define a rendering backend and connect its drawing operations to typed scene views. */
+/** Nodes that draw themselves with any renderer: sprites, shapes, text and a camera. */
+export * as Draw2D from "./Draw2D.js"
+/** Define a rendering backend and connect its drawing operations to typed views of nodes. */
 export * as Renderer from "./Renderer.js"
-/** Reconcile keyed objects across frames and dispose of objects that leave the scene. */
+/** Reconcile keyed objects across frames and dispose of objects that are gone. */
 export * as Retained from "./retained.js"
 /** Provide a browser mixer and unlock playback in response to a user gesture. */
 export * as WebAudio from "./WebAudio.js"

@@ -14,6 +14,6 @@ export const platform = Layer.mergeAll(
 
 export const play = (element: Element) =>
   Effect.scoped(Effect.provide(
-    Browser.run(AppView, element, { seats: 2, seed: 7, actions: [Ui, System, Sail] }),
+    Browser.run(AppView, element, { seats: 2, actions: [Ui, System, Sail] }),
     platform
   ))

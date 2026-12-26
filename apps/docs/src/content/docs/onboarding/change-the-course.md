@@ -38,8 +38,8 @@ it("reaches the shifted gems by jumping ten ticks later", () => {
 })
 ```
 
-Run the test again, then play with `pnpm dev`. The Canvas view already reads the gems from the scene file, so the new course appears without any edits to `src/main.ts`.
+Run the test again, then play with `pnpm dev`. The Canvas view already reads the gems from the game file, so the new course appears without any edits to `src/main.ts`.
 
 ## Keep building
 
-Try [adding a score display](/guides/ui/), [animating the runner](/guides/animation/) or [recording a run](/guides/replay/). You can also [browse all guides](/guides/) or look up [scenes in the reference](/api/core/scene/).
+Try [adding a score display](/guides/ui/), [animating the runner](/guides/animation/) or [recording a run](/guides/replay/). You can also [browse all guides](/guides/) or look up [nodes in the reference](/api/core/node/).

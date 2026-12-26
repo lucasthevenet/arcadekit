@@ -3,33 +3,35 @@
  * of what each tick cost.
  *
  * One probe serves both the history and the profile, because the kernel lets one tool watch a session at a time. A
- * commit is plain immutable data in checkpoint form, worlds included, so retaining a window is cheap: nothing is
- * copied and nothing is encoded until an export asks for it.
+ * commit is plain immutable data, worlds included, and two commits share every node that did not change. So retaining a
+ * window is cheap: nothing is copied and nothing is encoded until an export asks for it. A page keeps no past, so the
+ * window holds what its nodes cost and never what they held.
  */
 import type { Drawn } from "../browser/Browser.js"
-import type { Plan as WorldPlan } from "../internal/world.js"
 import type { Fact, Probe, State, SystemClock } from "../internal/kernel/records.js"
-import type { Frame, Memory, Network, Node, Options, Report, System, Tick } from "./Profiler.js"
-import { hostOf, type Simulation, type Source, sessionsOf, tickOf } from "./source.js"
+import { metricsOf } from "../internal/node/look.js"
+import type { Saved } from "../internal/node/tree.js"
+import type { Frame, Memory, Network, Options, Part, Report, Tick, Timing } from "./Profiler.js"
+import { hostOf, sessionsOf, type Simulation, type Source, tickOf } from "./source.js"
 
 /** One row of the activity log. The kinds are the ones the panel filters by. */
 export interface Item {
   readonly tick: number
-  readonly kind: "Input" | "Sent" | "Emitted" | "Transition"
+  readonly kind: "Input" | "Emitted" | "Transition"
   readonly name: string
-  /** The scene it happened in, or the seat or player an input is from. */
-  readonly scene: string
-  /** The session it happened in, by the path of the node that selected it. The local tree is the empty path. */
+  /** The player an input is from, the game that announced, or the class of the node that came or went. */
+  readonly from: string
+  /** The session it happened in, by the path of the node that holds it. A bare session is at the empty path. */
   readonly at: string
   readonly value: unknown
 }
 
-/** One watched tick: what every watched part committed, what it cost, and what happened during it. */
+/** One watched tick: what every session committed, what the tick cost, and what happened during it. */
 export interface Entry {
   readonly tick: number
-  /** The commit of the local tree at the empty path, and of each session at the path of its node. */
+  /** The commit of each session as this tick left it, by the path of the node that holds it. */
   readonly commits: ReadonlyMap<string, State>
-  readonly nodes: readonly Node[]
+  readonly nodes: readonly Part[]
   readonly rows: readonly Item[]
   /** The whole tick, when a host measured it. */
   readonly ms: number | null
@@ -37,28 +39,45 @@ export interface Entry {
   readonly network: Network | undefined
 }
 
-/** The name of the scene a path ends in. A node under a key keeps the contract's name. */
-export const sceneOf = (path: string) => {
-  const own = path.slice(path.lastIndexOf("/") + 1)
-  const key = own.indexOf(":")
-  return key === -1 ? own : own.slice(0, key)
+/** What one part has spent in one tick so far. */
+interface Spent {
+  ms: number
+  readonly timings: Map<string, { -readonly [K in keyof Timing]: Timing[K] }>
 }
 
-interface Span {
-  readonly path: string
-  readonly systems: System[]
-  origin: number | undefined
-  end: number
-}
-
-interface Opened {
+/** One tick of a session. When a rollback runs it again, it is written anew and stays where it was in the window. */
+interface Run {
   readonly tick: number
-  readonly spans: Map<string, Span>
-  /** Whether this tick's work has already been read into its entry. A rollback reruns a tick and replaces it. */
-  settled: boolean
+  readonly into: Draft
+  /** The commit it ran from. */
+  from: State
+  readonly rows: Item[]
 }
 
-const empty: Memory = Object.freeze({ entities: 0, slots: 0, columnBytes: 0, physicsBytes: 0, bodies: 0, contacts: 0 })
+/** A mutable entry under construction. */
+interface Draft {
+  readonly tick: number
+  readonly commits: Map<string, State>
+  readonly spent: Map<string, Spent>
+  readonly runs: Run[]
+  nodes: readonly Part[]
+  ms: number | null
+  memory: Memory
+  network: Network | undefined
+}
+
+/** One session this tool watches. */
+interface Watched {
+  readonly session: Simulation
+  /** The ticks a rollback can still run again, by the tick of the session. */
+  readonly open: Map<number, Run>
+  /** The run whose commit has not been read yet. */
+  last: Run | undefined
+}
+
+const empty: Memory = Object.freeze({
+  nodes: 0, entities: 0, slots: 0, columnBytes: 0, physicsBytes: 0, bodies: 0, contacts: 0
+})
 
 const heap = () =>
   (globalThis.performance as Performance & { memory?: { usedJSHeapSize: number } })?.memory?.usedJSHeapSize
@@ -68,29 +87,43 @@ const fields = [
   "lead", "rollbacks", "connections", "queued", "lostPackets", "rttMs"
 ] as const
 
-/** What one watched part committed in one tick. A rerun of that tick replaces it whole. */
-interface Part {
-  readonly commit: State
-  readonly nodes: readonly Node[]
-  readonly rows: readonly Item[]
-  readonly memory: Memory
+/** A node that came or went. */
+interface Moved {
+  readonly type: string
+  readonly path: string
 }
 
-/** A mutable entry under construction. Each watched part fills its own place in it as its tick closes. */
-interface Draft {
-  readonly tick: number
-  readonly parts: Map<string, Part>
-  /** Rows of a tick still running. They move into the part when it settles. */
-  readonly pending: Map<string, Item[]>
-  ms: number | null
-  network: Network | undefined
+/**
+ * The nodes that came and went between two commits. Commits share what did not change, so a part of the tree that is the
+ * same object in both is skipped, and no tree has to go back to either of them.
+ */
+function moved(was: Saved, now: Saved): { readonly came: readonly Moved[]; readonly gone: readonly Moved[] } {
+  const came: Moved[] = [], gone: Moved[] = []
+  const pathOf = (above: string, { id, name }: Saved) => above + (name === "#" ? id : name)
+  const all = (node: Saved, above: string, into: Moved[]) => {
+    const path = pathOf(above, node)
+    into.push({ type: node.type, path })
+    for (const child of node.children) all(child, path + "/", into)
+  }
+  const compare = (old: Saved, node: Saved, above: string) => {
+    if (old === node) return
+    const path = pathOf(above, node) + "/"
+    const had = new Map(old.children.map(child => [child.id, child]))
+    for (const child of node.children) {
+      const before = had.get(child.id)
+      had.delete(child.id)
+      if (before) compare(before, child, path)
+      else all(child, path, came)
+    }
+    for (const child of had.values()) all(child, path, gone)
+  }
+  compare(was, now, "")
+  return { came, gone }
 }
 
 export interface TrackOptions extends Options {
   /** Keep the activity log. A profiler alone does not need it. */
   readonly log?: boolean
-  /** Simulation steps per second, when the source does not say. Defaults to 60. */
-  readonly hz?: number
 }
 
 /**
@@ -106,21 +139,16 @@ export function track(source: Source, options: TrackOptions = {}) {
   const keep = options.log ?? false
   const entries = new Map<number, Draft>()
   const frames: Frame[] = []
-  const opened = new Map<string, Opened>()
   /** The sessions being watched, by path, so one that is gone stops being asked and a new life is picked up. */
-  const watched = new Map<string, Simulation>()
-  let tree = false
-  let timed = false
-  /** The ECS world of each node, found again only when a session's node list changes. */
-  const plans = new Map<string, { readonly shape: string; readonly at: ReadonlyMap<string, WorldPlan> }>()
+  const watched = new Map<string, Watched>()
   let sampleErrors = 0
   let closed = false
 
   function read<A>(fn: () => A): A | undefined {
     try { return fn() } catch { sampleErrors++ }
   }
-  function valid(value: number | undefined, lower = 0) {
-    if (value === undefined || (Number.isFinite(value) && value >= lower)) return value
+  function valid(value: number | undefined) {
+    if (value === undefined || (Number.isFinite(value) && value >= 0)) return value
     sampleErrors++
     return undefined
   }
@@ -128,59 +156,38 @@ export function track(source: Source, options: TrackOptions = {}) {
   function draft(tick: number): Draft {
     const found = entries.get(tick)
     if (found) return found
-    const made: Draft = { tick, parts: new Map(), pending: new Map(), ms: null, network: undefined }
-    entries.set(tick, made)
-    // The newest `maxTicks` ticks and no more. The oldest has no tick before it, so it carries no transitions.
-    for (const [at] of entries) {
-      if (entries.size <= limit) break
-      entries.delete(at)
+    const made: Draft = {
+      tick, commits: new Map(), spent: new Map(), runs: [], nodes: [], ms: null, memory: empty, network: undefined
     }
+    entries.set(tick, made)
+    // The newest `maxTicks` ticks and no more. A rollback may run a tick older than any this tool has seen.
+    if (entries.size > limit) entries.delete(Math.min(...entries.keys()))
     return made
   }
 
+  /** The tick that runs now. */
   const stamp = () => tickOf(source) + 1
 
-  function row(item: Item) {
-    if (!keep) return
-    const held = draft(item.tick).pending
-    const rows = held.get(item.at) ?? []
-    if (rows.length === 0) held.set(item.at, rows)
-    rows.push(item)
-  }
-
-  /** The ECS worlds of one session's nodes. The walk that finds them runs only when the node list changes. */
-  function worlds(at: string, session: Simulation, state: State): ReadonlyMap<string, WorldPlan> {
-    const shape = state.nodes.map(node => node.path).join("\n")
-    const known = plans.get(at)
-    if (known?.shape === shape) return known.at
-    const found = new Map<string, WorldPlan>()
-    for (const live of session.program.nodes(state)) {
-      if (live.scene.world !== undefined) found.set(live.node.path, live.scene.world)
-    }
-    plans.set(at, { shape, at: found })
-    return found
-  }
-
-  function measure(at: string, session: Simulation, state: State): Memory {
-    const held = worlds(at, session, state)
+  function measure(): Memory {
+    const trees = host === undefined ? [] : [metricsOf(host.page.tree)]
+    // A session stands at its newest commit, so this restores nothing.
+    for (const { session } of watched.values()) trees.push(session.program.metrics(session.state))
     const used = valid(read(heapUsed))
-    const own = used === undefined ? empty : { ...empty, heapUsed: used }
-    if (held.size === 0) return own
-    let { entities, slots, columnBytes, physicsBytes, bodies, contacts } = own
-    for (const node of state.nodes) {
-      const plan = held.get(node.path)
-      const world = plan?.["~arcadekit/World"].metrics?.(node.world)
-      if (!world) continue
-      entities += world.entities
-      slots += world.slots
-      columnBytes += world.columnBytes
-      for (const solver of world.physics) {
+    let { nodes, entities, slots, columnBytes, physicsBytes, bodies, contacts } = empty
+    for (const tree of trees) {
+      nodes += tree.nodes
+      entities += tree.entities
+      slots += tree.slots
+      columnBytes += tree.columnBytes
+      for (const solver of tree.physics) {
         physicsBytes += solver.bytes
         bodies += solver.bodies
         contacts += solver.contacts
       }
     }
-    return Object.freeze({ ...own, entities, slots, columnBytes, physicsBytes, bodies, contacts })
+    return Object.freeze({
+      nodes, entities, slots, columnBytes, physicsBytes, bodies, contacts, ...(used !== undefined && { heapUsed: used })
+    })
   }
 
   function network(): Network | undefined {
@@ -188,7 +195,7 @@ export function track(source: Source, options: TrackOptions = {}) {
     let lead = 0
     let rollbacks = 0
     let linked = false
-    for (const session of watched.values()) {
+    for (const { session } of watched.values()) {
       const progress = read(session.progress)
       if (!progress) continue
       linked = true
@@ -206,214 +213,163 @@ export function track(source: Source, options: TrackOptions = {}) {
     return Object.keys(output).length ? Object.freeze(output) : undefined
   }
 
-  /** Close one watched part's tick: keep its commit, its spans, what changed in its tree and the samples. */
-  function settle(at: string, session: Simulation | undefined, open: Opened) {
-    if (open.settled) return
-    open.settled = true
-    const state = session === undefined ? host!.shell.state : session.state
-    const into = draft(open.tick)
-    const nodes: Node[] = []
-    for (const span of open.spans.values()) {
-      if (span.origin === undefined) continue
-      nodes.push(Object.freeze({
-        at,
-        path: span.path,
-        scene: sceneOf(span.path),
-        ms: span.end - span.origin,
-        systems: Object.freeze(span.systems)
-      }))
-    }
-    const rows = into.pending.get(at) ?? []
-    into.pending.delete(at)
-    if (keep) {
-      const was = entries.get(open.tick - 1)?.parts.get(at)?.commit
-      if (was) for (const node of changes(was, state)) rows.push({ ...node, tick: open.tick, at })
-    }
-    into.parts.set(at, {
-      commit: state,
-      nodes: Object.freeze(nodes),
-      rows: Object.freeze(rows),
-      memory: session === undefined ? empty : measure(at, session, state)
-    })
-    if (host === undefined) {
-      const total = nodes.reduce((sum, node) => sum + node.ms, 0)
-      into.ms = nodes.length > 0 ? total : null
-    }
+  /** Take the samples of a tick that has just committed. */
+  function sample(into: Draft) {
+    into.nodes = Object.freeze([...into.spent].filter(([, { timings }]) => timings.size > 0).map(([at, { ms, timings }]) =>
+      Object.freeze({ at, ms, timings: Object.freeze([...timings.values()].map(row => Object.freeze({ ...row }))) })))
+    if (host === undefined) into.ms = into.nodes[0]?.ms ?? null
+    into.memory = measure()
     into.network = network()
   }
 
-  /** What a commit mounted or unmounted since the one before it. */
-  function changes(was: State, now: State): readonly Omit<Item, "tick" | "at">[] {
-    const before = new Set(was.nodes.map(node => `${node.path}@${node.mounted}`))
-    const after = new Set(now.nodes.map(node => `${node.path}@${node.mounted}`))
-    const rows: Omit<Item, "tick" | "at">[] = []
-    for (const node of now.nodes) {
-      if (!before.has(`${node.path}@${node.mounted}`)) {
-        rows.push({ kind: "Transition", name: "Mounted", scene: sceneOf(node.path), value: { path: node.path } })
-      }
+  /** Read the commit of the last run of a session, once there is one. */
+  function settle(at: string, one: Watched) {
+    const { last, session } = one, { state } = session
+    one.last = undefined
+    // A rollback took the tick back, and it runs again now. A tick that threw left no commit either.
+    if (last === undefined || state.tick !== last.tick) return
+    last.into.commits.set(at, state)
+    if (keep) {
+      const { came, gone } = moved(last.from.game.image.root, state.game.image.root)
+      const row = (name: string) => ({ type, path }: Moved): Item =>
+        ({ tick: last.into.tick, at, kind: "Transition", name, from: type, value: { path } })
+      last.rows.push(...came.map(row("Mounted")), ...gone.map(row("Unmounted")))
     }
-    for (const node of was.nodes) {
-      if (!after.has(`${node.path}@${node.mounted}`)) {
-        rows.push({ kind: "Transition", name: "Unmounted", scene: sceneOf(node.path), value: { path: node.path } })
-      }
-    }
-    return rows
+    if (host === undefined) sample(last.into)
   }
 
-  function timing(open: Opened, path: string): SystemClock {
-    const found = open.spans.get(path)
-    const span: Span = found ?? { path, systems: [], origin: undefined, end: 0 }
-    if (!found) open.spans.set(path, span)
+  /** Add what a part measures in one run to what it has spent in this tick already. */
+  function timing(into: Draft, at: string): SystemClock {
+    const spent = into.spent.get(at) ?? { ms: 0, timings: new Map() }
+    into.spent.set(at, spent)
+    const before = spent.ms
+    let first: number | undefined
     return {
       now: () => {
-        const at = clock()
-        if (span.origin === undefined) span.origin = at
-        return at
+        const time = clock()
+        first ??= time
+        return time
       },
       system(name, phase, start, end) {
-        span.systems.push(Object.freeze({ name, phase, offsetMs: start - (span.origin ?? start), ms: end - start }))
-        span.end = Math.max(span.end, end)
+        const key = phase + "/" + name
+        const row = spent.timings.get(key) ?? { name, phase, ms: 0, count: 0 }
+        spent.timings.set(key, row)
+        row.ms += end - start
+        row.count++
+        spent.ms = before + end - (first ?? start)
       }
     }
   }
 
-  /** The probe of one watched part, rebuilt at the start of each of its ticks. */
-  function begin(at: string, session: Simulation | undefined): Probe {
-    const was = opened.get(at)
-    if (was !== undefined) settle(at, session, was)
-    const open: Opened = { tick: stamp(), spans: new Map(), settled: false }
-    opened.set(at, open)
+  /** The probe of a session, made anew at the start of each of its ticks. */
+  function begin(at: string, one: Watched): Probe {
+    settle(at, one)
+    const { open, session } = one, from = session.state, tick = from.tick + 1
+    for (const known of open.keys()) if (known <= session.confirmed.tick) open.delete(known)
+    let run = open.get(tick)
+    if (run === undefined) {
+      const into = draft(stamp())
+      run = { tick, into, from, rows: [] }
+      into.runs.push(run)
+      open.set(tick, run)
+    }
+    run.from = from
+    run.rows.length = 0
+    one.last = run
+    const { into, rows } = run
+    // A page pays for a rollback in the tick that rolls back. Without one, a tick is the session's own.
+    if (host === undefined) into.spent.delete(at)
     return {
-      timing: path => timing(open, path),
-      // The outermost part is where input enters. A session under a host is handed what routing left of it.
-      ...(at === "" && {
-        input: (player: string, action: string, data?: unknown) =>
-          row({
-            tick: open.tick, at, kind: "Input", name: action,
-            scene: `${host === undefined ? "player" : "seat"} ${player}`, value: data === undefined ? {} : data
-          })
-      }),
-      emitted: (fact: Fact) =>
-        row({
-          tick: open.tick, at, kind: "Emitted", name: fact.tag,
-          scene: fact.scene + (fact.key === null ? "" : ":" + fact.key), value: fact.body
+      timing: timing(host === undefined ? into : draft(stamp()), at),
+      ...(keep && {
+        input: (player: string, action: string, data?: unknown) => rows.push({
+          tick: into.tick, at, kind: "Input", name: action, from: `player ${player}`, value: data ?? {}
         }),
-      mail: (round, from, to, tag) =>
-        row({
-          tick: open.tick, at, kind: "Sent", name: tag, scene: sceneOf(from),
-          value: { round, from, to }
+        emitted: (fact: Fact) => rows.push({
+          tick: into.tick, at, kind: "Emitted", name: fact.tag, from: session.program.name, value: fact.message
         })
+      })
     }
   }
 
-  /** Watch the tree and every session it holds. A session that appeared since the last tick is picked up here. */
+  /** Watch every session there is. One that appeared since the last tick is picked up here. */
   function attach() {
-    if (host !== undefined && !tree) {
-      host.shell.watch(() => begin("", undefined))
-      tree = true
-    }
     const live = sessionsOf(source)
     for (const [at, session] of live) {
-      if (watched.get(at) === session) continue
-      session.watch(() => begin(at, session))
-      watched.set(at, session)
+      if (watched.get(at)?.session === session) continue
+      const one: Watched = { session, open: new Map(), last: undefined }
+      session.watch(() => begin(at, one))
+      watched.set(at, one)
     }
-    for (const [at, session] of [...watched]) {
-      if (live.get(at) === session) continue
-      watched.delete(at)
-      opened.delete(at)
-      plans.delete(at)
-    }
-  }
-  // A part another tool already watches refuses, and this tool must not keep the parts it took before that one.
-  try {
-    attach()
-    listen()
-  } catch (cause) {
-    close()
-    throw cause
+    for (const [at, { session }] of watched) if (live.get(at) !== session) watched.delete(at)
   }
 
-  function listen() {
-    if (host === undefined) return
+  /** A page has run a tick, and every session it holds stands at its newest commit. */
+  function ticked(tick: number, ms: number) {
+    const into = draft(tick)
+    into.ms = ms
+    attach()
+    for (const [at, one] of watched) {
+      settle(at, one)
+      // A session that is paused, or waits for its peers, ran nothing and stands where it stood.
+      into.commits.set(at, one.session.state)
+    }
+    sample(into)
+  }
+
+  if (host !== undefined) {
+    // The clock refuses a second tool. A page does not, so it is taken only after the clock is.
     host.clock.watch({
-      ticked: (tick, ms) => {
-        draft(tick).ms = ms
-        attach()
-      },
+      ticked,
       drawn: (frame: Drawn) => {
         frames.push(frame)
         while (frames.length > limit) frames.shift()
       }
     })
-    timed = true
+    host.page.watch(() => timing(draft(stamp()), ""))
+  }
+  // A session another tool already watches refuses, and this tool must not keep what it took before that one.
+  try {
+    attach()
+  } catch (cause) {
+    close()
+    throw cause
   }
 
   /** Let go of everything this tool watches, and of nothing another one does. */
   function close() {
     if (closed) return
+    flush()
     closed = true
-    if (timed) host?.clock.watch(undefined)
-    if (tree) host?.shell.watch(undefined)
-    for (const session of watched.values()) session.watch(undefined)
-    timed = tree = false
+    host?.clock.watch(undefined)
+    host?.page.watch(undefined)
+    for (const { session } of watched.values()) session.watch(undefined)
     watched.clear()
-    opened.clear()
   }
 
   /**
-   * Read every part whose tick has committed into its entry. A tick is open until the next one starts, so without
-   * this a paused game would hide the very tick it stopped on.
+   * Read the commits that nobody has read yet. A bare session does not say when its tick is over, so without this a
+   * session that stands still would hide the very tick it stopped on.
    */
   function flush() {
-    for (const [at, open] of opened) {
-      if (!open.settled && tickOf(source) >= open.tick) settle(at, watched.get(at), open)
-    }
-  }
-
-  const sum = (parts: Iterable<Part>): Memory => {
-    let total: Memory = empty
-    for (const part of parts) {
-      total = {
-        entities: total.entities + part.memory.entities,
-        slots: total.slots + part.memory.slots,
-        columnBytes: total.columnBytes + part.memory.columnBytes,
-        physicsBytes: total.physicsBytes + part.memory.physicsBytes,
-        bodies: total.bodies + part.memory.bodies,
-        contacts: total.contacts + part.memory.contacts,
-        ...(part.memory.heapUsed === undefined ? {} : { heapUsed: part.memory.heapUsed })
-      }
-    }
-    return Object.freeze(total)
+    for (const [at, one] of watched) settle(at, one)
   }
 
   /** Every entry whose tick has committed, oldest first. */
   function window(): readonly Entry[] {
     flush()
-    const found: Entry[] = []
-    for (const entry of entries.values()) {
-      if (entry.parts.size === 0) continue
-      const parts = [...entry.parts.values()]
-      found.push(Object.freeze({
-        tick: entry.tick,
-        commits: new Map([...entry.parts].map(([at, part]) => [at, part.commit])),
-        nodes: parts.flatMap(part => part.nodes),
-        rows: parts.flatMap(part => part.rows),
-        ms: entry.ms,
-        memory: sum(parts),
-        network: entry.network
-      }))
-    }
-    return found.sort((a, b) => a.tick - b.tick)
+    const now = tickOf(source)
+    return [...entries.values()].filter(({ tick }) => tick <= now).sort((a, b) => a.tick - b.tick)
+      .map(({ commits, memory, ms, network, nodes, runs, tick }) =>
+        Object.freeze({ tick, commits, nodes, rows: runs.flatMap(run => run.rows), ms, memory, network }))
   }
 
   function report(): Report {
-    const ticks: readonly Tick[] = window().map(entry => Object.freeze({
-      tick: entry.tick, ms: entry.ms, nodes: entry.nodes, memory: entry.memory, network: entry.network
-    }))
+    const ticks: readonly Tick[] = window().map(({ memory, ms, network, nodes, tick }) =>
+      Object.freeze({ tick, ms, nodes, memory, network }))
     const durations = ticks.flatMap(tick => tick.ms === null ? [] : [tick.ms]).sort((a, b) => a - b)
     return Object.freeze({
-      format: 2 as const,
+      format: 3 as const,
       ticks,
       frames: Object.freeze(frames.slice()),
       network: closed ? undefined : network(),
@@ -432,17 +388,18 @@ export function track(source: Source, options: TrackOptions = {}) {
   return {
     report,
     entries: window,
-    /** The commit of one watched part at a tick in the window. */
-    commit: (at: string, tick: number): State | undefined => entries.get(tick)?.parts.get(at)?.commit,
     /** The newest tick that has committed into the window. */
     get latest() {
       flush()
-      let newest = -1
-      for (const entry of entries.values()) if (entry.parts.size > 0) newest = Math.max(newest, entry.tick)
-      return newest
+      const now = tickOf(source)
+      return [...entries.keys()].reduce((newest, tick) => tick <= now ? Math.max(newest, tick) : newest, -1)
     },
     clear() {
-      flush() // A committed tick nobody has read yet would come back with the next report.
+      // A committed tick nobody has read yet would come back with the next report.
+      for (const one of watched.values()) {
+        one.last = undefined
+        one.open.clear()
+      }
       entries.clear()
       frames.length = 0
       sampleErrors = 0

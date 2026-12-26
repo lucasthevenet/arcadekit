@@ -42,7 +42,7 @@ const ask = Schema.TaggedStruct("Ask", { ...header, order: tick, frozen: Schema.
 /** What a joining peer needs before its first tick. */
 const start = Schema.TaggedStruct("Start", {
   ...header,
-  scene: text,
+  game: text,
   seed: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_ffff })),
   props: Schema.Json,
   checkpoint: Schema.String,
@@ -70,13 +70,13 @@ export type Hold = typeof hold.Type
 export type Ask = Omit<typeof ask.Type, keyof typeof header | "_tag">
 export type Commit = Omit<typeof commit.Type, keyof typeof header | "_tag" | "tick">
 export type Start =
-  Omit<typeof start.Type, keyof typeof header | "_tag" | "digest" | "scene" | "maxPrediction" | "rate">
+  Omit<typeof start.Type, keyof typeof header | "_tag" | "digest" | "game" | "maxPrediction" | "rate">
 
 const maxInput = 65_536
 /**
  * The room one frame of a packet can need in a commit. `receiveInput` measures it as the host writes it, and little can
  * be added after that. A late or a predicted press is written `false` where it was `true`, which is one character more
- * for an entry of at least 33. And late turns of a wheel join any frame, but only for the axes that a scene lists.
+ * for an entry of at least 33. And late turns of a wheel join any frame, but only for the axes that the game lists.
  */
 const maxFrame = maxInput + maxInput / 16
 
@@ -89,8 +89,8 @@ function bounded(packet: string, limit: number) {
 const says = (packet: string, tag: "Ask" | "Pause") => packet.startsWith(`{"_tag":"${tag}"`)
 
 export interface ProtocolOptions {
-  /** The root contract's name. A peer running another scene is rejected at the first packet. */
-  readonly scene: string
+  /** The name of the game. A peer that runs another one is rejected at the first packet. */
+  readonly game: string
   /** The game's rules and content, so two builds that disagree never share a session. */
   readonly signature: string
   /** Members of the session. The frame record of a commit may name no one else but the authority. */
@@ -107,7 +107,7 @@ export interface ProtocolOptions {
  * @since 1.0.0-alpha.3
  */
 export function sessionProtocol(options: ProtocolOptions) {
-  const { scene, signature, maxPlayers = 16, maxPrediction = 12, dt = 1 / 60 } = options
+  const { game, signature, maxPlayers = 16, maxPrediction = 12, dt = 1 / 60 } = options
   /** One frame for every member, and one for an authority that plays nobody and has something to say. */
   const maxFrames = maxPlayers + 1
   // A member's frame of one tick can carry the presses and choices of one that came too late for its own.
@@ -126,7 +126,7 @@ export function sessionProtocol(options: ProtocolOptions) {
 
   return {
     version: wireFormat,
-    scene,
+    game,
     maxPrediction,
     input: writeInput,
     receiveInput(match: string, packet: string) {
@@ -179,12 +179,12 @@ export function sessionProtocol(options: ProtocolOptions) {
       return freeze({ pause: data.pause ?? undefined })
     },
     start(match: string, payload: Start) {
-      const body = { match, signature, scene, maxPrediction, rate: dt, ...payload }
+      const body = { match, signature, game, maxPrediction, rate: dt, ...payload }
       return JSON.stringify({ _tag: "Start", version: wireFormat, ...body, digest: hash(body as never) })
     },
     receiveStart(match: string, packet: string, player: string | null) {
       const { _tag: _tag, version: _version, digest: expected, ...data } = readStart(JSON.parse(packet))
-      if (data.scene !== scene || data.signature !== signature || data.match !== match || data.player !== player ||
+      if (data.game !== game || data.signature !== signature || data.match !== match || data.player !== player ||
           hash(data as never) !== expected) {
         throw new TypeError("Incompatible session, match or player")
       }

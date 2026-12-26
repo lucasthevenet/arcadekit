@@ -8,13 +8,13 @@ import { spawnSync } from "node:child_process"
 import { Effect, Fiber, Latch, Schema } from "effect"
 import { Session } from "arcadekit"
 import { Outbox, SQLite } from "arcadekit/outbox"
-import { contract, crossing, CrossingLogic, harbor, length, parcel } from "./fixtures/outbox/outbox.ts"
+import { contract, crossing, CrossingGame, harbor, length, parcel } from "./fixtures/outbox/outbox.ts"
 
 const item = parcel(crossing, 100)
 it.live("confirmation stores a complete result, with immutable idempotency across replays", () =>
   Effect.gen(function*() {
     const { queue, record } = harbor(Outbox.memory())
-    const race = yield* Session.run(Session.local(CrossingLogic), { policies: [record] })
+    const race = yield* Session.run(Session.local(CrossingGame), { policies: [record] })
     for (let i = 1; i < length; i++) yield* race.tick()
     assert.equal(yield* queue.read(crossing), undefined)
     yield* race.tick()

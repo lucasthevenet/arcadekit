@@ -12,11 +12,11 @@ import Pathfinding from "../../../components/examples/Pathfinding.astro"
 
 ## Spread a search across ticks
 
-`Nav.findPath(map, start, goal)` returns the result immediately. For a large map, keep the search in the scene and call `Nav.advance` once per tick. This courier explores up to two cells per tick on the original map, then follows the route at three cells per second.
+`Nav.findPath(map, start, goal)` returns the result immediately. For a large map, keep the search in the state of a node and call `Nav.advance` once per tick. This courier explores up to two cells per tick on the original map, then follows the route at three cells per second.
 
 ```ts
-import { Schema } from "effect"
-import { Scene } from "arcadekit"
+import { Effect } from "effect"
+import { Node } from "arcadekit"
 import { Vec2 } from "arcadekit/math"
 import { Nav, Steering } from "arcadekit/navigation"
 
@@ -25,24 +25,33 @@ const map = Nav.grid([
   [1, 9, 1, 1],
   [1, 0, 0, 1]
 ])
-const start = Vec2.make(0, 1)
-const goal = Vec2.make(3, 1)
-const Courier = Scene.simulation({
-  name: "Courier",
-  model: Schema.Struct({
-    position: Vec2.schema, route: Nav.searchSchema, next: Schema.Int
+
+class Courier extends Node.Service<Courier>()("Courier", {
+  make: Effect.fnUntraced(function*({ start, goal }: { readonly start: Vec2.Vec2; readonly goal: Vec2.Vec2 }) {
+    const position = yield* Node.state(start)
+    const next = yield* Node.state(0)
+    const route = yield* Node.state<Nav.Search>(Nav.start(map, start, goal), { schema: Nav.searchSchema })
+
+    yield* Node.process(Effect.gen(function*() {
+      yield* route.update(search => Nav.advance(search, 2))
+      const found = yield* route.get
+      if (found._tag !== "Found") return
+      const step = Steering.follow(yield* position.get, found.path, yield* next.get, 3 * (yield* Node.delta))
+      yield* position.set(step.position)
+      yield* next.set(step.next)
+    }))
+    return { position: position.get, route: route.get }
   })
-})
-const CourierLogic = Courier.logic({
-  init: () => ({ position: start, route: Nav.start(map, start, goal), next: 0 }),
-  step({ model, dt }) {
-    const route = Nav.advance(model.route, 2)
-    if (route._tag !== "Found" || model.next === route.path.length) return { ...model, route }
-    const { position, next } = Steering.follow(model.position, route.path, model.next, 3 * dt)
-    return { position, next, route }
-  }
-})
+}) {}
+
+class Town extends Node.Service<Town>()("Town", {
+  make: Effect.fnUntraced(function*() {
+    return yield* Courier.add("Courier", { start: Vec2.make(0, 1), goal: Vec2.make(3, 1) })
+  })
+}) {}
 ```
+
+A search is not plain JSON, so its state has a schema. The [rules of nodes](/guides/nodes/#know-the-rules) say when a state needs one.
 
 ## Choose a map
 
@@ -60,6 +69,6 @@ The budget counts expanded cells or faces. Equal A* scores favor the higher cost
 
 `Steering.follow` carries remaining travel through turns and reports `arrived` when `next` reaches the path length. For velocity-based motion, use `Steering.seek(position, target, speed)` or `Steering.arrive(position, target, speed, slowingRadius)` and apply the desired velocity in your movement system.
 
-Use `Nav.gridSchema`, `Nav.meshSchema`, `Nav.searchSchema` and `Nav.resultSchema` in scene models and ECS resources. A checkpoint stores the map, endpoints and expansion count for each pending search. Restoring it rebuilds the search by repeating those expansions once. For many agents sharing a large map, saving completed results alone reduces checkpoint size and restore work.
+Use `Nav.gridSchema`, `Nav.meshSchema`, `Nav.searchSchema` and `Nav.resultSchema` in `Node.state`, in the props of a node and in ECS resources. A checkpoint stores the map, endpoints and expansion count for each pending search. Restoring it rebuilds the search by repeating those expansions once. For many agents sharing a large map, saving completed results alone reduces checkpoint size and restore work.
 
 Run `pnpm run test:navigation` to check a 450-tick replay across Node and Chromium and test the pathfinding controls. `pnpm run bench:navigation` compares immediate and budgeted searches on the same 96 × 64 grid, checks that each result matches and reports total and per-tick timings.

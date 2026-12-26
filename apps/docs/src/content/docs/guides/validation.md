@@ -19,7 +19,7 @@ Download the **production-validation** artifact from the run. Actions retains it
 
 | Report | Checks and measurements |
 | --- | --- |
-| `compatibility.json` | Verify a browser recording in Node, restore a paused scene tree after reloading IndexedDB, reject a competing writer and match five checkpoint hashes during a 300-tick Rapier 3D run. The scene restores at tick 120. |
+| `compatibility.json` | Verify a browser recording in Node, restore a paused match after reloading IndexedDB, reject a competing writer and match five checkpoint hashes during a 300-tick Rapier 3D run. The match restores at tick 120. |
 | `performance-60.json` or `performance-300.json` | Verify a 96-tick Rapier 2D recording from Node, recover from a failed download and invalid digest, reject a damaged save, restore the prior revision, interrupt and remount the host, restore WebGL after a resize and drive the game with real browser input events. Includes totals and per-second samples. |
 
 If setup fails before a report exists, inspect the first failed step in the job log. When a target exceeds a timing limit, check the slow windows and reproduce on an idle machine.
@@ -65,4 +65,4 @@ node test/production/summary.ts 60
 
 Run `VALIDATION_TARGET=webkit pnpm run test:production` to isolate one target. Single-target runs have a separate filename. Use `VALIDATION_SECONDS=300 pnpm run test:soak` for five minutes per target. The runners accept `CHROMIUM_PATH`, `FIREFOX_PATH` and `WEBKIT_PATH` to select compatible executables. Locally, without `REQUIRE_WEBGL=1`, a browser without WebGL 2 or its loss extension reports that limitation and continues.
 
-Local sessions and rollback matches use the same scene tree. Networked simulation requires deterministic initialization.
+Local and online matches run the same tree of nodes. An online match needs every node to be made the same way on every machine.

@@ -1,11 +1,11 @@
 /**
  * Reef Runner: one dive, a pool of air and three upgrades.
  *
- * The reef is the whole game. The local scene around it turns a key into the tile it leads to, and remembers the last
+ * The reef is the whole game. A node of the page around it turns a key into the tile it leads to, and remembers the last
  * thing the reef said.
  */
-import { Result, Schema } from "effect"
-import { Input, Message, Scene, Session } from "arcadekit"
+import { Effect, Option, Result, Schema } from "effect"
+import { Input, Message, Node, Session } from "arcadekit"
 import { Progression } from "arcadekit/progression"
 
 export const Diver = Progression.define({
@@ -31,14 +31,18 @@ export const reef = [
 export const width = reef[0].length
 export const tiles = [...reef.join("")]
 export const vault = tiles.indexOf("V")
-const pearls = tiles.flatMap((t, i) => t === "P" || t === "G" ? [i] : [])
+export const pearls = tiles.flatMap((t, i) => t === "P" || t === "G" ? [i] : [])
 const cell = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: tiles.length - 1 }))
-const model = Schema.Struct({
-  diver: Diver.schema, position: cell, moves: Schema.Int, remaining: Schema.Array(cell)
-})
-export type Model = typeof model.Type
+/** How a dive stands. */
+export interface Model {
+  readonly diver: typeof Diver.schema.Type
+  readonly position: number
+  readonly moves: number
+  readonly remaining: readonly number[]
+}
 export type Skill = typeof Diver.skill.Type
-const initial = (): Model => ({ diver: Diver.initial(), position: tiles.indexOf("S"), moves: 0, remaining: pearls })
+/** The reef before anybody moved, which the page also draws until its session is there. */
+export const start: Model = { diver: Diver.initial(), position: tiles.indexOf("S"), moves: 0, remaining: pearls }
 export const capacity = (m: Model) => 12 + 4 * m.diver.ranks.Tank
 // Keep moves spent even when the player changes tanks.
 export const air = (m: Model) => Math.max(0, capacity(m) - m.moves)
@@ -93,52 +97,53 @@ export function blocked(m: Model, to: number) {
   return null
 }
 
-export const ReefRunner = Scene.simulation({
-  name: "ReefRunner",
-  model,
-  input: Sub,
+export class ReefRunner extends Node.Service<ReefRunner>()("ReefRunner", {
+  make: Effect.fnUntraced(function*() {
+    const diver = yield* Node.state(start.diver)
+    const position = yield* Node.state(start.position)
+    const moves = yield* Node.state(start.moves)
+    const remaining = yield* Node.state(start.remaining)
+    const dive: Effect.Effect<Model> = Effect.all({
+      diver: diver.get, position: position.get, moves: moves.get, remaining: remaining.get
+    })
+
+    yield* Node.connect(Node.pressed(Sub.Move), Effect.fnUntraced(function*({ data: { to } }) {
+      const now = yield* dive, reason = blocked(now, to)
+      if (reason) return yield* Node.announce(reason)
+      yield* position.set(to)
+      yield* moves.update(n => n + 1)
+      yield* Node.announce(new Moved({ to }))
+      const cells = now.remaining.filter(i => dx(i, to) + dy(i, to) <= now.diver.ranks.Magnet)
+      if (!cells.length) return
+      const gain = Diver.gain(now.diver, xp(cells))
+      yield* remaining.set(now.remaining.filter(i => !cells.includes(i)))
+      yield* diver.set(gain.state)
+      yield* Node.announce(new Collected({ cells }))
+      for (const level of gain.levels) yield* Node.announce(new LeveledUp({ level }))
+      for (const reward of gain.unlocks) yield* Node.announce(new Unlocked({ reward }))
+    }))
+    yield* Node.connect(Node.pressed(Sub.Train), Effect.fnUntraced(function*({ data: { skill } }) {
+      if (won(yield* dive)) return yield* Node.announce(new Finished())
+      const result = Diver.train(yield* diver.get, skill)
+      if (Result.isFailure(result)) return yield* Node.announce(new Blocked({ reason: result.failure }))
+      yield* diver.set(result.success)
+      yield* Node.announce(new Trained({ skill }))
+    }))
+    yield* Node.connect(Node.pressed(Sub.Respec), Effect.fnUntraced(function*() {
+      if (won(yield* dive)) return yield* Node.announce(new Finished())
+      yield* diver.update(Diver.respec)
+      yield* Node.announce(new Reassigned())
+    }))
+    return { dive }
+  })
+}) {}
+
+export const ReefRunnerGame = Node.simulation(ReefRunner, {
+  input: [Sub],
   emits: [
     Moved, Collected, LeveledUp, Unlocked, Finished, OutOfAir, Unreachable,
     NeedFins, Locked, Trained, Blocked, Reassigned
-  ],
-  shares: ({ model }) => model,
-  invariants: {
-    "Every pearl pays once": ({ model: m }) => m.diver.xp === Math.min(Diver.maxXp, xp(pearls) - xp(m.remaining)),
-    "Only a level five diver can enter the vault": ({ model: m }) => !won(m) || Diver.unlocked(m.diver, "Vault")
-  }
-})
-export const ReefRunnerLogic = ReefRunner.logic({
-  init: initial,
-  on: {
-    Move($, { to }) {
-      const { model } = $
-      const reason = blocked(model, to)
-      if (reason) return $.emit(reason)
-      const moved = $.evolve({ position: to, moves: n => n + 1 }).emit(new Moved({ to }))
-      const cells = model.remaining.filter(i => dx(i, to) + dy(i, to) <= model.diver.ranks.Magnet)
-      if (!cells.length) return moved
-      const gain = Diver.gain(model.diver, xp(cells))
-      const rewards = [
-        ...gain.levels.map(level => new LeveledUp({ level })),
-        ...gain.unlocks.map(reward => new Unlocked({ reward }))
-      ]
-      // `emit` carries one message, so a run of rewards folds into the transition it belongs to.
-      return rewards.reduce(
-        (step, reward) => step.emit(reward),
-        moved.evolve({ remaining: rest => rest.filter(i => !cells.includes(i)), diver: gain.state })
-          .emit(new Collected({ cells }))
-      )
-    },
-    Train($, { skill }) {
-      if (won($.model)) return $.emit(new Finished())
-      const result = Diver.train($.model.diver, skill)
-      return Result.isFailure(result) ? $.emit(new Blocked({ reason: result.failure }))
-        : $.evolve({ diver: result.success }).emit(new Trained({ skill }))
-    },
-    Respec: $ =>
-      won($.model) ? $.emit(new Finished())
-        : $.evolve({ diver: Diver.respec($.model.diver) }).emit(new Reassigned())
-  }
+  ]
 })
 
 /** One button for every way to swim, because a direction a handler reads off an axis is gone by the next tick. */
@@ -157,61 +162,51 @@ export const Keys = Input.actions("Reef", {
   Restart: Input.button([Input.key("KeyR")])
 })
 
-const shell = Schema.Struct({ run: Schema.Int, note: Schema.String })
-export type Shell = typeof shell.Type
-
-/** The page around the dive: which dive is on, and the last thing the reef said about it. */
-export const Dive = Scene.local({ name: "Dive", model: shell, input: Keys })
-
-/** One step of the submarine, from whichever handler the key belongs to. A step off the reef is no move at all. */
-const swim = <T, $ extends {
-  readonly get: (contract: typeof ReefRunner) => Model | undefined
-  readonly press: (input: Input.Pressable) => T
-}>($: $, right: number, down: number): T | $ => {
-  const reef = $.get(ReefRunner)
-  const to = reef === undefined ? null : ahead(reef.position, right, down)
-  return to === null ? $ : $.press(Sub.Move({ to }))
-}
-
 const learned = {
   Fins: "Fins equipped! Tap a diagonal tile or use Q, E, Z and C.",
   Tank: "Tank upgraded! You can swim 4 more moves.",
   Magnet: "Magnet equipped! Each move also collects pearls directly beside you."
 }
 
-export const DiveLogic = Dive.logic({
-  uses: [Scene.optional(ReefRunner)],
-  children: ({ model }) => ({ reef: Session.local(ReefRunnerLogic, { key: String(model.run) }) }),
-  init: () => ({ run: 0, note: "" }),
-  on: {
-    West: $ => swim($, -1, 0),
-    East: $ => swim($, 1, 0),
-    North: $ => swim($, 0, -1),
-    South: $ => swim($, 0, 1),
-    Northwest: $ => swim($, -1, -1),
-    Northeast: $ => swim($, 1, -1),
-    Southwest: $ => swim($, -1, 1),
-    Southeast: $ => swim($, 1, 1),
-    Fins: $ => $.press(Sub.Train({ skill: "Fins" })),
-    Tank: $ => $.press(Sub.Train({ skill: "Tank" })),
-    Magnet: $ => $.press(Sub.Train({ skill: "Magnet" })),
-    // A new dive is a new session of the same reef.
-    Restart: $ => $.set({ run: $.model.run + 1, note: "" }),
-    ReefRunner: {
-      NeedFins: $ => $.evolve({ note: "Upgrade Fins to swim diagonally." }),
-      Locked: $ => $.evolve({ note: "Reach level 5 to unlock the vault." }),
-      Reassigned: $ => $.evolve({ note: "Points returned. Choose your new upgrades." }),
-      Trained: ($, { skill }) => $.evolve({ note: learned[skill] }),
-      Collected: ($, { cells }) => {
-        const reef = $.get(ReefRunner)
-        const left = reef === undefined ? 0 : Diver.view(reef.diver).remaining
-        return $.evolve({ note: "+" + xp(cells) + " XP · " + left + " XP to the next level." })
-      },
-      LeveledUp: ($, { level }) => $.evolve({ note: "Level " + level + "! Choose an upgrade." }),
-      Unlocked: $ => $.evolve({ note: "Level 5! The vault is open. Swim to the chest." })
-    }
-  }
-})
+/** One dive as the page follows it: the reef, and the last thing it said. */
+export class Dive extends Node.Service<Dive>()("Dive", {
+  make: Effect.fnUntraced(function*() {
+    const match = yield* Session.add("Reef", Session.local(ReefRunnerGame))
+    const note = yield* Node.state("")
 
-/** The reef before its session has answered, so the page never reads a hole. */
-export const nothing: Model = initial()
+    for (const [key, right, down] of [
+      [Keys.West, -1, 0], [Keys.East, 1, 0], [Keys.North, 0, -1], [Keys.South, 0, 1],
+      [Keys.Northwest, -1, -1], [Keys.Northeast, 1, -1], [Keys.Southwest, -1, 1], [Keys.Southeast, 1, 1]
+    ] as const) {
+      // A step off the reef is no move at all.
+      yield* Node.connect(Node.pressed(key), Effect.fnUntraced(function*() {
+        const to = Option.map(yield* match.read(reef => reef.dive), ({ position }) => ahead(position, right, down))
+        if (Option.isSome(to) && to.value !== null) yield* Node.press(Sub.Move({ to: to.value }))
+      }))
+    }
+    for (const skill of Diver.skills) {
+      yield* Node.connect(Node.pressed(Keys[skill]), () => Node.press(Sub.Train({ skill })))
+    }
+
+    yield* Node.connect(match.heard(NeedFins), () => note.set("Upgrade Fins to swim diagonally."))
+    yield* Node.connect(match.heard(Locked), () => note.set("Reach level 5 to unlock the vault."))
+    yield* Node.connect(match.heard(Reassigned), () => note.set("Points returned. Choose your new upgrades."))
+    yield* Node.connect(match.heard(Trained), ({ skill }) => note.set(learned[skill]))
+    yield* Node.connect(match.heard(Collected), Effect.fnUntraced(function*({ cells }) {
+      const { diver } = Option.getOrThrow(yield* match.read(reef => reef.dive))
+      yield* note.set("+" + xp(cells) + " XP · " + Diver.view(diver).remaining + " XP to the next level.")
+    }))
+    yield* Node.connect(match.heard(LeveledUp), ({ level }) => note.set("Level " + level + "! Choose an upgrade."))
+    yield* Node.connect(match.heard(Unlocked), () => note.set("Level 5! The vault is open. Swim to the chest."))
+    return { match, note: note.get }
+  })
+}) {}
+
+/** Starting over is a new dive in the same reef. */
+export class Expedition extends Node.Service<Expedition>()("Expedition", {
+  make: Effect.fnUntraced(function*() {
+    const dives = yield* Node.group("Dives", Dive)
+    yield* dives.spawn()
+    yield* Node.connect(Node.pressed(Keys.Restart), () => Effect.andThen(dives.free(), dives.spawn()))
+  })
+}) {}

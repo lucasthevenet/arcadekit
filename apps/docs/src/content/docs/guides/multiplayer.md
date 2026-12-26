@@ -3,36 +3,43 @@ title: "Multiplayer prediction and rollback"
 topics: [core, server]
 ---
 
-A multiplayer game is a `Scene.simulation` that several machines run at the same time. One machine is the authority. It decides which input belongs to each tick and confirms the tick. The other machines predict ahead of it, so a player sees their own input at once, and they correct the past when a confirmed tick disagrees. The scenes are the same ones you play on one machine. Only the way you place them changes.
+A multiplayer game is an ordinary game that several machines run at the same time. One machine is the authority. It decides which input belongs to each tick and confirms the tick. The other machines predict ahead of it, so a player sees their own input at once, and they correct the past when a confirmed tick disagrees. The nodes are the same ones you play on one machine. Only the way the page opens the match changes.
 
-Give each player a car keyed by `Player.Id`. Each car reads only its owner's controls through `$.input`, so nobody can dash for another player.
+Give each player a car of their own. Each car reads only the controls of its player, so nobody can dash for somebody else.
 
 ```ts
-import { Effect, Layer, Schema } from "effect"
-import { Input, Player, Scene, Session } from "arcadekit"
+import { Effect, Layer, Option, Schema } from "effect"
+import { Input, Node, Player, Session } from "arcadekit"
 
 const Pad = Input.actions("Race", {
   Move: Input.axis([Input.keys("KeyA", "KeyD")]),
   Dash: Input.button([Input.key("Space")])
 })
-const Car = Scene.simulation({
-  name: "Car", key: Player.Id, input: Pad,
-  model: Schema.Struct({ x: Schema.Finite })
-})
-const CarLogic = Car.logic({
-  init: () => ({ x: 0 }),
-  on: { Dash: $ => $.evolve({ x: x => x + 6 }) },
-  step: $ => $.evolve({ x: x => x + $.input.Move })
-})
-const Track = Scene.simulation({ name: "Track" })
-const TrackLogic = Track.logic({
-  children: ({ players }) => ({
-    cars: players.map(key => Scene.child(CarLogic, { key }))
+
+class Car extends Node.Service<Car>()("Car", {
+  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+    const x = yield* Node.state(0)
+    yield* Node.connect(Node.pressed(Pad.Dash, player), () => x.update(x => x + 6))
+    yield* Node.process(Effect.gen(function*() {
+      const { Move } = yield* Node.input(Pad, player)
+      yield* x.update(x => x + Move)
+    }))
+    return { x: x.get }
   })
-})
+}) {}
+
+class Track extends Node.Service<Track>()("Track", {
+  make: Effect.fnUntraced(function*() {
+    const cars = yield* Node.group("Cars", Car)
+    yield* Node.connect(Node.joined, player => cars.spawn({ player }))
+    yield* Node.connect(Node.left, player => cars.free(car => car.player === player))
+    return { car: (player: Player.Id) => cars.find(car => car.player === player) }
+  })
+}) {}
+const TrackGame = Node.simulation(Track, { input: [Pad] })
 ```
 
-Connect two clients to the same host with in-memory links. Press Dash on the first client and read its car from the confirmed state.
+Connect two clients to the same host with links in memory. Press Dash on the first client and read its car from the confirmed state.
 
 ```ts
 import { SessionHost } from "arcadekit/server"
@@ -42,12 +49,12 @@ const wire = { match: "practice", signature: "race/1" }
 const forward = { actions: { [Pad.Move.id]: 1 }, groups: [], messages: [] }
 
 const run = Effect.scoped(Effect.gen(function*() {
-  const host = yield* SessionHost.host(Session.online(TrackLogic, { room: wire.match, seats: 2 }), wire)
+  const host = yield* SessionHost.host(Session.online(TrackGame, { room: wire.match, seats: 2 }), wire)
   const enter = Effect.gen(function*() {
     const seat = yield* host.admit()
     const [mine, theirs] = yield* Transport.pair()
     yield* seat.serve(theirs)
-    return yield* SessionHost.join(TrackLogic, mine, { ...wire, player: seat.player })
+    return yield* SessionHost.join(TrackGame, mine, { ...wire, player: seat.player })
   })
   const coral = yield* enter
   const mint = yield* enter
@@ -57,26 +64,35 @@ const run = Effect.scoped(Effect.gen(function*() {
   yield* mint.advance()
   while (host.peers.some(peer => peer.received < 1)) yield* Effect.yieldNow
   yield* host.advance()
-  return Session.at(host.session.confirmed).model(Car, me)?.x // 7
+  return host.session.confirmed.game.read(track =>
+    Effect.flatMap(track.car(me), Option.match({ onNone: () => Effect.succeed(0), onSome: car => car.x })))
 }))
+Effect.runPromise(run).then(console.log) // 7
 ```
 
-A page writes none of this. Its tree selects the session and a layer supplies the link.
+A page writes none of this. A node of it opens the match, and a layer supplies the link.
 
-## Join from a scene tree
+## Join from a page
 
-`Session.online` places a simulation under a local scene. Menus, settings and the end screen stay in local scenes around it and never reach the network. Selecting the child joins the room, and deselecting it leaves the room. A child that names another `room` leaves the old one and joins the new one. A child with a new `key` joins the same room again.
+`Session.online` is a match in a room. Give it to `Session.add` in a node of the page, as you would a `Session.local`. Menus, settings and the end screen are nodes around it and never reach the network. Adding the node joins the room, and freeing it leaves.
 
 ```ts
 const Door = Input.actions("Door", { Enter: Input.button([Input.key("Enter")]) })
-const Lobby = Scene.local({
-  name: "Lobby", model: Schema.Struct({ playing: Schema.Boolean }), input: Door
-})
-const LobbyLogic = Lobby.logic({
-  init: () => ({ playing: false }),
-  on: { Enter: $ => $.evolve({ playing: true }) },
-  children: ({ model }) => ({ race: model.playing && Session.online(TrackLogic, { room: "practice", seats: 2 }) })
-})
+
+class Online extends Node.Service<Online>()("Online", {
+  make: Effect.fnUntraced(function*({ room }: { readonly room: string }) {
+    return { match: yield* Session.add("Match", Session.online(TrackGame, { room })) }
+  })
+}) {}
+
+class Lobby extends Node.Service<Lobby>()("Lobby", {
+  make: Effect.fnUntraced(function*() {
+    const matches = yield* Node.group("Matches", Online)
+    const join = Effect.andThen(matches.free(), matches.spawn({ room: "practice" }))
+    yield* Node.connect(Node.pressed(Door.Enter), () => join)
+    return { matches: matches.all }
+  })
+}) {}
 
 const Room = Layer.succeed(Session.Transport)(Session.Transport.of({
   join: room => Effect.map(Transport.connect("wss://example.com/" + room), connection => ({
@@ -85,38 +101,41 @@ const Room = Layer.succeed(Session.Transport)(Session.Transport.of({
 }))
 ```
 
-The room answers with the connection and the member this machine plays. It decides the member after it has authenticated the caller. A `member` of `null` watches the match.
+Provide `Room` around `Browser.run`. The room answers with the connection and the member this machine plays. It decides the member after it has authenticated the caller. A `member` of `null` watches the match.
 
-The room answers between ticks. Until then the simulation is not mounted, `$.get(Track)` is `undefined`, and `h.links.race.status` is `"connecting"` in a view. The status becomes `"live"` when the match runs. It becomes `"lost"` when the link ends and `"desynced"` when this machine disagrees with the authority about a confirmed tick. `reason` says why. Nothing retries by itself. Give the child another `key`, or deselect it and select it again, to join afresh.
+The room answers between ticks. Until then there is no game: `match.read` gives nothing, `h.session` shows nothing, and the `status` of `match.link` is `"connecting"`. It becomes `"live"` when the match runs, `"lost"` when the link ends and `"desynced"` when this machine disagrees with the authority about a confirmed tick. `reason` says why. Nothing retries by itself. Free the node and spawn another to join afresh, as `join` does above.
+
+`seats` of `Session.online` is one unless you set it. On a host it is the number of players the match starts with. On a page it is the number of players at this machine that the room is asked for.
 
 ## Open a match for its first player
 
-A server can open a match when the first player arrives. It then has to know which match to open. `join` is also told the `scene` the child selects and the `props` it gives that scene. `scene` is a name. `props` is JSON, encoded with the schema of the scene. Send both over the new link, and let the server answer with the member:
+A server can open a match when the first player arrives. It then has to know which match to open. `join` is also told the name of the `game` and the `props` the page gives it, as JSON that is encoded with the schema of the props. Send both over the new link, and let the server answer with the member:
 
 ```ts
 const Course = Schema.Struct({ map: Schema.Literals(["harbor", "reef"]) })
-const Rally = Scene.simulation({
-  name: "Rally", props: Course, model: Schema.Struct({ map: Schema.String })
-})
-const RallyLogic = Rally.logic({ init: ({ props }) => ({ map: props.map }) })
+class Rally extends Node.Service<Rally>()("Rally", {
+  props: Course,
+  make: ({ map }: typeof Course.Type) => Effect.succeed({ map })
+}) {}
+const RallyGame = Node.simulation(Rally)
 
 const RallyRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
-  join: (room, { scene, props }) => Effect.gen(function*() {
+  join: (room, { game, props }) => Effect.gen(function*() {
     const connection = yield* Transport.connect("wss://example.com/" + room)
-    yield* connection.send(JSON.stringify({ scene, props }))
+    yield* connection.send(JSON.stringify({ game, props }))
     return { connection, member: yield* connection.receive, signature: "rally/1" }
   })
 }))
 ```
 
-Both come from a client, and a client can send anything. The server must validate them before it uses them. Decode them with a schema that names only the scenes and the props this server allows:
+Both come from a client, and a client can send anything. The server must validate them before it uses them. Decode them with a schema that names only the games and the props this server allows:
 
 ```ts
 import { Scope, Semaphore } from "effect"
 
 /** What a page may ask for. Nothing else decodes. */
 const Wanted = Schema.fromJsonString(Schema.toCodecJson(
-  Schema.Struct({ scene: Schema.Literal("Rally"), props: Course })
+  Schema.Struct({ game: Schema.Literal("Rally"), props: Course })
 ))
 
 const rallies = Effect.gen(function*() {
@@ -129,7 +148,7 @@ const rallies = Effect.gen(function*() {
     const running = matches.get(room)
     if (running) return running
     const host = yield* SessionHost.host(
-      Session.online(RallyLogic, { room, seats: 2, props }), { match: room, signature: "rally/1" }
+      Session.online(RallyGame, { room, seats: 2, props }), { match: room, signature: "rally/1" }
     )
     matches.set(room, host)
     yield* Effect.forkScoped(SessionHost.pace(host))
@@ -149,7 +168,7 @@ const rallies = Effect.gen(function*() {
 })
 ```
 
-- **The host's props win.** Every machine plays a match with the props its host opened it with. A player who asks for `reef` and arrives in a match on `harbor` plays on `harbor`. Show the map from the model of the match, not from what the page asked for.
+- **The host's props win.** Every machine plays a match with the props its host opened it with. A player who asks for `reef` and arrives in a match on `harbor` plays on `harbor`. Show the map that `match.read(rally => rally.map)` gives, not the one the page asked for.
 - **A schema checks the form only.** Check the rest yourself, such as whether this player owns the map.
 - **A refused page** sees its link become `lost`.
 - **A replica** asks with the name of its view and `{}`, because a view has no props.
@@ -161,112 +180,101 @@ A transport for matches that are already open ignores both fields, as `Room` doe
 
 A page in a match knows two states of it. The **confirmed** state is what every machine agrees on, and nothing takes it back. The **predicted** state is a few ticks ahead and is what the player sees. A correction can change it.
 
-| Who reads | `get` and `all` | The other state |
+| Who reads | Confirmed | Predicted |
 | --- | --- | --- |
-| A local scene and its view, such as the page or a HUD | Confirmed | `$.predicted.get(Flag)`, `h.predicted.get(Flag)` |
-| The view of a scene in the match | Predicted, like the `model` it draws | `h.confirmed.get(Flag)`, `h.confirmed.model` |
+| A node of the page, such as a HUD | `match.read(flag => …)`, `match.model`, `match.heard(Message)` | `match.predicted(flag => …)` |
+| The view of a node in the match | `h.confirmed(flag => …)` | The node it is given |
 
 ```ts
 import { Browser } from "arcadekit/browser"
 
-const Flag = Scene.simulation({
-  name: "Flag",
-  input: { Dash: Pad.Dash },
-  model: Schema.Struct({ taken: Schema.NullOr(Player.Id) }),
-  shares: ({ model }) => ({ taken: model.taken })
-})
-const FlagLogic = Flag.logic({
-  init: () => ({ taken: null }),
-  on: {
-    Dash: $ => $.model.taken === null ? $.evolve({ taken: $.player }) : $
-  }
-})
-
-// The flag leaves its pole at once. The winner gets a name when the match
-// has agreed on who came first.
-const FlagView = Browser.scene(FlagLogic).make({
-  view: (h, { taken }) => h.div(
-    h.img.attrs({ src: taken ? "/pole.png" : "/flag.png", alt: "" }),
-    h.p.attr("role", "status").children(
-      h.confirmed.model?.taken ?? "Nobody has it"
-    )
-  )
-})
-
-const Yard = Scene.local({ name: "Yard" })
-const YardLogic = Yard.logic({
-  uses: [Scene.optional(Flag)],
-  children: () => ({
-    flag: Session.online(FlagLogic, { room: "practice", seats: 2 })
+class Flag extends Node.Service<Flag>()("Flag", {
+  make: Effect.fnUntraced(function*() {
+    const owner = yield* Node.state<Player.Id | null>(null)
+    yield* Node.connect(Node.pressed(Pad.Dash), ({ player }) => owner.update(owner => owner ?? player))
+    return { owner: owner.get }
   })
-})
-// The hint goes with the flag. The result waits until it cannot change.
-const YardView = Browser.scene(YardLogic).make({
-  view: h => h.main(
-    h.children.flag(FlagView),
-    h.predicted.get(Flag)?.taken === null && h.p("Press Space to grab it"),
-    h.get(Flag)?.taken && h.p("The round is over")
+}) {}
+const FlagGame = Node.simulation(Flag, { input: [Pad] })
+
+// The flag leaves its pole at once. The winner gets a name when the match has agreed on who came first.
+const FlagView = Browser.node(Flag, Effect.fnUntraced(function*(h, flag) {
+  const taken = (yield* flag.owner) !== null
+  return h.div(
+    h.img.attrs({ src: taken ? "/pole.png" : "/flag.png", alt: "" }),
+    h.p.attr("role", "status").children(h.confirmed(flag => flag.owner) ?? "Nobody has it")
   )
-})
+}))
+
+class Yard extends Node.Service<Yard>()("Yard", {
+  make: Effect.fnUntraced(function*() {
+    const match = yield* Session.add("Match", Session.online(FlagGame, { room: "practice" }))
+    const free = match.predicted(flag => Effect.map(flag.owner, owner => owner === null))
+    const winner = Effect.map(match.read(flag => flag.owner), Option.getOrNull)
+    return { match, winner, free: Effect.map(free, Option.getOrElse(() => false)) }
+  })
+}) {}
+
+// The hint goes with the flag. The result waits until it cannot change.
+export const YardView = Browser.node(Yard, Effect.fnUntraced(function*(h, yard) {
+  return h.main(
+    h.session(yard.match, FlagView),
+    (yield* yard.free) && h.p("Press Space to grab it"),
+    (yield* yard.winner) !== null && h.p("The round is over")
+  )
+}))
 ```
 
 - **Confirmed** is for what must not be taken back, such as a score, a winner, a result you save or a menu that opens at the end. It comes one trip to the authority and back after the prediction, plus the ticks the authority waits for late frames.
-- **Predicted** is for what has to keep up with the picture, such as a camera that follows a car, a name above it, or a rule of a local scene that decides what a press means.
-- What a local scene does with a prediction stays done when the prediction was wrong. Start sounds, saves and scenes from the confirmed state.
-- A local scene that a view in the match adds with `h.place` starts and stops with the confirmed state, and its props come from there too. Draw what must react at once in the view itself.
-- A scene can be in one state and not yet in the other, so a read of the other state may be `undefined`.
+- **Predicted** is for what has to keep up with the picture, such as a camera that follows a car or a name above it.
+- What a node of the page does with a prediction stays done when the prediction was wrong. Start sounds, saves and screens from the confirmed state.
+- A node can be in one state and not yet in the other. `h.confirmed` then gives `undefined`.
 
-`Session.local` predicts nothing. Both states are the same there, so one set of scenes and views plays offline and online.
+`Session.local` predicts nothing. Both states are the same there, so one set of nodes and views plays offline and online.
 
 ## Move smoothly between two ticks
 
-A display often draws more frames than the match runs ticks. In a view that a renderer draws, every read has a `lerp` beside it, which gives one number between the last tick and this one. Name the scene the way `get` does. Without a scene it reads the model of the view's own scene.
+A display often draws more frames than the match runs ticks. A view that a renderer draws has `h.lerp`, which gives a number between the last tick and this one.
 
-| Who draws | What it sees by itself | The other state |
-| --- | --- | --- |
-| The view of a local scene | `h.lerp(Sprint, s => s.x)` | `h.predicted.lerp(Sprint, s => s.x)` |
-| The view of a scene in the match | `h.lerp(m => m.x)`, `h.lerp(Other, o => o.x)` | `h.confirmed.lerp(m => m.x)`, `h.confirmed.lerp(Other, o => o.x)` |
+| Who draws | What it writes |
+| --- | --- |
+| The view of a node in the match | `h.lerp(runner => runner.x)` |
+| The view of a node of the page | `h.lerp(match, shown => shown.x)` |
 
-One member of a collection takes its key: `h.lerp(Boat, player, b => b.x)`. The result is `undefined` wherever `get` is.
+The first asks the node, as the view does. The second reads what the game [`shows`](/guides/nodes/#say-what-the-page-may-show), and is `undefined` while there is no match. Both blend what is predicted, which is what the player sees.
+
+A node with a [place](/guides/nodes/#draw-it) needs neither. The renderer draws it between the two ticks by itself, and `h.pose` and `h.poseOf(ref)` give the same place.
 
 ```ts
 import { Canvas } from "arcadekit/browser"
 
-const Sprint = Scene.simulation({
-  name: "Sprint",
-  input: { Dash: Pad.Dash },
-  model: Schema.Struct({ x: Schema.Finite }),
-  shares: ({ model }) => ({ x: model.x })
-})
-const SprintLogic = Sprint.logic({
-  init: () => ({ x: 0 }),
-  on: { Dash: $ => $.evolve({ x: x => x + 6 }) }
-})
-const SprintView = Canvas.scene(SprintLogic).make({
-  view: h => h.circle("runner", {
-    x: h.lerp(m => m.x), y: 90, radius: 8, fill: "#137c72"
+class Sprint extends Node.Service<Sprint>()("Sprint", {
+  make: Effect.fnUntraced(function*() {
+    const x = yield* Node.state(0)
+    yield* Node.connect(Node.pressed(Pad.Dash), () => x.update(x => x + 6))
+    return { x: x.get }
   })
+}) {}
+const SprintGame = Node.simulation(Sprint, {
+  input: [Pad],
+  shows: { model: Schema.Struct({ x: Schema.Finite }), read: sprint => Effect.all({ x: sprint.x }) }
 })
+const SprintView = Canvas.node(Sprint, h =>
+  h.circle("runner", { x: h.lerp(sprint => sprint.x), y: 90, radius: 8, fill: "#137c72" }))
 
-const Stand = Scene.local({ name: "Stand" })
-const StandLogic = Stand.logic({
-  uses: [Scene.optional(Sprint)],
-  children: () => ({
-    sprint: Session.online(SprintLogic, { room: "practice", seats: 2 })
+class Stand extends Node.Service<Stand>()("Stand", {
+  make: Effect.fnUntraced(function*() {
+    return { match: yield* Session.add("Match", Session.online(SprintGame, { room: "practice" })) }
   })
-})
+}) {}
+
 // The label belongs to the page and stays above the runner.
-const StandView = Canvas.scene(StandLogic).make({
-  size: [320, 180],
-  view: h => {
-    const x = h.predicted.lerp(Sprint, s => s.x)
-    return [
-      h.children.sprint(SprintView),
-      x === undefined ? null : h.text("name", {
-        x, y: 70, font: "14px sans-serif", value: "Team A", fill: "#137c72"
-      })
-    ]
-  }
+export const StandView = Canvas.node(Stand, { size: [320, 180] }, (h, { match }) => {
+  const x = h.lerp(match, shown => shown.x)
+  return [
+    ...h.session(match, SprintView),
+    x === undefined ? null : h.text("name", { x, y: 70, font: "14px sans-serif", value: "Team A", fill: "#137c72" })
+  ]
 })
 ```
 
@@ -274,93 +282,94 @@ A blend starts from what the last tick **showed**, not from what a rollback late
 
 - **After a correction** the picture glides once, over one tick, from where the player saw a thing to where it really is. It does not jump back first.
 - **When the match skips a tick**, because it waits for the room, is paused or is `frozen`, it shows the same state twice and stands still.
-- **A scene that has just appeared** is drawn where it is. That is also true of a new match in the place of an old one.
+- **A node that has just appeared** is drawn where it is. That is also true of a new match in the place of an old one.
 
-A teleport is blended like any other movement. Read `get` instead of `lerp` for a tick in which a thing should jump.
+A teleport is blended like any other movement. Read the value without `h.lerp` for a tick in which a thing should jump.
 
 ### Blend an angle, a rotation or a list
 
-`lerp` blends one number. `between` blends anything else. It reads a scene the way `lerp` does, and takes one more function at the end. That function gets the value the last tick showed, the value now, and how far the display is between the two, from 0 to 1. What it returns is what `between` returns.
+`h.lerp` blends one number. `h.between` blends anything else. It takes one more function at the end, which gets the value the last tick showed, the value now, and how far the display is between the two, from 0 to 1. What it returns is what `h.between` returns.
 
 ```ts
 import { Scalar } from "arcadekit/math"
 
-const Crate = Schema.Struct({ id: Schema.Int, x: Schema.Finite })
-const Belt = Scene.simulation({
-  name: "Belt",
-  model: Schema.Struct({ heading: Schema.Finite, crates: Schema.Array(Crate) })
-})
-const BeltLogic = Belt.logic({ init: () => ({ heading: 0, crates: [] }) })
-const BeltView = Canvas.scene(BeltLogic).make({
-  size: [320, 180],
-  view: h => {
-    const heading = h.between(m => m.heading, Scalar.lerpAngle)
-    const crates = h.between(m => m.crates, (before, now, alpha) => {
-      const last = new Map(before.map(({ id, x }) => [id, x]))
-      return now.map(({ id, x }) => ({ id, x: Scalar.lerp(last.get(id) ?? x, x, alpha) }))
-    })
-    return [
-      h.circle("compass", {
-        x: 160 + 20 * Math.sin(heading), y: 40 - 20 * Math.cos(heading), radius: 4, fill: "#137c72"
-      }),
-      ...crates.map(({ id, x }) =>
-        h.rect(`crate-${id}`, { x, y: 90, width: 16, height: 16, fill: "#137c72" }))
-    ]
-  }
+interface Crate {
+  readonly id: number
+  readonly x: number
+}
+class Belt extends Node.Service<Belt>()("Belt", {
+  make: Effect.fnUntraced(function*() {
+    const heading = yield* Node.state(0), crates = yield* Node.state<readonly Crate[]>([])
+    return { heading: heading.get, crates: crates.get }
+  })
+}) {}
+
+export const BeltView = Canvas.node(Belt, { size: [320, 180] }, h => {
+  const heading = h.between(belt => belt.heading, Scalar.lerpAngle)
+  const crates = h.between(belt => belt.crates, (before, now, alpha) => {
+    const last = new Map(before.map(({ id, x }) => [id, x]))
+    return now.map(({ id, x }) => ({ id, x: Scalar.lerp(last.get(id) ?? x, x, alpha) }))
+  })
+  return [
+    h.circle("compass", {
+      x: 160 + 20 * Math.sin(heading), y: 40 - 20 * Math.cos(heading), radius: 4, fill: "#137c72"
+    }),
+    ...crates.map(({ id, x }) => h.rect(`crate-${id}`, { x, y: 90, width: 16, height: 16, fill: "#137c72" }))
+  ]
 })
 ```
 
 `Scalar.lerpAngle`, `Vec2.lerp`, `Vec3.lerp` and `Quat.slerp` from [`arcadekit/math`](/guides/math/) fit as they are. An angle and a rotation then turn the short way round.
 
-A list has to match its things by their id, because one may come or go between two ticks. Above, a crate that has just come is drawn where it is. The function sees both values, so it can also spot a teleport and return the value now. Read the whole model with `h.between(m => m, …)` to blend many fields in one go, or to compare a tick counter and not blend across a restart.
+A list has to match its things by their id, because one may come or go between two ticks. Above, a crate that has just come is drawn where it is. A crate that is a node of its own needs none of this. The function sees both values, so it can also spot a teleport and return the value now. Keep it pure, because a view can run more than once for a frame.
 
-`h.predicted.between` and `h.confirmed.between` blend the other state. Keep the function pure, because a view can run more than once for a frame.
+A view of the page writes `h.between(match, shown => shown.heading, Scalar.lerpAngle)`.
 
-## Resolve every player in one scene
+## Resolve every player in one node
 
-Some rules need the controls of all players at the same moment. In a fighting game, two punches in one tick must both land. Leave out the key, so that all members share one scene, and read `$.seats` in `step`.
+Some rules need all players at the same moment. In a fighting game, two punches in one tick must both land, and a guard only counts if it is up in that tick. Write such a rule in one node that all players share.
 
 ```ts
 const Fists = Input.actions("Fists", {
   Punch: Input.button([Input.key("KeyF")]),
   Guard: Input.button([Input.key("KeyG")])
 })
-const Duel = Scene.simulation({
-  name: "Duel", input: Fists,
-  model: Schema.Struct({
-    fighters: Schema.Array(Schema.Struct({ health: Schema.Int, punching: Schema.Boolean }))
+
+class Duel extends Node.Service<Duel>()("Duel", {
+  make: Effect.fnUntraced(function*() {
+    const health = yield* Node.state<Readonly<Record<string, number>>>({}), over = yield* Node.state(false)
+    yield* Node.connect(Node.joined, player => health.update(all => ({ ...all, [player]: 10 })))
+
+    yield* Node.connect(Node.pressed(Fists.Punch), Effect.fnUntraced(function*({ player }) {
+      for (const other of yield* Node.players) {
+        if (other === player || (yield* Node.input(Fists, other)).Guard) continue
+        yield* health.update(all => ({ ...all, [other]: (all[other] ?? 0) - 1 }))
+      }
+    }))
+    // Every punch of this tick has landed by the time this runs, so nobody wins by being asked first.
+    yield* Node.process(Effect.gen(function*() {
+      if (Object.values(yield* health.get).some(left => left <= 0)) yield* over.set(true)
+    }))
+    return { health: health.get, over: over.get }
   })
-})
-const DuelLogic = Duel.logic({
-  init: () => ({ fighters: [0, 1].map(() => ({ health: 10, punching: false })) }),
-  step: $ => $.evolve({
-    fighters: before => before.map(({ health }, slot) => {
-      const mine = $.seats[slot]?.input, theirs = $.seats[1 - slot]?.input
-      // A held punch lands once, in the tick it starts.
-      const hit = theirs?.Punch && !before[1 - slot]?.punching && !mine?.Guard
-      return { health: hit ? health - 1 : health, punching: mine?.Punch ?? false }
-    })
-  })
-})
-const duel = Session.online(DuelLogic, { room: "practice", seats: 2 })
+}) {}
+const DuelGame = Node.simulation(Duel, { input: [Fists] })
 ```
 
-`$.seats` has one entry for each member, in slot order: `{ slot, player, input }`. `input` has the same names as `$.input`, with the values of that member alone. In this scene `$.input` holds the strongest value that any member gave, so it cannot tell who punched.
+- **`Node.players`** lists the players of the match in slot order.
+- **`Node.input(Fists, player)`** gives what one player holds in this tick. It is 0 for an axis and `false` for a button when that player sends nothing, has dropped out, or has the control [captured](/guides/input/#decide-who-receives-input) by another node.
+- **`Node.pressed(Fists.Punch)`** runs for the press of each player, and says who it was in `player`. It runs for a choice in the same way.
+- **Presses run one player after the other.** So let a press change something, and decide who has won in `Node.process`, which runs after all of them.
 
-- **A member who sends nothing** has an entry with neutral values: 0 for an axis and `false` for a button. So does an opening member who dropped out, and a control reads neutral while another scene captures it from that member.
-- **A member who left the roster** has no entry, and the members after them move up one slot. In an online match only a member [admitted later](#membership-changes) can leave. When members can leave, keep state by `player` and not by `slot`.
-- **A choice** is not in `input`. Handle it in `on`, where `$.player` is the member who made it.
-
-Keep one scene per `Player.Id` when each player has rules and state of their own, such as a car in a race. A scene of its own appears when its player joins and goes when they leave, and it cannot read another player's controls by mistake.
+Keep one node for each player when each has rules and state of their own, such as a car in a race. It comes and goes with its player, and it cannot read the controls of another player by mistake.
 
 ## Define the rules
 
-- `seats` is the number of members the match starts with. `maxPlayers` lets the room admit more. See [membership](#membership-changes).
-- Key a scene by `Player.Id` to give each member a scene of their own. `$.input` then holds that member's controls, and `on` gets nobody else's presses and choices.
-- Declare what a member can do as [input](/guides/messages/#input-is-what-a-player-does), with an `Input.choice` for what carries data. Messages go from scene to scene, and no client can submit one.
-- `signature` names your rules and content. The start packet also carries the scene name, the tick rate and the prediction window. A peer that disagrees on any of them is refused before its first tick.
-- Only the authority runs [policies](/guides/server/). Their answers travel in its frames as `Message.authority`, so every machine and every replay sees the same answer.
-- Every peer of a rollback session can run the whole simulation, so it holds the whole state. Use [replication](/guides/replication/) when a player must not know something.
+- `seats` is the number of players the match starts with. `maxPlayers` lets the room admit more. See [membership](#membership-changes).
+- Declare what a player can do as [input](/guides/input/), with an `Input.choice` for what carries data. That is all a client can send. It cannot call a method, emit a signal or send a message.
+- `signature` names your rules and content. The start packet also carries the name of the game, the tick rate and the prediction window. A peer that disagrees on any of them is refused before its first tick.
+- Only the authority runs [policies](/guides/messages/#ask-a-service). Their answers travel in its frames as `Message.authority`, so every machine and every replay sees the same answer.
+- Every peer of a rollback match can run the whole game, so it holds the whole state. Use [replication](/guides/replication/) when a player must not know something.
 
 ## How input travels
 
@@ -374,9 +383,9 @@ A frame that arrives before its tick is confirmed corrects the prediction. Every
 
 A frame that arrives after its tick was confirmed cannot change the past. The newest late frame still says what the player holds now, so the host uses it from the next open tick on. A stick let go on a slow link comes to rest late instead of never. Its presses and choices happen in the next open tick, one late frame per tick, so a jump that was late is a late jump and not a lost one. Late turns of a wheel add up in that tick. An axis moves one step a tick at most, so the ticks after it take the rest. A repeated packet does nothing twice.
 
-What leaves this machine is the sampled frame, unless the tree changes it first. A game with a turning camera [turns the stick](/guides/input/#turn-a-stick-by-the-camera) that way, so no other machine has to know where the camera points.
+What leaves this machine is the sampled frame, unless the page changes it first. A game with a turning camera [turns the stick](/guides/input/#turn-a-stick-by-the-camera) that way, so no other machine has to know where the camera points.
 
-There is no receipt for a choice. A scene shows the outcome through its model or a confirmed message. Give a choice data that lets the scene reject it when it no longer applies. A `round` number does that for a card played as a round ends.
+There is no receipt for a choice. The game shows the outcome in its state, or announces it. Give a choice data that lets the rules reject it when it no longer applies. A `round` number does that for a card played as a round ends.
 
 ## Drive the two clocks
 
@@ -384,7 +393,7 @@ The browser host and [`SessionHost.pace`](/guides/server/) do this for you. Do i
 
 1. Call `host.advance(frames)` once per tick. `frames` holds the frames of the members this process plays itself, if any. The call runs one tick, confirms what it can and queues each confirmed tick for every peer.
 2. Call `client.advance(frame)` once per tick with the frame sampled from the device. It applies what the host confirmed. Then it predicts zero, one or two ticks to hold the measured lead. The frame of a skipped tick is folded into the next one, so no press and no turn of the wheel is lost. A doubled tick repeats what is held and neither of those.
-3. Draw `client.session.model(Scene)`. It reads the prediction. `Session.at(client.session.confirmed)` reads the commit every machine agrees on, for the score and the result.
+3. Draw what `client.session.read(track => …)` gives. It reads the prediction. `client.session.confirmed.game.read(track => …)` reads the tick every machine agrees on, for the score and the result.
 
 `client.tick(frame)` always runs one tick and leaves the pace to you. `client.settle` only applies what has arrived.
 
@@ -418,7 +427,7 @@ The lead never exceeds `maxPrediction`, 12 ticks by default. When a round trip t
 - Presses, choices and turns of the wheel still happen, later than the player made them.
 - When confirmations stop arriving, the client predicts to the end of its window and waits there.
 
-Raise `maxPrediction` on the host and on every client to give the player more room. A larger window also lets one correction re-run more ticks. In a scene tree the room tells the client, next to the signature:
+Raise `maxPrediction` on the host and on every client to give the player more room. A larger window also lets one correction re-run more ticks. The room tells the page, next to the signature:
 
 ```ts
 /** What both ends must agree on. */
@@ -426,7 +435,7 @@ const far = { signature: "race/1", maxPrediction: 24 }
 
 // On the server
 const open = (room: string) =>
-  SessionHost.host(Session.online(TrackLogic, { room, seats: 2 }), { match: room, ...far })
+  SessionHost.host(Session.online(TrackGame, { room, seats: 2 }), { match: room, ...far })
 
 // In the page
 const FarRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
@@ -440,56 +449,54 @@ const FarRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
 
 ## Pause a match together
 
-`frozen` on `Session.online` asks the room to pause the match for everybody. It is live, like `frozen` on `Session.local`, so one flag in the tree can pause a game offline and online. The host decides, and it allows no pause unless you give it one:
+`frozen` asks the room of an online match to pause it for everybody. It is read before every tick, as for a local match, so one menu can pause a game offline and online. The host decides, and it allows no pause unless you give it one:
 
 ```ts
-/** On the server. Each member may use 30 seconds over the whole match. */
-const pausable = SessionHost.host(Session.online(TrackLogic, { room: "practice", seats: 2 }), {
+/** On the server. Each player may use 30 seconds over the whole match. */
+const pausable = SessionHost.host(Session.online(TrackGame, { room: "practice", seats: 2 }), {
   match: "practice", signature: "race/1", pause: { seconds: 30 }
 })
 
 // In the page
 const Menu = Input.actions("Menu", { Pause: Input.button([Input.key("Escape")]) })
-const Table = Scene.local({
-  name: "Table", model: Schema.Struct({ open: Schema.Boolean }), input: Menu
-})
-const TableLogic = Table.logic({
-  init: () => ({ open: false }),
-  on: { Pause: $ => $.evolve({ open: open => !open }) },
-  children: ({ model }) => ({
-    race: Session.online(TrackLogic, { room: "practice", seats: 2, frozen: model.open })
+
+class Table extends Node.Service<Table>()("Table", {
+  make: Effect.fnUntraced(function*() {
+    const open = yield* Node.state(false)
+    yield* Node.connect(Node.pressed(Menu.Pause), () => open.update(open => !open))
+    const match = yield* Session.add("Match", Session.online(TrackGame, { room: "practice" }), { frozen: open.get })
+    return { match, open: open.get }
   })
-})
-const TableView = Browser.scene(TableLogic).make({
-  view: (h, { open }) => {
-    const paused = h.links.race?.paused
-    return h.main(
-      h.p.attr("role", "status").children(
-        paused ? `Player ${paused.by} paused the match` : open ? "The match goes on" : ""
-      ),
-      paused && h.p(`${paused.left} seconds left`)
-    )
-  }
-})
+}) {}
+
+export const TableView = Browser.node(Table, Effect.fnUntraced(function*(h, table) {
+  const { paused } = yield* table.match.link
+  return h.main(
+    h.p.attr("role", "status").children(
+      paused ? `Player ${paused.by} paused the match` : (yield* table.open) ? "The match goes on" : ""
+    ),
+    paused && h.p(`${paused.left} seconds left`)
+  )
+}))
 ```
 
-`h.links.race.paused` is set on every machine while the match is paused, and `status` stays `"live"`. `by` is the member the match waits for. `left` is the number of whole seconds until the match goes on without them. A player whose request had no effect sees their own menu and no `paused`, so tell them that the match goes on.
+`paused` of `match.link` is set on every machine while the match is paused, and `status` stays `"live"`. `by` is the player the match waits for. `left` is the number of whole seconds until the match goes on without them. A player whose request had no effect sees their own menu and no `paused`, so tell them that the match goes on.
 
 - **Every machine stops at the same tick.** The host names a tick one prediction window ahead, and everybody plays on to it. With the default window at 60 ticks a second, the match stops about 0.2 seconds after the request reaches the host. No rollback is needed to stop or to go on, and every client keeps its lead.
-- **The simulation does not notice.** Timers, `$.tick`, systems and physics stand still. A recording holds no trace of the pause.
+- **The game does not notice.** Timers, `Node.process`, systems and physics stand still. A recording holds no trace of the pause.
 - **What a player does during the pause is dropped.** It does not happen when the match goes on.
-- **The allowance belongs to the member.** It runs from the moment the host announces the pause, so a player who pauses again and again uses it up as well. A new connection does not refill it. When it is used up, the match goes on and further requests have no effect.
+- **The allowance belongs to the player.** It runs from the moment the host announces the pause, so a player who pauses again and again uses it up as well. A new connection does not refill it. When it is used up, the match goes on and further requests have no effect.
 - **A player who leaves pauses nothing.** When the link of the player who paused closes, the match goes on.
 - **Two players can ask at once.** When the first one lets go, the match stays paused for the other and uses the other's allowance.
 - **A lost request is repeated.** A client asks again until the host's answer matches what the player wants. A spectator cannot ask. Nor can a member the server plays itself through `advance(frames)`, because only a link carries a request.
 
 A client you drive by hand calls `client.freeze(true)` and `client.freeze(false)`, and reads `client.paused`. The request leaves with the next `client.advance`. `host.paused` says the same on the server.
 
-Write the pause into the rules instead when the rules decide about it, such as a timeout that a team may call twice. The match then ticks on, so every `step`, timer, cooldown and system has to check for the pause itself.
+Write the pause into the rules instead when the rules decide about it, such as a timeout that a team may call twice. The match then ticks on, so everything that moves or counts has to check for the pause itself.
 
 ## Transport and recovery
 
-- Authenticate the caller before you call `host.admit`. The host drops a frame that names another member. It ignores every message in a client's frame, and a choice that no scene of that member lists or whose data does not fit.
+- Authenticate the caller before you call `host.admit`. The host drops a frame that names another member. It ignores every message in a client's frame, and a choice that the game does not list or whose data does not fit.
 - Commits from host to client need an ordered, reliable transport. Frames from client to host may arrive out of order or more than once. A frame that never arrives is gone, with the presses in it. A WebSocket satisfies both directions. So does a [direct link between two browsers](#connect-two-browsers-without-a-server), which has a channel for each.
 - A frame can take 65,536 characters. A host gives up a peer that sends too many packets between two ticks or whose link falls too far behind. The [limits](/guides/server/#bound-network-work) are listed with the server.
 - The host fingerprints the state every `checkpointInterval` ticks, 60 by default, and the client compares. A difference stops the client, and its link reports `desynced`. Join again to recover. A fingerprint detects drift. It does not authenticate anybody.
@@ -512,7 +519,7 @@ Each direction allows 1 MiB of UTF-8 per framed packet, 64 pending packets or 2 
 
 ### Keep private notices outside gameplay
 
-For chat, use the `social` route for posts and incoming messages. Derive the author from the authenticated connection and check membership before delivery. Keep the panel in a separate, unrecorded local session. Every rollback peer receives the gameplay state, and recording a local panel can capture its model, commands and messages.
+For chat, use the `social` route for posts and incoming messages. Derive the author from the authenticated connection and check membership before delivery. Keep the panel in a node of the page. Every peer of a rollback match receives the state of the game, and a recording of the match holds it too.
 
 ## Connect two browsers without a server
 
@@ -539,7 +546,7 @@ const link = { iceServers: [{ urls: "stun:stun.example.com:3478" }] }
 const HostRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
   join: room => Effect.gen(function*() {
     const host = yield* SessionHost.host(
-      Session.online(TrackLogic, { room, seats: 2 }), { match: room, ...duel }
+      Session.online(TrackGame, { room, seats: 2 }), { match: room, ...duel }
     )
     const [here, there] = yield* Transport.pair()
     yield* host.serve("0", there)
@@ -562,7 +569,7 @@ const GuestRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
 }))
 ```
 
-Give each page its layer. Both pages select the same `Session.online` child with the same `room`, so the rest of the game does not know which page hosts.
+Give each page its layer. Both pages open the same `Session.online` with the same `room`, so the rest of the game does not know which page hosts.
 
 - **Waiting for the reply** has no time limit. The link of the hosting page stays `connecting` until the reply arrives.
 - **After the reply is sent**, the joining page waits `openTimeoutMs`, 10 seconds by default. When a person has to paste the reply, pass a longer time, such as `300_000`.
@@ -606,10 +613,10 @@ A packet can take 256 KiB. The first one holds the whole state of the match, so 
 
 ## Membership changes
 
-`host.admit` hands out the members of a match. The members it was opened with stay in the roster whoever holds them. A member admitted beyond them joins the roster at the next tick and leaves it when the seat closes. The `children` function in `TrackLogic` above adds a car when a player joins and removes it when they leave.
+`host.admit` hands out the members of a match. The members it was opened with stay in the match whoever holds them. A member admitted beyond them joins at the next tick and leaves when the seat closes. `Node.joined` and `Node.left` tell the game, so `Track` above adds a car when a player joins and removes it when they leave.
 
-State that belongs to a member lives in that scene and goes with it. Keep in the parent whatever must outlive a member. A player who drops and reconnects to the same seat finds their scene as it was. When an admitted member's seat closes and somebody else takes the same ID, the member is out of the roster for one tick, so the newcomer starts with a fresh scene. The opening members never leave, so whoever takes one of those plays on with its scene.
+State that belongs to a player lives in that player's node and goes with it. Keep in the node above whatever must outlive a player. Somebody who drops and comes back to the same seat finds their car as it was. When an admitted member's seat closes and somebody else takes the same ID, that member is out of the match for one tick, so the newcomer starts with a fresh car. The opening members never leave, so whoever takes one of those plays on with its car.
 
 `Player.Id` is a branded string schema. The members a match opens with are the slot numbers as strings. Use `Player.Id.make(value)` for an ID of your own.
 
-For a match with a minimum player count, start a countdown when the roster reaches the threshold and cancel it if the count drops below it. Send a `RoundStarted` message to the current entrants when the countdown ends. Later arrivals will have fresh scenes that never received the message, so they can wait for the next round. A scene sees a roster change on the following commit.
+For a match with a minimum number of players, start a `Node.timer` when enough have joined and stop it when too many leave. Let the node above remember who was there when the round began. Whoever joins later gets a car that is not in that list, and can wait for the next round.

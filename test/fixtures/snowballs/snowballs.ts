@@ -1,5 +1,5 @@
-import { Schema } from "effect"
-import { Input, Message, Scene } from "arcadekit"
+import { Effect, Schema } from "effect"
+import { Input, Message, Node } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 
 export const Position = Component.struct("Position", { x: Field.i32() })
@@ -51,23 +51,18 @@ export const Collapse = System.define("Collapse", {
   })
 })
 
-export const Snowballs = Scene.simulation({
-  name: "Snowballs",
-  world: World.define({ components: [Position, Velocity, Strength], systems: [Fly, Splat, Collapse] }),
-  input: Yard,
-  emits: [Toppled]
-})
+const Battle = World.define({ components: [Position, Velocity, Strength], systems: [Fly, Splat, Collapse] })
 
-export const SnowballsLogic = Snowballs.logic({
-  init({ world }) {
-    world.spawn(Wall, { at: { x: width / 2 }, strength: { left: 2 } })
-    return {}
-  },
-  on: {
-    Toss: ($, { from }) => $.write(world => {
-      world.spawn(Snowball, from === "left"
-        ? { at: { x: 0 }, velocity: { x: 3 } }
-        : { at: { x: width }, velocity: { x: -3 } })
-    })
-  }
-})
+export class Snowballs extends Node.Service<Snowballs>()("Snowballs", {
+  make: Effect.fnUntraced(function*() {
+    const battle = yield* World.add("Battle", Battle, world => void world.spawn(Wall, {
+      at: { x: width / 2 }, strength: { left: 2 }
+    }))
+    yield* Node.connect(Node.pressed(Yard.Toss), ({ data: { from } }) => battle.change(world => void world.spawn(
+      Snowball, from === "left" ? { at: { x: 0 }, velocity: { x: 3 } } : { at: { x: width }, velocity: { x: -3 } }
+    )))
+    return { battle: battle.view }
+  })
+}) {}
+
+export const SnowballsGame = Node.simulation(Snowballs, { input: [Yard], emits: [Toppled] })

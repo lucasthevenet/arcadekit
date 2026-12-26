@@ -1,8 +1,6 @@
 /** Depth, motion, memory and rows from shaders of `@arcadekit/gpu`, read back as numbers and pixels from a real WebGPU device. */
 import { expect, it, vi } from "@effect/vitest"
 import { Effect } from "effect"
-import { Camera3D, Viewport } from "arcadekit/camera"
-import { Vec3 } from "arcadekit/math"
 import { Gpu } from "@arcadekit/gpu"
 import { services } from "../surfaces.ts"
 import { type data, fountain, picture } from "../gpu-effects.contract.ts"
@@ -51,8 +49,8 @@ function near(found: readonly number[], right: readonly number[], off: number) {
 // ---- Depth
 
 /** Straight along -z, so a wall that faces it is equally deep everywhere. */
-const straight = (at: Three, projection: Camera3D.Options["projection"], near = 0.5) => Camera3D.make({
-  viewport: Viewport.make(...screen), eye: Vec3.make(...at), target: Vec3.make(at[0], at[1], at[2] - 1), near, far: 200, projection
+const straight = (at: Three, projection: Gpu.Camera["projection"], near = 0.5): Gpu.Camera => ({
+  eye: at, target: [at[0], at[1], at[2] - 1], near, far: 200, projection
 })
 const lens = { kind: "perspective", fov: 1 } as const
 
@@ -130,8 +128,8 @@ it.live.each(["smooth", "hard", "shifting"] as const)("Gpu knows how far a camer
   const room = Gpu.given({ camera: Gpu.eye({ edges, size: screen }), walls: Gpu.list({ at: "vec3f" }) })
   const wall = Gpu.thing({ each: room.walls, shape: Gpu.box([100, 200, 1]), color: () => Gpu.wgsl`vec3f(1.)` })
   const game = yield* play(Gpu.picture({ given: room, sees: { camera: [wall] }, show: told(drift(room.camera), 64, room.camera) }), { size: four })
-  const look = (at: Three, turn = 0) => Camera3D.make({
-    viewport: Viewport.make(...screen), eye: Vec3.make(...at), target: Vec3.make(at[0] + Math.sin(turn), at[1], at[2] - Math.cos(turn)),
+  const look = (at: Three, turn = 0): Gpu.Camera => ({
+    eye: at, target: [at[0] + Math.sin(turn), at[1], at[2] - Math.cos(turn)],
     near: 0.5, far: 200, projection: lens
   })
   const focal = high / 2 / Math.tan(0.5), wallAt = (x: number, z: number) => [{ at: [x - 50, 0, z - 15.5] }] as const
@@ -764,10 +762,9 @@ const standing = {
 /** A field of grass, somebody in it who leans to the side, and smoke. */
 const ride = (time: number, more: Partial<Ride> = {}): Ride => ({
   ...standing, time, dt: 1 / 60, cut: 0,
-  camera: Camera3D.make({
-    viewport: Viewport.make(...screen), eye: Vec3.make(45 + time * 0.1, 2.5, at + 6), target: Vec3.make(45, 1, at), near: 0.1, far: 400,
-    projection: { kind: "perspective", fov: 0.9 }
-  }),
+  camera: {
+    eye: [45 + time * 0.1, 2.5, at + 6], target: [45, 1, at], near: 0.1, far: 400, projection: { kind: "perspective", fov: 0.9 }
+  },
   bones: {
     turn: Float32Array.from([0, 0, 0, 1, 0, 0, Math.sin(0.1 + time * 0.1), Math.cos(0.1 + time * 0.1)]),
     move: Float32Array.from([45, 0, at, 45, 0, at])

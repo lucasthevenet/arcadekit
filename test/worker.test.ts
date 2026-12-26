@@ -6,75 +6,77 @@ import { Player, Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { RaceLogic } from "./fixtures/harbor/index.ts"
-import { Current, CurrentLogic, Pad, project, room, signature } from "./fixtures/worker/worker.ts"
+import { RaceGame } from "./fixtures/harbor/index.ts"
+import { Pad, project, room, ShoalGame, signature } from "./fixtures/worker/worker.ts"
 
 // Little Current: the page's controls, and what the thread confirms.
 
 const skipper = Player.Id.make("0")
-const shoal = () => Story.simulate(CurrentLogic, { roster: [skipper] })
+const shoal = Story.simulate(ShoalGame, { roster: [skipper] })
+type Open = Effect.Success<typeof shoal>
+const head = (story: Open) => story.read(shoal => shoal.head)
 
 describe("the shoal of Little Current", () => {
   test.effect("turns when its player asks and says so once", () => Effect.gen(function*() {
-    const story = yield* shoal()
+    const story = yield* shoal
     story.tick(2)
     story.raise(skipper, Pad.Turn)
     story.tick()
-    expect(story.model(Current)!.direction).toBe(-1)
-    expect(story.model(Current)!.turns).toBe(1)
+    expect(head(story).direction).toBe(-1)
+    expect(head(story).turns).toBe(1)
     expect(story.emitted.filter(fact => fact.tag === "Turned").length).toBe(1)
     story.tick(3)
     expect(story.emitted.filter(fact => fact.tag === "Turned").length).toBe(1)
   }))
 
   test.effect("stops swimming while paused and picks up where it left off", () => Effect.gen(function*() {
-    const story = yield* shoal()
+    const story = yield* shoal
     story.tick(5)
-    const swum = story.model(Current)!
+    const swum = head(story)
     expect(swum.steps).toBe(5)
     story.raise(skipper, Pad.Pause)
     story.tick(5)
-    const held = story.model(Current)!
+    const held = head(story)
     expect(held.steps).toBe(5)
     expect(held.x).toBe(swum.x)
-    expect(held.running).toBe(false)
+    expect(story.read(shoal => shoal.running)).toBe(false)
     story.raise(skipper, Pad.Pause)
     story.tick()
-    expect(story.model(Current)!.steps).toBe(6)
+    expect(head(story).steps).toBe(6)
   }))
 
   test.effect("steers between the press of a dive button and its release", () => Effect.gen(function*() {
-    const story = yield* shoal()
+    const story = yield* shoal
     story.tick()
-    const start = story.model(Current)!.y
+    const start = head(story).y
     story.raise(skipper, Pad.Steer({ by: -1 }))
     story.tick(3)
-    const rising = story.model(Current)!.y
+    const rising = head(story).y
     expect(rising).toBeLessThan(start)
     story.raise(skipper, Pad.Steer({ by: 0 }))
     story.tick(3)
-    expect(story.model(Current)!.y).toBe(rising)
+    expect(head(story).y).toBe(rising)
   }))
 
   test.effect("holding the dive axis steers as the dive buttons do", () => Effect.gen(function*() {
-    const story = yield* shoal()
+    const story = yield* shoal
     story.tick()
-    const start = story.model(Current)!.y
+    const start = head(story).y
     story.hold(skipper, Pad.Dive, 1)
     story.tick(3)
-    expect(story.model(Current)!.y).toBeGreaterThan(start)
+    expect(head(story).y).toBeGreaterThan(start)
   }))
 
   test.effect("every fish is a pure function of the head of the shoal", () => Effect.gen(function*() {
-    const story = yield* shoal()
+    const story = yield* shoal
     story.tick(7)
-    const model = story.model(Current)!
-    const buffer = project(model)
-    expect(new Float32Array(project(model))).toEqual(new Float32Array(buffer))
-    // The page reuses one buffer for every draw, so the same model has to fill it the same way.
-    const reused = project(model, buffer)
+    const first = head(story)
+    const buffer = project(first)
+    expect(new Float32Array(project(first))).toEqual(new Float32Array(buffer))
+    // One buffer can be filled again for every draw, so the same head has to fill it the same way.
+    const reused = project(first, buffer)
     expect(reused).toBe(buffer)
-    expect(new Float32Array(reused)[1]).toBe(model.turns)
+    expect(new Float32Array(reused)[1]).toBe(first.turns)
   }))
 })
 
@@ -87,7 +89,7 @@ it.live("a worker thread hosts the match over its port and the page plays the me
     }))
     const inside = yield* Transport.port(port1)
     const outside = yield* Transport.port(port2)
-    const host = yield* SessionHost.host(Session.online(CurrentLogic, { room, seats: 1 }), {
+    const host = yield* SessionHost.host(Session.online(ShoalGame, { room, seats: 1 }), {
       match: room, signature, dt: 1 / 30, authority: "current"
     })
     // What `test/fixtures/worker/worker-thread.ts` does: the thread holds the member and greets the page with its name.
@@ -96,7 +98,7 @@ it.live("a worker thread hosts the match over its port and the page plays the me
     yield* seat.serve(inside)
     const greeting: { readonly player: string } = JSON.parse(yield* outside.receive)
     assert.equal(greeting.player, "0")
-    const client = yield* SessionHost.join(CurrentLogic, outside, {
+    const client = yield* SessionHost.join(ShoalGame, outside, {
       match: room, signature, player: greeting.player, dt: 1 / 30
     })
 
@@ -114,10 +116,10 @@ it.live("a worker thread hosts the match over its port and the page plays the me
       yield* client.settle
     }
     assert.equal(host.session.confirmed.tick, 12)
-    assert.deepEqual(client.session.confirmed, host.session.confirmed)
-    const head = host.session.confirmed.nodes.find(node => node.path === "LittleCurrent")!.model as { y: number }
+    assert.equal(client.session.confirmed.tick, 12)
+    assert.equal(client.session.checkpoint(), host.session.checkpoint())
     // The dive the page held is in what the thread confirmed, so the shoal really swam on the other side.
-    assert.ok(head.y > 208)
+    assert.ok(host.session.confirmed.game.read(shoal => shoal.head).y > 208)
   }))
 
 it.live("a worker hosts a kernel session and its client converges over the port", () =>
@@ -130,11 +132,11 @@ it.live("a worker hosts a kernel session and its client converges over the port"
     const inside = yield* Transport.port(port1)
     const outside = yield* Transport.port(port2)
     const server = yield* SessionHost.host(
-      Session.online(RaceLogic, { room: "harbor", seats: 1, props: { laps: 1 } }),
+      Session.online(RaceGame, { room: "harbor", seats: 1, props: { laps: 1 } }),
       { match: "harbor", signature: "harbor/1", checkpointInterval: 4 }
     )
     yield* server.serve("0", inside)
-    const client = yield* SessionHost.join(RaceLogic, outside, {
+    const client = yield* SessionHost.join(RaceGame, outside, {
       match: "harbor", signature: "harbor/1", player: "0"
     })
 
@@ -153,5 +155,5 @@ it.live("a worker hosts a kernel session and its client converges over the port"
     }
     assert.equal(server.session.confirmed.tick, 12)
     assert.equal(client.session.confirmed.tick, 12)
-    assert.deepEqual(client.session.confirmed, server.session.confirmed)
+    assert.equal(client.session.checkpoint(), server.session.checkpoint())
   }))

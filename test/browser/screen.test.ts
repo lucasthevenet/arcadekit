@@ -1,14 +1,13 @@
 /** `Browser.run` in a real browser: its clock, its effects, whose view was clicked and whose key was typed. */
 import { afterEach, expect, it, vi } from "@effect/vitest"
-import { Cause, Context, Effect, Fiber, Layer, Logger, Schema } from "effect"
+import { Cause, Context, Effect, Fiber, Layer, Logger, Option, Random } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { userEvent } from "vitest/browser"
-import { Input, Message, Player, Scene, Session } from "arcadekit"
+import { Input, Node, Player, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 
 const Pad = Input.actions("Probe", { Load: Input.button([Input.key("KeyL")]) })
 
-class Loaded extends Message.make("Loaded", { name: Schema.String }) {}
 class Profile extends Context.Service<Profile, { readonly name: Effect.Effect<string> }>()("probe/Profile") {}
 
 const mount = Effect.acquireRelease(Effect.sync(() => {
@@ -25,31 +24,31 @@ const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { ti
 
 afterEach(() => { vi.restoreAllMocks() })
 
-const Root = Scene.local({
-  name: "Root", model: Schema.Struct({ name: Schema.String, ticks: Schema.Int }), accepts: [Loaded], input: { Load: Pad.Load }
-})
-const RootLogic = Root.logic({
-  init: () => ({ name: "none", ticks: 0 }),
-  on: {
-    Loaded: ($, { name }) => $.evolve({ name }),
-    Load: $ => $.run(Effect.map(Profile.use(profile => profile.name), name => new Loaded({ name })))
-  },
-  step: $ => $.evolve({ ticks: n => n + 1 })
-})
-const RootView = Browser.scene(RootLogic).make({
-  view: (h, model) => h.p.attrs({ class: "root", "data-ticks": String(model.ticks) }).children(model.name)
-})
-
-it.live("an effect a scene starts outlives its tick and meets the app's services", () => Effect.gen(function*() {
-  const element = yield* mount
-  yield* Effect.forkScoped(Browser.run(RootView, element, { actions: [Pad] }).pipe(
-    Effect.provideService(Profile, { name: Effect.andThen(Effect.sleep("60 millis"), Effect.succeed("Ada")) }),
-    Effect.provide(memory)
-  ))
-  yield* until(() => expect(element.querySelector(".root")).not.toBeNull())
-  yield* Effect.promise(() => userEvent.keyboard("l"))
-  yield* until(() => expect(element.querySelector(".root")?.textContent).toBe("Ada"))
+class Root extends Node.Service<Root>()("Root", {
+  make: Effect.fnUntraced(function*() {
+    const name = yield* Node.state("none"), ticks = yield* Node.state(0)
+    const load = Node.fork(Effect.flatMap(Profile.use(profile => profile.name), name.set))
+    yield* Node.connect(Node.pressed(Pad.Load), () => load)
+    yield* Node.process(ticks.update(n => n + 1))
+    return { name: name.get, ticks: ticks.get, load }
+  })
+}) {}
+const RootView = Browser.node(Root, Effect.fnUntraced(function*(h, root) {
+  return h.p.attrs({ class: "root", "data-ticks": String(yield* root.ticks) }).on("click", root.load).children(yield* root.name)
 }))
+
+it.live.each(["a key", "a click"])("an effect that %s starts outlives its tick and meets the app's services", by =>
+  Effect.gen(function*() {
+    const element = yield* mount
+    yield* Effect.forkScoped(Browser.run(RootView, element, { actions: [Pad] }).pipe(
+      Effect.provideService(Profile, { name: Effect.andThen(Effect.sleep("60 millis"), Effect.succeed("Ada")) }),
+      Effect.provide(memory)
+    ))
+    yield* until(() => expect(element.querySelector(".root")).not.toBeNull())
+    if (by === "a click") element.querySelector<HTMLElement>(".root")!.click()
+    else yield* Effect.promise(() => userEvent.keyboard("l"))
+    yield* until(() => expect(element.querySelector(".root")?.textContent).toBe("Ada"))
+  }))
 
 it.live("the clock runs at the fixed rate whatever the display does", () => Effect.gen(function*() {
   const element = yield* mount
@@ -75,22 +74,33 @@ it.live("the clock runs at the fixed rate whatever the display does", () => Effe
   expect(Math.abs(ticks() - start - 60)).toBeLessThanOrEqual(2)
 }))
 
-class Clicked extends Message.make("Clicked") {}
-const Board = Scene.simulation({ name: "Board", model: Schema.Struct({ n: Schema.Int }) })
-const BoardLogic = Board.logic({ init: () => ({ n: 0 }) })
-const Mine = Scene.local({ name: "Mine", key: Player.Id, model: Schema.Struct({ clicks: Schema.Int }), accepts: [Clicked] })
-const MineLogic = Mine.logic({
-  init: () => ({ clicks: 0 }), on: { Clicked: $ => $.evolve({ clicks: n => n + 1 }) }
-})
-const MineView = Browser.scene(MineLogic).make({
-  view: (h, model) => h.button.attrs({ class: `mine-${h.key}` }).on("click", new Clicked()).children(String(model.clicks))
-})
-const BoardView = Browser.scene(BoardLogic).make({
-  view: h => h.div.children(...h.seats.map(({ player }) => h.place(MineView, { key: player })))
-})
-const Shell = Scene.local({ name: "Shell" })
-const ShellLogic = Shell.logic({ children: () => ({ board: Session.local(BoardLogic, { seats: 2 }) }) })
-const ShellView = Browser.scene(ShellLogic).make({ view: h => h.div.children(h.children.board(BoardView)) })
+/** It counts what each player loaded. */
+class Board extends Node.Service<Board>()("Board", {
+  make: Effect.fnUntraced(function*() {
+    const loads = yield* Node.state<Readonly<Record<string, number>>>({})
+    yield* Node.connect(Node.pressed(Pad.Load), ({ player }) =>
+      loads.update(now => ({ ...now, [player]: (now[player] ?? 0) + 1 })))
+    return { loadsOf: (player: Player.Id) => Effect.map(loads.get, now => now[player] ?? 0) }
+  })
+}) {}
+const BoardGame = Node.simulation(Board, { input: [Pad] })
+/** What one player at this machine sees of the board. */
+class Mine extends Node.Service<Mine>()("Mine", {
+  make: ({ player, board }: { readonly player: Player.Id; readonly board: Session.MatchOf<typeof BoardGame> }) => Effect.succeed({
+    player, load: Node.press(Pad.Load, player),
+    loads: Effect.map(board.read(board => board.loadsOf(player)), Option.getOrElse(() => 0))
+  })
+}) {}
+const MineView = Browser.node(Mine, Effect.fnUntraced(function*(h, mine) {
+  return h.button.attrs({ class: `mine-${mine.player}` }).on("click", mine.load).children(String(yield* mine.loads))
+}))
+class Shell extends Node.Service<Shell>()("Shell", {
+  make: Effect.fnUntraced(function*() {
+    const board = yield* Session.add("Board", Session.local(BoardGame, { seats: 2 }))
+    for (const player of ["0", "1"].map(id => Player.Id.make(id))) yield* Mine.add(`Mine ${player}`, { player, board })
+  })
+}) {}
+const ShellView = Browser.node(Shell, h => h.div(...h.nodes(MineView)))
 
 it.live("a click in a player's own view speaks for that player", () => Effect.gen(function*() {
   const element = yield* mount
@@ -105,14 +115,14 @@ it.live("a rebind is saved, and the next run starts from it", () => Effect.gen(f
   const element = yield* mount
   const saved: unknown[] = []
   const store = { load: Effect.succeed([]), save: (bindings: unknown) => Effect.sync(() => void saved.push(bindings)) }
-  const Setup = Scene.local({ name: "Setup", input: { Load: Pad.Load } })
-  const SetupLogic = Setup.logic({
-    uses: [Input.Bindings],
-    on: { Load: $ => $.send(Input.Bindings, new Input.Listen({ seat: 0, action: Pad.Load.id })) }
-  })
-  const SetupView = Browser.scene(SetupLogic).make({
-    view: h => h.p.attrs({ class: "setup" }).children(h.get(Input.Bindings).listening ? "listening" : "idle")
-  })
+  class Setup extends Node.Service<Setup>()("Setup", {
+    make: () => Node.connect(Node.pressed(Pad.Load), () =>
+      Effect.flatMap(Input.Bindings, bindings => bindings.listen(0, Pad.Load)))
+  }) {}
+  const SetupView = Browser.node(Setup, Effect.fnUntraced(function*(h) {
+    const { listening } = yield* Input.Bindings
+    return h.p.attrs({ class: "setup" }).children((yield* listening) ? "listening" : "idle")
+  }))
   yield* Effect.forkScoped(Browser.run(SetupView, element, { actions: [Pad] }).pipe(
     Effect.provideService(Input.BindingStore, store)
   ))
@@ -136,55 +146,55 @@ it.live("text typed into a field stays in the field", () => Effect.gen(function*
   yield* until(() => expect(ticks()).toBeGreaterThan(0))
   field.focus()
   yield* Effect.promise(() => userEvent.keyboard("lo{Backspace}"))
-  // Nothing may happen, so give the scene ten more ticks to get it wrong.
+  // Nothing may happen, so give the page ten more ticks to get it wrong.
   const typed = ticks()
   yield* until(() => expect(ticks()).toBeGreaterThan(typed + 10))
   expect(field.value).toBe("l")
   expect(element.querySelector(".root")?.textContent).toBe("none")
 }))
 
-const Slider = Scene.local({
-  name: "Slider", input: { Load: Pad.Load }, model: Schema.Struct({ taps: Schema.Int })
-})
-const SliderLogic = Slider.logic({ init: () => ({ taps: 0 }), on: { Load: $ => $.evolve({ taps: n => n + 1 }) } })
-const SliderView = Browser.scene(SliderLogic).make({
-  view: (h, model) => h.div(
-    // `h.input` is the HTML element; a scene's actions are `h.actions`, so the two never shadow each other.
-    h.input.attrs({ type: "range", id: "dial", min: "0", max: "9" }).value(String(model.taps)),
-    h.output.attrs({ id: "held" }).children(h.actions.Load ? "down" : "up")
+class Slider extends Node.Service<Slider>()("Slider", {
+  make: Effect.fnUntraced(function*() {
+    const taps = yield* Node.state(0), held = yield* Node.state(false)
+    yield* Node.connect(Node.pressed(Pad.Load), () => taps.update(n => n + 1))
+    yield* Node.process(Effect.flatMap(Node.input(Pad, Player.Id.make("0")), ({ Load }) => held.set(Load)))
+    return { taps: taps.get, held: held.get }
+  })
+}) {}
+const SliderView = Browser.node(Slider, Effect.fnUntraced(function*(h, slider) {
+  return h.div(
+    // `h.input` is the HTML element. What a player holds comes from the node, so the two never shadow each other.
+    h.input.attrs({ type: "range", id: "dial", min: "0", max: "9" }).value(String(yield* slider.taps)),
+    h.output.attrs({ id: "held" }).children((yield* slider.held) ? "down" : "up")
   )
-})
+}))
 
-it.live("an HTML view of a scene with actions keeps the input element and reads the action beside it", () =>
+it.live("an HTML view has the input element and what its node hears beside it", () =>
   Effect.gen(function*() {
     const element = yield* mount
     yield* Effect.forkScoped(Browser.run(SliderView, element, { actions: [Pad] }).pipe(Effect.provide(memory)))
-    yield* until(() => expect(element.querySelector("#dial")).not.toBeNull())
-    expect(element.querySelector<HTMLInputElement>("#dial")!.type).toBe("range")
+    const dial = () => element.querySelector<HTMLInputElement>("#dial")
+    yield* until(() => expect(dial()).not.toBeNull())
+    expect(dial()!.type).toBe("range")
     expect(element.querySelector("#held")!.textContent).toBe("up")
     yield* Effect.promise(() => userEvent.keyboard("{l>}"))
     yield* until(() => expect(element.querySelector("#held")!.textContent).toBe("down"))
+    expect(dial()!.value).toBe("1")
     yield* Effect.promise(() => userEvent.keyboard("{/l}"))
     yield* until(() => expect(element.querySelector("#held")!.textContent).toBe("up"))
   }))
 
-class Remap extends Message.make("Remap") {}
-
 it.live("a page that provides no store keeps its bindings while it is open", () => Effect.gen(function*() {
   const element = yield* mount
-  const Setup = Scene.local({ name: "Setup", accepts: [Remap] })
-  const SetupLogic = Setup.logic({
-    uses: [Input.Bindings],
-    on: {
-      Remap: $ => $.send(Input.Bindings, new Input.Rebind({
-        seat: 0, binding: { action: Pad.Load.id, sources: [Input.key("KeyQ")] }
-      }))
-    }
-  })
-  const SetupView = Browser.scene(SetupLogic).make({
-    view: h => h.button.attrs({ class: "setup" }).on("click", new Remap())
-      .children(h.get(Input.Bindings).label(0, Pad.Load))
-  })
+  class Setup extends Node.Service<Setup>()("Setup", {
+    make: () => Effect.succeed({
+      remap: Effect.flatMap(Input.Bindings, bindings => bindings.rebind(0, Input.bind(Pad.Load, Input.key("KeyQ"))))
+    })
+  }) {}
+  const SetupView = Browser.node(Setup, Effect.fnUntraced(function*(h, { remap }) {
+    const { label } = yield* Input.Bindings
+    return h.button.attrs({ class: "setup" }).on("click", remap).children(yield* label(0, Pad.Load))
+  }))
   yield* Effect.forkScoped(Browser.run(SetupView, element, { actions: [Pad] }))
   const button = () => element.querySelector<HTMLElement>(".setup")!
   yield* until(() => expect(button()?.textContent).toContain("L"))
@@ -194,42 +204,46 @@ it.live("a page that provides no store keeps its bindings while it is open", () 
 
 it.live("a page that is one game shows a renderer panel or a screen of it, with its seats, seed and props", () =>
   Effect.gen(function*() {
-    const Tug = Scene.simulation({
-      name: "Tug", props: Schema.Struct({ rope: Schema.Int }), model: Schema.Struct({ pull: Schema.Int, luck: Schema.Finite }),
-      input: { Load: Pad.Load }
-    })
-    const TugLogic = Tug.logic({
-      init: $ => ({ pull: $.props.rope, luck: $.random() }),
-      on: { Load: $ => $.evolve({ pull: n => n + 1 }) }
-    })
-    const TugScreen = Browser.scene(TugLogic).make({
-      view: (h, model) => h.p.attrs({ class: "tug", "data-luck": String(model.luck) })
-        .children(`${model.pull} for ${h.seats.length}`)
-    })
-    const TugPanel = Canvas.scene(TugLogic).make({
-      size: [40, 20], view: (h, model) => h.rect("rope", { x: 0, y: 0, width: model.pull, height: 20, fill: "red" })
-    })
+    class Tug extends Node.Service<Tug>()("Tug", {
+      make: Effect.fnUntraced(function*({ rope }: { readonly rope: number }) {
+        const pull = yield* Node.state(rope), luck = yield* Random.next
+        // Both seats have the same key, and only the first player pulls.
+        yield* Node.connect(Node.pressed(Pad.Load, Player.Id.make("0")), () => pull.update(n => n + 1))
+        return { pull: pull.get, luck }
+      })
+    }) {}
+    const TugGame = Node.simulation(Tug, { input: [Pad] })
+    const TugScreen = Browser.node(Tug, Effect.fnUntraced(function*(h, tug) {
+      return h.p.attrs({ class: "tug", "data-luck": String(tug.luck) }).children(`${yield* tug.pull} for ${h.seats.length}`)
+    }))
+    const TugPanel = Canvas.node(Tug, { size: [40, 20] }, Effect.fnUntraced(function*(h, tug) {
+      return h.rect("rope", { x: 0, y: 0, width: yield* tug.pull, height: 20, fill: "red" })
+    }))
     const html = yield* mount, painted = yield* mount
     const options = { props: { rope: 5 }, seats: 2, seed: 9 }
-    yield* Effect.forkScoped(Browser.run(Browser.game(TugScreen, options), html, { actions: [Pad], seats: 2 }))
-    yield* Effect.forkScoped(Browser.run(Browser.game(TugPanel, { ...options, label: "A rope" }), painted, { actions: [Pad] }))
+    yield* Effect.forkScoped(Browser.run(Browser.game(TugGame, TugScreen, options), html, { actions: [Pad], seats: 2 }))
+    yield* Effect.forkScoped(Browser.run(Browser.game(TugGame, TugPanel, { ...options, label: "A rope" }), painted, { actions: [Pad] }))
     const shown = () => html.querySelector<HTMLElement>("main > .tug")
     yield* until(() => expect(shown()?.textContent).toBe("5 for 2"))
     yield* Effect.promise(() => userEvent.keyboard("l"))
     yield* until(() => expect(shown()?.textContent).toBe("6 for 2"))
-    const seeded = (yield* Session.run(Session.local(TugLogic, options))).state.nodes[0]!.model as { readonly luck: number }
-    expect(Number(shown()?.dataset["luck"])).toBe(seeded.luck)
+    const seeded = (yield* Session.run(Session.local(TugGame, options))).read(tug => tug.luck)
+    expect(Number(shown()?.dataset["luck"])).toBe(seeded)
     yield* until(() => expect(painted.querySelector("main canvas")?.getAttribute("aria-label")).toBe("A rope"))
   }))
 
-const Fuse = Scene.local({ name: "Fuse", model: Schema.Struct({ left: Schema.Int }) })
-const burning = (left: number) => Browser.scene(Fuse.logic({
-  init: () => ({ left }),
-  step: $ => {
-    if ($.model.left === 0) throw new Error("the fuse ran out")
-    return $.evolve({ left: n => n - 1 })
-  }
-})).make({ view: (h, model) => h.p.children(String(model.left)) })
+class Fuse extends Node.Service<Fuse>()("Fuse", {
+  make: Effect.fnUntraced(function*(props: { readonly left: number }) {
+    const left = yield* Node.state(props.left)
+    yield* Node.process(Effect.gen(function*() {
+      if ((yield* left.get) === 0) throw new Error("the fuse ran out")
+      yield* left.update(n => n - 1)
+    }))
+    return { left: left.get }
+  })
+}) {}
+const FuseView = Browser.node(Fuse, (h, fuse) => Effect.map(fuse.left, left => h.p.children(String(left))))
+const burning = (left: number, element: Element) => Browser.run(FuseView, element, { props: { left } })
 
 it.live.each([["while it plays", 5], ["on its first tick", 0]] as const)(
   "a page whose rule throws %s says why", ([, left]) => Effect.gen(function*() {
@@ -237,7 +251,7 @@ it.live.each([["while it plays", 5], ["on its first tick", 0]] as const)(
     const logged: string[] = []
     const logger = Logger.make(({ cause }) => { logged.push(Cause.pretty(cause)) })
     // Pages start with `Effect.runFork` and never look at the fiber.
-    yield* Effect.forkScoped(Effect.scoped(Browser.run(burning(left), element)).pipe(Effect.provide(Logger.layer([logger]))))
+    yield* Effect.forkScoped(Effect.scoped(burning(left, element)).pipe(Effect.provide(Logger.layer([logger]))))
     yield* until(() => expect(logged).toHaveLength(1))
     expect(logged[0]).toContain("the fuse ran out")
   })
@@ -247,7 +261,7 @@ it.live("a page that is closed reports nothing", () => Effect.gen(function*() {
   const element = yield* mount
   const logged: string[] = []
   const logger = Logger.make(({ cause }) => { logged.push(Cause.pretty(cause)) })
-  const page = yield* Effect.forkScoped(Effect.scoped(Browser.run(burning(1000), element)).pipe(
+  const page = yield* Effect.forkScoped(Effect.scoped(burning(1000, element)).pipe(
     Effect.provide(Logger.layer([logger]))
   ))
   yield* until(() => expect(element.querySelector("p")).not.toBeNull())

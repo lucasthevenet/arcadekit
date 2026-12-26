@@ -33,7 +33,7 @@ import type { Paused, State } from "../internal/kernel/records.js"
 import type { Child, OpenOptions, Running } from "../internal/kernel/session.js"
 import { declare, defaultWindow, open } from "../internal/kernel/session.js"
 import { type Ask, sessionProtocol, type Wire } from "../internal/kernel/wire.js"
-import { decodeProps, encodeProps, recordOf, type AnyLogic, type ServicesOf } from "../internal/kernel/contract.js"
+import { compiledOf, decodeProps, encodeProps, type Game, type ServicesOf, type Shape } from "../internal/kernel/game.js"
 import type { Publisher } from "../replication/model.js"
 import type { Transport as Rooms } from "../Session.js"
 import type { Projector } from "../replication/session.js"
@@ -43,7 +43,7 @@ import { TickFailed } from "../internal/errors.js"
 
 export { sessionProtocol, type Wire } from "../internal/kernel/wire.js"
 
-export interface Options<E = never, R = never, L = AnyLogic> extends Omit<OpenOptions<E, R>, "role" | "checkpoint"> {
+export interface Options<E = never, R = never, G = Game> extends Omit<OpenOptions<E, R>, "role" | "checkpoint"> {
   /** The match every packet names. A packet for another match is rejected. */
   readonly match: string
   /** The game's rules and content. Two builds that disagree never share a session. */
@@ -64,11 +64,11 @@ export interface Options<E = never, R = never, L = AnyLogic> extends Omit<OpenOp
    */
   readonly pause?: { readonly seconds: number }
   /**
-   * Project the committed tree per member instead of broadcasting it. Every peer of this host then receives
+   * Project the committed game per member instead of broadcasting its input. Every peer of this host then receives
    * snapshots and deltas of the view its own member may know, and none of them is ever given the checkpoint, the
-   * seed or another member's private model. Their inputs still arrive as ordinary frames, through the same seats.
+   * seed or what is private to another member. Their inputs still arrive as ordinary frames, through the same seats.
    */
-  readonly replication?: Projector<NoInfer<L>>
+  readonly replication?: Projector<NoInfer<G>>
 }
 
 export interface Peer {
@@ -106,15 +106,15 @@ export interface Seat {
   readonly serve: (connection: Transport.Connection) => Effect.Effect<void, Transport.Failure, Scope.Scope>
 }
 
-export interface AdmitOptions {
+export interface AdmitOptions<in S extends Shape = Shape> {
   /** Take this member. Without one, the lowest free member of the match, or a new one while the room has space. */
   readonly player?: string
   /** Checked against the confirmed state as the seat is handed out, so a room can close a match to late joiners. */
-  readonly when?: (confirmed: State) => boolean
+  readonly when?: (confirmed: State<S["root"], S["model"]>) => boolean
 }
 
-export interface Host<E = never, R = never> {
-  readonly session: Running<E, R>
+export interface Host<E = never, R = never, out S extends Shape = Shape> {
+  readonly session: Running<E, R, S>
   readonly wire: Wire
   /** Ticks a second the match runs at, which is the rate every peer is held to. */
   readonly rate: number
@@ -128,7 +128,7 @@ export interface Host<E = never, R = never> {
    * in its roster whoever holds them; a member admitted beyond them joins the roster here and leaves it when its
    * scope closes, which is how a room of many players grows and shrinks.
    */
-  readonly admit: (options?: AdmitOptions) => Effect.Effect<Seat, SeatRejected, Scope.Scope>
+  readonly admit: (options?: AdmitOptions<S>) => Effect.Effect<Seat, SeatRejected, Scope.Scope>
   /**
    * Attach an authenticated connection. It receives the session's start packet, then every confirmed tick. A
    * connection with a player submits that player's frames; a spectator submits nothing. The host closes the connection
@@ -189,20 +189,21 @@ const lateness = 600
  * @category Sessions
  * @since 1.0.0-alpha.3
  */
-export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
-  child: Child<L>, options: Options<E, R, L>
-): Effect.Effect<Host<E, R>, never, Exclude<ServicesOf<L>, Rooms> | Scope.Scope> {
+export function host<E = never, R = never, S extends Shape = Shape, R2 = never>(
+  child: Child<S, R2>, options: Options<E, R, Game<S, R2>>
+): Effect.Effect<Host<E, R, S>, never, Exclude<ServicesOf<Game<S, R2>>, Rooms> | Scope.Scope> {
   return Effect.gen(function*() {
     const {
       match, signature, maxPlayers, maxPrediction, sendCapacity = 64, inputBudget, pause, replication, ...rest
     } = options
     const authority = options.authority ?? child.session.room ?? "0"
     const home = yield* Effect.scope
-    const session = open<E, R>(child, yield* Effect.context<never>(), {
+    const session = open<E, R, S>(child, yield* Effect.context<never>(), {
       ...rest, role: "authority", authority, ...(maxPrediction !== undefined && { maxPrediction })
     })
+    const listed = new Set(session.program.compiled.actions.keys())
     const wire = sessionProtocol({
-      scene: session.program.name, signature,
+      game: session.program.name, signature,
       ...(maxPlayers !== undefined && { maxPlayers }),
       ...(maxPrediction !== undefined && { maxPrediction }),
       ...(options.dt !== undefined && { dt: options.dt })
@@ -219,18 +220,18 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
     }
     /** Without the option nobody has any time to pause, so nothing ever holds. */
     const holding = pauses(allowance, rate, window)
-    // A projection belongs to the logic it was written for: pointed at another tree it would read the wrong nodes.
-    if (replication !== undefined && recordOf(replication.logic) !== recordOf(child.logic)) {
-      throw new TypeError("The projection belongs to another simulation")
+    // A projection belongs to the game it was written for: pointed at another game it would read the wrong nodes.
+    if (replication !== undefined && replication.game !== child.game) {
+      throw new TypeError("The projection belongs to another game")
     }
-    const projection = replication?.bind(session.program, signature)
+    const projection = replication?.bind(signature)
     const attached: Attached[] = []
     let broadcast = session.confirmed.tick
     /** The members the session was opened with. They are the match's own: a seat of one is held, never created. */
     const own = session.confirmed.roster
     /**
      * Members admitted beyond the match's own, in the order they were admitted, each with the newest tick that had run
-     * by then. The scene that a commit up to there has for the member is that of whoever was it before.
+     * by then. What a commit up to there holds of the member is that of whoever was it before.
      */
     const extra = new Map<string, number>()
     /** Admitted members whose seat closed since the last tick. */
@@ -248,7 +249,7 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
      * Hold one member. A caller that names none takes a free member of the match, and when every one of them is
      * held it takes a new member while the room has space for it.
      */
-    const take = (options: AdmitOptions) =>
+    const take = (options: AdmitOptions<S>) =>
       Effect.suspend(() => {
         if (options.when && !options.when(session.confirmed)) {
           return Effect.fail(new SeatRejected({ reason: "denied" }))
@@ -330,8 +331,7 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
       if (did !== undefined && peer.late.length < window) peer.late.push(did)
       if (frame.turned === undefined) return
       // A turn of the wheel happened once too. Turns add up, so they need not wait for a tick of their own. A commit has
-      // room for one late frame a tick, so only the axes that a scene lists may add up like this.
-      const listed = new Set(session.program.nodes(session.state).flatMap(({ scene }) => scene.input ?? []))
+      // room for one late frame a tick, so only the axes that the game lists may add up like this.
       const turned = turnedIn(frame, listed)
       if (turned !== undefined) session.line.add(session.state.tick + 1, from, turned)
     }
@@ -359,11 +359,11 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
         }
         attached.push(peer)
         // A projected peer is told nothing of the simulation itself: its first packet is its own first view, which
-        // the next confirmed tick sends. Only a peer that runs the tree is given the checkpoint and the seed.
+        // the next confirmed tick sends. Only a peer that runs the game is given the checkpoint and the seed.
         if (peer.publisher === undefined) {
           yield* connection.send(wire.start(match, {
             seed: session.confirmed.seed,
-            props: encodeProps(child.logic, child.session.props),
+            props: encodeProps(session.program.compiled, child.session.props),
             checkpoint: session.checkpoint(),
             roster: session.confirmed.roster,
             authority,
@@ -450,7 +450,7 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
             }
             // A member admitted or released since the last tick joins or leaves the roster from this tick on.
             // One whose seat closed is out for a tick even if it was handed out again meanwhile, so that whoever took it
-            // starts with a scene of their own instead of the last player's.
+            // starts afresh instead of going on as the last player.
             const now = roster().filter(player => !leaving.has(player))
             leaving.clear()
             if (now.join() !== enrolled) {
@@ -516,8 +516,8 @@ export function host<E = never, R = never, L extends AnyLogic = AnyLogic>(
   })
 }
 
-export interface Client<E = never, R = never> {
-  readonly session: Running<E, R>
+export interface Client<E = never, R = never, out S extends Shape = Shape> {
+  readonly session: Running<E, R, S>
   readonly wire: Wire
   readonly player: string | null
   /**
@@ -577,23 +577,23 @@ export interface JoinOptions<E = never, R = never> extends Omit<OpenOptions<E, R
  * @category Sessions
  * @since 1.0.0-alpha.3
  */
-export function join<E = never, R = never, L extends AnyLogic = AnyLogic>(
-  logic: L, connection: Transport.Connection, options: JoinOptions<E, R>
-): Effect.Effect<Client<E, R>, Transport.Failure, ServicesOf<L> | Scope.Scope> {
+export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
+  game: Game<S, R2>, connection: Transport.Connection, options: JoinOptions<E, R>
+): Effect.Effect<Client<E, R, S>, Transport.Failure, ServicesOf<Game<S, R2>> | Scope.Scope> {
   return Effect.gen(function*() {
     const { match, signature, player, maxPlayers, maxPrediction, ...rest } = options
     const first = yield* connection.receive
     const window = maxPrediction ?? defaultWindow
     const wire = sessionProtocol({
-      scene: (logic.contract as { readonly name: string }).name, signature,
+      game: game.name, signature,
       ...(maxPlayers !== undefined && { maxPlayers }),
       ...(maxPrediction !== undefined && { maxPrediction }),
       ...(options.dt !== undefined && { dt: options.dt })
     })
     const start = wire.receiveStart(match, first, player)
-    const session = open<E, R>(
-      declare(logic, "online", {
-        room: match, seats: start.roster.length, props: decodeProps(logic, start.props)
+    const session = open<E, R, S>(
+      declare(game, "online", {
+        room: match, seats: start.roster.length, props: decodeProps(compiledOf(game), start.props)
       }),
       yield* Effect.context<never>(),
       {
@@ -631,7 +631,7 @@ export function join<E = never, R = never, L extends AnyLogic = AnyLogic>(
     /** Commits that arrived since the caller last ran a tick. */
     let unattended = 0
 
-    // Everything the room has already said is applied before the tree runs. A link that ended is a failure only after
+    // Everything the room has already said is applied before the game runs. A link that ended is a failure only after
     // what it delivered has been applied, because a confirmed tick stays confirmed.
     const settle = Effect.gen(function*() {
       while (inbox.length > 0) {

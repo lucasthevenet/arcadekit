@@ -2,7 +2,7 @@ import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
-import { Controls, Crossing, TheaterLogic } from "./timeline.ts"
+import { Controls, Crossing, Theater } from "./timeline.ts"
 
 function path(c: CanvasRenderingContext2D, fill: string, d: string) {
   c.fillStyle = fill
@@ -77,19 +77,19 @@ function draw(c: CanvasRenderingContext2D, t: ReturnType<typeof Crossing.sample>
   c.restore()
 }
 
-export const Lake = Canvas.configure({ pixelRatio: 2 }).scene(TheaterLogic).make({
-  size: [900, 440],
-  view(h, { playback }) {
-    const time = playback.tick + (playback.status === "Running" ? h.alpha : 0)
-    return h.paint("lake", ctx => draw(ctx, Crossing.sample(playback, h.alpha), time))
-  }
-})
+const Sharp = Canvas.configure({ pixelRatio: 2 })
+export const Lake = Sharp.node(Theater, { size: [900, 440] }, Effect.fnUntraced(function*(h, theater) {
+  const playback = yield* theater.playback
+  const time = playback.tick + (playback.status === "Running" ? h.alpha : 0)
+  return h.paint("lake", ctx => draw(ctx, Crossing.sample(playback, h.alpha), time))
+}))
 
 const seconds = (ticks: number) => (ticks / 60).toFixed(1)
 
-export const TheaterView = Browser.scene(TheaterLogic).make({
-  view: (h, { playback: { status, tick }, cue }) => h.main(
-    h.header(h.h1("Moonrise Crossing"), h.output.attrs({ id: "cue", "aria-live": "polite" }).children(cue)),
+export const TheaterView = Browser.node(Theater, Effect.fnUntraced(function*(h, theater) {
+  const { status, tick } = yield* theater.playback
+  return h.main(
+    h.header(h.h1("Moonrise Crossing"), h.output.attrs({ id: "cue", "aria-live": "polite" }).children(yield* theater.cue)),
     h.viewport(Lake, { label: "A sailboat crossing a mountain lake at moonrise" }),
     h.div(
       h.input.attrs({ id: "seek", type: "range", "aria-label": "Timeline", min: "0", max: String(Crossing.duration) })
@@ -103,7 +103,7 @@ export const TheaterView = Browser.scene(TheaterLogic).make({
       h.button.attr("id", "skip").disabled(status === "Finished").on("click", Controls.Skip).children("Skip to harbor")
     )
   )
-})
+}))
 
 const bindings = Layer.provide(Input.layerBindings({ key: "timeline" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(

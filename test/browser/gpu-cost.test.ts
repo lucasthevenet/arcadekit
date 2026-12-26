@@ -5,7 +5,7 @@ import * as P from "pixi.js"
 import * as T from "three"
 import { prepareShader } from "@vgpu/wgsl/prepare"
 import * as V from "vgpu"
-import { Scene } from "arcadekit"
+import { Node } from "arcadekit"
 import { Browser, Canvas, Renderer } from "arcadekit/browser"
 import { Quality } from "arcadekit/quality"
 import { Pixi } from "@arcadekit/pixi"
@@ -19,8 +19,7 @@ guard()
 const size = [256, 256] as const
 const cheap = 1, slow = 400
 
-const Oven = Scene.local({ name: "Oven" })
-const OvenLogic = Oven.logic({})
+class Oven extends Node.Service<Oven>()("Oven", { make: () => Effect.succeed({}) }) {}
 
 interface Reading {
   readonly cost: number
@@ -56,10 +55,9 @@ function webgpu(settings: Vgpu.Settings = {}) {
   let gpu: V.Gpu | undefined
   const renderer = Vgpu.configure({ ...settings, pixelRatio: 1, beforeRender: next => { gpu = next } })
   return {
-    scene: renderer.scene(OvenLogic),
-    burning: (work: Work) => renderer.scene(OvenLogic).make({
-      size, view: h => (work.read(h), h.effect("burn", burn, { loops: work.loops }))
-    }),
+    node: renderer.node,
+    burning: (work: Work) =>
+      renderer.node(Oven, { size }, h => (work.read(h), h.effect("burn", burn, { loops: work.loops }))),
     done: () => onSubmittedWorkDone.call(gpu!.gpu.queue),
     async lose() {
       const lost = gpu!
@@ -125,13 +123,10 @@ const cards = [
           vertexShader: "void main() { gl_Position = vec4(2.0 * position.xy, 0.0, 1.0); }",
           fragmentShader: `uniform int loops; void main() { ${repeated} gl_FragColor = vec4(x, 0.0, 0.0, 1.0); }`
         })
-        return Three.scene(OvenLogic).make({
-          size,
-          view(h) {
-            work.read(h)
-            material.uniforms["loops"]!.value = work.loops
-            return h.mesh("burn", plane, material)
-          }
+        return Three.node(Oven, { size }, h => {
+          work.read(h)
+          material.uniforms["loops"]!.value = work.loops
+          return h.mesh("burn", plane, material)
         })
       }
     })
@@ -152,13 +147,10 @@ const cards = [
           },
           resources: { burn: { loops: { value: cheap, type: "i32" } } }
         })
-        return Pixi.configure({ beforeRender(stage) { stage.filters = [filter] } }).scene(OvenLogic).make({
-          size,
-          view(h) {
-            work.read(h)
-            filter.resources["burn"].uniforms.loops = work.loops
-            return h.rect("all", { x: 0, y: 0, width: size[0], height: size[1], fill: 0xffffff })
-          }
+        return Pixi.configure({ beforeRender(stage) { stage.filters = [filter] } }).node(Oven, { size }, h => {
+          work.read(h)
+          filter.resources["burn"].uniforms.loops = work.loops
+          return h.rect("all", { x: 0, y: 0, width: size[0], height: size[1], fill: 0xffffff })
         })
       }
     })
@@ -167,7 +159,7 @@ const cards = [
 
 const median = (values: readonly number[]) => values.toSorted((a, b) => a - b)[values.length >> 1]!
 
-/** `wall` is how long a whole draw took from the outside, until the card was done with every panel. */
+/** `wall` is how long a whole draw took from the outside, until the card was done with every surface. */
 const medians = <E, PR>(handle: Browser.Handle<E, PR>, done: () => Promise<unknown>, ...works: readonly Work[]) =>
   Effect.gen(function*() {
     /** The first draws still report an earlier one. */
@@ -209,7 +201,7 @@ it.live.each(cards)("$name reads a high h.gpuCost for a slow shader, while h.cos
   }).pipe(Effect.scoped, Effect.provide(services)))
 
 it.live("Vgpu has the compute passes of h.frame in h.gpuCost", () => Effect.gen(function*() {
-  const { scene, done } = webgpu()
+  const { node, done } = webgpu()
   const cells = Vgpu.resource(gpu => V.storage(gpu, 4 * 4096))
   const crunch = Vgpu.resource((gpu, use) => V.compute(gpu, prepareShader(`
     @group(0) @binding(0) var<uniform> loops: u32;
@@ -221,14 +213,11 @@ it.live("Vgpu has the compute passes of h.frame in h.gpuCost", () => Effect.gen(
     }
   `), { set: { cells: use(cells) } }))
   const work = working()
-  const Panel = scene.make({
-    size: [16, 16],
-    view: h => (work.read(h), h.frame("crunch", ({ frame, use }) => {
-      use(crunch).set({ loops: work.loops })
-      frame.computePass(pass => pass.dispatch(use(crunch), 64))
-    }))
-  })
-  const handle = yield* Browser.attach(Panel, yield* stage)
+  const View = node(Oven, { size: [16, 16] }, h => (work.read(h), h.frame("crunch", ({ frame, use }) => {
+    use(crunch).set({ loops: work.loops })
+    frame.computePass(pass => pass.dispatch(use(crunch), 64))
+  })))
+  const handle = yield* Browser.attach(View, yield* stage)
   work.readings.length = 0
   yield* presentUntil(handle, () => work.readings.length > 0)
   const [quick] = yield* medians(handle, done, work)
@@ -238,13 +227,13 @@ it.live("Vgpu has the compute passes of h.frame in h.gpuCost", () => Effect.gen(
 }).pipe(Effect.scoped, Effect.provide(services)))
 
 it.live.each(webgpuCards)(
-  "$name does not charge a panel for the slow one before it on the same device", ({ open }) =>
+  "$name does not charge a surface for the slow one before it on the same device", ({ open }) =>
     Effect.gen(function*() {
       const requested = vi.spyOn(GPUAdapter.prototype, "requestDevice")
       const { burning, done } = open()
       const works = [working(slow), working()] as const
       const [Slow, Cheap] = [burning(works[0]), burning(works[1])]
-      const Page = Browser.scene(OvenLogic).make({ view: h => h.main(h.viewport(Slow), h.viewport(Cheap)) })
+      const Page = Browser.node(Oven, h => h.main(h.viewport(Slow), h.viewport(Cheap)))
       const handle = yield* Browser.attach(Page, yield* stage)
       for (const { readings } of works) readings.length = 0
       yield* presentUntil(handle, () => works.every(({ readings }) => readings.length > 0))
@@ -261,28 +250,25 @@ it.live("a view that feeds the larger cost to adaptive quality lowers the resolu
     const renderer = webgpu({ resolution: quality.resolution })
     const work = working(slow)
     const sampled: number[] = []
-    const Panel = renderer.scene.make({
-      size,
-      view(h) {
-        work.read(h)
-        const cost = Math.max(h.cost, h.gpuCost ?? 0)
-        sampled.push(cost)
-        quality.sample(cost)
-        processorOnly.sample(h.cost)
-        return h.effect("burn", burn, { loops: work.loops })
-      }
+    const View = renderer.node(Oven, { size }, h => {
+      work.read(h)
+      const cost = Math.max(h.cost, h.gpuCost ?? 0)
+      sampled.push(cost)
+      quality.sample(cost)
+      processorOnly.sample(h.cost)
+      return h.effect("burn", burn, { loops: work.loops })
     })
-    const handle = yield* Browser.attach(Panel, yield* stage)
+    const handle = yield* Browser.attach(View, yield* stage)
     const canvas = document.querySelector("canvas")!
     work.readings.length = sampled.length = 0
     yield* presentUntil(handle, () => work.readings.length > 0)
     expect(sampled).toEqual([0])
     expect(canvas.width).toBe(256)
     for (let frame = 0; frame < 40 && quality.resolution() === 1; frame++) {
-      work.readings.length = sampled.length = 0
+      sampled.length = 0
+      // A tick alone draws nothing, so it hands the controller no number.
       yield* handle.tick
-      expect(work.readings.map(({ gpuCost }) => gpuCost === undefined)).toEqual([true])
-      expect(sampled).toEqual([0])
+      expect(sampled).toEqual([])
       present(handle)
       yield* Effect.promise(renderer.done)
       yield* Effect.sleep("8 millis")
@@ -299,8 +285,8 @@ it.live("a draw too short for the clock of the card still counts, and one withou
     const Clock = Renderer.define<object, never, never>({
       draw: {}, open: () => Effect.succeed({ present() {}, gpuCost: () => answer })
     })
-    const Panel = Clock.scene(OvenLogic).make({ size, view: h => (work.read(h), []) })
-    const handle = yield* Browser.attach(Panel, yield* stage)
+    const View = Clock.node(Oven, { size }, h => (work.read(h), []))
+    const handle = yield* Browser.attach(View, yield* stage)
     const read = (next: number | undefined) => {
       answer = next
       present(handle)
@@ -318,9 +304,8 @@ it.live("a draw too short for the clock of the card still counts, and one withou
 it.live.each([
   {
     name: "a 2D canvas",
-    open: (work: Work) => Canvas.scene(OvenLogic).make({
-      size, view: h => (work.read(h), h.rect("all", { x: 0, y: 0, width: 8, height: 8, fill: "#ffffff" }))
-    })
+    open: (work: Work) =>
+      Canvas.node(Oven, { size }, h => (work.read(h), h.rect("all", { x: 0, y: 0, width: 8, height: 8, fill: "#ffffff" })))
   },
   {
     name: "WebGL without the extension",
@@ -331,7 +316,7 @@ it.live.each([
           return name === "EXT_disjoint_timer_query_webgl2" ? null : Reflect.apply(getExtension, this, [name])
         }
       )
-      return Three.scene(OvenLogic).make({ size, view: h => (work.read(h), h.box("box")) })
+      return Three.node(Oven, { size }, h => (work.read(h), h.box("box")))
     }
   }
 ])("h.gpuCost is undefined on $name", ({ open }) => Effect.gen(function*() {
@@ -343,13 +328,13 @@ it.live.each([
   expect(work.readings.at(-1)!.cost).toBeGreaterThan(0)
 }).pipe(Effect.scoped, Effect.provide(services)))
 
-it.live("a WebGL panel leaves a timer alone that the game has started", () => Effect.gen(function*() {
+it.live("a WebGL surface leaves a timer alone that the game has started", () => Effect.gen(function*() {
   const { burning, done } = cards[2].open()
   const work = working()
   const handle = yield* Browser.attach(burning(work), yield* stage)
   const measured = presentUntil(handle, () => work.readings.at(-1)?.gpuCost !== undefined)
   yield* measured
-  // The last result is in after this, so the panel would time the next draw.
+  // The last result is in after this, so the surface would time the next draw.
   yield* Effect.promise(done)
   yield* Effect.sleep("50 millis")
   const gl = context()

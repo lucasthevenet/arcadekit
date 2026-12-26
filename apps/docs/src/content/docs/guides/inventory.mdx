@@ -14,13 +14,13 @@ Each cup costs two clay and requires a reusable mold. Fire one cup, then try to 
 
 Press **Reset**, then **+2 clay** twice. Now try **Fire 1 cup**. Both stacks would still contain clay, leaving no slot for the cup. **Fire 2 cups** succeeds because it empties the last stack and puts the cups in its place.
 
-Define the layout once and give each player, chest or merchant a separate state. Inventory edits return an Effect `Result` synchronously, so a scene can check the outcome and commit the new pack in the handler of `Craft`. The original slots stay intact on success and failure.
+Define the layout once and give each player, chest or merchant a separate state. Inventory edits return an Effect `Result` synchronously, so a node can check the outcome and keep the new pack in the same handler. The original slots stay intact on success and failure.
 
 <Code code={pottery} lang="ts" title="pottery.ts" />
 
 ```ts
 import { Effect, Result, Schema } from "effect"
-import { Input, Message, Player, Scene } from "arcadekit"
+import { Input, Message, Node, Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Pack, Pottery } from "./pottery"
 
@@ -30,31 +30,31 @@ const Kiln = Input.actions("Kiln", {
 class Crafted extends Message.make("Crafted", { pack: Pack.schema }) {}
 class Blocked extends Message.make("Blocked", { reason: Pack.failure }) {}
 
-const Workshop = Scene.simulation({
-  name: "Workshop", model: Pack.schema, input: Kiln, emits: [Crafted, Blocked]
-})
-const WorkshopLogic = Workshop.logic({
-  init: () => Pack.initial({ Clay: 4, Mold: 1 }),
-  on: {
-    Craft: ($, { recipe, batches }) =>
-      Result.match(Pottery.craft($.model, recipe, batches), {
-        onSuccess: pack => $.set(pack).emit(new Crafted({ pack })),
-        onFailure: reason => $.emit(new Blocked({ reason }))
-      })
-  }
-})
+class Workshop extends Node.Service<Workshop>()("Workshop", {
+  make: Effect.fnUntraced(function*() {
+    const pack = yield* Node.state(Pack.initial({ Clay: 4, Mold: 1 }))
+    yield* Node.connect(Node.pressed(Kiln.Craft), Effect.fnUntraced(function*({ data: { recipe, batches } }) {
+      const made = Pottery.craft(yield* pack.get, recipe, batches)
+      if (Result.isFailure(made)) return yield* Node.announce(new Blocked({ reason: made.failure }))
+      yield* pack.set(made.success)
+      yield* Node.announce(new Crafted({ pack: made.success }))
+    }))
+    return { pack: pack.get }
+  })
+}) {}
+const WorkshopGame = Node.simulation(Workshop, { input: [Kiln], emits: [Crafted, Blocked] })
 
 const player = Player.Id.make("potter")
 const pack = Effect.runSync(Effect.gen(function*() {
-  const story = yield* Story.simulate(WorkshopLogic, { roster: [player] })
+  const story = yield* Story.simulate(WorkshopGame, { roster: [player] })
   story.press(player, Kiln.Craft({ recipe: "Fire", batches: 2 }))
-  return story.model(Workshop)!
+  return story.read(workshop => workshop.pack)
 }))
 Pack.count(pack, "Cup") // 2
 Pack.count(pack, "Mold") // 1
 ```
 
-`Pottery.craft` consumes all inputs for the requested batch, checks the retained tools once, then places all outputs. The clay can free a slot for the cups. A missing tool or insufficient space rejects the entire batch. An output from one repetition cannot fund the next repetition within that batch. Preview a recipe by checking the same result in a view. Check it again against the current model when the choice arrives.
+`Pottery.craft` consumes all inputs for the requested batch, checks the retained tools once, then places all outputs. The clay can free a slot for the cups. A missing tool or insufficient space rejects the entire batch. An output from one repetition cannot fund the next repetition within that batch. Preview a recipe by checking the same result in a view. Check it again against the current pack when the choice arrives.
 
 ## Work with slots
 
@@ -70,6 +70,6 @@ Pack.count(pack, "Mold") // 1
 
 Use `Pack.item`, `Pack.slot` and `Pottery.recipe` in the data of a choice. Slots are zero-based. A failure carries a `_tag` of `MissingItem`, `NoSpace`, `EmptySlot` or `OccupiedSlot`. The first two report the item, units needed and units available. Invalid definitions, unknown IDs, out-of-range indices, unsafe arithmetic and nonpositive quantities throw. Validate player requests at the boundary and derive prices, quantities and ownership from trusted rules.
 
-Put `Pack.schema` in a scene model, an ECS value component or a save profile. It validates the inventory name, slot count, item IDs and stack sizes. Migrate saved layouts when changing the catalogue. The game chooses who can transfer items and when a recipe finishes. For deliveries, derive earnings from the contents of a second inventory so a duplicate request cannot pay twice.
+A pack is plain data, so `Node.state` keeps it without a schema. Use `Pack.schema` for the props of a node, an ECS value component or a save profile. It validates the inventory name, slot count, item IDs and stack sizes. Migrate saved layouts when changing the catalogue. The game chooses who can transfer items and when a recipe finishes. For deliveries, derive earnings from the contents of a second inventory so a duplicate request cannot pay twice.
 
 Run `pnpm run test:inventory` for the browser controls and a Node-to-Chromium replay that includes blocked crafting attempts. `pnpm run bench:inventory` measures 128 crafts and 128 transfers per turn across 256 inventories and repeats 300 turns from a checkpoint. Timings exclude serialization and rendering.

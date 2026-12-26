@@ -1,6 +1,7 @@
 import type { MeshData } from "./types.js"
 import { besides, cast, type ImageNode, type ListNode } from "./declare.js"
 import { pack, present, type Values } from "./kinds.js"
+import { NodeRow } from "./nodes.js"
 import { Album, Room, type Store, usage } from "./memory.js"
 
 type Id = string | number
@@ -181,7 +182,7 @@ export class Rows implements RowSet {
 
   private write(at: number, row: Row | undefined, thing: unknown, now: number) {
     const { list: { layout, from }, sheet, was, fresh, freshWords, things } = this
-    const gives = cast<Values>(from(cast(thing)))
+    const gives = thing instanceof NodeRow ? thing.gives : cast<Values>(from(cast(thing)))
     if (!row) {
       sheet.fit(at)
       was?.fit(at)

@@ -26,10 +26,12 @@
   },
   "peerDependencies": {
     "arcadekit": "1.0.0-alpha.2",
+    "effect": "^4.2.1",
     "pixi.js": "^8.23.0"
   },
   "devDependencies": {
     "arcadekit": "workspace:*",
+    "effect": "4.2.1",
     "pixi.js": "8.23.0"
   }
 }
