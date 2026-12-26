@@ -201,12 +201,14 @@ export class Live {
   ) {}
 }
 
-/** What one node of a page adds to a surface: shapes, the camera that looks at them, or that they are a picture of their own. */
+/** What one node of a page adds to a surface: shapes, the camera that looks at them, that they are a picture of their own, or how much is seen of them. */
 export type Drawing = { readonly by: By } & (
   /** What `stays` is drawn from the origin of the picture, whatever carries the node. */
   | { readonly _tag: "Shapes"; readonly stays: boolean; readonly draw: (at: Seen) => unknown }
   | { readonly _tag: "Camera"; readonly look: (at: Seen) => unknown }
   | { readonly _tag: "Layer" }
+  /** For the node and all below it. `opacity` gives a number, nothing to hide them, or an effect that gives those. `fade` draws a shape with it. */
+  | { readonly _tag: "Item"; readonly opacity: (at: Seen) => unknown; readonly fade: (key: string, opacity: number, shape: any) => unknown }
 )
 /** The renderer that a node draws with, and the name that a program provides it under. */
 export interface By<R = any> {

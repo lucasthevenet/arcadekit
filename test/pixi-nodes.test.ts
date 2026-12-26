@@ -37,6 +37,21 @@ it("keeps the objects of a picture when the next camera takes over", () => Effec
   expect(second).toMatchObject({ key: first!.key, props: { x: 160 - 100, scale: 2 }, children: (first as { children: unknown }).children })
 })).pipe(Effect.provide(Pixi.layer))))
 
+it("keeps the object of a shape that fades, however many things fade it", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+  let opacity = 1
+  class Mist extends Node.Service<Mist>()("Mist", {
+    make: Effect.fnUntraced(function*() {
+      yield* Draw2D.item({ opacity: Effect.sync(() => opacity) })
+      yield* Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 1, fill: "red", opacity: Effect.sync(() => opacity) })
+    })
+  }) {}
+  const MistView = Browser.surface(Mist, { size }), story = yield* Story.run(MistView)
+  const [clear] = story.paint(MistView) as readonly Pixi.Node[]
+  opacity = 0.5
+  const [faded] = story.paint(MistView) as readonly Pixi.Node[]
+  expect(faded).toMatchObject({ _tag: "Circle", key: clear!.key, props: { alpha: 0.25 } })
+})).pipe(Effect.provide(Pixi.layer))))
+
 it("refuses an opacity that is no part of one", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   class Ghost extends Node.Service<Ghost>()("Ghost", {
     make: () => Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 1, fill: "red", opacity: 1.5 })
