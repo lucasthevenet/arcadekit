@@ -50,7 +50,7 @@
  */
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
-import * as Duration from "effect/Duration"
+import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
@@ -61,8 +61,8 @@ import { jsonOf } from "./internal/json.js"
 import { type Game, gameOf, type InScope } from "./internal/kernel/game.js"
 import { cellOf, type Heard, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
 import {
-  adopt, pageOf, Channel, Countdown, Current, fill, givenTo, type Kind, type Live, Making, reach, rest, type Tree,
-  Wiring, within
+  adopt, pageOf, Channel, Countdown, Current, fill, givenTo, type Kind, type Live, Making, reach, rest, ticksIn, Wiring,
+  within
 } from "./internal/node/tree.js"
 import { acquire, type Store } from "./assets/Asset.js"
 import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
@@ -313,12 +313,6 @@ export interface Timer {
   readonly stop: Effect.Effect<void>
   /** Seconds until it is due, and zero when it is stopped. */
   readonly left: Effect.Effect<number>
-}
-
-const ticksIn = (tree: Tree, duration: Duration.Input) => {
-  const ticks = Math.max(1, Math.round(Duration.toSeconds(Duration.fromInputUnsafe(duration)) / tree.dt))
-  if (!Number.isSafeInteger(ticks)) throw new RangeError("A timer needs an end")
-  return ticks
 }
 
 const countdown = <R>(effect: Effect.Effect<unknown, never, R>, given: {

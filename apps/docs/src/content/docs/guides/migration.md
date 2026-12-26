@@ -9,7 +9,7 @@ Saves, recordings and network packets from earlier versions are refused, so fini
 
 The "before" columns hold names from `1.0.0-alpha.2` and from the snapshots of the main branch that came after it. Skip the rows you never used.
 
-The math, spatial, navigation, camera, animation, timeline, particle, inventory, dialogue, quest, progression and turn modules keep their data and functions. Only the place where you keep such a value changed, from the model of a scene to the state of a node.
+The math, spatial, navigation, camera, animation, timeline, particle, inventory, dialogue, quest, progression and turn modules keep their data and functions. Only the place where you keep such a value changed, from the model of a scene to the state of a node. The same is true of `Statechart`, but [behavior trees](#behavior-trees) are new.
 
 ## From scenes to nodes
 
@@ -242,6 +242,25 @@ const CourtView = Canvas.node(Court, { size: [320, 180] }, h =>
 | `Story.simulate(RaceGame)` and `story.paint(RaceView)` | `Story.run(picture)` and `story.paint(picture)`, with the layer |
 
 The canvas is now inside a `<span data-arcadekit-surface>`, so CSS that gave `canvas` a size or a border belongs to `[data-arcadekit-surface]`.
+
+## Behavior trees
+
+The tasks of a [behavior tree](/guides/ai/#choose-what-to-do-next) are Effects of the node that has it. So a tree needs no board and no input: it uses the state of the node, and asks the nodes above. `Statechart` is as it was.
+
+| Before | Now |
+| --- | --- |
+| `Behavior.tree({ name, board, input }, b => b.priority(…))` | `yield* Behavior.make(Behavior.priority(…))` in `make` |
+| `board` | One `Node.state` for each value, or what the node has already, such as its place |
+| `input` | `yield* Meadow` in a task, for a node above. A child is what its `add` returned |
+| `$.running()`, `$.success()`, `$.failure()` | An Effect that gives `"Running"`, `"Success"` or `"Failure"`. Without an answer it succeeded |
+| `$.elapsed`, in ticks | `Behavior.action(name, elapsed => …)`, in seconds |
+| `b.wait("Gather", 60)` | `Behavior.wait("Gather", "1 second")` |
+| `b.condition(name, test)` | `Behavior.condition(test)` |
+| `b.invert(task)` | `Effect.map` in the test or the action |
+| `Node.state(Bee.initial(board))` and `Bee.step(state, input)` | `Node.process(mind.tick)` |
+| `state.active`, `state.elapsed` | `mind.active`, `mind.elapsed` |
+| `interrupted` of a step | `Behavior.ensuring(task, effect)` |
+| `Component.value("Brain", Bee.schema)` in an ECS world | A `Statechart`, or a node for each agent |
 
 ## Sessions and tests
 

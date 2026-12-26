@@ -132,6 +132,6 @@ Read [ECS](https://arcadekit.dev/guides/ecs/).
 1. Decode authored map data with `Level` from `arcadekit/level`. Validate it before the game starts and pass it as a prop. Use `Partition` and `Region` for streaming when the whole level cannot stay active.
 2. Resolve parent transforms of entities with `Transform2D` or `Transform3D` before building a spatial index. Keep gameplay coordinates independent of screen pixels.
 3. Use `Nav.findPath` from `arcadekit/navigation` for an immediate route. For large searches, keep the search in a `Node.state` and call `Nav.advance` with a fixed budget per tick. Restart an affected search after a map edit. Use `Steering` for movement along a path.
-4. Use `Statechart` from `arcadekit/ai` for modes and `Behavior` for decisions. Share definitions and keep one state per actor, in its node.
+4. Give a node that decides what to do next a tree with `Behavior.make` from `arcadekit/ai`, and run it with `Node.process(mind.tick)`. Its tasks are Effects that use the state of the node and ask the nodes above. Use `Statechart` for modes, with one state per actor in its node or in an ECS component. A behavior tree does not run in an ECS system.
 
 Read [Levels](https://arcadekit.dev/guides/level/), [Math and spatial queries](https://arcadekit.dev/guides/math/), [Navigation](https://arcadekit.dev/guides/navigation/) and [AI](https://arcadekit.dev/guides/ai/).

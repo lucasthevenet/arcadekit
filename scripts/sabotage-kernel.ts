@@ -152,7 +152,7 @@ const rules: readonly Sabotage[] = [
     edits: [["find(it => it.kind.key === type.key && !it.freed)", "find(it => it.kind.key === type.key)"]] },
 
   // Timers
-  { rule: "a timer takes a tick more", breaks: "counts time in ticks of the match", file: "Node.ts",
+  { rule: "a timer takes a tick more", breaks: "counts time in ticks of the match", file: tree,
     edits: [["Math.max(1, Math.round(", "1 + Math.max(1, Math.round("]] },
   { rule: "an interval runs once", breaks: "counts time in ticks of the match", file: tree,
     edits: [["now.every > 0 ? { ...now, left: now.every } : null", "null"]] },
@@ -163,7 +163,7 @@ const rules: readonly Sabotage[] = [
     edits: [["cell.set(from(time))", "Effect.flatMap(cell.get, now => cell.set(now ?? from(time)))"]] },
   { rule: "a timer that was stopped still runs", breaks: "moves when it starts again", file: "Node.ts",
     edits: [["    stop: cell.set(null)", "    stop: Effect.void"]] },
-  { rule: "a timer may have no end", breaks: "needs an end", file: "Node.ts",
+  { rule: "a timer may have no end", breaks: "needs an end", file: tree,
     edits: [["if (!Number.isSafeInteger(ticks)) throw", "if (Number.isNaN(ticks)) throw"]] },
 
   // Members and what they do

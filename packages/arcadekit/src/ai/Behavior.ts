@@ -1,219 +1,303 @@
+/**
+ * Decide what a node does next. A behavior tree is made of tasks, and each task is an Effect of the node that has the
+ * tree. So it moves its body, reads its state and asks for the nodes above, as any other handler does.
+ *
+ * All that a tree remembers is which task runs and for how long. What the tasks work with is the state of the node.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node2D } from "arcadekit"
+ * import { Behavior } from "arcadekit/ai"
+ *
+ * export class Guard extends Node.Service<Guard>()("Guard", {
+ *   make: Effect.gen(function*() {
+ *     const place = yield* Node2D.place({ x: 0, y: 0 })
+ *     const alarmed = yield* Node.state(false)
+ *     const walk = (to: number) => Effect.gen(function*() {
+ *       const { x } = yield* place.get, left = to - x
+ *       yield* place.update(at => ({ ...at, x: x + Math.sign(left) * Math.min(2, Math.abs(left)) }))
+ *       return Math.abs(left) <= 2 ? "Success" : "Running"
+ *     })
+ *     const mind = yield* Behavior.make(Behavior.priority(
+ *       Behavior.when(alarmed.get, Behavior.action("Hide", walk(-50))),
+ *       Behavior.sequence(
+ *         Behavior.action("Go", walk(100)),
+ *         Behavior.wait("Look", "2 seconds"),
+ *         Behavior.action("Return", walk(0))
+ *       )
+ *     ))
+ *     yield* Node.process(mind.tick)
+ *     return { doing: mind.active, alarm: alarmed.set(true) }
+ *   })
+ * }) {}
+ * ```
+ */
+import * as Duration from "effect/Duration"
+import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
-import { freeze } from "../internal/data.js"
+import { jsonOf } from "../internal/json.js"
+import { cellOf } from "../internal/node/cell.js"
+import { Making, ticksIn, within } from "../internal/node/tree.js"
+import type { Deferred } from "../Node.js"
 
+/** How a task stands after a tick. */
 export type Status = "Running" | "Success" | "Failure"
 
-/** One running leaf identifies the entire continuation of a sequential tree. */
-export interface State<N extends string, B, L extends string = string> {
-  readonly tree: N
-  readonly board: B
-  readonly active: L | null
+type Run<R = any> = Effect.Effect<unknown, never, R>
+
+/** One tick of one tree. */
+interface Visit {
+  readonly dt: number
+  /** The task that ran at the end of the last tick, and for how many ticks. */
+  readonly from: string | null
   readonly elapsed: number
+  /** The task that says it is still running. */
+  active: string | null
+  /** How many tasks have run in this tick. */
+  ran: number
+  /** Whether something asked for a new start in the meantime. */
+  again: boolean
 }
 
-export interface Frame<N extends string, B, L extends string = string> {
-  readonly state: State<N, B, L>
-  readonly status: Status
-  /** Leaf names in execution order, including conditions. */
-  readonly visited: readonly L[]
-  /** A previously running leaf skipped this tick by a guard or a higher priority. */
-  readonly interrupted: L | null
-}
-
-export interface Read<B, I> {
-  readonly board: B
-  readonly input: I
-}
-
-export interface Result<B> {
-  readonly status: Status
-  readonly board: B
-}
-
-export interface Task<B, I> extends Read<B, I> {
-  /** Number of consecutive prior ticks spent running this leaf. */
-  readonly elapsed: number
-  readonly running: (board?: B) => Result<B>
-  readonly success: (board?: B) => Result<B>
-  readonly failure: (board?: B) => Result<B>
-}
-
-const token = Symbol("arcadekit/Behavior/Node")
-export interface Node<K extends string = string> {
-  /** Maximum running ticks for each leaf. Conditions cannot run. */
-  readonly [token]: ReadonlyMap<K, number>
-}
-
-type Predicate<B, I> = (ctx: Read<B, I>) => boolean
-type Composite = <K extends string>(first: Node<K>, ...rest: readonly Node<K>[]) => Node<K>
-export interface Builder<B, I> {
-  readonly action: <K extends string>(name: K, run: (ctx: Task<B, I>) => Result<B>) => Node<K>
-  readonly condition: <K extends string>(name: K, test: Predicate<B, I>) => Node<K>
-  /** Run for exactly ticks visits, then succeed on the next visit. */
-  readonly wait: <K extends string>(name: K, ticks: number) => Node<K>
-  /** Resume at the running child. Stop on failure. */
-  readonly sequence: Composite
-  /** Resume at the running child. Stop on success. */
-  readonly selector: Composite
-  /** Try children from the start on every tick. Stop on success or running. */
-  readonly priority: Composite
-  /** Recheck the guard even while the child is running. */
-  readonly when: <K extends string>(test: Predicate<B, I>, child: Node<K>) => Node<K>
-  readonly invert: <K extends string>(child: Node<K>) => Node<K>
-}
-
-type Codec = Schema.ConstraintCodec<unknown, unknown>
-type Input<I> = I extends Schema.Constraint ? I["Type"] : undefined
-export interface Tree<N extends string, B extends Codec, I extends Schema.Constraint | undefined, L extends string = string> {
-  readonly name: N
-  readonly leaves: readonly L[]
-  readonly schema: Schema.Codec<State<N, B["Type"], L>, State<N, B["Encoded"], L>>
-  readonly initial: (board: B["Type"]) => State<N, B["Type"], L>
-  readonly step: (state: State<N, B["Type"], L>, ...args: I extends Schema.Constraint ? [input: I["Type"]] : []) => Frame<N, B["Type"], L>
-}
-
-function boolean(value: boolean) {
-  if (typeof value !== "boolean") throw new TypeError("A behavior condition must return a boolean")
-  return value
-}
-
-/** Build a synchronous decision tree once and share it among independent agents. */
-export function tree<const N extends string, B extends Codec, L extends string, I extends Schema.Constraint | undefined = undefined>(
-  spec: { readonly name: N; readonly board: B; readonly input?: I },
-  build: (b: Builder<B["Type"], Input<I>>) => Node<L>
-): Tree<N, B, I, L> {
-  type Board = B["Type"]
-  type Current = State<N, Board, L>
-  interface Tick {
-    readonly previous: State<N, Board>
-    readonly input: Input<I>
-    readonly visited: string[]
-    board: Board
+/**
+ * A part of a behavior tree, or all of it. It holds nothing of the node that runs it, so several nodes may share one that
+ * finds its node with `yield* Guard`.
+ */
+export interface Task<out Name extends string = string, out R = never> {
+  readonly "~arcadekit/Behavior": {
+    /** Each task that can stay running, with what has to run when it is interrupted. */
+    readonly leaves: ReadonlyMap<Name, readonly Run<R>[]>
+    readonly run: (visit: Visit) => Effect.Effect<Status, never, R>
   }
-  type Run = (tick: Tick) => Status
-  const { name } = spec
-  if (!name.trim()) throw new TypeError("Expected a tree name")
-  const validBoard = Schema.is(spec.board)
-  const validInput = spec.input && Schema.is(spec.input)
-  const nodes = new WeakMap<Node, Run>()
-  function node<K extends string>(leaves: ReadonlyMap<K, number>, run: Run): Node<K> {
-    const handle = Object.freeze({ [token]: leaves })
-    nodes.set(handle, run)
-    return handle
-  }
-  function get<K extends string>(handle: Node<K>) {
-    const run = nodes.get(handle)
-    if (!run) throw new TypeError("Expected a node created by this tree's builder")
-    return { leaves: handle[token], run }
-  }
-  function leaf<K extends string>(key: K, limit: number, run: (tick: Tick, elapsed: number) => Status) {
-    if (!key.trim()) throw new TypeError("Expected a leaf name")
-    return node(new Map([[key, limit]]), t => {
-      t.visited.push(key)
-      return run(t, t.previous.active === key ? t.previous.elapsed : 0)
+}
+type Any = Task<string, any>
+type NameOf<T> = T extends Task<infer Name, any> ? Name : never
+type NeedsOf<T> = T extends Task<any, infer R> ? R : never
+
+const task = <Name extends string, R>(plan: Task<Name, R>["~arcadekit/Behavior"]): Task<Name, R> =>
+  Object.freeze({ "~arcadekit/Behavior": plan })
+const planOf = <Name extends string, R>(it: Task<Name, R>) => it["~arcadekit/Behavior"]
+
+function leaf<const Name extends string, R>(
+  name: Name, run: (visit: Visit, elapsed: number) => Effect.Effect<Status, never, R>
+): Task<Name, R> {
+  if (!name.trim()) throw new TypeError("A task needs a name")
+  return task({
+    leaves: new Map([[name, []]]),
+    run: visit => Effect.suspend(() => {
+      visit.ran++
+      return Effect.map(run(visit, visit.from === name ? visit.elapsed : 0), status => {
+        if (status === "Running") visit.active = name
+        return status
+      })
+    })
+  })
+}
+
+/** What has to run because the task that was running is interrupted. */
+const interrupt = <R>(
+  { leaves }: { readonly leaves: ReadonlyMap<string, readonly Run<R>[]> }, name: string | null
+): Effect.Effect<void, never, R> =>
+  Effect.forEach(name === null ? [] : leaves.get(name) ?? [], effect => effect, { discard: true })
+
+const known: ReadonlySet<unknown> = new Set<Status>(["Running", "Success", "Failure"])
+
+/**
+ * Do something. The Effect says how it went. One that gives `"Running"` runs again on the next tick, and one that gives
+ * nothing has succeeded. A function is given the seconds the task has been running, which is zero at first.
+ *
+ * @category Tasks
+ * @since 1.0.0-alpha.3
+ */
+export const action = <const Name extends string, R>(
+  name: Name, run: Effect.Effect<Status | void, never, R> | ((elapsed: number) => Effect.Effect<Status | void, never, R>)
+): Task<Name, R> => leaf(name, ({ dt }, elapsed) =>
+  Effect.map(Effect.isEffect(run) ? run : run(elapsed * dt), (status = "Success") => {
+    if (!known.has(status)) throw new TypeError(`${name} gave ${String(status)}, which is not a status`)
+    return status as Status
+  }))
+
+/**
+ * Stay running for this long, then succeed.
+ *
+ * @category Tasks
+ * @since 1.0.0-alpha.3
+ */
+export const wait = <const Name extends string>(name: Name, duration: Duration.Input): Task<Name> => {
+  const time = Duration.fromInputUnsafe(duration)
+  return leaf(name, (visit, elapsed) => Effect.sync(() => elapsed < ticksIn(visit, time) ? "Running" : "Success"))
+}
+
+/**
+ * Succeed or fail at once. In a {@link sequence} it is asked when its turn comes, and not again while a later task runs.
+ * Use {@link when} for what has to stay true.
+ *
+ * @category Tasks
+ * @since 1.0.0-alpha.3
+ */
+export const condition = <R>(test: Effect.Effect<boolean, never, R>): Task<never, R> =>
+  task<never, R>({ leaves: new Map<never, []>(), run: () => Effect.map(test, yes => yes ? "Success" : "Failure") })
+
+function composite(past: "Success" | "Failure", resumes: boolean) {
+  return <const T extends readonly [Any, ...Any[]]>(...children: T): Task<NameOf<T[number]>, NeedsOf<T[number]>> => {
+    if (children.length === 0) throw new TypeError("Expected at least one task")
+    const plans = children.map(planOf), leaves = new Map<any, readonly Run[]>(), places = new Map<string, number>()
+    for (const [at, plan] of plans.entries()) for (const [name, interrupted] of plan.leaves) {
+      if (leaves.has(name)) throw new TypeError(`Two tasks of a tree are named ${name}`)
+      leaves.set(name, interrupted)
+      places.set(name, at)
+    }
+    return task({
+      leaves,
+      run: visit => Effect.suspend(() => {
+        const { from } = visit, before = from === null ? undefined : places.get(from)
+        let at = resumes ? before ?? 0 : 0, status: Status = past
+        return Effect.flatMap(Effect.whileLoop({
+          while: () => at < plans.length && status === past,
+          body: () => plans[at++]!.run(visit),
+          step: next => { status = next }
+        }), () => before !== undefined && before >= at
+          ? Effect.as(interrupt(plans[before]!, from), status) : Effect.succeed(status))
+      })
     })
   }
-
-  function composite(kind: "sequence" | "selector" | "priority"): Composite {
-    return <K extends string>(...children: readonly Node<K>[]) => {
-      if (!children.length) throw new TypeError("Expected at least one child")
-      const plans = children.map(child => get(child))
-      const leaves = new Map<K, number>()
-      const resume = new Map<string, number>()
-      for (const [i, child] of plans.entries()) {
-        for (const [key, limit] of child.leaves) {
-          if (leaves.has(key)) throw new TypeError(`Duplicate leaf ${key}`)
-          leaves.set(key, limit)
-          if (limit && kind !== "priority") resume.set(key, i)
-        }
-      }
-      const proceed = kind === "sequence" ? "Success" : "Failure"
-      return node(leaves, t => {
-        const active = t.previous.active
-        const start = active === null ? 0 : resume.get(active) ?? 0
-        for (let i = start; i < plans.length; i++) {
-          const status = plans[i]!.run(t)
-          if (status !== proceed) return status
-        }
-        return proceed
-      })
-    }
-  }
-
-  const root = get(build({
-    sequence: composite("sequence"),
-    selector: composite("selector"),
-    priority: composite("priority"),
-    when(test, child) {
-      const plan = get(child)
-      return node(plan.leaves, t => boolean(test({ board: t.board, input: t.input })) ? plan.run(t) : "Failure")
-    },
-    invert(child) {
-      const plan = get(child)
-      return node(plan.leaves, t => {
-        const status = plan.run(t)
-        return status === "Running" ? status : status === "Success" ? "Failure" : "Success"
-      })
-    },
-    condition(key, test) {
-      return leaf(key, 0, t => boolean(test({ board: t.board, input: t.input })) ? "Success" : "Failure")
-    },
-    wait(key, ticks) {
-      if (!Number.isSafeInteger(ticks) || ticks < 1) throw new RangeError("Expected a positive wait in ticks")
-      return leaf(key, ticks, (_, elapsed) => elapsed < ticks ? "Running" : "Success")
-    },
-    action(key, run) {
-      return leaf(key, Number.MAX_SAFE_INTEGER, (t, elapsed) => {
-        const { board, input } = t
-        const result = run({
-          board, input, elapsed,
-          success: (next = board) => ({ status: "Success", board: next }),
-          running: (next = board) => ({ status: "Running", board: next }),
-          failure: (next = board) => ({ status: "Failure", board: next })
-        })
-        if (!result || (result.status !== "Running" && result.status !== "Success" && result.status !== "Failure") ||
-            !Object.hasOwn(result, "board")) {
-          throw new TypeError(`Expected a synchronous behavior result from ${key}`)
-        }
-        if (result.board !== board) {
-          if (!validBoard(result.board)) throw new TypeError(`Invalid board from ${key}`)
-          t.board = freeze(result.board)
-        }
-        return result.status
-      })
-    }
-  }))
-  const leaves = Object.freeze([...root.leaves.keys()])
-  const boardCodec: Schema.ConstraintCodec<Board, B["Encoded"]> = spec.board
-  const schema = Schema.Struct({
-    tree: Schema.Literal(name), board: boardCodec, active: Schema.NullOr(Schema.Literals(leaves)), elapsed: Schema.Int
-  }).check(Schema.makeFilter(s => s.active === null ? s.elapsed === 0 :
-    s.elapsed > 0 && s.elapsed <= (root.leaves.get(s.active) ?? 0)))
-  const validState = Schema.is(schema)
-  const known = new WeakSet<Current>()
-  function remember(state: Current) {
-    known.add(Object.freeze(state))
-    return state
-  }
-  function initial(board: Board) {
-    if (!validBoard(board)) throw new TypeError(`Invalid board for ${name}`)
-    return remember({ tree: name, board: freeze(board), active: null, elapsed: 0 })
-  }
-  function step(previous: Current, ...args: I extends Schema.Constraint ? [input: I["Type"]] : []): Frame<N, Board, L> {
-    if (!known.has(previous)) {
-      if (!validState(previous)) throw new TypeError(`Invalid state for ${name}`)
-      remember(freeze(previous))
-    }
-    if (validInput ? !validInput(args[0]) : args.length !== 0) throw new TypeError(`Invalid input for ${name}`)
-    const visited: L[] = []
-    const t: Tick = { previous, input: args[0] as Input<I>, board: previous.board, visited }
-    const status = root.run(t)
-    const active = status === "Running" ? visited[visited.length - 1]! : null
-    const elapsed = active === null ? 0 : previous.active === active ? previous.elapsed + 1 : 1
-    if (!Number.isSafeInteger(elapsed)) throw new RangeError("Behavior timer overflow")
-    const state = remember({ tree: name, board: t.board, active, elapsed })
-    const interrupted = previous.active !== null && !visited.includes(previous.active) ? previous.active : null
-    return Object.freeze({ state, status, visited: Object.freeze(visited), interrupted })
-  }
-  return Object.freeze({ name, leaves, schema, initial, step })
 }
+
+/**
+ * Run tasks in order until one fails. On the next tick it goes on with the task that is still running.
+ *
+ * @category Composites
+ * @since 1.0.0-alpha.3
+ */
+export const sequence = composite("Success", true)
+
+/**
+ * Try tasks in order until one does not fail. On the next tick it goes on with the task that is still running.
+ *
+ * @category Composites
+ * @since 1.0.0-alpha.3
+ */
+export const selector = composite("Failure", true)
+
+/**
+ * Try tasks in order until one does not fail, from the first one on every tick. So a task interrupts those after it. What
+ * an interrupted one has in {@link ensuring} runs after the first tick of the task that took over.
+ *
+ * @category Composites
+ * @since 1.0.0-alpha.3
+ */
+export const priority = composite("Failure", false)
+
+/**
+ * Run a task only while this is so. It is asked on every tick, also while the task runs, which is interrupted when it no
+ * longer is. The whole then fails.
+ *
+ * @category Decorators
+ * @since 1.0.0-alpha.3
+ */
+export const when = <const Name extends string, R, R2>(
+  test: Effect.Effect<boolean, never, R>, child: Task<Name, R2>
+): Task<Name, R | R2> => {
+  const plan = planOf(child)
+  return task<Name, R | R2>({
+    leaves: plan.leaves,
+    run: visit => Effect.flatMap(test, (yes): Effect.Effect<Status, never, R2> =>
+      yes ? plan.run(visit) : Effect.as(interrupt(plan, visit.from), "Failure"))
+  })
+}
+
+/**
+ * Do something when a task that has begun is over: when it succeeds, when it fails and when it is interrupted. This is
+ * where a guard lowers its shield. It does not run when the node itself ends.
+ *
+ * @category Decorators
+ * @since 1.0.0-alpha.3
+ */
+export const ensuring = <const Name extends string, R, R2>(
+  child: Task<Name, R>, effect: Effect.Effect<unknown, never, R2>
+): Task<Name, R | R2> => {
+  const { leaves, run } = planOf(child)
+  return task<Name, R | R2>({
+    leaves: new Map([...leaves].map(([name, interrupted]) => [name, [...interrupted, effect]])),
+    run: visit => Effect.suspend(() => {
+      const before = visit.ran
+      return Effect.flatMap(run(visit), (status): Effect.Effect<Status, never, R2> => {
+        const begun = visit.ran > before || leaves.has(visit.from as Name)
+        return begun && status !== "Running" ? Effect.as(effect, status) : Effect.succeed(status)
+      })
+    })
+  })
+}
+
+/** A behavior tree that a node runs. */
+export interface Mind<out Name extends string = string> {
+  /** Go through the tree once. Give it to `Node.process`. */
+  readonly tick: Effect.Effect<void>
+  /** The task that is running. It is null before the first tick, and after one in which the tree came to its end. */
+  readonly active: Effect.Effect<Name | null>
+  /** Seconds that this task has been running. */
+  readonly elapsed: Effect.Effect<number>
+  /** Interrupt what is running, and begin at the root on the next tick. A task that asks for it ends its tick first. */
+  readonly restart: Effect.Effect<void>
+}
+
+/** Where a tree stands. */
+type Cursor = typeof Cursor.Type
+const Cursor = Schema.Struct({ active: Schema.NullOr(Schema.String), elapsed: Schema.Int })
+  .check(Schema.makeFilter(({ active, elapsed }) => active === null ? elapsed === 0 : elapsed > 0))
+const json = jsonOf(Cursor)
+const root: Cursor = Object.freeze({ active: null, elapsed: 0 })
+
+/**
+ * Give the node that is being made a behavior tree. Its tasks run as this node, whoever calls `tick` or `restart`.
+ *
+ * Which task runs is part of every checkpoint. A save that names a task the tree does not have is refused.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export const make = <Name extends string, R>(tree: Task<Name, R>): Effect.Effect<Mind<Name>, never, Making | Deferred<R>> =>
+  Effect.map(Making, (node): Mind<Name> => {
+    const plan = planOf(tree), leaves: ReadonlyMap<string, unknown> = plan.leaves
+    // `make` asks for what the tasks need, and the node has all of it by the time that one runs.
+    const asNode = (run: () => Effect.Effect<void, never, R>) => within(node, run) as Effect.Effect<void>
+    const cursor = cellOf<Cursor>(node, root, {
+      encode: json.encode,
+      decode(saved) {
+        const found = json.decode(saved) as Cursor
+        if (found.active === null || leaves.has(found.active)) return found
+        throw new TypeError(`No task of this behavior tree is named ${found.active}`)
+      }
+    })
+    const active = Effect.map(cursor.get, now => now.active as Name | null)
+    // A tool names a cell by what the node offers of it.
+    node.reads[cursor.at] = active
+    // Nothing outlives a tick in here, so there is nothing for a rollback to put back.
+    let visit: Visit | undefined
+    return {
+      active,
+      elapsed: Effect.map(cursor.get, now => now.elapsed * node.tree.dt),
+      tick: asNode(() => Effect.flatMap(cursor.get, now => {
+        if (visit) throw new TypeError("A behavior tree cannot run inside one of its own tasks")
+        const own: Visit = visit = {
+          dt: node.tree.dt, from: now.active, elapsed: now.elapsed, active: null, ran: 0, again: false
+        }
+        return plan.run(own).pipe(
+          Effect.flatMap(status => {
+            const name = status === "Running" ? own.active : null
+            if (own.again) return Effect.andThen(interrupt(plan, name), cursor.set(root))
+            return cursor.set(name === null ? root : { active: name, elapsed: name === now.active ? now.elapsed + 1 : 1 })
+          }),
+          Effect.ensuring(Effect.sync(() => { visit = undefined }))
+        )
+      })),
+      restart: asNode(() => {
+        if (visit) {
+          visit.again = true
+          return Effect.void
+        }
+        return Effect.flatMap(cursor.get, now => Effect.andThen(cursor.set(root), interrupt(plan, now.active)))
+      })
+    }
+  }) as never

@@ -1,5 +1,5 @@
-import { Schema } from "effect"
-import { Message } from "arcadekit"
+import { Effect, Schema } from "effect"
+import { Message, Node, Session } from "arcadekit"
 import { Component } from "arcadekit/ecs"
 import { Behavior, Statechart } from "arcadekit/ai"
 
@@ -40,41 +40,57 @@ Statechart.make({
   states: { Off: { on: { Reset: { target: "Off", when: e => e.strength > 0 } } } }
 })
 
-const robot = Behavior.tree({
-  name: "Robot", board: Schema.Struct({ load: Schema.Int }), input: Schema.Struct({ open: Schema.Boolean })
-}, b => b.when(({ input }) => input.open,
-  b.action("Pick up", ({ board, elapsed, running }) => running({ load: board.load + elapsed }))
-))
-const state = robot.initial({ load: 0 })
-const work = robot.step(state, { open: true })
-const result: number = work.state.board.load
-void result
-// @ts-expect-error wrong signal
-robot.step(state, { open: 1 })
-// @ts-expect-error input required
-robot.step(state)
-// @ts-expect-error invalid board
-robot.initial({ load: true })
-// @ts-expect-error read-only board
-work.state.board.load++
-const wait = Behavior.tree({ name: "Idle", board: Schema.Int }, b => b.wait("Sleep", 5))
-wait.step(wait.initial(0))
-// @ts-expect-error the tree takes no input
-wait.step(wait.initial(0), {})
-// @ts-expect-error wrong tree
-wait.step(state)
-Behavior.tree({ name: "Invalid", board: Schema.Int }, b =>
-  // @ts-expect-error messages must be synchronous
-  b.action("Test", async ({ success }) => success())
+class Dock extends Node.Contract<Dock, { readonly open: Effect.Effect<boolean> }>()("Dock") {}
+const open = Effect.flatMap(Dock, dock => dock.open)
+const plan = Behavior.priority(
+  Behavior.when(open, Behavior.sequence(Behavior.wait("Wait", "1 second"), Behavior.action("Work", Effect.void))),
+  Behavior.condition(Effect.succeed(true))
 )
-Behavior.tree({ name: "Invalid", board: Schema.Int }, b =>
-  // @ts-expect-error messages must keep the board schema
-  b.action("Test", ({ success }) => success("wrong"))
-)
-const leaf: "Pick up" | null = work.state.active
-void leaf
-const plan = Behavior.tree({ name: "Steps", board: Schema.Int }, b =>
-  b.priority(b.when(() => true, b.sequence(b.wait("Wait", 1), b.action("Work", $ => $.success()))),
-    b.condition("Done", () => true)))
-const leaves: readonly ("Wait" | "Work" | "Done")[] = plan.leaves
-void leaves
+const named: Behavior.Task<"Wait" | "Work", Dock> = plan
+void named
+// @ts-expect-error a task of the tree is missing
+const fewer: Behavior.Task<"Wait", Dock> = plan
+void fewer
+// @ts-expect-error the tree asks for a Dock
+const alone: Behavior.Task<"Wait" | "Work"> = plan
+void alone
+
+// Status needs no help from the writer, in a generator, a branch or a function of the time.
+Behavior.action("Walk", Effect.gen(function*() { return (yield* open) ? "Success" : "Running" }))
+Behavior.action("Walk", Effect.map(open, there => there ? "Success" : "Failure"))
+Behavior.action("Walk", elapsed => Effect.succeed(elapsed < 2 ? "Running" : "Success"))
+// @ts-expect-error not a status
+Behavior.action("Walk", Effect.succeed("Done"))
+// @ts-expect-error whether something is true is not how it went
+Behavior.action("Walk", open)
+// @ts-expect-error a task that can fail with an error has to say what happens then
+Behavior.action("Walk", Effect.fail("no"))
+// @ts-expect-error a guard says yes or no
+Behavior.when(Effect.succeed(1), Behavior.wait("Wait", "1 second"))
+// @ts-expect-error a tree has tasks
+Behavior.sequence()
+
+class Robot extends Node.Service<Robot>()("Robot", {
+  make: Effect.gen(function*() {
+    const mind = yield* Behavior.make(plan)
+    yield* Node.process(mind.tick)
+    const active: Effect.Effect<"Wait" | "Work" | null> = mind.active
+    return { active, mind }
+  })
+}) {}
+// @ts-expect-error Dock is not in scope
+Session.local(Node.simulation(Robot))
+const Yard = Node.implement(Dock, {
+  make: Effect.gen(function*() {
+    yield* Robot.add("Robot")
+    return { open: Effect.succeed(true) }
+  })
+})
+Session.local(Node.simulation(Yard))
+
+// A page sees what the robot does, and cannot make it do anything.
+declare const seen: Node.Observed<typeof Robot>
+const doing: Effect.Effect<"Wait" | "Work" | null> = seen.mind.active
+void doing
+// @ts-expect-error a page does not run the tree
+void seen.mind.tick

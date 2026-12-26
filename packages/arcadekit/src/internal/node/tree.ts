@@ -12,6 +12,7 @@
 import * as Cause from "effect/Cause"
 import * as Clock from "effect/Clock"
 import * as Context from "effect/Context"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
@@ -172,6 +173,13 @@ export type Countdown = typeof Countdown.Type
 export const Countdown = Schema.NullOr(Schema.Struct({
   left: Schema.Int.check(Schema.isGreaterThan(0)), every: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 }))
+
+/** How many ticks a time takes. It is one at least. */
+export const ticksIn = ({ dt }: { readonly dt: number }, duration: Duration.Input) => {
+  const ticks = Math.max(1, Math.round(Duration.toSeconds(Duration.fromInputUnsafe(duration)) / dt))
+  if (!Number.isSafeInteger(ticks)) throw new RangeError("A timer needs an end")
+  return ticks
+}
 
 export class Live {
   /** Null until the node is made. */

@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Input, Message, Node, Tick } from "arcadekit"
+import { Input, Message, Node, Node2D, Tick } from "arcadekit"
 import { Behavior, Statechart } from "arcadekit/ai"
 import { Vec2 } from "arcadekit/math"
 import { Steering } from "arcadekit/navigation"
@@ -12,7 +12,6 @@ const flower = Schema.Literals([0, 1, 2])
 type Flower = typeof flower.Type
 const nextFlower = [1, 2, 0] as const
 export const hz = 60
-export const gatherTicks = 60, storeTicks = 30
 const clock = Tick.fixed(hz)
 
 class Shower extends Message.make("Shower") {}
@@ -27,39 +26,6 @@ export const Sky = Statechart.make({
     Drizzle: { parent: "Wet", after: { ticks: hz * 2, target: "Sunny" } }
   }
 })
-
-const board = Schema.Struct({
-  position: Vec2.schema, left: Schema.Boolean, nectar: Schema.NullOr(flower), honey: Schema.Int
-})
-function fly(bee: typeof board.Type, target: Vec2.Vec2) {
-  const dx = target.x - bee.position.x
-  const move = Steering.follow(bee.position, [target], 0, 310 * clock.dt)
-  return { arrived: move.arrived, bee: { ...bee, position: move.position, left: dx === 0 ? bee.left : dx < 0 } }
-}
-
-export const Bee = Behavior.tree({
-  name: "Bee", board, input: Schema.Struct({ wet: Schema.Boolean, flower })
-}, b => b.priority(
-  b.when(({ input }) => input.wet,
-    b.action("Shelter", ({ board, running }) => running(fly(board, home).bee))
-  ),
-  b.when(({ board }) => board.nectar !== null, b.sequence(
-    b.action("Carry", ({ board, success, running }) => {
-      const move = fly(board, home)
-      return move.arrived ? success(move.bee) : running(move.bee)
-    }),
-    b.wait("Store", storeTicks),
-    b.action("Deposit", ({ board, success }) => success({ ...board, nectar: null, honey: board.honey + 1 }))
-  )),
-  b.sequence(
-    b.action("Fly", ({ board, input, running, success }) => {
-      const move = fly(board, sites[input.flower]!)
-      return move.arrived ? success(move.bee) : running(move.bee)
-    }),
-    b.wait("Gather", gatherTicks),
-    b.action("Collect", ({ board, input, success }) => success({ ...board, nectar: input.flower }))
-  )
-))
 
 /**
  * The keeper's controls. The meadow is a canvas inside the page, so the pointer reads that surface: a click on a
@@ -86,50 +52,91 @@ const picked = (x: number, y: number) => {
   return at === -1 ? undefined : ([0, 1, 2] as const satisfies readonly Flower[])[at]
 }
 
-/** A bee with a mind of its own. The meadow tells it the weather and which flower to visit. */
+/** What the meadow tells whoever lives in it. */
+export class Meadow extends Node.Contract<Meadow, {
+  readonly wet: Effect.Effect<boolean>
+  /** The flower the keeper wants a bee to visit. */
+  readonly flower: Effect.Effect<Flower>
+}>()("Meadow") {}
+
+/** A bee with a mind of its own. It asks the meadow for the weather and for the flower to visit. */
 export class Honeybee extends Node.Service<Honeybee>()("Honeybee", {
   make: Effect.fnUntraced(function*() {
-    const fresh = Bee.initial({ position: home, nectar: null, honey: 0, left: false })
-    const mind = yield* Node.state(fresh)
+    const place = yield* Node2D.place(home)
+    const left = yield* Node.state(false)
+    const nectar = yield* Node.state<Flower | null>(null)
+    const honey = yield* Node.state(0)
+    const delivered = yield* Node.signal<Flower>()
+
+    const wet = Effect.flatMap(Meadow, meadow => meadow.wet)
+    const flower = Effect.flatMap(Meadow, meadow => meadow.flower)
+    const fly = Effect.fnUntraced(function*(target: Vec2.Vec2) {
+      const { x, y } = yield* place.get
+      const move = Steering.follow({ x, y }, [target], 0, 310 * clock.dt)
+      if (target.x !== x) yield* left.set(target.x < x)
+      yield* place.update(pose => ({ ...pose, ...move.position }))
+      return move.arrived
+    })
+    const arrive = (at: Vec2.Vec2) => Effect.map(fly(at), there => there ? "Success" : "Running")
+
+    const mind = yield* Behavior.make(Behavior.priority(
+      Behavior.when(wet, Behavior.action("Shelter", Effect.as(fly(home), "Running"))),
+      Behavior.when(Effect.map(nectar.get, load => load !== null), Behavior.sequence(
+        Behavior.action("Carry", arrive(home)),
+        Behavior.wait("Store", "500 millis"),
+        Behavior.action("Deposit", Effect.gen(function*() {
+          const load = yield* nectar.get
+          yield* nectar.set(null)
+          yield* honey.update(n => n + 1)
+          if (load !== null) yield* delivered.emit(load)
+        }))
+      )),
+      Behavior.sequence(
+        Behavior.action("Fly", Effect.flatMap(flower, at => arrive(sites[at]!))),
+        // The keeper may choose another flower in the meantime, and then the bee sets out again.
+        Behavior.when(
+          Effect.zipWith(flower, place.get, (at, pose) => Vec2.distance(sites[at]!, pose) === 0),
+          Behavior.wait("Gather", "1 second")
+        ),
+        Behavior.action("Collect", Effect.flatMap(flower, nectar.set))
+      )
+    ))
     return {
-      mind: mind.get,
-      live: (input: { readonly wet: boolean; readonly flower: Flower }) => mind.update(now => Bee.step(now, input).state),
-      /** Stop gathering, without dropping a load. */
-      leave: mind.update(now => now.active === "Gather" ? Bee.initial(now.board) : now),
-      restart: mind.set(fresh)
+      now: Effect.all({
+        active: mind.active, elapsed: mind.elapsed, position: Effect.map(place.get, ({ x, y }) => Vec2.make(x, y)),
+        left: left.get, nectar: nectar.get, honey: honey.get
+      }),
+      delivered,
+      live: mind.tick,
+      restart: Effect.all([mind.restart, place.set({ ...home, angle: 0 }), left.set(false), nectar.set(null), honey.set(0)])
     }
   })
 }) {}
 
-export class Meadow extends Node.Service<Meadow>()("Meadow", {
+export const MeadowScene = Node.implement(Meadow, {
   make: Effect.fnUntraced(function*() {
     const bee = yield* Honeybee.add("Bee")
     const sky = yield* Node.state(Sky.initial())
     const flower = yield* Node.state<Flower>(0)
     const time = yield* Node.state(0)
     const paused = yield* Node.state(false)
+    const wet = Effect.map(sky.get, now => Sky.matches(now, "Wet"))
 
-    const select = Effect.fnUntraced(function*(next: Flower) {
-      if (next !== (yield* flower.get)) yield* bee.leave
-      yield* flower.set(next)
-    })
     const pass = Effect.gen(function*() {
       yield* sky.update(now => Sky.step(now).state)
-      const target = yield* flower.get, { board: before } = yield* bee.mind
-      yield* bee.live({ wet: Sky.matches(yield* sky.get, "Wet"), flower: target })
-      const { board } = yield* bee.mind
-      if (board.honey > before.honey && before.nectar === target) yield* flower.set(nextFlower[target])
+      yield* bee.live
       yield* time.update(n => n + 1)
     })
 
-    yield* Node.connect(Node.pressed(Controls.Select), ({ data }) => select(data.flower))
+    yield* Node.connect(bee.delivered, load => flower.update(now => now === load ? nextFlower[load] : now))
+    yield* Node.connect(Node.pressed(Controls.Select), ({ data }) => flower.set(data.flower))
     yield* Node.connect(Node.pressed(Controls.Tap), Effect.fnUntraced(function*({ player }) {
-      const { X, Y } = yield* Node.input(Controls, player), flower = picked(X, Y)
-      if (flower !== undefined) yield* select(flower)
+      const { X, Y } = yield* Node.input(Controls, player), at = picked(X, Y)
+      if (at !== undefined) yield* flower.set(at)
     }))
-    yield* Node.connect(Node.pressed(Controls.First), () => select(0))
-    yield* Node.connect(Node.pressed(Controls.Second), () => select(1))
-    yield* Node.connect(Node.pressed(Controls.Third), () => select(2))
+    yield* Node.connect(Node.pressed(Controls.First), () => flower.set(0))
+    yield* Node.connect(Node.pressed(Controls.Second), () => flower.set(1))
+    yield* Node.connect(Node.pressed(Controls.Third), () => flower.set(2))
     yield* Node.connect(Node.pressed(Controls.Weather), () =>
       sky.update(now => Sky.send(now, Sky.matches(now, "Wet") ? new Sunshine() : new Shower()).state))
     yield* Node.connect(Node.pressed(Controls.Pause), () => paused.update(on => !on))
@@ -137,8 +144,8 @@ export class Meadow extends Node.Service<Meadow>()("Meadow", {
     yield* Node.connect(Node.pressed(Controls.Reset), () =>
       Effect.all([bee.restart, sky.set(Sky.initial()), flower.set(0), time.set(0), paused.set(false)]))
     yield* Node.process(Effect.when(pass, Effect.map(paused.get, on => !on)))
-    return { bee: bee.mind, sky: sky.get, flower: flower.get, time: time.get, paused: paused.get }
+    return { wet, flower: flower.get, bee: bee.now, sky: sky.get, time: time.get, paused: paused.get }
   })
-}) {}
+})
 
-export const MeadowGame = Node.simulation(Meadow, { input: [Controls] })
+export const MeadowGame = Node.simulation(MeadowScene, { input: [Controls] })

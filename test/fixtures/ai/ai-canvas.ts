@@ -4,7 +4,7 @@ import { Input, Node, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
 import {
-  type Bee, Controls, flowers, height, home, Meadow, MeadowGame, sites, Sky, width
+  Controls, flowers, height, home, hz, MeadowGame, MeadowScene, sites, Sky, width
 } from "./ai.ts"
 import { bee, meadow, paint } from "./meadow-art.ts"
 
@@ -22,12 +22,12 @@ const drop = paint(12, 23, c => {
 
 /** The meadow and its weather, with the bee and the way that is left to where it is going. */
 class MeadowView extends Node.Service<MeadowView>()("MeadowView", {
-  make: (meadow: Node.Observed<typeof Meadow>) => Canvas.paint(Effect.fnUntraced(function*(h) {
-    const { active, board } = yield* meadow.bee, sky = yield* meadow.sky, wet = Sky.matches(sky, "Wet")
+  make: (meadow: Node.Observed<typeof MeadowScene>) => Canvas.paint(Effect.fnUntraced(function*(h) {
+    const { active, left, nectar } = yield* meadow.bee, sky = yield* meadow.sky, wet = Sky.matches(sky, "Wet")
     // Both stand still while the game is paused.
     const time = yield* Node.between(meadow.time)
-    const at = yield* Node.between(Effect.map(meadow.bee, ({ board }) => board.position), Vec2.lerp)
-    const target = wet || board.nectar !== null ? home : sites[yield* meadow.flower]!
+    const at = yield* Node.between(Effect.map(meadow.bee, ({ position }) => position), Vec2.lerp)
+    const target = wet || nectar !== null ? home : sites[yield* meadow.flower]!
     return h.paint("meadow", ctx => {
       const sprite = (image: HTMLCanvasElement, x: number, y: number) =>
         ctx.drawImage(image, x - image.width / 4, y - image.height / 4, image.width / 2, image.height / 2)
@@ -56,7 +56,7 @@ class MeadowView extends Node.Service<MeadowView>()("MeadowView", {
         }
       }
       const flap = Math.round(1.5 + 1.5 * Math.cos(time * 0.9))
-      sprite(wings[flap + (board.left ? 4 : 0) + (board.nectar !== null ? 8 : 0)]!,
+      sprite(wings[flap + (left ? 4 : 0) + (nectar !== null ? 8 : 0)]!,
         at.x, at.y + Math.sin(time / 7) * 4 + (active === "Gather" ? 19 : 0))
     })
   }))
@@ -66,7 +66,7 @@ class MeadowView extends Node.Service<MeadowView>()("MeadowView", {
 class PatrolPage extends Node.Service<PatrolPage>()("Patrol", {
   make: Effect.fnUntraced(function*() {
     const match = yield* Session.add("Meadow", Session.local(MeadowGame))
-    yield* Node.follow(Meadow, MeadowView, { in: match })
+    yield* Node.follow(MeadowScene, MeadowView, { in: match })
     return { match }
   })
 }) {}
@@ -82,7 +82,7 @@ const rain = (h: Browser.HtmlHelper) => h.svg.class("rain").attrs({ viewBox: "0 
   h.path.attr("d", "M6 15a4.5 4.5 0 1 1 .3-9 6 6 0 0 1 11 1.5A4 4 0 1 1 18 15ZM7 18l-1 3M13 18l-1 3M19 18l-1 3")
 )
 
-const Toolbar = Browser.node(Meadow, Effect.fnUntraced(function*(h, meadow) {
+const Toolbar = Browser.node(MeadowScene, Effect.fnUntraced(function*(h, meadow) {
   const wet = Sky.matches(yield* meadow.sky, "Wet"), paused = yield* meadow.paused
   return h.header(h.h1("Pollen Patrol"),
     h.nav.attr("aria-label", "Game controls").children(
@@ -105,9 +105,9 @@ const Toolbar = Browser.node(Meadow, Effect.fnUntraced(function*(h, meadow) {
 
 const choices = ([0, 1, 2] as const).map(flower => Controls.Select({ flower }))
 /** What lies over the meadow: its weather, its honey and a button for each flower. */
-const Field = Browser.node(Meadow, Effect.fnUntraced(function*(h, meadow) {
+const Field = Browser.node(MeadowScene, Effect.fnUntraced(function*(h, meadow) {
   const sky = yield* meadow.sky, wet = Sky.matches(sky, "Wet")
-  const { board } = yield* meadow.bee, flower = yield* meadow.flower
+  const { honey } = yield* meadow.bee, flower = yield* meadow.flower
   return h.div.class("field").children(
     h.div.class("pill").attr("id", "skyBadge").children(wet ? rain(h) : sun(h), h.span.attr("id", "sky").children(sky.value)),
     h.div.class("pill").attr("id", "jar").children(
@@ -115,7 +115,7 @@ const Field = Browser.node(Meadow, Effect.fnUntraced(function*(h, meadow) {
         h.rect.attrs({ x: "4", y: "6", width: "16", height: "16", rx: "5", fill: "#ffb527" }),
         h.rect.attrs({ x: "4", y: "2", width: "16", height: "5", rx: "2", fill: "#e18027" }),
         h.path.attrs({ d: "M5 9h14v4q-3-4-5 1t-4-1-5 1", fill: "#fff1a0", stroke: "none" })
-      ), "Honey ", h.span.attr("id", "honey").children(String(board.honey))
+      ), "Honey ", h.span.attr("id", "honey").children(String(honey))
     ),
     ["Poppy", "Aster", "Marigold"].map((title, i) =>
       h.button.class("bloom").attrs({
@@ -127,13 +127,12 @@ const Field = Browser.node(Meadow, Effect.fnUntraced(function*(h, meadow) {
   )
 }))
 
-const atHome = ({ board }: typeof Bee.schema.Type) => Vec2.distance(board.position, home) === 0
-const Priorities = Browser.node(Meadow, Effect.fnUntraced(function*(h, meadow) {
-  const bee = yield* meadow.bee, { active, board, elapsed } = bee
-  const task = active === "Shelter" ? atHome(bee) ? "Waiting for sunshine" : "Flying to shelter"
+const Priorities = Browser.node(MeadowScene, Effect.fnUntraced(function*(h, meadow) {
+  const { active, elapsed, nectar, position } = yield* meadow.bee, ticks = Math.round(elapsed * hz)
+  const task = active === "Shelter" ? Vec2.distance(position, home) === 0 ? "Waiting for sunshine" : "Flying to shelter"
     : active === "Gather" ? "Gathering nectar" : active === "Store" ? "Storing honey"
-    : board.nectar !== null ? "Carrying nectar" : "Flying to flower " + ((yield* meadow.flower) + 1)
-  const branch = active === "Shelter" ? "shelter" : board.nectar !== null ? "deliver" : "forage"
+    : nectar !== null ? "Carrying nectar" : "Flying to flower " + ((yield* meadow.flower) + 1)
+  const branch = active === "Shelter" ? "shelter" : nectar !== null ? "deliver" : "forage"
   return h.section(
     h.div.class("branches").children(h.h2("Bee priorities"),
       h.ol.children(["shelter", "deliver", "forage"].map((id, i) =>
@@ -143,8 +142,8 @@ const Priorities = Browser.node(Meadow, Effect.fnUntraced(function*(h, meadow) {
     h.dl(
       h.div(h.dt("Current task"), h.dd.attrs({ id: "task", "aria-live": "polite" }).children(task)),
       h.div.attr("id", "time").children(h.dt("Task time"), h.dd(
-        h.span.attr("id", "elapsed").children(String(elapsed)), " ",
-        h.span.attr("id", "unit").children(elapsed === 1 ? "tick" : "ticks")
+        h.span.attr("id", "elapsed").children(String(ticks)), " ",
+        h.span.attr("id", "unit").children(ticks === 1 ? "tick" : "ticks")
       ))
     )
   )
