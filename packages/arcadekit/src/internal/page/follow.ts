@@ -12,7 +12,7 @@ import { placeOf } from "../node/look.js"
 import {
   bornOf, Channel, type Echo, type Follow, type Live, type Owner, type Page, pathOf, type Run, type Saved, type Space, type View
 } from "../node/tree.js"
-import type { Held, Matches, Playing } from "./match.js"
+import type { Driven, Matches, Playing } from "./match.js"
 import { posesOf } from "./poses.js"
 import { find } from "./views.js"
 
@@ -69,7 +69,7 @@ export class Followed {
   /** The last commit that was asked whether it has the node, and the answer. */
   private sure: { readonly at: View<unknown>; readonly there: boolean } | undefined
   constructor(
-    readonly match: Held<any, any>, readonly heard: Ears, readonly above: Followed | undefined,
+    readonly match: Driven<any, any>, readonly heard: Ears, readonly above: Followed | undefined,
     public saved: Saved, public origin: Origin,
     /** Its number in the commit before it got the one it has. Without one it was not there. */
     public was: { readonly at: View<unknown> | undefined; readonly id: number | undefined }
@@ -237,7 +237,7 @@ export class Ears {
   private readonly waiting = new Set<Ear>()
   /** What was predicted a beat ago. Who starts to listen now has missed that. */
   private past: readonly Echo[] = []
-  constructor(readonly match: Held<any, any>) {}
+  constructor(readonly match: Driven<any, any>) {}
 
   private place(ear: Ear) {
     const name = nameOf(ear.key), there = this.byName.get(name) ?? new Set()
@@ -318,7 +318,7 @@ export class Ears {
 // ---------------------------------------------------------------------------------------------------------------------
 
 interface Group extends Follow {
-  readonly match: Held<any, any>
+  readonly match: Driven<any, any>
   readonly ears: Ears
   readonly above: Followed | undefined
   /** The commit it was last compared with, and the part of that commit it looks at. */
@@ -335,7 +335,7 @@ interface Group extends Follow {
 
 export class Followers {
   private readonly groups = new Set<Group>()
-  private readonly ears = new Map<Held<any, any>, Ears>()
+  private readonly ears = new Map<Driven<any, any>, Ears>()
   constructor(private readonly matches: Matches<any, any>, private readonly fork: Page["fork"]) {}
 
   readonly add = (follow: Follow): Run => Effect.suspend(() => {

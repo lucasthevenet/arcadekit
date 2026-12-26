@@ -529,7 +529,7 @@ describe("the authority and a member it stops hearing", () => {
       })
       const [link, remote] = yield* Transport.pair()
       yield* host.serve("0", remote)
-      const packet = host.wire.input("harbor", "0", 1, Input.neutral)
+      const packet = host.wire.input("harbor", 1, { "0": Input.neutral })
       const send = (count: number) =>
         Effect.andThen(Effect.repeat(link.send(packet), { times: count - 1 }), Effect.sleep(5))
       yield* send(3)
@@ -545,7 +545,7 @@ describe("the authority and a member it stops hearing", () => {
   it("stores no frame for a tick no honest peer could have reached", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const { host, link } = yield* open
-      for (const at of [5, 1_000, 1_000_000]) yield* link.send(host.wire.input("harbor", "0", at, Input.neutral))
+      for (const at of [5, 1_000, 1_000_000]) yield* link.send(host.wire.input("harbor", at, { "0": Input.neutral }))
       // The host reads beside its clock, so look only once it has taken all three.
       while (host.peers[0]!.received < 3) yield* Effect.yieldNow
       expect(host.session.line.arrived(5)).toEqual(["0"])
@@ -564,7 +564,7 @@ describe("the authority and a member it stops hearing", () => {
         const go = host.session.line.confirmedInputs.at(-1)?.frames["0"]?.actions["Link.Go"]
         return typeof go === "object" && "held" in go && go.held
       }
-      const send = (tick: number, frame: Input.Frame) => link.send(host.wire.input("harbor", "0", tick, frame))
+      const send = (tick: number, frame: Input.Frame) => link.send(host.wire.input("harbor", tick, { "0": frame }))
       const heard = (count: number) =>
         Effect.gen(function*() { while (host.peers[0]!.received < count) yield* Effect.yieldNow })
       yield* run(20)
@@ -597,7 +597,7 @@ describe("the authority and a member it stops hearing", () => {
   it("repeats no notch of a wheel in the ticks it predicts for a member that went silent", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const { host, link } = yield* open
-      yield* link.send(host.wire.input("harbor", "0", 1, notch()))
+      yield* link.send(host.wire.input("harbor", 1, { "0": notch() }))
       while (host.peers[0]!.received < 1) yield* Effect.yieldNow
       yield* Effect.repeat(host.advance({ "1": Input.neutral }), { times: 19 })
       expect(host.session.confirmed.tick).toBeGreaterThan(10)
@@ -609,7 +609,7 @@ describe("the authority and a member it stops hearing", () => {
       const { host, link } = yield* open
       const run = (times: number) => Effect.repeat(host.advance({ "1": Input.neutral }), { times: times - 1 })
       yield* run(20)
-      const late = host.wire.input("harbor", "0", 3, notch())
+      const late = host.wire.input("harbor", 3, { "0": notch() })
       // The network delivers it twice.
       yield* link.send(late)
       yield* link.send(late)
@@ -627,7 +627,7 @@ describe("the authority and a member it stops hearing", () => {
       const turn = (...ticks: readonly number[]) =>
         Effect.gen(function*() {
           const before = host.peers[0]!.received
-          for (const tick of ticks) yield* link.send(host.wire.input("harbor", "0", tick, notch()))
+          for (const tick of ticks) yield* link.send(host.wire.input("harbor", tick, { "0": notch() }))
           while (host.peers[0]!.received < before + ticks.length) yield* Effect.yieldNow
         })
       yield* run(20)
@@ -656,7 +656,7 @@ describe("the authority and a member it stops hearing", () => {
       const run = (times: number) => Effect.repeat(host.advance({ "1": Input.neutral }), { times: times - 1 })
       yield* run(20)
       const forged: Input.Frame = { ...notch(), actions: { [Pad.Zoom.id]: 1_000 } }
-      for (const at of [3, host.session.state.tick + 1]) yield* link.send(host.wire.input("harbor", "0", at, forged))
+      for (const at of [3, host.session.state.tick + 1]) yield* link.send(host.wire.input("harbor", at, { "0": forged }))
       while (host.peers[0]!.received < 2) yield* Effect.yieldNow
       yield* run(10)
       expect(zoomed(host)).toBe(2)
@@ -674,11 +674,11 @@ describe("the authority and a member it stops hearing", () => {
       // Each frame is as large as a frame may be, and names other axes than the ones before it.
       for (let at = 1; at <= 12; at++) {
         const made = Array.from({ length: 1_500 }, (_, i) => `Forged.${at}.${i}`)
-        yield* link.send(host.wire.input("harbor", "0", at, {
+        yield* link.send(host.wire.input("harbor", at, { "0": {
           ...Input.neutral,
           actions: { ...Object.fromEntries(made.map(id => [id, 1])), [Pad.Zoom.id]: 1 },
           turned: { ...Object.fromEntries(made.map(id => [id, 0])), [Pad.Zoom.id]: 0 }
-        }))
+        } }))
       }
       while (host.peers[0]!.received < 12) yield* Effect.yieldNow
       yield* run(20)
@@ -690,9 +690,9 @@ describe("the authority and a member it stops hearing", () => {
       const judged = Session.online(CourtGame, { room: "court", seats: 2 })
       const host = yield* SessionHost.host(judged, { match: "court", signature: "link/1" })
       const told = [{ tag: "Fined", body: { _tag: "Fined", by: 5 } }]
-      const honest: object = JSON.parse(host.wire.input("court", "0", 1, Input.raise(Input.neutral, Pad.Wave({ by: 1 }))))
+      const honest: object = JSON.parse(host.wire.input("court", 1, { "0": Input.raise(Input.neutral, Pad.Wave({ by: 1 })) }))
       // A peer may write anything. Neither its frame nor its packet has a place for what the authority says.
-      const packets = [honest, { ...honest, player: "1", told }, { ...honest, player: "1", frame: { ...Input.neutral, told } }]
+      const packets = [honest, { ...honest, told }, { ...honest, frames: { "1": { ...Input.neutral, told } } }]
       for (const [i, packet] of packets.entries()) {
         const [link, remote] = yield* Transport.pair()
         yield* host.serve(i === 0 ? "0" : "1", remote)
@@ -716,7 +716,7 @@ describe("the authority and a member it stops hearing", () => {
       const heard = (count: number) =>
         Effect.gen(function*() { while (host.peers[0]!.received < count) yield* Effect.yieldNow })
       const wave = (tick: number, by: number) =>
-        link.send(host.wire.input("court", "1", tick, Input.raise(Input.neutral, Pad.Wave({ by }))))
+        link.send(host.wire.input("court", tick, { "1": Input.raise(Input.neutral, Pad.Wave({ by })) }))
       const court = () => host.session.read(court => court.counted)
 
       // The member's frame of tick 1 is here before the host speaks, and its frame of tick 2 comes after the tick ran.
@@ -755,7 +755,7 @@ describe("the authority and a member it stops hearing", () => {
       const [link, remote] = yield* Transport.pair()
       yield* host.serve("0", remote)
       const tap: Input.Frame = { actions: { "Link.Go": { held: false, pressed: true } }, groups: [] }
-      const send = (tick: number) => link.send(host.wire.input("harbor", "0", tick, tap))
+      const send = (tick: number) => link.send(host.wire.input("harbor", tick, { "0": tap }))
       yield* send(5)
       while (host.peers[0]!.received < 1) yield* Effect.yieldNow
       yield* run(20)
@@ -821,7 +821,7 @@ describe("the authority and a member it stops hearing", () => {
         const { attach, goesOn, heard, host, link, run } = yield* hosted
         yield* run(20)
         const packet = (tick: number) => {
-          const text = host.wire.input("harbor", "0", tick, { ...Input.neutral, actions: { Forged: [] } })
+          const text = host.wire.input("harbor", tick, { "0": { ...Input.neutral, actions: { Forged: [] } } })
             .replace(`"Forged":[]`, forge(count))
           expect(text.length).toBeGreaterThan(55_000)
           expect(text.length).toBeLessThan(65_536)
@@ -843,9 +843,9 @@ describe("the authority and a member it stops hearing", () => {
         const { goesOn, heard, host, link, run } = yield* hosted
         yield* run(20)
         // The newest frame is in time and neutral, so nothing after it says what the member holds.
-        yield* link.send(host.wire.input("harbor", "0", host.session.state.tick + 1, Input.neutral))
+        yield* link.send(host.wire.input("harbor", host.session.state.tick + 1, { "0": Input.neutral }))
         for (let tick = 1; tick <= 10; tick++) {
-          yield* link.send(host.wire.input("harbor", "0", tick, presses(String(tick))))
+          yield* link.send(host.wire.input("harbor", tick, { "0": presses(String(tick)) }))
         }
         yield* heard(0, 11)
         yield* goesOn
@@ -862,7 +862,7 @@ describe("the authority and a member it stops hearing", () => {
         while (links.length < 8) links.push(yield* attach)
         yield* run(20)
         for (const [at, one] of links.entries()) {
-          yield* one.send(host.wire.input("harbor", "0", 3, presses(String(at))))
+          yield* one.send(host.wire.input("harbor", 3, { "0": presses(String(at)) }))
           yield* heard(at, 1)
         }
         yield* goesOn

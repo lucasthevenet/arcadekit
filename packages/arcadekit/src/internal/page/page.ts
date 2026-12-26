@@ -25,7 +25,7 @@ import { inside, route } from "../node/routing.js"
 import { contextOf, type Kind, type Live, pathOf, type Page as Host, type Start, Tree, View, within } from "../node/tree.js"
 import { Followers } from "./follow.js"
 import { Hands } from "./hands.js"
-import { type Held, held, Matches, type MatchHost, type Opened, type Shown } from "./match.js"
+import { type Driven, held, Matches, type MatchHost, type Opened, type Shown } from "./match.js"
 import type { Raised } from "./screen.js"
 import { seatOf } from "./seats.js"
 import type { Commits, Frame as Drawn } from "./views.js"
@@ -61,7 +61,7 @@ export interface Page<E = never, R = never> {
   readonly hands: Hands
   readonly tick: number
   readonly seats: readonly Seat<PlayerId>[]
-  readonly sessions: ReadonlyMap<string, Held<E, R>>
+  readonly sessions: ReadonlyMap<string, Driven<E, R>>
   /** Ask the root something, as of the last beat. */
   readonly read: <A>(what: (root: never) => A | Effect.Effect<A, never, any>) => A
   /** One beat from the raw frame of each station. */
@@ -159,7 +159,7 @@ export function page<E = never, R = never>(
   const bindings = tree.root.shape!.of as Bound
 
   /** What a session is sent of one station's raw frame: what reaches its node, and no choice only the page listens to. */
-  function passed(match: Held<E, R>, player: string, frame: Frame): Frame {
+  function passed(match: Driven<E, R>, { seat, player }: Seat<PlayerId>, frame: Frame): Frame {
     const open = (action: string) => tree.hears(match.node, player, action)
     const { actions, turned, groups } = frame
     return match.steer({
@@ -167,7 +167,7 @@ export function page<E = never, R = never>(
         open(action) && (!isChosen(entry) || match.listens.has(action)))),
       ...(turned && { turned: Object.fromEntries(Object.entries(turned).filter(([action]) => open(action))) }),
       groups: groups.map(group => group.filter(open)).filter(group => group.length > 1)
-    }, players.indexOf(player as PlayerId))
+    }, seat)
   }
 
   const failed = (cause: unknown) => cause instanceof TickFailed ? cause : new TickFailed({ tick: tick + 1, cause })
@@ -185,7 +185,7 @@ export function page<E = never, R = never>(
       tree.routing = route(tree, raw, tree.spent, globals)
       for (const match of matches.all()) {
         match.follow()
-        match.given = Object.fromEntries(players.map(player => [player, passed(match, player, raw[player]!)]))
+        match.given = stations.map(station => passed(match, station, raw[station.player]!))
       }
     } catch (cause) {
       return yield* Effect.fail(failed(cause))
@@ -224,7 +224,7 @@ export function page<E = never, R = never>(
       if (!node || node.freed) return
       const { modal } = route(tree, last, tree.spent, globals)
       if (modal && !inside(node, modal)) return
-      if (!Effect.isEffect(doing)) return press(doing as Pressable, match ? match.speaker() : whose(node))
+      if (!Effect.isEffect(doing)) return press(doing as Pressable, match ? String(match.speaker(id)) : whose(node))
       if (source !== "") throw new TypeError("A view inside a session can press a button or make a choice, and nothing else")
       try {
         tree.now(within(node, () => doing as Effect.Effect<void>))

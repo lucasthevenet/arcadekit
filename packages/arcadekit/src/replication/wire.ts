@@ -8,8 +8,10 @@ const key = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(256))
 const rows = Schema.Array(Schema.Tuple([key, Schema.Json]))
 const header = { stream: key, tick }
 const full = Schema.TaggedStruct("Full", {
-  ...header, protocol: Schema.Literal(1), name: key, version: tick, game: key,
-  match: key, player: Schema.NullOr(key), shared: Schema.Json, owner: Schema.optionalKey(Schema.Json), put: rows,
+  ...header, protocol: Schema.Literal(2), name: key, version: tick,
+  /** The signature of the build, which is empty when the host names none. */
+  game: Schema.String.check(Schema.isMaxLength(256)),
+  match: key, player: Schema.NullOr(key), slot: Schema.optionalKey(tick), shared: Schema.Json, owner: Schema.optionalKey(Schema.Json), put: rows,
   accepted: Schema.optionalKey(tick), generation: Schema.optionalKey(tick)
 })
 const delta = Schema.TaggedStruct("Delta", {
@@ -20,6 +22,17 @@ export const readFrame = Schema.decodeUnknownSync(Schema.Union([full, delta]), s
 export const readControl = Schema.decodeUnknownSync(Schema.Union([
   Schema.TaggedStruct("Ack", header), Schema.TaggedStruct("Resync", header)
 ]), strict)
+
+/** Which stream a snapshot or an answer to one belongs to, from its first characters. Any other packet has none. */
+export const streamOf = (packet: string): string | undefined =>
+  /^\{"_tag":"(?:Full|Delta|Ack|Resync)","stream":"([^"\\]{1,256})"/.exec(packet.slice(0, 300))?.[1]
+
+/** What a whole snapshot says of itself, or nothing for a change to one. */
+export function headOf(packet: string) {
+  if (!packet.startsWith('{"_tag":"Full"')) return undefined
+  const frame = readFrame(JSON.parse(packet))
+  return frame._tag === "Full" ? frame : undefined
+}
 
 const encoder = new TextEncoder()
 export function bounded(text: string, limit: number) {

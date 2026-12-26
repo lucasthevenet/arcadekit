@@ -1,6 +1,9 @@
 /**
  * What two peers of a session exchange: frames, who comes and goes, authority messages and pauses.
  *
+ * One link can speak for several players, one for each seat of its machine that plays. The machine asks for seats and the
+ * host answers with the players it gave them, so nobody but the host decides who is in the match.
+ *
  * Every packet carries the wire version as a literal, and a decoder rejects another number before it reads anything
  * else, so a client of another release cannot half-understand this one.
  *
@@ -11,6 +14,7 @@ import * as Schema from "effect/Schema"
 import { type Frame, Frame as FrameCodec } from "../../input/frame.js"
 import { wire as wireFormat } from "../formats.js"
 import { freeze } from "../data.js"
+import { Refused } from "../errors.js"
 import { hash } from "../../replay/values.js"
 import { Members } from "./players.js"
 import { Notes } from "./records.js"
@@ -24,8 +28,8 @@ const digest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}$/))
 
 const header = { version: Schema.Literal(wireFormat), match: Schema.String, signature: Schema.String }
 
-/** One member's frame for one tick, on its way to the authority. */
-const input = Schema.TaggedStruct("Input", { ...header, tick, player: text, frame: FrameCodec })
+/** The frames that one machine has for one tick, on their way to the authority: one for each player it speaks for. */
+const input = Schema.TaggedStruct("Input", { ...header, tick, frames: Schema.Record(Schema.String, FrameCodec) })
 /** One confirmed tick, on its way back. Who is in the match rides along only on the ticks it changes. */
 const commit = Schema.TaggedStruct("Commit", {
   ...header,
@@ -34,16 +38,24 @@ const commit = Schema.TaggedStruct("Commit", {
   players: Schema.optionalKey(Members),
   /** What the authority says in this tick. */
   told: Schema.optionalKey(Notes),
-  /** The newest tick the authority holds a real frame for, per member. A peer measures its lead from it. */
+  /** The newest tick the authority has heard the machine of each member up to. A peer measures its lead from it. */
   heard: Schema.optionalKey(Schema.Record(Schema.String, horizon)),
   hash: Schema.optionalKey(digest)
 })
 /** A pause that holds: the tick every machine runs on to and waits at, who asked, and the whole seconds they have left. */
 const hold = Schema.Struct({ at: tick, by: text, left: tick })
-/** What holds now, on its way to every peer. */
-const pause = Schema.TaggedStruct("Pause", { ...header, pause: Schema.NullOr(hold) })
-/** Whether one member wants the match to stand still. The newest `order` of a link counts, so a late ask does nothing. */
-const ask = Schema.TaggedStruct("Ask", { ...header, order: tick, frozen: Schema.Boolean })
+const seat = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 255 }))
+/** The seats of one machine that play, and whom. */
+const mine = Schema.Array(Schema.Struct({ seat, player: text }))
+/** What the host says to one machine alone: whom it plays, the pause that holds, and the newest ask that was heard. */
+const link = Schema.TaggedStruct("Link", { ...header, asked: horizon, mine, pause: Schema.NullOr(hold) })
+/**
+ * What one machine wants: that the match stands still, and the seats that play. A machine whose player was settled before
+ * it came asks for no seats. The newest `order` of a link counts, so a late ask does nothing.
+ */
+const ask = Schema.TaggedStruct("Ask", {
+  ...header, order: tick, frozen: Schema.Boolean, seats: Schema.optionalKey(Schema.Array(seat))
+})
 /** What a joining peer needs before its first tick. */
 const start = Schema.TaggedStruct("Start", {
   ...header,
@@ -57,8 +69,8 @@ const start = Schema.TaggedStruct("Start", {
   rules: tick,
   /** Seconds one tick stands for. Two peers whose clocks disagree would simulate two different games. */
   rate: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0))),
-  /** The member this packet is addressed to, or null for a spectator. */
-  player: Schema.NullOr(Schema.String),
+  /** Whom this machine plays. A spectator plays nobody. */
+  mine,
   /** The pause that holds as the peer joins. It could predict past it before the next packet arrives. */
   pause: Schema.optionalKey(hold),
   digest
@@ -66,19 +78,27 @@ const start = Schema.TaggedStruct("Start", {
 
 const readInput = Schema.decodeUnknownSync(input, strict)
 const readCommit = Schema.decodeUnknownSync(commit, strict)
-const readPause = Schema.decodeUnknownSync(pause, strict)
+const readLink = Schema.decodeUnknownSync(link, strict)
 const readAsk = Schema.decodeUnknownSync(ask, strict)
 const readStart = Schema.decodeUnknownSync(start, strict)
 const readFrame = Schema.decodeUnknownSync(FrameCodec, strict)
 
 export type Input = typeof input.Type
 export type Hold = typeof hold.Type
+export type Mine = typeof mine.Type
+export interface Told {
+  readonly asked: number
+  readonly mine: Mine
+  readonly pause: Hold | undefined
+}
 export type Ask = Omit<typeof ask.Type, keyof typeof header | "_tag">
 export type Commit = Omit<typeof commit.Type, keyof typeof header | "_tag" | "tick">
 export type Start =
   Omit<typeof start.Type, keyof typeof header | "_tag" | "digest" | "game" | "maxPrediction" | "rate" | "rules">
 
 const maxInput = 65_536
+/** The room for what a packet says besides its frames. */
+const maxHeader = 4096
 /**
  * The room one frame of a packet can need in a commit. `receiveInput` measures it as the host writes it, and little can
  * be added after that. A late or a predicted press is written `false` where it was `true`, which is one character more
@@ -92,7 +112,7 @@ function bounded(packet: string, limit: number) {
 }
 
 /** Whether a packet says it is of this kind, from its first characters alone. The decoder of that kind has the last word. */
-const says = (packet: string, tag: "Ask" | "Pause") => packet.startsWith(`{"_tag":"${tag}"`)
+const says = (packet: string, tag: "Ask" | "Link") => packet.startsWith(`{"_tag":"${tag}"`)
 
 export interface ProtocolOptions {
   /** The name of the game. A peer that runs another one is rejected at the first packet. */
@@ -125,25 +145,27 @@ export function sessionProtocol(options: ProtocolOptions) {
     if (data.signature !== signature || data.match !== match) throw new TypeError("Wrong protocol or match")
   }
 
-  const writeInput = (match: string, player: string, at: number, frame: Frame) =>
-    // A frame holds JSON already, so it needs no codec to be written, as in a recording: a choice
-    // encodes its data when it is made.
-    bounded(JSON.stringify({
-      _tag: "Input", version: wireFormat, match, signature, tick: at, player, frame
-    }), maxInput)
+  /** Hold every frame to its own limit, because a commit has room for one of that size for each member. */
+  const measured = (frames: Readonly<Record<string, Frame>>) => {
+    for (const [player, frame] of Object.entries(frames)) bounded(JSON.stringify({ [player]: frame }), maxInput)
+    return frames
+  }
 
   return {
     version: wireFormat,
     game,
     maxPrediction,
-    input: writeInput,
-    receiveInput(match: string, packet: string) {
-      const data = readInput(JSON.parse(bounded(packet, maxInput)))
+    // A frame holds JSON already, so it needs no codec to be written, as in a recording: a choice
+    // encodes its data when it is made.
+    input: (match: string, at: number, frames: Readonly<Record<string, Frame>>) =>
+      JSON.stringify({ _tag: "Input", version: wireFormat, match, signature, tick: at, frames: measured(frames) }),
+    /** Read the frames of a machine that speaks for so many players. */
+    receiveInput(match: string, packet: string, players = 1) {
+      const data = readInput(JSON.parse(bounded(packet, maxInput * Math.max(1, players) + maxHeader)))
       guard(data, match)
       // A packet can be shorter than what it says: `1e20` is written again as twenty-one digits. It is the frame as
       // this end writes it that has to fit in a commit. A peer that wrote its packet with `input` always passes.
-      writeInput(match, data.player, data.tick, data.frame)
-      return freeze({ tick: data.tick, player: data.player, frame: data.frame })
+      return freeze({ tick: data.tick, frames: measured(data.frames) })
     },
     commit(match: string, at: number, commit: Commit) {
       return bounded(JSON.stringify({
@@ -168,44 +190,53 @@ export function sessionProtocol(options: ProtocolOptions) {
         ...(data.hash !== undefined && { hash: data.hash })
       })
     },
-    ask(match: string, { order, frozen }: Ask) {
-      return JSON.stringify({ _tag: "Ask", version: wireFormat, match, signature, order, frozen })
+    ask(match: string, { order, frozen, seats }: Ask) {
+      return JSON.stringify({ _tag: "Ask", version: wireFormat, match, signature, order, frozen, seats })
     },
     /** Read an ask, or answer `undefined` for a packet of another kind. */
     receiveAsk(match: string, packet: string): Ask | undefined {
       if (!says(packet, "Ask")) return undefined
       const data = readAsk(JSON.parse(bounded(packet, maxInput)))
       guard(data, match)
-      return freeze({ order: data.order, frozen: data.frozen })
+      return freeze({ order: data.order, frozen: data.frozen, ...(data.seats && { seats: data.seats }) })
     },
-    pause(match: string, pause: Hold | undefined) {
-      return JSON.stringify({ _tag: "Pause", version: wireFormat, match, signature, pause: pause ?? null })
+    link(match: string, { asked, mine, pause }: Told) {
+      return JSON.stringify({ _tag: "Link", version: wireFormat, match, signature, asked, mine, pause: pause ?? null })
     },
-    /** Read what holds now, or answer `undefined` for a packet of another kind. */
-    receivePause(match: string, packet: string): { readonly pause: Hold | undefined } | undefined {
-      if (!says(packet, "Pause")) return undefined
-      const data = readPause(JSON.parse(bounded(packet, maxInput)))
+    /** Read what the host says to this machine alone, or answer `undefined` for a packet of another kind. */
+    receiveLink(match: string, packet: string): Told | undefined {
+      if (!says(packet, "Link")) return undefined
+      const data = readLink(JSON.parse(bounded(packet, maxInput)))
       guard(data, match)
-      return freeze({ pause: data.pause ?? undefined })
+      return freeze({ asked: data.asked, mine: data.mine, pause: data.pause ?? undefined })
     },
     start(match: string, payload: Start) {
       const body = { match, signature, game, maxPrediction, rules, rate: dt, ...payload }
       return JSON.stringify({ _tag: "Start", version: wireFormat, ...body, digest: hash(body as never) })
     },
-    receiveStart(match: string, packet: string, player: string | null) {
-      const { _tag: _tag, version: _version, digest: expected, ...data } = readStart(JSON.parse(packet))
-      if (data.game !== game || data.signature !== signature || data.match !== match || data.player !== player ||
-          hash(data as never) !== expected) {
-        throw new TypeError("Incompatible session, match or player")
+    /** Read the first packet. A machine that knows whom it plays names that player, or null when it only watches. */
+    receiveStart(match: string, packet: string, player?: string | null) {
+      const raw: unknown = JSON.parse(packet)
+      const theirs = (raw as { readonly version?: unknown } | null)?.version
+      const refuse = (reason: "game" | "version", detail: string) => { throw new Refused({ reason, detail }) }
+      if (typeof theirs === "number" && theirs !== wireFormat) {
+        refuse("version", `Expected version ${wireFormat} of the protocol, not ${theirs}`)
       }
-      if (data.rules !== rules) throw new TypeError(`Expected version ${rules} of ${game}, not ${data.rules}`)
+      const { _tag: _tag, version: _version, digest: expected, ...data } = readStart(raw)
+      if (hash(data as never) !== expected || data.match !== match ||
+          player !== undefined && (data.mine[0]?.player ?? null) !== player) {
+        throw new TypeError("Incompatible match or player")
+      }
+      if (data.game !== game) refuse("game", `Expected ${game}, not ${data.game}`)
+      if (data.signature !== signature) refuse("version", `Expected signature "${signature}", not "${data.signature}"`)
+      if (data.rules !== rules) refuse("version", `Expected version ${rules} of ${game}, not ${data.rules}`)
       if (data.maxPrediction !== maxPrediction) {
-        throw new TypeError(`Expected maxPrediction ${maxPrediction}, not ${data.maxPrediction}`)
+        refuse("version", `Expected maxPrediction ${maxPrediction}, not ${data.maxPrediction}`)
       }
       // Two clocks that disagree run two different simulations, and no fingerprint would ever match again. A peer
       // that states no rate is a build from before the field, which the signature already pins to one clock.
       if (data.rate !== undefined && Math.abs(data.rate - dt) > 1e-9) {
-        throw new TypeError(`Expected ${dt} seconds a tick, not ${data.rate}`)
+        refuse("version", `Expected ${dt} seconds a tick, not ${data.rate}`)
       }
       return freeze(data)
     }

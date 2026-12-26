@@ -110,13 +110,13 @@ it("plays online: a client predicts, and ends where the authority is", () => phy
   let sent = 0, checked = 0
   for (let at = 1; at <= 200; at++) {
     const { "0": first, "1": second } = truth[at - 1]!.frames
-    yield* link.client.send(wire.input(match, "1", at, second!))
+    yield* link.client.send(wire.input(match, at, { "1": second! }))
     guest.line.submit(at, "1", second!)
     guest.line.advance()
     link.advance()
     for (const packet of yield* link.server.drain) {
-      const { tick, player, frame } = wire.receiveInput(match, packet)
-      host.line.submit(tick, player, frame)
+      const { tick, frames } = wire.receiveInput(match, packet)
+      for (const [player, frame] of Object.entries(frames)) host.line.submit(tick, player, frame)
     }
     host.line.enroll(at, present(["0", "1"]))
     yield* host.tick({ "0": first! })

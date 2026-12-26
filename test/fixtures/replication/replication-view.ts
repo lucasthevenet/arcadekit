@@ -17,7 +17,7 @@ import { ocean, type Point, specimen } from "./replication-art.ts"
 
 /** This peer's own submarine, which is the one entity it may interpolate between two charts. */
 const own = (chart: Chart) => {
-  const found = chart.entities.find(row => row.id === chart.player)?.value
+  const found = chart.entities.find(row => row.id === chart.player?.id)?.value
   return found?._tag === "Sub" ? found : undefined
 }
 

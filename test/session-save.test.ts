@@ -74,8 +74,9 @@ describe("a session checkpoint taken from a page", () => {
         expect(yield* page.look(Sea, sea => sea.ticks)).toBeUndefined()
         expect(yield* page.read(dock => dock.sea.read(sea => sea.ticks))).toEqual(Option.none())
         const link = yield* page.read(dock => dock.sea.link)
-        expect(link.status).toBe("rejected")
-        expect(link.reason).toMatch(/^InvalidCheckpoint: (?!InvalidCheckpoint)/)
+        expect(link).toMatchObject({
+          status: "refused", reason: "checkpoint", detail: expect.stringMatching(/^InvalidCheckpoint: (?!InvalidCheckpoint)/)
+        })
       }),
       Save.memory
     ))))

@@ -230,7 +230,7 @@ describe("what a room is told of the session that joins it", () => {
     const props = { prize: 9007199254740993n, limit: Infinity }
     const page = holding(Session.add("Match", Session.online(Node.simulation(Sprint), { room: "reef", props })))
     const { asked, link } = await ask(Story.run(page, { actions: [], seats: 2 }))
-    expect(asked).toEqual([{ seats: 2, game: "Sprint", props: { prize: "9007199254740993", limit: "Infinity" } }])
+    expect(asked).toEqual([{ seats: 2, playing: [0, 1], game: "Sprint", props: { prize: "9007199254740993", limit: "Infinity" } }])
     // A server reads back what the session was given.
     expect(Schema.decodeUnknownSync(Schema.toCodecJson(Stakes))(JSON.parse(JSON.stringify(asked[0]!.props)))).toEqual(props)
     expect(link).toMatchObject({ status: "connecting" })
@@ -238,7 +238,7 @@ describe("what a room is told of the session that joins it", () => {
 
   it("is the name of the view when the session is a replica, which has no props", async () => {
     const page = holding(Session.add("Match", Session.replica(Board, { room: "reef", seats: 0 })))
-    expect((await ask(Story.run(page, { actions: [] }))).asked).toEqual([{ seats: 0, game: "Board", props: {} }])
+    expect((await ask(Story.run(page, { actions: [] }))).asked).toEqual([{ seats: 0, playing: [], game: "Board", props: {} }])
   })
 
   it("is never sent props that do not fit the game, and the link says why", async () => {
@@ -354,8 +354,8 @@ describe("the prediction window a room names", () => {
 
   it("is refused when it is not the window of the host, and the link says so", async () => {
     expect((await far(12, 24)).link)
-      .toMatchObject({ status: "lost", reason: expect.stringContaining("Expected maxPrediction 24, not 12") })
+      .toMatchObject({ status: "refused", reason: "version", detail: "Expected maxPrediction 24, not 12" })
     expect((await far(24)).link)
-      .toMatchObject({ status: "lost", reason: expect.stringContaining("Expected maxPrediction 12, not 24") })
+      .toMatchObject({ status: "refused", reason: "version", detail: "Expected maxPrediction 12, not 24" })
   })
 })

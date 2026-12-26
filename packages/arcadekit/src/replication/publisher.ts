@@ -10,6 +10,7 @@ type Encoded = {
   readonly tick: number
   readonly shared: Schema.Json
   readonly owner: Schema.Json | undefined
+  readonly slot: number | undefined
   readonly entities: Map<string, Schema.Json>
 }
 
@@ -55,8 +56,8 @@ export function project<T, P extends string, S, V, O, X>(
 
       function capture(state: T): Encoded {
         let owner: Schema.Json | undefined
+        const seat = player === null ? undefined : source.seated(state, player)
         if (player !== null && codec.owner) {
-          const seat = source.seated(state, player)
           if (!seat || (member !== undefined && member !== seat.member)) {
             throw new Failure({ reason: "protocol" })
           }
@@ -75,7 +76,7 @@ export function project<T, P extends string, S, V, O, X>(
           entities.set(id, codec.entity.encode(rows.entity(item, state, player)))
         }
         return {
-          tick: source.tick(state), entities,
+          tick: source.tick(state), entities, slot: seat?.slot,
           shared: codec.shared.encode(options.shared(state)),
           owner
         }
@@ -88,10 +89,10 @@ export function project<T, P extends string, S, V, O, X>(
         }
         if (previous && tick - previous.tick < every) return
         const current = capture(state)
-        const { shared, owner, entities } = current
+        const { shared, owner, entities, slot } = current
         const full = () => JSON.stringify({
-          _tag: "Full", protocol: 1, name: contract.name, version: contract.version,
-          game: signature, match, player, stream, tick, shared, owner, put: Array.from(entities),
+          _tag: "Full", stream, protocol: 2, name: contract.name, version: contract.version,
+          game: signature, match, player, slot, tick, shared, owner, put: Array.from(entities),
           accepted: player === null ? undefined : accepted, generation: player === null ? undefined : generation
         })
         let packet: string, keyframe = false
@@ -145,6 +146,7 @@ export function project<T, P extends string, S, V, O, X>(
       }
 
       return {
+        stream,
         snapshot: (state: T) => attempt("projection", () => snapshot(state)),
         control: packet => attempt("malformed", () => control(packet))
       }

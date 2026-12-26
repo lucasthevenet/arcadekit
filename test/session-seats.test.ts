@@ -139,7 +139,7 @@ describe("seats of a session", () => {
         const [here, there] = yield* Transport.pair()
         yield* seat.serve(there)
         yield* Effect.orDie(host.advance({ "0": Input.neutral }))
-        for (let tick = 2; tick < 12; tick++) yield* here.send(host.wire.input("field", "1", tick, holding))
+        for (let tick = 2; tick < 12; tick++) yield* here.send(host.wire.input("field", tick, { "1": holding }))
         while (host.peers[0]!.received < 10) yield* Effect.yieldNow
         yield* Effect.orDie(host.advance({ "0": Input.neutral }))
       }))
@@ -211,7 +211,7 @@ describe("seats of a session", () => {
       yield* Effect.sleep("30 millis")
       yield* story.tick()
       // The roster holds two members. This machine plays one of them, and only that station is its own.
-      expect(yield* story.read(({ field }) => field.players)).toEqual(["0", "1"])
+      expect(yield* story.read(({ field }) => field.players)).toEqual([{ id: "0", slot: 0, here: true }, { id: "1", slot: 1, here: true }])
       expect(yield* story.read(({ field }) => field.seats)).toEqual([{ seat: 0, player: "1" }])
     })).pipe(Effect.provide(room("1")))))
 })

@@ -10,5 +10,5 @@ declare const client: Effect.Success<typeof joining>
 client.session.press("0", Pad.Turn)
 client.session.press("0", Pad.Steer({ by: 1 }))
 Session.online(ShoalGame, { room, seats: 1 })
-// @ts-expect-error A spectator plays no member, and `player` says which one this peer is
+// Without a `player` the host says on the link whom this peer plays.
 SessionHost.join(ShoalGame, link, { match: room, signature, dt: 1 / 30 })

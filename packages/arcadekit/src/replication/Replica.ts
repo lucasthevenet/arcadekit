@@ -10,7 +10,7 @@ export { type Projector, type SessionProjection } from "./session.js"
 /**
  * Declare what leaves the authority: a public view, the entities one member may see, and what only its owner may.
  * `input` declares the other direction: the choices a member may send. A peer needs nothing else of the game, so this
- * file can ship to a client that never holds the rules. That client opens it with `Session.replica`.
+ * file can ship to a client that never holds the rules. That client opens it with `Session.watch`.
  *
  * @example
  * ```ts

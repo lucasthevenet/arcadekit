@@ -16,8 +16,10 @@ export type SessionProjection<G extends Shape, X, S, V, O> = Projection<Commit<G
  * A view bound to the game whose commits it projects. A host running another game refuses it, so a projection can never
  * be pointed at one it was not written for.
  */
-export interface Projector<out G> {
+export interface Projector<out G, S = any, V = any, O = any, Id extends string = string> {
   readonly game: G
+  /** What a machine is shown of it. */
+  readonly view: Contract<S, V, O, Id>
   /** @internal The host that runs the game binds the projection to it. */
   readonly bind: (signature: string) => Plan<State, string>
 }
@@ -31,12 +33,13 @@ const commitOf = ({ tick, players, roster, model, game }: State): Seen =>
   ({ tick, model, players, roster: roster as readonly Player.Id[], read: what => game.read(what as never) as never })
 
 /** Bind a view to a game, so a host of that game can project its commits. */
-export function projector<G extends Shape, R, S, V, O, X>(
-  game: Game<G, R>, contract: Contract<S, V, O>, options: SessionProjection<G, X, S, V, O>
-): Projector<Game<G, R>> {
+export function projector<G extends Shape, R, S, V, O, X, Id extends string>(
+  game: Game<G, R>, contract: Contract<S, V, O, Id>, options: SessionProjection<G, X, S, V, O>
+): Projector<Game<G, R>, S, V, O, Id> {
   compiledOf(game)
   return Object.freeze({
     game,
+    view: contract,
     bind(signature: string): Plan<State, string> {
       const source: Source<Seen> = {
         signature,
@@ -60,6 +63,7 @@ export function projector<G extends Shape, R, S, V, O, X>(
           // A member is a `Player.Id` to a projection and a plain name to the host that routes its frames.
           const publisher = inner.open(match, player as Player.Id | null, accepted, generation)
           return {
+            stream: publisher.stream,
             // A member the match has not enrolled yet hears nothing, because the game does not know it yet. Its first
             // snapshot is the first commit that holds it.
             snapshot: state =>

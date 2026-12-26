@@ -1,6 +1,7 @@
 /** The data a game is made of between two ticks, and what enters and leaves one. */
 import * as Schema from "effect/Schema"
 import type { Frame } from "../../input/frame.js"
+import type { Refusal } from "../errors.js"
 import type { View } from "../node/tree.js"
 import type { Member, Placed } from "./players.js"
 
@@ -58,23 +59,31 @@ export interface Paused {
   readonly left: number
 }
 
-/** How a session stands with its room. */
-export interface Link {
-  /** The room an online session joined. A local session has none. */
+interface Linked {
+  /** The room of the match. One that this machine runs alone has none. */
   readonly room: string | null
-  /**
-   * `connecting` while the room has not answered, `live` once the match is running, `lost` when the link ended,
-   * `desynced` when this machine and its peers disagreed about a confirmed tick, and `rejected` when a checkpoint
-   * the session was told to resume from does not belong to this game. A local session is otherwise always `live`.
-   */
-  readonly status: "connecting" | "live" | "lost" | "desynced" | "rejected"
-  /** The member this machine plays, once the room assigned one. */
+  /** The first player of this machine, once it has one. `mine` of the match has all of them. */
   readonly member: string | null
-  /** Why the link is no longer live. */
-  readonly reason?: string
-  /** The pause a member asked the room for, from the moment the room announces it. The link stays `live`. */
+  /** The pause a player asked the room for, from the moment the room announces it. Only a `live` match has one. */
   readonly paused?: Paused
+  /** Why there is no match. */
+  readonly reason?: string
 }
+
+/** How this machine stands with the room of a match. A match at home is `live` at once. */
+export type Link = Linked & (
+  /** The room has not answered yet. */
+  | { readonly status: "connecting" }
+  /** The match runs. */
+  | { readonly status: "live" }
+  /**
+   * The room said no, or the versions differ. At home it is a checkpoint that does not belong to this game. `detail` says
+   * more, for a developer.
+   */
+  | { readonly status: "refused"; readonly reason: Refusal; readonly detail?: string }
+  /** The link ended, or this machine and the room disagreed about a tick. */
+  | { readonly status: "lost" | "desynced"; readonly reason: string }
+)
 
 /** What a tool can watch of a tick. A tick costs nothing more while nobody watches. */
 export interface Probe {

@@ -168,7 +168,8 @@ describe("restoring a world", () => {
       yield* story.tick(2)
       expect(yield* story.read(dock => dock.sea.read(patch => patch.far))).toEqual(Option.none())
       const link = yield* story.read(dock => dock.sea.link)
-      expect(link.status).toBe("rejected")
-      expect(link.reason).toContain("World layout or version mismatch")
+      expect(link).toMatchObject({
+        status: "refused", reason: "checkpoint", detail: expect.stringContaining("World layout or version mismatch")
+      })
     }))))
 })

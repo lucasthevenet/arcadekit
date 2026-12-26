@@ -9,7 +9,7 @@ import { adopt, Here, type Kind, type Live, Making, pageOf, type Run } from "../
 export const seatOf = ({ services }: Live): number | undefined =>
   Context.getOrUndefined(services as Context.Context<Here>, Here)?.id
 
-const refused = (seat: number, count: number) =>
+export const unknownSeat = (seat: number, count: number) =>
   new RangeError(`There is no seat ${seat} at this machine, which has ${count}. Browser.run takes \`seats\``)
 
 /** One branch for each seat, or, with a match, for each seat that plays in it. */
@@ -54,7 +54,7 @@ export const chosen = (name: string, kind: Kind) =>
     return {
       all: Effect.sync(() => living().map(offered)),
       spawn: (seat: number, props: unknown = {}): Run => Effect.suspend(() => {
-        if (!seats.includes(seat)) throw refused(seat, seats.length)
+        if (!seats.includes(seat)) throw unknownSeat(seat, seats.length)
         return Effect.asVoid(holder.join!(props, { seat, player: undefined }))
       }),
       free: (where: (branch: never) => boolean = () => true) => Effect.sync(() => {
@@ -81,6 +81,6 @@ export const following = (type: string, kind: Kind, from: Live | undefined, mine
 /** A seat that a node names, as the player that the page knows it by. Alone at a machine it is everybody. */
 export const named = (seat: number) => (node: Live): string | undefined => {
   const { seats } = pageOf(node)
-  if (!seats.includes(seat)) throw refused(seat, seats.length)
+  if (!seats.includes(seat)) throw unknownSeat(seat, seats.length)
   return seats.length === 1 ? undefined : String(seat)
 }

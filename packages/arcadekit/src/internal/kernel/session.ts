@@ -7,6 +7,7 @@
 import * as Cause from "effect/Cause"
 import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import type * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type { Pressable } from "../../input/actions.js"
 import { type Frame, neutral, raise } from "../../input/frame.js"
@@ -15,21 +16,22 @@ import { recorder, type Recording } from "../../replay/recording.js"
 import { freeze } from "../data.js"
 import { jsonOf } from "../json.js"
 import { PolicyBusy, TickFailed } from "../errors.js"
-import { Id as PlayerId } from "../../Player.js"
 import { crowd, encodeProps, type Game, type Shape } from "./game.js"
 import type { Echo } from "../node/tree.js"
 import { load, save } from "./checkpoint.js"
-import { filled, present } from "./players.js"
+import { seating } from "./players.js"
 import { program, type Program } from "./program.js"
-import type { Fact, Note, Probe, State } from "./records.js"
+import type { Fact, Note, Probe, Seat, State } from "./records.js"
 import { type Progress, sessionTimeline, type Timeline } from "./timeline.js"
 
 /** How a session runs, as data. */
 export interface Plan {
   /** No machine but the authority runs a `"replica"`: its peers are sent a projection and never the game itself. */
   readonly mode: "local" | "online" | "replica"
-  /** Stations on this machine. Seat n plays roster slot n. */
+  /** Stations of this machine that play. On a host, the players that the match always has. */
   readonly seats: number
+  /** Local only: which stations play, when they are not the first ones. */
+  readonly stations?: readonly number[]
   /** Local only: the players there are at least. Nobody is at the controls of those without a station. */
   readonly fill: number
   readonly seed: number
@@ -37,6 +39,8 @@ export interface Plan {
   readonly frozen: boolean
   /** Online only: the room this session joins. */
   readonly room: string | undefined
+  /** What the person at this machine shows the room, as JSON. */
+  readonly pass: Schema.Json | undefined
   /** Replica only: how far ahead of the newest view received this peer sends its frames. */
   readonly lead: number | undefined
   /** A checkpoint to start from. */
@@ -50,8 +54,6 @@ export interface Child<out S extends Shape = Shape, out R = unknown> {
   readonly game: Game<S, R>
   readonly session: Plan
 }
-
-const seatIds = (count: number) => Array.from({ length: count }, (_, slot) => PlayerId.make(String(slot)) as string)
 
 /** How far a prediction may run ahead of the confirmed tick when nobody says otherwise. */
 export const defaultWindow = 12
@@ -117,10 +119,12 @@ export interface Running<E = never, R = never, out S extends Shape = Shape> {
   /** Take what was pressed for a player into a frame, for a host that sends its own frames instead of calling `tick`. */
   readonly outgoing: (player: string, frame: Frame) => Frame
   /**
-   * Raise or lower the seat count of a local session. Raising admits a player, lowering lets one leave. Of the players
-   * that `fill` keeps, a seat takes over one, and gives one back.
+   * Say which seats play in a local session, or how many. One that is added admits a player, and the player of one that
+   * is taken out leaves for good. Of the players that `fill` keeps, a seat takes over one as it stands, and gives it back.
    */
-  readonly seat: (count: number) => void
+  readonly seat: (seats: number | readonly number[]) => void
+  /** Local only: the seats that play, and whom. It is the same list until that changes. */
+  readonly stations: readonly Seat[]
   /**
    * Watch every tick this session runs, rollbacks included. `open` is asked once before each tick and answers with
    * the probe for it, so a tool also learns where one tick ends and the next begins. Pass `undefined` to stop
@@ -171,15 +175,18 @@ export function open<E = never, R = never, S extends Shape = Shape>(
   const role = plan.mode === "local" ? "authority" : options.role ?? "client"
   const game = program(child.game, { services, props: plan.props, ...(dt !== undefined && { dt }) })
 
-  /** Everybody in a local session. Those at its stations are here. */
-  const seating = (count: number) => filled(present(seatIds(count)), plan.fill)
-  let seated = seating(plan.seats)
+  const numbered = (seats: number | readonly number[]) =>
+    typeof seats === "number" ? Array.from({ length: seats }, (_, seat) => seat) : [...new Set(seats)].toSorted((a, b) => a - b)
   // Only a local session stops by itself. The clock of a match that others share is its host's.
   let frozen = plan.mode === "local" && plan.frozen
   /** Beats of the authority's clock since the last tick ran. */
   let rested = 0
   const anchor = options.checkpoint ?? plan.resume
-  const start = anchor === undefined ? game.start(seated, plan.seed) : load(game, anchor)
+  const opened = seating(plan.stations ?? numbered(plan.seats), plan.fill)
+  if (plan.mode === "local") crowd(child.game, opened.players.length)
+  const start = anchor === undefined ? game.start(opened.players, plan.seed) : load(game, anchor)
+  /** Everybody in a local session, and who of them is at which seat. */
+  let table = anchor === undefined || plan.mode !== "local" ? opened : opened.resume(start.players)
   const heard: Fact[] = []
   let sure: Echo[] | undefined
   /** What was pressed for each member since the last tick. */
@@ -316,12 +323,14 @@ export function open<E = never, R = never, S extends Shape = Shape>(
       pressed.delete(player)
       return full
     },
-    seat(count) {
+    seat(seats) {
       if (plan.mode !== "local") throw new TypeError("Only a local session owns its seat count")
-      stationed(count, plan.fill)
-      crowd(child.game, count)
-      seated = seating(count)
+      const playing = numbered(seats)
+      if (typeof seats === "number") stationed(seats, plan.fill)
+      crowd(child.game, playing.length)
+      table = table.seat(playing)
     },
+    get stations() { return table.stations },
     freeze(next) {
       if (plan.mode !== "local") throw new TypeError("Only a local session owns its clock")
       frozen = next
@@ -338,6 +347,7 @@ export function open<E = never, R = never, S extends Shape = Shape>(
         if (stop) return stop
         const local = plan.mode === "local"
         // A local session owns its roster. Online, the authority enrols each tick through the timeline.
+        const { players: seated } = table
         const mine = local ? seated.map(({ id }) => id) : Object.keys(frames)
         try {
           if (local) line.enroll(next, seated)
@@ -391,6 +401,7 @@ export function declare<S extends Shape, R>(game: Game<S, R>, mode: Plan["mode"]
   readonly seed?: number
   readonly frozen?: boolean
   readonly room?: string
+  readonly pass?: Schema.Json
   readonly lead?: number
   readonly resume?: string
   readonly props?: unknown
@@ -404,7 +415,7 @@ export function declare<S extends Shape, R>(game: Game<S, R>, mode: Plan["mode"]
   return Object.freeze({
     game,
     session: freeze({
-      mode, seats, fill, seed: options.seed ?? 1, frozen: options.frozen ?? false, room: options.room, lead: options.lead,
+      mode, seats, fill, seed: options.seed ?? 1, frozen: options.frozen ?? false, room: options.room, pass: options.pass, lead: options.lead,
       resume: options.resume, props: options.props ?? {}
     })
   })

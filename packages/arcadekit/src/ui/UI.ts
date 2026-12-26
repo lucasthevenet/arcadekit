@@ -35,7 +35,7 @@
  *
  * class Page extends Node.Service<Page>()("Page", {
  *   make: Effect.gen(function*() {
- *     const match = yield* Session.add("Match", Session.local(Node.simulation(Craft)))
+ *     const match = yield* Session.add("Match", Node.simulation(Craft))
  *     yield* Node.follow(Craft, Status, { in: match })
  *   })
  * }) {}

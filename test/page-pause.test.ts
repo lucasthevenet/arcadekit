@@ -293,7 +293,7 @@ describe("a pause that a member asks for", () => {
     yield* beat(302)
     const told = (yield* watching.client.drain)
       .map(packet => JSON.parse(packet) as { readonly _tag: string; readonly pause: unknown })
-      .filter(({ _tag }) => _tag === "Pause").map(({ pause }) => pause)
+      .filter(({ _tag }) => _tag === "Link").map(({ pause }) => pause)
     expect(told).toMatchObject([30, 29, 28, 27, 26, 25].map(left => ({ by: "0", left })))
   }))
 
@@ -486,10 +486,8 @@ describe("a member who would hold the match for ever", () => {
     client.freeze(true)
     expect(yield* count(120)).toEqual({ held: 0, still: 0 })
     expect(client.paused).toBeUndefined()
-    // It sends a frame a beat, and asks about four times a second.
-    const asks = host.peers[0]!.received - received - 120
-    expect(asks).toBeGreaterThan(5)
-    expect(asks).toBeLessThan(12)
+    // It sends a frame a beat, and asks no more once it was told that the host has heard it.
+    expect(host.peers[0]!.received - received - 120).toBe(1)
   }))
 
   it.effect("needs a host that says for how long", () => Effect.gen(function*() {
@@ -573,15 +571,15 @@ describe("whoever comes and goes during a pause", () => {
       const watching = yield* connect(null)
       yield* beat(5)
       expect((yield* heard(watching)).map(({ _tag, tick }) => ({ _tag, tick })))
-        .toEqual([{ _tag: "Pause", tick: undefined }, { _tag: "Full", tick: at }])
+        .toEqual([{ _tag: "Link", tick: undefined }, { _tag: "Full", tick: at }])
 
       yield* Scope.close(first, Exit.void)
       const second = yield* Effect.flatMap(host.admit({ player: "1" }), seat => connect("1", 1, seat))
       yield* beat(5)
-      expect((yield* heard(second)).map(({ _tag }) => _tag)).toEqual(["Pause"])
+      expect((yield* heard(second)).map(({ _tag }) => _tag)).toEqual(["Link"])
       yield* holder.client.send(host.wire.ask("track", { order: 2, frozen: false }))
       yield* beat(20)
-      const views = (yield* heard(second)).filter(({ _tag }) => _tag !== "Pause")
+      const views = (yield* heard(second)).filter(({ _tag }) => _tag !== "Link")
       expect(views[0]).toMatchObject({ _tag: "Full", owner: 0 })
       expect(views[0]!.tick).toBeGreaterThan(at)
     }))

@@ -455,7 +455,7 @@ it.effect("a world that has not ticked needs no solver, and an untyped program w
     assert.throws(() => story.restore(save), missing)
   }))
 
-it.effect("a page reads a resumed world before its first tick, and shows a damaged one as a rejected link", () =>
+it.effect("a page reads a resumed world before its first tick, and shows a damaged one as a refused link", () =>
   Effect.gen(function*() {
     const source = yield* Story.simulate(Falling)
     source.tick(20)
@@ -485,8 +485,9 @@ it.effect("a page reads a resumed world before its first tick, and shows a damag
     const { good, bad } = yield* page.read(shown => shown)
     assert.equal((yield* good.link).status, "live")
     const lost = yield* bad.link
-    assert.equal(lost.status, "rejected")
-    assert.match(lost.reason!, /Corrupt physics data/)
+    assert.ok(lost.status === "refused")
+    assert.equal(lost.reason, "checkpoint")
+    assert.match(lost.detail!, /Corrupt physics data/)
     const there = Option.getOrThrow(yield* good.read(view => view)).resource(drop.frame)
     assert.equal(there.point({ x: 0, y }).length, 1)
     assert.equal(Option.getOrThrow(yield* good.checkpoint), save)

@@ -50,8 +50,10 @@ export const Me: Context.Service<Me, { readonly id: Id }> = Here as never
 export const all: Effect.Effect<readonly Id[], never, Current | OnPage> =
   Effect.map(Current, node => pageOf(node).seats as readonly Id[])
 
-/** A match whose game runs on this machine, alone or together with others. */
+/** A match that says whom the seats of this machine play. */
 type Played = Pick<Match<any>, "~arcadekit/Match" | "mine">
+/** One whose game runs on this machine, alone or together with others, so its nodes are here. */
+type Opened = Pick<Match<any>, "~arcadekit/Match" | "mine" | "read">
 type Wire<Shape, R> = { readonly wire?: (branch: Shape, seat: Id) => Effect.Effect<void, never, R> }
 type Given<Props> = {} extends Props ? { readonly props?: (seat: Id) => Props } : { readonly props: (seat: Id) => Props }
 /** What a branch still asks for, below something that gives it a seat. */
@@ -149,7 +151,7 @@ type Alone = { readonly in?: never }
  *
  * export class Screen extends Node.Service<Screen>()("Screen", {
  *   make: Effect.gen(function*() {
- *     const match = yield* Session.add("Race", Session.local(Race, { seats: 2 }))
+ *     const match = yield* Session.add("Race", Race)
  *     yield* Seat.follow(Car, Hud, { in: match })
  *   })
  * }) {}
@@ -159,7 +161,7 @@ type Alone = { readonly in?: never }
  * @since 1.0.0-alpha.3
  */
 export const follow = <T extends Context.Service<any, any>, Self, Offered, Shape extends Offered, R>(
-  type: T, view: Class<Self, Offered, Observed<T>, R, string, Shape>, options: { readonly in: Played }
+  type: T, view: Class<Self, Offered, Observed<T>, R, string, Shape>, options: { readonly in: Opened }
 ): Effect.Effect<void, never, Making | OnPage | Exclude<Playing<Self, R>, OnPage>> =>
   following(type.key, view as unknown as Kind, options.in["~arcadekit/Match"], true) as never
 

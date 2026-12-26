@@ -42,7 +42,7 @@
  * const Game = Node.simulation(Barrel)
  *
  * export const program = Effect.gen(function*() {
- *   const session = yield* Session.run(Session.local(Game))
+ *   const session = yield* Session.run(Game)
  *   yield* session.tick()
  *   return session.read(barrel => barrel.health)
  * })
@@ -761,7 +761,7 @@ export type Observed<T> = T extends Class<any, any, any, any, any, infer Made> ?
  *
  * export class Page extends Node.Service<Page>()("Page", {
  *   make: Effect.gen(function*() {
- *     const match = yield* Session.add("Match", Session.local(Node.simulation(Buoy)))
+ *     const match = yield* Session.add("Match", Node.simulation(Buoy))
  *     yield* Node.follow(Buoy, BuoyView, { in: match })
  *   })
  * }) {}
@@ -771,7 +771,7 @@ export type Observed<T> = T extends Class<any, any, any, any, any, infer Made> ?
  * @since 1.0.0-alpha.3
  */
 export const follow = <T extends Context.Service<any, any>, Self, Offered, Shape extends Offered, R>(
-  type: T, view: Class<Self, Offered, Observed<T>, R, string, Shape>, options: { readonly in?: Pick<Match<any>, "~arcadekit/Match"> } = {}
+  type: T, view: Class<Self, Offered, Observed<T>, R, string, Shape>, options: { readonly in?: Pick<Match<any>, "~arcadekit/Match" | "read"> } = {}
 ): Effect.Effect<void, never, Making | OnPage | Exclude<Open<Self, R>, OnPage>> =>
   following(type.key, kindOf(view), options.in?.["~arcadekit/Match"], false) as never
 
@@ -1066,7 +1066,7 @@ export interface Simulated<Shape, Props, Model, Sent, Heard, Listens extends str
 }
 
 /**
- * Make a tree of nodes the simulation of a session. Give the result to `Session.local`, `Session.online` or
+ * Make a tree of nodes the simulation of a session. Give the result to `Session.add`, `Session.run`, `Session.online` or
  * `Story.simulate`.
  *
  * @category Constructors

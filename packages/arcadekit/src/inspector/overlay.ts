@@ -40,7 +40,7 @@ const silent: Readonly<Record<Link["status"], string>> = {
   live: "Another machine runs this match.",
   lost: "The link to the room is lost.",
   desynced: "This machine and its peers disagreed.",
-  rejected: "The checkpoint does not belong to this game."
+  refused: "The room said no, or the versions differ."
 }
 
 export function panel(host: HTMLIFrameElement, source: Source, tracked: Tracked, options: Options) {

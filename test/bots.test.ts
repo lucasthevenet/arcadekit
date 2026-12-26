@@ -414,7 +414,7 @@ describe("players that nobody controls", () => {
       huds: page.huds, players: page.match.players, seats: page.match.seats, link: page.match.link
     } as Record<string, Effect.Effect<any>>))
     yield* story.tick(3)
-    const now = Effect.map(look(), ({ huds, players, seats, link }) => [huds, players, seats.length, link.member])
+    const now = Effect.map(look(), ({ huds, players, seats, link }) => [huds, players.map(({ id }: Player.Info) => id), seats.length, link.member])
     assert.deepEqual(yield* now, [["0"], ["0", "1", "2"], 1, "0"])
     yield* story.press(0, Pad.Fire)
     assert.deepEqual(yield* now, [["0", "1"], ["0", "1", "2"], 2, "0"])

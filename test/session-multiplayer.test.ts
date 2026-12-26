@@ -49,15 +49,15 @@ describe("a session over the wire", () => {
       for (let at = 1; at <= 300; at++) {
         // The client sends its own frame for the tick it is about to predict.
         const own = helm(guest, "1", at)
-        yield* link.client.send(wire.input(match, "1", at, own))
+        yield* link.client.send(wire.input(match, at, { "1": own }))
         guest.line.submit(at, "1", own)
         guest.line.advance()
         link.advance()
 
         // The authority takes what has arrived, runs its own tick, and confirms every tick it has heard in full.
         for (const packet of yield* link.server.drain) {
-          const { tick, player, frame } = wire.receiveInput(match, packet)
-          host.line.submit(tick, player, frame)
+          const { tick, frames } = wire.receiveInput(match, packet)
+          for (const [player, frame] of Object.entries(frames)) host.line.submit(tick, player, frame)
         }
         host.line.enroll(at, present(members))
         yield* host.tick({ "0": helm(host, "0", at) })
@@ -116,10 +116,10 @@ describe("a session over the wire", () => {
     })))
 
   it("rejects a packet of the old protocol and of another match", () => {
-    const packet = wire.input(match, "0", 1, Input.neutral)
-    expect(JSON.parse(packet).version).toBe(12)
+    const packet = wire.input(match, 1, { "0": Input.neutral })
+    expect(JSON.parse(packet).version).toBe(13)
     expect(() => wire.receiveInput("other", packet)).toThrow(/Wrong protocol or match/)
-    const old = JSON.stringify({ ...JSON.parse(packet), version: 11 })
+    const old = JSON.stringify({ ...JSON.parse(packet), version: 12 })
     expect(() => wire.receiveInput(match, old)).toThrow()
   })
 
@@ -146,7 +146,7 @@ describe("a session over the wire", () => {
 
   it("refuses to start a game of another version, and says which", () => {
     const [old, now] = [1, 2].map(rules => SessionHost.sessionProtocol({ game: "Race", rules })) as [typeof wire, typeof wire]
-    const packet = old.start(match, { seed: 1, props: {}, checkpoint: "{}", player: null })
+    const packet = old.start(match, { seed: 1, props: {}, checkpoint: "{}", mine: [] })
     expect(old.receiveStart(match, packet, null)).toMatchObject({ rules: 1 })
     expect(() => now.receiveStart(match, packet, null)).toThrow("Expected version 2 of Race, not 1")
   })
@@ -154,12 +154,12 @@ describe("a session over the wire", () => {
   it.effect("hands a joining peer the checkpoint and the seed", () => Effect.gen(function*() {
     const host = yield* authority
     const payload = {
-      seed: host.confirmed.seed, props: { laps: 1 }, checkpoint: host.checkpoint(), player: "1"
+      seed: host.confirmed.seed, props: { laps: 1 }, checkpoint: host.checkpoint(), mine: [{ seat: 0, player: "1" }]
     }
     const read = wire.receiveStart(match, wire.start(match, payload), "1")
     expect(read).toMatchObject({ ...payload, game: "Race" })
     expect(() => wire.receiveStart("another", wire.start(match, payload), "1")).toThrow(/match/)
-    expect(() => wire.receiveStart(match, wire.start(match, payload), "0")).toThrow(/Incompatible session, match or player/)
+    expect(() => wire.receiveStart(match, wire.start(match, payload), "0")).toThrow(/Incompatible match or player/)
     // Two prediction windows are the one setting a host and a client can disagree on by accident, so it is named.
     const narrow = SessionHost.sessionProtocol({ game: "Race", signature: "harbor/1", maxPrediction: 4 })
     expect(() => narrow.receiveStart(match, wire.start(match, payload), "1")).toThrow(/Expected maxPrediction 4, not/)
@@ -172,8 +172,8 @@ describe("press groups", () => {
       actions: { "Ui.Confirm": { held: true, pressed: true }, "Sail.Boost": { held: true, pressed: true } },
       groups: [["Ui.Confirm", "Sail.Boost"]]
     }
-    const read = wire.receiveInput(match, wire.input(match, "0", 2, frame))
-    expect(read.frame.groups).toEqual([["Ui.Confirm", "Sail.Boost"]])
-    expect(read.frame.actions).toEqual(frame.actions)
+    const read = wire.receiveInput(match, wire.input(match, 2, { "0": frame }))
+    expect(read.frames["0"]!.groups).toEqual([["Ui.Confirm", "Sail.Boost"]])
+    expect(read.frames["0"]!.actions).toEqual(frame.actions)
   })
 })

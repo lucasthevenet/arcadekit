@@ -198,7 +198,7 @@ const pushed = Effect.gen(function*() {
   })
   const [link, remote] = yield* Transport.pair()
   yield* server.serve("0", remote)
-  const send = (tick: number, move: number) => link.send(server.wire.input("track", "0", tick, stick(move)))
+  const send = (tick: number, move: number) => link.send(server.wire.input("track", tick, { "0": stick(move) }))
   const advance = (ticks: number) => Effect.repeat(server.advance(), { times: ticks - 1 })
   const x = () => server.session.confirmed.game.read(cars => cars)[0]
   yield* send(1, 1)

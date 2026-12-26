@@ -27,7 +27,8 @@ export interface Contract<S, V = never, O = never, Id extends string = string> {
 
 export interface View<S, V, O = never> {
   readonly match: string
-  readonly player: string | null
+  /** Whose view this is, or null for that of a spectator. */
+  readonly player: Player.Info | null
   readonly tick: number
   readonly shared: S
   readonly owner: O | undefined
@@ -79,7 +80,7 @@ export interface Definition<S, V, O, Id extends string = string> extends Contrac
    */
   readonly project: <G extends Shape, R, X = never>(
     game: Game<G, R>, options: SessionProjection<G, X, S, V, O>
-  ) => Projector<Game<G, R>>
+  ) => Projector<Game<G, R>, S, V, O, Id>
 }
 
 /** One commit of a session, as a projection reads it. */
@@ -98,6 +99,8 @@ export interface Commit<out G extends Shape = Shape> {
 
 /** A single connection's encoder. Control packets can acknowledge a sent snapshot or request a full refresh. */
 export interface Publisher<T> {
+  /** Names the snapshots of this encoder. Each control packet for it says the same name. */
+  readonly stream: string
   readonly snapshot: (state: T) => string | undefined
   readonly control: (packet: string) => boolean
 }

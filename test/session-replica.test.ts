@@ -145,7 +145,7 @@ describe("a replicated peer", () => {
         const mine = reader(player)
         for (const packet of seen) expect(() => mine.receive(packet)).not.toThrow()
         const view = mine.latest!
-        expect(view.player).toBe(player)
+        expect(view.player?.id ?? null).toBe(player)
         // The order a pilot is working on is its own, and a spectator is sent no order at all.
         expect(view.owner === undefined).toBe(player === null)
         if (player !== null) expect(view.owner!.count).toBeLessThan(5)
@@ -186,7 +186,7 @@ describe("a replicated peer", () => {
       yield* reef.answer(story)
       expect(yield* status).toBe("live")
       const first = yield* chart
-      expect(first?.player).toBe("0")
+      expect(first?.player).toEqual({ id: "0", slot: 0 })
       expect(reef.served.asked).toBe(1)
       // The session holds this machine's station in the match.
       expect(yield* story.read(deck => deck.reef.seats)).toEqual([{ seat: 0, player: "0" }])

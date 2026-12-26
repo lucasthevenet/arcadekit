@@ -190,7 +190,7 @@ it.effect("a server, a replica and player input use the link through the public 
     const opening = (yield* read)!
     const at = opening.entities.find(row => row.id === "0")!.value.x
     for (let tick = 1; tick <= 12; tick++) {
-      yield* link.client.send(wire.input(room, "0", opening.tick + tick, pushing(1)))
+      yield* link.client.send(wire.input(room, opening.tick + tick, { "0": pushing(1) }))
       link.advance()
       yield* Effect.yieldNow
       yield* host.advance()
