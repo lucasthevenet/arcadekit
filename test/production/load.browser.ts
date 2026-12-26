@@ -1,12 +1,12 @@
-import { Cause, Effect, Exit } from "effect"
+import { Cause, Effect, Exit, Option } from "effect"
 import { Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Profiler } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { PegDropLogic } from "../fixtures/profiling/profiling.ts"
+import { PegDropGame } from "../fixtures/profiling/profiling.ts"
 import { services } from "../surfaces.ts"
-import { backdrop, board, Burst, Pad } from "./board.ts"
+import { backdrop, board, Pad } from "./board.ts"
 import { budgets, sampler } from "./metrics.ts"
 import { recoverAssets, recoverGraphics, recoverSave } from "./recovery.ts"
 
@@ -46,7 +46,7 @@ export async function run(recording: string, seconds: number) {
   }
 }
 
-/** A tree that stopped leaves its element as it found it. */
+/** A page that stopped leaves its element as it found it. */
 function clean(element: HTMLElement) {
   if (element.childNodes.length || element.getAttributeNames().join() !== "id") {
     throw new Error("The game leaked into its page: " + element.outerHTML.slice(0, 200))
@@ -76,23 +76,23 @@ function foreground(doc: Document) {
 function validate(element: HTMLElement, recording: string, seconds: number) {
   return Effect.scoped(Effect.gen(function*() {
     const assets = yield* recoverAssets
-    const replay = yield* Replay.verify(PegDropLogic, yield* Replay.decode(recording))
+    const replay = yield* Replay.verify(PegDropGame, yield* Replay.decode(recording))
     const start = replay.state.tick
-    const image = backdrop()
-    const open = (checkpoint: string) => Browser.attach(board(image, checkpoint), element, { actions: [Pad] })
+    const view = board(backdrop())
+    const open = (resume: string) => Browser.attach(view, element, { actions: [Pad], props: { resume } })
 
     // A damaged save is refused by its own session. The page around it keeps running, and says why.
     const { latest, prior } = yield* recoverSave(replay.checkpoint)
-    const rejected = yield* Effect.scoped(Effect.map(open(latest.value), ({ shell }) => [...shell.links.values()][0]!))
+    const rejected = yield* Effect.scoped(Effect.map(open(latest.value), game => game.read(({ match }) => match.link)))
     if (rejected.status !== "rejected") throw new Error("Expected the damaged checkpoint to fail")
     clean(element)
     // The page opens the board and runs its next tick in one go, so that tick is what a restore is held to.
-    const expected = yield* Session.run(Session.local(PegDropLogic, { resume: replay.checkpoint }))
+    const expected = yield* Session.run(Session.local(PegDropGame, { resume: replay.checkpoint }))
     yield* expected.tick()
     for (let i = 0; i < 3; i++) {
       yield* Effect.scoped(Effect.gen(function*() {
-        const { shell } = yield* open(prior.value)
-        if ([...shell.sessions.values()][0]!.checkpoint() !== expected.checkpoint()) {
+        const restored = (yield* open(prior.value)).read(({ match }) => match.checkpoint)
+        if (Option.getOrThrow(restored) !== expected.checkpoint()) {
           throw new Error("Restore changed the checkpoint")
         }
       }))
@@ -101,27 +101,22 @@ function validate(element: HTMLElement, recording: string, seconds: number) {
     const graphics = yield* recoverGraphics
 
     const game = yield* open(prior.value)
-    const { shell } = game
-    const session = [...shell.sessions.values()][0]!
+    const { page } = game
     const profile = yield* Profiler.attach(game, { maxTicks: 1024 })
-    const first = shell.state.tick
+    const first = page.tick
     const samples = sampler(first)
     yield* Effect.forkScoped(Browser.drive(game, element))
-    const trial = () => shell.state.nodes.find(node => node.path === "Host/Trial")!.model as { readonly inputs: number; readonly bursts: number }
-    const score = () => (session.confirmed.nodes[0]!.model as { readonly score: number }).score
+    const drops = () => game.read(({ inputs, bursts }) => Effect.all({ inputs, bursts }))
+    const score = () => Option.getOrThrow(game.read(({ match }) => match.read(board => board.score)))
     const before = score()
 
     const clock = yield* Effect.acquireRelease(Effect.sync(() => foreground(element.ownerDocument)),
       clock => Effect.sync(clock.close))
-    let nextBurst = first, captured = 0, lastTick = first
+    let captured = 0, lastTick = first
     progress.running = true
     while (true) {
-      const { tick } = shell.state
-      progress.inputs = trial().inputs
-      if (tick >= nextBurst) {
-        shell.raise({ path: "Host/Trial", message: new Burst() })
-        nextBurst = tick + 90
-      }
+      const { tick } = page
+      progress.inputs = drops().inputs
       const elapsed = clock.elapsed()
       if (elapsed - captured >= 1000 || elapsed >= seconds * 1000) {
         samples.capture(yield* profile.snapshot, elapsed)
@@ -137,7 +132,7 @@ function validate(element: HTMLElement, recording: string, seconds: number) {
     return {
       assets, replay: { tick: start, hash: replay.hash },
       save: { rejected: rejected.reason?.split(":")[0], revision: prior.revision },
-      graphics, seconds, budgets, total, windows, score: score() - before, ...trial(), resumes: clock.resumes
+      graphics, seconds, budgets, total, windows, score: score() - before, ...drops(), resumes: clock.resumes
     }
   })).pipe(Effect.provide([services, Rapier2D.layer]))
 }

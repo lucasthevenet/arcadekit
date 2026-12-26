@@ -1,9 +1,10 @@
-import type { Model } from "./server.ts"
+/** What the court looks like. Each part is drawn around its own origin, because the renderer puts it where its node is. */
+import type { Side } from "./server.ts"
 
 /** The court, drawn once into an offscreen canvas and blitted under the paddles and the ball on every frame. */
 let background: HTMLCanvasElement | undefined
 
-function backdrop() {
+export function backdrop() {
   if (background) return background
   const canvas = document.createElement("canvas")
   canvas.width = 1840
@@ -95,51 +96,39 @@ function backdrop() {
   return canvas
 }
 
-/**
- * Draw one commit of the court. `ball` is where the ball sits between the last two commits, so it glides at the
- * display rate while the simulation runs at thirty ticks a second.
- */
-export function court(
-  ctx: CanvasRenderingContext2D, m: Model, ball: { readonly x: number; readonly y: number }, yours: "coral" | "blue" | null
-) {
-  ctx.translate(60, 45)
-  function paddle(x: number, y: number, color: string, yours: boolean) {
-    for (const offset of [6, 0]) {
-      ctx.fillStyle = offset ? "#0c392e99" : color
-      ctx.beginPath()
-      ctx.roundRect(x - 10, y - 46 + offset, 20, 92, 9)
-      ctx.fill()
-      if (!offset) {
-        ctx.lineWidth = 3
-        ctx.strokeStyle = "#fff9dc"
-        ctx.stroke()
-      }
-    }
-    if (yours) {
-      const d = x < 400 ? -1 : 1
-      ctx.fillStyle = "#edff7e"
-      ctx.beginPath()
-      ctx.moveTo(x + 16 * d, y)
-      ctx.lineTo(x + 26 * d, y + 8)
-      ctx.lineTo(x + 26 * d, y - 8)
-      ctx.fill()
-    }
+/** A paddle, with a mark behind the one this page plays. */
+export function paddle(ctx: CanvasRenderingContext2D, side: Side, yours: boolean) {
+  for (const offset of [6, 0]) {
+    ctx.fillStyle = offset ? "#0c392e99" : side === "coral" ? "#ff6040" : "#377af3"
+    ctx.beginPath()
+    ctx.roundRect(-10, -46 + offset, 20, 92, 9)
+    ctx.fill()
   }
-  ctx.drawImage(backdrop(), -60, -45, 920, 490)
-  paddle(38, m.coral.y, "#ff6040", yours === "coral")
-  paddle(762, m.blue.y, "#377af3", yours === "blue")
-  ctx.save()
-  ctx.translate(ball.x, ball.y)
+  ctx.lineWidth = 3
+  ctx.strokeStyle = "#fff9dc"
+  ctx.stroke()
+  if (!yours) return
+  const d = side === "coral" ? -1 : 1
+  ctx.fillStyle = "#edff7e"
+  ctx.beginPath()
+  ctx.moveTo(16 * d, 0)
+  ctx.lineTo(26 * d, 8)
+  ctx.lineTo(26 * d, -8)
+  ctx.fill()
+}
+
+/** The ball with the trail it leaves. `spin` is how far it has rolled. */
+export function ball(ctx: CanvasRenderingContext2D, velocity: { readonly x: number; readonly y: number }, spin: number) {
   ctx.beginPath()
   ctx.ellipse(1, 9, 11, 8, 0, 0, Math.PI * 2)
   ctx.fillStyle = "#0b413675"
   ctx.fill()
-  if (m.dx) {
+  if (velocity.x) {
     ctx.lineWidth = 9
     ctx.strokeStyle = "#eaff7355"
     ctx.beginPath()
     ctx.moveTo(0, 0)
-    ctx.lineTo(-m.dx * 1.6, -m.dy * 1.6)
+    ctx.lineTo(-velocity.x * .053, -velocity.y * .053)
     ctx.stroke()
   }
   ctx.beginPath()
@@ -149,12 +138,11 @@ export function court(
   ctx.strokeStyle = "#ffffd7"
   ctx.lineWidth = 2
   ctx.stroke()
-  ctx.rotate(m.x / 19)
+  ctx.rotate(spin)
   ctx.beginPath()
   ctx.moveTo(-11, 0)
   ctx.quadraticCurveTo(0, 0, 0, -11)
   ctx.moveTo(11, 0)
   ctx.quadraticCurveTo(0, 0, 0, 11)
   ctx.stroke()
-  ctx.restore()
 }

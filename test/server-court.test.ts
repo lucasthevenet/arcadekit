@@ -5,98 +5,111 @@ import { Player, Session } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { Court, CourtLogic, Pad, Paddle, room } from "./fixtures/server/server.ts"
+import { CourtGame, Pad, room } from "./fixtures/server/server.ts"
 
-const bay = (members: readonly string[] = ["0", "1"]) =>
-  Story.simulate(CourtLogic, { seed: 7, roster: members.map(member => Player.Id.make(member)) })
+const one = Player.Id.make("0"), two = Player.Id.make("1")
 
-/** Put the ball in play and reach the first tick it moves on. */
-const rally = (story: Story.Story, by = "0") => {
-  story.raise(Player.Id.make(by), Pad.Serve)
-  story.tick(12)
-}
+const bay = (roster: readonly Player.Id[] = [one, two]) => Effect.map(
+  Story.simulate(CourtGame, { seed: 7, roster }),
+  story => ({
+    ...story,
+    court: () => story.read(({ ball, paddles: { coral, blue }, playing, score, serving, velocity }) => Effect.all({
+      ball, playing, score, serving, velocity,
+      coral: Effect.all({ player: coral.player, goal: coral.goal, y: coral.y }),
+      blue: Effect.all({ player: blue.player, goal: blue.goal, y: blue.y })
+    })),
+    /** Put the ball in play, a third of a second after the serve. */
+    rally() {
+      story.raise(one, Pad.Serve)
+      story.tick(22)
+    }
+  }))
 
 describe("the court of Rally Bay", () => {
   it.effect("gives every member its own paddle and moves each with that member's own controls", () => Effect.gen(function*() {
     const story = yield* bay()
     story.tick()
-    expect([...new Set(["0", "1"].map(member => story.model(Paddle, Player.Id.make(member))?.target))]).toEqual([200])
+    expect(story.court()).toMatchObject({ coral: { player: one, goal: 200 }, blue: { player: two, goal: 200 } })
 
-    story.hold(Player.Id.make("0"), Pad.Hold, true)
-    story.hold(Player.Id.make("0"), Pad.Aim, -1)
-    story.hold(Player.Id.make("1"), Pad.Hold, true)
-    story.hold(Player.Id.make("1"), Pad.Aim, 1)
+    story.hold(one, Pad.Hold, true)
+    story.hold(one, Pad.Aim, -1)
+    story.hold(two, Pad.Hold, true)
+    story.hold(two, Pad.Aim, 1)
     story.tick(4)
-    // Each paddle holds where its own player asked for, and the court moved the sides apart.
-    expect(story.model(Paddle, Player.Id.make("0"))?.target).toBe(48)
-    expect(story.model(Paddle, Player.Id.make("1"))?.target).toBe(352)
-    expect(story.model(Court)!.coral.y).toBeLessThan(200)
-    expect(story.model(Court)!.blue.y).toBeGreaterThan(200)
+    // Each paddle goes where its own player asked for, and takes its time.
+    const { coral, blue } = story.court()
+    expect(coral.goal).toBe(48)
+    expect(blue.goal).toBe(352)
+    expect(coral.y).toBeCloseTo(160)
+    expect(blue.y).toBeCloseTo(240)
   }))
 
   it.effect("plays a side the room has given nobody, and more slowly than a member", () => Effect.gen(function*() {
-    const story = yield* bay(["0"])
-    rally(story)
-    const was = story.model(Court)!
+    const story = yield* bay([one])
+    story.rally()
+    const was = story.court()
     story.tick(4)
-    const now = story.model(Court)!
-    // Blue has no paddle, so the court drifts it toward the ball at its own pace.
-    expect(story.model(Paddle, Player.Id.make("1"))).toBeUndefined()
-    expect(Math.abs(now.blue.y - was.blue.y)).toBeLessThanOrEqual(4 * 7)
+    const now = story.court()
+    // Nobody plays blue, so the court drifts it toward the ball at its own pace.
+    expect(now.blue.player).toBeUndefined()
+    expect(Math.abs(now.blue.y - was.blue.y)).toBeLessThanOrEqual(4 * 3.5 + 1e-9)
     expect(now.blue.y).not.toBe(was.blue.y)
   }))
 
   it.effect("holds the rally until the serve lands, then moves the ball", () => Effect.gen(function*() {
     const story = yield* bay()
     story.tick()
-    story.raise(Player.Id.make("0"), Pad.Serve)
+    story.raise(one, Pad.Serve)
     story.tick()
-    const served = story.model(Court)!
+    const served = story.court()
     expect(served.playing).toBe(true)
-    expect(served.serveAt).toBe(served.tick + 10)
-    expect(served.dx).toBe(0)
-    story.tick(10)
-    expect(story.model(Court)!.dx).not.toBe(0)
+    expect(served.serving).toBeCloseTo(20 / 60)
+    expect(served.velocity.x).toBe(0)
+    story.tick(20)
+    expect(story.court().velocity.x).not.toBe(0)
     story.tick()
-    expect(story.model(Court)!.x).not.toBe(400)
+    expect(story.court().ball.x).not.toBe(400)
   }))
 
   it.effect("scores against the side the ball passed and ends the match at five", () => Effect.gen(function*() {
-    const story = yield* bay(["0"])
-    rally(story)
-    for (let i = 0; i < 600 && story.model(Court)!.playing; i++) story.tick()
-    const end = story.model(Court)!
-    // Coral is played by nobody here as well, so whoever wins, the match stops at five.
-    expect(Math.max(end.coral.score, end.blue.score)).toBe(5)
-    expect(end.playing).toBe(false)
-    expect(end.dx).toBe(0)
+    const story = yield* bay([one])
+    story.rally()
+    for (let i = 0; i < 6000 && story.court().playing; i++) story.tick()
+    const { playing, score, velocity } = story.court()
+    // The player of coral never moves, so somebody misses in the end, and the match stops at five.
+    expect(Math.max(score.coral, score.blue)).toBe(5)
+    expect(playing).toBe(false)
+    expect(velocity.x).toBe(0)
   }))
 
   it.effect("takes a nudge from a paddle's own view with no control held", () => Effect.gen(function*() {
     const story = yield* bay()
     story.tick()
-    story.raise(Player.Id.make("1"), Pad.Nudge({ by: 46 }))
+    story.raise(two, Pad.Nudge({ by: 46 }))
     story.tick(3)
-    expect(story.model(Paddle, Player.Id.make("1"))?.target).toBe(246)
-    expect(story.model(Court)!.blue.y).toBeGreaterThan(200)
+    const { coral, blue } = story.court()
+    expect(blue.goal).toBe(246)
+    expect(blue.y).toBeGreaterThan(200)
+    expect(coral.goal).toBe(200)
   }))
 
-  it.effect("drops a member's paddle when the room releases it and plays that side itself", () => Effect.gen(function*() {
+  it.effect("takes a side back when the room releases its member, and plays it itself", () => Effect.gen(function*() {
     const story = yield* bay()
-    rally(story)
-    expect(story.model(Paddle, Player.Id.make("1"))).toBeDefined()
-    story.roster([Player.Id.make("0")])
+    story.rally()
+    expect(story.court().blue.player).toBe(two)
+    story.roster([one])
     story.tick(2)
-    expect(story.model(Paddle, Player.Id.make("1"))).toBeUndefined()
-    expect(story.model(Court)!.playing).toBe(true)
+    const { blue, playing } = story.court()
+    expect(blue.player).toBeUndefined()
+    expect(playing).toBe(true)
   }))
 
   it.effect("stops the rally while the room holds nobody at all", () => Effect.gen(function*() {
     const story = yield* bay()
-    rally(story)
+    story.rally()
     story.roster([])
     story.tick(2)
-    expect(story.model(Court)!.playing).toBe(false)
+    expect(story.court()).toMatchObject({ playing: false, velocity: { x: 0, y: 0 } })
   }))
 })
 
@@ -105,13 +118,13 @@ describe("a page joining the court", () => {
 
   it("takes a serve pressed on the first tick after the link opens", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const host = yield* SessionHost.host(Session.online(CourtLogic, { room, seats: 1 }), {
+      const host = yield* SessionHost.host(Session.online(CourtGame, { room, seats: 1 }), {
         ...wire, authority: "bay"
       })
       const seat = yield* host.admit()
       const [mine, theirs] = yield* Transport.pair()
       yield* seat.serve(theirs)
-      const client = yield* SessionHost.join(CourtLogic, mine, { ...wire, player: seat.player })
+      const client = yield* SessionHost.join(CourtGame, mine, { ...wire, player: seat.player })
       // One press, sampled on the first tick of the page, while the start packet has only just been read.
       yield* client.tick({
         actions: { [Pad.Serve.id]: { held: true, pressed: true } }, groups: [[Pad.Serve.id]], messages: []
@@ -119,7 +132,6 @@ describe("a page joining the court", () => {
       yield* Effect.yieldNow
       yield* Effect.orDie(host.advance())
       yield* client.settle
-      const court = host.session.confirmed.nodes.find(node => node.path === "RallyBay")!.model as { playing: boolean }
-      expect(court.playing).toBe(true)
+      expect(host.session.confirmed.game.read(court => court.playing)).toBe(true)
     }))))
 })

@@ -22,7 +22,7 @@ Both development and production first build the library packages and generate th
 
 ## Write a guide or example
 
-- Edit the tutorial in [start.mdx](src/content/docs/start.mdx). Both the running demo and the displayed source use [first-game.ts](src/first-game.ts). Keep the [onboarding lessons](src/content/docs/onboarding/) in sync with the scene.
+- Edit the tutorial in [start.mdx](src/content/docs/start.mdx). Both the running demo and the displayed source use [first-game.ts](src/first-game.ts). Keep the [onboarding lessons](src/content/docs/onboarding/) in sync with the game.
 - Register onboarding pages in [the sidebar configuration](astro.config.ts). The [route middleware](src/sidebar.ts) limits the sidebar and previous and next links to the current section.
 - Write each guide in [src/content/docs/guides](src/content/docs/guides/). Use Markdown for text and code, or MDX to import an [interactive example](src/components/examples/) where the reader can try the concept. See [Navigation](src/content/docs/guides/navigation.mdx) for an example.
 - For an interactive guide, copy the `sidebar` attributes from [Clips and animation state](src/content/docs/guides/animation.mdx) to mark the guide with a play icon. That guide also imports the example’s TypeScript file with `?raw` so the displayed code stays in sync with the running example.
@@ -33,7 +33,7 @@ Both development and production first build the library packages and generate th
 
 ## Document an API
 
-Write JSDoc on the public declaration. Put the module overview on its namespace export in the package entry point. Use a short summary, a category, the first release with that API, and a runnable example when helpful. See [Scene.simulation](../../packages/arcadekit/src/Scene.ts) and [Tick.fixed](../../packages/arcadekit/src/Tick.ts).
+Write JSDoc on the public declaration. Put the module overview on its namespace export in the package entry point. Use a short summary, a category, the first release with that API, and a runnable example when helpful. See [Node.simulation](../../packages/arcadekit/src/Node.ts) and [Tick.fixed](../../packages/arcadekit/src/Tick.ts).
 
 ````ts
 /**

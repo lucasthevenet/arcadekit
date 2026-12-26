@@ -1,23 +1,12 @@
-import { Effect, Fiber, Layer, Schema } from "effect"
+import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Message, Scene } from "arcadekit"
+import { Input, Node } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
 import type { Particles } from "arcadekit/particles"
 import { bloom } from "./particles.ts"
 
 const width = 860, height = 430
-
-/** The pools are mutable and only for show, so they stay outside the model. The scene changes them with effects. */
-const { sparks, trail } = bloom()
-function advance(tick: number, held?: Vec2.Vec2) {
-  const point = held ?? Vec2.make(430 + 273 * Math.sin(tick * .024), 179 + 108 * Math.sin(tick * .048))
-  sparks.step(point)
-  trail.step(point)
-  if (!held && tick % 70 === 0) sparks.burst(point, 330)
-}
-const warmup = 38
-for (let tick = 0; tick < warmup; tick++) advance(tick)
 
 /** Drag across the sky to lead the ribbon. A tap scatters sparks where it lands. The page's buttons do the rest. */
 const Pad = Input.actions("Bloom", {
@@ -28,50 +17,60 @@ const Pad = Input.actions("Bloom", {
   Pause: Input.button(),
   Clear: Input.button()
 })
-class Counted extends Message.make("Counted", { count: Schema.Int, dropped: Schema.Int }) {}
-
-/** Change the pools once this tick commits, then report the spark counts. */
-const change = (edit: () => void) => Effect.sync(() => {
-  edit()
-  return new Counted({ count: sparks.count, dropped: sparks.dropped })
-})
 const pointed = ({ X, Y }: { readonly X: number; readonly Y: number }) =>
   Vec2.make((X + 1) / 2 * width, (Y + 1) / 2 * height)
 
-const NightBloom = Scene.local({
-  name: "NightBloom",
-  model: Schema.Struct({ paused: Schema.Boolean, tick: Schema.Int, count: Schema.Int, dropped: Schema.Int }),
-  input: Pad,
-  accepts: [Counted]
-})
-const NightBloomLogic = NightBloom.logic({
-  init: () => ({
-    paused: matchMedia("(prefers-reduced-motion: reduce)").matches,
-    tick: warmup, count: sparks.count, dropped: sparks.dropped
-  }),
-  on: {
-    Touch($) {
-      const at = pointed($.input)
-      return $.run(change(() => {
+const warmup = 38
+
+/** The whole page. Nothing of it is sent or played back, so its pools can change in place. */
+class NightBloom extends Node.Service<NightBloom>()("NightBloom", {
+  make: Effect.fnUntraced(function*() {
+    const { sparks, trail } = bloom()
+    const advance = (tick: number, held?: Vec2.Vec2) => {
+      const point = held ?? Vec2.make(430 + 273 * Math.sin(tick * .024), 179 + 108 * Math.sin(tick * .048))
+      sparks.step(point)
+      trail.step(point)
+      if (!held && tick % 70 === 0) sparks.burst(point, 330)
+    }
+    for (let tick = 0; tick < warmup; tick++) advance(tick)
+
+    const tick = yield* Node.state(warmup)
+    const paused = yield* Node.state(matchMedia("(prefers-reduced-motion: reduce)").matches)
+    const counts = yield* Node.state({ count: sparks.count, dropped: sparks.dropped })
+    /** Change the pools, then say how many sparks there are. */
+    const change = (edit: () => void) => Effect.suspend(() => {
+      edit()
+      return counts.set({ count: sparks.count, dropped: sparks.dropped })
+    })
+    yield* Node.connect(Node.pressed(Pad.Touch), Effect.fnUntraced(function*({ player }) {
+      const at = pointed(yield* Node.input(Pad, player))
+      yield* change(() => {
         trail.reset()
         sparks.burst(at, 250)
-      }))
-    },
-    Burst: $ => $.run(change(() => { sparks.burst(Vec2.make(width / 2, height / 2), 500) })),
-    Pause: $ => $.evolve({ paused: was => !was }),
-    Clear: $ => $.evolve({ tick: 1 }).run(change(() => {
+      })
+    }))
+    yield* Node.connect(Node.pressed(Pad.Burst), () => change(() => {
+      sparks.burst(Vec2.make(width / 2, height / 2), 500)
+    }))
+    yield* Node.connect(Node.pressed(Pad.Pause), () => paused.update(was => !was))
+    yield* Node.connect(Node.pressed(Pad.Clear), () => Effect.andThen(tick.set(1), change(() => {
       sparks.reset()
       trail.reset()
-    })),
-    Counted: ($, { count, dropped }) => $.evolve({ count, dropped })
-  },
-  step($) {
-    const { tick, paused } = $.model
-    if (paused) return $
-    const held = $.input.Touch ? pointed($.input) : undefined
-    return $.evolve({ tick: tick + 1 }).run(change(() => advance(tick, held)))
-  }
-})
+    })))
+    yield* Node.process(Effect.gen(function*() {
+      if (yield* paused.get) return
+      const now = yield* tick.get
+      let held: Vec2.Vec2 | undefined
+      for (const player of yield* Node.players) {
+        const pad = yield* Node.input(Pad, player)
+        if (pad.Touch) held = pointed(pad)
+      }
+      yield* change(() => advance(now, held))
+      yield* tick.set(now + 1)
+    }))
+    return { sparks, trail, paused: paused.get, counts: counts.get }
+  })
+}) {}
 
 const row = {} as Particles.Quad
 const stars = Array.from({ length: 230 }, (_, i) => [
@@ -79,7 +78,7 @@ const stars = Array.from({ length: 230 }, (_, i) => [
 ] as const)
 const colors = new Map<number, string>()
 
-function paint(ctx: CanvasRenderingContext2D) {
+function paint(ctx: CanvasRenderingContext2D, { sparks, trail }: ReturnType<typeof bloom>) {
   const sky = ctx.createRadialGradient(465, 185, 5, 430, 200, 480)
   sky.addColorStop(0, "#2d1c57")
   sky.addColorStop(1, "#060d23")
@@ -114,10 +113,11 @@ function paint(ctx: CanvasRenderingContext2D) {
   ctx.restore()
 }
 
-const Sky = Canvas.scene(NightBloomLogic).make({ size: [width, height], view: h => h.paint("sky", paint) })
+const Sky = Canvas.node(NightBloom, { size: [width, height] }, (h, bloom) => h.paint("sky", ctx => paint(ctx, bloom)))
 
-const NightBloomView = Browser.scene(NightBloomLogic).make({
-  view: (h, { paused, count, dropped }) => h.div(
+const NightBloomView = Browser.node(NightBloom, Effect.fnUntraced(function*(h, bloom) {
+  const { count, dropped } = yield* bloom.counts, paused = yield* bloom.paused
+  return h.div(
     h.header(h.h1("Night Bloom"), h.output(`${count} sparks · ${dropped} dropped`)),
     h.viewport(Sky, { label: "Field of glowing sparks" }),
     h.nav(
@@ -126,7 +126,7 @@ const NightBloomView = Browser.scene(NightBloomLogic).make({
       h.button.attr("id", "clear").on("click", Pad.Clear).children("Clear")
     )
   )
-})
+}))
 
 const bindings = Layer.provide(Input.layerBindings({ key: "particles" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(

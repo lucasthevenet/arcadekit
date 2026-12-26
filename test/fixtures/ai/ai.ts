@@ -1,5 +1,5 @@
-import { Schema } from "effect"
-import { Input, Message, Scene, Session, Tick } from "arcadekit"
+import { Effect, Schema } from "effect"
+import { Input, Message, Node, Tick } from "arcadekit"
 import { Behavior, Statechart } from "arcadekit/ai"
 import { Vec2 } from "arcadekit/math"
 import { Steering } from "arcadekit/navigation"
@@ -61,11 +61,6 @@ export const Bee = Behavior.tree({
   )
 ))
 
-class Selected extends Message.make("Selected", { flower }) {}
-class Paused extends Message.make("Paused") {}
-class Advanced extends Message.make("Advanced") {}
-class Restarted extends Message.make("Restarted") {}
-
 /**
  * The keeper's controls. The meadow is a canvas inside the page, so the pointer reads that surface: a click on a
  * flower is a click on the painting, and one on the buttons around it is not.
@@ -84,15 +79,6 @@ export const Controls = Input.actions("Meadow", {
   Third: Input.button([Input.key("Digit3")])
 })
 
-const model = Schema.Struct({
-  sky: Sky.schema, bee: Bee.schema, flower, time: Schema.Int, paused: Schema.Boolean, advance: Schema.Boolean
-})
-export type Model = typeof model.Type
-const initial = (): Model => ({
-  sky: Sky.initial(), bee: Bee.initial({ position: home, nectar: null, honey: 0, left: false }),
-  flower: 0, time: 0, paused: false, advance: false
-})
-
 /** The flower under a point of the meadow surface, from -1 to 1 on each axis, or `undefined` between them. */
 const picked = (x: number, y: number) => {
   const point = Vec2.make((x + 1) / 2 * width, (y + 1) / 2 * height)
@@ -100,45 +86,59 @@ const picked = (x: number, y: number) => {
   return at === -1 ? undefined : ([0, 1, 2] as const satisfies readonly Flower[])[at]
 }
 
-export const Meadow = Scene.simulation({
-  name: "PollenPatrol", model, input: Controls,
-  emits: [Selected, Shower, Sunshine, Paused, Advanced, Restarted]
-})
+/** A bee with a mind of its own. The meadow tells it the weather and which flower to visit. */
+export class Honeybee extends Node.Service<Honeybee>()("Honeybee", {
+  make: Effect.fnUntraced(function*() {
+    const fresh = Bee.initial({ position: home, nectar: null, honey: 0, left: false })
+    const mind = yield* Node.state(fresh)
+    return {
+      mind: mind.get,
+      live: (input: { readonly wet: boolean; readonly flower: Flower }) => mind.update(now => Bee.step(now, input).state),
+      /** Stop gathering, without dropping a load. */
+      leave: mind.update(now => now.active === "Gather" ? Bee.initial(now.board) : now),
+      restart: mind.set(fresh)
+    }
+  })
+}) {}
 
-/** Choosing a flower cancels gathering without dropping a load. */
-const chosen = (m: Model, flower: Flower) =>
-  m.bee.active === "Gather" && flower !== m.flower ? Bee.initial(m.bee.board) : m.bee
+export class Meadow extends Node.Service<Meadow>()("Meadow", {
+  make: Effect.fnUntraced(function*() {
+    const bee = yield* Honeybee.add("Bee")
+    const sky = yield* Node.state(Sky.initial())
+    const flower = yield* Node.state<Flower>(0)
+    const time = yield* Node.state(0)
+    const paused = yield* Node.state(false)
 
-export const MeadowLogic = Meadow.logic({
-  init: initial,
-  on: {
-    Select: ($, { flower }) => $.evolve({ bee: chosen($.model, flower), flower }).emit(new Selected({ flower })),
-    Tap($) {
-      const flower = picked($.input.X, $.input.Y)
-      return flower === undefined ? $
-        : $.evolve({ bee: chosen($.model, flower), flower }).emit(new Selected({ flower }))
-    },
-    Pause: $ => $.evolve({ paused: b => !b }).emit(new Paused()),
-    Weather($) {
-      const change = Sky.matches($.model.sky, "Wet") ? new Sunshine() : new Shower()
-      return $.evolve({ sky: sky => Sky.send(sky, change).state }).emit(change)
-    },
-    Advance: $ => $.model.paused ? $.evolve({ advance: true }).emit(new Advanced()) : $,
-    Reset: $ => $.set(initial()).emit(new Restarted()),
-    First: $ => $.evolve({ bee: chosen($.model, 0), flower: 0 }).emit(new Selected({ flower: 0 })),
-    Second: $ => $.evolve({ bee: chosen($.model, 1), flower: 1 }).emit(new Selected({ flower: 1 })),
-    Third: $ => $.evolve({ bee: chosen($.model, 2), flower: 2 }).emit(new Selected({ flower: 2 }))
-  },
-  step({ model: m }) {
-    if (m.paused && !m.advance) return m
-    const sky = Sky.step(m.sky).state
-    const bee = Bee.step(m.bee, { wet: Sky.matches(sky, "Wet"), flower: m.flower }).state
-    const delivered = bee.board.honey > m.bee.board.honey
-    const flower = delivered && m.bee.board.nectar === m.flower ? nextFlower[m.flower] : m.flower
-    return { ...m, sky, bee, flower, time: m.time + 1, advance: false }
-  }
-})
+    const select = Effect.fnUntraced(function*(next: Flower) {
+      if (next !== (yield* flower.get)) yield* bee.leave
+      yield* flower.set(next)
+    })
+    const pass = Effect.gen(function*() {
+      yield* sky.update(now => Sky.step(now).state)
+      const target = yield* flower.get, { board: before } = yield* bee.mind
+      yield* bee.live({ wet: Sky.matches(yield* sky.get, "Wet"), flower: target })
+      const { board } = yield* bee.mind
+      if (board.honey > before.honey && before.nectar === target) yield* flower.set(nextFlower[target])
+      yield* time.update(n => n + 1)
+    })
 
-/** This machine's root: one meadow session under the local scene the screen mounts. */
-export const Patrol = Scene.local({ name: "Patrol" })
-export const PatrolLogic = Patrol.logic({ children: () => ({ meadow: Session.local(MeadowLogic) }) })
+    yield* Node.connect(Node.pressed(Controls.Select), ({ data }) => select(data.flower))
+    yield* Node.connect(Node.pressed(Controls.Tap), Effect.fnUntraced(function*({ player }) {
+      const { X, Y } = yield* Node.input(Controls, player), flower = picked(X, Y)
+      if (flower !== undefined) yield* select(flower)
+    }))
+    yield* Node.connect(Node.pressed(Controls.First), () => select(0))
+    yield* Node.connect(Node.pressed(Controls.Second), () => select(1))
+    yield* Node.connect(Node.pressed(Controls.Third), () => select(2))
+    yield* Node.connect(Node.pressed(Controls.Weather), () =>
+      sky.update(now => Sky.send(now, Sky.matches(now, "Wet") ? new Sunshine() : new Shower()).state))
+    yield* Node.connect(Node.pressed(Controls.Pause), () => paused.update(on => !on))
+    yield* Node.connect(Node.pressed(Controls.Advance), () => Effect.when(pass, paused.get))
+    yield* Node.connect(Node.pressed(Controls.Reset), () =>
+      Effect.all([bee.restart, sky.set(Sky.initial()), flower.set(0), time.set(0), paused.set(false)]))
+    yield* Node.process(Effect.when(pass, Effect.map(paused.get, on => !on)))
+    return { bee: bee.mind, sky: sky.get, flower: flower.get, time: time.get, paused: paused.get }
+  })
+}) {}
+
+export const MeadowGame = Node.simulation(Meadow, { input: [Controls] })

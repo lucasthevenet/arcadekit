@@ -195,7 +195,7 @@ function owner<M>(scope: Scope.Closeable, receive: (message: M) => void, options
   return { run, subscriptions, cancel: key => Effect.sync(() => cancel(key)), pending: Effect.sync(() => pending), stop }
 }
 
-/** One owner per menu or scene instance. Only live generations can deliver messages. */
+/** One owner per menu or node. Only live generations can deliver messages. */
 export function open<M>(receive: (message: M) => void, options: Options = {}) {
   return Effect.acquireRelease(Effect.map(Scope.make(), scope => owner(scope, receive, options)), runtime => runtime.stop)
 }

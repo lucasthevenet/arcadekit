@@ -37,6 +37,30 @@ A sequence runs each part in order. Parallel branches begin together and finish 
 
 Positions and durations use integer ticks. `sample` interpolates playback between ticks, and `at` previews a fractional time directly.
 
-`advance` returns the new state, all crossed cues in order and a one-time `completed` flag. A cue at zero fires on the first positive advance. `pause` and `resume` preserve position. `cancel` stops without cues. `skip` reaches the final pose and delivers remaining cues marked `onSkip`. `seek` moves silently and can reopen a finished or cancelled timeline. Seeking backward allows cues to play again. Store the cursor with `Entrance.schema` and use `Entrance.cue` for typed events.
+`advance` returns the new state, all crossed cues in order and a one-time `completed` flag. A cue at zero fires on the first positive advance. `pause` and `resume` preserve position. `cancel` stops without cues. `skip` reaches the final pose and delivers remaining cues marked `onSkip`. `seek` moves silently and can reopen a finished or cancelled timeline. Seeking backward allows cues to play again. Use `Entrance.cue` as a field of a message, and `Entrance.schema` where the state needs a schema.
+
+A node keeps the state and advances it by one tick at a time.
+
+```ts
+import { Effect } from "effect"
+import { Node } from "arcadekit"
+
+class Banner extends Node.Service<Banner>()("Banner", {
+  make: Effect.fnUntraced(function*() {
+    const cursor = yield* Node.state(Entrance.initial())
+    const ready = yield* Node.signal()
+    const show = Effect.fnUntraced(function*({ state, cues }: ReturnType<typeof Entrance.skip>) {
+      yield* cursor.set(state)
+      if (cues.includes("Ready")) yield* ready.emit()
+    })
+    yield* Node.process(Effect.flatMap(cursor.get, state => show(Entrance.advance(state))))
+    return {
+      ready,
+      look: Effect.map(cursor.get, state => Entrance.sample(state)),
+      skip: Effect.flatMap(cursor.get, state => show(Entrance.skip(state)))
+    }
+  })
+}) {}
+```
 
 Run `pnpm run test:timeline` to check playback controls. `pnpm run bench:timeline` measures full crossings with fractional samples.

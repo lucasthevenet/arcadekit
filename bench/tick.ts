@@ -1,85 +1,82 @@
 /**
  * What a tick costs beside the game's own rules.
  *
- * A duel between two CPU fighters, in one scene whose model is about 4 kB as JSON. `tick` is one tick of a local
- * session, `rules` the same ticks as plain function calls, and `overhead` the difference: checking, freezing and
- * committing the model, and everything around that. `rollback` is one correction that runs 12 ticks again, which is
- * what a late frame of the other player costs. Both ways through the session must end on the model of the rules alone.
+ * A duel between two CPU fighters, in one node whose state is about 4 kB as JSON. `tick` is one tick of a local
+ * session, `rules` the same ticks as plain function calls, and `overhead` the difference: freezing and committing the
+ * state, and everything around that. `rollback` is one correction that runs 12 ticks again, which is
+ * what a late frame of the other player costs. Both ways through the session must end on the state of the rules alone.
  *
  * Run with `node bench/tick.ts`.
  */
 import assert from "node:assert/strict"
-import { Effect, Schema } from "effect"
-import { Input, Scene, Session } from "arcadekit"
+import { Effect } from "effect"
+import { Input, Node, Player, Session } from "arcadekit"
 
-const Wound = Schema.Struct({
-  id: Schema.Int,
-  zone: Schema.Literals(["legs", "body", "head"]),
-  size: Schema.Literals([1, 2, 3]),
-  at: Schema.Int,
-  mended: Schema.Int
-})
+interface Wound {
+  readonly id: number
+  readonly zone: "legs" | "body" | "head"
+  readonly size: 1 | 2 | 3
+  readonly at: number
+  readonly mended: number
+}
 
-const Fighter = Schema.Struct({
-  look: Schema.Literals([0, 1]),
-  x: Schema.Finite,
-  y: Schema.Finite,
-  vx: Schema.Finite,
-  vy: Schema.Finite,
-  facing: Schema.Literals([1, -1]),
-  action: Schema.Literals(["idle", "walk", "jab", "heavy", "hurt", "down"]),
-  frame: Schema.Int,
-  turn: Schema.Int,
-  stun: Schema.Int,
-  health: Schema.Int,
-  fracture: Schema.Int,
-  gold: Schema.Int,
-  contact: Schema.Literals(["none", "hit", "blocked"]),
-  combo: Schema.Int,
-  comboDamage: Schema.Int,
-  buffer: Schema.Struct({ bit: Schema.Int, ticks: Schema.Int, way: Schema.Int }),
-  tap: Schema.Struct({ bit: Schema.Int, ticks: Schema.Int }),
-  calm: Schema.Int,
-  wounds: Schema.Array(Wound),
-  wins: Schema.Int
-})
-type Fighter = typeof Fighter.Type
+interface Fighter {
+  readonly look: 0 | 1
+  readonly x: number
+  readonly y: number
+  readonly vx: number
+  readonly vy: number
+  readonly facing: 1 | -1
+  readonly action: "idle" | "walk" | "jab" | "heavy" | "hurt" | "down"
+  readonly frame: number
+  readonly turn: number
+  readonly stun: number
+  readonly health: number
+  readonly fracture: number
+  readonly gold: number
+  readonly contact: "none" | "hit" | "blocked"
+  readonly combo: number
+  readonly comboDamage: number
+  readonly buffer: { readonly bit: number; readonly ticks: number; readonly way: number }
+  readonly tap: { readonly bit: number; readonly ticks: number }
+  readonly calm: number
+  readonly wounds: readonly Wound[]
+  readonly wins: number
+}
 
-const Impact = Schema.Struct({
-  id: Schema.Int,
-  tick: Schema.Int,
-  kind: Schema.Literals(["hit", "heavy", "break"]),
-  x: Schema.Finite,
-  y: Schema.Finite,
-  toward: Schema.Literals([1, -1]),
-  strength: Schema.Int,
-  by: Schema.Literals([0, 1]),
-  note: Schema.optionalKey(Schema.Literals(["counter", "punish"]))
-})
+interface Impact {
+  readonly id: number
+  readonly tick: number
+  readonly kind: "hit" | "heavy" | "break"
+  readonly x: number
+  readonly y: number
+  readonly toward: 1 | -1
+  readonly strength: number
+  readonly by: 0 | 1
+  readonly note?: "counter" | "punish"
+}
 
-const Mind = Schema.Struct({
-  plan: Schema.Literals(["wait", "close", "back", "jab", "heavy"]),
-  ticks: Schema.Int,
-  hold: Schema.Int,
-  seen: Schema.Int,
-  route: Schema.NullOr(Schema.Literals(["jabs", "low", "launch"])),
-  step: Schema.Int,
-  turtle: Schema.Int
-})
-type Mind = typeof Mind.Type
+interface Mind {
+  readonly plan: "wait" | "close" | "back" | "jab" | "heavy"
+  readonly ticks: number
+  readonly hold: number
+  readonly seen: number
+  readonly route: "jabs" | "low" | "launch" | null
+  readonly step: number
+  readonly turtle: number
+}
 
-const DuelState = Schema.Struct({
-  tick: Schema.Int,
-  round: Schema.Int,
-  clock: Schema.Int,
-  fighters: Schema.Tuple([Fighter, Fighter]),
-  impacts: Schema.Array(Impact),
-  serial: Schema.Int,
-  minds: Schema.Tuple([Mind, Mind]),
-  /** The random stream of the CPU players. It is in the model, so that the rules alone play the same duel. */
-  luck: Schema.Int
-})
-type DuelState = typeof DuelState.Type
+interface DuelState {
+  readonly tick: number
+  readonly round: number
+  readonly clock: number
+  readonly fighters: readonly [Fighter, Fighter]
+  readonly impacts: readonly Impact[]
+  readonly serial: number
+  readonly minds: readonly [Mind, Mind]
+  /** The random stream of the CPU players. It is in the state, so that the rules alone play the same duel. */
+  readonly luck: number
+}
 
 const maxHealth = 1000, maxWounds = 16, maxImpacts = 12, arena = 4.6
 const seats = [0, 1] as const
@@ -150,26 +147,28 @@ function advance(state: DuelState, moves: readonly [number, number]): DuelState 
 
 const Hands = Input.actions("Duel", { Move: Input.axis([Input.keys("ArrowLeft", "ArrowRight")]) })
 
-const Duel = Scene.simulation({
-  name: "Duel",
-  model: DuelState,
-  input: Hands,
-  invariants: {
-    InArena: ({ model }) => model.fighters.every(f => Math.abs(f.x) <= arena),
-    Health: ({ model }) => model.fighters.every(f => f.health >= 0 && f.health <= maxHealth)
-  }
-})
-const DuelLogic = Duel.logic({
-  init: begin,
-  step: $ => $.set(advance($.model, [$.seats[0]?.input.Move ?? 0, $.seats[1]?.input.Move ?? 0]))
-})
+const [left, right] = [Player.Id.make("0"), Player.Id.make("1")]
+
+class Duel extends Node.Service<Duel>()("Duel", {
+  make: Effect.fnUntraced(function*() {
+    const duel = yield* Node.state(begin())
+    yield* Node.process(Effect.gen(function*() {
+      const mine = yield* Node.input(Hands, left), theirs = yield* Node.input(Hands, right)
+      yield* duel.update(now => advance(now, [mine.Move, theirs.Move]))
+    }))
+    return { now: duel.get }
+  })
+}) {}
+const DuelGame = Node.simulation(Duel, { input: [Hands] })
+
+const sound = ({ fighters }: DuelState) =>
+  assert.ok(fighters.every(f => Math.abs(f.x) <= arena && f.health >= 0 && f.health <= maxHealth))
 
 const ticks = 1500, depth = 12, warmup = 4, rounds = 11
 const round = (n: number) => Math.round(n * 100) / 100
-const open = () => Effect.runSync(Session.run(Session.local(DuelLogic, { seats: 2 })))
-const modelOf = ({ nodes: [node] }: { readonly nodes: readonly { readonly model: unknown }[] }) => node!.model
+const open = () => Effect.runSync(Session.run(Session.local(DuelGame, { seats: 2 })))
 
-/** Microseconds per run of `once`, by round. The first rounds warm up the code and fill the lists of the model. */
+/** Microseconds per run of `once`, by round. The first rounds warm up the code and fill the lists of the state. */
 function measure(once: () => void) {
   const all = Array.from({ length: warmup + rounds }, () => {
     const start = performance.now()
@@ -189,11 +188,12 @@ const rules = measure(() => { state = advance(state, [0, 0]) })
 
 const local = open()
 const tick = measure(() => void Effect.runSync(local.tick()))
-assert.deepEqual(modelOf(local.confirmed), state, "the session plays the duel of the rules alone")
+sound(state)
+assert.deepEqual(local.confirmed.game.read(duel => duel.now), state, "the session plays the duel of the rules alone")
 
 /** The second player walks the other way on every tick and is heard `depth - 1` ticks late, so no guess of it holds. */
 function corrected() {
-  const { line } = open()
+  const session = open(), { line } = session
   const walking = (at: number): Input.Frame =>
     ({ actions: { [Hands.Move.id]: at % 2 ? 1 : -1 }, groups: [], messages: [] })
   let alone = begin()
@@ -212,13 +212,14 @@ function corrected() {
     assert.deepEqual(line.progress().corrected, { tick: late, depth })
     alone = advance(alone, [0, late % 2 ? 1 : -1])
   }
-  assert.deepEqual(modelOf(line.confirmed), alone, "a corrected session plays the duel of the rules alone")
+  sound(alone)
+  assert.deepEqual(session.confirmed.game.read(duel => duel.now), alone, "a corrected session plays the duel of the rules alone")
   return summary(samples.slice(warmup * ticks / depth))
 }
 const rollback = corrected()
 
 console.log(JSON.stringify({
-  modelBytes: JSON.stringify(state).length,
+  stateBytes: JSON.stringify(state).length,
   ticks: rounds * ticks,
   rulesUs: rules,
   tickUs: tick,

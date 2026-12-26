@@ -1,30 +1,28 @@
+import { Effect } from "effect"
 import * as V from "vgpu"
 import type { Compute, Draw, DrawOptions, ShaderSource, StorageBuffer, Target } from "vgpu"
 import { Vgpu } from "@arcadekit/vgpu"
-import { Art, SprintLogic } from "./fixtures/assets/assets.ts"
+import { Art, Sprint } from "./fixtures/assets/assets.ts"
 
 declare const shader: ShaderSource
 declare const options: DrawOptions
-Vgpu.scene(SprintLogic).withAssets({ car: Art.car }).make({
-  size: [320, 180],
-  view(h, model) {
-    // @ts-expect-error vgpu requires a prepared shader module
-    h.effect("shader", "raw wgsl")
-    // @ts-expect-error draw into the host's target
-    h.draw("mesh", options, {}, { target: null })
-    // @ts-expect-error a ref must be acquired before drawing
-    h.sprite("car", Art.car, { x: 8, y: 8 })
-    // @ts-expect-error only the declared images are available
-    void h.assets.missing
-    return [
-      h.effect("sky", shader, { tick: h.tick }),
-      h.draw("terrain", options, { scroll: model.x }, { instances: 3 }),
-      h.batch("cars", h.assets.car, 50, (out, i) => { out.x = h.lerp(m => m.x) + i })
-    ]
-  }
-})
+Vgpu.node(Sprint, { size: [320, 180], assets: { car: Art.car } }, Effect.fnUntraced(function*(h, sprint) {
+  // @ts-expect-error vgpu requires a prepared shader module
+  h.effect("shader", "raw wgsl")
+  // @ts-expect-error draw into the host's target
+  h.draw("mesh", options, {}, { target: null })
+  // @ts-expect-error a ref must be acquired before drawing
+  h.sprite("car", Art.car, { x: 8, y: 8 })
+  // @ts-expect-error only the declared images are available
+  void h.assets.missing
+  return [
+    h.effect("sky", shader, { tick: h.tick }),
+    h.draw("terrain", options, { scroll: yield* sprint.x }, { instances: 3 }),
+    h.batch("cars", h.assets.car, 50, (out, i) => { out.x = h.lerp(it => it.x) + i })
+  ]
+}))
 // @ts-expect-error manifests contain asset references
-Vgpu.scene(SprintLogic).withAssets({ Race: Art })
+Vgpu.node(Sprint, { size: [320, 180], assets: { Race: Art } }, () => [])
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
 const same = <A, B>(..._: Equal<A, B> extends true ? [] : [never]) => {}
@@ -64,24 +62,22 @@ const passes = ({ frame, use, gpu, surface }: Vgpu.FrameContext, wind: number) =
 const drawing = (use: Vgpu.Use): Draw => use(mesh)
 void drawing
 
-Vgpu.scene(SprintLogic).make({
-  size: [320, 180],
-  view(h, model) {
-    // @ts-expect-error `use` takes a resource, not its value
-    h.frame("value", ({ use }) => use(options))
-    // @ts-expect-error bindings are named
-    h.effect("show", shader, use => use(history).fade)
-    return [
-      h.frame("trail", context => passes(context, model.x)),
-      h.effect("show", shader, { image }),
-      h.effect("newest", shader, use => {
-        const { newest, fade } = use(history)
-        same<typeof newest, Target>()
-        same<typeof fade, number>()
-        return { image: newest, fade, points }
-      }, "premultiplied"),
-      h.draw("mesh", options, use => ({ points: use(points) }), { instances: 3 }),
-      h.draw("again", options, { points })
-    ]
-  }
-})
+Vgpu.node(Sprint, { size: [320, 180] }, Effect.fnUntraced(function*(h, sprint) {
+  // @ts-expect-error `use` takes a resource, not its value
+  h.frame("value", ({ use }) => use(options))
+  // @ts-expect-error bindings are named
+  h.effect("show", shader, use => use(history).fade)
+  const x = yield* sprint.x
+  return [
+    h.frame("trail", context => passes(context, x)),
+    h.effect("show", shader, { image }),
+    h.effect("newest", shader, use => {
+      const { newest, fade } = use(history)
+      same<typeof newest, Target>()
+      same<typeof fade, number>()
+      return { image: newest, fade, points }
+    }, "premultiplied"),
+    h.draw("mesh", options, use => ({ points: use(points) }), { instances: 3 }),
+    h.draw("again", options, { points })
+  ]
+}))

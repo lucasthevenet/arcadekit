@@ -2,14 +2,17 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import * as T from "three"
+import { Node } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Three } from "@arcadekit/three"
 import { puppet } from "../fixtures/puppet.ts"
-import { Pad, RinkLogic } from "../fixtures/rink/rink.ts"
 import { present, presentUntil, services, stage } from "../surfaces.ts"
 import { guard } from "./guard.ts"
 
 guard()
+
+class Stage extends Node.Service<Stage>()("Stage", { make: () => Effect.succeed({}) }) {}
+const Show = Node.simulation(Stage)
 
 type Copies = Readonly<Record<string, Three.ModelProps>>
 
@@ -21,14 +24,11 @@ const withPuppets = <E>(
   let copies: Copies = {}
   let scene: T.Scene | undefined
   const View = Three.configure({ preserveDrawingBuffer: true, beforeRender: next => { scene = next } })
-    .scene(RinkLogic).withAssets({ puppet }).make({
-      size: [320, 180],
-      view: h => h.group("stage",
-        h.camera("eye", { projection: "orthographic", height: 18 }),
-        ...Object.entries(copies).map(([key, props]) => h.model(key, h.assets.puppet, props)))
-    })
+    .node(Stage, { size: [320, 180], assets: { puppet } }, h => h.group("stage",
+      h.camera("eye", { projection: "orthographic", height: 18 }),
+      ...Object.entries(copies).map(([key, props]) => h.model(key, h.assets.puppet, props))))
   const element = yield* stage
-  const handle = yield* Browser.attach(Browser.game(View), element, { actions: [Pad] })
+  const handle = yield* Browser.attach(Browser.game(Show, View), element)
   yield* presentUntil(handle, () => scene !== undefined)
   const canvas = element.querySelector("canvas")!
   const gl = canvas.getContext("webgl2")!

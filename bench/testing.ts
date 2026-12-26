@@ -1,13 +1,12 @@
 import assert from "node:assert/strict"
 import { Effect } from "effect"
-import type { Player } from "arcadekit"
 import { Leaks, Property } from "arcadekit/testing"
-import { Car, TrackLogic } from "../test/fixtures/multiplayer/multiplayer.ts"
+import { TrackGame } from "../test/fixtures/multiplayer/multiplayer.ts"
 import { finish, gates, openFlight } from "../test/fixtures/testing/testing.ts"
 
-const properties = (runs: number) => Property.check(TrackLogic, {
+const properties = (runs: number) => Property.check(TrackGame, {
   seed: 121, minTicks: 60, maxTicks: 60, runs, checkpointEvery: 15,
-  invariant: now => now.state.roster.every(player => now.model(Car, player as Player.Id)!.ready >= 0)
+  invariant: now => now.read(track => track.cars).length === now.state.roster.length
 })
 const simulate = Leaks.check(t => Effect.gen(function*() {
   const flight = yield* openFlight("storm")
@@ -34,4 +33,4 @@ for (let i = 0; i < 100; i++) {
 }
 times.sort((a, b) => a - b)
 console.log(`100 flights, ${finish * times.length} samples, ${delivered} delivered packets and ${lost} lost`)
-console.log(`Device, scene, simulated transport and cleanup per flight (ms)   median ${times[50]!.toFixed(3)}   p95 ${times[95]!.toFixed(3)}`)
+console.log(`Device, game, simulated transport and cleanup per flight (ms)   median ${times[50]!.toFixed(3)}   p95 ${times[95]!.toFixed(3)}`)

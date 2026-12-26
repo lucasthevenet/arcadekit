@@ -93,19 +93,19 @@ export function open<N>(
       watch?.destroy()
     }))
     const device: Renderer.Device<N> = {
-      present(batches, focus, now) {
+      present(nodes, foreground, time) {
         if (lost) return
         if (made !== current) fit()
         if (ctx.setRatio) {
           const next = Renderer.pixelRatio(options, display)
           if (next !== ratio) { ctx.setRatio(next, current); ratio = next }
         }
-        const draw = () => ctx.present(batches, focus, now)
+        const draw = () => ctx.present(nodes, foreground, time)
         if (watch) watch.time(draw)
         else draw()
       },
       gpuCost: () => watch?.cost(),
-      // A panel that fills its element has the display's own pixels, which takes a context whose ratio can change.
+      // A view that fills its element has the display's own pixels, which takes a context whose ratio can change.
       ...(ctx.setRatio && {
         resize(size: Renderer.Size, ratio: number) {
           current = size

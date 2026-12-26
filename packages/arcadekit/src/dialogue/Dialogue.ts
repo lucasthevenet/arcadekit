@@ -13,7 +13,7 @@ export interface Choice<K extends string, C> {
   readonly text: string
   readonly to: K
   readonly once?: boolean
-  /** Checked again against current scene data when the reply arrives. */
+  /** Checked again when the reply arrives, against the context of that moment. */
   readonly when?: (context: C) => boolean
 }
 

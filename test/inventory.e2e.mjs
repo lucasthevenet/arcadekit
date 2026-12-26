@@ -1,18 +1,26 @@
 import { strict as assert } from "node:assert"
-import { Effect } from "effect"
-import { Player } from "arcadekit"
+import { Effect, Option } from "effect"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
-import { Bench, BenchView, Hands, Moonbrew, Shop } from "./fixtures/inventory/inventory.ts"
+import { Bench, Hands, Moonbrew, orders, Satchel, sequence, Shop, WorkshopView } from "./fixtures/inventory/inventory.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 /** A whole shift at the bench in Node, as the frames the shop recorded. */
 const record = Effect.gen(function*() {
-  const story = yield* Story.run(BenchView, { roster: [Player.Id.make("first")] })
+  const story = yield* Story.run(WorkshopView)
+  const stock = story.look(Moonbrew, shop => shop.stock)
   /** Each argument is one control of the page, clicked while the last click is still on its way. */
-  const act = (...inputs) => Effect.andThen(Effect.forEach(inputs, input => story.press(0, input)), story.tick(3))
-  const bag = Effect.map(story.model(Moonbrew), game => game.bag)
-  const note = Effect.map(story.model(Bench), seen => seen.note)
+  const act = Effect.fnUntraced(function*(...inputs) {
+    yield* Effect.forEach(inputs, input => story.press(0, input))
+    yield* story.tick(3)
+    // Each order is paid at most once.
+    const now = yield* stock
+    for (const id of sequence) {
+      assert.ok(Satchel.count(now.bag, id) + Satchel.count(now.delivered, id) <= orders[id].batches)
+    }
+  })
+  const bag = Effect.map(stock, now => now.bag)
+  const note = Effect.map(story.look(Bench, bench => bench.hands), hands => hands.note)
 
   yield* act(Hands.Touch({ slot: 0 }))
   yield* act(Hands.Split)
@@ -35,16 +43,16 @@ const record = Effect.gen(function*() {
   for (const item of ["Starcap", "Sunberry", "Starcap", "Sunberry"]) yield* act(Shop.Gather({ item }))
   yield* act(Shop.Brew({ recipe: "Dusk" }), Shop.Deliver({ recipe: "Dusk" }))
 
-  const end = yield* story.model(Moonbrew)
+  const end = yield* stock
   assert.equal(end.delivered.slots.filter(Boolean).length, 3, "every order was delivered")
-  const taken = yield* story.recording(Moonbrew)
-  assert.ok(taken, "the shift recorded nothing")
-  return Replay.encode(taken)
+  const taken = yield* story.look(Bench, bench => bench.match.recording)
+  assert.ok(Option.isSome(taken), "the shift recorded nothing")
+  return Replay.encode(taken.value)
 })
 
 browserTest("inventory", async open => {
   const page = await open(1180)
-  await checkSessionReplay(page, "inventory", "MoonbrewLogic", record, 7)
+  await checkSessionReplay(page, "inventory", "MoonbrewGame", record, 7)
 
   const press = (id, touch = false) => touch ? page.locator("#" + id).tap() : page.locator("#" + id).click()
   const until = (id, attribute, pattern) =>

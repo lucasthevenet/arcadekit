@@ -26,7 +26,7 @@ const ground = 64
         <feComposite in2="outline" operator="in" />
         <feMerge><feMergeNode /><feMergeNode in="SourceGraphic" /></feMerge>
       </filter>
-      <polyline id="trajectory" points={frames.map(model => model.x + "," + (ground - model.height)).join(" ")} />
+      <polyline id="trajectory" points={frames.map(({ runner }) => runner.x + "," + (ground - runner.height)).join(" ")} />
     </defs>
     <rect y="73" width="320" height="11" fill="url(#grass)" shape-rendering="crispEdges" />
     <g fill="none" stroke-linecap="round" stroke-dasharray=".1 5">
@@ -41,9 +41,9 @@ const ground = 64
         <path class="burst" fill="#fff6a0" d="M-1 -10h2v4h-2zM-1 6h2v4h-2zM6 -1h4v2H6zM-10 -1h4v2h-4zM-7 -7h2v2h-2zM5 5h2v2H5zM5 -7h2v2H5zM-7 5h2v2h-2z" />
       </g>
     ))}
-    <ellipse data-shadow cx={frames[0].x} cy="73" rx="9" ry="1.2" fill="#161037" opacity=".65" />
+    <ellipse data-shadow cx={frames[0].runner.x} cy="73" rx="9" ry="1.2" fill="#161037" opacity=".65" />
     <image data-runner href="/mark.svg" x="-10" y="-8" width="20" height="18" filter="url(#runner-border)"
-      transform={`translate(${frames[0].x} ${ground})`} />
+      transform={`translate(${frames[0].runner.x} ${ground})`} />
   </svg>
   <div class="panel">
     <div class="row">
@@ -96,14 +96,14 @@ const ground = 64
   }
 
   function seek(index: number) {
-    const model = frames[index]
+    const { runner: { x, height }, collected } = frames[index]
     playhead.valueAsNumber = index
     fillTrack(playhead)
-    playhead.setAttribute("aria-valuetext", `Tick ${index} of ${end}, ${model.collected.length} of ${gems.length} gems collected`)
+    playhead.setAttribute("aria-valuetext", `Tick ${index} of ${end}, ${collected.length} of ${gems.length} gems collected`)
     tick.textContent = String(index)
-    runner.setAttribute("transform", `translate(${model.x} ${ground - model.height})`)
-    shadow.setAttribute("cx", String(model.x))
-    shadow.setAttribute("rx", String(9 - model.height / 10))
+    runner.setAttribute("transform", `translate(${x} ${ground - height})`)
+    shadow.setAttribute("cx", String(x))
+    shadow.setAttribute("rx", String(9 - height / 10))
     for (const { node, pickup, burst } of jewels) {
       const age = index - pickup
       const hit = pickup >= 0 && age >= 0
@@ -146,7 +146,7 @@ const ground = 64
     result.textContent = `${score}/${gems.length} gems`
     result.classList.toggle("perfect", score === gems.length)
     jump.setAttribute("aria-valuetext", `Tick ${jump.value}, ${score} of ${gems.length} gems`)
-    const path = frames.map(model => model.x + "," + (ground - model.height))
+    const path = frames.map(({ runner }) => runner.x + "," + (ground - runner.height))
     root.querySelector("#trajectory")!.setAttribute("points", path.join(" "))
     for (const jewel of jewels) {
       jewel.pickup = frames.findIndex(frame => frame.collected.includes(jewel.x))

@@ -1,13 +1,14 @@
-import { finish, type Model, type Side } from "./rooms.ts"
+import type { Side } from "./rooms.ts"
 
-/** The harbour, drawn once at twice the logical size, with the two boats laid over it on every frame. */
-export function paint() {
+const ink = "#143d56", cream = "#fffae0", red = "#fa593b"
+
+/** The harbour, drawn once at twice the logical size, and blitted under the boats on every frame. */
+export function harbour() {
   const still = document.createElement("canvas")
   still.width = 1840
   still.height = 760
   const c = still.getContext("2d")!
   c.scale(2, 2)
-  const ink = "#143d56", cream = "#fffae0", red = "#fa593b"
   function path(color: string, d: string) {
     c.fillStyle = color
     c.fill(new Path2D(d))
@@ -89,47 +90,38 @@ export function paint() {
     }
     disk(863, y, 9, "#ffb629")
   }
+  return still
+}
 
-  function boat(id: Side, x: number, y: number, speed: number, tick: number) {
-    const color = id === "red" ? red : "#2e67cf"
-    c.save()
-    c.translate(x, y + Math.sin(tick / 6 + y) * 2)
-    c.fillStyle = "#103c536b"
-    c.beginPath()
-    c.ellipse(-6, 9, 51, 6, 0, 0, Math.PI * 2)
-    c.fill()
-    if (speed) {
-      for (let i = 0; i < 14; i++) {
-        const d = (tick * 5 + i * 23) % (42 + speed * 5)
-        disk(-30 - d, i * 7 % 9 + (i % 3 - 1) * d * .073 + 4, 1.5 + i % 4, "#d1fff6b0")
-      }
+/** A boat around its own origin. It bobs, and the faster it goes the longer the wake it draws. */
+export function boat(ctx: CanvasRenderingContext2D, side: Side, speed: number, tick: number) {
+  const color = side === "red" ? red : "#2e67cf"
+  function path(color: string, d: string) {
+    ctx.fillStyle = color
+    ctx.fill(new Path2D(d))
+  }
+  ctx.translate(0, Math.sin(tick / 6 + (side === "red" ? 0 : 4)) * 2)
+  ctx.fillStyle = "#103c536b"
+  ctx.beginPath()
+  ctx.ellipse(-6, 9, 51, 6, 0, 0, Math.PI * 2)
+  ctx.fill()
+  if (speed) {
+    ctx.fillStyle = "#d1fff6b0"
+    for (let i = 0; i < 14; i++) {
+      const d = (tick * 5 + i * 23) % (42 + speed * .47)
+      ctx.beginPath()
+      ctx.arc(-30 - d, i * 7 % 9 + (i % 3 - 1) * d * .073 + 4, 1.5 + i % 4, 0, 2 * Math.PI)
+      ctx.fill()
     }
-    path(ink, "M-53 -11L56 -14Q45 8 25 9H-37Z")
-    path(cream, "M-54 -13L56 -16L50 -8L-51 -5Z")
-    path(color, "M-48 -3L46 -6L41 -2L-45 1Z")
-    path(ink, "M-4 -13V-105H0V-13Z")
-    path(color, "M-2 -105L-36 -98L-2 -91Z")
-    path(cream, "M2 -89Q18 -54 47 -24L2 -19Z")
-    path("#fbdb9c", "M2 -89L12 -31L47 -24L2 -19Z")
-    path(cream, "M-7 -90L-7 -20L-51 -19Q-21 -55 -7 -90Z")
-    path(color, "M-7 -90L-7 -27L-49 -25Q-21 -55 -7 -90Z")
-    path("#ffffffd9", "M-7 -57L-23 -49L-30 -39L-7 -49Z")
-    c.restore()
   }
-  const background = document.createElement("canvas")
-  background.width = still.width
-  background.height = still.height
-  background.getContext("2d")!.drawImage(still, 0, 0)
-  /** `sailed` is how far each boat is between the last two commits, so it glides at the display rate. */
-  return (
-    ctx: CanvasRenderingContext2D, model?: Model, tick = 0,
-    sailed: (side: Side) => number = side => model?.[side].distance ?? 0
-  ) => {
-    ctx.drawImage(background, 0, 0, 920, 380)
-    c.clearRect(0, 0, 920, 380)
-    const position = (id: Side) => model ? 68 + 741 * Math.min(1, sailed(id) / finish) : id === "red" ? 315 : 557
-    boat("red", position("red"), 216, model?.red.speed ?? 10, tick)
-    boat("blue", position("blue"), 333, model?.blue.speed ?? 15, tick)
-    ctx.drawImage(still, 0, 0, 920, 380)
-  }
+  path(ink, "M-53 -11L56 -14Q45 8 25 9H-37Z")
+  path(cream, "M-54 -13L56 -16L50 -8L-51 -5Z")
+  path(color, "M-48 -3L46 -6L41 -2L-45 1Z")
+  path(ink, "M-4 -13V-105H0V-13Z")
+  path(color, "M-2 -105L-36 -98L-2 -91Z")
+  path(cream, "M2 -89Q18 -54 47 -24L2 -19Z")
+  path("#fbdb9c", "M2 -89L12 -31L47 -24L2 -19Z")
+  path(cream, "M-7 -90L-7 -20L-51 -19Q-21 -55 -7 -90Z")
+  path(color, "M-7 -90L-7 -27L-49 -25Q-21 -55 -7 -90Z")
+  path("#ffffffd9", "M-7 -57L-23 -49L-30 -39L-7 -49Z")
 }

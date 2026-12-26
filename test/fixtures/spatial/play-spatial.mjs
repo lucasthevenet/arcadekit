@@ -21,7 +21,7 @@ await writeFile("dist/spatial.html", `<!doctype html>
 <style>
   * { box-sizing: border-box }
   body { margin: 0; color: #122c33; background: #eff2f0; font: 16px/1.5 system-ui, sans-serif }
-  main { width: min(94vw, 960px); margin: clamp(18px, 5vh, 60px) auto }
+  .page { width: min(94vw, 960px); margin: clamp(18px, 5vh, 60px) auto }
   header, nav, section, label, aside, .brand { display: flex; align-items: center; gap: 12px }
   header, section { justify-content: space-between; flex-wrap: wrap }
   header { margin: 4px 0 22px }
@@ -55,11 +55,11 @@ await writeFile("dist/spatial.html", `<!doctype html>
     label { flex-basis: 100% }
   }
 </style>
-<main>
+<div class="page">
   <div class="brand">Arcadekit &nbsp;/&nbsp; Spatial queries</div>
   <div id="ui"></div>
   <aside>Click or drag to scan. Gold marks the nearest object in range. Pause the orbits and switch indexes to compare results.</aside>
-</main>
+</div>
 <script>${bundle.outputFiles[0].text}</script>
 </html>`)
 console.log("Open dist/spatial.html in a browser.")

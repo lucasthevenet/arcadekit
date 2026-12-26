@@ -2,7 +2,7 @@ import * as Pipeable from "effect/Pipeable"
 import type * as T from "three"
 import { image, type Source, type Pass } from "./passes.js"
 
-/** A single camera panel or the finished drawing surface. */
+/** What one camera draws, or the finished drawing surface. */
 export type Scope = "panel" | "surface"
 
 /** Optional storage settings for a source image or an intermediate shader. */
@@ -64,7 +64,7 @@ function size(options: TargetOptions) {
 }
 
 /**
- * Describe a camera's color and depth. Each visible placement draws independently in paint order.
+ * Describe the color and depth of what one camera draws.
  *
  * @example
  * ```ts
@@ -91,7 +91,7 @@ export function panel(options: TargetOptions = {}): Panel {
 }
 
 /**
- * Read the entire surface after all panels have drawn. A surface has no single camera or depth image.
+ * Read the entire surface after everything on it has drawn. A surface has no single camera or depth image.
  *
  * @category Constructors
  * @since 1.0.0-alpha.3

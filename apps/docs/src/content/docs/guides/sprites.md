@@ -3,7 +3,7 @@ title: "Sprites and tilemaps"
 topics: [browser, animation]
 ---
 
-The `Canvas` panel builder from `arcadekit/browser` also works directly via `Canvas.draw` and `Canvas.drawNodes(ctx, nodes)`. Siblings draw in array order and require unique keys.
+A [`Canvas.node` view](/guides/first-node/#draw-the-rink) draws with the shapes on this page. `Canvas.draw` has the same shapes outside of a view, and `Canvas.drawNodes(ctx, shapes)` draws them on any 2D context. Siblings draw in array order and require unique keys.
 
 ```ts
 import { Canvas } from "arcadekit/browser"

@@ -2,15 +2,15 @@ import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import * as V from "vgpu"
-import { Renderer, Retained } from "arcadekit/browser"
+import { Renderer } from "arcadekit/browser"
 import type { Settings } from "./Vgpu.js"
-import type { FrameContext, Node } from "./nodes.js"
-import { quads } from "./quads.js"
+import { type FrameContext, type Node, origin, type Placed } from "./nodes.js"
+import { type Leaf, quads } from "./quads.js"
 import { isResource, type Holder, type Store, type Use } from "./resources.js"
 import type { Shared, sharing } from "./shared.js"
 import { stopwatch } from "./stopwatch.js"
 
-/** What the host asks for: a logical size, and the pixel ratio of the display once a panel fills its element. */
+/** What the host asks for: a logical size, and the pixel ratio of the display once a view fills its element. */
 interface Extent {
   readonly size: Renderer.Size
   readonly display?: number
@@ -23,12 +23,33 @@ function ratioOf(gpu: V.Gpu, { size, display }: Extent, settings: Settings) {
 }
 
 type Custom = Extract<Node, { _tag: "Effect" | "Draw" | "Frame" }>
+const isCustom = (node: Node): node is Custom => node._tag === "Effect" || node._tag === "Draw" || node._tag === "Frame"
 /** What one key made and uses, until its node goes away. */
 interface Slot {
   node: Custom
   readonly held: Holder
   program?: V.Effect | V.Draw
 }
+
+/** The shapes of a picture in paint order, each with its place on the surface. A key only has to differ from those beside it. */
+function flatten(nodes: readonly Node[], at: Placed = origin, path = "", into: Leaf[] = []) {
+  const keys = new Set<string>()
+  for (const node of nodes) {
+    if (keys.has(node.key)) throw new TypeError(`Duplicate render key ${node.key}`)
+    keys.add(node.key)
+    if (node._tag === "Group") flatten(node.children, compose(at, node.at), `${path}${node.key}\0`, into)
+    else into.push({ node, at, path })
+  }
+  return into
+}
+function compose(outer: Placed, { x, y, angle, scale }: Placed): Placed {
+  const c = Math.cos(outer.angle) * outer.scale, s = Math.sin(outer.angle) * outer.scale
+  return {
+    x: outer.x + c * x - s * y, y: outer.y + s * x + c * y,
+    angle: outer.angle + angle, scale: outer.scale * scale
+  }
+}
+const keyOf = ({ path, node }: Leaf) => path + node.key
 
 /** Whether a node goes on with what its key has. The callback of a frame is new every time, so it says nothing. */
 function continues(prior: Custom, node: Node): boolean {
@@ -46,20 +67,20 @@ function continues(prior: Custom, node: Node): boolean {
   }
 }
 
-function bindings({ set }: Extract<Custom, { _tag: "Effect" | "Draw" }>, use: Use) {
-  const values = Object.entries(typeof set === "function" ? set(use) : set)
+function bindings({ set }: Extract<Custom, { _tag: "Effect" | "Draw" }>, use: Use, at: Placed) {
+  const values = Object.entries(typeof set === "function" ? set(use, at) : set)
   return Object.fromEntries(values.map(([name, value]) => [name, isResource(value) ? use(value) : value]))
 }
 
-/** A program, and the hold on a resource, belong to one key in one scene. Quad data can span adjacent scenes. */
-function panel(gpu: V.Gpu, resources: Store, pool: ReturnType<typeof quads>) {
+/** What the keys of one canvas have made: a program each, and the hold on the resources it uses. */
+function programs(gpu: V.Gpu, resources: Store, pool: ReturnType<typeof quads>) {
   const slots = new Map<string, Slot>()
 
-  function slotOf(node: Custom) {
-    let slot = slots.get(node.key)
+  function slotOf(key: string, node: Custom) {
+    let slot = slots.get(key)
     if (!slot) {
       slot = { node, held: resources.holder() }
-      slots.set(node.key, slot)
+      slots.set(key, slot)
     }
     slot.node = node
     return slot
@@ -73,35 +94,34 @@ function panel(gpu: V.Gpu, resources: Store, pool: ReturnType<typeof quads>) {
 
   return {
     /** Let go of what is no longer drawn, and run the passes that come before the canvas. */
-    prepare(nodes: readonly Node[], context: Omit<FrameContext, "use">) {
-      const drawn = new Map<string, Node>()
-      for (const node of nodes) {
-        if (drawn.has(node.key)) throw new TypeError(`Duplicate render key ${node.key}`)
-        drawn.set(node.key, node)
-      }
+    prepare(leaves: readonly Leaf[], context: Omit<FrameContext, "use">) {
+      const drawn = new Map<string, Custom>()
+      for (const leaf of leaves) if (isCustom(leaf.node)) drawn.set(keyOf(leaf), leaf.node)
       for (const [key, slot] of slots) {
         const node = drawn.get(key)
         if (!node || !continues(slot.node, node)) retire(key, slot)
       }
-      for (const node of nodes) if (node._tag === "Frame") node.run({ ...context, use: slotOf(node).held.use })
+      for (const [key, node] of drawn) if (node._tag === "Frame") node.run({ ...context, use: slotOf(key, node).held.use })
     },
-    paint(nodes: readonly Node[], pass: V.FramePass) {
-      for (const node of nodes) {
+    paint(leaves: readonly Leaf[], pass: V.FramePass) {
+      for (const leaf of leaves) {
+        const { node, at } = leaf
         switch (node._tag) {
           case "Rect":
           case "Circle":
           case "Sprite":
+          case "Text":
           case "Batch":
-            pool.push(pass, node)
+            pool.push(pass, node, at)
             break
           case "Effect":
           case "Draw": {
             pool.flush(pass)
-            const slot = slotOf(node)
+            const slot = slotOf(keyOf(leaf), node)
             const program = slot.program ??= node._tag === "Draw"
               ? V.draw(gpu, node.options)
               : V.effect(gpu, node.shader, { label: node.key, blend: node.blend })
-            program.set(bindings(node, slot.held.use))
+            program.set(bindings(node, slot.held.use, at))
             pass.draw(program, node._tag === "Draw" ? node.call : undefined)
             break
           }
@@ -121,7 +141,7 @@ function panel(gpu: V.Gpu, resources: Store, pool: ReturnType<typeof quads>) {
 }
 
 function surface(
-  { gpu, resources, surfaces, lost }: Shared, canvas: HTMLCanvasElement, initial: Renderer.Size, settings: Settings
+  { gpu, resources, surfaces, lost, typefaces }: Shared, canvas: HTMLCanvasElement, initial: Renderer.Size, settings: Settings
 ) {
   const { background: color = 0, format, colorSpace, alphaMode } = settings
   // Only a game that asks for alpha and names no background wants to see the page behind the canvas.
@@ -137,14 +157,14 @@ function surface(
     clearColor: [((color >>> 16) & 255) / 255, ((color >>> 8) & 255) / 255, (color & 255) / 255, clear],
     ...(format && { format }), ...(colorSpace && { colorSpace }), ...(alphaMode && { alphaMode })
   })
-  const pool = quads(gpu, resources, settings.scaleMode ?? "linear", colorSpace ?? "srgb")
+  const pool = quads(gpu, resources, typefaces, settings.scaleMode ?? "linear", colorSpace ?? "srgb", settings.antialias ?? false)
   const watch = stopwatch(gpu)
-  const layers = Retained.layers<Node, ReturnType<typeof panel>>(() => panel(gpu, resources, pool))
+  const drawing = programs(gpu, resources, pool)
   let made = initial
   const own = {
     lost,
-    present(batches: readonly Renderer.Batch<Node>[], extent: Extent) {
-      // A lost device takes its surfaces with it. The panel draws again once the next device is here.
+    present(nodes: readonly Node[], extent: Extent) {
+      // A lost device takes its surfaces with it. It draws again once the next device is here.
       if (target.disposed) return
       const { size } = extent
       const next = ratioOf(gpu, extent, settings)
@@ -154,13 +174,14 @@ function surface(
         target.resize(physical(size))
       }
       settings.beforeRender?.(gpu, target)
-      pool.begin(size, batches)
+      const leaves = flatten(nodes)
+      pool.begin(size, ratio, leaves)
       // vgpu refuses a frame inside the callback of another, and a resource may need one of its own while it is made.
       const frame = V.frame(gpu)
       try {
-        layers.sync(batches, (layer, { nodes }) => layer.prepare(nodes, { frame, gpu, surface: target }))
+        drawing.prepare(leaves, { frame, gpu, surface: target })
         frame.pass(target, pass => {
-          layers.sync(batches, (layer, { nodes }) => layer.paint(nodes, pass))
+          drawing.paint(leaves, pass)
           pool.flush(pass)
         })
         // Queue the single upload before the frame is submitted.
@@ -177,7 +198,7 @@ function surface(
     destroy() {
       surfaces.delete(own)
       try {
-        layers.clear()
+        drawing.destroy()
         pool.destroy()
       } finally {
         watch.destroy()
@@ -211,9 +232,9 @@ export function open(
       yield* Effect.uninterruptible(connect)
     })).pipe(Effect.catch(cause => Effect.sync(() => { failure = { cause } }))), { startImmediately: true })
     const device: Renderer.Device<Node> = {
-      present(batches) {
+      present(nodes) {
         if (failure) throw failure.cause
-        current.present(batches, extent)
+        current.present(nodes, extent)
       },
       resize(size, display) { extent = { size, display } },
       gpuCost: () => current.gpuCost()

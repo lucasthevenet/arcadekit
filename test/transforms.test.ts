@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option } from "effect"
-import { Scene } from "arcadekit"
+import { Node } from "arcadekit"
 import { Component, Entity, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Bounds2, Mat3, Mat4, Quat, Vec2, Vec3 } from "arcadekit/math"
 import { Spatial2D, Transform2D, Transform3D } from "arcadekit/spatial"
@@ -16,7 +16,7 @@ const Leaf = Component.tag("Leaf")
 const Part = Prefab.make("Part", { local: Local, leaf: Leaf })
 const Joint = Prefab.make("Joint", { local: Local })
 const tree = World.define({ components: [Local, Leaf], relations: [Parent] })
-function sceneGraph() {
+function skeleton() {
   const view = tree.initial(w => {
     const end = w.spawn(Part, { local: local({ x: 3, angle: -0.6 }) })
     const mid = w.spawn(Joint, { local: local({ y: 2, angle: 0.7 }) })
@@ -29,7 +29,7 @@ function sceneGraph() {
 }
 
 it("child-first views resolve ancestors once and provide independent spatial snapshots", () => {
-  const { view, end, mid, root } = sceneGraph()
+  const { view, end, mid, root } = skeleton()
   const hierarchy = Transform2D.hierarchy(view)
   const matrices = view.rows(Transform2D.query).map(r => Transform2D.matrix(r.local))
   const expected = Mat3.multiply(Mat3.multiply(matrices[2]!, matrices[1]!), matrices[0]!)
@@ -52,7 +52,7 @@ it("child-first views resolve ancestors once and provide independent spatial sna
 })
 
 it("keepWorld reparenting preserves shear and queues the matrix with the link", () => {
-  const { view, end, root, mid } = sceneGraph()
+  const { view, end, root, mid } = skeleton()
   const original = Transform2D.world(view, end)
   const moved = tree.commands(view, w => {
     Transform2D.reparent(w, end, root, { keepWorld: true })
@@ -70,7 +70,7 @@ it("keepWorld reparenting preserves shear and queues the matrix with the link", 
 })
 
 it("deferred writes copy their inputs and validate presence when structural edits commit", () => {
-  const { view, end } = sceneGraph()
+  const { view, end } = skeleton()
   const row = { ...local({ x: 12 }) }
   const next = tree.commands(view, w => {
     w.set(end, Local, row, { defer: true })
@@ -86,7 +86,7 @@ it("deferred writes copy their inputs and validate presence when structural edit
 })
 
 it("invalid graph edits, singular parents and missing transforms never corrupt a previous snapshot", () => {
-  const { view, end, root, mid } = sceneGraph()
+  const { view, end, root, mid } = skeleton()
   const before = Transform2D.world(view, end)
   assert.throws(() => tree.commands(view, w => Transform2D.reparent(w, root, end, { keepWorld: true })), /Cycle/)
   const collapsed = tree.commands(view, w => w.set(root, Local, local({ scale: 0 })))
@@ -129,24 +129,23 @@ it.effect("a system reads typed borrowed rows after motion and restores a graph 
     seen.push(hit.point.x)
   })
   const world = World.define({ components: [Local, Leaf], systems: [scan, move], relations: [Parent] })
-  const Transform = Scene.simulation({ name: "Transform", world })
-  const TransformLogic = Transform.logic({
-    init({ world }) {
+  class Rig extends Node.Service<Rig>()("Rig", {
+    make: () => Effect.map(World.add("World", world, world => {
       const root = world.spawn(Joint, { local: local() })
       const end = world.spawn(Part, { local: local({ x: 3 }) })
       world.relate(end, Parent, root)
-      return {}
-    }
-  })
-  const next = yield* Story.simulate(TransformLogic)
+    }), held => held.view)
+  }) {}
+  const Game = Node.simulation(Rig)
+  const next = yield* Story.simulate(Game)
   next.tick()
-  const copy = yield* Story.simulate(TransformLogic)
+  const copy = yield* Story.simulate(Game)
   copy.restore(next.checkpoint())
-  const old = next.world(Transform)!.rows(Transform2D.query)[1]!.entity
-  const fresh = Option.getOrThrow(copy.world(Transform)!.resolve(Entity.ref(old)))
+  const old = next.read(view => view).rows(Transform2D.query)[1]!.entity
+  const fresh = Option.getOrThrow(copy.read(view => view).resolve(Entity.ref(old)))
   assert.notEqual(fresh, old)
-  assert.throws(() => Transform2D.world(copy.world(Transform)!, old), /Missing/)
-  assert.deepEqual(Transform2D.world(copy.world(Transform)!, fresh), Transform2D.world(next.world(Transform)!, old))
+  assert.throws(() => Transform2D.world(copy.read(view => view), old), /Missing/)
+  assert.deepEqual(Transform2D.world(copy.read(view => view), fresh), Transform2D.world(next.read(view => view), old))
   copy.tick()
   next.tick()
   assert.equal(copy.checkpoint(), next.checkpoint())

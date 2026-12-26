@@ -8,6 +8,9 @@ importers:
 
   .:
     devDependencies:
+      '@arcadekit/gpu':
+        specifier: workspace:*
+        version: link:packages/gpu
       '@arcadekit/pixi':
         specifier: workspace:*
         version: link:packages/pixi
@@ -221,11 +224,23 @@ importers:
         specifier: 4.2.1
         version: 4.2.1
 
+  packages/gpu:
+    devDependencies:
+      arcadekit:
+        specifier: workspace:*
+        version: link:../arcadekit
+      effect:
+        specifier: 4.2.1
+        version: 4.2.1
+
   packages/pixi:
     devDependencies:
       arcadekit:
         specifier: workspace:*
         version: link:../arcadekit
+      effect:
+        specifier: 4.2.1
+        version: 4.2.1
       pixi.js:
         specifier: 8.23.0
         version: 8.23.0

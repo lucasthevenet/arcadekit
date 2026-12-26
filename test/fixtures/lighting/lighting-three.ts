@@ -1,6 +1,7 @@
 import { RenderGraph, Three } from "@arcadekit/three"
+import { Effect } from "effect"
 import { Color } from "three"
-import { HillsideLogic, Mill } from "./lighting.ts"
+import { Hillside } from "./lighting.ts"
 
 // Compare distances in world units, even when the projection or clip planes change.
 export const outline = (options: { ink: Three.Vec3; threshold: number }) =>
@@ -89,21 +90,18 @@ export function hill(h: Three.Draw, angle: number, night: boolean, distance: num
 }
 
 /**
- * The island, drawn from the hillside's own settings and the mill's shared angle.
+ * The island, drawn from the hillside's own settings and the angle its mill shows, between two ticks of the mill.
  *
- * A renderer asks for its background outside the tree, so the view mirrors the chosen sky into `dark` for it.
+ * A renderer asks for its background outside the view, so the view mirrors the chosen sky into `dark` for it.
  */
 export function island() {
-  const night = new Color(0x111834), day = new Color(0x87c4d9)
+  const black = new Color(0x111834), blue = new Color(0x87c4d9)
   let dark = false
   return Three.configure({
     graph: glow, shadows: true, preserveDrawingBuffer: true,
-    beforeRender(scene) { scene.background = dark ? night : day }
-  }).scene(HillsideLogic).make({
-    size: [768, 432],
-    view(h, m) {
-      dark = m.night
-      return hill(h, h.get(Mill) ?? 0, m.night, m.distance)
-    }
-  })
+    beforeRender(scene) { scene.background = dark ? black : blue }
+  }).node(Hillside, { size: [768, 432] }, Effect.fnUntraced(function*(h, { mill, night, distance }) {
+    dark = yield* night
+    return hill(h, h.lerp(mill, ({ angle }) => angle) ?? 0, dark, yield* distance)
+  }))
 }

@@ -6,8 +6,7 @@ import { Progression } from "arcadekit/progression"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
 import {
-  air, canExtend, LeveledUp, type Model, ReefRunner, ReefRunnerLogic, Sub,
-  won
+  air, canExtend, Diver, LeveledUp, pearls, ReefRunnerGame, Sub, Unlocked, won, xp
 } from "./fixtures/progression/progression.ts"
 
 const Track = Progression.define({
@@ -200,15 +199,19 @@ const rival = Player.Id.make("rival")
 
 /** A dive on its own, with a helper that plays a run of input one tick at a time and takes what the reef said. */
 const dive = () => Effect.gen(function*() {
-  const story = yield* Story.simulate(ReefRunnerLogic, { roster: [diver] })
+  const story = yield* Story.simulate(ReefRunnerGame, { roster: [diver] })
   let seen = 0
+  const reef = () => story.read(reef => reef.dive)
   return {
-    story,
-    reef: () => story.model(ReefRunner)!,
+    story, reef,
     play(...inputs: ReadonlyArray<Input.Pressable>) {
       for (const input of inputs) {
         story.raise(diver, input)
         story.tick()
+        // Every pearl pays once, and only a level five diver can enter the vault.
+        const now = reef()
+        assert.equal(now.diver.xp, Math.min(Diver.maxXp, xp(pearls) - xp(now.remaining)))
+        assert.ok(!won(now) || Diver.unlocked(now.diver, "Vault"))
       }
       const fresh = story.emitted.slice(seen)
       seen = story.emitted.length
@@ -226,7 +229,7 @@ it.effect("one catch can cross two levels, and backtracking or changing upgrades
   assert.equal(air(reef()), 15)
   const catchUp = play(...[2, 9, 10, 9, 16].map(move))
   assert.deepEqual(
-    catchUp.flatMap(fact => fact.tag === "LeveledUp" ? [(fact.body as { readonly level: number }).level] : []),
+    catchUp.flatMap(({ message }) => message instanceof LeveledUp ? [message.level] : []),
     [3, 4]
   )
   assert.equal(reef().diver.xp, 50)
@@ -240,7 +243,7 @@ it.effect("one catch can cross two levels, and backtracking or changing upgrades
   assert.equal(air(reef()), 6)
   assert.equal(tags(arrived).at(-1), "Finished")
   assert.deepEqual(
-    arrived.flatMap(fact => fact.tag === "Unlocked" ? [(fact.body as { readonly reward: string }).reward] : []),
+    arrived.flatMap(({ message }) => message instanceof Unlocked ? [message.reward] : []),
     ["Vault"]
   )
   const ending = story.checkpoint()
@@ -272,7 +275,7 @@ it.effect("a magnet picks up neighbors, and an empty tank stops movement until c
 it.effect("a competing upgrade rolls back predicted movement and XP before confirmed level rewards run", () =>
   Effect.gen(function*() {
     const paid: number[] = []
-    const rewards = Policy.onConfirmed(ReefRunner, LeveledUp).make(({ message }) =>
+    const rewards = Policy.onConfirmed(ReefRunnerGame, LeveledUp, ({ message }) =>
       Effect.sync(() => {
         paid.push(message.level)
         return []
@@ -281,7 +284,7 @@ it.effect("a competing upgrade rolls back predicted movement and XP before confi
     const empty: Input.Frame = { actions: {}, groups: [], messages: [] }
     const roster = [diver, rival]
     const open = () =>
-      Session.run(Session.online(ReefRunnerLogic, { room: "reef", seats: 2 }), {
+      Session.run(Session.online(ReefRunnerGame, { room: "reef", seats: 2 }), {
         role: "authority", authority: diver, policies: [rewards]
       })
     /** One member's frame with one input in it, as it looks once it has crossed a network. */
@@ -293,10 +296,9 @@ it.effect("a competing upgrade rolls back predicted movement and XP before confi
     const upgrade = yield* framed(diver, tank)
     const rush = yield* Effect.forEach([fins, move(9), move(16)], input => framed(rival, input))
     const route = yield* Effect.forEach([move(2), move(9), move(16)], input => framed(rival, input))
-    const read = (game: Session.Running) =>
-      game.state.nodes.find(node => node.path === "ReefRunner")!.model as Model
 
     const game = yield* open()
+    const reef = () => game.read(reef => reef.dive)
     // The rival's first move is in on time, and its reward is confirmed.
     game.line.enroll(1, roster)
     game.line.submit(1, diver, empty)
@@ -311,7 +313,7 @@ it.effect("a competing upgrade rolls back predicted movement and XP before confi
       game.line.submit(tick, rival, rush[tick - 3] ?? empty)
       game.line.advance()
     }
-    const predicted = read(game)
+    const predicted = reef()
     assert.equal(predicted.diver.xp, 40)
     assert.equal(predicted.position, 16)
     assert.deepEqual(paid, [2])
@@ -319,7 +321,7 @@ it.effect("a competing upgrade rolls back predicted movement and XP before confi
     // It lands, takes the point for Tank, and the rival's fins and every move that needed them go with it.
     for (const tick of [2, 3, 4, 5]) game.line.submit(tick, diver, tick === 2 ? upgrade : empty)
     yield* game.confirm(5)
-    const corrected = read(game)
+    const corrected = reef()
     assert.ok(game.progress().rollbacks > 0)
     assert.equal(corrected.position, 1)
     assert.equal(corrected.diver.xp, 10)
@@ -337,6 +339,6 @@ it.effect("a competing upgrade rolls back predicted movement and XP before confi
       game.line.advance()
       yield* game.confirm(tick)
     }
-    assert.equal(read(game).diver.xp, 40)
+    assert.equal(reef().diver.xp, 40)
     assert.deepEqual(paid, [2, 3])
   }))

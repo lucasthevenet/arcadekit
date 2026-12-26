@@ -145,7 +145,7 @@ export function read<const A extends Action<string, Axis | Button>>(frame: Frame
 }
 
 /**
- * Whether a button was pressed in this frame. A scene handles at most one press of each action per tick.
+ * Whether a button was pressed in this frame. There is at most one press of each action per tick.
  *
  * @category Reading
  * @since 1.0.0-alpha.3

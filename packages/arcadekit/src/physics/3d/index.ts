@@ -1,5 +1,7 @@
 /** Spawn bodies with a position and orientation, then read or update their linear and angular motion. */
 export * as Body from "./Body.js"
+/** Make a node a body or an area, and ask what is where. */
+export * as Body3D from "./Body3D.js"
 /** Constrain relative motion in three dimensions, including rotation about a shared point. */
 export * as Joint from "./Joint.js"
 /** Filter collisions by assigning membership and interaction masks to each collider. */

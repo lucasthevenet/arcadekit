@@ -7,27 +7,51 @@ import { Three } from "@arcadekit/three"
 import { Effect } from "effect"
 import { Browser } from "arcadekit/browser"
 
-const RinkView = Three.scene(RinkLogic).make({
-  size: [320, 180],
-  view: h => h.group("rink",
-    h.camera("eye", { projection: "orthographic", height: 180 }),
-    h.sphere("skater", { position: [h.lerp(m => m.x) - 160, 0, 0], scale: 16, color: 0x52dfc4 }))
-})
+const RinkView = Three.node(Rink, { size: [320, 180] }, h => [
+  h.camera("eye", { projection: "orthographic", height: 180 }),
+  h.sphere("skater", { position: [h.lerp(rink => rink.x) - 160, 0, 0], scale: 16, color: 0x52dfc4 })
+])
 
-const run = Effect.scoped(Browser.run(Browser.game(RinkView), element, { actions: [Pad] }))
+const run = Effect.scoped(Browser.run(Browser.game(RinkGame, RinkView), element, { actions: [Pad] }))
 ```
 
-Use `RinkLogic` and `Pad` from [A first scene](https://arcadekit.dev/guides/scene/). For a 3D world with HTML controls, put `h.viewport(RinkView)` inside a `Browser.scene(RinkLogic)` view.
+Use `Rink`, `RinkGame` and `Pad` from [A first node](https://arcadekit.dev/guides/first-node/). For a 3D world with HTML controls, put `h.viewport(RinkView)` inside a `Browser.node(Rink, view)`.
 
-A view receives `(h, model)`. Return drawing nodes and child placements together in paint order, and `null` to skip a node. To draw a tree on one surface, draw each child the logic selected with `h.children.track(Track)`, where `Track` is `Three.scene(TrackLogic).make({ view })`. Children inherit the root's `size` and paint in placement order. `size: "fill"` follows the element instead, for a [full window](https://arcadekit.dev/guides/renderers/#fill-the-window). `Browser.game` opens one simulation and plays it. A game with menus has a `Scene.local` root of its own. See [Compose scenes](https://arcadekit.dev/guides/composition/). `Three.gltf` creates an asset reference for a self-contained GLB or embedded glTF. Caller-supplied geometries and materials stay caller-owned.
+A view receives `(h, node)`, where `node` is what `make` of the node returned. It can be an `Effect.fnUntraced` function to read state with `yield*`. Return one shape, an array in paint order, or `null` to draw nothing. A view without a `size` is drawn on the canvas of another one, with `h.nodes`:
+
+```ts
+const LampView = Three.node(Lamp, h => h.sphere("bulb", { scale: 0.2, color: 0xffe768 }))
+const StreetView = Three.node(Street, { size: [320, 180] }, h => [
+  h.camera("eye", { position: [0, 2, 8] }),
+  ...h.nodes(LampView)
+])
+```
+
+`h.nodes` draws every lamp below the street in tree order, each around its own origin and where its `Node3D` pose is. Give a view its models with `assets`, as in `{ size: [320, 180], assets: { car: Three.gltf("/car.glb") } }`, and draw `h.model("car", h.assets.car)`. Nothing is drawn before they are loaded. `size: "fill"` follows the element instead, for a [full window](https://arcadekit.dev/guides/renderers/#fill-the-window). `Browser.game` makes a page of one game. For menus and HTML controls, [put HTML around the canvas](https://arcadekit.dev/guides/first-node/#put-html-around-the-canvas). See [Draw a game of many nodes](https://arcadekit.dev/guides/renderers/#draw-a-game-of-many-nodes).
+
+Put what needs a camera of its own into a layer. It lies over what comes before it in the list, with its own lights and depth:
+
+```ts
+const CabView = Three.node(Street, { size: [320, 180] }, h => [
+  h.camera("eye", { position: [0, 2, 8] }),
+  ...h.nodes(LampView),
+  h.layer("hud",
+    h.camera("flat", { projection: "orthographic", height: 180 }),
+    h.plane("aim", { scale: 4, color: 0xffffff }))
+])
+```
+
+A layer has to be at the top level of a view with a canvas. See [Put a HUD or a weapon over a 3D world](https://arcadekit.dev/guides/renderers/#put-a-hud-or-a-weapon-over-a-3d-world).
+
+`Three.gltf` creates an asset reference for a self-contained GLB or embedded glTF. Caller-supplied geometries and materials stay caller-owned.
 
 Transforms accept Euler angles in `rotation` or an XYZW unit quaternion in `quaternion`. For a pose from `arcadekit/physics/3d`, pass `{ position: Vec3.toTuple(pose), quaternion: Quat.toTuple(Body.rotation(pose)) }` using `Vec3` and `Quat` from `arcadekit/math`.
 
 ## Lighting and post-processing
 
-Enable `Three.configure({ shadows: true, graph })`, set `castShadow` on a directional or point light and the casting meshes, and `receiveShadow` on lit surfaces. Lights accept `shadowSize` and `shadowBias`. Lit primitives support `roughness`, `metalness` and `emissive`. Provide an environment texture through the renderer settings. Model instances accept named `morphs` weights and `clips`, the animations of a glTF model with a time and a weight each. See [Animate a model](https://arcadekit.dev/guides/renderers/#animate-a-model). `Three.lod(distance, [[0, near], [12, far]])` selects detail at inclusive distances.
+Enable `Three.configure({ shadows: true, graph })`, set `castShadow` on a directional or point light and the casting meshes, and `receiveShadow` on lit surfaces. Lights accept `shadowSize` and `shadowBias`. `h.fog("haze", { color, density })` puts fog in the picture. With `{ color, near, far }` it goes evenly from one distance to the other. Lit primitives support `roughness`, `metalness` and `emissive`. Provide an environment texture through the renderer settings. Model instances accept named `morphs` weights and `clips`, the animations of a glTF model with a time and a weight each. See [Animate a model](https://arcadekit.dev/guides/renderers/#animate-a-model). `Three.lod(distance, [[0, near], [12, far]])` selects detail at inclusive distances.
 
-Build a graph outside the view. `RenderGraph.surface()` reads the composed image, including overlays. A shader returns a color image that other shaders can reuse.
+Build a graph outside the view. `RenderGraph.surface()` reads the composed image, including every layer. A shader returns a color image that other shaders can reuse.
 
 ```ts
 import { RenderGraph, Three } from "@arcadekit/three"
@@ -39,6 +63,6 @@ const graph = RenderGraph.shader({
 const renderer = Three.configure({ graph })
 ```
 
-For a depth-aware effect, create `const world = RenderGraph.panel()` and use `h.camera("eye", { panel: world })`. Bind `world.color` and `world.depth` in `uniforms`. A callback such as `inverseProjection: ({ camera }) => camera.projectionMatrixInverse` reads the camera that drew that panel. Each matching placement runs its own graph before the next panel draws. The renderer owns targets and materials through resize, recovery and disposal.
+For a depth-aware effect, create `const world = RenderGraph.panel()` and use `h.camera("eye", { panel: world })`. The effect then applies to what this camera draws, and an `h.layer` over it stays as it is. Bind `world.color` and `world.depth` in `uniforms`. A callback such as `inverseProjection: ({ camera }) => camera.projectionMatrixInverse` reads the camera that drew it. The renderer owns targets and materials through resize, recovery and disposal.
 
 See the [render passes guide](https://arcadekit.dev/guides/lighting/) for composition and migration.

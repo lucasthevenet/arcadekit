@@ -12,67 +12,64 @@ Use the public entry points in the package's `exports` map. Follow `types` to in
 | Test runner | `vitest` and `@effect/vitest` as dev dependencies compatible with the installed Effect version |
 | PixiJS | `@arcadekit/pixi` and `pixi.js` |
 | Three.js | `@arcadekit/three` and `three`, plus `@types/three` for TypeScript |
-| WebGPU | `@arcadekit/vgpu` and `vgpu` in a capable browser |
+| WebGPU | `@arcadekit/gpu` in a capable browser, or `@arcadekit/vgpu` with `vgpu` for passes of your own |
 | Rapier | `@arcadekit/rapier` and the [solver peer for the chosen dimension](./worlds.md) |
 
 Read the [getting started tutorial](https://arcadekit.dev/start/), [API reference](https://arcadekit.dev/api/) and [renderer guide](https://arcadekit.dev/guides/renderers/).
 
 ## Find your way around Beacon Run
 
-The snippets show the files below. Artwork and unrelated handlers are omitted.
-
 ```text
 beacon-run/
   src/
-    run/          Course.ts, controls.ts, Run.ts        the shared rules and the actions they use
-    harbor/       Harbor.ts, Traffic.ts                 course selection and ferry traffic
-    game/         Campaign.ts                           which screen is open, and what follows a run
-                  PauseMenu.ts, Results.ts              the screens around a run
-    web/          CampaignScreen.ts, panels.ts          drawing
-                  main.ts                               entry, devices and services
-    profile/      BestTimes.ts                          versioned local records
-    crew/         Online.ts                             the same boat over a network
-    server/       matches.ts                            the authority of an online match
-    editor/       DockPreview.ts                        optional physics preview
-  test/           Run.test.ts, Property.test.ts         the rules
-                  Campaign.test.ts                      real bindings, services and replay
-                  Resume.test.ts                        checkpoints
-                  Crew.test.ts                          two machines and a slow link
+    run/          run.ts                      the root node of the game
+                  boat.ts, beacon.ts          the nodes in it
+                  controls.ts, course.ts      actions and fixed data
+    harbor/       harbor.ts, traffic.ts       course selection, and the ferries behind it
+    game/         campaign.ts                 what the screens may ask of the page
+                  page.ts                     the root node of the page
+                  voyage.ts, pause-menu.ts, results.ts    the screens around a run
+    web/          views.ts, main.ts           drawing, and the entry
+    profile/      best-times.ts               versioned local records
+    crew/         online.ts                   the same run over a network
+    server/       matches.ts                  the authority of an online match
+    editor/       dock-preview.ts             a tool that uses physics
+  test/           run, property, resume, campaign and crew tests
 ```
 
-Follow a lamp press from [the action](./building-blocks.md) to the decision in `Run`, then [a story that tests it](./testing.md). The [online crew](./multiplayer.md) reaches the same decision through a server. The snippets use explicit `.ts` imports and `@effect/vitest`. Keep the target project's module and test conventions.
+The snippets use explicit `.ts` imports and `@effect/vitest`. Keep the target project's module and test conventions.
 
 ## Keep imports flowing one way
 
-A contract knows no other scene's logic, so any file can import it. Logic imports the contracts it uses and the logic of the children it selects. A view imports the logic it draws and the views it places. Nothing imports a view except another view and the entry.
+A node imports the nodes it adds. A child never imports its parent. When it needs something of a node above it, declare that as a `Node.Contract` in a file both can import, and let the parent implement it. Nothing imports a view except another view and the entry, so a server never loads a renderer.
 
 | Responsibility | Owns | May depend on |
 | --- | --- | --- |
 | Actions | Names, control kinds and default bindings | Nothing else in the game |
-| Contract | Props, model, input, `accepts`, `emits`, `shares`, `captures` | Actions, schemas and other contracts' types |
-| Logic | Handlers, timers, children, `uses` | Contracts, pure gameplay modules, children's logic. In a local scene, services too. |
-| View | Drawing, layout and feedback | Its logic, contracts it reads, the renderer |
-| Entry | Startup, service Layers, asset lifetimes and shutdown | The root view and platform implementations |
-| Tests | Stories, invariants, device sequences and replay fixtures | The narrowest boundary that exercises the behavior |
+| Contract | What a node offers to those below it | Types only |
+| Node | State, children, handlers, timers | The classes it adds, contracts above it, pure gameplay modules. On the page, services too. |
+| View | Drawing, layout and feedback | The class it draws, contracts it reads, the renderer |
+| Entry | Startup, service Layers and shutdown | The root view and platform implementations |
+| Tests | Stories, properties, device sequences and replays | The narrowest boundary that exercises the behavior |
 
-Put a contract and its logic in one file while only the parent uses them. Split them when two scenes need each other, or when a scene is read from a file its logic already imports. Keep a message next to the contract that accepts or emits it. Group by gameplay feature as the code grows.
+Give each node its own file, and keep a message next to the node that announces it. Group by gameplay feature as the code grows.
 
-A multiplayer client and server share the simulation. Keep credentials, authorization and private data in the server.
+A multiplayer client and server share the game. Keep credentials, authorization and private data in the server.
 
 ## Wire services at the edge
 
-The entry supplies storage to the campaign. The same rules run in a test without IndexedDB or a canvas. Call the returned cleanup when the page or component goes away.
+The entry supplies storage to the page. The same nodes run in a test without IndexedDB or a canvas. Call the returned cleanup when the page or component goes away.
 
 ```ts
 // src/web/main.ts
 import { Effect, Fiber } from "effect"
 import { Browser } from "arcadekit/browser"
 import { IndexedDB } from "arcadekit/save"
-import { Boat, Menu } from "../run/controls.ts"
-import { CampaignScreen } from "./CampaignScreen.ts"
+import { Helm, Menu } from "../run/controls.ts"
+import { CampaignScreen } from "./views.ts"
 
 export function mount(element: HTMLElement) {
-  const play = Browser.run(CampaignScreen, element, { actions: [Boat, Menu] }).pipe(
+  const play = Browser.run(CampaignScreen, element, { actions: [Helm, Menu] }).pipe(
     Effect.scoped,
     Effect.provide(IndexedDB.layer("beacon-run")),
     Effect.tapError(error => Effect.logError(error))
@@ -82,6 +79,6 @@ export function mount(element: HTMLElement) {
 }
 ```
 
-`actions` lists every group the game binds. A group left out has no devices.
+`actions` lists every group the page and its games bind. A group left out has no devices.
 
-See [scene rules](./building-blocks.md), [composition](./runtime.md), [browser integration](./browser.md) and [testing](./testing.md).
+See [nodes](./nodes.md), [the page](./page.md), [browser integration](./browser.md) and [testing](./testing.md).

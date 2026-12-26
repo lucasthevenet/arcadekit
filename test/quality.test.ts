@@ -26,7 +26,7 @@ it("a bounded controller resists spikes, holds near budget and recovers with hea
 })
 it("a controller skips a cost of zero, which says that nothing was drawn", () => {
   const q = Quality.adaptive({ scales: [.5, 1], budgetMs: 10, window: 30 })
-  // A view runs once for a commit and once for a frame, and only the frame has a cost.
+  // A view reads zero before the first draw of its surface, and again after the surface was opened anew.
   for (let i = 0; i < 29; i++) {
     q.sample(0)
     q.sample(12)

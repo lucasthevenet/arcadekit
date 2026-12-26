@@ -1,16 +1,17 @@
-/** Panels that fill their element: the size a view draws at, its pixels, the pointer over it and what the page gives. */
+/** Views that fill their element: the size a view draws at, its pixels, the pointer over it and what the page gives. */
 import { afterEach, expect, it, vi } from "@effect/vitest"
-import { Effect, Schema } from "effect"
+import { Effect } from "effect"
 import { cdp } from "vitest/browser"
-import { Input, Message, Scene } from "arcadekit"
+import { Input, Node, Player } from "arcadekit"
 import { Browser, Canvas, Renderer } from "arcadekit/browser"
+import { Gpu } from "@arcadekit/gpu"
 import { Pixi } from "@arcadekit/pixi"
 import { Three } from "@arcadekit/three"
 import { Vgpu } from "@arcadekit/vgpu"
 import { present, presentUntil, services } from "../surfaces.ts"
 
 type Size = readonly [number, number]
-const renderers = ["Canvas", "Pixi", "Three", "Vgpu"] as const
+const renderers = ["Canvas", "Pixi", "Three", "Gpu", "Vgpu"] as const
 type Name = typeof renderers[number]
 
 const Pad = Input.actions("Fill", {
@@ -18,61 +19,89 @@ const Pad = Input.actions("Fill", {
   Y: Input.axis([Input.pointer("y", { surface: true })]),
   Hold: Input.button([Input.press({ surface: true })])
 })
-const Heard = Schema.Struct({ x: Schema.Finite, y: Schema.Finite, held: Schema.Boolean, presses: Schema.Int })
-const Board = Scene.local({ name: "Board", input: Pad, model: Heard })
-const BoardLogic = Board.logic({
-  init: () => ({ x: 0, y: 0, held: false, presses: 0 }),
-  on: { Hold: $ => $.evolve({ presses: n => n + 1 }) },
-  step: $ => $.evolve({ x: () => $.input.X, y: () => $.input.Y, held: () => $.input.Hold })
-})
+/** What the page hears of the pointer. */
+class Board extends Node.Service<Board>()("Board", {
+  make: Effect.fnUntraced(function*() {
+    const pointer = yield* Node.state({ x: 0, y: 0, held: false })
+    const presses = yield* Node.state(0)
+    yield* Node.connect(Node.pressed(Pad.Hold), () => presses.update(n => n + 1))
+    yield* Node.process(Effect.gen(function*() {
+      const { X, Y, Hold } = yield* Node.input(Pad, Player.Id.make("0"))
+      yield* pointer.set({ x: X, y: Y, held: Hold })
+    }))
+    return { heard: Effect.map(Effect.all([pointer.get, presses.get]), ([at, count]) => ({ ...at, presses: count })) }
+  })
+}) {}
 
 /** Green all over with a red corner at the bottom right, so a picture says what size it was drawn for. */
 const boards = {
-  Canvas: (settings: Renderer.Resolution, seen: (size: Size) => void) => Canvas.configure(settings).scene(BoardLogic).make({
-    size: "fill",
-    view: h => {
+  Canvas: (settings: Renderer.Resolution, seen: (size: Size) => void) =>
+    Canvas.configure(settings).node(Board, { size: "fill" }, h => {
       const [width, height] = h.size
       seen(h.size)
       return [
         h.rect("ground", { x: 0, y: 0, width, height, fill: "#00ff00" }),
         h.rect("corner", { x: width - 20, y: height - 20, width: 20, height: 20, fill: "#ff0000" })
       ]
-    }
-  }),
-  Pixi: (settings: Renderer.Resolution, seen: (size: Size) => void) => Pixi.configure(settings).scene(BoardLogic).make({
-    size: "fill",
-    view: h => {
+    }),
+  Pixi: (settings: Renderer.Resolution, seen: (size: Size) => void) =>
+    Pixi.configure(settings).node(Board, { size: "fill" }, h => {
       const [width, height] = h.size
       seen(h.size)
       return [
         h.rect("ground", { x: 0, y: 0, width, height, fill: 0x00ff00 }),
         h.rect("corner", { x: width - 20, y: height - 20, width: 20, height: 20, fill: 0xff0000 })
       ]
-    }
-  }),
-  Three: (settings: Renderer.Resolution, seen: (size: Size) => void) => Three.configure(settings).scene(BoardLogic).make({
-    size: "fill",
-    view: h => {
+    }),
+  Three: (settings: Renderer.Resolution, seen: (size: Size) => void) =>
+    Three.configure(settings).node(Board, { size: "fill" }, h => {
       const [width, height] = h.size
       seen(h.size)
       return h.group("board",
         h.camera("eye", { projection: "orthographic", height }),
         h.plane("ground", { scale: [width, height, 1], color: 0x00ff00 }),
         h.plane("corner", { position: [width / 2 - 10, 10 - height / 2, 1], scale: 20, color: 0xff0000 }))
-    }
-  }),
-  Vgpu: (settings: Renderer.Resolution, seen: (size: Size) => void) => Vgpu.configure(settings).scene(BoardLogic).make({
-    size: "fill",
-    view: h => {
+    }),
+  Vgpu: (settings: Renderer.Resolution, seen: (size: Size) => void) =>
+    Vgpu.configure(settings).node(Board, { size: "fill" }, h => {
       const [width, height] = h.size
       seen(h.size)
       return [
         h.rect("ground", { x: 0, y: 0, width, height, fill: 0x00ff00 }),
         h.rect("corner", { x: width - 20, y: height - 20, width: 20, height: 20, fill: 0xff0000 })
       ]
-    }
-  })
+    })
 }
+
+const world = Gpu.given({ camera: Gpu.eye(), sheets: Gpu.list({ at: "vec3f", size: "vec3f", color: "color" }) })
+const sheets = Gpu.thing({ each: world.sheets, shape: Gpu.square(), color: ({ each }) => Gpu.wgsl`${each.color}` })
+const sheetsPicture = Gpu.picture({ given: world, sees: { camera: [sheets] }, show: world.camera })
+/** The same board with nodes that draw themselves. */
+const gpuBoard = (settings: Renderer.Resolution, seen: (size: Size) => void) => Effect.gen(function*() {
+  const gpu = Gpu.configure(settings), loaded = yield* gpu.load(sheetsPicture)
+  let [width, height]: Size = [1, 1]
+  class GpuBoard extends Node.Service<GpuBoard>()("GpuBoard", {
+    make: Effect.fnUntraced(function*() {
+      yield* Renderer.nodes(Gpu.Gpu3D).draw((_, __, { size }) => {
+        seen([width, height] = size)
+        return null
+      })
+      yield* Gpu.show(loaded, {
+        camera: Effect.sync(() => ({
+          eye: [0, 0, 10], target: [0, 0, 0], near: 1, far: 100, projection: { kind: "orthographic", height }
+        })),
+        sheets: Effect.sync(() => [
+          { at: [0, 0, 0], size: [width, height, 1], color: 0x00ff00 },
+          { at: [width / 2 - 10, 10 - height / 2, 1], size: [20, 20, 1], color: 0xff0000 }
+        ])
+      })
+      return yield* Board.add("Board")
+    })
+  }) {}
+  return { view: Gpu.surface(GpuBoard, { size: "fill" }), layer: gpu.layer }
+})
+const boardOf = (name: Name, settings: Renderer.Resolution, seen: (size: Size) => void) =>
+  name === "Gpu" ? gpuBoard(settings, seen) : Effect.succeed({ view: boards[name](settings, seen), layer: Gpu.layer })
 
 /** An element at a known place of the page. */
 const mount = (css = "width:240px;height:120px") => Effect.acquireRelease(Effect.sync(() => {
@@ -132,9 +161,10 @@ const frame = Effect.callback<void>(resume => {
 const opened = (name: Name, settings: Renderer.Resolution, css?: string) => Effect.gen(function*() {
   let size: Size = [0, 0]
   const element = yield* mount(css)
-  const handle = yield* Browser.attach(boards[name](settings, next => { size = next }), element, { actions: [Pad] })
+  const { view, layer } = yield* boardOf(name, settings, next => { size = next })
+  const handle = yield* Effect.provide(Browser.attach(view, element, { actions: [Pad] }), layer)
   const canvas = element.querySelector("canvas")!
-  /** The size the view was last given, by a draw or by a commit. */
+  /** The size the view was given in what `run` does, and zero when nothing was drawn. */
   const given = (run: () => void) => {
     size = [0, 0]
     run()
@@ -145,8 +175,8 @@ const opened = (name: Name, settings: Renderer.Resolution, css?: string) => Effe
     size = [0, 0]
     return presentUntil(handle, () => size[0] > 0)
   })
-  const model = Effect.map(handle.tick, () => handle.shell.snapshots().get("Host/Board")!.model as typeof Heard.Type)
-  return { element, handle, canvas, given, drawn, model, get size() { return size }, forget: () => { size = [0, 0] } }
+  const heard = Effect.map(handle.tick, () => handle.read(board => board.heard))
+  return { element, handle, canvas, given, drawn, heard, get size() { return size }, forget: () => { size = [0, 0] } }
 })
 
 const mouse = (type: string, x: number, y: number, buttons = 0) =>
@@ -168,7 +198,7 @@ it.live.each(renderers)("%s follows its element: h.size, the drawing buffer and 
     // At 60, 30 inside the element.
     yield* mouse("mouseMoved", 80, 40)
     yield* mouse("mousePressed", 80, 40, 1)
-    let heard = yield* page.model
+    let heard = yield* page.heard
     expect(heard).toMatchObject({ held: true, presses: 1 })
     expect([heard.x, heard.y].map(at => at.toFixed(2))).toEqual(["-0.50", "-0.50"])
 
@@ -179,28 +209,28 @@ it.live.each(renderers)("%s follows its element: h.size, the drawing buffer and 
     }, () => ({ size: page.size, ...look(canvas, ratio) }))
     expect(next).toEqual({ size: [480, 200], buffer: [720, 300], middle: green, corner: red })
 
-    // The same place of the page is another part of the panel now, and the button is still held.
-    heard = yield* page.model
+    // The same place of the page is another part of the picture now, and the button is still held.
+    heard = yield* page.heard
     expect(page.size).toEqual([480, 200])
     expect(heard).toMatchObject({ held: true, presses: 1 })
     expect([heard.x, heard.y].map(at => at.toFixed(2))).toEqual(["-0.75", "-0.70"])
     yield* mouse("mouseMoved", 380, 160, 1)
     yield* mouse("mouseReleased", 380, 160)
-    heard = yield* page.model
+    heard = yield* page.heard
     expect(heard).toMatchObject({ held: false, presses: 1 })
     expect([heard.x, heard.y].map(at => at.toFixed(2))).toEqual(["0.50", "0.50"])
 
-    // The mouse rests now. It stays over the panel, and then the panel shrinks away from under it.
+    // The mouse rests now. It stays over the canvas, and then the canvas shrinks away from under it.
     yield* changed(canvas, () => { element.style.width = "400px" }, () => {})
-    heard = yield* page.model
+    heard = yield* page.heard
     expect([heard.x, heard.y].map(at => at.toFixed(2))).toEqual(["0.80", "0.50"])
     yield* changed(canvas, () => { element.style.width = "300px" }, () => {})
-    expect(yield* page.model).toMatchObject({ x: 0, y: 0, held: false, presses: 1 })
+    expect(yield* page.heard).toMatchObject({ x: 0, y: 0, held: false, presses: 1 })
   }).pipe(Effect.scoped, Effect.provide(services)))
 
 it.live.each(renderers)("%s shows a whole picture in every frame of a resize", name => Effect.gen(function*() {
-  const element = yield* mount()
-  yield* Effect.forkScoped(Browser.run(boards[name]({}, () => {}), element, { actions: [Pad] }))
+  const element = yield* mount(), { view, layer } = yield* boardOf(name, {}, () => {})
+  yield* Effect.forkScoped(Effect.provide(Browser.run(view, element, { actions: [Pad] }), layer))
   yield* Effect.promise(() => vi.waitFor(() => expect(element.querySelector("canvas")?.width).toBe(240)))
   const canvas = element.querySelector("canvas")!
   yield* frame
@@ -253,13 +283,12 @@ const layouts = [
   { page: "the whole window", canvas: "position:fixed;inset:0", size: "window" }
 ] as const
 
-it.live.each(layouts)("a panel takes the size of $page and keeps it", ({ canvas: css, size, ...given }) =>
+it.live.each(layouts)("a view takes the size of $page and keeps it", ({ canvas: css, size, ...given }) =>
   Effect.gen(function*() {
     yield* styled(`canvas { ${css} }`)
     const expected = size === "window" ? [window.innerWidth, window.innerHeight] : size
     const page = yield* opened("Canvas", { pixelRatio: 3 }, "element" in given ? given.element : undefined)
-    // The first commit after the canvas is on the page knows its size, so nothing is placed for another one.
-    expect(page.size).toEqual(expected)
+    // The first draw knows the size already, so nothing is drawn for another one.
     // A buffer three times as large must not make the element any larger.
     for (let i = 0; i < 3; i++) {
       expect(page.given(() => present(page.handle))).toEqual(expected)
@@ -275,7 +304,7 @@ it.live("a pointer is read inside the border and the padding of a canvas, under 
     present(page.handle)
     // The picture is 220 by 90 units at 10, 15, and each unit is two pixels of the page.
     yield* mouse("mouseMoved", 20 + 2 * (10 + 55), 10 + 2 * (15 + 45))
-    const heard = yield* page.model
+    const heard = yield* page.heard
     expect([heard.x, heard.y].map(at => at.toFixed(2))).toEqual(["-0.50", "0.00"])
   }).pipe(Effect.scoped, Effect.provide(services)))
 
@@ -283,11 +312,11 @@ it.live("a pointer that left the game with the focus is not pressed again by a r
   const page = yield* opened("Canvas", {})
   present(page.handle)
   yield* mouse("mousePressed", 80, 40, 1)
-  expect(yield* page.model).toMatchObject({ held: true, presses: 1 })
+  expect(yield* page.heard).toMatchObject({ held: true, presses: 1 })
   window.dispatchEvent(new Event("blur"))
-  expect(yield* page.model).toMatchObject({ held: false })
+  expect(yield* page.heard).toMatchObject({ held: false })
   yield* changed(page.canvas, () => { page.element.style.width = "300px" }, () => {})
-  expect(yield* page.model).toMatchObject({ held: false, presses: 1 })
+  expect(yield* page.heard).toMatchObject({ held: false, presses: 1 })
   yield* mouse("mouseReleased", 80, 40)
 }).pipe(Effect.scoped, Effect.provide(services)))
 
@@ -303,65 +332,59 @@ it.live.each(renderers)("%s waits for a hidden element and keeps its picture whi
     page.element.style.display = "none"
     yield* frame
     expect(page.given(() => present(page.handle))).toEqual([240, 120])
-    page.element.style.width = "300px"
-    page.element.style.display = "block"
-    yield* presentUntil(page.handle, () => page.canvas.width === 300)
-    expect(look(page.canvas)).toEqual({ buffer: [300, 120], middle: green, corner: red })
+    const shown = yield* changed(page.canvas, () => {
+      page.element.style.width = "300px"
+      page.element.style.display = "block"
+    }, () => look(page.canvas))
+    expect(shown).toEqual({ buffer: [300, 120], middle: green, corner: red })
   }).pipe(Effect.scoped, Effect.provide(services)))
 
-const Tile = Scene.local({ name: "Tile", key: Schema.String })
-const TileLogic = Tile.logic({})
-const Floor = Scene.local({ name: "Floor" })
-const FloorLogic = Floor.logic({})
+class Tile extends Node.Service<Tile>()("Tile", {
+  make: ({ name }: { readonly name: string }) => Effect.succeed({ name })
+}) {}
+class Floor extends Node.Service<Floor>()("Floor", {
+  make: Effect.fnUntraced(function*() {
+    yield* Tile.add("Left", { name: "left" })
+    yield* Tile.add("Right", { name: "right" })
+  })
+}) {}
 
-it.live.each(["alone", "inside an HTML view"])("a view places its children for the size of its element, %s", where =>
+it.live.each(["alone", "inside an HTML view"])("a view draws its children for the size of its element, %s", where =>
   Effect.gen(function*() {
     const drawn = new Map<string, Size>()
-    const placed = new Map<string, Size>()
-    const TilePanel = Canvas.scene(TileLogic).make({
-      view: h => {
-        placed.set(h.key, h.size)
-        return h.paint("tile", () => { drawn.set(h.key, h.size) })
-      }
-    })
-    const FloorPanel = Canvas.scene(FloorLogic).make({
-      size: "fill", view: h => Array.from({ length: Math.floor(h.size[0] / 100) }, (_, i) => h.place(TilePanel, { key: String(i) }))
-    })
+    const TileView = Canvas.node(Tile, (h, { name }) => h.paint("tile", () => { drawn.set(name, h.size) }))
+    const FloorView = Canvas.node(Floor, { size: "fill" }, h => h.nodes(TileView))
     const element = yield* mount()
-    const handle = where === "alone" ? yield* Browser.attach(FloorPanel, element)
-      : yield* Browser.attach(Browser.scene(FloorLogic).make({ view: h => h.viewport(FloorPanel) }), element)
+    const handle = where === "alone" ? yield* Browser.attach(FloorView, element)
+      : yield* Browser.attach(Browser.node(Floor, h => h.viewport(FloorView)), element)
     present(handle)
-    const at = (size: Size, count: number) => new Map(Array.from({ length: count }, (_, i) => [String(i), size]))
-    expect(drawn).toEqual(at([240, 120], 2))
+    const at = (size: Size) => new Map([["left", size], ["right", size]])
+    expect(drawn).toEqual(at([240, 120]))
+    drawn.clear()
     yield* changed(element.querySelector("canvas")!, () => { element.style.width = "430px" }, () => {})
-    placed.clear()
+    expect(drawn).toEqual(at([430, 120]))
     drawn.clear()
     yield* handle.tick
-    expect(placed).toEqual(at([430, 120], 4))
     present(handle)
-    expect(drawn).toEqual(at([430, 120], 4))
+    expect(drawn).toEqual(at([430, 120]))
   }).pipe(Effect.scoped, Effect.provide(services)))
 
 it.live("a crossfade goes on through a resize", () => Effect.gen(function*() {
-  class Next extends Message.make("Next") {}
-  const Tint = Scene.local({ name: "Tint", key: Schema.String })
-  const TintLogic = Tint.logic({})
-  const Show = Scene.local({ name: "Show", accepts: [Next], model: Schema.Struct({ color: Schema.String }) })
-  const ShowLogic = Show.logic({
-    init: () => ({ color: "#ff0000" }),
-    on: { Next: $ => $.set({ color: "#0000ff" }) },
-    children: ({ model }) => ({ tint: Scene.child(TintLogic, { key: model.color }) })
-  })
-  const TintPanel = Canvas.scene(TintLogic).make({
-    view: h => h.rect("tint", { x: 0, y: 0, width: h.size[0], height: h.size[1], fill: h.key })
-  })
-  const ShowPanel = Canvas.scene(ShowLogic).make({
-    size: "fill", crossfadeMs: 1000, view: h => h.children.tint(TintPanel)
-  })
-  const ShowView = Browser.scene(ShowLogic).make({
-    view: h => h.div.attrs({ style: "height:100%" }).children(
-      h.button.on("click", new Next()).children("Next"), h.viewport(ShowPanel))
-  })
+  class Tint extends Node.Service<Tint>()("Tint", {
+    make: ({ color }: { readonly color: string }) => Effect.succeed({ color })
+  }) {}
+  class Show extends Node.Service<Show>()("Show", {
+    make: Effect.fnUntraced(function*() {
+      const tint = yield* Node.group("Tint", Tint)
+      yield* tint.spawn({ color: "#ff0000" })
+      return { next: Effect.andThen(tint.free(() => true), tint.spawn({ color: "#0000ff" })) }
+    })
+  }) {}
+  const TintView = Canvas.node(Tint, (h, { color }) =>
+    h.rect("tint", { x: 0, y: 0, width: h.size[0], height: h.size[1], fill: color }))
+  const Picture = Canvas.node(Show, { size: "fill", crossfadeMs: 1000 }, h => h.nodes(TintView))
+  const ShowView = Browser.node(Show, (h, { next }) => h.div.attrs({ style: "height:100%" }).children(
+    h.button.on("click", next).children("Next"), h.viewport(Picture)))
   const element = yield* mount()
   const handle = yield* Browser.attach(ShowView, element)
   const canvas = element.querySelector("canvas")!
@@ -375,7 +398,7 @@ it.live("a crossfade goes on through a resize", () => Effect.gen(function*() {
     return r! > 100 && r! < 155 && b! > 100 && b! < 155
   }
   expect(half(200)).toBe(true)
-  // The old scene covers the new size as well, so the part that was not there before fades like the rest.
+  // The old picture covers the new size as well, so the part that was not there before fades like the rest.
   expect(yield* changed(canvas, () => { element.style.width = "480px" }, () => [canvas.width, half(20), half(440)]))
     .toEqual([480, true, true])
   present(handle, 1000)
@@ -415,12 +438,12 @@ it.live("Vgpu comes back at the size of its element on a new device", () => Effe
 it.live("a renderer that cannot follow its element says so", () => Effect.gen(function*() {
   const Fixed = Renderer.define({ draw: {}, open: () => Effect.succeed({ present() {} }) })
   const element = yield* mount()
-  const run = (size: Size | "fill") => Browser.run(Fixed.scene(FloorLogic).make({ size, view: () => null }), element)
+  const run = (size: Size | "fill") => Browser.run(Fixed.node(Floor, { size }, () => null), element)
   const failed = yield* Effect.flip(run("fill"))
   expect(failed).toBeInstanceOf(Renderer.Unavailable)
   expect(failed.message).toBe(
     "Unable to initialize Floor: This renderer cannot follow the size of its element. " +
-    "Give the panel a fixed size, such as [1280, 720]"
+    "Give the view a fixed size, such as [1280, 720]"
   )
   // A fixed size asks nothing new of it.
   expect(yield* Effect.timeoutOption(run([48, 48]), "200 millis")).toMatchObject({ _tag: "None" })

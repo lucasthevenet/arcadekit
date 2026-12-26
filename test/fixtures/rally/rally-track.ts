@@ -1,71 +1,64 @@
 /**
  * The views of Slipstream: the canvas the track is drawn on, the HTML around it, and the page that queues for a match.
  *
- * The canvas and the HTML are two views of one scene, so the track places its own surface with `h.viewport`. Which
+ * The canvas and the HTML are two views of one node, so the track places its own surface with `h.viewport`. Which
  * racer is yours comes from `h.seats`, which inside a session is this machine's own station.
  */
+import { Effect } from "effect"
+import type { Player } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
-import { ArenaLogic, type Lane, Lounge, Racer, RallyLogic } from "./rally.ts"
+import { Arena, type Lane, Practice, Race, Rally } from "./rally.ts"
 
-const idle: Lane = { distance: 0, speed: 0, boosts: 0 }
+type Drawn = Pick<Lane, "distance" | "speed" | "boosts">
+const idle: Drawn = { distance: 0, speed: 0, boosts: 0 }
 
 /** Your racer and your rival's, out of the members the match holds. A practice match has no rival. */
-const lanes = (racers: ReadonlyMap<string, Lane>, me: string | undefined) => ({
-  you: (me === undefined ? undefined : racers.get(me)) ?? idle,
-  rival: [...racers].find(([key]) => key !== me)?.[1]
+const sides = (lanes: readonly Lane[], me: Player.Id | undefined) => ({
+  you: lanes.find(lane => lane.player === me) ?? idle,
+  rival: lanes.find(lane => lane.player !== me)
 })
 
-const track = (rivals: boolean) =>
-  Canvas.scene(ArenaLogic).make({
-    size: [800, 360],
-    view: h =>
-      h.paint("draw", ctx => {
-        ctx.canvas.dataset["map"] = h.props.map
-        ctx.canvas.dataset["tick"] = String(h.tick)
-        const { you, rival } = lanes(h.all(Racer), h.seats[0]?.player)
-        draw(ctx, you, rivals ? rival ?? idle : undefined)
-      })
+const Track = Canvas.node(Arena, { size: [800, 360] }, Effect.fnUntraced(function*(h, { map, lanes }) {
+  const { you, rival } = sides(yield* lanes, h.seats[0]?.player)
+  return h.paint("draw", ctx => {
+    ctx.canvas.dataset["map"] = map
+    ctx.canvas.dataset["tick"] = String(h.tick)
+    draw(ctx, you, map === "circuit" ? rival ?? idle : undefined)
   })
+}))
 
-const TrainingGround = track(false)
-const RaceCircuit = track(true)
-
-/** The track with the page furniture around it. The canvas and this HTML are two views of one scene. */
-export const ArenaScreen = Browser.scene(ArenaLogic).make({
-  view: h => {
-    const circuit = h.props.map === "circuit"
-    return h.div.class("hud").children(
-      h.header(
-        h.div(h.small("Rally  /  One shared track"), h.h1("Slipstream")),
-        h.output(circuit ? "Match · Circuit" : "Solo · Training")
-      ),
-      h.viewport(circuit ? RaceCircuit : TrainingGround, {
-        label: "Slipstream. Tap or press Space to boost the mint racer."
-      }),
-      h.footer(
-        h.p("Tap the track or press Space to boost the mint racer."),
-        h.strong.attrs({ id: "score" }).children(lanes(h.all(Racer), h.seats[0]?.player).you.boosts + " boosts")
-      )
+/** The track with the page furniture around it. */
+const ArenaScreen = Browser.node(Arena, (h, { map, lanes }) => Effect.map(lanes, lanes =>
+  h.div.class("hud").children(
+    h.header(
+      h.div(h.small("Rally  /  One shared track"), h.h1("Slipstream")),
+      h.output(map === "circuit" ? "Match · Circuit" : "Solo · Training")
+    ),
+    h.viewport(Track, { label: "Slipstream. Tap or press Space to boost the mint racer." }),
+    h.footer(
+      h.p("Tap the track or press Space to boost the mint racer."),
+      h.strong.attr("id", "score").children(sides(lanes, h.seats[0]?.player).you.boosts + " boosts")
     )
-  }
-})
+  )
+))
 
-export const WebRally = Browser.scene(RallyLogic).make({
-  view: (h, model) =>
-    h.div(
-      // One track is on screen at a time: the match once its link is live, and practice until then.
-      h.div.class("arena").attr("data-lap", String(model.runs)).children(
-        h.links.race?.status === "live" ? h.children.race(ArenaScreen) : h.children.practice(ArenaScreen)
-      ),
-      model.searching
-        ? h.button.attrs({ id: "cancel" }).on("click", Lounge.CancelSearch).children("Cancel search")
-        : model.room !== null
-        ? h.button.attrs({ id: "leave" }).on("click", Lounge.Leave).children("Leave match")
-        : h.button.attrs({ id: "play" }).on("click", Lounge.Play({ playlist: "race" })).children("Find match")
-    )
-})
+const PracticeScreen = Browser.node(Practice, (h, { match }) => h.session(match, ArenaScreen))
+const RaceScreen = Browser.node(Race, (h, { match }) => h.session(match, ArenaScreen))
 
-function draw(ctx: CanvasRenderingContext2D, you: Lane, rival: Lane | undefined) {
+export const WebRally = Browser.node(Rally, Effect.fnUntraced(function*(h, rally) {
+  const race = yield* rally.race
+  const live = race !== undefined && (yield* race.match.link).status === "live"
+  return h.div(
+    // One track is on screen at a time: the match once its link is live, and practice until then.
+    h.div.class("arena").attr("data-lap", String(yield* rally.runs))
+      .children(...h.nodes(live ? RaceScreen : PracticeScreen)),
+    race !== undefined ? h.button.attr("id", "leave").on("click", rally.leave).children("Leave match")
+      : (yield* rally.searching) ? h.button.attr("id", "cancel").on("click", rally.cancel).children("Cancel search")
+      : h.button.attr("id", "play").on("click", rally.play).children("Find match")
+  )
+}))
+
+function draw(ctx: CanvasRenderingContext2D, you: Drawn, rival: Drawn | undefined) {
   const live = rival !== undefined
   const sky = ctx.createLinearGradient(0, 0, 0, 196)
   sky.addColorStop(0, live ? "#292358" : "#103957")
@@ -124,8 +117,8 @@ function draw(ctx: CanvasRenderingContext2D, you: Lane, rival: Lane | undefined)
     ctx.restore()
   }
   const gap = rival ? 225 * Math.tanh((you.distance - rival.distance) / 280) : 0
-  if (rival) racer(400 - gap, 231, rival.speed, "#ff9085")
-  racer(400 + gap, rival ? 305 : 231, you.speed, "#80f8cb")
+  if (rival) racer(400 - gap, 231, rival.speed / 30, "#ff9085")
+  racer(400 + gap, rival ? 305 : 231, you.speed / 30, "#80f8cb")
   ctx.fillStyle = "#fff"
   ctx.font = "bold 18px monospace"
   ctx.fillText(rival ? "RIVAL  /  " + Math.round(rival.distance) + " m" : "TRAINING TRACK", 26, 38)

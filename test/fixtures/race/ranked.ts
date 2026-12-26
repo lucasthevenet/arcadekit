@@ -1,6 +1,6 @@
 import { Context, Effect, Schema } from "effect"
 import { Policy, Session } from "arcadekit"
-import { Finished, Race, RaceLogic } from "./race.ts"
+import { Finished, RaceGame } from "./race.ts"
 
 export class Unavailable extends Schema.TaggedError<Unavailable>()(
   "Unavailable", { reason: Schema.String }
@@ -15,14 +15,12 @@ export class Scores extends Context.Service<Scores, {
 }>()("race/Scores") {}
 
 /** Runs once per confirmed finish, on the machine that owns the match. The race never waits for it or knows it. */
-export const submitResult = Policy.onConfirmed(Race, Finished).make(({ message }) =>
-  Effect.gen(function*() {
-    const scores = yield* Scores
-    yield* scores.submit({ runId: message.runId, ticks: message.ticks, key: "race-result/" + message.runId })
-    return []
-  })
-)
+export const submitResult = Policy.onConfirmed(RaceGame, Finished, Effect.fnUntraced(function*({ message }) {
+  const scores = yield* Scores
+  yield* scores.submit({ runId: message.runId, ticks: message.ticks, key: "race-result/" + message.runId })
+  return []
+}))
 
 /** A race whose result is submitted. An unranked one is the same session without the policy. */
 export const ranked = (runId: string) =>
-  Session.run(Session.local(RaceLogic, { props: { runId } }), { policies: [submitResult] })
+  Session.run(Session.local(RaceGame, { props: { runId } }), { policies: [submitResult] })

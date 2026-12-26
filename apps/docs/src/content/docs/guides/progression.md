@@ -39,10 +39,34 @@ Use nonnegative safe integers for XP and points. `initial(xp)` starts with all a
 | `Diver.refund(diver, "Fins")` | Return the last rank's cost. A learned Magnet blocks this refund with `RequiredBy`. |
 | `Diver.respec(diver)` | Return a state with all ranks reset, preserving XP, points earned and level unlocks. |
 
-`train` and `refund` return an Effect `Result`. Handle a failure where the scene decides, and store the new state where it succeeds. Each branch must be affordable at maximum level, counting shared prerequisites once. Branches can compete for the same points. Definitions reject cycles, missing ranks and duplicate unlocks.
+`train` and `refund` return an Effect `Result`. Handle a failure where the node decides, and store the new state where it succeeds. Each branch must be affordable at maximum level, counting shared prerequisites once. Branches can compete for the same points. Definitions reject cycles, missing ranks and duplicate unlocks.
 
-Use `Diver.skill` as a field of the choice that trains it, and `Diver.level`, `Diver.unlock` and `Diver.failure` in the messages a scene emits. If one award crosses several levels, emit a message for each entry in `gain.levels`. Run external rewards from a confirmed policy so a rolled-back prediction cannot pay out.
+Use `Diver.skill` as a field of the choice that trains it, and `Diver.level`, `Diver.unlock` and `Diver.failure` in the messages a game announces. If one award crosses several levels, announce a message for each entry in `gain.levels`. Do external rewards in a [policy](/guides/messages/#ask-a-service), which runs only on confirmed messages, so a rolled-back prediction cannot pay out.
 
-Store `Diver.schema` in your scene, ECS value component or save profile. It records the track name, XP and ranks. Restoring checks rank limits, level gates, prerequisites and the total budget. Level, unlocks and balances follow from the definition. Migrate old saves when changing skill IDs, prices or thresholds.
+```ts
+import { Effect } from "effect"
+import { Input, Message, Node, type Player } from "arcadekit"
+
+const Training = Input.actions("Training", { Train: Input.choice({ skill: Diver.skill }) })
+class LevelUp extends Message.make("LevelUp", { level: Diver.level }) {}
+
+class Explorer extends Node.Service<Explorer>()("Explorer", {
+  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+    const progress = yield* Node.state(Diver.initial())
+    yield* Node.connect(Node.pressed(Training.Train, player), ({ skill }) =>
+      progress.update(now => Result.getOrElse(Diver.train(now, skill), () => now)))
+    return {
+      view: Effect.map(progress.get, now => Diver.view(now)),
+      gain: Effect.fnUntraced(function*(xp: number) {
+        const gain = Diver.gain(yield* progress.get, xp)
+        yield* progress.set(gain.state)
+        for (const level of gain.levels) yield* Node.announce(new LevelUp({ level }))
+      })
+    }
+  })
+}) {}
+```
+
+Use `Diver.schema` for the props of a node, an ECS value component or a save profile. It records the track name, XP and ranks. Restoring checks rank limits, level gates, prerequisites and the total budget. Level, unlocks and balances follow from the definition. Migrate old saves when changing skill IDs, prices or thresholds.
 
 Run `pnpm run test:progression` to play both routes in Chromium and compare replay checkpoints with Node. `pnpm run bench:progression` times 512 actors gaining XP and changing skills over 300 ticks, then repeats the run from a saved checkpoint and compares results.

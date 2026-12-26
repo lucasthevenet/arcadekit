@@ -1,11 +1,11 @@
 /**
- * Wind Sprint: the audio family on the scene tree.
+ * Wind Sprint: a game that announces what happened, and a page that turns it into sound.
  *
- * A simulation emits what happened. The local scene above it hears those messages once the session confirms them and
- * turns each one into sound, so a boost that was predicted and rolled back is never heard twice.
+ * The page hears a message once the session confirms its tick, so a boost that was predicted and rolled back is never
+ * heard twice.
  */
-import { Schema } from "effect"
-import { Input, Message, Scene, Session } from "arcadekit"
+import { Effect, Schema } from "effect"
+import { Input, Message, Node, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 
@@ -50,49 +50,45 @@ export const Pad = Input.actions("Sprint", {
   Restart: Input.button([Input.key("KeyR")])
 })
 
-export const Sprint = Scene.simulation({
-  name: "Sprint",
-  model: Schema.Struct({ distance: Schema.Finite, charges: Schema.Int, finished: Schema.Boolean }),
-  input: { Boost: Pad.Boost },
-  emits: [Boosted, Finished]
-})
+export class Sprint extends Node.Service<Sprint>()("Sprint", {
+  make: Effect.fnUntraced(function*() {
+    const distance = yield* Node.state(0), charges = yield* Node.state(3), finished = yield* Node.state(false)
+    yield* Node.connect(Node.pressed(Pad.Boost), Effect.fnUntraced(function*() {
+      if ((yield* finished.get) || (yield* charges.get) === 0) return
+      yield* charges.update(n => n - 1)
+      yield* distance.update(n => n + 12)
+      yield* Node.announce(new Boosted({ distance: yield* distance.get }))
+    }))
+    yield* Node.process(Effect.gen(function*() {
+      if (yield* finished.get) return
+      yield* distance.update(n => Math.min(100, n + 1))
+      if ((yield* distance.get) < 100) return
+      yield* finished.set(true)
+      yield* Node.announce(new Finished({ distance: 100 }))
+    }))
+    return { distance: distance.get, charges: charges.get, finished: finished.get }
+  })
+}) {}
+export const SprintGame = Node.simulation(Sprint, { input: [Pad], emits: [Boosted, Finished] })
 
-export const SprintLogic = Sprint.logic({
-  init: () => ({ distance: 0, charges: 3, finished: false }),
-  on: {
-    Boost: $ =>
-      $.model.finished || $.model.charges === 0
-        ? $.model
-        : $.evolve({ charges: charges => charges - 1, distance: distance => distance + 12 })
-          .emit(new Boosted({ distance: $.model.distance + 12 }))
-  },
-  step: $ => {
-    if ($.model.finished) return $.model
-    const distance = $.model.distance + 1
-    return distance >= 100
-      ? $.set({ distance: 100, charges: $.model.charges, finished: true }).emit(new Finished({ distance: 100 }))
-      : $.evolve({ distance })
-  }
-})
+/** One run, from the start to the line. */
+export class Run extends Node.Service<Run>()("Run", {
+  make: () => Effect.map(Session.add("Sprint", Session.local(SprintGame)), match => ({ match }))
+}) {}
 
 /**
- * The local scene around the sprint. It owns the session, hears what the runner did once it is confirmed and cues the
- * sound. Starting again mounts a new session beside the old one's sound.
+ * The page around the runs. It hears what the runner did once it is confirmed and cues the sound.
  *
- * `$.run` starts a cue outside the tick, so a slow or locked device never stalls the simulation, and `Audio.cue`
- * ends by itself without failing the scene.
+ * `Node.fork` starts a cue outside the tick, so a slow or locked device never stalls the game. The page forks it and not
+ * the run, so the last tone of a run still sounds when the next one begins.
  */
-export const Practice = Scene.local({ name: "Practice", model: Schema.Int, input: { Restart: Pad.Restart } })
-
-export const PracticeLogic = Practice.logic({
-  uses: [Scene.optional(Sprint)],
-  init: () => 0,
-  on: {
-    Restart: $ => $.set($.model + 1),
-    Sprint: {
-      Boosted: $ => $.run(Audio.cue(Cues.boost, { bus: "effects" })),
-      Finished: $ => $.run(Audio.cue(Cues.finish, { bus: "effects", priority: 5 }))
-    }
-  },
-  children: ({ model }) => ({ sprint: Session.local(SprintLogic, { key: String(model) }) })
-})
+export class Practice extends Node.Service<Practice>()("Practice", {
+  make: Effect.fnUntraced(function*() {
+    const runs = yield* Node.group("Run", Run, ({ match }) => Effect.andThen(
+      Node.connect(match.heard(Boosted), () => Node.fork(Audio.cue(Cues.boost, { bus: "effects" }))),
+      Node.connect(match.heard(Finished), () => Node.fork(Audio.cue(Cues.finish, { bus: "effects", priority: 5 })))
+    ))
+    yield* runs.spawn()
+    yield* Node.connect(Node.pressed(Pad.Restart), () => Effect.andThen(runs.free(), runs.spawn()))
+  })
+}) {}

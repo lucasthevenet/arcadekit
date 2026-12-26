@@ -1,17 +1,20 @@
-import { Schema } from "effect"
-import { Input, Scene, Session } from "arcadekit"
+import { Effect, Schema } from "effect"
+import { Input, Node, Session } from "arcadekit"
 import { Camera2D, Viewport } from "arcadekit/camera"
 import { Bounds2, Vec2 } from "arcadekit/math"
 import { Visibility } from "arcadekit/quality"
 
-export const Survey = Scene.simulation({
-  name: "StarCensus", model: Schema.Struct({ phase: Schema.Finite }),
-  // The display reads the sky through this, because it is a scene of this machine and not part of the simulation.
-  shares: ({ model }) => model.phase
-})
-export const SurveyLogic = Survey.logic({
-  init: () => ({ phase: 0 }),
-  step: $ => $.evolve({ phase: p => p + $.dt })
+/** The sky, which turns by itself. */
+export class Survey extends Node.Service<Survey>()("StarCensus", {
+  make: Effect.fnUntraced(function*() {
+    const phase = yield* Node.state(0)
+    yield* Node.process(Effect.flatMap(Node.delta, dt => phase.update(at => at + dt)))
+    return { phase: phase.get }
+  })
+}) {}
+/** The display reads the sky through what it shows, because the display is on this machine and not in the simulation. */
+export const SurveyGame = Node.simulation(Survey, {
+  shows: { model: Schema.Struct({ phase: Schema.Finite }), read: sky => Effect.map(sky.phase, phase => ({ phase })) }
 })
 
 export const Controls = Input.actions("Display", {
@@ -22,23 +25,21 @@ export const Controls = Input.actions("Display", {
 
 /**
  * The display: what the viewer panned to, which resolution they chose, and whether the sky draws every star. These
- * belong to this machine, not to the simulation, so they live in a local scene that owns the session.
+ * belong to this machine, not to the simulation, so they live in the node of the page that holds the session.
  */
-const settings = Schema.Struct({ position: Schema.Int, mode: Schema.String, heavy: Schema.Boolean })
-export type Settings = typeof settings.Type
-export const Display = Scene.local({ name: "Display", model: settings, input: Controls })
-
-export const DisplayLogic = Display.logic({
-  uses: [Scene.optional(Survey)],
-  children: () => ({ sky: Session.local(SurveyLogic) }),
-  init: () => ({ position: 640, mode: "auto", heavy: false }),
-  on: {
-    Pan: ($, { position }) => $.evolve({ position }),
-    Mode: ($, { mode }) => $.evolve({ mode }),
+export class Display extends Node.Service<Display>()("Display", {
+  make: Effect.fnUntraced(function*() {
+    const sky = yield* Session.add("Sky", Session.local(SurveyGame))
+    const position = yield* Node.state(640)
+    const mode = yield* Node.state("auto")
+    const heavy = yield* Node.state(false)
+    yield* Node.connect(Node.pressed(Controls.Pan), ({ data }) => position.set(data.position))
+    yield* Node.connect(Node.pressed(Controls.Mode), ({ data }) => mode.set(data.mode))
     // Drawing every star is a real cost, which is what the adaptive resolution answers to.
-    Load: $ => $.evolve({ mode: "auto", heavy: h => !h })
-  }
-})
+    yield* Node.connect(Node.pressed(Controls.Load), () => Effect.andThen(mode.set("auto"), heavy.update(was => !was)))
+    return { sky, position: position.get, mode: mode.get, heavy: heavy.get }
+  })
+}) {}
 
 export const stars = Array.from({ length: 2400 }, (_, i) => {
   const x = (i * 6343.9) % 3600, y = (i * 435.8 + 191 * Math.sin(i)) % 1200

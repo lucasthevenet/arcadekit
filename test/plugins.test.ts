@@ -1,14 +1,14 @@
 import assert from "node:assert/strict"
 import { it } from "@effect/vitest"
 import { Context, Effect, Layer, Schema } from "effect"
-import { Scene, Session } from "arcadekit"
-import { Phase, Resource, System } from "arcadekit/ecs"
+import { Node, Session } from "arcadekit"
+import { Phase, Resource, System, World } from "arcadekit/ecs"
 import { Scalar } from "arcadekit/math"
 import { Plugin } from "arcadekit/plugins"
 import { Story } from "arcadekit/testing"
-import { builds, Kite, Weather, WeatherLogic } from "./fixtures/plugins/plugins.ts"
+import { builds, Kite, Weather } from "./fixtures/plugins/plugins.ts"
 
-// The assembler is not part of the scene kernel, so these fixtures stay here rather than in the example.
+// The assembler is not part of the tree of nodes, so these fixtures stay here rather than in the example.
 const Wind = Resource.make("Wind", Schema.Finite, () => 0)
 const Height = Resource.make("Height", Schema.Finite, () => 140)
 const capabilities = ["headless", "replay", "rollback"] as const
@@ -49,7 +49,9 @@ it.effect("dependency order, schedules, configuration and checkpoints are stable
   assert.deepEqual(plan.manifest.map(p => p.id), ["weather", "kite"])
   assert.deepEqual(plan.world.plan.map(s => s.name), ["Breeze", "Sail"])
   const play = ({ world }: typeof plan) =>
-    Story.simulate(Scene.simulation({ name: "Festival", world }).logic({ init: () => ({}) }))
+    Story.simulate(Node.simulation(Node.Service<{ readonly Festival: true }>()("Festival", {
+      make: () => World.add("World", world)
+    })))
   const story = yield* play(plan), same = yield* play(other), stronger = yield* play(festival(3))
   story.tick(10)
   same.restore(story.checkpoint())
@@ -116,33 +118,35 @@ it.effect("Layer requirements flow through the graph and partial startup release
     assert.deepEqual(trace, ["open", "release", "open", "release"])
   }))
 
-it.effect("a scene runs on its own once the scenes it names are in scope", () => Effect.gen(function*() {
-  const sky = yield* Story.simulate(WeatherLogic, { props: { strength: 2 } })
+it.effect("a node that asks for nothing above it runs on its own", () => Effect.gen(function*() {
+  const sky = yield* Story.simulate(Node.simulation(Weather), { props: { strength: 2 } })
   for (let i = 0; i < 23; i++) sky.tick()
-  assert.notEqual(sky.model(Weather)?.wind, 0)
+  assert.notEqual(sky.read(weather => weather.wind), 0)
 }))
 
 it.effect("a save of a build with the kite round trips, and a build without it refuses the save", () =>
   Effect.gen(function*() {
   const game = yield* Session.run(Session.local(builds.full, { props: { strength: 2 } }), {})
   for (let i = 0; i < 60; i++) yield* game.tick()
-  const wind = game.model(Weather)
-  const height = game.model(Kite)
-  assert.ok(height !== undefined && height.height !== 140)
+  const flying = ({ wind }: { readonly wind: Effect.Effect<number> }) => Effect.all({
+    wind, kites: Effect.flatMap(Node.all(Kite), kites => Effect.all(kites.map(kite => kite.height)))
+  })
+  const now = game.read(flying)
+  assert.equal(now.kites.length, 1)
+  assert.notEqual(now.kites[0], 140)
   const saved = game.checkpoint()
 
   const again = yield* Session.run(Session.local(builds.full, { props: { strength: 2 }, resume: saved }), {})
-  assert.deepEqual(again.model(Weather), wind)
-  assert.deepEqual(again.model(Kite), height)
+  assert.deepEqual(again.read(flying), now)
   for (let i = 0; i < 10; i++) {
     yield* again.tick()
     yield* game.tick()
   }
-  assert.deepEqual(again.model(Kite), game.model(Kite))
+  assert.deepEqual(again.read(flying), game.read(flying))
 
-  // The kite is a scene this build never selects, so the save has a node with nowhere to go.
+  // The kite is a node this build never adds, so the save has a node with nowhere to go.
   const refused = yield* Effect.flip(
     Session.run(Session.local(builds.bare, { props: { strength: 2 }, resume: saved }), {}))
   assert.equal(refused._tag, "InvalidCheckpoint")
-  assert.match(refused.message, /nothing selects Festival\/Kite/)
+  assert.match(refused.message, /Festival has no Kite/)
   }))

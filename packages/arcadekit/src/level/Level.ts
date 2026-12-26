@@ -44,7 +44,7 @@ export function define<const T extends Objects>(objects: T): Definition<T> {
       }
       return true
     }))
-  // Validate every cell on import and restore. A scene can check a frozen plan in constant time.
+  // Validate every cell on import and restore. A frozen plan is then checked in constant time.
   const known = new WeakSet<Plan<T>>()
   const plan = Schema.declare<Plan<T>>((value): value is Plan<T> => known.has(value as Plan<T>))
   // Object.entries erases the correspondence between each literal tag and its codec.

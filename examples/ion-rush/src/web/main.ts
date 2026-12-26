@@ -5,9 +5,9 @@ import { Asset } from "arcadekit/assets"
 import { Browser, WebAudio } from "arcadekit/browser"
 import { Menu } from "../game/game.ts"
 import { Pilot } from "../race/controls.ts"
-import { createWorld } from "../world/view.ts"
+import { graphics, quality } from "./graphics.ts"
 import { screen } from "./screen.ts"
-import { services } from "./services.ts"
+import { platform } from "./services.ts"
 import "@fontsource-variable/archivo/standard.css"
 import "@fontsource/jersey-10/latin-400.css"
 import "./style.css"
@@ -16,18 +16,18 @@ const app = document.getElementById("app")!
 const play = Effect.gen(function* () {
   yield* WebAudio.unlockOn(document)
   yield* WebAudio.pauseWhileHidden(document)
-  const world = yield* Effect.acquireRelease(Effect.sync(createWorld), world => Effect.sync(world.dispose))
-  const game = screen(yield* services, world)
-  const handle = yield* Browser.attach(game, app, { actions: [Menu, Pilot] })
+  const handle = yield* Browser.attach(screen, app, { actions: [Menu, Pilot] })
   handle.clock.watch({
     drawn: frame => {
-      if (frame.intervalMs !== null) world.quality.sample(frame.intervalMs)
+      if (frame.intervalMs !== null) quality.sample(frame.intervalMs)
     }
   })
   yield* Browser.drive(handle, app)
 }).pipe(
   Effect.scoped,
+  Effect.provide(platform),
   Effect.provide([
+    graphics,
     Asset.layer(),
     WebAudio.layer(),
     Layer.provide(Input.layerBindings({ key: "ion-rush" }), KeyValueStore.layerMemory)

@@ -5,7 +5,6 @@ import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
 import { Session } from "arcadekit"
-import type { Scene } from "arcadekit"
 import { SessionHost } from "arcadekit/server"
 import type { Transport } from "arcadekit/transport"
 import type { SessionAuth } from "arcadekit/rooms"
@@ -55,7 +54,7 @@ function watched(connection: Transport.Connection, broke: Deferred.Deferred<void
  * `match` declares the session of one room. That is where a game passes its props.
  */
 export function open<const T extends string, Proof, A, AuthR, E = never, HR = never>(
-  match: (options: { readonly room: string; readonly seats: number }) => Session.Child<Scene.AnyLogic>,
+  match: (options: { readonly room: string; readonly seats: number }) => Session.Child,
   options: Options<T, Proof, A, AuthR, E, HR>
 ): Effect.Effect<Directory<Proof, T, A, E>, never, Scope.Scope | AuthR | HR> {
   return Effect.gen(function*() {
@@ -263,7 +262,7 @@ export function open<const T extends string, Proof, A, AuthR, E = never, HR = ne
         const lifetime = yield* Scope.fork(scope)
         const { host, seats } = yield* Effect.gen(function*() {
           // The room's id names the match, which is what every peer builds its wire from.
-          const host = yield* SessionHost.host<E, HR>(
+          const host = yield* SessionHost.host(
             match({ room: room.id, seats: teams.length }),
             { ...options.server, match: room.id, maxPlayers: teams.length }
           )

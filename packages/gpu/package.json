@@ -1,0 +1,37 @@
+{
+  "name": "@arcadekit/gpu",
+  "version": "1.0.0-alpha.2",
+  "description": "WebGPU renderer for Arcadekit",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lucasthevenet/arcadekit.git",
+    "directory": "packages/gpu"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "prepack": "pnpm run build"
+  },
+  "peerDependencies": {
+    "arcadekit": "1.0.0-alpha.2",
+    "effect": "^4.2.1"
+  },
+  "devDependencies": {
+    "arcadekit": "workspace:*",
+    "effect": "4.2.1"
+  }
+}

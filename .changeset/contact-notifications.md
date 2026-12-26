@@ -3,4 +3,4 @@
 "@arcadekit/rapier": minor
 ---
 
-Handle `Physics2D.Contact` or `Physics3D.Contact` in the `on` of a scene that accepts it. Remove the solver's `events` option and the implicit world event handlers. Emit a message of your own for other scenes.
+Hear the contacts of a world with `Node.connect(world.heard(Physics2D.Contact), ...)`, or `Physics3D.Contact`, in the node that holds it. A body that is a node has the signals `entered` and `exited` instead. Remove the solver's `events` option and the implicit world event handlers.

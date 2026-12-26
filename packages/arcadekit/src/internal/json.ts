@@ -1,8 +1,8 @@
 /**
- * Values of a scene as JSON, for what leaves this machine or outlives it: a checkpoint with its models and worlds, the
+ * Values of a game as JSON, for what leaves this machine or outlives it: a checkpoint with its state and worlds, the
  * props of a session, and what its authority sends.
  *
- * What JSON holds is written and read as the schema of the scene says, and nothing else touches it. Only a value that
+ * What JSON holds is written and read as its schema says, and nothing else touches it. Only a value that
  * JSON does not hold, such as a bigint or Infinity, goes through `Schema.toCodecJson`. Using that for everything would
  * change values that need no help: it can read a null as undefined, and the text "3" as a bigint.
  *

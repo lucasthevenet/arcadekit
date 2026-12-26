@@ -1,8 +1,8 @@
-// End-to-end scene ticks, including copy-on-write, queries, and snapshot publication.
+// End-to-end ticks of a game that is one world, including copy-on-write, queries, and snapshot publication.
 import { strict as assert } from "node:assert"
 import { performance } from "node:perf_hooks"
 import { Effect } from "effect"
-import { Scene, Session } from "arcadekit"
+import { Node, Session } from "arcadekit"
 import { Phase, Prefab, System, World } from "arcadekit/ecs"
 import { Drift, Frozen, Movers, Position, Velocity } from "../test/fixtures/couriers/couriers.ts"
 
@@ -18,18 +18,17 @@ const Bulk = System.define("Bulk", { phase: Phase.motion, query: Movers }).make(
 
 function movement(count: number, system: typeof Drift | typeof Bulk) {
   const world = World.define({ components: [Position, Velocity, Frozen], systems: [system] })
-  const Movement = Scene.simulation({ name: "Movement", world })
-  const session = Effect.runSync(Session.run(Session.local(Movement.logic({
-    init({ world }) {
+  class Movement extends Node.Service<Movement>()("Movement", {
+    make: () => Effect.map(World.add("World", world, world => {
       for (let i = 0; i < count; i++) {
         world.spawn(Particle, {
           p: { x: i % 101, y: i % 113 },
           v: { x: i % 11 - 5, y: i % 13 - 6 }
         })
       }
-      return {}
-    }
-  }))))
+    }), held => held.view)
+  }) {}
+  const session = Effect.runSync(Session.run(Session.local(Node.simulation(Movement))))
   const times: number[] = []
   return {
     run(measure: boolean) {
@@ -38,7 +37,7 @@ function movement(count: number, system: typeof Drift | typeof Bulk) {
       if (measure) times.push(performance.now() - start)
     },
     verify() {
-      const state = session.world(Movement)!, { tick } = session.state
+      const state = session.read(view => view), { tick } = session.state
       assert.equal(state.size, count)
       assert.equal(state.count(Movers), count)
       for (const { p, entity: { index: i } } of state.rows(Movers)) {

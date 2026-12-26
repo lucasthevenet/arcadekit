@@ -9,7 +9,7 @@ import { soon, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 
 import { Replay } from "arcadekit/replay"
-import { RinkLogic } from "./fixtures/rink/rink.ts"
+import { RinkGame } from "./fixtures/rink/rink.ts"
 
 const bundle = await build({ entryPoints: ["test/inspector.browser.ts"], bundle: true, write: false, globalName: "checks" })
 
@@ -123,18 +123,18 @@ async function press(page, control) {
   await page.mouse.up()
 }
 
-test("select a scene of a live tree with a press that outlasts a refresh", async ({ browser }) => {
+test("select a node of a live page with a press that outlasts a refresh", async ({ browser }) => {
   const { page, ui, click, tick, advance, dispose } = await setup(browser, "rink")
   await click("launcher")
   await advance(0)
   await advance(17)
   await tick(2)
-  const scenes = ui.locator(".scene")
-  const pressed = ui.locator(".scene[aria-pressed=true]")
-  assert.equal(await scenes.count(), 3)
+  const nodes = ui.locator(".node")
+  const pressed = ui.locator(".node[aria-pressed=true]")
+  assert.equal(await nodes.count(), 3)
   for (const index of [2, 1]) {
-    await press(page, scenes.nth(index))
-    assert.equal(await pressed.getAttribute("title"), await scenes.nth(index).getAttribute("title"))
+    await press(page, nodes.nth(index))
+    assert.equal(await pressed.getAttribute("title"), await nodes.nth(index).getAttribute("title"))
   }
   // The panel goes on following the game once the press ends.
   await advance(34)
@@ -142,11 +142,11 @@ test("select a scene of a live tree with a press that outlasts a refresh", async
   assert.match(await ui.locator("#status").innerText(), /Live/i)
 
   // The space bar clicks on release too, and the keyboard goes back to the game when the page takes the focus.
-  await scenes.nth(0).focus()
+  await nodes.nth(0).focus()
   await page.keyboard.down("Space")
   await page.waitForTimeout(250)
   await page.keyboard.up("Space")
-  assert.equal(await pressed.getAttribute("title"), await scenes.nth(0).getAttribute("title"))
+  assert.equal(await pressed.getAttribute("title"), await nodes.nth(0).getAttribute("title"))
   await page.locator("canvas").focus()
   await page.waitForTimeout(250)
   assert.equal(await page.evaluate(() => document.activeElement.tagName), "CANVAS")
@@ -169,7 +169,7 @@ test("browse the world and the activity of a live session", async ({ browser }) 
   await dispose()
 })
 
-test("scrub and export a recorded scene", async ({ browser }) => {
+test("scrub and export a recorded game", async ({ browser }) => {
   const { page, ui, click, tick, advance, scrub, dispose } = await setup(browser, "rink")
   const state = () => page.evaluate(() => game.state())
   // The host runs its first tick when it mounts, before a tool can watch it.
@@ -218,8 +218,8 @@ test("scrub and export a recorded scene", async ({ browser }) => {
   // The recording holds the whole match, not the window, so it replays from its first tick.
   const tape = await Effect.runPromise(Replay.decode(await download("replay")))
   assert.deepEqual([tape.start, tape.ticks.length], [0, 8])
-  const end = await Effect.runPromise(Replay.verify(RinkLogic, tape))
-  assert.equal(end.state.nodes[0].model.x, 174)
+  const end = await Effect.runPromise(Replay.verify(RinkGame, tape))
+  assert.equal(end.state.game.read(rink => rink.x), 174)
   assert.equal(await page.evaluate(() => game.verify()), true)
   await click("next")
   await tick(4)

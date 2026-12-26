@@ -1,12 +1,12 @@
 /**
- * Coral Loop: one asset bundle feeding a simulation and the view that draws it.
+ * Coral Loop: one asset bundle feeding a game and the view that draws it.
  *
- * A commit is synchronous, so a simulation scene never waits for a loader. The garage is a local scene: it acquires
- * the course, then selects the sprint and hands the course over as props. The car texture is the view's business,
- * not the model's, so the canvas panel declares it with `withAssets` and the surface holds that lease.
+ * A tick is synchronous, so a game never waits for a loader. The garage is on the page: it acquires the course, then
+ * opens the sprint and hands the course over as props. The car texture is the view's business, not the game's, so the
+ * canvas view names it in `assets` and the surface holds that lease.
  */
 import { Effect, Schema } from "effect"
-import { Input, Message, Scene, Session } from "arcadekit"
+import { Input, Node, Session } from "arcadekit"
 import { Asset, Manifest } from "arcadekit/assets"
 
 export const Course = Schema.Struct({
@@ -31,50 +31,33 @@ export const Pad = Input.actions("Sprint", {
   Restart: Input.button([Input.key("Space"), Input.press()])
 })
 
-export const Sprint = Scene.simulation({
-  name: "Sprint",
-  input: Pad,
+export class Sprint extends Node.Service<Sprint>()("Sprint", {
   props: Schema.Struct({ course: Course }),
-  model: Schema.Struct({ x: Schema.Int })
-})
-
-export const SprintLogic = Sprint.logic({
-  init: $ => ({ x: $.props.course.start }),
-  on: { Restart: $ => $.set({ x: $.props.course.start }) },
-  step: $ => {
-    const { finish, speed } = $.props.course
-    return $.evolve({ x: x => Math.min(finish, x + speed) })
-  }
-})
-
-/** The garage sends itself one of these once the course is in hand, or once the store has given up on it. */
-class Ready extends Message.make("Ready", { course: Course }) {}
-class Failed extends Message.make("Failed", { stage: Schema.String }) {}
-
-export const Garage = Scene.local({
-  name: "Garage",
-  accepts: [Ready, Failed],
-  model: Schema.Struct({
-    asked: Schema.Boolean, course: Schema.UndefinedOr(Course), failure: Schema.UndefinedOr(Schema.String)
+  make: Effect.fnUntraced(function*({ course }) {
+    const x = yield* Node.state(course.start)
+    yield* Node.connect(Node.pressed(Pad.Restart), () => x.set(course.start))
+    yield* Node.process(x.update(at => Math.min(course.finish, at + course.speed)))
+    return { course, x: x.get }
   })
-})
+}) {}
+export const SprintGame = Node.simulation(Sprint, { input: [Pad] })
 
-export const GarageLogic = Garage.logic({
-  init: () => ({ asked: false, course: undefined, failure: undefined }),
-  on: {
-    Ready: ($, { course }) => $.evolve({ course }),
-    Failed: ($, { stage }) => $.evolve({ failure: stage })
-  },
-  // `$.run` waits outside the tick, and its result comes back as this scene's own message on a later frame. A local
-  // scene's effect may not fail, so a load that fails becomes a message the view can show instead.
-  step: $ =>
-    $.model.asked ? $ : $.evolve({ asked: true }).run(
-      Asset.acquire(Art.course).pipe(
-        Effect.map(course => new Ready({ course })),
-        Effect.catch(error => Effect.succeed(new Failed({ stage: error.stage })))
-      )
-    ),
-  children: ({ model }) => ({
-    sprint: model.course !== undefined && Session.local(SprintLogic, { props: { course: model.course } })
+/** One sprint on a course the garage has in hand. */
+export class Run extends Node.Service<Run>()("Run", {
+  make: Effect.fnUntraced(function*({ course }: { readonly course: typeof Course.Type }) {
+    return { match: yield* Session.add("Match", Session.local(SprintGame, { props: { course } })) }
   })
-})
+}) {}
+
+export class Garage extends Node.Service<Garage>()("Garage", {
+  make: Effect.fnUntraced(function*() {
+    const failure = yield* Node.state<string | null>(null)
+    const runs = yield* Node.group("Runs", Run)
+    // Loading waits outside the tick. A load that fails becomes something the view can show instead.
+    yield* Node.fork(Asset.acquire(Art.course).pipe(
+      Effect.flatMap(course => runs.spawn({ course })),
+      Effect.catch(error => failure.set(error.stage))
+    ))
+    return { failure: failure.get, ready: Effect.map(runs.all, ({ length }) => length > 0) }
+  })
+}) {}

@@ -16,6 +16,6 @@ export * as Relation from "./Relation.js"
 export * as Resource from "./Resource.js"
 /** Declare component access, order systems relative to one another and control which ticks they run on. */
 export * as System from "./System.js"
-/** Assemble the components, prefabs, resources and systems a scene uses, then compare world snapshots. */
+/** Assemble the components, prefabs, resources and systems a node holds, then compare world snapshots. */
 export * as World from "./World.js"
 export type { Commands } from "./Commands.js"

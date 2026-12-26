@@ -1,7 +1,7 @@
 import { Vec2 } from "arcadekit/math"
 import { Nav } from "arcadekit/navigation"
 
-// The same terrain and endpoints as the Courier scene in the guide.
+// The same terrain and endpoints as the Courier node in the guide.
 export const initial = Nav.grid([
   [1, 1, 1, 1],
   [1, 9, 1, 1],
