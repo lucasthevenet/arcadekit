@@ -52,7 +52,8 @@ export class Specimen extends Node.Service<Specimen>()("Specimen", {
  * may know.
  */
 export class Pilot extends Node.Service<Pilot>()("Pilot", {
-  make: Effect.fnUntraced(function*({ player, slot }: { readonly player: Player.Id; readonly slot: number }) {
+  make: Effect.gen(function*() {
+    const { id: player, slot } = yield* Player.Me
     // Each seat dives on its own side of the reef, with a first order of its own.
     const place = yield* Node2D.place({ x: slot === 0 ? 300 : 660, y: 240 })
     const facing = yield* Node.state(slot === 0 ? 1 : -1)
@@ -60,7 +61,7 @@ export class Pilot extends Node.Service<Pilot>()("Pilot", {
     const count = yield* Node.state(0)
 
     yield* Node.process(Effect.gen(function*() {
-      const { X, Y, AimX, AimY, Point } = yield* Node.input(Dive, player)
+      const { X, Y, AimX, AimY, Point } = yield* Input.read(Dive)
       const at = yield* place.get, step = 180 * (yield* Node.delta)
       const dx = Point ? ((AimX + 1) * width / 2 - at.x) / step : X
       const dy = Point ? ((AimY + 1) * height / 2 - at.y) / step : Y
@@ -90,11 +91,7 @@ export class Reef extends Node.Service<Reef>()("LanternReef", {
       const dx = yield* Random.nextIntBetween(-8, 8), dy = yield* Random.nextIntBetween(-8, 8)
       return yield* Specimen.add("Site " + i, { x: x + dx, y: y + dy, kind: kinds[i % kinds.length]! })
     }))
-    const pilots = yield* Node.group("Pilots", Pilot)
-    yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
-      yield* pilots.spawn({ player, slot: (yield* Player.all).find(({ id }) => id === player)!.slot })
-    }))
-    yield* Node.connect(Node.left, player => pilots.free(pilot => pilot.player === player))
+    const pilots = yield* Player.each("Pilots", Pilot)
     return { specimens, pilots: pilots.all }
   })
 }) {}

@@ -48,8 +48,8 @@ class Table extends Node.Service<Table>()("Table", {
       if (resolved?.phase !== "Pick") return
       yield* picks.update(all => [...all, ...resolved.answers.map(a => `${a.player}: ${a.decision}`)])
     })
-    yield* Node.connect(Node.pressed(Cards.Decide), Effect.fn(function*({ player, data }) {
-      const name = names[(yield* Player.all).find(({ id }) => id === player)!.slot]
+    yield* Node.connect(Player.anyone.pressed(Cards.Decide), Effect.fn(function*({ by, data }) {
+      const name = names[(yield* Player.all).find(({ id }) => id === by)!.slot]
       if (name === undefined) return
       const change = Draft.submit(yield* draft.get, { ...data, player: name })
       if (Result.isSuccess(change)) yield* settle(change.success)

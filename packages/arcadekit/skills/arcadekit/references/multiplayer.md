@@ -16,8 +16,10 @@ export const Helm = Input.actions("Helm", {
 
 Decide who a node listens to.
 
-- **One node per player.** Give the node a `player` prop and spawn one when a player joins: `Node.connect(Node.joined, player => cars.spawn({ player }))`. Free it on `Node.left`. For a lane, a side or a colour, take the `slot` of the player from `Player.all`. It stays when somebody else leaves, while the place in `Node.players` does not. `here` is `false` while the link of a player is down. `Node.input(Drive, player)` and `Node.pressed(Drive.Fire, player)` hear only that member.
-- **One node for everybody.** `Node.pressed(Helm.Lamp)` without a player hears every member and says who it was. For held controls ask for each of `yield* Node.players`, as the [boat](./nodes.md) does.
+- **One node per player.** `yield* Player.each("Cars", Car)` keeps a car for each player, from when they join until they leave. The car and every node below it are the branch of that player. There `Input.read(Drive)`, `Input.pressed(Drive.Fire)` and `Input.capture([Drive])` mean their controls, and `yield* Player.Me` gives `{ id, slot }`. Pass no player id from node to node. For a lane, a side or a colour, use the `slot`. It stays when somebody else leaves. `yield* Player.here` is `false` while the link of the player is down. A branch that frees itself stays away until `cars.renew(id)`.
+- **One node per player, when you say so.** `yield* Player.group("Menus", Menu)`, then `menus.spawn(id)`.
+- **One node for everybody.** `Player.anyone.pressed(Helm.Lamp)` hears every member and brings `{ by, data }`. `Player.anyone.read(Helm)` gives the strongest of each control, as the [boat](./nodes.md) uses it. To compare players, read `Player.of(id)` for each of `yield* Player.all`.
+- **A game for one player.** With `players: 1` in `Node.simulation`, `Input` works in every node of it.
 
 ## Share the run between two machines
 

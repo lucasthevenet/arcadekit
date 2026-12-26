@@ -58,7 +58,7 @@ export class Post extends Node.Service<Post>()("PuffinPost", {
       yield* last.set(now)
       yield* Node.announce(new Delivered({ marker }))
     }))
-    yield* Node.connect(Node.pressed(Wings.Flap), Effect.fnUntraced(function*() {
+    yield* Node.connect(Input.pressed(Wings.Flap), Effect.fnUntraced(function*() {
       if ((yield* puffin.leaping) || (yield* tick.get) >= end) return yield* Node.announce(new Busy())
       yield* puffin.flap
       yield* Node.announce(new Jumped({ signal: "Flap" }))
@@ -66,7 +66,7 @@ export class Post extends Node.Service<Post>()("PuffinPost", {
     return { score: score.get, last: last.get, pose: puffin.pose }
   })
 }) {}
-export const PostGame = Node.simulation(Post, { input: [Wings], emits: [Jumped, Busy, Delivered, Landed] })
+export const PostGame = Node.simulation(Post, { input: [Wings], players: 1, emits: [Jumped, Busy, Delivered, Landed] })
 
 /** One bag of letters, as a session of its own. Playing again opens a new one. */
 export class Run extends Node.Service<Run>()("Run", {

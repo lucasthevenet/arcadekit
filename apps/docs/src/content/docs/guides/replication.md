@@ -11,7 +11,7 @@ A definition has a `shared` value that everybody gets. It can add an `owner` val
 
 ```ts
 import { Effect, Option, Random, Schema } from "effect"
-import { Input, Node, type Player, Session } from "arcadekit"
+import { Input, Node, Player, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Interest, Replica } from "arcadekit/replication"
 import { SessionHost } from "arcadekit/server"
@@ -20,23 +20,21 @@ import { Transport } from "arcadekit/transport"
 const Cards = Input.actions("Cards", { Play: Input.choice({ card: Schema.String }) })
 
 class Hand extends Node.Service<Hand>()("Hand", {
-  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
     const deck = yield* Random.shuffle(["Fox", "Hare", "Owl"])
     const cards = yield* Node.state(deck.slice(0, 2)), played = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Cards.Play, player), Effect.fn(function*({ card }) {
+    yield* Node.connect(Input.pressed(Cards.Play), Effect.fn(function*({ card }) {
       if (!(yield* cards.get).includes(card)) return
       yield* cards.update(all => all.filter(it => it !== card))
       yield* played.update(n => n + 1)
     }))
-    return { player, cards: cards.get, played: played.get }
+    return { cards: cards.get, played: played.get }
   })
 }) {}
 class Duel extends Node.Service<Duel>()("Duel", {
   make: Effect.gen(function*() {
-    const hands = yield* Node.group("Hands", Hand)
-    yield* Node.connect(Node.joined, player => hands.spawn({ player }))
-    yield* Node.connect(Node.left, player => hands.free(hand => hand.player === player))
-    return { hands: hands.all }
+    const hands = yield* Player.each("Hands", Hand)
+    return { hands: hands.all, of: hands.of }
   })
 }) {}
 const DuelGame = Node.simulation(Duel, { input: [Cards] })
@@ -52,10 +50,10 @@ const dealt = DuelView.project(DuelGame, {
     for (const hand of yield* hands) played += yield* hand.played
     return played
   })),
-  owner: ({ read }, { member }) => read(Effect.fn(function*({ hands }) {
-    const mine = (yield* hands).find(hand => hand.player === member)
-    return mine ? yield* mine.cards : []
-  }))
+  owner: ({ read }, { member }) => read(({ of }) => Effect.flatMap(of(member), Option.match({
+    onNone: () => Effect.succeed<readonly string[]>([]),
+    onSome: hand => hand.cards
+  })))
 })
 ```
 
@@ -119,7 +117,8 @@ Give the definition an `entity` codec and the projection an `entities` source to
 
 ```ts
 class Boat extends Node.Service<Boat>()("Boat", {
-  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
+    const { id: player } = yield* Player.Me
     const x = yield* Node.state(0)
     yield* Node.process(x.update(x => x + 1))
     return { spot: Effect.map(x.get, x => ({ player, x, y: 0 })) }
@@ -127,8 +126,7 @@ class Boat extends Node.Service<Boat>()("Boat", {
 }) {}
 class Bay extends Node.Service<Bay>()("Bay", {
   make: Effect.gen(function*() {
-    const boats = yield* Node.group("Boats", Boat)
-    yield* Node.connect(Node.joined, player => boats.spawn({ player }))
+    const boats = yield* Player.each("Boats", Boat)
     return { spots: Effect.flatMap(boats.all, Effect.forEach(boat => boat.spot)) }
   })
 }) {}

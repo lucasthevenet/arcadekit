@@ -127,7 +127,7 @@ export const OrchardDraft = Node.implement(Orchard, {
 
     yield* Hare.add("Hare")
     yield* Node.connect(harvested, rest => Node.announce(new Harvested({ left: rest })))
-    yield* Node.connect(Node.pressed(Draw.Choose), Effect.fnUntraced(function*({ data: { decision } }) {
+    yield* Node.connect(Input.pressed(Draw.Choose), Effect.fnUntraced(function*({ decision }) {
       const now = yield* draft, { phase, turn } = Draft.view(now.turns)
       if (phase === "Pick" && Object.values(now.picks).includes(decision)) return yield* Node.announce(new Unavailable())
       const refused = yield* play("Fox", decision)
@@ -139,7 +139,7 @@ export const OrchardDraft = Node.implement(Orchard, {
 })
 
 export const OrchardGame = Node.simulation(OrchardDraft, {
-  input: [Draw], emits: [Submitted, Denied, Unavailable, Harvested]
+  input: [Draw], players: 1, emits: [Submitted, Denied, Unavailable, Harvested]
 })
 
 export class Table extends Node.Service<Table>()("Table", {

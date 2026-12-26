@@ -16,12 +16,12 @@ A game advances one tick at a time. Choose **Right** and step once. At 60 ticks 
 
 A **node** is one part of a game, with state of its own and things it does. The rink is a game with a single node.
 
-- `Input.actions` names the controls. They have no player yet, because two players can share a machine.
+- `Input.actions` names the controls.
 - `make` runs once, when the node joins the game. It sets up the node.
 - `Node.state(160)` keeps a value. Read it with `x.get`, and change it with `x.set` or `x.update`.
-- `Node.process` runs an Effect on every tick. `Node.input` is what a player holds in that tick, and `Node.delta` is the length of a tick in seconds. An axis is a number from -1 to 1. A button is true while it is held.
+- `Node.process` runs an Effect on every tick. `Input.read` is what the player holds in that tick, and `Node.delta` is the length of a tick in seconds. An axis is a number from -1 to 1. A button is true while it is held.
 - What `make` returns is what everybody else can use. Here that is the position, and only to read it.
-- `Node.simulation` turns the node into a game and lists the controls it reads.
+- `Node.simulation` turns the node into a game and lists the controls it reads. This one is for one player, so all of it listens to them. [With more players](/guides/nodes/#give-each-player-a-branch), each gets nodes of their own.
 
 ## Read the Effect in it
 

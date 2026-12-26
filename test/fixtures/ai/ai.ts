@@ -122,23 +122,23 @@ export class Meadow extends Node.Service<Meadow>()("Meadow", {
       yield* time.update(n => n + 1)
     })
 
-    yield* Node.connect(Node.pressed(Controls.Select), ({ data }) => select(data.flower))
-    yield* Node.connect(Node.pressed(Controls.Tap), Effect.fnUntraced(function*({ player }) {
-      const { X, Y } = yield* Node.input(Controls, player), flower = picked(X, Y)
+    yield* Node.connect(Input.pressed(Controls.Select), data => select(data.flower))
+    yield* Node.connect(Input.pressed(Controls.Tap), Effect.fnUntraced(function*() {
+      const { X, Y } = yield* Input.read(Controls), flower = picked(X, Y)
       if (flower !== undefined) yield* select(flower)
     }))
-    yield* Node.connect(Node.pressed(Controls.First), () => select(0))
-    yield* Node.connect(Node.pressed(Controls.Second), () => select(1))
-    yield* Node.connect(Node.pressed(Controls.Third), () => select(2))
-    yield* Node.connect(Node.pressed(Controls.Weather), () =>
+    yield* Node.connect(Input.pressed(Controls.First), () => select(0))
+    yield* Node.connect(Input.pressed(Controls.Second), () => select(1))
+    yield* Node.connect(Input.pressed(Controls.Third), () => select(2))
+    yield* Node.connect(Input.pressed(Controls.Weather), () =>
       sky.update(now => Sky.send(now, Sky.matches(now, "Wet") ? new Sunshine() : new Shower()).state))
-    yield* Node.connect(Node.pressed(Controls.Pause), () => paused.update(on => !on))
-    yield* Node.connect(Node.pressed(Controls.Advance), () => Effect.when(pass, paused.get))
-    yield* Node.connect(Node.pressed(Controls.Reset), () =>
+    yield* Node.connect(Input.pressed(Controls.Pause), () => paused.update(on => !on))
+    yield* Node.connect(Input.pressed(Controls.Advance), () => Effect.when(pass, paused.get))
+    yield* Node.connect(Input.pressed(Controls.Reset), () =>
       Effect.all([bee.restart, sky.set(Sky.initial()), flower.set(0), time.set(0), paused.set(false)]))
     yield* Node.process(Effect.when(pass, Effect.map(paused.get, on => !on)))
     return { bee: bee.mind, sky: sky.get, flower: flower.get, time: time.get, paused: paused.get }
   })
 }) {}
 
-export const MeadowGame = Node.simulation(Meadow, { input: [Controls] })
+export const MeadowGame = Node.simulation(Meadow, { input: [Controls], players: 1 })

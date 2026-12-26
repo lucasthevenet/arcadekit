@@ -6,7 +6,7 @@
  * attempt ended.
  */
 import { Effect, Option, Result, Schema } from "effect"
-import { Input, Message, Node, Session } from "arcadekit"
+import { Input, Message, Node, Player, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Crafting, Inventory } from "arcadekit/inventory"
 
@@ -75,21 +75,21 @@ export class Moonbrew extends Node.Service<Moonbrew>()("Moonbrew", {
       yield* done
     })
 
-    yield* Node.connect(Node.pressed(Shop.Gather), ({ data: { item } }) =>
+    yield* Node.connect(Player.anyone.pressed(Shop.Gather), ({ data: { item } }) =>
       Effect.flatMap(bag.get, now => settle(Satchel.add(now, { [item]: 1 }), Node.announce(new Gathered({ item })))))
-    yield* Node.connect(Node.pressed(Shop.Move), ({ data: { from, to, one } }) =>
+    yield* Node.connect(Player.anyone.pressed(Shop.Move), ({ data: { from, to, one } }) =>
       Effect.flatMap(bag.get, now => settle(Satchel.move(now, from, to, one ? 1 : undefined), Node.announce(new Moved()))))
-    yield* Node.connect(Node.pressed(Shop.Return), Effect.fnUntraced(function*({ data: { slot } }) {
+    yield* Node.connect(Player.anyone.pressed(Shop.Return), Effect.fnUntraced(function*({ data: { slot } }) {
       const now = yield* bag.get, stack = now.slots[slot]
       if (stack && isPotion(stack.item)) return yield* Node.announce(new KeepPotion())
       yield* settle(Satchel.discard(now, slot, 1), Node.announce(new Returned()))
     }))
-    yield* Node.connect(Node.pressed(Shop.Brew), Effect.fnUntraced(function*({ data: { recipe } }) {
+    yield* Node.connect(Player.anyone.pressed(Shop.Brew), Effect.fnUntraced(function*({ data: { recipe } }) {
       const now = yield* stock
       if (complete(now, recipe) || ready(now, recipe)) return yield* Node.announce(new AlreadyBrewed())
       yield* settle(Book.craft(now.bag, recipe, orders[recipe].batches), Node.announce(new Brewed({ recipe })))
     }))
-    yield* Node.connect(Node.pressed(Shop.Deliver), Effect.fnUntraced(function*({ data: { recipe } }) {
+    yield* Node.connect(Player.anyone.pressed(Shop.Deliver), Effect.fnUntraced(function*({ data: { recipe } }) {
       const now = yield* stock
       const sent = Satchel.transfer(now.bag, now.delivered, { [recipe]: orders[recipe].batches })
       if (Result.isFailure(sent)) return yield* Node.announce(new Blocked({ reason: sent.failure }))

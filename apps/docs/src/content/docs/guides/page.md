@@ -36,7 +36,7 @@ class Race extends Node.Service<Race>()("Race", {
   make: Effect.gen(function*() {
     const distance = yield* Node.state(0)
     const over = Effect.map(distance.get, distance => distance >= 100)
-    yield* Node.connect(Node.pressed(Pad.Boost), () => distance.update(n => n + 12))
+    yield* Node.connect(Input.pressed(Pad.Boost), () => distance.update(n => n + 12))
     yield* Node.process(Effect.gen(function*() {
       if (yield* over) return
       yield* distance.update(n => n + 1)
@@ -45,7 +45,7 @@ class Race extends Node.Service<Race>()("Race", {
     return { distance: distance.get }
   })
 }) {}
-const RaceGame = Node.simulation(Race, { input: [Pad], emits: [Finished] })
+const RaceGame = Node.simulation(Race, { input: [Pad], emits: [Finished], players: 1 })
 ```
 
 The page shows one screen at a time. Each screen is a node that asks the page for the next one, so the page is a [contract](/guides/nodes/#ask-for-a-node-above) first.

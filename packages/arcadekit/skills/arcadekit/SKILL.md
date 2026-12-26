@@ -41,9 +41,10 @@ For more specific requirements, see the following references.
 | What the player needs | Where it belongs |
 | --- | --- |
 | Something with a name and a behavior of its own | A node. Add it with `Car.add("Red", props)`, or with a `Node.group` when it comes and goes. |
-| Steering, braking or anything held | `yield* Node.input(Group, player)` in `Node.process`. |
-| One press that does something once | `Node.connect(Node.pressed(Group.Jump, player), ...)`. |
-| A request with data, such as buying an item | An `Input.choice`, heard with `Node.pressed`. The view raises it, as `.on("click", Shop.Buy({ item }))`. |
+| Something for each player, such as a car | `Player.each("Cars", Car)`. Every node in it belongs to that player, and `yield* Player.Me` gives their `id` and `slot`. |
+| Steering, braking or anything held | `yield* Input.read(Group)` in `Node.process`, in the branch of a player or anywhere in a game with `players: 1`. |
+| One press that does something once | `Node.connect(Input.pressed(Group.Jump), ...)`. |
+| A request with data, such as buying an item | An `Input.choice`, heard with `Input.pressed`, which brings the data. The view raises it, as `.on("click", Shop.Buy({ item }))`. |
 | Motion or progress over time | `Node.process`. |
 | Something that happens later | `Node.after`, `Node.every`, or `Node.timer` for a cooldown. |
 | One node that wants something of another | Call what the other one offers. A child asks for a node above with `yield* Match`. |

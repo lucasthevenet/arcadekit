@@ -28,7 +28,7 @@ export const Pilot = Input.actions("Rush", {
   })
 })
 
-/** What a lane has to know about the run. The race spawns the lanes, so this half of it comes before them. */
+/** What a lane has to know about the run. The race makes the lanes, so this half of it comes before them. */
 export class Rush extends Node.Contract<Rush, {
   /** Ticks since the start of this run. */
   readonly time: Effect.Effect<number>
@@ -37,14 +37,15 @@ export class Rush extends Node.Contract<Rush, {
   readonly scores: Effect.Effect<readonly number[]>
 }>()("GateRush") {}
 
-/** One lane. It knows the player who steers it, so each one reads its own seat's controls. */
+/** One lane. It is the branch of the player who steers it, so it reads the controls of their seat. */
 export class Vehicle extends Node.Service<Vehicle>()("Vehicle", {
-  make: Effect.fnUntraced(function*({ player, lane }: { readonly player: Player.Id; readonly lane: number }) {
+  make: Effect.gen(function*() {
+    const { slot: lane } = yield* Player.Me
     const x = yield* Node.state(0), score = yield* Node.state(0)
     yield* Node.process(Effect.gen(function*() {
       const race = yield* Rush
       if (!(yield* race.running)) return
-      const { Move, Reach, Touching } = yield* Node.input(Pilot, player)
+      const { Move, Reach, Touching } = yield* Input.read(Pilot)
       const target = Touching ? Reach : (yield* x.get) + Move * 1.8 * (yield* Node.delta)
       yield* x.set(Math.min(0.9, Math.max(-0.9, target)))
     }))
@@ -64,12 +65,8 @@ export class Vehicle extends Node.Service<Vehicle>()("Vehicle", {
 const RushNode = Node.implement(Rush, {
   make: Effect.fnUntraced(function*() {
     const time = yield* Node.state(0), running = yield* Node.state(false)
-    const cars = yield* Node.group("Cars", Vehicle)
-    yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
-      const lane = (yield* Player.all).find(({ id }) => id === player)!.slot
-      if (lane < lanes.length) yield* cars.spawn({ player, lane })
-    }))
-    yield* Node.connect(Node.pressed(Pilot.Toggle), Effect.fnUntraced(function*() {
+    const cars = yield* Player.each("Cars", Vehicle)
+    yield* Node.connect(Player.anyone.pressed(Pilot.Toggle), Effect.fnUntraced(function*() {
       if ((yield* time.get) < finish) return yield* running.update(on => !on)
       // A new run starts every lane over, wherever it had got to.
       for (const car of yield* cars.all) yield* car.restart
@@ -89,4 +86,4 @@ const RushNode = Node.implement(Rush, {
   })
 })
 
-export const GateRush = Node.simulation(RushNode, { input: [Pilot] })
+export const GateRush = Node.simulation(RushNode, { input: [Pilot], players: lanes.length })

@@ -5,7 +5,7 @@ topics: [core, server]
 
 A multiplayer game is an ordinary game that several machines run at the same time. One machine is the authority. It decides which input belongs to each tick and confirms the tick. The other machines predict ahead of it, so a player sees their own input at once, and they correct the past when a confirmed tick disagrees. The nodes are the same ones you play on one machine. Only the way the page opens the match changes.
 
-Give each player a car of their own. Each car reads only the controls of its player, so nobody can dash for somebody else.
+`Player.each` gives each player a car of their own. `Input` in a car means the controls of its player, so nobody can dash for somebody else.
 
 ```ts
 import { Effect, Layer, Option, Schema } from "effect"
@@ -17,11 +17,11 @@ const Pad = Input.actions("Race", {
 })
 
 class Car extends Node.Service<Car>()("Car", {
-  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
     const x = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Pad.Dash, player), () => x.update(x => x + 6))
+    yield* Node.connect(Input.pressed(Pad.Dash), () => x.update(x => x + 6))
     yield* Node.process(Effect.gen(function*() {
-      const { Move } = yield* Node.input(Pad, player)
+      const { Move } = yield* Input.read(Pad)
       yield* x.update(x => x + Move)
     }))
     return { x: x.get }
@@ -30,10 +30,8 @@ class Car extends Node.Service<Car>()("Car", {
 
 class Track extends Node.Service<Track>()("Track", {
   make: Effect.gen(function*() {
-    const cars = yield* Node.group("Cars", Car)
-    yield* Node.connect(Node.joined, player => cars.spawn({ player }))
-    yield* Node.connect(Node.left, player => cars.free(car => car.player === player))
-    return { car: (player: Player.Id) => cars.find(car => car.player === player) }
+    const cars = yield* Player.each("Cars", Car)
+    return { car: cars.of }
   })
 }) {}
 const TrackGame = Node.simulation(Track, { input: [Pad] })
@@ -192,7 +190,7 @@ import { Browser } from "arcadekit/browser"
 class Flag extends Node.Service<Flag>()("Flag", {
   make: Effect.gen(function*() {
     const owner = yield* Node.state<Player.Id | null>(null)
-    yield* Node.connect(Node.pressed(Pad.Dash), ({ player }) => owner.update(owner => owner ?? player))
+    yield* Node.connect(Player.anyone.pressed(Pad.Dash), ({ by }) => owner.update(owner => owner ?? by))
     return { owner: owner.get }
   })
 }) {}
@@ -252,7 +250,7 @@ import { Canvas, Draw2D } from "arcadekit/browser"
 class Sprint extends Node.Service<Sprint>()("Sprint", {
   make: Effect.gen(function*() {
     const x = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Pad.Dash), () => x.update(x => x + 6))
+    yield* Node.connect(Player.anyone.pressed(Pad.Dash), () => x.update(x => x + 6))
     return { x: x.get }
   })
 }) {}
@@ -338,12 +336,12 @@ const Fists = Input.actions("Fists", {
 class Duel extends Node.Service<Duel>()("Duel", {
   make: Effect.gen(function*() {
     const health = yield* Node.state<Readonly<Record<string, number>>>({}), over = yield* Node.state(false)
-    yield* Node.connect(Node.joined, player => health.update(all => ({ ...all, [player]: 10 })))
+    yield* Node.connect(Player.joined, ({ id }) => health.update(all => ({ ...all, [id]: 10 })))
 
-    yield* Node.connect(Node.pressed(Fists.Punch), Effect.fn(function*({ player }) {
-      for (const other of yield* Node.players) {
-        if (other === player || (yield* Node.input(Fists, other)).Guard) continue
-        yield* health.update(all => ({ ...all, [other]: (all[other] ?? 0) - 1 }))
+    yield* Node.connect(Player.anyone.pressed(Fists.Punch), Effect.fn(function*({ by }) {
+      for (const { id } of yield* Player.all) {
+        if (id === by || (yield* Player.of(id).read(Fists)).Guard) continue
+        yield* health.update(all => ({ ...all, [id]: (all[id] ?? 0) - 1 }))
       }
     }))
     // Every punch of this tick has landed by the time this runs, so nobody wins by being asked first.
@@ -356,22 +354,22 @@ class Duel extends Node.Service<Duel>()("Duel", {
 const DuelGame = Node.simulation(Duel, { input: [Fists] })
 ```
 
-- **`Node.players`** lists the players of the match in slot order.
-- **`Node.input(Fists, player)`** gives what one player holds in this tick. It is 0 for an axis and `false` for a button when that player sends nothing, has dropped out, or has the control [captured](/guides/input/#decide-who-receives-input) by another node.
-- **`Node.pressed(Fists.Punch)`** runs for the press of each player, and says who it was in `player`. It runs for a choice in the same way.
+- **`Player.all`** lists the players of the match in slot order.
+- **`Player.of(id).read(Fists)`** gives what one player holds in this tick. It is 0 for an axis and `false` for a button when that player sends nothing, has dropped out, or has the control [captured](/guides/input/#decide-who-receives-input) by another node.
+- **`Player.anyone.pressed(Fists.Punch)`** runs for the press of each player, and says who it was in `by`. It runs for a choice in the same way, with its data in `data`.
 - **Presses run one player after the other.** So let a press change something, and decide who has won in `Node.process`, which runs after all of them.
 
-Keep one node for each player when each has rules and state of their own, such as a car in a race. It comes and goes with its player, and it cannot read the controls of another player by mistake.
+Keep [a branch for each player](/guides/nodes/#give-each-player-a-branch) when each has rules and state of their own, such as a car in a race. It comes and goes with its player, and it cannot read the controls of another player by mistake.
 
 ## Know who is in the match
 
-`Player.all` lists everybody in the match. `Node.players` gives only their ids.
+`Player.all` lists everybody in the match. A node in the branch of a player finds the `id` and `slot` of that player in `Player.Me`, and asks `Player.here` whether they are there.
 
 ```ts
 import { Player } from "arcadekit"
 
 const lanes = ["coral", "mint"] as const
-const laneOf = (player: Player.Id) => Effect.map(Player.all, all => lanes[all.find(({ id }) => id === player)!.slot])
+const lane = Effect.map(Player.Me, ({ slot }) => lanes[slot])
 const waiting = Effect.map(Player.all, all => all.filter(({ here }) => !here).length)
 ```
 
@@ -631,9 +629,9 @@ A packet can take 256 KiB. The first one holds the whole state of the match, so 
 
 ## Membership changes
 
-`host.admit` hands out the members of a match. The members it was opened with stay in the match whoever holds them. A member admitted beyond them joins at the next tick and leaves when the seat closes. `Node.joined` and `Node.left` tell the game, so `Track` above adds a car when a player joins and removes it when they leave.
+`host.admit` hands out the members of a match. The members it was opened with stay in the match whoever holds them. A member admitted beyond them joins at the next tick and leaves when the seat closes. `Player.each` follows them, so `Track` above has a car for a player who joins and ends it when they leave. A node that has to do more connects to `Player.joined` and `Player.left`. The branches of a player are there when either is told, so a handler of `Player.left` can still read what the player had.
 
-State that belongs to a player lives in that player's node and goes with it. Keep in the node above whatever must outlive a player. Somebody who drops and comes back to the same seat finds their car as it was. When an admitted member's seat closes and somebody else takes the same ID, that member is out of the match for one tick, so the newcomer starts with a fresh car. The opening members never leave, so whoever takes one of those plays on with its car.
+State that belongs to a player lives in that player's branch and goes with it. Keep in the node above whatever must outlive a player. Somebody who drops and comes back to the same seat finds their car as it was. When an admitted member's seat closes and somebody else takes the same ID, that member is out of the match for one tick, so the newcomer starts with a fresh car. The opening members never leave, so whoever takes one of those plays on with its car.
 
 `Player.Id` is a branded string schema. The members a match opens with are the slot numbers as strings. Use `Player.Id.make(value)` for an ID of your own.
 

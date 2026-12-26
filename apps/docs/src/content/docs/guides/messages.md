@@ -9,7 +9,7 @@ The parts of a game have to tell each other things. A storm slows a boat down, a
 | --- | --- | --- |
 | "Do this", to a node you know | A method the node offers | That node |
 | "This happened", and you do not care who listens | `Node.signal` | Every node that connects to it |
-| "A player pressed this" | `Node.pressed`, which is a signal | Every node that [listens to the control](/guides/input/#decide-who-receives-input) |
+| "A player pressed this" | `Input.pressed`, which is a signal | Every node that [listens to the control](/guides/input/#decide-who-receives-input) |
 | "This happened", to the world outside the game | `Node.announce` with a message | The page, a policy, a server |
 | "Here is the answer", from outside to the game | A `Message.authority` | Every node that connects to `Node.told` |
 
@@ -26,11 +26,11 @@ import { Input, Message, Node, Player } from "arcadekit"
 const Sail = Input.actions("Sail", { Boost: Input.button([Input.key("Space")]) })
 
 class Boat extends Node.Service<Boat>()("Boat", {
-  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
     const x = yield* Node.state(0), lap = yield* Node.state(0), speed = yield* Node.state(1)
     const lapped = yield* Node.signal<number>()
 
-    yield* Node.connect(Node.pressed(Sail.Boost, player), () => x.update(x => x + 12))
+    yield* Node.connect(Input.pressed(Sail.Boost), () => x.update(x => x + 12))
     yield* Node.process(Effect.gen(function*() {
       const now = yield* speed.get
       yield* x.update(x => x + now)
@@ -59,14 +59,13 @@ class Regatta extends Node.Service<Regatta>()("Regatta", {
     const banner = yield* Node.state("")
     const hide = yield* Node.timer("2 seconds", banner.set(""))
 
-    const boats = yield* Node.group("Boats", Boat, (boat, { player }) =>
-      Node.connect(boat.lapped, Effect.fn(function*(lap) {
-        yield* banner.set(`${player} finished lap ${lap}`)
+    const boats = yield* Player.each("Boats", Boat, {
+      wire: (boat, { id }) => Node.connect(boat.lapped, Effect.fn(function*(lap) {
+        yield* banner.set(`${id} finished lap ${lap}`)
         yield* hide.start()
-        yield* Node.announce(new LapCompleted({ player, lap }))
-      })))
-    yield* Node.connect(Node.joined, player => boats.spawn({ player }))
-    yield* Node.connect(Node.left, player => boats.free(boat => boat.player === player))
+        yield* Node.announce(new LapCompleted({ player: id, lap }))
+      }))
+    })
 
     yield* Node.after("20 seconds", Effect.flatMap(boats.all, Effect.forEach(boat => boat.slow)))
     return { banner: banner.get }
@@ -79,7 +78,8 @@ class Regatta extends Node.Service<Regatta>()("Regatta", {
 | The signal belongs to | Connect to |
 | --- | --- |
 | A child you added | `turret.fired` |
-| The members of a group | The signal of the member, in the third argument of `Node.group`, as above |
+| The branch of each player | The signal of the branch, in `wire` of `Player.each`, as above |
+| The members of a group | The signal of the member, in the third argument of `Node.group` |
 | A node above | `Effect.map(Regatta, regatta => regatta.started)`, an Effect that finds it |
 
 A connection ends with the node that made it, and so does one to a member that is gone. There is nothing to clean up.

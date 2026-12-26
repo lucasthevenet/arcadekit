@@ -6,7 +6,7 @@ sidebar: { attrs: { data-interactive: "true", title: Includes an interactive exa
 
 import Analog from "../../../components/examples/Analog.astro"
 
-Declare the controls of a feature beside the feature. An action has a name and default sources. A node reads what a player holds with `Node.input` and reacts to a press with `Node.pressed`.
+Declare the controls of a feature beside the feature. An action has a name and default sources. A node reads what its player holds with `Input.read` and reacts to a press with `Input.pressed`.
 
 ```ts
 import { Effect } from "effect"
@@ -18,11 +18,11 @@ export const Skate = Input.actions("Skate", {
 })
 
 export class Skater extends Node.Service<Skater>()("Skater", {
-  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
     const x = yield* Node.state(0), height = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Skate.Jump, player), () => height.update(height => height > 0 ? height : 1))
+    yield* Node.connect(Input.pressed(Skate.Jump), () => height.update(height => height > 0 ? height : 1))
     yield* Node.process(Effect.gen(function*() {
-      const { Steer } = yield* Node.input(Skate, player)
+      const { Steer } = yield* Input.read(Skate)
       const dt = yield* Node.delta
       yield* x.update(x => x + Steer * dt)
       yield* height.update(height => Math.max(0, height - 2 * dt))
@@ -33,9 +33,7 @@ export class Skater extends Node.Service<Skater>()("Skater", {
 
 export class Rink extends Node.Service<Rink>()("Rink", {
   make: Effect.gen(function*() {
-    const skaters = yield* Node.group("Skaters", Skater)
-    yield* Node.connect(Node.joined, player => skaters.spawn({ player }))
-    yield* Node.connect(Node.left, player => skaters.free(skater => skater.player === player))
+    const skaters = yield* Player.each("Skaters", Skater)
     return { skaters: skaters.all }
   })
 }) {}
@@ -44,11 +42,19 @@ export const RinkGame = Node.simulation(Rink, { input: [Skate] })
 ```
 
 - **An axis** is a number in `[-1, 1]`. The source that is furthest from zero wins. `steps` rounds each side of zero to that many values, which keeps network frames small.
-- **A button** is a boolean. Any of its sources can hold it. Read it with `Node.input` while it is held. Use `Node.pressed` for something that happens once. A tap that starts and ends between two ticks still arrives there.
+- **A button** is a boolean. Any of its sources can hold it. Read it with `Input.read` while it is held. Use `Input.pressed` for something that happens once. A tap that starts and ends between two ticks still arrives there.
 - **A repeating button** presses again while it is held. `{ repeat: true }` waits 20 ticks and then presses every 6. Pass `{ delay, interval }` to choose.
-- **A choice** carries data, such as the card a player picked. [A view makes it](#put-a-button-on-the-page), and `Node.pressed` brings the data.
+- **A choice** carries data, such as the card a player picked. [A view makes it](#put-a-button-on-the-page), and `Input.pressed` brings the data.
 
-Every input belongs to a player. `Node.pressed(Skate.Jump, player)` hears that player. `Node.pressed(Skate.Jump)` hears anybody, and its value says who, as `{ player, data }`.
+Every input belongs to a player. `Player.each` gives each player a skater of their own, and `Input` in a skater means the controls of its player. [Give each player a branch](/guides/nodes/#give-each-player-a-branch) has the details.
+
+| Whose controls | Held in this tick | Pressed or chosen |
+| --- | --- | --- |
+| The player this node belongs to | `Input.read(Skate)` | `Input.pressed(Skate.Jump)` |
+| A player you name | `Player.of(id).read(Skate)` | `Player.of(id).pressed(Skate.Jump)` |
+| Everybody | `Player.anyone.read(Skate)`, the strongest of each | `Player.anyone.pressed(Skate.Jump)`, which brings `{ by, data }` |
+
+The nodes of a page, such as a menu, are not in a match. They use `Node.input(Skate, player)` and `Node.pressed(Skate.Jump)`, whose value is `{ player, data }`.
 
 A game lists the groups its nodes read in `input`. Leave one out and the program does not compile. The error names the action.
 
@@ -207,10 +213,10 @@ const Stick = Input.actions("Stick", {
 })
 
 class Walker extends Node.Service<Walker>()("Walker", {
-  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
     const at = yield* Node.state(Vec2.make(160, 90)), stick = yield* Node.state(Vec2.zero)
     yield* Node.process(Effect.gen(function*() {
-      const { X, Y } = yield* Node.input(Stick, player), dt = yield* Node.delta
+      const { X, Y } = yield* Input.read(Stick), dt = yield* Node.delta
       const pushed = Vec2.make(X, Y)
       // The corners of the square are farther away than the rim of the stick.
       const tilt = Vec2.scale(pushed, 1 / Math.max(1, Vec2.length(pushed)))
@@ -247,7 +253,7 @@ When the camera can turn, a player who pushes the stick forward means away from 
 
 ```ts
 import { Effect } from "effect"
-import { Input, Node, type Player, Session } from "arcadekit"
+import { Input, Node, Player, Session } from "arcadekit"
 import { Vec2 } from "arcadekit/math"
 
 const Walk = Input.actions("Walk", {
@@ -259,20 +265,17 @@ const Orbit = Input.actions("Orbit", {
 })
 
 class Hiker extends Node.Service<Hiker>()("Hiker", {
-  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
     const at = yield* Node.state(Vec2.zero)
     yield* Node.process(Effect.gen(function*() {
-      const { MoveX, MoveY } = yield* Node.input(Walk, player), dt = yield* Node.delta
+      const { MoveX, MoveY } = yield* Input.read(Walk), dt = yield* Node.delta
       yield* at.update(at => Vec2.add(at, Vec2.make(MoveX * dt, MoveY * dt)))
     }))
     return { at: at.get }
   })
 }) {}
 class Meadow extends Node.Service<Meadow>()("Meadow", {
-  make: Effect.gen(function*() {
-    const hikers = yield* Node.group("Hikers", Hiker)
-    yield* Node.connect(Node.joined, player => hikers.spawn({ player }))
-  })
+  make: Player.each("Hikers", Hiker)
 }) {}
 const MeadowGame = Node.simulation(Meadow, { input: [Walk] })
 
@@ -310,10 +313,10 @@ const Aim = Input.actions("Aim", {
 })
 
 export class Archer extends Node.Service<Archer>()("Archer", {
-  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
     const at = yield* Node.state(Vec2.zero), yaw = yield* Node.state(0)
     yield* Node.process(Effect.gen(function*() {
-      const { MoveX, MoveY } = yield* Node.input(Walk, player), { Look } = yield* Node.input(Aim, player)
+      const { MoveX, MoveY } = yield* Input.read(Walk), { Look } = yield* Input.read(Aim)
       const dt = yield* Node.delta, angle = Look * Math.PI
       yield* yaw.set(angle)
       yield* at.update(at => Vec2.add(at, Vec2.scale(Vec2.rotate(Vec2.make(MoveX, MoveY), angle), dt)))
@@ -343,7 +346,7 @@ export const Pilot = Input.actions("Pilot", {
 })
 ```
 
-`Session.local(Game, { seats: 2 })` puts both seats into the game. Each seat becomes one player of the match, so `Node.joined` fires twice and [a node for each player](/guides/nodes/#add-and-remove-nodes-while-the-game-runs) is all it takes. A node that all players share reads each of them with `Node.input(Pilot, player)`. See [Resolve every player in one node](/guides/multiplayer/#resolve-every-player-in-one-node).
+`Session.local(Game, { seats: 2 })` puts both seats into the game. Each seat becomes one player of the match, so [a branch for each player](/guides/nodes/#give-each-player-a-branch) is all it takes. A node that all players share reads each of them with `Player.of(id).read(Pilot)`. See [Resolve every player in one node](/guides/multiplayer/#resolve-every-player-in-one-node).
 
 The option `pads: { 0: 0, 1: 1 }` of `Browser.run` pairs seats with gamepads. An unpaired seat reads every gamepad.
 
@@ -381,12 +384,12 @@ Bindings last as long as the page unless you store them. `Input.layerBindings({ 
 
 ## Decide who receives input
 
-Several nodes can listen to the same action, and each of them receives it. `Node.capture` holds input back from every node that is neither the one that captures nor below it, for as long as that node lives.
+Several nodes can listen to the same action, and each of them receives it. A capture holds input back from every node that is neither the one that captures nor below it, for as long as that node lives.
 
 ```ts
 export class Countdown extends Node.Service<Countdown>()("Countdown", {
   make: Effect.gen(function*() {
-    yield* Node.capture([Skate])
+    yield* Player.anyone.capture([Skate])
     yield* Node.after("3 seconds", Node.free)
   })
 }) {}
@@ -394,8 +397,9 @@ export class Countdown extends Node.Service<Countdown>()("Countdown", {
 
 While this countdown is in the rink, nobody skates. When it ends, the controls come back by themselves. The skaters know nothing about it.
 
-- `Node.capture([Skate.Jump])` takes one action, and `Node.capture("all")` takes everything. A menu over a game does that. [Pause a match](/guides/page/#pause-a-match) shows one.
-- `Node.capture([Skate], player)` takes the input of one player. The others play on.
+- `[Skate.Jump]` takes one action, and `"all"` takes everything.
+- `Input.capture([Skate])` in the branch of a player takes the input of that player. The others play on. `Player.of(id).capture([Skate])` does it from outside.
+- On a page, a menu over a game takes everything with `Node.capture("all")`. [Pause a match](/guides/page/#pause-a-match) shows one.
 - It starts with the next tick. A button that was pressed while something captured it stays with that node until it is let go, so the press that closes a menu does not also fire a cannon.
 - `Input.button(sources, { global: true })` makes a button that nothing can capture, such as a screenshot key.
 

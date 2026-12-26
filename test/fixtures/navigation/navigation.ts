@@ -125,31 +125,31 @@ export const Harbor = Node.implement(Waters, {
     ))
 
     // A tap on the chart leaves the cursor there for the keys to carry on from.
-    yield* Node.connect(Node.pressed(Controls.Tap), Effect.fnUntraced(function*({ player }) {
-      const { X, Y } = yield* Node.input(Controls, player), point = under(X, Y)
+    yield* Node.connect(Input.pressed(Controls.Tap), Effect.fnUntraced(function*() {
+      const { X, Y } = yield* Input.read(Controls), point = under(X, Y)
       yield* cursor.set(point)
       yield* edit(point)
     }))
-    yield* Node.connect(Node.pressed(Controls.Place), () => Effect.flatMap(cursor.get, edit))
-    yield* Node.connect(Node.pressed(Controls.Pick), ({ data }) => tool.set(data.tool))
-    yield* Node.connect(Node.pressed(Controls.Sail), Effect.fnUntraced(function*() {
+    yield* Node.connect(Input.pressed(Controls.Place), () => Effect.flatMap(cursor.get, edit))
+    yield* Node.connect(Input.pressed(Controls.Pick), data => tool.set(data.tool))
+    yield* Node.connect(Input.pressed(Controls.Sail), Effect.fnUntraced(function*() {
       if ((yield* boat.route)._tag === "Unreachable") return
       if (yield* arrived) yield* boat.depart(yield* map.get, yield* goal.get, true)
       else yield* boat.toggle
     }))
-    yield* Node.connect(Node.pressed(Controls.Budget), ({ data }) => budget.set(data.budget))
-    yield* Node.connect(Node.pressed(Controls.Clear), () => Effect.andThen(
+    yield* Node.connect(Input.pressed(Controls.Budget), data => budget.set(data.budget))
+    yield* Node.connect(Input.pressed(Controls.Clear), () => Effect.andThen(
       Effect.all([map.set(chart), goal.set(destination), budget.set(2), cursor.set(port), tool.set("buoy")]),
       boat.depart(chart, destination, false)
     ))
-    yield* Node.connect(Node.pressed(Controls.Left), () => walk(-1, 0))
-    yield* Node.connect(Node.pressed(Controls.Right), () => walk(1, 0))
-    yield* Node.connect(Node.pressed(Controls.Up), () => walk(0, -1))
-    yield* Node.connect(Node.pressed(Controls.Down), () => walk(0, 1))
+    yield* Node.connect(Input.pressed(Controls.Left), () => walk(-1, 0))
+    yield* Node.connect(Input.pressed(Controls.Right), () => walk(1, 0))
+    yield* Node.connect(Input.pressed(Controls.Up), () => walk(0, -1))
+    yield* Node.connect(Input.pressed(Controls.Down), () => walk(0, 1))
     return {
       boat, arrived, map: map.get, goal: goal.get, budget: budget.get, cursor: cursor.get, tool: tool.get, tick: Node.tick
     }
   })
 })
 
-export const HarborGame = Node.simulation(Harbor, { input: [Controls] })
+export const HarborGame = Node.simulation(Harbor, { input: [Controls], players: 1 })

@@ -5,7 +5,7 @@
  * however late it arrives: repainting the sky takes the next random numbers of the match, and no star waits for one.
  */
 import { Duration, Effect, Option, Random, Schema } from "effect"
-import { Input, Message, Node, Session } from "arcadekit"
+import { Input, Message, Node, Player, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 
 /** Ticks a star stays up. */
@@ -27,7 +27,7 @@ export class Finished extends Message.make("Finished") {}
 export class Sky extends Node.Service<Sky>()("Sky", {
   make: Effect.fnUntraced(function*() {
     const palette = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Hand.Paint), Effect.fnUntraced(function*() {
+    yield* Node.connect(Player.anyone.pressed(Hand.Paint), Effect.fnUntraced(function*() {
       const by = yield* Random.nextIntBetween(1, 3)
       yield* palette.update(now => (now + by) % 4)
     }))
@@ -56,7 +56,7 @@ export class Starfall extends Node.Service<Starfall>()("Starfall", {
       yield* finished.set(true)
       yield* Node.announce(new Finished())
     }))
-    yield* Node.connect(Node.pressed(Hand.Catch), Effect.fnUntraced(function*({ data: { cell } }) {
+    yield* Node.connect(Player.anyone.pressed(Hand.Catch), Effect.fnUntraced(function*({ data: { cell } }) {
       if ((yield* star.get) !== cell) return yield* Node.announce(new Miss())
       yield* star.set(null)
       yield* score.update(n => n + 1)

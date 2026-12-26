@@ -27,11 +27,11 @@ const Pad = Input.actions("Pad", {
 class Finished extends Message.make("Finished") {}
 
 class Skater extends Node.Service<Skater>()("Skater", {
-  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
     const x = yield* Node.state(160)
     const finished = yield* Node.signal()
     yield* Node.process(Effect.gen(function*() {
-      const { Steer } = yield* Node.input(Pad, player)
+      const { Steer } = yield* Input.read(Pad)
       const before = yield* x.get, now = Math.min(before + Steer * 2, 300)
       yield* x.set(now)
       if (now === 300 && before < 300) yield* finished.emit()
@@ -43,10 +43,9 @@ class Skater extends Node.Service<Skater>()("Skater", {
 class Rink extends Node.Service<Rink>()("Rink", {
   make: Effect.gen(function*() {
     // One skater for each player, and the rink decides what a finish means.
-    const skaters = yield* Node.group("Skaters", Skater, skater =>
-      Node.connect(skater.finished, () => Node.announce(new Finished())))
-    yield* Node.connect(Node.joined, player => skaters.spawn({ player }))
-    yield* Node.connect(Node.left, left => skaters.free(({ player }) => player === left))
+    const skaters = yield* Player.each("Skaters", Skater, {
+      wire: skater => Node.connect(skater.finished, () => Node.announce(new Finished()))
+    })
     return { skaters: skaters.all }
   })
 }) {}
@@ -64,6 +63,7 @@ console.log(Effect.runSync(glide)) // 162
 
 - `make` runs once, when a node joins the tree. It declares state, children and handlers. `Node.process` runs every tick, and `Node.connect` when something happens.
 - What `make` returns is what other nodes may use. A node finds one above it with `yield* Rink`. A game that lacks a node somebody asks for does not compile.
+- `Player.each` keeps a node for each player. In it, and in every node below it, `Input` means the controls of that player.
 - Signals go up and calls go down, so a node never imports its parent.
 - `Node.state` holds what a node remembers. Saves, replays, rollback and online play need no code for it.
 - `Node.after`, `Node.every` and `Node.timer` count ticks. `Random` and `Clock` from Effect are those of the match.

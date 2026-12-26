@@ -47,7 +47,7 @@ export const Pad = Input.actions("Sprint", {
 export class Sprint extends Node.Service<Sprint>()("Sprint", {
   make: Effect.fnUntraced(function*() {
     const distance = yield* Node.state(0), charges = yield* Node.state(3), finished = yield* Node.state(false)
-    yield* Node.connect(Node.pressed(Pad.Boost), Effect.fnUntraced(function*() {
+    yield* Node.connect(Input.pressed(Pad.Boost), Effect.fnUntraced(function*() {
       if ((yield* finished.get) || (yield* charges.get) === 0) return
       yield* charges.update(n => n - 1)
       yield* distance.update(n => n + 12)
@@ -63,4 +63,4 @@ export class Sprint extends Node.Service<Sprint>()("Sprint", {
     return { distance: distance.get, charges: charges.get, finished: finished.get }
   })
 }) {}
-export const SprintGame = Node.simulation(Sprint, { input: [Pad], emits: [Boosted, Finished] })
+export const SprintGame = Node.simulation(Sprint, { input: [Pad], players: 1, emits: [Boosted, Finished] })

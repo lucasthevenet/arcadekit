@@ -35,12 +35,12 @@ export class Sprint extends Node.Service<Sprint>()("Sprint", {
   props: Schema.Struct({ course: Course }),
   make: Effect.fnUntraced(function*({ course }) {
     const x = yield* Node.state(course.start)
-    yield* Node.connect(Node.pressed(Pad.Restart), () => x.set(course.start))
+    yield* Node.connect(Input.pressed(Pad.Restart), () => x.set(course.start))
     yield* Node.process(x.update(at => Math.min(course.finish, at + course.speed)))
     return { course, x: x.get }
   })
 }) {}
-export const SprintGame = Node.simulation(Sprint, { input: [Pad] })
+export const SprintGame = Node.simulation(Sprint, { input: [Pad], players: 1 })
 
 /** The match of one sprint, on a course the garage has in hand. */
 export interface OnCourse { readonly course: typeof Course.Type }

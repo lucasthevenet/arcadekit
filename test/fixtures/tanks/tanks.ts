@@ -72,18 +72,19 @@ const hull = Body.dynamic({
 })
 
 export class Tank extends Node.Service<Tank>()("Tank", {
-  make: Effect.fnUntraced(function*({ player, at }: { readonly player: Player.Id; readonly at: Node2D.Pose }) {
-    const body = yield* Body2D.make(hull, at)
+  make: Effect.gen(function*() {
+    const { id: player, slot } = yield* Player.Me
+    const body = yield* Body2D.make(hull, { x: slot * 10 - 5, y: 0, angle: slot * Math.PI })
     const health = yield* Health.add("Health", { max: 3 })
     const turret = yield* Turret.add("Turret", { at: { x: 1.1, y: 0 }, by: yield* Node.self })
-    yield* Node.connect(Node.pressed(Drive.Fire, player), () => turret.fire)
+    yield* Node.connect(Input.pressed(Drive.Fire), () => turret.fire)
     yield* Node.connect(turret.fired, Effect.fnUntraced(function*() {
       const { angle } = yield* body.pose.get
       yield* body.push({ x: -Math.cos(angle) * 0.4, y: -Math.sin(angle) * 0.4 })
     }))
     yield* Node.connect(health.died, () => Effect.andThen(Node.announce(new Wrecked({ player })), Node.free))
     yield* Node.process(Effect.gen(function*() {
-      const { Steer, Gas } = yield* Node.input(Drive, player)
+      const { Steer, Gas } = yield* Input.read(Drive)
       const { angle } = yield* body.pose.get
       yield* body.push({ x: Math.cos(angle) * Gas * 0.5, y: Math.sin(angle) * Gas * 0.5, angular: Steer * 0.06 })
     }))
@@ -96,16 +97,12 @@ export const MatchScene = Node.implement(Match, {
     yield* Body2D.setup({ gravity: { x: 0, y: 0 } })
     const shells = yield* Node.group("Shells", Shell)
     const wrecks = yield* Node.state(0)
-    const tanks = yield* Node.group("Tanks", Tank, ({ wrecked }) =>
-      Node.connect(wrecked, () => wrecks.update(n => n + 1)))
+    const tanks = yield* Player.each("Tanks", Tank, {
+      wire: ({ wrecked }) => Node.connect(wrecked, () => wrecks.update(n => n + 1))
+    })
     const boxes = yield* Node.group("Crates", Crate)
     for (let i = 0; i < crates; i++) yield* boxes.spawn({ x: i * 2 - crates, y: 6 })
 
-    yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
-      const { slot } = (yield* Player.all).find(({ id }) => id === player)!
-      yield* tanks.spawn({ player, at: { x: slot * 10 - 5, y: 0, angle: slot * Math.PI } })
-    }))
-    yield* Node.connect(Node.left, player => tanks.free(tank => tank.player === player))
     // Something the match does by chance: it is the same chance on every machine.
     yield* Node.every("500 millis", Effect.gen(function*() {
       if ((yield* boxes.all).length < crates) yield* boxes.spawn({ x: yield* Random.nextBetween(-8, 8), y: 6 })

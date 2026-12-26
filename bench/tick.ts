@@ -154,7 +154,7 @@ class Duel extends Node.Service<Duel>()("Duel", {
   make: Effect.fnUntraced(function*() {
     const duel = yield* Node.state(begin())
     yield* Node.process(Effect.gen(function*() {
-      const mine = yield* Node.input(Hands, left), theirs = yield* Node.input(Hands, right)
+      const mine = yield* Player.of(left).read(Hands), theirs = yield* Player.of(right).read(Hands)
       yield* duel.update(now => advance(now, [mine.Move, theirs.Move]))
     }))
     return { now: duel.get }

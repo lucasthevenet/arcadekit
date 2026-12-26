@@ -23,7 +23,7 @@ class Race extends Node.Service<Race>()("Race", {
     const loading = yield* Node.timer("500 millis")
     const finished = Effect.map(distance.get, distance => distance === 100)
 
-    yield* Node.connect(Node.pressed(Pad.Boost), Effect.fn(function*() {
+    yield* Node.connect(Input.pressed(Pad.Boost), Effect.fn(function*() {
       if ((yield* finished) || (yield* charges.get) === 0) return
       if ((yield* loading.left) > 0) return yield* Node.announce(new CoolingDown())
       yield* distance.update(n => Math.min(99, n + 12))
@@ -40,7 +40,7 @@ class Race extends Node.Service<Race>()("Race", {
     return { distance: distance.get, charges: charges.get }
   })
 }) {}
-const RaceGame = Node.simulation(Race, { input: [Pad], emits: [Boosted, CoolingDown, Finished] })
+const RaceGame = Node.simulation(Race, { input: [Pad], emits: [Boosted, CoolingDown, Finished], players: 1 })
 ```
 
 Press Boost twice in quick succession. The second press should leave the last charge available and explain why the boost failed.

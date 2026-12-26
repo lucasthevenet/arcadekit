@@ -5,7 +5,7 @@
  * thing the reef said.
  */
 import { Effect, Option, Result, Schema } from "effect"
-import { Input, Message, Node, Session } from "arcadekit"
+import { Input, Message, Node, Player, Session } from "arcadekit"
 import { Progression } from "arcadekit/progression"
 
 export const Diver = Progression.define({
@@ -107,7 +107,7 @@ export class ReefRunner extends Node.Service<ReefRunner>()("ReefRunner", {
       diver: diver.get, position: position.get, moves: moves.get, remaining: remaining.get
     })
 
-    yield* Node.connect(Node.pressed(Sub.Move), Effect.fnUntraced(function*({ data: { to } }) {
+    yield* Node.connect(Player.anyone.pressed(Sub.Move), Effect.fnUntraced(function*({ data: { to } }) {
       const now = yield* dive, reason = blocked(now, to)
       if (reason) return yield* Node.announce(reason)
       yield* position.set(to)
@@ -122,14 +122,14 @@ export class ReefRunner extends Node.Service<ReefRunner>()("ReefRunner", {
       for (const level of gain.levels) yield* Node.announce(new LeveledUp({ level }))
       for (const reward of gain.unlocks) yield* Node.announce(new Unlocked({ reward }))
     }))
-    yield* Node.connect(Node.pressed(Sub.Train), Effect.fnUntraced(function*({ data: { skill } }) {
+    yield* Node.connect(Player.anyone.pressed(Sub.Train), Effect.fnUntraced(function*({ data: { skill } }) {
       if (won(yield* dive)) return yield* Node.announce(new Finished())
       const result = Diver.train(yield* diver.get, skill)
       if (Result.isFailure(result)) return yield* Node.announce(new Blocked({ reason: result.failure }))
       yield* diver.set(result.success)
       yield* Node.announce(new Trained({ skill }))
     }))
-    yield* Node.connect(Node.pressed(Sub.Respec), Effect.fnUntraced(function*() {
+    yield* Node.connect(Player.anyone.pressed(Sub.Respec), Effect.fnUntraced(function*() {
       if (won(yield* dive)) return yield* Node.announce(new Finished())
       yield* diver.update(Diver.respec)
       yield* Node.announce(new Reassigned())

@@ -9,31 +9,29 @@ A HUD is a node of the page. It reads the match, and its buttons press the contr
 
 ```ts
 import { Effect, Option } from "effect"
-import { Input, Node, type Player, Session } from "arcadekit"
+import { Input, Node, Player, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 
 const Pad = Input.actions("Race", { Boost: Input.button([Input.key("Space")]) })
 
 class Runner extends Node.Service<Runner>()("Runner", {
-  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
     const distance = yield* Node.state(0), charges = yield* Node.state(3)
-    yield* Node.connect(Node.pressed(Pad.Boost, player), Effect.fn(function*() {
+    yield* Node.connect(Input.pressed(Pad.Boost), Effect.fn(function*() {
       if ((yield* charges.get) === 0) return
       yield* charges.update(n => n - 1)
       yield* distance.update(n => n + 12)
     }))
     yield* Node.process(distance.update(n => Math.min(100, n + 1)))
     const finished = Effect.map(distance.get, distance => distance >= 100)
-    return { player, hud: Effect.all({ charges: charges.get, finished }) }
+    return { hud: Effect.all({ charges: charges.get, finished }) }
   })
 }) {}
 
 class Race extends Node.Service<Race>()("Race", {
   make: Effect.gen(function*() {
-    const runners = yield* Node.group("Runners", Runner)
-    yield* Node.connect(Node.joined, player => runners.spawn({ player }))
-    yield* Node.connect(Node.left, player => runners.free(runner => runner.player === player))
-    return { runner: (player: Player.Id) => runners.find(runner => runner.player === player) }
+    const runners = yield* Player.each("Runners", Runner)
+    return { runner: runners.of }
   })
 }) {}
 const RaceGame = Node.simulation(Race, { input: [Pad] })

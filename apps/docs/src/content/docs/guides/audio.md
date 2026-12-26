@@ -18,7 +18,7 @@ class Finished extends Message.make("Finished") {}
 class Race extends Node.Service<Race>()("Race", {
   make: Effect.gen(function*() {
     const charges = yield* Node.state(3)
-    yield* Node.connect(Node.pressed(Pad.Boost), Effect.fn(function*() {
+    yield* Node.connect(Input.pressed(Pad.Boost), Effect.fn(function*() {
       if ((yield* charges.get) === 0) return
       yield* charges.update(n => n - 1)
       yield* Node.announce(new Boosted())
@@ -26,7 +26,7 @@ class Race extends Node.Service<Race>()("Race", {
     yield* Node.after("30 seconds", Node.announce(new Finished()))
   })
 }) {}
-const RaceGame = Node.simulation(Race, { input: [Pad], emits: [Boosted, Finished] })
+const RaceGame = Node.simulation(Race, { input: [Pad], emits: [Boosted, Finished], players: 1 })
 
 const boost = Asset.sound("/boost.ogg")
 const finish = Asset.sound("/finish.ogg")

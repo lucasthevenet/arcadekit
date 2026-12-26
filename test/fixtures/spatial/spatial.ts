@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Input, Message, Node, type Player } from "arcadekit"
+import { Input, Message, Node } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 import { Bounds2, Mat3, Vec2 } from "arcadekit/math"
 import { Spatial2D, Transform2D } from "arcadekit/spatial"
@@ -88,20 +88,18 @@ export class Survey extends Node.Service<Survey>()("Survey", {
     const found = yield* Node.state<{
       readonly hits: readonly number[]; readonly closest: number; readonly distance: number
     }>({ hits: [], closest: -1, distance: 0 })
-    const aim = (player: Player.Id) => Effect.map(Node.input(Scanner, player), ({ X, Y }) => screenPoint(X, Y))
+    const aim = Effect.map(Input.read(Scanner), ({ X, Y }) => screenPoint(X, Y))
 
-    yield* Node.connect(Node.pressed(Scanner.Configure), Effect.fnUntraced(function*({ data }) {
+    yield* Node.connect(Input.pressed(Scanner.Configure), Effect.fnUntraced(function*(data) {
       yield* space.change(world => { world.setResource(Clock, { ...world.resource(Clock), paused: data.paused }) })
       yield* settings.set(data)
       yield* Node.announce(new Changed(data))
     }))
-    yield* Node.connect(Node.pressed(Scanner.Drag), Effect.fnUntraced(function*({ player }) {
-      yield* Node.announce(new Selected({ point: yield* aim(player) }))
+    yield* Node.connect(Input.pressed(Scanner.Drag), Effect.fnUntraced(function*() {
+      yield* Node.announce(new Selected({ point: yield* aim }))
     }))
     yield* Node.process(Effect.gen(function*() {
-      for (const player of yield* Node.players) {
-        if ((yield* Node.input(Scanner, player)).Drag) yield* cursor.set(yield* aim(player))
-      }
+      if ((yield* Input.read(Scanner)).Drag) yield* cursor.set(yield* aim)
     }))
     yield* Node.connect(space.heard(Moved), Effect.fnUntraced(function*() {
       const world = yield* space.view, { mode, radius } = yield* settings.get
@@ -119,4 +117,4 @@ export class Survey extends Node.Service<Survey>()("Survey", {
   })
 }) {}
 
-export const SurveyGame = Node.simulation(Survey, { input: [Scanner], emits: [Changed, Selected] })
+export const SurveyGame = Node.simulation(Survey, { input: [Scanner], emits: [Changed, Selected], players: 1 })

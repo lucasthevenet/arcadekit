@@ -65,7 +65,7 @@ const Keys = Input.actions("Page", { Pause: Input.button([Input.key("KeyP")]) })
 class Court extends Node.Service<Court>()("Court", {
   make: Effect.gen(function*() {
     const y = yield* Node.state(90), speed = yield* Node.state(2)
-    yield* Node.connect(Node.pressed(Pad.Turn), () => speed.update(speed => -speed))
+    yield* Node.connect(Input.pressed(Pad.Turn), () => speed.update(speed => -speed))
     yield* Node.process(Effect.gen(function*() {
       const step = yield* speed.get
       yield* y.update(y => Math.max(20, Math.min(160, y + step)))
@@ -73,7 +73,7 @@ class Court extends Node.Service<Court>()("Court", {
     return { y: y.get }
   })
 }) {}
-const CourtGame = Node.simulation(Court, { input: [Pad] })
+const CourtGame = Node.simulation(Court, { input: [Pad], players: 1 })
 class CourtView extends Node.Service<CourtView>()("CourtView", {
   make: ({ y }: Node.Observed<typeof Court>) => Draw2D.Rect.add("Paddle", {
     x: 12, y: Effect.map(Node.between(y), y => y - 20), width: 6, height: 40, fill: "teal"
@@ -120,21 +120,21 @@ export const play = (element: Element) =>
 | `init` | `make`, which declares the states, children and handlers |
 | `step`, `$.dt` | `Node.process(effect)`, `Node.delta` |
 | `$.tick` | `Node.tick` |
-| `on: { Boost: $ => … }`, `$.player` | `Node.connect(Node.pressed(Pad.Boost), ({ player }) => …)`. Give `Node.pressed` a player to hear only that one |
-| `$.input.Steer` | `yield* Node.input(Pad, player)` in `Node.process` |
-| `$.seats` | `Node.players`, and `Node.input(Pad, player)` for each of them |
+| `on: { Boost: $ => … }`, `$.player` | `Node.connect(Input.pressed(Pad.Boost), …)` in [the branch of a player](/guides/nodes/#give-each-player-a-branch), or `Player.anyone.pressed(Pad.Boost)`, whose value is `{ by, data }` |
+| `$.input.Steer` | `yield* Input.read(Pad)` in `Node.process`, in the branch of a player |
+| `$.seats` | `Player.all`, and `Player.of(id).read(Pad)` for each of them |
 | `$.after(key, ticks, message)`, `$.every` | `Node.after`, `Node.every` and `Node.timer`, with a time such as `"250 millis"` |
 | `$.random()` | `Random` of Effect |
 | `children` that are always there, `Scene.child` | `yield* Turret.add("Turret", props)` in `make` |
 | `children` that depend on the model, or a list with keys | `Node.group`, with `spawn` and `free` |
-| `key: Player.Id` | A `Node.group` that spawns on `Node.joined` and frees on `Node.left` |
+| `key: Player.Id` | `Player.each("Cars", Car)` |
 | `uses`, `$.get(Track)`, `state.children.track` | `yield* Track` in a handler, for a node above. A child is what its `add` returned |
 | `shares` | What `make` returns |
 | `$.send(Track, new Hit())`, `accepts` | A method that the other node offers |
 | `$.emit(new Finished())` to a scene around it | A `Node.signal()` in the node, and `Node.connect(child.finished, …)` in the node above |
 | `$.emit(new Finished())` to the page or a policy, `emits`, `events` | `Node.announce(new Finished())`, listed in `emits` of `Node.simulation` |
 | `accepts` for a `Message.authority` | `Node.connect(Node.told(Answer), …)`, listed in `accepts` of `Node.simulation` |
-| `captures` | `yield* Node.capture("all")` or `Node.capture([Pad.Boost])` |
+| `captures` | `yield* Input.capture([Pad.Boost])` in the branch of a player, `Player.anyone.capture("all")` for all of them, and `Node.capture` on a page |
 | `world: World.define(…)` | `yield* World.add("Name", Plan, setup)`. A few things with names are better off as nodes |
 
 ### The page
@@ -184,7 +184,7 @@ export const play = (element: Element) =>
 | `Input.any(a, b)`, `Input.strongest(a, b)` | List both sources |
 | `Input.analog(source, options)` | `deadZone` and `curve` on `Input.padAxis` |
 | `Input.touch(zone)`, `Input.touchAxis(axis, zone)` | `zone` on `Input.press` and `Input.pointer`, in fractions of the mounted element |
-| `$.inputOf(id)`, `$.player.input` | `yield* Node.input(Pad, player)`. A system lists its controls in `actions` and reads each player's from `seats`. |
+| `$.inputOf(id)`, `$.player.input` | `yield* Input.read(Pad)`, or `Player.of(id).read(Pad)`. A system lists its controls in `actions` and reads each player's from `seats`. |
 | Profile selection and patches, `Input.Rebind` | `Input.Bindings`, a node above every page. See [rebinding](/guides/input/#rebind-controls). |
 
 Names of controls and their groups are written in PascalCase. Nothing enforces it. Stored bindings and recordings hold the old names, so they are lost when you rename a control.
@@ -325,8 +325,12 @@ The same steps apply to 3D. These names changed as well.
 | `ClientHost` without a page | `SessionHost.join(RaceGame, connection, { match, signature, player })` |
 | `prediction` and `lead` on a client host | `match.link` on a page and `session.progress()` on a session |
 | `scene` in what `Session.Transport` passes to `join` | `game` |
-| `Player.RosterChanged`, `Roster` | `Node.joined`, `Node.left` and `Node.players` |
-| `(yield* Node.players).indexOf(player)` for a lane or a side | `slot` of [`Player.all`](/guides/multiplayer/#know-who-is-in-the-match), which stays when somebody else leaves |
+| `Player.RosterChanged`, `Roster` | `Player.joined`, `Player.left` and `Player.all` |
+| `(yield* Node.players).indexOf(player)` for a lane or a side | `slot` of `Player.Me` or [`Player.all`](/guides/multiplayer/#know-who-is-in-the-match), which stays when somebody else leaves |
+| A `Node.group` that spawns on `Node.joined` and frees on `Node.left` | [`Player.each`](/guides/nodes/#give-each-player-a-branch) |
+| A `player` prop that goes from node to node | `yield* Player.Me` |
+| `Node.input(Pad, player)`, `Node.pressed(Pad.Fire, player)` and `Node.capture([Pad], player)` in a game | `Input.read(Pad)`, `Input.pressed(Pad.Fire)` and `Input.capture([Pad])` in the branch of the player |
+| `Node.pressed(Pad.Fire)` in a game, with `{ player, data }` | `Player.anyone.pressed(Pad.Fire)`, with `{ by, data }`, or `Input.pressed` in a game with `players: 1` |
 | `authority` on a host, a client or a session | Removed. What the authority says belongs to no player |
 | `messages` in a frame | Removed. `session.submit(message)` on the authority, or `line.tell(tick, notes)` on a timeline |
 | `roster` and `authority` of a recording | `players`, a list of `{ at, players: [{ id, here }] }`, and `told` of a tick |

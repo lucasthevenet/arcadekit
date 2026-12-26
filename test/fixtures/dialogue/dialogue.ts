@@ -3,7 +3,7 @@
  * which turns keys into answers and explains the ones the captain refused.
  */
 import { Effect, Option, Result, Schema } from "effect"
-import { Input, Message, Node, Session } from "arcadekit"
+import { Input, Message, Node, Player, Session } from "arcadekit"
 import { Dialogue } from "arcadekit/dialogue"
 import { Quest } from "arcadekit/quests"
 
@@ -100,7 +100,7 @@ export class Ferry extends Node.Service<Ferry>()("LastFerry", {
     const badges = yield* Node.state(0)
     const night = Effect.all({ radio: radio.get, log: log.get, badges: badges.get })
 
-    yield* Node.connect(Node.pressed(Watch.Answer), Effect.fnUntraced(function*({ data: { reply } }) {
+    yield* Node.connect(Player.anyone.pressed(Watch.Answer), Effect.fnUntraced(function*({ data: { reply } }) {
       const now = yield* night
       const response = Radio.respond(now.radio, reply, context(now))
       if (Result.isFailure(response)) return yield* Node.announce(new RadioBlocked({ reason: response.failure }))
@@ -129,7 +129,7 @@ export class Ferry extends Node.Service<Ferry>()("LastFerry", {
         default: return yield* answered
       }
     }))
-    yield* Node.connect(Node.pressed(Watch.Signal), Effect.fnUntraced(function*({ data: { lamp } }) {
+    yield* Node.connect(Player.anyone.pressed(Watch.Signal), Effect.fnUntraced(function*({ data: { lamp } }) {
       const now = yield* night
       const lighting = Log.status(now.log, "Beacons") === "Active"
       const path = route(now)
@@ -145,7 +145,7 @@ export class Ferry extends Node.Service<Ferry>()("LastFerry", {
       yield* log.set(result.success)
       yield* Node.announce(new Flashed({ lamp, target }))
     }))
-    yield* Node.connect(Node.pressed(Watch.Restart), () => Effect.andThen(
+    yield* Node.connect(Player.anyone.pressed(Watch.Restart), () => Effect.andThen(
       Effect.all([radio.set(Radio.initial()), log.set(Log.initial()), badges.set(0)]), Node.announce(new Restarted())
     ))
     return { night }

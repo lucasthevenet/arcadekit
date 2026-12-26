@@ -44,7 +44,7 @@ A button or a choice reaches a node before its `Node.process` runs. So a cast th
 
 ```ts
 import { Effect } from "effect"
-import { Input, Node, type Player } from "arcadekit"
+import { Input, Node } from "arcadekit"
 
 const Controls = Input.actions("Controls", {
   Cast: Input.choice({ request: Flight.request }),
@@ -52,12 +52,12 @@ const Controls = Input.actions("Controls", {
 })
 
 class Pilot extends Node.Service<Pilot>()("Pilot", {
-  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
     const flight = yield* Node.state(Flight.initial(), { schema: Flight.schema })
     const pulsed = yield* Node.signal<typeof Flight.pulse.Type>()
-    yield* Node.connect(Node.pressed(Controls.Cast, player), ({ request }) =>
+    yield* Node.connect(Input.pressed(Controls.Cast), ({ request }) =>
       flight.update(now => Result.getOrElse(Flight.cast(now, request), () => now)))
-    yield* Node.connect(Node.pressed(Controls.Cancel, player), () =>
+    yield* Node.connect(Input.pressed(Controls.Cancel), () =>
       flight.update(now => Result.getOrElse(Flight.cancel(now), () => now)))
     yield* Node.process(Effect.gen(function*() {
       const { state, pulse } = Flight.step(yield* flight.get)
@@ -69,7 +69,7 @@ class Pilot extends Node.Service<Pilot>()("Pilot", {
 }) {}
 ```
 
-The node above connects to `pulsed` and decides what a pulse does to the rest of the game.
+Add it with [`Player.each`](/guides/nodes/#give-each-player-a-branch), so that each player has a pilot and casts for nobody else. The node above connects to `pulsed` and decides what a pulse does to the rest of the game.
 
 ## Decide and apply a cast
 

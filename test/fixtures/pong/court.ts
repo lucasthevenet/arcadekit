@@ -69,7 +69,7 @@ export class You extends Node.Service<You>()("You", {
     const direction = yield* Node.state(1)
     const turn = direction.update(way => -way)
 
-    yield* Node.connect(Node.pressed(Pad.Turn), () => turn)
+    yield* Node.connect(Input.pressed(Pad.Turn), () => turn)
     yield* Node.process(Effect.gen(function*() {
       const next = (yield* paddle.y) + (yield* direction.get) * 240 * (yield* Node.delta)
       yield* paddle.moveTo(next)
@@ -115,7 +115,7 @@ export class Court extends Node.Service<Court>()("LumenCourt", {
   })
 }) {}
 
-export const CourtGame = Node.simulation(Court, { input: [Pad] })
+export const CourtGame = Node.simulation(Court, { input: [Pad], players: 1 })
 
 // ---------------------------------------------------------------------------------------------------------------------
 // How it looks
