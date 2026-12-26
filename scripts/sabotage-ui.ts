@@ -37,6 +37,7 @@ const composes = "a method that composes letters is not disturbed, and Enter the
 const leaves = "a menu is left with its keys from a field in it"
 const covered = "what is drawn over a field covers it, and what holds everything back closes it"
 const shownBy = "a field is as large as its camera shows it, as faded as what it is in, and not cut by a list when it lies over it"
+const inPlace = "Canvas draws a field at its place among the rest"
 const inList = "a field in a list is cut with it, and a finger that scrolls does not open the keyboard"
 const island = "HTML on a surface is that of the page, and its clicks run in the node that wrote it"
 const stays = "the focus goes through HTML in the order of the page, and stays there until the player leaves"
@@ -205,6 +206,16 @@ const rules: readonly Sabotage[] = [
     edits: [["const within = picture === outer ? holder : undefined", "const within = holder"]] },
   { rule: "the browser draws a surface in other units", breaks: writes, file: "internal/canvas.ts", page: true,
     edits: [["`scale(${across}, ${down})`", "`scale(${across === down ? 1 : across}, 1)`"]] },
+  { rule: "a canvas does not know what covers a field", breaks: covered, file: elements, page: true,
+    edits: [["return both !== undefined && both.width > 0 && both.height > 0", "return both !== undefined && both.width > 0 && both.height < 0"]] },
+  { rule: "a field in a canvas takes a click where a list cuts it", breaks: inList, file: elements, page: true,
+    edits: [["canvasTransform: { a: across * zoom, d: down * zoom, ...at }, canvasClip }", "canvasTransform: { a: across * zoom, d: down * zoom, ...at }, ...canvasClip && {} }"]] },
+  { rule: "a field in a canvas is somewhere else under a camera", breaks: shownBy, file: elements, page: true,
+    edits: [["{ a: across * zoom, d: down * zoom, ...at }", "{ a: across, d: down, ...at }"]] },
+  { rule: "a canvas does not draw what is written in a field", breaks: inPlace, file: ui, page: true,
+    edits: [["{ x: 0, y: 0, ...control.size, element }", "{ x: -9999, y: 0, ...control.size, element }"]] },
+  { rule: "a canvas that is scaled has its elements somewhere else", breaks: writes, file: "internal/canvas.ts", page: true,
+    edits: [["held = { canvas: held.canvas, across, down }", "held = { canvas: held.canvas, across: 1, down: 1 }"]] },
   { rule: "a finger that scrolls opens the keyboard", breaks: inList, file: hands, page: true,
     edits: [["inside(over.node, this.scope) && !waits)", "inside(over.node, this.scope) && waits !== null)"]] },
   { rule: "HTML shows what was there when it was made", breaks: island, file: "internal/page/surface.ts", page: true,

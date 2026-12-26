@@ -234,7 +234,8 @@ class News extends Node.Service<News>()("News", {
 
 - **It takes the room of its cell** and scrolls when there is more in it. The layout does not know how large its content is, so give it `grow`, or a `minWidth` and `minHeight`.
 - **It begins with the font and the colour of the theme.** Beyond that, the styles of your page count.
-- **It lies over the canvas**, as a field does. A control that is drawn over it cuts a hole in it. What you draw there with `Draw2D` alone, such as a shade over the whole surface, is behind it.
+- **It is drawn in its place** among the controls, as a field is, with `Canvas` and with `Pixi`. A control that lies over it takes the click there. This needs a browser that [draws elements in a canvas](https://github.com/WICG/html-in-canvas), such as Chrome.
+- **In other browsers it lies over the canvas**, and nothing in your code changes. A control that is drawn over it cuts a hole in it. What you draw there with `Draw2D` alone, such as a shade over the whole surface, is then behind it, so do not depend on that.
 - **Its size is in the units of the surface**, and it is scaled with the canvas.
 
 You do not need it for screen readers. Every control has an element for them already.

@@ -775,6 +775,8 @@ export class Tree {
   alpha = 1
   /** The surface that is drawn right now. */
   screen: Screen | undefined
+  /** The element that the page has for a node on that surface, if its canvas holds it. */
+  elements: ((node: Live) => HTMLElement | undefined) | undefined
   /** The earlier commits that a development tool wants drawn, by the path of their session, while a page is drawn. */
   past: ReadonlyMap<string, State> | undefined
   /** Whether a page is asked for what it showed at the last tick. */

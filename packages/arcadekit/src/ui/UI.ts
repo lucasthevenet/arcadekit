@@ -251,6 +251,8 @@ interface Kind<P extends Cell> {
   readonly scrolled?: Layout.Scrolled
   /** What becomes of all that is drawn below it. */
   readonly around?: (draw: Draw, key: string, shapes: readonly unknown[], size: Size) => readonly unknown[]
+  /** Whether the browser shows something in it. That is drawn over the rest where a canvas can do so. */
+  readonly native?: true
   readonly acts?: (now: () => Said<P>, press: (player: string) => Run, size: () => Size) => Layout.Acts
   readonly padding?: (now: Said<P>) => Edges
   readonly flow?: (now: Said<P>) => Layout.Flow
@@ -301,8 +303,10 @@ const become = <P extends Cell>(props: P, kind: Kind<P>): Effect.Effect<Handle, 
   node.tree.controls = true
   const { draw } = kind, used = () => hands.now(node, kind.about(now).disabled === true)
   // The layout has asked for the props just before, so what is drawn is what was laid out.
-  if (draw || kind.acts || kind.scrolled) yield* drawings.draw((renderer, key) => {
-    const state = used(), made = draw?.(renderer.draw, key, now, control.size, state) ?? []
+  if (draw || kind.acts || kind.scrolled || kind.native) yield* drawings.draw((renderer, key) => {
+    const state = used(), own = draw?.(renderer.draw, key, now, control.size, state) ?? [], element = kind.native && node.tree.elements?.(node)
+    const made = element && renderer.draw.element
+      ? [...Array.isArray(own) ? own : [own], renderer.draw.element(`${key}/element`, { x: 0, y: 0, ...control.size, element })] : own
     return state.focused ? [...Array.isArray(made) ? made : [made], around(renderer.draw, `${key}/focus`, control.size, focus)] : made
   })
   const { around: surround } = kind, { key: name } = Draw2D.Renderer2D
@@ -653,6 +657,7 @@ export class TextField extends Node.Service<TextField>()("TextField", {
         const own = axis === "x" ? 200 : above + below + room.y[0] + room.y[1]
         return [axis === "x" ? 60 : own, own]
       },
+      native: true,
       acts: (now, press) => ({
         press, write: to => {
           const text = to.slice(0, maxLength)
@@ -678,8 +683,10 @@ const htmlView = htmlViews(Tags.component as never)
  * needed only for that. Every other control is there for a screen reader already.
  *
  * The view is one of `Browser.node`, of the node that writes this: it reads what that one has, and an Effect that `on` is
- * given runs in there. The styles of the page count in it, and it begins with the font and the colour of the theme. What
- * is drawn over it cuts a hole in it, for as large as the control is that does so.
+ * given runs in there. The styles of the page count in it, and it begins with the font and the colour of the theme.
+ *
+ * It is drawn at its place among the controls where the browser can draw it in a canvas. Elsewhere it lies over the canvas,
+ * with a hole where another control covers it, and hides what is only drawn there.
  *
  * @example
  * ```ts
@@ -713,7 +720,7 @@ export const Html: {
     const of = yield* Making, { text } = yield* Theme
     const island: Layout.Island = { view: htmlView({ key: name } as never, view as never), of, text }
     // The browser knows how large it is, and the layout does not. So it takes the room that there is.
-    yield* Node.box(name, become(props, { about: () => ({ role: "html", name, solid: true, island }) }), Effect.void)
+    yield* Node.box(name, become(props, { native: true, about: () => ({ role: "html", name, solid: true, island }) }), Effect.void)
   }) as never
 }
 

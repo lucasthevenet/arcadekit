@@ -12,7 +12,7 @@ import { Mount, type View as UiView } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import type { PanelSize, Size } from "../../browser/Renderer.js"
 import { hold } from "../canvas.js"
-import { contextOf, type Live, type Screen, type Seen } from "../node/tree.js"
+import { contextOf, type Live, type Screen, type Seen, type Tree } from "../node/tree.js"
 import { placeOf } from "../node/look.js"
 import { checked, control, failing, opened, Painting, type Shows, surfaced, type Timing } from "./painting.js"
 import { elements, type Mounts } from "./elements.js"
@@ -65,7 +65,7 @@ function looked<A>(
 }
 
 /** What a surface draws, for the canvases of `on`. Without a page to use its controls it is only drawn. */
-const shown = (frame: Frame, spot: Spot, at: Partial<Timing>, size: Size, starts: (live: Live) => boolean, on?: object) =>
+const shown = (frame: Frame, spot: Spot, at: Partial<Timing>, size: Size, starts: (live: Live) => boolean, on?: object, inside?: Tree["elements"]) =>
   looked(frame, spot, at, size, (live, at, screen) => {
     const ready = starts(live), hands = live.tree.page?.hands
     let controls: readonly Settled[] = []
@@ -73,7 +73,7 @@ const shown = (frame: Frame, spot: Spot, at: Partial<Timing>, size: Size, starts
       controls = all
       hands?.show(on ?? live, live, size, all)
     }
-    return { ready, sheets: live.tree.read(live, () => sheets(live, at, screen, ready, placed)), controls, hands }
+    return { ready, sheets: live.tree.read(live, () => sheets(live, at, screen, ready, placed, inside)), controls, hands }
   }) ?? { ready: true, sheets: [], controls: [], hands: undefined }
 
 /** How many pieces of HTML were shown so far. Each needs a name of its own on the page. */
@@ -86,7 +86,7 @@ const Surface = Mount.make(
   { args: { shown: Schema.Unknown, options: Schema.Unknown } },
   (box: HTMLElement, args, changes) => {
     const { type, size, crossfadeMs, starts } = args.options as Made
-    const { put, over, stop } = hold(box, size)
+    const { put, over, held, into, stop } = hold(box, size)
     return surfaced(box, args.shown as Shows, Stream.map(changes, next => next.shown as Shows), { type, size }, ({ registry, sized }) =>
       Effect.gen(function*() {
         let using: ReturnType<typeof elements> | undefined, end = () => {}
@@ -96,10 +96,13 @@ const Surface = Mount.make(
         }))
         const canvases = new Map<Sheet["open"], Canvas | "opening">()
         const fork = yield* FiberSet.makeRuntime<Scope.Scope>()
-        const add = ({ open, flat }: Sheet) => {
+        const add = ({ open, flat, holds }: Sheet) => {
           canvases.set(open, "opening")
+          const made = put(flat)
+          // It moves only once, because an element that moves loses the focus and what is loaded in it.
+          if (holds && !held() && !using) into(made)
           fork(Effect.gen(function*() {
-            const canvas = yield* Effect.acquireRelease(Effect.sync(() => put(flat)), one => Effect.sync(() => one.remove()))
+            const canvas = yield* Effect.acquireRelease(Effect.succeed(made), one => Effect.sync(() => one.remove()))
             canvases.set(open, yield* opened(canvas, { type, size }, open(canvas, sized(), crossfadeMs, registry.host)))
           }).pipe(Effect.catchCause(cause => failing(registry, type, cause))))
         }
@@ -132,7 +135,7 @@ const Surface = Mount.make(
           const costs = [...canvases.values()].flatMap(one => one === "opening" ? [] : one.gpuCost() ?? [])
           // The canvases of one surface share the card, so together they took this long.
           const gpuCost = costs.length > 0 ? costs.reduce((all, one) => all + one) : undefined
-          const { ready, sheets, controls, hands } = shown(frame.frame, frame.spot, { ...frame.at, gpuCost }, frame.size, starts, box)
+          const { ready, sheets, controls, hands } = shown(frame.frame, frame.spot, { ...frame.at, gpuCost }, frame.size, starts, box, held() && using?.element)
           for (const sheet of sheets) if (!canvases.has(sheet.open)) add(sheet)
           if (!ready) return
           if (hands && !using && controls.length > 0) {
@@ -142,7 +145,7 @@ const Surface = Mount.make(
               hands.hide(box)
             }
           }
-          using?.sync(controls, frame.size)
+          using?.sync(controls, frame.size, held())
           for (const [open, canvas] of canvases) {
             if (canvas === "opening") continue
             const sheet = sheets.find(sheet => sheet.open === open)

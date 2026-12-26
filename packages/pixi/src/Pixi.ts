@@ -2,6 +2,7 @@ import * as Context from "effect/Context"
 import type * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as P from "pixi.js"
+import { HTMLSource } from "pixi.js/html-source"
 import { type Node as Nodes, Node2D } from "arcadekit"
 import type { Asset } from "arcadekit/assets"
 import { Camera2D, Viewport } from "arcadekit/camera"
@@ -71,6 +72,8 @@ export type Node = { readonly key: string } & (
   | { readonly _tag: "Text"; readonly props: Text; readonly value: string }
   | { readonly _tag: "Sprite"; readonly props: Sprite; readonly image: Image }
   | { readonly _tag: "Batch"; readonly props: Transform; readonly image: Image; readonly count: number; readonly write: Write }
+  /** An element that is in the canvas. */
+  | { readonly _tag: "Element"; readonly props: Sprite; readonly element: HTMLElement }
 )
 
 export interface Draw {
@@ -207,6 +210,21 @@ function scaleOf(object: P.Container, known: Map<P.Container, number>): number {
 
 /** The next power of two, so what follows a zoom is only made again each time that doubles or halves. */
 const stepOf = (scale: number) => scale > 0 && Number.isFinite(scale) ? 2 ** Math.ceil(Math.log2(scale)) : 1
+
+/** Whether this browser gives WebGL the picture of an element that is in its canvas. */
+const drawsElements = typeof WebGL2RenderingContext !== "undefined" &&
+  "texElementSubImage2D" in WebGL2RenderingContext.prototype && "updateElementGeometry" in HTMLCanvasElement.prototype
+
+/** The picture of an element, with as many pixels as it is seen at. Pixi makes one for each CSS pixel. */
+class Shown extends HTMLSource {
+  sharp = 1
+  constructor(resource: HTMLElement) {
+    // The page has made the canvas ready, and says where the element is.
+    super({ resource, autoLayout: false, alphaMode: "premultiply-alpha-on-upload" })
+  }
+  override get resourceWidth() { return Math.max(1, Math.ceil((this.resource as HTMLElement).offsetWidth * (this.sharp ?? 1))) }
+  override get resourceHeight() { return Math.max(1, Math.ceil((this.resource as HTMLElement).offsetHeight * (this.sharp ?? 1))) }
+}
 
 /** What Pixi makes for one size: the corners of a circle, and the pixels of a text. */
 interface Sized {
@@ -352,6 +370,29 @@ function item(node: Node, acquire: ReturnType<typeof textures>["acquire"], sized
       release = () => { crop?.destroy(false); resource.release() }
       break
     }
+    case "Element": {
+      const { element } = node, source = new Shown(element), texture = new P.Texture({ source }), sprite = new P.Sprite(texture)
+      object = sprite
+      compatible = next => next._tag === "Element" && next.element === element
+      update = next => {
+        if (next._tag !== "Element") return
+        sprite.width = next.props.width!
+        sprite.height = next.props.height!
+      }
+      fit = (_, resolution) => {
+        // The scale of the sprite itself only says how many pixels its picture has.
+        const step = stepOf(sprite.parent ? scaleOf(sprite.parent, new Map()) : 1), { offsetWidth, offsetHeight } = element
+        const next = within(step * resolution, Math.max(offsetWidth, offsetHeight, 1))
+        if (next === source.sharp) return
+        source.sharp = next
+        const { width, height } = sprite
+        source.update()
+        sprite.width = width
+        sprite.height = height
+      }
+      release = () => texture.destroy(true)
+      break
+    }
     case "Batch": {
       const resource = acquire(node.image)
       const particles = new P.ParticleContainer<P.Particle>({
@@ -424,7 +465,8 @@ const plane: Draw2D.Vocabulary<Node> = {
   },
   clip: (key, box, children) => ({ _tag: "Container", key, props: {}, clip: upright(box), children }),
   // The object of a shape stays the same when it begins to fade.
-  fade: (_, opacity, shape) => ({ ...shape, props: { ...shape.props, alpha: opacity * (shape.props.alpha ?? 1) } }) as Node
+  fade: (_, opacity, shape) => ({ ...shape, props: { ...shape.props, alpha: opacity * (shape.props.alpha ?? 1) } }) as Node,
+  ...drawsElements && { element: (key: string, { element, ...box }: Draw2D.ElementShape): Node => ({ _tag: "Element", key, element, props: box }) }
 }
 const quad: Particles.Quad = { x: 0, y: 0, width: 0, height: 0, rotation: 0, tint: 0, alpha: 0 }
 /** A canvas draws one with a width below zero to the left, and does not mirror it. */
