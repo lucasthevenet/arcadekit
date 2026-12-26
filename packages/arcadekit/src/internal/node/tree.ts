@@ -200,11 +200,17 @@ export class Live {
 }
 
 /** What one node of a page adds to a surface: shapes, the camera that looks at them, or that they are a picture of their own. */
-export type Drawing =
+export type Drawing = { readonly by: By } & (
   /** What `stays` is drawn from the origin of the picture, whatever carries the node. */
   | { readonly _tag: "Shapes"; readonly stays: boolean; readonly draw: (at: Seen) => unknown }
   | { readonly _tag: "Camera"; readonly look: (at: Seen) => unknown }
   | { readonly _tag: "Layer" }
+)
+/** The renderer that a node draws with, and the name that a program provides it under. */
+export interface By<R = any> {
+  readonly name: string
+  readonly renderer: R
+}
 /** The surface that is drawn, and how far the display is from the last tick to this one. */
 export interface Seen {
   readonly alpha: number

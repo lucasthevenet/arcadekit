@@ -251,7 +251,7 @@ const rules: readonly Sabotage[] = [
     breaks: "are where they were on a surface that shows only a part of the page", file: scene,
     edits: [["const all = standing(space, node, at.alpha)", "const all = standing(space, node, at.alpha) && here"]] },
   { rule: "particles are in the picture around the layer of their node", breaks: "keep their place among what the others draw", file: standing,
-    edits: [["return isPicture(node) ? {", "return isPicture(node) && first ? {"]] },
+    edits: [["return layerOf(node) ? {", "return layerOf(node) && first ? {"]] },
   { rule: "a node that drains goes on emitting", breaks: "keep their node until the last of them is gone", file: particles,
     edits: [["rate !== 0 && !drained && waiting.size === 0", "rate !== 0 && !drained"]] },
   { rule: "a node that has drained emits again", breaks: "emit only bursts once their node has drained them", file: particles,
