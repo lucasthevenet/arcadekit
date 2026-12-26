@@ -42,7 +42,7 @@ function bunch(seed: number, stalks: number, wide: number): Mesh {
     const at = (t: number): Vec => add(root, [lean[0] * long * t * t, long * t * (1 - 0.25 * t), lean[2] * long * t * t])
     const rows = [0, 0.55, 1].map(t => {
       const color = scale([0.25 + 0.13 * t, 0.185 + 0.1 * t, 0.095 + 0.055 * t], pale)
-      const blade = { color, rough: 0.8, kind: Kind.leaf, sway: 0.35 * t, open: 0.35 + 0.6 * t }
+      const blade = { color, rough: 0.8, kind: Kind.leaf, sway: 0.35 * t, gives: true, open: 0.35 + 0.6 * t }
       const half = scale(side, 1 - 0.75 * t)
       return [mesh.vertex(add(at(t), scale(half, -1)), normal, blade), mesh.vertex(add(at(t), half), normal, blade)] as const
     })

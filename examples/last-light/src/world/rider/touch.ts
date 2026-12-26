@@ -135,10 +135,14 @@ export function touching(world: Bodies, flesh: readonly Flesh[], ground: Ground,
 
   /**
    * Find what each point is about to touch, `ago` seconds before the solids are where they are now. A touch that would
-   * stop a body harder than `blow` metres a second is handed to `struck`, and then nothing else counts.
+   * stop a body harder than `blow` metres a second is handed to `struck`, and then nothing else counts. Another body
+   * comes no faster than `most` as far as this one can feel it.
    */
   function find(
-    ago: number, blow: number, struck: (body: number, p: Vec, way: Vec, closing: number, by: Hit | null) => void
+    ago: number,
+    blow: number,
+    most: number,
+    struck: (body: number, p: Vec, way: Vec, closing: number, by: Hit | null) => void
   ) {
     count = 0
     for (const thing of near) thing.here = between(thing.then, thing.now, 1 - ago / span)
@@ -189,7 +193,10 @@ export function touching(world: Bodies, flesh: readonly Flesh[], ground: Ground,
         touches[slot + 3] = v[6]! * v[9]! + v[7]! * v[10]! + v[8]! * v[11]! - far
         const way = moved(then, now, [v[6]!, v[7]!, v[8]!])
         // Two bodies that meet go on at the speed between theirs.
-        for (let k = 0; k < 3; k++) touches[slot + 4 + k] = mix(way[k]! / span, speed[i + k]!, now.soft ? 0.5 : 0)
+        const slower = now.soft ? min(1, (most * span) / Math.hypot(...way)) : 1
+        for (let k = 0; k < 3; k++) {
+          touches[slot + 4 + k] = mix((slower * way[k]!) / span, speed[i + k]!, now.soft ? 0.5 : 0)
+        }
         touches[slot + 7] = touches[slot + 8] = 0
         spots.stands[slot / wide] = now.id < 0
         spots.firm[slot / wide] = now.soft ? softness : 1
@@ -249,7 +256,8 @@ export function touching(world: Bodies, flesh: readonly Flesh[], ground: Ground,
       let sy = at[i + 1]! + ry - pastAt[i + 1]! - v[4]! - touches[slot + 5]! * h
       let sz = at[i + 2]! + rz - pastAt[i + 2]! - v[5]! - touches[slot + 6]! * h
       const sunk = sx * nx + sy * ny + sz * nz
-      const out = min(deep, rise(deep) * h - sunk) * (n < landed ? 1 : spots.firm[n]!)
+      const hard = n < landed ? 1 : spots.firm[n]!
+      const out = min(deep, rise(hard < 1 ? 0 : deep) * h - sunk) * hard
       if (out <= 0) continue
       const force = out / yields(body, rx, ry, rz, nx, ny, nz)
       push(body, rx, ry, rz, nx * force, ny * force, nz * force)

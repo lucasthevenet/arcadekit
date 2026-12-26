@@ -190,7 +190,7 @@ export function fern(seed: number, tall: number, [near, far, gone]: Distances): 
         out: scale([Math.cos(angle), 1.6, Math.sin(angle)], 0.6),
         surface: t => ({
           color: tone([0.03, 0.05, 0.014], [0.1, 0.155, 0.04], shade * (0.35 + 0.6 * t)),
-          kind: Kind.leaf, sway: 0.25 * t, open: 0.3 + 0.6 * t, rough: 1
+          kind: Kind.leaf, sway: 0.25 * t, gives: true, open: 0.3 + 0.6 * t, rough: 1
         })
       })
     }

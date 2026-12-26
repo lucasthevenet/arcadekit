@@ -12,7 +12,7 @@ import { effortOf, lane, skater, study } from "./rival.ts"
 import { bonus, chained, early, link, passed, slidden } from "./score.ts"
 import { brink, coast, drift, fall, gripOf, restOf, skate, tumble, type Hands } from "./skate.ts"
 import { carBody, draw, drive, enter, riderBody, stays } from "./traffic.ts"
-import { begins, obstaclesOf, prepare, strike, tidy } from "./works.ts"
+import { begins, obstaclesOf, prepare, strike, tidy, type Trip } from "./works.ts"
 
 /** Ticks a fall is shown before the picture stands still. */
 export const watched = 276
@@ -27,9 +27,12 @@ type News = InstanceType<
   | typeof Advised | typeof Bumped | typeof Crashed | typeof Finished
 >
 
-/** A rider as the others see him. */
+/**
+ * A rider as the others see him. Somebody who fell may lie across the road and a little beside the place that the rules
+ * know, and while he still slides, whoever comes sees him as if he lay there already.
+ */
 const body = (r: Rider): Obstacle =>
-  ({ s: r.s, u: r.u, v: drift(r), half: r.fallen ? 1 : 0.9, long: 1, soft: !r.fallen })
+  ({ s: r.s, u: r.u, v: r.fallen ? 0 : r.v, half: r.fallen ? 2.4 : 0.9, long: 1, soft: !r.fallen })
 
 /**
  * What the driver of a car sees of a rider. Nobody drives past somebody who fell, on either side of the road, and who
@@ -152,8 +155,10 @@ export const RideLogic = Ride.logic({
       const effort = effortOf(course, m.rival, m.player, props.goal, m.clock)
       return pilot(road, m.rival, { effort, lane, obstacles: [...hazards, body(m.player)] })
     }
-    const move = (r: Rider, next: () => Hands, stop: number, side: number, aid: number) =>
-      r.fallen ? tumble(r, dt) : r.finished !== null ? coast(road, r, stop, side, dt) : skate(road, r, next(), dt, aid)
+    const move = (r: Rider, next: () => Hands, stop: number, side: number, aid: number) => {
+      if (r.fallen) return tumble(road, r, dt)
+      return r.finished !== null ? coast(road, r, stop, side, dt) : skate(road, r, next(), dt, aid)
+    }
 
     const moved = {
       a: move(m.player, hands, course.stop, resting.player, help),
@@ -171,7 +176,7 @@ export const RideLogic = Ride.logic({
     const scraped = new Set<number>()
     /** The cars that somebody who fell touches in it. */
     const struck = new Set<number>()
-    const end = (moving: Rider, before: Rider, left: number, other: Rider): Rider => {
+    const end = (moving: Rider, before: Rider, stone: Trip | null, other: Rider): Rider => {
       if (moving.fallen || moving.finished !== null) {
         const { rider, by } = shoved(moving, cars)
         if (rider.fallen) by.forEach(car => struck.add(car.id))
@@ -189,13 +194,13 @@ export const RideLogic = Ride.logic({
         if (before === m.player && blow.fresh) news.push(new Bumped({ force: blow.hard * force.fall, by: "car" }))
         r = blow.rider
       }
-      if (left < Infinity) return fall(r, "rock", { left: Math.min(left, r.v) })
+      if (stone) return fall({ ...r, vu: r.vu + stone.aside }, "rock", { left: Math.min(stone.left, r.v) })
       if (down || trips(r, other)) return fall(r, "rider")
       if (Math.abs(r.u) > brink) return fall(r, "edge")
       return arrive(course, before, r, m.clock, dt)
     }
-    const player = end(mine.rider, m.player, mine.left, m.rival)
-    const rival = end(both.rider, m.rival, both.left, m.player)
+    const player = end(mine.rider, m.player, mine.blow, m.rival)
+    const rival = end(both.rider, m.rival, both.blow, m.player)
     const riding = !player.fallen && !over
 
     const next: RideState = {

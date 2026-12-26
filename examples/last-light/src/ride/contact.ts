@@ -1,5 +1,6 @@
 import { clamp, mix } from "../road/road.ts"
 import type { Rider } from "./contract.ts"
+import { drift } from "./skate.ts"
 
 /** Below `brush` nobody notices, and from `fall` on both go down. */
 export const force = { brush: 0.9, fall: 4.7 }
@@ -40,6 +41,9 @@ export function collide(a: Rider, b: Rider): { readonly a: Rider; readonly b: Ri
   return { a: push(a, -1), b: push(b, 1), hard }
 }
 
+/** Half of the road that somebody who lies there takes, whichever way he lies, with the board that comes at him. */
+const lying = { along: 0.9, across: 0.8 }
 /** Somebody lies in the way, and the wheels do not get over him. */
 export const trips = (r: Rider, other: Rider) =>
-  other.fallen !== null && r.v - other.v > 2 && Math.abs(other.s - r.s) < 0.6 && Math.abs(other.u - r.u) < 0.45
+  other.fallen !== null && r.v - drift(other) > 2 &&
+  Math.abs(other.s - r.s) < lying.along && Math.abs(other.u - r.u) < lying.across

@@ -18,7 +18,7 @@ export const layout: GPUVertexBufferLayout = {
   ]
 }
 
-/** How the solid shader treats a surface. The number is stored in the vertex and read back in solid.wgsl. */
+/** How the solid shader treats a surface. The number, below 8, is stored in the vertex and read back in solid.wgsl. */
 export const Kind = { plain: 0, paint: 1, glass: 2, lamp: 3, leaf: 4, metal: 5, rock: 6, bark: 7 } as const
 export type Kind = (typeof Kind)[keyof typeof Kind]
 
@@ -29,6 +29,8 @@ export interface Surface {
   readonly kind?: Kind
   /** 1 bends fully with the wind, 0 stands still. */
   readonly sway?: number
+  /** Lies down where it would hide a rider who fell, as brush and ferns do. Only what sways can. */
+  readonly gives?: boolean
   /** How open this point is to the sky. */
   readonly open?: number
   /** Where a leaf grows in its crown, 0 in the heart to 1 at the rim. The crown shades itself where this is given. */
@@ -74,7 +76,7 @@ export function builder() {
       words = new Uint16Array(bytes)
       octets = new Uint8Array(bytes)
     }
-    const { color, rough = 0.8, kind = Kind.plain, sway = 0, open = 1, out, twigs = 1 } = surface
+    const { color, rough = 0.8, kind = Kind.plain, sway = 0, gives, open = 1, out, twigs = 1 } = surface
     const at = count * stride
     floats.set(p, at / 4)
     const [x, y, z] = unit(n)
@@ -82,7 +84,7 @@ export function builder() {
     // Colours are stored with a square root so the dark ones keep their steps.
     // A full alpha stands for a leaf that no crown surrounds.
     octets.set([...color.map(c => byte(Math.sqrt(c))), out === undefined ? 255 : byte(out * 0.99)], at + 20)
-    octets.set([byte(rough), byte(sway), byte(open), kind], at + 24)
+    octets.set([byte(rough), byte(sway), byte(open), kind + (gives ? 8 : 0)], at + 24)
     words.set(uv.map(c => Math.round(Math.min(1, Math.max(0, c)) * 65535)), at / 2 + 14)
     return count++
   }

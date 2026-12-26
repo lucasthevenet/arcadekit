@@ -44,9 +44,9 @@ fn cover_of(high: f32) -> f32 { return clamp(high * 1.7 - .12, 0., 1.); }
   let slope = slopes(in); let leaf = in.kind == 4u;
   let paint = textureSampleGrad(materials, tiled, in.uv, SPRAYS, slope.uv_x, slope.uv_y);
   let close = distance(in.p, frame.eye.xyz) < .35 + .8 * blue(in.at.xy, vec2f(31., 13.));
-  if (close || faded(in.lamp, in.at.xy) || (leaf && cover_of(paint.a) <= blue(in.at.xy, vec2f(3., 47.)))) {
-    discard; return Pixel(vec4f(0.), vec4f(0.));
-  }
+  let gone = leaf
+    && (cover_of(paint.a) <= blue(in.at.xy, vec2f(3., 47.)) || stays(in.p) <= blue(in.at.xy, vec2f(43., 17.)));
+  if (close || gone || faded(in.lamp, in.at.xy)) { discard; return Pixel(vec4f(0.), vec4f(0.)); }
   if (!leaf) { return finish(in, front, slope, Leaf(1., 0., .5)); }
   let eye = normalize(frame.eye.xyz - in.p); let n = normalize(in.n); let open = in.traits.z;
   let relief = textureSampleGrad(reliefs, tiled, in.uv, SPRAYS, slope.uv_x, slope.uv_y);
@@ -62,7 +62,7 @@ fn cover_of(high: f32) -> f32 { return clamp(high * 1.7 - .12, 0., 1.); }
 }
 @fragment fn cut_green(in: Card) {
   let high = textureSample(materials, tiled, in.uv, SPRAYS).a;
-  if (u32(in.traits.w * 255. + .5) == 4u && high < .3) { discard; }
+  if (kind_of(in.traits) == 4u && high < .3) { discard; }
 }
 
 // Needles that the wind has swept onto the edge of the road, the fewer the further in. uv.x runs from there outwards.

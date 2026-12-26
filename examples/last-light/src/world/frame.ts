@@ -25,6 +25,8 @@ const fields = {
   player_way: 4,
   rival: 4,
   rival_way: 4,
+  down: 4,
+  down_land: 4,
   bars: 32 * 8,
   cars: 4 * 8
 } as const

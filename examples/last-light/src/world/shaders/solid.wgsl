@@ -3,7 +3,7 @@ struct Vertex {
   @location(0) p: vec3f,
   @location(1) n: vec4f,      // w: twigs along a card of leaves, less one
   @location(2) color: vec4f,  // square root of the albedo. a: how far out in its crown a leaf grows, 1 without a crown
-  @location(3) traits: vec4f, // rough, sway, open, kind / 255
+  @location(3) traits: vec4f, // rough, sway, open, kind / 255 with 8 / 255 more on what gives way
   @location(4) uv: vec2f,
   @location(5) x: vec4f,      // rows of the copy's matrix
   @location(6) y: vec4f,
@@ -33,10 +33,24 @@ fn crowned(n: vec3f, out: f32) -> f32 {
   return exp(-2.3 * path);
 }
 
+fn kind_of(traits: vec4f) -> u32 { return u32(traits.w * 255. + .5) & 7u; }
 fn put(p: vec3f, x: vec4f, y: vec4f, z: vec4f) -> vec3f { let q = vec4f(p, 1.); return vec3f(dot(x, q), dot(y, q), dot(z, q)); }
-// Bend with the wind, and away from the air a rider or a car drags along.
-fn sway(p: vec3f, root: vec3f, amount: f32, seconds: f32) -> vec3f {
-  if (amount == 0.) { return p; }
+// How far something goes down that may only be so high.
+fn sinks(high: f32, room: f32) -> f32 { return high - room * (1. - exp(-high / room)); }
+// Brush and ferns are pressed down where they would hide a fallen rider, and spread as they give way.
+fn bowed(p: vec3f, root: vec3f) -> vec3f {
+  let here = sight(p.xz); let way = p.xz - root.xz; let out = length(way);
+  let land = root.y + climbs(p.xz - frame.down.xz) - climbs(root.xz - frame.down.xz); let high = max(p.y - land, 0.);
+  // The heart of a plant holds against it, and what is not in the way itself goes down half as far as the rest.
+  let gone = max(sinks(high, max(here.high - land, max(.2 - .35 * out, .05))) * here.minds,
+    sinks(high, .4) * sight(root.xz).minds * ramp(1.5, 1., out));
+  let aside = way * .35 + here.aside * .25;
+  return p + vec3f(aside.x, -1., aside.y) * gone;
+}
+// Bend with the wind.
+fn sway(stiff: vec3f, root: vec3f, traits: vec4f, seconds: f32) -> vec3f {
+  let amount = traits.y; if (amount == 0.) { return stiff; }
+  var p = stiff; if (frame.down.w > 0. && traits.w * 255. > 7.5) { p = bowed(stiff, root); }
   let phase = dot(root.xz, vec2f(.21, .17)); let high = p.y - root.y;
   let gust = .55 + .45 * sin(seconds * .9 - dot(p.xz, frame.wind.xy) * .12 + phase);
   let shake = sin(seconds * 5.3 + phase * 7. + p.x * 2.1) + .6 * sin(seconds * 8.1 + p.z * 3.3);
@@ -45,17 +59,17 @@ fn sway(p: vec3f, root: vec3f, amount: f32, seconds: f32) -> vec3f {
 }
 fn point(v: Vertex, was: vec3f) -> Point {
   let root = vec3f(v.x.w, v.y.w, v.z.w);
-  let p = sway(put(v.p, v.x, v.y, v.z), root, v.traits.y, frame.eye.w);
-  let old = sway(was, root, v.traits.y, frame.eye.w - max(frame.up.w, 0.));
+  let p = sway(put(v.p, v.x, v.y, v.z), root, v.traits, frame.eye.w);
+  let old = sway(was, root, v.traits, frame.eye.w - max(frame.up.w, 0.));
   let n = normalize(vec3f(dot(v.x.xyz, v.n.xyz), dot(v.y.xyz, v.n.xyz), dot(v.z.xyz, v.n.xyz)));
   return Point(frame.clip * vec4f(p, 1.), p, n, v.color.rgb * v.color.rgb * v.tint.rgb, v.traits.xyz,
-    u32(v.traits.w * 255. + .5), v.uv, frame.steady * vec4f(p, 1.), frame.before * vec4f(old, 1.), v.tint.a, v.p,
+    kind_of(v.traits), v.uv, frame.steady * vec4f(p, 1.), frame.before * vec4f(old, 1.), v.tint.a, v.p,
     vec2f(crowned(n, v.color.a), v.n.w * 32767. + 1.));
 }
 @vertex fn vs(v: Vertex) -> Point { return point(v, put(v.p, v.x, v.y, v.z)); }
 @vertex fn moving(v: Vertex, b: Before) -> Point { return point(v, put(v.p, b.x, b.y, b.z)); }
 fn shaded(v: Vertex) -> vec4f {
-  return frame.clip * vec4f(sway(put(v.p, v.x, v.y, v.z), vec3f(v.x.w, v.y.w, v.z.w), v.traits.y, frame.eye.w), 1.);
+  return frame.clip * vec4f(sway(put(v.p, v.x, v.y, v.z), vec3f(v.x.w, v.y.w, v.z.w), v.traits, frame.eye.w), 1.);
 }
 @vertex fn shade(v: Vertex) -> @builtin(position) vec4f { return shaded(v); }
 
@@ -144,6 +158,7 @@ fn slopes(in: Point) -> Slopes { return Slopes(dpdx(in.own), dpdy(in.own), dpdx(
     // A card seen from its edge is a sliver that no leaf looks like.
     shown = shown && leaf.cover * ramp(.05, .28, edge) > blue(in.at.xy, vec2f(3., 47.));
   }
+  if (in.kind == 4u) { shown = shown && stays(in.p) > blue(in.at.xy, vec2f(43., 17.)); }
   if (!shown) { discard; return Pixel(vec4f(0.), vec4f(0.)); }
   return finish(in, front, slope, leaf);
 }
@@ -161,5 +176,5 @@ struct Card {
 }
 @vertex fn shade_leaves(v: Vertex) -> Card { return Card(shaded(v), v.uv, v.traits, v.n.w * 32767. + 1.); }
 @fragment fn cut(in: Card) {
-  if (u32(in.traits.w * 255. + .5) == 4u && in.uv.x > 0. && twigs(in.uv, .01, in.traits.x, in.traits.z, in.twigs).cover < .5) { discard; }
+  if (kind_of(in.traits) == 4u && in.uv.x > 0. && twigs(in.uv, .01, in.traits.x, in.traits.z, in.twigs).cover < .5) { discard; }
 }

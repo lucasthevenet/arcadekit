@@ -1,9 +1,9 @@
 // Grass in the colours of the theme. Each copy is a tuft of curved blades that leave one root, worked out from the number
 // of the vertex.
-struct Tuft { root: vec3f, tall: f32, turn: f32, thick: f32, look: u32, slope: u32 }
+struct Tuft { root: vec3f, tall: f32, turn: f32, thick: u32, look: u32, slope: u32 }
 @group(1) @binding(0) var<storage, read> tufts: array<Tuft>;
 
-struct Blade { p: vec3f, was: vec3f, n: vec3f, height: f32, luck: f32, stalk: f32 }
+struct Blade { p: vec3f, was: vec3f, n: vec3f, height: f32, luck: f32, stalk: f32, lain: f32 }
 struct Point {
   @builtin(position) at: vec4f,
   @location(0) p: vec3f,
@@ -41,12 +41,20 @@ fn lean_of(root: vec2f, seconds: f32, late: f32, away: f32) -> vec2f {
   }
   return push;
 }
-// After a fall the camera lies in the grass. What stands right before it, or between it and the rider, bows out of the way.
+// What stands right before the camera, or between it and a rider at the edge of the road, is short.
 fn cleared(root: vec3f, away: f32) -> f32 {
   let line = frame.player.xz - frame.eye.xz; let long = length(line); let q = root.xz - frame.eye.xz;
   let along = dot(q, line) / max(long, .1); let aside = length(q - line * (along / max(long, .1)));
   let hides = ramp(.9, .35, aside) * step(0., along) * ramp(.2, .9, long - along) * ramp(7., 5., long);
-  return mix(.22, 1., ramp(.6, 2.4, away)) * (1. - .75 * hides);
+  return mix(.22, 1., ramp(.6, 2.4, away)) * (1. - .75 * hides * (1. - frame.down.w));
+}
+// Which way a tuft lies, and how flat: under a body and behind it, and wherever it would hide him.
+fn laid(tuft: Tuft) -> vec2f {
+  let press = unpack4x8snorm(tuft.thick).zw; let sight = sight(tuft.root.xz);
+  let bow = sight.minds * clamp(1. - (sight.high - tuft.root.y) / (1.35 * tuft.tall + 1e-3), 0., 1.);
+  let flat = max(length(press), bow);
+  if (flat < .01) { return vec2f(0.); }
+  return normalize(press * length(press) + sight.aside * bow * bow + 1e-4) * flat;
 }
 fn blade(tuft: Tuft, vertex: u32, segments: u32, least: f32, full: f32, fewest: f32, start: f32, end: f32) -> Blade {
   let each = segments * 2u + 1u; let number = vertex / each; let corner = vertex % each;
@@ -54,10 +62,12 @@ fn blade(tuft: Tuft, vertex: u32, segments: u32, least: f32, full: f32, fewest: 
   let away = distance(tuft.root, frame.eye.xyz);
   // Blades that the next level leaves out sink away before it takes over.
   let left = mix(full, fewest, clamp((away - start) / (end - start), 0., 1.));
-  let grown = clamp(left - f32(number) + 1., 0., 1.) * cleared(tuft.root, away);
   let turn = tuft.turn + f32(number) * 2.39996; let way = vec2f(cos(turn), sin(turn));
   // One blade in five is a stalk that carries seeds above all the others.
   let stalk = step(.8, more.y);
+  // Leaves that lie flat hide nothing, so they keep their length. A stalk could still reach across the lens.
+  let press = laid(tuft); let lain = length(press) * mix(.88, 1., more.x);
+  let grown = clamp(left - f32(number) + 1., 0., 1.) * mix(cleared(tuft.root, away), 1., length(press) * (1. - stalk));
   let long = tuft.tall * mix(.5 + .6 * luck.x, 1.2 + .35 * luck.x, stalk) * grown;
   let t = f32(corner / 2u) / f32(segments);
   let height = select(1. - (1. - t) * (1. - t) * .8 - .2 * (1. - t), 1., corner == each - 1u);
@@ -74,19 +84,22 @@ fn blade(tuft: Tuft, vertex: u32, segments: u32, least: f32, full: f32, fewest: 
   let curve = height * height;
   let stand = height * mix(1., sqrt(1. - min(dot(now, now), .88)), height);
   let stood = height * mix(1., sqrt(1. - min(dot(then, then), .88)), height);
-  let p = root + vec3f(now.x * curve, stand, now.y * curve) * long;
-  let was = root + vec3f(then.x * curve, stood, then.y * curve) * long;
+  // Pressed grass lies along the land, no two blades quite alike.
+  let down = normalize(press + way * .45 * length(press) + vec2f(0., 1e-5));
+  let lies = vec3f(down.x, .03 + .1 * luck.x - dot(up, down), down.y);
+  let p = root + mix(vec3f(now.x * curve, stand, now.y * curve), lies * height, lain) * long;
+  let was = root + mix(vec3f(then.x * curve, stood, then.y * curve), lies * height, lain) * long;
 
-  let along = normalize(vec3f(now.x * 2. * height, 1., now.y * 2. * height)); let eye = normalize(frame.eye.xyz - p);
+  let along = normalize(mix(vec3f(now.x * 2. * height, 1., now.y * 2. * height), lies, lain)); let eye = normalize(frame.eye.xyz - p);
   let own = vec3f(-way.y, 0., way.x); let facing = normalize(cross(along, eye));
   let side = normalize(mix(own * select(-1., 1., dot(own, facing) > 0.), facing, .55));
   let head = f32(segments > 2u && height > .8 && height < 1.);
   let slim = mix(1. - height * height * .85, mix(.4, 1.9, head), stalk);
-  let half = max(.0028 * (.7 + .7 * luck.y) * tuft.thick * slim, least * select(1., .4, height > .99)) * f32(grown > 0.);
+  let half = max(.0028 * (.7 + .7 * luck.y) * unpack2x16unorm(tuft.thick).x * 2.5 * slim * (1. + .7 * lain), least * select(1., .4, height > .99)) * f32(grown > 0.);
   let edge = select(f32(corner % 2u) * 2. - 1., 0., corner == each - 1u);
   let flat = normalize(cross(side, along));
   let n = normalize(flat * select(-1., 1., dot(flat, eye) > 0.) + side * edge * .7);
-  return Blade(p + side * edge * half, was + side * edge * half, n, height, luck.y, stalk);
+  return Blade(p + side * edge * half, was + side * edge * half, n, height, luck.y, stalk, lain);
 }
 
 fn glimpse(p: vec3f, luck: f32) -> f32 {
@@ -109,9 +122,9 @@ fn point(tuft: Tuft, b: Blade) -> Point {
   let sap = mix(vec3f(1.), SAP, green * .6 * (1. - b.height));
   let color = mix(base, pale, ramp(-.05, .7, b.height)) * sap * mix(.78, 1.12, fract(bunch * 7.3));
   // The meadow hides the feet of its blades from the sun and from the sky, and each bunch its far side from the sun.
-  let deep = mix(.14, 1., ramp(.0, .8, b.height));
+  let deep = mix(mix(.14, 1., ramp(.0, .8, b.height)), .8, b.lain);
   let sunward = dot(off, normalize(frame.sun.xz)); let path = sqrt(max(0., 1. - dot(off, off) + sunward * sunward)) - sunward;
-  let own = exp(-1.7 * path * (1. - .85 * ramp(.3, 1., b.height)));
+  let own = exp(-1.7 * path * (1. - .85 * ramp(.3, 1., b.height)) * (1. - .8 * b.lain));
   let seen = glimpse(b.p + frame.sun.xyz * .06 + b.n * .01, b.luck) * mix(deep, 1., .25) * own;
   let w = vec4f(b.p, 1.);
   return Point(frame.clip * w, b.p, b.n, color, vec2f(seen, deep), frame.steady * w, frame.before * vec4f(b.was, 1.));

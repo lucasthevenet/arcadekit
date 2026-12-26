@@ -1,6 +1,6 @@
 import type { Renderer } from "arcadekit/browser"
 import { Effect, Option, Schema, Stream } from "effect"
-import { Away, Failed, Loading, Ready, Records, type Services, type Trouble } from "../game/game.ts"
+import { Away, Failed, Loading, mph, Ready, Records, Slid, type Services, type Trouble } from "../game/game.ts"
 import { courseIds, courses } from "../road/courses.ts"
 import { Missing } from "../world/riders.ts"
 import type { World } from "../world/world.ts"
@@ -49,6 +49,11 @@ export function services(world: World, sound: Sound): Services {
     away: Stream.fromEventListener(document, "visibilitychange").pipe(
       Stream.filter(() => document.hidden),
       Stream.map(() => new Away())
+    ),
+    body: Stream.tick("100 millis").pipe(
+      Stream.map(() => world.fallen().player),
+      Stream.filter(body => body !== null),
+      Stream.map(({ speed: [x, , z] }) => new Slid({ mph: mph(Math.hypot(x, z)) }))
     ),
     mute: sound.mute,
     rest: sound.pause,

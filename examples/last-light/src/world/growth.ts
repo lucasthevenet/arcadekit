@@ -18,6 +18,8 @@ export interface Frame {
   readonly pads: readonly Pad[]
   /** The middle of the crown, which is dark, and its size. */
   readonly heart: Pad
+  /** As on a surface. */
+  readonly gives?: boolean
 }
 export interface Foliage {
   readonly cards: number
@@ -51,36 +53,6 @@ export function crooked(r: Random, start: Vec, way: Vec, end: Vec, length: numbe
   return path
 }
 
-/** A broad, gnarled tree with a round crown that lets the sky through. */
-export function oak(seed: number): Frame {
-  const r = random(seed)
-  const height = 5.2 + 1.4 * r()
-  const fork = 1.1 + 0.5 * r()
-  const upward = (spread: number): Vec => [around(r, spread), 1, around(r, spread)]
-  const trunk = crooked(r, [0, -0.3, 0], upward(0.3), upward(0.4), fork + 0.5, 0.22)
-  const limbs: Limb[] = [{ path: trunk, thick: 0.27 + 0.06 * r() }]
-  const pads: Pad[] = []
-  const middle: Vec = [trunk.at(-1)![0] * 1.3, height * 0.62, trunk.at(-1)![2] * 1.3]
-  const count = 6
-  for (let i = 0; i < count; i++) {
-    const angle = (i / count) * 2 * Math.PI + around(r, 0.4)
-    const out: Vec = [Math.cos(angle), 0.65 + 0.5 * r(), Math.sin(angle)]
-    const main = crooked(r, trunk[4 + (i % 2)]!, out, [out[0] * 0.6, 0.8, out[2] * 0.6], height * (0.42 + 0.14 * r()), 0.42)
-    limbs.push({ path: main, thick: 0.13 })
-    for (let k = 0; k < 3; k++) {
-      const turn = angle + around(r, 1.3)
-      const [x, z] = [Math.cos(turn), Math.sin(turn)]
-      const twig = crooked(r, main[3 + k]!, [x, around(r, 0.6), z], [x, 0.4, z], 0.8 + 0.7 * r(), 0.4)
-      limbs.push({ path: twig, thick: 0.045 })
-      const size = 0.5 + 0.35 * r()
-      pads.push({ at: twig.at(-1)!, size: [size, size * (0.6 + 0.25 * r()), size * (0.8 + 0.3 * r())] })
-    }
-    const size = 0.75 + 0.3 * r()
-    pads.push({ at: main.at(-1)!, size: [size, size * 0.7, size] })
-  }
-  return { limbs, pads, heart: { at: middle, size: [2.6, height * 0.42, 2.6] } }
-}
-
 /** A low, round shrub of a few cushions that sit on the ground. */
 export function shrub(seed: number, height: number, spread: number): Frame {
   const r = random(seed)
@@ -96,7 +68,7 @@ export function shrub(seed: number, height: number, spread: number): Frame {
     const way: Vec = [Math.cos(angle) * 0.4, 1, Math.sin(angle) * 0.4]
     limbs.push({ path: crooked(r, [0, -0.1, 0], way, at, Math.hypot(...at) * 0.95, 0.2), thick: 0.018 })
   }
-  return { limbs, pads, heart: { at: [0, height * 0.3, 0], size: [spread, height * 0.8, spread] } }
+  return { limbs, pads, heart: { at: [0, height * 0.3, 0], size: [spread, height * 0.8, spread] }, gives: true }
 }
 
 const lie = ({ at, size }: Pad, p: Vec) => sub(p, at).map((n, i) => n / size[i]!) as unknown as Vec
@@ -105,10 +77,12 @@ const lie = ({ at, size }: Pad, p: Vec) => sub(p, at).map((n, i) => n / size[i]!
  * Grow leaves on a skeleton. `share` is how many of its cards to draw. The others are left out one by one and the rest
  * grow and carry more twigs, so a crown keeps its outline, its density and the size of its leaves from level to level.
  */
-export function foliage({ limbs, pads, heart }: Frame, kind: Foliage, seed: number, share: number): Mesh {
+export function foliage(
+  { limbs, pads, heart, gives = false }: Frame, kind: Foliage, seed: number, share: number
+): Mesh {
   const r = random(seed)
   const mesh = builder()
-  const wood: Surface = { color: kind.bark ?? [0.21, 0.185, 0.165], rough: 0.95, kind: Kind.bark, sway: 0.1 }
+  const wood: Surface = { color: kind.bark ?? [0.21, 0.185, 0.165], rough: 0.95, kind: Kind.bark, sway: 0.1, gives }
   const sides = share > 0.5 ? 8 : share > 0.1 ? 5 : 3
   for (const { path, thick } of limbs) {
     if (thick < 0.06 && share < 0.1) continue
@@ -125,7 +99,7 @@ export function foliage({ limbs, pads, heart }: Frame, kind: Foliage, seed: numb
         return add(at, [Math.cos(angle) * wide * across, y * 0.4 * up, -Math.sin(angle) * wide * deep])
       })
     )
-    mesh.sheet(rings, { color: scale(kind.deep, 1.2), rough: 1, sway: 0.12, open: 0.3 }, { closed: true })
+    mesh.sheet(rings, { color: scale(kind.deep, 1.2), rough: 1, sway: 0.12, gives, open: 0.3 }, { closed: true })
   }
 
   const area = pads.map(({ size: [x, y, z] }) => x * z + y * (x + z))
@@ -157,7 +131,7 @@ export function foliage({ limbs, pads, heart }: Frame, kind: Foliage, seed: numb
       const open = Math.min(1, 0.1 + 0.6 * rim ** 3 + 0.24 * (face[1] + 0.4) + 0.16 * deep)
       const tone = Math.min(1, open * (0.55 + 0.7 * own))
       const color = kind.deep.map((n, c) => mix(n, kind.rim[c]!, tone)) as unknown as Vec
-      const leaf: Surface = { color, rough: kind.slender, kind: Kind.leaf, sway: 0.13 + 0.03 * own, open }
+      const leaf: Surface = { color, rough: kind.slender, kind: Kind.leaf, sway: 0.13 + 0.03 * own, gives, open }
       const surface: Surface = { ...leaf, out: rim * (0.8 + 0.2 * deep), twigs }
       const half = scale(long, kind.card[0] * 0.5 * grow * (0.75 + 0.5 * own))
       const side = scale(across, kind.card[1] * 0.5 * grow * (0.75 + 0.5 * own))

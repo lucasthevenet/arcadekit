@@ -13,7 +13,8 @@ import { skate, tapTicks } from "../src/ride/skate.ts"
 import { carBody, laneOf, riderBody } from "../src/ride/traffic.ts"
 import { obstaclesOf } from "../src/ride/works.ts"
 import { courses } from "../src/road/courses.ts"
-import { at, here, me, met, open, usual } from "./rides.ts"
+import { place } from "../src/road/road.ts"
+import { at, here, me, met, open, sharpest, usual } from "./rides.ts"
 
 const course = courses.coast
 const heard = (story: Story.Story, tag: string) => story.emitted.filter(fact => fact.tag === tag).map(fact => fact.body)
@@ -606,6 +607,74 @@ it.effect("a car that comes too fast to stop pushes a fallen rider along", () =>
     expect(end.player.s).toBeLessThan(here - 3)
     expect(end.player.s).toBeCloseTo(end.cars[0]!.s - carBody.long - riderBody.long, 3)
     expect(end.cars[0]!.v).toBe(0)
+  })
+)
+
+it.effect("the rival rides around somebody who fell when he sees him in time, and over him he falls", () =>
+  Effect.gen(function* () {
+    for (const u of [-1.4, 0, 1.4]) {
+      const lying = { fallen: { ticks: 0, cause: "rock" as const }, v: 12, u }
+      const story = yield* met(lying, [], { s: here - 35, u, v: 21 })
+      const { player, rival } = until(story, m => m.rival.s > m.player.s)
+      expect(rival.fallen).toBeNull()
+      // Wherever he lies in the picture, and however long he is, there is room.
+      expect(Math.abs(rival.u - player.u)).toBeGreaterThan(2.2)
+      expect(until(story, m => m.rival.s > m.player.s + 30).rival.fallen).toBeNull()
+
+      const close = yield* met(lying, [], { s: here - 2, u: u + 0.6, v: 21 })
+      expect(watch(close).rival.fallen).toMatchObject({ cause: "rider" })
+    }
+    // Somebody who slides ahead of him as fast as he rides is soon in the way.
+    const sliding = { fallen: { ticks: 0, cause: "rock" as const, left: 8 }, v: 10, u: 0 }
+    const slides = yield* met(sliding, [], { s: here - 9, u: -0.6, v: 10 })
+    expect(until(slides, m => m.rival.s > m.player.s + 5).rival.fallen).toBeNull()
+  })
+)
+
+it.effect("somebody who still slides brings down whoever comes at him, whichever way he slides", () =>
+  Effect.gen(function* () {
+    // A car has turned him around, and he comes back up the road at the rival, who is no faster than he is.
+    const sliding = { fallen: { ticks: 10, cause: "car" as const, left: -8 }, v: 8, u: 0 }
+    const story = yield* met(sliding, [], { s: here - 2, u: 0, v: 7 })
+    expect(watch(story).rival.fallen).toMatchObject({ cause: "rider" })
+  })
+)
+
+it.effect("a stone throws a rider off to the side where his body was", () =>
+  Effect.gen(function* () {
+    const thrown = function* (lean: number, ...stones: readonly { s: number; u: number; size: number }[]) {
+      const { player } = watch(yield* met({ u: 0, lean }, [], {}, stones))
+      expect(player.fallen?.cause).toBe("rock")
+      return player
+    }
+    for (const side of [-1, 1]) {
+      // The stone is beside his wheels, or his wheels hit it in the middle while he leans.
+      expect((yield* thrown(0, { s: here + 1, u: 0.3 * side, size: 0.4 })).u * side).toBeLessThan(-0.5)
+      expect((yield* thrown(0.5 * side, { s: here + 1, u: 0, size: 0.4 })).u * side).toBeGreaterThan(0.5)
+    }
+    // Of two that he meets in the same tick the larger one counts.
+    const [large, small] = [{ s: here + 1.1, u: 0, size: 0.6 }, { s: here + 0.9, u: 0, size: 0.3 }]
+    const { left } = (yield* thrown(0, large)).fallen!
+    expect((yield* thrown(0, large, small)).fallen!.left).toBe(left)
+    expect((yield* thrown(0, small, large)).fallen!.left).toBe(left)
+  })
+)
+
+it.effect("who falls in a bend slides on where he was going", () =>
+  Effect.gen(function* () {
+    const { road } = course
+    for (const s of sharpest(road)) {
+      const story = yield* met({ s, u: 0, v: 18, fallen: { ticks: 0, cause: "edge" } }, [], { s: s + 200 })
+      const { player } = watch(story)
+      const from = road.at(s)
+      const beside = (u: number) => {
+        const [x, , z] = place(road, player.s, u)
+        return Math.abs((x - from.x) * Math.cos(from.heading) + (z - from.z) * Math.sin(from.heading))
+      }
+      // The road leaves the line by metres, and he does by far less.
+      expect(beside(0)).toBeGreaterThan(2)
+      expect(beside(player.u)).toBeLessThan(0.5 * beside(0))
+    }
   })
 )
 

@@ -107,12 +107,14 @@ export class Ready extends Message.make("Ready") {}
 export class Failed extends Message.make("Failed", { trouble: Trouble }) {}
 /** The page went out of sight. */
 export class Away extends Message.make("Away") {}
+/** How fast a player who fell slides in the picture. The rules only know where he will lie. */
+export class Slid extends Message.make("Slid", { mph: Schema.Int }) {}
 
 export const Game = Scene.local({
   name: "LastLight",
   model: state,
   input: Menu,
-  accepts: [Loading, Ready, Failed, Away],
+  accepts: [Loading, Ready, Failed, Away, Slid],
   shares: ({ model }) => model
 })
 
@@ -139,6 +141,8 @@ export interface Services {
   /** Make a road ready for the picture, and tell how far it is. */
   readonly load: (road: CourseId) => Stream.Stream<Loading | Ready | Failed>
   readonly away: Stream.Stream<Away>
+  /** Tells again and again how fast the player who fell slides. */
+  readonly body: Stream.Stream<Slid>
   readonly mute: (muted: boolean) => Effect.Effect<void>
   readonly rest: (resting: boolean) => Effect.Effect<void>
   readonly play: (cue: Cue, options?: CueOptions) => Effect.Effect<void>
@@ -158,11 +162,13 @@ const firm: ReadonlySet<Kind> = new Set([
 ])
 const still = { mph: 0, points: 0, gap: 0 }
 
-function read(ride: RideState) {
+export const mph = (v: number) => Math.round(v * 2.237)
+
+function read(ride: RideState, dial: GameState["dial"]) {
   const metres = ride.rival.s - ride.player.s
   const behind = metres > 0 ? ride.player : ride.rival
   return {
-    mph: Math.round(ride.player.v * 2.237),
+    mph: ride.player.fallen ? dial.mph : mph(ride.player.v),
     points: Math.round(ride.slides) + ride.points,
     gap: metres / Math.max(8, behind.v)
   }
@@ -305,6 +311,7 @@ export function gameLogic(services: Services) {
         const stops = screen === "ride" && (next === 0 || next > fade)
         return stops ? $.evolve({ screen: "pause" }).run(services.rest(true)).run(services.play("back")) : $
       },
+      Slid: ($, { mph }) => $.evolve({ dial: dial => ({ ...dial, mph }) }),
       Away: $ => ($.model.screen === "ride" ? $.evolve({ screen: "pause" }).run(services.rest(true)) : $),
       Leave: $ => {
         const { screen } = $.model
@@ -345,7 +352,8 @@ export function gameLogic(services: Services) {
         },
         Crashed: ($, crash) =>
           // A new ride may be on its way already.
-          $.set({ ...say($.model, $.tick, fall(crash)), next: $.model.next || fade + shown.fall }),
+          $.set({ ...say($.model, $.tick, fall(crash)), next: $.model.next || fade + shown.fall })
+            .watch("body", services.body),
         Finished: ($, { time, points, won, margin, topSpeed, closest }) => {
           const { model } = $
           if (model.next > 0) return $
@@ -381,7 +389,9 @@ export function gameLogic(services: Services) {
       if (screen === "pause") return $
       const ride = $.get(Ride)
       if (next === 1 && ready !== null) {
-        const opened = $.set(open($.model, ready)).run(screen === "ride" ? services.play("start") : Effect.void)
+        const opened = $.set(open($.model, ready))
+          .unwatch("body")
+          .run(screen === "ride" ? services.play("start") : Effect.void)
         // Nobody holds a thumb on the glass while the first straight opens, and that is what a tuck is.
         return $.model.glass ? opened.press(Skater.Touch) : opened
       }
@@ -393,7 +403,7 @@ export function gameLogic(services: Services) {
         glass: glass => (ride && $.model.ride?.demo === false && ride.ticks > 1 ? ride.glass : glass),
         notice: notice => (notice && notice.left > 1 ? { ...notice, left: notice.left - 1 } : null),
         result: result => result && { ...result, age: result.age + 1 },
-        ...(ride && ride.ticks % 6 === 0 && { dial: read(ride) })
+        ...(ride && ride.ticks % 6 === 0 && { dial: dial => read(ride, dial) })
       })
       const leafs = screen === "start" && lean !== 0 && lean !== $.model.lean
       const leant = leafs ? moved.press(Menu.Choose({ road: beside(road, lean) })) : moved

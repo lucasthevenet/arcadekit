@@ -1,4 +1,4 @@
-import { smooth } from "../road/road.ts"
+import { halfWidth, place, smooth } from "../road/road.ts"
 import type { Fallen } from "./camera.ts"
 import type { Base, Layer } from "./layer.ts"
 import { pull, spring } from "./math.ts"
@@ -267,8 +267,9 @@ export async function riders(base: Base, { course, ground }: Site, beside: Besid
       const moment = mind.step(rider, dt, cut, around.cars, around.other)
       return { moment, bones: stand(moment) }
     }
-    const falling = (body: Tumble, dt: number, solids: readonly Solid[]) => {
-      const moment = body.step(dt, solids)
+    const falling = (body: Tumble, { s, u }: RiderState, dt: number, solids: readonly Solid[]) => {
+      // Beside the road nobody runs into him, and the land alone decides where he goes.
+      const moment = body.step(dt, solids, Math.abs(u) < halfWidth ? place(course.road, s, u) : undefined)
       return { moment, bones: stand(moment) }
     }
 
@@ -277,7 +278,7 @@ export async function riders(base: Base, { course, ground }: Site, beside: Besid
         const { near, past } = around
         const first = cut || now === undefined
         before = first ? undefined : now?.moment.frame.at
-        if (first || rider.fallen === null) fall = undefined
+        if (rider.fallen === null) fall = undefined
         const last = first ? undefined : now
         const falls = rider.fallen !== null && !fall
         if (falls) {
@@ -286,7 +287,10 @@ export async function riders(base: Base, { course, ground }: Site, beside: Besid
           fall = tumble(ground, start.bones, start.moment.frame, rider, (last ? past : near)(start.bones.places[0]!))
         }
         // A board often comes to rest far away from its rider.
-        now = fall ? falling(fall, dt, near(fall.middle(), fall.board())) : standing(rider, dt, first, around)
+        const solids = fall ? near(fall.middle(), fall.board()) : []
+        // What drove on while no picture came has not hit him with all of its way.
+        if (cut) fall?.step(0, solids)
+        now = fall ? falling(fall, rider, dt, solids) : standing(rider, dt, first, around)
         const { skeleton, frame } = now.moment
         air = fall ? scale(fall.speed(), -1) : turned(frame.turn, [0, 0, rider.v])
         run += Math.min(56, Math.hypot(...air) * 4) * dt
@@ -300,7 +304,7 @@ export async function riders(base: Base, { course, ground }: Site, beside: Besid
       /** How far it moves in `dt` seconds if nothing gets in its way. */
       ahead: (dt: number) => scale(air, -dt),
       hide() {
-        now = undefined
+        now = fall = undefined
         shown = false
       },
       prepare(distance: number, visible: boolean) {
@@ -369,6 +373,7 @@ export async function riders(base: Base, { course, ground }: Site, beside: Besid
   let placed: Placed = { bars, center: [0, 0, 0], fallen: { player: null, rival: null } }
   /** What was around both of them in the last picture. */
   let past: Beside = () => []
+  let ride: string | undefined
   return {
     now: () => placed,
     layer: {
@@ -397,6 +402,10 @@ export async function riders(base: Base, { course, ground }: Site, beside: Besid
       // A tab that comes back into view brings all the time it was away.
       const dt = Math.min(time, 0.35)
       const { player, rival, cars } = state
+      // A picture that comes late starts everything afresh but a fall. That ends with its ride.
+      const same = state.ride === ride
+      if (!same) for (const one of people) one.hide()
+      ride = state.ride
       const among = (others: readonly Solid[]): Beside => (...places) =>
         solidsOf(course.road, cars, [...beside(...places), ...laid(course, state), ...others])
       const move = (i: 0 | 1, rider: RiderState, others: readonly Solid[]) => {
@@ -406,7 +415,7 @@ export async function riders(base: Base, { course, ground }: Site, beside: Besid
       }
       // The rival moves first as long as he rides. After that the player finds him where he should be by now.
       const rides = rival && rival.fallen === null ? move(1, rival, []) : null
-      const theirs = rides ? limbs(bars, 16) : rival && !cut ? limbs(bars, 16, people[1].ahead(dt)) : []
+      const theirs = rides ? limbs(bars, 16) : rival && same ? limbs(bars, 16, people[1].ahead(dt)) : []
       const own = move(0, player, theirs)
       const other = rides ?? (rival && move(1, rival, limbs(bars, 0)))
       if (!other) {

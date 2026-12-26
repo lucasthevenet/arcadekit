@@ -1,10 +1,12 @@
 import { expect, it, vi } from "@effect/vitest"
 import { Deferred, Effect, Stream } from "effect"
+import { TestClock } from "effect/testing"
 import { Input } from "arcadekit"
 import { Browser, Renderer } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import {
-  fade, Failed, Game, gameLogic, Loading, Menu, patience, Ready, type Cue, type Records, type Trouble
+  fade, Failed, Game, gameLogic, Loading, Menu, mph, patience, Ready,
+  type Cue, type Records, type Services, type Trouble
 } from "../src/game/game.ts"
 import { goal, paces } from "../src/game/rival.ts"
 import { Ride, type Face, type RideState } from "../src/ride/contract.ts"
@@ -24,10 +26,11 @@ interface Setup {
   readonly slow?: Deferred.Deferred<void>
   /** What goes wrong with the first road that is asked for. */
   readonly trouble?: Trouble
+  readonly body?: Services["body"]
 }
 
 // The real tree and the real keys. Only the picture, the sound and the storage are replaced, so no test needs a GPU.
-function open({ records = {}, slow, trouble }: Setup = {}) {
+function open({ records = {}, slow, trouble, body = Stream.empty }: Setup = {}) {
   const log = {
     heard: [] as string[], saved: [] as Records[], roads: [] as string[], asked: [] as string[],
     /** The side each kind of sound came from the last time. */
@@ -50,6 +53,7 @@ function open({ records = {}, slow, trouble }: Setup = {}) {
         return Stream.concat(Stream.make(new Loading({ share: 0.5 })), Stream.fromEffect(Effect.as(end, new Ready())))
       }),
     away: Stream.empty,
+    body,
     mute: muted => write(muted ? "mute" : "unmute"),
     rest: resting => write(resting ? "rest" : "go on"),
     play: (cue, { side } = {}) =>
@@ -373,6 +377,43 @@ it.effect("a download that broke off is told from a graphics card that does not 
     }
     expect(yield* told(new Missing("The riders did not load"))).toMatchObject({ trouble: "connection" })
     expect(yield* told(new Error("No adapter"))).toMatchObject({ trouble: "browser" })
+  })
+)
+
+it.effect("after a fall the speed is that of the body in the picture", () =>
+  Effect.gen(function* () {
+    vi.stubGlobal("document", new EventTarget())
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()))
+    let speed: readonly [number, number, number] | null = null
+    const world = { fallen: () => ({ player: speed && { speed } }) }
+    const { body } = services(world as unknown as World, {} as unknown as Sound)
+    const story = yield* open({ body })
+    const dial = Effect.map(story.game, m => m.dial.mph)
+    const wait = Effect.andThen(TestClock.adjust("100 millis"), story.pass(6))
+    yield* story.start
+    // Nobody steers, so the first bend is the last.
+    yield* story.until(Effect.map(story.ride, m => m.player.fallen !== null), 2400)
+    const came = mph((yield* story.ride).player.v)
+    yield* wait
+    expect(Math.abs((yield* dial) - came), "before the picture shows the fall").toBeLessThan(2)
+    speed = [6, -3, 8]
+    yield* wait
+    expect(yield* dial).toBe(mph(10))
+    yield* story.pass(110)
+    expect((yield* story.ride).player.v, "in the rules he lies still").toBe(0)
+    expect(yield* dial, "while he still slides in the picture").toBe(mph(10))
+    speed = [0.1, 0, 0]
+    yield* wait
+    expect(yield* dial).toBe(0)
+    yield* story.tap(0, Input.key("KeyR"))
+    yield* story.until(Effect.map(story.ride, m => m.player.fallen === null), fade + 2)
+    yield* story.pass(60)
+    // The picture may be late, and still show the body of the last ride.
+    for (let i = 0; i < 6; i++) {
+      yield* TestClock.adjust("100 millis")
+      yield* story.pass(1)
+      expect(yield* dial).toBeGreaterThan(5)
+    }
   })
 )
 

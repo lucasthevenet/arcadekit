@@ -5,6 +5,7 @@ import { Ride, type Car, type Prop, type Rider, type RideState } from "../src/ri
 import { RideLogic } from "../src/ride/ride.ts"
 import { skater } from "../src/ride/rival.ts"
 import { laneOf } from "../src/ride/traffic.ts"
+import type { Road } from "../src/road/road.ts"
 
 // Rides without a picture, for the tests.
 
@@ -14,6 +15,13 @@ export const open = (props: { number?: number; goal?: number; demo?: boolean; be
   Story.simulate(RideLogic, { roster: [me], props: { ...usual, ...props } })
 
 export const at = (story: Story.Story) => story.model(Ride)!
+
+/** Where the road bends hardest to the left, and to the right. */
+export const sharpest = (road: Road) =>
+  [-1, 1].map(way => {
+    const metres = Array.from({ length: road.length - 300 }, (_, i) => i + 100)
+    return metres.reduce((best, s) => (road.curvature(s) * way > road.curvature(best) * way ? s : best))
+  })
 
 /** A ride on a straight with only these cars and stones. The player begins in his lane, at 20 m/s. */
 export const here = 750

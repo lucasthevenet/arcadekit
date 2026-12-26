@@ -230,9 +230,10 @@ function anatomy(start: Skeleton, luck: () => number): readonly Knot[] {
 export interface Tumble {
   /**
    * Move on by `dt` seconds. `solids` is what stands or drives near the body at the end of that time. The bones come
-   * back in the last frame of the ride, which goes along with the body.
+   * back in the last frame of the ride, which goes along with the body. `rules` is where the rules have him by then, if
+   * that matters to anybody.
    */
-  readonly step: (dt: number, solids?: readonly Solid[]) => Moment
+  readonly step: (dt: number, solids?: readonly Solid[], rules?: Vec) => Moment
   /** The middle of the body, and how fast it moves. */
   readonly middle: () => Vec
   readonly speed: () => Vec
@@ -249,6 +250,14 @@ const steps = 2
 const h = beat / steps
 /** Seconds in which the first jolt reaches the body. */
 const jolt = 0.1
+/** What another rider gives a body that lies there, in m/s. */
+const nudge = 1
+/**
+ * What leads a body that still moves to its place in the rules, in m/s². Nobody sees it beside what the road does. It
+ * works in the air too and may add 2 or 3 m/s there, for without that he comes down too far away from the place where
+ * the others go around him.
+ */
+const lead = 4
 
 export function tumble(
   ground: Ground, start: Skeleton, frame: Frame, rider: RiderState, solids: readonly Solid[] = []
@@ -393,6 +402,9 @@ export function tumble(
   let landed: number | null = null
   /** What was solid in the picture before. */
   let known = solids
+  let goal: Vec | undefined
+  /** The slowest he has been so far. Whoever runs into him does not set him going again. */
+  let least = Infinity
   /** How much of its weight the body has laid down on the land, and whether it lies at all: a standing one does not. */
   let weight = 0
   let low = 0
@@ -470,7 +482,8 @@ export function tumble(
     world.begin(h)
     props.fade()
     let hit = false
-    skin.find(ago, 5, (...blow) => {
+    const most = Math.max(nudge, least)
+    skin.find(ago, 5, most, (...blow) => {
       hit = true
       at.set(pastAt)
       turn.set(pastTurn)
@@ -478,7 +491,7 @@ export function tumble(
     })
     if (hit) {
       world.begin(h)
-      skin.find(ago, Infinity, () => {})
+      skin.find(ago, Infinity, most, () => {})
     }
     // Whatever still slides after two seconds digs in, so that every fall ends in time.
     const firm = 1 + 1.2 * smooth(1.6, 3, clock)
@@ -501,6 +514,7 @@ export function tumble(
     if (landed === null && skin.pressure(trunk.length, h) > 0) landed = clock
     const [sx, , sz] = motion()
     const slides = Math.hypot(sx, sz)
+    least = Math.min(least, slides)
     // A body that slides gives way everywhere and not only where it touches, which slows it without rolling it over.
     const cling = slides > 0.05 ? Math.min(1, (4.6 * weight * h) / slides) : 0
     const slow = 1 - smooth(0.25, 1.4, slides)
@@ -511,6 +525,8 @@ export function tumble(
     const calm = lies * (5 + 45 * smooth(1.8, 3, clock))
     const last = lies * 90 * smooth(2.5, 3, clock)
     const end = smooth(3, 3.4, clock)
+    const [x, , z] = goal ? sub(goal, center(at)) : [0, 0, 0]
+    const led = ((1 - slow) * lead * h) / Math.max(0.5, Math.hypot(x, z))
     for (let b = 0; b <= board; b++) {
       const i = b * 3
       const mine = 0.3 + (b === board ? 0.5 : 1) * (calm * props.lies(b) + last * Math.max(end, props.touches(b)))
@@ -521,8 +537,8 @@ export function tumble(
         spin[n]! *= turns
       }
       if (b === board) continue
-      speed[i]! -= sx * cling
-      speed[i + 2]! -= sz * cling
+      speed[i]! += x * led - sx * cling
+      speed[i + 2]! += z * led - sz * cling
     }
   }
 
@@ -540,8 +556,9 @@ export function tumble(
     }
   }
 
-  function step(dt: number, solids: readonly Solid[] = []) {
+  function step(dt: number, solids: readonly Solid[] = [], rules?: Vec) {
     shown += dt
+    goal = rules
     if (asleep) {
       // Only something close to him or his board that still moves wakes them up again, be it a car whose nose comes up
       // after it has stopped.

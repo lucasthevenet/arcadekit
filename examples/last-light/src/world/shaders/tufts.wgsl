@@ -7,10 +7,14 @@ struct View {
   up: vec4f,      // w: half its height
   forward: vec4f, // w: tufts in a metre of road on each side
   player: vec4f,  // w: metres of road
-  table: vec4f    // rows, columns, metres between rows, half the width of the asphalt
+  table: vec4f,   // rows, columns, metres between rows, half the width of the asphalt
+  trails: array<array<Lain, 48>, 2> // of the player and of his rival, once they have fallen
 }
+// A place where a body has been. head.w and hips.w hold the way it went, and feet.w is 0 where nothing follows any more.
+struct Lain { head: vec4f, hips: vec4f, feet: vec4f }
 // `look` holds how green the tuft is, the luck of its bunch, and where it stands in the bunch as a share of its radius.
-struct Tuft { root: vec3f, tall: f32, turn: f32, thick: f32, look: u32, slope: u32 }
+// `thick` also holds which way a body has pressed the tuft, and how flat, in its upper half.
+struct Tuft { root: vec3f, tall: f32, turn: f32, thick: u32, look: u32, slope: u32 }
 struct Order { indices: u32, copies: atomic<u32>, first: u32, base: u32, instance: u32, most: u32, spare: vec2u }
 
 @group(0) @binding(0) var<uniform> view: View;
@@ -34,6 +38,28 @@ fn keep(away: f32) -> f32 { return pow(min(1., FULL / max(away, .1)), 1.5); }
 fn row(r: i32, side: i32, column: f32) -> vec4f {
   let k = i32(column); let at = (r * 2 + side) * i32(view.table.y) + k;
   return mix(land[at], land[at + 1], column - f32(k));
+}
+
+// From the nearest point of a line to a place on the land. z: how far that point is above the place.
+fn nearest(root: vec3f, start: vec3f, end: vec3f) -> vec3f {
+  let line = end - start; let q = root - start;
+  let on = start + line * clamp(dot(q.xz, line.xz) / max(dot(line.xz, line.xz), 1e-4), 0., 1.);
+  return vec3f(root.xz - on.xz, on.y - root.y);
+}
+// Grass stays down where a body lies or has rolled along. It points the way he went, and out from under him.
+fn pressed(root: vec3f) -> vec2f {
+  var way = vec2f(0.); var flat = 0.;
+  for (var rider = 0; rider < 2; rider++) {
+    for (var i = 0; i < 48; i++) {
+      let lain = view.trails[rider][i]; if (lain.feet.w == 0.) { break; }
+      if (distance(root.xz, lain.hips.xz) > 2.) { continue; }
+      let upper = nearest(root, lain.head.xyz, lain.hips.xyz); let lower = nearest(root, lain.hips.xyz, lain.feet.xyz);
+      let off = select(lower, upper, length(upper.xy) < length(lower.xy)); let far = length(off.xy);
+      let press = (1. - smoothstep(.3, .85, far)) * (1. - smoothstep(.45, 1.05, off.z));
+      way += press * (vec2f(lain.head.w, lain.hips.w) + off.xy / max(far, .3)); flat = max(flat, press);
+    }
+  }
+  return way / max(length(way), 1e-3) * flat;
 }
 
 @compute @workgroup_size(64) fn sow(@builtin(global_invocation_id) id: vec3u) {
@@ -85,7 +111,8 @@ fn row(r: i32, side: i32, column: f32) -> vec4f {
   let off = (first - middle_of) * (1. - pull) / (.12 + .6 * BUNCH * (1. - pull));
   let aside_of = off.x * vec2f(line.w, -line.z) + off.y * select(-1., 1., side == 1) * line.zw;
   let look = pack4x8unorm(vec4f(here.w, share(mixed(pick + 23u)), clamp(aside_of, vec2f(-1.), vec2f(1.)) * .5 + .5));
-  let tuft = Tuft(root, tall, turn, thick, look, pack2x16snorm(clamp(-slope * .5, vec2f(-1.), vec2f(1.))));
+  let press = pack2x16unorm(vec2f(thick / 2.5, 0.)) | (pack4x8snorm(vec4f(0., 0., pressed(root))) & 0xffff0000u);
+  let tuft = Tuft(root, tall, turn, press, look, pack2x16snorm(clamp(-slope * .5, vec2f(-1.), vec2f(1.))));
 
   // The sun's map holds the ranks that stand for all the others.
   if (order < .24 * room && distance(root.xz, view.player.xz + view.forward.xz * 9.) < 30.) {

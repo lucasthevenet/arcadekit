@@ -28,6 +28,23 @@ describe.each(courseIds)("beside the road of the %s", id => {
   const rocks = themes[id].rocks?.(site) ?? []
   const near = beside(site, growth, rocks)
 
+  it("what is low and sways gives way before a rider who fell, and no tree does", () => {
+    for (const { label, detail, copies } of growth) {
+      const levels = detail.map(({ mesh: { vertices } }) => {
+        const data = new DataView(vertices.buffer, vertices.byteOffset, vertices.byteLength)
+        return Array.from({ length: vertices.byteLength / stride }, (_, i) => ({
+          high: data.getFloat32(i * stride + 4, true),
+          sways: data.getUint8(i * stride + 25) > 0,
+          gives: data.getUint8(i * stride + 27) > 7
+        }))
+      })
+      const [near] = levels
+      const tall = Math.max(...near!.map(p => p.high)) * Math.max(...copies.map(({ y }) => y[1]))
+      const low = tall < 3 && near!.some(p => p.sways)
+      expect([...new Set(levels.flat().map(p => p.gives))], label).toEqual([low])
+    }
+  })
+
   it("stone is as solid as it looks", () => {
     /** Points of what is drawn that a body could reach, and those of them that it could go through. */
     let [reached, open] = [0, 0]

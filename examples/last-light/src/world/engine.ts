@@ -1,4 +1,4 @@
-import { place } from "../road/road.ts"
+import { place, smooth } from "../road/road.ts"
 import type { Course } from "../road/courses.ts"
 import { blueNoise } from "./bluenoise.ts"
 import { chase, type Chase } from "./camera.ts"
@@ -158,9 +158,10 @@ export async function engine(
 
   /** `width` and `height` are the pixels shown, and `share` how many of them along each side are drawn. */
   function draw(context: GPUCanvasContext, state: SceneState, time: number, width: number, height: number, share: number) {
-    const cut = last === undefined || last.ride !== state.ride || time - last.time > 0.5 || time < last.time
+    const wait = last?.ride === state.ride && time >= last.time ? time - last.time : Infinity
+    const cut = wait > 0.5
     // A picture that comes late must not hand cloth and smoke one huge step.
-    const real = cut ? 1 / 60 : Math.min(0.1, Math.max(1e-4, time - last!.time))
+    const real = wait === Infinity ? 1 / 60 : Math.min(0.1, Math.max(1e-4, wait))
     const dt = real * state.pace
     clock += dt
     const { road } = course
@@ -175,6 +176,7 @@ export async function engine(
     ] as const
     const steady = projection(lens)
     const player = place(road, state.player.s, state.player.u)
+    const fallen = riders.fallen.player
     const { forward, right, up, spread, eye } = lens
 
     frame.matrix("clip", projection(lens, jitter))
@@ -198,6 +200,13 @@ export async function engine(
     const other = state.rival
     frame.set("rival", ...(other ? place(road, other.s, other.u) : ([0, -1e4, 0] as const)), other?.v ?? 0)
     frame.set("rival_way", ...way(other?.s ?? 0), other ? other.slide * other.side : 0)
+    if (fallen) {
+      const [x, y, z] = fallen.at
+      const land = (dx: number, dz: number) => world.surroundings.height(x + dx, z + dz)
+      const here = land(0, 0)
+      frame.set("down", x, Math.max(here + 0.04, y - 0.4), z, smooth(0, 0.3, state.player.fallen ?? 0))
+      frame.set("down_land", land(1, 0) - here, land(-1, 0) - here, land(0, 1) - here, land(0, -1) - here)
+    } else frame.set("down", 0, 0, 0, 0)
     frame.fill("bars", riders.bars)
     const cars = new Float32Array(32)
     state.cars.slice(0, 4).forEach((car, i) => {

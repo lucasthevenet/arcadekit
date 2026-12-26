@@ -43,6 +43,7 @@ export function chase({ height: land, near }: Surroundings) {
   const clear = dodge()
   let last = { v: 0, knock: 0 }
   let fall: ReturnType<typeof watch> | undefined
+  let ride: string | undefined
 
   function follow(
     course: Course,
@@ -127,7 +128,9 @@ export function chase({ height: land, near }: Surroundings) {
     const down = upper(wished, Math.atan2(-board[1], Math.hypot(board[0], board[2])) - lowest, 0.06)
     target = add(eye, [look[0] * c - look[2] * s, -Math.tan(down) * flat, look[0] * s + look[2] * c])
 
-    if (!fallen || cut) fall = undefined
+    // A picture that comes late goes on with the same view of a fall. That ends with its ride.
+    if (!fallen || state.ride !== ride) fall = undefined
+    ride = state.ride
     if (!fallen) return lens(eye, target, angle, aspect, roll)
     fall ??= watch(land, eye, target, fallen)
     const seen = fall(fallen, solidsOf(road, state.cars, [...near(fallen.at), ...laid(course, state)]), dt)

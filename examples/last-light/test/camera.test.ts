@@ -112,7 +112,8 @@ it.each(courseIds)("the camera at a fall on the %s stays out of the ground, the 
   }
 })
 
-it("the camera at a fall does not stay behind the trunks of a tree that hold it back", () => {
+/** A camera at somebody who lies on the road of the canyon, with these things around him. */
+function lying(near: () => readonly Solid[] = () => []) {
   const course = courses.canyon
   const land = ground(course)
   const [x, , z] = place(course.road, 300, 1)
@@ -122,16 +123,31 @@ it("the camera at a fall does not stay behind the trunks of a tree that hold it 
     finished: null
   } as const
   const state: SceneState = { course, ride: "one", player, rival: null, cars: [], props: [], works: null, pace: 1 }
-  let trunks: readonly Solid[] = []
-  const camera = chase({ height: land.height, near: () => trunks })
-  const look = (seconds: number) => {
-    let lens = camera.follow(course, state, fallen, 0, false, wide)
-    for (let t = 0; t < seconds; t += dt) lens = camera.follow(course, state, fallen, dt, false, wide)
+  const camera = chase({ height: land.height, near })
+  const look = (seconds: number, ride = "one", late = false) => {
+    let lens = camera.follow(course, { ...state, ride }, fallen, late ? 0.1 : 0, late, wide)
+    for (let t = 0; t < seconds; t += dt) lens = camera.follow(course, { ...state, ride }, fallen, dt, false, wide)
     return lens.eye
   }
+  return { fallen, look }
+}
+
+it("the camera at a fall stays where it is when a picture comes late, and starts again with a new ride", () => {
+  const { look } = lying()
+  const far = (a: Vec, b: Vec) => Math.hypot(...sub(a, b))
+  const first = look(0)
+  const eye = look(3)
+  expect(far(look(0, "one", true), eye)).toBeLessThan(0.05)
+  const again = look(0, "two", true)
+  expect(far(again, first)).toBeLessThan(0.5 * far(again, eye))
+})
+
+it("the camera at a fall does not stay behind the trunks of a tree that hold it back", () => {
+  let trunks: readonly Solid[] = []
+  const { fallen, look } = lying(() => trunks)
   const [ex, ey, ez] = look(3)
   // They stand around it on the side of the body, too close together to get through.
-  const front = Math.atan2(z - ez, x - ex)
+  const front = Math.atan2(fallen.at[2] - ez, fallen.at[0] - ex)
   trunks = [-1.6, -0.8, 0, 0.8, 1.6].map((turn, i): Solid => {
     const [px, pz] = [ex + 0.75 * Math.cos(front + turn), ez + 0.75 * Math.sin(front + turn)]
     return { kind: "capsule", id: -1 - i, grip: 0.4, from: [px, ey - 4, pz], to: [px, ey + 4, pz], radius: 0.2 }

@@ -4,6 +4,7 @@ import { halfWidth } from "../road/road.ts"
 import { constants } from "./gpu.ts"
 import type { Base, Layer, Picture } from "./layer.ts"
 import type { Vec } from "./mesh.ts"
+import type { Falling, Riders } from "./riders.ts"
 import drawing from "./shaders/plants.wgsl?raw"
 import sowing from "./shaders/tufts.wgsl?raw"
 
@@ -51,6 +52,16 @@ const columnAt = (k: number) => 0.26 * k + 0.02 * k * k
 
 /** The stretch of road around the rider that is asked for tufts. */
 const [behind, ahead] = [22, 134]
+
+/** Numbers in `View` of tufts.wgsl before the places where bodies have been. */
+const viewFloats = 24
+/** How many places a body leaves behind it at most, as in tufts.wgsl, and how far it moves from one to the next. */
+const places = 48
+const stride = 0.35
+/** Numbers for one place: the head, the hips and the feet, and what tufts.wgsl reads from the fourth of each. */
+const floats = 12
+/** Where the bars of a rider hold them: the first number of the skull, the pelvis, and the ends of both shins. */
+const ends = [[16], [0], [6 * 8 + 4, 11 * 8 + 4]]
 
 /** What a tuft is drawn with, by how far away it stands. Blades and segments repeat numbers in plants.wgsl. */
 const levels = [
@@ -109,18 +120,47 @@ function meadow({ road }: Course, ground: Ground, grows: Grass["grows"]) {
   return { rows, spine, land }
 }
 
+/** Where a fallen body lies and has come along, written to `data`. The oldest places are forgotten first. */
+export function trail(data: Float32Array) {
+  let made = 0
+  let start: readonly number[] = []
+  /** Look at a rider's bars, and at his fall or null while he rides. Says whether anything is new. */
+  return (bars: Float32Array, fallen: Pick<Falling, "way"> | null) => {
+    if (!fallen) {
+      if (!made) return false
+      made = 0
+      data.fill(0)
+      return true
+    }
+    const now = ends.map(list => [0, 1, 2].map(i => list.reduce((sum, end) => sum + bars[end + i]!, 0) / list.length))
+    const place = now.flat()
+    // The newest place goes along with the body. Once that is a stride further, it stays, and another one begins.
+    if (!made || place.some((n, i) => Math.abs(n - start[i]!) > stride)) {
+      made++
+      start = place
+    }
+    const [head, hips, feet] = now as [number[], number[], number[]]
+    data.set([...head, fallen.way[0], ...hips, fallen.way[2], ...feet, 1], ((made - 1) % places) * floats)
+    return true
+  }
+}
+
 /** Grass, sown anew on the device for every picture around the place where the camera is. */
-export async function grass(base: Base, course: Course, ground: Ground, look: Grass): Promise<Layer> {
+export async function grass(base: Base, course: Course, ground: Ground, look: Grass, people: Riders): Promise<Layer> {
   const { kit } = base
   const { perMetre, straw, foot } = look
   const { rows, spine, land } = meadow(course, ground, look.grows)
   const lists = levels.map(({ vertex, most }) => kit.storage(`grass ${vertex}`, most * 32))
   const orders = kit.buffer("grass orders", 128 | 256, levels.length * 32)
-  const fresh = new Uint32Array(levels.length * 8)
-  levels.forEach(({ blades, segments, most }, i) => fresh.set([blades * (segments * 6 - 3), 0, 0, 0, 0, most], i * 8))
+  const empty = new Uint32Array(levels.length * 8)
+  levels.forEach(({ blades, segments, most }, i) => empty.set([blades * (segments * 6 - 3), 0, 0, 0, 0, most], i * 8))
   const indices = levels.map(level => kit.indices(`grass ${level.vertex}`, bladeIndices(level.blades, level.segments)))
 
-  const view = new Float32Array(9 * 4)
+  const view = new Float32Array(viewFloats + 2 * places * floats)
+  const trails = [0, 1].map(i => {
+    const first = viewFloats + i * places * floats
+    return trail(view.subarray(first, first + places * floats))
+  })
   const viewBuffer = kit.uniform("grass view", view)
   const sowLayout = kit.layout("sow", ["uniform", "read", "read", "write", "write", "write", "write", "write"], true)
   const shape = {
@@ -180,8 +220,10 @@ export async function grass(base: Base, course: Course, ground: Ground, look: Gr
       const { eye, right, up, forward, spread } = lens
       view.set([...eye, first, ...right, spread[0], ...up, spread[1], ...forward, perMetre], 0)
       view.set([...player, slices, rows, columns, rowStep, halfWidth], 16)
-      kit.write(viewBuffer, view)
-      kit.write(orders, fresh)
+      const { bars, fallen } = people.now()
+      const fresh = [fallen.player, fallen.rival].map((body, i) => trails[i]!(bars.subarray(i * 128), body))
+      kit.write(viewBuffer, fresh.includes(true) ? view : view.subarray(0, viewFloats))
+      kit.write(orders, empty)
     },
     compute(pass) {
       pass.setPipeline(sow)

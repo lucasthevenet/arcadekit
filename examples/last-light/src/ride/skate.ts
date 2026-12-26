@@ -146,11 +146,12 @@ export function restOf(r: Rider) {
 }
 
 /** The rules only keep track of where a fallen rider ends up. The picture works out how the body gets there. */
-export function tumble(r: Rider, dt: number): Rider {
+export function tumble(road: Road, r: Rider, dt: number): Rider {
   if (!r.fallen) return r
   const along = drift(r)
   const v = Math.max(0, Math.abs(along) - scrape * dt)
-  const vu = r.vu * Math.max(0, 1 - 2.2 * dt)
+  // A body slides straight on, and a bend turns away from it.
+  const vu = (r.vu - along * along * road.curvature(r.s) * dt) * Math.max(0, 1 - 2.2 * dt)
   const fallen = { ...r.fallen, ticks: r.fallen.ticks + 1 }
   return { ...r, v, vu, s: r.s + Math.sign(along) * v * dt, u: r.u + vu * dt, fallen }
 }

@@ -177,6 +177,25 @@ dd { font-size:calc(var(--unit)*1.9); font-weight:600 }
   .item { line-height:1.4 }
   .dusk { --horizon:36% }
 }
+/* A low window has no room for the roads below the riders, so they stand in the corner to the left of them. */
+@media (max-height:480px) and (min-aspect-ratio:4/5) {
+  .start { --unit:min(10px,1.5vw,2.6vh) }
+  .start header p { max-width:42vw; margin-top:.7em }
+  .roads { grid-template-columns:auto; row-gap:calc(var(--unit)*.7) }
+  .roads button { grid-template-columns:auto }
+  .roads strong { font-size:calc(var(--unit)*2.4) }
+  .roads .size,.chart { display:none }
+  .best { margin-top:0; font-size:calc(var(--unit)*1.4) }
+  .best small { font-size:.9em }
+  .best span { display:flex; align-items:baseline; gap:.4em }
+  .start footer { margin-top:calc(var(--unit)*1.6) }
+}
+@media (max-height:600px) and (max-aspect-ratio:4/5) {
+  .roads { row-gap:calc(var(--unit)*.9) }
+  .chart { height:calc(var(--unit)*6) }
+  .best { margin-top:.1em; font-size:calc(var(--unit)*1.4) }
+  .best span { display:flex; align-items:baseline; gap:.4em }
+}
 @media (prefers-reduced-motion:reduce) {
   .notice { animation:none }
 }

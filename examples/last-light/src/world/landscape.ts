@@ -36,7 +36,7 @@ export async function landscape(
     land: () => land(base, site, theme, rocks),
     sea: () => theme.sea && sea(base, ground, theme.sea),
     plants: () => plants(base, growth, solid),
-    grass: () => theme.grass && grass(base, course, ground, theme.grass),
+    grass: () => theme.grass && grass(base, course, ground, theme.grass, people),
     roadside: () => roadside(base, site, solid),
     markers: () => Promise.resolve(markers(base, site, solid, people)),
     cars: () => cars(base, course, solid),
