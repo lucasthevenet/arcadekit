@@ -132,6 +132,8 @@ export interface Space<P> {
   readonly identity: P
   /** `own` as seen from outside `above`. */
   readonly compose: (above: P, own: P) => P
+  /** `pose` as seen from `above`, which `compose` takes back. */
+  readonly relative: (above: P, pose: P) => P
   readonly lerp: (from: P, to: P, t: number) => P
 }
 
@@ -192,10 +194,11 @@ export class Live {
   ) {}
 }
 
-/** What one node of a page adds to a surface: shapes, or the camera that looks at all of them. */
+/** What one node of a page adds to a surface: shapes, the camera that looks at them, or that they are a picture of their own. */
 export type Drawing =
   | { readonly _tag: "Shapes"; readonly draw: (at: Seen) => unknown }
   | { readonly _tag: "Camera"; readonly look: (at: Seen) => unknown }
+  | { readonly _tag: "Layer" }
 /** The surface that is drawn, and how far the display is from the last tick to this one. */
 export interface Seen {
   readonly alpha: number
@@ -690,6 +693,10 @@ export class Tree {
   /** What a page showed at its last tick and at this one, as far as a renderer interpolates between the two. */
   image: Image = Object.freeze({}) as Image
   before: Image | undefined
+  /** How far the display is from the last tick to this one, while a page is drawn. Between two frames it shows this one. */
+  alpha = 1
+  /** Whether a page is asked for what it showed at the last tick. */
+  earlier = false
   /** A page takes one step on, and forgets how it stood. */
   keep() {
     this.before = this.image

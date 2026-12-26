@@ -1,7 +1,8 @@
 /** Nodes of a page that follow the nodes of a game: what they draw, what they hear, and what a rollback does to them. */
 import { Effect, Layer } from "effect"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import { Input, Node, Node2D, Session } from "arcadekit"
+import { Asset } from "arcadekit/assets"
 import { Canvas, Draw2D } from "arcadekit/browser"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Story } from "arcadekit/testing"
@@ -76,6 +77,37 @@ describe("tanks", () => {
   it("is a page like any other", () => { expect(Page.key).toBe("Page") })
 })
 
+describe("a surface", () => {
+  class Label extends Node.Service<Label>()("Label", {
+    make: Effect.fnUntraced(function*() {
+      yield* Draw2D.layer
+      yield* Draw2D.Text.add("Score", { x: 4, y: 8, value: "3", font: "8px serif", fill: "black" })
+    })
+  }) {}
+  const picture = Asset.from("data:text/plain,x", Asset.loader<ImageBitmap>("test/picture", { decode: () => Effect.succeed({ width: 1 } as ImageBitmap) }))
+  class Scene extends Node.Service<Scene>()("Scene", {
+    make: Effect.fnUntraced(function*() {
+      yield* Node2D.place({ x: 100, y: 50 })
+      yield* Label.add("Label")
+      const image = yield* Node.load(picture)
+      yield* Draw2D.Image.add("Boat", { x: 0, y: 0, width: 10, height: 10, image })
+      yield* Draw2D.Camera.add("First", { zoom: 2 })
+      yield* Draw2D.Camera.add("Second", { zoom: 9 })
+    })
+  }) {}
+  const SceneView = Draw2D.surface(Scene, { size: [320, 180] })
+
+  it("draws a layer over the rest, where the camera does not move it, and a picture once it is loaded", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+    const story = yield* Story.run(SceneView), paint = () => story.paint(SceneView) as readonly Shape[]
+    expect(paint().map(({ _tag }) => _tag)).toEqual(["Camera", "Group"])
+    yield* Effect.promise(() => vi.waitFor(() => expect(flat(paint()).map(({ tag }) => tag)).toEqual(["Image", "Text"])))
+    const [world, label] = paint()
+    expect(world).toMatchObject({ camera: { zoom: 2, center: { x: 100, y: 50 } } })
+    expect(flat([world])).toMatchObject([{ tag: "Image", at: { x: 100, y: 50 } }])
+    expect(flat([label])).toMatchObject([{ tag: "Text", at: { x: 0, y: 0 } }])
+  })).pipe(Effect.provide(Layer.merge(Canvas.layer, Asset.layer())))))
+})
+
 const Pad = Input.actions("Range", { Fire: Input.button([Input.key("KeyF")]), Save: Input.button([Input.key("KeyS")]) })
 
 /** A target per member. Whoever fires ends the target of the first member, unless somebody saved it before. */
@@ -97,7 +129,7 @@ class Dart extends Node.Service<Dart>()("Dart", {
     const at = yield* Node2D.place({ x: by === "0" ? 0 : 100, y: 0 }), beep = yield* Node.signal()
     yield* Node.process(at.update(pose => ({ ...pose, x: pose.x + 1 })))
     yield* Node.after("50 millis", beep.emit())
-    return { by, beep }
+    return { by, beep, x: Effect.map(at.get, ({ x }) => x) }
   })
 }) {}
 class Range extends Node.Service<Range>()("Range", {
@@ -137,7 +169,8 @@ class DartView extends Node.Service<DartView>()("DartView", {
     yield* note(`dart ${dart.by} comes`)
     yield* Node.connect(dart.beep, () => note(`dart ${dart.by} beeps`))
     yield* Node.ending(note(`dart ${dart.by} ends`))
-    yield* Canvas.paint(h => h.circle(dart.by, { x: 0, y: 0, radius: 1, fill: "red" }))
+    // What it says of its place is drawn beside it, on its way between two ticks as well.
+    yield* Canvas.paint(h => Effect.map(Node.between(dart.x), x => h.circle(dart.by, { x, y: 0, radius: 1, fill: "red" })))
   })
 }) {}
 const pageOf = (match: ReturnType<typeof range>) => {
@@ -183,13 +216,17 @@ describe("in a match that goes back", () => {
   it("knows a node that a correction gave another number", () => {
     const match = range(false)
     return inRoom(match, pageOf(match), ({ story, beat, host }) => Effect.gen(function*() {
-      const mine: number[] = [], theirs: number[] = []
+      const mine: number[] = [], theirs: number[] = [], said: unknown[] = [], stood: number[] = []
       for (let i = 0; i < 16; i++) {
         yield* story.hold(0, Pad.Fire, i === 2)
         yield* story.tick()
         // The rival fired a little earlier, and the page hears of it a little later.
         yield* beat(1, i === 0 ? pressing(Pad.Fire) : Input.neutral)
-        for (const { at, shape } of flat(story.paint(Surface as never, { alpha: 0.5 }))) (shape.key === "0" ? mine : theirs).push(at.x)
+        for (const { at, shape } of flat(story.paint(Surface as never, { alpha: 0.5 }))) {
+          (shape.key === "0" ? mine : theirs).push(at.x)
+          said.push(shape._tag === "Circle" && shape.x)
+          stood.push(at.x)
+        }
       }
       expect(host.session.read(range => range.targets)).toBe(2)
       expect(log.filter(it => it.startsWith("dart")).sort()).toEqual([
@@ -199,6 +236,7 @@ describe("in a match that goes back", () => {
       expect(mine.length).toBeGreaterThan(10)
       expect(mine).toEqual([0, ...mine.slice(1).map((_, i) => i + 0.5)])
       expect(Math.min(...theirs)).toBeGreaterThanOrEqual(100)
+      expect(said).toEqual(stood)
     }))
   })
 

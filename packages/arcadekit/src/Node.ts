@@ -51,6 +51,7 @@
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
 import type * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
@@ -62,6 +63,8 @@ import {
   adopt, pageOf, Channel, Countdown, Current, type Kind, type Live, Making, reach, rest, type Tree,
   Wiring, within
 } from "./internal/node/tree.js"
+import { acquire, type Store } from "./assets/Asset.js"
+import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
 import { followedBy, type Shown } from "./internal/page/follow.js"
 import type { Match } from "./internal/page/match.js"
 import type * as Message from "./Message.js"
@@ -627,6 +630,40 @@ export const fork = <R>(
 type Forked<R> = R extends OnPage | Scope.Scope ? never : Deferred<R>
 
 /**
+ * Load an asset, and keep it for as long as this node lives. What it gives is undefined until the asset is there, and a
+ * shape that is bound to it is not drawn before. Nodes that load the same asset share it.
+ *
+ * Asking for one that could not be loaded fails with the reason. To do something else then, load it with
+ * `Asset.acquire` in {@link fork}.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Asset } from "arcadekit/assets"
+ *
+ * export class Credits extends Node.Service<Credits>()("Credits", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const text = yield* Node.load(Asset.text("credits.txt"))
+ *     return { text: Effect.map(text, text => text ?? "Loading…") }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const load = <A>(ref: AssetRef<A>): Effect.Effect<Effect.Effect<A | undefined>, never, Making | OnPage | Deferred<Store>> =>
+  Effect.map(Making, node => {
+    let loaded: Exit.Exit<A, LoadError> | undefined
+    pageOf(node).fork(node, Effect.flatMap(Effect.exit(acquire(ref)), exit => {
+      loaded = exit
+      return Exit.isSuccess(exit) ? Effect.never : Effect.void
+    }))
+    return Effect.suspend(() => loaded ? Effect.orDie(loaded) : Effect.undefined)
+  }) as never
+
+/**
  * Press a button, or make a choice, as a key does. A view gives it to `on`. The next tick hears it, unless a node holds
  * it back. Without a player it is the first one of this machine.
  *
@@ -741,6 +778,51 @@ export const frame = <R>(
   pageOf(node)
   node.frames.push(seconds => Effect.asVoid(effect(seconds)) as Effect.Effect<void>)
 }) as never
+
+const numbers = (from: number, to: number, t: number) => from + (to - from) * t
+
+/**
+ * A value of the game as the display shows it, on its way from the last tick to this one, such as the speed of a car.
+ * Without a function that mixes two values it is a number. Where a node is needs none of this: what follows it already
+ * moves with the display.
+ *
+ * It gives the value of this tick outside of a drawing, for a node that was not there at the last tick, and for the state
+ * of a page.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ *
+ * class Car extends Node.Service<Car>()("Car", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const speed = yield* Node.state(0)
+ *     yield* Node.process(speed.update(n => n + 1))
+ *     return { speed: speed.get }
+ *   })
+ * }) {}
+ *
+ * export class Dial extends Node.Service<Dial>()("Dial", {
+ *   make: Effect.fnUntraced(function*(car: Node.Observed<typeof Car>) {
+ *     yield* Effect.void
+ *     return { angle: Effect.map(Node.between(car.speed), speed => speed / 100) }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const between: {
+  <R>(value: Effect.Effect<number, never, R>): Effect.Effect<number, never, R | Current>
+  <A, R>(value: Effect.Effect<A, never, R>, mix: (from: A, to: A, t: number) => A): Effect.Effect<A, never, R | Current>
+} = <A, R>(value: Effect.Effect<A, never, R>, mix: (from: A, to: A, t: number) => A = numbers as never) =>
+  Effect.flatMap(Current, ({ tree }) => Effect.flatMap(value, now => {
+    const { alpha, earlier } = tree
+    if (alpha === 1 || earlier) return Effect.succeed(now)
+    tree.earlier = true
+    return Effect.map(Effect.ensuring(value, Effect.sync(() => { tree.earlier = false })), then => mix(then, now, alpha))
+  }))
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Running a tree

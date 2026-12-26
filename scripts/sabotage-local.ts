@@ -10,6 +10,8 @@ const page = "internal/page/page.ts"
 const match = "internal/page/match.ts"
 const paint = "internal/page/paint.ts"
 const poses = "internal/page/poses.ts"
+const follow = "internal/page/follow.ts"
+const scene = "internal/page/scene.ts"
 
 /** Titles that several rules name. */
 const online = "pauses an online one for everybody"
@@ -18,6 +20,8 @@ const both = "tells a node of the page what is confirmed, and what is predicted 
 const beside = "draws a node of the session as it is predicted, with what is confirmed beside it"
 const station = "takes a click in the match as one of the station that plays its member"
 const window = "keeps only the retained window of confirmed input"
+const renumbered = "knows a node that a correction gave another number"
+const layered = "draws a layer over the rest, where the camera does not move it"
 const surface = "a surface pointer reads the canvas under it and ignores the page around it"
 
 const rules: readonly Sabotage[] = [
@@ -197,6 +201,48 @@ const rules: readonly Sabotage[] = [
     breaks: "a view inside a session is told the tick of that session",
     file: paint, edits: [["tick: now.tick, seats, alpha,", "tick: frame.sources.get(\"\")!.now.tick, seats, alpha,"]] },
 
+  // Nodes of a page that follow the nodes of a game
+  { rule: "a node of the game is known by its number", breaks: renumbered, file: follow,
+    edits: [["a.saved.id - a.origin.saved.id === b.saved.id - b.origin.saved.id && same(a.origin, b.origin)",
+      "a.saved.id === b.saved.id && same(a.origin, b.origin)"]] },
+  { rule: "a node is drawn on its way from the one that had its number", breaks: renumbered, file: follow,
+    edits: [["id = this.was.at === at ? this.was.id : this.saved.id", "id = this.saved.id"]] },
+  { rule: "a value is mixed with that of the node that had its number", breaks: renumbered, file: follow,
+    edits: [["const then = earlier && !this.last() ? this.earlier() : undefined",
+      "const then = earlier && !this.last() ? { at: this.match.shown()!.before!.now.game!, id: this.saved.id } : undefined"]] },
+  { rule: "a node that a rollback brought back goes on ending",
+    breaks: "takes back the end of a node that was never gone, and keeps the page node", file: follow,
+    edits: [["          known.stop?.()\n", ""]] },
+  { rule: "a signal that a correction moves is heard again",
+    breaks: "does not hear again what a correction moves to another tick", file: follow,
+    edits: [["if (!take(open.length - 1)) told.push(", "if (open.length >= 0) told.push("]] },
+  { rule: "what was taken back is forgotten before its tick is settled",
+    breaks: "knows what was taken back until its tick is settled", file: follow,
+    edits: [["open.filter(it => it.tick > settled)", "open.filter(it => it.tick > settled && it.tick < 0)"]] },
+  { rule: "a new listener hears what was there before it listened",
+    breaks: "tells a new listener nothing of what was there before it listened", file: follow,
+    edits: [["open: this.past.filter(echo => from(key, echo))", "open: this.past.filter(echo => echo.tick < 0 && from(key, echo))"]] },
+
+  // Nodes that draw themselves
+  { rule: "a part is drawn as if its carrier stood at the origin of the game",
+    breaks: "draws each part where the game has it, and lets the chase camera ride along", file: scene,
+    edits: [["holder && holder.match === own.match ? space.relative(stands, pose) : pose", "pose"]] },
+  { rule: "a layer is moved by what carries its node", breaks: layered, file: scene,
+    edits: [["      here = space.identity\n      inner = picture.nodes\n",
+      "      inner = [];\n      picture.nodes.push(stage.place(\"moved\", here, inner))\n"]] },
+  { rule: "a layer is drawn where its node was added", breaks: "draws the small map in a picture of its own", file: scene,
+    edits: [["    pictures.push(picture)\n", "    pictures.unshift(picture)\n"]] },
+  { rule: "the last camera is used", breaks: layered, file: scene, edits: [["        if (picture.look) return\n", ""]] },
+  { rule: "a number of the game jumps from tick to tick",
+    breaks: "moves everything with the display between two ticks, also a number of the game", file: scene,
+    edits: [["  tree.alpha = at.alpha\n", ""]] },
+  { rule: "a node keeps what it loaded after its end",
+    breaks: "gives back what a node loaded when the node ends", file: "Node.ts",
+    edits: [["fork(node, Effect.flatMap(Effect.exit(acquire(ref))", "fork(node.tree.root, Effect.flatMap(Effect.exit(acquire(ref))"]] },
+  { rule: "what could not be loaded is never there and nobody says why",
+    breaks: "gives back what a node loaded when the node ends", file: "Node.ts",
+    edits: [["loaded ? Effect.orDie(loaded) : Effect.undefined", "loaded && Exit.isSuccess(loaded) ? Effect.orDie(loaded) : Effect.undefined"]] },
+
   // What a page samples and draws in a browser
   { rule: "the button that opened a rebind answers it", breaks: "the button that opened a rebind is not its answer",
     page: true, file: "internal/kernel/station.ts",
@@ -228,6 +274,7 @@ const rules: readonly Sabotage[] = [
 const suites = [
   "test/harbor-page.test.ts", "test/page-nodes.test.ts", "test/page-confirmed.test.ts", "test/page-steering.test.ts",
   "test/page-feeds.test.ts", "test/page-paint.test.ts", "test/page-pause.test.ts", "test/node-drawing.test.ts",
+  "test/node-follow.test.ts", "test/node-follow3d.test.ts",
   "test/session-joining.test.ts", "test/session-link.test.ts", "test/session-memory.test.ts", "test/session-online.test.ts",
   "test/session-policy.test.ts", "test/session-replica.test.ts", "test/session-save.test.ts", "test/timers.test.ts",
   "test/actions.test.ts"

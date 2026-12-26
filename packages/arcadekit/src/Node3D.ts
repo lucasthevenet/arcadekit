@@ -36,6 +36,18 @@ export function compose(above: Pose, own: At): Pose {
 }
 
 /**
+ * A pose as seen from another one, which {@link compose} takes back.
+ *
+ * @category Poses
+ * @since 1.0.0-alpha.3
+ */
+export function relative(above: Pose, pose: Pose): Pose {
+  const back = Quat.inverse(above.rotation)
+  const { x, y, z } = Quat.rotate(back, Vec3.make(pose.x - above.x, pose.y - above.y, pose.z - above.z))
+  return { x, y, z, rotation: Quat.multiply(back, pose.rotation) }
+}
+
+/**
  * The pose this far from one to another, turning the short way.
  *
  * @category Poses
@@ -47,7 +59,7 @@ export const lerp = (from: Pose, to: Pose, t: number): Pose => ({
 })
 
 /** How poses combine, for a renderer that places nodes. */
-export const space: Space<Pose> = { identity: Object.freeze({ x: 0, y: 0, z: 0, rotation: Quat.identity }), compose, lerp }
+export const space: Space<Pose> = { identity: Object.freeze({ x: 0, y: 0, z: 0, rotation: Quat.identity }), compose, relative, lerp }
 const own = placed(space)
 
 /**

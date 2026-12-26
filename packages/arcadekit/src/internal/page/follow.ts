@@ -2,7 +2,7 @@
  * Nodes of a page that follow nodes of a game: each of them comes when its game node does and goes with it.
  *
  * The game may go back and run ticks again, and nobody here sees that happen. Once per beat, after every session has
- * moved on, the nodes are compared with the newest commit. A game node is the same one when it has the same number, the
+ * moved on, the nodes are compared with the newest commit. A game node is the same one when it has the same class, the
  * same birth and the same props, so what follows it survives a rollback with all it holds.
  */
 import * as Effect from "effect/Effect"
@@ -69,6 +69,18 @@ export class Followed {
   last(): View<unknown> | undefined {
     return this.end ?? this.above?.last()
   }
+  /** What was shown at the last tick, and the number it had then. */
+  private earlier(): { readonly at: View<unknown>; readonly id: number } | undefined {
+    const at = this.match.shown()?.before?.now.game, id = this.was.at === at ? this.was.id : this.saved.id
+    return at && id !== undefined ? { at, id } : undefined
+  }
+  /** Ask it something, as of what is shown or as of the last tick. One that was not there then is asked how it is now. */
+  find(earlier: boolean) {
+    const then = earlier && !this.last() ? this.earlier() : undefined, was = then && find(then.at, then.id)
+    if (was && was.live.kind.key === this.saved.type) return { ...was, view: then!.at }
+    const view = this.at(), now = find(view, this.saved.id)
+    return now && { ...now, view: view! }
+  }
   /** Where it is between the last tick and this one. */
   pose<P>(space: Space<P>, alpha: number): P {
     const { id, type } = this.saved, last = this.last()
@@ -76,10 +88,8 @@ export class Followed {
       if (this.rest?.at !== last) this.rest = { at: last, pose: posesOf(last, space).get(id)?.pose ?? space.identity }
       return this.rest.pose as P
     }
-    const { now, before } = this.match.shown() ?? {}
-    const here = now?.game && posesOf(now.game, space).get(id)
-    const past = before?.now.game, number = past && this.was.at === past ? this.was.id : id
-    const then = past && number !== undefined ? posesOf(past, space).get(number) : undefined
+    const game = this.match.shown()?.now.game, past = this.earlier()
+    const here = game && posesOf(game, space).get(id), then = past && posesOf(past.at, space).get(past.id)
     if (!here) return space.identity
     return then?.type === type ? space.lerp(then.pose, here.pose, alpha) : here.pose
   }
@@ -129,12 +139,13 @@ function observe(followed: Followed, shape: unknown, select: (shape: never) => u
 function asked(followed: Followed, pick: (shape: never) => unknown) {
   let known: { readonly at: View<unknown>; readonly value: unknown } | undefined
   return Effect.sync(() => {
-    const at = followed.at()
-    if (known && known.at === at) return known.value
-    const found = find(at, followed.saved.id)
-    if (!at || !found) throw new TypeError(`${followed.saved.type} is not in the game`)
-    known = { at, value: found.tree.read(found.live, pick as never) }
-    return known.value
+    const { earlier } = followed.match.node.tree
+    if (!earlier && known && known.at === followed.at()) return known.value
+    const found = followed.find(earlier)
+    if (!found) throw new TypeError(`${followed.saved.type} is not in the game`)
+    const value = found.tree.read(found.live, pick as never)
+    if (!earlier) known = { at: found.view, value }
+    return value
   })
 }
 

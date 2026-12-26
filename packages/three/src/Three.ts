@@ -1,10 +1,13 @@
+import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
 import * as T from "three"
 import { clone } from "three/addons/utils/SkeletonUtils.js"
-import { Node3D } from "arcadekit"
+import { type Node as Nodes, Node3D } from "arcadekit"
 import { Renderer, Retained, WebGL } from "arcadekit/browser"
 import type * as RenderGraph from "./RenderGraph.js"
 import * as Passes from "./passes.js"
 import { poser, type Clip } from "./clips.js"
+import { Renderer3D } from "./Draw3D.js"
 import type { Model } from "./gltf.js"
 
 export type { Clip } from "./clips.js"
@@ -456,7 +459,10 @@ function whole(length: number, ratio: number) {
   return Math.floor(length * ratio) === pixels ? length : (pixels + 0.001) / ratio
 }
 
-type Builder = Renderer.Builder<Draw, Node, Node3D.Pose>
+interface Builder extends Renderer.Builder<Draw, Node, Node3D.Pose> {
+  /** Draws the nodes of `Draw3D`, and what nodes {@link paint}, with these settings. */
+  readonly layer: Layer.Layer<Renderer3D>
+}
 
 /**
  * Create Three.js builders with shared settings. Enable shadows here before configuring lights and meshes that cast them.
@@ -473,13 +479,11 @@ type Builder = Renderer.Builder<Draw, Node, Node3D.Pose>
  */
 export function configure(settings: Settings = {}): Builder {
   const plan = settings.graph && Passes.plan(settings.graph)
-  return Renderer.define({
+  const at = ({ x, y, z, rotation: q }: Node3D.Pose) => ({ position: [x, y, z], quaternion: [q.x, q.y, q.z, q.w] }) as const
+  const place = (key: string, pose: Node3D.Pose, nodes: readonly Node[]) => draw.group(key, at(pose), ...nodes)
+  const adapter: Renderer.Adapter<Draw, Node, Renderer.Unavailable, Node3D.Pose> = {
     draw,
-    nodes: {
-      space: Node3D.space,
-      place: (key, { x, y, z, rotation: q }, nodes: readonly Node[]) =>
-        draw.group(key, { position: [x, y, z], quaternion: [q.x, q.y, q.z, q.w] }, ...nodes)
-    },
+    nodes: { space: Node3D.space, place },
     open: (canvas, size, fade) => WebGL.open<Node>("Three.js", canvas, size, fade, settings, async ratio => {
       const layers = pictures(plan)
       let current = size
@@ -543,7 +547,18 @@ export function configure(settings: Settings = {}): Builder {
         destroy: clear
       }
     })
-  })
+  }
+  return {
+    ...Renderer.define(adapter),
+    layer: Layer.succeed(Renderer3D, {
+      draw, open: adapter.open,
+      stage: {
+        space: Node3D.space, place,
+        camera: (key, look: Camera, pose, nodes) => [draw.camera(key, { ...look, ...at(pose) }), ...nodes],
+        layer: (key, nodes) => draw.layer(key, ...nodes)
+      }
+    })
+  }
 }
 
 const defaults = configure()
@@ -574,3 +589,39 @@ const defaults = configure()
  * @since 1.0.0-alpha.3
  */
 export const node: Builder["node"] = defaults.node
+
+/**
+ * Draws the nodes of `Draw3D` with Three.js. Provide it to the program that runs the page. `Three.configure` gives one
+ * with other settings.
+ *
+ * @category Layers
+ * @since 1.0.0-alpha.3
+ */
+export const layer = defaults.layer
+
+const drawn = Renderer.nodes(Renderer3D)
+
+/** What a node paints with. A camera and a layer are nodes of their own, `Draw3D.Camera` and `Draw3D.layer`. */
+export interface Painting extends Omit<Draw, "camera" | "layer"> {
+  readonly size: Renderer.Size
+  /** How far the display is from the last tick to this one. */
+  readonly alpha: number
+}
+
+/**
+ * Draw something for this node by hand, where the node is. It runs before each displayed frame, so one node can draw
+ * thousands of equal things with `h.instances`. Objects are kept from frame to frame by their key.
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
+ */
+export const paint = <R = never>(
+  view: (h: Painting) => Renderer.Content<Node> | Effect.Effect<Renderer.Content<Node>, never, R>
+): Effect.Effect<void, never, Nodes.Making | Nodes.OnPage | Renderer3D | Nodes.Deferred<R>> => drawn.draw(({ draw }, key, at) => {
+  const whole = (made: Renderer.Content<Node>) => {
+    const shapes = (Array.isArray(made) ? made : [made]).filter(one => one !== null) as readonly Node[]
+    return shapes.length > 0 ? draw.group(key, {}, ...shapes) : null
+  }
+  const made = view({ ...draw, ...at })
+  return Effect.isEffect(made) ? Effect.map(made, whole) : whole(made)
+})
