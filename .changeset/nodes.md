@@ -35,6 +35,8 @@ A node that joins during a tick processes from the next tick on, whatever spawne
 
 **Views.** `Browser.node`, `Canvas.node`, `Pixi.node`, `Three.node` and `Vgpu.node` say how one class of nodes looks. `h.nodes` draws the nodes below, and `h.session` shows a game. Run the page with `Browser.run`, or a single game with `Browser.game`. A page reads what an online match has confirmed, so a score is never taken back, and `match.predicted` reads what the player sees. A renderer of your own can say how it places nodes with `nodes` in `Renderer.define`.
 
+**Views as nodes, an early version for the canvas.** `Node.follow(Tank, TankView)` gives each tank a node of the page that comes and goes with it and keeps its own state through a rollback. It sees the tank as `Node.Observed<typeof Tank>`, hears each signal once, moves with the display through `Node.frame`, and plays its `Node.ending` when the tank is gone. `Draw2D` has the shapes and a camera to add, `Draw2D.surface` shows them, `Canvas.layer` draws them and `Canvas.paint` is for drawing by hand. `Canvas.node` works beside it.
+
 **Sessions.** Run a game without a page through `Session.run`. Host a match with `SessionHost.host`, seat members with `admit` and join with `SessionHost.join`. `Replay.run` checks, seeks and plays a recording.
 
 **Tests.** `Story.simulate` drives a game or a single node, and `Story.run` a whole page. `Inspector.mount` shows the whole tree, its worlds and its history.
