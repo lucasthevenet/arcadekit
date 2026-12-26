@@ -10,13 +10,13 @@ interface Row {
   /** What it is known by: the `id` of the thing, or else its place in the list. */
   readonly id: Id | undefined
   readonly place: number
-  /** What `from` has made of it, if meshes or images are in it. */
+  /** Its fields, if meshes or images are in it. */
   gives: Values | undefined
-  /** The last round in which the view gave it. */
+  /** The last round in which the page gave it. */
   round: number
 }
 
-/** The rows of a list on the card, one for each thing that the view gives. When one goes, the last one takes its place. */
+/** The rows of a list on the card, one for each thing that the page gives. When one goes, the last one takes its place. */
 export class Rows {
   /** The picture in which a row last became another. */
   changed = 0

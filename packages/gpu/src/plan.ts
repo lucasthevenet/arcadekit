@@ -183,7 +183,7 @@ export function planOf({ given, sees, show }: PictureNode): Plan {
       case "eye": {
         const things = sees[source.name] ?? []
         for (const { shape } of things) {
-          if (shape.from === "view" && !given.names.has(shape.mesh)) throw foreign(`the mesh ${JSON.stringify(shape.name)}`)
+          if (shape.from === "given" && !given.names.has(shape.mesh)) throw foreign(`the mesh ${JSON.stringify(shape.name)}`)
         }
         const solid = things.filter(thing => !thing.blend)
         const draws = (map ? solid : [...solid, ...things.filter(thing => thing.blend)]).map(thing => {

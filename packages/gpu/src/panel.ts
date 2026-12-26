@@ -61,7 +61,6 @@ function surface(card: Card, canvas: HTMLCanvasElement, context: GPUCanvasContex
   const watch = stopwatch(device), held = pictures(card)
   const [r, g, b] = linear(background)
   context.configure({ device, format, viewFormats: [encoded], alphaMode: "opaque" })
-  /** What the canvas shows. */
   let shown: readonly (readonly [Frame, number])[] | undefined
 
   function compose(frames: readonly Frame[], [width, height]: Size) {
@@ -125,7 +124,7 @@ const same = (a: Size, b: Size) => a[0] === b[0] && a[1] === b[1]
 function panel(shared: Shared, canvas: HTMLCanvasElement, settings: Settings) {
   const context = canvas.getContext("webgpu")
   if (!(context instanceof GPUCanvasContext)) throw new Error("The canvas cannot be painted with WebGPU")
-  const gather = gathering()
+  const gather = gathering(shared.plans)
   let current: ReturnType<typeof surface> | undefined
   function physical({ limits }: GPUDevice, { size: [width, height], display }: Extent): Size {
     let ratio = Renderer.pixelRatio(settings, display)
@@ -133,7 +132,7 @@ function panel(shared: Shared, canvas: HTMLCanvasElement, settings: Settings) {
     // A page can grow an element past what a graphics card can paint. It then gets fewer pixels and the game goes on.
     if (display !== undefined) ratio = Math.min(ratio, most / Math.max(width, height))
     const size = [Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(height * ratio))] as const
-    if (Math.max(...size) > most) throw new RangeError(`The panel is ${size[0]} by ${size[1]} pixels, and this graphics card paints ${most}`)
+    if (Math.max(...size) > most) throw new RangeError(`The canvas is ${size[0]} by ${size[1]} pixels, and this graphics card paints ${most}`)
     return size
   }
   return {
@@ -144,14 +143,13 @@ function panel(shared: Shared, canvas: HTMLCanvasElement, settings: Settings) {
         current.destroy()
         current = undefined
       }
-      // After a loss the game goes on, and the panel shows it again as soon as there is another device.
+      // After a loss the game goes on, and the canvas shows it again as soon as there is another device.
       if (!card) return
       current ??= surface(card, canvas, context, settings.background ?? 0)
       const started = performance.now()
       if (!current.present(gather(nodes), physical(card.store.device, extent))) return
       settings.sample?.(Math.max(performance.now() - started, current.cost() ?? 0))
     },
-    gpuCost: () => current?.cost(),
     destroy() { current?.destroy() }
   }
 }
@@ -166,12 +164,11 @@ export function builder(settings: Settings): Configured {
       yield* attempt(() => Renderer.pixelRatio(settings))
       if (fade > 0) return yield* fail(new Error("Crossfades require the Canvas 2D adapter"))
       const shared = yield* device
-      const { present, gpuCost } = yield* Effect.acquireRelease(attempt(() => panel(shared, canvas, settings)), panel => Effect.sync(panel.destroy))
+      const { present } = yield* Effect.acquireRelease(attempt(() => panel(shared, canvas, settings)), panel => Effect.sync(panel.destroy))
       let extent: Extent = { size: initial }
       return {
         present: nodes => present(nodes, extent),
-        resize: (size, display) => { extent = { size, display } },
-        gpuCost
+        resize: (size, display) => { extent = { size, display } }
       }
     })
 
@@ -197,7 +194,7 @@ export function builder(settings: Settings): Configured {
     open,
     stage: {
       space: Node3D.space, place,
-      // A look says which eye it is for, and that eye says who sees it. So no node of this package is a camera or a layer.
+      // `Gpu.look` names its eye and the picture says what that eye sees, so no node of this package is a camera or a layer.
       camera: (_, __, ___, nodes) => nodes,
       layer: (key, nodes) => place(key, Node3D.space.identity, nodes)
     }

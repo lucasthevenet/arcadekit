@@ -7,14 +7,14 @@ declare const hole: unique symbol
 declare const declared: unique symbol
 interface Is<K extends string> { readonly [is]: K }
 
-// ---- What the view hands over
+// ---- What the page hands over
 
 type Two = readonly [number, number] | Vec2.Vec2
 export type Three = readonly [number, number, number] | Vec3.Vec3
 type Four = readonly [number, number, number, number]
 export type Size = readonly [width: number, height: number]
 
-/** What a number is called here and in the shader, and what the view gives for it. */
+/** What a number is called here and in the shader, and what the page gives for it. */
 export interface Kinds {
   readonly f32: number
   readonly i32: number
@@ -42,7 +42,7 @@ export interface Bitmap {
   /** Red, green, blue and alpha of every pixel. Another array is another image, so make a new one to change it. */
   readonly data: Uint8Array | Uint8ClampedArray
 }
-/** What there is to give as an image: a file from `h.assets`, or pixels that the game has made. */
+/** What there is to give as an image: what `Node.load(Asset.texture(url))` gives, or pixels that the game has made. */
 export type Pixels = Asset.Texture | Bitmap
 
 export interface ImageOptions {
@@ -93,7 +93,7 @@ export interface ListField<F extends Fields = Fields, T = never> extends Is<"lis
 }
 
 export interface EyeOptions {
-  /** A share of the screen's pixels along each side, or pixels. Defaults to 1. Give a sun pixels, as in `[2048, 2048]`. */
+  /** A share of the canvas's pixels along each side, or pixels. Defaults to 1. Give a sun pixels, as in `[2048, 2048]`. */
   readonly size?: number | Size
   /** `"hard"` is for pixel art. */
   readonly edges?: "smooth" | "hard"
@@ -114,7 +114,7 @@ type Seeing = Pick<Camera3D.Options, "near" | "far" | "projection">
 export interface Camera extends Seeing {
   readonly eye: Three
   readonly target: Three
-  /** Defaults to `[0, 1, 0]`. */
+  /** Defaults to `[0, 1, 0]`. A camera that looks straight down has -z up there, and one that looks straight up has z. */
   readonly up?: Three
 }
 export type Look = Camera | Sun
@@ -284,7 +284,7 @@ export interface Loaded<G = Given> extends Is<"loaded"> { readonly given: G }
 
 // ---- What the nodes of a page say
 
-/** Stands for the rows of a list, or for what an eye looks at, when nodes give them with `Gpu.row` and `Gpu.look`. */
+/** Stands for the rows of a list, or for the look of an eye, when nodes give them with `Gpu.row` and `Gpu.look`. */
 export interface FromNodes extends Is<"from nodes"> {}
 /** What a picture is shown with: all that its `given` has declared. */
 export type Gives<G> = G extends { readonly [declared]: infer D } ? {

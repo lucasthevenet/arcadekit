@@ -190,7 +190,7 @@ const isBitmap = (pixels: Pixels): pixels is Bitmap => "data" in pixels
 /** The same array is the same image, whatever object it comes in. */
 const keyOf = (pixels: Pixels): object => isBitmap(pixels) ? pixels.data : pixels
 
-/** An image that the view gives on its own. */
+/** An image that the page gives on its own. */
 export class Poster {
   changed = 0
   view: GPUTextureView | undefined

@@ -29,7 +29,7 @@ export class NodeRow {
 const samePose = (a: Pose, b: Pose) => a.x === b.x && a.y === b.y && a.z === b.z && sameTurn(a.rotation, b.rotation)
 const sameTurn = (a: Quat.Quat, b: Quat.Quat) => a === b || a.x === b.x && a.y === b.y && a.z === b.z && a.w === b.w
 
-/** What a node says of its row is as seen from where it stands. A field that the list lacks stays out. */
+/** What a node says of its row is as seen from where it stands. Its own place and turn go in where the list has `at` and `turn`. */
 function placed(own: Values, { rotation, ...place }: Pose, { name, layout }: ListNode): Values {
   const { at, turn } = cast<{ readonly at?: Three; readonly turn?: number | Quaternion }>(own), made: Record<string, unknown> = { ...own }
   if (cellOf(layout, "at")) made.at = at ? Vec3.add(place, Quat.rotate(rotation, vector(at))) : place
@@ -41,7 +41,6 @@ function placed(own: Values, { rotation, ...place }: Pose, { name, layout }: Lis
 type Quaternion = Quat.Quat | readonly [number, number, number, number]
 const quaternion = (q: Quaternion) => "x" in q ? q : Quat.make(...q)
 const vector = (at: Three) => Vec3.make(...three(at))
-/** How far something is turned around the upright. */
 function heading(name: string, { x, y, z, w }: Quat.Quat) {
   if (Math.hypot(x, z) > 1e-3) {
     throw new TypeError(`A node with a row of ${JSON.stringify(name)} leans, and an "angle" only turns around the upright. Declare \`turn: "quat"\``)
@@ -52,18 +51,17 @@ function heading(name: string, { x, y, z, w }: Quat.Quat) {
 function lookFrom({ rotation, ...eye }: Pose, lens: Lens): Look {
   if ("sun" in lens) return { ...lens, around: eye }
   const ahead = () => Vec3.add(eye, Quat.rotate(rotation, Vec3.make(0, 0, -1)))
-  return { ...lens, eye, target: lens.target ?? ahead(), up: lens.target ? Vec3.unitY : Quat.rotate(rotation, Vec3.unitY) }
+  return lens.target ? { ...lens, eye, target: lens.target } : { ...lens, eye, target: ahead(), up: Quat.rotate(rotation, Vec3.unitY) }
 }
 
-/** One picture on a canvas, with all that it is shown with. */
 export interface Shown { readonly key: string; readonly plan: Plan; readonly data: Values }
 
-/** Sorts what the nodes of one canvas say into the pictures that they say it to. */
-export function gathering() {
+/** Sorts what the nodes of one canvas say into the pictures that they say it to. `loaded` are all that could be shown. */
+export function gathering(loaded: ReadonlySet<Plan>) {
   let known: ReadonlyMap<string, NodeRow> = new Map()
   return (said: readonly Said[]): readonly Shown[] => {
-    const shows: Show[] = [], rows = new Map<string, NodeRow>()
-    const given = new Map<unknown, NodeRow[] | Look>()
+    const shows: Show[] = [], next = new Map<string, NodeRow>()
+    const rows = new Map<ListNode, NodeRow[]>(), looks = new Map<EyeNode, Look>()
     const visit = (nodes: readonly Said[], pose: Pose) => {
       for (const node of nodes) {
         switch (node._tag) {
@@ -74,15 +72,15 @@ export function gathering() {
             shows.push(node)
             break
           case "Look":
-            if (!given.has(node.eye)) given.set(node.eye, lookFrom(pose, node.lens))
+            if (!looks.has(node.eye)) looks.set(node.eye, lookFrom(pose, node.lens))
             break
           case "Row": {
             const { key, list, gives } = node, before = known.get(key)
             const row = before?.is(gives, pose) ? before : new NodeRow(key, gives, pose, list)
-            rows.set(key, row)
-            const others = given.get(list)
-            if (others) cast<NodeRow[]>(others).push(row)
-            else given.set(list, [row])
+            next.set(key, row)
+            const others = rows.get(list)
+            if (others) others.push(row)
+            else rows.set(list, [row])
             break
           }
           default: {
@@ -93,22 +91,33 @@ export function gathering() {
       }
     }
     visit(said, Node3D.space.identity)
-    known = rows
-    for (const to of given.keys()) {
-      if (shows.some(({ plan }) => plan.given.names.has(to))) continue
-      throw new TypeError(`A node gives something to ${JSON.stringify(cast<ListNode | EyeNode>(to).name)}, and no picture on this canvas has that`)
-    }
-    return shows.map(({ key, plan, data }) => ({ key, plan, data: filled(plan, data, given) }))
+    known = next
+    for (const to of [...rows.keys(), ...looks.keys()]) check(to, shows, loaded)
+    return shows.map(({ key, plan, data }) => {
+      const made: Record<string, unknown> = { ...data }
+      for (const [to, name] of plan.given.names) {
+        if (!leaves(data, name)) continue
+        const node = cast<ListNode | EyeNode>(to)
+        made[name] = node.kind === "list" ? rows.get(node) ?? [] : looks.get(node) ?? null
+      }
+      return { key, plan, data: cast(made) }
+    })
   }
 }
+/** Whether the page has left this to the nodes. */
+const leaves = (data: Values, name: string) => cast(present(data, name)) === fromNodes
 
-/** Puts what nodes give into the places that the picture has left to them. */
-function filled({ given: { names } }: Plan, data: Values, given: ReadonlyMap<unknown, NodeRow[] | Look>): Values {
-  const made: Record<string, unknown> = { ...data }
-  for (const [to, name] of names) {
-    const own = given.get(to)
-    if (cast(present(data, name)) === fromNodes) made[name] = own ?? (cast<ListNode | EyeNode>(to).kind === "list" ? [] : null)
-    else if (own) throw new TypeError(`A node gives something to ${JSON.stringify(name)}, and so does the picture. Show it with \`${name}: Gpu.fromNodes\``)
+/** What a node gives needs a picture that takes it. One that is loaded and not shown right now will take it later. */
+function check(to: ListNode | EyeNode, shows: readonly Show[], loaded: ReadonlySet<Plan>) {
+  const names = shows.flatMap(({ plan, data }) => {
+    const name = plan.given.names.get(to)
+    return name === undefined ? [] : [{ name, left: leaves(data, name) }]
+  })
+  if (names.some(({ left }) => left)) return
+  const [taken] = names
+  if (taken) {
+    throw new TypeError(`A node gives something to ${JSON.stringify(taken.name)}, and so does the picture. Show it with \`${taken.name}: Gpu.fromNodes\``)
   }
-  return cast(made)
+  if (Array.from(loaded).some(plan => plan.given.names.has(to))) return
+  throw new TypeError(`A node gives something to ${JSON.stringify(to.name)}, and no picture that is loaded has that`)
 }

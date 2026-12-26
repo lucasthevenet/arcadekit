@@ -12,7 +12,7 @@ import { type Shader, siteOf } from "./wgsl.js"
 
 /** Every drawing of a picture, as a device has it. */
 export type Ready = ReadonlyMap<Drawing, Made>
-/** A device, with everything on it that the pictures of a builder share. */
+/** A device, with everything on it that the pictures of one `configure` share. */
 export interface Card {
   readonly store: Store
   readonly cull: Cull
@@ -159,7 +159,7 @@ async function open(onError: (error: Error) => void): Promise<Card> {
   }
 }
 
-/** The device of a builder. It is opened for the first who asks and destroyed when nobody needs it any more. */
+/** The device of one `configure`. It is opened for the first who asks and destroyed when nobody needs it any more. */
 export function sharing(onError: (error: Error) => void) {
   const acquire = Effect.gen(function*() {
     const shared: Shared = { card: undefined, failure: undefined, next: Deferred.makeUnsafe(), plans: new Set() }

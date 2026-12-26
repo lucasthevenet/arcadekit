@@ -70,7 +70,7 @@ export function stopwatch(device: GPUDevice) {
       // The card may reset its clock in between, which makes the time negative.
       else if (spent >= 0) cost = spent
     } catch {
-      // The panel was closed, or its device lost, while the card was still at work.
+      // The canvas was closed, or its device lost, while the card was still at work.
     } finally {
       running = false
     }

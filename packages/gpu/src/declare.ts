@@ -37,10 +37,10 @@ export interface BlurNode extends Emit { readonly kind: "blur"; readonly id: str
 /** Whatever the renderer paints an image of. */
 export type SourceNode = EyeNode | PaintNode | BlurNode
 
-/** One mesh for all rows, given once or by the view, or the name of the field in which each row has its own. */
+/** One mesh for all rows, given once or by the page, or the name of the field in which each row has its own. */
 export type Shape =
   | { readonly from: "code"; readonly corners: Corners; readonly data: MeshData }
-  | { readonly from: "view"; readonly corners: Corners; readonly name: string; readonly mesh: GivenMesh }
+  | { readonly from: "given"; readonly corners: Corners; readonly name: string; readonly mesh: GivenMesh }
   | { readonly from: "row"; readonly corners: Corners; readonly name: string }
 interface GivenMesh { readonly kind: "given mesh"; readonly name: string; readonly corners: Corners }
 
@@ -59,7 +59,7 @@ export interface ThingNode {
 
 export interface GivenNode {
   readonly layout: Layout
-  /** Where in the data of the view each number is. */
+  /** Where in the data of a picture each number is. */
   readonly numbers: readonly { readonly cell: Cell; readonly of: string; readonly key?: string; readonly counts?: true }[]
   readonly eyes: readonly EyeNode[]
   /** The lists, images, meshes and eyes that were declared with it, each with its name. */
@@ -299,7 +299,7 @@ function shapeOf(shape: ThingOptions["shape"], each: ListNode | undefined): Shap
     const { corners } = cast<MeshNode>(each?.fields[shape])
     return { from: "row", name: shape, corners }
   }
-  if (shape.kind === "given mesh") return { from: "view", name: shape.name, corners: shape.corners, mesh: shape }
+  if (shape.kind === "given mesh") return { from: "given", name: shape.name, corners: shape.corners, mesh: shape }
   if (!shape.data) throw new TypeError("The mesh of a thing has no numbers. Give them to `Gpu.mesh`, or declare it in `given`")
   return { from: "code", corners: shape.corners, data: shape.data }
 }

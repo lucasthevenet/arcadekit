@@ -36,7 +36,7 @@ class Numbers {
 
   constructor(private readonly store: Store, private readonly given: GivenNode) {
     const { stride } = given.layout
-    this.buffer = store.device.createBuffer({ label: "The numbers of the view", size: stride, usage: usage.rows })
+    this.buffer = store.device.createBuffer({ label: "The numbers of a picture", size: stride, usage: usage.rows })
     this.words = new Uint32Array(stride / 4)
     this.fresh = new Uint32Array(stride / 4)
     this.freshFloats = new Float32Array(this.fresh.buffer)
@@ -236,7 +236,7 @@ class Blurred implements Stage {
   destroy() { this.blur?.destroy() }
 }
 
-/** One picture that a node shows, with all that it holds on the card. It makes the next one out of what the view gives. */
+/** One picture that a node shows, with all that it holds on the card. It makes the next one out of what the page gives. */
 export class Frame {
   /** The picture that is being made. */
   private now = 0
@@ -332,12 +332,12 @@ export class Frame {
     }
   }
 
-  /** What the panel shows, and the picture in which that was last painted. */
+  /** The image that goes onto the canvas, and the picture in which it was last painted. */
   get shown(): Pick<Stage, "view" | "size" | "changed"> { return this.stages.get(this.plan.show)! }
   /** Whether that shows as squares when it is painted larger. */
   get hard() { return this.plan.show.kind === "eye" && this.plan.show.options.edges === "hard" }
 
-  /** Take what the view gives and find out what has to be painted. */
+  /** Take what the page gives and find out what has to be painted. */
   prepare(data: Values, screen: Size) {
     const now = ++this.now, { given } = this.plan
     this.numbers.take(data, now)
@@ -346,7 +346,7 @@ export class Frame {
     for (const [image, poster] of this.posters) poster.show(cast<Pixels>(present(data, given.names.get(image)!)), now)
     for (const [eye, view] of this.views) view.look(cast<Look | null>(present(data, eye.name)), sizeOf(eye.options.size, screen), now)
     for (const [{ shape }, copies] of this.copies) {
-      copies.update(shape.from === "code" ? shape.data : shape.from === "view" ? cast<MeshData | null>(present(data, shape.name)) : null, now)
+      copies.update(shape.from === "code" ? shape.data : shape.from === "given" ? cast<MeshData | null>(present(data, shape.name)) : null, now)
     }
     for (const stage of this.stages.values()) stage.prepare(now, screen)
   }
