@@ -1,5 +1,5 @@
 /** Controls on a real page: presses of a mouse and a finger, the keys of the browser, and the elements for a screen reader. */
-import { expect, it } from "@effect/vitest"
+import { expect, it, vi } from "@effect/vitest"
 import { Effect } from "effect"
 import { cdp, userEvent } from "vitest/browser"
 import { Input, Node, Player } from "arcadekit"
@@ -8,7 +8,7 @@ import { UI } from "arcadekit/ui"
 import { present, presentUntil, services } from "../surfaces.ts"
 
 const Pad = Input.actions("Ship", {
-  Fire: Input.button([Input.press(), Input.key("Space")]), Aim: Input.axis([Input.pointer("x", { surface: true })])
+  Zoom: Input.axis([Input.wheel("y")]), Fire: Input.button([Input.press(), Input.key("Space")]), Aim: Input.axis([Input.pointer("x", { surface: true })])
 })
 type Inside = Effect.Effect<unknown, never, any>
 const list = (...all: readonly Inside[]) => Effect.all(all, { discard: true })
@@ -17,12 +17,15 @@ const list = (...all: readonly Inside[]) => Effect.all(all, { discard: true })
 const opened = (make: (log: string[]) => Inside, actions: Browser.Options["actions"] = [Pad, UI.Keys], options: Browser.Options = {}) =>
   Effect.gen(function*() {
     const log: string[] = []
-    let aim = 0
+    let aim = 0, zoom = 0
     class Page extends Node.Service<Page>()("Page", {
       make: () => Effect.gen(function*() {
         yield* make(log)
         yield* Node.connect(Node.pressed(Pad.Fire), () => Effect.sync(() => void log.push("fire")))
-        yield* Node.process(Effect.map(Node.input(Pad, Player.Id.make("0")), all => { aim = all.Aim }))
+        yield* Node.process(Effect.map(Node.input(Pad, Player.Id.make("0")), all => {
+          aim = all.Aim
+          zoom += all.Zoom
+        }))
       }) as Effect.Effect<void>
     }) {}
     const element = yield* Effect.acquireRelease(Effect.sync(() => {
@@ -42,13 +45,15 @@ const opened = (make: (log: string[]) => Inside, actions: Browser.Options["actio
     yield* presentUntil(handle, () => element.querySelector("canvas") !== null && element.querySelector("[data-arcadekit-control]") !== null)
     yield* frame
     const find = (selector: string) => element.querySelector<HTMLElement>(selector)!
-    return { element, log, frame, find, named: (name: string) => find(`[aria-label="${name}"]`), aim: () => aim, box: () => find("[data-arcadekit-surface]") }
+    return { element, log, frame, find, named: (name: string) => find(`[aria-label="${name}"]`), aim: () => aim, zoom: () => zoom, box: () => find("[data-arcadekit-surface]") }
   })
 
 const mouse = (type: "mouseMoved" | "mousePressed" | "mouseReleased", x: number, y: number, buttons = 0) =>
   Effect.promise(() => cdp().send("Input.dispatchMouseEvent", {
     type, x, y, buttons, ...(type === "mouseMoved" ? {} : { button: "left", clickCount: 1 })
   } as never))
+const touch = (type: "touchStart" | "touchMove" | "touchEnd", ...touchPoints: { x: number; y: number; id: number }[]) =>
+  Effect.promise(() => cdp().send("Input.dispatchTouchEvent", { type, touchPoints } as never))
 const keyboard = (keys: string) => Effect.promise(() => userEvent.keyboard(keys))
 const button = (log: string[], name: string, props: Partial<UI.ButtonProps> = {}) => Effect.gen(function*() {
   const made = yield* UI.Button.add(name, { label: name, ...props })
@@ -93,8 +98,6 @@ it.live("a press on a button belongs to it until it is let go, and the game only
 
 it.live("a finger on a button does not fire, and one beside it does", () => Effect.gen(function*() {
   const { log, frame } = yield* opened(log => button(log, "Pause", corner))
-  const touch = (type: "touchStart" | "touchEnd", ...touchPoints: { x: number; y: number; id: number }[]) =>
-    Effect.promise(() => cdp().send("Input.dispatchTouchEvent", { type, touchPoints } as never))
   yield* touch("touchStart", { x: 60, y: 30, id: 1 })
   yield* frame
   yield* touch("touchEnd")
@@ -288,4 +291,72 @@ it.live("lets go of what is held when the window loses the focus", () => Effect.
   yield* mouse("mouseReleased", 60, 30)
   yield* frame
   expect(log).toEqual([])
+}))
+
+/** Ten buttons of 30 units, which are 60 pixels, in the left half of the surface. */
+const list10 = (log: string[]) => UI.Scroll.add("List", { label: "List", padding: 0, minWidth: 100, align: { x: "start" } },
+  UI.Column.add("Rows", { gap: 0 }, list(...Array.from({ length: 10 }, (_, i) => button(log, `Row ${i}`, { minHeight: 30, maxHeight: 30, padding: 0 })))))
+
+it.live("a wheel over a list scrolls it, and not the page or the game", () => Effect.gen(function*() {
+  const { frame, named, zoom } = yield* opened(log => list10(log))
+  const wheel = (x: number, y: number, deltaY: number) => Effect.promise(() => cdp().send("Input.dispatchMouseEvent", {
+    type: "mouseWheel", x, y, deltaX: 0, deltaY
+  } as never))
+  const prevented: boolean[] = [], seen = (event: Event) => void prevented.push(event.defaultPrevented)
+  window.addEventListener("wheel", seen)
+  yield* Effect.addFinalizer(() => Effect.sync(() => window.removeEventListener("wheel", seen)))
+  yield* wheel(100, 100, 90)
+  yield* Effect.promise(() => vi.waitFor(() => expect(prevented).toEqual([true])))
+  yield* frame
+  yield* frame
+  expect(named("Row 1").getBoundingClientRect().y).toBeCloseTo(-30, 0)
+  expect(zoom()).toBe(0)
+  yield* wheel(300, 100, 90)
+  yield* Effect.promise(() => vi.waitFor(() => expect(prevented).toEqual([true, false])))
+  yield* frame
+  expect(zoom()).toBeCloseTo(0.9)
+}))
+
+it.live("a finger scrolls a list and does not press what it began on, and the list comes to rest", () => Effect.gen(function*() {
+  const { frame, named, log } = yield* opened(log => list10(log)), y = () => named("Row 0").getBoundingClientRect().y
+  yield* touch("touchStart", { x: 100, y: 150, id: 1 })
+  yield* frame
+  yield* touch("touchMove", { x: 100, y: 140, id: 1 })
+  yield* frame
+  expect(y()).toBeCloseTo(0, 0)
+  yield* touch("touchMove", { x: 100, y: 110, id: 1 })
+  yield* frame
+  yield* frame
+  expect(y()).toBeCloseTo(-30, 0)
+  yield* touch("touchMove", { x: 100, y: 90, id: 1 })
+  yield* frame
+  yield* touch("touchEnd")
+  const places: number[] = []
+  for (let i = 0; i < 120; i++) {
+    yield* frame
+    places.push(y())
+  }
+  expect(places[10]).toBeLessThan(places[0]! - 1)
+  expect(places[119]).toBe(places[118])
+  // It came to rest by itself, and not at the end, which is 400 pixels away.
+  expect(places[119]).toBeGreaterThan(-300)
+  expect(log).toEqual([])
+  // One that does not move presses.
+  yield* touch("touchStart", { x: 100, y: 100, id: 1 })
+  yield* touch("touchEnd")
+  yield* frame
+  expect(log).toHaveLength(1)
+}))
+
+it.live("Tab brings a control into sight, and what is cut off is cut off for a screen reader too", () => Effect.gen(function*() {
+  const { frame, named } = yield* opened(log => UI.Column.add("Side", { gap: 0, margin: { top: 10, bottom: 10, left: 0, right: 0 } }, list10(log)))
+  expect(getComputedStyle(named("List")).clipPath).toBe("inset(10% 50% 10% 0%)")
+  expect(named("List").tabIndex).toBe(-1)
+  for (let i = 0; i < 6; i++) yield* keyboard("[Tab]")
+  yield* frame
+  yield* frame
+  expect(document.activeElement).toBe(named("Row 4"))
+  const { y, bottom } = named("Row 4").getBoundingClientRect()
+  expect(y).toBeGreaterThanOrEqual(20)
+  expect(bottom).toBeLessThanOrEqual(180)
 }))

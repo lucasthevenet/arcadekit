@@ -337,7 +337,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
     // Gamepads come from the host's shared poll; keys and pointers from the element this tree is mounted on.
     const keys = inputs({ element, win }, {
       drives: seats.drives, waiting: () => seats.listening() !== null, clear: () => page.hands.clear(),
-      point: (canvas, sample) => page.hands.point(canvas, sample), keyed: () => actions.some(({ id }) => id === Keys.Accept.id)
+      point: (canvas, sample) => page.hands.point(canvas, sample), wheel: (canvas, at, by) => page.hands.wheel(canvas, at, by), keyed: () => actions.some(({ id }) => id === Keys.Accept.id)
     }, options)
     yield* Effect.addFinalizer(() => Effect.sync(() => keys.close()))
     const stop = seats.seats.flatMap(seat => [devices.listen(seat, { gamepad: true }), keys.listen(seat)])

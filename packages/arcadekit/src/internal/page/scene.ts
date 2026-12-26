@@ -102,6 +102,7 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: 
         picture.look = nodes => stage.camera(key, look, here, nodes, at.size)
         return
       }
+      case "Around":
       case "Layer":
       case "Item": return
       default: {
@@ -110,15 +111,18 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: 
       }
     }
   }
-  const visit = (node: Live, above: Standing<unknown>, outer: Picture, into: unknown[], around: Seeing) => {
+  const visit = (node: Live, above: Standing<unknown>, outer: Picture, into: unknown[], shown: Seeing) => {
     // A control that the layout left out has no place.
     if (node.freed || node.control?.space === space && node.control.at === undefined) return
     const own = stand(space, node, above, at.alpha, node === root)
     if (!own) return
     const { here, moved } = own, picture = layerOf(space, node) ? open(String(node.id)) : outer
-    const base = picture === outer ? into : picture.nodes, inner = moved ? [] : base, seen = seeing(node, around)
-    node.drawings.forEach((drawing, i) => said(node, drawing, i, here, picture, inner, seen))
-    for (const child of node.children) visit(child, own, picture, inner, seen)
+    const base = picture === outer ? into : picture.nodes, inner = moved ? [] : base, seen = seeing(node, shown)
+    if (!node.control?.away) node.drawings.forEach((drawing, i) => said(node, drawing, i, here, picture, inner, seen))
+    const around = node.drawings.find(drawing => drawing._tag === "Around" && drawing.by.renderer.stage === stage)
+    const below: unknown[] = around ? [] : inner
+    for (const child of node.children) visit(child, own, picture, below, seen)
+    if (around?._tag === "Around") inner.push(...around.around(`${node.id}/around`, below))
     if (moved && inner.length > 0) base.push(stage.place(String(node.id), moved, inner))
   }
   const base = open("")
@@ -182,7 +186,7 @@ function looking<A>(root: Live, at: Seen, screen: Screen, what: () => A): A {
 /** Put every control where it goes, and say where that is. */
 const layOut = (root: Live, at: Seen): readonly Settled[] => {
   const ask = asking(root.tree, at)
-  lay(root, at.size, ask)
+  lay(root, at.size, ask, root.tree.page?.hands.keep)
   return settled(root, at, ask)
 }
 

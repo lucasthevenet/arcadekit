@@ -4,6 +4,9 @@ import { Node, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { UI } from "arcadekit/ui"
 
+class Row extends Node.Service<Row>()("Row", {
+  make: (room: Node.Reading<{ readonly id: string }>) => UI.Label.add("Text", { text: Effect.map(room, ({ id }) => id) })
+}) {}
 export const mistakes = Effect.gen(function*() {
   // @ts-expect-error A picture has a name, or says with `null` that it only decorates.
   yield* UI.TextureRect.add("Logo", { image: undefined })
@@ -34,6 +37,11 @@ export const mistakes = Effect.gen(function*() {
   yield* UI.control({ role: "button" })
   // @ts-expect-error A container cannot be used, so it is never pressed.
   yield* Effect.map(UI.column(), column => column.pressed)
+  // @ts-expect-error What scrolls has a name.
+  yield* UI.Scroll.add("List", {}, Effect.void)
+  // @ts-expect-error A row takes one item of its list, and these are numbers.
+  yield* Node.each("Rooms", Row, Effect.succeed([1, 2]), String)
+  yield* Node.each("Rooms", Row, Effect.succeed([{ id: "a" }]), room => room.id)
   yield* UI.Slider.add("Volume", { label: "Volume", value: loud })
   const { pressed } = yield* UI.Button.add("Close", { label: "Close" }, UI.Label.add("Icon", { text: "x" }))
   yield* Node.connect(pressed, player => loud.set(Number(player)))

@@ -140,6 +140,8 @@ export interface Theme {
   /** What a bar runs in. */
   readonly track: Skin
   readonly bar: Skin
+  /** Shows how far something is scrolled, at its edge. */
+  readonly thumb: Skin
   /** The room between two controls of a container. */
   readonly gap: number
   /** The room between the edge of a container that has a skin and what is in it. */
@@ -157,6 +159,7 @@ const plain: Theme = {
   focus: { color: "#ffd166", width: 2 },
   track: { fill: "#0d1220", radius: 6, stroke: { color: "#4a5674", width: 1 } },
   bar: { fill: "#6cb2ff", radius: 6 },
+  thumb: { fill: "#8092bd", radius: 2 },
   gap: 8, padding: 12
 }
 /**
@@ -219,11 +222,13 @@ export interface Settled {
   readonly name: string
   readonly value?: number
   readonly rect: Rect
+  /** The part of it that is in sight, if it is in something that scrolls. All of it otherwise. */
+  readonly seen: Rect | undefined
   readonly now: Now
 }
 /** For a test or a tool, which gets the nodes themselves from the layout. */
-export const settledOf = ({ node, role, name, value, rect, disabled = false }: Layout.Settled): Settled => ({
-  node: refOf(node), role, name, ...(value !== undefined && { value }), rect, now: pageOf(node).hands.now(node, disabled)
+export const settledOf = ({ node, role, name, value, rect, seen, disabled = false }: Layout.Settled): Settled => ({
+  node: refOf(node), role, name, ...(value !== undefined && { value }), rect, seen, now: pageOf(node).hands.now(node, disabled)
 })
 
 /** The props of a control when each has been asked for. */
@@ -237,6 +242,9 @@ interface Kind<P extends Cell> {
   /** What it draws behind the nodes below it. */
   readonly draw?: (draw: Draw, key: string, now: Said<P>, size: Size, used: Now) => Renderer.Content<unknown>
   /** What a player can do with it, when it is one that can be used. `press` tells whoever listens. */
+  readonly scrolled?: Layout.Scrolled
+  /** What becomes of all that is drawn below it. */
+  readonly around?: (draw: Draw, key: string, shapes: readonly unknown[], size: Size) => readonly unknown[]
   readonly acts?: (now: () => Said<P>, press: (player: string) => Run, size: () => Size) => Layout.Acts
   readonly padding?: (now: Said<P>) => Edges
   readonly flow?: (now: Said<P>) => Layout.Flow
@@ -258,8 +266,7 @@ const sides = (name: string, edges: Edges): Record<Layout.Axis, Layout.Sides> =>
 
 /** Make the node that is being made a control. */
 const become = <P extends Cell>(props: P, kind: Kind<P>): Effect.Effect<Handle, never, Drawn> => Effect.gen(function*() {
-  yield* Draw2D.Renderer2D
-  const node = yield* Making, { hands } = pageOf(node), { focus } = yield* Theme, pressed = new Channel<Player.Id>()
+  const renderer = yield* Draw2D.Renderer2D, node = yield* Making, { hands } = pageOf(node), { focus } = yield* Theme, pressed = new Channel<Player.Id>()
   if (node.control) throw new TypeError(`${pathOf(node)} is a control already. Give another one a node of its own, with \`add\``)
   const { align, ...rest } = props, read = reading<object>({ ...rest, alignX: align?.x, alignY: align?.y })
   let now = {} as Said<P>, fixed: Layout.Asked | undefined
@@ -276,7 +283,7 @@ const become = <P extends Cell>(props: P, kind: Kind<P>): Effect.Effect<Handle, 
   }
   const control: Layout.Laid = {
     space: Node2D.space, arranges: kind.flow !== undefined, at: undefined, size: { width: 0, height: 0 },
-    about: () => kind.about(now), acts: kind.acts?.(() => now, player => pressed.tell(player), () => control.size),
+    about: () => kind.about(now), acts: kind.acts?.(() => now, player => pressed.tell(player), () => control.size), scrolled: kind.scrolled,
     ask() {
       if (fixed) return fixed
       const made = read()
@@ -288,9 +295,13 @@ const become = <P extends Cell>(props: P, kind: Kind<P>): Effect.Effect<Handle, 
   node.tree.controls = true
   const { draw } = kind, used = () => hands.now(node, kind.about(now).disabled === true)
   // The layout has asked for the props just before, so what is drawn is what was laid out.
-  if (draw || kind.acts) yield* drawings.draw((renderer, key) => {
+  if (draw || kind.acts || kind.scrolled) yield* drawings.draw((renderer, key) => {
     const state = used(), made = draw?.(renderer.draw, key, now, control.size, state) ?? []
     return state.focused ? [...Array.isArray(made) ? made : [made], around(renderer.draw, `${key}/focus`, control.size, focus)] : made
+  })
+  const { around: surround } = kind, { key: name } = Draw2D.Renderer2D
+  if (surround) node.drawings.push({
+    _tag: "Around", by: { name, renderer }, around: (key, shapes) => surround(renderer.draw as Draw, key, shapes, control.size)
   })
   return {
     size: Effect.sync(() => control.size), now: Effect.sync(used), pressed: { "~arcadekit/Node/Signal": pressed },
@@ -313,7 +324,9 @@ const painted = (draw: Draw, key: string, skin: Skin, { width, height, x = 0, y 
 }
 
 /** Draw this node and what is in it at half its opacity while it cannot be used, unless its skin shows that. */
-const dimmed = ({ button }: Theme, disabled: Bound<boolean> = false, skins: Bound<Partial<Skins>> = {}) => {
+const dimmed = ({ button }: Theme, disabled: Bound<boolean> = false, skins: Bound<Partial<Skins>> = {}): Effect.Effect<void, never, Drawn> => {
+  // Most of them never are, and asking a thousand of them in each frame takes its time.
+  if (disabled === false) return Effect.void
   const read = reading<{ readonly off: boolean; readonly skins: Partial<Skins> }>({ off: disabled, skins })
   const opacity = ({ off, skins }: { readonly off: boolean; readonly skins: Partial<Skins> }) =>
     off && !(skins.disabled ?? button.disabled) ? 0.5 : 1
@@ -679,6 +692,65 @@ export const Row: Container<LineProps> = part(row)
 export const Grid: Container<GridProps> = part(grid)
 /** Controls one over the other, as a part of this node. */
 export const Stack: Container<ContainerProps> = part(stack)
+
+export interface ScrollProps extends ContainerProps {
+  /** What a screen reader calls it. */
+  readonly label: Bound<string>
+  /** Which way it scrolls. `"y"` by default. */
+  readonly axis?: "x" | "y" | "both"
+}
+const wide = 4
+/**
+ * Show a part of the controls below this node, and scroll the rest into it. They are over each other as in a
+ * {@link stack}, so put them into a {@link Column} to have them one under the other. Give it a size from outside: a cell,
+ * `grow` in a column, or `maxHeight`. Without one it is as large as what is in it.
+ *
+ * A wheel, a finger, and the focus scroll it. How far it is scrolled is its own.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { UI } from "arcadekit/ui"
+ *
+ * export class Credits extends Node.Service<Credits>()("Credits", {
+ *   make: Effect.fnUntraced(function*({ names }: { readonly names: readonly string[] }) {
+ *     yield* UI.scroll({ label: "Credits", skin: "panel", maxHeight: 240, align: { x: "center", y: "center" } })
+ *     yield* UI.Column.add("Names", {}, Effect.forEach(names, (text, i) => UI.Label.add(`Name ${i}`, { text }), { discard: true }))
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Containers
+ * @since 1.0.0-alpha.3
+ */
+export const scroll: Arrange<ScrollProps> = ({ axis = "y", ...props }) => Effect.flatMap(Theme, theme => Effect.suspend(() => {
+  const start = { x: 0, y: 0 }
+  const scrolled: Layout.Scrolled = { along: { x: axis !== "y", y: axis !== "x" }, offset: start, most: start, room: start }
+  return become<Omit<ScrollProps, "axis">>(props, {
+    // It takes a finger between two of its controls, so nothing goes through it.
+    about: ({ label }) => ({ role: "group", name: label, solid: true }),
+    scrolled, flow: () => ({ _tag: "Scroll", by: scrolled }),
+    // What is cut at the edge leaves room for the line around the control that has the focus.
+    padding: ({ padding, skin }) => padding ?? (skin ? theme.padding : theme.focus.width + 2),
+    draw: (draw, key, { skin }, size) => skin ? painted(draw, key, skin === "panel" ? theme.panel : skin, size) : null,
+    around(draw, key, shapes, size) {
+      const { width, height } = size, { offset, most, room } = scrolled
+      const thumb = (along: "x" | "y", long: number) => {
+        const all = room[along] + most[along], part = Math.max(16, long * room[along] / all)
+        return { at: (long - part) * offset[along] / most[along], long: part }
+      }
+      const right = most.y > 0 && thumb("y", height), below = most.x > 0 && thumb("x", width)
+      return [
+        draw.clip(key, { x: 0, y: 0, width, height }, shapes),
+        ...right ? painted(draw, `${key}/y`, theme.thumb, { x: width - wide, y: right.at, width: wide, height: right.long }) : [],
+        ...below ? painted(draw, `${key}/x`, theme.thumb, { x: below.at, y: height - wide, width: below.long, height: wide }) : []
+      ]
+    }
+  })
+}))
+/** A part of a node that scrolls. */
+export const Scroll: Container<ScrollProps> = part(scroll)
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Buttons

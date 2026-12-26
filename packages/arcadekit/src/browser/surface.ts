@@ -31,6 +31,8 @@ export interface Seats {
   /** Whether the page has the keys of `UI.Keys`. Without them, the browser uses its own on the element of a control. */
   readonly keyed?: () => boolean
   readonly clear?: () => void
+  /** Whether a wheel is turned over a control. Where it is and how far it turns are parts of the size of the canvas. */
+  readonly wheel?: (canvas: HTMLElement, at: { readonly x: number; readonly y: number }, by: { readonly x: number; readonly y: number }) => boolean
 }
 
 /** Text typed into a field of the page belongs to the field. A release still arrives, so no key sticks. */
@@ -172,8 +174,20 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
     }, { signal })
   }
   element.addEventListener("wheel", event => {
-    if (inside()) each(reader => reader.wheel((event as WheelEvent).deltaX, (event as WheelEvent).deltaY))
-  }, { signal, passive: true })
+    if (!inside()) return
+    const { target, clientX, clientY, deltaX, deltaY, deltaMode } = event as WheelEvent, canvas = seats.wheel && canvasAt(target)
+    if (canvas) {
+      const { left, top, width, height } = canvas.getBoundingClientRect()
+      // Some browsers count lines or pages.
+      const step = deltaMode === 1 ? 20 : deltaMode === 2 ? height : 1
+      const by = { x: deltaX * step / width, y: deltaY * step / height }
+      if (width > 0 && height > 0 && seats.wheel!(canvas, { x: (clientX - left) / width, y: (clientY - top) / height }, by)) {
+        // The page around the game stays where it is.
+        return event.preventDefault()
+      }
+    }
+    each(reader => reader.wheel(deltaX, deltaY))
+  }, { signal, passive: false })
   win.addEventListener("blur", clear, { signal })
   doc.addEventListener("visibilitychange", clear, { signal })
 
