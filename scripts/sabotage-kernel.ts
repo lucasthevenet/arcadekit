@@ -80,7 +80,7 @@ const rules: readonly Sabotage[] = [
 
   // Commits
   { rule: "a handler can write into the state of its node", breaks: frozen, file: cell,
-    edits: [["node.tree.page ? (value: A) => value : freeze", "(value: A) => value"]] },
+    edits: [["node.tree.page ? (value: A) => value : freezeState", "node.tree.page || freezeState.length > 0 ? (value: A) => value : freeze"]] },
   { rule: "a handler can write into the data of a choice", breaks: frozen, file: "internal/kernel/game.ts",
     edits: [["freeze(codec.decode(data))", "(void freeze, codec.decode(data))"]] },
   { rule: "a handler can write into what the authority sent", breaks: frozen, file: program,
@@ -265,8 +265,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a node may keep other state than the game declares", breaks: "refuses a value too few", file: tree,
     edits: [["    if (node.cells.length !== saved.cells.length) throw", "    if (saved.cells.length < 0) throw"]] },
   { rule: "a node the game does not add is left out", breaks: "refuses a child the game does not add", file: tree,
-    edits: [["        if (!own) throw new TypeError(`${pathOf(node)} has no ${child.name}`)\n",
-      "        if (!own) continue\n"]] },
+    edits: [["      if (saved.children.length !== node.children.length ||", "      if ("]] },
   { rule: "what no part of the game uses is left out", breaks: "refuses a part that nothing uses", file: tree,
     edits: [["    if (unknown !== undefined) throw", "    if (unknown === \"\") throw"]] },
   { rule: "a timer may be due already", breaks: "refuses a timer already due", file: tree,

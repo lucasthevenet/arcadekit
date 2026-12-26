@@ -736,12 +736,12 @@ export class Tree {
     })
     if (node.join) this.members(node, saved, decode)
     else {
-      for (const child of saved.children) {
-        const own = node.children.find(it => it.name === child.name)
-        if (!own) throw new TypeError(`${pathOf(node)} has no ${child.name}`)
-        this.put(own, child, decode)
+      // `make` adds the same children in the same order every time, and a commit holds all of them.
+      if (saved.children.length !== node.children.length || node.children.some((own, i) => own.name !== saved.children[i]!.name)) {
+        const extra = saved.children.find(child => !node.children.some(own => own.name === child.name))
+        throw new TypeError(`${pathOf(node)} has ${extra ? `no ${extra.name}` : "other children than were saved"}`)
       }
-      if (saved.children.length !== node.children.length) throw new TypeError(`${pathOf(node)} has other children than were saved`)
+      node.children.forEach((own, i) => this.put(own, saved.children[i]!, decode))
     }
     if (saved.freed && !node.freed) this.end(node)
     node.touched = decode
