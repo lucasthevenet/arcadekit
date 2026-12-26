@@ -160,3 +160,33 @@ export const inked = [
 class Bound extends Node.Service<Bound>()("Bound", { make: () => Node2D.bind(Effect.succeed({ x: 0, y: 0 })) }) {}
 // @ts-expect-error a game keeps where a node is as state, with `place`
 export const bound = Session.run(Session.local(Node.simulation(Bound))).pipe(Effect.runPromise)
+
+/** What a page asks about a game, about the place of a node, and about its surface. */
+class Asking extends Node.Service<Asking>()("Asking", {
+  make: Effect.fnUntraced(function*(box: Node.Observed<typeof Box>) {
+    const sure = Node.confirmed(box.open.get), at = Node2D.poseOf(box.self)
+    is<Is<Effect.Success<typeof sure>, boolean | undefined>>()
+    is<Is<Effect.Success<typeof at>, Node2D.Pose | undefined>>()
+    is<Is<Effect.Success<typeof Browser.screen>["cost"], number>>()
+    // @ts-expect-error a place can be nowhere, so say what to draw then
+    yield* Node2D.bind(Effect.map(at, ({ x, y }) => ({ x, y })))
+    return { there: box.open.get }
+  })
+}) {}
+const shown = Browser.game(Game, Asking, { size: "fill" })
+export const played = [
+  Effect.runPromise(Effect.scoped(Browser.run(shown, document.body))),
+  // @ts-expect-error a surface has a size
+  Browser.game(Game, Asking, {}),
+  // @ts-expect-error the view is of another node
+  Browser.game(Node.simulation(Other), Asking, { size: "fill" }),
+  // @ts-expect-error nothing draws it
+  Effect.runPromise(Effect.scoped(Browser.run(Browser.game(Game, BoxView, { size: "fill" }), document.body))),
+  Effect.runPromise(Effect.scoped(Effect.provide(Browser.run(Browser.game(Game, BoxView, { size: "fill" }), document.body), Canvas.layer)))
+]
+class Begins extends Node.Service<Begins>()("Begins", { make: () => Effect.succeed({ ready: Effect.succeed(true), name: "x" }) }) {}
+export const begins = [
+  Browser.surface(Begins, { size: "fill", until: page => page.ready }),
+  // @ts-expect-error it says yes or no
+  Browser.surface(Begins, { size: "fill", until: page => page.name })
+]

@@ -20,6 +20,19 @@ The view draws the rink of [A first node](/guides/first-node/#draw-the-rink). Th
 
 The controller averages the cost of `window` draws. An average above the budget lowers the scale, and sustained headroom raises it. `Canvas`, `Pixi`, `Three` and `Vgpu` multiply `pixelRatio` by the current `resolution()`. Keep the CSS size fixed, or let the view [fill its element](/guides/renderers/#fill-the-window), where the page decides it. Camera and simulation coordinates remain logical, and an active crossfade goes on at the new resolution. `Quality.presets` exposes low, medium and high defaults for scale, antialiasing, particles and shadows. Apply those choices when configuring a view.
 
+A node that draws itself reads the same numbers from `Browser.screen`. Sample them before each displayed frame:
+
+```ts
+import { Effect } from "effect"
+import { Node } from "arcadekit"
+import { Browser } from "arcadekit/browser"
+
+class Controller extends Node.Service<Controller>()("Controller", {
+  make: () => Node.frame(() => Effect.map(Browser.screen, ({ cost, gpuCost }) =>
+    quality.sample(Math.max(cost, gpuCost ?? 0))))
+}) {}
+```
+
 ## Where the cost comes from
 
 `h.cost` is the time a draw of this canvas took on the processor, and `h.gpuCost` is the time one took on the graphics card. Both are in milliseconds. The processor and the card work at the same time, so the slower of the two limits the frame rate. Pass the larger number to `sample`, and a game that is limited by its shaders lowers its resolution too.

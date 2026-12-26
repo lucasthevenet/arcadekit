@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect"
 import * as Node2D from "../../Node2D.js"
 import type { Content, Props } from "../../browser/Renderer.js"
 import type { Deferred, OnPage } from "../../Node.js"
-import { type By, type Drawing, type Live, Making, pageOf, type Seen } from "../node/tree.js"
+import { type By, type Drawing, type Live, Making, pageOf, type Screen, type Seen } from "../node/tree.js"
 import { type Drawer, drawing, reading, type Stage } from "./drawing.js"
 import { type Emitter, type Emitting, type Flow, type Now, particles } from "./particles.js"
 import { layerOf, outside, stand, standing, type Standing } from "./standing.js"
@@ -118,11 +118,13 @@ export interface Sheet {
 
 /**
  * What a node and all below it draw, for each canvas that it takes, back to front. There is one for what is in space and
- * one for the plane over it, or a single one when one renderer can draw both.
+ * one for the plane over it, or a single one when one renderer can draw both. Before it is `ready` they are empty, and
+ * nothing is asked what it draws.
  */
-export function sheets(root: Live, at: Seen): readonly Sheet[] {
+export function sheets(root: Live, at: Seen, screen: Screen, ready = true): readonly Sheet[] {
   const { tree } = root, made: Sheet[] = []
   tree.alpha = at.alpha
+  tree.screen = root.screen = screen
   try {
     for (const painter of painters(root)) {
       const { open, opaque } = painter.renderer, below = made[0], over = below?.open === open
@@ -131,12 +133,13 @@ export function sheets(root: Live, at: Seen): readonly Sheet[] {
           `${painter.name} would hide what is drawn in space, because its canvas has a background. Provide a renderer for the plane whose canvas is transparent, such as Canvas.layer`
         )
       }
-      const { nodes, behind } = contents(painter, root, at, over)
+      const { nodes, behind } = ready ? contents(painter, root, at, over) : { nodes: [], behind: undefined }
       if (over) made[0] = { open, flat: false, nodes: [...below!.nodes, ...nodes], behind: below!.behind ?? behind }
       else made.push({ open, flat: flat(painter), nodes, behind })
     }
   } finally {
     tree.alpha = 1
+    tree.screen = undefined
   }
   return made
 }

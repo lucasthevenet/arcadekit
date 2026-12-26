@@ -10,6 +10,8 @@ export interface Standing<P> {
   readonly moved: P | undefined
   /** Where the game node followed last is in its game. */
   readonly stands: P
+  /** Where the origin of that game is in the picture, as far as nothing on the page moves what follows it. */
+  readonly origin: P
   readonly followed: Followed | undefined
 }
 
@@ -18,15 +20,17 @@ export const layerOf = (space: Space<any>, node: Live) =>
   node.drawings.find(({ _tag, by }) => _tag === "Layer" && by.renderer.stage.space === space)
 
 export const outside = <P>({ identity }: Space<P>): Standing<P> =>
-  ({ here: identity, moved: undefined, stands: identity, followed: undefined })
+  ({ here: identity, moved: undefined, stands: identity, origin: identity, followed: undefined })
 
 /** Take the step from what is around a node to that node. The `first` one that is looked at may follow with one above it. */
 export function stand<P>(space: Space<P>, node: Live, around: Standing<P>, alpha: number, first: boolean): Standing<P> | undefined {
   const holder = around.followed, own = followedOf(node) ?? (first ? followedBy(node) : undefined), followed = own ?? holder
-  let { stands } = around, moved: P | undefined
+  let { stands, origin } = around, moved: P | undefined
   if (own) {
     const pose = own.pose(space, alpha)
-    moved = holder && holder.match === own.match ? space.relative(stands, pose) : pose
+    const inside = holder?.match === own.match
+    moved = inside ? space.relative(stands, pose) : pose
+    if (!inside) origin = around.here
     stands = pose
   }
   if (node.place?.space === space) {
@@ -35,8 +39,9 @@ export function stand<P>(space: Space<P>, node: Live, around: Standing<P>, alpha
     moved = moved ? space.compose(moved, placed) : placed
   }
   // Nothing carries a picture of its own, so its node is at the origin of it.
-  return layerOf(space, node) ? { here: space.identity, moved: undefined, stands, followed }
-    : { here: moved ? space.compose(around.here, moved) : around.here, moved, stands, followed }
+  return layerOf(space, node)
+    ? { here: space.identity, moved: undefined, stands, origin: space.relative(stands, space.identity), followed }
+    : { here: moved ? space.compose(around.here, moved) : around.here, moved, stands, origin, followed }
 }
 
 /** What is around a node in one space, whatever places the nodes above it have in another one. */
@@ -50,4 +55,25 @@ export function around<P>(space: Space<P>, { parent }: Live, alpha: number): Sta
 export function standing<P>(space: Space<P>, node: Live, alpha: number): P | undefined {
   const above = around(space, node, alpha)
   return above && stand(space, node, above, alpha, false)?.here
+}
+
+/** The same for a node that asks where it is itself. While it is nowhere, that is where the nearest one above it is. */
+export function poseOn<P>(space: Space<P>, node: Live): P {
+  const here = standing(space, node, node.tree.alpha)
+  return here ?? (node.parent ? poseOn(space, node.parent) : space.identity)
+}
+
+/**
+ * Where a node is that another one of a page knows by its number: one of the game which that one follows, or else one of
+ * the page. It is in the picture of the one that asks. Nothing, when it is gone or nowhere.
+ */
+export function poseFrom<P>(space: Space<P>, asker: Live, id: number): P | undefined {
+  const { tree } = asker, followed = followedBy(asker)
+  if (!followed) {
+    const node = tree.byId.get(id)
+    return node && !node.freed ? standing(space, node, tree.alpha) : undefined
+  }
+  const pose = followed.other(space, tree.alpha, id), above = pose && around(space, asker, tree.alpha)
+  const own = above && stand(space, asker, above, tree.alpha, false)
+  return own && space.compose(own.origin, pose)
 }

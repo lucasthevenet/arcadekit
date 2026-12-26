@@ -29,7 +29,7 @@ Viewports use top-left pixel coordinates and exclude the far edges. Convert clie
 
 ## Follow a node
 
-A camera belongs to what one player sees, not to the rules. The simplest one looks at a node, wherever the view finds it. `h.poseOf(ref)` is where that node is between two ticks.
+A camera belongs to what one player sees, not to the rules. The simplest one looks at a node, wherever the view finds it. `h.poseOf(ref)` is where that node is between two ticks. A node that draws itself asks `Node2D.poseOf(ref)`.
 
 ```ts
 import { Effect } from "effect"

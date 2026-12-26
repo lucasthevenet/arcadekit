@@ -3,7 +3,7 @@
  * body from `arcadekit/physics/3d` has a place of its own.
  */
 import * as Effect from "effect/Effect"
-import type { State } from "./internal/node/cell.js"
+import type { Ref, State } from "./internal/node/cell.js"
 import { placed } from "./internal/node/place.js"
 import type { Making, Space } from "./internal/node/tree.js"
 import type { Deferred, OnPage, Reading } from "./Node.js"
@@ -104,9 +104,21 @@ export const bind = <R>(pose: Effect.Effect<At | undefined, never, R>): Effect.E
   own.bind(Effect.map(pose, at => at && { x: at.x, y: at.y, z: at.z, rotation: at.rotation ?? Quat.identity }))
 
 /**
- * Where this node is in the game, with everything that carries it.
+ * Where this node is, with everything that carries it. On a page the game node that it follows is part of that, and it is
+ * where the node is drawn, between the last tick and this one.
  *
  * @category Places
  * @since 1.0.0-alpha.3
  */
 export const pose: Reading<Pose> = own.pose
+
+/**
+ * Where another node is, by the `Node.self` of it. Nothing, once it is gone.
+ *
+ * A node of a page that follows a game node asks about nodes of that game, and gets where they are drawn. So a beam from
+ * this node to its target goes to `Node3D.relative(yield* Node3D.pose, target)`. Any other node asks about its own tree.
+ *
+ * @category Places
+ * @since 1.0.0-alpha.3
+ */
+export const poseOf = (ref: Ref): Reading<Pose | undefined> => own.poseOf(ref)

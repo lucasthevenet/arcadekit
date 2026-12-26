@@ -147,7 +147,7 @@ export const play = (element: Element) =>
 
 A click counts only where a key would. While the menu captures everything, the buttons outside of it do nothing. `h.inert` is true in such a view, to draw it faded.
 
-A page that is only one game needs no node of its own. `Browser.game(RaceGame, RaceView)` makes one.
+A page that is only one game needs no node of its own. `Browser.game(RaceGame, RaceView)` makes one. Give it a class of nodes that [follows](/api/core/node/#follow) the root of the game, and a `size`, to show the game on a [surface](/guides/renderers/#nodes-that-draw-themselves).
 
 Define views outside of other views. A view that is made again on every draw is a new view each time, and its canvas starts over.
 

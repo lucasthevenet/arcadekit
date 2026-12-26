@@ -184,6 +184,7 @@ A page in a match knows two states of it. The **confirmed** state is what every 
 | --- | --- | --- |
 | A node of the page, such as a HUD | `match.read(flag => …)`, `match.model`, `match.heard(Message)` | `match.predicted(flag => …)` |
 | The view of a node in the match | `h.confirmed(flag => …)` | The node it is given |
+| A node that [follows](/api/core/node/#follow) one in the match | `Node.confirmed(flag.owner)` | `flag.owner` |
 
 ```ts
 import { Browser } from "arcadekit/browser"
@@ -228,7 +229,7 @@ export const YardView = Browser.node(Yard, Effect.fnUntraced(function*(h, yard) 
 - **Confirmed** is for what must not be taken back, such as a score, a winner, a result you save or a menu that opens at the end. It comes one trip to the authority and back after the prediction, plus the ticks the authority waits for late frames.
 - **Predicted** is for what has to keep up with the picture, such as a camera that follows a car or a name above it.
 - What a node of the page does with a prediction stays done when the prediction was wrong. Start sounds, saves and screens from the confirmed state.
-- A node can be in one state and not yet in the other. `h.confirmed` then gives `undefined`.
+- A node can be in one state and not yet in the other. `h.confirmed` and `Node.confirmed` then give `undefined`.
 
 `Session.local` predicts nothing. Both states are the same there, so one set of nodes and views plays offline and online.
 
@@ -240,10 +241,12 @@ A display often draws more frames than the match runs ticks. A view that a rende
 | --- | --- |
 | The view of a node in the match | `h.lerp(runner => runner.x)` |
 | The view of a node of the page | `h.lerp(match, shown => shown.x)` |
+| A node that [follows](/api/core/node/#follow) one in the match | `Node.between(runner.x)` |
+| A node of the page | `Node.between(Effect.map(match.predicted(runner => runner.x), Option.getOrElse(() => 0)))` |
 
-The first asks the node, as the view does. The second reads what the game [`shows`](/guides/nodes/#say-what-the-page-may-show), and is `undefined` while there is no match. Both blend what is predicted, which is what the player sees.
+The first asks the node, as the view does. The second reads what the game [`shows`](/guides/nodes/#say-what-the-page-may-show), and is `undefined` while there is no match. All of them blend what is predicted, which is what the player sees.
 
-A node with a [place](/guides/nodes/#draw-it) needs neither. The renderer draws it between the two ticks by itself, and `h.pose` and `h.poseOf(ref)` give the same place.
+A node with a [place](/guides/nodes/#draw-it) needs neither. The renderer draws it between the two ticks by itself, and `h.pose` and `h.poseOf(ref)` give the same place. In a node that follows another one, so do `Node2D.pose` and `Node2D.poseOf(ref)`.
 
 ```ts
 import { Canvas } from "arcadekit/browser"
