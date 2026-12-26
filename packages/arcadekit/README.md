@@ -129,7 +129,7 @@ Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/
 Each action lists its keys, gamepad buttons, sticks and pointers. The page around a game is a tree of nodes too. It belongs to this machine, holds the menus and opens the game as a session. One that follows a node of the game draws it.
 
 ```ts
-import { Session } from "arcadekit"
+import { Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 
 class SkaterView extends Node.Service<SkaterView>()("SkaterView", {
@@ -153,13 +153,13 @@ const AppView = Browser.node(App, Effect.fn(function*(h, { done }) {
 
 const element = document.getElementById("game")!
 const page = Effect.runFork(
-  Browser.run(AppView, element, { actions: [Pad] }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
+  Browser.run(AppView, element, { input: [Pad] }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
 )
 ```
 
 `Browser.run` owns the clock, the devices and the surfaces. Interrupt the fiber to release them. `Browser.attach` returns a scoped handle instead, for a page that does more than show the game. `Browser.surface` shows what a node and those below it draw. The layer says what draws: `Canvas.layer`, or that of Pixi, Three or VGPU. `Browser.game` makes a page of one game and nothing else.
 
-For two players on one machine pass `seats: 2` to the session and to the page and give an action other keys for seat 1. `Input.Bindings` lets a player change them.
+For two players on one machine pass `seats: 2` to the session and to the page and give an action other keys for seat 1. On the page, `Seat.each` gives each of them a branch with their own controls, such as a HUD, and `Input.bindings` in it lets them change their keys.
 
 When the camera can turn, `Input.map` turns the stick before the rules, a recording or another machine gets it. Give the result to `Session.add` as `input`. See [Turn a stick by the camera](https://arcadekit.dev/guides/input/#turn-a-stick-by-the-camera).
 
@@ -195,13 +195,13 @@ class Cup extends Node.Service<Cup>()("Cup", {
   make: Effect.gen(function*() {
     const rounds = yield* Node.group("Rounds", Round)
     yield* rounds.spawn()
-    yield* Node.connect(Node.pressed(Menu.Again), () => Effect.andThen(rounds.free(), rounds.spawn()))
+    yield* Node.connect(Seat.anyone.pressed(Menu.Again), () => Effect.andThen(rounds.free(), rounds.spawn()))
   })
 }) {}
 ```
 
 - What a player does is input, and a button on the page counts. `h.button.on("click", Menu.Again)` does what Enter does. `Input.choice` is input with data, such as the card to play.
-- `frozen` stops the clock of a session. `Node.capture` makes a dialog modal: the nodes outside it stop hearing the actions it captures.
+- `frozen` stops the clock of a session. `Seat.anyone.capture` makes a dialog modal: the nodes outside it stop hearing the actions it captures.
 - A page reads a game with `match.read` and hears what it announces with `match.heard`. It cannot change a game, only do what a player could.
 - A node of the page runs an Effect beside it with `Node.fork`. A `Policy` runs one for a confirmed message of a game, on the authority alone.
 

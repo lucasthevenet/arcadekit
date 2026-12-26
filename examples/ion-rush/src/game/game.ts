@@ -1,4 +1,4 @@
-import { Input, Node } from "arcadekit"
+import { Input, Node, Seat } from "arcadekit"
 import { Effect } from "effect"
 import { Platform } from "./platform.ts"
 import { Run } from "./run.ts"
@@ -58,7 +58,7 @@ export class IonRush extends Node.Service<IonRush>()("IonRush", {
     const unless = <E, R>(effect: Effect.Effect<void, E, R>) =>
       Effect.flatMap(controls.get, open => (open ? controls.set(false) : effect))
 
-    yield* Node.connect(Node.pressed(Menu.Confirm), () =>
+    yield* Node.connect(Seat.anyone.pressed(Menu.Confirm), () =>
       unless(
         Effect.gen(function* () {
           const now = yield* screen
@@ -67,7 +67,7 @@ export class IonRush extends Node.Service<IonRush>()("IonRush", {
         })
       )
     )
-    yield* Node.connect(Node.pressed(Menu.Pause), () =>
+    yield* Node.connect(Seat.anyone.pressed(Menu.Pause), () =>
       unless(
         Effect.gen(function* () {
           const now = yield* screen
@@ -90,20 +90,20 @@ export class IonRush extends Node.Service<IonRush>()("IonRush", {
       )
     )
     yield* Node.connect(
-      Node.pressed(Menu.Restart),
+      Seat.anyone.pressed(Menu.Restart),
       Effect.fn(function* () {
         if ((yield* screen) !== "title" && !(yield* controls.get)) yield* start
       })
     )
-    yield* Node.connect(Node.pressed(Menu.Leave), () => leave)
+    yield* Node.connect(Seat.anyone.pressed(Menu.Leave), () => leave)
     yield* Node.connect(
-      Node.pressed(Menu.Controls),
+      Seat.anyone.pressed(Menu.Controls),
       Effect.fn(function* () {
         if ((yield* screen) !== "race") yield* controls.update(open => !open)
       })
     )
     yield* Node.connect(
-      Node.pressed(Menu.Sound),
+      Seat.anyone.pressed(Menu.Sound),
       Effect.fn(function* () {
         yield* muted.update(now => !now)
         const silent = yield* muted.get

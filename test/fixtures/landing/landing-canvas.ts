@@ -1,7 +1,7 @@
 /** The views of the landing: the world on a canvas, and the page that holds it and the result beside it. */
 import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Node, Session } from "arcadekit"
+import { Input, Node, Seat, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Landed, Landing, LandingGame } from "./landing.ts"
@@ -54,7 +54,7 @@ export class Drop extends Node.Service<Drop>()("Drop", {
     const ticks = yield* Node.state<number | null>(null)
     const falls = yield* Node.group("Falls", Fall, ({ landed }) => Node.connect(landed, ticks.set))
     yield* falls.spawn()
-    yield* Node.connect(Node.pressed(Pad.Again), Effect.fnUntraced(function*() {
+    yield* Node.connect(Seat.anyone.pressed(Pad.Again), Effect.fnUntraced(function*() {
       if ((yield* ticks.get) === null) return
       yield* ticks.set(null)
       yield* falls.spawn()
@@ -78,7 +78,7 @@ export const DropView = Browser.node(Drop, Effect.fnUntraced(function*(h, drop) 
 
 /** The browser entry. Interrupt the fiber to release the host and the solver. */
 export const play = (element: HTMLElement) =>
-  Effect.scoped(Browser.run(DropView, element, { actions: [Pad] })).pipe(Effect.provide([
+  Effect.scoped(Browser.run(DropView, element, { input: [Pad] })).pipe(Effect.provide([
     Rapier2D.layer, Canvas.layer,
     Layer.provide(Input.layerBindings({ key: "landing" }), KeyValueStore.layerMemory)
   ]))

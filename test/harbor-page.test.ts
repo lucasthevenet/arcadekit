@@ -16,7 +16,7 @@ const run = <A, E>(body: Effect.Effect<A, E, Desktop | Scope.Scope>) =>
     quit: Effect.void
   })))
 
-const open = Story.run(AppView, { seats: 2, actions: [Ui, System, Sail] })
+const open = Story.run(AppView, { seats: 2, input: [Ui, System, RaceGame] })
 type Open = Effect.Success<typeof open>
 
 const boats = (story: Open) => story.look(Race, race => race.fleet)
@@ -40,7 +40,7 @@ const sail = Effect.fnUntraced(function*(story: Open) {
 const times = <E, R>(count: number, effect: Effect.Effect<unknown, E, R>) =>
   Effect.forEach(Array.from({ length: count }), () => effect, { discard: true })
 /** The laps each HUD has heard of. */
-const heard = (story: Open) => story.look(RaceScreen, screen => Effect.forEach(screen.huds, hud => hud.laps))
+const heard = (story: Open) => story.look(RaceScreen, screen => Effect.flatMap(screen.huds, Effect.forEach(hud => hud.laps)))
 
 describe("harbor rush, the page", () => {
   it("starts a race from the title screen and shows a hud per seat", () =>
@@ -53,7 +53,7 @@ describe("harbor rush, the page", () => {
       expect(yield* phase(story)).toBe("Start")
       expect(yield* story.look(Title, () => true)).toBeUndefined()
       yield* story.tick()
-      expect(yield* story.look(RaceScreen, screen => screen.huds.map(hud => hud.player))).toEqual([one, two])
+      expect(yield* story.look(RaceScreen, screen => Effect.map(screen.huds, huds => huds.map(hud => hud.player)))).toEqual([one, two])
       expect(yield* story.look(Hud, hud => hud.sailing)).toBeNull()
     })))
 
@@ -72,11 +72,11 @@ describe("harbor rush, the page", () => {
       expect((yield* speeds(story))!.every(speed => speed > 0)).toBe(true)
 
       yield* story.press(1, System.Pause)
-      expect(yield* story.look(PauseMenu, menu => menu.player)).toBe(two)
+      expect(yield* story.look(PauseMenu, menu => menu.seat)).toBe(1)
       expect(yield* speeds(story)).toEqual([0, 0])
       // The menu belongs to the player who paused: another one's confirm does not reach it.
       yield* story.press(0, Ui.Confirm)
-      expect(yield* story.look(PauseMenu, menu => menu.player)).toBe(two)
+      expect(yield* story.look(PauseMenu, menu => menu.seat)).toBe(1)
       yield* story.press(1, Ui.Confirm)
       expect(yield* story.look(PauseMenu, () => true)).toBeUndefined()
       expect((yield* speeds(story))!.every(speed => speed > 0)).toBe(true)
@@ -111,16 +111,16 @@ describe("harbor rush, the page", () => {
       expect(second!.heading).toBeGreaterThan(0)
     })))
 
-  it("presses a button for the player a view belongs to", () =>
+  it("presses a button for the seat whose branch a view is in", () =>
     run(Effect.gen(function*() {
       const story = yield* open
       yield* story.press(0, Ui.Confirm)
       yield* story.tick(200)
-      yield* story.click(RaceScreen, screen => screen.huds[1]!.push)
+      yield* story.click(Hud, hud => hud.push)
       yield* story.tick()
       const [first, second] = (yield* boats(story))!
-      expect(first!.boost).toBe(0)
-      expect(second!.boost).toBeGreaterThan(0)
+      expect(first!.boost).toBeGreaterThan(0)
+      expect(second!.boost).toBe(0)
     })))
 
   it("hears each lap of its own player once, when the session confirms it", () =>
@@ -176,7 +176,7 @@ describe("harbor rush, the page", () => {
       yield* story.tap(0, Input.key("ArrowUp"))
       yield* story.tap(0, Input.key("Enter"))
       yield* story.tap(0, Input.key("Escape"))
-      expect(yield* story.look(PauseMenu, menu => menu.player)).toBe(one)
+      expect(yield* story.look(PauseMenu, menu => menu.seat)).toBe(0)
       yield* story.tap(1, Input.key("Escape"))
       expect(yield* story.look(PauseMenu, () => true)).toBeUndefined()
     })))

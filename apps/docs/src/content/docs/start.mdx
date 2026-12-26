@@ -98,7 +98,7 @@ class GemRunView extends Node.Service<GemRunView>()("GemRunView", {
 const app = document.querySelector("#app")!
 app.replaceChildren()
 const page = Browser.game(Game, GemRunView, { size: [320, 84] })
-const game = Effect.runFork(Browser.run(page, app, { actions: [Pad] }).pipe(Effect.provide(Canvas.layer), Effect.scoped))
+const game = Effect.runFork(Browser.run(page, app, { input: [Pad] }).pipe(Effect.provide(Canvas.layer), Effect.scoped))
 if (import.meta.hot) import.meta.hot.dispose(() => Effect.runPromise(Fiber.interrupt(game)))
 ```
 

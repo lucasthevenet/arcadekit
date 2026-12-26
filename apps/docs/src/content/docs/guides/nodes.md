@@ -293,7 +293,7 @@ class MatchView extends Node.Service<MatchView>()("MatchView", {
 }) {}
 
 export const play = (element: Element) => Effect.runFork(
-  Browser.run(Browser.game(Game, MatchView, { size: [640, 360] }), element, { actions: [Drive] }).pipe(
+  Browser.run(Browser.game(Game, MatchView, { size: [640, 360] }), element, { input: [Drive] }).pipe(
     Effect.provide([Rapier2D.layer, Canvas.layer]), Effect.scoped
   )
 )

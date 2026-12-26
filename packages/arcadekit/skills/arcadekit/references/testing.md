@@ -134,7 +134,7 @@ For a bug from live play, [record and verify a replay](./persistence.md). Read [
 
 ## Check the real screens and controls
 
-`Story.run(view, { actions })` runs the whole page headless, with its menus, bindings and services. Pass the same action groups the entry uses.
+`Story.run(view, { input })` runs the whole page headless, with its menus, bindings and services. Pass the same `input` the entry uses.
 
 | Method | What it does |
 | --- | --- |
@@ -156,7 +156,7 @@ import { Boat } from "../src/run/boat.ts"
 import { Helm, Menu } from "../src/run/controls.ts"
 import { CampaignScreen } from "../src/web/views.ts"
 
-const open = Story.run(CampaignScreen, { actions: [Helm, Menu] })
+const open = Story.run(CampaignScreen, { input: [Helm, Menu] })
 
 it.effect("the real keys depart, steer, and pause without moving the boat", () =>
   Effect.gen(function*() {

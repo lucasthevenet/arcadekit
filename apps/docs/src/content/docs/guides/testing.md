@@ -85,7 +85,7 @@ The test reads what the root returns from `make`. If a rule deep in the tree is 
 `Story.run` takes the view of a page. Menus, bindings, matches and services all run. Nothing is painted.
 
 ```ts
-import { Session } from "arcadekit"
+import { Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 
 const Keys = Input.actions("Keys", { Pause: Input.button([Input.key("KeyP")]) })
@@ -93,7 +93,7 @@ const Keys = Input.actions("Keys", { Pause: Input.button([Input.key("KeyP")]) })
 class Screen extends Node.Service<Screen>()("Screen", {
   make: Effect.gen(function*() {
     const paused = yield* Node.state(false)
-    yield* Node.connect(Node.pressed(Keys.Pause), () => paused.update(now => !now))
+    yield* Node.connect(Seat.anyone.pressed(Keys.Pause), () => paused.update(now => !now))
     const race = Session.local(RaceGame, { props: { runId: "today" } })
     return { match: yield* Session.add("Match", race, { frozen: paused.get }), paused: paused.get }
   })
@@ -101,7 +101,7 @@ class Screen extends Node.Service<Screen>()("Screen", {
 const ScreenView = Browser.node(Screen, h => h.main(h.button.on("click", Keys.Pause).children("Pause")))
 
 it.effect("stands still while it is paused", () => Effect.scoped(Effect.gen(function*() {
-  const story = yield* Story.run(ScreenView, { actions: [Pad, Keys] })
+  const story = yield* Story.run(ScreenView, { input: [Pad, Keys] })
   yield* story.tick(10)
   yield* story.tap(0, Input.key("KeyP"))
   const before = yield* story.look(Race, race => race.distance)

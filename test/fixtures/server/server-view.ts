@@ -160,7 +160,7 @@ const served = (at: string) =>
 
 const bindings = Layer.provide(Input.layerBindings({ key: "rally" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Browser.run(BayView, document.getElementById("game")!, { actions: [Pad], clock: Tick.fixed(30) }))
+  Effect.scoped(Browser.run(BayView, document.getElementById("game")!, { input: [Pad], clock: Tick.fixed(30) }))
     .pipe(Effect.provide([bindings, served(endpoint ?? ""), Canvas.layer]))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

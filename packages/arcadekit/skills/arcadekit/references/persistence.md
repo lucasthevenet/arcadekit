@@ -117,7 +117,7 @@ import { Helm, Menu } from "../src/run/controls.ts"
 import { RunGame } from "../src/run/run.ts"
 import { CampaignScreen } from "../src/web/views.ts"
 
-const open = Story.run(CampaignScreen, { actions: [Helm, Menu] })
+const open = Story.run(CampaignScreen, { input: [Helm, Menu] })
 
 it.effect("a clear is saved, shown, and replays to the same end", () =>
   Effect.gen(function*() {

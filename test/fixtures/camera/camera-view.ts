@@ -113,7 +113,7 @@ const ParkView = Browser.node(Park, Effect.fnUntraced(function*(h, page) {
 
 const bindings = Layer.provide(Input.layerBindings({ key: "camera" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Browser.run(ParkView, document.getElementById("game")!, { actions: [Pad], swallow: [] }))
+  Effect.scoped(Browser.run(ParkView, document.getElementById("game")!, { input: [Pad], swallow: [] }))
     .pipe(Effect.provide([bindings, Canvas.layer]))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

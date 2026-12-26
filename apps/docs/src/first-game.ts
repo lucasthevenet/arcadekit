@@ -19,7 +19,7 @@ export class GemRun extends Node.Service<GemRun>()("GemRun", {
     const runner = yield* Node.state(start)
     const collected = yield* Node.state<readonly number[]>([])
 
-    yield* Node.connect(Node.pressed(Pad.Jump), () =>
+    yield* Node.connect(Input.pressed(Pad.Jump), () =>
       runner.update(at => at.height === 0 ? { ...at, vy: 240 } : at))
 
     yield* Node.process(Effect.gen(function*() {
@@ -43,7 +43,7 @@ export class GemRun extends Node.Service<GemRun>()("GemRun", {
   })
 }) {}
 
-export const Game = Node.simulation(GemRun, { input: [Pad] })
+export const Game = Node.simulation(GemRun, { input: [Pad], players: 1 })
 
 const you = Player.Id.make("0")
 

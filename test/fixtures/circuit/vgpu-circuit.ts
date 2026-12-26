@@ -83,7 +83,7 @@ const RunView = Browser.node(Run, h =>
 export const screen = Browser.node(garageOf(Run), h => h.main(...h.nodes(RunView)))
 
 export const play = (element: HTMLElement) =>
-  Browser.run(screen, element, { actions: [Pad] }).pipe(Effect.provide([Asset.layer(), Coral]))
+  Browser.run(screen, element, { input: [Pad] }).pipe(Effect.provide([Asset.layer(), Coral]))
 
 export const mount = (element: HTMLElement) => {
   const fiber = Effect.runFork(Effect.scoped(play(element)))

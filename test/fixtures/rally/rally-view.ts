@@ -179,7 +179,7 @@ const demo = Effect.scoped(Effect.gen(function*() {
 
   const bindings = Layer.provide(Input.layerBindings({ key: "slipstream" }), KeyValueStore.layerMemory)
   const game = Effect.scoped(
-    Browser.run(WebRally, document.getElementById("game")!, { actions: [Pad], clock: Tick.fixed(30) }).pipe(
+    Browser.run(WebRally, document.getElementById("game")!, { input: [Pad], clock: Tick.fixed(30) }).pipe(
       Effect.provide([services, bindings, Canvas.layer])
     )
   )

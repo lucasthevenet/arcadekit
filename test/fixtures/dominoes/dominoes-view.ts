@@ -57,7 +57,7 @@ const Page = Browser.node(DominoPage, (h, { match, overhead, turn }) => Effect.m
     h.session(match, Score)
   )))
 
-const play = Effect.scoped(Browser.run(Page, panel, { actions: [Tabletop] })).pipe(Effect.provide([
+const play = Effect.scoped(Browser.run(Page, panel, { input: [Tabletop] })).pipe(Effect.provide([
   Rapier3D.layer, Pieces.layer, renderer,
   Layer.provide(Input.layerBindings({ key: "dominoes" }), KeyValueStore.layerMemory)
 ]))

@@ -186,7 +186,7 @@ const served = Layer.effect(Session.Transport)(Effect.gen(function*() {
 
 const bindings = Layer.provide(Input.layerBindings({ key: "reef" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Browser.run(DeckView, document.getElementById("reef")!, { actions: [Controls], clock: Tick.fixed(hz) }))
+  Effect.scoped(Browser.run(DeckView, document.getElementById("reef")!, { input: [Controls], clock: Tick.fixed(hz) }))
     .pipe(Effect.provide([bindings, served, Canvas.layer]))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

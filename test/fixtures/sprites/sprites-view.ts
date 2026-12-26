@@ -106,7 +106,7 @@ const ValleyView = Browser.node(Valley, Effect.fnUntraced(function*(h, cart) {
 const bindings = Layer.provide(Input.layerBindings({ key: "sprites" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
   Effect.scoped(Browser.run(ValleyView, document.getElementById("game")!, {
-    actions: [Pad], clock: Tick.fixed(100), swallow: ["ArrowUp", "ArrowDown"]
+    input: [Pad], clock: Tick.fixed(100), swallow: ["ArrowUp", "ArrowDown"]
   }))
     .pipe(Effect.provide([bindings, Canvas.layer]))
 )

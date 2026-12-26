@@ -1,6 +1,6 @@
 /** Wind Relay: a lobby, a race that can be paused and saved, and its result, as nodes of one page that draw themselves. */
 import { Effect } from "effect"
-import { Input, Node, Session } from "arcadekit"
+import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Finished, Pad, Race, RaceGame } from "../race/race.ts"
 
@@ -19,7 +19,7 @@ interface Next {
 
 export class Lobby extends Node.Service<Lobby>()("Lobby", {
   make: Effect.fnUntraced(function*({ next }: Next) {
-    yield* Node.connect(Node.pressed(Keys.Confirm), () => next)
+    yield* Node.connect(Seat.anyone.pressed(Keys.Confirm), () => next)
     yield* Draw2D.Text.add("Title", { x: 24, y: 64, font: title, fill: "#fff", value: "Wind Relay" })
     yield* Draw2D.Text.add("Start", { x: 24, y: 118, font: small, fill: "#7cedcf", value: "Enter to run" })
   })
@@ -28,8 +28,8 @@ export class Lobby extends Node.Service<Lobby>()("Lobby", {
 /** While the menu exists, nothing else hears a key. It is a layer, so it dims the race whichever comes first. */
 export class PauseMenu extends Node.Service<PauseMenu>()("PauseMenu", {
   make: Effect.fnUntraced(function*({ next }: Next) {
-    yield* Node.capture("all")
-    yield* Node.connect(Node.pressed(Keys.Confirm), () => next)
+    yield* Seat.anyone.capture("all")
+    yield* Node.connect(Seat.anyone.pressed(Keys.Confirm), () => next)
     yield* Draw2D.layer
     yield* Draw2D.Rect.add("Dim", { x: 0, y: 0, width: size[0], height: size[1], fill: "#071c2bdb" })
     yield* Draw2D.Text.add("Resume", {
@@ -40,7 +40,7 @@ export class PauseMenu extends Node.Service<PauseMenu>()("PauseMenu", {
 
 export class Results extends Node.Service<Results>()("Results", {
   make: Effect.fnUntraced(function*({ next, runId, ticks }: Next & { readonly runId: string; readonly ticks: number }) {
-    yield* Node.connect(Node.pressed(Keys.Confirm), () => next)
+    yield* Node.connect(Seat.anyone.pressed(Keys.Confirm), () => next)
     yield* Draw2D.Text.add("Time", { x: 24, y: 64, font: title, fill: "#7cedcf", value: `Finished in ${ticks} ticks` })
     yield* Draw2D.Text.add("Return", { x: 24, y: 118, font: small, fill: "#fff", value: "Enter to return" })
     return { runId, ticks }
@@ -82,7 +82,7 @@ export class Racing extends Node.Service<Racing>()("Racing", {
       { frozen: Effect.map(menus.all, open => open.length > 0) }
     )
     yield* Node.follow(Race, RaceView, { in: match })
-    yield* Node.connect(Node.pressed(Keys.Pause), () => pause)
+    yield* Node.connect(Seat.anyone.pressed(Keys.Pause), () => pause)
     yield* Node.connect(match.heard(Finished), ({ ticks }) => over(ticks))
     if (checkpoint !== undefined) yield* pause
     return { match }
@@ -112,6 +112,6 @@ export class WindRelay extends Node.Service<WindRelay>()("WindRelay", {
 export const RelayScreen = Browser.surface(WindRelay, { size })
 
 /** Run with Effect.runFork(play(element)). Interrupt the fiber to unmount. */
-export const play = (element: Element) => Browser.run(RelayScreen, element, { actions: [Keys, Pad] }).pipe(
+export const play = (element: Element) => Browser.run(RelayScreen, element, { input: [Keys, Pad] }).pipe(
   Effect.provide(Canvas.layer), Effect.scoped
 )

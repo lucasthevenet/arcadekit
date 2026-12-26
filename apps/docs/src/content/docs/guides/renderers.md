@@ -38,9 +38,9 @@ class Front extends Node.Service<Front>()("Front", {
   })
 }) {}
 
-export const side = Browser.run(Browser.game(RinkGame, Side, { size: [320, 180] }), document.body, { actions: [Pad] })
+export const side = Browser.run(Browser.game(RinkGame, Side, { size: [320, 180] }), document.body, { input: [Pad] })
   .pipe(Effect.provide(Pixi.layer), Effect.scoped)
-export const front = Browser.run(Browser.game(RinkGame, Front, { size: [320, 180] }), document.body, { actions: [Pad] })
+export const front = Browser.run(Browser.game(RinkGame, Front, { size: [320, 180] }), document.body, { input: [Pad] })
   .pipe(Effect.provide(Three.layer), Effect.scoped)
 ```
 
@@ -195,7 +195,7 @@ class Cockpit extends Node.Service<Cockpit>()("Cockpit", {
   })
 }) {}
 
-export const cockpit = Browser.run(Browser.game(RinkGame, Cockpit, { size: [320, 180] }), document.body, { actions: [Pad] })
+export const cockpit = Browser.run(Browser.game(RinkGame, Cockpit, { size: [320, 180] }), document.body, { input: [Pad] })
   .pipe(Effect.provide([Three.layer, Canvas.layer]), Effect.scoped)
 ```
 

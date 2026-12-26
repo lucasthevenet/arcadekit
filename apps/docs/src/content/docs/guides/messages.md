@@ -126,7 +126,7 @@ const race = Effect.gen(function*() {
 console.log(Effect.runSync(race)) // { banner: "ada finished lap 1", said: ["LapCompleted"] }
 ```
 
-A page cannot call a method of a node in the game. What a machine may do to a match is what its player may do, so a page presses one of the player's controls with [`Node.press`](/guides/page/#press-a-control-from-the-page).
+A page cannot call a method of a node in the game. What a machine may do to a match is what its player may do, so a page presses one of the player's controls with [`Input.press`](/guides/page/#press-a-control-from-the-page).
 
 ## Ask a service
 

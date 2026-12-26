@@ -34,7 +34,7 @@ For more specific requirements, see the following references.
 
 - [Worlds and physics](./references/worlds.md) covers bodies, areas, joints, crowds in an ECS world, maps, pathfinding and Rapier.
 - [Saves and replay](./references/persistence.md) covers checkpoints, profile migrations, recording, verification and durable results.
-- [Multiplayer](./references/multiplayer.md) covers local seats, prediction, rollback, server and client hosts, and per-player views.
+- [Multiplayer](./references/multiplayer.md) covers local players, prediction, rollback, server and client hosts, and per-player views.
 
 ## Choose a building block
 
@@ -50,7 +50,7 @@ For more specific requirements, see the following references.
 | One node that wants something of another | Call what the other one offers. A child asks for a node above with `yield* Match`. |
 | Something others may want to know | A `Node.signal`. The node that emits it does not know who listens. |
 | An outcome the page or a policy needs | `Node.announce(message)`, with the message in `emits`. The page hears `match.heard(Message)`. |
-| A menu that takes over the controls | A node of the page with `Node.capture("all")`. Everything outside it reads neutral input while it exists. |
+| A menu that takes over the controls | A node of the page with `Seat.anyone.capture("all")`. Everything outside it reads neutral input while it exists. |
 | A pause | `frozen` on `Session.add`. The clock of that session stops. For `Session.online` it asks the host, which allows a pause with `pause: { seconds }`. |
 | A save, a request or a sound | `Node.fork(effect)` in a node of the page, from the handler of what the game announced. |
 | Hundreds of equal things | An ECS world inside a node, with `World.add`. A game does not need one otherwise. |

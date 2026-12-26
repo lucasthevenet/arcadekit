@@ -160,7 +160,7 @@ export class RunStatus extends Node.Service<RunStatus>()("RunStatus", {
 | A text field | `const field = yield* UI.TextField.add("Name", { label, value: state })`, where `value` is a `Node.state("")`. `Node.connect(field.submitted, ...)` hears Enter. |
 | HTML on the canvas | `UI.Html.add("Article", { grow: 1 }, h => h.p("..."))`. Give it a size. Only for links, long text and pickers: controls work with screen readers without it. |
 | A list | `UI.Scroll.add("List", { label }, UI.Column.add("Rows", {}, Node.each("Row", Row, items, item => item.id)))`. `Row` gets a `Node.Reading` of its item as props. For some hundreds of rows. |
-| Gamepad and keys in a menu | `actions: [UI.Keys]` on the page, and `Node.capture("all")` in the menu. The focus stays in it. |
+| Gamepad and keys in a menu | `input: [UI.Keys]` on the page, and `Seat.anyone.capture("all")` in the menu. The focus stays in it. |
 | A control of your own | `const { size } = yield* UI.control({ role, label, size })`, then draw from 0, 0 to `size` |
 | Another look for a part of the page | `Effect.provideServiceEffect(UI.Theme, Effect.map(UI.Theme, theme => ({ ...theme, gap: 4 })))` around `add` |
 | Test it | `story.ui(view, { size }).find("progressbar", "Beacons lit")` gives its `rect` and `value`, and its `tap` presses it |
@@ -183,7 +183,7 @@ A wheel says how far it turned, and every other axis source says where it is. Ad
 
 When the camera turns, turn the stick before the session gets it. `Input.map(group, change)` returns new values for the axes of a group, and `Session.add` takes an Effect of it as `input`. Rotate with `Vec2.rotate` from `arcadekit/math`. If the rules need to know where the player looks, map the angle onto an axis without sources, `Look: Input.axis([])`, and rotate in the node. Keep `Math.sin` and `Math.cos` of such input out of an online game, because browsers round them differently. Read [Turn a stick by the camera](https://arcadekit.dev/guides/input/#turn-a-stick-by-the-camera).
 
-Pass every group to `Browser.run(view, element, { actions })`. Draw controls that show where to touch. Focus the game for keyboard input. Losing focus releases every control. `yield* Input.Bindings` in a node of the page lets players rebind actions, and `Input.layerBindings` keeps their choices.
+Pass every group and every game to `Browser.run(view, element, { input })`. What the page listens to and `input` lacks does not compile. Draw controls that show where to touch. Focus the game for keyboard input. Losing focus releases every control. `yield* Input.bindings` in the [branch of a seat](./page.md) lets a player rebind actions, and `Input.layerBindings` keeps their choices.
 
 Read [Input and local players](https://arcadekit.dev/guides/input/).
 

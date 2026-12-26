@@ -359,7 +359,7 @@ const served = Layer.effect(Session.Transport)(Effect.map(Pier, ({ berths }) => 
 
 if (endpoint && invitation) history.replaceState(null, "", location.pathname)
 const app = Effect.runFork(Effect.scoped(
-  Browser.run(HarborView, document.getElementById("game")!, { actions: [Pad], clock: Tick.fixed(30) }).pipe(
+  Browser.run(HarborView, document.getElementById("game")!, { input: [Pad], clock: Tick.fixed(30) }).pipe(
     Effect.provide(Layer.mergeAll(
       Layer.provideMerge(served, pier),
       Layer.provide(Input.layerBindings({ key: "windward" }), KeyValueStore.layerMemory),

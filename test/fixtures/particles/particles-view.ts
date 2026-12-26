@@ -1,6 +1,6 @@
 import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Node } from "arcadekit"
+import { Input, Node, Seat } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
 import type { Particles } from "arcadekit/particles"
@@ -42,18 +42,18 @@ class NightBloom extends Node.Service<NightBloom>()("NightBloom", {
       edit()
       return counts.set({ count: sparks.count, dropped: sparks.dropped })
     })
-    yield* Node.connect(Node.pressed(Pad.Touch), Effect.fnUntraced(function*({ player }) {
-      const at = pointed(yield* Node.input(Pad, player))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Touch), Effect.fnUntraced(function*({ by }) {
+      const at = pointed(yield* Seat.of(by).read(Pad))
       yield* change(() => {
         trail.reset()
         sparks.burst(at, 250)
       })
     }))
-    yield* Node.connect(Node.pressed(Pad.Burst), () => change(() => {
+    yield* Node.connect(Seat.anyone.pressed(Pad.Burst), () => change(() => {
       sparks.burst(Vec2.make(width / 2, height / 2), 500)
     }))
-    yield* Node.connect(Node.pressed(Pad.Pause), () => paused.update(was => !was))
-    yield* Node.connect(Node.pressed(Pad.Clear), () => Effect.andThen(tick.set(1), change(() => {
+    yield* Node.connect(Seat.anyone.pressed(Pad.Pause), () => paused.update(was => !was))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Clear), () => Effect.andThen(tick.set(1), change(() => {
       sparks.reset()
       trail.reset()
     })))
@@ -61,8 +61,8 @@ class NightBloom extends Node.Service<NightBloom>()("NightBloom", {
       if (yield* paused.get) return
       const now = yield* tick.get
       let held: Vec2.Vec2 | undefined
-      for (const player of yield* Node.players) {
-        const pad = yield* Node.input(Pad, player)
+      for (const player of yield* Seat.all) {
+        const pad = yield* Seat.of(player).read(Pad)
         if (pad.Touch) held = pointed(pad)
       }
       yield* change(() => advance(now, held))
@@ -130,7 +130,7 @@ const NightBloomView = Browser.node(NightBloom, Effect.fnUntraced(function*(h, b
 
 const bindings = Layer.provide(Input.layerBindings({ key: "particles" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Browser.run(NightBloomView, document.getElementById("ui")!, { actions: [Pad], swallow: [] }))
+  Effect.scoped(Browser.run(NightBloomView, document.getElementById("ui")!, { input: [Pad], swallow: [] }))
     .pipe(Effect.provide([bindings, Canvas.layer]))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

@@ -44,7 +44,7 @@ export const screen = Browser.node(Garage, Effect.fnUntraced(function*(h, { read
 
 /** Mount on localhost or HTTPS so Web Crypto can verify the course. */
 export const play = (element: HTMLElement) =>
-  Browser.run(screen, element, { actions: [Pad] }).pipe(Effect.provide([Asset.layer(), Canvas.layer]))
+  Browser.run(screen, element, { input: [Pad] }).pipe(Effect.provide([Asset.layer(), Canvas.layer]))
 
 /** Interrupting the host on `pagehide` ends every node, which gives every lease back. */
 export const mount = (element: HTMLElement) => {

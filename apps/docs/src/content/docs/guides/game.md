@@ -16,7 +16,7 @@ import { Browser, Canvas } from "arcadekit/browser"
 const element = document.getElementById("game")!
 const page = Browser.game(RinkGame, RinkView, { size: [320, 180], seed: 7, label: "The rink" })
 const running = Effect.runFork(
-  Browser.run(page, element, { actions: [Pad] }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
+  Browser.run(page, element, { input: [Pad] }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
 )
 ```
 
@@ -24,13 +24,15 @@ const running = Effect.runFork(
 
 | Option | What it does |
 | --- | --- |
-| `actions` | The controls that the devices drive |
+| `input` | What the devices drive: groups of actions, and games, which stand for all the actions they list |
 | `props` | The props of the root node, when it has any |
 | `clock` | Ticks per second. `Tick.fixed(60)` when you leave it out |
-| `seats` | Players at this machine. One when you leave it out |
+| `seats` | How many people can play at this machine, each with [a seat](/guides/page/#give-each-person-a-part-of-the-page). One when you leave it out |
 | `pads` | Which gamepad each seat reads, such as `{ 0: 1 }`. Every seat reads all of them when you leave it out |
 | `policies` | [Effects for what a game announces](/guides/messages/#ask-a-service) |
 | `record` | Keep a [recording](/guides/replay/) of every match |
+
+A page that listens to an action which is not in `input` does not compile.
 
 A rule or a view that throws ends the run and empties the element. `Browser.run` logs the cause first, so the console names the node it happened in.
 
@@ -42,7 +44,7 @@ A page can hold two matches of the same game. This lobby starts a practice match
 
 ```ts
 import { Context, Effect, Schema } from "effect"
-import { Input, Node, Session } from "arcadekit"
+import { Input, Node, Seat, Session } from "arcadekit"
 
 const Course = Schema.Literals(["training", "circuit"])
 class Arena extends Node.Service<Arena>()("Arena", {
@@ -83,8 +85,8 @@ class Lobby extends Node.Service<Lobby>()("Lobby", {
     const practice = yield* Session.add("Practice", Session.local(ArenaGame, { props: { map: "training" } }), {
       frozen: Effect.map(races.all, races => races.length > 0)
     })
-    yield* Node.connect(Node.pressed(Desk.Play), () => searches.spawn())
-    yield* Node.connect(Node.pressed(Desk.Leave), () =>
+    yield* Node.connect(Seat.anyone.pressed(Desk.Play), () => searches.spawn())
+    yield* Node.connect(Seat.anyone.pressed(Desk.Leave), () =>
       Effect.andThen(searches.free(), races.free()))
     return {
       practice,

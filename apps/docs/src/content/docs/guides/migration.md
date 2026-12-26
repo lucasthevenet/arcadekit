@@ -56,7 +56,7 @@ After, with nodes:
 
 ```ts title="after.ts"
 import { Effect } from "effect"
-import { Input, Node, Session } from "arcadekit"
+import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 
 const Pad = Input.actions("Court", { Turn: Input.button([Input.key("Space"), Input.press()]) })
@@ -83,7 +83,7 @@ class CourtView extends Node.Service<CourtView>()("CourtView", {
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.gen(function*() {
     const paused = yield* Node.state(false)
-    yield* Node.connect(Node.pressed(Keys.Pause), () => paused.update(paused => !paused))
+    yield* Node.connect(Seat.anyone.pressed(Keys.Pause), () => paused.update(paused => !paused))
     const match = yield* Session.add("Court", Session.local(CourtGame), { frozen: paused.get })
     yield* Node.follow(Court, CourtView, { in: match })
     return { paused: paused.get }
@@ -98,7 +98,7 @@ const PageView = Browser.node(Page, Effect.fn(function*(h, page) {
 }))
 
 export const play = (element: Element) =>
-  Browser.run(PageView, element, { actions: [Pad, Keys] }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
+  Browser.run(PageView, element, { input: [Pad, Keys] }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
 ```
 
 ### Move one game
@@ -134,7 +134,7 @@ export const play = (element: Element) =>
 | `$.emit(new Finished())` to a scene around it | A `Node.signal()` in the node, and `Node.connect(child.finished, …)` in the node above |
 | `$.emit(new Finished())` to the page or a policy, `emits`, `events` | `Node.announce(new Finished())`, listed in `emits` of `Node.simulation` |
 | `accepts` for a `Message.authority` | `Node.connect(Node.told(Answer), …)`, listed in `accepts` of `Node.simulation` |
-| `captures` | `yield* Input.capture([Pad.Boost])` in the branch of a player, `Player.anyone.capture("all")` for all of them, and `Node.capture` on a page |
+| `captures` | `yield* Input.capture([Pad.Boost])` in the branch of a player, `Player.anyone.capture("all")` for all of them, and `Seat.anyone.capture("all")` on a page |
 | `world: World.define(…)` | `yield* World.add("Name", Plan, setup)`. A few things with names are better off as nodes |
 
 ### The page
@@ -150,7 +150,7 @@ export const play = (element: Element) =>
 | `on: { Race: { Finished: … } }` | `Node.connect(match.heard(Finished), …)` |
 | `$.checkpoint("race")` | `match.checkpoint` |
 | `h.links.race` | `match.link` |
-| `$.press(Pad.Boost)`, or `$.send(Race, new Boost())` to a match | `Node.press(Pad.Boost, player)` |
+| `$.press(Pad.Boost)`, or `$.send(Race, new Boost())` to a match | `Input.press(Pad.Boost)` in [the branch of a seat](/guides/page/#give-each-person-a-part-of-the-page), or `Seat.of(seat).press(Pad.Boost)` |
 | `$.run(effect)` | `Node.fork(effect)`. It is interrupted when its node ends |
 | `$.watch(key, stream)`, `$.unwatch(key)`, `subscriptions` | `Node.fork(Stream.runForEach(stream, …))` in a node that lives as long as the stream should |
 | `$.run(Command.latest(…)(request))` | [One node for each request](/guides/page/#decide-what-overlapping-requests-do) |
@@ -178,14 +178,14 @@ export const play = (element: Element) =>
 | `Input.layout({ turn: Input.button() })` with `profiles` | `Input.actions("Court", { Turn: Input.button([Input.key("Space")]) })` |
 | `Action.make`, `Message.player("Play", { input: { card } })`, or `Message.make` for what a player asked | `Play: Input.choice({ card })` in `Input.actions` |
 | `Input.vector()` | Two axes. Clamp the pair in the node when diagonals must not be faster. |
-| `onPress`, `triggers` on a view | `Node.connect(Node.pressed(Pad.Turn), …)` |
+| `onPress`, `triggers` on a view | `Node.connect(Input.pressed(Pad.Turn), …)` in a game, `Seat.anyone.pressed` on a page |
 | `Input.mouse()`, `Input.touch()` | `Input.press({ device: "mouse" })`, `Input.press({ device: "touch" })` |
 | `Input.touchAxis(axis, zone)` for a stick on the screen | `Input.pointer(axis, { zone, hover: false })`, which a resting mouse does not move |
 | `Input.any(a, b)`, `Input.strongest(a, b)` | List both sources |
 | `Input.analog(source, options)` | `deadZone` and `curve` on `Input.padAxis` |
 | `Input.touch(zone)`, `Input.touchAxis(axis, zone)` | `zone` on `Input.press` and `Input.pointer`, in fractions of the mounted element |
 | `$.inputOf(id)`, `$.player.input` | `yield* Input.read(Pad)`, or `Player.of(id).read(Pad)`. A system lists its controls in `actions` and reads each player's from `seats`. |
-| Profile selection and patches, `Input.Rebind` | `Input.Bindings`, a node above every page. See [rebinding](/guides/input/#rebind-controls). |
+| Profile selection and patches, `Input.Rebind` | `Input.bindings` in the branch of a seat. See [rebinding](/guides/input/#rebind-controls). |
 
 Names of controls and their groups are written in PascalCase. Nothing enforces it. Stored bindings and recordings hold the old names, so they are lost when you rename a control.
 
@@ -193,7 +193,7 @@ Names of controls and their groups are written in PascalCase. Nothing enforces i
 
 | Before | Now |
 | --- | --- |
-| `BrowserHost.run(view, props, element)` | `Browser.run(view, element, { props, actions, seats })` |
+| `BrowserHost.run(view, props, element)` | `Browser.run(view, element, { props, input, seats })` |
 | `BrowserHost.attach` | `Browser.attach`, whose handle also pauses and steps the clock |
 | `Browser.scene(Logic).make({ view: (h, model) => … })` | `Browser.node(Car, (h, car) => …)`. A view that reads something is an Effect |
 | `Canvas.scene(Logic).make({ size, view })`, and the same for Pixi, Three and Vgpu | A node that draws and follows the game, shown by a `Browser.surface` with the `size` |
@@ -331,6 +331,12 @@ The same steps apply to 3D. These names changed as well.
 | A `player` prop that goes from node to node | `yield* Player.Me` |
 | `Node.input(Pad, player)`, `Node.pressed(Pad.Fire, player)` and `Node.capture([Pad], player)` in a game | `Input.read(Pad)`, `Input.pressed(Pad.Fire)` and `Input.capture([Pad])` in the branch of the player |
 | `Node.pressed(Pad.Fire)` in a game, with `{ player, data }` | `Player.anyone.pressed(Pad.Fire)`, with `{ by, data }`, or `Input.pressed` in a game with `players: 1` |
+| `Node.joined` or `Node.players` on a page, to add a HUD for each player | `Seat.each("Huds", Hud, { in: match })`, or [`Seat.follow`](/guides/page/#give-each-person-a-part-of-the-page) |
+| `Node.input(Pad, player)`, `Node.pressed(Pad.Menu, player)` and `Node.press(Pad.Boost, player)` on a page | `Input.read(Pad)`, `Input.pressed(Pad.Menu)` and `Input.press(Pad.Boost)` in the branch of a seat, or `Seat.of(seat)` |
+| `Node.pressed(Pad.Menu)` on a page, with `{ player, data }` | `Seat.anyone.pressed(Pad.Menu)`, with `{ by, data }` |
+| `Node.capture("all")` on a page | `Seat.anyone.capture("all")` |
+| `Input.Bindings`, with a seat in every call | `Input.bindings` in the branch of a seat, or `Seat.of(seat).bindings` |
+| `actions` of `Browser.run`, `Browser.attach` and `Story.run` | `input`, which also takes games. What the page listens to and `input` lacks does not compile |
 | `authority` on a host, a client or a session | Removed. What the authority says belongs to no player |
 | `messages` in a frame | Removed. `session.submit(message)` on the authority, or `line.tell(tick, notes)` on a timeline |
 | `roster` and `authority` of a recording | `players`, a list of `{ at, players: [{ id, here }] }`, and `told` of a tick |

@@ -7,7 +7,7 @@
  */
 import { Effect, Layer, Semaphore } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Node, Session, Tick } from "arcadekit"
+import { Input, Node, Seat, Session, Tick } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
@@ -116,10 +116,10 @@ class Lab extends Node.Service<Lab>()("Lab", {
 
     yield* Canvas.paint(h => Effect.map(reading.get, ({ ahead, settled }) =>
       h.paint("track", ctx => draw(ctx, ahead, settled))))
-    yield* Node.connect(Node.pressed(Keys.Dash), () => dash.set(true))
+    yield* Node.connect(Seat.anyone.pressed(Keys.Dash), () => dash.set(true))
     yield* Node.process(Effect.gen(function*() {
-      const [player] = yield* Node.players, finger = yield* held.get
-      const keys = player === undefined ? undefined : yield* Node.input(Keys, player)
+      const [player] = yield* Seat.all, finger = yield* held.get
+      const keys = player === undefined ? undefined : yield* Seat.of(player).read(Keys)
       const down = keys?.Brake ? "brake" : keys?.Accelerate ? "accelerate" : finger
       yield* pedal.set(down)
       if ((yield* paused.get) && !(yield* stepping.get)) return
@@ -188,7 +188,7 @@ const LabView = Browser.node(Lab, Effect.fnUntraced(function*(h, lab) {
 
 export const play = Effect.scoped(Effect.gen(function*() {
   return yield* Browser.run(LabView, document.getElementById("game")!, {
-    props: yield* bench, actions: [Keys], clock: Tick.fixed(hz)
+    props: yield* bench, input: [Keys], clock: Tick.fixed(hz)
   })
 })).pipe(Effect.provide([
   Layer.provide(Input.layerBindings({ key: "rollback" }), KeyValueStore.layerMemory), Canvas.layer

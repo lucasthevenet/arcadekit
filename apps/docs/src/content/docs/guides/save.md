@@ -49,7 +49,7 @@ const GameView = Browser.node(Game, (h, { match }) => h.main(h.session(match, Sc
 
 export const start = (element: Element) => Effect.gen(function*() {
   const saved = Option.getOrUndefined(yield* Run.read("one"))
-  return yield* Browser.run(GameView, element, { actions: [Pad], props: { saved } })
+  return yield* Browser.run(GameView, element, { input: [Pad], props: { saved } })
 }).pipe(Effect.scoped, Effect.provide(IndexedDB.layer("race-run")))
 ```
 

@@ -148,7 +148,7 @@ const CabinetView = Browser.node(Cabinet, Effect.fnUntraced(function*(h, { match
 }))
 
 export const play = (element: HTMLElement) =>
-  Browser.run(CabinetView, element, { seats: 2, actions: [Pilot], pads: { 0: 0, 1: 1 } }).pipe(
+  Browser.run(CabinetView, element, { seats: 2, input: [Pilot], pads: { 0: 0, 1: 1 } }).pipe(
     Effect.scoped,
     Effect.provide([
       Canvas.layer, Layer.provide(Input.layerBindings({ key: "gate-rush" }), KeyValueStore.layerMemory)

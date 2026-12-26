@@ -1,5 +1,5 @@
 import { Effect, Option } from "effect"
-import { Input, Message, Node, Session, Tick } from "arcadekit"
+import { Input, Message, Node, Seat, Session, Tick } from "arcadekit"
 import { Animation } from "arcadekit/animation"
 
 export const sheet = Animation.sheet({ width: 160, height: 240, columns: 4, rows: 2 })
@@ -83,7 +83,7 @@ export class Ledge extends Node.Service<Ledge>()("Ledge", {
     const open = Effect.andThen(runs.free(), runs.spawn({ flying: flying.get }))
     yield* open
     // During a run the post hears the flap itself. Between runs its session is frozen, and a flap starts the next one.
-    yield* Node.connect(Node.pressed(Wings.Flap), Effect.fnUntraced(function*() {
+    yield* Node.connect(Seat.anyone.pressed(Wings.Flap), Effect.fnUntraced(function*() {
       if (yield* flying.get) return
       yield* open
       yield* flying.set(true)

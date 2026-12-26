@@ -59,7 +59,7 @@ export const play = (element: HTMLElement) =>
     yield* WebAudio.unlockOn(element.ownerDocument)
     yield* WebAudio.pauseWhileHidden(element.ownerDocument)
     yield* Audio.prepare(finish)
-    return yield* Browser.run(PracticeView, element, { actions: [Pad] })
+    return yield* Browser.run(PracticeView, element, { input: [Pad] })
   })).pipe(Effect.provide(Layer.merge(Asset.layer(), WebAudio.layer({ maxVoices: 32 }))))
 ```
 

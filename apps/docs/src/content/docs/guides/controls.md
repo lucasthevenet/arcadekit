@@ -7,7 +7,7 @@ Controls are nodes of a page that have a size. `arcadekit/ui` has labels, bars, 
 
 ```ts
 import { Effect } from "effect"
-import { Node, Session } from "arcadekit"
+import { Node, Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { UI } from "arcadekit/ui"
 
@@ -153,7 +153,7 @@ A button is a part of its node, which hears that it was `pressed`. A slider show
 class PauseMenu extends Node.Service<PauseMenu>()("PauseMenu", {
   make: Effect.gen(function*() {
     const volume = yield* Node.state(0.8)
-    yield* Node.capture("all")
+    yield* Seat.anyone.capture("all")
     yield* Draw2D.layer
     yield* UI.column({ align: { x: "center", y: "center" }, skin: "panel", minWidth: 240, label: "Paused" })
     yield* UI.Label.add("Title", { text: "Paused", heading: 1 })
@@ -164,7 +164,7 @@ class PauseMenu extends Node.Service<PauseMenu>()("PauseMenu", {
 }) {}
 
 const playWithKeys = (element: Element) =>
-  Effect.runFork(Browser.run(PageView, element, { actions: [UI.Keys] }).pipe(Effect.provide(Canvas.layer), Effect.scoped))
+  Effect.runFork(Browser.run(PageView, element, { input: [UI.Keys] }).pipe(Effect.provide(Canvas.layer), Effect.scoped))
 ```
 
 | A player has | What it does |
@@ -173,14 +173,14 @@ const playWithKeys = (element: Element) =>
 | A gamepad, or arrows and Enter | Moves the focus to the next control that way and uses it, with the actions of `UI.Keys` |
 | Tab, or a screen reader | Goes through elements that lie where the controls are drawn, which nobody sees |
 
-List `UI.Keys` in the `actions` of the page. Its actions can be [rebound](/guides/input/#rebind-controls) like all others.
+List `UI.Keys` in the `input` of the page. Its actions can be [rebound](/guides/input/#rebind-controls) like all others.
 
-- **A menu holds the focus while it holds back the keys.** Use `Node.capture("all")`, which also stops every press outside of it, or `Node.capture([UI.Keys])`. The first control gets the focus, or the one whose `focus` you yield in `make`. It is where it was before when the menu is gone.
+- **A menu holds the focus while it holds back the keys.** Use `Seat.anyone.capture("all")`, which also stops every press outside of it, or `Seat.anyone.capture([UI.Keys])`. The first control gets the focus, or the one whose `focus` you yield in `make`. It is where it was before when the menu is gone.
 - **Without such a node, arrows belong to the game.** Only Tab, a screen reader or `focus` gives a control of a HUD the focus, and then `Enter` and `Space` use it and do not fire.
 - **What has a skin is not pressed through.** A container without one lets a press go on to what is behind it.
 - **`disabled`** takes a control out of all this, and dims it.
 - **`live: true`** on a label lets a screen reader say it each time it changes.
-- **Cancel is yours.** Connect `Node.pressed(UI.Keys.Cancel)` in the menu to close it.
+- **Cancel is yours.** Connect `Seat.anyone.pressed(UI.Keys.Cancel)` in the menu to close it.
 
 For a control of your own, `UI.control({ role: "button", label })` gives `pressed`, `focus` and `now`, which says whether it is `hovered`, `held`, `focused` or `disabled`. Without `now` it still gets the line around it when it has the focus.
 

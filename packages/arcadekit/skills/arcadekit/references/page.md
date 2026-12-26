@@ -7,7 +7,8 @@ The page is a tree of nodes too. It runs on one machine, so its nodes may wait, 
 | `Session.add(name, session, { frozen, seats, input })` | Hold a game for as long as this node lives |
 | `Node.follow(Run, RunView, { in: match })` | [Draw that game](./browser.md) |
 | `Node.fork(effect)` | Run something that waits, beside the page. It ends with the node. |
-| `Node.press(input, player)` | Do what the player could do themselves |
+| `Input.press(input)` in the branch of a seat, `Seat.of(Seat.first).press(input)` | Do what the player could do themselves |
+| `Seat.each`, `Seat.follow`, `Seat.group` | [A part of the page for each person](#give-each-person-a-part) at this machine |
 
 ## Choose how a game runs
 
@@ -80,7 +81,7 @@ The harbor holds a session of its own, only to look at.
 ```ts
 // src/harbor/harbor.ts
 import { Effect } from "effect"
-import { Node, Session } from "arcadekit"
+import { Node, Seat, Session } from "arcadekit"
 import { Campaign } from "../game/campaign.ts"
 import { Menu } from "../run/controls.ts"
 import type { CourseId } from "../run/course.ts"
@@ -92,8 +93,8 @@ export class Harbor extends Node.Service<Harbor>()("Harbor", {
     const course = yield* Node.state<CourseId>("cove")
     const traffic = yield* Session.add("Traffic", Session.local(TrafficGame))
     yield* Node.follow(Traffic, TrafficView, { in: traffic })
-    yield* Node.connect(Node.pressed(Menu.Switch), () => course.update(now => now === "cove" ? "strait" : "cove"))
-    yield* Node.connect(Node.pressed(Menu.Confirm), Effect.fn(function*() {
+    yield* Node.connect(Seat.anyone.pressed(Menu.Switch), () => course.update(now => now === "cove" ? "strait" : "cove"))
+    yield* Node.connect(Seat.anyone.pressed(Menu.Confirm), Effect.fn(function*() {
       yield* (yield* Campaign).sail(yield* course.get)
     }))
     return { course: course.get }
@@ -108,7 +109,7 @@ A voyage is one attempt at a course. The session stands still while there is a p
 ```ts
 // src/game/voyage.ts
 import { Effect } from "effect"
-import { Node, Session } from "arcadekit"
+import { Node, Seat, Session } from "arcadekit"
 import { Menu } from "../run/controls.ts"
 import type { CourseId } from "../run/course.ts"
 import { Run, RunEnded, RunGame } from "../run/run.ts"
@@ -123,7 +124,7 @@ export class Voyage extends Node.Service<Voyage>()("Voyage", {
       frozen: Effect.map(pause.all, menus => menus.length > 0)
     })
     yield* Node.follow(Run, RunView, { in: run })
-    yield* Node.connect(Node.pressed(Menu.Pause), () => pause.spawn())
+    yield* Node.connect(Seat.anyone.pressed(Menu.Pause), () => pause.spawn())
     yield* Node.connect(run.heard(RunEnded), Effect.fn(function*(outcome) {
       const campaign = yield* Campaign
       yield* campaign.toResults(outcome)
@@ -142,31 +143,46 @@ export class Voyage extends Node.Service<Voyage>()("Voyage", {
 | `match.players`, `match.link` | Who plays, and how the connection is |
 | `match.checkpoint`, `match.recording` | For a [save or a replay](./persistence.md) |
 
-The page cannot change a game. It does what a player could do. A view raises input with `.on("click", Helm.Lamp)` and a node with `Node.press(Helm.Lamp)`, and the game hears it as that player's. A game cannot ask for a node of the page, so a menu never affects a replay.
+The page cannot change a game. It does what a player could do. A view raises input with `.on("click", Helm.Lamp)` and a node with `Input.press(Helm.Lamp)`, and the game hears it as that player's. A game cannot ask for a node of the page, so a menu never affects a replay.
 
 To hand a match to a HUD, pass it as a prop of type `Session.MatchOf<typeof RunGame>`.
 
 ## Open a modal
 
-A node with `Node.capture` takes those actions away from every node that is neither itself nor below it, for as long as it exists. `"all"` takes everything. The nodes behind it keep running and read neutral input. Nobody asks whether a menu is open.
+A node with `Seat.anyone.capture` takes those actions away from every node that is neither itself nor below it, for as long as it exists. `"all"` takes everything. The nodes behind it keep running and read neutral input. Nobody asks whether a menu is open.
 
 ```ts
 // src/game/pause-menu.ts
 import { Effect } from "effect"
-import { Node } from "arcadekit"
+import { Node, Seat } from "arcadekit"
 import { Menu } from "../run/controls.ts"
 
 export class PauseMenu extends Node.Service<PauseMenu>()("PauseMenu", {
   make: Effect.gen(function*() {
-    yield* Node.capture("all")
-    yield* Node.connect(Node.pressed(Menu.Confirm), () => Node.free)
-    yield* Node.connect(Node.pressed(Menu.Pause), () => Node.free)
+    yield* Seat.anyone.capture("all")
+    yield* Node.connect(Seat.anyone.pressed(Menu.Confirm), () => Node.free)
+    yield* Node.connect(Seat.anyone.pressed(Menu.Pause), () => Node.free)
     return {}
   })
 }) {}
 ```
 
 The capture is one rule and `frozen` is another. A chat box captures and lets the race go on. In an online match `frozen` [asks the room for a pause](./multiplayer.md). Without one the pause menu only captures. A key that was down when a capture began has to be released before it counts again.
+
+## Give each person a part
+
+A seat is a place at this machine, with devices and bindings of its own. Every node in the branch of a seat has its controls: `Input.read`, `Input.pressed`, `Input.press`, `Input.capture` and `Input.bindings` name nobody.
+
+| Need | Use |
+| --- | --- |
+| A HUD for each person who plays | `yield* Seat.each("Huds", Hud, { in: match, props: seat => ({ ... }) })`. `Player.Me` is whom they play. |
+| A HUD that follows a node of the game | `yield* Seat.follow(Boat, BoatHud, { in: match })`. It follows the boats of the people here only. |
+| Something for each seat without a match | `Seat.each("Places", Place)`. `Seat.Me` has the `id`. |
+| The menu of whoever opened it | `const menus = yield* Seat.group("Menus", Menu)`, then `menus.spawn(by)` |
+| Hear or read everybody | `Seat.anyone.pressed(Menu.Pause)`, which brings `{ by, data }`, and `Seat.anyone.read(Group)` |
+| A seat you name | `Seat.of(seat)`, with `read`, `pressed`, `press`, `capture` and `bindings` |
+
+`in` takes a match whose game runs here, local or online. A match of a replicated view does not compile there. In the view of a branch a click counts for its seat.
 
 ## Call services
 

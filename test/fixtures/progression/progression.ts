@@ -5,7 +5,7 @@
  * thing the reef said.
  */
 import { Effect, Option, Result, Schema } from "effect"
-import { Input, Message, Node, Player, Session } from "arcadekit"
+import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Progression } from "arcadekit/progression"
 
 export const Diver = Progression.define({
@@ -179,13 +179,13 @@ export class Dive extends Node.Service<Dive>()("Dive", {
       [Keys.Northwest, -1, -1], [Keys.Northeast, 1, -1], [Keys.Southwest, -1, 1], [Keys.Southeast, 1, 1]
     ] as const) {
       // A step off the reef is no move at all.
-      yield* Node.connect(Node.pressed(key), Effect.fnUntraced(function*() {
+      yield* Node.connect(Seat.anyone.pressed(key), Effect.fnUntraced(function*() {
         const to = Option.map(yield* match.read(reef => reef.dive), ({ position }) => ahead(position, right, down))
-        if (Option.isSome(to) && to.value !== null) yield* Node.press(Sub.Move({ to: to.value }))
+        if (Option.isSome(to) && to.value !== null) yield* Seat.of(Seat.first).press(Sub.Move({ to: to.value }))
       }))
     }
     for (const skill of Diver.skills) {
-      yield* Node.connect(Node.pressed(Keys[skill]), () => Node.press(Sub.Train({ skill })))
+      yield* Node.connect(Seat.anyone.pressed(Keys[skill]), () => Seat.of(Seat.first).press(Sub.Train({ skill })))
     }
 
     yield* Node.connect(match.heard(NeedFins), () => note.set("Upgrade Fins to swim diagonally."))
@@ -207,6 +207,6 @@ export class Expedition extends Node.Service<Expedition>()("Expedition", {
   make: Effect.fnUntraced(function*() {
     const dives = yield* Node.group("Dives", Dive)
     yield* dives.spawn()
-    yield* Node.connect(Node.pressed(Keys.Restart), () => Effect.andThen(dives.free(), dives.spawn()))
+    yield* Node.connect(Seat.anyone.pressed(Keys.Restart), () => Effect.andThen(dives.free(), dives.spawn()))
   })
 }) {}

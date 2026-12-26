@@ -30,7 +30,7 @@ const collisions: NonNullable<Inspector.Options["collisions"]> = {
 
 export const debug = (element: HTMLElement) =>
   Effect.scoped(Effect.gen(function*() {
-    const handle = yield* Browser.attach(GameView, element, { actions: [Pad] })
+    const handle = yield* Browser.attach(GameView, element, { input: [Pad] })
     yield* Inspector.mount(handle, { open: true, tab: "profile", maxTicks: 240, collisions })
     yield* Browser.drive(handle, element)
   }))

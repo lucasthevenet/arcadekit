@@ -71,7 +71,7 @@ import { Helm, Menu } from "../run/controls.ts"
 import { CampaignScreen } from "./views.ts"
 
 export function mount(element: HTMLElement) {
-  const play = Browser.run(CampaignScreen, element, { actions: [Helm, Menu] }).pipe(
+  const play = Browser.run(CampaignScreen, element, { input: [Helm, Menu] }).pipe(
     Effect.scoped,
     Effect.provide([IndexedDB.layer("beacon-run"), Canvas.layer]),
     Effect.tapError(error => Effect.logError(error))
@@ -81,6 +81,6 @@ export function mount(element: HTMLElement) {
 }
 ```
 
-`actions` lists every group the page and its games bind. A group left out has no devices.
+`input` lists every group the page binds, and its games, which stand for the groups they list. A group left out has no devices.
 
 See [nodes](./nodes.md), [the page](./page.md), [browser integration](./browser.md) and [testing](./testing.md).

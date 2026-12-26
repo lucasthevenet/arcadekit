@@ -13,7 +13,7 @@ import { graphics } from "./art.ts"
 // are replaced, so the test needs neither WebGL nor storage.
 const view = Browser.node(IonRush, h => h.main())
 function open(audio: string[]) {
-  return Story.run(view, { actions: [Menu, Pilot] }).pipe(
+  return Story.run(view, { input: [Menu, Pilot] }).pipe(
     Effect.provideService(Platform, {
       best: null,
       save: () => Effect.void,

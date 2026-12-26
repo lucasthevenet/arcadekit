@@ -31,7 +31,8 @@ export interface Sailing extends Vec {
 
 /** The root of the page. */
 export class App extends Node.Contract<App, {
-  readonly newRace: (players: readonly Player.Id[]) => Effect.Effect<void>
+  /** A race for this many people at this machine. */
+  readonly newRace: (players: number) => Effect.Effect<void>
   readonly toTitle: (winner: string | null) => Effect.Effect<void>
   readonly quit: Effect.Effect<void>
 }>()("Game") {}

@@ -5,7 +5,7 @@
  * however late it arrives: repainting the sky takes the next random numbers of the match, and no star waits for one.
  */
 import { Duration, Effect, Option, Random, Schema } from "effect"
-import { Input, Message, Node, Player, Session } from "arcadekit"
+import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 
 /** Ticks a star stays up. */
@@ -122,7 +122,7 @@ export class Night extends Node.Service<Night>()("Night", {
     /** What the run that is on shows. */
     const seen = Effect.flatMap(runs.all, ([run]) => Effect.map(run!.match.model, Option.getOrNull))
 
-    yield* Node.connect(Node.pressed(Keys.Go), Effect.fnUntraced(function*() {
+    yield* Node.connect(Seat.anyone.pressed(Keys.Go), Effect.fnUntraced(function*() {
       if ((yield* seen)?.finished === true) {
         yield* runs.free()
         yield* runs.spawn({ running: running.get })
@@ -130,10 +130,10 @@ export class Night extends Node.Service<Night>()("Night", {
       yield* running.set(true)
       yield* played.set(true)
     }))
-    yield* Node.connect(Node.pressed(Keys.Pause), () => running.set(false))
+    yield* Node.connect(Seat.anyone.pressed(Keys.Pause), () => running.set(false))
     for (const [cell, letter] of tiles.entries()) {
-      yield* Node.connect(Node.pressed(letter), Effect.fnUntraced(function*() {
-        if (yield* running.get) yield* Node.press(Hand.Catch({ cell }))
+      yield* Node.connect(Seat.anyone.pressed(letter), Effect.fnUntraced(function*() {
+        if (yield* running.get) yield* Seat.of(Seat.first).press(Hand.Catch({ cell }))
       }))
     }
     return { running: running.get, played: played.get, seen }

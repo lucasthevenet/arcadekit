@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Input, Node, Session } from "arcadekit"
+import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Feed, PegDrop, PegDropGame, pegs, Released, scale, scores } from "../fixtures/profiling/profiling.ts"
 
@@ -92,13 +92,13 @@ class Trial extends Node.Service<Trial>()("Trial", {
     const match = yield* Session.add("Board", Session.local(PegDropGame, { resume, seats: 1 }))
     yield* Node.follow(PegDrop, BoardView, { in: match })
     const inputs = yield* Node.state(0), bursts = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Pad.Tap), Effect.fnUntraced(function*({ player }) {
-      const { Aim } = yield* Node.input(Pad, player)
-      yield* Node.press(Feed.Drop({ x: (Aim + 1) * 5.6, burst: false }))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Tap), Effect.fnUntraced(function*({ by }) {
+      const { Aim } = yield* Seat.of(by).read(Pad)
+      yield* Seat.of(Seat.first).press(Feed.Drop({ x: (Aim + 1) * 5.6, burst: false }))
     }))
-    yield* Node.connect(Node.pressed(Pad.Middle), () => Node.press(Feed.Drop({ x: 5.6, burst: false })))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Middle), () => Seat.of(Seat.first).press(Feed.Drop({ x: 5.6, burst: false })))
     // The trial keeps the board full by itself, whatever the player does. The first burst comes soon after the start.
-    const burst = Node.press(Feed.Drop({ x: 5.6, burst: true }))
+    const burst = Seat.of(Seat.first).press(Feed.Drop({ x: 5.6, burst: true }))
     yield* Node.after("50 millis", burst)
     yield* Node.every("1.5 seconds", burst)
     yield* Node.connect(match.heard(Released), ({ burst }) => (burst ? bursts : inputs).update(n => n + 1))

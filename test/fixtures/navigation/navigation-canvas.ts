@@ -150,7 +150,7 @@ const PilotView = Browser.node(Pilot, (h, { match }) => h.div(
 
 /** The browser entry: one element holds the chart and the page around it, because both are one view tree. */
 export const play = (element: HTMLElement) =>
-  Browser.run(PilotView, element, { actions: [Controls] }).pipe(
+  Browser.run(PilotView, element, { input: [Controls] }).pipe(
     Effect.scoped,
     Effect.provide([
       Canvas.configure({ pixelRatio: 2 }).layer,

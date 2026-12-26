@@ -78,7 +78,7 @@ class RinkView extends Node.Service<RinkView>()("RinkView", {
 
 export function mount(element: HTMLElement) {
   const page = Browser.game(RinkGame, RinkView, { size: [320, 180] })
-  const fiber = Effect.runFork(Browser.run(page, element, { actions: [Pad] }).pipe(
+  const fiber = Effect.runFork(Browser.run(page, element, { input: [Pad] }).pipe(
     Effect.provide(Canvas.layer), Effect.scoped
   ))
   return () => Effect.runPromise(Fiber.interrupt(fiber))
@@ -87,7 +87,7 @@ export function mount(element: HTMLElement) {
 
 `RinkView` **follows** the rink: it gets what `make` returned and ends when the rink does. `Draw2D` has a node for each kind of shape. Each prop is a value or an Effect. `Node.between` gives a number between the last two ticks, so movement looks smooth on a display that is faster than the game.
 
-`Browser.game` makes a page that is one game, on a canvas of that size. `Canvas.layer` says what draws it. `Browser.run` runs it in an element. List the controls the page uses in `actions` so that it knows what to listen to. Interrupting the fiber stops the clock and releases the canvas and its listeners.
+`Browser.game` makes a page that is one game, on a canvas of that size. `Canvas.layer` says what draws it. `Browser.run` runs it in an element. List the controls the page uses in `input` so that it knows what to listen to. Interrupting the fiber stops the clock and releases the canvas and its listeners.
 
 ### A follower only reads
 

@@ -1,5 +1,5 @@
 import { Effect } from "effect"
-import { Input, Node } from "arcadekit"
+import { Input, Node, Seat } from "arcadekit"
 import type { Level } from "arcadekit/level"
 import { Animation } from "arcadekit/animation"
 import { Vec2 } from "arcadekit/math"
@@ -31,10 +31,10 @@ export class Cart extends Node.Service<Cart>()("CloudCart", {
   make: Effect.fnUntraced(function*() {
     const run = yield* Node.state(start())
     const status = yield* Node.state<"Waiting" | "Riding" | "Paused" | "Arrived">("Waiting")
-    yield* Node.connect(Node.pressed(Pad.Hop), Effect.fnUntraced(function*() {
+    yield* Node.connect(Seat.anyone.pressed(Pad.Hop), Effect.fnUntraced(function*() {
       if ((yield* status.get) !== "Arrived") yield* run.update(run => ({ ...run, y: 160 - run.y }))
     }))
-    yield* Node.connect(Node.pressed(Pad.Play), Effect.fnUntraced(function*() {
+    yield* Node.connect(Seat.anyone.pressed(Pad.Play), Effect.fnUntraced(function*() {
       if ((yield* status.get) === "Arrived") yield* run.set(start())
       yield* status.update(was => was === "Riding" ? "Paused" : "Riding")
     }))

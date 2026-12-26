@@ -6,7 +6,7 @@
  * attempt ended.
  */
 import { Effect, Option, Result, Schema } from "effect"
-import { Input, Message, Node, Player, Session } from "arcadekit"
+import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Crafting, Inventory } from "arcadekit/inventory"
 
@@ -141,25 +141,25 @@ export class Bench extends Node.Service<Bench>()("Bench", {
     /** Empty the hands. An attempt holds its selection until the shop agrees, so a refusal leaves the stack in hand. */
     const done = (text: string | null) => Effect.all([selected.set(null), split.set(false), note.set(text)])
 
-    yield* Node.connect(Node.pressed(Hands.Choose), ({ data }) => Effect.andThen(recipe.set(data.recipe), note.set(null)))
-    yield* Node.connect(Node.pressed(Hands.Touch), Effect.fnUntraced(function*({ data: { slot } }) {
+    yield* Node.connect(Seat.anyone.pressed(Hands.Choose), ({ data }) => Effect.andThen(recipe.set(data.recipe), note.set(null)))
+    yield* Node.connect(Seat.anyone.pressed(Hands.Touch), Effect.fnUntraced(function*({ data: { slot } }) {
       const held = yield* selected.get
       if (held !== null && held !== slot) {
-        return yield* Node.press(Shop.Move({ from: held, to: slot, one: yield* split.get }))
+        return yield* Seat.of(Seat.first).press(Shop.Move({ from: held, to: slot, one: yield* split.get }))
       }
       const stack = Option.getOrNull(yield* match.read(shop => Effect.map(shop.stock, ({ bag }) => bag.slots[slot] ?? null)))
       yield* done(null)
       if (held === null && stack !== null) yield* selected.set(slot)
     }))
-    yield* Node.connect(Node.pressed(Hands.Split), () => Effect.andThen(split.update(on => !on), note.set(null)))
-    yield* Node.connect(Node.pressed(Hands.Return), Effect.fnUntraced(function*() {
+    yield* Node.connect(Seat.anyone.pressed(Hands.Split), () => Effect.andThen(split.update(on => !on), note.set(null)))
+    yield* Node.connect(Seat.anyone.pressed(Hands.Return), Effect.fnUntraced(function*() {
       const slot = yield* selected.get
-      if (slot !== null) yield* Node.press(Shop.Return({ slot }))
+      if (slot !== null) yield* Seat.of(Seat.first).press(Shop.Return({ slot }))
     }))
-    yield* Node.connect(Node.pressed(Hands.Act), Effect.fnUntraced(function*() {
+    yield* Node.connect(Seat.anyone.pressed(Hands.Act), Effect.fnUntraced(function*() {
       const id = yield* recipe.get, stock = yield* match.read(shop => shop.stock)
       const brewed = Option.exists(stock, now => ready(now, id))
-      yield* Node.press(brewed ? Shop.Deliver({ recipe: id }) : Shop.Brew({ recipe: id }))
+      yield* Seat.of(Seat.first).press(brewed ? Shop.Deliver({ recipe: id }) : Shop.Brew({ recipe: id }))
     }))
 
     yield* Node.connect(match.heard(Gathered), ({ item }) => done(`Added 1 ${item} to your satchel.`))
@@ -184,7 +184,7 @@ export class Workshop extends Node.Service<Workshop>()("Workshop", {
   make: Effect.fnUntraced(function*() {
     const shifts = yield* Node.group("Shifts", Bench)
     yield* shifts.spawn()
-    yield* Node.connect(Node.pressed(Hands.Again), () => Effect.andThen(shifts.free(), shifts.spawn()))
+    yield* Node.connect(Seat.anyone.pressed(Hands.Again), () => Effect.andThen(shifts.free(), shifts.spawn()))
   })
 }) {}
 

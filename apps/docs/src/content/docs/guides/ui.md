@@ -9,7 +9,7 @@ A HUD is a node of the page. It reads the match, and its buttons press the contr
 
 ```ts
 import { Effect, Option } from "effect"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 
 const Pad = Input.actions("Race", { Boost: Input.button([Input.key("Space")]) })
@@ -39,18 +39,16 @@ const RaceGame = Node.simulation(Race, { input: [Pad] })
 const Keys = Input.actions("Hud", { Help: Input.button([Input.key("KeyH")]) })
 
 class Hud extends Node.Service<Hud>()("Hud", {
-  make: Effect.fn(function*({ match, player }: {
-    readonly match: Session.MatchOf<typeof RaceGame>
-    readonly player: Player.Id
-  }) {
+  make: Effect.fn(function*({ match }: { readonly match: Session.MatchOf<typeof RaceGame> }) {
+    const { id } = yield* Player.Me
     const help = yield* Node.state(false)
-    yield* Node.connect(Node.pressed(Keys.Help, player), () => help.update(open => !open))
-    const runner = match.read(race => Effect.flatMap(race.runner(player), Option.match({
+    yield* Node.connect(Input.pressed(Keys.Help), () => help.update(open => !open))
+    const runner = match.read(race => Effect.flatMap(race.runner(id), Option.match({
       onNone: () => Effect.succeed({ charges: 0, finished: false }),
       onSome: runner => runner.hud
     })))
     return {
-      player, help: help.get, toggle: help.update(open => !open), boost: Node.press(Pad.Boost, player),
+      help: help.get, toggle: help.update(open => !open), boost: Input.press(Pad.Boost),
       now: Effect.map(runner, Option.getOrElse(() => ({ charges: 0, finished: false })))
     }
   })
@@ -67,30 +65,31 @@ const HudView = Browser.node(Hud, Effect.fn(function*(h, hud) {
 }))
 ```
 
-The HUD is given the match and the player it belongs to. The race does not know that the HUD exists, so a server runs the same rules without it.
+The HUD is given the match. `Player.Me` is the player it belongs to, and `Input.pressed` and `Input.press` are about their controls. The race does not know that the HUD exists, so a server runs the same rules without it.
 
-The page adds one HUD for each player at this machine.
+The page keeps one HUD for each person at this machine.
 
 ```ts
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.gen(function*() {
     const match = yield* Session.add("Match", Session.local(RaceGame, { seats: 2 }))
-    const huds = yield* Node.group("Huds", Hud)
-    yield* Node.connect(Node.joined, player => huds.spawn({ match, player }))
+    yield* Seat.each("Huds", Hud, { in: match, props: () => ({ match }) })
   })
 }) {}
 
 const PageView = Browser.node(Page, h => h.main(...h.nodes(HudView)))
 
 export const play = (element: Element) =>
-  Effect.runFork(Effect.scoped(Browser.run(PageView, element, { actions: [Pad, Keys], seats: 2 })))
+  Effect.runFork(Effect.scoped(Browser.run(PageView, element, { input: [RaceGame, Keys], seats: 2 })))
 ```
 
-`Node.joined` and `Node.players` on a page are about the players who sit at this machine. They join on the first tick, so do not ask for them in the `make` of the page itself. In an online match `match.seats` says which member of the match each of them plays, once the room has answered.
+A [seat](/guides/input/#several-players-on-one-machine) is a place at this machine. `Seat.each` with `in` gives a branch to each seat that plays in the match. In an online match the HUDs come once the room has said who plays whom. Every node in such a branch has the controls of its seat.
+
+When the HUD should live as long as a node of the game, follow that node. `Seat.follow(Runner, RunnerHud, { in: match })` is [`Node.follow`](/guides/page/#show-the-page) for the runners of the people at this machine alone. The HUD gets what the runner offers, as a follower does, and ends with it.
 
 - **`match.read` gives what is confirmed.** In an online match a score that is shown is never taken back. Use `match.predicted` for a value that has to keep up with [what the player sees](/guides/multiplayer/#show-what-is-confirmed-or-predicted), such as a speed.
 - **Offer what the HUD needs.** The runner returns `hud` with two values. The rest of the race can change without touching the HUD.
-- **A button either presses a control or changes the HUD.** `Node.press` counts as the player's own press, and the rules decide what it does. `hud.toggle` is a change on this page alone.
+- **A button either presses a control or changes the HUD.** `Input.press` counts as the player's own press, and the rules decide what it does. `hud.toggle` is a change on this page alone.
 - **A HUD needs a node only for state of its own.** A plain `Browser.node(Runner, …)` view, shown with [`h.session`](/guides/page/#show-the-page), can draw the boosts next to the runner.
 - **Announce changes, not ticks.** The status text above changes with the number of boosts, so a screen reader stays quiet while the distance grows.
 - **The page redraws after a tick.** Effect UI compares the result and updates only the elements that changed.

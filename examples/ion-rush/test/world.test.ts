@@ -44,7 +44,7 @@ const spot = ({ at }: Found) => new T.Vector3().setFromMatrixPosition(at)
 
 const open = Effect.gen(function* () {
   const { ships, sparks, air } = yield* Art
-  const story = yield* Story.run(view, { actions: [Pilot] })
+  const story = yield* Story.run(view, { input: [Pilot] })
   yield* story.tick()
   const drawn = (alpha = 1) => flat(story.paint(view, { alpha }) as readonly Three.Node[])
   const mesh = (geometry: T.BufferGeometry, alpha?: number) =>

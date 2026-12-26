@@ -22,7 +22,7 @@ This runner has a title, a race, a pause menu and a result. Start with the race,
 
 ```ts
 import { Effect, Schema } from "effect"
-import { Input, Message, Node, Session } from "arcadekit"
+import { Input, Message, Node, Seat, Session } from "arcadekit"
 
 const Pad = Input.actions("Relay", {
   Boost: Input.button([Input.key("Space")]),
@@ -58,16 +58,16 @@ class App extends Node.Contract<App, {
 
 class Title extends Node.Service<Title>()("Title", {
   make: Effect.fn(function*({ ticks }: { readonly ticks: number | null }) {
-    yield* Node.connect(Node.pressed(Pad.Confirm), () => Effect.flatMap(App, app => app.race))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Confirm), () => Effect.flatMap(App, app => app.race))
     return { ticks }
   })
 }) {}
 
 class PauseMenu extends Node.Service<PauseMenu>()("PauseMenu", {
   make: Effect.gen(function*() {
-    yield* Node.capture("all")
-    yield* Node.connect(Node.pressed(Pad.Confirm), () => Node.free)
-    yield* Node.connect(Node.pressed(Pad.Pause), () => Node.free)
+    yield* Seat.anyone.capture("all")
+    yield* Node.connect(Seat.anyone.pressed(Pad.Confirm), () => Node.free)
+    yield* Node.connect(Seat.anyone.pressed(Pad.Pause), () => Node.free)
   })
 }) {}
 
@@ -78,7 +78,7 @@ class Run extends Node.Service<Run>()("Run", {
       frozen: Effect.map(menu.all, open => open.length > 0)
     })
     yield* Node.follow(Race, RaceView, { in: match })
-    yield* Node.connect(Node.pressed(Pad.Pause), () => menu.spawn())
+    yield* Node.connect(Seat.anyone.pressed(Pad.Pause), () => menu.spawn())
     yield* Node.connect(match.heard(Finished), ({ ticks }) => Effect.flatMap(App, app => app.title(ticks)))
     return { match }
   })
@@ -99,13 +99,15 @@ const AppScene = Node.implement(App, {
 
 `Session.add` opens a match as a child of the node. The match runs as long as that node lives, and ends with it. So a **new race is a new `Run`**: free the old node and spawn another. Nothing of the last race can be left over, because its state, its timers and its match are gone. [What draws the race](#show-the-page) goes with it.
 
+`Seat.anyone` is everybody at this machine. [The menu of one person](#give-each-person-a-part-of-the-page) hears that person alone.
+
 `Session.local(RaceGame, { seats: 2, seed: 7 })` takes the number of players at this machine and the seed of its chance. `Session.online` opens a match that is [shared with other machines](/guides/rooms/).
 
 ## Pause a match
 
 The pause menu above is one node, and it does both halves of a pause.
 
-- `Node.capture("all")` holds every control back from what is outside of the menu, as long as the menu exists. The race needs no flag that says "do not listen".
+- `Seat.anyone.capture("all")` holds every control back from what is outside of the menu, as long as the menu exists. The race needs no flag that says "do not listen".
 - `frozen` stops the clock of the match. It is an Effect that is read before every tick, so it follows the group: while there is a menu, the match stands still.
 
 Leave `frozen` out for a menu that lets the race run on behind it. An online match belongs to everybody in it, so there `frozen` asks the room to [pause it for all](/guides/multiplayer/#pause-a-match-together).
@@ -150,7 +152,7 @@ const RunView = Browser.node(Run, h => h.main(
 const AppView = Browser.node(AppScene, h => h.div(...h.nodes(TitleView, RunView)))
 
 export const play = (element: Element) => Effect.runFork(
-  Browser.run(AppView, element, { actions: [Pad] }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
+  Browser.run(AppView, element, { input: [Pad] }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
 )
 ```
 
@@ -195,26 +197,67 @@ export const HudView = Browser.node(Hud, Effect.fn(function*(h, hud) {
 }))
 ```
 
-Add it where the match is, with `yield* Hud.add("Hud", { match })`, and put `HudView` into the `h.nodes` of that view. [Interface](/guides/ui/) has a HUD for each player.
+Add it where the match is, with `yield* Hud.add("Hud", { match })`, and put `HudView` into the `h.nodes` of that view. [Interface](/guides/ui/) has a HUD for each person.
 
 ## Press a control from the page
 
-A page cannot call a method of a node in the match. What it may do there is what its player may do, so it presses a control. `Node.press(Pad.Boost)` counts for the first player of this machine, and `Node.press(Pad.Boost, player)` for another one.
+A page cannot call a method of a node in the match. What it may do there is what its player may do, so it presses a control. `Seat.of(Seat.first).press(Pad.Boost)` counts for the first seat of this machine.
+
+The next tick hears it like a key, unless something captures it.
+
+## Give each person a part of the page
+
+A **seat** is a place at this machine. It has devices and key bindings of its own, and `seats` of `Browser.run` says how many there are. Part of a page can belong to a seat, as [a part of a game belongs to a player](/guides/nodes/#give-each-player-a-branch).
 
 ```ts
-import type { Player } from "arcadekit"
-
 class Panel extends Node.Service<Panel>()("Panel", {
-  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
-    return { player, boost: Node.press(Pad.Boost, player) }
+  make: Effect.gen(function*() {
+    const { id } = yield* Seat.Me
+    const open = yield* Node.state(false)
+    yield* Node.connect(Input.pressed(Pad.Confirm), () => open.update(open => !open))
+    return { id, open: open.get, boost: Input.press(Pad.Boost) }
   })
 }) {}
 
-export const PanelView = Browser.node(Panel, (h, { boost }) =>
-  h.button.on("click", boost).children("Boost"))
+export const PanelView = Browser.node(Panel, Effect.fn(function*(h, { boost, open }) {
+  return h.section((yield* open) && h.button.on("click", boost).children("Boost"))
+}))
+
+export class Panels extends Node.Service<Panels>()("Panels", { make: Seat.each("Panels", Panel) }) {}
 ```
 
-The next tick hears it like a key, unless something captures it.
+Every node in the branch has the controls of its seat. `Input.read`, `Input.pressed`, `Input.press` and `Input.capture` need no word about who it is, and a click in its view counts for that seat.
+
+| Call | What it is for |
+| --- | --- |
+| `Seat.each("Panels", Panel)` | One branch for each seat, as long as the page is there |
+| `Seat.each("Huds", Hud, { in: match })` | One for each seat that plays in the match. `Player.Me` is whom it plays |
+| `Seat.follow(Car, CarHud, { in: match })` | A follower for the car of each person who sits here. [`Node.follow`](#show-the-page) has one for every car |
+| `Seat.group("Menus", Menu)` | Branches that you open, with `menus.spawn(seat)` |
+| `Seat.of(seat)` | The controls of a seat you name, for a node that is about several |
+| `Seat.anyone` | Everybody at this machine. A press brings `{ by, data }` |
+
+`in` takes a match whose game runs on this machine, alone or online. The match of a [view the server sends](/guides/replication/) does not say yet who sits where.
+
+A menu that belongs to whoever opened it is a group. Nobody else can move it.
+
+```ts
+class OwnMenu extends Node.Service<OwnMenu>()("OwnMenu", {
+  make: Effect.gen(function*() {
+    yield* Input.capture("all")
+    yield* Node.connect(Input.pressed(Pad.Pause), () => Node.free)
+  })
+}) {}
+
+export class Menus extends Node.Service<Menus>()("Menus", {
+  make: Effect.gen(function*() {
+    const menus = yield* Seat.group("Menus", OwnMenu)
+    yield* Node.connect(Seat.anyone.pressed(Pad.Pause), ({ by }) => menus.spawn(by))
+  })
+}) {}
+```
+
+`Input.capture` holds back the controls of that seat, and the others play on. When seats share a keyboard, a menu over everything takes `Seat.anyone.capture("all")`.
 
 ## Use a service and wait for it
 
@@ -288,7 +331,7 @@ export class Radio extends Node.Service<Radio>()("Radio", {
   make: Effect.gen(function*() {
     const weather = yield* Node.state("")
     const lookups = yield* Node.group("Lookups", Lookup, ({ answered }) => Node.connect(answered, weather.set))
-    yield* Node.connect(Node.pressed(Dial.Tune), Effect.fn(function*({ data: { route } }) {
+    yield* Node.connect(Seat.anyone.pressed(Dial.Tune), Effect.fn(function*({ data: { route } }) {
       yield* lookups.free()
       yield* weather.set("Tuning…")
       yield* lookups.spawn({ route })
@@ -340,7 +383,7 @@ What comes later in the tree is in front. `Run` adds its menu before the race, s
 import { Story } from "arcadekit/testing"
 
 const walkthrough = Effect.gen(function*() {
-  const story = yield* Story.run(AppView, { actions: [Pad] })
+  const story = yield* Story.run(AppView, { input: [Pad] })
   const distance = story.look(Race, race => race.distance)
   yield* story.press(0, Pad.Confirm)
   yield* story.tick(10)

@@ -3,7 +3,7 @@
  * which turns keys into answers and explains the ones the captain refused.
  */
 import { Effect, Option, Result, Schema } from "effect"
-import { Input, Message, Node, Player, Session } from "arcadekit"
+import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Dialogue } from "arcadekit/dialogue"
 import { Quest } from "arcadekit/quests"
 
@@ -191,14 +191,14 @@ export class Desk extends Node.Service<Desk>()("Desk", {
     const refusal = yield* Node.state("")
 
     for (const [at, key] of [Keys.First, Keys.Second].entries()) {
-      yield* Node.connect(Node.pressed(key), Effect.fnUntraced(function*() {
+      yield* Node.connect(Seat.anyone.pressed(key), Effect.fnUntraced(function*() {
         const answer = Option.map(yield* match.model, now => answers(now)[at])
-        if (Option.isSome(answer) && answer.value?.enabled) yield* Node.press(answer.value.input)
+        if (Option.isSome(answer) && answer.value?.enabled) yield* Seat.of(Seat.first).press(answer.value.input)
       }))
     }
     for (const lamp of lamps) {
-      yield* Node.connect(Node.pressed(Keys[lamp]), Effect.fnUntraced(function*() {
-        if (Option.exists(yield* match.model, now => ringable(now, lamp))) yield* Node.press(Watch.Signal({ lamp }))
+      yield* Node.connect(Seat.anyone.pressed(Keys[lamp]), Effect.fnUntraced(function*() {
+        if (Option.exists(yield* match.model, now => ringable(now, lamp))) yield* Seat.of(Seat.first).press(Watch.Signal({ lamp }))
       }))
     }
     for (const taken of [Answered, Flashed, Restarted]) yield* Node.connect(match.heard(taken), () => refusal.set(""))

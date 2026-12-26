@@ -115,7 +115,7 @@ const StationView = Browser.node(Station, (h, { match }) => h.main(
   h.session(match, Findings)
 ))
 
-export const play = Browser.run(StationView, document.getElementById("ui")!, { actions: [Scanner] }).pipe(
+export const play = Browser.run(StationView, document.getElementById("ui")!, { input: [Scanner] }).pipe(
   Effect.scoped,
   Effect.provide([Canvas.layer, Layer.provide(Input.layerBindings({ key: "spatial" }), KeyValueStore.layerMemory)])
 )

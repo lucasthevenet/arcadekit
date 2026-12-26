@@ -9,7 +9,7 @@ A multiplayer game is an ordinary game that several machines run at the same tim
 
 ```ts
 import { Effect, Layer, Option, Schema } from "effect"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Input, Node, Player, Seat, Session } from "arcadekit"
 
 const Pad = Input.actions("Race", {
   Move: Input.axis([Input.keys("KeyA", "KeyD")]),
@@ -87,7 +87,7 @@ class Lobby extends Node.Service<Lobby>()("Lobby", {
   make: Effect.gen(function*() {
     const matches = yield* Node.group("Matches", Online)
     const join = Effect.andThen(matches.free(), matches.spawn({ room: "practice" }))
-    yield* Node.connect(Node.pressed(Door.Enter), () => join)
+    yield* Node.connect(Seat.anyone.pressed(Door.Enter), () => join)
     return { matches: matches.all }
   })
 }) {}
@@ -479,7 +479,7 @@ const Menu = Input.actions("Menu", { Pause: Input.button([Input.key("Escape")]) 
 class Table extends Node.Service<Table>()("Table", {
   make: Effect.gen(function*() {
     const open = yield* Node.state(false)
-    yield* Node.connect(Node.pressed(Menu.Pause), () => open.update(open => !open))
+    yield* Node.connect(Seat.anyone.pressed(Menu.Pause), () => open.update(open => !open))
     const match = yield* Session.add("Match", Session.online(TrackGame, { room: "practice" }), { frozen: open.get })
     return { match, open: open.get }
   })

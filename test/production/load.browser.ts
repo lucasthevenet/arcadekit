@@ -78,7 +78,7 @@ function validate(element: HTMLElement, recording: string, seconds: number) {
     const assets = yield* recoverAssets
     const replay = yield* Replay.verify(PegDropGame, yield* Replay.decode(recording))
     const start = replay.state.tick
-    const open = (resume: string) => Browser.attach(Board, element, { actions: [Pad], props: { resume } })
+    const open = (resume: string) => Browser.attach(Board, element, { input: [Pad, PegDropGame], props: { resume } })
 
     // A damaged save is refused by its own session. The page around it keeps running, and says why.
     const { latest, prior } = yield* recoverSave(replay.checkpoint)

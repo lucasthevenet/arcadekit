@@ -80,7 +80,7 @@ const threaded = Layer.succeed(Session.Transport)(Session.Transport.of({
 const bindings = Layer.provide(Input.layerBindings({ key: "current" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
   Effect.scoped(Browser.run(PageView, document.getElementById("game")!, {
-    actions: [Pad], clock: Tick.fixed(30)
+    input: [Pad], clock: Tick.fixed(30)
   })).pipe(Effect.provide([bindings, threaded, Canvas.layer]))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })
