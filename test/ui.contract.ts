@@ -1,11 +1,15 @@
 /** What the types of controls refuse. A line under `@ts-expect-error` that starts to compile fails this. */
-import { Effect } from "effect"
+import { Context, Effect } from "effect"
 import { Node, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { UI } from "arcadekit/ui"
 
 class Row extends Node.Service<Row>()("Row", {
   make: (room: Node.Reading<{ readonly id: string }>) => UI.Label.add("Text", { text: Effect.map(room, ({ id }) => id) })
+}) {}
+class Shop extends Context.Service<Shop, { readonly buy: Effect.Effect<void>; readonly name: string }>()("Shop") {}
+class Stall extends Node.Service<Stall>()("Stall", {
+  make: () => UI.Html.add("Sign", {}, h => Effect.map(Shop, ({ name }) => h.p(name)))
 }) {}
 export const mistakes = Effect.gen(function*() {
   // @ts-expect-error A picture has a name, or says with `null` that it only decorates.
@@ -42,6 +46,18 @@ export const mistakes = Effect.gen(function*() {
   // @ts-expect-error A row takes one item of its list, and these are numbers.
   yield* Node.each("Rooms", Row, Effect.succeed([1, 2]), String)
   yield* Node.each("Rooms", Row, Effect.succeed([{ id: "a" }]), room => room.id)
+  // @ts-expect-error What a player writes in has a name.
+  yield* UI.TextField.add("Name", { value: text })
+  // @ts-expect-error A field sets a text.
+  yield* UI.TextField.add("Name", { label: "Name", value: loud })
+  // @ts-expect-error A number is set with a slider.
+  yield* UI.TextField.add("Name", { label: "Name", value: text, type: "number" })
+  // @ts-expect-error An Effect in HTML has to find its service in `make`.
+  yield* UI.Html.add("Shop", {}, h => h.button.on("click", Effect.flatMap(Shop, shop => shop.buy)))
+  const shop = yield* Shop
+  yield* UI.Html.add("Shop", {}, h => h.button.on("click", shop.buy).children("Buy"))
+  const { submitted } = yield* UI.TextField.add("Name", { label: "Name", value: text })
+  yield* Node.connect(submitted, () => text.set(""))
   yield* UI.Slider.add("Volume", { label: "Volume", value: loud })
   const { pressed } = yield* UI.Button.add("Close", { label: "Close" }, UI.Label.add("Icon", { text: "x" }))
   yield* Node.connect(pressed, player => loud.set(Number(player)))
@@ -56,6 +72,11 @@ const drawn = Effect.scoped(Browser.run(Browser.surface(Plain, { size: "fill" })
 export const works = () => Effect.runFork(drawn.pipe(Effect.provide(Canvas.layer)))
 // @ts-expect-error Nothing draws it: the program lacks a layer with `Renderer2D`.
 export const undrawn = () => Effect.runFork(drawn)
+
+const stall = Effect.scoped(Browser.run(Browser.surface(Stall, { size: "fill" }), null as never as Element)).pipe(Effect.provide(Canvas.layer))
+// @ts-expect-error HTML that asks for a service needs a program that has it.
+export const unserved = () => Effect.runFork(stall)
+export const served = () => Effect.runFork(stall.pipe(Effect.provideService(Shop, { buy: Effect.void, name: "Shop" })))
 
 class Boxed extends Node.Service<Boxed>()("Boxed", { make: () => UI.Column.add("All", {}, Plain.add("Plain")) }) {}
 /** A control is for one machine, so a game cannot have one. */

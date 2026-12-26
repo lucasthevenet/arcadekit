@@ -130,7 +130,7 @@ Read [GPU renderers](https://arcadekit.dev/guides/renderers/) and [HUDs](https:/
 
 ## Lay out a HUD
 
-Controls from `arcadekit/ui` are nodes of the page with a size. The same renderer draws them. Prefer them for a HUD on the canvas, and HTML for forms and text that is selected.
+Controls from `arcadekit/ui` are nodes of the page with a size. The same renderer draws them. Prefer them for HUDs, menus and forms, and HTML for pages with much text.
 
 ```ts
 // src/web/run-status.ts
@@ -157,6 +157,8 @@ export class RunStatus extends Node.Service<RunStatus>()("RunStatus", {
 | A menu over the whole surface | `Draw2D.layer` and `UI.column({ align, skin: "panel" })` on the same node |
 | A button | `const { pressed } = yield* UI.Button.add("Resume", { label: "Go on" })`, then `Node.connect(pressed, () => …)`. An icon goes inside, as the third argument. |
 | A setting | `UI.Slider.add("Volume", { label, value: state, min, max, step })`, where `value` is a `Node.state` or any `{ get, set }` |
+| A text field | `const field = yield* UI.TextField.add("Name", { label, value: state })`, where `value` is a `Node.state("")`. `Node.connect(field.submitted, ...)` hears Enter. |
+| HTML on the canvas | `UI.Html.add("Article", { grow: 1 }, h => h.p("..."))`. Give it a size. Only for links, long text and pickers: controls work with screen readers without it. |
 | A list | `UI.Scroll.add("List", { label }, UI.Column.add("Rows", {}, Node.each("Row", Row, items, item => item.id)))`. `Row` gets a `Node.Reading` of its item as props. For some hundreds of rows. |
 | Gamepad and keys in a menu | `actions: [UI.Keys]` on the page, and `Node.capture("all")` in the menu. The focus stays in it. |
 | A control of your own | `const { size } = yield* UI.control({ role, label, size })`, then draw from 0, 0 to `size` |

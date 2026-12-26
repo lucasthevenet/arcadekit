@@ -47,6 +47,7 @@
  */
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import { Html as Tags } from "effect/ui/html"
 import * as Draw2D from "../browser/Draw2D.js"
 import { sizeOf, type Image } from "../browser/pictures.js"
 import * as Renderer from "../browser/Renderer.js"
@@ -57,6 +58,7 @@ import { reading } from "../internal/page/drawing.js"
 import type { Now as Used } from "../internal/page/hands.js"
 import type * as Layout from "../internal/page/layout.js"
 import { cut, linesOf, metrics, widthOf } from "../internal/page/letters.js"
+import { type Drawn as Content, type HtmlHelper, type HtmlNeeds, htmlViews } from "../internal/page/screen.js"
 import * as Node from "../Node.js"
 import * as Node2D from "../Node2D.js"
 import type * as Player from "../Player.js"
@@ -137,6 +139,8 @@ export interface Theme {
   readonly button: Skins
   /** A line around the control that has the focus. */
   readonly focus: { readonly color: string; readonly width: number }
+  /** What a player writes in, with the colour of what it says while it is empty. */
+  readonly field: { readonly skin: Skin; readonly placeholder: string }
   /** What a bar runs in. */
   readonly track: Skin
   readonly bar: Skin
@@ -157,6 +161,7 @@ const plain: Theme = {
     held: { fill: "#1f2b47", radius: 8, stroke: { color: "#5b6b92", width: 1 } }
   },
   focus: { color: "#ffd166", width: 2 },
+  field: { skin: { fill: "#0d1220", radius: 8, stroke: { color: "#5b6b92", width: 1 } }, placeholder: "#8a94ad" },
   track: { fill: "#0d1220", radius: 6, stroke: { color: "#4a5674", width: 1 } },
   bar: { fill: "#6cb2ff", radius: 6 },
   thumb: { fill: "#8092bd", radius: 2 },
@@ -220,7 +225,8 @@ export interface Settled {
   readonly role: Layout.About["role"]
   /** What it is called, or what it says. */
   readonly name: string
-  readonly value?: number
+  /** The number of a bar or a slider, or what is written in a field. */
+  readonly value?: number | string
   readonly rect: Rect
   /** The part of it that is in sight, if it is in something that scrolls. All of it otherwise. */
   readonly seen: Rect | undefined
@@ -588,6 +594,128 @@ export class Slider extends Node.Service<Slider>()("Slider", {
     })
   }) as never
 }) {}
+
+export interface TextFieldProps extends Cell {
+  readonly label: Bound<string>
+  /** It changes while a player writes. A `set` that keeps something else than what it is given changes the text too. */
+  readonly value: Value<string>
+  /** What it says while it is empty. */
+  readonly placeholder?: Bound<string>
+  /** `"text"` by default. A phone shows the keyboard that fits. */
+  readonly type?: "text" | "password" | "email" | "search"
+  /** The most letters, as a string counts them. */
+  readonly maxLength?: number
+  /** What the browser may fill in, such as `"nickname"` or `"current-password"`. Nothing by default. */
+  readonly autocomplete?: string
+  readonly disabled?: Bound<boolean>
+}
+/**
+ * One line that a player writes in. It is an `<input>` of the page in a skin that is drawn, so the caret, the selection,
+ * the clipboard, the keyboard of a phone and methods for writing other scripts are those of the browser.
+ *
+ * While it has the focus, the game does not hear what is written. In a menu, up, down and Escape still do what they do
+ * there. `submitted` hears Enter, and `Keys.Accept` of a gamepad.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { UI } from "arcadekit/ui"
+ *
+ * export class Name extends Node.Service<Name>()("Name", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const name = yield* Node.state("Ada")
+ *     yield* UI.column({ align: { x: "center", y: "center" }, skin: "panel", label: "Your name" })
+ *     const field = yield* UI.TextField.add("Name", { label: "Your name", value: name, maxLength: 20, autocomplete: "nickname" })
+ *     yield* Node.connect(field.submitted, () => Effect.flatMap(name.get, name => Effect.log(`Hello ${name}`)))
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Controls
+ * @since 1.0.0-alpha.3
+ */
+export class TextField extends Node.Service<TextField>()("TextField", {
+  make: ({ value, type = "text", maxLength, autocomplete, ...props }: TextFieldProps): Effect.Effect<
+    { readonly submitted: Handle["pressed"]; readonly focus: Handle["focus"] }, never, Drawn
+  > => Effect.gen(function*() {
+    if (maxLength !== undefined && !(Number.isSafeInteger(maxLength) && maxLength >= 0)) throw new RangeError(`Invalid maxLength ${maxLength}`)
+    const { text, field, padding } = yield* Theme, { above, below } = metrics(text.font), room = sides("padding", padding)
+    interface All extends Omit<TextFieldProps, "value"> {
+      readonly current: Node.Reading<string>
+    }
+    yield* dimmed(yield* Theme, props.disabled)
+    const { pressed, focus } = yield* become<All>({ ...props, current: value.get }, {
+      about: ({ label, current, placeholder = "", disabled = false }) => ({
+        role: "textbox", name: label, value: current, disabled, field: { type, placeholder, maxLength, autocomplete, padding: room, text }
+      }),
+      content: (_, axis) => {
+        const own = axis === "x" ? 200 : above + below + room.y[0] + room.y[1]
+        return [axis === "x" ? 60 : own, own]
+      },
+      acts: (now, press) => ({
+        press, write: to => {
+          const text = to.slice(0, maxLength)
+          return text === now().current ? Effect.void : value.set(text)
+        }
+      }),
+      draw(draw, key, { current, placeholder }, size) {
+        const box = painted(draw, key, field.skin, size), wide = size.width - room.x[0] - room.x[1]
+        const says = current === "" && placeholder ? cut(text.font, placeholder, wide) : ""
+        return says === "" ? box : [...box, draw.text(`${key}/says`, {
+          x: room.x[0], y: (size.height - above - below) / 2 + above, value: says, font: text.font, fill: field.placeholder
+        })]
+      }
+    })
+    return { submitted: pressed, focus }
+  }) as never
+}) {}
+
+const htmlView = htmlViews(Tags.component as never)
+/**
+ * A part of this node that is HTML, for what a page does better than a drawing: an article with links, a table to copy
+ * from, a picker of the browser. It has the size that its cell gives it, and scrolls when there is more in it. It is
+ * needed only for that. Every other control is there for a screen reader already.
+ *
+ * The view is one of `Browser.node`, of the node that writes this: it reads what that one has, and an Effect that `on` is
+ * given runs in there. The styles of the page count in it, and it begins with the font and the colour of the theme. What
+ * is drawn over it cuts a hole in it, for as large as the control is that does so.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { UI } from "arcadekit/ui"
+ *
+ * export class News extends Node.Service<News>()("News", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const likes = yield* Node.state(0)
+ *     yield* UI.Html.add("Article", { margin: 24, maxWidth: 480 }, Effect.fnUntraced(function*(h) {
+ *       return h.article(
+ *         h.h2("The canyon opens"),
+ *         h.p("Read the ", h.a.attr("href", "https://example.com/notes").children("notes"), "."),
+ *         h.button.on("click", likes.update(n => n + 1)).children(`${yield* likes.get} likes`)
+ *       )
+ *     }))
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Controls
+ * @since 1.0.0-alpha.3
+ */
+export const Html: {
+  readonly add: <A extends Content<unknown> | Effect.Effect<Content<unknown>, never, any>>(
+    name: string, props: Cell, view: (h: HtmlHelper) => A
+  ) => Effect.Effect<void, never, Node.Current | Drawn | HtmlNeeds<A> | (A extends Effect.Effect<any, any, infer R> ? Node.Deferred<R> : never)>
+} = {
+  add: (name, props, view) => Effect.gen(function*() {
+    const of = yield* Making, { text } = yield* Theme
+    const island: Layout.Island = { view: htmlView({ key: name } as never, view as never), of, text }
+    // The browser knows how large it is, and the layout does not. So it takes the room that there is.
+    yield* Node.box(name, become(props, { about: () => ({ role: "html", name, solid: true, island }) }), Effect.void)
+  }) as never
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Containers

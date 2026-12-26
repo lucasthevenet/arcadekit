@@ -314,7 +314,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
     // Older than the page below, so it closes after every surface on it.
     const shared = yield* Scope.fork(yield* Effect.scope)
     // The browser says nothing to a pointer that rests while the canvas under it changes its size.
-    const surfaces = painting(() => keys.refresh(), shared)
+    const surfaces = painting(() => keys.refresh(), shared, raised => page.raise(raised))
     const actions = sampled(options.actions)
     const services = yield* Effect.context<never>()
     if (!("make" in (view.kind as object))) throw new TypeError(`${view.type} is a contract, which cannot be made`)
@@ -337,7 +337,8 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
     // Gamepads come from the host's shared poll; keys and pointers from the element this tree is mounted on.
     const keys = inputs({ element, win }, {
       drives: seats.drives, waiting: () => seats.listening() !== null, clear: () => page.hands.clear(),
-      point: (canvas, sample) => page.hands.point(canvas, sample), wheel: (canvas, at, by) => page.hands.wheel(canvas, at, by), keyed: () => actions.some(({ id }) => id === Keys.Accept.id)
+      point: (canvas, sample) => page.hands.point(canvas, sample), wheel: (canvas, at, by) => page.hands.wheel(canvas, at, by), keyed: () => actions.some(({ id }) => id === Keys.Accept.id),
+      menu: () => page.hands.scope !== undefined
     }, options)
     yield* Effect.addFinalizer(() => Effect.sync(() => keys.close()))
     const stop = seats.seats.flatMap(seat => [devices.listen(seat, { gamepad: true }), keys.listen(seat)])

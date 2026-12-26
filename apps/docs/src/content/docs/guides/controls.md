@@ -3,7 +3,7 @@ title: "Lay out a HUD"
 topics: [core, browser]
 ---
 
-Controls are nodes of a page that have a size. `arcadekit/ui` has labels, bars, pictures, buttons, sliders and the containers that arrange them. They are laid out by Arcadekit and drawn with whatever [renderer](/guides/renderers/) the page has, so a HUD looks the same over Canvas, PixiJS or WebGPU. [HTML](/guides/ui/) stays the better choice for text that a player selects or a form.
+Controls are nodes of a page that have a size. `arcadekit/ui` has labels, bars, pictures, buttons, sliders, text fields and the containers that arrange them. They are laid out by Arcadekit and drawn with whatever [renderer](/guides/renderers/) the page has, so a HUD looks the same over Canvas, PixiJS or WebGPU. [HTML](/guides/ui/) stays the better choice for text that a player selects or a form.
 
 ```ts
 import { Effect } from "effect"
@@ -130,7 +130,9 @@ For the nodes of a game, use `Node.follow` in the list instead of `Node.each`.
 | `UI.ProgressBar` | How much there is of something, from 0 to `max` |
 | `UI.Button` | Something to use, with its `label` or what you put inside. It says when it was `pressed` |
 | `UI.Slider` | A number that the player sets, from `min` to `max` in steps of `step` |
+| `UI.TextField` | One line that the player writes in |
 | `UI.TextureRect` | A picture. `fit` is `"contain"`, `"cover"` or `"stretch"`. `label` says what it shows, or is `null` when it only decorates |
+| `UI.Html` | A part of the page in HTML |
 | `UI.control` | What makes a node of your own a control. Draw with `Draw2D` from 0, 0 to the `size` it gives |
 
 ```ts
@@ -182,6 +184,61 @@ List `UI.Keys` in the `actions` of the page. Its actions can be [rebound](/guide
 
 For a control of your own, `UI.control({ role: "button", label })` gives `pressed`, `focus` and `now`, which says whether it is `hovered`, `held`, `focused` or `disabled`. Without `now` it still gets the line around it when it has the focus.
 
+## Let a player write
+
+A field shows and sets a `value` that you own, while the player writes. `submitted` hears Enter.
+
+```ts
+class Profile extends Node.Service<Profile>()("Profile", {
+  make: Effect.fnUntraced(function*() {
+    const name = yield* Node.state("")
+    yield* UI.column({ align: { x: "center", y: "center" }, skin: "panel", minWidth: 280, label: "Profile" })
+    const field = yield* UI.TextField.add("Name", {
+      label: "Your name", value: name, placeholder: "Ada", maxLength: 20, autocomplete: "nickname"
+    })
+    const save = yield* UI.Button.add("Save", { label: "Save", disabled: Effect.map(name.get, name => name === "") })
+    const done = Effect.flatMap(name.get, name => Effect.log(`Hello ${name}`))
+    yield* Node.connect(field.submitted, () => done)
+    yield* Node.connect(save.pressed, () => done)
+    return { name: name.get }
+  })
+}) {}
+```
+
+It is an `<input>` in a skin that is drawn. So the caret, the selection, the clipboard, spelling, the keyboard of a phone and methods for writing other scripts work as in every field of the browser.
+
+- **The game hears nothing of what is written.** In a menu, up, down and Escape still leave the field or the menu.
+- **The value is what your state keeps.** A `set` that makes all letters large, or cuts what is too long, changes the text in the field, and the caret stays where it is.
+- **`type`** is `"text"`, `"password"`, `"email"` or `"search"`.
+
+## Put HTML into it
+
+`UI.Html` is a control with HTML in it. Use it for what the browser does better: an article with links, text to copy, a date picker. Its view is one of [`Browser.node`](/guides/ui/), and an Effect in it runs in the node that writes it.
+
+```ts
+class News extends Node.Service<News>()("News", {
+  make: Effect.fnUntraced(function*() {
+    const likes = yield* Node.state(0)
+    yield* UI.row({ margin: 24, gap: 24 })
+    yield* UI.Html.add("Article", { grow: 1 }, Effect.fnUntraced(function*(h) {
+      return h.article(
+        h.h2("The canyon opens"),
+        h.p("Read the ", h.a.attr("href", "https://example.com/notes").children("notes"), "."),
+        h.button.on("click", likes.update(n => n + 1)).children(`${yield* likes.get} likes`)
+      )
+    }))
+    yield* UI.Button.add("Back", { label: "Back", align: { y: "start" } })
+  })
+}) {}
+```
+
+- **It takes the room of its cell** and scrolls when there is more in it. The layout does not know how large its content is, so give it `grow`, or a `minWidth` and `minHeight`.
+- **It begins with the font and the colour of the theme.** Beyond that, the styles of your page count.
+- **It lies over the canvas**, as a field does. A control that is drawn over it cuts a hole in it. What you draw there with `Draw2D` alone, such as a shade over the whole surface, is behind it.
+- **Its size is in the units of the surface**, and it is scaled with the canvas.
+
+You do not need it for screen readers. Every control has an element for them already.
+
 ## Change how they look
 
 `UI.Theme` is a service with the fonts, colours and gaps that controls use. Give another one to a part of the page, as you give any service.
@@ -208,6 +265,6 @@ it.effect("shows the hull at the lower left", () => Effect.gen(function*() {
 }).pipe(Effect.provide(Canvas.layer), Effect.scoped))
 ```
 
-The control that `find` gives has a `wheel({ y })` and a `tap`, which presses it as a pointer does and dies when something else lies over it. Press `UI.Keys` with `story.press`, and read what has the focus with `story.ui(view).focused`.
+The control that `find` gives has a `wheel({ y })` and a `tap`, which presses it as a pointer does and dies when something else lies over it. For a field it has `type("Grace")`, which writes this in place of what is in it, and `enter`. Press `UI.Keys` with `story.press`, and read what has the focus with `story.ui(view).focused`.
 
 `story.ui(view).all` gives every control with its `role`, `name`, `value` and `rect`, from back to front.

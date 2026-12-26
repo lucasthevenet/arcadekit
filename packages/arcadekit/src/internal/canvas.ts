@@ -105,16 +105,36 @@ export function hold(box: HTMLElement, size: PanelSize) {
   if (size === "fill") loose(box)
   else natural(box, size)
   const pile = box.ownerDocument.createElement("span")
-  pile.style.cssText = "display:grid;grid-template:100%/100%;width:100%;height:100%"
+  pile.style.cssText = "position:relative;display:grid;grid-template:100%/100%;width:100%;height:100%"
   // Round corners cut a canvas, and what is in another element only when it clips.
   if (getComputedStyle(box).overflow === "visible") box.style.overflow = "clip"
-  // What stands for the drawing to a screen reader. Nobody sees it, and a pointer goes through it to the canvas.
+  // What stands for the drawing to a screen reader, and what the browser draws over it. A pointer goes through the rest.
   const over = box.ownerDocument.createElement("span")
-  over.style.cssText = "grid-area:1/1;position:relative;z-index:1;contain:strict;opacity:0;pointer-events:none;user-select:none"
+  over.style.cssText = "position:absolute;z-index:1;left:0;top:0;width:100%;height:100%;transform-origin:0 0;contain:strict;pointer-events:none;user-select:none"
   pile.append(over)
   box.append(pile)
+  // It is as large as the drawing is in its own units, and is then scaled as a canvas is.
+  const room = () => {
+    const { width, height } = getComputedStyle(pile)
+    return [px(width), px(height)] as const
+  }
+  let [width, height] = size === "fill" ? [0, 0] : room()
+  const fit = () => {
+    if (size === "fill" || !(width > 0 && height > 0)) return
+    over.style.width = `${size[0]}px`
+    over.style.height = `${size[1]}px`
+    const across = width / size[0], down = height / size[1]
+    over.style.transform = across === 1 && down === 1 ? "" : `scale(${across}, ${down})`
+  }
+  fit()
+  const observer = size === "fill" ? undefined : new box.ownerDocument.defaultView!.ResizeObserver(() => {
+    ;[width, height] = room()
+    fit()
+  })
+  observer?.observe(pile)
   return {
     over,
+    stop: () => observer?.disconnect(),
     put(front: boolean) {
       const canvas = box.ownerDocument.createElement("canvas")
       canvas.style.cssText = "grid-area:1/1;display:block;width:100%;height:100%"

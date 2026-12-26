@@ -3,19 +3,41 @@
  * screen reader reads and uses them, and Tab goes through them. They lie where the controls are and are not visible, and
  * a pointer goes through them. They have no state: each drawing writes what the controls say, and what is done with one
  * of them is told to `Hands`.
+ *
+ * Two kinds are seen and take a pointer, because the browser does better there than a drawing: what a player writes in, and
+ * HTML of the page.
  */
 import type { Live } from "../node/tree.js"
 import { inside } from "../node/routing.js"
 import type { Hands } from "./hands.js"
-import type { Settled } from "./layout.js"
+import { type Island, meet, type Rect, type Settled } from "./layout.js"
 
 const mark = "data-arcadekit-control"
-/** The element of a control that this one is, or is in. */
-export const elementOf = (target: EventTarget | null) =>
-  target instanceof Element ? target.closest<HTMLElement>(`[${mark}]`) : null
+const nearest = (target: EventTarget | null) => target instanceof Element ? target.closest<HTMLElement>(`[${mark}]`) : null
+const isIsland = (element: Element | null) => element?.getAttribute(mark) === "html"
+/** The element of a control that this one is, or is in. What is in HTML of the page belongs to the page. */
+export const elementOf = (target: EventTarget | null) => {
+  const found = nearest(target)
+  return isIsland(found) ? null : found
+}
+/** Whether a player writes in this one. */
+export const isField = (element: Element | null) => element?.getAttribute(mark) === "textbox"
+/** The control whose HTML this is in. */
+export const islandOf = (target: EventTarget | null) => {
+  const found = nearest(target)
+  return isIsland(found) ? found : null
+}
+
+/** Shows HTML in an element for as long as its control is there. */
+export type Mounts = (into: HTMLElement, island: Island) => Mounted
+interface Mounted {
+  readonly show: () => void
+  readonly close: () => void
+}
 
 interface Entry {
   readonly element: HTMLElement
+  readonly island: Mounted | undefined
   /** What was written, by attribute. What the page wrote itself stays. */
   readonly said: Map<string, string>
   /** What it was made as. A control that becomes something else gets another element. */
@@ -26,7 +48,9 @@ interface Entry {
 function tagOf({ role, level, name }: Settled, modal: boolean): string | undefined {
   switch (role) {
     case "button": return "button"
-    case "slider": return "input"
+    case "slider":
+    case "textbox": return "input"
+    case "html": return "div"
     case "heading": return `h${level ?? 1}`
     case "group": return name || modal ? "div" : undefined
     case "text":
@@ -40,14 +64,23 @@ function tagOf({ role, level, name }: Settled, modal: boolean): string | undefin
   }
 }
 /** What is in one of these is a part of its look, and its name says it already. */
-const whole: ReadonlySet<Settled["role"]> = new Set(["button", "slider", "image", "progressbar"])
+const whole: ReadonlySet<Settled["role"]> = new Set(["button", "slider", "image", "progressbar", "textbox", "html"])
 
 const percent = (part: number, all: number) => `${all > 0 ? Math.round(part / all * 1e5) / 1e3 : 0}%`
 
-export function elements(over: HTMLElement, box: HTMLElement, hands: Hands) {
+/** What is left of an element without these parts of the surface, or nothing when it keeps all of itself. */
+function without({ rect }: Settled, holes: readonly Rect[]): string {
+  if (holes.length === 0) return ""
+  const at = (x: number, y: number) => `${percent(x - rect.x, rect.width)} ${percent(y - rect.y, rect.height)}`
+  const box = ({ x, y, width, height }: Rect) => [at(x, y), at(x + width, y), at(x + width, y + height), at(x, y + height), at(x, y)]
+  // Between two parts the line goes back to where it began, so nothing lies between them.
+  return `;clip-path:polygon(evenodd, ${[...box(rect), ...holes.flatMap(hole => [...box(hole), at(rect.x, rect.y)])].join(", ")})`
+}
+
+export function elements(over: HTMLElement, box: HTMLElement, hands: Hands, mounts: Mounts) {
   const entries = new Map<Live, Entry>(), nodes = new WeakMap<Element, Live>()
   const doc = over.ownerDocument, listeners = new AbortController(), { signal } = listeners
-  let syncing = false
+  let syncing = false, composing: EventTarget | null = null, last: Live | undefined
   const nodeAt = (target: EventTarget | null) => {
     const element = elementOf(target)
     return element ? nodes.get(element) : undefined
@@ -61,10 +94,18 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands) {
   over.addEventListener("input", event => {
     const node = nodeAt(event.target)
     if (!node || !(event.target instanceof HTMLInputElement)) return
+    if (isField(event.target)) return hands.write(node, event.target.value)
     hands.set(node, event.target.valueAsNumber)
     // What the control says next is written, also when that is what it said before.
     entries.get(node)?.said.delete("value")
   }, { signal })
+  over.addEventListener("keydown", event => {
+    // Enter that ends what an input method composes is not meant for the field.
+    if (event.key !== "Enter" || event.isComposing || event.repeat || !isField(elementOf(event.target))) return
+    hands.press(nodeAt(event.target)!)
+  }, { signal })
+  over.addEventListener("compositionstart", ({ target }) => { composing = target }, { signal })
+  over.addEventListener("compositionend", () => { composing = null }, { signal })
   over.addEventListener("focusin", event => {
     const node = nodeAt(event.target)
     if (node && node !== hands.focused) hands.reach(node)
@@ -75,7 +116,16 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands) {
     if (!elementOf(relatedTarget)) hands.leave()
   }, { signal })
 
-  function write({ element, said }: Entry, one: Settled, size: readonly [number, number], modal: boolean) {
+  /** Say what the state of a field says, unless it has not heard yet what is written there. */
+  function fill(element: HTMLInputElement, node: Live, text: string) {
+    if (element.value === text || composing === element || hands.busy(node)) return
+    const { selectionStart, selectionEnd } = element, writing = element === active() && selectionStart !== null
+    element.value = text
+    // The caret goes to the end when a value is set.
+    if (writing) element.setSelectionRange(selectionStart, selectionEnd)
+  }
+
+  function write({ element, said }: Entry, one: Settled, size: readonly [number, number], modal: boolean, front: number, holes: readonly Rect[]) {
     const say = (name: string, value: string | undefined) => {
       if (said.get(name) === value) return
       if (value === undefined) {
@@ -86,7 +136,7 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands) {
         element.setAttribute(name, value)
       }
     }
-    const { role, name, rect } = one
+    const { role, name, rect, field, island } = one, text = (field ?? island)?.text
     const place = whole.has(role) || role === "text" || role === "heading"
       ? `left:${percent(rect.x, size[0])};top:${percent(rect.y, size[1])};width:${percent(rect.width, size[0])};height:${percent(rect.height, size[1])}`
       // The place of an element is that in the surface, so what others are in is as large as that.
@@ -98,12 +148,26 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands) {
       percent(cut.y, size[1]), percent(size[0] - cut.x - cut.width, size[0]),
       percent(size[1] - cut.y - cut.height, size[1]), percent(cut.x, size[0])
     ].join(" ")})`
-    say("style", `all:initial;pointer-events:none;position:absolute;overflow:clip;white-space:pre;${place}${clip}`)
+    const base = `all:initial;position:absolute;box-sizing:border-box;${place}`
+    if (text) {
+      const { zoom, opacity } = one, [left, right] = field?.padding.x ?? [0, 0], [top, bottom] = field?.padding.y ?? [0, 0]
+      // It has its size in the units of its own picture, and is then as large as the camera shows it.
+      const scaled = zoom === 1 ? "" : `;width:${rect.width / zoom}px;height:${rect.height / zoom}px;transform:scale(${zoom});transform-origin:0 0`
+      say("style", `${base}${scaled};z-index:${front};font:${text.font};color:${text.color}` + (field
+        ? `;padding:${top}px ${right}px ${bottom}px ${left}px;caret-color:${text.color}`
+        : ";display:block;overflow:auto;overscroll-behavior:contain;user-select:text") +
+        `;pointer-events:${one.disabled ? "none" : "auto"}${opacity === 1 ? "" : `;opacity:${opacity}`}${without(one, holes)}`)
+    } else {
+      // What is in a group can be seen, and the group itself draws nothing.
+      const hidden = role === "group" ? "" : ";opacity:0"
+      say("style", `${base};pointer-events:none;overflow:clip;white-space:pre${hidden}${clip}`)
+    }
     const usable = one.acts !== undefined || hands.scrolling.has(one.node)
     say("tabindex", !usable ? undefined : hands.scope && !inside(one.node, hands.scope) ? "-1" : "0")
     if (one.acts) say("disabled", one.disabled ? "" : undefined)
     // What the modal node is in cannot be left out with everything else that is not in it.
     say("inert", hands.inert(one.node) && !inside(hands.modal!, one.node) ? "" : undefined)
+    if (island) return
     if (role === "text" || role === "heading") {
       if (said.get("text") !== name) {
         said.set("text", name)
@@ -115,6 +179,14 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands) {
     say("aria-label", name || undefined)
     say("aria-modal", modal ? "true" : undefined)
     if (role === "button") return say("type", "button")
+    if (field) {
+      const { type, placeholder, maxLength, autocomplete } = field
+      say("type", type)
+      say("aria-placeholder", placeholder || undefined)
+      say("maxlength", maxLength === undefined ? undefined : String(maxLength))
+      say("autocomplete", autocomplete ?? "off")
+      return fill(element as HTMLInputElement, one.node, String(one.value))
+    }
     if (role !== "slider") say("role", role === "group" ? modal ? "dialog" : "group" : role === "image" ? "img" : role)
     if (role === "progressbar") {
       say("aria-valuemin", "0")
@@ -137,10 +209,15 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands) {
 
   /** Let the focus of the browser follow that of the page, and take it from nothing that is not ours. */
   function follow(had: boolean) {
-    const now = active(), want = hands.focused && entries.get(hands.focused)?.element
+    const now = active(), want = hands.focused && entries.get(hands.focused)?.element, moved = last !== hands.focused
+    last = hands.focused
     // With Tab the focus goes to a control and not to the surface, which would hold it on the way back.
     box.tabIndex = want ? -1 : 0
+    // It stays in HTML of the page until a player moves it with the keys of the controls.
+    if (!moved && islandOf(now)) return
     if (want) {
+      // A field that lost it does not take it back by itself, because that opens the keyboard of a phone.
+      if (isField(want) && !moved && !had) return
       const nobody = now === null || now === doc.body
       if (now !== want && (had || now === box || elementOf(now) || nobody && hands.used)) want.focus({ preventScroll: true })
     } else if (had && !hands.focused) box.focus({ preventScroll: true })
@@ -149,6 +226,8 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands) {
   return {
     /** Write what the controls of the surface are now. */
     sync(records: readonly Settled[], size: readonly [number, number]) {
+      const solid = records.flatMap((one, front) => (one.solid || one.acts) && one.seen ? [{ front, seen: one.seen }] : [])
+      const fronts = new Map(records.map((one, front) => [one.node, front]))
       const had = over.contains(active()), all = records.toSorted((a, b) => a.order - b.order)
       const gone = new Set(entries.keys()), next = new Map<Element, number>()
       const top = all.find(({ node, role }) => role === "group" && hands.modal && inside(node, hands.modal))
@@ -165,18 +244,26 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands) {
       }
       for (const { one, tag } of wanted) if (entries.has(one.node) && entries.get(one.node)!.tag !== tag) gone.add(one.node)
       for (const node of gone) {
-        entries.get(node)!.element.remove()
+        const { element, island } = entries.get(node)!
+        island?.close()
+        element.remove()
         entries.delete(node)
       }
       for (const { one, tag, parent } of wanted) {
         let entry = entries.get(one.node)
         if (!entry) {
-          entry = { element: doc.createElement(tag), said: new Map(), tag }
-          entry.element.setAttribute(mark, "")
+          const element = doc.createElement(tag)
+          element.setAttribute(mark, one.field ? "textbox" : one.island ? "html" : "")
+          entry = { element, said: new Map(), tag, island: one.island && mounts(element, one.island) }
           nodes.set(entry.element, one.node)
           entries.set(one.node, entry)
         }
-        write(entry, one, size, one === top)
+        const front = fronts.get(one.node)!
+        // A click goes to an element also where something is drawn over it, so there it has a hole.
+        const holes = one.field || one.island
+          ? solid.flatMap(other => other.front > front && one.seen && meet(one.seen, other.seen) || []).filter(({ width, height }) => width > 0 && height > 0) : []
+        write(entry, one, size, one === top, front, holes)
+        entry.island?.show()
         const into = parent ? entries.get(parent)!.element : over, at = next.get(into) ?? 0
         if (into.children[at] !== entry.element) into.insertBefore(entry.element, into.children[at] ?? null)
         next.set(into, at + 1)
@@ -184,6 +271,9 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands) {
       syncing = false
       follow(had)
     },
-    close: () => listeners.abort()
+    close() {
+      listeners.abort()
+      for (const { island } of entries.values()) island?.close()
+    }
   }
 }

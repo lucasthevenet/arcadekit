@@ -3,20 +3,22 @@
  * its own. A canvas opens at the first drawing that asks for it, so a page can add a world long after its menu.
  */
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as FiberSet from "effect/FiberSet"
 import * as Schema from "effect/Schema"
-import type * as Scope from "effect/Scope"
+import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 import { Mount, type View as UiView } from "effect/ui"
-import { Html } from "effect/ui/html"
+import { BrowserHost, Html } from "effect/ui/html"
 import type { PanelSize, Size } from "../../browser/Renderer.js"
 import { hold } from "../canvas.js"
-import type { Live, Screen, Seen } from "../node/tree.js"
-import { checked, control, failing, opened, type Shows, surfaced, type Timing } from "./painting.js"
-import { elements } from "./elements.js"
+import { contextOf, type Live, type Screen, type Seen } from "../node/tree.js"
+import { placeOf } from "../node/look.js"
+import { checked, control, failing, opened, Painting, type Shows, surfaced, type Timing } from "./painting.js"
+import { elements, type Mounts } from "./elements.js"
 import type { Settled } from "./layout.js"
 import { controls, type Sheet, sheets } from "./scene.js"
-import { type HtmlView, type Labelled, Props, Raised, type Showing } from "./screen.js"
+import { type Given, type HtmlView, type Labelled, Props, Raised, type Showing, type Shower } from "./screen.js"
 import { type Drawable, find, type Frame, nameOf, type Offered, type Spot } from "./views.js"
 
 /** A view of the page that is a surface. */
@@ -74,6 +76,8 @@ const shown = (frame: Frame, spot: Spot, at: Partial<Timing>, size: Size, starts
     return { ready, sheets: live.tree.read(live, () => sheets(live, at, screen, ready, placed)), controls, hands }
   }) ?? { ready: true, sheets: [], controls: [], hands: undefined }
 
+/** How many pieces of HTML were shown so far. Each needs a name of its own on the page. */
+let islands = 0
 type Canvas = Effect.Success<ReturnType<typeof opened>>
 
 /** Keep one canvas in the box for each renderer that opens its own. */
@@ -82,11 +86,14 @@ const Surface = Mount.make(
   { args: { shown: Schema.Unknown, options: Schema.Unknown } },
   (box: HTMLElement, args, changes) => {
     const { type, size, crossfadeMs, starts } = args.options as Made
-    const { put, over } = hold(box, size)
+    const { put, over, stop } = hold(box, size)
     return surfaced(box, args.shown as Shows, Stream.map(changes, next => next.shown as Shows), { type, size }, ({ registry, sized }) =>
       Effect.gen(function*() {
         let using: ReturnType<typeof elements> | undefined, end = () => {}
-        yield* Effect.addFinalizer(() => Effect.sync(() => end()))
+        yield* Effect.addFinalizer(() => Effect.sync(() => {
+          end()
+          stop()
+        }))
         const canvases = new Map<Sheet["open"], Canvas | "opening">()
         const fork = yield* FiberSet.makeRuntime<Scope.Scope>()
         const add = ({ open, flat }: Sheet) => {
@@ -96,7 +103,32 @@ const Surface = Mount.make(
             canvases.set(open, yield* opened(canvas, { type, size }, open(canvas, sized(), crossfadeMs, registry.host)))
           }).pipe(Effect.catchCause(cause => failing(registry, type, cause))))
         }
+        let latest: Frame
+        /** Show HTML that a node wrote, as the page shows a view of its own. */
+        const mounts: Mounts = (into, { view, of }) => {
+          const spot = { source: "", node: of.id }, path = placeOf(of), scope = Scope.makeUnsafe()
+          const given = (): Given => ({ frame: latest, spot, path })
+          let root: { readonly setProps: (props: Given) => void } | undefined, last = latest
+          fork(BrowserHost.mountEffect(view.component as Shower, given(), into, { onEmit: registry.raise, head: false, key: `island/${of.id}/${++islands}` }).pipe(
+            Effect.map(made => {
+              root = made
+              last = latest
+              made.setProps(given())
+            }),
+            Effect.provideService(Painting, registry), Effect.provideContext(contextOf(of)), Scope.provide(scope),
+            Effect.catchCause(cause => failing(registry, type, cause))
+          ))
+          return {
+            show() {
+              if (last === latest) return
+              last = latest
+              root?.setProps(given())
+            },
+            close: () => void fork(Scope.close(scope, Exit.void))
+          }
+        }
         return frame => {
+          latest = frame.frame
           const costs = [...canvases.values()].flatMap(one => one === "opening" ? [] : one.gpuCost() ?? [])
           // The canvases of one surface share the card, so together they took this long.
           const gpuCost = costs.length > 0 ? costs.reduce((all, one) => all + one) : undefined
@@ -104,7 +136,7 @@ const Surface = Mount.make(
           for (const sheet of sheets) if (!canvases.has(sheet.open)) add(sheet)
           if (!ready) return
           if (hands && !using && controls.length > 0) {
-            const made = using = elements(over, box, hands)
+            const made = using = elements(over, box, hands, mounts)
             end = () => {
               made.close()
               hands.hide(box)
