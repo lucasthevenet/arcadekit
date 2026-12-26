@@ -49,7 +49,7 @@ class Loading extends Node.Service<Loading>()("Loading", {
     yield* Draw3D.Model.add("Text", { model: yield* Node.load(Asset.text("car.txt")) })
   })
 }) {}
-const PageView = Draw3D.surface(Page, { size: "fill" }), LoadingView = Draw3D.surface(Loading, { size: "fill" })
+const PageView = Browser.surface(Page, { size: "fill" }), LoadingView = Browser.surface(Loading, { size: "fill" })
 
 // What draws and what loads are services like any other, so a page that forgets one does not compile.
 export const pages = [
@@ -70,7 +70,7 @@ class Mixed extends Node.Service<Mixed>()("Mixed", {
   })
 }) {}
 // @ts-expect-error the page draws in the plane and in space, and it has only one of the two
-export const mixed = Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw3D.surface(Mixed, { size: "fill" })), Three.layer)))
+export const mixed = Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Browser.surface(Mixed, { size: "fill" })), Three.layer)))
 
 class InGame extends Node.Service<InGame>()("InGame", {
   make: Effect.fnUntraced(function*() { yield* Draw3D.Box.add("Box", {}) })

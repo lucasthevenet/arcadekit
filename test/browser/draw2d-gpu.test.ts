@@ -46,7 +46,7 @@ const Cube = (hud: Effect.Effect<any, never, any>) => {
 }
 const over = (hud: Effect.Effect<any, never, any>) => Effect.map(Gpu.load(picture), loaded => {
   const Thing = Cube(hud)
-  return Gpu.surface(page(Effect.gen(function*() {
+  return Browser.surface(page(Effect.gen(function*() {
     yield* Gpu.show(loaded, { camera: ahead, cubes: Gpu.fromNodes })
     yield* Thing.add("Cube")
   })), { size })
@@ -87,7 +87,7 @@ it.live("draws a layer of the plane below what follows a game in space", () => i
       yield* sparks.burst(1, { x: 100, y: 80 })
     })
   }) {}
-  const { at, handle } = yield* opened(Gpu.surface(page(Effect.gen(function*() {
+  const { at, handle } = yield* opened(Browser.surface(page(Effect.gen(function*() {
     const match = yield* Session.add("Match", Session.local(Node.simulation(Ship)))
     yield* Node.follow(Ship, Fuel, { in: match })
   })), { size }))
@@ -96,18 +96,26 @@ it.live("draws a layer of the plane below what follows a game in space", () => i
   expect([at(5, 5), at(28, 5), at(32, 5), at(100, 80)]).toEqual([lime, lime, black, blue])
 })))
 
-it.live("says what to do about a shape that is in the wrong kind of picture", () => inBrowser(Effect.gen(function*() {
-  const dot = Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 4, fill: "red" })
-  const saysOf = (view: unknown, layer: Layer.Layer<any>) => Effect.gen(function*() {
-    const exit = yield* Effect.exit(Browser.run(view as any, yield* stage) as Effect.Effect<never>).pipe(Effect.provide(layer))
-    return Exit.isFailure(exit) ? String((Cause.squash(exit.cause) as Error).cause) : ""
-  })
-  expect(yield* saysOf(yield* over(dot), Gpu.layer)).toContain("Put it on a Draw2D.surface or below a node with Draw2D.layer")
-  expect(yield* saysOf(yield* over(Effect.andThen(Draw2D.layer, Gpu.row(world.cubes, { at: [0, 0, 0], color: 0 }))), Gpu.layer)).toContain("give the layer to a node below it")
-  const loaded = yield* Gpu.load(picture)
-  expect(yield* saysOf(Draw2D.surface(page(Gpu.show(loaded, { camera: ahead, cubes: [] })), { size }), Gpu.layer)).toContain("Put it on a surface of its own kind")
-  // The last layer of a program wins, so this one draws the plane with a renderer that knows nothing of the world.
-  expect(yield* saysOf(yield* over(Effect.andThen(Draw2D.layer, dot)), Layer.merge(Gpu.layer, Canvas.layer))).toContain("Provide one renderer for both")
+it.live("draws the plane over a world without a layer, and a world below a node with one", () => inBrowser(Effect.gen(function*() {
+  const bar = Draw2D.Rect.add("Bar", { x: 0, y: 0, width: 200, height: 20, fill: "lime" })
+  const flat = yield* opened(yield* over(bar))
+  expect(flat.element.querySelectorAll("canvas")).toHaveLength(1)
+  expect([flat.at(10, 10), flat.at(100, 90)]).toEqual([lime, red])
+  // The layer is one of the plane, and what its node says of the world is no part of that.
+  const both = yield* opened(yield* over(Effect.andThen(Draw2D.layer, Effect.andThen(Gpu.row(world.cubes, { at: [0, 0, 0], color: 0xff }), bar))))
+  expect([both.at(10, 10), both.at(150, 60)]).toEqual([lime, blue])
+})))
+
+it.live("leaves the plane to another renderer, whose canvas lies over the world", () => inBrowser(Effect.gen(function*() {
+  const bar = Draw2D.Rect.add("Bar", { x: 0, y: 0, width: 200, height: 20, fill: "lime" })
+  // The last layer of a program wins.
+  const { element, handle } = yield* opened(yield* over(bar), Layer.merge(Gpu.layer, Canvas.layer))
+  yield* presentUntil(handle, () => element.querySelectorAll("canvas").length === 2)
+  present(handle)
+  const [below, above] = [...element.querySelectorAll("canvas")]
+  expect(below!.getContext("webgpu")).toBeInstanceOf(GPUCanvasContext)
+  expect([...above!.getContext("2d")!.getImageData(10, 10, 1, 1).data]).toEqual([0, 255, 0, 255])
+  expect([...above!.getContext("2d")!.getImageData(100, 90, 1, 1).data]).toEqual([0, 0, 0, 0])
 })))
 
 // ---- What it keeps
@@ -117,7 +125,7 @@ it.live("uploads and draws only what has changed, and keeps nothing that is gone
   const still = yield* Effect.promise(() => createImageBitmap(tiles())), sheet = tiles()
   let label = "Ada", moving = false, shows = true
   const visible = Effect.sync(() => shows)
-  const { handle, at } = yield* opened(Draw2D.surface(page(Effect.gen(function*() {
+  const { handle, at } = yield* opened(Browser.surface(page(Effect.gen(function*() {
     yield* Draw2D.Image.add("Still", { x: 0, y: 0, width: 16, height: 16, image: still, visible })
     yield* Draw2D.Circle.add("Dot", { x: 100, y: 100, radius: 4, fill: "red", visible })
     yield* Draw2D.Image.add("Again", { x: 40, y: 0, width: 16, height: 16, image: still, visible })
@@ -153,7 +161,7 @@ it.live("uploads and draws only what has changed, and keeps nothing that is gone
 it.live("draws hard pixels when it is asked to", () => inBrowser(Effect.gen(function*() {
   const colors = (pixelated: boolean) => Effect.gen(function*() {
     const { element } = yield* opened(
-      Draw2D.surface(page(Draw2D.Image.add("Tiles", { x: 0, y: 0, width: 160, height: 160, image: tiles() })), { size }),
+      Browser.surface(page(Draw2D.Image.add("Tiles", { x: 0, y: 0, width: 160, height: 160, image: tiles() })), { size }),
       Gpu.configure({ pixels: pixelated }).layer
     )
     const { data } = pixels(element)
@@ -165,7 +173,7 @@ it.live("draws hard pixels when it is asked to", () => inBrowser(Effect.gen(func
 
 it.live("writes a text again when its font comes in, and draws all of it on the next device after a loss", () => inBrowser(Effect.gen(function*() {
   const opens = devices()
-  const { element, handle } = yield* opened(Draw2D.surface(page(Effect.gen(function*() {
+  const { element, handle } = yield* opened(Browser.surface(page(Effect.gen(function*() {
     yield* Draw2D.Text.add("Name", { x: 5, y: 100, value: "Wim", font: "60px LaterStill, monospace", fill: "white" })
   })), { size }))
   const lit = () => pixels(element).data.filter((n, i) => i % 4 === 0 && n > 128).length
@@ -185,7 +193,7 @@ it.live("does not take what a score costs for what the world costs", () => inBro
   const rows = [[{ at: [0, 0, 0], color: 0xff0000 }], [{ at: [0, 0, 0], color: 0x0000ff }]] as const
   const renderer = Gpu.configure({ sample: () => { samples++ } }), loaded = yield* renderer.load(picture)
   const Hud = page(Effect.andThen(Draw2D.layer, Draw2D.Rect.add("Bar", { x: Effect.sync(() => x), y: 0, width: 20, height: 20, fill: "lime" })))
-  const { at, handle } = yield* opened(Gpu.surface(page(Effect.gen(function*() {
+  const { at, handle } = yield* opened(Browser.surface(page(Effect.gen(function*() {
     yield* Gpu.show(loaded, { camera: ahead, cubes: Effect.sync(() => rows[turn]!) })
     yield* Hud.add("Hud")
   })), { size }), renderer.layer)
@@ -205,7 +213,7 @@ it.live("does not take what a score costs for what the world costs", () => inBro
 it.live("keeps its texts while a surface is dragged larger", () => inBrowser(Effect.gen(function*() {
   const element = yield* stage, uploads = vi.spyOn(GPUQueue.prototype, "copyExternalImageToTexture")
   element.style.cssText = "width: 201.1px; height: 100px"
-  const view = Draw2D.surface(page(Draw2D.Text.add("Name", { x: 5, y: 50, value: "Ada", font: "30px serif", fill: "white" })), { size: "fill" })
+  const view = Browser.surface(page(Draw2D.Text.add("Name", { x: 5, y: 50, value: "Ada", font: "30px serif", fill: "white" })), { size: "fill" })
   const handle = (yield* Effect.provide(Browser.attach(view as any, element) as any, Gpu.layer)) as Browser.Handle<unknown, never>
   yield* presentUntil(handle, () => uploads.mock.calls.length > 0)
   const canvas = element.querySelector("canvas")!, before = uploads.mock.calls.length
@@ -221,6 +229,7 @@ const added = (face: FontFace) =>
   Effect.acquireRelease(Effect.sync(() => { document.fonts.add(face) }), () => Effect.sync(() => { document.fonts.delete(face) }))
 
 const named = (family: string) => page(Draw2D.Text.add("Name", { x: 5, y: 100, value: "Wim", font: `60px ${family}, monospace`, fill: "white" }))
+const drawnIn = (element: Element) => element.querySelector("canvas") !== null
 const lit = (element: Element) => pixels(element).data.filter((n, i) => i % 4 === 0 && n > 128).length
 /** Returns once the page has heard of it. */
 const comesIn = (face: FontFace) => Effect.gen(function*() {
@@ -231,7 +240,7 @@ const comesIn = (face: FontFace) => Effect.gen(function*() {
 })
 
 it.live("writes a text again when a face is added that had loaded before", () => inBrowser(Effect.gen(function*() {
-  const { element, handle } = yield* opened(Draw2D.surface(named("AddedLater"), { size })), before = lit(element)
+  const { element, handle } = yield* opened(Browser.surface(named("AddedLater"), { size })), before = lit(element)
   const face = new FontFace("AddedLater", bold)
   yield* Effect.promise(() => face.load())
   yield* added(face)
@@ -239,25 +248,25 @@ it.live("writes a text again when a face is added that had loaded before", () =>
 })))
 
 it.live("writes a text again on a canvas that has opened after another font came in", () => inBrowser(Effect.gen(function*() {
-  const view = Draw2D.surface(named("SeenLate"), { size: "fill" }), hidden = yield* stage, shown = yield* stage
+  const view = Browser.surface(named("SeenLate"), { size: "fill" }), hidden = yield* stage, shown = yield* stage
   hidden.style.cssText = "width: 200px; height: 160px; display: none"
   shown.style.cssText = "width: 200px; height: 160px"
   // Both games use the same device. The one that starts first draws first, and its canvas opens last.
   const attach = (element: HTMLElement) => Effect.provide(Browser.attach(view as any, element) as any, Gpu.layer) as Effect.Effect<Browser.Handle<unknown, never>, never, any>
   const late = yield* attach(hidden), early = yield* attach(shown)
   const draws = { ...late, draw: (...at: Parameters<typeof late.draw>) => late.draw(...at) ?? early.draw(...at) }
-  yield* presentUntil(early, () => lit(shown) > 0)
+  yield* presentUntil(early, () => drawnIn(shown) && lit(shown) > 0)
   yield* comesIn(new FontFace("Another", bold))
   present(early)
   hidden.style.display = ""
-  yield* presentUntil(draws, () => lit(hidden) > 0)
+  yield* presentUntil(draws, () => drawnIn(hidden) && lit(hidden) > 0)
   const before = lit(shown)
   yield* comesIn(new FontFace("SeenLate", bold))
   yield* presentUntil(draws, () => lit(shown) > before + 100 && lit(shown) === lit(hidden))
 })))
 
 it.live("ends the page with the reason when a colour cannot be read", () => inBrowser(Effect.gen(function*() {
-  const view = Draw2D.surface(page(Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 4, fill: "no colour" })), { size })
+  const view = Browser.surface(page(Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 4, fill: "no colour" })), { size })
   const exit = yield* Effect.exit(Browser.run(view as any, yield* stage) as Effect.Effect<never>).pipe(Effect.provide(Gpu.layer))
   expect(Exit.isFailure(exit) && String((Cause.squash(exit.cause) as Error).cause)).toContain('Unable to read the color "no colour"')
 })))

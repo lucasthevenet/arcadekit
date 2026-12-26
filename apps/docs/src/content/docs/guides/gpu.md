@@ -91,7 +91,7 @@ class Page extends Node.Service<Page>()("Page", {
 
 Effect.gen(function*() {
   const yard = yield* Gpu.load(picture)
-  yield* Browser.run(Gpu.surface(Page, { size: "fill" }), document.body, { props: { yard } })
+  yield* Browser.run(Browser.surface(Page, { size: "fill" }), document.body, { props: { yard } })
 }).pipe(Effect.provide(Gpu.layer), Effect.scoped, Effect.runFork)
 ```
 
@@ -236,14 +236,13 @@ class Chimney extends Node.Service<Chimney>()("Chimney", {
 
 ## Put a score over the world
 
-`Gpu.layer` also draws the nodes of [`Draw2D`](/api/browser/draw2d/): text, rectangles, circles, images, sprites and particles in the plane. Over a world, they go into a node with `Draw2D.layer`. It is a picture of its own on the same canvas, in units of the surface from its upper left corner, and nothing in the world moves it.
+`Gpu.layer` also draws the nodes of [`Draw2D`](/api/browser/draw2d/): text, rectangles, circles, images, sprites and particles in the plane. They lie over the world on the same canvas, in units of the surface from its upper left corner, and nothing in the world moves them.
 
 ```ts
 import { Draw2D } from "arcadekit/browser"
 
 class Hud extends Node.Service<Hud>()("Hud", {
   make: Effect.fnUntraced(function*({ score, health }: { readonly score: Effect.Effect<number>; readonly health: Effect.Effect<number> }) {
-    yield* Draw2D.layer
     yield* Draw2D.Text.add("Score", { x: 16, y: 36, value: Effect.map(score, String), font: "bold 24px sans-serif", fill: "white" })
     yield* Draw2D.Rect.add("Empty", { x: 16, y: 48, width: 120, height: 8, fill: "black", opacity: 0.5 })
     yield* Draw2D.Rect.add("Health", { x: 16, y: 48, width: Effect.map(health, part => 120 * part), height: 8, fill: "tomato" })
@@ -253,7 +252,7 @@ class Hud extends Node.Service<Hud>()("Hud", {
 
 Add it to the page with `Hud.add`, next to the node that shows the picture. A HUD that changes does not paint the world again. Buttons and text for a screen reader belong in [HTML around the canvas](/guides/first-node/#put-html-around-the-canvas).
 
-A game without a world puts the same nodes on a `Draw2D.surface`, and needs no picture and no `load`. For pixel art, `Gpu.configure({ pixels: true })` keeps the pixels of its images and sprites hard.
+A game without a world shows the same nodes with the same `Browser.surface`, and needs no picture and no `load`. For pixel art, `Gpu.configure({ pixels: true })` keeps the pixels of its images and sprites hard.
 
 ## Light a place with many lamps
 

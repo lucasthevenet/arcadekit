@@ -186,15 +186,14 @@ export function configure(options: Renderer.Resolution = {}) {
         },
         stage
       }),
-      Layer.succeed(Canvas2D, { draw, stage })
+      Layer.succeed(Canvas2D, { draw, stage, open: adapter.open })
     )
   }
 }
 
 /** There for nodes that {@link paint}, which no other renderer can show. */
-export class Canvas2D extends Context.Service<Canvas2D, {
+export class Canvas2D extends Context.Service<Canvas2D, Renderer.Drawer<Node, Node2D.Pose> & {
   readonly draw: Draw
-  readonly stage: Stage<Node, Node2D.Pose>
 }>()("arcadekit/browser/Canvas/Canvas2D") {}
 
 /** What a node paints with. */

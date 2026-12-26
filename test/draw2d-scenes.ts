@@ -26,14 +26,14 @@ function spot() {
   return canvas
 }
 
-/** The pixels of the only canvas in an element, over black. */
+/** The pixels of the only canvas in an element, over black. Before the first drawing there is no canvas, and all is black. */
 export function pixels(element: Element, colorSpace: PredefinedColorSpace = "srgb") {
-  const from = element.querySelector("canvas")!, to = document.createElement("canvas")
-  to.width = from.width
-  to.height = from.height
+  const from = element.querySelector("canvas"), to = document.createElement("canvas")
+  to.width = from?.width ?? size[0]
+  to.height = from?.height ?? size[1]
   const ctx = to.getContext("2d", { colorSpace })!
   ctx.fillRect(0, 0, to.width, to.height)
-  ctx.drawImage(from, 0, 0)
+  if (from) ctx.drawImage(from, 0, 0)
   const { data } = ctx.getImageData(0, 0, to.width, to.height)
   return { data, at: (x: number, y: number) => [...data.slice((y * to.width + x) * 4, (y * to.width + x) * 4 + 3)] }
 }
@@ -72,7 +72,7 @@ export function apart(a: Pixels, b: Pixels) {
 /** Draw a node that has no game with one renderer, and give what is on the screen. */
 export const shown = (type: any, renderer: Layer.Layer<any>) => Effect.scoped(Effect.gen(function*() {
   const element = yield* stage
-  const handle = yield* Browser.attach(Draw2D.surface(type, { size }) as any, element) as any
+  const handle = yield* Browser.attach(Browser.surface(type, { size }) as any, element) as any
   // Particles are born with the ticks, and nothing else in these scenes moves.
   for (let i = 0; i < 6; i++) yield* handle.tick
   const drawn = () => { const { data } = pixels(element); return data.some((n, i) => i % 4 < 3 && n > 0) }

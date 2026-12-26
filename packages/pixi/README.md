@@ -38,10 +38,10 @@ class BuoyView extends Node.Service<BuoyView>()("BuoyView", {
   })
 }) {}
 
-const run = Effect.scoped(Browser.run(Draw2D.surface(Page, { size: [320, 180] }), element)).pipe(
+const run = Effect.scoped(Browser.run(Browser.surface(Page, { size: [320, 180] }), element)).pipe(
   Effect.provide(Pixi.configure({ antialias: true }).layer))
 ```
 
-`Page` follows the buoys with `Node.follow(Buoy, BuoyView, { in: match })`. Use `Pixi.paint` in a node to draw with the shapes of PixiJS, such as thousands of particles with `h.batch`. The background is black unless you set one. A canvas or a video is uploaded before each frame because it can change, so use an `ImageBitmap` for one that does not. Load a web font before the page draws with it, because PixiJS keeps the text it has made.
+`Page` follows the buoys with `Node.follow(Buoy, BuoyView, { in: match })`. Use `Pixi.paint` in a node to draw with the shapes of PixiJS, such as thousands of particles with `h.batch`. There is no background unless you set one, so the page or a world in space shows through. A canvas or a video is uploaded before each frame because it can change, so use an `ImageBitmap` for one that does not. Load a web font before the page draws with it, because PixiJS keeps the text it has made.
 
 Shapes that keep their key and kind keep their containers, graphics, sprites, text and particle batches. PixiJS 8.23 users with `exactOptionalPropertyTypes` may need `skipLibCheck` for its bitmap font declarations.

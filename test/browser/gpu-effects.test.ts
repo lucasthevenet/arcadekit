@@ -263,7 +263,7 @@ it.live("Gpu knows how far the row of a node has moved with it", () => Effect.ge
     yield* Node.process(Effect.suspend(() => place.update(pose => ({ ...pose, x: at[name][0], y: at[name][1], z: at[name][2] }))))
     yield* Gpu.row(yard.boxes, {})
   }) }) {}
-  const handle = yield* Browser.attach(Gpu.surface(room(Effect.gen(function*() {
+  const handle = yield* Browser.attach(Browser.surface(room(Effect.gen(function*() {
     const carts = yield* Node.group("Carts", Stands)
     yield* carts.spawn({ name: "cart" })
     yield* Stands.add("Tree", { name: "tree" })
@@ -300,7 +300,7 @@ it.live("Gpu knows how far a particle has moved, also when another one before it
   const loaded = yield* Gpu.load(Gpu.picture({ given: yard, sees: { camera: [box] }, show: told(drift(yard.camera), 64) }))
   const element = yield* stage
   let burst: (x: number, y: number) => Effect.Effect<void>
-  const handle = yield* Browser.attach(Gpu.surface(room(Effect.gen(function*() {
+  const handle = yield* Browser.attach(Browser.surface(room(Effect.gen(function*() {
     const sparks = yield* Gpu.particles(yard.sparks, {
       capacity: 9, lifetime: [6, 6], speed: [0.25, 0.25], direction: { x: 1, y: 0, z: 0 }, spread: 0, size: [1, 1], row: at => ({ at })
     })

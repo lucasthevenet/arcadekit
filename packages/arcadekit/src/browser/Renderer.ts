@@ -14,7 +14,7 @@ export { nodes, type Nodes } from "../internal/page/scene.js"
 
 export type { Seen }
 
-export type { NodeHelper, NodeView, SurfaceHelper, SurfaceView } from "../internal/page/paint.js"
+export type { NodeHelper, NodeView, Surfaced, SurfaceHelper, SurfaceView } from "../internal/page/paint.js"
 
 export type Size = readonly [number, number]
 

@@ -112,7 +112,7 @@ class Page extends Node.Service<Page>()("Page", {
     yield* Eye.add("Eye")
   })
 }) {}
-Browser.run(Gpu.surface(Page, { size: "fill" }), document.body).pipe(
+Browser.run(Browser.surface(Page, { size: "fill" }), document.body).pipe(
   Effect.provide(Layer.merge(layer, Layer.effect(Town, Town.make))), Effect.scoped
 )
 
@@ -212,7 +212,7 @@ class Both extends Node.Service<Both>()("Both", {
     yield* Score.add("Score")
   })
 }) {}
-const both = Effect.scoped(Story.run(Gpu.surface(Both, { size: "fill" })))
+const both = Effect.scoped(Story.run(Browser.surface(Both, { size: "fill" })))
 Effect.runPromise(Effect.provide(both, Gpu.layer))
 // @ts-expect-error a canvas draws the plane, and nothing draws the world
 Effect.runPromise(Effect.provide(both, Canvas.layer))

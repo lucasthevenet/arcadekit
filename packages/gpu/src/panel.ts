@@ -230,5 +230,5 @@ export function builder(settings: Settings): Configured {
       layer: (key, nodes) => place(key, Node3D.space.identity, nodes)
     }
   })
-  return { layer: Layer.merge(space, Layer.succeed(Draw2D.Renderer2D, { ...plane, open })), load: cast(load) }
+  return { layer: Layer.merge(space, Layer.succeed(Draw2D.Renderer2D, { ...plane, open, opaque: true })), load: cast(load) }
 }

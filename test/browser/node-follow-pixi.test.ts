@@ -55,7 +55,7 @@ it.live("keeps the Pixi objects of a node for as long as it follows the game", (
   const renderer = Pixi.configure({ preserveDrawingBuffer: true, beforeRender: stage => { seen = stage } }).layer
   yield* Effect.gen(function*() {
     const element = yield* stage
-    const handle = yield* Browser.attach(Draw2D.surface(Page, { size }), element)
+    const handle = yield* Browser.attach(Browser.surface(Page, { size }), element)
     const every = (type: abstract new(...args: never) => P.Container) => {
       const found: P.Container[] = [], walk = (at: P.Container) => { if (at instanceof type) found.push(at); at.children.forEach(walk) }
       if (seen) walk(seen)
@@ -117,7 +117,7 @@ it.live("ends the page with the reason when PixiJS cannot read a colour", () => 
     })
   }) {}
   const element = yield* stage
-  const exit = yield* Effect.exit(Browser.run(Draw2D.surface(Wrong, { size }), element))
+  const exit = yield* Effect.exit(Browser.run(Browser.surface(Wrong, { size }), element))
   const failed = Exit.isFailure(exit) && Cause.squash(exit.cause)
   expect(failed).toMatchObject({ _tag: "PaintFailed" })
   expect(String((failed as Error).cause)).toContain("no colour")

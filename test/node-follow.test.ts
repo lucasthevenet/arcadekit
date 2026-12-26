@@ -3,7 +3,7 @@ import { Effect, Layer } from "effect"
 import { describe, expect, it, vi } from "vitest"
 import { Input, Node, Node2D, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { Canvas, Draw2D } from "arcadekit/browser"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Story } from "arcadekit/testing"
 import { Drive } from "./fixtures/tanks/tanks.ts"
@@ -95,7 +95,7 @@ describe("a surface", () => {
       yield* Draw2D.Camera.add("Second", { zoom: 9 })
     })
   }) {}
-  const SceneView = Draw2D.surface(Scene, { size: [320, 180] })
+  const SceneView = Browser.surface(Scene, { size: [320, 180] })
 
   it("draws a layer over the rest, where the camera does not move it, and a picture once it is loaded", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const story = yield* Story.run(SceneView), paint = () => story.paint(SceneView) as readonly Shape[]
@@ -184,7 +184,7 @@ const pageOf = (match: ReturnType<typeof range>) => {
   }) {}
   log = []
   strikes = 0
-  const surface = Draw2D.surface(Lobby, { size: [10, 10] })
+  const surface = Browser.surface(Lobby, { size: [10, 10] })
   Surface = surface
   return Effect.provide(Story.run(surface, { actions: [Pad] }), Canvas.layer)
 }

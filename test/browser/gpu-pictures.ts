@@ -63,7 +63,7 @@ export const play = <G>(picture: Gpu.Picture<G>, { size = screen, settings = {} 
   const loaded = yield* renderer.load(picture), element = yield* stage
   let current: Gpu.Data<G> | undefined, time = 0
   const open = Effect.suspend(() => Effect.provide(
-    Browser.attach(Gpu.surface(room(Gpu.show(loaded, bound(() => current as object))), { size }), element), renderer.layer))
+    Browser.attach(Browser.surface(room(Gpu.show(loaded, bound(() => current as object))), { size }), element), renderer.layer))
   let handle: Effect.Success<typeof open> | undefined
   const canvas = () => element.querySelector("canvas")!
   return {

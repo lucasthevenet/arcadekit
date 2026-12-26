@@ -26,6 +26,11 @@ export interface Drawer<N, P> {
   readonly stage: Stage<N, P>
   readonly open: (canvas: HTMLCanvasElement, size: Size, crossfadeMs: number, host: Scope.Scope) =>
     Effect.Effect<Device<N>, Unavailable, Scope.Scope>
+  /**
+   * Set this when its canvas always has a background. The plane is drawn over what is in space, so a renderer of the
+   * plane with a background would hide a space that another renderer draws.
+   */
+  readonly opaque?: boolean
 }
 
 /** Read the props that are bound. When none is, there is nothing to run. */

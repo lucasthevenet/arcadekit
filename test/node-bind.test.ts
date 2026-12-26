@@ -52,7 +52,7 @@ class Page extends Node.Service<Page>()("Page", {
     yield* Effect.provideService(Node.follow(Cart, CartView, { in: match }), Track, { radius: 100 })
   })
 }) {}
-const PageView = Draw2D.surface(Page, { size: [320, 180] })
+const PageView = Browser.surface(Page, { size: [320, 180] })
 
 const spots = (nodes: readonly Canvas.Node[], above: Node2D.Pose = { x: 0, y: 0, angle: 0 }): readonly (readonly [string, Node2D.Pose])[] =>
   nodes.flatMap(node => {
@@ -144,7 +144,7 @@ it("turns in space, and a camera can be on it", () => run(Effect.gen(function*()
       yield* Draw3D.Box.add("Lens", {})
     })
   }) {}
-  const EyeView = Draw3D.surface(Eye, { size: [100, 100] })
+  const EyeView = Browser.surface(Eye, { size: [100, 100] })
   const story = yield* Story.run(EyeView)
   const camera = () => (story.paint(EyeView) as readonly Three.Node[]).map(node => [node._tag, node._tag === "Layer" ? undefined : node.props])
   const at = (rotation: Quat.Quat) => ({ position: [1, 2, 3], quaternion: Quat.toTuple(rotation).map(n => expect.closeTo(n, 6)) })

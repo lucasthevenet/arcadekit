@@ -98,7 +98,7 @@ const gpuBoard = (settings: Renderer.Resolution, seen: (size: Size) => void) => 
       return yield* Board.add("Board")
     })
   }) {}
-  return { view: Gpu.surface(GpuBoard, { size: "fill" }), layer: gpu.layer }
+  return { view: Browser.surface(GpuBoard, { size: "fill" }), layer: gpu.layer }
 })
 const boardOf = (name: Name, settings: Renderer.Resolution, seen: (size: Size) => void) =>
   name === "Gpu" ? gpuBoard(settings, seen) : Effect.succeed({ view: boards[name](settings, seen), layer: Gpu.layer })
@@ -163,7 +163,6 @@ const opened = (name: Name, settings: Renderer.Resolution, css?: string) => Effe
   const element = yield* mount(css)
   const { view, layer } = yield* boardOf(name, settings, next => { size = next })
   const handle = yield* Effect.provide(Browser.attach(view, element, { actions: [Pad] }), layer)
-  const canvas = element.querySelector("canvas")!
   /** The size the view was given in what `run` does, and zero when nothing was drawn. */
   const given = (run: () => void) => {
     size = [0, 0]
@@ -176,7 +175,12 @@ const opened = (name: Name, settings: Renderer.Resolution, css?: string) => Effe
     return presentUntil(handle, () => size[0] > 0)
   })
   const heard = Effect.map(handle.tick, () => handle.read(board => board.heard))
-  return { element, handle, canvas, given, drawn, heard, get size() { return size }, forget: () => { size = [0, 0] } }
+  return {
+    element, handle, given, drawn, heard, forget: () => { size = [0, 0] },
+    /** It is there from the first frame that has something to draw. */
+    get canvas() { return element.querySelector("canvas")! },
+    get size() { return size }
+  }
 })
 
 const mouse = (type: string, x: number, y: number, buttons = 0) =>
@@ -190,8 +194,9 @@ it.live.each(renderers)("%s follows its element: h.size, the drawing buffer and 
   Effect.gen(function*() {
     const ratio = 1.5
     const page = yield* opened(name, { pixelRatio: 2, resolution: () => 0.75 })
-    const { element, handle, canvas } = page
+    const { element, handle } = page
     yield* page.drawn
+    const { canvas } = page
     expect(page.given(() => present(handle))).toEqual([240, 120])
     expect(look(canvas, ratio)).toEqual({ buffer: [360, 180], middle: green, corner: red })
 
@@ -295,6 +300,56 @@ it.live.each(layouts)("a view takes the size of $page and keeps it", ({ canvas: 
       yield* frame
     }
     expect([page.canvas.width, page.canvas.height]).toEqual(expected.map(length => Math.round(length * 3)))
+  }).pipe(Effect.scoped, Effect.provide(services)))
+
+/** What shows how large it is, and how large its canvas is. */
+class Sheet extends Node.Service<Sheet>()("Sheet", {
+  make: () => Canvas.paint(h => h.rect("ground", { x: 0, y: 0, width: h.size[0], height: h.size[1], fill: "#00ff00" }))
+}) {}
+const boxOf = (element: Element) => element.querySelector<HTMLElement>("[data-arcadekit-surface]")!
+const rectOf = (element: Element) => {
+  const { x, y, width, height } = element.getBoundingClientRect()
+  return [x, y, width, height].map(n => Math.round(n * 100) / 100)
+}
+const lying = (element: HTMLElement, layer: ReturnType<typeof Canvas.configure>["layer"], size: Renderer.PanelSize) =>
+  Effect.gen(function*() {
+    const handle = yield* Effect.provide(Browser.attach(Browser.surface(Sheet, { size }), element), layer)
+    yield* presentUntil(handle, () => element.querySelector("canvas") !== null)
+    for (let i = 0; i < 3; i++) {
+      present(handle)
+      yield* frame
+    }
+    return element.querySelector("canvas")!
+  })
+
+it.live.each(layouts)("a surface of nodes takes the size of $page and keeps it", ({ canvas: css, size, ...given }) =>
+  Effect.gen(function*() {
+    yield* styled(`[data-arcadekit-surface] { ${css} }`)
+    const expected = size === "window" ? [window.innerWidth, window.innerHeight] : size
+    const element = yield* mount("element" in given ? given.element : undefined)
+    const canvas = yield* lying(element, Canvas.configure({ pixelRatio: 3 }).layer, "fill")
+    expect(rectOf(canvas).slice(2)).toEqual(expected)
+    expect([canvas.width, canvas.height]).toEqual(expected.map(length => Math.round(length * 3)))
+  }).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live.each([
+  { css: "" }, { css: "width:160px" }, { css: "height:60px" }, { css: "width:200px;height:50px" }, { css: "width:100%" },
+  { css: "max-width:100%", around: "width:120px" }, { css: "border:5px solid;padding:10px 4px" },
+  { css: "box-sizing:border-box;width:160px;border:5px solid;padding:10px 4px" },
+  { css: "display:block;margin:0 auto" }, { css: "", around: "width:640px;text-align:center" },
+  { css: "display:none" }, { css: "position:absolute;right:0" }, { css: "aspect-ratio:1;width:80px" }
+])("a surface of a fixed size lies on the page as a canvas of that size does: $css $around", ({ css, around }) =>
+  Effect.gen(function*() {
+    yield* styled(`[data-arcadekit-surface], .plain { ${css} }`)
+    const plain = yield* mount(around ?? "width:400px;height:300px"), other = document.createElement("canvas")
+    other.className = "plain"
+    ;[other.width, other.height] = [320, 180]
+    plain.append(other)
+    // A buffer twice as large does not make it any larger.
+    const element = yield* mount(around ?? "width:400px;height:300px")
+    const canvas = yield* lying(element, Canvas.configure({ pixelRatio: 2 }).layer, [320, 180])
+    expect(rectOf(boxOf(element))).toEqual(rectOf(other))
+    expect([canvas.width, canvas.height]).toEqual([640, 360])
   }).pipe(Effect.scoped, Effect.provide(services)))
 
 it.live("a pointer is read inside the border and the padding of a canvas, under a transform too", () =>

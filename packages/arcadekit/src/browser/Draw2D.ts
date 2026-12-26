@@ -1,6 +1,6 @@
 /**
  * Nodes that draw themselves: sprites, shapes, text, particles and a camera. Add them to a node of a page, most often to one that
- * follows a node of a game, and put a {@link surface} on the page that shows them.
+ * follows a node of a game, and put them on the page with `Browser.surface`.
  *
  * They look the same with every renderer that provides `Renderer2D`: `Canvas.layer`, `Pixi.layer` from
  * `@arcadekit/pixi`, `Vgpu.layer` from `@arcadekit/vgpu`, or `Gpu.layer` from `@arcadekit/gpu`.
@@ -33,7 +33,7 @@
  *   })
  * }) {}
  *
- * export const program = Browser.run(Draw2D.surface(Page, { size: [320, 180] }), document.body).pipe(
+ * export const program = Browser.run(Browser.surface(Page, { size: [320, 180] }), document.body).pipe(
  *   Effect.provide(Canvas.layer), Effect.scoped
  * )
  * ```
@@ -188,24 +188,10 @@ export class Camera extends Node.Service<Camera>()("Camera", {
  * camera of the rest does not move it. It can have a camera too, and without one it is drawn from the corner of the
  * surface.
  *
- * It can also lie over a world in space, if one renderer draws both. That is so for `Gpu.surface` of `@arcadekit/gpu`.
+ * What is drawn in the plane lies over a world in space without one, and this does nothing to that world.
  *
  * @category Nodes
  * @since 1.0.0-alpha.3
  */
 export const layer = nodes.layer
 
-export interface SurfaceOptions {
-  /** A fixed size in logical units, or `"fill"` to follow the element. */
-  readonly size: Renderer.PanelSize
-  /** Milliseconds to blend from what another node drew here before. */
-  readonly crossfadeMs?: number
-}
-
-/**
- * Show everything that a node of a page and the nodes below it draw. The page shows it like any HTML view.
- *
- * @category Constructors
- * @since 1.0.0-alpha.3
- */
-export const surface = nodes.surface
