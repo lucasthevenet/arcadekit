@@ -59,7 +59,7 @@ import { jsonOf } from "./internal/json.js"
 import { type Game, gameOf, type InScope } from "./internal/kernel/game.js"
 import { cellOf, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
 import {
-  adopt, pageOf, Channel, Countdown, Current, type Kind, type Live, Making, rest, type Tree,
+  adopt, pageOf, Channel, Countdown, Current, type Kind, type Live, Making, reach, rest, type Tree,
   Wiring, within
 } from "./internal/node/tree.js"
 import type * as Message from "./Message.js"
@@ -274,7 +274,8 @@ export const connect = <A, R, R2 = never>(
     if (!owner.freed) owner.undo.push(to["~arcadekit/Node/Signal"].add({ node, owner, seq, hear: handler as never }))
   }
   if (!Effect.isEffect(signal)) return join(signal)
-  yield* node.tree.later(() => within(node, () => Effect.map(signal as Effect.Effect<Signal<A>>, join)))
+  yield* node.tree.later(() =>
+    node.tree.connecting(null, within(node, () => Effect.map(signal as Effect.Effect<Signal<A>>, join))))
 }) as never
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -415,7 +416,11 @@ export interface Group<Props, Shape> {
 
 /**
  * Add a child that holds nodes which come and go, such as the shells in the air or the cars of the players. `each` runs
- * for every member that joins, and may connect to its signals.
+ * for every member that joins, and connects to its signals. It runs again after a rollback, so it cannot read or change
+ * the rest of the game.
+ *
+ * A member is there at once, and its `process` and timers run from the next tick on. What `spawn` returns is good for as
+ * long as the member lives. To come back to it later, keep its {@link self} in a state and find it with {@link part}.
  *
  * @category Tree
  * @since 1.0.0-alpha.3
@@ -429,11 +434,14 @@ export const group = <Self, Offered, Shape extends Offered, Props, R, R2 = never
       const { tree } = holder
       holder.join = props => Effect.tap(tree.mount(kindOf(type), "#", props, holder), member => {
         const wired = each?.(member.shape!.of as Shape, member.props as Props)
-        return wired === undefined ? Effect.void : Effect.provideContext(wired, Context.mergeAll(
+        return wired === undefined ? Effect.void : tree.connecting(member, Effect.provideContext(wired, Context.mergeAll(
           tree.services as Context.Context<any>, Context.make(Current, parent), Context.make(Wiring, { owner: member })
-        ))
+        )))
       })
-      const living = () => holder.children.filter(it => !it.freed)
+      const living = () => {
+        reach(holder)
+        return holder.children.filter(it => !it.freed)
+      }
       const those = (test: (props: Props) => boolean) => living().filter(it => test(it.props as Props))
       return {
         spawn: (...[props]) => Effect.map(Effect.suspend(() => holder.join!(props ?? {}) as Effect.Effect<Live>), it => it.shape!.of as Shape),

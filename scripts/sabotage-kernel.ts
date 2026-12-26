@@ -22,6 +22,8 @@ const ends = "ends a node and everything below it at once"
 const member = "is heard by everybody who listens, and ignored from a player who is not in the match"
 const choices = "brings every choice of a tick, by slot and then in the order made, without data that does not fit"
 const joins = "gives a player who joins a boat, takes it away with all it has"
+const reborn = "makes a member again when another history made it at another tick"
+const turn = "processes from the next tick on, whoever adds it"
 const shared = "are one press for a panel that waits for it, and stay with the panel until the button is let go"
 
 const rules: readonly Sabotage[] = [
@@ -33,14 +35,12 @@ const rules: readonly Sabotage[] = [
   ] },
   { rule: "the authority is heard after the presses", breaks: order, file: tree, edits: [
     ["        yield* mail\n", ""],
-    ["        for (const node of this.nodes()) for (const timer of node.timers)",
-      "        yield* mail\n        for (const node of this.nodes()) for (const timer of node.timers)"]
+    ["        for (const count of running) yield* count()\n", "        yield* mail\n        for (const count of running) yield* count()\n"]
   ] },
   { rule: "timers run after the processes", breaks: order, file: tree, edits: [
-    ["        for (const node of this.nodes()) for (const timer of node.timers) yield* this.count(node, timer)\n", ""],
-    ["        for (const [name, { step }] of this.servers) {",
-      "        for (const node of this.nodes()) for (const timer of node.timers) yield* this.count(node, timer)\n" +
-        "        for (const [name, { step }] of this.servers) {"]
+    ["        for (const count of running) yield* count()\n", ""],
+    ["        for (const [name, { step }] of this.serving()) {",
+      "        for (const count of running) yield* count()\n        for (const [name, { step }] of this.serving()) {"]
   ] },
   { rule: "children process before their parent",
     breaks: "runs parents before children, and children in the order they were added",
@@ -114,7 +114,27 @@ const rules: readonly Sabotage[] = [
   { rule: "two children may have one name", breaks: views, file: tree,
     edits: [["parent.children.some(it => it.name === name)", "parent.children.some(it => it.name === name && it.freed)"]] },
   { rule: "a node that ends leaves those below it", breaks: ends, file: tree,
-    edits: [["      at.freed = true\n      at.children.forEach(mark)", "      at.freed = true"]] },
+    edits: [["      at.touched = true\n      at.children.forEach(mark)", "      at.touched = true"]] },
+  { rule: "a member of another history is taken for this one", breaks: reborn, file: tree,
+    edits: [["    if (node.born?.tick !== saved.born?.tick || node.born?.random !== saved.born?.random) return false\n", ""]] },
+  { rule: "a node that is gone still answers", breaks: "does not answer for a member that ended with what it was at the end",
+    file: tree, edits: [["  if (node.gone) {", "  if (false as boolean) {"]] },
+  { rule: "a state holds what a node offers", breaks: "does not go into a state, because no commit can hold it", file: cell,
+    edits: [["(value: A) => value : freezeState", "(value: A) => value : freeze"], ["import { freeze, freezeState }", "import { freeze }"]] },
+  { rule: "a group reads the game for each member", breaks: "cannot read what is outside of it, which would have another answer in a rollback",
+    file: tree, edits: [["  if (wiring !== undefined && !(wiring && inside(node, wiring))) throw", "  if (wiring === null) throw"]] },
+  { rule: "a child that ended is forgotten by a checkpoint", breaks: "still offers what it was, and the same after a checkpoint",
+    file: tree, edits: [["const kept = (node: Live) => node.join ? node.children.filter(it => !it.freed) : node.children",
+      "const kept = (node: Live) => node.children.filter(it => !it.freed)"]] },
+  { rule: "a node processes in the tick it joins", breaks: turn, file: tree,
+    edits: [["        for (const node of there) {", "        for (const node of this.nodes()) {"]] },
+  { rule: "a timer counts the tick that starts it", breaks: "has a timer wait as long, whoever starts it", file: tree, edits: [
+    ["        for (const count of running) yield* count()\n",
+      "        for (const node of there) for (const timer of node.timers) {\n          const now = node.cells[timer.cell] as Countdown\n" +
+      "          if (now) yield* this.count(node, timer, now)\n        }\n"]
+  ] },
+  { rule: "an unused solver stays", breaks: "goes on from a checkpoint after the last body left", file: tree,
+    edits: [["    for (const [name, { idle }] of this.servers) if (idle()) this.servers.delete(name)\n", ""]] },
   { rule: "a node that ended still hears", breaks: ends, file: tree, edits: [
     ["      owner.freed || may && !may(node) ?", "      owner === undefined || may && !may(node) ?"],
     ["  if (node.freed) return Effect.void\n  const { tree } = node, before", "  const { tree } = node, before"]
@@ -311,7 +331,7 @@ sabotage({
   name: "kernel",
   rules,
   suites: [
-    "test/node-kernel.test.ts", "test/nodes.test.ts", "test/node-shows.test.ts", "test/world-node.test.ts",
+    "test/node-kernel.test.ts", "test/node-rollback.test.ts", "test/nodes.test.ts", "test/node-shows.test.ts", "test/world-node.test.ts",
     "test/session-checkpoint.test.ts", "test/actions.test.ts"
   ]
 })

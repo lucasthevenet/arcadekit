@@ -12,7 +12,7 @@ import { cellOf, type Ref, refOf, type Signal, signalOf, type State } from "../.
 import { placeOf, poseOf } from "../../internal/node/place.js"
 import type { Measured } from "../../internal/node/look.js"
 import {
-  Channel, type Codec, Current, type Live, Making, pathOf, rest, type Server, type Space, touch, type Tree
+  Channel, type Codec, Current, type Live, Making, pathOf, reach, rest, type Server, type Space, touch, type Tree
 } from "../../internal/node/tree.js"
 import { type Load, PhysicsDebug, PhysicsLoad, PhysicsServices } from "../../internal/world.js"
 import type * as Physics from "../Physics.js"
@@ -134,13 +134,14 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
     return found
   }
 
-  function serve(tree: Tree, settings: Settings): Solving {
+  function serve(tree: Tree, settings: Settings, configured: boolean): Solving {
     const { frame, step } = definitionOf(settings)
     const written = jsonOf(frame.schema as unknown as Schema.ConstraintCodec<unknown, unknown>)
     const system = { [PhysicsServices]: tree.services }
     const server: Solving = {
       settings,
       value: frame.initial(),
+      idle: () => !configured && !tree.nodes().some(partOf),
       initial: frame.initial,
       codec: { encode: written.encode, decode: frame[PhysicsLoad] as Load } satisfies Codec,
       measure: () => frame[PhysicsDebug](server.value as Frame),
@@ -185,10 +186,10 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
     return server
   }
 
-  function serverOf(tree: Tree, settings = options.settings): Solving {
+  function serverOf(tree: Tree, settings?: Settings): Solving {
     const found = tree.servers.get(key) as Solving | undefined
     if (found) return found
-    const made = serve(tree, settings)
+    const made = serve(tree, settings ?? options.settings, settings !== undefined)
     tree.servers.set(key, made)
     return made
   }
@@ -197,9 +198,12 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
   function touches(node: Live, entered: Channel, exited: Channel): Touch {
     return {
       entered: signalOf(entered), exited: signalOf(exited),
-      touching: Effect.sync(() => frameOf(node.tree).contacts.flatMap(({ phase, a, b }) =>
-        phase === "end" || a.index !== node.id && b.index !== node.id ? [] : [nodeRef(a.index === node.id ? b : a)])
-        .filter(ref => node.tree.byId.get(ref.node)?.freed === false))
+      touching: Effect.sync(() => {
+        reach(node)
+        return frameOf(node.tree).contacts.flatMap(({ phase, a, b }) =>
+          phase === "end" || a.index !== node.id && b.index !== node.id ? [] : [nodeRef(a.index === node.id ? b : a)])
+          .filter(ref => node.tree.byId.get(ref.node)?.freed === false)
+      })
     }
   }
 

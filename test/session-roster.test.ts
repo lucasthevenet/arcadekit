@@ -43,11 +43,11 @@ describe("a member", () => {
     expect(Schema.encodeSync(Player.Id)(id)).toBe("alice")
   })
 
-  it.effect("is in the roster from the tick it joins on, and its node processes in that same tick", () => Effect.gen(function*() {
+  it.effect("is in the roster from the tick it joins on, and its node processes from the next one on", () => Effect.gen(function*() {
     const session = yield* table
     expect(session.confirmed.roster).toEqual(["0", "1"])
     expect(session.read(table => table.players)).toEqual(["0", "1"])
-    expect(session.read(table => table.ticks)).toEqual([4, 2])
+    expect(session.read(table => table.ticks)).toEqual([3, 1])
   }))
 })
 

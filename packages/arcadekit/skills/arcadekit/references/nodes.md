@@ -146,12 +146,12 @@ export const RunGame = Node.simulation(Run, { input: [Helm], emits: [BeaconLit, 
 | Something on every tick | `Node.process(effect)`, with `yield* Node.delta` for the seconds of a tick and `yield* Node.tick` for its number |
 | Something later, or again and again | `Node.after("2 seconds", effect)`, `Node.every`, or `Node.timer` for a cooldown with `start`, `stop` and `left` |
 | A child that is always there | `yield* Turret.add("Turret", props)` in `make`. It returns what the child offers. |
-| Things that come and go | `yield* Node.group("Shells", Shell)`, then `spawn`, `all`, `find` and `free`. A third argument connects to the signals of each member. |
+| Things that come and go | `yield* Node.group("Shells", Shell)`, then `spawn`, `all`, `find` and `free`. A third argument connects to the signals of each member, and can do nothing else: it runs again after a rollback. |
 | Tell whoever listens | `yield* Node.signal<Data>()`, then `emit`. The parent connects to it. |
 | Ask a node above | `yield* Match` in a handler |
 | Two classes that need each other | `Node.Contract` for the one above, and `Node.implement` to say how it is made |
 | End this node, with all below it | `Node.free` |
-| Remember another node | Store its `Node.self`. `Node.part(ref, Health)` finds what it offers, if it is still there. |
+| Remember another node | Store its `Node.self`. `Node.part(ref, Health)` finds what it offers, if it is still there. Never keep what `spawn` returned: reading it fails once the member is gone. |
 | Every node of a class | `Node.all(Enemy)` |
 | A place | `Node2D.place({ x, y })` or `Node3D.place`. Children go where their parent goes. `Node2D.pose` is where the node is in the game. |
 | Held controls | `yield* Node.input(Group, player)` |
@@ -169,13 +169,13 @@ Signals go up and calls go down. A child never imports its parent. It emits a si
 1. Players who left or joined are announced, and then what the authority sent.
 2. Presses and choices, player by player in the order they were made.
 3. Timers that are due.
-4. `Node.process`, each node before its children, and children in the order they were added.
+4. `Node.process`, each node before its children, and children in the order they were added. A node that joined in this tick waits for the next one.
 5. The physics step, and the contacts it found.
 6. The tick commits. Nodes that were freed leave the tree, and announcements leave the game once the tick is confirmed.
 
 A signal is heard at once, before `emit` returns. A change is visible to every handler that runs later in the tick. Here a lamp pressed on the last tick lights the beacon, because presses come before timers.
 
-A timer waits at least one tick. Durations are rounded to ticks, so `"250 millis"` is 15 ticks at 60 per second.
+A timer counts from the tick after the one that started it, and waits at least one tick. Durations are rounded to ticks, so `"250 millis"` is 15 ticks at 60 per second.
 
 ## Mistakes to avoid
 

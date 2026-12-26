@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect"
 import type * as Message from "../../Message.js"
 import { type Signal, signalOf } from "../../internal/node/cell.js"
 import {
-  adopt, Channel, type Kind, Making, pathOf, rest, touch, type Current
+  adopt, Channel, type Kind, Making, pathOf, reach, rest, touch, type Current
 } from "../../internal/node/tree.js"
 import { worldKey } from "../../internal/node/look.js"
 import { draw, hash } from "../../internal/kernel/records.js"
@@ -99,7 +99,10 @@ export function hold<V, W>(
     }))
 
     return {
-      view: Effect.sync(() => now ? now.reader : node.cells[0] as V),
+      view: Effect.sync(() => {
+        reach(node)
+        return now ? now.reader : node.cells[0] as V
+      }),
       change: change => Effect.sync(() => {
         touch(node)
         if (now) edit(now, change)

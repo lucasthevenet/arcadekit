@@ -150,7 +150,11 @@ A game that lacks something does not compile. Put a `Turret` in a tree without a
 | `cars.free()` | Ends every member |
 | `Node.group("Cars", Car, (car, props) => ...)` | Runs for each member that joins, to [connect to its signals](/guides/messages/#listen-to-a-signal) |
 
-A member that is spawned during a tick is there at once. Its own `Node.process` runs from the next tick on.
+A member that is spawned during a tick is there at once, and hears presses and signals from then on. Its own `Node.process` and its timers run from the next tick on, whatever it was that spawned it: a player who joined, a press, a timer or another `Node.process`.
+
+What `spawn` gives you is good for as long as the member lives. Use it on the spot, and do not keep it in a variable or a state. After the tick in which the member ended, reading its state fails. [Keep its `Node.self`](#find-another-node) to come back to it later.
+
+The function you give to `Node.group` runs again when an online match goes back to an earlier tick or a save is loaded. So it can only connect to signals. It fails when it reads or changes the rest of the game. Do that in the handler, or after `spawn`.
 
 ## Find another node
 
@@ -205,10 +209,12 @@ It is read after each tick. A page finds it as [the `model` of the match](/guide
 2. Nodes hear what the [authority of the match](/guides/messages/#ask-a-service) told them.
 3. Buttons that were pressed and choices that were made reach the nodes that listen, player by player.
 4. Timers that are due run.
-5. `Node.process` runs. A node runs before its children, and children run in the order they were added.
+5. `Node.process` runs. A node runs before its children, and children run in the order they were added. Nodes that joined in this tick wait for the next one.
 6. The physics moves the bodies, and nodes hear what touched.
 
 A signal is heard at once, inside the call that emits it. A node that was freed hears nothing more and leaves the tree at the end of the tick.
+
+A child that you added in `make` can end as well, such as the turret of a wreck. Its parent can still read what it offers. The states stay as they were, also in a save.
 
 ## Draw it
 

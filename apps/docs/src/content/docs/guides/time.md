@@ -52,7 +52,7 @@ The first three return a timer.
 
 A timer that stops itself, like `season`, needs its type written out as `Node.Timer`. TypeScript cannot work out a type that depends on itself.
 
-A time is rounded to whole ticks, and it is at least one tick. The game runs 60 ticks per second unless the page sets another `clock`. Timers run before `Node.process` in a tick.
+A time is rounded to whole ticks, and it is at least one tick. It counts from the tick after the one that started the timer. The game runs 60 ticks per second unless the page sets another `clock`. Timers run before `Node.process` in a tick.
 
 A timer belongs to its node and ends with it. It stands still while the match is [paused](/guides/page/#pause-a-match), and a [checkpoint](/guides/save/) keeps it.
 

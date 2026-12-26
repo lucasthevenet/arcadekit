@@ -232,11 +232,11 @@ describe("a node that was not there at the last tick", () => {
     expect(drawn()).toEqual([])
     yield* story.hold(0, Pad.Do, true)
     yield* story.tick()
-    // It runs in the tick that made it, and there is no tick before that to blend with.
-    expect(drawn()).toEqual([[110, 2, 110, 2]])
+    // There is no tick before the one that made it to blend with.
+    expect(drawn()).toEqual([[100, 2, 100, 2]])
     // What a node shows may come from the node above it, so that is as it was at the last tick as well.
     yield* story.tick()
-    expect(drawn()).toEqual([[115, 2.5, 115, 2.5]])
+    expect(drawn()).toEqual([[105, 2.5, 105, 2.5]])
   })))
 
   it("does not go on from the match that was at its place before", () => open(Effect.gen(function*() {

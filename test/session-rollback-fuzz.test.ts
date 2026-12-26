@@ -6,7 +6,7 @@
  * in order, and once with late, repeated and out of order frames, a changing roster and choices. Each confirmed
  * checkpoint, world and nodes of the members included, and each confirmed message must be the same.
  */
-import { Effect, Random, Schema } from "effect"
+import { Clock, Effect, Random, Schema } from "effect"
 import { expect, it } from "@effect/vitest"
 import { Input, Message, Node, type Player, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
@@ -37,16 +37,43 @@ class Digger extends Node.Service<Digger>()("Digger", {
   })
 }) {}
 
+/** Burns for a while and ends, but the charge above it still reads what it was. */
+class Fuse extends Node.Service<Fuse>()("Fuse", {
+  make: Effect.fnUntraced(function*() {
+    const burnt = yield* Node.state(0)
+    yield* Node.process(burnt.update(n => n + 1))
+    yield* Node.after("50 millis", Node.free)
+    return { burnt: burnt.get }
+  })
+}) {}
+
+/** What `make` finds out about its birth is no state, so a charge of another history must not be taken for this one. */
+class Charge extends Node.Service<Charge>()("Charge", {
+  make: Effect.fnUntraced(function*(_: { readonly size: number }) {
+    const born = yield* Clock.currentTimeMillis, luck = yield* Random.next
+    const fuse = yield* Fuse.add("Fuse"), sum = yield* Node.state(0), blown = yield* Node.signal()
+    yield* Node.process(Effect.flatMap(fuse.burnt, burnt => sum.update(n => n + burnt + born + luck)))
+    yield* Node.after("90 millis", Effect.andThen(blown.emit(), Node.free))
+    return { sum: sum.get, blown }
+  })
+}) {}
+/** The very same props for all of them. */
+const small = { size: 1 }
+
 class Patch extends Node.Service<Patch>()("Patch", {
   make: Effect.fnUntraced(function*() {
     const field = yield* World.add("Field", Ground, world => void world.spawn(Mover, { position: { x: 0 } }))
     const diggers = yield* Node.group("Diggers", Digger)
+    const damage = yield* Node.state(0)
+    const charges = yield* Node.group("Charges", Charge, ({ blown, sum }) =>
+      Node.connect(blown, () => Effect.flatMap(sum, sum => damage.update(all => all + sum))))
     const spawned = yield* Node.state(0), roll = yield* Node.state(0)
     yield* Node.connect(Node.joined, player => diggers.spawn({ player }))
     yield* Node.connect(Node.left, player => diggers.free(digger => digger.player === player))
     yield* Node.connect(Node.pressed(Pad.Spawn), Effect.fnUntraced(function*({ data: { n } }) {
       yield* field.change(world => void world.spawn(Mover, { position: { x: n } }))
       yield* spawned.update(count => count + 1)
+      yield* charges.spawn(small)
       yield* Node.announce(new Spawned({ n }))
     }))
     yield* Node.process(Effect.flatMap(Random.next, roll.set))

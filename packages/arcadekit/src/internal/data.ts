@@ -18,7 +18,15 @@ const frozen = new WeakSet<object>()
  *
  * @since 1.0.0-alpha.1
  */
-export function freeze<A>(value: A): A {
+export const freeze = <A>(value: A): A => walk(value, false)
+
+/** Freeze a value that a commit has to hold. What a node offers looks like data, and goes stale as soon as the match goes back. */
+export const freezeState = <A>(value: A): A => walk(value, true)
+
+function walk<A>(value: A, state: boolean): A {
+  if (state && (typeof value === "function" || Effect.isEffect(value))) {
+    throw new TypeError("A state holds data, and this is a function or an Effect. To remember a node, keep its Node.self")
+  }
   if (value && typeof value === "object" && !frozen.has(value)) {
     if (value instanceof Map || value instanceof Set || value instanceof Date || ArrayBuffer.isView(value) ||
         value instanceof ArrayBuffer || value instanceof WeakMap || value instanceof WeakSet) {
@@ -28,13 +36,13 @@ export function freeze<A>(value: A): A {
     let branch = false
     try {
       for (const child of Object.values(value)) {
-        if (child === null || typeof child !== "object") continue
-        if (!branch) {
+        if (child === null || typeof child !== "object" && !(state && typeof child === "function")) continue
+        if (!branch && typeof child === "object") {
           // Register before descending, even when the first child points back to us.
           frozen.add(value)
           branch = true
         }
-        freeze(child)
+        walk(child, state)
       }
     } catch (error) {
       if (branch) frozen.delete(value)

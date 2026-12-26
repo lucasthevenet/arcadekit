@@ -66,7 +66,8 @@ it.effect("generates only declared choices, legal controls and the seed it is gi
       const down = turns.map(turn => turn.held?.[Pad.Go.id] === true)
       const score = end.read(track => track.score(player))
       // A press is the tick a control goes down, and every choice reaches the one runner of its player.
-      assert.equal(score.held, down.filter(Boolean).length)
+      // A runner joins in the first tick, where it hears every press, and processes from the second one on.
+      assert.equal(score.held, down.slice(1).filter(Boolean).length)
       assert.equal(score.presses, down.filter((now, i) => now && !down[i - 1]).length)
       const chosen = turns.flatMap(turn => turn.chosen ?? [])
       assert.equal(score.dashes, chosen.reduce((sum, { data }) => sum + (data as { readonly by: number }).by, 0))

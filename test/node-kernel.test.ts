@@ -308,8 +308,8 @@ describe("a timer", () => {
     press(Pad.Left)
     story.tick(1)
     press(Pad.Left)
-    story.tick(2)
-    // Without the second press it would have ended on this tick at the latest.
+    story.tick(3)
+    // Without the second press it would have ended on the tick before this one.
     expect(log()).toEqual([])
     story.tick(1)
     expect(log()).toEqual(["boost over"])
@@ -626,7 +626,8 @@ describe("the nodes of a game", () => {
       expect(session.checkpoint()).toBe(story.checkpoint())
       expect(story.read(match => match.luck)).toHaveLength(tick === 3 || tick === 4 ? 1 : 0)
     }
-    expect(story.read(match => match.played)).toEqual([2])
+    // The last round joined in tick 5, so it has played tick 6.
+    expect(story.read(match => match.played)).toEqual([1])
     const again = yield* Replay.run(Matches, session.recording()!)
     expect(again.diverged).toEqual([])
     expect(again.checkpoint).toBe(story.checkpoint())

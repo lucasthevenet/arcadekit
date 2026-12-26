@@ -26,12 +26,12 @@ describe("the relay arena", () => {
     expect(runner(story, "0")).toEqual({ distance: 0, cooldown: 0 })
     story.raise(Player.Id.make("1"), Pad.Sprint)
     story.tick()
-    expect(runner(story, "1")).toEqual({ distance: 5, cooldown: 11 })
+    expect(runner(story, "1")).toEqual({ distance: 5, cooldown: 12 })
     expect(runner(story, "0")).toEqual({ distance: 0, cooldown: 0 })
-    // The cooldown holds the next sprint off, and runs down by one a tick.
+    // It runs from the tick after the press. The cooldown holds the next sprint off, and runs down by one a tick.
     story.raise(Player.Id.make("1"), Pad.Sprint)
     story.tick()
-    expect(runner(story, "1")).toEqual({ distance: 5, cooldown: 10 })
+    expect(runner(story, "1")).toEqual({ distance: 5, cooldown: 11 })
   }))
 
   it.effect("moves each runner with its own member's controls", () => Effect.gen(function*() {
@@ -49,7 +49,7 @@ describe("the relay arena", () => {
     story.tick()
     expect(story.emitted.map(fact => fact.message)).toEqual([new Lap({ by: Player.Id.make("1") })])
     expect(banked(story)).toBe(1)
-    expect(runner(story, "1")).toEqual({ distance: 0, cooldown: 11 })
+    expect(runner(story, "1")).toEqual({ distance: 0, cooldown: 12 })
     expect(runner(story, "0")).toEqual({ distance: 0, cooldown: 0 })
   }))
 
@@ -71,7 +71,7 @@ describe("the relay arena", () => {
     const saved = story.checkpoint()
     story.restore(saved)
     expect(story.checkpoint()).toBe(saved)
-    expect(runner(story, "1")).toEqual({ distance: 5, cooldown: 10 })
+    expect(runner(story, "1")).toEqual({ distance: 5, cooldown: 11 })
     // The member goes out of the roster for a tick, which is what the room does when it hands a seat to somebody else.
     story.roster(ids(1))
     story.tick(2)

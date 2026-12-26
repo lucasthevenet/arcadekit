@@ -24,7 +24,7 @@ const launchAt = (story: Running) => {
 const eligible = (story: Running) => new Map(story.read(({ entrants }) => Effect.flatMap(entrants, all =>
   Effect.forEach(all, ({ player, eligible }) => Effect.map(eligible, may => [player, may] as const)))))
 
-/** A round of forty members, in the first tick of the countdown. */
+/** A round of forty members, in the tick that starts the countdown. */
 const counting = (members = quorum) => Effect.gen(function*() {
   const story = yield* Story.simulate(RoundGame, { roster: ids(members) })
   story.tick()
@@ -41,8 +41,8 @@ describe("a sixty-four player round", () => {
     story.roster(ids(quorum))
     story.tick()
     expect(phase(story)).toBe("Countdown")
-    // The tick in which the fortieth member arrives is the first of the countdown.
-    expect(launchAt(story)).toBe(story.state.tick + countdown - 1)
+    // The countdown runs from the tick after the one in which the fortieth member arrives.
+    expect(launchAt(story)).toBe(story.state.tick + countdown)
   }))
 
   it.effect("keeps the deadline the first forty set when more members arrive", () => Effect.gen(function*() {
@@ -63,16 +63,16 @@ describe("a sixty-four player round", () => {
     story.roster(ids(quorum))
     story.tick()
     expect(phase(story)).toBe("Countdown")
-    expect(launchAt(story)).toBe(story.state.tick + countdown - 1)
+    expect(launchAt(story)).toBe(story.state.tick + countdown)
     // Nothing started while the match was short, even though the first countdown's due tick has long passed.
-    story.tick(countdown - 2)
+    story.tick(countdown - 1)
     expect(phase(story)).toBe("Countdown")
   }))
 
   it.effect("starts the round on the due tick and lets the members of that moment play", () => Effect.gen(function*() {
     const story = yield* counting(64)
     expect([...eligible(story).values()]).toEqual(Array(64).fill(false))
-    story.tick(countdown - 2)
+    story.tick(countdown - 1)
     expect(phase(story)).toBe("Countdown")
     story.tick()
     expect(phase(story)).toBe("Playing")

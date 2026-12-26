@@ -313,7 +313,7 @@ it("ends a node and everything below it at once", () => Effect.runPromise(Effect
       const health = ref ? yield* Node.part(ref, Health) : Option.none()
       yield* found.update(before => [...before, Option.isSome(health)])
     })
-    // The bomb ends between these two, in the same tick.
+    // The bomb joins in tick 1 and processes in tick 2, where it ends between these two.
     yield* Node.process(look)
     yield* Look.add("Look", { look })
     return Effect.all({ found: found.get, left: Effect.map(bombs.all, it => it.length) })
@@ -321,7 +321,7 @@ it("ends a node and everything below it at once", () => Effect.runPromise(Effect
   const Game = Node.simulation(Field)
   const story = yield* Story.simulate(Game)
   story.tick(3)
-  expect(story.read(all => all)).toEqual({ found: [true, false, false, false, false, false], left: 0 })
+  expect(story.read(all => all)).toEqual({ found: [true, true, true, false, false, false], left: 0 })
   expect(after).toEqual([])
 })))
 

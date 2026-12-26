@@ -58,8 +58,8 @@ it.live("serves a kernel session and joins a client that converges on the author
     yield* race(client, server, 5)
     const sent = server.session.line.confirmedInputs.filter(input => input.frames["0"]?.actions[Sail.Boost.id])
     assert.equal(sent.length, 1)
-    // Three quarters of a second of boost are 45 ticks, and five of them have passed.
-    assert.equal(client.session.confirmed.game.read(race => race.fleet)[0]?.boost, 40 / 60)
+    // Three quarters of a second of boost are 45 ticks, and four have passed since the tick of the press.
+    assert.equal(client.session.confirmed.game.read(race => race.fleet)[0]?.boost, 41 / 60)
     together(client, server)
   }))
 
@@ -188,7 +188,10 @@ class Track extends Node.Service<Track>()("Track", {
 const TrackGame = Node.simulation(Track, { input: [Stick] })
 const stick = (move: number): Input.Frame => ({ actions: { [Stick.Move.id]: move }, groups: [], messages: [] })
 
-/** One car whose player pushes the stick in tick 1 and then says nothing, twenty ticks into the match. */
+/**
+ * One car whose player pushes the stick in tick 1 and then says nothing, twenty ticks into the match. The car joins in
+ * tick 1 and moves from tick 2 on.
+ */
 const pushed = Effect.gen(function*() {
   const server = yield* SessionHost.host(Session.online(TrackGame, { room: "track", seats: 1 }), {
     match: "track", signature: "track/1"
@@ -209,7 +212,7 @@ it.live("a stick let go in a frame that comes too late stops the car", () => Eff
   const open = server.session.confirmed.tick
   yield* send(10, 0)
   yield* advance(20)
-  assert.equal(x(), open)
+  assert.equal(x(), open - 1)
 }))
 
 it.live("late frames that arrive out of order leave the newest one in charge", () => Effect.gen(function*() {
@@ -218,7 +221,7 @@ it.live("late frames that arrive out of order leave the newest one in charge", (
   yield* send(10, 0)
   yield* send(9, 1)
   yield* advance(20)
-  assert.equal(x(), open)
+  assert.equal(x(), open - 1)
 }))
 
 it.live("a frame in time counts from its own tick, whatever a late one held", () => Effect.gen(function*() {
@@ -227,7 +230,7 @@ it.live("a frame in time counts from its own tick, whatever a late one held", ()
   yield* send(10, 0)
   yield* send(open + 4, -1)
   yield* advance(20)
-  assert.equal(x(), open - (server.session.confirmed.tick - open - 3))
+  assert.equal(x(), open - 1 - (server.session.confirmed.tick - open - 3))
 }))
 
 class Broken extends Node.Service<Broken>()("Broken", {

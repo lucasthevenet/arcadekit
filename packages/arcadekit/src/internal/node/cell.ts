@@ -1,7 +1,7 @@
 /** What a node holds and offers: its state, its signals and a reference to it. */
 import * as Effect from "effect/Effect"
-import { freeze } from "../data.js"
-import { type Channel, type Codec, type Live, pathOf, touch } from "./tree.js"
+import { freeze, freezeState } from "../data.js"
+import { type Channel, type Codec, type Live, pathOf, reach, touch } from "./tree.js"
 
 /** A value a node owns. */
 export interface State<in out A> {
@@ -14,7 +14,7 @@ export interface State<in out A> {
 export function cellOf<A>(node: Live, initial: A, codec?: Codec): State<A> & { readonly at: number } {
   if (node.shape) throw new TypeError(`${pathOf(node)} is made, so it cannot declare more state`)
   // A page is never saved, so its state may be anything, such as a loaded picture.
-  const kept = node.tree.page ? (value: A) => value : freeze
+  const kept = node.tree.page ? (value: A) => value : freezeState
   const at = node.cells.push(kept(initial)) - 1
   node.codecs.push(codec && { encode: codec.encode, decode: (json, services) => freeze(codec.decode(json, services)) })
   const put = (value: A) => {
@@ -22,13 +22,17 @@ export function cellOf<A>(node: Live, initial: A, codec?: Codec): State<A> & { r
     touch(node)
     node.cells[at] = kept(value)
   }
-  const get = Effect.sync(() => node.cells[at] as A)
+  const now = () => {
+    reach(node)
+    return node.cells[at] as A
+  }
+  const get = Effect.sync(now)
   node.reads[at] = get
   return {
     at,
     get,
     set: value => Effect.sync(() => put(value)),
-    update: change => Effect.sync(() => put(change(node.cells[at] as A)))
+    update: change => Effect.sync(() => put(change(now())))
   }
 }
 

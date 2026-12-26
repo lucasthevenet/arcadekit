@@ -20,7 +20,7 @@ import * as Schema from "effect/Schema"
 import { freeze } from "../data.js"
 import { NodeFailed } from "../errors.js"
 import { jsonOf } from "../json.js"
-import { draw } from "../kernel/records.js"
+import { byText, draw } from "../kernel/records.js"
 import type { Pressable } from "../../input/actions.js"
 import type { Frame } from "../../input/frame.js"
 import type { SystemClock } from "../kernel/records.js"
@@ -45,6 +45,8 @@ export interface Saved {
   readonly children: readonly Saved[]
   /** What the match stood at when the node was made. Only the root and members of a group are ever made again alone. */
   readonly born?: Born | undefined
+  /** It has ended. A child that `make` adds is still saved then, because its parent holds what it offers. */
+  readonly freed?: true | undefined
 }
 
 export interface Born {
@@ -139,6 +141,8 @@ export class Live {
   /** Null until the node is made. */
   shape: { readonly of: unknown } | undefined
   freed = false
+  /** Whether it left the tree for good, so that no commit after this one holds what it was. */
+  gone = false
   /** Whether anything in or below this node differs from `last`. */
   touched = true
   last: Saved | undefined
@@ -169,6 +173,8 @@ export class Live {
 /** Something that acts on the whole tree once per tick, after every node has processed, such as physics. */
 export interface Server {
   value: unknown
+  /** Whether nothing in the game uses it. It is dropped then, because a game that is loaded does not know of it either. */
+  readonly idle: () => boolean
   readonly initial: () => unknown
   readonly codec: Codec
   readonly step: Run
@@ -185,8 +191,22 @@ export class Wiring extends Context.Service<Wiring, { readonly owner: Live }>()(
 
 export const pathOf = (node: Live): string => node.parent ? `${pathOf(node.parent)}/${node.name}` : node.name
 
+/**
+ * Before the state of a node is read or changed. Two things would not have the same answer after a rollback: a node that
+ * is gone, and the rest of the game while a node is being connected to it.
+ */
+export function reach(node: Live) {
+  if (node.gone) {
+    throw new TypeError(`${pathOf(node)} is gone. What \`spawn\` returned is good for as long as the node lives. ` +
+      "Keep its Node.self in a state, and find it with Node.part")
+  }
+  const { wiring } = node.tree
+  if (wiring !== undefined && !(wiring && inside(node, wiring))) throw new TypeError(onlyConnects)
+}
+
 /** Say that a node changed. */
 export function touch(node: Live) {
+  reach(node)
   if (node.tree.reading) throw new TypeError("A view reads the game. Only the game's own handlers can change it")
   for (let at: Live | undefined = node; at && !at.touched; at = at.parent) at.touched = true
 }
@@ -197,6 +217,7 @@ export function rest({ tree }: Live): Tree {
   if (tree.making > 0 && !tree.page) {
     throw new TypeError("While a node is made, it cannot look at the rest of the game. Ask in a handler, or pass it as a prop")
   }
+  if (tree.wiring !== undefined) throw new TypeError(onlyConnects)
   return tree
 }
 
@@ -327,6 +348,8 @@ export class Tree {
   seq = 0
   /** How many nodes are being made, each inside the one before. */
   making = 0
+  /** Set while signals are connected: the one node whose state is in reach, or null for none. */
+  wiring: Live | null | undefined
   private readonly waiting: (() => Run)[] = []
   private order: readonly Live[] | undefined
   private held: readonly (Capture & { readonly node: Live })[] | undefined
@@ -430,9 +453,24 @@ export class Tree {
       const made = Effect.provideContext(Effect.suspend(() => kind.make(node.props)), context)
       return Effect.flatMap(Effect.catchCause(made, cause => blame(node, cause)), shape => {
         node.shape = { of: shape }
+        // Nothing joins a node that has ended, but whoever asked for it still gets what it offers.
+        if (parent?.freed) this.free(node)
         // What waits for the nodes above waits until the last of them is made.
         return Effect.as(--this.making === 0 ? this.wake() : Effect.void, node)
       })
+    })
+  }
+
+  /**
+   * Run what connects signals. It runs again whenever a node is made again, when the rest of the game has moved on, so
+   * it reaches no more than the node it is for.
+   */
+  connecting(owner: Live | null, run: Run): Run {
+    if (this.page) return run
+    return Effect.suspend(() => {
+      const before = this.wiring
+      this.wiring = owner
+      return Effect.ensuring(run, Effect.sync(() => { this.wiring = before }))
     })
   }
 
@@ -456,6 +494,7 @@ export class Tree {
     this.order = undefined
     const mark = (at: Live) => {
       at.freed = true
+      at.touched = true
       at.children.forEach(mark)
     }
     mark(node)
@@ -473,14 +512,15 @@ export class Tree {
   }
 
   /** Forget a node. One that its parent always adds stays there, freed, because the parent still holds what it offers. */
-  private end(node: Live) {
-    const close = (at: Live) => {
-      at.children.forEach(close)
+  private end(node: Live, gone = node.parent?.join !== undefined) {
+    const close = (at: Live, gone: boolean) => {
+      for (const child of at.children) close(child, gone || at.join !== undefined)
       at.freed = true
+      at.gone = gone && !this.page
       for (const undo of at.undo.splice(0)) undo()
       if (this.byId.get(at.id) === at) this.byId.delete(at.id)
     }
-    close(node)
+    close(node, gone)
     this.order = undefined
     if (node.parent?.join) node.parent.children = node.parent.children.filter(it => it !== node)
   }
@@ -525,7 +565,10 @@ export class Tree {
   // One tick
   // -------------------------------------------------------------------------------------------------------------------
 
-  /** Players come and go, then messages and presses arrive, then timers, then every node, then the servers. */
+  /**
+   * Players come and go, then messages and presses arrive, then timers, then every node, then the servers. What joins or
+   * starts during a tick has its first turn in the next one, whatever it was that added it.
+   */
   run(beat: Beat, mail: Run) {
     this.beat = beat
     this.tick = beat.tick
@@ -536,6 +579,11 @@ export class Tree {
     const frames = Object.fromEntries(roster.flatMap(player => beat.frames[player] ? [[player, beat.frames[player]]] : []))
     const routing = this.routing = route(this, frames, this.spent, this.globals)
     this.spent = routing.spent
+    const there = this.nodes(), running: (() => Run)[] = []
+    for (const node of there) for (const timer of node.timers) {
+      const now = node.cells[timer.cell] as Countdown
+      if (now) running.push(() => this.count(node, timer, now))
+    }
     try {
       this.now(Effect.gen({ self: this }, function*() {
         for (const player of gone) yield* this.channel("left").tell(player)
@@ -550,15 +598,14 @@ export class Tree {
           yield* this.channel(`${action}/`).tell({ player, data }, node =>
             may(node) && !shared.some(other => routing.hears(node, other, action)))
         }
-        for (const node of this.nodes()) for (const timer of node.timers) yield* this.count(node, timer)
-        // A node that joins during this walk first processes on the next tick.
-        for (const node of this.nodes()) {
+        for (const count of running) yield* count()
+        for (const node of there) {
           if (node.processes.length === 0) continue
           const started = timer?.now()
           for (const process of node.processes) yield* within(node, () => process)
           timer?.system(node.kind.key, "process", started!, timer.now())
         }
-        for (const [name, { step }] of this.servers) {
+        for (const [name, { step }] of this.serving()) {
           const started = timer?.now()
           yield* step
           timer?.system(name, "after", started!, timer.now())
@@ -570,9 +617,9 @@ export class Tree {
     }
   }
 
-  private count(node: Live, { cell, run }: Clocked): Run {
-    const now = node.cells[cell] as Countdown
-    if (now === null || node.freed) return Effect.void
+  private count(node: Live, { cell, run }: Clocked, now: NonNullable<Countdown>): Run {
+    // One that was stopped, or started over since the tick began, is another countdown.
+    if (node.freed || node.cells[cell] !== now) return Effect.void
     touch(node)
     const left = now.left - 1
     node.cells[cell] = left > 0 ? { ...now, left } : now.every > 0 ? { ...now, left: now.every } : null
@@ -592,19 +639,25 @@ export class Tree {
     this.image = Object.freeze({}) as Image
   }
 
+  /** The servers in use, in an order that does not depend on which one was needed first. */
+  private serving() {
+    for (const [name, { idle }] of this.servers) if (idle()) this.servers.delete(name)
+    return [...this.servers].sort(([a], [b]) => byText(a, b))
+  }
+
   save(): Image {
     const image = (node: Live): Saved => {
       if (!node.touched && node.last) return node.last
       node.touched = false
       return node.last = Object.freeze({
         id: node.id, type: node.kind.key, name: node.name, props: node.props, cells: Object.freeze([...node.cells]),
-        children: Object.freeze(node.children.filter(it => !it.freed).map(image)), ...(node.born && { born: node.born })
+        children: Object.freeze(kept(node).map(image)), ...(node.born && { born: node.born }), ...(node.freed && { freed: true })
       })
     }
     const { tick, dt, next, random, roster, spent } = this
     return Object.freeze({
       tick, dt, next, random, roster, ...(spent !== nobody && { spent }), root: image(this.root),
-      servers: Object.freeze(Object.fromEntries([...this.servers].map(([name, { value }]) => [name, value])))
+      servers: Object.freeze(Object.fromEntries(this.serving().map(([name, { value }]) => [name, value])))
     })
   }
 
@@ -617,6 +670,7 @@ export class Tree {
     this.doomed = []
     this.waiting.length = 0
     this.making = 0
+    this.wiring = undefined
     this.running = undefined
     this.depth = 0
     this.reading = false
@@ -641,7 +695,10 @@ export class Tree {
   /** Whether a node can become what was saved by taking its values, without being made again. */
   private fits(node: Live, saved: Saved): boolean {
     if (node.last === saved && !node.touched) return true
-    if (node.freed || node.id !== saved.id || node.kind.key !== saved.type || node.props !== saved.props && node.parent?.join) return false
+    if (node.freed && !saved.freed || node.id !== saved.id || node.kind.key !== saved.type) return false
+    if (node.props !== saved.props && node.parent?.join) return false
+    // In another history the same number, and even the same props, can belong to a node that joined at another time.
+    if (node.born?.tick !== saved.born?.tick || node.born?.random !== saved.born?.random) return false
     if (node.join) return true // Members are compared one by one.
     return saved.children.every(child => {
       const own = node.children.find(it => it.name === child.name)
@@ -651,7 +708,7 @@ export class Tree {
 
   /** Make a node a second time, exactly as the first time, then give it what was saved. */
   private again(parent: Live | undefined, old: Live | undefined, saved: Saved, decode: boolean): Run<Live> {
-    if (old) this.end(old)
+    if (old) this.end(old, true)
     this.next = saved.id
     this.tick = saved.born!.tick
     this.random = saved.born!.random
@@ -680,19 +737,19 @@ export class Tree {
     if (node.join) this.members(node, saved, decode)
     else {
       for (const child of saved.children) {
-        const own = node.children.find(it => it.name === child.name && !it.freed)
+        const own = node.children.find(it => it.name === child.name)
         if (!own) throw new TypeError(`${pathOf(node)} has no ${child.name}`)
         this.put(own, child, decode)
       }
-      for (const own of node.children) {
-        if (!own.freed && !saved.children.some(child => child.name === own.name)) this.end(own)
-      }
+      if (saved.children.length !== node.children.length) throw new TypeError(`${pathOf(node)} has other children than were saved`)
     }
+    if (saved.freed && !node.freed) this.end(node)
     node.touched = decode
     node.last = decode ? undefined : saved
   }
 
   private members(group: Live, saved: Saved, decode: boolean) {
+    if (saved.children.some(it => it.freed)) throw new TypeError(`${pathOf(group)} holds a member that has ended`)
     const had = new Map(group.children.map(it => [it.id, it]))
     const kept = saved.children.map(member => {
       const own = had.get(member.id)
@@ -721,12 +778,12 @@ export class Tree {
       props: node.parent && !node.parent.join ? null
         : write(pathOf(node), node.kind.props && jsonOf(node.kind.props), node.props),
       cells: node.cells.map((value, i) => write(pathOf(node), node.codecs[i], value)),
-      children: node.children.filter(it => !it.freed).map(image), ...(node.born && { born: node.born })
+      children: kept(node).map(image), ...(node.born && { born: node.born }), ...(node.freed && { freed: true })
     })
     const { tick, dt, next, random, roster, spent } = this
     return {
       tick, dt, next, random, roster, ...(spent !== nobody && { spent }), root: image(this.root),
-      servers: Object.fromEntries([...this.servers].map(([name, { codec, value }]) => [name, write(name, codec, value)]))
+      servers: Object.fromEntries(this.serving().map(([name, { codec, value }]) => [name, write(name, codec, value)]))
     }
   }
 
@@ -758,6 +815,12 @@ export class Tree {
     }
   }
 }
+
+/** The children a commit holds. Members of a group are only there while they live. */
+const kept = (node: Live) => node.join ? node.children.filter(it => !it.freed) : node.children
+
+const onlyConnects = "What a group does for each member, and the search for a signal, run again after a rollback. " +
+  "So they can only connect signals. Read and change the rest of the game in a handler, or after `spawn`"
 
 const waits = "A node cannot wait, because a tick has to end and a rollback cannot save what waits. " +
   "Use Node.after, Node.every or Node.timer"
@@ -803,7 +866,7 @@ const uint32 = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff_f
 const saved: Schema.Codec<Saved> = Schema.Struct({
   id: counter, type: Schema.String, name: Schema.String, props: Schema.Json, cells: Schema.Array(Schema.Json),
   children: Schema.Array(Schema.suspend((): Schema.Codec<Saved> => saved)),
-  born: Schema.optionalKey(Schema.Struct({ tick: counter, random: uint32 }))
+  born: Schema.optionalKey(Schema.Struct({ tick: counter, random: uint32 })), freed: Schema.optionalKey(Schema.Literal(true))
 })
 const image = Schema.Struct({
   tick: counter, dt: Schema.Finite.check(Schema.isGreaterThan(0)), next: counter, random: uint32,
@@ -830,6 +893,7 @@ export function parse(json: unknown): Image {
     children.forEach(visit)
   }
   visit(image.root)
+  if (image.root.freed) throw new TypeError(`${image.root.name} is the root, which never ends`)
   return image
 }
 
