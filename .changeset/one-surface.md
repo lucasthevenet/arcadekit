@@ -10,7 +10,7 @@
 
 ```ts
 class Page extends Node.Service<Page>()("Page", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Draw3D.Box.add("Crate", { color: 0xeb796f })
     yield* Draw2D.Text.add("Score", { x: 16, y: 36, value: "120", font: "bold 24px sans-serif", fill: "white" })
   })

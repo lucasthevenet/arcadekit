@@ -17,14 +17,14 @@ import { Save } from "arcadekit/save"
 const Run = Save.define("run", { version: 1, schema: Schema.String })
 
 class Game extends Node.Service<Game>()("Game", {
-  make: Effect.fnUntraced(function*({ saved }: {
+  make: Effect.fn(function*({ saved }: {
     readonly saved: { readonly value: string; readonly revision: number } | undefined
   }) {
     const revision = yield* Node.state(saved?.revision ?? 0), problem = yield* Node.state("")
     const match = yield* Session.add("Match", Session.local(RaceGame, {
       props: { runId: "practice" }, ...(saved && { resume: saved.value })
     }))
-    const write = Effect.fnUntraced(function*(value: string) {
+    const write = Effect.fn("Game.write")(function*(value: string) {
       yield* revision.set(yield* Run.write({ slot: "one", value, expectedRevision: yield* revision.get }))
     }, Effect.catch(error => problem.set(error._tag)))
 

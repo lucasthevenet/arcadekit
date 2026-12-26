@@ -20,7 +20,7 @@ const manifest = Manifest.version("1", Art)
 
 class Sprint extends Node.Service<Sprint>()("Sprint", {
   props: Schema.Struct({ course: Course }),
-  make: Effect.fnUntraced(function*({ course }) {
+  make: Effect.fn(function*({ course }) {
     const x = yield* Node.state(course.start)
     yield* Node.process(x.update(x => x + course.speed))
     return { x: x.get }
@@ -33,7 +33,7 @@ A tick cannot wait, so a game never loads anything itself. A node of the page do
 
 ```ts
 class Run extends Node.Service<Run>()("Run", {
-  make: Effect.fnUntraced(function*({ course }: { readonly course: typeof Course.Type }) {
+  make: Effect.fn(function*({ course }: { readonly course: typeof Course.Type }) {
     const match = yield* Session.add("Match", Session.local(SprintGame, { props: { course } }))
     yield* Node.follow(Sprint, Track, { in: match })
     const car = yield* Node.load(Art.car)
@@ -42,7 +42,7 @@ class Run extends Node.Service<Run>()("Run", {
 }) {}
 
 class Garage extends Node.Service<Garage>()("Garage", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const failed = yield* Node.state(false)
     const runs = yield* Node.group("Runs", Run)
     yield* Node.fork(Effect.matchEffect(Asset.acquire(Art.course), {
@@ -64,7 +64,7 @@ The course arrives in the game as props. That keeps the simulation synchronous, 
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 
 class Track extends Node.Service<Track>()("Track", {
-  make: Effect.fnUntraced(function*({ x }: Node.Observed<typeof Sprint>) {
+  make: Effect.fn(function*({ x }: Node.Observed<typeof Sprint>) {
     const car = yield* Node.load(Art.car)
     yield* Draw2D.Image.add("Car", { image: car, x: Node.between(x), y: 68, width: 48, height: 32 })
   })
@@ -72,7 +72,7 @@ class Track extends Node.Service<Track>()("Track", {
 
 const picture = Browser.surface(Run, { size: [480, 160], label: "Race track", until: run => run.ready })
 
-const GarageView = Browser.node(Garage, Effect.fnUntraced(function*(h, garage) {
+const GarageView = Browser.node(Garage, Effect.fn(function*(h, garage) {
   return h.main((yield* garage.failed) ? "Course unavailable" : h.nodes(picture))
 }))
 

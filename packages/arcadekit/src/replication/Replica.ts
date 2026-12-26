@@ -19,7 +19,7 @@ export { type Projector, type SessionProjection } from "./session.js"
  * import { Replica } from "arcadekit/replication"
  *
  * class Round extends Node.Service<Round>()("Round", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const score = yield* Node.state(0), deck = yield* Node.state([3, 1, 2])
  *     return { score: score.get, deck: deck.get }
  *   })

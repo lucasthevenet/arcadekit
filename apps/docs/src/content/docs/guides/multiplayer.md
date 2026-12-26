@@ -17,7 +17,7 @@ const Pad = Input.actions("Race", {
 })
 
 class Car extends Node.Service<Car>()("Car", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
     const x = yield* Node.state(0)
     yield* Node.connect(Node.pressed(Pad.Dash, player), () => x.update(x => x + 6))
     yield* Node.process(Effect.gen(function*() {
@@ -29,7 +29,7 @@ class Car extends Node.Service<Car>()("Car", {
 }) {}
 
 class Track extends Node.Service<Track>()("Track", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const cars = yield* Node.group("Cars", Car)
     yield* Node.connect(Node.joined, player => cars.spawn({ player }))
     yield* Node.connect(Node.left, player => cars.free(car => car.player === player))
@@ -80,13 +80,13 @@ A page writes none of this. A node of it opens the match, and a layer supplies t
 const Door = Input.actions("Door", { Enter: Input.button([Input.key("Enter")]) })
 
 class Online extends Node.Service<Online>()("Online", {
-  make: Effect.fnUntraced(function*({ room }: { readonly room: string }) {
+  make: Effect.fn(function*({ room }: { readonly room: string }) {
     return { match: yield* Session.add("Match", Session.online(TrackGame, { room })) }
   })
 }) {}
 
 class Lobby extends Node.Service<Lobby>()("Lobby", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const matches = yield* Node.group("Matches", Online)
     const join = Effect.andThen(matches.free(), matches.spawn({ room: "practice" }))
     yield* Node.connect(Node.pressed(Door.Enter), () => join)
@@ -190,7 +190,7 @@ A page in a match knows two states of it. The **confirmed** state is what every 
 import { Browser } from "arcadekit/browser"
 
 class Flag extends Node.Service<Flag>()("Flag", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const owner = yield* Node.state<Player.Id | null>(null)
     yield* Node.connect(Node.pressed(Pad.Dash), ({ player }) => owner.update(owner => owner ?? player))
     return { owner: owner.get }
@@ -199,7 +199,7 @@ class Flag extends Node.Service<Flag>()("Flag", {
 const FlagGame = Node.simulation(Flag, { input: [Pad] })
 
 // The flag leaves its pole at once. The winner gets a name when the match has agreed on who came first.
-const FlagView = Browser.node(Flag, Effect.fnUntraced(function*(h, flag) {
+const FlagView = Browser.node(Flag, Effect.fn(function*(h, flag) {
   const taken = (yield* flag.owner) !== null
   return h.div(
     h.img.attrs({ src: taken ? "/pole.png" : "/flag.png", alt: "" }),
@@ -208,7 +208,7 @@ const FlagView = Browser.node(Flag, Effect.fnUntraced(function*(h, flag) {
 }))
 
 class Yard extends Node.Service<Yard>()("Yard", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const match = yield* Session.add("Match", Session.online(FlagGame, { room: "practice" }))
     const free = match.predicted(flag => Effect.map(flag.owner, owner => owner === null))
     const winner = Effect.map(match.read(flag => flag.owner), Option.getOrNull)
@@ -217,7 +217,7 @@ class Yard extends Node.Service<Yard>()("Yard", {
 }) {}
 
 // The hint goes with the flag. The result waits until it cannot change.
-export const YardView = Browser.node(Yard, Effect.fnUntraced(function*(h, yard) {
+export const YardView = Browser.node(Yard, Effect.fn(function*(h, yard) {
   return h.main(
     h.session(yard.match, FlagView),
     (yield* yard.free) && h.p("Press Space to grab it"),
@@ -250,7 +250,7 @@ A node with a [place](/guides/nodes/#draw-it) needs neither. What follows it is 
 import { Canvas, Draw2D } from "arcadekit/browser"
 
 class Sprint extends Node.Service<Sprint>()("Sprint", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const x = yield* Node.state(0)
     yield* Node.connect(Node.pressed(Pad.Dash), () => x.update(x => x + 6))
     return { x: x.get }
@@ -264,7 +264,7 @@ class SprintView extends Node.Service<SprintView>()("SprintView", {
 }) {}
 
 class Stand extends Node.Service<Stand>()("Stand", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const match = yield* Session.add("Match", Session.online(SprintGame, { room: "practice" }))
     yield* Node.follow(Sprint, SprintView, { in: match })
     // The label belongs to the page and stays above the runner.
@@ -298,14 +298,14 @@ interface Crate {
   readonly x: number
 }
 class Belt extends Node.Service<Belt>()("Belt", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const heading = yield* Node.state(0), crates = yield* Node.state<readonly Crate[]>([])
     return { heading: heading.get, crates: crates.get }
   })
 }) {}
 
 export class BeltView extends Node.Service<BeltView>()("BeltView", {
-  make: (belt: Node.Observed<typeof Belt>) => Canvas.paint(Effect.fnUntraced(function*(h) {
+  make: (belt: Node.Observed<typeof Belt>) => Canvas.paint(Effect.fn(function*(h) {
     const heading = yield* Node.between(belt.heading, Scalar.lerpAngle)
     const crates = yield* Node.between(belt.crates, (before, now, t) => {
       const last = new Map(before.map(({ id, x }) => [id, x]))
@@ -336,11 +336,11 @@ const Fists = Input.actions("Fists", {
 })
 
 class Duel extends Node.Service<Duel>()("Duel", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const health = yield* Node.state<Readonly<Record<string, number>>>({}), over = yield* Node.state(false)
     yield* Node.connect(Node.joined, player => health.update(all => ({ ...all, [player]: 10 })))
 
-    yield* Node.connect(Node.pressed(Fists.Punch), Effect.fnUntraced(function*({ player }) {
+    yield* Node.connect(Node.pressed(Fists.Punch), Effect.fn(function*({ player }) {
       for (const other of yield* Node.players) {
         if (other === player || (yield* Node.input(Fists, other)).Guard) continue
         yield* health.update(all => ({ ...all, [other]: (all[other] ?? 0) - 1 }))
@@ -461,7 +461,7 @@ const pausable = SessionHost.host(Session.online(TrackGame, { room: "practice", 
 const Menu = Input.actions("Menu", { Pause: Input.button([Input.key("Escape")]) })
 
 class Table extends Node.Service<Table>()("Table", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const open = yield* Node.state(false)
     yield* Node.connect(Node.pressed(Menu.Pause), () => open.update(open => !open))
     const match = yield* Session.add("Match", Session.online(TrackGame, { room: "practice" }), { frozen: open.get })
@@ -469,7 +469,7 @@ class Table extends Node.Service<Table>()("Table", {
   })
 }) {}
 
-export const TableView = Browser.node(Table, Effect.fnUntraced(function*(h, table) {
+export const TableView = Browser.node(Table, Effect.fn(function*(h, table) {
   const { paused } = yield* table.match.link
   return h.main(
     h.p.attr("role", "status").children(

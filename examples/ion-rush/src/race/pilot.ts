@@ -68,13 +68,13 @@ function fly(craft: Flight, steer: number, brake: boolean, dt: number) {
 
 // The craft a player flies. It owns how it flies, its battery and its laps.
 export class Pilot extends Node.Service<Pilot>()("Pilot", {
-  make: Effect.fnUntraced(function* ({ player }: { readonly player: Player.Id }) {
+  make: Effect.fn(function* ({ player }: { readonly player: Player.Id }) {
     // These numbers change together, so they are one value.
     const flight = yield* Node.state(grounded)
 
     yield* Node.connect(
       Node.pressed(Controls.Boost, player),
-      Effect.fnUntraced(function* () {
+      Effect.fn(function* () {
         const race = yield* Race
         const { charge, finished } = yield* flight.get
         if ((yield* race.clock) < 0 || finished || charge < 1) return

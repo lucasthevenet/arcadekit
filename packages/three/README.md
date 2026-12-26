@@ -11,7 +11,7 @@ import { Node } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 
 class RinkView extends Node.Service<RinkView>()("RinkView", {
-  make: Effect.fnUntraced(function*({ x }: Node.Observed<typeof Rink>) {
+  make: Effect.fn(function*({ x }: Node.Observed<typeof Rink>) {
     yield* Draw3D.Camera.add("Camera", { projection: "orthographic", height: 180 })
     yield* Draw3D.Sphere.add("Skater", {
       position: Effect.map(Node.between(x), x => [x - 160, 0, -20]), scale: 16, color: 0x52dfc4
@@ -35,13 +35,13 @@ class LampView extends Node.Service<LampView>()("LampView", {
 }) {}
 /** A camera looks along -z from where the node is that adds it. */
 class Eye extends Node.Service<Eye>()("Eye", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Node3D.place({ x: 0, y: 2, z: 8 })
     yield* Draw3D.Camera.add("Camera")
   })
 }) {}
 class StreetView extends Node.Service<StreetView>()("StreetView", {
-  make: Effect.fnUntraced(function*(_: Node.Observed<typeof Street>) {
+  make: Effect.fn(function*(_: Node.Observed<typeof Street>) {
     yield* Eye.add("Eye")
     yield* Node.follow(Lamp, LampView)
     yield* Aim.add("Aim")
@@ -55,7 +55,7 @@ Put what needs a camera of its own into a node with `Draw3D.layer`. It lies over
 
 ```ts
 class Aim extends Node.Service<Aim>()("Aim", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Draw3D.layer
     yield* Draw3D.Camera.add("Camera", { projection: "orthographic", height: 180 })
     yield* Draw3D.Plane.add("Cross", { position: [0, 0, -1], scale: 4, color: 0xffffff })

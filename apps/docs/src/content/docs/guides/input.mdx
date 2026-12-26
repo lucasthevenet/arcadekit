@@ -18,7 +18,7 @@ export const Skate = Input.actions("Skate", {
 })
 
 export class Skater extends Node.Service<Skater>()("Skater", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
     const x = yield* Node.state(0), height = yield* Node.state(0)
     yield* Node.connect(Node.pressed(Skate.Jump, player), () => height.update(height => height > 0 ? height : 1))
     yield* Node.process(Effect.gen(function*() {
@@ -32,7 +32,7 @@ export class Skater extends Node.Service<Skater>()("Skater", {
 }) {}
 
 export class Rink extends Node.Service<Rink>()("Rink", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const skaters = yield* Node.group("Skaters", Skater)
     yield* Node.connect(Node.joined, player => skaters.spawn({ player }))
     yield* Node.connect(Node.left, player => skaters.free(skater => skater.player === player))
@@ -117,19 +117,19 @@ const Draw = Input.actions("Draw", {
 })
 
 class Hand extends Node.Service<Hand>()("Hand", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const cards = yield* Node.state<readonly string[]>(["Fox", "Hare", "Owl"])
     const played = yield* Node.state<readonly string[]>([])
 
-    yield* Node.connect(Node.pressed(Draw.Play), Effect.fnUntraced(function*({ data }) {
+    yield* Node.connect(Node.pressed(Draw.Play), Effect.fn(function*({ data }) {
       if (!(yield* cards.get).includes(data.card)) return
       yield* cards.update(all => all.filter(card => card !== data.card))
       yield* played.update(all => [...all, data.card])
     }))
-    yield* Node.connect(Node.pressed(Draw.Shuffle), Effect.fnUntraced(function*() {
+    yield* Node.connect(Node.pressed(Draw.Shuffle), Effect.fn(function*() {
       yield* cards.set(yield* Random.shuffle(yield* cards.get))
     }))
-    yield* Node.connect(Node.pressed(Draw.Undo), Effect.fnUntraced(function*() {
+    yield* Node.connect(Node.pressed(Draw.Undo), Effect.fn(function*() {
       const card = (yield* played.get).at(-1)
       if (card === undefined) return
       yield* played.update(all => all.slice(0, -1))
@@ -139,7 +139,7 @@ class Hand extends Node.Service<Hand>()("Hand", {
   })
 }) {}
 
-export const HandView = Browser.node(Hand, Effect.fnUntraced(function*(h, hand) {
+export const HandView = Browser.node(Hand, Effect.fn(function*(h, hand) {
   const cards = yield* hand.cards, played = yield* hand.played
   return h.div(
     ...cards.map(card => h.button.on("click", Draw.Play({ card })).children(card)),
@@ -207,7 +207,7 @@ const Stick = Input.actions("Stick", {
 })
 
 class Walker extends Node.Service<Walker>()("Walker", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
     const at = yield* Node.state(Vec2.make(160, 90)), stick = yield* Node.state(Vec2.zero)
     yield* Node.process(Effect.gen(function*() {
       const { X, Y } = yield* Node.input(Stick, player), dt = yield* Node.delta
@@ -222,7 +222,7 @@ class Walker extends Node.Service<Walker>()("Walker", {
 }) {}
 
 export class WalkerView extends Node.Service<WalkerView>()("WalkerView", {
-  make: Effect.fnUntraced(function*({ at, stick }: Node.Observed<typeof Walker>) {
+  make: Effect.fn(function*({ at, stick }: Node.Observed<typeof Walker>) {
     const knob = Effect.map(stick, tilt => Vec2.add(base, Vec2.scale(tilt, base.radius)))
     yield* Draw2D.Circle.add("Body", {
       x: Effect.map(at, at => at.x), y: Effect.map(at, at => at.y), radius: 8, fill: "teal"
@@ -259,7 +259,7 @@ const Orbit = Input.actions("Orbit", {
 })
 
 class Hiker extends Node.Service<Hiker>()("Hiker", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
     const at = yield* Node.state(Vec2.zero)
     yield* Node.process(Effect.gen(function*() {
       const { MoveX, MoveY } = yield* Node.input(Walk, player), dt = yield* Node.delta
@@ -269,7 +269,7 @@ class Hiker extends Node.Service<Hiker>()("Hiker", {
   })
 }) {}
 class Meadow extends Node.Service<Meadow>()("Meadow", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const hikers = yield* Node.group("Hikers", Hiker)
     yield* Node.connect(Node.joined, player => hikers.spawn({ player }))
   })
@@ -284,7 +284,7 @@ const turned = (yaw: number) => Input.map(Walk, ({ MoveX, MoveY }) => {
 
 /** The page holds the camera of this machine. */
 export class Page extends Node.Service<Page>()("Page", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
     const yaw = yield* Node.state(0)
     yield* Node.process(Effect.gen(function*() {
       const { Turn } = yield* Node.input(Orbit, player), dt = yield* Node.delta
@@ -310,7 +310,7 @@ const Aim = Input.actions("Aim", {
 })
 
 export class Archer extends Node.Service<Archer>()("Archer", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
     const at = yield* Node.state(Vec2.zero), yaw = yield* Node.state(0)
     yield* Node.process(Effect.gen(function*() {
       const { MoveX, MoveY } = yield* Node.input(Walk, player), { Look } = yield* Node.input(Aim, player)
@@ -361,7 +361,7 @@ import { Pilot } from "./pilot"
 
 class Keys extends Node.Service<Keys>()("Keys", { make: () => Effect.succeed({}) }) {}
 
-export const KeysView = Browser.node(Keys, Effect.fnUntraced(function*(h) {
+export const KeysView = Browser.node(Keys, Effect.fn(function*(h) {
   const bindings = yield* Input.Bindings
   const listening = yield* bindings.listening
   const arrows = Input.bind(Pilot.Move, Input.keys("ArrowLeft", "ArrowRight"))
@@ -385,7 +385,7 @@ Several nodes can listen to the same action, and each of them receives it. `Node
 
 ```ts
 export class Countdown extends Node.Service<Countdown>()("Countdown", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Node.capture([Skate])
     yield* Node.after("3 seconds", Node.free)
   })

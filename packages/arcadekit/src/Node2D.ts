@@ -8,7 +8,7 @@
  * import { Node, Node2D } from "arcadekit"
  *
  * class Turret extends Node.Service<Turret>()("Turret", {
- *   make: Effect.fnUntraced(function*({ at }: { readonly at: Node2D.At }) {
+ *   make: Effect.fn(function*({ at }: { readonly at: Node2D.At }) {
  *     const aim = yield* Node2D.place(at)
  *     return { turn: (by: number) => aim.update(pose => ({ ...pose, angle: pose.angle + by })), muzzle: Node2D.pose }
  *   })
@@ -92,7 +92,7 @@ export const place = (at: At): Effect.Effect<State<Pose>, never, Making> => own.
  * import { Node, Node2D } from "arcadekit"
  *
  * class Clock extends Node.Service<Clock>()("Clock", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const seconds = yield* Node.state(0)
  *     yield* Node.process(seconds.update(n => n + 1 / 60))
  *     return { seconds: seconds.get }

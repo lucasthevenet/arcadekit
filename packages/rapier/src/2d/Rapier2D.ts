@@ -29,7 +29,7 @@ async function load() {
  * import { Rapier2D } from "@arcadekit/rapier/2d"
  *
  * class Ball extends Node.Service<Ball>()("Ball", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const body = yield* Body2D.make(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 0, y: 5 })
  *     return { pose: body.pose.get }
  *   })

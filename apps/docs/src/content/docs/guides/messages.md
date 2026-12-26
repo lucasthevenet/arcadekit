@@ -26,7 +26,7 @@ import { Input, Message, Node, Player } from "arcadekit"
 const Sail = Input.actions("Sail", { Boost: Input.button([Input.key("Space")]) })
 
 class Boat extends Node.Service<Boat>()("Boat", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
     const x = yield* Node.state(0), lap = yield* Node.state(0), speed = yield* Node.state(1)
     const lapped = yield* Node.signal<number>()
 
@@ -55,12 +55,12 @@ Whoever has the boat can `yield* boat.slow`. The method runs at once, and the ne
 class LapCompleted extends Message.make("LapCompleted", { player: Player.Id, lap: Schema.Int }) {}
 
 class Regatta extends Node.Service<Regatta>()("Regatta", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const banner = yield* Node.state("")
     const hide = yield* Node.timer("2 seconds", banner.set(""))
 
     const boats = yield* Node.group("Boats", Boat, (boat, { player }) =>
-      Node.connect(boat.lapped, Effect.fnUntraced(function*(lap) {
+      Node.connect(boat.lapped, Effect.fn(function*(lap) {
         yield* banner.set(`${player} finished lap ${lap}`)
         yield* hide.start()
         yield* Node.announce(new LapCompleted({ player, lap }))
@@ -102,7 +102,7 @@ A page hears it from the match.
 import { Session } from "arcadekit"
 
 class Page extends Node.Service<Page>()("Page", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const laps = yield* Node.state(0)
     const match = yield* Session.add("Match", Session.local(Game))
     yield* Node.connect(match.heard(LapCompleted), ({ lap }) => laps.set(lap))
@@ -144,7 +144,7 @@ class Played extends Message.make("Played", { map: Schema.String }) {}
 class Scored extends Message.authority("Scored", { points: Schema.Int }) {}
 
 class Round extends Node.Service<Round>()("Round", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const points = yield* Node.state<number | null>(null)
     yield* Node.after("1 second", Node.announce(new Played({ map: "dunes" })))
     yield* Node.connect(Node.told(Scored), scored => points.set(scored.points))
@@ -153,7 +153,7 @@ class Round extends Node.Service<Round>()("Round", {
 }) {}
 const RoundGame = Node.simulation(Round, { emits: [Played], accepts: [Scored] })
 
-export const judging = Policy.onConfirmed(RoundGame, Played, Effect.fnUntraced(function*({ message }) {
+export const judging = Policy.onConfirmed(RoundGame, Played, Effect.fn(function*({ message }) {
   const judge = yield* Judge
   return [new Scored({ points: yield* judge.score(message.map) })]
 }))

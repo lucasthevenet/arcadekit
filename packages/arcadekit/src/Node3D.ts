@@ -82,7 +82,7 @@ export const place = (at: At): Effect.Effect<State<Pose>, never, Making> =>
  * import { Node, Node3D } from "arcadekit"
  *
  * class Train extends Node.Service<Train>()("Train", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const distance = yield* Node.state(0)
  *     yield* Node.process(distance.update(n => n + 0.1))
  *     return { distance: distance.get }

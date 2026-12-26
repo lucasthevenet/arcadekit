@@ -15,7 +15,7 @@ import { Node } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
 class Garden extends Node.Service<Garden>()("Garden", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const height = yield* Node.state(0), blooming = yield* Node.state(false)
     const bloom = yield* Node.timer("2 seconds", blooming.set(true))
     const season: Node.Timer = yield* Node.every("1 second", Effect.gen(function*() {
@@ -91,7 +91,7 @@ import { Session } from "arcadekit"
 const GardenGame = Node.simulation(Garden)
 
 export class Visit extends Node.Service<Visit>()("Visit", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const seed = yield* Random.nextIntBetween(1, 1_000_000)
     return { match: yield* Session.add("Match", Session.local(GardenGame, { seed })) }
   })

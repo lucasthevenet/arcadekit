@@ -8,7 +8,7 @@ import { Platform } from "./platform.ts"
 // One attempt at the race, from the grid to the results. A restart is a new one.
 // It hears confirmed messages only, so no cue ever plays for a guess.
 export class Run extends Node.Service<Run>()("Run", {
-  make: Effect.fnUntraced(function* () {
+  make: Effect.gen(function* () {
     const phase = yield* Node.state<"race" | "pause" | "results">("race")
     const race = yield* Session.add("Race", Session.local(RaceGame), {
       frozen: Effect.map(phase.get, now => now !== "race")
@@ -23,7 +23,7 @@ export class Run extends Node.Service<Run>()("Run", {
     yield* Node.connect(race.heard(Countdown), ({ seconds }) => cue("signal", seconds === 0 ? 1.5 : 1))
     yield* Node.connect(
       race.heard(Finished),
-      Effect.fnUntraced(function* ({ ticks }) {
+      Effect.fn(function* ({ ticks }) {
         yield* phase.set("results")
         yield* cue("signal", 1.5)
         yield* finished.emit(ticks)

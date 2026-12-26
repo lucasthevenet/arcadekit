@@ -9,7 +9,7 @@
 
 ```ts
 class Aim extends Node.Service<Aim>()("Aim", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Draw3D.layer
     yield* Draw3D.Camera.add("Flat", { projection: "orthographic", height: 360 })
     yield* Draw3D.Plane.add("Cross", { scale: 6 })

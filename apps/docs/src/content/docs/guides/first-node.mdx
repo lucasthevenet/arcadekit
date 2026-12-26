@@ -27,7 +27,7 @@ A **node** is one part of a game, with state of its own and things it does. The 
 
 Arcadekit is written with [Effect](https://effect.website/). You need little of it to start. An **Effect** is a description of something to do, such as "read `x`". It does nothing until something runs it.
 
-`Effect.gen(function*() { ... })` puts several Effects in a row. Inside it, `yield*` does one of them and gives you its result. `Effect.fnUntraced(function*(props) { ... })` is the same for a function with arguments.
+`Effect.gen(function*() { ... })` puts several Effects in a row. Inside it, `yield*` does one of them and gives you its result. `Effect.fn(function*(props) { ... })` is the same for a function with arguments.
 
 If you forget a `yield*`, nothing happens. `x.set(3)` on a line of its own only describes the change.
 
@@ -101,7 +101,7 @@ When the page has more than a canvas, write the node that holds the match. `Brow
 import { Session } from "arcadekit"
 
 class Page extends Node.Service<Page>()("Page", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const match = yield* Session.add("Match", Session.local(RinkGame))
     yield* Node.follow(Rink, RinkView, { in: match })
     return { match }
@@ -109,7 +109,7 @@ class Page extends Node.Service<Page>()("Page", {
 }) {}
 const picture = Browser.surface(Page, { size: [320, 180] })
 
-const Position = Browser.node(Rink, Effect.fnUntraced(function*(h, rink) {
+const Position = Browser.node(Rink, Effect.fn(function*(h, rink) {
   return h.output(`${Math.round(yield* rink.x)} px`)
 }))
 export const page = Browser.node(Page, (h, { match }) => h.div(

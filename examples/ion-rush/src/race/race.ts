@@ -8,7 +8,7 @@ import { grid, Rival } from "./rival.ts"
 // One pilot against five rivals. The rivals move first, so they react to where
 // the pilot was, and the finish line sees everybody where they are now.
 export const RaceScene = Node.implement(Race, {
-  make: Effect.fnUntraced(function* () {
+  make: Effect.gen(function* () {
     const clock = yield* Node.state(-180)
     const rivals = yield* Effect.forEach(grid, (_, slot) => Rival.add(`Rival ${slot + 1}`, { slot }))
     const pilot = yield* Pilot.add("Pilot", { player: Player.Id.make("0") })

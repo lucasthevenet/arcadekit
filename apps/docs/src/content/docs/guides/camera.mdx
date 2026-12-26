@@ -38,7 +38,7 @@ import { Browser, Draw2D } from "arcadekit/browser"
 import { Bounds2 } from "arcadekit/math"
 
 class Rover extends Node.Service<Rover>()("Rover", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const place = yield* Node2D.place({ x: 100, y: 240 })
     yield* Node.process(place.update(pose => ({ ...pose, x: pose.x + 2 })))
     return { at: place.get }
@@ -46,7 +46,7 @@ class Rover extends Node.Service<Rover>()("Rover", {
 }) {}
 
 class Park extends Node.Service<Park>()("Park", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const rover = yield* Rover.add("Rover")
     return { at: rover.at }
   })
@@ -55,7 +55,7 @@ class Park extends Node.Service<Park>()("Park", {
 const park = Bounds2.make(Vec2.zero, Vec2.make(1920, 960)), zoom = 1.5
 
 class Eye extends Node.Service<Eye>()("Eye", {
-  make: Effect.fnUntraced(function*({ target }: { readonly target: Node.Reading<Vec2.Vec2> }) {
+  make: Effect.fn(function*({ target }: { readonly target: Node.Reading<Vec2.Vec2> }) {
     yield* Node2D.bind(Effect.map(Node.between(target, Vec2.lerp), center =>
       Camera2D.make({ viewport: surface, bounds: park, zoom, center }).center))
     yield* Draw2D.Camera.add("Camera", { zoom })
@@ -66,7 +66,7 @@ class RoverView extends Node.Service<RoverView>()("RoverView", {
     Draw2D.Circle.add("Body", { x: 0, y: 0, radius: 14, fill: "#ff6443" })
 }) {}
 class ParkView extends Node.Service<ParkView>()("ParkView", {
-  make: Effect.fnUntraced(function*({ at }: Node.Observed<typeof Park>) {
+  make: Effect.fn(function*({ at }: Node.Observed<typeof Park>) {
     yield* Eye.add("Eye", { target: at })
     yield* Draw2D.Rect.add("Grass", { x: 0, y: 0, width: 1920, height: 960, fill: "#91c96a" })
     yield* Node.follow(Rover, RoverView)

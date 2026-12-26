@@ -38,7 +38,7 @@ import { Message, Node, Node2D } from "arcadekit"
 class Announced extends Message.authority("Announced", { change: Region.changeSchema(Cave.schema) }) {}
 
 class Coin extends Node.Service<Coin>()("Coin", {
-  make: Effect.fnUntraced(function*({ at, points }: { readonly at: Node2D.At; readonly points: number }) {
+  make: Effect.fn(function*({ at, points }: { readonly at: Node2D.At; readonly points: number }) {
     yield* Node2D.place(at)
     return { points }
   })
@@ -46,7 +46,7 @@ class Coin extends Node.Service<Coin>()("Coin", {
 
 class Section extends Node.Service<Section>()("Section", {
   props: Schema.Struct({ id: Schema.String, plan: Cave.schema }),
-  make: Effect.fnUntraced(function*({ plan }) {
+  make: Effect.fn(function*({ plan }) {
     for (const item of plan.spawns) {
       if (item._tag === "Coin") {
         yield* Coin.add(item.id, { at: Level.position(item), points: item.props.points })
@@ -56,7 +56,7 @@ class Section extends Node.Service<Section>()("Section", {
 }) {}
 
 class Caves extends Node.Service<Caves>()("Caves", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const state = yield* Node.state(regions, { schema: Region.schema(Cave.schema) })
     const sections = yield* Node.group("Sections", Section)
 
@@ -116,7 +116,7 @@ const Hoard = World.define({ components: [Position, Points], resources: [Links] 
 
 class Treasury extends Node.Service<Treasury>()("Treasury", {
   props: Schema.Struct({ plan: Cave.schema }),
-  make: Effect.fnUntraced(function*({ plan }) {
+  make: Effect.fn(function*({ plan }) {
     const hoard = yield* World.add("Hoard", Hoard, world => {
       world.setResource(Links, Level.spawn(plan, {
         Coin: item => world.spawn(Loot, { position: Level.position(item), points: item.props.points }),

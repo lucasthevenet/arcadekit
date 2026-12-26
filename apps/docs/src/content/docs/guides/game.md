@@ -57,7 +57,7 @@ class Matchmaker extends Context.Service<Matchmaker, { readonly find: Effect.Eff
 const Desk = Input.actions("Desk", { Play: Input.button(), Leave: Input.button() })
 
 class Search extends Node.Service<Search>()("Search", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const found = yield* Node.signal<string>()
     yield* Node.fork(Effect.gen(function*() {
       const matchmaker = yield* Matchmaker
@@ -69,14 +69,14 @@ class Search extends Node.Service<Search>()("Search", {
 }) {}
 
 class Online extends Node.Service<Online>()("Online", {
-  make: Effect.fnUntraced(function*({ room }: { readonly room: string }) {
+  make: Effect.fn(function*({ room }: { readonly room: string }) {
     const match = yield* Session.add("Match", Session.online(ArenaGame, { props: { map: "circuit" }, room }))
     return { match, link: match.link }
   })
 }) {}
 
 class Lobby extends Node.Service<Lobby>()("Lobby", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const races = yield* Node.group("Races", Online)
     const searches = yield* Node.group("Searches", Search, ({ found }) =>
       Node.connect(found, room => races.spawn({ room })))
@@ -104,7 +104,7 @@ import { Browser } from "arcadekit/browser"
 
 const ArenaView = Browser.node(Arena, (h, { map }) => h.p(map))
 
-export const LobbyView = Browser.node(Lobby, Effect.fnUntraced(function*(h, lobby) {
+export const LobbyView = Browser.node(Lobby, Effect.fn(function*(h, lobby) {
   const race = yield* lobby.race, searching = yield* lobby.searching
   const status = race && (yield* race.link).status
   return h.main(
@@ -133,7 +133,7 @@ class RaceView extends Node.Service<RaceView>()("RaceView", {
 }) {}
 
 class Shot extends Node.Service<Shot>()("Shot", {
-  make: Effect.fnUntraced(function*({ match, zoom, label }: {
+  make: Effect.fn(function*({ match, zoom, label }: {
     readonly match: Session.MatchOf<typeof RaceGame>; readonly zoom: number; readonly label: string
   }) {
     yield* Draw2D.Camera.add("Camera", { zoom })
@@ -145,7 +145,7 @@ const picture = Browser.surface(Shot, { size: [320, 80] })
 const ShotView = Browser.node(Shot, (h, { label }) => h.viewport(picture, { label }))
 
 class Tv extends Node.Service<Tv>()("Tv", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const match = yield* Session.add("Match", Session.local(RaceGame, { props: { runId: "tv" } }))
     yield* Shot.add("Near", { match, zoom: 4, label: "The race" })
     yield* Shot.add("Far", { match, zoom: 1.5, label: "Overview" })

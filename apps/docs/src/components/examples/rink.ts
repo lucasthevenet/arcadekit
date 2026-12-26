@@ -7,7 +7,7 @@ export const Pad = Input.actions("Rink", {
 export const you = Player.Id.make("0")
 
 export class Rink extends Node.Service<Rink>()("Rink", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const x = yield* Node.state(160)
     yield* Node.process(Effect.gen(function*() {
       const { Steer } = yield* Node.input(Pad, you)

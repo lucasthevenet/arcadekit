@@ -16,7 +16,7 @@ interface View {
 }
 
 class Eye extends Node.Service<Eye>()("Eye", {
-  make: Effect.fnUntraced(function* ({ view }: { readonly view: Node.Reading<View> }) {
+  make: Effect.fn(function* ({ view }: { readonly view: Node.Reading<View> }) {
     yield* Node3D.bind(Effect.map(view, ({ eye: { x, y, z }, rotation }) => ({ x, y, z, rotation })))
     yield* Draw3D.Camera.add("Camera", { far: 1750, fov: Effect.map(view, ({ fov }) => fov) })
   })
@@ -24,7 +24,7 @@ class Eye extends Node.Service<Eye>()("Eye", {
 
 // Follows the pilot and looks into the next bend. A hit on the rail shakes it.
 export class Chase extends Node.Service<Chase>()("Chase", {
-  make: Effect.fnUntraced(function* () {
+  make: Effect.gen(function* () {
     const race = yield* Race
     const view = Effect.zipWith(
       Node.between(race.pilot, glide),

@@ -9,7 +9,7 @@ Describe physics with the core and provide Rapier once, as a layer. `Session.run
 
 ```ts
 class Ball extends Node.Service<Ball>()("Ball", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Body2D.setup({ gravity: { x: 0, y: -9.81 }, substeps: 2 })
     const body = yield* Body2D.make(Body.dynamic({ shape: Shape.circle(0.25) }), { x: 0, y: 3 })
     return { pose: body.pose.get }

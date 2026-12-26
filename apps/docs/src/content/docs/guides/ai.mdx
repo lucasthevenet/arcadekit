@@ -79,7 +79,7 @@ import { Effect } from "effect"
 import { Node } from "arcadekit"
 
 class Weather extends Node.Service<Weather>()("Weather", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const now = yield* Node.state(Sky.initial(), { schema: Sky.schema })
     yield* Node.process(now.update(state => Sky.step(state).state))
     return {
@@ -90,7 +90,7 @@ class Weather extends Node.Service<Weather>()("Weather", {
 }) {}
 
 class Hive extends Node.Service<Hive>()("Hive", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const bee = yield* Node.state(Bee.initial({ honey: 0 }), { schema: Bee.schema })
     return {
       honey: Effect.map(bee.get, state => state.board.honey),
@@ -100,7 +100,7 @@ class Hive extends Node.Service<Hive>()("Hive", {
 }) {}
 
 class Meadow extends Node.Service<Meadow>()("Meadow", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const weather = yield* Weather.add("Weather")
     const hive = yield* Hive.add("Hive")
     yield* Node.every("20 seconds", weather.rain(3))

@@ -81,7 +81,7 @@ import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Game, GemRun, Pad, gems } from "./game"
 
 class GemRunView extends Node.Service<GemRunView>()("GemRunView", {
-  make: Effect.fnUntraced(function*({ runner, collected }: Node.Observed<typeof GemRun>) {
+  make: Effect.fn(function*({ runner, collected }: Node.Observed<typeof GemRun>) {
     yield* Draw2D.Rect.add("Sky", { x: 0, y: 0, width: 320, height: 84, fill: "#201c45" })
     yield* Draw2D.Rect.add("Grass", { x: 0, y: 72, width: 320, height: 12, fill: "#347772" })
     for (const { x, height } of gems) {
