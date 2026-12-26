@@ -126,33 +126,38 @@ Canvas 2D ships with `arcadekit/browser`. Choose `@arcadekit/pixi`, `@arcadekit/
 
 ## Put it on a page
 
-Each action lists its keys, gamepad buttons, sticks and pointers. A view says how one class of nodes looks. The page around a game is a tree of nodes too. It belongs to this machine, holds the menus and opens the game as a session.
+Each action lists its keys, gamepad buttons, sticks and pointers. The page around a game is a tree of nodes too. It belongs to this machine, holds the menus and opens the game as a session. One that follows a node of the game draws it.
 
 ```ts
 import { Session } from "arcadekit"
-import { Canvas, Browser } from "arcadekit/browser"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 
-const SkaterView = Canvas.node(Skater, h =>
-  h.circle("skater", { x: h.lerp(skater => skater.x), y: 90, radius: 8, fill: "teal" }))
-const RinkView = Canvas.node(Rink, { size: [320, 180] }, h => h.nodes(SkaterView))
+class SkaterView extends Node.Service<SkaterView>()("SkaterView", {
+  make: ({ x }: Node.Observed<typeof Skater>) =>
+    Draw2D.Circle.add("Body", { x: Node.between(x), y: 90, radius: 8, fill: "teal" })
+}) {}
 
 class App extends Node.Service<App>()("App", {
   make: Effect.fnUntraced(function*() {
     const match = yield* Session.add("Match", Session.local(RinkGame, { seed: 7 }))
+    yield* Node.follow(Skater, SkaterView, { in: match })
     const done = yield* Node.state(false)
     yield* Node.connect(match.heard(Finished), () => done.set(true))
-    return { match, done: done.get }
+    return { done: done.get }
   })
 }) {}
-const AppView = Browser.node(App, Effect.fnUntraced(function*(h, { match, done }) {
-  return h.main(h.h1((yield* done) ? "Finished" : "Rink"), h.session(match, RinkView))
+const picture = Browser.surface(App, { size: [320, 180], label: "The rink" })
+const AppView = Browser.node(App, Effect.fnUntraced(function*(h, { done }) {
+  return h.main(h.h1((yield* done) ? "Finished" : "Rink"), h.viewport(picture))
 }))
 
 const element = document.getElementById("game")!
-const page = Effect.runFork(Effect.scoped(Browser.run(AppView, element, { actions: [Pad] })))
+const page = Effect.runFork(
+  Browser.run(AppView, element, { actions: [Pad] }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
+)
 ```
 
-`Browser.run` owns the clock, the devices and the surfaces. Interrupt the fiber to release them. `Browser.attach` returns a scoped handle instead, for a page that does more than show the game. Canvas, Pixi, Three and VGPU take the same views, which return one shape, `null` or an array of shapes. `Browser.game(RinkGame, RinkView)` makes a page of one game and nothing else.
+`Browser.run` owns the clock, the devices and the surfaces. Interrupt the fiber to release them. `Browser.attach` returns a scoped handle instead, for a page that does more than show the game. `Browser.surface` shows what a node and those below it draw. The layer says what draws: `Canvas.layer`, or that of Pixi, Three or VGPU. `Browser.game` makes a page of one game and nothing else.
 
 For two players on one machine pass `seats: 2` to the session and to the page and give an action other keys for seat 1. `Input.Bindings` lets a player change them.
 
@@ -206,7 +211,7 @@ See [Build the page around a game](https://arcadekit.dev/guides/page/) for menus
 
 Change `Session.local` to `Session.online(RinkGame, { room, seats })` and give the page a `Session.Transport` layer. The page predicts its own player and rolls back when the authority disagrees. The nodes do not change.
 
-The views of the game draw what the page predicts. The page around it reads what the match has confirmed, so a score or a winner is never taken back. `match.predicted` reads what the player sees, for a camera that follows a car. In a view of the game, `h.confirmed` reads what the match has confirmed.
+What follows the game draws what the page predicts. The page around it reads what the match has confirmed, so a score or a winner is never taken back. `match.predicted` reads what the player sees, for a speedometer. In a node that follows the game, `Node.confirmed` reads what the match has confirmed.
 
 `SessionHost.host` from `arcadekit/server` runs the authority, `host.admit` hands out members and `SessionHost.pace` is its clock. `Transport` from `arcadekit/transport` has bounded WebSocket, WebRTC, worker and in-memory connections. Over WebRTC, one player's page can [host the match without a server](https://arcadekit.dev/guides/multiplayer/#connect-two-browsers-without-a-server). Run `pnpm run bench:rollback` for [capacity measurements](https://github.com/lucasthevenet/arcadekit/blob/main/bench/rollback.md).
 

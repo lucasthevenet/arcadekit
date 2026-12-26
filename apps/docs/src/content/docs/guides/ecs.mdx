@@ -168,7 +168,7 @@ export const YardGame = Node.simulation(Yard, { input: [Arm] })
 
 ## Reading and replaying a world
 
-This `Yard` offers `battle`, so whoever can read the node can read the world. A view does `yield* yard.battle`. A session, a story and a [replay position](/guides/replay/) do `read(yard => yard.battle)`. A world you kept from an earlier tick still shows that tick. `get(id, Position)` returns an Effect `Option`. `rows(Movers)` returns immutable rows in entity index order. Use `count(Movers)` for a count alone. Each reader can call `World.diff(previous, current, Movers)` with two world snapshots to get added, changed and removed rows. Removed rows carry their previous values.
+Whoever can read this `Yard` can read its world with `battle`. A node that [draws it](/guides/nodes/#draw-it) gets data only, so offer the rows too: `Effect.map(battle.view, world => world.rows(Movers))`. A session, a story and a [replay position](/guides/replay/) do `read(yard => yard.battle)`. A world you kept from an earlier tick still shows that tick. `get(id, Position)` returns an Effect `Option`. `rows(Movers)` returns immutable rows in entity index order. Use `count(Movers)` for a count alone. Each reader can call `World.diff(previous, current, Movers)` with two world snapshots to get added, changed and removed rows. Removed rows carry their previous values.
 
 Checkpoints include the world layout, components, resources, links and slot reuse order. A live handle belongs to its own world. To keep a reference across a restore, save `Entity.ref(id)` and call `resolve(ref)` on the restored world. A recycled slot has a new generation, so a stale reference resolves to `Option.none`. Bump the world version when changing the meaning of saved component data.
 

@@ -44,7 +44,7 @@ Create `src/game.ts` with the same code the preview uses.
 
 <Code code={game} lang="ts" title="src/game.ts" />
 
-`make` sets the node up, once. It declares two pieces of state, says what a press of the button does and says what happens on every tick. What it returns is what a view and a test can read.
+`make` sets the node up, once. It declares two pieces of state, says what a press of the button does and says what happens on every tick. What it returns is what the page and a test can read.
 
 The code uses [Effect](https://effect.website/). `Effect.gen(function*() { ... })` lists things to do in order, and `yield*` does one of them and gives you its result. [A first node](/guides/first-node/) goes through each part.
 
@@ -72,34 +72,41 @@ Run the test with `pnpm add -D vitest` followed by `pnpm exec vitest run`. You c
 
 ## Play with live input
 
-Replace `src/main.ts` with this entry point. `Browser.run` samples the keyboard, mouse or touch screen on each tick. `Browser.game` makes the whole page this one game. This Canvas view draws simple shapes so you can run it without downloading any artwork.
+`GemRunView` is a node of the page that **follows** the run: it gets what `make` returned and adds shapes. Replace `src/main.ts` with this entry point.
 
 ```ts
 import { Effect, Fiber } from "effect"
-import { Canvas, Browser } from "arcadekit/browser"
+import { Node } from "arcadekit"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Game, GemRun, Pad, gems } from "./game"
 
-const view = Canvas.node(GemRun, { size: [320, 84] }, Effect.fnUntraced(function*(h, run) {
-  const { x, height } = yield* run.runner, collected = yield* run.collected
-  return [
-    h.rect("sky", { x: 0, y: 0, width: 320, height: 84, fill: "#201c45" }),
-    h.rect("grass", { x: 0, y: 72, width: 320, height: 12, fill: "#347772" }),
-    ...gems.filter(gem => !collected.includes(gem.x)).map(gem =>
-      h.circle(String(gem.x), { x: gem.x, y: 64 - gem.height, radius: 5, fill: "#50ddbf" })
-    ),
-    h.rect("runner", { x: x - 8, y: 56 - height, width: 16, height: 16, fill: "#ffda62" })
-  ]
-}))
+class GemRunView extends Node.Service<GemRunView>()("GemRunView", {
+  make: Effect.fnUntraced(function*({ runner, collected }: Node.Observed<typeof GemRun>) {
+    yield* Draw2D.Rect.add("Sky", { x: 0, y: 0, width: 320, height: 84, fill: "#201c45" })
+    yield* Draw2D.Rect.add("Grass", { x: 0, y: 72, width: 320, height: 12, fill: "#347772" })
+    for (const { x, height } of gems) {
+      const visible = Effect.map(collected, all => !all.includes(x))
+      yield* Draw2D.Circle.add(`Gem ${x}`, { x, y: 64 - height, radius: 5, fill: "#50ddbf", visible })
+    }
+    yield* Draw2D.Rect.add("Runner", {
+      x: Effect.map(runner, at => at.x - 8), y: Effect.map(runner, at => 56 - at.height),
+      width: 16, height: 16, fill: "#ffda62"
+    })
+  })
+}) {}
 
 const app = document.querySelector("#app")!
 app.replaceChildren()
-const game = Effect.runFork(Effect.scoped(Browser.run(Browser.game(Game, view), app, { actions: [Pad] })))
+const page = Browser.game(Game, GemRunView, { size: [320, 84] })
+const game = Effect.runFork(Browser.run(page, app, { actions: [Pad] }).pipe(Effect.provide(Canvas.layer), Effect.scoped))
 if (import.meta.hot) import.meta.hot.dispose(() => Effect.runPromise(Fiber.interrupt(game)))
 ```
 
+`Browser.game` makes a page of this game, and `Canvas.layer` draws the shapes. `Browser.run` samples the keyboard, mouse or touch screen on each tick.
+
 Run `pnpm dev` and open the URL Vite prints. Click or tap the canvas to jump, or press **Space**. The runner starts another lap after reaching the finish.
 
-The Effect fiber owns the game loop. Interrupting it when Vite replaces the module releases the input listeners and stops the clock.
+Interrupting the fiber when Vite replaces the module releases the input listeners and stops the clock.
 
 ## Where to go next
 

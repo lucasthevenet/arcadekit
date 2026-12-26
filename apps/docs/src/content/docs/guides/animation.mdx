@@ -12,7 +12,7 @@ Press **Jump** or drag through the 12 ticks of the `Fly` clip. Watch the idle po
 
 <BirdClip />
 
-Use `Animation.sheet` for a grid of sprites. Its `frame(index)` returns a zero-based pixel region as `[x, y, width, height]` for PixiJS, vgpu or a custom view. The sheet accepts optional pixel spacing and margins.
+Use `Animation.sheet` for a grid of sprites. Its `frame(index)` returns a zero-based pixel region as `[x, y, width, height]` for `Draw2D.Sprite`, PixiJS or vgpu. The sheet accepts optional pixel spacing and margins.
 
 <Code code={bird} lang="ts" title="bird.ts" />
 
@@ -24,11 +24,12 @@ const { state, markers } = Bird.step(flying)
 const poses = Bird.sample(state).map(p => ({ region: sheet.frame(p.frame), weight: p.weight }))
 ```
 
-A node keeps the state in `Node.state` and steps it once per tick. Its view asks which frames to draw.
+A node keeps the state in `Node.state` and steps it once per tick. The node that follows it asks which frames to draw.
 
 ```ts
 import { Effect } from "effect"
 import { Input, Node, Player } from "arcadekit"
+import { Asset } from "arcadekit/assets"
 import { Canvas } from "arcadekit/browser"
 
 const Wings = Input.actions("Wings", { Flap: Input.button([Input.key("Space")]) })
@@ -48,18 +49,23 @@ class Flyer extends Node.Service<Flyer>()("Flyer", {
   })
 }) {}
 
-const drawBird = (atlas: CanvasImageSource) =>
-  Canvas.node(Flyer, Effect.fnUntraced(function*(h, flyer) {
-    return Bird.sample(yield* flyer.pose, h.alpha).map((p, i) =>
-      h.group("pose" + i, { opacity: p.weight },
-        h.sprite("bird", { image: atlas, region: sheet.frame(p.frame), x: -16, y: -48, width: 32, height: 48 })))
-  }))
+class FlyerView extends Node.Service<FlyerView>()("FlyerView", {
+  make: Effect.fnUntraced(function*(flyer: Node.Observed<typeof Flyer>) {
+    const atlas = yield* Node.load(Asset.texture("/bird.png"))
+    yield* Canvas.paint(Effect.fnUntraced(function*(h) {
+      const image = yield* atlas
+      return image ? Bird.sample(yield* flyer.pose, h.alpha).map((p, i) =>
+        h.group("pose" + i, { opacity: p.weight },
+          h.sprite("bird", { image, region: sheet.frame(p.frame), x: -16, y: -48, width: 32, height: 48 }))) : null
+    }))
+  })
+}) {}
 ```
 
 The state is plain data. Use `Bird.schema` where a schema is asked for, such as an ECS value component or the props of a node. Clips loop by default. Set `loop: false` to hold the final frame or specify `next` to transition automatically. `send` follows a named transition on the current clip. `play` selects a clip directly and accepts `blend` in ticks and `restart` to replay the same clip.
 
 Call `step` once per tick. Markers run from tick 1 through the duration, including the final tick before a loop or transition. `completed` names the clip on its last tick. `finished` reports a held final pose. Use `Bird.signal` and `Bird.marker` as fields of messages and choices.
 
-`sample(state, alpha)` is read-only. It interpolates blend weights between simulation ticks. Interrupting a blend captures the current mixture and fades from those poses. Use the weights for sprite layers or to mix corresponding pose values in a view. A 3D character with clips of its own from a glTF file plays them with [`h.model`](/guides/renderers/#animate-a-model).
+`sample(state, alpha)` is read-only. It interpolates blend weights between simulation ticks. Interrupting a blend captures the current mixture and fades from those poses. Use the weights for sprite layers or to mix corresponding pose values. A 3D character with clips of its own from a glTF file plays them with [`Draw3D.Model`](/guides/renderers/#animate-a-model).
 
 Run `pnpm run test:animation` for cross-runtime replay and `pnpm run bench:animation` to step and sample 512 birds.
