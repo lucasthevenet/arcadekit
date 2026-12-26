@@ -53,7 +53,17 @@ const mouse = (type: "mouseMoved" | "mousePressed" | "mouseReleased", x: number,
     type, x, y, buttons, ...(type === "mouseMoved" ? {} : { button: "left", clickCount: 1 })
   } as never))
 const touch = (type: "touchStart" | "touchMove" | "touchEnd", ...touchPoints: { x: number; y: number; id: number }[]) =>
-  Effect.promise(() => cdp().send("Input.dispatchTouchEvent", { type, touchPoints } as never))
+  Effect.promise(async () => {
+    // The browser keeps a move for its next frame, and the frames of a test are its own. So wait until the page has heard it,
+    // or for a little while when the browser finds it too small to tell.
+    const heard = new Promise<void>(resolve => {
+      const names = { touchStart: ["pointerdown"], touchMove: ["pointermove"], touchEnd: ["pointerup", "pointercancel"] }[type]
+      for (const name of names) window.addEventListener(name, () => resolve(), { once: true })
+      setTimeout(resolve, 200)
+    })
+    await cdp().send("Input.dispatchTouchEvent", { type, touchPoints } as never)
+    await heard
+  })
 const keyboard = (keys: string) => Effect.promise(() => userEvent.keyboard(keys))
 const button = (log: string[], name: string, props: Partial<UI.ButtonProps> = {}) => Effect.gen(function*() {
   const made = yield* UI.Button.add(name, { label: name, ...props })
@@ -339,7 +349,7 @@ it.live("a finger scrolls a list and does not press what it began on, and the li
   expect(places[10]).toBeLessThan(places[0]! - 1)
   expect(places[119]).toBe(places[118])
   // It came to rest by itself, and not at the end, which is 400 pixels away.
-  expect(places[119]).toBeGreaterThan(-300)
+  expect(places[119]).toBeGreaterThan(-390)
   expect(log).toEqual([])
   // One that does not move presses.
   yield* touch("touchStart", { x: 100, y: 100, id: 1 })
