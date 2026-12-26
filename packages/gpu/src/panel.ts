@@ -5,7 +5,7 @@ import * as Layer from "effect/Layer"
 import * as RcRef from "effect/RcRef"
 import * as Scope from "effect/Scope"
 import { Node3D } from "arcadekit"
-import { Draw2D, Renderer } from "arcadekit/browser"
+import { Draw2D, type Pictures, Renderer } from "arcadekit/browser"
 import type { Configured, Settings } from "./Gpu.js"
 import type { Size } from "./types.js"
 import { cast, type PictureNode } from "./declare.js"
@@ -58,7 +58,7 @@ function pictures(card: Card) {
 }
 
 /** A canvas on one card. After a loss there is another one. */
-function surface(card: Card, canvas: HTMLCanvasElement, context: GPUCanvasContext, { background = 0, pixels = false }: Settings, fonts: () => number) {
+function surface(card: Card, canvas: HTMLCanvasElement, context: GPUCanvasContext, { background = 0, pixels = false }: Settings, typefaces: Pictures.Typefaces) {
   const { store, format, encoded, squares } = card, { device } = store
   const watch = stopwatch(device), held = pictures(card)
   /** Only for a canvas on which nodes have drawn shapes. */
@@ -66,9 +66,12 @@ function surface(card: Card, canvas: HTMLCanvasElement, context: GPUCanvasContex
   context.configure({ device, format, viewFormats: [encoded], alphaMode: "opaque" })
   let shown: readonly (readonly [Frame, number])[] | undefined
 
+  /** Returns whether a picture of the world is another one than before. */
   function compose(frames: readonly Frame[], [width, height]: Size, drawn: boolean) {
-    const next = frames.map(frame => [frame, frame.shown.changed] as const), other = canvas.width !== width || canvas.height !== height
-    if (!other && !drawn && shown?.length === next.length && shown.every(([frame, changed], i) => frame === next[i]![0] && changed === next[i]![1])) return
+    const next = frames.map(frame => [frame, frame.shown.changed] as const)
+    const still = shown?.length === next.length && shown.every(([frame, changed], i) => frame === next[i]![0] && changed === next[i]![1])
+    const other = canvas.width !== width || canvas.height !== height
+    if (!other && !drawn && still) return false
     if (other) {
       canvas.width = width
       canvas.height = height
@@ -90,12 +93,13 @@ function surface(card: Card, canvas: HTMLCanvasElement, context: GPUCanvasContex
       pass.end()
     }
     shown = next
+    return !still
   }
 
-  function paint({ pictures, shapes }: Gathered, size: Size, logical: Size) {
+  function paint({ pictures, shapes }: Gathered, size: Size, logical: Size, ratio: number) {
     const gone = held.keep(pictures), frames = held.prepare(pictures, size)
-    if (shapes.length) flat ??= new Plane(store, squares, pixels, fonts)
-    const drawn = flat?.prepare(shapes, logical, size) ?? false
+    if (shapes.length) flat ??= new Plane(store, squares, pixels, typefaces)
+    const drawn = flat?.prepare(shapes, logical, size, ratio) ?? false
     const makes = frames.flatMap(frame => frame.makes), culls = frames.flatMap(frame => frame.culls)
     if (makes.length || culls.length) {
       const pass = store.encoder.beginComputePass({ label: "rows" })
@@ -105,25 +109,27 @@ function surface(card: Card, canvas: HTMLCanvasElement, context: GPUCanvasContex
       pass.end()
     }
     for (const frame of frames) frame.paint()
-    compose(frames, size, drawn)
+    const other = compose(frames, size, drawn)
     for (const frame of frames) frame.rest()
     flat?.rest()
     card.rest(gone ? 0 : undefined)
+    // A score that changes over a world that stands still says nothing about what the world costs.
+    return other || drawn && !frames.length
   }
 
   return {
     card,
-    /** Returns whether there was something to paint. */
-    present(gathered: Gathered, size: Size, logical: Size) {
-      try { paint(gathered, size, logical) } catch (cause) {
+    /** Returns whether what it cost tells how fast this canvas is. */
+    present(gathered: Gathered, size: Size, logical: Size, ratio: number) {
+      let tells: boolean
+      try { tells = paint(gathered, size, logical, ratio) } catch (cause) {
         // Another canvas would send off this half of a picture along with its own.
         store.cancel()
         throw cause
       }
-      const { busy } = store
-      if (busy) watch.time(() => store.submit())
+      if (tells) watch.time(() => store.submit())
       else store.submit()
-      return busy
+      return tells
     },
     cost: watch.cost,
     destroy() {
@@ -143,18 +149,15 @@ function panel(shared: Shared, canvas: HTMLCanvasElement, settings: Settings) {
   const context = canvas.getContext("webgpu")
   if (!(context instanceof GPUCanvasContext)) throw new Error("The canvas cannot be painted with WebGPU")
   const gather = gathering(shared.plans)
-  const { fonts } = document
-  let current: ReturnType<typeof surface> | undefined, loads = 0
-  const loaded = () => { loads++ }
-  fonts.addEventListener("loadingdone", loaded)
-  function physical({ limits }: GPUDevice, { size: [width, height], display }: Extent): Size {
+  let current: ReturnType<typeof surface> | undefined
+  function physical({ limits }: GPUDevice, { size: [width, height], display }: Extent) {
     let ratio = Renderer.pixelRatio(settings, display)
     const most = limits.maxTextureDimension2D
     // A page can grow an element past what a graphics card can paint. It then gets fewer pixels and the game goes on.
     if (display !== undefined) ratio = Math.min(ratio, most / Math.max(width, height))
     const size = [Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(height * ratio))] as const
     if (Math.max(...size) > most) throw new RangeError(`The canvas is ${size[0]} by ${size[1]} pixels, and this graphics card paints ${most}`)
-    return size
+    return { size, ratio }
   }
   return {
     present(nodes: readonly Said[], extent: Extent) {
@@ -166,15 +169,13 @@ function panel(shared: Shared, canvas: HTMLCanvasElement, settings: Settings) {
       }
       // After a loss the game goes on, and the canvas shows it again as soon as there is another device.
       if (!card) return
-      current ??= surface(card, canvas, context, settings, () => loads)
+      current ??= surface(card, canvas, context, settings, shared.typefaces)
       const started = performance.now()
-      if (!current.present(gather(nodes), physical(card.store.device, extent), extent.size)) return
+      const { size, ratio } = physical(card.store.device, extent)
+      if (!current.present(gather(nodes), size, extent.size, ratio)) return
       settings.sample?.(Math.max(performance.now() - started, current.cost() ?? 0))
     },
-    destroy() {
-      fonts.removeEventListener("loadingdone", loaded)
-      current?.destroy()
-    }
+    destroy() { current?.destroy() }
   }
 }
 

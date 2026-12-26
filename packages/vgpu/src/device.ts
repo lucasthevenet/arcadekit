@@ -141,7 +141,7 @@ function programs(gpu: V.Gpu, resources: Store, pool: ReturnType<typeof quads>) 
 }
 
 function surface(
-  { gpu, resources, surfaces, lost, typeface }: Shared, canvas: HTMLCanvasElement, initial: Renderer.Size, settings: Settings
+  { gpu, resources, surfaces, lost, typefaces }: Shared, canvas: HTMLCanvasElement, initial: Renderer.Size, settings: Settings
 ) {
   const { background: color = 0, format, colorSpace, alphaMode } = settings
   // Only a game that asks for alpha and names no background wants to see the page behind the canvas.
@@ -157,7 +157,7 @@ function surface(
     clearColor: [((color >>> 16) & 255) / 255, ((color >>> 8) & 255) / 255, (color & 255) / 255, clear],
     ...(format && { format }), ...(colorSpace && { colorSpace }), ...(alphaMode && { alphaMode })
   })
-  const pool = quads(gpu, resources, typeface, settings.scaleMode ?? "linear", colorSpace ?? "srgb", settings.antialias ?? false)
+  const pool = quads(gpu, resources, typefaces, settings.scaleMode ?? "linear", colorSpace ?? "srgb", settings.antialias ?? false)
   const watch = stopwatch(gpu)
   const drawing = programs(gpu, resources, pool)
   let made = initial

@@ -18,7 +18,10 @@ export interface Stage<N, P> {
   readonly layer: (key: string, nodes: readonly N[]) => N
 }
 
-/** What a program provides, as a Layer, to have nodes drawn. */
+/**
+ * What a program provides, as a Layer, to have nodes drawn. The services of one renderer that can draw on the same canvas
+ * share their `open`, and those whose shapes go into the same picture share their `stage`.
+ */
 export interface Drawer<N, P> {
   readonly stage: Stage<N, P>
   readonly open: (canvas: HTMLCanvasElement, size: Size, crossfadeMs: number, host: Scope.Scope) =>
