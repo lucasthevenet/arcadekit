@@ -24,7 +24,7 @@ import { Gpu } from "@arcadekit/gpu"
 
 // The game
 class Crate extends Node.Service<Crate>()("Crate", {
-  make: Effect.fnUntraced(function*({ x, z, hot }: { readonly x: number; readonly z: number; readonly hot: boolean }) {
+  make: Effect.fn(function*({ x, z, hot }: { readonly x: number; readonly z: number; readonly hot: boolean }) {
     const place = yield* Node3D.place({ x, y: 1, z })
     const turn = Quat.fromAxisAngle(Vec3.unitY, 0.02)
     yield* Node.process(place.update(pose => ({ ...pose, rotation: Quat.multiply(turn, pose.rotation) })))
@@ -32,7 +32,7 @@ class Crate extends Node.Service<Crate>()("Crate", {
   })
 }) {}
 class Yard extends Node.Service<Yard>()("Yard", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     for (let i = 0; i < 40; i++) {
       yield* Crate.add(`Crate ${i}`, { x: (i % 8) * 2 - 7, z: Math.floor(i / 8) * 2 - 4, hot: i % 7 === 0 })
     }
@@ -69,7 +69,7 @@ class CrateView extends Node.Service<CrateView>()("CrateView", {
     Gpu.row(world.crates, { color: hot ? 0xff801a : 0x3380e6, heat: hot ? 1 : 0 })
 }) {}
 class Eye extends Node.Service<Eye>()("Eye", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Node3D.place({ x: 0, y: 9, z: 14 })
     yield* Gpu.look(world.camera, {
       target: [0, 0, 0], near: 1, far: 100, projection: { kind: "perspective", fov: 0.9 }
@@ -77,7 +77,7 @@ class Eye extends Node.Service<Eye>()("Eye", {
   })
 }) {}
 class Page extends Node.Service<Page>()("Page", {
-  make: Effect.fnUntraced(function*({ yard }: { readonly yard: Gpu.Loaded<typeof world> }) {
+  make: Effect.fn(function*({ yard }: { readonly yard: Gpu.Loaded<typeof world> }) {
     const match = yield* Session.add("Match", Session.local(Node.simulation(Yard)))
     yield* Gpu.show(yard, {
       camera: Gpu.fromNodes,
@@ -154,7 +154,7 @@ Each entry of `Gpu.show` is a value, or an Effect that is asked for one before e
 import { Context, Layer } from "effect"
 
 class Rain extends Node.Service<Rain>()("Rain", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const drops = yield* Node.state(Array.from({ length: 5000 }, (_, i) => ({ id: i, at: [i % 100, i % 37, i / 100] as const })))
     return { drops: drops.get }
   })
@@ -220,7 +220,7 @@ const fumes = Gpu.thing({
 })
 
 class Chimney extends Node.Service<Chimney>()("Chimney", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Node3D.place({ x: 0, y: 3, z: 0 })
     const smoke = yield* Gpu.particles(harbour.fumes, {
       capacity: 400, rate: 2, lifetime: [60, 120], speed: [0.01, 0.03], spread: 0.5,
@@ -242,7 +242,7 @@ class Chimney extends Node.Service<Chimney>()("Chimney", {
 import { Draw2D } from "arcadekit/browser"
 
 class Hud extends Node.Service<Hud>()("Hud", {
-  make: Effect.fnUntraced(function*({ score, health }: { readonly score: Effect.Effect<number>; readonly health: Effect.Effect<number> }) {
+  make: Effect.fn(function*({ score, health }: { readonly score: Effect.Effect<number>; readonly health: Effect.Effect<number> }) {
     yield* Draw2D.Text.add("Score", { x: 16, y: 36, value: Effect.map(score, String), font: "bold 24px sans-serif", fill: "white" })
     yield* Draw2D.Rect.add("Empty", { x: 16, y: 48, width: 120, height: 8, fill: "black", opacity: 0.5 })
     yield* Draw2D.Rect.add("Health", { x: 16, y: 48, width: Effect.map(health, part => 120 * part), height: 8, fill: "tomato" })

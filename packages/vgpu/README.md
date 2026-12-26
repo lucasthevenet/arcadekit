@@ -25,7 +25,7 @@ Use `Rink`, `RinkGame` and `Pad` from [A first node](https://arcadekit.dev/guide
 
 ```ts
 class BuoyView extends Node.Service<BuoyView>()("BuoyView", {
-  make: Effect.fnUntraced(function*(buoy: Node.Observed<typeof Buoy>) {
+  make: Effect.fn(function*(buoy: Node.Observed<typeof Buoy>) {
     yield* Draw2D.Circle.add("Float", { x: 0, y: 0, radius: 12, fill: "tomato" })
     yield* Draw2D.Text.add("Name", { x: 16, y: 4, value: "Buoy", font: "12px sans-serif", fill: "white" })
   })

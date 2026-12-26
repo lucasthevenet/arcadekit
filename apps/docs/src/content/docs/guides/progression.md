@@ -51,13 +51,13 @@ const Training = Input.actions("Training", { Train: Input.choice({ skill: Diver.
 class LevelUp extends Message.make("LevelUp", { level: Diver.level }) {}
 
 class Explorer extends Node.Service<Explorer>()("Explorer", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
     const progress = yield* Node.state(Diver.initial())
     yield* Node.connect(Node.pressed(Training.Train, player), ({ skill }) =>
       progress.update(now => Result.getOrElse(Diver.train(now, skill), () => now)))
     return {
       view: Effect.map(progress.get, now => Diver.view(now)),
-      gain: Effect.fnUntraced(function*(xp: number) {
+      gain: Effect.fn("Explorer.gain")(function*(xp: number) {
         const gain = Diver.gain(yield* progress.get, xp)
         yield* progress.set(gain.state)
         for (const level of gain.levels) yield* Node.announce(new LevelUp({ level }))

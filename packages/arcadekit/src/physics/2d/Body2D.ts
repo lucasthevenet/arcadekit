@@ -11,7 +11,7 @@
  * import { Rapier2D } from "@arcadekit/rapier/2d"
  *
  * class Ball extends Node.Service<Ball>()("Ball", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     yield* Body2D.setup({ gravity: { x: 0, y: -20 } })
  *     const body = yield* Body2D.make(Body.dynamic({ shape: Shape.circle(0.5) }), { x: 0, y: 8 })
  *     return { pose: body.pose.get }

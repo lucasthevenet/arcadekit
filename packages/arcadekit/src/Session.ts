@@ -71,7 +71,7 @@ export interface ReplicaOptions {
  * import { Node, Session } from "arcadekit"
  *
  * class Counter extends Node.Service<Counter>()("Counter", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const ticks = yield* Node.state(0)
  *     yield* Node.process(ticks.update(n => n + 1))
  *     return { ticks: ticks.get }
@@ -207,7 +207,7 @@ export function replica<S, V, O>(view: Contract<S, V, O>, options: ReplicaOption
  * import { Node, Session } from "arcadekit"
  *
  * class Counter extends Node.Service<Counter>()("Counter", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const ticks = yield* Node.state(0)
  *     yield* Node.process(ticks.update(n => n + 1))
  *     return { ticks: ticks.get }
@@ -216,7 +216,7 @@ export function replica<S, V, O>(view: Contract<S, V, O>, options: ReplicaOption
  * const Game = Node.simulation(Counter)
  *
  * export class Page extends Node.Service<Page>()("Page", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const paused = yield* Node.state(false)
  *     const match = yield* Session.add("Match", Session.local(Game), { frozen: paused.get })
  *     return { match, pause: paused.set(true) }

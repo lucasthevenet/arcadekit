@@ -11,17 +11,17 @@ This guide builds a match between cars that shoot at each other. Read [A first n
 
 ## Write a node
 
-`make` is an Effect that runs once, when the node joins the tree. It declares state, adds children and connects handlers. What it returns is what other nodes can use.
+`make` is an Effect that runs once, when the node joins the tree. It declares state, adds children and connects handlers. What it returns is what other nodes can use. Write it as `Effect.gen(function*() { ... })`, or as `Effect.fn(function*(props) { ... })` when the node has props.
 
 ```ts
 import { Effect } from "effect"
 import { Node } from "arcadekit"
 
 class Health extends Node.Service<Health>()("Health", {
-  make: Effect.fnUntraced(function*({ max }: { readonly max: number }) {
+  make: Effect.fn(function*({ max }: { readonly max: number }) {
     const points = yield* Node.state(max)
     const died = yield* Node.signal()
-    const damage = Effect.fnUntraced(function*(amount: number) {
+    const damage = Effect.fn("Health.damage")(function*(amount: number) {
       const before = yield* points.get, after = Math.max(0, before - amount)
       yield* points.set(after)
       if (before > 0 && after === 0) yield* died.emit()
@@ -33,7 +33,7 @@ class Health extends Node.Service<Health>()("Health", {
 
 `Node.state` holds a value. It is saved, rolled back and replayed, and you write no code for that. Do not keep anything in a plain variable: a rollback cannot put it back. The [inspector](/guides/inspector/) shows a state under the name that `make` returns it as, so this one is `points`.
 
-`Node.signal` is how a node says that something happened. `Health` does not know who listens. `damage` is a method, which the owner of the health calls.
+`Node.signal` is how a node says that something happened. `Health` does not know who listens. `damage` is a method, which the owner of the health calls. `Effect.fn` gives it a name for traces. Recording a call takes about two microseconds, so use `Effect.fnUntraced` for a function that runs hundreds of times per tick.
 
 ## Add children
 
@@ -52,7 +52,7 @@ const Drive = Input.actions("Drive", {
 class Wrecked extends Message.make("Wrecked", { player: Schema.String }) {}
 
 class Turret extends Node.Service<Turret>()("Turret", {
-  make: Effect.fnUntraced(function*({ at }: { readonly at: Node2D.At }) {
+  make: Effect.fn(function*({ at }: { readonly at: Node2D.At }) {
     yield* Node2D.place(at)
     const loading = yield* Node.timer("250 millis")
     const fire = Effect.gen(function*() {
@@ -70,7 +70,7 @@ class Turret extends Node.Service<Turret>()("Turret", {
 const hull = Body.dynamic({ shape: Shape.box(1.6, 1), gravityScale: 0, linearDamping: 2, angularDamping: 4 })
 
 class Car extends Node.Service<Car>()("Car", {
-  make: Effect.fnUntraced(function*({ player, x }: { readonly player: Player.Id; readonly x: number }) {
+  make: Effect.fn(function*({ player, x }: { readonly player: Player.Id; readonly x: number }) {
     const body = yield* Body2D.make(hull, { x, y: 0 })
     const health = yield* Health.add("Health", { max: 3 })
     const turret = yield* Turret.add("Turret", { at: { x: 1.1, y: 0 } })
@@ -105,11 +105,11 @@ class Match extends Node.Contract<Match, {
 const round = Body.dynamic({ shape: Shape.circle(0.15), gravityScale: 0, ccd: true })
 
 class Shell extends Node.Service<Shell>()("Shell", {
-  make: Effect.fnUntraced(function*({ from }: { readonly from: Node2D.Pose }) {
+  make: Effect.fn(function*({ from }: { readonly from: Node2D.Pose }) {
     const body = yield* Body2D.make(round, {
       ...from, vx: Math.cos(from.angle) * 30, vy: Math.sin(from.angle) * 30
     })
-    yield* Node.connect(body.entered, Effect.fnUntraced(function*(other) {
+    yield* Node.connect(body.entered, Effect.fn(function*(other) {
       const health = yield* Node.part(other, Health)
       if (health._tag === "Some") yield* health.value.damage(1)
       yield* Node.free
@@ -119,11 +119,11 @@ class Shell extends Node.Service<Shell>()("Shell", {
 }) {}
 
 const MatchScene = Node.implement(Match, {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Body2D.setup({ gravity: { x: 0, y: 0 } })
     const cars = yield* Node.group("Cars", Car)
     const shells = yield* Node.group("Shells", Shell)
-    yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
+    yield* Node.connect(Node.joined, Effect.fn(function*(player) {
       const slot = (yield* Node.players).indexOf(player)
       yield* cars.spawn({ player, x: slot * 10 })
     }))
@@ -147,7 +147,7 @@ Some of what a node adds belongs together, such as a turret that turns with its 
 import { Draw2D } from "arcadekit/browser"
 
 class TankView extends Node.Service<TankView>()("TankView", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const heat = yield* Node.state(1)
     yield* Draw2D.Rect.add("Hull", { x: -12, y: -8, width: 24, height: 16, fill: "olive" })
     yield* Node.box("Turret", Node2D.place({ x: 4, y: 0, angle: 0.3 }), Effect.gen(function*() {
@@ -256,7 +256,7 @@ class TurretView extends Node.Service<TurretView>()("TurretView", {
     Draw2D.Rect.add("Barrel", { x: 0, y: -0.1, width: 0.6, height: 0.2, fill: "#1a365d" })
 }) {}
 class CarView extends Node.Service<CarView>()("CarView", {
-  make: Effect.fnUntraced(function*({ health }: Node.Observed<typeof Car>) {
+  make: Effect.fn(function*({ health }: Node.Observed<typeof Car>) {
     const width = Effect.map(health, points => 1.6 * points / 3)
     yield* Draw2D.Rect.add("Hull", { x: -0.8, y: -0.5, width: 1.6, height: 1, fill: "#2b6cb0" })
     yield* Draw2D.Rect.add("Health", { x: -0.8, y: -0.8, width, height: 0.15, fill: "#38a169" })
@@ -264,7 +264,7 @@ class CarView extends Node.Service<CarView>()("CarView", {
   })
 }) {}
 class MatchView extends Node.Service<MatchView>()("MatchView", {
-  make: Effect.fnUntraced(function*(_: Node.Observed<typeof MatchScene>) {
+  make: Effect.fn(function*(_: Node.Observed<typeof MatchScene>) {
     yield* Draw2D.Camera.add("Camera", { zoom: 20 })
     yield* Node.follow(Shell, ShellView)
     yield* Node.follow(Car, CarView)
@@ -302,7 +302,7 @@ A node runs without the game around it. Wrap it in a root that provides what it 
 import { Story } from "arcadekit/testing"
 
 const Range = Node.implement(Match, {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const shots = yield* Node.state(0)
     const turret = yield* Turret.add("Turret", { at: { x: 0, y: 0 } })
     yield* Node.process(turret.fire)

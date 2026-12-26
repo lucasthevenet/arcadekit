@@ -17,7 +17,7 @@
  * import { Draw3D, Three } from "@arcadekit/three"
  *
  * class Buoy extends Node.Service<Buoy>()("Buoy", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const at = yield* Node3D.place({ x: 0, y: 0, z: 0 })
  *     yield* Node.process(at.update(pose => ({ ...pose, x: pose.x + 0.01 })))
  *   })
@@ -28,7 +28,7 @@
  * }) {}
  *
  * class Page extends Node.Service<Page>()("Page", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const match = yield* Session.add("Match", Session.local(Node.simulation(Buoy)))
  *     yield* Draw3D.DirectionalLight.add("Sun", { position: [1, 2, 3], intensity: 3 })
  *     yield* Node.follow(Buoy, BuoyView, { in: match })
@@ -36,7 +36,7 @@
  *   })
  * }) {}
  * class Eye extends Node.Service<Eye>()("Eye", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     yield* Node3D.place({ x: 0, y: 2, z: 6 })
  *     yield* Draw3D.Camera.add("Camera", { lookAt: [0, 0, 0] })
  *   })
@@ -129,7 +129,7 @@ export interface ParticlesProps extends Omit<Particles3D.Config, "rate"> {
  * import { Draw3D } from "@arcadekit/three"
  *
  * class Craft extends Node.Service<Craft>()("Craft", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const place = yield* Node3D.place({ x: 0, y: 1, z: 0 }), speed = yield* Node.state(0.2)
  *     yield* Node.process(Effect.flatMap(speed.get, speed => place.update(at => ({ ...at, z: at.z - speed }))))
  *     return { speed: speed.get }
@@ -137,7 +137,7 @@ export interface ParticlesProps extends Omit<Particles3D.Config, "rate"> {
  * }) {}
  *
  * export class CraftView extends Node.Service<CraftView>()("CraftView", {
- *   make: Effect.fnUntraced(function*(craft: Node.Observed<typeof Craft>) {
+ *   make: Effect.fn(function*(craft: Node.Observed<typeof Craft>) {
  *     yield* Draw3D.Box.add("Hull", { scale: [1, 0.4, 2], lit: true })
  *     const flame = yield* Draw3D.Particles.add("Flame", {
  *       capacity: 400, rate: Effect.map(craft.speed, speed => speed * 20), lifetime: [10, 25], speed: [0.02, 0.06],

@@ -13,14 +13,14 @@ import { Node } from "arcadekit"
 import { Body, Body2D, Joint, Shape } from "arcadekit/physics/2d"
 
 class Hook extends Node.Service<Hook>()("Hook", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Body2D.make(Body.fixed({ shape: Shape.circle(0.1) }), { x: 0, y: 4 })
     return { me: yield* Node.self }
   })
 }) {}
 
 class Bob extends Node.Service<Bob>()("Bob", {
-  make: Effect.fnUntraced(function*({ hook }: { readonly hook: Node.Ref }) {
+  make: Effect.fn(function*({ hook }: { readonly hook: Node.Ref }) {
     const body = yield* Body2D.make(Body.dynamic({
       shape: Shape.circle(0.3),
       joints: [Joint.revolute({
@@ -32,7 +32,7 @@ class Bob extends Node.Service<Bob>()("Bob", {
 }) {}
 
 class Pendulum extends Node.Service<Pendulum>()("Pendulum", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const hook = yield* Hook.add("Hook")
     return yield* Bob.add("Bob", { hook: hook.me })
   })
@@ -59,11 +59,11 @@ const Walk = Input.actions("Walk", {
 const outline = Body.kinematic({ shape: Shape.capsule(0.8, 0.3) })
 
 class Hero extends Node.Service<Hero>()("Hero", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
     const body = yield* Body2D.make(outline, { x: 0, y: 1 })
     const rise = yield* Node.state(0)
     const standing = yield* Node.state(false)
-    yield* Node.connect(Node.pressed(Walk.Jump, player), Effect.fnUntraced(function*() {
+    yield* Node.connect(Node.pressed(Walk.Jump, player), Effect.fn(function*() {
       if (yield* standing.get) yield* rise.set(8)
     }))
     yield* Node.process(Effect.gen(function*() {

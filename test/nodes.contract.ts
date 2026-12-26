@@ -61,6 +61,12 @@ Session.local(Node.simulation(arena), { props: { size: 3 } })
 // @ts-expect-error a gun alone has no arena above it
 Session.local(Node.simulation(Gun, { input: [Pad] }), { props: { player: "0" as Player.Id } })
 
+const Stray = Node.implement(Node.Contract<{ readonly Stray: true }, void>()("Stray"), {
+  make: Node.process(Effect.flatMap(Arena, arena => arena.shake(1)))
+})
+// @ts-expect-error a stray alone has no arena above it
+Session.local(Node.simulation(Stray))
+
 const Eager = Node.implement(Node.Contract<{ readonly Eager: true }, void>()("Eager"), {
   // `make` runs before the nodes above are ready.
   make: () => Effect.flatMap(Arena, arena => arena.shake(1))

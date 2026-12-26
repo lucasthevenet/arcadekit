@@ -12,7 +12,7 @@ import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { UI } from "arcadekit/ui"
 
 class Craft extends Node.Service<Craft>()("Craft", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const health = yield* Node.state(100)
     yield* Node.every("1 second", health.update(n => Math.max(0, n - 1)))
     return { health: health.get }
@@ -20,7 +20,7 @@ class Craft extends Node.Service<Craft>()("Craft", {
 }) {}
 
 class Status extends Node.Service<Status>()("Status", {
-  make: Effect.fnUntraced(function*(craft: Node.Observed<typeof Craft>) {
+  make: Effect.fn(function*(craft: Node.Observed<typeof Craft>) {
     yield* UI.column({ align: { x: "start", y: "end" }, margin: 16, gap: 4 })
     yield* UI.Label.add("Text", { text: Effect.map(craft.health, health => `Hull ${health}%`) })
     yield* UI.ProgressBar.add("Bar", { label: "Hull", value: Node.between(craft.health), max: 100, minWidth: 180 })
@@ -28,7 +28,7 @@ class Status extends Node.Service<Status>()("Status", {
 }) {}
 
 class Page extends Node.Service<Page>()("Page", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const match = yield* Session.add("Match", Session.local(Node.simulation(Craft)))
     yield* Node.follow(Craft, Status, { in: match })
   })
@@ -70,7 +70,7 @@ There is nothing else to learn, such as anchors. A bar at the lower left is `ali
 
 ```ts
 class Scores extends Node.Service<Scores>()("Scores", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const points = yield* Node.state(0)
     yield* UI.column({ align: { x: "end", y: "start" }, margin: 16, skin: "panel", label: "Scores" })
     yield* UI.Label.add("Title", { text: "Scores", heading: 3 })
@@ -97,7 +97,7 @@ class Scores extends Node.Service<Scores>()("Scores", {
 interface Room { readonly id: string; readonly name: string; readonly players: number }
 
 class RoomRow extends Node.Service<RoomRow>()("RoomRow", {
-  make: Effect.fnUntraced(function*(room: Node.Reading<Room>) {
+  make: Effect.fn(function*(room: Node.Reading<Room>) {
     const label = Effect.map(room, ({ name, players }) => `${name} (${players} of 4)`)
     const join = yield* UI.Button.add("Join", { label, disabled: Effect.map(room, ({ players }) => players === 4) })
     yield* Node.connect(join.pressed, () => Effect.flatMap(room, ({ id }) => Effect.log(`Join ${id}`)))
@@ -105,7 +105,7 @@ class RoomRow extends Node.Service<RoomRow>()("RoomRow", {
 }) {}
 
 class Rooms extends Node.Service<Rooms>()("Rooms", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const rooms = yield* Node.state<readonly Room[]>([])
     yield* UI.Scroll.add("List", { label: "Rooms", margin: 24 },
       UI.Column.add("Rows", { gap: 4 }, Node.each("Room", RoomRow, rooms.get, room => room.id)))
@@ -137,7 +137,7 @@ For the nodes of a game, use `Node.follow` in the list instead of `Node.each`.
 
 ```ts
 class Lamp extends Node.Service<Lamp>()("Lamp", {
-  make: Effect.fnUntraced(function*({ on }: { readonly on: Node.Reading<boolean> }) {
+  make: Effect.fn(function*({ on }: { readonly on: Node.Reading<boolean> }) {
     const label = Effect.map(on, on => on ? "On" : "Off")
     yield* UI.control({ role: "image", label, size: { width: 16, height: 16 }, align: { x: "start", y: "center" } })
     yield* Draw2D.Circle.add("Bulb", { x: 8, y: 8, radius: 8, fill: Effect.map(on, on => on ? "gold" : "#444") })
@@ -151,7 +151,7 @@ A button is a part of its node, which hears that it was `pressed`. A slider show
 
 ```ts
 class PauseMenu extends Node.Service<PauseMenu>()("PauseMenu", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const volume = yield* Node.state(0.8)
     yield* Node.capture("all")
     yield* Draw2D.layer
@@ -190,7 +190,7 @@ A field shows and sets a `value` that you own, while the player writes. `submitt
 
 ```ts
 class Profile extends Node.Service<Profile>()("Profile", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const name = yield* Node.state("")
     yield* UI.column({ align: { x: "center", y: "center" }, skin: "panel", minWidth: 280, label: "Profile" })
     const field = yield* UI.TextField.add("Name", {
@@ -217,10 +217,10 @@ It is an `<input>` in a skin that is drawn. So the caret, the selection, the cli
 
 ```ts
 class News extends Node.Service<News>()("News", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const likes = yield* Node.state(0)
     yield* UI.row({ margin: 24, gap: 24 })
-    yield* UI.Html.add("Article", { grow: 1 }, Effect.fnUntraced(function*(h) {
+    yield* UI.Html.add("Article", { grow: 1 }, Effect.fn(function*(h) {
       return h.article(
         h.h2("The canyon opens"),
         h.p("Read the ", h.a.attr("href", "https://example.com/notes").children("notes"), "."),

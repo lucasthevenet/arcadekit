@@ -63,7 +63,7 @@ const Pad = Input.actions("Court", { Turn: Input.button([Input.key("Space"), Inp
 const Keys = Input.actions("Page", { Pause: Input.button([Input.key("KeyP")]) })
 
 class Court extends Node.Service<Court>()("Court", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const y = yield* Node.state(90), speed = yield* Node.state(2)
     yield* Node.connect(Node.pressed(Pad.Turn), () => speed.update(speed => -speed))
     yield* Node.process(Effect.gen(function*() {
@@ -81,7 +81,7 @@ class CourtView extends Node.Service<CourtView>()("CourtView", {
 }) {}
 
 class Page extends Node.Service<Page>()("Page", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const paused = yield* Node.state(false)
     yield* Node.connect(Node.pressed(Keys.Pause), () => paused.update(paused => !paused))
     const match = yield* Session.add("Court", Session.local(CourtGame), { frozen: paused.get })
@@ -90,7 +90,7 @@ class Page extends Node.Service<Page>()("Page", {
   })
 }) {}
 const picture = Browser.surface(Page, { size: [320, 180] })
-const PageView = Browser.node(Page, Effect.fnUntraced(function*(h, page) {
+const PageView = Browser.node(Page, Effect.fn(function*(h, page) {
   return h.main(
     h.viewport(picture),
     h.button.on("click", Keys.Pause).children((yield* page.paused) ? "Go on" : "Pause")
@@ -281,7 +281,7 @@ import { Rapier2D } from "@arcadekit/rapier/2d"
 
 // Was: const physics = yield* Rapier2D.make({ substeps: 2 }), with the scene and its world built after it
 class Ball extends Node.Service<Ball>()("Ball", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Body2D.setup({ gravity: { x: 0, y: -9.81 }, substeps: 2 })
     const body = yield* Body2D.make(Body.dynamic({ shape: Shape.circle(0.25) }), { x: 0, y: 3 })
     return { pose: body.pose.get }

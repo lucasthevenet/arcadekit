@@ -22,7 +22,7 @@ import { Story } from "arcadekit/testing"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 
 class Floor extends Node.Service<Floor>()("Floor", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Body3D.make(Body.fixed({ shape: Shape.box(10, 0.5, 10) }), { x: 0, y: -0.25, z: 0 })
   })
 }) {}
@@ -30,7 +30,7 @@ class Floor extends Node.Service<Floor>()("Floor", {
 const wood = Body.dynamic({ shape: Shape.box(1, 1, 1), friction: 0.7, ccd: true })
 
 class Crate extends Node.Service<Crate>()("Crate", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const body = yield* Body3D.make(wood, {
       x: 0, y: 3, z: 0,
       rotation: Quat.fromAxisAngle(Vec3.unitY, Math.PI / 4),
@@ -41,7 +41,7 @@ class Crate extends Node.Service<Crate>()("Crate", {
 }) {}
 
 class Tumble extends Node.Service<Tumble>()("Tumble", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Body3D.setup({ substeps: 2 })
     yield* Floor.add("Floor")
     return yield* Crate.add("Crate")

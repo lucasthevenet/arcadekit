@@ -70,12 +70,12 @@ const Talk = Input.actions("Talk", { Reply: Input.choice({ reply: Captain.reply 
 class Rewarded extends Message.make("Rewarded", { quest: Watch.id }) {}
 
 class Moss extends Node.Service<Moss>()("Moss", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const talk = yield* Node.state(Captain.initial())
     const journal = yield* Node.state(started)
     const context = Effect.map(journal.get, log => ({ ready: Watch.status(log, "Lights") === "Ready" }))
 
-    yield* Node.connect(Node.pressed(Talk.Reply), Effect.fnUntraced(function*({ data: { reply } }) {
+    yield* Node.connect(Node.pressed(Talk.Reply), Effect.fn(function*({ data: { reply } }) {
       const next = Captain.respond(yield* talk.get, reply, yield* context)
       if (Result.isFailure(next)) return
       if (next.success.node === "sail") {

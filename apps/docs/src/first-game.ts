@@ -15,7 +15,7 @@ export const Pad = Input.actions("Pad", {
 })
 
 export class GemRun extends Node.Service<GemRun>()("GemRun", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const runner = yield* Node.state(start)
     const collected = yield* Node.state<readonly number[]>([])
 

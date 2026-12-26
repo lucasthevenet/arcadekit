@@ -17,7 +17,7 @@ const running = Browser.node(Run, (h, { race }) =>
 
 export const screen = Browser.node(
   IonRush,
-  Effect.fnUntraced(function* (h, game) {
+  Effect.fn(function* (h, game) {
     const now = yield* game.screen
     const muted = yield* game.muted
     const best = yield* game.best

@@ -65,7 +65,7 @@ interface Props {
 
 // Fly off the rail that the pilot has hit, whichever side that is on.
 export class Sparks extends Node.Service<Sparks>()("Sparks", {
-  make: Effect.fnUntraced(function* ({ flight }: Props) {
+  make: Effect.fn(function* ({ flight }: Props) {
     const { geometry, material, ages } = (yield* Art).sparks
     yield* Three.paint(h =>
       Effect.map(flight, ({ hit, x }) => {
@@ -84,7 +84,7 @@ export class Sparks extends Node.Service<Sparks>()("Sparks", {
 
 // Streaks past the pilot while the craft is faster than it cruises.
 export class Air extends Node.Service<Air>()("Air", {
-  make: Effect.fnUntraced(function* ({ flight }: Props) {
+  make: Effect.fn(function* ({ flight }: Props) {
     const { geometry, material, streaks } = (yield* Art).air
     yield* Three.paint(h =>
       Effect.map(flight, ({ distance, speed }) => {

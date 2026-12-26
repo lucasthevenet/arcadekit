@@ -222,19 +222,19 @@ type Showing = Effect.Effect<void, never, Node.Making | Node.OnPage | Gpu3D>
  * class Bay extends Context.Service<Bay>()("Bay", { make: Gpu.load(picture) }) {}
  *
  * class Buoy extends Node.Service<Buoy>()("Buoy", {
- *   make: Effect.fnUntraced(function*({ x }: { readonly x: number }) {
+ *   make: Effect.fn(function*({ x }: { readonly x: number }) {
  *     yield* Node3D.place({ x, y: 0, z: 0 })
  *     yield* Gpu.row(world.buoys, { color: 0xeb796f })
  *   })
  * }) {}
  * class Eye extends Node.Service<Eye>()("Eye", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     yield* Node3D.place({ x: 0, y: 1, z: 6 })
  *     yield* Gpu.look(world.camera, { near: 0.1, far: 100, projection: { kind: "perspective", fov: 0.9 } })
  *   })
  * }) {}
  * export class Page extends Node.Service<Page>()("Page", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     yield* Gpu.show(yield* Bay, { camera: Gpu.fromNodes, buoys: Gpu.fromNodes })
  *     yield* Buoy.add("Left", { x: -1 })
  *     yield* Buoy.add("Right", { x: 1 })
@@ -287,7 +287,7 @@ export interface ParticlesProps<F extends Fields> extends Omit<Particles3D.Confi
  * })
  *
  * export class Torch extends Node.Service<Torch>()("Torch", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     yield* Node3D.place({ x: 0, y: 2, z: 0 })
  *     const flame = yield* Gpu.particles(world.sparks, {
  *       capacity: 200, rate: 4, lifetime: [15, 35], speed: [0.01, 0.04], spread: 0.7, size: [0.1, 0], colors: [0xffb23c],

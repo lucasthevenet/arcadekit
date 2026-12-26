@@ -33,7 +33,7 @@ const Pad = Input.actions("Relay", {
 class Finished extends Message.make("Finished", { ticks: Schema.Int }) {}
 
 class Race extends Node.Service<Race>()("Race", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const distance = yield* Node.state(0)
     const over = Effect.map(distance.get, distance => distance >= 100)
     yield* Node.connect(Node.pressed(Pad.Boost), () => distance.update(n => n + 12))
@@ -57,14 +57,14 @@ class App extends Node.Contract<App, {
 }>()("App") {}
 
 class Title extends Node.Service<Title>()("Title", {
-  make: Effect.fnUntraced(function*({ ticks }: { readonly ticks: number | null }) {
+  make: Effect.fn(function*({ ticks }: { readonly ticks: number | null }) {
     yield* Node.connect(Node.pressed(Pad.Confirm), () => Effect.flatMap(App, app => app.race))
     return { ticks }
   })
 }) {}
 
 class PauseMenu extends Node.Service<PauseMenu>()("PauseMenu", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Node.capture("all")
     yield* Node.connect(Node.pressed(Pad.Confirm), () => Node.free)
     yield* Node.connect(Node.pressed(Pad.Pause), () => Node.free)
@@ -72,7 +72,7 @@ class PauseMenu extends Node.Service<PauseMenu>()("PauseMenu", {
 }) {}
 
 class Run extends Node.Service<Run>()("Run", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const menu = yield* Node.group("Menu", PauseMenu)
     const match = yield* Session.add("Match", Session.local(RaceGame), {
       frozen: Effect.map(menu.all, open => open.length > 0)
@@ -85,7 +85,7 @@ class Run extends Node.Service<Run>()("Run", {
 }) {}
 
 const AppScene = Node.implement(App, {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const titles = yield* Node.group("Titles", Title), runs = yield* Node.group("Runs", Run)
     const clear = Effect.andThen(titles.free(), runs.free())
     yield* titles.spawn({ ticks: null })
@@ -120,7 +120,7 @@ This node draws the race.
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 
 class RaceView extends Node.Service<RaceView>()("RaceView", {
-  make: Effect.fnUntraced(function*({ distance }: Node.Observed<typeof Race>) {
+  make: Effect.fn(function*({ distance }: Node.Observed<typeof Race>) {
     const x = Effect.map(Node.between(distance), distance => 24 + distance * 4.32)
     yield* Draw2D.Rect.add("Sky", { x: 0, y: 0, width: 480, height: 160, fill: "#102a43" })
     yield* Draw2D.Circle.add("Runner", { x, y: 80, radius: 9, fill: "#7cedcf" })
@@ -184,13 +184,13 @@ A HUD is a node of the page that is given the match. `Session.MatchOf` is its ty
 import { Option } from "effect"
 
 class Hud extends Node.Service<Hud>()("Hud", {
-  make: Effect.fnUntraced(function*({ match }: { readonly match: Session.MatchOf<typeof RaceGame> }) {
+  make: Effect.fn(function*({ match }: { readonly match: Session.MatchOf<typeof RaceGame> }) {
     const left = match.predicted(race => Effect.map(race.distance, distance => Math.max(0, 100 - distance)))
     return { left: Effect.map(left, Option.getOrElse(() => 100)) }
   })
 }) {}
 
-export const HudView = Browser.node(Hud, Effect.fnUntraced(function*(h, hud) {
+export const HudView = Browser.node(Hud, Effect.fn(function*(h, hud) {
   return h.output(`${yield* hud.left} m to go`)
 }))
 ```
@@ -205,7 +205,7 @@ A page cannot call a method of a node in the match. What it may do there is what
 import type { Player } from "arcadekit"
 
 class Panel extends Node.Service<Panel>()("Panel", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
     return { player, boost: Node.press(Pad.Boost, player) }
   })
 }) {}
@@ -235,13 +235,13 @@ class Course extends Node.Service<Course>()("Course", {
 const CourseGame = Node.simulation(Course)
 
 class Ride extends Node.Service<Ride>()("Ride", {
-  make: Effect.fnUntraced(function*({ gates }: { readonly gates: readonly number[] }) {
+  make: Effect.fn(function*({ gates }: { readonly gates: readonly number[] }) {
     return { match: yield* Session.add("Match", Session.local(CourseGame, { props: { gates } })) }
   })
 }) {}
 
 export class Loading extends Node.Service<Loading>()("Loading", {
-  make: Effect.fnUntraced(function*({ name }: { readonly name: string }) {
+  make: Effect.fn(function*({ name }: { readonly name: string }) {
     const rides = yield* Node.group("Rides", Ride)
     yield* Node.fork(Effect.gen(function*() {
       const courses = yield* Courses
@@ -273,7 +273,7 @@ const Dial = Input.actions("Dial", { Tune: Input.choice({ route: Schema.String }
 
 /** One request. It ends with its answer, or when somebody frees it before. */
 class Lookup extends Node.Service<Lookup>()("Lookup", {
-  make: Effect.fnUntraced(function*({ route }: { readonly route: string }) {
+  make: Effect.fn(function*({ route }: { readonly route: string }) {
     const answered = yield* Node.signal<string>()
     yield* Node.fork(Effect.gen(function*() {
       const forecast = yield* Forecast
@@ -285,10 +285,10 @@ class Lookup extends Node.Service<Lookup>()("Lookup", {
 }) {}
 
 export class Radio extends Node.Service<Radio>()("Radio", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const weather = yield* Node.state("")
     const lookups = yield* Node.group("Lookups", Lookup, ({ answered }) => Node.connect(answered, weather.set))
-    yield* Node.connect(Node.pressed(Dial.Tune), Effect.fnUntraced(function*({ data: { route } }) {
+    yield* Node.connect(Node.pressed(Dial.Tune), Effect.fn(function*({ data: { route } }) {
       yield* lookups.free()
       yield* weather.set("Tuning…")
       yield* lookups.spawn({ route })
@@ -315,7 +315,7 @@ A node of the page can draw by itself too.
 
 ```ts
 class Banner extends Node.Service<Banner>()("Banner", {
-  make: Effect.fnUntraced(function*({ value }: { readonly value: string }) {
+  make: Effect.fn(function*({ value }: { readonly value: string }) {
     yield* Draw2D.layer
     yield* Draw2D.Text.add("Text", { x: 24, y: 48, value, font: "bold 20px sans-serif", fill: "#fff" })
   })

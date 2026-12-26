@@ -15,9 +15,9 @@ import { Browser } from "arcadekit/browser"
 const Pad = Input.actions("Race", { Boost: Input.button([Input.key("Space")]) })
 
 class Runner extends Node.Service<Runner>()("Runner", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
     const distance = yield* Node.state(0), charges = yield* Node.state(3)
-    yield* Node.connect(Node.pressed(Pad.Boost, player), Effect.fnUntraced(function*() {
+    yield* Node.connect(Node.pressed(Pad.Boost, player), Effect.fn(function*() {
       if ((yield* charges.get) === 0) return
       yield* charges.update(n => n - 1)
       yield* distance.update(n => n + 12)
@@ -29,7 +29,7 @@ class Runner extends Node.Service<Runner>()("Runner", {
 }) {}
 
 class Race extends Node.Service<Race>()("Race", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const runners = yield* Node.group("Runners", Runner)
     yield* Node.connect(Node.joined, player => runners.spawn({ player }))
     yield* Node.connect(Node.left, player => runners.free(runner => runner.player === player))
@@ -41,7 +41,7 @@ const RaceGame = Node.simulation(Race, { input: [Pad] })
 const Keys = Input.actions("Hud", { Help: Input.button([Input.key("KeyH")]) })
 
 class Hud extends Node.Service<Hud>()("Hud", {
-  make: Effect.fnUntraced(function*({ match, player }: {
+  make: Effect.fn(function*({ match, player }: {
     readonly match: Session.MatchOf<typeof RaceGame>
     readonly player: Player.Id
   }) {
@@ -58,7 +58,7 @@ class Hud extends Node.Service<Hud>()("Hud", {
   })
 }) {}
 
-const HudView = Browser.node(Hud, Effect.fnUntraced(function*(h, hud) {
+const HudView = Browser.node(Hud, Effect.fn(function*(h, hud) {
   const { charges, finished } = yield* hud.now
   return h.aside(
     h.span.attr("role", "status").children(finished ? "Finished!" : `${charges} boosts left`),
@@ -75,7 +75,7 @@ The page adds one HUD for each player at this machine.
 
 ```ts
 class Page extends Node.Service<Page>()("Page", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const match = yield* Session.add("Match", Session.local(RaceGame, { seats: 2 }))
     const huds = yield* Node.group("Huds", Hud)
     yield* Node.connect(Node.joined, player => huds.spawn({ match, player }))

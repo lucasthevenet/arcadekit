@@ -16,7 +16,7 @@ import { Browser } from "arcadekit/browser"
 import { Draw3D, RenderGraph, Three } from "@arcadekit/three"
 
 class Mill extends Node.Service<Mill>()("Mill", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const angle = yield* Node.state(0)
     yield* Node.process(angle.update(angle => angle + 0.02))
     return { angle: angle.get }
@@ -35,13 +35,13 @@ const graph = RenderGraph.shader({
 })
 
 class Eye extends Node.Service<Eye>()("Eye", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Node3D.place({ x: 0, y: 0, z: 5 })
     yield* Draw3D.Camera.add("Camera", { fov: 50, panel: world })
   })
 }) {}
 class Hud extends Node.Service<Hud>()("Hud", {
-  make: Effect.fnUntraced(function*({ angle }: { readonly angle: Node.Reading<number> }) {
+  make: Effect.fn(function*({ angle }: { readonly angle: Node.Reading<number> }) {
     yield* Draw3D.layer
     yield* Draw3D.Camera.add("Camera", { projection: "orthographic", height: 360 })
     yield* Draw3D.Plane.add("Turn", {
@@ -50,7 +50,7 @@ class Hud extends Node.Service<Hud>()("Hud", {
   })
 }) {}
 class MillView extends Node.Service<MillView>()("MillView", {
-  make: Effect.fnUntraced(function*(mill: Node.Observed<typeof Mill>) {
+  make: Effect.fn(function*(mill: Node.Observed<typeof Mill>) {
     const angle = Node.between(mill.angle)
     yield* Eye.add("Eye")
     yield* Draw3D.DirectionalLight.add("Sun", { position: [0, 0, 5], intensity: 3 })

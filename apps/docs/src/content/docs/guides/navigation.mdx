@@ -27,7 +27,7 @@ const map = Nav.grid([
 ])
 
 class Courier extends Node.Service<Courier>()("Courier", {
-  make: Effect.fnUntraced(function*({ start, goal }: { readonly start: Vec2.Vec2; readonly goal: Vec2.Vec2 }) {
+  make: Effect.fn(function*({ start, goal }: { readonly start: Vec2.Vec2; readonly goal: Vec2.Vec2 }) {
     const position = yield* Node.state(start)
     const next = yield* Node.state(0)
     const route = yield* Node.state<Nav.Search>(Nav.start(map, start, goal), { schema: Nav.searchSchema })
@@ -45,7 +45,7 @@ class Courier extends Node.Service<Courier>()("Courier", {
 }) {}
 
 class Town extends Node.Service<Town>()("Town", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     return yield* Courier.add("Courier", { start: Vec2.make(0, 1), goal: Vec2.make(3, 1) })
   })
 }) {}

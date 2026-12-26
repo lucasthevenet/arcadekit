@@ -75,8 +75,8 @@ export function sourceLabel(source: Source): string {
  * const Ui = Input.actions("Ui", { Confirm: Input.button([Input.key("Enter")]) })
  *
  * export class Settings extends Node.Service<Settings>()("Settings", {
- *   make: Effect.fnUntraced(function*() {
- *     yield* Node.connect(Node.pressed(Ui.Confirm), Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
+ *     yield* Node.connect(Node.pressed(Ui.Confirm), Effect.fn(function*() {
  *       const bindings = yield* Input.Bindings
  *       yield* bindings.listen(0, Ui.Confirm)
  *     }))

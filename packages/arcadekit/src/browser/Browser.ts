@@ -48,13 +48,13 @@ export type { SurfaceOptions } from "../internal/page/surface.js"
  * import { Browser } from "arcadekit/browser"
  *
  * class Door extends Node.Service<Door>()("Door", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const open = yield* Node.state(false)
  *     return { open: open.get, toggle: open.update(now => !now) }
  *   })
  * }) {}
  *
- * export const DoorView = Browser.node(Door, Effect.fnUntraced(function*(h, door) {
+ * export const DoorView = Browser.node(Door, Effect.fn(function*(h, door) {
  *   return h.button.on("click", door.toggle).children((yield* door.open) ? "Close" : "Open")
  * }))
  * ```
@@ -82,7 +82,7 @@ export const node = htmlViews(Html.component as never)
  * import { Browser, Canvas, Draw2D } from "arcadekit/browser"
  *
  * class Page extends Node.Service<Page>()("Page", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     yield* Draw2D.Text.add("Title", { x: 20, y: 40, value: "Harbour", font: "24px sans-serif", fill: "white" })
  *   })
  * }) {}
@@ -111,7 +111,7 @@ const blank: Screen = Object.freeze({ size: [0, 0] as const, cost: 0, gpuCost: u
  * import { Browser, Draw2D } from "arcadekit/browser"
  *
  * export class Corner extends Node.Service<Corner>()("Corner", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     yield* Node2D.bind(Effect.map(Browser.screen, ({ size: [width] }) => ({ x: width - 40, y: 40 })))
  *     yield* Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 8, fill: "tomato" })
  *   })
@@ -150,7 +150,7 @@ export interface FollowedOptions extends GameOptions, Omit<SurfaceOptions, "unti
  *
  * const Pad = Input.actions("Pad", { Go: Input.button([Input.key("Space")]) })
  * class Box extends Node.Service<Box>()("Box", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const x = yield* Node.state(0)
  *     yield* Node.connect(Node.pressed(Pad.Go), () => x.update(n => n + 10))
  *     return { x: x.get }

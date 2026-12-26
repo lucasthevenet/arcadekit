@@ -14,7 +14,7 @@ import { Pad, Rink, RinkGame } from "./rink"
 const quality = Quality.adaptive({ budgetMs: 16.67, window: 30 })
 
 class RinkView extends Node.Service<RinkView>()("RinkView", {
-  make: Effect.fnUntraced(function*({ x }: Node.Observed<typeof Rink>) {
+  make: Effect.fn(function*({ x }: Node.Observed<typeof Rink>) {
     yield* Node.frame(() => Effect.map(Browser.screen, ({ cost, gpuCost }) =>
       quality.sample(Math.max(cost, gpuCost ?? 0))))
     yield* Draw2D.Circle.add("Skater", { x: Node.between(x), y: 90, radius: 8, fill: "#137c72" })

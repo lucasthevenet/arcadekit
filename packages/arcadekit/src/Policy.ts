@@ -29,7 +29,7 @@ export interface Authority<E = never, R = never> {
  * class Won extends Message.make("Won", { lap: Schema.Int }) {}
  *
  * class Race extends Node.Service<Race>()("Race", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     yield* Node.after("10 seconds", Node.announce(new Won({ lap: 3 })))
  *     return {}
  *   })

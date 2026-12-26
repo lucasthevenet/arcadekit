@@ -11,7 +11,7 @@ import { Node } from "arcadekit"
 import { Helm } from "./controls.ts"
 
 export class Boat extends Node.Service<Boat>()("Boat", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const x = yield* Node.state(40)
     const moored = yield* Node.state(false)
     yield* Node.process(Effect.gen(function*() {
@@ -28,7 +28,9 @@ export class Boat extends Node.Service<Boat>()("Boat", {
 
 `make` runs once, when the node joins the tree. It declares and connects. Handlers act. What `make` returns is the public side of the node: Effects that read or change it. Keep the state itself private.
 
-A node with props takes them as the argument of `make`. This one has no handler at all, and its scene switches it on.
+Write `make` as `Effect.gen` when the node has no props, handlers with an argument as `Effect.fn(function*(value) { ... })`, and methods as `Effect.fn("Boat.moor")(function*() { ... })`. Use `Effect.fnUntraced` only for a function that runs hundreds of times per tick.
+
+A node with props takes them as the argument of `make`, which is then an `Effect.fn`. This one has no handler at all, and its scene switches it on.
 
 ```ts
 // src/run/beacon.ts
@@ -36,7 +38,7 @@ import { Effect } from "effect"
 import { Node } from "arcadekit"
 
 export class Beacon extends Node.Service<Beacon>()("Beacon", {
-  make: Effect.fnUntraced(function*({ x }: { readonly x: number }) {
+  make: Effect.fn(function*({ x }: { readonly x: number }) {
     const lit = yield* Node.state(false)
     return { x, lit: lit.get, light: lit.set(true) }
   })
@@ -95,7 +97,7 @@ export class RunEnded extends Message.make("RunEnded", {
 }) {}
 
 export class Run extends Node.Service<Run>()("Run", {
-  make: Effect.fnUntraced(function*({ course }: { readonly course: CourseId }) {
+  make: Effect.fn(function*({ course }: { readonly course: CourseId }) {
     const over = yield* Node.state(false)
     const boat = yield* Boat.add("Boat")
     const lights = yield* Effect.forEach(beacons[course], (x, at) => Beacon.add(`Beacon ${at + 1}`, { x }))
@@ -109,7 +111,7 @@ export class Run extends Node.Service<Run>()("Run", {
       }
       return undefined
     })
-    const end = Effect.fnUntraced(function*(cleared: boolean) {
+    const end = Effect.fn("Run.end")(function*(cleared: boolean) {
       yield* over.set(true)
       yield* boat.moor
       yield* Node.announce(new RunEnded({ course, millis: yield* Clock.currentTimeMillis, cleared }))
@@ -118,7 +120,7 @@ export class Run extends Node.Service<Run>()("Run", {
     yield* Node.after(`${fog} seconds`, Effect.gen(function*() {
       if (!(yield* over.get)) yield* end(false)
     }))
-    yield* Node.connect(Node.pressed(Helm.Lamp), Effect.fnUntraced(function*() {
+    yield* Node.connect(Node.pressed(Helm.Lamp), Effect.fn(function*() {
       const next = yield* target
       if (!next) return
       if (!next.inReach) return yield* Node.announce(new OutOfReach({ targetX: next.x }))
