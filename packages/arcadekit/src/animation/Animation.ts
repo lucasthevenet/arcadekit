@@ -1,6 +1,9 @@
+import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { freeze } from "../internal/data.js"
+import { adopt } from "../internal/node/tree.js"
 import type { ValueCodec } from "../internal/protocol.js"
+import * as Node from "../Node.js"
 
 export type Region = readonly [x: number, y: number, width: number, height: number]
 function count(n: number, min = 0) {
@@ -43,7 +46,7 @@ export interface Clip<K extends string> {
 }
 type Clips = Readonly<Record<string, Clip<string>>>
 type Keys<C> = keyof C & string
-type Signal<C> = { [K in keyof C]: C[K] extends { on: infer T } ? Keys<T> : never }[keyof C] & string
+type Event<C> = { [K in keyof C]: C[K] extends { on: infer T } ? Keys<T> : never }[keyof C] & string
 type Marker<C> = { [K in keyof C]: C[K] extends { markers: readonly { name: infer T }[] } ? T : never }[keyof C] & string
 export interface Layer<K extends string> {
   readonly clip: K
@@ -61,16 +64,22 @@ export interface State<N extends string, K extends string> {
     readonly elapsed: number
   } | null
 }
+export interface PlayOptions {
+  /** Ticks to fade from what is shown. It is 0 unless this says otherwise. */
+  readonly blend?: number
+  /** Start over when this clip already plays. */
+  readonly restart?: boolean
+}
 export interface Definition<N extends string, C extends Clips> {
   readonly name: N
   readonly clip: Schema.Literals<readonly Keys<C>[]>
   readonly marker: Schema.Literals<readonly Marker<C>[]>
-  readonly signal: Schema.Literals<readonly Signal<C>[]>
+  readonly event: Schema.Literals<readonly Event<C>[]>
   readonly schema: ValueCodec<State<N, Keys<C>>>
   readonly duration: (clip: Keys<C>) => number
   readonly initial: () => State<N, Keys<C>>
-  readonly play: (s: State<N, Keys<C>>, clip: Keys<C>, options?: { readonly blend?: number; readonly restart?: boolean }) => State<N, Keys<C>>
-  readonly send: (s: State<N, Keys<C>>, signal: Signal<C>) => State<N, Keys<C>>
+  readonly play: (s: State<N, Keys<C>>, clip: Keys<C>, options?: PlayOptions) => State<N, Keys<C>>
+  readonly send: (s: State<N, Keys<C>>, event: Event<C>) => State<N, Keys<C>>
   readonly step: (s: State<N, Keys<C>>) => {
     readonly state: State<N, Keys<C>>
     readonly markers: readonly Marker<C>[]
@@ -84,7 +93,12 @@ const natural = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 const positive = Schema.Int.check(Schema.isGreaterThan(0))
 const empty = Object.freeze([])
 
-/** Advance once per simulation tick. Sampling is independent of marker delivery. */
+/**
+ * Describe the clips of a character, and how one leads to another. It is data, and `add` gives a node that plays it.
+ *
+ * The functions of a definition do the same for a state you keep yourself, such as that of an ECS entity or a preview.
+ * Advance it once per tick with `step`. Sampling is independent of marker delivery.
+ */
 export function define<const N extends string, const C extends Clips>(spec: {
   readonly name: N
   readonly initial: NoInfer<Keys<C>>
@@ -97,7 +111,7 @@ export function define<const N extends string, const C extends Clips>(spec: {
   const name = id(spec.name) as N
   const ids = Object.keys(spec.clips) as K[]
   const initial = spec.initial
-  const signals = new Set<Signal<C>>(), markers = new Set<Marker<C>>()
+  const events = new Set<Event<C>>(), markers = new Set<Marker<C>>()
   const rules = new Map<K, {
     frames: { frame: number; end: number; pose: readonly Layer<K>[] }[]
     duration: number
@@ -125,7 +139,7 @@ export function define<const N extends string, const C extends Clips>(spec: {
     })
     const on = new Map<string, Edge>()
     for (const [event, target] of Object.entries(c.on ?? {})) {
-      signals.add(id(event) as unknown as Signal<C>)
+      events.add(id(event) as unknown as Event<C>)
       on.set(event, edge(target))
     }
     const marks = new Map<number, Marker<C>[]>()
@@ -203,7 +217,7 @@ export function define<const N extends string, const C extends Clips>(spec: {
   }
   const start = remember({ animation: name, clip: initial, tick: 0, cycle: 0, blend: null })
   return Object.freeze<Definition<N, C>>({
-    name, clip, schema, signal: Schema.Literals([...signals]), marker: Schema.Literals([...markers]),
+    name, clip, schema, event: Schema.Literals([...events]), marker: Schema.Literals([...markers]),
     duration: k => get(k).duration, initial: () => start, sample,
     finished: s => validate(s).duration === s.tick,
     play(s, to, options = {}) {
@@ -212,9 +226,9 @@ export function define<const N extends string, const C extends Clips>(spec: {
       const blend = count(options.blend ?? 0)
       return s.clip === to && !options.restart ? s : enter(s, { to, blend })
     },
-    send(s, signal) {
-      const target = validate(s).on.get(signal)
-      if (!signals.has(signal)) throw new TypeError("Unknown animation signal")
+    send(s, event) {
+      const target = validate(s).on.get(event)
+      if (!events.has(event)) throw new TypeError("Unknown animation event")
       return target ? enter(s, target) : s
     },
     step(s) {
@@ -233,3 +247,73 @@ export function define<const N extends string, const C extends Clips>(spec: {
     }
   })
 }
+
+/** What a node that plays an animation offers. */
+export interface Playback<N extends string, C extends Clips> {
+  /** What it plays now. Give it to `sample` of the definition to know what to draw. */
+  readonly state: Effect.Effect<State<N, Keys<C>>>
+  readonly clip: Effect.Effect<Keys<C>>
+  /** It passed a marker. */
+  readonly marked: Node.Heard<Marker<C>>
+  /**
+   * A clip that does not loop came to its end. By then the one after it plays, or the last frame is held. A clip that is
+   * left early does not say this.
+   */
+  readonly finished: Node.Heard<Keys<C>>
+  /** Go to a clip from whatever plays. It does nothing when that clip plays already, unless `restart` says so. */
+  readonly play: (clip: Keys<C>, options?: PlayOptions) => Effect.Effect<void>
+  /** Follow the transition the clip has for this. A clip without one goes on. */
+  readonly send: (event: Event<C>) => Effect.Effect<void>
+}
+
+/**
+ * Add a child that plays an animation, one step on each tick. Like all nodes it is saved and rolled back with the game.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Animation } from "arcadekit/animation"
+ *
+ * const Fox = Animation.define({
+ *   name: "Fox", initial: "Sit",
+ *   clips: {
+ *     Sit: { frames: [0, 1], ticks: 20 },
+ *     Pounce: { frames: [2, 3, 4], ticks: 4, next: "Sit", markers: [{ tick: 8, name: "Land" }] }
+ *   }
+ * })
+ *
+ * export class Hunter extends Node.Service<Hunter>()("Hunter", {
+ *   make: Effect.gen(function*() {
+ *     const caught = yield* Node.state(0)
+ *     const body = yield* Animation.add("Body", Fox)
+ *     yield* Node.connect(body.marked, () => caught.update(n => n + 1))
+ *     yield* Node.every("2 seconds", body.play("Pounce"))
+ *     return { body, caught: caught.get }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
+ */
+export const add = <N extends string, C extends Clips>(
+  name: string, definition: Definition<N, C>
+): Effect.Effect<Playback<N, C>, never, Node.Current | Node.Making> =>
+  adopt<Playback<N, C>>({ key: `Animation/${definition.name}`, make: () => playing(definition) }, name, {})
+
+const playing = <N extends string, C extends Clips>(definition: Definition<N, C>) => Effect.gen(function*() {
+  const now = yield* Node.state(definition.initial(), { schema: definition.schema })
+  const marked = yield* Node.signal<Marker<C>>(), finished = yield* Node.signal<Keys<C>>()
+  yield* Node.process(Effect.gen(function*() {
+    const before = yield* now.get, { state, markers, completed } = definition.step(before)
+    yield* now.set(state)
+    for (const marker of markers) yield* marked.emit(marker)
+    if (completed !== null && state.cycle === before.cycle) yield* finished.emit(completed)
+  }))
+  return {
+    state: now.get, clip: Effect.map(now.get, ({ clip }) => clip), marked, finished,
+    play: (clip, options) => now.update(state => definition.play(state, clip, options)),
+    send: event => now.update(state => definition.send(state, event))
+  } satisfies Playback<N, C>
+})

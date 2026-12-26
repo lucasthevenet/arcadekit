@@ -98,7 +98,7 @@ Use `Turns.define` from `arcadekit/turns` for turn order, rounds, simultaneous c
 
 Both dimensions support constrained bodies through `Joint` and kinematic movement with `slide`.
 
-Use `Animation.define` from `arcadekit/animation` for frame timing, transitions, weighted blends and tick markers.
+Use `Animation.define` from `arcadekit/animation` for frame timing, transitions, weighted blends and tick markers, and `Animation.add` for a node that plays them.
 
 Use `Timeline.define` and `Tween.to` from `arcadekit/timeline` to compose sequences and parallel tracks.
 

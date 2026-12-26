@@ -192,7 +192,7 @@ Read [Input and local players](https://arcadekit.dev/guides/input/).
 - Give every shape in a paint a key unique within it. For a changing list, use the identity of the entity so that reordering keeps the intended object.
 - Decide with the state and move with `Node.between`. Snap across teleports. Do not keep a previous value yourself: `Node.between` already starts from what the last tick showed, also after a rollback.
 - For picking, map the pointer through `Viewport.pointer` and the displayed `Camera2D` or `Camera3D` from `arcadekit/camera`. Use `arcadekit/quality` for resolution scaling and culling.
-- Step gameplay markers from `arcadekit/animation` once per tick in a node and sample poses for display. Use `arcadekit/timeline` for sequences and `arcadekit/particles` for bounded effects with their own randomness.
+- Play sprite clips with `Animation.add` from `arcadekit/animation`. It is a node: connect to `marked` for what an animation causes and to `finished` for its end. Offer it from the game node, and `sample` its `state` in the view. Use `arcadekit/timeline` for sequences and `arcadekit/particles` for bounded effects with their own randomness.
 - To animate a glTF model in Three, pass `clips` to `Draw3D.Model`, each with a `time` that comes from the state of the game. Do not run an `AnimationMixer` of your own. Read [Animate a model](https://arcadekit.dev/guides/renderers/#animate-a-model).
 - Show the goal, the available controls and the outcome of the last interaction. `arcadekit/accessibility` supports focus, preferences, localized messages and captions. Provide feedback beyond color and sound.
 

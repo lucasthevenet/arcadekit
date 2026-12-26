@@ -9,7 +9,7 @@ Saves, recordings and network packets from earlier versions are refused, so fini
 
 The "before" columns hold names from `1.0.0-alpha.2` and from the snapshots of the main branch that came after it. Skip the rows you never used.
 
-The math, spatial, navigation, camera, animation, timeline, particle, inventory, dialogue, quest, progression and turn modules keep their data and functions. Only the place where you keep such a value changed, from the model of a scene to the state of a node.
+The math, spatial, navigation, camera, animation, timeline, particle, inventory, dialogue, quest, progression and turn modules keep their data and functions. Only the place where you keep such a value changed, from the model of a scene to the state of a node. An animation can also be a node of its own, with [`Animation.add`](/guides/animation/).
 
 ## From scenes to nodes
 
@@ -358,3 +358,4 @@ The imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and 
 | `$.random.for(key)` | `Random` of Effect. Systems keep the keyed form |
 | `Game`, `Roster` | `Node.simulation`, and the options of a session |
 | `events` on a statechart | `accepts` |
+| `Bird.signal`, the names in `on` of an animation | `Bird.event` |

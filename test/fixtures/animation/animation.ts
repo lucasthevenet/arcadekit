@@ -11,7 +11,7 @@ export const Pip = Animation.define({
       markers: [{ tick: 10, name: "Catch" }] }
   }
 })
-class Jumped extends Message.make("Jumped", { signal: Pip.signal }) {}
+class Jumped extends Message.make("Jumped", { event: Pip.event }) {}
 class Delivered extends Message.make("Delivered", { marker: Pip.marker }) {}
 class Busy extends Message.make("Busy") {}
 class Landed extends Message.make("Landed") {}
@@ -23,22 +23,6 @@ export const end = flight * deliveries
 export const inReach = (tick: number) => Math.abs(tick % flight - 36) <= 7
 /** The rate the host ticks the ledge at. */
 export const clock = Tick.fixed(30)
-/** The bird. It says which markers its animation passes, and leaves it to the post what they are worth. */
-export class Puffin extends Node.Service<Puffin>()("Puffin", {
-  make: Effect.fnUntraced(function*() {
-    const pose = yield* Node.state(Pip.initial())
-    const passed = yield* Node.signal<typeof Pip.marker.Type>()
-    yield* Node.process(Effect.gen(function*() {
-      const { state, markers } = Pip.step(yield* pose.get)
-      yield* pose.set(state)
-      for (const marker of markers) yield* passed.emit(marker)
-    }))
-    return {
-      pose: pose.get, passed, leaping: Effect.map(pose.get, ({ clip }) => clip === "Leap"),
-      flap: pose.update(now => Pip.send(now, "Flap"))
-    }
-  })
-}) {}
 
 export class Post extends Node.Service<Post>()("PuffinPost", {
   make: Effect.fnUntraced(function*() {
@@ -50,8 +34,8 @@ export class Post extends Node.Service<Post>()("PuffinPost", {
       yield* tick.update(n => n + 1)
       if ((yield* tick.get) === end) yield* Node.announce(new Landed())
     }))
-    const puffin = yield* Puffin.add("Puffin")
-    yield* Node.connect(puffin.passed, Effect.fnUntraced(function*(marker) {
+    const puffin = yield* Animation.add("Puffin", Pip)
+    yield* Node.connect(puffin.marked, Effect.fnUntraced(function*(marker) {
       const now = yield* tick.get
       if (now > end || !inReach(now)) return
       yield* score.update(n => n + 1)
@@ -59,11 +43,11 @@ export class Post extends Node.Service<Post>()("PuffinPost", {
       yield* Node.announce(new Delivered({ marker }))
     }))
     yield* Node.connect(Node.pressed(Wings.Flap), Effect.fnUntraced(function*() {
-      if ((yield* puffin.leaping) || (yield* tick.get) >= end) return yield* Node.announce(new Busy())
-      yield* puffin.flap
-      yield* Node.announce(new Jumped({ signal: "Flap" }))
+      if ((yield* puffin.clip) === "Leap" || (yield* tick.get) >= end) return yield* Node.announce(new Busy())
+      yield* puffin.send("Flap")
+      yield* Node.announce(new Jumped({ event: "Flap" }))
     }))
-    return { score: score.get, last: last.get, pose: puffin.pose }
+    return { score: score.get, last: last.get, pose: puffin.state }
   })
 }) {}
 export const PostGame = Node.simulation(Post, { input: [Wings], emits: [Jumped, Busy, Delivered, Landed] })

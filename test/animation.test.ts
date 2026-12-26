@@ -60,7 +60,7 @@ it("a mid-fade interruption preserves visible weights and resumes exactly from a
   assert.equal(pet.play(result.state, "Sit", { restart: true }).tick, 0)
 })
 
-it("unhandled signals do nothing, a completed clip follows its target, repeated interruption stays bounded", () => {
+it("unhandled events do nothing, a completed clip follows its target, repeated interruption stays bounded", () => {
   let s = pet.initial()
   assert.equal(pet.send(s, "Sit"), s)
   s = pet.send(s, "Run")
