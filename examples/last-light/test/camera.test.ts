@@ -42,7 +42,7 @@ it.effect.each(courseIds)("the camera shows the whole rider on the %s and passes
       story.tick()
       const now = at(story)
       if (now.player.fallen || now.player.finished !== null) break
-      const state = { ...sceneOf(pick => pick(now), now, course), ride: "one" }
+      const state = { ...sceneOf(now, course), ride: "one" }
       const lens = camera.follow(course, state, null, dt, i === 0, wide)
       const { s, u, tuck, slide } = state.player
       const [x, y, z] = lens.eye

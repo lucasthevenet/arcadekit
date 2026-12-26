@@ -1,9 +1,7 @@
 import type { Course } from "../road/courses.ts"
+import { mix } from "../road/road.ts"
 import type { CarState, Moving, PropState, RiderState } from "../world/scene.ts"
-import type { RideState } from "./contract.ts"
-
-/** Reads one number of the ride between the last two ticks. */
-export type Lerp = (pick: (m: RideState) => number) => number
+import type { Car, Prop, Rider, RideState } from "./contract.ts"
 
 type Blended = "s" | "u" | "v" | "vu" | "steer" | "tuck" | "slide" | "carve" | "strain" | "sway"
 
@@ -11,63 +9,68 @@ const second = 60
 /** Nothing on the road moves this far in one tick. What does was put there, and must not fly across the picture. */
 const leap = 2.5
 
-/** What the picture shows between two ticks. `now` is the newest state. */
-export function sceneOf(lerp: Lerp, now: RideState, course: Course): Moving {
-  function rider(name: "player" | "rival"): RiderState {
-    const r = now[name]
-    const read = (key: Blended) => lerp(m => m[name][key])
-    return {
-      s: read("s"),
-      u: read("u"),
-      v: read("v"),
-      vu: read("vu"),
-      steer: read("steer"),
-      tuck: read("tuck"),
-      slide: read("slide"),
-      side: r.side,
-      carve: read("carve"),
-      strain: read("strain"),
-      sway: read("sway"),
-      fallen: r.fallen && lerp(m => m[name].fallen?.ticks ?? 0) / second,
-      cause: r.fallen && r.fallen.cause,
-      finished: r.finished === null ? null : Math.max(0, lerp(m => m.clock) - r.finished)
-    }
+/** One rider between two ticks. Both riders see the same interpolated clock. */
+export function riderAt(then: Rider, now: Rider, t: number, clock: number): RiderState {
+  const read = (key: Blended) => mix(then[key], now[key], t)
+  return {
+    s: read("s"),
+    u: read("u"),
+    v: read("v"),
+    vu: read("vu"),
+    steer: read("steer"),
+    tuck: read("tuck"),
+    slide: read("slide"),
+    side: now.side,
+    carve: read("carve"),
+    strain: read("strain"),
+    sway: read("sway"),
+    fallen: now.fallen && mix(then.fallen?.ticks ?? 0, now.fallen.ticks, t) / second,
+    cause: now.fallen && now.fallen.cause,
+    finished: now.finished === null ? null : Math.max(0, clock - now.finished)
   }
+}
 
-  /** Blend one number of something that may not have been there a tick ago. */
-  const follow = <T extends { readonly id: number; readonly s: number }>(
-    list: (m: RideState) => readonly T[], one: T, key: { [K in keyof T]: T[K] extends number ? K : never }[keyof T]
-  ) =>
-    lerp(m => {
-      const then = m === now ? one : list(m).find(other => other.id === one.id)
-      return Number((then && Math.abs(then.s - one.s) < leap ? then : one)[key])
-    })
+const previous = <T extends Car | Prop>(then: T | undefined, now: T) =>
+  then && then.id === now.id && Math.abs(then.s - now.s) < leap ? then : now
 
+export function carAt(then: Car, now: Car, t: number): CarState {
+  const from = previous(then, now)
+  return {
+    id: now.id,
+    s: mix(from.s, now.s, t),
+    u: mix(from.u, now.u, t),
+    v: mix(from.v, now.v, t),
+    direction: now.direction,
+    paint: now.paint,
+    brake: mix(from.brake, now.brake, t)
+  }
+}
+
+export function propsAt(then: readonly Prop[], now: readonly Prop[], t: number): readonly PropState[] {
+  return now.map(prop => {
+    const { id, kind, size, s, u, y, spin } = prop
+    if (prop.resting) return { id, kind, size, s, u, y, spin }
+    const from = previous(then.find(other => other.id === id), prop)
+    return {
+      id, kind, size,
+      s: mix(from.s, s, t),
+      u: mix(from.u, u, t),
+      y: mix(from.y, y, t),
+      spin: mix(from.spin, spin, t)
+    }
+  })
+}
+
+/** The same picture for a story that runs the rules without the page. */
+export function sceneOf(now: RideState, course: Course, then = now, t = 1): Moving {
+  const clock = mix(then.clock, now.clock, t)
   return {
     course,
-    player: rider("player"),
-    rival: rider("rival"),
-    cars: now.cars.map((car): CarState => ({
-      id: car.id,
-      s: follow(m => m.cars, car, "s"),
-      u: follow(m => m.cars, car, "u"),
-      v: follow(m => m.cars, car, "v"),
-      direction: car.direction,
-      paint: car.paint,
-      brake: follow(m => m.cars, car, "brake")
-    })),
-    props: now.props.map((prop): PropState => {
-      const same = { id: prop.id, kind: prop.kind, size: prop.size }
-      if (prop.resting) return { ...same, s: prop.s, u: prop.u, y: prop.y, spin: prop.spin }
-      return {
-        ...same,
-        s: follow(m => m.props, prop, "s"),
-        u: follow(m => m.props, prop, "u"),
-        y: follow(m => m.props, prop, "y"),
-        spin: follow(m => m.props, prop, "spin")
-      }
-    }),
+    player: riderAt(then.player, now.player, t, clock),
+    rival: riderAt(then.rival, now.rival, t, clock),
+    cars: now.cars.map(car => carAt(then.cars.find(other => other.id === car.id) ?? car, car, t)),
+    props: propsAt(then.props, now.props, t),
     works: now.event?.kind === "works" ? now.event.start : null,
-    pace: lerp(m => m.pace)
+    pace: mix(then.pace, now.pace, t)
   }
 }

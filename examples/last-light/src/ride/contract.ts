@@ -33,7 +33,7 @@ export interface Rider {
   readonly sway: number
   readonly pushed: number
   /** The car he leaned on last and the ticks since then. It is gone once he has been clear of it for a while. */
-  readonly leaned?: { readonly car: number; readonly since: number }
+  readonly leaned: { readonly car: number; readonly since: number } | null
   /** The fall, or null while riding. The pose stays as it was at the fall, and the speed dies away. */
   readonly fallen: {
     readonly ticks: number

@@ -5,7 +5,9 @@ import { Gpu } from "@arcadekit/gpu"
 import { courses, type CourseId } from "../src/road/courses.ts"
 import { engine, type Engine } from "../src/world/engine.ts"
 import type { Stand } from "../src/world/camera.ts"
-import { gives, type World } from "../src/world/given.ts"
+import { carView } from "../src/world/cars.ts"
+import { show as picture } from "../src/world/picture.ts"
+import { riderView } from "../src/world/riders.ts"
 import type { CarState, PropState, RiderState, SceneState } from "../src/world/scene.ts"
 import { stopwatch } from "./stopwatch.ts"
 
@@ -22,7 +24,7 @@ const main = document.querySelector("main")!
 /** The engine for the course that the options name. It is built anew when they name another, or hide other parts. */
 let world: Engine
 let built: string | undefined
-let shown: World
+let elapsed = 0
 let present: (time: number) => void
 let scope: Scope.Closeable | undefined
 async function build() {
@@ -30,20 +32,40 @@ async function build() {
   if (built === `${id} ${hide}`) return
   world = await engine(courses[id], share => { document.title = String(share) }, hide.split(","))
   const old = scope
-  const next = (scope = Effect.runSync(Scope.make()))
+  const next = Effect.runSync(Scope.make())
   await Effect.runPromise(
     Effect.gen(function* () {
       const loaded = yield* renderer.load(world.picture)
-      class Picture extends Node.Service<Picture>()("Picture", { make: () => Gpu.show(loaded, gives(() => shown)) }) {}
-      main.replaceChildren()
+      // The same drawing nodes as the game, with a scripted moment in place of the ride session.
+      class Picture extends Node.Service<Picture>()("Picture", {
+        make: Effect.fnUntraced(function* () {
+          const frame = yield* picture({ engine: world, loaded }, Effect.sync(() => moment(elapsed)), () => clock + elapsed)
+          const figures = Effect.map(frame, f => f.riders)
+          yield* Node.box("Player", riderView(0, figures), Effect.void)
+          yield* Node.box("Remy", riderView(1, figures), Effect.void)
+          for (let i = 0; world.showCars && i < 4; i++) {
+            const read = Effect.map(frame, ({ state, dt, cut }) => {
+              const car = state.cars[i]
+              return car && { car, dt, cut }
+            })
+            yield* Node.box("Car " + i, carView(world.course, read), Effect.void)
+          }
+        })
+      }) {}
+      // Let Browser.attach unmount its own surface before another root uses the same element.
+      if (old) yield* Scope.close(old, Exit.void)
       const handle = yield* Browser.attach(Browser.surface(Picture, { size: [innerWidth, innerHeight] }), main)
       present = time => {
         const failed = handle.draw({ alpha: 1, dropped: 0, backlog: 0 }, time)
         if (failed) throw failed
       }
-    }).pipe(Effect.provide(renderer.layer), Scope.provide(next))
+    }).pipe(
+      Effect.provide(renderer.layer),
+      Scope.provide(next),
+      Effect.onError(() => Scope.close(next, Exit.void))
+    )
   )
-  if (old) await Effect.runPromise(Scope.close(old, Exit.void))
+  scope = next
   built = `${id} ${hide}`
 }
 
@@ -99,9 +121,8 @@ function moment(time: number): SceneState & { readonly stand?: Stand } {
 }
 
 let clock = 100
-const at = (time: number) => ({ state: moment(time), time: clock + time, aspect: innerWidth / innerHeight })
 function paint(time: number) {
-  shown = world.draw(at(time))
+  elapsed = time
   present((clock + time) * 1000)
 }
 async function draw(time: number) {

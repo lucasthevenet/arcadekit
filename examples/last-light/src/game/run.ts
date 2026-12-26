@@ -139,7 +139,7 @@ export class Run extends Node.Service<Run>()("Run", {
       })
     )
     return {
-      ...props, match, ride, notice: notice.get, dial: dial.get, crashed, finished, hush: notice.set(null)
+      ...props, id: (yield* Node.self).node, match, ride, notice: notice.get, dial: dial.get, crashed, finished, hush: notice.set(null)
     }
   })
 }) {}

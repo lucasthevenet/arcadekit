@@ -150,8 +150,10 @@ export function meet(then: Rider, r: Rider, was: Car, car: Car, dt: number): Blo
 }
 
 /** One tick later. A rider who has kept clear of a car for long enough can bump into it again. */
-export function forget({ leaned, ...r }: Rider): Rider {
-  return leaned && leaned.since < clear ? { ...r, leaned: { ...leaned, since: leaned.since + 1 } } : r
+export function forget(r: Rider): Rider {
+  const { leaned } = r
+  if (!leaned) return r
+  return { ...r, leaned: leaned.since < clear ? { ...leaned, since: leaned.since + 1 } : null }
 }
 
 const down = (r: Rider, car: Car, face: Face, speed: number, left: number) =>

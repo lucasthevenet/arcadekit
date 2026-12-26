@@ -12,8 +12,8 @@ import { grass } from "./grass.ts"
 import { blocks, land } from "./land.ts"
 import { loose } from "./loose.ts"
 import { markers } from "./markers.ts"
-import { projection, type Lens } from "./math.ts"
-import { add, scale, type Vec } from "./mesh.ts"
+import { projection } from "./math.ts"
+import { scale, type Vec } from "./mesh.ts"
 import { film } from "./post.ts"
 import { beside } from "./rider/beside.ts"
 import type { SceneState } from "./scene.ts"
@@ -26,8 +26,6 @@ import { themes, type Site } from "./themes.ts"
 import { verge } from "./verge.ts"
 import { strung, wires } from "./wires.ts"
 
-/** Metres from the middle of each sun map to its rim. */
-const reach = { body: 3, near: 22, wide: 85 }
 /** Seconds that the shutter is open. */
 const shutter = 1 / 96
 
@@ -64,47 +62,45 @@ export async function engine(course: Course, progress: (share: number) => void, 
   const props = loose(course)
   const water = shown("sea") && theme.sea ? sea(ground, theme.sea) : undefined
   const turf = shown("grass") && theme.grass ? grass(course, ground, theme.grass) : undefined
-  const motors = cars(course)
   const traces = dust(course, theme.dust)
   const bodies = shown("riders") ? [people.thing] : []
   const lands = shown("land") ? land(course, theme) : []
   const picture = Gpu.picture({
     given: world,
     sees: {
-      camera: [...bodies, ...motors.solid, ...things.camera, moving.camera, ...(turf?.camera ?? []), ...lands, ...(water ? [water.camera] : [])],
-      clear: [wires, ...motors.clear, ...(shown("dust") ? traces.clear : [])],
+      camera: [...bodies, ...cars.solid, ...things.camera, moving.camera, ...(turf?.camera ?? []), ...lands, ...(water ? [water.camera] : [])],
+      clear: [wires, ...cars.clear, ...(shown("dust") ? traces.clear : [])],
       body: bodies,
-      near: [...bodies, ...motors.solid, ...things.near, moving.shade, ...(turf ? [turf.shade] : []), ...lands],
-      wide: [...bodies, ...motors.solid, ...things.wide, moving.shade, ...lands],
+      near: [...bodies, ...cars.solid, ...things.near, moving.shade, ...(turf ? [turf.shade] : []), ...lands],
+      wide: [...bodies, ...cars.solid, ...things.wide, moving.shade, ...lands],
       still: [...things.still, ...lands]
     },
     show: film
   })
 
   const [l0, l1, l2, l3, l4, l5, l6, l7, l8] = Array.from({ length: 9 }, (_, i) => four(sky.light, i * 4))
-  const still = {
+  const fixed = {
     evening: lightOf(evening),
     light: { l0: l0!, l1: l1!, l2: l2!, l3: l3!, l4: l4!, l5: l5!, l6: l6!, l7: l7!, l8: l8! },
     dither: { four: new Uint32Array(blueNoise().buffer) },
     clouds: { texel: sky.clouds },
     surroundings: { texel: sky.surroundings },
     surfaces: surfaces.map(({ color, relief }, layer) => ({ at: [layer * 4, 0, 0] as const, reach: 1, color, relief })),
-    still: { sun: evening.sun, ...bounds(course) },
     ...blocks(course, ground, theme, rocks),
     ...things.fixed,
     ...people.still,
     wires: hung,
     shore: water?.shore ?? { root: new Float32Array(1) },
-    models: motors.models,
+    models: cars.models,
     ...(turf?.still ?? { meadow: { place: new Float32Array(4) }, meadow_line: { line: new Float32Array(4) } })
   } satisfies Partial<World>
   const camera = chase({ height: ground.height, near })
 
-  let last: { readonly lens: Lens; readonly clip: Float32Array; readonly time: number; readonly ride: string } | undefined
+  let last: { readonly clip: Float32Array; readonly time: number; readonly ride: string } | undefined
   let count = 0
   let clock = 0
 
-  function draw({ state, time, aspect }: Moment): World {
+  function step({ state, time, aspect }: Moment) {
     const wait = last?.ride === state.ride && time >= last.time ? time - last.time : Infinity
     const cut = wait > 0.5
     // A picture that comes late must not hand cloth and smoke one huge step.
@@ -127,30 +123,15 @@ export async function engine(course: Course, progress: (share: number) => void, 
     // What gives way so that one sees him lie there does so soon after the fall.
     const down = [x, Math.max(here + 0.04, y - 0.4), z, smooth(0, 0.3, state.player.fallen ?? 0)] as const
     const traffic = state.cars.slice(0, 4)
-    // The maps sit a little ahead of the rider, where the camera looks. They move in steps, so that what stands still is
-    // drawn into them once in a while only.
-    const ahead = (metres: number, up: number, step: number): Vec => {
-      const p = road.at(state.player.s + metres)
-      return add([p.x, p.y, p.z], [0, up, 0]).map(n => Math.round(n / step) * step) as unknown as Vec
-    }
-    const sees = { eye: lens.eye, target: add(lens.eye, lens.forward), up: lens.up, near: 0.1, far: 30000 }
-    const look = { ...sees, projection: { kind: "perspective", fov: 2 * Math.atan(lens.spread[1]) } } as const
-    const given: World = {
-      ...still,
-      ...people.rows(lens.eye),
+    const { riders, ...tables } = people.rows(lens.eye)
+    const data = {
+      ...tables,
       ...things.rows(lens.eye),
-      ...motors.rows(shown("cars") ? state.cars : [], dt, cut),
       ...traces.rows(state, fallen, clock, dt, cut),
-      sea: water?.rows(lens.eye) ?? [],
       loose: moving.rows([
         ...(shown("markers") ? posts(bars, dt, cut, state.player.s) : []),
         ...(shown("loose") ? props(state, dt, cut) : [])
       ]),
-      camera: look,
-      clear: look,
-      body: { sun: evening.sun, around: center, reach: reach.body },
-      near: { sun: evening.sun, around: ahead(9, 2, 2), reach: reach.near },
-      wide: { sun: evening.sun, around: ahead(52, 8, 8), reach: reach.wide },
       frame: {
         eye: lens.eye,
         clock,
@@ -176,15 +157,19 @@ export async function engine(course: Course, progress: (share: number) => void, 
         at: Float32Array.from(traffic.flatMap(car => [...place(road, car.s, car.u), 1])),
         way: Float32Array.from(traffic.flatMap(car => [...scale(way(car.s), car.direction), car.v]))
       }
-    }
-    last = { lens, clip, time, ride: state.ride }
+    } satisfies Partial<World>
+    last = { clip, time, ride: state.ride }
     count++
-    return given
+    return { data, state, dt, cut, lens, center, riders }
   }
   progress(0.9)
-  return { picture, draw, course, fallen: () => people.now().fallen }
+  return {
+    course, picture, fixed, step, bounds: bounds(course), water: water?.center, showCars: shown("cars"),
+    fallen: () => people.now().fallen
+  }
 }
 export type Engine = Awaited<ReturnType<typeof engine>>
+export type Frame = ReturnType<Engine["step"]>
 
 /** Where nobody lies. */
 const nowhere = { head: new Float32Array(4), hips: new Float32Array(4), feet: new Float32Array(4) }

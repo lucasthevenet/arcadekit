@@ -1,4 +1,7 @@
 import { Gpu } from "@arcadekit/gpu"
+import { Node, Node3D } from "arcadekit"
+import { Vec3 } from "arcadekit/math"
+import { Effect } from "effect"
 import type { Course } from "../road/courses.ts"
 import { clamp, crown, place } from "../road/road.ts"
 import { garage, parked } from "./car/garage.ts"
@@ -18,8 +21,6 @@ import haloCode from "./shaders/carhalo.wgsl?raw"
 import shapeCode from "./shaders/carshape.wgsl?raw"
 import { common, scope, sun, surfaces } from "./shared.ts"
 import { corners, rowOf, shapeOf, type Copy } from "./solid.ts"
-
-const most = 4
 
 const woody = wagon()
 const models: Record<(typeof garage)[number]["model"], Model> = {
@@ -123,57 +124,93 @@ const halos = Gpu.thing({
   )
 })
 
-/** Cars that come up the road or roll down it. */
-export function cars({ road }: Course) {
-  let sprung = new Map<number, ReturnType<typeof rest>>()
-
-  function rows(states: readonly CarState[], dt: number, cut: boolean) {
-    const next: typeof sprung = new Map()
-    const placed = states.slice(0, most).map(car => {
-      const { model: name, color } = parked(car.paint)
-      const model = models[name]
-      const known = cut ? undefined : sprung.get(car.id)
-      const springs = known ?? rest()
-      next.set(car.id, springs)
-      const pose = stand(road, model, car, springs, dt, known === undefined)
-      const braking = clamp(car.brake / 5, 0, 1)
-      const [x, y, z] = pose.axes
-      const turn = ([a, b, c]: Vec): Vec => add(add(scale(x, a), scale(y, b)), scale(z, c))
-      const shine = (name: string, at: Vec, way: Vec, size: number, color: Vec) =>
-        [-1, 1].map(side => ({
-          id: `${car.id} ${name} ${side}`,
-          at: add(pose.at, turn([at[0] * side, at[1], at[2]])),
-          size,
-          way: turn([way[0] * side, way[1], way[2]]),
-          color
-        }))
-      const own = { model: starts[names.indexOf(name)]!, road: pose.at[1] }
-      const shell = { ...rowOf({ at: pose.at, x, y, z, tint: color, lamp: braking }), ...own, id: `${car.id}` }
-      return {
-        shell,
-        solid: [
-          { ...shell, shape: shapeOf(model.body) },
-          ...pose.wheels.map((wheel, i) => ({ ...rowOf(wheel), ...own, id: `${car.id} ${i}`, shape: shapeOf(model.wheel) }))
-        ],
-        lamps: [
-          ...model.lamps.flatMap(({ at, way }, i) => shine(`head ${i}`, at, way, 0.5, [2.3, 1.5, 0.75])),
-          ...(braking > 0.02
-            ? model.tails.flatMap((at, i) => shine(`tail ${i}`, at, [0, 0, 1], 0.36, scale([1.7, 0.09, 0.03], braking)))
-            : [])
-        ]
-      }
-    })
-    sprung = next
-    return {
-      cars: placed.flatMap(car => car.solid),
-      glass: placed.map(car => car.shell),
-      lamps: placed.flatMap(car => car.lamps)
-    }
-  }
-  return { solid: [coach], clear: [glass, halos], models: { line: Float32Array.from(sheets.flat()) }, rows }
-}
+/** The meshes and paints are shared by all the cars on every road. */
+export const cars = { solid: [coach], clear: [glass, halos], models: { line: Float32Array.from(sheets.flat()) } }
 
 const rest = () => ({ pitch: spring(), roll: spring(), lift: spring() })
+
+interface Passing {
+  readonly car: CarState
+  readonly dt: number
+  readonly cut: boolean
+}
+
+/** All the parts move with the body. The wheels also move relative to it as its springs give way. */
+function parts(road: Course["road"], { car, dt, cut }: Passing, springs: ReturnType<typeof rest>, fresh: boolean) {
+  const { model: name, color } = parked(car.paint)
+  const model = models[name]
+  const pose = stand(road, model, car, springs, dt, fresh || cut)
+  const braking = clamp(car.brake / 5, 0, 1)
+  const [x, y, z] = pose.axes
+  const turn = ([a, b, c]: Vec): Vec => add(add(scale(x, a), scale(y, b)), scale(z, c))
+  const shine = (at: Vec, way: Vec, color: Vec) =>
+    [-1, 1].map(side => ({
+      at: turn([at[0] * side, at[1], at[2]]),
+      way: turn([way[0] * side, way[1], way[2]]),
+      color
+    }))
+  return {
+    model: starts[names.indexOf(name)]!,
+    shell: rowOf({ at: pose.at, x, y, z, tint: color, lamp: braking }),
+    body: shapeOf(model.body),
+    wheel: shapeOf(model.wheel),
+    wheels: pose.wheels.map(wheel => rowOf({ ...wheel, at: sub(wheel.at, pose.at) })),
+    lamps: model.lamps.flatMap(({ at, way }) => shine(at, way, [2.3, 1.5, 0.75])),
+    tails: braking > 0.02 ? model.tails.flatMap(at => shine(at, [0, 0, 1], scale([1.7, 0.09, 0.03], braking))) : []
+  }
+}
+
+/** One driver carries the body, its glass, four wheels and the lights. The springs live as long as this node. */
+export const carView = Effect.fnUntraced(function* ({ road }: Course, read: Node.Reading<Passing | undefined>) {
+  const springs = rest()
+  let last: CarState | undefined
+  let now: ReturnType<typeof parts>
+  // The renderer places the car once, before asking it and its children for their rows.
+  yield* Node3D.bind(Effect.map(read, moment => {
+    if (!moment) {
+      last = undefined
+      return
+    }
+    now = parts(road, moment, springs, last?.id !== moment.car.id || last.paint !== moment.car.paint)
+    last = moment.car
+    return Vec3.fromTuple(now.shell.at)
+  }))
+
+  const copy = (get: () => ReturnType<typeof rowOf>) => ({
+    model: Effect.sync(() => now.model),
+    road: Effect.sync(() => now.shell.at[1]),
+    x: Effect.sync(() => get().x),
+    y: Effect.sync(() => get().y),
+    z: Effect.sync(() => get().z),
+    size: Effect.sync(() => get().size),
+    tint: Effect.sync(() => get().tint)
+  })
+  const shell = copy(() => now.shell)
+  yield* Gpu.row(world.cars, { ...shell, shape: Effect.sync(() => now.body) })
+  yield* Gpu.row(world.glass, shell)
+  for (let i = 0; i < 4; i++) {
+    const wheel = () => now.wheels[i]!
+    yield* Gpu.row(world.cars, { ...copy(wheel), at: Effect.sync(() => wheel().at), shape: Effect.sync(() => now.wheel) })
+  }
+
+  // A wagon has more headlamps than a van. Brake lights appear only when the driver slows down.
+  for (const kind of ["lamps", "tails"] as const) {
+    const count = 2 * Math.max(...names.map(name => models[name][kind].length))
+    for (let i = 0; i < count; i++) {
+      const light = () => now[kind][i]
+      const place = Node3D.bind(Effect.sync(() => {
+        const lamp = light()
+        return lamp && Vec3.fromTuple(lamp.at)
+      }))
+      const glow = Gpu.row(world.lamps, {
+        size: kind === "lamps" ? 0.5 : 0.36,
+        way: Effect.sync(() => light()!.way),
+        color: Effect.sync(() => light()!.color)
+      })
+      yield* Node.box(`${kind} ${i}`, Effect.andThen(place, glow), Effect.void)
+    }
+  }
+})
 
 /** Stand a car on the road under its four wheels, and let the body lean on its springs. */
 function stand(

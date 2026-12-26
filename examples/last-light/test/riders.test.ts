@@ -63,7 +63,7 @@ const off = (story: RideStory) =>
     let body: ReturnType<typeof show>["player"] = null
     for (let i = 0; i < 230; i++) {
       const now = at(story)
-      body = show(sceneOf(pick => pick(now), now, course).player, null, i === 0).player
+      body = show(sceneOf(now, course).player, null, i === 0).player
       story.tick()
     }
     const { s, u } = land.near(body!.at[0], body!.at[2])

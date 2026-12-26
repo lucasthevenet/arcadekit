@@ -1,4 +1,7 @@
 import { Gpu } from "@arcadekit/gpu"
+import { Node3D, type Node } from "arcadekit"
+import { Vec3 } from "arcadekit/math"
+import { Effect } from "effect"
 import { halfWidth, place, smooth } from "../road/road.ts"
 import type { Fallen } from "./camera.ts"
 import { code, constants, library } from "./code.ts"
@@ -42,7 +45,9 @@ export interface Riders {
   /** What they wear. It stays as it is. */
   readonly still: Pick<World, "outfit" | "folds" | "fans">
   /** Both as they are drawn in the present picture, by somebody who looks from there. */
-  readonly rows: (eye: Vec) => Pick<World, "riders" | "bodies" | "bones" | "poses">
+  readonly rows: (eye: Vec) => Pick<World, "bodies" | "bones" | "poses"> & {
+    readonly riders: readonly (Figure | null)[]
+  }
   /** Move both bodies on, before the camera and the other layers look at them. */
   readonly update: (state: SceneState, dt: number, cut: boolean) => void
   readonly now: () => Placed
@@ -198,6 +203,23 @@ function trail() {
 }
 
 type Shape = NonNullable<NonNullable<World["riders"]>[number]["shape"]>
+
+interface Figure {
+  readonly at: Vec
+  readonly shape: Shape
+}
+
+/** One skater and board. The row and the skinning tables use the same slot even when the other rider is absent. */
+export const riderView = Effect.fnUntraced(function* (who: 0 | 1, figures: Node.Reading<readonly (Figure | null)[]>) {
+  const { thin, print, shirt, jeans, helmet, stripe, line } = who === 0 ? player : rival
+  yield* Node3D.bind(Effect.map(figures, all => {
+    const one = all[who]
+    return one ? Vec3.fromTuple(one.at) : undefined
+  }))
+  yield* Gpu.row(world.riders, {
+    who, thin, print, shirt, jeans, helmet, stripe, line, shape: Effect.map(figures, all => all[who]?.shape ?? null)
+  })
+})
 
 /** Where every point of both bodies is, worked out anew for each picture, and how it looks. */
 function skaters({ points, cloth, poses, step }: Outfit) {
@@ -365,7 +387,6 @@ export async function riders({ course, ground }: Pick<Site, "course" | "ground">
     }
   }
 
-  const looks = [player, rival] as const
   const people = [person(player), person(rival)] as const
   const bars = new Float32Array(32 * 8)
   let placed: Placed = { bars, center: [0, 0, 0], fallen: { player: null, rival: null } }
@@ -385,11 +406,7 @@ export async function riders({ course, ground }: Pick<Site, "course" | "ground">
         return data
       }
       return {
-        riders: drawn.flatMap((one, who) => {
-          if (!one) return []
-          const { thin, print, shirt, jeans, helmet, stripe, line } = looks[who]!
-          return [{ id: who, at: one.at, who, shape: one.shape, thin, print, shirt, jeans, helmet, stripe, line }]
-        }),
+        riders: drawn,
         bones: { turn: table(bones.length * 4, one => one.turn), move: table(bones.length * 4, one => one.move) },
         poses: { share: table(poseFloats, one => one.share) },
         bodies: {

@@ -4,7 +4,7 @@ import { Effect } from "effect"
 import { collide } from "../src/ride/contact.ts"
 import type { Car, Rider, RideState } from "../src/ride/contract.ts"
 import { Skater } from "../src/ride/controls.ts"
-import { sceneOf } from "../src/ride/moment.ts"
+import { carAt, propsAt, riderAt, sceneOf } from "../src/ride/moment.ts"
 import { pilot } from "../src/ride/pilot.ts"
 import { planOf } from "../src/ride/plans.ts"
 import { RideGame, rules, slowWorld, watched } from "../src/ride/ride.ts"
@@ -331,17 +331,34 @@ it.effect("the picture blends two ticks", () =>
     const before = at(story)
     story.tick()
     const now = at(story)
-    const half = (then: RideState) => (pick: (m: RideState) => number) => (pick(then) + pick(now)) / 2
-    const scene = sceneOf(half(before), now, course)
+    const scene = sceneOf(now, course, before, 0.5)
     expect(scene.player.s).toBeCloseTo((before.player.s + now.player.s) / 2, 9)
     expect(scene.cars.map(c => c.id)).toEqual(now.cars.map(c => c.id))
     expect(scene.cars[0]!.s).toBeCloseTo((before.cars[0]!.s + now.cars[0]!.s) / 2, 9)
     expect(scene.props).toHaveLength(now.props.length)
 
-    const lonely = sceneOf(half({ ...before, cars: [], props: [] }), now, course)
+    const lonely = sceneOf(now, course, { ...before, cars: [], props: [] }, 0.5)
     expect(lonely.cars[0]!.s).toBe(now.cars[0]!.s)
+
+    const car = now.cars[0]!
+    expect(carAt({ ...car, s: car.s - 10, brake: 7 }, car, 0.5)).toMatchObject({ s: car.s, brake: car.brake })
+    const stone = now.props[0]!
+    const moved = { ...stone, s: stone.s + 1, spin: stone.spin + 2, resting: false }
+    const [rolling] = propsAt([stone], [moved], 0.25)
+    expect(rolling!.s).toBeCloseTo(stone.s + 0.25, 9)
+    expect(rolling!.spin).toBeCloseTo(stone.spin + 0.5, 9)
+    expect(propsAt([stone], [{ ...moved, resting: true }], 0.25)[0]!.s).toBe(moved.s)
   })
 )
+
+it("a fall counts from its first tick and time past the line starts at the finish", () => {
+  const rider = skater(300, 1, 20)
+  const down = { ...rider, fallen: { cause: "edge", ticks: 1 } } as const
+  expect(riderAt(rider, down, 0.5, 10)).toMatchObject({ cause: "edge", fallen: 0.5 / 60 })
+  const ended = { ...rider, finished: 10 }
+  expect(riderAt(rider, ended, 0.25, 9.995).finished).toBe(0)
+  expect(riderAt(rider, ended, 0.75, 10.005).finished).toBeCloseTo(0.005, 9)
+})
 
 const depth = (r: Rider, c: Car) => Math.min(
   carBody.long + riderBody.long - Math.abs(r.s - c.s), carBody.wide + riderBody.wide - Math.abs(r.u - c.u)

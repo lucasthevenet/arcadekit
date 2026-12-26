@@ -132,7 +132,7 @@ function drive(road: Road, car: Car, player: Rider, others: readonly Obstacle[],
 const stays = (car: Car, player: Rider) => car.s > player.s - behind && car.s > 2
 
 /** A car and whoever drives it. */
-class Driver extends Node.Service<Driver>()("Driver", {
+export class Driver extends Node.Service<Driver>()("Driver", {
   make: Effect.fnUntraced(function* (start: Car) {
     const state = yield* Node.state({ car: start, was: start })
     return {

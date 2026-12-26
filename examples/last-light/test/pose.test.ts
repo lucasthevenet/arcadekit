@@ -125,7 +125,7 @@ it.effect("two riders side by side keep out of each other", () =>
       const [mine, his] = [mover(course.road, styles.player), mover(course.road, styles.rival)]
       for (let tick = 0; tick < 90; tick++) {
         const now = at(story)
-        const { player, rival } = sceneOf(pick => pick(now), now, course)
+        const { player, rival } = sceneOf(now, course)
         if (player.fallen !== null || !rival || rival.fallen !== null) break
         const [a, b] = ([[mine, player, rival], [his, rival, player]] as const)
           .map(([mind, own, other]) => stand(mind.step(own, tick === 0 ? 0 : 1 / 60, tick === 0, [], other)))

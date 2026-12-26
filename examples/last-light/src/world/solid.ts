@@ -220,7 +220,11 @@ export function standing(crowds: readonly Crowd[]) {
     const own = crowds.filter(crowd => crowd.copies.length && lookOf(crowd) === look)
     return own.length ? [{ look, own, skin: own[0]!.skin, pick: levels(own), rows: shade(own) }] : []
   })
-  const empty = Object.fromEntries(looks.flatMap(look => [[look, []], [`${look}_shade`, []]])) as Record<Look | `${Look}_shade`, []>
+  const fixed: Record<`${Look}_shade`, readonly Shading[]> = {
+    plain_shade: [], leaves_shade: [], trunks_shade: [], greens_shade: [], strewn_shade: []
+  }
+  const empty: Record<Look, readonly Shown[]> = { plain: [], leaves: [], trunks: [], greens: [], strewn: [] }
+  for (const { look, rows } of kinds) fixed[`${look}_shade`] = rows
   const shaded = kinds.filter(({ rows }) => rows.length)
   const cutOf = ({ look, skin }: (typeof kinds)[number]) => skin?.cut ?? (look === "leaves" ? { code: "", name: "cut_leaves" } : undefined)
   const far = shaded.map(kind => shades(world[`${kind.look}_shade`], "far", false, cutOf(kind)))
@@ -230,9 +234,13 @@ export function standing(crowds: readonly Crowd[]) {
     near: shaded.map(kind => shades(world[`${kind.look}_shade`], "close", true, cutOf(kind))),
     wide: far,
     still: far,
-    fixed: { ...empty, ...Object.fromEntries(shaded.map(({ look, rows }) => [`${look}_shade`, rows])) } as typeof empty,
+    fixed,
     /** What the camera sees from there. */
-    rows: (eye: Vec) => Object.fromEntries(kinds.map(({ look, pick }) => [look, pick(eye)])) as Partial<Record<Look, readonly Shown[]>>
+    rows(eye: Vec) {
+      const rows = { ...empty }
+      for (const { look, pick } of kinds) rows[look] = pick(eye)
+      return rows
+    }
   }
 }
 

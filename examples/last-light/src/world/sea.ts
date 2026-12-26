@@ -110,9 +110,6 @@ export function sea(ground: Ground, look: Sea) {
       color: ({ at, uv }) => code("at_pixel = uv * size; return sea(at);", { at, uv, size: world.camera.size }, [file])
     }),
     shore: { root: distances(ground, look).map(out => Math.sqrt(Math.min(1, out / most))) },
-    rows: ([x, , z]: Vec) => {
-      const at = [x, z].map(n => Math.round(n / step) * step) as [number, number]
-      return [{ id: at.join(), at: [at[0], 0, at[1]] as const }]
-    }
+    center: ([x, , z]: Vec): Vec => [Math.round(x / step) * step, 0, Math.round(z / step) * step]
   }
 }

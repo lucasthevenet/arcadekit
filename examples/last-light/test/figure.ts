@@ -168,7 +168,7 @@ export function* drawn(story: RideStory, course: Course, land: Ground, style: St
   let before: readonly Solid[] = []
   for (;;) {
     const now = at(story)
-    const { player, rival, cars } = sceneOf(pick => pick(now), now, course)
+    const { player, rival, cars } = sceneOf(now, course)
     const solids = solidsOf(course.road, cars, near(place(course.road, player.s, player.u)))
     if (moment && player.fallen !== null) body ??= tumble(land, stand(moment), moment.frame, player, before)
     moment = body ? body.step(1 / 60, solids) : mind.step(player, moment ? 1 / 60 : 0, !moment, cars, rival)

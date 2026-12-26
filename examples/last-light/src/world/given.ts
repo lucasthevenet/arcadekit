@@ -1,6 +1,4 @@
 import { Gpu } from "@arcadekit/gpu"
-import type { Renderer } from "arcadekit/browser"
-import { Effect } from "effect"
 
 /** The side of a surface in pixels. */
 export const grain = 1024
@@ -146,9 +144,3 @@ export const world = Gpu.given({
   loose: Gpu.list({ ...stand, tint: "vec4f", shape: solid })
 })
 export type World = Gpu.Data<typeof world>
-
-/** What `Gpu.show` asks for before each picture: every part of the world, as it is by then. */
-export function gives(now: () => World) {
-  const asked = (Object.keys(world) as (keyof World)[]).map(name => [name, Effect.sync(() => now()[name])])
-  return Object.fromEntries(asked) as Renderer.Props<World>
-}

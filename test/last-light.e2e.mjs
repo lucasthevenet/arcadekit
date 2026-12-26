@@ -45,6 +45,8 @@ test("Last Light loads under /play/, rides, pauses and returns to the roads", as
     await page.getByRole("button", { name: /start/i }).waitFor()
     await page.keyboard.press("Enter")
     await page.waitForSelector('[data-screen="ride"] .hud')
+    const canvas = await page.waitForSelector("main > [data-arcadekit-surface] canvas")
+    assert.deepEqual(await canvas.boundingBox(), { x: 0, y: 0, ...page.viewportSize() })
     await page.keyboard.press("Escape")
     await page.getByRole("button", { name: /ride on/i }).click()
     await page.waitForSelector('[data-screen="ride"]')
@@ -52,6 +54,7 @@ test("Last Light loads under /play/, rides, pauses and returns to the roads", as
     await page.getByRole("button", { name: /roads/i }).click()
     await page.getByRole("button", { name: /cape road/i }).waitFor()
     assert.equal(await page.locator("canvas").count(), 1)
+    assert.ok(await canvas.evaluate(element => element.isConnected))
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()
