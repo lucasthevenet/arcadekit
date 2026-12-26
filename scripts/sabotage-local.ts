@@ -15,6 +15,7 @@ const scene = "internal/page/scene.ts"
 const standing = "internal/page/standing.ts"
 const place = "internal/node/place.ts"
 const particles = "internal/page/particles.ts"
+const camera = "internal/page/camera.ts"
 
 /** Titles that several rules name. */
 const online = "pauses an online one for everybody"
@@ -235,6 +236,12 @@ const rules: readonly Sabotage[] = [
   { rule: "a layer is drawn where its node was added", breaks: "draws the small map in a picture of its own", file: scene,
     edits: [["    pictures.push(picture)\n", "    pictures.unshift(picture)\n"]] },
   { rule: "the last camera is used", breaks: layered, file: scene, edits: [["        if (picture.look) return\n", ""]] },
+  { rule: "a camera goes on each time a frame is drawn", breaks: "goes on once for a frame that is drawn or laid out again", file: camera,
+    edits: [["Math.max(0, now - last.at)", "Math.max(1, now - last.at)"]] },
+  { rule: "a camera that snaps glides the rest of a warp", breaks: "is glided to, or snapped to with nothing left of the way", file: camera,
+    edits: [["        still = tree.tick\n      })", "      })"]] },
+  { rule: "the edges hold the target of a camera in place of the camera", breaks: "still reaches the edges of the world", file: camera,
+    edits: [["Camera2D.follow(from, target, deadZone", "Camera2D.follow(from, bounds ? seeing(size, target, zoom, bounds).center : target, deadZone"]] },
   { rule: "the opacity of a node replaces that of what is around it", breaks: hides, file: scene,
     edits: [["seen.opacity * own", "own"]] },
   { rule: "a node in a hidden one is drawn", breaks: hides, file: scene,
@@ -264,7 +271,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a node reads the cost of another surface", breaks: "is the one that is drawn now", file: "browser/Browser.ts",
     edits: [["if (node.tree.screen) return node.tree.screen", ""]] },
   { rule: "a node draws with what is not loaded yet", breaks: "shows nothing, and asks for nothing, until", file: scene,
-    edits: [["ready ? contents(painter, root, at, over) : { nodes: [], behind: undefined }", "ready || !ready ? contents(painter, root, at, over) : { nodes: [], behind: undefined }"]] },
+    edits: [["ready ? contents(painter, root, at, on, over) : { nodes: [], behind: undefined }", "ready || !ready ? contents(painter, root, at, on, over) : { nodes: [], behind: undefined }"]] },
   { rule: "the layer of a space holds the plane as well", breaks: "does not move the plane with what stands in space", file: standing,
     edits: [[" && by.renderer.stage.space === space)", " && by.renderer.stage.space !== undefined && space !== undefined)"]] },
   { rule: "what is said first is behind, whether it is flat or not", breaks: "draws the plane over what is in space", file: scene,
@@ -376,7 +383,7 @@ const suites = [
   "test/harbor-page.test.ts", "test/page-nodes.test.ts", "test/page-confirmed.test.ts", "test/page-steering.test.ts",
   "test/page-feeds.test.ts", "test/node-between.test.ts", "test/page-pause.test.ts", "test/node-drawing.test.ts",
   "test/node-follow.test.ts", "test/node-follow3d.test.ts", "test/node-bind.test.ts", "test/node-surface.test.ts", "test/node-reading.test.ts",
-  "test/node-particles.test.ts", "test/particles.test.ts",
+  "test/node-particles.test.ts", "test/particles.test.ts", "test/node-camera.test.ts",
   "test/session-joining.test.ts", "test/session-link.test.ts", "test/session-memory.test.ts", "test/session-online.test.ts",
   "test/session-policy.test.ts", "test/session-replica.test.ts", "test/session-save.test.ts", "test/timers.test.ts",
   "test/actions.test.ts"

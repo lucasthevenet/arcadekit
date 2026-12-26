@@ -43,6 +43,26 @@ export function reading<P extends object>(props: Props<P>): () => P | Effect.Eff
   }
 }
 
+/** From where a camera looks in the end, and what its renderer hears of it. */
+export interface Aimed<P, L> {
+  readonly pose: P
+  readonly look: L
+}
+/**
+ * What a node answers when it is asked for its camera: how that looks while the node is `here`. `on` stands for the surface,
+ * and is the same for as long as that is there.
+ */
+export type Aim<P, L = object> = (here: P, on: object) => Aimed<P, L>
+
+/** What a node says of its camera, made of the props that it has at that moment. */
+export function aiming<P extends object>(props: Props<P>, aim: (props: P, at: Seen) => Aim<any>) {
+  const read = reading(props)
+  return (at: Seen) => {
+    const now = read()
+    return Effect.isEffect(now) ? Effect.map(now as Effect.Effect<P>, now => aim(now, at)) : aim(now, at)
+  }
+}
+
 /**
  * Draw something for the node that is being made. `make` runs before each displayed frame. `key` is a name that nothing
  * else on the surface has. What `stays` is drawn from the origin of the picture, whatever carries the node.

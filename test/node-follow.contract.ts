@@ -2,6 +2,7 @@
 import { Context, Effect, Layer, type Option } from "effect"
 import { Node, Node2D, Player, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
+import { Bounds2, Vec2 } from "arcadekit/math"
 import { Story } from "arcadekit/testing"
 import { MatchScene, Tank, Turret } from "./fixtures/tanks/tanks.ts"
 
@@ -73,6 +74,30 @@ class Fumes extends Node.Service<Fumes>()("Fumes", {
   })
 }) {}
 void Fumes
+/** A camera follows its node as each of its props says, fixed or bound. */
+class Chase extends Node.Service<Chase>()("Chase", {
+  make: Effect.fnUntraced(function*(box: Node.Observed<typeof Box>) {
+    const camera = yield* Draw2D.Camera.add("Camera", {
+      zoom: 2, bounds: Bounds2.make(Vec2.zero, Vec2.make(9, 9)), deadZone: { x: 1, y: 0 },
+      offset: Effect.map(box.open.get, open => ({ x: open ? 1 : -1, y: 0 })),
+      smoothing: Effect.map(box.open.get, open => open ? 5 : undefined)
+    })
+    yield* Node.connect(box.knocked, () => camera.snap)
+    const point = camera.screenToWorld({ x: 1, y: 2 })
+    is<Is<Effect.Success<typeof point>, Vec2.Vec2 | undefined>>()
+    yield* Draw2D.Camera.add("Plain", {})
+    yield* Draw2D.Camera.add("Open", { bounds: { min: { x: 0 }, max: { y: 9 } } })
+    // @ts-expect-error a side is a number
+    yield* Draw2D.Camera.add("Wrong", { bounds: { min: { x: "0" } } })
+    // @ts-expect-error an offset has two coordinates
+    yield* Draw2D.Camera.add("Half", { offset: { x: 1 } })
+    // @ts-expect-error a rate is a number
+    yield* Draw2D.Camera.add("Smooth", { smoothing: true })
+    // @ts-expect-error the node that adds a camera says where it is
+    yield* Draw2D.Camera.add("Placed", { x: 1, y: 2 })
+  })
+}) {}
+void Chase
 /** What a view hands to one below it: a value of the moment, wherever it comes from. */
 class Tag extends Node.Service<Tag>()("Tag", {
   make: ({ size }: { readonly size: Node.Reading<number> }) =>

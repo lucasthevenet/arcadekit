@@ -39,7 +39,10 @@
  * ```
  */
 import * as Context from "effect/Context"
+import type * as Effect from "effect/Effect"
 import type * as Camera2D from "../camera/Camera2D.js"
+import { camera } from "../internal/page/camera.js"
+import type * as Vec2 from "../math/Vec2.js"
 import * as Node from "../Node.js"
 import type * as Node2D from "../Node2D.js"
 import * as Emitter from "../particles/Particles.js"
@@ -194,13 +197,71 @@ export class Particles extends Node.Service<Particles>()("Particles", {
   )
 }) {}
 
+/** How a camera follows the node that adds it. Lengths are in units of the world. */
+export interface CameraProps {
+  /** Units of the surface for each unit of the world. It is 1 unless this says otherwise. */
+  readonly zoom?: Camera2D.Camera["zoom"]
+  /**
+   * The part of the world that it never shows past, such as a `Bounds2`. A side that is left out is open. When the part is
+   * smaller than the view, it is in the middle.
+   */
+  readonly bounds?: { readonly min?: Partial<Vec2.Vec2>; readonly max?: Partial<Vec2.Vec2> }
+  /** Its target is this far beside the node, whichever way that is turned. Without it, the node is the target. */
+  readonly offset?: Vec2.Vec2
+  /** The full size of the box around the middle in which the target can move before the camera follows. */
+  readonly deadZone?: Vec2.Vec2
+  /**
+   * How fast it catches up with its target, as a rate per second. With 5 it goes 99% of the way in a second, on a slow
+   * display as on a fast one. Without a value it is never behind.
+   */
+  readonly smoothing?: number | undefined
+}
+/** What a camera offers. */
+export interface Looking {
+  /** Be on the target at once, such as after a teleport. Without this, a camera with `smoothing` glides there. */
+  readonly snap: Effect.Effect<void>
+  /**
+   * The point of the world at a point of the surface, as the camera was last drawn. Give the point in units of the surface,
+   * from its top left. Nothing, before the first draw.
+   */
+  readonly screenToWorld: (point: Vec2.Vec2) => Effect.Effect<Vec2.Vec2 | undefined>
+}
 /**
  * Looks at the place where it is, so one that is added to a tank's node goes with the tank. The first one of a surface
- * shows everything on it. `Node2D.place` on the node that adds it moves it away from there.
+ * shows everything on it. `Node2D.place` on the node that adds it moves it away from there. It stays upright, whatever
+ * turns the node.
+ *
+ * It starts on its target. What it has caught up with belongs to the surface, so it is in no checkpoint, and a rollback
+ * only moves the target.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node2D } from "arcadekit"
+ * import { Draw2D } from "arcadekit/browser"
+ *
+ * class Rover extends Node.Service<Rover>()("Rover", {
+ *   make: Effect.gen(function*() {
+ *     const place = yield* Node2D.place({ x: 100, y: 240 }), warped = yield* Node.signal()
+ *     yield* Node.process(place.update(at => ({ ...at, x: at.x + 2 })))
+ *     yield* Node.after("5 seconds", Effect.andThen(place.set({ x: 100, y: 240, angle: 0 }), warped.emit()))
+ *     return { warped }
+ *   })
+ * }) {}
+ *
+ * export class RoverView extends Node.Service<RoverView>()("RoverView", {
+ *   make: Effect.fn(function*(rover: Node.Observed<typeof Rover>) {
+ *     yield* Draw2D.Circle.add("Body", { x: 0, y: 0, radius: 14, fill: "tomato" })
+ *     const camera = yield* Draw2D.Camera.add("Camera", {
+ *       zoom: 1.5, bounds: { min: { x: 0, y: 0 }, max: { x: 1920, y: 960 } },
+ *       offset: { x: 40, y: 0 }, deadZone: { x: 60, y: 90 }, smoothing: 5
+ *     })
+ *     yield* Node.connect(rover.warped, () => camera.snap)
+ *   })
+ * }) {}
+ * ```
  */
-export class Camera extends Node.Service<Camera>()("Camera", {
-  make: nodes.camera<{ readonly zoom?: Camera2D.Camera["zoom"] }>()
-}) {}
+export class Camera extends Node.Service<Camera>()("Camera", { make: camera(Renderer2D) }) {}
 
 /**
  * Make what this node and those below it draw a picture of its own, over everything outside of it, such as a HUD. The

@@ -269,3 +269,36 @@ it.live("draws the game as it was, for a tool that shows an earlier tick", () =>
   handle.clock.resume()
   expect(colors(50, 60)).toEqual([black, red, blue, red])
 })))
+
+it.live("a camera stands still with the clock, and looks at the target of an earlier tick for as long as that is shown", () => inBrowser(Effect.gen(function*() {
+  class Trail extends Node.Service<Trail>()("Trail", {
+    make: (_: Node.Observed<typeof Runner>) => Effect.andThen(
+      Draw2D.Rect.add("Body", { x: -5, y: -5, width: 10, height: 10, fill: "red" }), Draw2D.Camera.add("Camera", { smoothing: 5 })
+    )
+  }) {}
+  const { element, handle } = yield* opened(Browser.game(Node.simulation(Runner), Trail, { size }), Canvas.layer)
+  const [path, match] = [...handle.page.sessions][0]!, commits = new Map([[match.running!.state.tick, match.running!.state]])
+  yield* presentUntil(handle, () => canvases(element).length === 1)
+  /** Where the runner is on the surface. The camera is behind it by as much as that is not the middle. */
+  const at = (time: number) => {
+    present(handle, time)
+    const read = seen(element)
+    return Array.from({ length: 100 }, (_, x) => x).filter(x => read(x, 50)[0]! > 127).reduce((all, x, _, { length }) => all + (x + 0.5) / length, 0)
+  }
+  expect(at(0)).toBeCloseTo(50, 0)
+  for (let i = 0; i < 6; i++) {
+    yield* handle.tick
+    commits.set(match.running!.state.tick, match.running!.state)
+  }
+  const behind = at(100)
+  expect(behind).toBeGreaterThan(60)
+  handle.clock.pause()
+  expect(at(5000)).toBe(behind)
+  handle.clock.pause(new Map([[path, commits.get(3)!]]))
+  expect(at(6000)).toBeCloseTo(50, 0)
+  // It goes on where it was.
+  handle.clock.resume()
+  expect(at(7000)).toBe(behind)
+  yield* handle.tick
+  expect(at(7016)).not.toBe(behind)
+})))

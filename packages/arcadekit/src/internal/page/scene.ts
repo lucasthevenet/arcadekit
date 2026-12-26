@@ -8,7 +8,7 @@ import * as Node2D from "../../Node2D.js"
 import type { Content, Props } from "../../browser/Renderer.js"
 import type { Deferred, OnPage } from "../../Node.js"
 import { type By, type Drawing, type Live, Making, pageOf, type Screen, type Seen, type Tree } from "../node/tree.js"
-import { type Drawer, drawing, reading, type Stage } from "./drawing.js"
+import { type Aim, aiming, type Drawer, drawing, reading, type Stage } from "./drawing.js"
 import { lay, type Settled, settled } from "./layout.js"
 import { type Emitter, type Emitting, type Flow, type Now, particles } from "./particles.js"
 import { layerOf, outside, stand, standing, type Standing } from "./standing.js"
@@ -60,7 +60,7 @@ export const asking = (tree: Tree, at: Seen) => <A>(node: Live, what: (at: Seen)
  * What one renderer draws of a node and all below it, back to front, and which node is at the back. The first camera of a
  * picture looks at all of that picture. What is drawn in another space is not its concern, and neither is where that is.
  */
-function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: boolean) {
+function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, on: object, over: boolean) {
   const { tree } = root, { space } = stage, pictures: Picture[] = []
   let behind: number | undefined
   const open = (key: string) => {
@@ -99,8 +99,8 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: 
       }
       case "Camera": {
         if (picture.look) return
-        const look = ask(node, drawing.look), key = `${node.id}/camera`
-        picture.look = nodes => stage.camera(key, look, here, nodes, at.size)
+        const { pose, look } = ask<Aim<unknown>>(node, drawing.look)(here, on), key = `${node.id}/camera`
+        picture.look = nodes => stage.camera(key, look, pose, nodes, at.size)
         return
       }
       case "Around":
@@ -152,16 +152,16 @@ export interface Sheet {
 /**
  * What a node and all below it draw, for each canvas that it takes, back to front. There is one for what is in space and
  * one for the plane over it, or a single one when one renderer can draw both. Before it is `ready` they are empty, and
- * nothing is asked what it draws. `placed` hears where the controls are before anything is drawn. `elements` gives that of
- * a control, when the canvas holds it.
+ * nothing is asked what it draws. `on` stands for the surface, for a camera that keeps something of it. `placed` hears where
+ * the controls are before anything is drawn. `elements` gives that of a control, when the canvas holds it.
  */
 export function sheets(
-  root: Live, at: Seen, screen: Screen, ready: boolean, placed: (all: readonly Settled[]) => void, elements?: Tree["elements"]
+  root: Live, at: Seen, screen: Screen, on: object, ready: boolean, placed: (all: readonly Settled[]) => void, elements?: Tree["elements"]
 ): readonly Sheet[] {
   const made: Sheet[] = []
   return looking(root, at, screen, () => {
     root.tree.elements = elements
-    if (ready && root.tree.controls) placed(layOut(root, at))
+    if (ready && root.tree.controls) placed(layOut(root, at, on))
     for (const painter of painters(root)) {
       const { holds } = painter, { open, opaque } = painter.renderer, below = made[0], over = below?.open === open
       if (below && !over && opaque) {
@@ -169,7 +169,7 @@ export function sheets(
           `${painter.name} would hide what is drawn in space, because its canvas has a background. Provide a renderer for the plane whose canvas is transparent, such as Canvas.layer`
         )
       }
-      const { nodes, behind } = ready ? contents(painter, root, at, over) : { nodes: [], behind: undefined }
+      const { nodes, behind } = ready ? contents(painter, root, at, on, over) : { nodes: [], behind: undefined }
       if (over) made[0] = { open, flat: false, holds: holds || below!.holds, nodes: [...below!.nodes, ...nodes], behind: below!.behind ?? behind }
       else made.push({ open, flat: flat(painter), holds, nodes, behind })
     }
@@ -191,14 +191,15 @@ function looking<A>(root: Live, at: Seen, screen: Screen, what: () => A): A {
 }
 
 /** Put every control where it goes, and say where that is. */
-const layOut = (root: Live, at: Seen): readonly Settled[] => {
+const layOut = (root: Live, at: Seen, on: object): readonly Settled[] => {
   const ask = asking(root.tree, at)
   lay(root, at.size, ask, root.tree.page?.hands.keep)
-  return settled(root, at, ask)
+  return settled(root, at, on, ask)
 }
 
 /** Every control of a node and all below it as it is drawn at this moment, back to front. */
-export const controls = (root: Live, at: Seen, screen: Screen): readonly Settled[] => looking(root, at, screen, () => layOut(root, at))
+export const controls = (root: Live, at: Seen, screen: Screen, on: object): readonly Settled[] =>
+  looking(root, at, screen, () => layOut(root, at, on))
 
 /** Let a node draw by hand, with what `tools` takes from the renderer. Its keys are its own. */
 export const painting = <I, S extends Pick<Drawer<any, any>, "stage">>(service: Context.Service<I, S>): Nodes<I, S>["paint"] =>
@@ -266,7 +267,7 @@ export function nodes<I, S extends Drawer<any, any>>(service: Context.Service<I,
       })
     },
     particles: particles(service) as Nodes<I, S>["particles"],
-    camera: () => props => declare(by => ({ _tag: "Camera", by, look: reading(props) })),
+    camera: () => props => declare(by => ({ _tag: "Camera", by, look: aiming(props, look => pose => ({ pose, look })) })),
     layer: declare(by => ({ _tag: "Layer", by })),
     item: (opacity, fade) => props => declare(by => {
       const read = reading(props)

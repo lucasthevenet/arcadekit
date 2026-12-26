@@ -109,6 +109,8 @@ export const CampaignScreen = Browser.node(CampaignPage, h =>
 | `Node2D.pose`, `Node2D.poseOf(ref)` | Where this node or another one is drawn. `Node3D` has the same. |
 | `Node.confirmed(run.lit)` | The same question about the last tick every machine agrees on. See [Multiplayer](./multiplayer.md). |
 | `Draw2D.Camera.add("Camera", { zoom })` | Look at the place of the node that adds it. In the view of a car it goes with the car. |
+| `Draw2D.Camera.add("Camera", { bounds, offset, deadZone, smoothing })` | Stop at the edges of the world, look beside the node, let it move a little first and catch up at a rate per second. All are optional and can be bound. Do not write the follow code by hand. |
+| `camera.snap`, `camera.screenToWorld(point)` | Be on the target at once, such as after a teleport. Turn a point of the surface, in its units, into one of the world. |
 | `Draw2D.item({ visible, opacity })` | Hide this node with all below it, or let what is behind them through. Opacities of nodes in each other multiply. |
 | `Draw2D.Rect.add("Card", { ..., radius, stroke: { color, width } })` | Round the corners, and draw a line inside the edge |
 | `Draw2D.layer`, `Draw3D.layer` | Make this node a picture of its own over all others, such as a HUD or a held weapon |
@@ -190,8 +192,8 @@ Read [Input and local players](https://arcadekit.dev/guides/input/).
 ## Draw a readable frame
 
 - Give every shape in a paint a key unique within it. For a changing list, use the identity of the entity so that reordering keeps the intended object.
-- Decide with the state and move with `Node.between`. Snap across teleports. Do not keep a previous value yourself: `Node.between` already starts from what the last tick showed, also after a rollback.
-- For picking, map the pointer through `Viewport.pointer` and the displayed `Camera2D` or `Camera3D` from `arcadekit/camera`. Use `arcadekit/quality` for resolution scaling and culling.
+- Decide with the state and move with `Node.between`. Snap across teleports, with `camera.snap` when the camera has `smoothing`. Do not keep a previous value yourself: `Node.between` already starts from what the last tick showed, also after a rollback.
+- For picking, give `camera.screenToWorld` of `Draw2D.Camera` the pointer in units of `Browser.screen`. In a picture drawn by hand, map it through `Viewport.pointer` and the displayed `Camera2D` or `Camera3D` from `arcadekit/camera`. Use `arcadekit/quality` for resolution scaling and culling.
 - Step gameplay markers from `arcadekit/animation` once per tick in a node and sample poses for display. Use `arcadekit/timeline` for sequences and `arcadekit/particles` for bounded effects with their own randomness.
 - To animate a glTF model in Three, pass `clips` to `Draw3D.Model`, each with a `time` that comes from the state of the game. Do not run an `AnimationMixer` of your own. Read [Animate a model](https://arcadekit.dev/guides/renderers/#animate-a-model).
 - Show the goal, the available controls and the outcome of the last interaction. `arcadekit/accessibility` supports focus, preferences, localized messages and captions. Provide feedback beyond color and sound.

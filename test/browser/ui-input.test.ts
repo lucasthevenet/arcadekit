@@ -2,7 +2,8 @@
 import { expect, it, vi } from "@effect/vitest"
 import { Effect } from "effect"
 import { cdp } from "vitest/browser"
-import { Input, Node } from "arcadekit"
+import { Input, Node, Node2D } from "arcadekit"
+import { Draw2D } from "arcadekit/browser"
 import { UI } from "arcadekit/ui"
 import { button, keyboard, list, mouse, opened, Pad, touch } from "../controls.ts"
 
@@ -40,6 +41,32 @@ it.live("a press on a button belongs to it until it is let go, and the game only
   yield* mouse("mouseReleased", 60, 30)
   yield* frame
   expect(log).toEqual(["fire"])
+}))
+
+it.live("a click finds a button where a camera with an offset stops at the edge of the world", () => Effect.gen(function*() {
+  const { log, frame, named, element } = yield* opened(log => list(
+    Node.box("World", Draw2D.Rect.add("Ground", { x: 0, y: 0, width: 300, height: 200, fill: "blue" }), Effect.void),
+    // It shows 100 by 50 units. The bounds hold it at 50, 25, and without them it would look at 40, 20.
+    Node.box("Eye", Node2D.place({ x: 20, y: 20 }), Draw2D.Camera.add("Camera", {
+      zoom: 2, offset: { x: 20, y: 0 }, bounds: { min: { x: 0, y: 0 }, max: { x: 300, y: 200 } }, smoothing: 5
+    })),
+    Node.box("Door", Node2D.place({ x: 40, y: 10 }), button(log, "Open", { ...corner, maxWidth: 40, minWidth: 40, maxHeight: 20, minHeight: 20 }))
+  ))
+  const { x, y, width, height } = named("Open").getBoundingClientRect()
+  expect([x, y, width, height].map(Math.round)).toEqual([160, 40, 160, 80])
+  // The canvas shows the button there, and the ground right beside it.
+  const canvas = element.querySelector("canvas")!, ctx = canvas.getContext("2d")!, scale = canvas.width / 400
+  const color = (x: number, y: number) => [...ctx.getImageData(x * scale, y * scale, 1, 1).data]
+  yield* frame
+  expect(color(156, 80)).toEqual([0, 0, 255, 255])
+  expect(color(164, 80)).not.toEqual([0, 0, 255, 255])
+  for (const [x, says] of [[164, "Open"], [316, "Open"], [156, "fire"], [324, "fire"]] as const) {
+    yield* mouse("mousePressed", x, 80, 1)
+    yield* frame
+    yield* mouse("mouseReleased", x, 80)
+    yield* frame
+    expect(log.splice(0), `at ${x}`).toEqual([says])
+  }
 }))
 
 it.live("a finger on a button does not fire, and one beside it does", () => Effect.gen(function*() {

@@ -6,7 +6,93 @@ sidebar: { attrs: { data-interactive: "true", title: Includes an interactive exa
 
 import CameraView from "../../../components/examples/CameraView.astro"
 
-A camera maps world coordinates to screen pixels. Drag in **World** or use the arrow keys to move the camera. Increase the zoom to see a smaller region fill the same screen. The world bounds keep the camera from panning past the edges.
+A camera belongs to what one player sees, not to the rules. `Draw2D.Camera` is a node that looks at its own place, so one in the view of a rover goes with the rover. This one also stops at the edges of the park, looks a little ahead and follows softly.
+
+```ts
+import { Effect } from "effect"
+import { Node, Node2D } from "arcadekit"
+import { Browser, Draw2D } from "arcadekit/browser"
+import { Bounds2, Vec2 } from "arcadekit/math"
+
+class Rover extends Node.Service<Rover>()("Rover", {
+  make: Effect.gen(function*() {
+    const place = yield* Node2D.place({ x: 100, y: 240 }), warped = yield* Node.signal()
+    yield* Node.process(place.update(pose => ({ ...pose, x: pose.x + 2 })))
+    yield* Node.after("5 seconds", Effect.andThen(place.set({ x: 1200, y: 700, angle: 0 }), warped.emit()))
+    return { warped }
+  })
+}) {}
+class Park extends Node.Service<Park>()("Park", { make: () => Rover.add("Rover") }) {}
+
+const park = Bounds2.make(Vec2.zero, Vec2.make(1920, 960))
+
+class RoverView extends Node.Service<RoverView>()("RoverView", {
+  make: Effect.fn(function*(rover: Node.Observed<typeof Rover>) {
+    yield* Draw2D.Circle.add("Body", { x: 0, y: 0, radius: 14, fill: "#ff6443" })
+    const camera = yield* Draw2D.Camera.add("Camera", {
+      zoom: 1.5, bounds: park, offset: { x: 60, y: 0 }, deadZone: { x: 80, y: 60 }, smoothing: 5
+    })
+    yield* Node.connect(rover.warped, () => camera.snap)
+  })
+}) {}
+class ParkView extends Node.Service<ParkView>()("ParkView", {
+  make: Effect.fn(function*(_: Node.Observed<typeof Park>) {
+    yield* Draw2D.Rect.add("Grass", { x: 0, y: 0, width: 1920, height: 960, fill: "#91c96a" })
+    yield* Node.follow(Rover, RoverView)
+  })
+}) {}
+
+export const page = Browser.game(Node.simulation(Park), ParkView, { size: [960, 480] })
+```
+
+Each value is plain or an Effect, and you can leave any of them out. Lengths are in units of the world.
+
+| Prop | What it does |
+| --- | --- |
+| `zoom` | The units of the surface for each unit of the world. |
+| `bounds` | The camera never shows past this part of the world. `{ min: { x: 0 } }` closes only the left side. A world that is smaller than the view is in the middle. |
+| `offset` | The camera looks this far beside the node, whichever way the node is turned. The bounds hold that point too. |
+| `deadZone` | The full size of a box around the middle. The camera stays where it is while its target moves in there. |
+| `smoothing` | How fast the camera catches up, as a rate per second. At 5 it is a fifth of a second behind a target that moves steadily. |
+
+- **Snap across teleports.** A camera starts on its target. After that, one with `smoothing` glides to wherever the target goes. Run `camera.snap` when it should be there at once.
+- **Any display.** The camera moves with the time that the page shows, not with the number of frames. It stands still while the page is paused.
+- **Not a part of the game.** What the camera has caught up with is in no checkpoint. When a rollback corrects the rover, the camera follows it to its new place like any other move.
+- **One camera each.** The first camera of a surface shows everything on it. A node with [`Draw2D.layer`](/guides/renderers/#put-a-hud-or-a-weapon-over-a-3d-world) can have its own.
+
+## Find what is under the pointer
+
+`camera.screenToWorld` turns a point of the surface into the point of the world that the camera last showed there. [Read the pointer](/guides/input/#sources) on the surface, and turn it into units with the size of `Browser.screen`.
+
+```ts
+import { Input } from "arcadekit"
+
+const Pick = Input.actions("Pick", {
+  Tap: Input.button([Input.press({ surface: true })]),
+  X: Input.axis([Input.pointer("x", { surface: true })]),
+  Y: Input.axis([Input.pointer("y", { surface: true })])
+})
+
+class Flag extends Node.Service<Flag>()("Flag", {
+  make: Effect.gen(function*() {
+    const at = yield* Node.state(Vec2.zero), camera = yield* Draw2D.Camera.add("Camera", { zoom: 2, bounds: park })
+    yield* Node.connect(Node.pressed(Pick.Tap), Effect.fn(function*({ player }) {
+      const { X, Y } = yield* Node.input(Pick, player), { size: [width, height] } = yield* Browser.screen
+      const point = yield* camera.screenToWorld({ x: (X + 1) / 2 * width, y: (Y + 1) / 2 * height })
+      if (point) yield* at.set(point)
+    }))
+    yield* Draw2D.Circle.add("Pole", {
+      x: Effect.map(at.get, ({ x }) => x), y: Effect.map(at.get, ({ y }) => y), radius: 4, fill: "tomato"
+    })
+  })
+}) {}
+```
+
+It answers `undefined` before the first draw. To use the point in the rules, [make a choice](/guides/input/) with it. A control of `arcadekit/ui` needs none of this. It is pressed where the camera shows it.
+
+## Use a camera by itself
+
+`Camera2D` is the same maths without a node, for a picture that you draw by hand, a split screen or a minimap. It maps world coordinates to screen pixels. Drag in **World** or use the arrow keys to move the camera. Increase the zoom to see a smaller region fill the same screen. The world bounds keep the camera from panning past the edges.
 
 <CameraView />
 
@@ -14,7 +100,6 @@ The purple rectangle shows `camera.visible`. Use `camera.worldToScreen(point)` t
 
 ```ts
 import { Camera2D, Viewport } from "arcadekit/camera"
-import { Vec2 } from "arcadekit/math"
 
 const surface = Viewport.make(960, 480)
 const left = Viewport.split(surface, 2, 1, 6)[0]!
@@ -27,56 +112,9 @@ const point = next.screenToWorld(Viewport.center(left))
 
 Viewports use top-left pixel coordinates and exclude the far edges. Convert client coordinates with `Viewport.pointer(surface, canvas.getBoundingClientRect(), event)` and check `Viewport.contains` before picking. Fit a letterboxed view with `Viewport.fit`. Use `h.camera(key, camera, ...shapes)` in a [`Canvas.paint`](/guides/renderers/#draw-by-hand) or `Canvas.withCamera` for custom drawing. Give each picture its own camera. Set world `bounds` for follow, use `Camera2D.minimap` to fit a whole region, and sample `Camera2D.shake` in the paint using elapsed ticks. Pick against the camera actually displayed.
 
-## Follow a node
+`Camera2D.follow` needs the camera of the last tick. Keep it in the state of a node of the page, and follow once per tick.
 
-A camera belongs to what one player sees, not to the rules. `Draw2D.Camera` is a node that looks at its own place, so one in `RoverView` goes with the rover. This one also stops at the edges of the park.
-
-```ts
-import { Effect } from "effect"
-import { Node, Node2D } from "arcadekit"
-import { Browser, Draw2D } from "arcadekit/browser"
-import { Bounds2 } from "arcadekit/math"
-
-class Rover extends Node.Service<Rover>()("Rover", {
-  make: Effect.gen(function*() {
-    const place = yield* Node2D.place({ x: 100, y: 240 })
-    yield* Node.process(place.update(pose => ({ ...pose, x: pose.x + 2 })))
-    return { at: place.get }
-  })
-}) {}
-
-class Park extends Node.Service<Park>()("Park", {
-  make: Effect.gen(function*() {
-    const rover = yield* Rover.add("Rover")
-    return { at: rover.at }
-  })
-}) {}
-
-const park = Bounds2.make(Vec2.zero, Vec2.make(1920, 960)), zoom = 1.5
-
-class Eye extends Node.Service<Eye>()("Eye", {
-  make: Effect.fn(function*({ target }: { readonly target: Node.Reading<Vec2.Vec2> }) {
-    yield* Node2D.bind(Effect.map(Node.between(target, Vec2.lerp), center =>
-      Camera2D.make({ viewport: surface, bounds: park, zoom, center }).center))
-    yield* Draw2D.Camera.add("Camera", { zoom })
-  })
-}) {}
-class RoverView extends Node.Service<RoverView>()("RoverView", {
-  make: (_: Node.Observed<typeof Rover>) =>
-    Draw2D.Circle.add("Body", { x: 0, y: 0, radius: 14, fill: "#ff6443" })
-}) {}
-class ParkView extends Node.Service<ParkView>()("ParkView", {
-  make: Effect.fn(function*({ at }: Node.Observed<typeof Park>) {
-    yield* Eye.add("Eye", { target: at })
-    yield* Draw2D.Rect.add("Grass", { x: 0, y: 0, width: 1920, height: 960, fill: "#91c96a" })
-    yield* Node.follow(Rover, RoverView)
-  })
-}) {}
-
-export const page = Browser.game(Node.simulation(Park), ParkView, { size: [960, 480] })
-```
-
-`Camera2D.follow` needs the camera of the last tick. Keep it in the state of a node of the page, and follow the pose once per tick. When a tap has to become a point in the world, let that node turn it into one with `screenToWorld`, and [make a choice](/guides/input/) with the point.
+## Look into space
 
 `Camera3D.make` takes a viewport, eye, target, optional up, positive near and far distances and either a perspective vertical field of view in radians or an orthographic height. It uses right-handed coordinates looking down local −Z. `worldToScreen` includes depth from zero to one inside the frustum. Pass that depth to `screenToWorld` or call `ray(point)` for a normalized picking ray starting at the near plane.
 

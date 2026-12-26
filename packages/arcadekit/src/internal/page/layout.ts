@@ -5,6 +5,7 @@
 import type { Size } from "../../browser/Renderer.js"
 import * as Node2D from "../../Node2D.js"
 import type { Control, Live, Run, Seen } from "../node/tree.js"
+import type { Aim, Aimed } from "./drawing.js"
 import { followedBy, followedOf } from "./follow.js"
 import { refresh } from "./letters.js"
 import type { HtmlView } from "./screen.js"
@@ -343,9 +344,9 @@ export const meet = (a: Rect, b: Rect): Rect | undefined => {
 }
 
 /** Every control that the last layout shows, back to front, with where it is on the surface. */
-export function settled(root: Live, { alpha, size: [width, height] }: Seen, ask: Ask): readonly Settled[] {
+export function settled(root: Live, { alpha, size: [width, height] }: Seen, on: object, ask: Ask): readonly Settled[] {
   interface Picture {
-    camera?: { readonly pose: Node2D.Pose; readonly zoom: number }
+    camera?: Aimed<Node2D.Pose, { readonly zoom?: number }>
     readonly found: (Pick<Settled, "node" | "within" | "order" | "scroller"> & { readonly control: Laid; readonly here: Node2D.Pose })[]
   }
   const pictures: Picture[] = [{ found: [] }]
@@ -359,7 +360,7 @@ export function settled(root: Live, { alpha, size: [width, height] }: Seen, ask:
     if (picture !== outer) pictures.push(picture)
     for (const drawing of node.drawings) {
       if (drawing._tag !== "Camera" || drawing.by.renderer.stage.space !== space) continue
-      picture.camera ??= { pose: own.here, zoom: ask<{ readonly zoom?: number }>(node, drawing.look).zoom ?? 1 }
+      picture.camera ??= ask<Aim<Node2D.Pose, { readonly zoom?: number }>>(node, drawing.look)(own.here, on)
     }
     const within = picture === outer ? holder : undefined
     if (control) picture.found.push({ node, control, here: own.here, within, scroller, order: order++ })
@@ -368,12 +369,12 @@ export function settled(root: Live, { alpha, size: [width, height] }: Seen, ask:
   visit(root, outside(space), pictures[0]!, undefined, undefined)
   const sights = new Map<Live, Rect | undefined>()
   return pictures.flatMap(({ camera, found }) => found.map(({ node, control, here, within, scroller, order }) => {
-    const { size } = control, flat = here.angle === 0
+    const { size } = control, flat = here.angle === 0, zoom = camera?.look.zoom ?? 1
     // One that is not turned is known by two of its corners, and nearly all of them are not.
     const corners = [[0, 0], [size.width, size.height], ...flat ? [] : [[size.width, 0], [0, size.height]]].map(([x, y]) => {
       const at = Node2D.compose(here, { x: x!, y: y! })
       return camera
-        ? { x: (at.x - camera.pose.x) * camera.zoom + width / 2, y: (at.y - camera.pose.y) * camera.zoom + height / 2 } : at
+        ? { x: (at.x - camera.pose.x) * zoom + width / 2, y: (at.y - camera.pose.y) * zoom + height / 2 } : at
     })
     const x = Math.min(...corners.map(at => at.x)), y = Math.min(...corners.map(at => at.y))
     const rect = { x, y, width: Math.max(...corners.map(at => at.x)) - x, height: Math.max(...corners.map(at => at.y)) - y }
@@ -384,6 +385,6 @@ export function settled(root: Live, { alpha, size: [width, height] }: Seen, ask:
     if (control.scrolled) sights.set(node, seen)
     control.away = left === undefined
     const about = control.about(), opacity = about.field || about.island ? opacityOf(node, root, ask) : 1
-    return { node, within, scroller, order, acts: control.acts, scrolled: control.scrolled, zoom: camera?.zoom ?? 1, opacity, ...about, rect, seen }
+    return { node, within, scroller, order, acts: control.acts, scrolled: control.scrolled, zoom, opacity, ...about, rect, seen }
   }))
 }

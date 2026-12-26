@@ -67,13 +67,13 @@ function looked<A>(
 /** What a surface draws, for the canvases of `on`. Without a page to use its controls it is only drawn. */
 const shown = (frame: Frame, spot: Spot, at: Partial<Timing>, size: Size, starts: (live: Live) => boolean, on?: object, inside?: Tree["elements"]) =>
   looked(frame, spot, at, size, (live, at, screen) => {
-    const ready = starts(live), hands = live.tree.page?.hands
+    const ready = starts(live), hands = live.tree.page?.hands, surface = on ?? live
     let controls: readonly Settled[] = []
     const placed = (all: readonly Settled[]) => {
       controls = all
-      hands?.show(on ?? live, live, size, all)
+      hands?.show(surface, live, size, all)
     }
-    return { ready, sheets: live.tree.read(live, () => sheets(live, at, screen, ready, placed, inside)), controls, hands }
+    return { ready, sheets: live.tree.read(live, () => sheets(live, at, screen, surface, ready, placed, inside)), controls, hands }
   }) ?? { ready: true, sheets: [], controls: [], hands: undefined }
 
 /** How many pieces of HTML were shown so far. Each needs a name of its own on the page. */
@@ -188,7 +188,7 @@ export function surface<const T extends Drawable>(
     paint: (frame: Frame, spot: Spot, at = {}, on = fixed) => shown(frame, spot, at, on, starts).sheets.flatMap(({ nodes }) => nodes),
     controls: (frame: Frame, spot: Spot, at = {}, on = fixed) =>
       looked(frame, spot, at, on, (live, at, screen) => {
-        const all = live.tree.read(live, () => controls(live, at, screen))
+        const all = live.tree.read(live, () => controls(live, at, screen, live))
         live.tree.page?.hands.show(live, live, on, all)
         return all
       }) ?? []

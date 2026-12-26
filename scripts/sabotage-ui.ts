@@ -73,6 +73,8 @@ const rules: readonly Sabotage[] = [
     edits: [["followed?.placed(space)", "followed"]] },
   { rule: "a record leaves out what the camera does", breaks: "is where the camera of its picture shows it", file: layout,
     edits: [["      return camera\n", "      return camera && width < 0\n"]] },
+  { rule: "a control is where a camera would be that is never behind", breaks: "is pressed where it is drawn", file: layout,
+    edits: [["(node, drawing.look)(own.here, on)", "(node, drawing.look)(own.here, on && {})"]] },
   { rule: "a control in one of your own has the whole surface", breaks: own, file: layout,
     edits: [["const cell = on?.size ?? { width, height }", "const cell = on && width < 0 ? on.size : { width, height }"]] },
   // How a container shares its room
@@ -275,6 +277,6 @@ const rules: readonly Sabotage[] = [
 ]
 
 sabotage({
-  name: "ui", rules, suites: ["test/ui-layout.test.ts", "test/ui-input.test.ts", "test/ui-scroll.test.ts", "test/ui-field.test.ts"],
+  name: "ui", rules, suites: ["test/ui-layout.test.ts", "test/ui-input.test.ts", "test/ui-scroll.test.ts", "test/ui-field.test.ts", "test/node-camera.test.ts"],
   pages: ["test/browser/ui-input.test.ts", "test/browser/ui-field.test.ts"]
 })
