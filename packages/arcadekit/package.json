@@ -1,6 +1,6 @@
 {
   "name": "arcadekit",
-  "version": "1.0.0-alpha.2",
+  "version": "1.0.0-alpha.3",
   "description": "Build games as trees of Effect services, with deterministic sessions and scoped runtimes",
   "type": "module",
   "license": "MIT",
