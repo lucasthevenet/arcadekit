@@ -1,9 +1,14 @@
 import * as V from "vgpu"
-import type { Renderer } from "arcadekit/browser"
+import { Pictures, type Renderer } from "arcadekit/browser"
 import type { Instance, Node, Placed } from "./nodes.js"
-import { changes, type Image, painter, sizeOf, stepOf, type Color, type Raster, type Text } from "./pictures.js"
 import type { Holder, Store } from "./resources.js"
 import shader from "./shader.js"
+
+const { changes, painter, sizeOf, stepOf } = Pictures
+type Color = Pictures.Color
+type Image = Pictures.Image
+type Raster = Pictures.Raster
+type Text = Pictures.Text
 
 /** A shape, its place on the surface, and the keys of the groups around it. */
 export interface Leaf {

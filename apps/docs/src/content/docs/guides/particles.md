@@ -57,7 +57,7 @@ export class Page extends Node.Service<Page>()("Page", {
 - **Particles end with their node.** `drain` emits nothing more from `rate` and waits until the last one is gone, so give it to `Node.ending`. An explosion that is a node of its own can end with `Effect.andThen(sparks.drain, Node.free)` in a `Node.fork`.
 - **`image` replaces the plain square**, and `colors` tint it. Use a picture that `Node.load` gives, which each renderer uploads or tints once. `blend: "add"` makes what is behind brighter, for sparks and flames.
 
-They look the same with `Canvas.layer`, `Pixi.layer` and `Vgpu.layer`. A page takes them one step on each tick and draws them on their way between two ticks. When the page pauses, they stand still.
+They look the same with `Canvas.layer`, `Pixi.layer`, `Vgpu.layer` and `Gpu.layer`. A page takes them one step on each tick and draws them on their way between two ticks. When the page pauses, they stand still.
 
 ## Particles in space
 

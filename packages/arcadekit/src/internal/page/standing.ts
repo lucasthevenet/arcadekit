@@ -13,8 +13,8 @@ export interface Standing<P> {
   readonly followed: Followed | undefined
 }
 
-/** Whether what a node draws is a picture of its own. */
-export const isPicture = (node: Live) => node.drawings.some(({ _tag }) => _tag === "Layer")
+/** What makes a picture of its own out of what a node draws. */
+export const layerOf = (node: Live) => node.drawings.find(({ _tag }) => _tag === "Layer")
 
 export const outside = <P>({ identity }: Space<P>): Standing<P> =>
   ({ here: identity, moved: undefined, stands: identity, followed: undefined })
@@ -34,15 +34,19 @@ export function stand<P>(space: Space<P>, node: Live, around: Standing<P>, alpha
     moved = moved ? space.compose(moved, placed) : placed
   }
   // Nothing carries a picture of its own, so its node is at the origin of it.
-  return isPicture(node) ? { here: space.identity, moved: undefined, stands, followed }
+  return layerOf(node) ? { here: space.identity, moved: undefined, stands, followed }
     : { here: moved ? space.compose(around.here, moved) : around.here, moved, stands, followed }
+}
+
+/** What is around a node in one space, whatever places the nodes above it have in another one. */
+export function around<P>(space: Space<P>, { parent }: Live, alpha: number): Standing<P> | undefined {
+  if (!parent) return outside(space)
+  const above = around(space, parent, alpha)
+  return above && stand(space, parent, above, alpha, false)
 }
 
 /** Where a node is in its picture, with everything that carries it, or nothing while it is nowhere. */
 export function standing<P>(space: Space<P>, node: Live, alpha: number): P | undefined {
-  const above = (at: Live): Standing<P> | undefined => {
-    const around = at.parent ? above(at.parent) : outside(space)
-    return around && stand(space, at, around, alpha, false)
-  }
-  return above(node)?.here
+  const above = around(space, node, alpha)
+  return above && stand(space, node, above, alpha, false)?.here
 }

@@ -33,6 +33,7 @@ const picture = Gpu.picture({
 - `Gpu.particles(world.sparks, { capacity, rate, lifetime, speed, size, row })` emits from where its node is, and gives a list a row for each particle.
 - `Gpu.look(world.camera, { near, far, projection })` looks from where its node is.
 - `Gpu.surface(Page, { size: "fill" })` is the view for `Browser.run`, and `Gpu.layer` paints it.
+- `Draw2D.layer` puts text, shapes and sprites over the world, such as a score. `Gpu.layer` also draws a `Draw2D.surface` without a world.
 
 What the renderer takes care of:
 
@@ -41,6 +42,6 @@ What the renderer takes care of:
 - An eye knows how far away things are, where they are and how they have moved. A paint can read its last picture as `before`.
 - `Gpu.rows` makes rows in a shader, such as grass, sparks or a cloth, and `Gpu.table` hands over numbers in bulk, such as bones.
 - `Gpu.wgsl` takes numbers, images and functions in `${}`. A name that does not exist is a type error, and a shader that the browser refuses makes `load` fail with the line in your file.
-- `Gpu.configure({ background, pixelRatio, resolution, onError, sample })` gives a `layer` and a `load` with other settings. All of its canvases and pictures share one device.
+- `Gpu.configure({ background, pixels, pixelRatio, resolution, onError, sample })` gives a `layer` and a `load` with other settings. All of its canvases and pictures share one device.
 
 [The guide](https://arcadekit.dev/guides/gpu/) builds a whole game, and lists what this first version cannot do yet.

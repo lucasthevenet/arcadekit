@@ -4,14 +4,15 @@ import * as Layer from "effect/Layer"
 import type * as V from "vgpu"
 import { type Node as Nodes, Node2D } from "arcadekit"
 import { Camera2D, Viewport } from "arcadekit/camera"
-import { Draw2D, Renderer } from "arcadekit/browser"
+import { Draw2D, Pictures, Renderer } from "arcadekit/browser"
 import { open } from "./device.js"
 import { draw, group, type Draw, type Node, type Sprite } from "./nodes.js"
-import { is } from "./pictures.js"
 import { sharing } from "./shared.js"
 
 export type { Draw, Node, Rect, Circle, Sprite, Instance, Bindings, FrameContext, Placed } from "./nodes.js"
-export type { Color, Image, Text } from "./pictures.js"
+export type Color = Pictures.Color
+export type Image = Pictures.Image
+export type Text = Pictures.Text
 export { resource, type Resource, type Use } from "./resources.js"
 
 export interface Settings extends Renderer.Resolution {
@@ -70,12 +71,7 @@ const plane: Draw2D.Vocabulary<Node> = {
 /** A canvas draws one with a width below zero to the left, and does not mirror it. */
 const upright = ({ x, y, width, height }: Box): Box =>
   ({ x: Math.min(x, x + width), y: Math.min(y, y + height), width: Math.abs(width), height: Math.abs(height) })
-/** Whether it has loaded. A canvas draws nothing before that either. */
-function here(image: CanvasImageSource): image is Exclude<CanvasImageSource, SVGImageElement> {
-  if (is("SVGImageElement", image)) throw new TypeError("WebGPU cannot draw an SVG <image>. Use an <img> or an ImageBitmap")
-  if (is("HTMLImageElement", image)) return image.complete
-  return !is("HTMLVideoElement", image) || image.readyState >= image.HAVE_CURRENT_DATA
-}
+const { here } = Pictures
 const picture = (key: string, image: CanvasImageSource, props: Sprite): Node =>
   here(image) ? { _tag: "Sprite", key, image, props } : group(key, {}, [])
 

@@ -2,7 +2,7 @@ import type * as Effect from "effect/Effect"
 import type * as Layer from "effect/Layer"
 import type * as Scope from "effect/Scope"
 import type { Node, Node3D } from "arcadekit"
-import { Renderer } from "arcadekit/browser"
+import { type Draw2D, Renderer } from "arcadekit/browser"
 import { Quat } from "arcadekit/math"
 import { Particles3D } from "arcadekit/particles"
 import type {
@@ -150,6 +150,8 @@ export function picture<const D extends Declared>(options: PictureOptions<D>): P
 export interface Settings extends Renderer.Resolution {
   /** What shows where a picture covers nothing. Defaults to black. */
   readonly background?: number
+  /** Hard pixels in the images and sprites of `Draw2D`, for pixel art. Otherwise they blend. */
+  readonly pixels?: boolean
   /** What the graphics card refuses while a game runs. Defaults to `console.error`. */
   readonly onError?: (error: Error) => void
   /**
@@ -161,8 +163,8 @@ export interface Settings extends Renderer.Resolution {
 }
 
 export interface Configured {
-  /** Paints what nodes {@link show}, with these settings. */
-  readonly layer: Layer.Layer<Gpu3D>
+  /** Paints what nodes {@link show} and the nodes of `Draw2D`, with these settings. */
+  readonly layer: Layer.Layer<Gpu3D | Draw2D.Renderer2D>
   /**
    * Compile every shader that the picture can need, so the first picture is as fast as any other. It fails for a shader
    * that the browser refuses, with the line in your file.

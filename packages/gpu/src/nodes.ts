@@ -3,6 +3,7 @@ import { Quat, Vec3 } from "arcadekit/math"
 import type { Particles3D } from "arcadekit/particles"
 import type { Lens, Look, Three } from "./types.js"
 import { cast, type EyeNode, type ListNode } from "./declare.js"
+import type { Flat } from "./flat.js"
 import { cellOf, present, three, type Values } from "./kinds.js"
 import type { Plan } from "./plan.js"
 
@@ -13,7 +14,7 @@ interface Cloud { readonly _tag: "Cloud"; readonly list: ListNode; readonly rows
 interface Looking { readonly _tag: "Look"; readonly eye: EyeNode; readonly lens: Lens }
 interface Placed { readonly _tag: "Placed"; readonly pose: Pose; readonly nodes: readonly Said[] }
 /** What the nodes of a page say, before each displayed frame. A `key` is a name that nothing else on the canvas has. */
-export type Said = Show | Given | Cloud | Looking | Placed
+export type Said = Show | Given | Cloud | Looking | Placed | Flat
 
 /** Says that nodes give a list its rows, or an eye its look. */
 export const fromNodes = Object.freeze({ kind: "from nodes" })
@@ -71,11 +72,17 @@ function lookFrom({ rotation, ...eye }: Pose, lens: Lens): Look {
 
 export interface Shown { readonly key: string; readonly plan: Plan; readonly data: Values }
 
+export interface Gathered {
+  readonly pictures: readonly Shown[]
+  /** What `Draw2D` draws over them. */
+  readonly shapes: readonly Flat[]
+}
+
 /** Sorts what the nodes of one canvas say into the pictures that they say it to. `loaded` are all that could be shown. */
 export function gathering(loaded: ReadonlySet<Plan>) {
   let known: ReadonlyMap<string, NodeRow> = new Map()
-  return (said: readonly Said[]): readonly Shown[] => {
-    const shows: Show[] = [], next = new Map<string, NodeRow>()
+  return (said: readonly Said[]): Gathered => {
+    const shows: Show[] = [], shapes: Flat[] = [], next = new Map<string, NodeRow>()
     const rows = new Map<ListNode, ReadyRow[]>(), looks = new Map<EyeNode, Look>()
     const rowsOf = (list: ListNode) => {
       const known = rows.get(list) ?? []
@@ -107,6 +114,14 @@ export function gathering(loaded: ReadonlySet<Plan>) {
             for (const row of node.rows) others.push(row)
             break
           }
+          case "Circle":
+          case "Rect":
+          case "Text":
+          case "Picture":
+          case "Quads":
+          case "Group":
+            shapes.push(node)
+            break
           default: {
             const never: never = node
             throw new TypeError(`Nothing to show: ${JSON.stringify(never)}`)
@@ -117,15 +132,16 @@ export function gathering(loaded: ReadonlySet<Plan>) {
     visit(said, Node3D.space.identity)
     known = next
     for (const to of [...rows.keys(), ...looks.keys()]) check(to, shows, loaded)
-    return shows.map(({ key, plan, data }) => {
+    const pictures = shows.map(({ key, plan, data }) => {
       const made: Record<string, unknown> = { ...data }
       for (const [to, name] of plan.given.names) {
         if (!leaves(data, name)) continue
         const node = cast<ListNode | EyeNode>(to)
         made[name] = node.kind === "list" ? rows.get(node) ?? [] : looks.get(node) ?? null
       }
-      return { key, plan, data: cast(made) }
+      return { key, plan, data: cast<Values>(made) }
     })
+    return { pictures, shapes }
   }
 }
 /** Whether the page has left this to the nodes. */

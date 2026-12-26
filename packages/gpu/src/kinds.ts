@@ -12,7 +12,7 @@ const curve = Float32Array.from({ length: 256 }, (_, i) => {
   const c = i / 255
   return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
 })
-function rgb(value: Kinds["color"]) {
+export function rgb(value: Kinds["color"]) {
   const n = typeof value === "number" ? value : /^#[0-9a-f]{6}$/i.test(value) ? Number.parseInt(value.slice(1), 16) : -1
   if (!(n >= 0 && n <= 0xffffff)) throw new TypeError(`${JSON.stringify(value)} is no color. Write 0xffd166 or "#ffd166"`)
   return n

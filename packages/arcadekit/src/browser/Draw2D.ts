@@ -3,7 +3,7 @@
  * follows a node of a game, and put a {@link surface} on the page that shows them.
  *
  * They look the same with every renderer that provides `Renderer2D`: `Canvas.layer`, `Pixi.layer` from
- * `@arcadekit/pixi`, or `Vgpu.layer` from `@arcadekit/vgpu`.
+ * `@arcadekit/pixi`, `Vgpu.layer` from `@arcadekit/vgpu`, or `Gpu.layer` from `@arcadekit/gpu`.
  *
  * @example
  * ```ts
@@ -187,6 +187,8 @@ export class Camera extends Node.Service<Camera>()("Camera", {
  * Make what this node and those below it draw a picture of its own, over everything outside of it, such as a HUD. The
  * camera of the rest does not move it. It can have a camera too, and without one it is drawn from the corner of the
  * surface.
+ *
+ * It can also lie over a world in space, if one renderer draws both. That is so for `Gpu.surface` of `@arcadekit/gpu`.
  *
  * @category Nodes
  * @since 1.0.0-alpha.3
