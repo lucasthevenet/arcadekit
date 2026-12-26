@@ -85,9 +85,24 @@ export interface Listener {
   readonly hear: (value: any) => Run
 }
 
+/** One time a node of a game emitted a signal, for a page that listens. A tick that runs again says it again. */
+export interface Echo {
+  readonly tick: number
+  /** The node that declared the signal, when what holds it was born, and which of its signals it is. */
+  readonly node: number
+  readonly born: Born
+  readonly at: number
+  readonly value: unknown
+}
+
+export const bornOf = (node: Live): Born => node.born ?? bornOf(node.parent!)
+
 /** Who hears an event, in the order in which the nodes joined. That order is the same on every machine. */
-export class Channel {
+export class Channel<out A = any> {
+  declare readonly "~arcadekit/Node/Of": A
   private readonly listeners: Listener[] = []
+  /** The node that declared it, and which of its signals this is. What comes from outside the tree has neither. */
+  constructor(readonly of?: { readonly node: Live; readonly at: number }) {}
   add(listener: Listener) {
     this.listeners.push(listener)
     return () => {
@@ -101,6 +116,7 @@ export class Channel {
   }
   /** Tell everyone, or those of them who may hear it. */
   tell(value: unknown, may?: (node: Live) => boolean): Run {
+    if (this.of) this.of.node.tree.echo(this.of, value)
     if (this.listeners.length === 0) return Effect.void
     // A handler may free or spawn a listener, so this event goes to those who listened when it happened. The order in
     // which they connected says nothing: a node that was made again connected late.
@@ -155,8 +171,14 @@ export class Live {
   readonly processes: Run[] = []
   readonly timers: Clocked[] = []
   readonly captures: Capture[] = []
-  /** What a renderer draws for this node, with the drawing vocabulary it is written for. */
-  readonly drawings: { readonly draw: unknown; readonly run: (h: never) => unknown }[] = []
+  /** How many signals it declared. */
+  signals = 0
+  /** What a page draws for this node, in the order it was declared, behind the nodes below it. */
+  readonly drawings: Drawing[] = []
+  /** What runs before each displayed frame, with the seconds since the last one. */
+  readonly frames: ((seconds: number) => Run)[] = []
+  /** What a node that follows another one still plays when that one is gone. */
+  ending: Run | undefined
   /** What a server keeps for this node, such as its body. */
   readonly parts = new Map<string, unknown>()
   /** Undone when the node ends. */
@@ -168,6 +190,16 @@ export class Live {
     readonly tree: Tree, readonly kind: Kind, readonly name: string, readonly props: unknown,
     readonly parent: Live | undefined, readonly id: number, readonly born: Born | undefined
   ) {}
+}
+
+/** What one node of a page adds to a surface: shapes, or the camera that looks at all of them. */
+export type Drawing =
+  | { readonly _tag: "Shapes"; readonly draw: (at: Seen) => unknown }
+  | { readonly _tag: "Camera"; readonly look: (at: Seen) => unknown }
+/** The surface that is drawn, and how far the display is from the last tick to this one. */
+export interface Seen {
+  readonly alpha: number
+  readonly size: readonly [number, number]
 }
 
 /** Something that acts on the whole tree once per tick, after every node has processed, such as physics. */
@@ -305,10 +337,21 @@ export interface Beat {
   readonly timer?: SystemClock | undefined
 }
 
+/** A group of a page whose members come and go with the nodes of a game. */
+export interface Follow {
+  readonly holder: Live
+  /** The class of the nodes to follow. */
+  readonly type: string
+  /** The node that holds the session. Without one it is the game node that the nearest node above follows. */
+  readonly from: Live | undefined
+}
+
 /** What a page can do and a game cannot, because a game has to run the same way everywhere. */
 export interface Page {
-  /** Run something that may wait, for as long as the node lives. */
-  readonly fork: (node: Live, effect: Effect.Effect<unknown, unknown, any>) => void
+  /** Run something that may wait, for as long as the node lives or until it is stopped. */
+  readonly fork: (node: Live, effect: Effect.Effect<unknown, unknown, any>) => () => void
+  /** Keep the members of a group those nodes of a game that are of one class. */
+  readonly follow: (follow: Follow) => Run
   readonly press: (input: Pressable, player: string | undefined) => void
   /** Open a session that lives as long as the node. */
   readonly hold: (node: Live, child: unknown, live: unknown) => unknown
@@ -323,6 +366,8 @@ export class Tree {
   next = 1
   random: number
   roster: readonly string[] = []
+  /** What the signals of the last tick said. */
+  echoes: Echo[] = []
   readonly services: Context.Context<never>
   readonly page: Page | undefined
   readonly globals: ReadonlySet<string>
@@ -511,6 +556,11 @@ export class Tree {
     for (let node = this.doomed.shift(); node; node = this.doomed.shift()) this.end(node)
   }
 
+  /** Keep what a signal of a game said, until the commit of this tick takes it. Only a tick is heard outside. */
+  echo({ node, at }: NonNullable<Channel["of"]>, value: unknown) {
+    if (this.beat && !this.page) this.echoes.push({ tick: this.tick, node: node.id, born: bornOf(node), at, value })
+  }
+
   /** Forget a node. One that its parent always adds stays there, freed, because the parent still holds what it offers. */
   private end(node: Live, gone = node.parent?.join !== undefined) {
     const close = (at: Live, gone: boolean) => {
@@ -523,6 +573,12 @@ export class Tree {
     close(node, gone)
     this.order = undefined
     if (node.parent?.join) node.parent.children = node.parent.children.filter(it => it !== node)
+  }
+
+  /** Put the members of a group in another order. */
+  arrange(group: Live, by: (a: Live, b: Live) => number) {
+    group.children.sort(by)
+    this.order = undefined
   }
 
   /** Every node, each before those below it and in the order they were added. */
@@ -572,6 +628,7 @@ export class Tree {
   run(beat: Beat, mail: Run) {
     this.beat = beat
     this.tick = beat.tick
+    this.echoes = []
     const before = this.roster, { roster, timer } = beat
     if (before.join("\n") !== roster.join("\n")) this.roster = roster
     const gone = before.filter(player => !roster.includes(player)), came = roster.filter(player => !before.includes(player))
@@ -862,7 +919,9 @@ export function opened(
 /** The game at one tick, as a view or a test reads it. */
 export class View<out Shape> {
   /** @internal */
-  constructor(readonly tree: Tree, readonly image: Image, readonly part?: Live) {}
+  constructor(
+    readonly tree: Tree, readonly image: Image, readonly part?: Live, readonly echoes: readonly Echo[] = []
+  ) {}
   /**
    * Read what the root offers, as it was at this tick. Reading cannot change the game.
    */

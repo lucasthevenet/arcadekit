@@ -101,6 +101,8 @@ export interface Timeline {
   readonly confirmed: State
   /** The tip of the predicted run, which is what the player is shown. */
   readonly predicted: State
+  /** Every predicted commit after the confirmed one, in tick order. */
+  readonly tail: readonly State[]
   readonly progress: () => Progress
   /** What a member actually sent for a tick. Late, early and repeated submissions are all accepted. */
   readonly submit: (tick: number, player: string, frame: Frame) => void
@@ -278,6 +280,7 @@ export function sessionTimeline(program: Program, start: State, options: Options
   return {
     get confirmed() { return base.state },
     get predicted() { return tip().state },
+    get tail() { return tail.map(({ state }) => state) },
     confirmedInputs: confirmedInputs as readonly Input[],
     inputAt: tick => confirmedInputs[tick - oldest],
     arrived: tick => [...(sent.get(tick)?.frames.keys() ?? [])],

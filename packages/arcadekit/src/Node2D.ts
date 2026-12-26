@@ -48,6 +48,17 @@ export function compose(above: Pose, own: At): Pose {
 }
 
 /**
+ * A pose as seen from another one, which {@link compose} takes back.
+ *
+ * @category Poses
+ * @since 1.0.0-alpha.3
+ */
+export function relative(above: Pose, pose: Pose): Pose {
+  const cos = Scalar.cos(above.angle), sin = Scalar.sin(above.angle), x = pose.x - above.x, y = pose.y - above.y
+  return { x: x * cos + y * sin, y: y * cos - x * sin, angle: pose.angle - above.angle }
+}
+
+/**
  * The pose this far from one to another, turning the short way.
  *
  * @category Poses

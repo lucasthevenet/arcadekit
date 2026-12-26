@@ -23,10 +23,11 @@ import { Unavailable } from "../errors.js"
 import { hash } from "../kernel/records.js"
 import type { Ref } from "../node/cell.js"
 import { placeOf } from "../node/look.js"
-import type { Live, Space, View } from "../node/tree.js"
+import type { Live, Seen } from "../node/tree.js"
 import { leases, type Leases, type Values } from "./leases.js"
 import type { Match, Watched } from "./match.js"
 import { type HtmlView, Props, Raised, type Showing } from "./screen.js"
+import { posesOf } from "./poses.js"
 import {
   type AnyMatch, type Around, type Asked, type Drawable, draw, drawing, find, type Frame, nameOf, type Needing, type NeedsOf,
   type Offered, placed, rootOf, settledOf, type Spot
@@ -205,6 +206,8 @@ export interface NodeView<in H, out N, out R = never> extends Needing<R> {
   readonly assets?: Manifest.Entries | undefined
   /** @internal */
   readonly adapter: Adapter<any, any, any, any>
+  /** Set on a surface that draws what the nodes of the page say themselves, in place of a view. @internal */
+  readonly contents?: ((live: Live, at: Seen) => readonly N[]) | undefined
 }
 
 /** A view with a surface of its own. It is a view of the page like any HTML one. */
@@ -217,31 +220,6 @@ export interface SurfaceView<in H, out N, out R = never> extends NodeView<H, N, 
 // ---------------------------------------------------------------------------------------------------------------------
 // One drawing
 // ---------------------------------------------------------------------------------------------------------------------
-
-interface Stood<P> {
-  readonly type: string
-  readonly pose: P
-}
-const stood = new WeakMap<object, Map<Space<any>, ReadonlyMap<number, Stood<any>>>>()
-
-/** Where every node of one commit is. It is worked out once, while the tree is at that commit. */
-function posesOf<P>(view: View<unknown>, space: Space<P>): ReadonlyMap<number, Stood<P>> {
-  const known = stood.get(view.image) ?? new Map<Space<any>, ReadonlyMap<number, Stood<any>>>()
-  stood.set(view.image, known)
-  const found = known.get(space)
-  if (found) return found
-  const poses = new Map<number, Stood<P>>()
-  const above = (node: Live | undefined): P => node ? poses.get(node.id)!.pose : space.identity
-  // A page has only the state it is in, so where it was drawn before this tick is all there is of the last one.
-  for (const node of view.tree.page && view.image !== view.tree.image ? [] : view.tree.lease(view).nodes()) {
-    const { place, parent, kind, cells } = node, carried = above(parent)
-    const pose = place?.space !== space ? carried
-      : place.free ? cells[place.cell] as P : space.compose(carried, cells[place.cell] as P)
-    poses.set(node.id, { type: kind.key, pose })
-  }
-  known.set(space, poses)
-  return poses
-}
 
 interface Keyed {
   readonly key: string
@@ -280,11 +258,15 @@ function uses() {
  * game it is in stands, for a renderer that has no groups to put that game in.
  */
 function drawn<H, N, P>(
-  { adapter, view, type, id, assets: declared, ...rest }: NodeView<H, N, unknown>, spot: Spot, on: Drawing,
+  { adapter, view, type, id, assets: declared, contents, ...rest }: NodeView<H, N, unknown>, spot: Spot, on: Drawing,
   key: string | undefined, from?: P
 ): readonly N[] {
   const { frame, at, size, assets } = on, shown = frame.sources.get(spot.source), found = find(shown?.now.game, spot.node)
   if (!shown || !found) return []
+  if (contents) {
+    on.behind ??= nameOf(spot)
+    return found.tree.read(found.live, () => contents(found.live, { alpha: on.at.alpha, size: on.size }))
+  }
   let values: Values | undefined
   if (declared) {
     if (!assets) throw new TypeError(`The view of ${type} declares assets and no surface holds its lease`)
@@ -501,7 +483,9 @@ export interface Painter<H, N, P> {
 let made = 0
 
 /** Build the view constructor of one renderer. Only the drawing vocabulary and the device differ between two of them. */
-export function painter<H, N, F, P = never>(adapter: Adapter<H, N, F, P>): Painter<H, N, P> {
+export function painter<H, N, F, P = never>(
+  adapter: Adapter<H, N, F, P>, contents?: NodeView<H, N>["contents"]
+): Painter<H, N, P> {
   type View = NodeView<H, N>["view"]
   return ((type: Drawable, ...given: [view: View] | [options: ViewOptions, view: View]) => {
     const [{ size, crossfadeMs = 0, assets }, view] = given.length === 1 ? [{} as ViewOptions, given[0]] : given
@@ -516,7 +500,7 @@ export function painter<H, N, F, P = never>(adapter: Adapter<H, N, F, P>): Paint
     }
     if (!Number.isFinite(crossfadeMs) || crossfadeMs < 0) throw new RangeError("Expected a nonnegative crossfade duration")
     const plain: NodeView<H, N> = {
-      type: type.key, id: drawing() ? type.key : String(++made), view, adapter, ...(assets && { assets })
+      type: type.key, id: drawing() ? type.key : String(++made), view, adapter, contents, ...(assets && { assets })
     }
     if (!size) return Object.freeze(plain)
     const control = Html.component({

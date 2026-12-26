@@ -21,6 +21,7 @@ import { isChosen, isPress, level } from "../input.js"
 import type { Seat, State, SystemClock } from "../kernel/records.js"
 import { inside, route } from "../node/routing.js"
 import { contextOf, type Kind, type Live, pathOf, type Page as Host, type Start, Tree, View, within } from "../node/tree.js"
+import { Followers } from "./follow.js"
 import { type Held, held, Matches, type MatchHost, type Opened, type Shown } from "./match.js"
 import type { Raised } from "./screen.js"
 import type { Frame as Drawn } from "./views.js"
@@ -60,6 +61,8 @@ export interface Page<E = never, R = never> {
   readonly beat: (raw: Readonly<Record<string, Frame>>) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
   /** Do what a view asked for, unless something in front of that view holds everything back. */
   readonly raise: (raised: Raised) => void
+  /** What the nodes do before each displayed frame, this many seconds after the last one. */
+  readonly display: (seconds: number) => void
   /** The page and all its sessions, for the views. */
   readonly frame: (past?: Commits) => Drawn
   /** Watch the next beats of the page itself. A session has its own watcher, because it has a clock of its own. */
@@ -97,9 +100,10 @@ export function page<E = never, R = never>(
   )
 
   function fork(node: Live, effect: Effect.Effect<unknown, unknown, any>) {
+    let stopped = false, end = () => {}
     // It starts once the page is whole again, because it may look at anything.
     waiting.push(() => {
-      if (node.freed) return
+      if (node.freed || stopped) return
       const fiber = Effect.runForkWith(outside(node) as Context.Context<any>)(Effect.scoped(effect).pipe(
         Effect.catchCause(cause => Cause.hasInterruptsOnly(cause) ? Effect.void
           : Effect.logError(`What ${pathOf(node)} started has failed`, cause))
@@ -109,13 +113,19 @@ export function page<E = never, R = never>(
         fiber.interruptUnsafe()
         closing.push(Fiber.await(fiber))
       }
+      end = stop
       node.undo.push(stop)
       fiber.addObserver(() => {
         const at = node.undo.indexOf(stop)
         if (at >= 0) node.undo.splice(at, 1)
+        end = () => {}
       })
     })
     if (!tree.busy) settled()
+    return () => {
+      stopped = true
+      end()
+    }
   }
 
   function settled() {
@@ -127,7 +137,8 @@ export function page<E = never, R = never>(
     services, dt, policies: options.policies ?? [], record: options.record === true, stations, fork, matches,
     closing: effect => void closing.push(effect)
   }
-  const open: Host = { fork, press, settled, hold: (node, session, live) => held(host, node, session as Opened, live as never) }
+  const followers = new Followers(matches, fork)
+  const open: Host = { fork, press, settled, follow: followers.add, hold: (node, session, live) => held(host, node, session as Opened, live as never) }
   const start: Start = { dt, globals, page: open, tick: 0, random: 0 }
   const tree = new Tree(services, start)
   tree.root = tree.now(tree.mount(kind, "Page", props, undefined))
@@ -177,7 +188,7 @@ export function page<E = never, R = never>(
         announce(message) {
           throw new TypeError(`A page announces nothing, and ${message._tag} is for a game. Emit a signal`)
         }
-      }, Effect.forEach(heard, tell => tell, { discard: true }))
+      }, Effect.andThen(followers.beat, Effect.forEach(heard, tell => tell, { discard: true })))
     } catch (cause) {
       return yield* Effect.fail(failed(cause))
     }
@@ -207,6 +218,8 @@ export function page<E = never, R = never>(
         broken ??= { cause }
       }
     },
+    display: seconds => tree.now(Effect.forEach(tree.nodes().filter(node => node.frames.length > 0), node =>
+      Effect.forEach(node.frames, frame => within(node, () => frame(seconds)), { discard: true }), { discard: true })),
     frame(past) {
       const { modal } = route(tree, last, tree.spent, globals)
       const now = { tick, model: undefined, game: new View<unknown>(tree, tree.image) }

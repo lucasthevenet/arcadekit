@@ -57,16 +57,18 @@ import type * as Scope from "effect/Scope"
 import type { Action, Button, Choice, DataOf, Group as Actions, Pressable, Values } from "./input/actions.js"
 import { jsonOf } from "./internal/json.js"
 import { type Game, gameOf, type InScope } from "./internal/kernel/game.js"
-import { cellOf, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
+import { cellOf, type Heard, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
 import {
   adopt, pageOf, Channel, Countdown, Current, type Kind, type Live, Making, reach, rest, type Tree,
   Wiring, within
 } from "./internal/node/tree.js"
+import { followedBy, type Shown } from "./internal/page/follow.js"
+import type { Match } from "./internal/page/match.js"
 import type * as Message from "./Message.js"
 import type { Id as PlayerId } from "./Player.js"
 
 export { NodeFailed } from "./internal/errors.js"
-export type { Ref, Signal, State } from "./internal/node/cell.js"
+export type { Heard, Ref, Signal, State } from "./internal/node/cell.js"
 export type { View } from "./internal/node/tree.js"
 export {
   /** The node whose code runs. Everything that acts on "this node" asks for it. */
@@ -256,7 +258,7 @@ export const state = <A>(
  * @since 1.0.0-alpha.3
  */
 export const signal = <A = void>(): Effect.Effect<Signal<A>, never, Making> =>
-  Effect.map(Making, () => signalOf<A>(new Channel()))
+  Effect.map(Making, node => signalOf<A>(new Channel({ node, at: node.signals++ })))
 
 /**
  * Do something each time a signal is emitted, for as long as this node lives. The signal is that of a child, or an
@@ -266,16 +268,16 @@ export const signal = <A = void>(): Effect.Effect<Signal<A>, never, Making> =>
  * @since 1.0.0-alpha.3
  */
 export const connect = <A, R, R2 = never>(
-  signal: Signal<A> | Effect.Effect<Signal<A>, never, R2>, handler: (value: A) => Effect.Effect<unknown, never, R>
+  signal: Heard<A> | Effect.Effect<Heard<A>, never, R2>, handler: (value: A) => Effect.Effect<unknown, never, R>
 ): Effect.Effect<void, never, Current | Wiring | Deferred<R> | Deferred<R2>> => Effect.gen(function*() {
   const node = yield* Current, { owner } = yield* Wiring
   const seq = node.tree.seq++
-  const join = (to: Signal<A>) => {
+  const join = (to: Heard<A>) => {
     if (!owner.freed) owner.undo.push(to["~arcadekit/Node/Signal"].add({ node, owner, seq, hear: handler as never }))
   }
   if (!Effect.isEffect(signal)) return join(signal)
   yield* node.tree.later(() =>
-    node.tree.connecting(null, within(node, () => Effect.map(signal as Effect.Effect<Signal<A>>, join))))
+    node.tree.connecting(null, within(node, () => Effect.map(signal as Effect.Effect<Heard<A>>, join))))
 }) as never
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -633,6 +635,112 @@ type Forked<R> = R extends OnPage | Scope.Scope ? never : Deferred<R>
  */
 export const press = (input: Pressable, player?: PlayerId): Effect.Effect<void, never, Current | OnPage> =>
   Effect.map(Current, node => pageOf(node).press(input, player)) as never
+
+/** Whether a value has nodes in it, which could be told to change. */
+type HasNodes<A> = A extends Option.Option<infer B> ? HasNodes<B>
+  : A extends readonly (infer B)[] ? HasNodes<B>
+  : A extends object ? { readonly [K in keyof A]: A[K] extends Effect.Effect<any, any, any> | ((...args: any) => any) ? true : never }[keyof A]
+  : never
+type Sight<V> = V extends Heard<infer A> ? Shown<A>
+  : V extends Effect.Effect<infer A, infer E, any> ? [void] extends [A] ? never : [HasNodes<A>] extends [never] ? Effect.Effect<A, E> : never
+  : V extends (...args: any) => any ? never
+  : V extends string | number | boolean | null | undefined | bigint | readonly any[] | Option.Option<any> ? V
+  : V extends object ? Sights<V> : V
+type Sights<Shape> = { readonly [K in keyof Shape as [Sight<Shape[K]>] extends [never] ? never : K]: Sight<Shape[K]> }
+
+/**
+ * What a page sees of a node of a game: `Node.Observed<typeof Tank>`. It has the data the node offers, the Effects that
+ * answer with data, and the signals. What could change the game is not there: functions, and Effects without an answer.
+ */
+export type Observed<T> = T extends Class<any, any, any, any, any, infer Made> ? Sights<Made>
+  : T extends Context.Service<any, infer Shape> ? Sights<Shape> : never
+
+/**
+ * Add a child whose members follow the nodes of a game that are of one class. A member is made when its game node comes,
+ * and ends when that one is gone. It is an ordinary node of the page, so it holds state, plays and waits as any other.
+ * Its props are what the page sees of the game node.
+ *
+ * It looks below the game node that this node follows itself, or, with `in`, in a whole match. What is drawn for the
+ * members is in front of what this node added before, and behind what it adds after.
+ *
+ * A rollback does not make a member again. It stays as long as its game node is the same one.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node2D, Session } from "arcadekit"
+ *
+ * class Buoy extends Node.Service<Buoy>()("Buoy", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const rung = yield* Node.signal()
+ *     yield* Node2D.place({ x: 90, y: 100 })
+ *     yield* Node.every("1 second", rung.emit())
+ *     return { rung }
+ *   })
+ * }) {}
+ *
+ * class BuoyView extends Node.Service<BuoyView>()("BuoyView", {
+ *   make: Effect.fnUntraced(function*(buoy: Node.Observed<typeof Buoy>) {
+ *     const rings = yield* Node.state(0)
+ *     yield* Node.connect(buoy.rung, () => rings.update(n => n + 1))
+ *     return { rings: rings.get }
+ *   })
+ * }) {}
+ *
+ * export class Page extends Node.Service<Page>()("Page", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const match = yield* Session.add("Match", Session.local(Node.simulation(Buoy)))
+ *     yield* Node.follow(Buoy, BuoyView, { in: match })
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const follow = <T extends Context.Service<any, any>, Self, Offered, Shape extends Offered, R>(
+  type: T, view: Class<Self, Offered, Observed<T>, R, string, Shape>, options: { readonly in?: Pick<Match<any>, "~arcadekit/Match"> } = {}
+): Effect.Effect<void, never, Making | OnPage | Exclude<Open<Self, R>, OnPage>> => Effect.flatMap(Making, parent => {
+  const page = pageOf(parent), kind = kindOf(view)
+  const make = () => Effect.flatMap(Making, holder => {
+    holder.join = props => holder.tree.mount(kind, "#", props, holder)
+    return page.follow({ holder, type: type.key, from: options.in?.["~arcadekit/Match"] })
+  })
+  const name = `${type.key}/${view.key}`.replaceAll("/", ".")
+  return child<void>({ key: `Follow/${view.key}`, make, of: kind }, name, {}, parent)
+}) as never
+
+/**
+ * What this node still does when the game node it follows is gone, such as playing an explosion. It ends when that is
+ * done. When a rollback brings the game node back, this is interrupted, and the node goes on as if nothing had happened.
+ *
+ * What follows a part of that game node stays until then too.
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const ending = <R>(effect: Effect.Effect<unknown, never, R>): Effect.Effect<void, never, Making | OnPage | Forked<R>> =>
+  Effect.map(Making, node => {
+    pageOf(node)
+    node.ending = Effect.asVoid(effect) as Effect.Effect<void>
+  }) as never
+
+/** Whether the game node that this one follows is gone, so that this one plays its {@link ending}. */
+export const leaving: Effect.Effect<boolean, never, Current> = Effect.map(Current, node => followedBy(node)?.last() !== undefined)
+
+/**
+ * Do something before each frame of the display, with the seconds since the last one, such as moving sparks. What the
+ * page shows in HTML follows with the next tick.
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const frame = <R>(
+  effect: (seconds: number) => Effect.Effect<unknown, never, R>
+): Effect.Effect<void, never, Making | OnPage | Deferred<R>> => Effect.map(Making, node => {
+  pageOf(node)
+  node.frames.push(seconds => Effect.asVoid(effect(seconds)) as Effect.Effect<void>)
+}) as never
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Running a tree

@@ -233,6 +233,8 @@ export interface Local<out Root = unknown, E = never, R = never> {
   ) => Effect.Effect<void>
   /** Press a physical button through the seat's bindings, for rebinding screens and buttons bound to two actions. */
   readonly tap: (seat: number, source: ButtonSource) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
+  /** Do what the nodes do before a displayed frame, this many seconds after the last one. */
+  readonly display: (seconds: number) => Effect.Effect<void>
   readonly paint: Paint
 }
 
@@ -363,6 +365,7 @@ export function run<const V extends Browser.Root<unknown>, E = never, PR = never
           yield* step
           yield* step
         }),
+      display: seconds => Effect.sync(() => page.display(seconds)),
       paint: painter(() => page.frame())
     } satisfies Local<unknown, E, PR>
   }) as never

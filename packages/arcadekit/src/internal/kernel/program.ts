@@ -62,7 +62,7 @@ export function program(game: Game<Shape, unknown>, { services, dt = 1 / 60, pro
   }
 
   const commit = (tree: Tree, roster: readonly string[], seed: number, last?: State): State => {
-    const view = tree.at = new View<unknown>(tree, tree.save())
+    const view = tree.at = new View<unknown>(tree, tree.save(), undefined, tree.echoes)
     return Object.freeze({ tick: tree.tick, seed, roster, game: view, model: model(view, last?.model) })
   }
 

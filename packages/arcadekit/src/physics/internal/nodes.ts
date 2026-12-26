@@ -229,7 +229,7 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
       const pose = placeOf(node, space, at, true)
       const velocity = cellOf<M>(node, { ...still, ...motion }), impulse = cellOf<M>(node, still)
       const kind = cellOf(node, definition, definitions)
-      const entered = new Channel(), exited = new Channel()
+      const entered = new Channel({ node, at: node.signals++ }), exited = new Channel({ node, at: node.signals++ })
       node.parts.set(key, {
         definition: () => node.cells[kind.at] as B, velocity, impulse, entered, exited
       } satisfies BodyPart)
@@ -260,7 +260,7 @@ export function bodies<Settings, B extends { readonly kind: string }, V extends 
   const area = (definition: B, at: P): Effect.Effect<Area<P>, never, Making | Id> => Effect.map(Making, node => {
     only(node)
     const pose = placeOf(node, space, at, false)
-    const entered = new Channel(), exited = new Channel()
+    const entered = new Channel({ node, at: node.signals++ }), exited = new Channel({ node, at: node.signals++ })
     node.parts.set(key, { definition: () => definition, velocity: undefined, impulse: undefined, entered, exited } satisfies BodyPart)
     return { ...touches(node, entered, exited), pose }
   })

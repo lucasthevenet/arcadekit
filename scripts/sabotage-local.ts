@@ -9,6 +9,7 @@ import { sabotage, type Sabotage } from "./sabotage.ts"
 const page = "internal/page/page.ts"
 const match = "internal/page/match.ts"
 const paint = "internal/page/paint.ts"
+const poses = "internal/page/poses.ts"
 
 /** Titles that several rules name. */
 const online = "pauses an online one for everybody"
@@ -184,7 +185,7 @@ const rules: readonly Sabotage[] = [
       "          return at === undefined ? 0 : mouse[source.axis]"]] },
 
   // What is drawn
-  { rule: "a node is drawn without what carries it", breaks: "draws every node that has a view, in tree order", file: paint,
+  { rule: "a node is drawn without what carries it", breaks: "draws every node that has a view, in tree order", file: poses,
     edits: [["space.compose(carried, cells[place.cell] as P)", "space.compose(space.identity, cells[place.cell] as P)"]] },
   { rule: "a node is drawn where the tick left it", breaks: "draws every node that has a view, in tree order", file: paint,
     edits: [["how.space.lerp(then.pose, here.pose, alpha)", "how.space.lerp(then.pose, here.pose, alpha && 1)"]] },

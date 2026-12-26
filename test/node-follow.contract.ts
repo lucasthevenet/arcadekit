@@ -1,0 +1,94 @@
+/** What the types of nodes that follow a game refuse. Checking the types is the test, as in `nodes.contract.ts`. */
+import { Effect, Layer, type Option } from "effect"
+import { Node, Session } from "arcadekit"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
+import { Story } from "arcadekit/testing"
+import { MatchScene, Tank, Turret } from "./fixtures/tanks/tanks.ts"
+
+type Is<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
+const is = <_ extends true>() => {}
+
+declare const tank: Node.Observed<typeof Tank>
+is<Is<Effect.Success<typeof tank.health>, number>>()
+is<Is<Effect.Success<typeof tank.pose>["x"], number>>()
+declare const turret: Node.Observed<typeof Turret>
+// @ts-expect-error an Effect without an answer only changes the game
+void turret.fire
+// @ts-expect-error a page hears a signal of the game and does not emit it
+void turret.fired.emit
+declare const match: Node.Observed<typeof MatchScene>
+is<Is<Effect.Success<typeof match.wrecks>, number>>()
+// @ts-expect-error a function could change the game
+void match.shoot
+// @ts-expect-error the tanks themselves could be told to change
+void match.tanks
+
+class Box extends Node.Service<Box>()("Box", {
+  make: Effect.fnUntraced(function*() {
+    const open = yield* Node.state(false), knocked = yield* Node.signal<number>()
+    const owner = yield* Node.state<Option.Option<string>>(null as never)
+    return { name: "box", open, knocked, owner: owner.get, self: yield* Node.self }
+  })
+}) {}
+declare const box: Node.Observed<typeof Box>
+is<Is<typeof box.name, "box" | string>>()
+is<Is<typeof box.owner, Effect.Effect<Option.Option<string>>>>()
+void box.self.node
+void box.open.get
+// @ts-expect-error a state can be read and not set
+void box.open.set
+
+class BoxView extends Node.Service<BoxView>()("BoxView", {
+  make: Effect.fnUntraced(function*(box: Node.Observed<typeof Box>) {
+    yield* Node.connect(box.knocked, by => Effect.succeed(by.toFixed()))
+    // @ts-expect-error the signal brings a number
+    yield* Node.connect(box.knocked, (by: string) => Effect.succeed(by))
+    yield* Node.connect(box.knocked.confirmed, by => Effect.succeed(by.toFixed()))
+    yield* Node.frame(seconds => Effect.succeed(seconds.toFixed()))
+    yield* Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 1, fill: "red", visible: box.open.get })
+    // @ts-expect-error a radius is a number
+    yield* Draw2D.Circle.add("Wrong", { x: 0, y: 0, radius: box.open.get, fill: "red" })
+  })
+}) {}
+class PaintedView extends Node.Service<PaintedView>()("PaintedView", {
+  make: (_: Node.Observed<typeof Box>) => Canvas.paint(h => h.circle("dot", { x: 0, y: 0, radius: 1, fill: "red" }))
+}) {}
+class Other extends Node.Service<Other>()("Other", { make: () => Effect.succeed({ other: 1 }) }) {}
+
+const Game = Node.simulation(Box)
+class Page extends Node.Service<Page>()("Page", {
+  make: Effect.fnUntraced(function*() {
+    const match = yield* Session.add("Match", Session.local(Game))
+    yield* Node.follow(Box, BoxView, { in: match })
+    // @ts-expect-error the view is of another node
+    yield* Node.follow(Other, BoxView, { in: match })
+  })
+}) {}
+class PaintedPage extends Node.Service<PaintedPage>()("PaintedPage", {
+  make: Effect.fnUntraced(function*() {
+    yield* Node.follow(Box, PaintedView, { in: yield* Session.add("Match", Session.local(Game)) })
+  })
+}) {}
+
+// What draws is a service like any other, so a page that forgets it does not compile.
+export const pages = [
+  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw2D.surface(Page, { size: "fill" })), Canvas.layer))),
+  // @ts-expect-error nothing draws it
+  Effect.runPromise(Effect.scoped(Story.run(Draw2D.surface(Page, { size: "fill" })))),
+  // @ts-expect-error nothing draws it
+  Effect.runPromise(Effect.scoped(Browser.run(Draw2D.surface(Page, { size: "fill" }), document.body)))
+]
+declare const pixels: Draw2D.Renderer2D["Service"]
+// Another renderer that draws shapes draws the shapes, and not what is painted for the canvas.
+const elsewhere = Layer.succeed(Draw2D.Renderer2D, pixels)
+export const elsewheres = [
+  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw2D.surface(Page, { size: "fill" })), elsewhere))),
+  // @ts-expect-error only the canvas shows what is painted
+  Effect.runPromise(Effect.scoped(Effect.provide(Story.run(Draw2D.surface(PaintedPage, { size: "fill" })), elsewhere)))
+]
+
+class Mixed extends Node.Service<Mixed>()("Mixed", {
+  make: Effect.fnUntraced(function*() { yield* Node.frame(() => Effect.void) })
+}) {}
+// @ts-expect-error a game has no display frames
+export const mixed = Session.run(Session.local(Node.simulation(Mixed))).pipe(Effect.runPromise)

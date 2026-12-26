@@ -281,6 +281,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
     let shown: number | undefined
     let steps = 0
     let past: Commits | undefined
+    let drawnAt: number | undefined
     /** Put one tick on the page: an earlier one a tool asked for, or the newest. */
     const present = (at?: Commits) => {
       latest = page.frame(at)
@@ -330,6 +331,9 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
       tap: (seat, source) => void seats.tap(seat, source),
       draw(at, time) {
         const started = watching?.drawn === undefined ? 0 : performance.now()
+        // What moves between two ticks stands still with a stopped clock, and a page that was hidden goes on where it was.
+        if (!paused) page.display(drawnAt === undefined ? 0 : Math.min(0.25, Math.max(0, time - drawnAt) / 1000))
+        drawnAt = time
         // Display time goes on while the clock stands still, and a stopped game must not move with it.
         surfaces.draw(paused ? { ...at, alpha: 1 } : at, time, latest)
         if (watching?.drawn !== undefined) {

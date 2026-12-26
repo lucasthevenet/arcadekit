@@ -36,14 +36,18 @@ export function cellOf<A>(node: Live, initial: A, codec?: Codec): State<A> & { r
   }
 }
 
-/** Something that happens to a node, which others can hear. */
-export interface Signal<in out A> {
-  /** Tell everyone who listens. All of them have run when this is done. */
-  readonly emit: (value: A) => Effect.Effect<void>
-  readonly "~arcadekit/Node/Signal": Channel
+/** Something that happens to a node, for whoever listens. */
+export interface Heard<out A> {
+  readonly "~arcadekit/Node/Signal": Channel<A>
 }
 
-export const signalOf = <A>(channel: Channel): Signal<A> => ({
+/** Something that happens to a node, which others can hear. */
+export interface Signal<in out A> extends Heard<A> {
+  /** Tell everyone who listens. All of them have run when this is done. */
+  readonly emit: (value: A) => Effect.Effect<void>
+}
+
+export const signalOf = <A>(channel: Channel<A>): Signal<A> => ({
   emit: value => Effect.suspend(() => channel.tell(value) as Effect.Effect<void>), "~arcadekit/Node/Signal": channel
 })
 

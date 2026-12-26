@@ -17,6 +17,7 @@ import { jsonOf } from "../json.js"
 import { PolicyBusy, TickFailed } from "../errors.js"
 import { Id as PlayerId } from "../../Player.js"
 import { encodeProps, type Game, type Shape } from "./game.js"
+import type { Echo } from "../node/tree.js"
 import { load, save } from "./checkpoint.js"
 import { program, type Program } from "./program.js"
 import type { Fact, Note, Probe, State } from "./records.js"
@@ -106,6 +107,11 @@ export interface Running<E = never, R = never, out S extends Shape = Shape> {
   readonly heard: readonly Fact[]
   /** What was confirmed since the previous call, handed out exactly once so the queue stays bounded. */
   readonly drain: () => readonly Fact[]
+  /**
+   * What the signals of the game said: in the ticks confirmed since the last call, and in those still predicted. Nothing
+   * is kept before the first call, so a session nobody listens to holds none of it.
+   */
+  readonly echoes: () => { readonly sure: readonly Echo[]; readonly guessed: readonly Echo[] }
   /** Press a button, or make a choice, for a player on the next tick, as a click in a view does. */
   readonly press: (player: string, input: Pressable) => void
   /** Tell the game a `Message.authority` on the next tick, as a policy does. Only the session's authority may. */
@@ -173,6 +179,7 @@ export function open<E = never, R = never, S extends Shape = Shape>(
   const anchor = options.checkpoint ?? plan.resume
   const start = anchor === undefined ? game.start(seatIds(seats), plan.seed) : load(game, anchor)
   const heard: Fact[] = []
+  let sure: Echo[] | undefined
   /** What was pressed for each member since the last tick. */
   const pressed = new Map<string, Pressable[]>()
   /** What the authority sends in its next frame. */
@@ -194,6 +201,7 @@ export function open<E = never, R = never, S extends Shape = Shape>(
     hashInterval: plan.mode === "local" && options.role === undefined ? 0 : checkpointInterval,
     onConfirmed: confirmed => {
       heard.push(...confirmed.facts)
+      sure?.push(...confirmed.state.game.echoes)
       tape?.add(confirmed)
       if (confirmed.facts.length > 0) confirmations.push({ tick: confirmed.tick, facts: confirmed.facts })
     }
@@ -295,6 +303,11 @@ export function open<E = never, R = never, S extends Shape = Shape>(
     progress: line.progress,
     heard: heard as readonly Fact[],
     drain: () => heard.splice(0, heard.length),
+    echoes() {
+      const settled = sure ?? []
+      sure = []
+      return { sure: settled, guessed: line.tail.flatMap(({ game }) => game.echoes) }
+    },
     press(player, input) {
       pressed.set(player, [...pressed.get(player) ?? [], input])
     },
