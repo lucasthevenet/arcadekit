@@ -14,7 +14,8 @@ import { type Frame, neutral } from "../../input/frame.js"
 import type { Mapping } from "../../input/map.js"
 import type * as Message from "../../Message.js"
 import type * as Policy from "../../Policy.js"
-import type { Id as PlayerId } from "../../Player.js"
+import type { Id as PlayerId, Info } from "../../Player.js"
+import type { Id as SeatId } from "../../Seat.js"
 import type { Recording } from "../../replay/recording.js"
 import type { Contract, View } from "../../replication/model.js"
 import { type Peer, receive } from "../../replication/peer.js"
@@ -36,6 +37,12 @@ export interface Following<out R = never> {
   readonly seats?: Effect.Effect<number, never, R>
   /** What `Input.map` makes of this machine's frames before the session is sent them. */
   readonly input?: Effect.Effect<Mapping, never, R>
+}
+
+/** A seat of this machine and the player it plays in a match. */
+export interface Playing {
+  readonly seat: SeatId
+  readonly player: Info
 }
 
 /** What a page knows of any session it holds. */
@@ -74,6 +81,8 @@ export interface Match<out S extends Shape = Shape> extends Holding {
   readonly players: Effect.Effect<readonly PlayerId[]>
   /** The confirmed tick as text, for `resume` of a later session. */
   readonly checkpoint: Effect.Effect<Option.Option<string>>
+  /** The seats of this machine that play, and whom. One that waits for its room is not in it. */
+  readonly mine: Effect.Effect<readonly Playing[]>
   /** Everything that happened so far, for a replay. Only a page that records has it. */
   readonly recording: Effect.Effect<Option.Option<Recording>>
 }
@@ -100,6 +109,8 @@ export interface Held<E = never, R = never> {
   readonly listens: ReadonlySet<string>
   /** What the frames of this machine were when they reached the session. */
   given: Readonly<Record<string, Frame>>
+  /** The seats that play here, and whom. It is the same list until that changes. */
+  readonly mine: readonly Playing[]
   readonly follow: () => void
   readonly steer: (frame: Frame, seat: number) => Frame
   /** One tick. It answers with what the page is to hear. */
@@ -286,6 +297,20 @@ export function held<E, R>(
     return facts
   })
 
+  let mine: readonly Playing[] = Object.freeze([])
+  /** A seat plays once its player is in the tick that is shown, because only that tick knows the slot. */
+  const playing = () => {
+    const there = running?.state.players ?? [], now = seatsNow().flatMap(({ seat, player }) => {
+      const found = there.find(({ id }) => id === player)
+      return found ? [{ seat, player: found }] : []
+    })
+    if (now.length !== mine.length || now.some(({ seat, player }, i) => seat !== mine[i]!.seat || player.id !== mine[i]!.player.id || player.slot !== mine[i]!.player.slot)) {
+      mine = Object.freeze(now.map(({ seat, player: { id, slot } }) =>
+        Object.freeze({ seat, player: Object.freeze({ id, slot }) }))) as readonly Playing[]
+    }
+    return mine
+  }
+
   const seatsNow = (): readonly Seat<PlayerId>[] => {
     if (plan.mode === "local") return stations
     const member = peer ? peer.player : client?.player
@@ -304,6 +329,7 @@ export function held<E, R>(
     given: {},
     get link() { return link },
     get running() { return running },
+    get mine() { return playing() },
     follow() {
       const ask = <A>(effect: Effect.Effect<A, never, any> | undefined) =>
         effect && node.tree.read(node.parent!, () => effect)
@@ -343,6 +369,7 @@ export function held<E, R>(
     },
     players: Effect.sync(() => (running?.confirmed.roster ?? []) as readonly PlayerId[]),
     seats: Effect.sync(seatsNow),
+    mine: Effect.sync(playing),
     tick: Effect.sync(() => latest?.confirmed.tick ?? 0),
     checkpoint: Effect.sync(() => Option.fromUndefinedOr(running?.checkpoint())),
     recording: Effect.sync(() => Option.fromUndefinedOr(running?.recording())),

@@ -387,6 +387,8 @@ export type Declared<Id extends string, C extends Control> = Action<Id, C> & (
 
 /** Actions declared together. `Sail.Steer` is an action, `Sail` is a group. */
 export type Group = Readonly<Record<string, Action>>
+/** The ids of the actions in a group. */
+export type IdsOf<G> = G extends unknown ? { readonly [K in keyof G]: G[K] extends Action<infer Id> ? Id : never }[keyof G] : never
 
 /**
  * Declare a feature's controls next to the feature. Each id is the group name, a dot and the control name, so

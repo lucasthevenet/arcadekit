@@ -1,8 +1,10 @@
 /** How the library reads what a player did. `Input` exports the declarations and leaves these out. */
 import type * as Schema from "effect/Schema"
-import type { Action, Button, Chosen, Group, Pressable } from "../input/actions.js"
+import type { Action, Button, Chosen, Group, IdsOf, Pressable } from "../input/actions.js"
 import type { Entry, Frame, Press } from "../input/frame.js"
+import type { Contract } from "../replication/model.js"
 import { freeze } from "./data.js"
+import { compiledOf, type Game } from "./kernel/game.js"
 
 export const isPress = (entry: Entry | undefined): entry is Press => typeof entry === "object" && "held" in entry
 export const isChosen = (entry: Entry | undefined): entry is readonly Schema.Json[] => Array.isArray(entry)
@@ -94,6 +96,22 @@ export function isWheel({ control }: Action): boolean {
 
 const isAction = (entry: Action | Group): entry is Action =>
   typeof (entry as Action).id === "string" && typeof (entry as Action).control === "object"
+
+/** What a page can be given as `input`: a group of actions, a game or the view of a match, which stand for all they listen to. */
+export type Sampled = Group | Pick<Game<any, any>, "~arcadekit/Game"> | Pick<Contract<any, any, any>, "shared" | "input">
+/** The ids of the actions that these stand for. */
+export type SampledIds<G extends readonly Sampled[]> = Ids<G[number]>
+type Ids<One> = One extends { readonly "~arcadekit/Game": { readonly shape?: infer S } }
+  ? S extends { readonly listens?: infer Id extends string } ? Id : never
+  : One extends Pick<Contract<any, any, any, infer Id>, "shared" | "input"> ? Id
+  : IdsOf<One>
+
+/** Every action of a page once, also when two of these list it. */
+export const inputOf = (
+  { actions = [], input = [] }: { readonly actions?: readonly (Action | Group)[] | undefined; readonly input?: readonly Sampled[] | undefined }
+): readonly Action[] => [...new Set(sampled([...input.flatMap((one): readonly Group[] =>
+  "~arcadekit/Game" in one ? compiledOf(one as Game).groups
+    : "shared" in one && !isAction(one.shared as Action) ? [(one as Contract<unknown>).input ?? {}] : [one as Group]), ...actions]))]
 
 /** The actions a host samples, flattened out of their groups, in declaration order. No device makes a choice. */
 export const sampled = (actions: readonly (Action | Group)[] = []): readonly Action[] =>

@@ -49,7 +49,7 @@ export const Me: Context.Service<Me, Info> = Owner as never
  * @category Players
  * @since 1.0.0-alpha.3
  */
-export const here: Effect.Effect<boolean, never, Current | Me | InTick> = Effect.flatMap(Current, node =>
+export const here: Effect.Effect<boolean, never, Current | Me | InMatch | InTick> = Effect.flatMap(Current, node =>
   Effect.map(Me, ({ id }) => rest(node).players.some(player => player.id === id && player.here)))
 
 /**

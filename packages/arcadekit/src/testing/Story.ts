@@ -9,7 +9,7 @@ import { type Frame, type Press, neutral, raise } from "../input/frame.js"
 import { above, BindingStore } from "../input/rebinding.js"
 import { freeze } from "../internal/data.js"
 import type { TickFailed } from "../internal/errors.js"
-import { isWheel, sampled } from "../internal/input.js"
+import { inputOf, isWheel } from "../internal/input.js"
 import { jsonOf } from "../internal/json.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
 import { type Args, type Closed, compiledOf, type Game, type InScope, type ServicesOf, type Shape } from "../internal/kernel/game.js"
@@ -284,7 +284,8 @@ const padState = (button: number): GamepadState => ({
   buttons: Array.from({ length: button + 1 }, (_, at) => ({ pressed: at === button, value: at === button ? 1 : 0 }))
 })
 
-type Running<V, E, PR> = StationOptions & Pick<PageOptions<E, PR>, "policies" | "record"> & Browser.PropsOf<V>
+type Running<V, E, PR, G extends readonly Browser.Sampled[] | undefined> = Omit<StationOptions, "input"> & Pick<Browser.Options<E, PR, G>, "input">
+  & Pick<PageOptions<E, PR>, "policies" | "record"> & Browser.PropsOf<V>
 
 /**
  * Run a whole page headless, with every session it holds. Its views are not drawn. `paint` draws one of them on request.
@@ -292,12 +293,14 @@ type Running<V, E, PR> = StationOptions & Pick<PageOptions<E, PR>, "policies" | 
  * @category Constructors
  * @since 1.0.0-alpha.3
  */
-export function run<const V extends Browser.Root<unknown>, E = never, PR = never>(
-  view: V, ...given: {} extends Browser.PropsOf<V> ? [options?: Running<V, E, PR>] : [options: Running<V, E, PR>]
-): Effect.Effect<Local<Browser.RootOf<V>, E, PR>, never, Exclude<Browser.Needs<V>, InScope<"Bindings"> | Painting | Scope.Scope> | Scope.Scope> {
+export function run<
+  const V extends Browser.Root<unknown>, E = never, PR = never, const G extends readonly Browser.Sampled[] | undefined = undefined
+>(
+  view: V, ...given: {} extends Browser.PropsOf<V> ? [options?: Running<V, E, PR, G>] : [options: Running<V, E, PR, G>]
+): Effect.Effect<Local<Browser.RootOf<V>, E, PR>, never, Exclude<Browser.Needs<V, Browser.Known<G>>, InScope<"Bindings"> | Painting | Scope.Scope> | Scope.Scope> {
   return Effect.gen(function*() {
     const options = (given[0] ?? {}) as StationOptions & PageOptions<E, PR> & { readonly props?: unknown }
-    const actions = sampled(options.actions), saved = yield* (yield* BindingStore).load
+    const actions = inputOf(options), saved = yield* (yield* BindingStore).load
     const page = open<E, PR>(above(view.kind as Kind, options.props ?? {}, actions, saved), {}, yield* Effect.context<never>(), {
       ...options, record: options.record ?? true,
       globals: new Set(actions.filter(({ control }) => control._tag === "Button" && control.global).map(({ id }) => id))

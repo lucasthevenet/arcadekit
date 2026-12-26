@@ -1,8 +1,11 @@
 import type * as Effect from "effect/Effect"
-import { captured, own, ownPress, valuesOf } from "../internal/node/controls.js"
+import { captured, own, ownPress, pressing, valuesOf } from "../internal/node/controls.js"
 import type { Heard } from "../internal/node/cell.js"
-import type { Current, InMatch, InTick, Later, Listens, Making, Owned } from "../Node.js"
-import type { Action, Axis, Button, Choice, DataOf, Group, Value, Values } from "./actions.js"
+import type { Current, InMatch, InTick, Later, Listens, Making, OnPage, Owned } from "../Node.js"
+import {
+  type Action, type Axis, type Button, type ButtonSource, type Choice, type DataOf, type Group, press as pressSource, type Pressable,
+  type Value, type Values
+} from "./actions.js"
 import { type Frame, pressed as pressedIn, read as readOf } from "./frame.js"
 
 /** Asks the game to list each action of a group in `input`. */
@@ -13,8 +16,8 @@ export type EachListens<Id extends string> = Id extends string ? Listens<Id> : n
 export type Pressed<Id extends string, C extends Button | Choice> = C extends Choice ? DataOf<Action<Id, C>> : void
 
 /**
- * What a node can ask of the controls of somebody. `Input` itself has them for the owner of the branch, `Player.of` for a
- * player that the node names, and `Player.anyone` for everybody.
+ * What a node can ask of the controls of somebody. `Input` itself has them for the owner of the branch, `Player.of` and
+ * `Seat.of` for one that the node names, and `Player.anyone` and `Seat.anyone` for everybody.
  */
 export interface Controls<Need, By> {
   /** What the axes and buttons of a group read on this tick. A choice is heard with `pressed`. */
@@ -34,8 +37,9 @@ export interface Controls<Need, By> {
 }
 
 /**
- * What the axes and buttons of a group read on this tick, for the player whose branch this node is in. Below `Player.each`
- * that is the player of the branch. In a game with `players: 1` it is the player, wherever the node is.
+ * What the axes and buttons of a group read on this tick, for whoever the branch of this node belongs to. Below
+ * `Player.each` that is a player, and on a page, below `Seat.each`, it is a seat. In a game with `players: 1` it is the
+ * player, wherever the node is.
  *
  * @example
  * ```ts
@@ -76,7 +80,7 @@ export function read(from: Group | Frame, action?: Action<string, Axis | Button>
 }
 
 /**
- * The player whose branch this node is in presses this button, or makes this choice. A choice brings its data.
+ * The player or the seat whose branch this node is in presses this button, or makes this choice. A choice brings its data.
  *
  * @example
  * ```ts
@@ -110,8 +114,8 @@ export function pressed(from: Action | Frame, action?: Action<string, Button>): 
 }
 
 /**
- * Hold input of the player whose branch this node is in back from every node that is neither this one nor below it, for as
- * long as this node lives. What others do goes on. `"all"` takes every action, and a list takes the ones in it.
+ * Hold input of the player or the seat whose branch this node is in back from every node that is neither this one nor below
+ * it, for as long as this node lives. What others do goes on. `"all"` takes every action, and a list takes the ones in it.
  *
  * It starts with the next tick. A button that was pressed under it stays with it until the button is let go.
  *
@@ -135,3 +139,44 @@ export function pressed(from: Action | Frame, action?: Action<string, Button>): 
  * @since 1.0.0-alpha.3
  */
 export const capture: Controls<Owned, void>["capture"] = what => captured(what, own) as never
+
+/**
+ * Press a button or make a choice for the seat whose branch this node is in, as its key does. A view gives it to `on`. The
+ * next tick hears it, unless a node holds it back. A game cannot do this.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Node, Seat } from "arcadekit"
+ * import { Browser } from "arcadekit/browser"
+ *
+ * const Pad = Input.actions("Pad", { Boost: Input.button([Input.key("Space")]) })
+ *
+ * class Hud extends Node.Service<Hud>()("Hud", { make: Effect.succeed({ boost: Input.press(Pad.Boost) }) }) {}
+ * export const HudView = Browser.node(Hud, (h, { boost }) => h.button.on("click", boost).children("Boost"))
+ *
+ * export class Page extends Node.Service<Page>()("Page", { make: Seat.each("Huds", Hud) }) {}
+ * ```
+ *
+ * @category Seats
+ * @since 1.0.0-alpha.3
+ */
+export function press(input: Pressable): Effect.Effect<void, never, Current | Owned | OnPage>
+/**
+ * A press of a pointing device over the surface: a click, a pen tap or a finger. Read `pointer("x")` and
+ * `pointer("y")` in the handler to learn where it landed.
+ *
+ * @example
+ * ```ts
+ * import { Input } from "arcadekit"
+ *
+ * const Court = Input.actions("Court", { Turn: Input.button([Input.key("Space"), Input.press()]) })
+ * ```
+ *
+ * @category Sources
+ * @since 1.0.0-alpha.3
+ */
+export function press(options?: Parameters<typeof pressSource>[0]): ButtonSource
+export function press(from: Pressable | Parameters<typeof pressSource>[0]): unknown {
+  return typeof from === "function" || from && "id" in from ? pressing(from as Pressable, own) : pressSource(from)
+}

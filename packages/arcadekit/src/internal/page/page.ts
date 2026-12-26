@@ -20,12 +20,14 @@ import { TickFailed } from "../errors.js"
 import { isChosen, isPress, level } from "../input.js"
 import type { Placed } from "../kernel/players.js"
 import type { Seat, SystemClock } from "../kernel/records.js"
+import { placeOf } from "../node/look.js"
 import { inside, route } from "../node/routing.js"
 import { contextOf, type Kind, type Live, pathOf, type Page as Host, type Start, Tree, View, within } from "../node/tree.js"
 import { Followers } from "./follow.js"
 import { Hands } from "./hands.js"
 import { type Held, held, Matches, type MatchHost, type Opened, type Shown } from "./match.js"
 import type { Raised } from "./screen.js"
+import { seatOf } from "./seats.js"
 import type { Commits, Frame as Drawn } from "./views.js"
 
 export interface Options<E = never, R = never> {
@@ -41,6 +43,10 @@ export interface Options<E = never, R = never> {
    */
   readonly policies?: readonly Policy.Authority<E, R>[]
 }
+
+const nobody: readonly never[] = Object.freeze([])
+/** The player that a click on a node of the page is of: the seat whose branch it is in, or else the first one. */
+const whose = (node: Live) => seatOf(node)?.toString()
 
 interface Given<E, R> extends Options<E, R> {
   readonly globals: ReadonlySet<string>
@@ -141,7 +147,11 @@ export function page<E = never, R = never>(
   }
   const followers = new Followers(matches, fork)
   const hands = new Hands(() => tree, players[0]!)
-  const open: Host = { fork, press, hands, settled, follow: followers.add, hold: (node, session, live) => held(host, node, session as Opened, live as never) }
+  const open: Host = {
+    seats: stations.map(({ seat }) => seat), playing: node => matches.byPath.get(placeOf(node))?.mine ?? nobody,
+    fork, press, hands, settled, follow: followers.add,
+    hold: (node, session, live) => held(host, node, session as Opened, live as never)
+  }
   const start: Start = { dt, globals, page: open, tick: 0, random: 0 }
   const tree = new Tree(services, start)
   tree.root = tree.now(tree.mount(kind, "Page", props, undefined))
@@ -212,7 +222,7 @@ export function page<E = never, R = never>(
       if (!node || node.freed) return
       const { modal } = route(tree, last, tree.spent, globals)
       if (modal && !inside(node, modal)) return
-      if (!Effect.isEffect(doing)) return press(doing as Pressable, match?.speaker())
+      if (!Effect.isEffect(doing)) return press(doing as Pressable, match ? match.speaker() : whose(node))
       if (source !== "") throw new TypeError("A view inside a session can press a button or make a choice, and nothing else")
       try {
         tree.now(within(node, () => doing as Effect.Effect<void>))

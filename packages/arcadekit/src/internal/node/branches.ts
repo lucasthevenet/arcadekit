@@ -21,7 +21,7 @@ export const gather = <A>(
 ): Run<A> => Effect.flatMap(Making, parent => {
   const make = Effect.map(Making, holder => {
     const { tree } = holder
-    holder.join = (props, owner) => Effect.tap(tree.mount(kind, "#", props, holder, owner), member => {
+    holder.join = (props, whose) => Effect.tap(tree.mount(kind, "#", props, holder, whose), member => {
       const wired = wire?.(member)
       return wired === undefined ? Effect.void : tree.connecting(member, Effect.provideContext(wired, Context.mergeAll(
         givenTo(holder), Context.make(Current, parent), Context.make(Wiring, { owner: member })

@@ -46,6 +46,22 @@ export interface Owner {
 /** The owner of the branch a node is in. A branch in a branch has its own. */
 export class Me extends Context.Service<Me, Owner>()("arcadekit/Player/Me") {}
 
+/** Whose a branch of a page is: a seat of this machine, and the player it plays when the branch is about a match. */
+export interface Sitter {
+  readonly seat: number
+  readonly player: Owner | undefined
+}
+
+/** The seat that the branch of a page belongs to. */
+export class Here extends Context.Service<Here, { readonly id: number }>()("arcadekit/Seat/Me") {}
+
+/** What a branch knows of whose it is. */
+const about = (whose: Owner | Sitter): Context.Context<never> => {
+  if (!("seat" in whose)) return Context.make(Me, whose) as Context.Context<any>
+  const here = Context.make(Here, Object.freeze({ id: whose.seat }))
+  return (whose.player ? Context.add(here, Me, whose.player) : here) as Context.Context<any>
+}
+
 /** One node of a commit. Nodes that did not change are the same object in the next one. */
 export interface Saved {
   readonly id: number
@@ -219,8 +235,8 @@ export class Live {
   readonly parts = new Map<string, unknown>()
   /** Undone when the node ends. */
   readonly undo: (() => void)[] = []
-  /** Set on a group: makes one member, which belongs to `owner` if there is one. */
-  join: ((props: unknown, owner?: Owner) => Run<Live>) | undefined
+  /** Set on a group: makes one member, which belongs to somebody if it is a branch. */
+  join: ((props: unknown, whose?: Owner | Sitter) => Run<Live>) | undefined
   /** Set on a group of branches: ends those of who has left, and makes the ones that are missing. */
   tend: ((players: readonly Placed[]) => Run) | undefined
   context: Context.Context<never> | undefined
@@ -228,7 +244,7 @@ export class Live {
     readonly tree: Tree, readonly kind: Kind, readonly name: string, readonly props: unknown,
     readonly parent: Live | undefined, readonly id: number, readonly born: Born | undefined,
     /** What was around it when it was added: the services of the program, and what a node above provides. */
-    readonly services: Context.Context<never>, readonly owner?: Owner
+    readonly services: Context.Context<never>, readonly owner?: Owner | undefined
   ) {}
 }
 
@@ -432,6 +448,8 @@ export interface Follow {
   readonly type: string
   /** The node that holds the session. Without one it is the game node that the nearest node above follows. */
   readonly from: Live | undefined
+  /** Only the nodes in the branch of a player who sits at this machine. */
+  readonly mine: boolean
 }
 
 /** What a page can do and a game cannot, because a game has to run the same way everywhere. */
@@ -441,6 +459,10 @@ export interface Page {
   /** Keep the members of a group those nodes of a game that are of one class. */
   readonly follow: (follow: Follow) => Run
   readonly press: (input: Pressable, player: string | undefined) => void
+  /** The seats of this machine, which never change. */
+  readonly seats: readonly number[]
+  /** The seats that play in the match a node holds, and whom. It is the same list until that changes. */
+  readonly playing: (match: Live) => readonly { readonly seat: number; readonly player: Owner }[]
   /** What the players do with the controls. */
   readonly hands: Hands
   /** Open a session that lives as long as the node. */
@@ -581,19 +603,21 @@ export class Tree {
   // Making and ending nodes
   // -------------------------------------------------------------------------------------------------------------------
 
-  mount(kind: Kind, name: string, props: unknown, parent: Live | undefined, owner?: Owner): Run<Live> {
+  mount(kind: Kind, name: string, props: unknown, parent: Live | undefined, whose?: Owner | Sitter): Run<Live> {
     // A member joins from a handler, or once more after a rollback. What it is given is what its group was.
     const given = !parent ? Effect.succeed(this.services) : parent.join ? Effect.succeed(parent.services) : Effect.context<never>()
     return Effect.flatMap(given, around => {
-      const services = owner ? Context.add(around as Context.Context<any>, Me, owner) as Context.Context<never> : around
+      const services = whose ? Context.merge(around, about(whose)) : around
       if (this.reading) throw new TypeError("A view cannot add nodes")
-      if (!this.busy) return Effect.sync(() => this.now(this.mount(kind, name, props, parent, owner)))
+      if (!this.busy) return Effect.sync(() => this.now(this.mount(kind, name, props, parent, whose)))
       // Only a node that is saved with its props needs them to be data. A `make` may hand one child another one.
       const saved = !parent || parent.join !== undefined
       if (saved && !this.page && !kind.props) onlyData(kind, props)
       const node = new Live(
         this, kind, name, this.page || !saved ? props : freeze(props), parent, this.next++,
-        saved ? Object.freeze({ tick: this.tick, random: this.random }) : undefined, services, owner
+        saved ? Object.freeze({ tick: this.tick, random: this.random }) : undefined, services,
+        // Only a game is saved, so only there has the commit to say whose it is.
+        whose && !("seat" in whose) ? whose : undefined
       )
       if (parent) {
         parent.children.push(node)

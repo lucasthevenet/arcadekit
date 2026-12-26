@@ -33,7 +33,9 @@ export { type Projector, type SessionProjection } from "./session.js"
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export function define<S, V = never, O = never>(contract: Contract<S, V, O>): Definition<S, V, O> {
+export function define<S, V = never, O = never, const Id extends string = never>(
+  contract: Contract<S, V, O, Id>
+): Definition<S, V, O, Id> {
   if (!contract.name.trim() || contract.name.length > 256) throw new TypeError("Invalid replication name")
   capacity(contract.version)
   const view = Object.freeze({ ...contract })

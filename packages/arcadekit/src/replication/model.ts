@@ -1,7 +1,7 @@
 import * as Data from "effect/Data"
 import type * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
-import type { Group } from "../input/actions.js"
+import type { Action } from "../input/actions.js"
 import type * as Player from "../Player.js"
 import type { Game, Shape } from "../internal/kernel/game.js"
 import type { Projector, SessionProjection } from "./session.js"
@@ -11,7 +11,7 @@ export class Failure extends Data.TaggedError("ReplicationFailure")<{
   readonly cause?: unknown
 }> {}
 
-export interface Contract<S, V = never, O = never> {
+export interface Contract<S, V = never, O = never, Id extends string = string> {
   /** Stable application protocol name. Bump version whenever the wire format changes. */
   readonly name: string
   readonly version: number
@@ -20,7 +20,7 @@ export interface Contract<S, V = never, O = never> {
    * What a member may do in the match. A peer does not have the game, so it sends the authority only the
    * choices listed here. Buttons and axes need no entry.
    */
-  readonly input?: Group
+  readonly input?: Readonly<Record<string, Action<Id>>>
   readonly entity?: Schema.ConstraintCodec<V, unknown>
   readonly owner?: Schema.ConstraintCodec<O, unknown>
 }
@@ -72,7 +72,7 @@ export interface EntityProjection<T, P extends string, X, V> {
 }
 
 /** Public view definition. Only server code needs to supply the projection. */
-export interface Definition<S, V, O> extends Contract<S, V, O> {
+export interface Definition<S, V, O, Id extends string = string> extends Contract<S, V, O, Id> {
   /**
    * Project the commits of a session. `SessionHost.host(..., { replication })` installs the result, and from
    * then on each peer of that host receives this view of its own member instead of the game.

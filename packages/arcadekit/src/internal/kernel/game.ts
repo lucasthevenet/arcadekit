@@ -18,6 +18,8 @@ export interface Shape {
   readonly sent: { readonly _tag: string }
   /** What the authority of a session may tell it. */
   readonly heard: { readonly _tag: string }
+  /** The ids of the actions it lists. */
+  readonly listens?: string
 }
 
 /** Something has to exist above, by the name of its class. A program that leaves one of these open does not compile. */

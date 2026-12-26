@@ -7,7 +7,7 @@ import type { Args, Closed, Game, Placement, ServicesOf, Shape, ShapeOf } from "
 import * as Kernel from "./internal/kernel/session.js"
 import { adopt, type Current, type Kind, Making, pageOf } from "./internal/node/tree.js"
 import type { Following, Match, Watched } from "./internal/page/match.js"
-import type { Deferred, OnPage } from "./Node.js"
+import type { Deferred, Listens, OnPage } from "./Node.js"
 import type { Contract } from "./replication/model.js"
 import type { Connection, Failure } from "./transport/connection.js"
 
@@ -163,9 +163,12 @@ export function online<S extends Shape, R>(
   return Kernel.declare(game as Game<S, R>, "online", options)
 }
 
+/** Asks the page to have the actions of a match, because a match hears nothing that its page does not sample. */
+export type Samples<Ids extends string | undefined> = string extends Ids ? never : Ids extends string ? Listens<Ids> : never
+
 /** A match that another machine runs, as this one is shown it. */
-export interface Replica<S, V, O> {
-  readonly view: Contract<S, V, O>
+export interface Replica<S, V, O, Id extends string = string> {
+  readonly view: Contract<S, V, O, Id>
   readonly session: Kernel.Plan
 }
 
@@ -190,7 +193,9 @@ export interface Replica<S, V, O> {
  * @category Sessions
  * @since 1.0.0-alpha.3
  */
-export function replica<S, V, O>(view: Contract<S, V, O>, options: ReplicaOptions): Replica<S, V, O> {
+export function replica<S, V, O, Id extends string = string>(
+  view: Contract<S, V, O, Id>, options: ReplicaOptions
+): Replica<S, V, O, Id> {
   return { view, session: Kernel.declare(undefined as never, "replica", options).session }
 }
 
@@ -230,10 +235,10 @@ export function replica<S, V, O>(view: Contract<S, V, O>, options: ReplicaOption
 export const add: {
   <S extends Shape, R, R2 = never>(
     name: string, session: Kernel.Child<S, R>, following?: Following<R2>
-  ): Effect.Effect<Match<S>, never, Making | Current | OnPage | ServicesOf<Game<S, R>> | Deferred<R2>>
-  <S, V, O, R2 = never>(
-    name: string, session: Replica<S, V, O>, following?: Omit<Following<R2>, "seats">
-  ): Effect.Effect<Watched<S, V, O>, never, Making | Current | OnPage | Transport | Deferred<R2>>
+  ): Effect.Effect<Match<S>, never, Making | Current | OnPage | Samples<S["listens"]> | ServicesOf<Game<S, R>> | Deferred<R2>>
+  <S, V, O, Id extends string = string, R2 = never>(
+    name: string, session: Replica<S, V, O, Id>, following?: Omit<Following<R2>, "seats">
+  ): Effect.Effect<Watched<S, V, O>, never, Making | Current | OnPage | Samples<Id> | Transport | Deferred<R2>>
 } = ((name: string, session: unknown, following: unknown = {}) => {
   const make = () => Effect.map(Making, node => pageOf(node).hold(node, session, following))
   const kind: Kind = { key: "Session", make }

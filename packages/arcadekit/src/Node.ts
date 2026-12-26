@@ -56,7 +56,7 @@ import * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
 import type * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
-import type { Action, Button, Choice, Group as Actions, Pressable, Values } from "./input/actions.js"
+import type { Action, Button, Choice, Group as Actions, IdsOf, Pressable, Values } from "./input/actions.js"
 import type { EachListens, ListensTo, Pressed } from "./input/controls.js"
 import { jsonOf } from "./internal/json.js"
 import { type Game, gameOf, type InScope } from "./internal/kernel/game.js"
@@ -71,6 +71,7 @@ import { acquire, type Store } from "./assets/Asset.js"
 import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
 import { followedBy, isAbsent, type Shown } from "./internal/page/follow.js"
 import type { Match } from "./internal/page/match.js"
+import { following } from "./internal/page/seats.js"
 import type * as Message from "./Message.js"
 import type { Id as PlayerId, Info } from "./Player.js"
 
@@ -104,9 +105,16 @@ type Inside = Current | Making | Wiring
 export type Open<Self, R> = Exclude<R, Inside | Later<Self>>
 /** What is left at the root. A service is what the program has to provide, and anything else is a mistake by name. */
 export type Settled<R> = R extends Later<infer A> ? Named<A> : Named<R>
-/** What the root of a page still asks for. The page listens to every action, and holds the bindings of its seats. */
-export type Paged<T> = T extends Class<infer Self, any, any, infer R, any, any>
-  ? Settled<Exclude<Open<Self, R>, OnPage | Later<OnPage> | Listens<any> | Later<Listens<any>>>> : never
+/** Listening to one of these, wherever a node does it. */
+export type Hears<Ids extends string> = Ids extends string ? Listens<Ids> | Later<Listens<Ids>> : never
+/**
+ * What the root of a page still asks for, when the page has the actions with these ids. A page holds the bindings of its
+ * seats itself. Without ids it may listen to any action.
+ */
+export type Paged<T, Ids extends string = any> = T extends Class<infer Self, any, any, infer R, any, any>
+  ? Settled<Exclude<Open<Self, R>, OnPage | Later<OnPage> | Later<InTick> | Hears<Ids>>> : never
+/** The actions a page listens to, still to be found in its `input`. */
+export type Unsampled<T> = T extends Class<any, any, any, infer R, any, any> ? Extract<R, Listens<any> | Later<Listens<any>>> : never
 type Named<R> =
   R extends OnPage ? InScope<"Browser.run">
   : R extends { readonly "~arcadekit/Node": infer Id extends string } ? InScope<Id>
@@ -125,11 +133,11 @@ export interface OnPage {
   readonly "~arcadekit/Node/OnPage": "Only a page can do this"
 }
 /**
- * Asks for a branch that belongs to a player. `Player.each` and `Player.group` make those, and all of a game with
- * `players: 1` is one.
+ * Asks for a branch that belongs to somebody. `Player.each` and `Player.group` make those of a game, and all of a game
+ * with `players: 1` is one. `Seat.each`, `Seat.follow` and `Seat.group` make those of a page.
  */
 export interface Owned {
-  readonly "~arcadekit/Node": "Player.each or players: 1"
+  readonly "~arcadekit/Node": "Player.each, Seat.each or players: 1"
 }
 /** Asks for a match around the node. Every game has one, and a page has none. */
 export interface InMatch {
@@ -764,15 +772,8 @@ export type Observed<T> = T extends Class<any, any, any, any, any, infer Made> ?
  */
 export const follow = <T extends Context.Service<any, any>, Self, Offered, Shape extends Offered, R>(
   type: T, view: Class<Self, Offered, Observed<T>, R, string, Shape>, options: { readonly in?: Pick<Match<any>, "~arcadekit/Match"> } = {}
-): Effect.Effect<void, never, Making | OnPage | Exclude<Open<Self, R>, OnPage>> => Effect.flatMap(Making, parent => {
-  const page = pageOf(parent), kind = kindOf(view)
-  const make = () => Effect.flatMap(Making, holder => {
-    holder.join = props => holder.tree.mount(kind, "#", props, holder)
-    return page.follow({ holder, type: type.key, from: options.in?.["~arcadekit/Match"] })
-  })
-  const name = `${type.key}/${view.key}`.replaceAll("/", ".")
-  return adopt<void>({ key: `Follow/${view.key}`, make, of: kind }, name, {})
-}) as never
+): Effect.Effect<void, never, Making | OnPage | Exclude<Open<Self, R>, OnPage>> =>
+  following(type.key, kindOf(view), options.in?.["~arcadekit/Match"], false) as never
 
 /**
  * Keep one child of this node for each item of a list, such as the rows of a table or the rooms of a lobby. A child stays
@@ -1055,12 +1056,13 @@ export interface SimulationOptions<
 }
 
 /** The types of the game a class of nodes makes. */
-export interface Simulated<Shape, Props, Model, Sent, Heard> {
+export interface Simulated<Shape, Props, Model, Sent, Heard, Listens extends string = string> {
   readonly root: Shape
   readonly props: Props
   readonly model: Model
   readonly sent: Sent & { readonly _tag: string }
   readonly heard: Heard & { readonly _tag: string }
+  readonly listens: Listens
 }
 
 /**
@@ -1077,7 +1079,7 @@ export function simulation<
 >(
   type: Class<Self, Offered, Props, R, Id, Shape>, options: SimulationOptions<Shape, Model, G, E, A, N> = {}
 ): Game<
-  Simulated<Shape, Props, Model, TypeOf<E>, TypeOf<A>>,
+  Simulated<Shape, Props, Model, TypeOf<E>, TypeOf<A>, IdsOf<G[number]>>,
   Settled<Exclude<Open<Self, R>, Asks<G> | Provided<TypeOf<E>, TypeOf<A>> | Later<InMatch> | Later<InTick>
     | ([N] extends [1] ? Either<Owned> : never)>>
 > {

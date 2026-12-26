@@ -1,7 +1,7 @@
 /** What a development tool sees of a tree. */
 import * as Context from "effect/Context"
 import type { Geometry, Plan } from "../world.js"
-import { type Live, Me, type Owner, type Tree } from "./tree.js"
+import { Here, type Live, Me, type Owner, type Tree } from "./tree.js"
 
 export interface Metrics {
   readonly nodes: number
@@ -43,6 +43,8 @@ export interface Inspected {
   readonly props: unknown
   /** The player whose branch it is in, if it is in one. */
   readonly owner: Owner | undefined
+  /** The seat whose branch it is in, on a page. */
+  readonly seat: { readonly id: number } | undefined
   /** What its `Node.state` cells and its timers hold, in the order they were declared. */
   readonly state: readonly Cell[]
   /** Where it is, for a node of `Node2D` or `Node3D`. */
@@ -90,6 +92,7 @@ function cellsOf(node: Live): readonly Cell[] {
 export const inspected = (tree: Tree): readonly Inspected[] => tree.nodes().map(node => ({
   id: node.id, path: placeOf(node), type: node.kind.key, props: node.props,
   owner: Context.getOrUndefined(node.services as Context.Context<Me>, Me),
+  seat: Context.getOrUndefined(node.services as Context.Context<Here>, Here),
   state: worldOf(node) ? [] : cellsOf(node),
   pose: node.place?.own(), world: worldOf(node)
 }))

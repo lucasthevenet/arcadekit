@@ -9,6 +9,7 @@ import type { Pointer } from "../../input/Devices.js"
 import { holderOf, inside, modalOf } from "../node/routing.js"
 import { type Live, type Run, type Tree, within } from "../node/tree.js"
 import { meet, type Rect, type Settled } from "./layout.js"
+import { seatOf } from "./seats.js"
 
 /**
  * What moves the focus between controls and uses the one that has it. List it in the `actions` of the page, so that a
@@ -296,7 +297,7 @@ export class Hands {
     else this.press(node)
   }
   /** The same for a field, where it is done with Enter. */
-  press(node: Live, player = this.player) {
+  press(node: Live, player = seatOf(node)?.toString() ?? this.player) {
     const acts = this.record(node)?.acts
     if (acts) this.later(node, () => acts.press(player))
   }

@@ -1,15 +1,22 @@
 /** What players do, as a node asks for it: for one that it names, for the owner of its branch, or for everybody. */
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
-import type { Action, Group } from "../../input/actions.js"
+import type { Action, Group, Pressable } from "../../input/actions.js"
 import { type Heard, heardAs, signalOf } from "./cell.js"
-import { Current, type Live, Making, Me, pathOf, rest } from "./tree.js"
+import { Current, Here, type Live, Making, Me, pageOf, pathOf, rest } from "./tree.js"
 
 /** Whose controls a node asks for, as the player's id. Nothing stands for everybody. */
 export type Whose = (node: Live, context: Context.Context<never>) => string | undefined
 
-/** The owner of the branch. All of a game for one player is theirs, and then everybody is one. */
+/** The owner of the branch. All of a game for one player is theirs, as is a page with one seat, and then everybody is one. */
 export const own: Whose = (node, context) => {
+  const { page } = node.tree
+  if (page) {
+    if (page.seats.length === 1) return undefined
+    const here = Context.getOrUndefined(context as Context.Context<Here>, Here)
+    if (!here) throw new TypeError(`${pathOf(node)} is in the branch of no seat. Add it below Seat.each, or name a seat with Seat.of`)
+    return String(here.id)
+  }
   const me = Context.getOrUndefined(context as Context.Context<Me>, Me)
   if (me === undefined && !node.tree.solo) {
     throw new TypeError(`${pathOf(node)} is in the branch of no player. Add it below Player.each, or name a player with Player.of`)
@@ -47,6 +54,10 @@ export const ownPress = (action: Action): Effect.Effect<Heard<unknown>> => askin
   return player === undefined ? heardAs(signalOf<Press>(node.tree.channel(`${action.id}/`)), ({ data }) => data)
     : signalOf(node.tree.channel(`${action.id}/${player}`))
 })
+
+/** Press a button for a seat, as its key does. */
+export const pressing = (input: Pressable, whose: Whose): Effect.Effect<void> =>
+  asking((node, context) => pageOf(node).press(input, whose(node, context)))
 
 /** Hold actions back from every node that is neither the one that is made nor below it. */
 export const captured = (what: "all" | readonly (Action | Group)[], whose: Whose): Effect.Effect<void, never, Making> =>
