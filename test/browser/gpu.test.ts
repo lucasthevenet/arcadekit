@@ -3,13 +3,13 @@ import { expect, it, vi } from "@effect/vitest"
 import { Cause, Effect, Exit } from "effect"
 import { Node, Node3D } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { Browser, type Renderer } from "arcadekit/browser"
+import { Browser } from "arcadekit/browser"
 import { Camera3D, Viewport } from "arcadekit/camera"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Gpu } from "@arcadekit/gpu"
 import { present, presentUntil, services, stage } from "../surfaces.ts"
 import {
-  above, apart, below, bitmap, blue, bound, census, devices, facing, fault, green, hex, painted, play, red, refused, room, screen, Shot, shown,
+  above, apart, below, bitmap, blue, census, devices, facing, fault, green, hex, painted, play, red, refused, room, screen, Shot, shown,
   usage, white
 } from "./gpu-pictures.ts"
 import { guard } from "./guard.ts"

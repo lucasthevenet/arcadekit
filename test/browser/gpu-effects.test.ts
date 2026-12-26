@@ -1,10 +1,12 @@
 /** Depth, motion, memory and rows from shaders of `@arcadekit/gpu`, read back as numbers and pixels from a real WebGPU device. */
 import { expect, it, vi } from "@effect/vitest"
 import { Effect } from "effect"
+import { Node, Node3D } from "arcadekit"
+import { Browser } from "arcadekit/browser"
 import { Gpu } from "@arcadekit/gpu"
-import { services } from "../surfaces.ts"
+import { present, presentUntil, services, stage } from "../surfaces.ts"
 import { type data, fountain, picture } from "../gpu-effects.contract.ts"
-import { apart, below, bitmap, census, devices, facing, fault, play, refused, screen, type Shot, white } from "./gpu-pictures.ts"
+import { apart, below, bitmap, census, devices, facing, fault, painted, play, refused, room, screen, Shot, white } from "./gpu-pictures.ts"
 import { guard } from "./guard.ts"
 
 guard()
@@ -18,10 +20,10 @@ const byte = Gpu.wgsl`fn byte(n: u32) -> f32 {
   let c = f32(n) / 255.;
   return select(pow((c + .055) / 1.055, 2.4), c / 12.92, c <= .04045);
 }`
-/** The panel for `told`: four pictures of `screen` beside each other. */
+/** The size of the canvas for `told`: four pictures of `screen` beside each other. */
 const four = [wide * 4, high] as const
 /**
- * Shows four numbers for each pixel of `screen`, one in each quarter of the panel. A pixel has 24 bits for a number between
+ * Shows four numbers for each pixel of `screen`, one in each quarter of the canvas. A pixel has 24 bits for a number between
  * `-most` and `most`. `value` is a function of `uv` that returns a `vec4f`. The first pixel says how far `camera` has shifted.
  */
 const told = (value: Gpu.Hole, most: number, camera?: Gpu.Eye) => Gpu.paint({ name: "told", color: ({ pixel }) => Gpu.wgsl`
@@ -250,6 +252,48 @@ it.live.each(["smooth", "hard", "shifting"] as const)("Gpu knows how far each th
   expect([...game.errors, ...bright.errors]).toEqual([])
 }).pipe(Effect.scoped, Effect.provide(services)))
 
+it.live("Gpu knows how far the row of a node has moved with it", () => Effect.gen(function*() {
+  const yard = Gpu.given({ camera: Gpu.eye({ edges: "hard", size: screen }), boxes: Gpu.list({ at: "vec3f" }) })
+  const box = Gpu.thing({ each: yard.boxes, shape: Gpu.box(), color: () => Gpu.wgsl`vec3f(1.)` })
+  const loaded = yield* Gpu.load(Gpu.picture({ given: yard, sees: { camera: [box] }, show: told(drift(yard.camera), 64) }))
+  const element = yield* stage, at = { cart: [-3, 0, 0], tree: [3, 0, 0] } as Record<"cart" | "tree", Three>
+  let gone = false
+  class Stands extends Node.Service<Stands>()("Stands", { make: Effect.fnUntraced(function*({ name }: { readonly name: "cart" | "tree" }) {
+    const place = yield* Node3D.place({ x: at[name][0], y: at[name][1], z: at[name][2] })
+    yield* Node.process(Effect.suspend(() => place.update(pose => ({ ...pose, x: at[name][0], y: at[name][1], z: at[name][2] }))))
+    yield* Gpu.row(yard.boxes, {})
+  }) }) {}
+  const handle = yield* Browser.attach(Gpu.surface(room(Effect.gen(function*() {
+    const carts = yield* Node.group("Carts", Stands)
+    yield* carts.spawn({ name: "cart" })
+    yield* Stands.add("Tree", { name: "tree" })
+    yield* Node.process(Effect.suspend(() => gone ? carts.free() : Effect.void))
+    yield* Gpu.show(loaded, { camera: plain(), boxes: Gpu.fromNodes })
+  })), { size: four }), element)
+  const canvas = () => element.querySelector("canvas")
+  yield* presentUntil(handle, () => painted(canvas()) > 0)
+  let time = 1000
+  const show = Effect.gen(function*() {
+    yield* handle.tick
+    present(handle, time += 1000)
+    const says = tells(Shot.of(canvas()!), 64)
+    return (x: number, y: number) => says(0.5 + x / 12, 0.5 - y / 8)
+  })
+  yield* show
+  at.cart = [-2.75, 0.5, 0]
+  let says = yield* show
+  near(says(-2.75, 0.5), [2, -4, 1, 1], 5e-3)
+  near(says(3, 0), [0, 0, 1, 1], 1e-4)
+  // The tree takes the place of the cart in the list, and has not moved.
+  gone = true
+  says = yield* show
+  near(says(-2.75, 0.5), [0, 0, 0, 0], 1e-4)
+  near(says(3, 0), [0, 0, 1, 1], 1e-4)
+  gone = false
+  at.tree = [3, 0.25, 0]
+  near((yield* show)(3, 0), [0, -2, 1, 1], 5e-3)
+}).pipe(Effect.provide(Gpu.layer), Effect.scoped, Effect.provide(services)))
+
 it.live("Gpu does not ask what a row that is new was before", () => Effect.gen(function*() {
   const room = Gpu.given({
     camera: Gpu.eye({ edges: "hard", size: screen }), time: "f32", bones: Gpu.table({ off: "vec3f" }),
@@ -388,7 +432,7 @@ it.live("Gpu remembers what a paint was before, until its size changes", () => E
     near([n, sum, eased], [++count, count, light], 2e-2)
   }
   near(tells(yield* game.ready({ light: 0 }), 1024)(0.5, 0.5).slice(0, 3), [1, 1, 0], 1e-3)
-  // A panel that fills its element paints again by itself when that has another size, so more pictures may come in between.
+  // A canvas that fills its element paints again by itself when that has another size, so more pictures may come in between.
   const sized = (width: number) => Effect.promise(() => vi.waitFor(() => {
     const [n, sum, , size] = look(0)
     near([size, sum], [width, n], 2e-3)
