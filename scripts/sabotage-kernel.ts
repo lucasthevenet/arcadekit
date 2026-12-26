@@ -25,6 +25,7 @@ const choices = "brings every choice of a tick, by slot and then in the order ma
 const joins = "gives a player who joins a boat, takes it away with all it has"
 const reborn = "makes a member again when another history made it at another tick"
 const turn = "processes from the next tick on, whoever adds it"
+const filled = "belongs to the node that fills it, with its state, its handlers and its end"
 const shared = "are one press for a panel that waits for it, and stay with the panel until the button is let go"
 
 const rules: readonly Sabotage[] = [
@@ -339,14 +340,22 @@ const rules: readonly Sabotage[] = [
   { rule: "a handler finds what the program provides instead", breaks: provided, file: tree,
     edits: [["    givenTo(node),\n", "    node.tree.services as Context.Context<any>,\n"]] },
   { rule: "what a group does for a member finds what the program provides instead", breaks: provided, file: "Node.ts",
-    edits: [["givenTo(holder)", "givenTo(tree.root)"]] }
+    edits: [["givenTo(holder)", "givenTo(tree.root)"]] },
+  // Boxes
+  { rule: "what is declared in a box is of the box", breaks: filled, file: tree,
+    edits: [["Effect.provideService(inside, Into, box))",
+      "Effect.provideContext(inside, Context.make(Into, box).pipe(Context.add(Making, box), Context.add(Current, box)) as Context.Context<any>))"]] },
+  { rule: "what a box should hold goes to the node", breaks: "moves and hides what is in it, and nothing else", file: tree,
+    edits: [["Effect.provideService(inside, Into, box))", "Effect.provideService(inside, Into, box.parent!))"]] },
+  { rule: "what is in a box is no part of the node", breaks: filled, file: "Node.ts",
+    edits: [["it.kind.box ? partsOf(it) : [it]", "[it]"]] }
 ]
 
 sabotage({
   name: "kernel",
   rules,
   suites: [
-    "test/node-kernel.test.ts", "test/node-rollback.test.ts", "test/nodes.test.ts", "test/node-shows.test.ts", "test/world-node.test.ts",
+    "test/node-kernel.test.ts", "test/node-box.test.ts", "test/node-rollback.test.ts", "test/nodes.test.ts", "test/node-shows.test.ts", "test/world-node.test.ts",
     "test/session-checkpoint.test.ts", "test/actions.test.ts"
   ]
 })

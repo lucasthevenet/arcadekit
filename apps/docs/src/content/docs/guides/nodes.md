@@ -139,6 +139,28 @@ A game that lacks something does not compile. Put a `Turret` in a tree without a
 
 A node can also provide a service that is not a node. `Effect.provideService(Car.add("Car", props), Surface, ice)` gives it to that car and everything below it. Around `Node.group` it is there for every member, also for one that joins later.
 
+## Put a part of a node into a box
+
+Some of what a node adds belongs together, such as a turret that turns with its barrel and its glow. It needs no class of its own. `Node.box` takes what the box is, and then what goes into it.
+
+```ts
+import { Draw2D } from "arcadekit/browser"
+
+class TankView extends Node.Service<TankView>()("TankView", {
+  make: Effect.fnUntraced(function*() {
+    const heat = yield* Node.state(1)
+    yield* Draw2D.Rect.add("Hull", { x: -12, y: -8, width: 24, height: 16, fill: "olive" })
+    yield* Node.box("Turret", Node2D.place({ x: 4, y: 0, angle: 0.3 }), Effect.gen(function*() {
+      yield* Draw2D.Rect.add("Barrel", { x: 0, y: -2, width: 18, height: 4, fill: "gray" })
+      yield* Draw2D.Circle.add("Glow", { x: 18, y: 0, radius: 3, fill: "red", opacity: heat.get })
+      yield* Node.process(heat.update(value => value * 0.95))
+    }))
+  })
+}) {}
+```
+
+A box only holds. The `Node.process` above is one of `TankView`, and so is all else that is declared in there: state, handlers, timers, what is captured, and `Node.free`, which ends the whole tank. `Node.box` gives you what the second Effect returns.
+
 ## Add and remove nodes while the game runs
 
 `Node.group` is a child that holds nodes which come and go. `Node.joined` and `Node.left` say who plays, and everybody who is there at the start joins on the first tick.
@@ -164,7 +186,7 @@ The function you give to `Node.group` runs again when an online match goes back 
 | --- | --- |
 | A node you added | What `add` or `spawn` returned |
 | A node above | `yield* Match` in a handler |
-| What a body touched | `Node.part(other, Health)`, which is the `Health` of that node or of a child of it, as an `Option` |
+| What a body touched | `Node.part(other, Health)`, which is the `Health` of that node or of a child of it, also of one in a box, as an `Option` |
 | Every node of a class | `yield* Node.all(Car)`, in tree order |
 | A node you want to remember | Keep its `Node.self` in a state, and ask `Node.part` for it later. It gives `Option.none()` once the node is gone |
 

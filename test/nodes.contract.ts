@@ -4,7 +4,7 @@
  */
 import { Context, Effect, type Layer, Option, Schema, type Scope } from "effect"
 import { Input, Message, Node, Node2D, type Player, Policy, Session } from "arcadekit"
-import { Browser, Canvas } from "arcadekit/browser"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Quat } from "arcadekit/math"
 import { Body, Body2D, type Physics2D, Shape } from "arcadekit/physics/2d"
 import { Story } from "arcadekit/testing"
@@ -258,3 +258,24 @@ class Ruling extends Message.authority("Ruling") {}
 Node.simulation(Tally, { accepts: [Ruling] })
 // @ts-expect-error a node announces this one, so nobody sends it to the game
 Node.simulation(Tally, { accepts: [Whistle] })
+
+// A box asks for what is in it, and for what it is itself.
+class Crate extends Node.Service<Crate>()("Crate", {
+  make: Effect.fnUntraced(function*() {
+    const size: number = yield* Node.box("Whole", Node2D.place({ x: 0, y: 0 }), Effect.gen(function*() {
+      yield* Gun.add("Gun", { player: "0" as Player.Id })
+      return 3
+    }))
+    return { size }
+  })
+}) {}
+// @ts-expect-error the gun in the box reads actions that the game does not list, and asks for an arena
+Session.local(Node.simulation(Crate))
+class Drawn extends Node.Service<Drawn>()("Drawn", { make: () => Node.box("Layer", Draw2D.layer, Effect.void) }) {}
+// @ts-expect-error a box that is a layer is only there on a page
+Session.local(Node.simulation(Drawn))
+class Late extends Node.Service<Late>()("Late", {
+  make: () => Node.after("1 second", Node.box("Box", Effect.void, Effect.void))
+}) {}
+// @ts-expect-error a box is made with its node, and not later
+Session.local(Node.simulation(Late))

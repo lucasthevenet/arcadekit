@@ -237,7 +237,7 @@ export const add: {
 } = ((name: string, session: unknown, following: unknown = {}) => {
   const make = () => Effect.map(Making, node => pageOf(node).hold(node, session, following))
   const kind: Kind = { key: "Session", make }
-  return Effect.flatMap(Making, parent => adopt(kind, name, {}, parent))
+  return adopt(kind, name, {})
 }) as never
 
 /**
