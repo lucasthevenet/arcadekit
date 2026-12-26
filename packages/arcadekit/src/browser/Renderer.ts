@@ -8,7 +8,9 @@ import type { Space } from "../internal/node/tree.js"
 
 export { Unavailable } from "../internal/errors.js"
 
-export { type Drawer, nodes, type Nodes, type Stage } from "../internal/page/scene.js"
+export type { Drawer, Stage } from "../internal/page/drawing.js"
+export type { Emitting } from "../internal/page/particles.js"
+export { nodes, type Nodes } from "../internal/page/scene.js"
 
 export type { Seen }
 

@@ -63,18 +63,21 @@ const plane: Draw2D.Vocabulary<Node> = {
   text: (key, props) => ({ _tag: "Text", key, props }),
   image: (key, { image, ...box }) => picture(key, image, upright(box)),
   sprite: (key, { image, region, ...box }) => picture(key, image, { ...upright(box), frame: region }),
+  quads: (key, { image, ...props }) => image && !here(image) ? group(key, {}, [])
+    : { _tag: "Batch", key, image: image ?? null, ...props },
   fade: (_, alpha, shape) => ({ ...shape, props: { ...(shape as Extract<Node, { readonly props: unknown }>).props, alpha } }) as Node
 }
 /** A canvas draws one with a width below zero to the left, and does not mirror it. */
 const upright = ({ x, y, width, height }: Box): Box =>
   ({ x: Math.min(x, x + width), y: Math.min(y, y + height), width: Math.abs(width), height: Math.abs(height) })
-function picture(key: string, image: CanvasImageSource, props: Sprite): Node {
+/** Whether it has loaded. A canvas draws nothing before that either. */
+function here(image: CanvasImageSource): image is Exclude<CanvasImageSource, SVGImageElement> {
   if (is("SVGImageElement", image)) throw new TypeError("WebGPU cannot draw an SVG <image>. Use an <img> or an ImageBitmap")
-  // It is still loading, and a canvas draws nothing until it is there either.
-  if (is("HTMLImageElement", image) && !image.complete) return group(key, {}, [])
-  if (is("HTMLVideoElement", image) && image.readyState < image.HAVE_CURRENT_DATA) return group(key, {}, [])
-  return { _tag: "Sprite", key, image, props }
+  if (is("HTMLImageElement", image)) return image.complete
+  return !is("HTMLVideoElement", image) || image.readyState >= image.HAVE_CURRENT_DATA
 }
+const picture = (key: string, image: CanvasImageSource, props: Sprite): Node =>
+  here(image) ? { _tag: "Sprite", key, image, props } : group(key, {}, [])
 
 /**
  * Create WebGPU builders with shared settings. Select antialiasing, texture filtering and the background for each new surface.

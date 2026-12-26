@@ -4,8 +4,10 @@ import * as Layer from "effect/Layer"
 import * as Camera2D from "../camera/Camera2D.js"
 import * as Viewport from "../camera/Viewport.js"
 import type { Making } from "../internal/node/tree.js"
-import { painting, type Stage } from "../internal/page/scene.js"
+import type { Stage } from "../internal/page/drawing.js"
+import { painting } from "../internal/page/scene.js"
 import type { Deferred, OnPage } from "../Node.js"
+import { quads } from "./quads.js"
 import * as Sprites from "./sprites.js"
 import * as Mat3 from "../math/Mat3.js"
 import * as Vec2 from "../math/Vec2.js"
@@ -178,7 +180,10 @@ export function configure(options: Renderer.Resolution = {}) {
     layer: Layer.mergeAll(
       Layer.succeed(Renderer2D, {
         open: adapter.open,
-        draw: { ...draw, fade: (key, opacity, shape) => draw.group(key, { opacity }, shape as Node) },
+        draw: {
+          ...draw, fade: (key, opacity, shape) => draw.group(key, { opacity }, shape as Node),
+          quads: (key, props) => draw.paint(key, ctx => quads(ctx, props))
+        },
         stage
       }),
       Layer.succeed(Canvas2D, { draw, stage })

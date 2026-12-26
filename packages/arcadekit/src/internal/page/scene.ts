@@ -4,35 +4,16 @@
  */
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
-import type * as Scope from "effect/Scope"
-import type { Adapter, Content, Device, PanelSize, Props, Size } from "../../browser/Renderer.js"
+import type { Adapter, Content, PanelSize, Props } from "../../browser/Renderer.js"
 import type { Deferred, OnPage } from "../../Node.js"
 import type { Unavailable } from "../errors.js"
-import { type Drawing, type Live, Making, pageOf, type Seen, type Space } from "../node/tree.js"
-import { type Followed, followedBy, followedOf } from "./follow.js"
+import { type Drawing, type Live, Making, pageOf, type Seen } from "../node/tree.js"
+import { type Drawer, drawing, reading, type Stage } from "./drawing.js"
 import { painter, type SurfaceView } from "./paint.js"
+import { type Emitter, type Emitting, type Flow, type Now, particles } from "./particles.js"
 import type { Showing } from "./screen.js"
+import { isPicture, outside, stand, standing, type Standing } from "./standing.js"
 import type { Drawable } from "./views.js"
-
-/** How a renderer puts shapes somewhere. */
-export interface Stage<N, P> {
-  /** `Node2D.space` or `Node3D.space`. */
-  readonly space: Space<P>
-  readonly place: (key: string, pose: P, nodes: readonly N[]) => N
-  /** The shapes of one picture, looked at by a camera that is at `pose`. `look` has the other props of that camera. */
-  readonly camera: (key: string, look: any, pose: P, nodes: readonly N[], size: Size) => readonly N[]
-  /** A picture over what comes before it, which shares neither camera nor depth with that. */
-  readonly layer: (key: string, nodes: readonly N[]) => N
-}
-
-/** What a program provides, as a Layer, to have nodes drawn. */
-export interface Drawer<N, P> {
-  readonly stage: Stage<N, P>
-  readonly open: (canvas: HTMLCanvasElement, size: Size, crossfadeMs: number, host: Scope.Scope) =>
-    Effect.Effect<Device<N>, Unavailable, Scope.Scope>
-}
-
-const isLayer = ({ _tag }: Drawing) => _tag === "Layer"
 
 interface Picture<N> {
   readonly key: string
@@ -56,7 +37,13 @@ function contents<N, P>(stage: Stage<N, P>, root: Live, at: Seen): readonly N[] 
     switch (drawing._tag) {
       case "Shapes": {
         const made = ask(node, drawing.draw) as Content<N> | undefined
-        for (const one of Array.isArray(made) ? made : [made]) if (one !== null && one !== undefined) into.push(one as N)
+        const shapes = (Array.isArray(made) ? made as readonly N[] : [made as N]).filter(one => one !== null && one !== undefined)
+        if (!drawing.stays) into.push(...shapes)
+        else if (shapes.length > 0) {
+          // It takes back what carries the node, and keeps its place among what the others draw.
+          const all = standing(space, node, at.alpha)
+          if (all !== undefined) into.push(stage.place(`${node.id}/stays`, space.relative(all, space.identity), shapes))
+        }
         return
       }
       case "Camera": {
@@ -72,37 +59,20 @@ function contents<N, P>(stage: Stage<N, P>, root: Live, at: Seen): readonly N[] 
       }
     }
   }
-  /** `above` is what the shapes around are drawn in, and `stands` where the game node followed last is in its game. */
-  const visit = (node: Live, above: P, stands: P, holder: Followed | undefined, around: Picture<N>, into: N[]) => {
+  const visit = (node: Live, around: Standing<P>, outer: Picture<N>, into: N[]) => {
     if (node.freed) return
-    const own = followedOf(node) ?? (node === root ? followedBy(node) : undefined), followed = own ?? holder
-    let moved: P | undefined
-    if (own) {
-      const pose = own.pose(space, at.alpha)
-      moved = holder && holder.match === own.match ? space.relative(stands, pose) : pose
-      stands = pose
-    }
-    if (node.place?.space === space) {
-      const placed = node.place.own() as P | undefined
-      if (placed === undefined) return
-      moved = moved ? space.compose(moved, placed) : placed
-    }
-    let picture = around, here = moved ? space.compose(above, moved) : above, inner: N[] = moved ? [] : into
-    if (node.drawings.length > 0 && node.drawings.some(isLayer)) {
-      // Nothing carries a picture of its own, so its node is at the origin of it.
-      picture = open(String(node.id))
-      moved = undefined
-      here = space.identity
-      inner = picture.nodes
-    }
+    const own = stand(space, node, around, at.alpha, node === root)
+    if (!own) return
+    const { here, moved } = own, picture = isPicture(node) ? open(String(node.id)) : outer
+    const inner = picture !== outer ? picture.nodes : moved ? [] : into
     for (const drawing of node.drawings) said(node, drawing, here, picture, inner)
-    for (const child of node.children) visit(child, here, stands, followed, picture, inner)
+    for (const child of node.children) visit(child, own, picture, inner)
     if (moved && inner.length > 0) into.push(stage.place(String(node.id), moved, inner))
   }
   const base = open("")
   tree.alpha = at.alpha
   try {
-    visit(root, space.identity, space.identity, undefined, base, base.nodes)
+    visit(root, outside(space), base, base.nodes)
   } finally {
     tree.alpha = 1
   }
@@ -111,29 +81,6 @@ function contents<N, P>(stage: Stage<N, P>, root: Live, at: Seen): readonly N[] 
     return picture === base ? nodes : [stage.layer(`layer/${picture.key}`, nodes)]
   })
 }
-
-/** Read the props that are bound. When none is, there is nothing to run. */
-function reading<P extends object>(props: Props<P>): () => P | Effect.Effect<P> {
-  const bound = Object.entries(props).filter(([, value]) => Effect.isEffect(value)) as [string, Effect.Effect<unknown>][]
-  if (bound.length === 0) return () => props as P
-  return () => {
-    const now = { ...props } as Record<string, unknown>
-    return Effect.as(Effect.forEach(bound, ([name, value]) => Effect.map(value, one => { now[name] = one }), { discard: true }), now as P)
-  }
-}
-
-/**
- * Draw something for the node that is being made. `make` runs before each displayed frame. `key` is a name that nothing
- * else on the surface has.
- */
-export const drawing = <I, S>(service: Context.Service<I, S>) => <N, R = never>(
-  make: (renderer: S, key: string, at: Seen) => Content<N> | Effect.Effect<Content<N>, never, R>
-): Effect.Effect<void, never, Making | OnPage | I | Deferred<R>> => Effect.gen(function*() {
-  const renderer = yield* service, node = yield* Making
-  pageOf(node)
-  const key = `${node.id}/${node.drawings.length}`
-  node.drawings.push({ _tag: "Shapes", draw: at => make(renderer, key, at) })
-}) as never
 
 /** Let a node draw by hand, with what `tools` takes from the renderer. Its keys are its own. */
 export const painting = <I, S extends Pick<Drawer<any, any>, "stage">>(service: Context.Service<I, S>): Nodes<I, S>["paint"] =>
@@ -163,6 +110,15 @@ export interface Nodes<I, S extends Pick<Drawer<any, any>, "stage">> {
   /** The `make` of a node that is one shape. Its props may be bound. */
   readonly shape: <P extends object>(draw: (renderer: S, key: string, props: P) => Content<ShapeOf<S>>) =>
     (props: Props<P>) => Effect.Effect<void, never, Making | OnPage | I>
+  /**
+   * The `make` of a node that emits particles. `make` gives the emitter for its props, `whole` completes a place that a
+   * burst is given, and `draw` shows what the emitter has, from the origin of the picture. `alpha` is how far the display
+   * is from the last tick to this one.
+   */
+  readonly particles: <C extends Flow>() => <P, At extends object, E extends Emitter<P>>(
+    make: (config: Omit<C, "rate">) => E, whole: (at: At) => P,
+    draw: (renderer: S, key: string, emitter: E, look: Now<Omit<C, "rate">>) => Content<ShapeOf<S>>
+  ) => (props: C) => Effect.Effect<Emitting<At>, never, Making | OnPage | I>
   /** The `make` of a camera, which looks from where the node is that adds it. The first one of a picture is used. */
   readonly camera: <P extends object>() => (props: Props<P>) => Effect.Effect<void, never, Making | OnPage | I>
   /** Make what this node and those below it draw a picture of its own, over what is drawn before. */
@@ -196,6 +152,7 @@ export function nodes<I, S extends Drawer<any, any>>(service: Context.Service<I,
         return Effect.isEffect(now) ? Effect.map(now as Effect.Effect<never>, props => make(renderer, key, props)) : make(renderer, key, now)
       })
     },
+    particles: particles(service) as Nodes<I, S>["particles"],
     camera: () => props => declare(() => ({ _tag: "Camera", look: reading(props) })),
     layer: declare(() => ({ _tag: "Layer" })),
     surface: (type, options) => surface(type, options, () => null) as never

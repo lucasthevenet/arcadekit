@@ -10,8 +10,8 @@ struct Vertex {
   @location(3) @interpolate(flat) soft: f32,
 }
 
-// params: the cosine and sine of its rotation, how far a circle fills its quad (0 for anything else), and whether the
-// edge of the circle is smooth.
+// params: the cosine and sine of its rotation, how far a circle fills its quad (0 for anything else), and either 1 for a
+// circle with a smooth edge, or -1 for what only adds to what is behind it.
 @vertex fn vs_main(
   @builtin(vertex_index) index: u32,
   @location(0) rect: vec4f,
@@ -30,7 +30,8 @@ struct Vertex {
   var result: Vertex;
   result.position = vec4f(point / viewport * vec2f(2, -2) + vec2f(-1, 1), 0, 1);
   result.uv = region.xy + uv * region.zw;
-  result.tint = vec4f(color.rgb * color.a, color.a);
+  // Without an alpha of its own it leaves what is behind it as it is.
+  result.tint = vec4f(color.rgb * color.a, select(color.a, 0.0, params.w < 0.0));
   result.radial = 2.0 * local * params.z;
   result.soft = params.w;
   return result;

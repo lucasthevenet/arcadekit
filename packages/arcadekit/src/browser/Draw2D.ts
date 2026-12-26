@@ -1,5 +1,5 @@
 /**
- * Nodes that draw themselves: sprites, shapes, text and a camera. Add them to a node of a page, most often to one that
+ * Nodes that draw themselves: sprites, shapes, text, particles and a camera. Add them to a node of a page, most often to one that
  * follows a node of a game, and put a {@link surface} on the page that shows them.
  *
  * They look the same with every renderer that provides `Renderer2D`: `Canvas.layer`, `Pixi.layer` from
@@ -42,11 +42,23 @@ import * as Context from "effect/Context"
 import type * as Camera2D from "../camera/Camera2D.js"
 import * as Node from "../Node.js"
 import type * as Node2D from "../Node2D.js"
+import * as Emitter from "../particles/Particles.js"
 import type { Circle as CircleShape, Image as ImageShape, Rect as RectShape, Text as TextShape } from "./Canvas.js"
 import * as Renderer from "./Renderer.js"
 import type { Sprite as SpriteShape } from "./sprites.js"
 
 export type { Bound } from "./Renderer.js"
+
+/** Squares that are each turned and coloured in their own way, such as particles. */
+export interface Quads {
+  /** Without a picture they are plain. With one, `tint` multiplies its colours. */
+  readonly image: CanvasImageSource | undefined
+  /** `"add"` makes what is behind them brighter, as light does. */
+  readonly blend: "normal" | "add"
+  readonly count: number
+  /** Write one of them. What it writes to is used again for the next one. */
+  readonly write: (out: Emitter.Quad, index: number) => void
+}
 
 /** What a renderer can draw for the nodes of this module. `N` is a shape of it. */
 export interface Vocabulary<in out N> {
@@ -56,6 +68,7 @@ export interface Vocabulary<in out N> {
   readonly text: (key: string, props: TextShape) => N
   readonly image: (key: string, props: ImageShape) => N
   readonly sprite: (key: string, props: SpriteShape) => N
+  readonly quads: (key: string, props: Quads) => N
   /** Shapes that let through what is behind them. */
   readonly fade: (key: string, opacity: number, shape: N) => N
 }
@@ -106,6 +119,60 @@ export class Image extends Node.Service<Image>()("Image", {
 /** A part of a picture, such as one frame of an animation. */
 export class Sprite extends Node.Service<Sprite>()("Sprite", {
   make: pictured<SpriteShape>((draw, key, props) => draw.sprite(key, props))
+}) {}
+
+export interface ParticlesProps extends Omit<Emitter.Config, "rate"> {
+  /** Mean births per tick. Bind it to let smoke come only while something burns. It is 0 unless this says otherwise. */
+  readonly rate?: Renderer.Bound<number>
+  /** What each of them shows, in place of a plain square. Without a value it is still loading, and none is drawn. */
+  readonly image?: Renderer.Bound<CanvasImageSource | undefined>
+  /** `"add"` makes what is behind them brighter, for sparks and flames. */
+  readonly blend?: Renderer.Bound<Quads["blend"]>
+  /** Whether they are drawn. They go on moving either way. */
+  readonly visible?: Renderer.Bound<boolean>
+}
+/**
+ * Sparks, smoke and other small things without a node each. They are born where this node is and then stay behind in the
+ * picture, whatever carries the node. `rate` lets them flow, and `burst` emits many at once. They take one step on each
+ * tick and are drawn on their way between two.
+ *
+ * They end with the node. Give `drain` to `Node.ending`, and the node stays until the last of them is gone.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node2D } from "arcadekit"
+ * import { Draw2D } from "arcadekit/browser"
+ *
+ * class Kart extends Node.Service<Kart>()("Kart", {
+ *   make: Effect.fnUntraced(function*() {
+ *     const place = yield* Node2D.place({ x: 0, y: 40 }), crashed = yield* Node.signal()
+ *     yield* Node.process(place.update(at => ({ ...at, x: at.x + 3 })))
+ *     yield* Node.after("1 second", Effect.andThen(crashed.emit(), Node.free))
+ *     return { crashed }
+ *   })
+ * }) {}
+ *
+ * export class KartView extends Node.Service<KartView>()("KartView", {
+ *   make: Effect.fnUntraced(function*(kart: Node.Observed<typeof Kart>) {
+ *     yield* Draw2D.Rect.add("Body", { x: -8, y: -4, width: 16, height: 8, fill: "tomato" })
+ *     const smoke = yield* Draw2D.Particles.add("Smoke", {
+ *       capacity: 300, rate: 1, lifetime: [20, 40], speed: [0.2, 1], size: [4, 12], colors: [0x888888]
+ *     })
+ *     yield* Node.connect(kart.crashed, () => smoke.burst(60))
+ *     yield* Node.ending(smoke.drain)
+ *   })
+ * }) {}
+ * ```
+ */
+export class Particles extends Node.Service<Particles>()("Particles", {
+  make: nodes.particles<ParticlesProps>()(
+    Emitter.make, ({ x, y, angle = 0 }: Node2D.At): Node2D.Pose => ({ x, y, angle }),
+    ({ draw }, key, emitter, props) => "image" in props && props.image === undefined ? null : draw.quads(key, {
+      image: props.image, blend: props.blend ?? "normal", count: props.visible === false ? 0 : emitter.count,
+      write: (out, index) => emitter.write(out, index, props.alpha)
+    })
+  )
 }) {}
 
 /**

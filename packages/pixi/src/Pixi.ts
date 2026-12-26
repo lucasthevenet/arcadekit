@@ -6,6 +6,7 @@ import { type Node as Nodes, Node2D } from "arcadekit"
 import type { Asset } from "arcadekit/assets"
 import { Camera2D, Viewport } from "arcadekit/camera"
 import { Draw2D, Renderer, Retained, WebGL } from "arcadekit/browser"
+import type { Particles } from "arcadekit/particles"
 
 export interface Settings extends WebGL.Options {
   /** Sampling for asset bitmaps. Native textures keep their own settings. */
@@ -355,18 +356,35 @@ const plane: Draw2D.Vocabulary<Node> = {
   text: (key, { value, ...props }) => draw.text(key, value.replace(/[\t\n\f\r]/g, " "), { ...props, anchor: "baseline" }),
   image: (key, { image, ...box }) => picture(key, image, upright(box)),
   sprite: (key, { image, region, ...box }) => picture(key, image, { ...upright(box), frame: region }),
+  quads(key, { image, blend, count, write }) {
+    if (image && !here(image)) return draw.container(key)
+    return draw.batch(key, image ?? P.Texture.WHITE, count, (particle, i) => {
+      write(quad, i)
+      const { width, height } = particle.texture
+      particle.x = quad.x + quad.width / 2
+      particle.y = quad.y + quad.height / 2
+      particle.anchorX = particle.anchorY = 0.5
+      particle.scaleX = quad.width / width
+      particle.scaleY = quad.height / height
+      particle.rotation = quad.rotation
+      particle.tint = quad.tint
+      particle.alpha = quad.alpha
+    }, { blendMode: blend })
+  },
   fade: (_, alpha, shape) => ({ ...shape, props: { ...shape.props, alpha } }) as Node
 }
+const quad: Particles.Quad = { x: 0, y: 0, width: 0, height: 0, rotation: 0, tint: 0, alpha: 0 }
 /** A canvas draws one with a width below zero to the left, and does not mirror it. */
 const upright = ({ x, y, width, height }: Box): Box =>
   ({ x: Math.min(x, x + width), y: Math.min(y, y + height), width: Math.abs(width), height: Math.abs(height) })
-function picture(key: string, image: CanvasImageSource, props: Sprite): Node {
+/** Whether it has loaded. A canvas draws nothing before that either. */
+function here(image: CanvasImageSource): image is Exclude<CanvasImageSource, SVGImageElement> {
   if (is("SVGImageElement", image)) throw new TypeError("PixiJS cannot draw an SVG <image>. Use an <img> or an ImageBitmap")
-  // It is still loading, and a canvas draws nothing until it is there either.
-  if (is("HTMLImageElement", image) && !image.complete) return draw.container(key)
-  if (is("HTMLVideoElement", image) && image.readyState < image.HAVE_CURRENT_DATA) return draw.container(key)
-  return draw.sprite(key, image, props)
+  if (is("HTMLImageElement", image)) return image.complete
+  return !is("HTMLVideoElement", image) || image.readyState >= image.HAVE_CURRENT_DATA
 }
+const picture = (key: string, image: CanvasImageSource, props: Sprite): Node =>
+  here(image) ? draw.sprite(key, image, props) : draw.container(key)
 
 /**
  * Create PixiJS builders with shared settings. Use nearest-neighbour sampling to keep pixel art sharp when scaling bitmaps.
