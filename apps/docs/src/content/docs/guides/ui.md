@@ -72,7 +72,7 @@ The page keeps one HUD for each person at this machine.
 ```ts
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.gen(function*() {
-    const match = yield* Session.add("Match", Session.local(RaceGame, { seats: 2 }))
+    const match = yield* Session.add("Match", RaceGame)
     yield* Seat.each("Huds", Hud, { in: match, props: () => ({ match }) })
   })
 }) {}
@@ -83,7 +83,7 @@ export const play = (element: Element) =>
   Effect.runFork(Effect.scoped(Browser.run(PageView, element, { input: [RaceGame, Keys], seats: 2 })))
 ```
 
-A [seat](/guides/input/#several-players-on-one-machine) is a place at this machine. `Seat.each` with `in` gives a branch to each seat that plays in the match. In an online match the HUDs come once the room has said who plays whom. Every node in such a branch has the controls of its seat.
+A [seat](/guides/input/#several-players-on-one-machine) is a place at this machine. `Seat.each` with `in` gives a branch to each seat that plays in the match. In a room the HUDs come once the room has said who plays whom. Every node in such a branch has the controls of its seat.
 
 When the HUD should live as long as a node of the game, follow that node. `Seat.follow(Runner, RunnerHud, { in: match })` is [`Node.follow`](/guides/page/#show-the-page) for the runners of the people at this machine alone. The HUD gets what the runner offers, as a follower does, and ends with it.
 

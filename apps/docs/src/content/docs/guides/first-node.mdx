@@ -102,7 +102,7 @@ import { Session } from "arcadekit"
 
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.gen(function*() {
-    const match = yield* Session.add("Match", Session.local(RinkGame))
+    const match = yield* Session.add("Match", RinkGame)
     yield* Node.follow(Rink, RinkView, { in: match })
     return { match }
   })

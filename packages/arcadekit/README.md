@@ -139,7 +139,7 @@ class SkaterView extends Node.Service<SkaterView>()("SkaterView", {
 
 class App extends Node.Service<App>()("App", {
   make: Effect.gen(function*() {
-    const match = yield* Session.add("Match", Session.local(RinkGame, { seed: 7 }))
+    const match = yield* Session.add("Match", RinkGame, { at: Session.here({ seed: 7 }) })
     yield* Node.follow(Skater, SkaterView, { in: match })
     const done = yield* Node.state(false)
     yield* Node.connect(match.heard(Finished), () => done.set(true))
@@ -159,15 +159,15 @@ const page = Effect.runFork(
 
 `Browser.run` owns the clock, the devices and the surfaces. Interrupt the fiber to release them. `Browser.attach` returns a scoped handle instead, for a page that does more than show the game. `Browser.surface` shows what a node and those below it draw. The layer says what draws: `Canvas.layer`, or that of Pixi, Three or VGPU. `Browser.game` makes a page of one game and nothing else.
 
-For two players on one machine pass `seats: 2` to the session and to the page and give an action other keys for seat 1. On the page, `Seat.each` gives each of them a branch with their own controls, such as a HUD, and `Input.bindings` in it lets them change their keys.
+For two players on one machine pass `seats: 2` to the page and give an action other keys for seat 1. On the page, `Seat.each` gives each of them a branch with their own controls, such as a HUD, and `Input.bindings` in it lets them change their keys.
 
-For computer opponents pass `fill: 4` to the session, and play for whoever is not there with `Input.drive` in a node of their branch. See [Let a bot play](https://arcadekit.dev/guides/input/#let-a-bot-play).
+For computer opponents open the match `at: Session.here({ fill: 4 })`, and play for whoever is not there with `Input.drive` in a node of their branch. See [Let a bot play](https://arcadekit.dev/guides/input/#let-a-bot-play).
 
 When the camera can turn, `Input.map` turns the stick before the rules, a recording or another machine gets it. Give the result to `Session.add` as `input`. See [Turn a stick by the camera](https://arcadekit.dev/guides/input/#turn-a-stick-by-the-camera).
 
 ## Save and resume
 
-A session's checkpoint is a JSON string. A page reads it with `yield* match.checkpoint` and passes it back as `resume` to the next `Session.local`.
+A session's checkpoint is a JSON string. A page reads it with `yield* match.checkpoint` and passes it back as `resume` to the next `Session.here`.
 
 Use `Save.define` from `arcadekit/save` for schema-checked profiles, settings and checkpoints. Provide `IndexedDB.layer("my-game")` in the browser or `Save.memory` for headless tests. Writes check the slot revision and keep the previous value for recovery.
 
@@ -187,7 +187,7 @@ const Menu = Input.actions("Menu", { Again: Input.button([Input.key("Enter")]) }
 class Round extends Node.Service<Round>()("Round", {
   make: Effect.gen(function*() {
     const over = yield* Node.state(false)
-    const match = yield* Session.add("Match", Session.local(RinkGame), { frozen: over.get })
+    const match = yield* Session.add("Match", RinkGame, { frozen: over.get })
     yield* Node.connect(match.heard(Finished), () => over.set(true))
     return { match, over: over.get }
   })
@@ -211,7 +211,7 @@ See [Build the page around a game](https://arcadekit.dev/guides/page/) for menus
 
 ## Play online
 
-Change `Session.local` to `Session.online(RinkGame, { room, seats })` and give the page a `Session.Transport` layer. The page predicts its own player and rolls back when the authority disagrees. The nodes do not change.
+Open the match `at: Session.room("harbor")` and give the page a `Session.Transport` layer. `playing` says who at this machine plays, so two people on a couch can join a room together. The page predicts its own player and rolls back when the authority disagrees. The nodes do not change.
 
 What follows the game draws what the page predicts. The page around it reads what the match has confirmed, so a score or a winner is never taken back. `match.predicted` reads what the player sees, for a speedometer. In a node that follows the game, `Node.confirmed` reads what the match has confirmed.
 
@@ -219,7 +219,7 @@ What follows the game draws what the page predicts. The page around it reads wha
 
 Use `SessionAuth` from `arcadekit/rooms` to verify sessions. Implement matchmaking, invitations and reconnect policy in application code using `SessionHost.host` and `host.admit`, which hold one member of the match per membership.
 
-Use `Replica` and `Interest` from `arcadekit/replication` to send each connection a filtered view of confirmed state. Pass the projection to `SessionHost` as `replication`, which then serves every connection a view of its own member and never the committed tree. Show what arrives with `Session.replica`.
+Use `Replica` and `Interest` from `arcadekit/replication` to send each connection a filtered view of confirmed state. Pass the projection to `SessionHost` as `replication`, which then serves every connection a view of its own member and never the committed tree. Show what arrives with `Session.watch`, which also plays the game at home behind the same view.
 
 Import `Story`, `Property`, `TestDevices`, `TestNetwork` and `Leaks` from `arcadekit/testing` to write assertions about a game, shrink generated inputs, simulate device events and packet faults, and verify cleanup after scope exit.
 

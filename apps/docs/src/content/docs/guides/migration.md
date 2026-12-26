@@ -342,6 +342,19 @@ The same steps apply to 3D. These names changed as well.
 | `roster` and `authority` of a recording | `players`, a list of `{ at, players: [{ id, here }] }`, and `told` of a tick |
 | `line.enroll(tick, ["0"])` | `line.enroll(tick, [{ id: "0", here: true }])` |
 | `messages` on `Replica.define` | `input`, with the choices a view may make |
+| `Session.add("Match", Session.local(Race, { seed, fill, resume, props }))` | `Session.add("Match", Race, { at: Session.here({ seed, fill, resume }), props })` |
+| `Session.add("Match", Session.online(Race, { room, props }))` | `Session.add("Match", Race, { at: Session.room(room), props })` |
+| `Session.add("Match", Session.replica(View, { room, lead }))` | `Session.watch("Match", View, { at: Session.room(room), lead })` |
+| `seats` in the third argument of `Session.add` | `playing`, which says which seats, at home and in a room |
+| `model` of a replicated match | `view` in the branch of a seat, or `views` for a node that draws the whole screen |
+| `match.seats` | `match.mine`, with the `id` and the `slot` of each player |
+| `match.players` as a list of ids | A list of `{ id, slot, here }` |
+| `status: "rejected"` of `match.link` | `"refused"`, with a `reason` that is one of a few words and a `detail` in a sentence |
+| `status: "lost"` for a peer of another version | `"refused"`, with the reason `"version"` or `"game"` |
+| `player` of a `Replica.View` as an id | `{ id, slot }` |
+| `client.advance(frame)` for one player | The same. A client with several players takes one frame for each seat, in a list |
+| `wire.input(match, player, tick, frame)` | `wire.input(match, tick, { [player]: frame })` |
+| `Session.run(Session.local(Race, { seats: 2 }), { policies, record })` | `Session.run(Race, { people: 2, policies, record })` |
 | `WorkerHost` | A session host in the worker. See [worker simulation](/guides/worker/). |
 
 The imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and `arcadekit/ui` are gone.

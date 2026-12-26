@@ -19,7 +19,7 @@ const start = Effect.gen(function*() {
   const award = Policy.onConfirmed(RaceGame, Finished, ({ message: { runId, ticks } }) =>
     Effect.as(box.commit({ key: runId, result: ticks, message: { run: runId, ticks } }), [])
   )
-  const session = yield* Session.run(Session.local(RaceGame, { props: { runId: "cup/42" } }), { policies: [award] })
+  const session = yield* Session.run(RaceGame, { props: { runId: "cup/42" }, policies: [award] })
   return { session, box }
 })
 ```

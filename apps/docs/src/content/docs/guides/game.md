@@ -72,7 +72,9 @@ class Search extends Node.Service<Search>()("Search", {
 
 class Online extends Node.Service<Online>()("Online", {
   make: Effect.fn(function*({ room }: { readonly room: string }) {
-    const match = yield* Session.add("Match", Session.online(ArenaGame, { props: { map: "circuit" }, room }))
+    const match = yield* Session.add("Match", ArenaGame, {
+      at: Session.room(room), props: { map: "circuit" }
+    })
     return { match, link: match.link }
   })
 }) {}
@@ -82,7 +84,8 @@ class Lobby extends Node.Service<Lobby>()("Lobby", {
     const races = yield* Node.group("Races", Online)
     const searches = yield* Node.group("Searches", Search, ({ found }) =>
       Node.connect(found, room => races.spawn({ room })))
-    const practice = yield* Session.add("Practice", Session.local(ArenaGame, { props: { map: "training" } }), {
+    const practice = yield* Session.add("Practice", ArenaGame, {
+      props: { map: "training" },
       frozen: Effect.map(races.all, races => races.length > 0)
     })
     yield* Node.connect(Seat.anyone.pressed(Desk.Play), () => searches.spawn())
@@ -148,7 +151,7 @@ const ShotView = Browser.node(Shot, (h, { label }) => h.viewport(picture, { labe
 
 class Tv extends Node.Service<Tv>()("Tv", {
   make: Effect.gen(function*() {
-    const match = yield* Session.add("Match", Session.local(RaceGame, { props: { runId: "tv" } }))
+    const match = yield* Session.add("Match", RaceGame, { props: { runId: "tv" } })
     yield* Shot.add("Near", { match, zoom: 4, label: "The race" })
     yield* Shot.add("Far", { match, zoom: 1.5, label: "Overview" })
   })
@@ -170,7 +173,7 @@ import { Effect } from "effect"
 import { Player, Session } from "arcadekit"
 
 const run = Effect.gen(function*() {
-  const race = yield* Session.run(Session.local(RaceGame, { props: { runId: "practice" } }))
+  const race = yield* Session.run(RaceGame, { props: { runId: "practice" } })
   race.press(Player.Id.make("0"), Pad.Boost)
   yield* race.tick()
   return race.read(race => race.distance)
@@ -188,4 +191,4 @@ console.log(await Effect.runPromise(run)) // 13
 | `checkpoint()` | The newest confirmed tick as a string, for [saving](/guides/save/). |
 | `recording()` | The recording so far, when the session was opened with `record: true`. |
 
-A rule that throws fails the tick with `Session.TickFailed`, and the last tick stays readable. Its `cause` is a `Session.NodeFailed` that names the node. Write a helper with `Effect.fn("name")` to find it in the stack of that error, with its file and line. Pass `policies` as the second argument of `Session.run` to act on what the game announces. A policy runs beside the ticks, and one that fails fails the next tick. The work it queued is in memory. For results that must survive a crash see [durable results and delivery](/guides/outbox/).
+A rule that throws fails the tick with `Session.TickFailed`, and the last tick stays readable. Its `cause` is a `Session.NodeFailed` that names the node. Write a helper with `Effect.fn("name")` to find it in the stack of that error, with its file and line. Pass `policies` to `Session.run` to act on what the game announces. A policy runs beside the ticks, and one that fails fails the next tick. The work it queued is in memory. For results that must survive a crash see [durable results and delivery](/guides/outbox/).

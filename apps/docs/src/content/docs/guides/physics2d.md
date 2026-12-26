@@ -46,7 +46,7 @@ class Drop extends Node.Service<Drop>()("Drop", {
 const Game = Node.simulation(Drop)
 
 const run = Effect.gen(function*() {
-  const session = yield* Session.run(Session.local(Game, { seats: 1 }))
+  const session = yield* Session.run(Game)
   for (let i = 0; i < 300; i++) yield* session.tick()
   console.log(session.read(ball => ball.bounces)) // 2
   console.log(session.read(ball => ball.pose).y.toFixed(2)) // 0.25

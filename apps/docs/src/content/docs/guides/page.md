@@ -74,7 +74,7 @@ class PauseMenu extends Node.Service<PauseMenu>()("PauseMenu", {
 class Run extends Node.Service<Run>()("Run", {
   make: Effect.gen(function*() {
     const menu = yield* Node.group("Menu", PauseMenu)
-    const match = yield* Session.add("Match", Session.local(RaceGame), {
+    const match = yield* Session.add("Match", RaceGame, {
       frozen: Effect.map(menu.all, open => open.length > 0)
     })
     yield* Node.follow(Race, RaceView, { in: match })
@@ -101,7 +101,13 @@ const AppScene = Node.implement(App, {
 
 `Seat.anyone` is everybody at this machine. [The menu of one person](#give-each-person-a-part-of-the-page) hears that person alone.
 
-`Session.local(RaceGame, { seats: 2, seed: 7 })` takes the number of players at this machine and the seed of its chance. `Session.online` opens a match that is [shared with other machines](/guides/rooms/).
+The third argument has the `props` of the game and what the page can change:
+
+- `at` says where the match runs. `Session.here({ seed: 7 })` is this machine, and the default. `Session.room("harbor")` is a match that is [shared with other machines](/guides/multiplayer/#join-from-a-page). The rest of the page is the same for both.
+- `playing` says which seats of this machine play, all of them by default. See [several people at one machine](/guides/multiplayer/#play-with-several-people-at-one-machine).
+- `frozen` stops the clock.
+
+`Session.here` also takes `fill`, for [players that nobody controls](/guides/input/#let-a-bot-play), and `resume`, for [a saved match](/guides/save/).
 
 ## Pause a match
 
@@ -174,8 +180,9 @@ Define views and surfaces at the top of a module. One that is made again on ever
 | `match.predicted(race => race.distance)` | The same for the tick the player is shown. An online match is [drawn a few ticks ahead](/guides/multiplayer/#show-what-is-confirmed-or-predicted) of what is confirmed |
 | `match.model` | What the game [`shows`](/guides/nodes/#say-what-the-page-may-show), confirmed |
 | `match.heard(Finished)` | A signal, for each message the game announces. It comes once, when it is confirmed |
-| `match.players`, `match.seats`, `match.tick` | Who plays, who of them sits here, and the confirmed tick |
-| `match.link` | How an online match stands with its room: `connecting`, `live`, `lost` and why |
+| `match.players`, `match.tick` | Everybody in the match with their `id`, `slot` and `here`, and the confirmed tick |
+| `match.mine` | The seats of this machine that play, and the player of each |
+| `match.link` | How the match stands with its room: `connecting`, `live`, `lost` or `refused` and why |
 | `match.checkpoint`, `match.recording` | What [a save](/guides/save/) and [a replay](/guides/replay/) keep |
 
 Use `predicted` for a speedometer, which has to match the picture. Use `heard` and `read` for what counts, such as a sound, a result or a save. In a match of one machine they are the same.
@@ -279,7 +286,7 @@ const CourseGame = Node.simulation(Course)
 
 class Ride extends Node.Service<Ride>()("Ride", {
   make: Effect.fn(function*({ gates }: { readonly gates: readonly number[] }) {
-    return { match: yield* Session.add("Match", Session.local(CourseGame, { props: { gates } })) }
+    return { match: yield* Session.add("Match", CourseGame, { props: { gates } }) }
   })
 }) {}
 

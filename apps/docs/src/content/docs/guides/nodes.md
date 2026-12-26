@@ -225,14 +225,14 @@ import { Rapier2D } from "@arcadekit/rapier/2d"
 const Game = Node.simulation(MatchScene, { input: [Drive], emits: [Wrecked] })
 
 const run = Effect.gen(function*() {
-  const session = yield* Session.run(Session.local(Game))
+  const session = yield* Session.run(Game)
   yield* session.tick()
 }).pipe(Effect.provide(Rapier2D.layer))
 ```
 
-The same `Game` works with `Session.online`, a replay, a save and a server. `Rapier2D.layer` is the physics solver. A game with a body does not compile without one.
+The same `Game` works in a room, in a replay, a save and a server. `Rapier2D.layer` is the physics solver. A game with a body does not compile without one.
 
-A root with props takes them next to the other options, as in `Session.local(Game, { props: { laps: 3 } })`.
+A root with props takes them next to the other options, as in `Session.run(Game, { props: { laps: 3 } })`.
 
 ### Say what the page may show
 

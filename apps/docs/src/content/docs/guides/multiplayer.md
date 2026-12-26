@@ -72,21 +72,21 @@ A page writes none of this. A node of it opens the match, and a layer supplies t
 
 ## Join from a page
 
-`Session.online` is a match in a room. Give it to `Session.add` in a node of the page, as you would a `Session.local`. Menus, settings and the end screen are nodes around it and never reach the network. Adding the node joins the room, and freeing it leaves.
+`at` of `Session.add` says where a match runs. `Session.here()` is this machine, which is also what you get without `at`. `Session.room("practice")` is a room that other machines are in. Menus, settings and the end screen are nodes around the match and never reach the network. Adding the node joins the room, and freeing it leaves.
 
 ```ts
 const Door = Input.actions("Door", { Enter: Input.button([Input.key("Enter")]) })
 
 class Online extends Node.Service<Online>()("Online", {
-  make: Effect.fn(function*({ room }: { readonly room: string }) {
-    return { match: yield* Session.add("Match", Session.online(TrackGame, { room })) }
+  make: Effect.fn(function*({ at }: { readonly at: Session.Place }) {
+    return { match: yield* Session.add("Match", TrackGame, { at }) }
   })
 }) {}
 
 class Lobby extends Node.Service<Lobby>()("Lobby", {
   make: Effect.gen(function*() {
     const matches = yield* Node.group("Matches", Online)
-    const join = Effect.andThen(matches.free(), matches.spawn({ room: "practice" }))
+    const join = Effect.andThen(matches.free(), matches.spawn({ at: Session.room("practice") }))
     yield* Node.connect(Seat.anyone.pressed(Door.Enter), () => join)
     return { matches: matches.all }
   })
@@ -99,11 +99,61 @@ const Room = Layer.succeed(Session.Transport)(Session.Transport.of({
 }))
 ```
 
-Provide `Room` around `Browser.run`. The room answers with the connection and the member this machine plays. It decides the member after it has authenticated the caller. A `member` of `null` watches the match.
+A place is plain JSON, so it is a prop like any other. The same `Online` with `at: Session.here({ fill: 2 })` is practice against a bot, and nothing else in it changes.
+
+Provide `Room` around `Browser.run`. The room answers with the connection and the member this machine plays. It decides the member after it has authenticated the caller. A `member` of `null` watches the match. Leave `member` out when [several people play at one machine](#play-with-several-people-at-one-machine).
+
+`Session.room("practice", { pass: { token } })` also takes what tells the server who this is. `join` gets it as `pass`. Send it over the new connection, and let the server check it.
 
 The room answers between ticks. Until then there is no game: `match.read` gives nothing, `h.session` shows nothing, and the `status` of `match.link` is `"connecting"`. It becomes `"live"` when the match runs, `"lost"` when the link ends and `"desynced"` when this machine disagrees with the authority about a confirmed tick. `reason` says why. Nothing retries by itself. Free the node and spawn another to join afresh, as `join` does above.
 
-`seats` of `Session.online` is one unless you set it. On a host it is the number of players the match always has, whether or not somebody has taken their place. On a page it is the number of players at this machine that the room is asked for.
+The status is `"refused"` when the room does not want this machine, or this build cannot play there. Its `reason` is a word that your menu can act on, and `detail` is a sentence for a log:
+
+| `reason` | Why |
+| --- | --- |
+| `full` | There is no place left |
+| `denied` | This person may not come in |
+| `closed` | The room takes nobody any more |
+| `game`, `version` | The host runs another game, or another version, `signature` or rate of it |
+| `checkpoint` | `resume` of `Session.here` does not belong to this game |
+
+The library says the last three. The others are yours. Fail in `join` with `new Session.Refused({ reason: "full" })`, and the page has it on its link.
+
+## Play with several people at one machine
+
+Two people on a couch can join a room together. The page says which of its [seats](/guides/page/#give-each-person-a-part-of-the-page) play, and the host has a player for each of them.
+
+```ts
+/** On the server, for each authenticated socket. This machine may have up to two players. */
+const couch = (host: SessionHost.Host, connection: Transport.Connection) => host.link(connection, { players: 2 })
+
+// In the page. Nobody is named here, because the host says whom each seat plays.
+const CouchRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
+  join: room => Effect.map(Transport.connect("wss://example.com/" + room), connection => ({
+    connection, signature: "race/1"
+  }))
+}))
+
+const Chair = Input.actions("Chair", { Swap: Input.button([Input.key("KeyP"), Input.pad("Start")]) })
+
+class Couch extends Node.Service<Couch>()("Couch", {
+  make: Effect.gen(function*() {
+    const playing = yield* Node.state<readonly Seat.Id[]>([Seat.first])
+    yield* Node.connect(Seat.anyone.pressed(Chair.Swap), ({ by }) => playing.update(seats =>
+      seats.includes(by) ? seats.filter(seat => seat !== by) : [...seats, by]))
+    const match = yield* Session.add("Match", TrackGame, { at: Session.room("practice"), playing: playing.get })
+    return { match }
+  })
+}) {}
+```
+
+`playing` is read before every tick, at home and in a room. Every seat of the page plays when you leave it out, and `[]` watches.
+
+- **A seat that is added** gets a player who is new to the match. In a room that takes one trip to the host and back. The match does not wait meanwhile.
+- **A seat that is taken out** gives its player back, who leaves the match. Coming back makes somebody new.
+- **`match.mine`** lists the seats that play and the `id` and `slot` of each one's player. `Seat.each` with `in: match` keeps a branch for each of them.
+- **A full match** gives the seat nobody. It gets a player when somebody leaves, and `match.mine` lacks it until then.
+- **`players` of `host.link`** is the most that one machine can have, whatever it asks for. All of them leave when the link closes.
 
 ## Open a match for its first player
 
@@ -168,7 +218,7 @@ const rallies = Effect.gen(function*() {
 
 - **The host's props win.** Every machine plays a match with the props its host opened it with. A player who asks for `reef` and arrives in a match on `harbor` plays on `harbor`. Show the map that `match.read(rally => rally.map)` gives, not the one the page asked for.
 - **A schema checks the form only.** Check the rest yourself, such as whether this player owns the map.
-- **A refused page** sees its link become `lost`.
+- **A refused page** sees its link become `lost`. Let the server answer with the reason, and fail in `join` with `Session.Refused`, to tell the player more.
 - **A replica** asks with the name of its view and `{}`, because a view has no props.
 - **A match stays open** in this example until the server stops. A real server also closes the ones that everybody has left.
 
@@ -207,7 +257,7 @@ const FlagView = Browser.node(Flag, Effect.fn(function*(h, flag) {
 
 class Yard extends Node.Service<Yard>()("Yard", {
   make: Effect.gen(function*() {
-    const match = yield* Session.add("Match", Session.online(FlagGame, { room: "practice" }))
+    const match = yield* Session.add("Match", FlagGame, { at: Session.room("practice") })
     const free = match.predicted(flag => Effect.map(flag.owner, owner => owner === null))
     const winner = Effect.map(match.read(flag => flag.owner), Option.getOrNull)
     return { match, winner, free: Effect.map(free, Option.getOrElse(() => false)) }
@@ -229,7 +279,7 @@ export const YardView = Browser.node(Yard, Effect.fn(function*(h, yard) {
 - What a node of the page does with a prediction stays done when the prediction was wrong. Start sounds, saves and screens from the confirmed state.
 - A node can be in one state and not yet in the other. `Node.confirmed` and `h.confirmed` then give `undefined`.
 
-`Session.local` predicts nothing. Both states are the same there, so one set of nodes and views plays offline and online.
+A match on this machine predicts nothing. Both states are the same there, so one set of nodes and views plays offline and online.
 
 ## Move smoothly between two ticks
 
@@ -263,7 +313,7 @@ class SprintView extends Node.Service<SprintView>()("SprintView", {
 
 class Stand extends Node.Service<Stand>()("Stand", {
   make: Effect.gen(function*() {
-    const match = yield* Session.add("Match", Session.online(SprintGame, { room: "practice" }))
+    const match = yield* Session.add("Match", SprintGame, { at: Session.room("practice") })
     yield* Node.follow(Sprint, SprintView, { in: match })
     // The label belongs to the page and stays above the runner.
     const x = match.predicted(sprint => sprint.x)
@@ -396,7 +446,7 @@ A bot decides from what the game holds, and every machine holds all of it. So it
 
 ## Define the rules
 
-- `players`, `rate` and `version` of `Node.simulation` say how many can play, how many ticks a second has and which rules these are. Every session of the game keeps to them. A peer with another `rate` or `version` is refused, and `reason` on its link says which.
+- `players`, `rate` and `version` of `Node.simulation` say how many can play, how many ticks a second has and which rules these are. Every session of the game keeps to them. A peer with another `rate` or `version` is `refused`, and `detail` of its link says which.
 
 - `seats` is the number of players the match starts with. `maxPlayers` lets the room admit more. See [membership](#membership-changes).
 - Declare what a player can do as [input](/guides/input/), with an `Input.choice` for what carries data. That is all a client can send. It cannot call a method, emit a signal or send a message.
@@ -478,7 +528,7 @@ const FarRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
 }))
 ```
 
-`SessionHost.join` takes the same option. The values must be equal. A client with another one is refused, and its link is `lost` with a reason such as `Expected maxPrediction 12, not 24`: its own value, then the one of the host.
+`SessionHost.join` takes the same option. The values must be equal. A client with another one is `refused`, with the reason `version` and a detail such as `Expected maxPrediction 12, not 24`: its own value, then the one of the host.
 
 ## Pause a match together
 
@@ -497,7 +547,7 @@ class Table extends Node.Service<Table>()("Table", {
   make: Effect.gen(function*() {
     const open = yield* Node.state(false)
     yield* Node.connect(Seat.anyone.pressed(Menu.Pause), () => open.update(open => !open))
-    const match = yield* Session.add("Match", Session.online(TrackGame, { room: "practice" }), { frozen: open.get })
+    const match = yield* Session.add("Match", TrackGame, { at: Session.room("practice"), frozen: open.get })
     return { match, open: open.get }
   })
 }) {}
@@ -518,10 +568,10 @@ export const TableView = Browser.node(Table, Effect.fn(function*(h, table) {
 - **Every machine stops at the same tick.** The host names a tick one prediction window ahead, and everybody plays on to it. With the default window at 60 ticks a second, the match stops about 0.2 seconds after the request reaches the host. No rollback is needed to stop or to go on, and every client keeps its lead.
 - **The game does not notice.** Timers, `Node.process`, systems and physics stand still. A recording holds no trace of the pause.
 - **What a player does during the pause is dropped.** It does not happen when the match goes on.
-- **The allowance belongs to the player.** It runs from the moment the host announces the pause, so a player who pauses again and again uses it up as well. A new connection does not refill it. When it is used up, the match goes on and further requests have no effect.
+- **The allowance belongs to the player.** It runs from the moment the host announces the pause, so a player who pauses again and again uses it up as well. A new connection does not refill it. Several players at one machine use up theirs together. When it is used up, the match goes on and further requests have no effect.
 - **A player who leaves pauses nothing.** When the link of the player who paused closes, the match goes on.
 - **Two players can ask at once.** When the first one lets go, the match stays paused for the other and uses the other's allowance.
-- **A lost request is repeated.** A client asks again until the host's answer matches what the player wants. A spectator cannot ask. Nor can a member the server plays itself through `advance(frames)`, because only a link carries a request.
+- **A lost request is repeated.** A client asks again until the host says that it has heard it. A spectator cannot ask. Nor can a member the server plays itself through `advance(frames)`, because only a link carries a request.
 
 A client you drive by hand calls `client.freeze(true)` and `client.freeze(false)`, and reads `client.paused`. The request leaves with the next `client.advance`. `host.paused` says the same on the server.
 
@@ -602,7 +652,7 @@ const GuestRoom = Layer.succeed(Session.Transport)(Session.Transport.of({
 }))
 ```
 
-Give each page its layer. Both pages open the same `Session.online` with the same `room`, so the rest of the game does not know which page hosts.
+Give each page its layer. Both pages open the same game with the same `Session.room`, so the rest of the game does not know which page hosts.
 
 - **Waiting for the reply** has no time limit. The link of the hosting page stays `connecting` until the reply arrives.
 - **After the reply is sent**, the joining page waits `openTimeoutMs`, 10 seconds by default. When a person has to paste the reply, pass a longer time, such as `300_000`.

@@ -104,7 +104,7 @@ import { Session } from "arcadekit"
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.gen(function*() {
     const laps = yield* Node.state(0)
-    const match = yield* Session.add("Match", Session.local(Game))
+    const match = yield* Session.add("Match", Game)
     yield* Node.connect(match.heard(LapCompleted), ({ lap }) => laps.set(lap))
     return { match, laps: laps.get }
   })

@@ -15,9 +15,9 @@ The page is a tree of nodes too. It runs on one machine, so its nodes may wait, 
 | Need | Entry point | Who advances it |
 | --- | --- | --- |
 | A test or tool | `yield* Story.simulate(Game, options)` | The caller |
-| A headless run with policies or a recording | `yield* Session.run(Session.local(Game, options))` | The caller, with `yield* session.tick()` |
-| Play in a browser | `Session.add("Match", Session.local(Game, options))` in a node, under `Browser.run(view, element)` | The browser host |
-| Network play | `Session.add("Match", Session.online(Game, options))` | The client, ahead of the server. See [Multiplayer](./multiplayer.md). |
+| A headless run with policies or a recording | `yield* Session.run(Game, options)` | The caller, with `yield* session.tick()` |
+| Play in a browser | `Session.add("Match", Game, options)` in a node, under `Browser.run(view, element)` | The browser host |
+| Network play | `Session.add("Match", Game, { at: Session.room("cove"), ...options })` | The client, ahead of the server. See [Multiplayer](./multiplayer.md). |
 | A dedicated server | `SessionHost` from `arcadekit/server` | The server |
 
 ## Switch screens
@@ -91,7 +91,7 @@ import { TrafficView } from "./traffic-view.ts"
 export class Harbor extends Node.Service<Harbor>()("Harbor", {
   make: Effect.gen(function*() {
     const course = yield* Node.state<CourseId>("cove")
-    const traffic = yield* Session.add("Traffic", Session.local(TrafficGame))
+    const traffic = yield* Session.add("Traffic", TrafficGame)
     yield* Node.follow(Traffic, TrafficView, { in: traffic })
     yield* Node.connect(Seat.anyone.pressed(Menu.Switch), () => course.update(now => now === "cove" ? "strait" : "cove"))
     yield* Node.connect(Seat.anyone.pressed(Menu.Confirm), Effect.fn(function*() {
@@ -120,7 +120,8 @@ import { PauseMenu } from "./pause-menu.ts"
 export class Voyage extends Node.Service<Voyage>()("Voyage", {
   make: Effect.fn(function*({ course }: { readonly course: CourseId }) {
     const pause = yield* Node.group("Pause", PauseMenu)
-    const run = yield* Session.add("Run", Session.local(RunGame, { props: { course } }), {
+    const run = yield* Session.add("Run", RunGame, {
+      props: { course },
       frozen: Effect.map(pause.all, menus => menus.length > 0)
     })
     yield* Node.follow(Run, RunView, { in: run })
@@ -140,7 +141,7 @@ export class Voyage extends Node.Service<Voyage>()("Voyage", {
 | `match.read(root => ...)` | Ask the confirmed game something. An `Option`, because an online match may not be there yet. |
 | `match.predicted(root => ...)` | The same about the tick the player sees. See [Multiplayer](./multiplayer.md). |
 | `match.model` | What the game `shows` |
-| `match.players`, `match.link` | Who plays, and how the connection is |
+| `match.players`, `match.mine`, `match.link` | Who plays, who of them sits here, and how the connection is |
 | `match.checkpoint`, `match.recording` | For a [save or a replay](./persistence.md) |
 
 The page cannot change a game. It does what a player could do. A view raises input with `.on("click", Helm.Lamp)` and a node with `Input.press(Helm.Lamp)`, and the game hears it as that player's. A game cannot ask for a node of the page, so a menu never affects a replay.

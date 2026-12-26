@@ -293,7 +293,7 @@ export class Page extends Node.Service<Page>()("Page", {
       const { Turn } = yield* Seat.anyone.read(Orbit), dt = yield* Node.delta
       yield* yaw.update(yaw => yaw + 2 * Turn * dt)
     }))
-    const match = yield* Session.add("Match", Session.local(MeadowGame), { input: Effect.map(yaw.get, turned) })
+    const match = yield* Session.add("Match", MeadowGame, { input: Effect.map(yaw.get, turned) })
     return { match, yaw: yaw.get }
   })
 }) {}
@@ -346,7 +346,7 @@ export const Pilot = Input.actions("Pilot", {
 })
 ```
 
-`Session.local(Game, { seats: 2 })` puts both seats into the game. Each seat becomes one player of the match, so [a branch for each player](/guides/nodes/#give-each-player-a-branch) is all it takes. A node that all players share reads each of them with `Player.of(id).read(Pilot)`. See [Resolve every player in one node](/guides/multiplayer/#resolve-every-player-in-one-node).
+Every seat of the page plays in a match that `Session.add` opens. Say [who plays](/guides/multiplayer/#play-with-several-people-at-one-machine) with `playing` when that should change. Each seat becomes one player of the match, so [a branch for each player](/guides/nodes/#give-each-player-a-branch) is all it takes. A node that all players share reads each of them with `Player.of(id).read(Pilot)`. See [Resolve every player in one node](/guides/multiplayer/#resolve-every-player-in-one-node).
 
 The option `pads: { 0: 0, 1: 1 }` of `Browser.run` pairs seats with gamepads. An unpaired seat reads every gamepad.
 
@@ -389,7 +389,7 @@ class Karts extends Node.Service<Karts>()("Karts", { make: Player.each("Karts", 
 const KartGame = Node.simulation(Karts, { input: [Wheel] })
 
 /** One person at this machine and three bots. */
-const race = Session.local(KartGame, { fill: 4 })
+const race = Session.add("Race", KartGame, { at: Session.here({ fill: 4 }) })
 ```
 
 `Input.drive` asks the bot at the start of every tick. The bot sees the game as the last tick left it.
@@ -401,7 +401,7 @@ const race = Session.local(KartGame, { fill: 4 })
 - **Whatever holds back the player holds back the bot.** During a countdown that [captures](#decide-who-receives-input) `Wheel`, the bot waits like everybody else.
 - **Of two bots on one action, the one that joined last has it.** Add a bot for a moment to take over, and free it to give the controls back.
 
-`fill` of `Session.local` keeps at least that many players in the match. Nobody is at the controls of those without a seat, so `Player.here` is `false` for them. When `seats` goes up, the new seat takes over the next of them as it stands. With `{ seats: 0, fill: 4 }` the game plays itself, such as behind a title screen.
+`fill` of `Session.here` keeps at least that many players in the match. Nobody is at the controls of those without a seat, so `Player.here` is `false` for them. A seat that joins `playing` takes over the next of them as it stands, and gives it back when it stops. With `fill: 4` and `playing: Effect.succeed([])` the game plays itself, such as behind a title screen.
 
 A bot remembers with `Node.state`, and takes chances with `Random` from Effect. It can follow [a behavior tree](/guides/ai/). In an online match every machine runs the bots, so nothing is sent for them. See [Play for whoever is missing](/guides/multiplayer/#play-for-whoever-is-missing).
 
@@ -473,7 +473,7 @@ import { Input, Session } from "arcadekit"
 import { RinkGame, Skate } from "./skate"
 
 const run = Effect.gen(function*() {
-  const session = yield* Session.run(Session.local(RinkGame))
+  const session = yield* Session.run(RinkGame)
   const seat = Input.sampler({ actions: [Skate] })
   seat.key("KeyD", true)
   for (let i = 0; i < 60; i++) yield* session.tick({ 0: seat.sample() })

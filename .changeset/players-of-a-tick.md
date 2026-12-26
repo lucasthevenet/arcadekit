@@ -24,4 +24,4 @@ const colours = Effect.map(Player.all, all => all.map(({ slot }) => palette[slot
 - `line.enroll(tick, players)` takes `{ id, here }` for each player, and `line.tell(tick, notes)` takes what the authority says.
 - A commit on the wire lists the players only when somebody came, went, dropped or returned.
 
-Checkpoints now use format 7, recordings format 12 and the wire version 12. Earlier saves, recordings and clients are refused.
+Checkpoints now use format 7, recordings format 12 and the wire version 13. Earlier saves, recordings and clients are refused.

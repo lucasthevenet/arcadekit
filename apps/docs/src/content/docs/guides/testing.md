@@ -94,8 +94,8 @@ class Screen extends Node.Service<Screen>()("Screen", {
   make: Effect.gen(function*() {
     const paused = yield* Node.state(false)
     yield* Node.connect(Seat.anyone.pressed(Keys.Pause), () => paused.update(now => !now))
-    const race = Session.local(RaceGame, { props: { runId: "today" } })
-    return { match: yield* Session.add("Match", race, { frozen: paused.get }), paused: paused.get }
+    const match = yield* Session.add("Match", RaceGame, { props: { runId: "today" }, frozen: paused.get })
+    return { match, paused: paused.get }
   })
 }) {}
 const ScreenView = Browser.node(Screen, h => h.main(h.button.on("click", Keys.Pause).children("Pause")))

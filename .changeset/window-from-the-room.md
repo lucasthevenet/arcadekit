@@ -10,4 +10,4 @@ join: room => Effect.map(connect(room), connection => ({
 }))
 ```
 
-A larger window helps players whose round trip takes longer than 12 ticks, because their own input then reaches the host in time. The host and the page need the same value. If they differ, the link is `lost` and its `reason` names both.
+A larger window helps players whose round trip takes longer than 12 ticks, because their own input then reaches the host in time. The host and the page need the same value. If they differ, the link is `refused` and its `detail` names both.

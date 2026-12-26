@@ -13,10 +13,9 @@ import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 
 const inspect = Effect.gen(function*() {
-  const live = yield* Session.run(
-    Session.local(RaceGame, { props: { runId: "practice" } }),
-    { record: true, checkpointInterval: 15 }
-  )
+  const live = yield* Session.run(RaceGame, {
+    props: { runId: "practice" }, record: true, checkpointInterval: 15
+  })
   for (let tick = 1; tick <= 76; tick++) {
     if (tick === 1 || tick === 31) live.press("0", Pad.Boost)
     yield* live.tick()
@@ -31,7 +30,7 @@ const inspect = Effect.gen(function*() {
 await Effect.runPromise(inspect)
 ```
 
-Player `"0"` is seat 0 of a local session. A page records its matches when `Browser.run` or `Browser.attach` receives `record: true`, and `Story.run` always does. The node that added the match reads the tape with `yield* match.recording`. It is an `Option`, which is `None` while an online match is still connecting.
+Player `"0"` is the first seat of a match on one machine. A page records its matches when `Browser.run` or `Browser.attach` receives `record: true`, and `Story.run` always does. The node that added the match reads the tape with `yield* match.recording`. It is an `Option`, which is `None` while an online match is still connecting.
 
 Use the same rules that produced the recording. Replaying starts no effects and submits no scores, because the nodes of a game have neither. A game with [physics](/guides/physics2d/) needs its solver layer here too, at the version that made the recording.
 
@@ -55,10 +54,9 @@ A position's checkpoint starts a new session. Send different input and compare t
 ```ts
 const branch = Effect.gen(function*() {
   const run = (resume?: string) => Effect.gen(function*() {
-    const race = yield* Session.run(
-      Session.local(RaceGame, { props: { runId: "practice" }, ...(resume !== undefined && { resume }) }),
-      { record: true }
-    )
+    const race = yield* Session.run(RaceGame, {
+      props: { runId: "practice" }, record: true, ...(resume !== undefined && { resume })
+    })
     if (resume === undefined) race.press("0", Pad.Boost)
     for (let tick = 0; tick < 30; tick++) yield* race.tick()
     return race.recording()!

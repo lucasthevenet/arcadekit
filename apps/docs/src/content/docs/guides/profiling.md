@@ -48,7 +48,7 @@ import { Session } from "arcadekit"
 import { Profiler } from "arcadekit/inspector"
 
 const measured = Effect.scoped(Effect.gen(function*() {
-  const game = yield* Session.run(Session.local(RaceGame, { props: { runId: "practice" } }))
+  const game = yield* Session.run(RaceGame, { props: { runId: "practice" } })
   const profile = yield* Profiler.attach(game, { maxTicks: 120 })
   game.press("0", Pad.Boost)
   for (let i = 0; i < 12; i++) yield* game.tick()

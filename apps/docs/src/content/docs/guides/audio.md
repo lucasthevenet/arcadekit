@@ -33,7 +33,7 @@ const finish = Asset.sound("/finish.ogg")
 
 class Practice extends Node.Service<Practice>()("Practice", {
   make: Effect.gen(function*() {
-    const race = yield* Session.add("Race", Session.local(RaceGame))
+    const race = yield* Session.add("Race", RaceGame)
     yield* Node.connect(race.heard(Boosted), () =>
       Node.fork(Audio.cue(boost, { bus: "effects" })))
     yield* Node.connect(race.heard(Finished), () =>

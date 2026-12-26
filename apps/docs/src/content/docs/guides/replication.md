@@ -11,7 +11,7 @@ A definition has a `shared` value that everybody gets. It can add an `owner` val
 
 ```ts
 import { Effect, Option, Random, Schema } from "effect"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Interest, Replica } from "arcadekit/replication"
 import { SessionHost } from "arcadekit/server"
@@ -83,19 +83,19 @@ const table = Effect.gen(function*() {
 
 ## Show it
 
-`Session.replica` opens the received view on a page. The node that adds it reads the newest `Replica.View` from `model`. It is `None` until the first one arrives.
+`Session.watch` opens a match that the page sees only through a view of it. `views` has the newest `Replica.View` of each player at this machine, or that of a spectator when nobody here plays. It is empty until the first one arrives.
 
 ```ts
 class Lounge extends Node.Service<Lounge>()("Lounge", {
   make: Effect.gen(function*() {
-    const table = yield* Session.add("Table", Session.replica(DuelView, { room: "table-1" }))
-    return { felt: table.model, link: table.link }
+    const table = yield* Session.watch("Table", DuelView, { at: Session.room("table-1") })
+    return { felt: table.views, link: table.link }
   })
 }) {}
 const LoungeView = Browser.node(Lounge, Effect.fn(function*(h, { felt }) {
-  const seen = yield* felt
-  if (Option.isNone(seen)) return h.p("Finding a table")
-  const { owner = [], shared } = seen.value
+  const [seen] = yield* felt
+  if (!seen) return h.p("Finding a table")
+  const { owner = [], shared } = seen
   return h.main(
     h.p(`${shared} played`),
     owner.map(card => h.button.key(card).on("click", Cards.Play({ card })).children(card))
@@ -103,12 +103,52 @@ const LoungeView = Browser.node(Lounge, Effect.fn(function*(h, { felt }) {
 }))
 ```
 
-The room answers as it does for `Session.online`, through a `Session.Transport` layer. `seats: 0` asks to watch. The page leaves the room when the node ends. To change rooms, free the node and spawn another one.
+The room answers as it does for `Session.add`, through a `Session.Transport` layer. `playing` says which seats play, and `Effect.succeed([])` asks to watch. The page leaves the room when the node ends. To change rooms, free the node and spawn another one.
+
+### Show each person their own part
+
+Two people at one machine have two views, each with secrets of its own. In the branch of a seat, `view` of the match is that of its player:
+
+```ts
+type Table = Session.Watched<number, never, readonly string[]>
+
+class Fan extends Node.Service<Fan>()("Fan", {
+  make: Effect.fn(function*({ table }: { readonly table: Table }) {
+    const { slot } = yield* Player.Me
+    return { slot, view: table.view }
+  })
+}) {}
+const FanView = Browser.node(Fan, Effect.fn(function*(h, { slot, view }) {
+  const seen = yield* view
+  if (Option.isNone(seen)) return h.p("Dealing")
+  const { owner = [] } = seen.value
+  return h.section.attr("aria-label", `Player ${slot + 1}`).children(
+    owner.map(card => h.button.key(card).on("click", Cards.Play({ card })).children(card))
+  )
+}))
+
+class Hands extends Node.Service<Hands>()("Hands", {
+  make: Effect.fn(function*({ at }: { readonly at: Session.Place }) {
+    const table = yield* Session.watch("Table", dealt, { at })
+    yield* Seat.each("Fans", Fan, { in: table, props: () => ({ table }) })
+  })
+}) {}
+export const HandsView = Browser.node(Hands, h => h.main(...h.nodes(FanView)))
+```
+
+`Player.Me` has the `id` and the `slot` of the player, so a page can lay out the table from their side.
+
+### Practise at home with the same screen
+
+`Hands` above is given `dealt`, the projection, and not `DuelView`. With the projection, `Session.watch` also takes a match on this machine, as in `at: Session.here({ fill: 2 })`. The machine runs the game then, and the page still sees no more than the view of each player here. So one screen serves practice and a room.
+
+- Nothing is secret from whoever owns the machine at home. The rules and all cards are in its memory.
+- The projection holds the game, so whoever imports it has the rules in their bundle. Import only the view where that matters. The match is then always in a room.
 
 - Buttons and axes travel to the authority with each tick, as in a rollback session. The nodes of the game hear them as usual.
 - List the choices a view may make in `input`. This machine never sees the nodes of the game, so it cannot look up what they listen to. A choice you leave out stays here. Buttons and axes need no entry.
 - A replicated client does not predict. A player sees their own move after one round trip. The outcome arrives in a later view, and there is no receipt.
-- `frozen` in the third argument of `Session.add` asks for a [pause](/guides/multiplayer/#pause-a-match-together), as for any match of several machines. `paused` of the `link` tells about one.
+- `frozen` in the third argument of `Session.watch` asks for a [pause](/guides/multiplayer/#pause-a-match-together), as for any match of several machines. `paused` of the `link` tells about one.
 - `lead` is how many ticks ahead of the newest view the client numbers its frames, eight by default. Give a slower link more. At the limit the client folds its frames together, so a press or a turn of the wheel is late and not lost.
 
 ## Send rows and only the ones in reach

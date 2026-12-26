@@ -14,9 +14,9 @@ Choose the data by what should survive.
 A checkpoint is one session as a string. It holds the tick, the seed, who is in the match, and every node with its state, timers and children. The page around it is not in it. The props of the root are not in it either, so store what the page needs to open the session again.
 
 - In a node of the page, `yield* match.checkpoint` returns the checkpoint as an `Option`.
-- Pass it back as `Session.local(RunGame, { props, resume })`. `resume` is read when the session opens. Spawn a new node that holds the session to load into a running page.
+- Pass it back as `Session.add("Run", RunGame, { props, at: Session.here({ resume }) })`. `resume` is read when the session opens. Spawn a new node that holds the session to load into a running page.
 - The game goes on as if nothing had happened. `make` runs again to connect the handlers, and then every state gets its saved value back.
-- A checkpoint this game cannot continue from is refused whole. `match.link` is then `rejected` and says why. Handle it and keep what progress you can.
+- A checkpoint this game cannot continue from is refused whole. `match.link` is then `refused` with the reason `checkpoint`. Handle it and keep what progress you can.
 - Treat checkpoints as trusted data of one build. Changing the states of a node, its name or its children makes older ones unreadable.
 
 A player suspends a run at the edge of lamp range. The restored run accepts the same press and keeps the same deadline.

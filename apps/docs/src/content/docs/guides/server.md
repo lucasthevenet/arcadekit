@@ -29,7 +29,7 @@ const play = Effect.scoped(Effect.gen(function*() {
 }))
 ```
 
-A page does none of this by hand. A node adds `Session.online` with `Session.add`, and a `Session.Transport` layer answers with the connection and the member the room gave it. See [join from a page](/guides/multiplayer/#join-from-a-page).
+A page does none of this by hand. A node adds the match with `at: Session.room(…)`, and a `Session.Transport` layer answers with the connection and the member the room gave it. See [join from a page](/guides/multiplayer/#join-from-a-page).
 
 ## Hold a member before the first link arrives
 
@@ -48,6 +48,30 @@ const lobby = Effect.scoped(Effect.gen(function*() {
 
 A link closing leaves the seat intact, and serving a new connection on the same seat is a reconnect. Closing the seat's scope releases the member: one of the match's own stays in the roster and plays neutral, and one admitted beyond them leaves the match at the next tick. Without a name, `admit` gives a newcomer an id that nobody had before in that match. For a seat limited to a match that has not started, pass `when` to check the confirmed state as the seat is handed out.
 
+## Let a link bring its own players
+
+`seat.serve` ties a link to one member that you admitted. `host.link` attaches a link that gets its players from the host, one for each seat that plays at that machine:
+
+```ts
+const couch = Effect.scoped(Effect.gen(function*() {
+  const host = yield* SessionHost.host(Session.online(TrackGame, { room, seats: 0 }), wire)
+  const [local, remote] = yield* Transport.pair()
+  yield* host.link(remote, { players: 2 })
+  const client = yield* SessionHost.join(TrackGame, local, wire)
+  client.play([0, 1])
+  yield* client.advance()
+  yield* host.advance()
+  yield* host.advance()
+  yield* client.advance()
+  return client.mine // Who plays from which seat.
+}))
+```
+
+- `players` is the most that this link can have. Zero lets it watch.
+- `playing` gives it players at once, when the server already knows which seats play. `Session.Transport` gets them from the page as `playing`.
+- The machine can change its mind during the match. A seat without a player gets one as soon as there is a place.
+- The players leave with the link. Use `host.admit` for somebody who may come back.
+
 ## Own the clock and the connections
 
 - **Clock.** `SessionHost.pace(host)` advances the match at its own rate until its scope closes. Its options take `maxSteps` and `backlog` to control catch-up. For a shared clock or a test, run `yield* host.advance()` once per tick instead. Give the game its `rate` in `Node.simulation`, and the host and every client run at it. Without one, set `dt` to the seconds one tick stands for on each of them. A client at another rate is refused.
@@ -57,7 +81,7 @@ A link closing leaves the seat intact, and serving a new connection on the same 
 - **Members.** `host.members` lists the players with `present` and `held`. `present` means a live link speaks for the member. The rules see the same in `here` of [`Player.all`](/guides/multiplayer/#know-who-is-in-the-match). `held` means a seat is taken, so nobody else can have it. `admit` fails with `SessionHost.SeatRejected` and the reason `full`, `occupied` or `denied`.
 - **Places.** `maxPlayers` is how many players the room takes. It is the `players` of the game unless you set it.
 - **Spectators.** `host.serve(null, connection)` attaches a peer that watches. It holds no member and submits nothing.
-- **Load.** `host.peers` reports each link. `queued` is the number of packets waiting for it, `heard` is the newest tick it sent a frame for, and `live` turns false once the host has given it up.
+- **Load.** `host.peers` reports each link. `queued` is the number of packets waiting for it, `players` is whom it speaks for, `heard` is the newest tick it sent a frame for, and `live` turns false once the host has given it up.
 - **State.** `host.session` is the running session. `host.session.confirmed.game.read(track => track.car(player))` asks the root node something as of the newest confirmed tick. `host.session.press(player, input)` acts for a member, and `host.session.submit(message)` sends a `Message.authority` without a policy. Pass `record: true` to `SessionHost.host` and call `host.session.recording()` for a tape that `Replay.run` accepts.
 
 A peer that sends nonsense, floods the host or stops reading loses its own link. The match goes on without it.

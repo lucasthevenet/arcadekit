@@ -51,7 +51,7 @@ For more specific requirements, see the following references.
 | Something others may want to know | A `Node.signal`. The node that emits it does not know who listens. |
 | An outcome the page or a policy needs | `Node.announce(message)`, with the message in `emits`. The page hears `match.heard(Message)`. |
 | A menu that takes over the controls | A node of the page with `Seat.anyone.capture("all")`. Everything outside it reads neutral input while it exists. |
-| A pause | `frozen` on `Session.add`. The clock of that session stops. For `Session.online` it asks the host, which allows a pause with `pause: { seconds }`. |
+| A pause | `frozen` on `Session.add`. The clock of that session stops. In a room it asks the host, which allows a pause with `pause: { seconds }`. |
 | A save, a request or a sound | `Node.fork(effect)` in a node of the page, from the handler of what the game announced. |
 | Hundreds of equal things | An ECS world inside a node, with `World.add`. A game does not need one otherwise. |
 
