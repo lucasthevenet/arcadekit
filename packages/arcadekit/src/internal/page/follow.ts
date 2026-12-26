@@ -64,7 +64,7 @@ export class Followed {
   live: Live | undefined
   readonly ears: Ear[] = []
   private rest: { readonly at: View<unknown>; readonly pose: unknown } | undefined
-  /** The last confirmed commit that was looked at, and whether it has the node. */
+  /** The last commit that was asked whether it has the node, and the answer. */
   private sure: { readonly at: View<unknown>; readonly there: boolean } | undefined
   constructor(
     readonly match: Held<any, any>, readonly heard: Ears, readonly above: Followed | undefined,
@@ -77,7 +77,20 @@ export class Followed {
     return this.last() ?? this.match.shown()?.now.game
   }
   last(): View<unknown> | undefined {
-    return this.end ?? this.above?.last()
+    return this.match.past ? undefined : this.end ?? this.above?.last()
+  }
+  /** Whether it is drawn. In the earlier commit of a development tool it may not be there yet. */
+  drawn(): boolean {
+    const { past } = this.match
+    return !past || this.isIn(past.game)
+  }
+  /** Whether a commit has this node. In another history the same number can belong to another one. */
+  private isIn(at: View<unknown>): boolean {
+    if (this.sure?.at !== at) {
+      const { saved, origin } = this, live = find(at, saved.id)?.live, born = live && bornOf(live), own = origin.saved.born!
+      this.sure = { at, there: live?.kind.key === saved.type && born!.tick === own.tick && born!.random === own.random }
+    }
+    return this.sure.there
   }
   /** What was shown at the last tick, and the number it had then. */
   private earlier(): { readonly at: View<unknown>; readonly id: number } | undefined {
@@ -91,15 +104,10 @@ export class Followed {
     const view = this.at(), now = find(view, this.saved.id)
     return now && { ...now, view: view! }
   }
-  /** The confirmed commit, when this node is in it. In another history the same number can belong to another node. */
+  /** The confirmed commit, when this node is in it. */
   agreed(): View<unknown> {
-    const at = this.match.asked("confirmed")?.game, { saved, origin } = this
-    if (!at) throw absent
-    if (this.sure?.at !== at) {
-      const live = find(at, saved.id)?.live, born = live && bornOf(live), own = origin.saved.born!
-      this.sure = { at, there: live?.kind.key === saved.type && born!.tick === own.tick && born!.random === own.random }
-    }
-    if (!this.sure.there) throw absent
+    const at = this.match.asked("confirmed")?.game
+    if (!at || !this.isIn(at)) throw absent
     return at
   }
   /** Where another node of its game is between the last tick and this one, or nothing when it is not there. */

@@ -22,17 +22,22 @@ export const layerOf = (space: Space<any>, node: Live) =>
 export const outside = <P>({ identity }: Space<P>): Standing<P> =>
   ({ here: identity, moved: undefined, stands: identity, origin: identity, followed: undefined })
 
+/** What following a game node changes for a node, whatever place it has itself. */
+function step<P>(space: Space<P>, own: Followed | undefined, { here, stands, origin, followed }: Standing<P>, alpha: number) {
+  if (!own) return { stands, origin, moved: undefined }
+  const pose = own.pose(space, alpha), inside = followed?.match === own.match
+  return { stands: pose, origin: inside ? origin : here, moved: inside ? space.relative(stands, pose) : pose }
+}
+/** Where the origin of the game is in the picture of a node. A layer is a picture of its own. */
+const originOf = <P>(space: Space<P>, node: Live, { stands, origin }: Pick<Standing<P>, "stands" | "origin">) =>
+  layerOf(space, node) ? space.relative(stands, space.identity) : origin
+
 /** Take the step from what is around a node to that node. The `first` one that is looked at may follow with one above it. */
 export function stand<P>(space: Space<P>, node: Live, around: Standing<P>, alpha: number, first: boolean): Standing<P> | undefined {
-  const holder = around.followed, own = followedOf(node) ?? (first ? followedBy(node) : undefined), followed = own ?? holder
-  let { stands, origin } = around, moved: P | undefined
-  if (own) {
-    const pose = own.pose(space, alpha)
-    const inside = holder?.match === own.match
-    moved = inside ? space.relative(stands, pose) : pose
-    if (!inside) origin = around.here
-    stands = pose
-  }
+  const own = followedOf(node) ?? (first ? followedBy(node) : undefined), followed = own ?? around.followed
+  if (own && !own.drawn()) return undefined
+  const stepped = step(space, own, around, alpha), { stands } = stepped, origin = originOf(space, node, stepped)
+  let { moved } = stepped
   if (node.place?.space === space) {
     const placed = node.place.own() as P | undefined
     if (placed === undefined) return undefined
@@ -40,7 +45,7 @@ export function stand<P>(space: Space<P>, node: Live, around: Standing<P>, alpha
   }
   // Nothing carries a picture of its own, so its node is at the origin of it.
   return layerOf(space, node)
-    ? { here: space.identity, moved: undefined, stands, origin: space.relative(stands, space.identity), followed }
+    ? { here: space.identity, moved: undefined, stands, origin, followed }
     : { here: moved ? space.compose(around.here, moved) : around.here, moved, stands, origin, followed }
 }
 
@@ -74,6 +79,7 @@ export function poseFrom<P>(space: Space<P>, asker: Live, id: number): P | undef
     return node && !node.freed ? standing(space, node, tree.alpha) : undefined
   }
   const pose = followed.other(space, tree.alpha, id), above = pose && around(space, asker, tree.alpha)
-  const own = above && stand(space, asker, above, tree.alpha, false)
-  return own && space.compose(own.origin, pose)
+  if (!above) return undefined
+  // The place of the asker is not read, because it can be what asks.
+  return space.compose(originOf(space, asker, step(space, followedOf(asker), above, tree.alpha)), pose)
 }

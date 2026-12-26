@@ -2,7 +2,7 @@
 import type * as Context from "effect/Context"
 import type * as Effect from "effect/Effect"
 import type { Id as PlayerId } from "../../Player.js"
-import type { Seat } from "../kernel/records.js"
+import type { Seat, State } from "../kernel/records.js"
 import { inOrder, type Current, type Live, type Tree, type View } from "../node/tree.js"
 import type { Match, Shown, Watched } from "./match.js"
 
@@ -46,9 +46,14 @@ export const settledOf = (shown: Shown, node: number): Around["confirmed"] => re
   return found && found.tree.read(found.live, read as never) as never
 }
 
+/** The commit of each session to show in place of the newest, by the path of its node. */
+export type Commits = ReadonlyMap<string, State>
+
 /** The page and every session it holds, as one beat left them. The page itself goes by the empty name. */
 export interface Frame {
   readonly sources: ReadonlyMap<string, Shown>
+  /** Those of the sessions that a development tool shows as they were at an earlier commit. */
+  readonly past?: Commits | undefined
   /** Whether something elsewhere holds back all input, so a node only looks as if it could be used. */
   readonly inert: (source: string, node: number) => boolean
 }

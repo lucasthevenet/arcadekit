@@ -675,7 +675,8 @@ export const press = (input: Pressable, player?: PlayerId): Effect.Effect<void, 
   Effect.map(Current, node => pageOf(node).press(input, player)) as never
 
 /** Whether a value has nodes in it, which could be told to change. */
-type HasNodes<A> = A extends Option.Option<infer B> ? HasNodes<B>
+type HasNodes<A> = A extends string | number | boolean | bigint ? never // A branded one is an object to the types.
+  : A extends Option.Option<infer B> ? HasNodes<B>
   : A extends readonly (infer B)[] ? HasNodes<B>
   : A extends object ? { readonly [K in keyof A]: A[K] extends Effect.Effect<any, any, any> | ((...args: any) => any) ? true : never }[keyof A]
   : never
@@ -690,6 +691,9 @@ export type Sights<Shape> = { readonly [K in keyof Shape as [Sight<Shape[K]>] ex
 /**
  * What a page sees of a node of a game: `Node.Observed<typeof Tank>`. It has the data the node offers, the Effects that
  * answer with data, and the signals. What could change the game is not there: functions, and Effects without an answer.
+ *
+ * Neither is an Effect whose answer has functions in it, such as the view of an ECS world. Offer the rows of it instead:
+ * `bodies: Effect.map(world.view, view => view.rows(moving))`.
  */
 export type Observed<T> = T extends Class<any, any, any, any, any, infer Made> ? Sights<Made>
   : T extends Context.Service<any, infer Shape> ? Sights<Shape> : never

@@ -108,6 +108,8 @@ export interface Held<E = never, R = never> {
   readonly speaker: () => PlayerId
   /** What a view draws, or nothing while there is no game. */
   readonly shown: (past?: State) => Shown | undefined
+  /** The earlier commit that is drawn right now, when a development tool asked for one. */
+  readonly past: State | undefined
   /** The moment that a node of the page asks about. It may be blending from the last tick, or want only what is confirmed. */
   readonly asked: (what: "now" | "confirmed") => Moment | undefined
 }
@@ -289,7 +291,7 @@ export function held<E, R>(
 
   const moment: Held<E, R>["asked"] = what => {
     const { earlier, agreed } = node.tree
-    return (earlier && before ? before : latest)?.[agreed ? "confirmed" : what]
+    return match.past ?? (earlier && before ? before : latest)?.[agreed ? "confirmed" : what]
   }
 
   const match: Held<E, R> = {
@@ -311,7 +313,8 @@ export function held<E, R>(
     },
     steer: (frame, seat) => steer ? steer["~arcadekit/Mapping"](frame, seat) : frame,
     advance, speaker, asked: moment,
-    shown(past) {
+    get past() { return node.tree.past?.get(path) },
+    shown(past = match.past) {
       if (!latest) return undefined
       const seats = seatsNow()
       return past ? { seats, now: past, confirmed: past } : { seats, ...latest, before }

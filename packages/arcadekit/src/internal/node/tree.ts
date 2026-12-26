@@ -23,7 +23,7 @@ import { jsonOf, textOf } from "../json.js"
 import { byText, draw } from "../kernel/records.js"
 import type { Pressable } from "../../input/actions.js"
 import type { Frame } from "../../input/frame.js"
-import type { SystemClock } from "../kernel/records.js"
+import type { State, SystemClock } from "../kernel/records.js"
 import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
 
 export type Run<A = void> = Effect.Effect<A, never, any>
@@ -735,6 +735,8 @@ export class Tree {
   alpha = 1
   /** The surface that is drawn right now. */
   screen: Screen | undefined
+  /** The earlier commits that a development tool wants drawn, by the path of their session, while a page is drawn. */
+  past: ReadonlyMap<string, State> | undefined
   /** Whether a page is asked for what it showed at the last tick. */
   earlier = false
   /** Whether a page is asked for what every machine agrees on, and not for what it predicts. */

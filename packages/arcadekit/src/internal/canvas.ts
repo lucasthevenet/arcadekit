@@ -106,6 +106,8 @@ export function hold(box: HTMLElement, size: PanelSize) {
   else natural(box, size)
   const pile = box.ownerDocument.createElement("span")
   pile.style.cssText = "display:grid;grid-template:100%/100%;width:100%;height:100%"
+  // Round corners cut a canvas, and what is in another element only when it clips.
+  if (getComputedStyle(box).overflow === "visible") box.style.overflow = "clip"
   box.append(pile)
   return (over: boolean) => {
     const canvas = box.ownerDocument.createElement("canvas")

@@ -1,6 +1,6 @@
 /** What the types of nodes that follow a game refuse. Checking the types is the test, as in `nodes.contract.ts`. */
 import { Context, Effect, Layer, type Option } from "effect"
-import { Node, Node2D, Session } from "arcadekit"
+import { Node, Node2D, Player, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { MatchScene, Tank, Turret } from "./fixtures/tanks/tanks.ts"
@@ -27,12 +27,14 @@ class Box extends Node.Service<Box>()("Box", {
   make: Effect.fnUntraced(function*() {
     const open = yield* Node.state(false), knocked = yield* Node.signal<number>()
     const owner = yield* Node.state<Option.Option<string>>(null as never)
-    return { name: "box", open, knocked, owner: owner.get, self: yield* Node.self }
+    const player = yield* Node.state<Player.Id | null>(null)
+    return { name: "box", open, knocked, owner: owner.get, player: player.get, self: yield* Node.self }
   })
 }) {}
 declare const box: Node.Observed<typeof Box>
 is<Is<typeof box.name, "box" | string>>()
 is<Is<typeof box.owner, Effect.Effect<Option.Option<string>>>>()
+is<Is<typeof box.player, Effect.Effect<Player.Id | null>>>()
 void box.self.node
 void box.open.get
 // @ts-expect-error a state can be read and not set
