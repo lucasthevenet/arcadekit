@@ -341,19 +341,25 @@ interface Builder extends Renderer.Builder<Draw, Node, Node2D.Pose> {
   readonly layer: Layer.Layer<Draw2D.Renderer2D | Pixi2D>
 }
 
+interface Box {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
 /** What a canvas draws, in the shapes of Pixi. */
 const plane: Draw2D.Vocabulary<Node> = {
   circle: (key, props) => draw.circle(key, props),
-  // A canvas draws one with a width below zero to the left.
-  rect: (key, { x, y, width, height, fill }) => draw.rect(key, {
-    x: Math.min(x, x + width), y: Math.min(y, y + height), width: Math.abs(width), height: Math.abs(height), fill
-  }),
+  rect: (key, { fill, ...box }) => draw.rect(key, { ...upright(box), fill }),
   // It has one line on a canvas, so a line break is a space.
   text: (key, { value, ...props }) => draw.text(key, value.replace(/[\t\n\f\r]/g, " "), { ...props, anchor: "baseline" }),
-  image: (key, { image, ...props }) => picture(key, image, props),
-  sprite: (key, { image, region, ...props }) => picture(key, image, { ...props, frame: region }),
+  image: (key, { image, ...box }) => picture(key, image, upright(box)),
+  sprite: (key, { image, region, ...box }) => picture(key, image, { ...upright(box), frame: region }),
   fade: (_, alpha, shape) => ({ ...shape, props: { ...shape.props, alpha } }) as Node
 }
+/** A canvas draws one with a width below zero to the left, and does not mirror it. */
+const upright = ({ x, y, width, height }: Box): Box =>
+  ({ x: Math.min(x, x + width), y: Math.min(y, y + height), width: Math.abs(width), height: Math.abs(height) })
 function picture(key: string, image: CanvasImageSource, props: Sprite): Node {
   if (is("SVGImageElement", image)) throw new TypeError("PixiJS cannot draw an SVG <image>. Use an <img> or an ImageBitmap")
   // It is still loading, and a canvas draws nothing until it is there either.

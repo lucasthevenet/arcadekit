@@ -2,8 +2,8 @@
  * Nodes that draw themselves: sprites, shapes, text and a camera. Add them to a node of a page, most often to one that
  * follows a node of a game, and put a {@link surface} on the page that shows them.
  *
- * They look the same with every renderer that provides `Renderer2D`: `Canvas.layer`, or `Pixi.layer` from
- * `@arcadekit/pixi`.
+ * They look the same with every renderer that provides `Renderer2D`: `Canvas.layer`, `Pixi.layer` from
+ * `@arcadekit/pixi`, or `Vgpu.layer` from `@arcadekit/vgpu`.
  *
  * @example
  * ```ts

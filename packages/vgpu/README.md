@@ -26,9 +26,37 @@ const BayView = Vgpu.node(Bay, { size: [320, 180] }, h => [
 ])
 ```
 
-`h.nodes` draws every buoy below the bay in tree order. `h.pose` is where a node is. The adapter has no groups, so a view adds it to its shapes itself. Give a view its bitmaps with `assets`, as in `{ size: [320, 180], assets: { car: Asset.texture("/car.png") } }`, and draw `h.assets.car`. Nothing is drawn before they are loaded. `size: "fill"` follows the element instead, for a [full window](https://arcadekit.dev/guides/renderers/#fill-the-window). `Browser.game` makes a page of one game. For menus and HTML controls, [put HTML around the canvas](https://arcadekit.dev/guides/first-node/#put-html-around-the-canvas). See [Draw a game of many nodes](https://arcadekit.dev/guides/renderers/#draw-a-game-of-many-nodes).
+`h.nodes` draws every buoy below the bay in tree order. `h.pose` is where a node is, and a view adds it to its shapes itself. Give a view its bitmaps with `assets`, as in `{ size: [320, 180], assets: { car: Asset.texture("/car.png") } }`, and draw `h.assets.car`. Nothing is drawn before they are loaded. `size: "fill"` follows the element instead, for a [full window](https://arcadekit.dev/guides/renderers/#fill-the-window). `Browser.game` makes a page of one game. For menus and HTML controls, [put HTML around the canvas](https://arcadekit.dev/guides/first-node/#put-html-around-the-canvas). See [Draw a game of many nodes](https://arcadekit.dev/guides/renderers/#draw-a-game-of-many-nodes).
 
-- `h.rect`, `h.circle` and `h.sprite` use logical pixels. Circles use their center. Rectangles and sprites use their top-left corner, with rotation in radians about their center. Use the `assets` of the view to load bitmaps and `frame: [x, y, width, height]` for an atlas region.
+## Nodes that draw themselves
+
+`Vgpu.layer` draws the nodes of `Draw2D`, and they look as they do with `Canvas.layer`. That includes text, CSS colors, cameras and layers:
+
+```ts
+import { Draw2D } from "arcadekit/browser"
+
+class BuoyView extends Node.Service<BuoyView>()("BuoyView", {
+  make: Effect.fnUntraced(function*(buoy: Node.Observed<typeof Buoy>) {
+    yield* Draw2D.Circle.add("Float", { x: 0, y: 0, radius: 12, fill: "tomato" })
+    yield* Draw2D.Text.add("Name", { x: 16, y: 4, value: "Buoy", font: "12px sans-serif", fill: "white" })
+  })
+}) {}
+
+const run = Effect.scoped(Browser.run(Draw2D.surface(Page, { size: [320, 180] }), element)).pipe(
+  Effect.provide(Vgpu.configure({ antialias: true }).layer))
+```
+
+`Page` follows the buoys with `Node.follow(Buoy, BuoyView, { in: match })`. Edges are only smooth with `antialias`. A canvas or a video is uploaded before each frame because it can change, so use an `ImageBitmap` for one that does not.
+
+Use `Vgpu.paint` in a node to draw with the shapes below. Rectangles, circles, sprites and batches are drawn where the node is. `h.effect` and `h.draw` cover the whole surface. Their bindings can be a function that gets the place of the node, for a shader that follows it:
+
+```ts
+yield* Vgpu.paint(h => h.effect("glow", glow, (use, at) => ({ at: [at.x, at.y, at.angle, at.scale] })))
+```
+
+## Shapes
+
+- `h.rect`, `h.circle` and `h.sprite` use logical pixels. A `fill` is a number or a CSS color. Circles use their center. Rectangles and sprites use their top-left corner, with rotation in radians about their center. Use the `assets` of the view to load bitmaps and `frame: [x, y, width, height]` for an atlas region.
 - `h.batch(key, image, count, write)` writes into a reusable instance buffer. Pass `null` for colored rectangles. Each callback receives a reset scratch row and its index. Set `x`, `y`, `width`, `height`, `tint`, `alpha` and `rotation` directly. Do not hold onto the row.
 - `h.effect(key, shader, bindings, blend)` runs a fullscreen fragment shader. Use a prepared `vgpu.ShaderSource`. Blend defaults to `"alpha"`.
 - `h.draw(key, options, bindings, call)` uses native `vgpu.DrawOptions`. Keep the options object stable, update bindings per frame and supply call parameters such as `instances` in the final argument. The adapter owns the target. Custom GPU buffers and geometry remain caller-owned.

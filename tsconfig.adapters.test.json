@@ -1,6 +1,6 @@
 {
   "extends": "./tsconfig.test.json",
   "compilerOptions": { "skipLibCheck": true },
-  "include": ["test/pixi*", "test/fixtures/circuit/pixi*", "test/vgpu*", "test/fixtures/circuit/vgpu*", "test/browser/fill.test.ts", "test/browser/gpu-cost.test.ts", "test/browser/nodes.test.ts", "test/browser/renderers.test.ts", "test/browser/page-renderers.test.ts", "test/browser/vgpu.test.ts", "test/browser/node-follow-pixi.test.ts"],
+  "include": ["test/pixi*", "test/fixtures/circuit/pixi*", "test/vgpu*", "test/fixtures/circuit/vgpu*", "test/browser/fill.test.ts", "test/browser/gpu-cost.test.ts", "test/browser/nodes.test.ts", "test/browser/renderers.test.ts", "test/browser/page-renderers.test.ts", "test/browser/vgpu.test.ts", "test/browser/node-follow-pixi.test.ts", "test/browser/node-follow-vgpu.test.ts"],
   "exclude": []
 }

@@ -23,8 +23,14 @@ async function open(settings: Settings, forget: () => void) {
   if (settings.onError) gpu.onError(settings.onError)
   const resources = store(gpu)
   const surfaces = new Set<{ readonly destroy: () => void }>()
+  // A test without a browser has no fonts.
+  const { fonts } = globalThis.document ?? {}
+  const typeface = { loaded: 0 }
+  const loaded = () => { typeface.loaded++ }
+  fonts?.addEventListener("loadingdone", loaded)
   function close() {
     forget()
+    fonts?.removeEventListener("loadingdone", loaded)
     try {
       for (const surface of surfaces) surface.destroy()
       resources.sweep()
@@ -40,7 +46,11 @@ async function open(settings: Settings, forget: () => void) {
   void gpu.lost.then(() => {
     Deferred.doneUnsafe(lost, Effect.runSyncExit(Effect.try({ try: close, catch: cause => cause })))
   })
-  return { gpu, resources, surfaces, close, lost }
+  return {
+    gpu, resources, surfaces, close, lost,
+    /** How often fonts came in. A text that was written before that may need another one. */
+    typeface
+  }
 }
 
 /** One device per running game for all canvases of a builder. */

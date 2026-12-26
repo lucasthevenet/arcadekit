@@ -3,114 +3,17 @@ import { expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Layer } from "effect"
 import * as P from "pixi.js"
 import { Node, Node2D, Session } from "arcadekit"
-import { Browser, Canvas, Draw2D } from "arcadekit/browser"
+import { Browser, Draw2D } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
+import { compared, names, pixels, size, tiles } from "../draw2d-scenes.ts"
 import { present, presentUntil, services, stage } from "../surfaces.ts"
-
-const size = [200, 160] as const
-
-/** Four colours, so a part of it tells which part it is. */
-function tiles() {
-  const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d")!
-  canvas.width = canvas.height = 16
-  ;["#ff0000", "#00ff00", "#0000ff", "#ffff00"].forEach((color, i) => {
-    ctx.fillStyle = color
-    ctx.fillRect(8 * (i % 2), 8 * (i >> 1), 8, 8)
-  })
-  return canvas
-}
-
-/** The pixels of the only canvas in an element, over black. */
-function pixels(element: Element) {
-  const from = element.querySelector("canvas")!, to = document.createElement("canvas")
-  to.width = from.width
-  to.height = from.height
-  const ctx = to.getContext("2d")!
-  ctx.fillRect(0, 0, to.width, to.height)
-  ctx.drawImage(from, 0, 0)
-  const { data } = ctx.getImageData(0, 0, to.width, to.height)
-  return { data, at: (x: number, y: number) => [...data.slice((y * to.width + x) * 4, (y * to.width + x) * 4 + 3)] }
-}
-type Pixels = ReturnType<typeof pixels>
-
-/** The part of the pixels that are clearly another colour, and the part that is not black at all. */
-function apart(a: Pixels, b: Pixels) {
-  let other = 0, drawn = 0
-  for (let i = 0; i < a.data.length; i += 4) {
-    const far = Math.max(...[0, 1, 2].map(c => Math.abs(a.data[i + c]! - b.data[i + c]!)))
-    if (far > 96) other++
-    if (a.data[i]! + a.data[i + 1]! + a.data[i + 2]! > 48) drawn++
-  }
-  return { other: other / (a.data.length / 4), drawn: drawn / (a.data.length / 4) }
-}
 
 const bare = Pixi.configure({ antialias: true, preserveDrawingBuffer: true }).layer
 
-/** Draw a node that has no game with one renderer, and give what is on the screen. */
-const shown = (type: any, renderer: Layer.Layer<any>) => Effect.scoped(Effect.gen(function*() {
-  const element = yield* stage
-  const handle = yield* Browser.attach(Draw2D.surface(type, { size }) as any, element) as any
-  const drawn = () => { const { data } = pixels(element); return data.some((n, i) => i % 4 < 3 && n > 0) }
-  yield* presentUntil(handle, drawn)
-  return pixels(element)
-})).pipe(Effect.provide(Layer.merge(services, renderer))) as Effect.Effect<Pixels>
-
-const scenes = {
-  "shapes and colours": Effect.gen(function*() {
-    yield* Draw2D.Rect.add("Named", { x: 5, y: 5, width: 40, height: 30, fill: "tomato" })
-    yield* Draw2D.Rect.add("Backwards", { x: 100, y: 40, width: -30, height: -20, fill: "#0f0" })
-    yield* Draw2D.Circle.add("Disc", { x: 60, y: 90, radius: 40, fill: "rgb(80, 120, 255)" })
-    yield* Draw2D.Circle.add("Clear", { x: 100, y: 90, radius: 40, fill: "rgba(255, 255, 0, 0.5)" })
-    yield* Draw2D.Rect.add("Faded", { x: 130, y: 10, width: 50, height: 120, fill: "white", opacity: 0.4 })
-    yield* Draw2D.Rect.add("Hidden", { x: 0, y: 0, width: 200, height: 160, fill: "white", visible: false })
-  }),
-  // The first letter reaches out to the left, and the second has two accents.
-  "text on its line": Effect.gen(function*() {
-    yield* Draw2D.Text.add("Large", { x: 40, y: 80, value: "jẪg", font: "italic bold 80px serif", fill: "white" })
-    yield* Draw2D.Text.add("Leaning", { x: 10, y: 125, value: "fjord\nfj", font: "italic 30px Georgia, serif", fill: "#ff8800" })
-    yield* Draw2D.Text.add("Points", { x: 10, y: 150, value: "12 pt", font: "18pt monospace", fill: "aqua" })
-  }),
-  "pictures and parts of them": Effect.gen(function*() {
-    const image = tiles()
-    yield* Draw2D.Image.add("Whole", { x: 10, y: 10, width: 64, height: 48, image })
-    yield* Draw2D.Sprite.add("Part", { x: 90, y: 10, width: 40, height: 80, image, region: [8, 0, 8, 8] })
-    yield* Draw2D.Sprite.add("Other", { x: 10, y: 80, width: 40, height: 40, image, region: [0, 8, 8, 8] })
-  }),
-  "a turned node under a camera, and a layer that the camera leaves alone": Effect.gen(function*() {
-    class Ship extends Node.Service<Ship>()("Ship", {
-      make: Effect.fnUntraced(function*() {
-        yield* Node2D.place({ x: 3, y: 1, angle: 0.5 })
-        // They are far smaller than a pixel is wide until the camera makes them large.
-        yield* Draw2D.Circle.add("Hull", { x: 0, y: 0, radius: 1, fill: "red" })
-        yield* Draw2D.Rect.add("Mast", { x: 1, y: -0.1, width: 2, height: 0.2, fill: "white" })
-        yield* Draw2D.Text.add("Name", { x: -2, y: 3, value: "Ada", font: "1.5px serif", fill: "lime" })
-      })
-    }) {}
-    class Hud extends Node.Service<Hud>()("Hud", {
-      make: Effect.fnUntraced(function*() {
-        yield* Draw2D.layer
-        yield* Draw2D.Rect.add("Bar", { x: 0, y: 0, width: 200, height: 20, fill: "blue" })
-      })
-    }) {}
-    class Eye extends Node.Service<Eye>()("Eye", {
-      make: Effect.fnUntraced(function*() {
-        yield* Node2D.place({ x: 3, y: 2, angle: 1 })
-        yield* Draw2D.Camera.add("Camera", { zoom: 24 })
-      })
-    }) {}
-    yield* Hud.add("Hud")
-    yield* Ship.add("Ship")
-    yield* Eye.add("Eye")
-  })
-}
-
-it.live.each(Object.keys(scenes) as (keyof typeof scenes)[])("draws %s as a canvas does", name => Effect.gen(function*() {
-  class Scene extends Node.Service<Scene>()("Scene", { make: () => scenes[name] as Effect.Effect<void, never, never> }) {}
-  const canvas = yield* shown(Scene, Canvas.layer), pixi = yield* shown(Scene, bare)
-  const { other, drawn } = apart(canvas, pixi)
+it.live.each(names)("draws %s as a canvas does", name => Effect.gen(function*() {
+  const { other, drawn } = yield* compared(name, bare)
   expect(drawn).toBeGreaterThan(0.05)
-  // Only edges may differ, because each has its own way to smooth them.
-  expect(other).toBeLessThan(0.001)
+  expect(other).toBeLessThan(0.0005)
 }))
 
 class Buoy extends Node.Service<Buoy>()("Buoy", {
