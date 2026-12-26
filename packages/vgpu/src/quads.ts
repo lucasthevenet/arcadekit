@@ -102,9 +102,9 @@ export function quads(
     for (const sheet of sheets.values()) sheet.used = false
   }
 
-  /** `round` is how far a circle fills its quad, and 0 for anything else. */
+  /** `round` is how far a circle fills its quad, and 0 for anything else. `adds` is whether it only brightens. */
   function write({ x: left, y: top, angle, scale }: Placed, x: number, y: number, width: number, height: number,
-    color: Color, alpha = 1, rotation = 0, round = 0, frame?: readonly [number, number, number, number]) {
+    color: Color, alpha = 1, rotation = 0, round = 0, frame?: readonly [number, number, number, number], adds = false) {
     const i = count++ * floats
     const { rgb, alpha: own } = typeof color === "string" ? ink(color) : { rgb: color, alpha: 1 }
     const c = Math.cos(angle) * scale, s = Math.sin(angle) * scale
@@ -124,7 +124,7 @@ export function quads(
     data[i + 12] = Math.cos(angle + rotation)
     data[i + 13] = Math.sin(angle + rotation)
     data[i + 14] = round
-    data[i + 15] = Number(smooth && round > 0)
+    data[i + 15] = adds ? -1 : Number(smooth && round > 0)
   }
 
   function flush(pass: V.FramePass) {
@@ -233,7 +233,7 @@ export function quads(
           row.tint = 0xffffff
           row.alpha = 1
           node.write(row, i)
-          write(at, row.x, row.y, row.width, row.height, row.tint, row.alpha, row.rotation)
+          write(at, row.x, row.y, row.width, row.height, row.tint, row.alpha, row.rotation, 0, undefined, node.blend === "add")
         }
         break
       default: {

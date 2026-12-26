@@ -108,7 +108,7 @@ Import `Camera2D`, `Camera3D` and `Viewport` from `arcadekit/camera` for bounded
 
 Use [`RenderGraph`](https://arcadekit.dev/guides/lighting/) from `@arcadekit/three` to combine rendering passes such as depth outlines and glow.
 
-`Particles` and `Trail` from `arcadekit/particles` run bounded visual effects independently of game randomness.
+[`Draw2D.Particles`](https://arcadekit.dev/guides/particles/) is a node that emits sparks and smoke, and `Draw3D.Particles` from `@arcadekit/three` does so in space. `Particles`, `Particles3D` and `Trail` from `arcadekit/particles` run the same bounded effects for a picture you draw by hand.
 
 `Quality` and `Visibility` from `arcadekit/quality` provide browser capability checks, adaptive resolution and culling.
 
