@@ -151,7 +151,7 @@ export const RunGame = Node.simulation(Run, { input: [Helm], emits: [BeaconLit, 
 | Ask a node above | `yield* Match` in a handler |
 | Two classes that need each other | `Node.Contract` for the one above, and `Node.implement` to say how it is made |
 | End this node, with all below it | `Node.free` |
-| Remember another node | Store its `Node.self`. `Node.part(ref, Health)` finds what it offers, if it is still there. Never keep what `spawn` returned: reading it fails once the member is gone. |
+| Remember another node | Store its `Node.self`. `Node.part(ref, Health)` finds what it offers, if it is still there. Do not keep what `spawn` returned in a handler: reading it fails once the member is gone. A `make` may keep what it spawned itself. |
 | Every node of a class | `Node.all(Enemy)` |
 | A place | `Node2D.place({ x, y })` or `Node3D.place`. Children go where their parent goes. `Node2D.pose` is where the node is in the game. |
 | Held controls | `yield* Node.input(Group, player)` |

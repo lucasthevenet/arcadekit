@@ -19,7 +19,7 @@ import * as Scheduler from "effect/Scheduler"
 import * as Schema from "effect/Schema"
 import { freeze } from "../data.js"
 import { NodeFailed } from "../errors.js"
-import { jsonOf } from "../json.js"
+import { jsonOf, textOf } from "../json.js"
 import { byText, draw } from "../kernel/records.js"
 import type { Pressable } from "../../input/actions.js"
 import type { Frame } from "../../input/frame.js"
@@ -695,15 +695,25 @@ export class Tree {
   /** Whether a node can become what was saved by taking its values, without being made again. */
   private fits(node: Live, saved: Saved): boolean {
     if (node.last === saved && !node.touched) return true
-    if (node.freed && !saved.freed || node.id !== saved.id || node.kind.key !== saved.type) return false
-    if (node.props !== saved.props && node.parent?.join) return false
-    // In another history the same number, and even the same props, can belong to a node that joined at another time.
-    if (node.born?.tick !== saved.born?.tick || node.born?.random !== saved.born?.random) return false
+    if (node.freed && !saved.freed || !this.same(node, saved, false)) return false
     if (node.join) return true // Members are compared one by one.
     return saved.children.every(child => {
       const own = node.children.find(it => it.name === child.name)
       return own !== undefined && this.fits(own, child)
     })
+  }
+
+  /**
+   * Whether a node is the one that was saved. In another history the same number, and even the same props, can belong to
+   * a node that joined at another time. With the same birth and equal props `make` gives the same node, even when it
+   * wrote the props down anew.
+   */
+  private same(node: Live, saved: Saved, decode: boolean): boolean {
+    if (node.id !== saved.id || node.kind.key !== saved.type) return false
+    if (node.born?.tick !== saved.born?.tick || node.born?.random !== saved.born?.random) return false
+    if (!node.parent?.join || node.props === saved.props) return true
+    const codec = node.kind.props && jsonOf(node.kind.props), write = (props: unknown) => textOf(codec ? codec.encode(props) : plain(props))
+    return write(node.props) === (decode ? textOf(saved.props) : write(saved.props))
   }
 
   /** Make a node a second time, exactly as the first time, then give it what was saved. */
@@ -753,7 +763,8 @@ export class Tree {
     const had = new Map(group.children.map(it => [it.id, it]))
     const kept = saved.children.map(member => {
       const own = had.get(member.id)
-      if (own && !decode && this.fits(own, member)) {
+      // A member that `make` spawned is there already, and whoever spawned it keeps what it offers.
+      if (own && (decode ? !own.freed && this.same(own, member, true) : this.fits(own, member))) {
         had.delete(member.id)
         this.put(own, member, decode)
         return own

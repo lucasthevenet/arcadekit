@@ -152,7 +152,7 @@ A game that lacks something does not compile. Put a `Turret` in a tree without a
 
 A member that is spawned during a tick is there at once, and hears presses and signals from then on. Its own `Node.process` and its timers run from the next tick on, whatever it was that spawned it: a player who joined, a press, a timer or another `Node.process`.
 
-What `spawn` gives you is good for as long as the member lives. Use it on the spot, and do not keep it in a variable or a state. After the tick in which the member ended, reading its state fails. [Keep its `Node.self`](#find-another-node) to come back to it later.
+What `spawn` gives you is good for as long as the member lives. Use it on the spot, and do not keep it in a state, or in a variable that a handler sets. A `make` that spawns a member may keep it, because `make` runs again whenever the member does. After the tick in which the member ended, reading its state fails. [Keep its `Node.self`](#find-another-node) to come back to it later.
 
 The function you give to `Node.group` runs again when an online match goes back to an earlier tick or a save is loaded. So it can only connect to signals. It fails when it reads or changes the rest of the game. Do that in the handler, or after `spawn`.
 

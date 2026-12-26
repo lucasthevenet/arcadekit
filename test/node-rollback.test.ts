@@ -98,6 +98,51 @@ describe("a rollback", () => {
   })
 })
 
+describe("a member that `make` spawns", () => {
+  /** Keeps what `spawn` returned, which is sound: `make` runs again whenever the member does. */
+  class Crew extends Node.Service<Crew>()("Crew", {
+    make: Effect.fnUntraced(function*(_: { readonly ship: number }) {
+      const sailors = yield* Node.group("Sailors", Sailor), first = yield* sailors.spawn({ rank: 1 })
+      const seen = yield* Node.state(0)
+      yield* Node.process(Effect.flatMap(first.count, seen.set))
+      return { first, all: sailors.all, seen: seen.get }
+    })
+  }) {}
+  class Sailor extends Node.Service<Sailor>()("Sailor", {
+    make: Effect.fnUntraced(function*({ rank }: { readonly rank: number }) {
+      const count = yield* Node.state(0)
+      yield* Node.process(count.update(n => n + rank))
+      return { count: count.get }
+    })
+  }) {}
+  class Fleet extends Node.Service<Fleet>()("Fleet", {
+    make: Effect.fnUntraced(function*() {
+      const crews = yield* Node.group("Crews", Crew), flag = yield* crews.spawn({ ship: 0 })
+      yield* Node.connect(Node.pressed(Pad.Add), () => crews.spawn({ ship: 1 }))
+      yield* Node.connect(Node.pressed(Pad.End), () => crews.free(({ ship }) => ship === 1))
+      return { flag, crews: crews.all }
+    })
+  }) {}
+  const make = () => open(Node.simulation(Fleet, { input: [Pad] }))
+  const look = (state: State) => (state.game as unknown as Node.View<typeof Fleet.Service>).read(fleet =>
+    Effect.flatMap(fleet.crews, crews => Effect.forEach([fleet.flag, ...crews], crew => Effect.gen(function*() {
+      return [yield* crew.first.count, yield* (yield* crew.all)[0]!.count, yield* crew.seen]
+    }))))
+
+  it("is the one its parent kept, after a load and after a rollback", () => {
+    everywhere(make, [quiet, press("Add"), quiet, quiet, press("End"), quiet, press("Add"), quiet])
+  })
+  it("answers in a view of an older tick, and in a game that was loaded", () => {
+    const game = make(), there = run(game, game.start(["0"], 1), press("Add"), quiet, quiet)
+    const now = look(there)
+    expect(now).toEqual([[3, 3, 2], [3, 3, 2], [2, 2, 1]])
+    const other = make()
+    expect(look(load(other, save(game, there)))).toEqual(now)
+    run(game, there, press("End"), quiet)
+    expect(look(there)).toEqual(now)
+  })
+})
+
 describe("what `make` returned", () => {
   it("does not go into a state, because no commit can hold it", () => {
     class Field extends Node.Service<Field>()("Field", {
@@ -148,6 +193,16 @@ describe("what a group does for each member", () => {
   it("cannot change what is outside of it, which would happen again in a rollback", () => {
     expect(refused(count => count.update(n => n + 1))).toThrow("only connect")
     expect(refused((_, spawn) => spawn)).toThrow("only connect")
+  })
+  it("leaves counting to whoever spawns, and a load counts nothing again", () => {
+    class Field extends Node.Service<Field>()("Field", {
+      make: Effect.fnUntraced(function*() {
+        const count = yield* Node.state(0), all = yield* Node.group("All", Counter)
+        yield* Node.connect(Node.pressed(Pad.Add), () => Effect.andThen(all.spawn(), count.update(n => n + 1)))
+      })
+    }) {}
+    const end = everywhere(() => open(Node.simulation(Field, { input: [Pad] })), [press("Add"), quiet, press("Add"), quiet])
+    expect(end.tree.root.cells[0]).toBe(2)
   })
   it("cannot read what is outside of it, which would have another answer in a rollback", () => {
     expect(refused(count => count.get)).toThrow("only connect")

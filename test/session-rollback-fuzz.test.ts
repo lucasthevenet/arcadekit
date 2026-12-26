@@ -47,12 +47,23 @@ class Fuse extends Node.Service<Fuse>()("Fuse", {
   })
 }) {}
 
+/** Spawned in the `make` of a charge, which keeps what it offers. */
+class Spark extends Node.Service<Spark>()("Spark", {
+  make: Effect.fnUntraced(function*({ heat }: { readonly heat: number }) {
+    const glow = yield* Node.state(0)
+    yield* Node.process(glow.update(n => n + heat))
+    return { glow: glow.get }
+  })
+}) {}
+
 /** What `make` finds out about its birth is no state, so a charge of another history must not be taken for this one. */
 class Charge extends Node.Service<Charge>()("Charge", {
   make: Effect.fnUntraced(function*(_: { readonly size: number }) {
     const born = yield* Clock.currentTimeMillis, luck = yield* Random.next
+    const sparks = yield* Node.group("Sparks", Spark), spark = yield* sparks.spawn({ heat: 2 })
     const fuse = yield* Fuse.add("Fuse"), sum = yield* Node.state(0), blown = yield* Node.signal()
-    yield* Node.process(Effect.flatMap(fuse.burnt, burnt => sum.update(n => n + burnt + born + luck)))
+    yield* Node.process(Effect.flatMap(Effect.all([fuse.burnt, spark.glow]), ([burnt, glow]) =>
+      sum.update(n => n + burnt + glow + born + luck)))
     yield* Node.after("90 millis", Effect.andThen(blown.emit(), Node.free))
     return { sum: sum.get, blown }
   })
