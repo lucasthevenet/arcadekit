@@ -1,7 +1,11 @@
 import type * as V from "vgpu"
 import type { Asset } from "arcadekit/assets"
-import type { Color, Image, Text } from "./pictures.js"
+import type { Pictures } from "arcadekit/browser"
 import type { Use } from "./resources.js"
+
+type Color = Pictures.Color
+type Image = Pictures.Image
+type Text = Pictures.Text
 
 /** Where something is on the surface, turned by `angle` radians and drawn `scale` times as large. */
 export interface Placed {

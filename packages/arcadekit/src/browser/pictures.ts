@@ -1,9 +1,10 @@
-import type { Asset } from "arcadekit/assets"
+/** What a browser makes of CSS colors, fonts and images, for a renderer that has to upload them to a graphics card. */
+import type { Texture } from "../assets/Asset.js"
 
 /** A CSS color, or a number such as `0xff8800`. */
 export type Color = number | string
-/** What the adapter can upload. */
-export type Image = Asset.Texture | Exclude<CanvasImageSource, SVGImageElement>
+/** What a graphics card can take. */
+export type Image = Texture | Exclude<CanvasImageSource, SVGImageElement>
 /** A line of text, written from `x` on a line at `y`. */
 export interface Text {
   readonly x: number
@@ -23,14 +24,21 @@ interface Elements {
   readonly SVGImageElement: SVGImageElement
   readonly VideoFrame: VideoFrame
 }
-/** Whether it is one of these. A test without a browser has none of them. */
-export function is<K extends keyof Elements>(kind: K, image: unknown): image is Elements[K] {
+/** A test without a browser has none of them. */
+function is<K extends keyof Elements>(kind: K, image: unknown): image is Elements[K] {
   const type = (globalThis as unknown as Partial<Record<K, new() => Elements[K]>>)[kind]
   return type !== undefined && image instanceof type
 }
 /** Whether its picture can change while it stays the same object. */
 export const changes = (image: Image) =>
   is("HTMLCanvasElement", image) || is("HTMLVideoElement", image) || is("OffscreenCanvas", image)
+
+/** Whether it has loaded. A canvas draws nothing before that either. */
+export function here(image: CanvasImageSource): image is Exclude<CanvasImageSource, SVGImageElement> {
+  if (is("SVGImageElement", image)) throw new TypeError("WebGPU cannot draw an SVG <image>. Use an <img> or an ImageBitmap")
+  if (is("HTMLImageElement", image)) return image.complete
+  return !is("HTMLVideoElement", image) || image.readyState >= image.HAVE_CURRENT_DATA
+}
 
 /** Its own size in pixels, whatever size the page gives it. */
 export function sizeOf(image: Image): readonly [width: number, height: number] {
