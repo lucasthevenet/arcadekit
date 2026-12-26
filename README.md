@@ -79,4 +79,4 @@ See the [release guide](.changeset/README.md) for publishing credentials, retrie
 
 ## Build and pack
 
-Use `pnpm run build` for all packages or `pnpm run build:core` for the core alone. To test the published package layout locally, run `pnpm --filter arcadekit pack` for one tarball or `pnpm --filter './packages/*' pack` for all packages. Each package builds before packing.
+Use `pnpm run build` for all packages or `pnpm run build:core` for the core alone. To test the published package layout locally, run `pnpm --filter arcadekit pack` for one tarball or `pnpm --filter "./packages/*" pack` for all packages. Each package builds before packing.

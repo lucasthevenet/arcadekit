@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c3a5c" />
+      <stop offset=".62" stop-color="#e58a4a" />
+    </linearGradient>
+    <clipPath id="card"><rect width="64" height="64" rx="14" /></clipPath>
+  </defs>
+  <g clip-path="url(#card)">
+    <path fill="url(#sky)" d="M0 0h64v64H0z" />
+    <circle cx="32" cy="33" r="14" fill="#ffd27a" />
+    <path fill="#1d1620" d="M0 38q16-5 30-1t34-3v30H0z" />
+    <path fill="#51434c" d="M34 37c-9 3-3 7-9 12S9 58 6 64h40c0-7 2-11-2-16s-13-7-10-11z" />
+    <path fill="none" stroke="#ffc25a" stroke-width="2.4" d="M33 39c-3 3 4 6 1 11s-8 8-9 14" />
+  </g>
+</svg>
