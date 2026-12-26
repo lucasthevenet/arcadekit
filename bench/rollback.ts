@@ -89,13 +89,13 @@ function run(size: number, stress: boolean) {
       }
       const begin = performance.now()
       // Release every packet whose delay has run out, then wait until the room has read them all.
-      let released = 0
+      // The room can read some of them while this still sends, so what it has read is counted first.
+      let read = host.peers.reduce((n, peer) => n + peer.received, 0)
       for (const peer of peers) {
         for (const packet of peer.held.filter(one => one.due <= step)) yield* peer.wire.send(packet.packet)
-        released += peer.held.filter(one => one.due <= step).length
+        read += peer.held.filter(one => one.due <= step).length
         peer.held.splice(0, peer.held.length, ...peer.held.filter(one => one.due > step))
       }
-      const read = host.peers.reduce((n, peer) => n + peer.received, 0) + released
       while (host.peers.reduce((n, peer) => n + peer.received, 0) < read) yield* Effect.yieldNow
       yield* Effect.orDie(host.advance())
       if (step >= 0) {
