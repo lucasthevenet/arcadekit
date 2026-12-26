@@ -11,6 +11,8 @@ Import the renderer from its scoped package. The former `arcadekit/pixi` and `ar
 | [`@arcadekit/three`](../../../../../../packages/three/README.md) | `three@0.187.0` and `@types/three@0.187.0` for TypeScript |
 | [`@arcadekit/vgpu`](../../../../../../packages/vgpu/README.md) | `vgpu@0.6.0` in a WebGPU-capable browser |
 
+[`@arcadekit/gpu`](/guides/gpu/) needs no other library. It draws a world with WebGPU from what its nodes say there is and what that looks like. It has no `Gpu.node`, so what this page says about views is about the others.
+
 Use the rink from [A first node](/guides/first-node/) and draw the skater as a 2D circle or a lit 3D sphere. Each view uses its own rendering library's coordinates. Pass any of them to `Browser.game` for a page that is one game, or place it in [an HTML view](/guides/first-node/#put-html-around-the-canvas).
 
 ```ts
@@ -66,7 +68,7 @@ A Three.js camera needs no scale. It keeps its `height` and shows more of the wo
 
 The size belongs to one machine. Keep it out of the rules of the game, which have to run the same everywhere.
 
-`Canvas`, `Pixi`, `Three` and `Vgpu` can all fill an element. With another renderer that cannot, `Browser.run` fails with a `Renderer.Unavailable` that says so.
+`Canvas`, `Pixi`, `Three`, `Gpu` and `Vgpu` can all fill an element. With another renderer that cannot, `Browser.run` fails with a `Renderer.Unavailable` that says so.
 
 ## Draw a game of many nodes
 

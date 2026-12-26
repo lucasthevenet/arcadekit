@@ -1,0 +1,203 @@
+import * as Context from "effect/Context"
+import * as Deferred from "effect/Deferred"
+import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
+import * as RcRef from "effect/RcRef"
+import type * as Scope from "effect/Scope"
+import { Node3D } from "arcadekit"
+import { Renderer } from "arcadekit/browser"
+import type { Configured, Settings } from "./Gpu.js"
+import type { Size } from "./types.js"
+import { cast, type PictureNode } from "./declare.js"
+import { type Card, getReady, type Shared, sharing } from "./device.js"
+import { Frame } from "./frame.js"
+import { linear } from "./kinds.js"
+import { gathering, type Shown, type Said } from "./nodes.js"
+import { type Plan, planOf } from "./plan.js"
+import { stopwatch } from "./stopwatch.js"
+
+/** What paints the nodes of this package. The program provides it, as `Gpu.layer`. */
+export class Gpu3D extends Context.Service<Gpu3D, Renderer.Drawer<Said, Node3D.Pose>>()("@arcadekit/gpu/Gpu3D") {}
+
+/** A logical size, and the pixel ratio of the display once a surface fills its element. */
+interface Extent { readonly size: Size; readonly display?: number }
+
+/** The pictures of one canvas, by the keys of the nodes that show them. */
+function pictures(card: Card) {
+  const held = new Map<string, { readonly plan: Plan; readonly frame: Frame }>()
+  return {
+    /** Returns whether something was let go of. */
+    keep(shown: readonly Shown[]) {
+      const drawn = new Map(shown.map(({ key, plan }) => [key, plan]))
+      let gone = false
+      for (const [key, { plan, frame }] of held) {
+        if (drawn.get(key) === plan) continue
+        held.delete(key)
+        frame.destroy()
+        gone = true
+      }
+      return gone
+    },
+    prepare(shown: readonly Shown[], screen: Size) {
+      return shown.map(({ key, plan, data }) => {
+        const ready = card.plans.get(plan)
+        if (!ready) throw new TypeError("A picture that is shown was loaded in a scope that has closed, or by another renderer")
+        let one = held.get(key)
+        if (!one) held.set(key, one = { plan, frame: new Frame(card, plan, ready) })
+        one.frame.prepare(data, screen)
+        return one.frame
+      })
+    },
+    destroy() {
+      for (const { frame } of held.values()) frame.destroy()
+      held.clear()
+    }
+  }
+}
+
+/** A canvas on one card. After a loss there is another one. */
+function surface(card: Card, canvas: HTMLCanvasElement, context: GPUCanvasContext, background: number) {
+  const { store, format, encoded } = card, { device } = store
+  const watch = stopwatch(device), held = pictures(card)
+  const [r, g, b] = linear(background)
+  context.configure({ device, format, viewFormats: [encoded], alphaMode: "opaque" })
+  let shown: readonly (readonly [Frame, number])[] | undefined
+
+  function compose(frames: readonly Frame[], [width, height]: Size) {
+    const next = frames.map(frame => [frame, frame.shown.changed] as const), other = canvas.width !== width || canvas.height !== height
+    if (!other && shown?.length === next.length && shown.every(([frame, changed], i) => frame === next[i]![0] && changed === next[i]![1])) return
+    if (other) {
+      canvas.width = width
+      canvas.height = height
+    }
+    const view = context.getCurrentTexture().createView({ format: encoded })
+    const pass = store.encoder.beginRenderPass({
+      label: "canvas", colorAttachments: [{ view, clearValue: [r, g, b, 1], loadOp: "clear", storeOp: "store" }]
+    })
+    for (const { shown, hard } of frames) store.copy(pass, encoded, shown.view, hard || same(shown.size, [width, height]) ? "hard" : "soft")
+    pass.end()
+    shown = next
+  }
+
+  function paint(shown: readonly Shown[], size: Size) {
+    const gone = held.keep(shown), frames = held.prepare(shown, size)
+    const culls = frames.flatMap(frame => frame.culls)
+    if (culls.length) {
+      const pass = store.encoder.beginComputePass({ label: "cull" })
+      pass.setPipeline(card.cull.pipeline)
+      for (const cull of culls) cull.dispatch(pass)
+      pass.end()
+    }
+    for (const frame of frames) frame.paint()
+    compose(frames, size)
+    for (const frame of frames) frame.rest()
+    card.rest(gone ? 0 : undefined)
+  }
+
+  return {
+    card,
+    /** Returns whether there was something to paint. */
+    present(shown: readonly Shown[], size: Size) {
+      try { paint(shown, size) } catch (cause) {
+        // Another canvas would send off this half of a picture along with its own.
+        store.cancel()
+        throw cause
+      }
+      const { busy } = store
+      if (busy) watch.time(() => store.submit())
+      else store.submit()
+      return busy
+    },
+    cost: watch.cost,
+    destroy() {
+      held.destroy()
+      card.rest(0)
+      store.submit()
+      watch.destroy()
+      context.unconfigure()
+    }
+  }
+}
+const same = (a: Size, b: Size) => a[0] === b[0] && a[1] === b[1]
+
+/** A canvas on whatever card there is. */
+function panel(shared: Shared, canvas: HTMLCanvasElement, settings: Settings) {
+  const context = canvas.getContext("webgpu")
+  if (!(context instanceof GPUCanvasContext)) throw new Error("The canvas cannot be painted with WebGPU")
+  const gather = gathering(shared.plans)
+  let current: ReturnType<typeof surface> | undefined
+  function physical({ limits }: GPUDevice, { size: [width, height], display }: Extent): Size {
+    let ratio = Renderer.pixelRatio(settings, display)
+    const most = limits.maxTextureDimension2D
+    // A page can grow an element past what a graphics card can paint. It then gets fewer pixels and the game goes on.
+    if (display !== undefined) ratio = Math.min(ratio, most / Math.max(width, height))
+    const size = [Math.max(1, Math.round(width * ratio)), Math.max(1, Math.round(height * ratio))] as const
+    if (Math.max(...size) > most) throw new RangeError(`The canvas is ${size[0]} by ${size[1]} pixels, and this graphics card paints ${most}`)
+    return size
+  }
+  return {
+    present(nodes: readonly Said[], extent: Extent) {
+      const { card, failure } = shared
+      if (failure) throw failure.cause
+      if (current && current.card !== card) {
+        current.destroy()
+        current = undefined
+      }
+      // After a loss the game goes on, and the canvas shows it again as soon as there is another device.
+      if (!card) return
+      current ??= surface(card, canvas, context, settings.background ?? 0)
+      const started = performance.now()
+      if (!current.present(gather(nodes), physical(card.store.device, extent))) return
+      settings.sample?.(Math.max(performance.now() - started, current.cost() ?? 0))
+    },
+    destroy() { current?.destroy() }
+  }
+}
+
+const fail = (cause: unknown) => new Renderer.Unavailable({ backend: "gpu", cause })
+const attempt = <A>(evaluate: () => A) => Effect.try({ try: evaluate, catch: fail })
+
+export function builder(settings: Settings): Configured {
+  const device = Effect.mapError(RcRef.get(sharing(settings.onError ?? (error => console.error(error)))), fail)
+  const open = (canvas: HTMLCanvasElement, initial: Size, fade: number): Effect.Effect<Renderer.Device<Said>, Renderer.Unavailable, Scope.Scope> =>
+    Effect.gen(function*() {
+      yield* attempt(() => Renderer.pixelRatio(settings))
+      if (fade > 0) return yield* fail(new Error("Crossfades require the Canvas 2D adapter"))
+      const shared = yield* device
+      const { present } = yield* Effect.acquireRelease(attempt(() => panel(shared, canvas, settings)), panel => Effect.sync(panel.destroy))
+      let extent: Extent = { size: initial }
+      return {
+        present: nodes => present(nodes, extent),
+        resize: (size, display) => { extent = { size, display } }
+      }
+    })
+
+  const load = (picture: PictureNode) => Effect.gen(function*() {
+    const plan = yield* attempt(() => planOf(picture))
+    const shared = yield* device
+    yield* Effect.acquireRelease(Effect.sync(() => shared.plans.add(plan)), () => Effect.sync(() => {
+      shared.plans.delete(plan)
+      shared.card?.plans.delete(plan)
+    }))
+    let card: Card
+    do {
+      card = yield* Effect.mapError(Deferred.await(shared.next), fail)
+      const on = card
+      yield* Effect.tryPromise({ try: () => getReady(on, plan), catch: fail })
+      // It may have been lost in the meantime.
+    } while (shared.card !== card)
+    return plan
+  })
+
+  const place = (_: string, pose: Node3D.Pose, nodes: readonly Said[]): Said => ({ _tag: "Placed", pose, nodes })
+  const layer = Layer.succeed(Gpu3D, {
+    open,
+    stage: {
+      space: Node3D.space, place,
+      // `Gpu.look` names its eye and the picture says what that eye sees, so no node of this package is a camera or a layer.
+      camera: (_, __, ___, nodes) => nodes,
+      layer: (key, nodes) => place(key, Node3D.space.identity, nodes)
+    }
+  })
+  return { layer, load: cast(load) }
+}

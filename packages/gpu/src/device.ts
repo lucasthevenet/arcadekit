@@ -1,0 +1,192 @@
+import * as Deferred from "effect/Deferred"
+import * as Effect from "effect/Effect"
+import * as RcRef from "effect/RcRef"
+import * as Scope from "effect/Scope"
+import type { Blend, Corners } from "./types.js"
+import { type Glow, glowOn } from "./glow.js"
+import { painted, type Paper, paperOf, premultiplied, scaled, Store } from "./memory.js"
+import { Meshes } from "./meshes.js"
+import type { Drawing, Plan, ThingDrawing } from "./plan.js"
+import { type Cull, cullOn, type Made } from "./sets.js"
+import { type Shader, siteOf } from "./wgsl.js"
+
+/** Every drawing of a picture, as a device has it. */
+export type Ready = ReadonlyMap<Drawing, Made>
+/** A device, with everything on it that the pictures of one `configure` share. */
+export interface Card {
+  readonly store: Store
+  readonly cull: Cull
+  readonly glow: Glow
+  /** Of a canvas, and as what it takes linear light. */
+  readonly format: GPUTextureFormat
+  readonly encoded: GPUTextureFormat
+  readonly plans: Map<Plan, Ready>
+  readonly meshes: (corners: Corners) => Meshes
+  /** After each picture, see `Meshes`. */
+  readonly rest: (patience?: number) => void
+}
+export interface Shared {
+  /** Missing after a loss, until there is another. */
+  card: Card | undefined
+  /** Why there will be no other. */
+  failure: { readonly cause: unknown } | undefined
+  next: Deferred.Deferred<Card, unknown>
+  /** What every card has to have ready. */
+  readonly plans: Set<Plan>
+}
+
+// ---- Shaders to pipelines
+
+async function moduleOf(device: GPUDevice, what: string, shader: Shader) {
+  device.pushErrorScope("validation")
+  const module = device.createShaderModule({ label: what, code: shader.code }), refused = device.popErrorScope()
+  const { messages } = await module.getCompilationInfo()
+  const found = messages.find(message => message.type === "error")
+  if (found) {
+    const line = shader.code.split("\n")[found.lineNum - 1]?.trim()
+    throw new Error(`${what} has a shader that the browser refuses${siteOf(shader, found.offset)}\n${found.message}\n${line}`)
+  }
+  const error = await refused
+  if (error) throw refusal(what, shader, error.message)
+  return module
+}
+const refusal = (what: string, shader: Shader, says: string) => new Error(`${what} is refused${siteOf(shader, 0)}\n${says}`)
+
+type Rest = (vertex: GPUShaderModule, fragment: GPUShaderModule | undefined) => Omit<GPURenderPipelineDescriptor, "layout">
+async function make(device: GPUDevice, drawing: Drawing, rest: Rest): Promise<Made> {
+  const { what, vertex, fragment, binds } = drawing
+  const [first, second] = await Promise.all([moduleOf(device, what, vertex), fragment && moduleOf(device, what, fragment)])
+  device.pushErrorScope("validation")
+  const layout = device.createBindGroupLayout({ label: what, entries: binds.entries })
+  const whole = device.createPipelineLayout({ label: what, bindGroupLayouts: [layout] })
+  const error = await device.popErrorScope()
+  if (error) throw refusal(what, fragment ?? vertex, error.message)
+  try {
+    return { layout, pipeline: await device.createRenderPipelineAsync({ label: what, layout: whole, ...rest(first, second) }) }
+  } catch (cause) {
+    throw refusal(what, fragment ?? vertex, cause instanceof Error ? cause.message : String(cause))
+  }
+}
+
+const shines: GPUBlendComponent = { srcFactor: "zero", dstFactor: "one" }
+const blends: { readonly [K in Blend]: GPUBlendState } = {
+  over: premultiplied,
+  add: { color: { srcFactor: "one", dstFactor: "one" }, alpha: shines },
+  multiply: { color: { srcFactor: "dst", dstFactor: "zero" }, alpha: shines }
+}
+
+function thing({ store: { device }, meshes }: Card, drawing: ThingDrawing, paper: Paper) {
+  const { thing: { shape, sides, blend } } = drawing, { depth, samples } = paperOf(paper)
+  return make(device, drawing, (vertex, fragment) => ({
+    vertex: { module: vertex, entryPoint: "main_", buffers: [meshes(shape.corners).layout] },
+    ...fragment && {
+      fragment: {
+        module: fragment, entryPoint: "main_",
+        targets: paper === "map" ? [] : [{ format: painted, ...blend && { blend: blends[blend] } }]
+      }
+    },
+    primitive: { cullMode: sides === "both" ? "none" : "back" },
+    depthStencil: { format: depth!, depthCompare: blend ? "less-equal" : "less", depthWriteEnabled: !blend },
+    multisample: { count: samples }
+  }))
+}
+const paint = ({ store: { device } }: Card, drawing: Drawing) => make(device, drawing, (vertex, fragment) => ({
+  vertex: { module: vertex, entryPoint: "main_" },
+  fragment: { module: fragment!, entryPoint: "main_", targets: [{ format: painted }] }
+}))
+
+/** Compile everything that a picture can need. */
+export async function getReady(card: Card, plan: Plan) {
+  const jobs = plan.steps.flatMap(step => {
+    switch (step.kind) {
+      case "eye": {
+        const paper = step.map ? "map" : step.eye.options.edges === "hard" ? "hard" : "smooth"
+        return step.draws.map(async drawing => [drawing, await thing(card, drawing, paper)] as const)
+      }
+      case "paint":
+        return [paint(card, step.draw).then(made => [step.draw, made] as const)]
+      case "blur":
+        return []
+      default: {
+        const never: never = step
+        throw new TypeError(`Unknown step ${JSON.stringify(never)}`)
+      }
+    }
+  })
+  card.plans.set(plan, new Map(await Promise.all(jobs)))
+}
+
+// ---- Devices
+
+/** What lists, images and shaders may need more of than every card has. */
+const limits = [
+  "maxBufferSize", "maxStorageBufferBindingSize", "maxStorageBuffersPerShaderStage", "maxTextureDimension2D", "maxTextureArrayLayers",
+  "maxSampledTexturesPerShaderStage", "maxSamplersPerShaderStage", "maxInterStageShaderVariables", "maxVertexAttributes",
+  "maxVertexBufferArrayStride"
+] as const
+/** Rows with meshes of their own are drawn from one list, where each mesh begins at another row. */
+const needed = "indirect-first-instance"
+
+async function open(onError: (error: Error) => void): Promise<Card> {
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" })
+  if (!adapter) throw new Error(navigator.gpu ? "This browser has no graphics card for WebGPU" : "This browser has no WebGPU")
+  if (!adapter.features.has(needed)) throw new Error(`This graphics card has no ${JSON.stringify(needed)} for WebGPU`)
+  const device = await adapter.requestDevice({
+    requiredFeatures: [needed, ...adapter.features.has("timestamp-query") ? ["timestamp-query"] as const : []],
+    // Not every browser knows all of them.
+    requiredLimits: Object.fromEntries(limits.filter(name => name in adapter.limits).map(name => [name, adapter.limits[name]]))
+  })
+  device.onuncapturederror = event => {
+    event.preventDefault()
+    onError(new Error(event.error.message, { cause: event.error }))
+  }
+  const store = new Store(device), format = navigator.gpu.getPreferredCanvasFormat()
+  const encoded: GPUTextureFormat = `${format as "rgba8unorm"}-srgb`
+  const [cull, glow] = await Promise.all([
+    cullOn(device), glowOn(device), store.copyInto(encoded, premultiplied),
+    ...scaled.filter(format => format !== encoded).map(format => store.copyInto(format))
+  ])
+  const kept = new Map<string, Meshes>()
+  return {
+    store, cull, glow, format, encoded, plans: new Map(),
+    meshes(corners) {
+      const key = JSON.stringify(Object.entries(corners))
+      let meshes = kept.get(key)
+      if (!meshes) kept.set(key, meshes = new Meshes(store, corners))
+      return meshes
+    },
+    rest(patience) { for (const meshes of kept.values()) meshes.rest(patience) }
+  }
+}
+
+/** The device of one `configure`. It is opened for the first who asks and destroyed when nobody needs it any more. */
+export function sharing(onError: (error: Error) => void) {
+  const acquire = Effect.gen(function*() {
+    const shared: Shared = { card: undefined, failure: undefined, next: Deferred.makeUnsafe(), plans: new Set() }
+    const connect = Effect.acquireRelease(
+      Effect.tryPromise({ try: () => open(onError), catch: cause => cause }),
+      ({ store }) => Effect.sync(() => store.device.destroy())
+    )
+    function* publish(card: Card) {
+      const ready = () => Promise.all([...shared.plans].map(plan => getReady(card, plan)))
+      yield* Effect.tryPromise({ try: ready, catch: cause => cause })
+      shared.card = card
+      void card.store.device.lost.then(() => {
+        shared.card = undefined
+        shared.next = Deferred.makeUnsafe()
+      })
+      yield* Deferred.succeed(shared.next, card)
+      return card
+    }
+    let card = yield* publish(yield* connect)
+    yield* Effect.forkScoped(Effect.forever(Effect.gen(function*() {
+      yield* Effect.promise(() => card.store.device.lost)
+      card = yield* publish(yield* connect)
+    })).pipe(Effect.catch(cause => {
+      shared.failure = { cause }
+      return Deferred.fail(shared.next, cause)
+    })))
+    return shared
+  })
+  return Effect.runSync(Scope.provide(RcRef.make({ acquire }), Scope.makeUnsafe()))
+}

@@ -1,0 +1,314 @@
+import type {
+  Blend, Corners, Declared, EyeOptions, Fields, Group, ImageOptions, Kind, MeshData, PaintOptions, Row, Size, Wgsl
+} from "./types.js"
+import { head } from "./cells.js"
+import { type Cell, cellOf, kinds, type Layout, layoutOf, tidy } from "./kinds.js"
+import { constant, type Emit, emit, type Piece, piece, type Place, type Program, type Sampling } from "./wgsl.js"
+
+/** A cast that nothing checks. The types of the public API say what may stand where, and the objects behind them do not. */
+export const cast = <A>(value: unknown) => value as A
+
+// ---- What a declaration is, behind its type
+
+export interface ImageNode { readonly kind: "image"; readonly options: ImageOptions; readonly size?: Size | undefined }
+export interface MeshNode { readonly kind: "mesh"; readonly corners: Corners; readonly data: MeshData | undefined }
+export interface ListField { readonly kind: "list"; readonly fields: Fields; readonly from: (thing: never) => Row<Fields> }
+export interface EyeField { readonly kind: "eye"; readonly options: EyeOptions }
+/** A list, with the name that `given` has for it. */
+export interface ListNode extends ListField {
+  readonly id: string
+  readonly name: string
+  /** The numbers of a row: its own, and which layer each of its images is. */
+  readonly layout: Layout
+  readonly count: Emit
+}
+export interface EyeNode extends EyeField, Emit {
+  readonly id: string
+  readonly name: string
+  readonly at: Emit
+  readonly size: Emit
+  readonly toward: Emit
+  readonly project: Emit
+  readonly lit: Emit
+}
+export interface PaintNode extends Emit { readonly kind: "paint"; readonly id: string; readonly options: PaintOptions }
+/** The soft light around what is brighter than 1 in an image. */
+export interface BlurNode extends Emit { readonly kind: "blur"; readonly id: string; readonly of: SourceNode }
+/** Whatever the renderer paints an image of. */
+export type SourceNode = EyeNode | PaintNode | BlurNode
+
+/** One mesh for all rows, given once or by the page, or the name of the field in which each row has its own. */
+export type Shape =
+  | { readonly from: "code"; readonly corners: Corners; readonly data: MeshData }
+  | { readonly from: "given"; readonly corners: Corners; readonly name: string; readonly mesh: GivenMesh }
+  | { readonly from: "row"; readonly corners: Corners; readonly name: string }
+interface GivenMesh { readonly kind: "given mesh"; readonly name: string; readonly corners: Corners }
+
+type Author = (use: never) => Wgsl
+export interface ThingNode {
+  readonly each: ListNode | undefined
+  readonly shape: Shape
+  readonly carry: Group
+  readonly blend: Blend | undefined
+  readonly sides: "both" | undefined
+  readonly moves: number | "anywhere"
+  readonly corner: Author | undefined
+  readonly holes: Author | undefined
+  readonly color: Author
+}
+
+export interface GivenNode {
+  readonly layout: Layout
+  /** Where in the data of a picture each number is. */
+  readonly numbers: readonly { readonly cell: Cell; readonly of: string; readonly key?: string; readonly counts?: true }[]
+  readonly eyes: readonly EyeNode[]
+  /** The lists, images, meshes and eyes that were declared with it, each with its name. */
+  readonly names: ReadonlyMap<unknown, string>
+}
+export interface PictureNode {
+  readonly given: GivenNode
+  readonly sees: Readonly<Record<string, readonly ThingNode[]>>
+  readonly show: SourceNode
+}
+
+const world = Symbol("given")
+let ids = 0
+const idOf = (name: string) => tidy(name, ++ids)
+
+// ---- What a shader reads
+
+/** The three holes of an image: one place of it, one pixel, and how large it is. `layer` is the one in a list's images. */
+function image(id: string, how: Sampling, place: Place, layer?: string) {
+  const read = (program: Program) => program.bind(`${id}_`, `var $: ${layer ? "texture_2d_array" : "texture_2d"}<f32>`, place)
+  const index = layer ? `, ${layer}` : "", key = `${id}${index}`
+  return Object.assign(emit(program => {
+    const texture = read(program)
+    const sampler = program.bind(`${how.replace(" ", "_")}_`, "var $: sampler", { of: "sampler", how })
+    // Only a pixel knows how far apart its neighbors are on the image, so only there the size that fits is chosen.
+    const sample = program.stage === "fragment" && place.of !== "source"
+      ? `textureSample(${texture}, ${sampler}, uv${index})` : `textureSampleLevel(${texture}, ${sampler}, uv${index}, 0.)`
+    return program.help(`${key} look`, id, name => `fn ${name}(uv: vec2f) -> vec4f { return ${sample}; }`)
+  }), {
+    pixel: emit(program => {
+      const texture = read(program)
+      return program.help(`${key} pixel`, id, name =>
+        `fn ${name}(at: vec2u) -> vec4f { return textureLoad(${texture}, at${index}, 0); }`)
+    }),
+    size: emit(program => `vec2f(textureDimensions(${read(program)}))`)
+  })
+}
+const sampling = ({ pixels, tiles }: ImageOptions): Sampling => `${pixels ? "hard" : "soft"}${tiles ? " tiles" : ""}`
+
+/** What a shader calls the numbers and images of the row that it has in the variable `row`. */
+export function rowHandles(list: ListNode, row: string) {
+  return Object.fromEntries(list.layout.cells.map(({ name, member }) => {
+    const field = cast<Kind | ImageNode>(list.fields[name])
+    if (typeof field === "string") return [name, emit(() => `${row}.${member}`)]
+    return [name, image(`${list.id}_${member}`, sampling(field.options), { of: "images", list, field: name }, `${row}.${member}`)]
+  }))
+}
+/** The type of the rows of a list and the array that they are in. */
+export function rowsIn(program: Program, list: ListNode) {
+  const type = program.struct(`Row_${list.id}`, list.layout.text)
+  return [type, program.bind(`${list.id}_rows`, `var<storage, read> $: array<${type}>`, { of: "rows", list })] as const
+}
+
+/** `toward` ends in 1 for a sun. `size` is in pixels. */
+export function lookIn(program: Program, eye: EyeNode) {
+  program.struct("Eye_", "clip: mat4x4f, at: vec4f, toward: vec4f, size: vec4f")
+  return program.bind(`${eye.id}_look`, "var<uniform> $: Eye_", { of: "look", eye })
+}
+
+function eyeNode({ options }: EyeField, name: string): EyeNode {
+  const id = idOf(name)
+  const helper = (what: string, write: (look: string, program: Program) => string) => emit(program =>
+    program.help(`${id} ${what}`, `${id}_${what}`, name => `fn ${name}${write(lookIn(program, node), program)}`))
+  const node: EyeNode = {
+    kind: "eye", options, id, name,
+    ...image(id, options.edges === "hard" ? "hard" : "soft", { of: "source", get source() { return node } }),
+    size: emit(program => `${lookIn(program, node)}.size.xy`),
+    toward: helper("toward", look => `(p: vec3f) -> vec3f {
+  return select(normalize(${look}.at.xyz - p), ${look}.toward.xyz, ${look}.toward.w > 0.);
+}`),
+    project: helper("project", look => `(p: vec3f) -> vec3f {
+  let q = ${look}.clip * vec4f(p, 1.);
+  return vec3f(q.xy / q.w * vec2f(.5, -.5) + .5, distance(p, ${look}.at.xyz));
+}`),
+    // What stands still and what moves are in two maps. Gathered before they are smoothed, they look like one.
+    lit: helper("lit", (look, program) => {
+      const [still, moving] = (["still", "moving"] as const).map(of =>
+        program.bind(`${id}_${of}`, "var $: texture_depth_2d", { of, eye: node }))
+      const compare = program.bind("compare_", "var $: sampler_comparison", { of: "sampler", how: "compare" })
+      return `(p: vec3f, n: vec3f) -> f32 {
+  let across = length(vec3f(${look}.clip[0].x, ${look}.clip[1].x, ${look}.clip[2].x));
+  let texel = 2. * (${look}.clip * vec4f(p, 1.)).w / (across * ${look}.size.x);
+  let q = ${look}.clip * vec4f(p + n * texel * 1.5, 1.);
+  let at = vec3f(q.xy / q.w * vec2f(.5, -.5) + .5, q.z / q.w);
+  if (q.w <= 0. || any(at != saturate(at))) { return 1.; }
+  let near = min(
+    textureGatherCompare(${still}, ${compare}, at.xy, at.z - .0005), textureGatherCompare(${moving}, ${compare}, at.xy, at.z - .0005)
+  );
+  let part = fract(at.xy * ${look}.size.xy - .5);
+  return mix(mix(near.w, near.z, part.x), mix(near.x, near.y, part.x), part.y);
+}`
+    }),
+    at: emit(program => `${lookIn(program, node)}.at.xyz`)
+  }
+  return node
+}
+
+// ---- What the public functions make
+
+const fieldKinds: ReadonlySet<unknown> = new Set(["list", "image", "mesh", "eye"])
+/** A group may have a number called `kind`, but its kind is none of these. */
+const isGroup = (value: Declared[string]): value is Group =>
+  typeof value === "object" && !fieldKinds.has(cast<{ readonly kind: unknown }>(value).kind)
+
+export function given(declared: Declared) {
+  const numbers: Omit<GivenNode["numbers"][number], "cell">[] = []
+  const kindsOf: Record<string, Kind> = {}
+  const names = new Map<unknown, string>()
+  const eyes: EyeNode[] = []
+  const number = (kind: Kind, from: typeof numbers[number]) => {
+    const key = `${numbers.push(from) - 1} ${from.of}${from.key === undefined ? "" : `_${from.key}`}`
+    kindsOf[key] = kind
+    return emit(program => {
+      const { member } = cellOf(node.layout, key)!
+      program.binds.numbers.add(member)
+      program.struct("World_", node.layout.text)
+      return `${program.bind("world_", "var<storage, read> $: World_", { of: "world", given: node })}.${member}`
+    })
+  }
+  const handles = Object.entries(declared).map(([name, value]): [string, unknown] => {
+    if (typeof value === "string") return [name, number(value, { of: name })]
+    if (isGroup(value)) {
+      return [name, Object.fromEntries(Object.entries(value).map(([key, kind]) => [key, number(kind, { of: name, key })]))]
+    }
+    const field = cast<ListField | ImageNode | MeshNode | EyeField>(value)
+    switch (field.kind) {
+      case "list": {
+        const layout = layoutOf(Object.fromEntries(Object.entries(field.fields).flatMap(([key, one]) =>
+          typeof one === "string" ? [[key, one]] : cast<ImageNode | MeshNode>(one).kind === "image" ? [[key, "u32"]] : [])))
+        const list: ListNode = { ...field, id: idOf(name), name, layout, count: number("u32", { of: name, counts: true }) }
+        names.set(list, name)
+        return [name, list]
+      }
+      case "image": {
+        // The same declaration may stand in `given` twice, so each place gets a node of its own.
+        const node: ImageNode = { ...field }
+        names.set(node, name)
+        return [name, image(idOf(name), sampling(field.options), { of: "image", image: node })]
+      }
+      case "mesh": {
+        const node: GivenMesh = { kind: "given mesh", name, corners: field.corners }
+        names.set(node, name)
+        return [name, node]
+      }
+      case "eye": {
+        const node = eyeNode(field, name)
+        names.set(node, name)
+        eyes.push(node)
+        return [name, node]
+      }
+      default: {
+        const never: never = field
+        throw new TypeError(`${JSON.stringify(name)} is nothing to declare: ${JSON.stringify(never)}`)
+      }
+    }
+  })
+  const layout = layoutOf(kindsOf)
+  const node: GivenNode = { layout, numbers: numbers.map((one, i) => ({ ...one, cell: layout.cells[i]! })), eyes, names }
+  return { ...Object.fromEntries(handles), [world]: node }
+}
+
+export const list = (fields: Fields, from: ListField["from"] = thing => thing): ListField => ({ kind: "list", fields, from })
+
+export function mesh(corners: Corners, data?: MeshData): MeshNode {
+  for (const [name, kind] of Object.entries(corners)) {
+    if (!kinds[kind].vertex) throw new TypeError(`A corner has no room for a ${kind}, which ${JSON.stringify(name)} is`)
+  }
+  return { kind: "mesh", corners, data }
+}
+
+export function paint(options: PaintOptions): PaintNode {
+  const id = idOf(options.name)
+  const node: PaintNode = { kind: "paint", options, id, ...image(id, "soft", { of: "source", get source() { return node } }) }
+  return node
+}
+
+const code = (text: string) => piece([text], [])
+/** Leaves light alone up to .8, and bends what is brighter towards white, so that it ends below 1. */
+const shown = code(`fn shown(light: vec3f) -> vec3f {
+  let peak = max(light.r, max(light.g, light.b));
+  if (peak < .8) { return light; }
+  let less = 1. - .04 / (peak - .6);
+  return mix(light * less / peak, vec3f(less), 1. - 1. / (.15 * (peak - less) + 1.));
+}`)
+export function glow(of: SourceNode, strength: number): PaintNode {
+  const id = idOf("light")
+  const light: BlurNode = { kind: "blur", id, of, ...image(id, "soft", { of: "source", get source() { return light } }) }
+  return paint({
+    name: "glow",
+    color: ({ uv }) => cast(piece(
+      ["\n  let seen = ", "(", ");\n  return vec4f(", "(max(seen.rgb, vec3f(0.)) + ", "(", ").rgb * ", "), seen.a);"],
+      [of, uv, shown, light, uv, constant(strength)]
+    ))
+  })
+}
+
+export function sum(list: ListNode, takes: Group, body: (use: never) => Wgsl): Emit {
+  const { cells } = layoutOf(takes)
+  const at = cellOf(list.layout, "at")!.member, reach = cellOf(list.layout, "reach")!.member
+  const key = {}
+  return emit(program => program.help(key, `sum_${list.id}`, name => {
+    const [type, rows] = rowsIn(program, list)
+    const grid = program.bind(`${list.id}_cells`, "var<storage, read> $: array<u32>", { of: "cells", list })
+    const takes = ["at: vec3f", ...cells.map(({ member, kind }) => `${member}: ${kinds[kind].wgsl}`)].join(", ")
+    const has = program.struct(`Has_${name}`, takes)
+    const use = {
+      ...Object.fromEntries(cells.map(cell => [cell.name, emit(() => `${name}_has.${cell.member}`)])),
+      each: rowHandles(list, `${name}_row`), at: emit(() => `${name}_has.at`)
+    }
+    const one = program.body(cast<Piece>(body(cast(use))))
+    return `var<private> ${name}_row: ${type};
+var<private> ${name}_has: ${has};
+fn ${name}_one() -> vec3f { ${one} }
+fn ${name}(${takes}) -> vec3f {
+  var total = vec3f(0.);
+  let low = bitcast<vec3f>(vec3u(${grid}[0], ${grid}[1], ${grid}[2]));
+  let wide = bitcast<vec3f>(vec3u(${grid}[3], ${grid}[4], ${grid}[5]));
+  let many = vec3i(vec3u(${grid}[6], ${grid}[7], ${grid}[8]));
+  if (many.x == 0) { return total; }
+  let cell = vec3i(clamp(floor((at - low) / wide), vec3f(0.), vec3f(many - 1)));
+  let k = ${head} + cell.x + many.x * (cell.y + many.y * cell.z);
+  ${name}_has = ${has}(${["at", ...cells.map(cell => cell.member)].join(", ")});
+  for (var i = ${grid}[k]; i < ${grid}[k + 1]; i++) {
+    ${name}_row = ${rows}[${grid}[i]];
+    if (distance(at, ${name}_row.${at}) < ${name}_row.${reach}) { total += ${name}_one(); }
+  }
+  return total;
+}`
+  }))
+}
+
+export type ThingOptions = Partial<Omit<ThingNode, "shape" | "color">> & Pick<ThingNode, "color"> & {
+  readonly shape: string | GivenMesh | MeshNode
+}
+function shapeOf(shape: ThingOptions["shape"], each: ListNode | undefined): Shape {
+  if (typeof shape === "string") {
+    const { corners } = cast<MeshNode>(each?.fields[shape])
+    return { from: "row", name: shape, corners }
+  }
+  if (shape.kind === "given mesh") return { from: "given", name: shape.name, corners: shape.corners, mesh: shape }
+  if (!shape.data) throw new TypeError("The mesh of a thing has no numbers. Give them to `Gpu.mesh`, or declare it in `given`")
+  return { from: "code", corners: shape.corners, data: shape.data }
+}
+export function thing({ each, shape, carry = {}, blend, sides, moves = 0, corner, holes, color }: ThingOptions): ThingNode {
+  if (blend === "over" && typeof shape === "string") {
+    throw new TypeError("A thing with \"over\" is painted far to near in one go, so it needs one mesh for all rows")
+  }
+  return { each, shape: shapeOf(shape, each), carry, blend, sides, moves, corner, holes, color }
+}
+
+export const picture = (options: Omit<PictureNode, "given"> & { readonly given: object }): PictureNode =>
+  ({ ...options, given: cast<{ readonly [world]: GivenNode }>(options.given)[world] })

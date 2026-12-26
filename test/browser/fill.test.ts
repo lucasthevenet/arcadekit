@@ -4,13 +4,14 @@ import { Effect } from "effect"
 import { cdp } from "vitest/browser"
 import { Input, Node, Player } from "arcadekit"
 import { Browser, Canvas, Renderer } from "arcadekit/browser"
+import { Gpu } from "@arcadekit/gpu"
 import { Pixi } from "@arcadekit/pixi"
 import { Three } from "@arcadekit/three"
 import { Vgpu } from "@arcadekit/vgpu"
 import { present, presentUntil, services } from "../surfaces.ts"
 
 type Size = readonly [number, number]
-const renderers = ["Canvas", "Pixi", "Three", "Vgpu"] as const
+const renderers = ["Canvas", "Pixi", "Three", "Gpu", "Vgpu"] as const
 type Name = typeof renderers[number]
 
 const Pad = Input.actions("Fill", {
@@ -72,6 +73,36 @@ const boards = {
     })
 }
 
+const world = Gpu.given({ camera: Gpu.eye(), sheets: Gpu.list({ at: "vec3f", size: "vec3f", color: "color" }) })
+const sheets = Gpu.thing({ each: world.sheets, shape: Gpu.square(), color: ({ each }) => Gpu.wgsl`${each.color}` })
+const sheetsPicture = Gpu.picture({ given: world, sees: { camera: [sheets] }, show: world.camera })
+/** The same board with nodes that draw themselves. */
+const gpuBoard = (settings: Renderer.Resolution, seen: (size: Size) => void) => Effect.gen(function*() {
+  const gpu = Gpu.configure(settings), loaded = yield* gpu.load(sheetsPicture)
+  let [width, height]: Size = [1, 1]
+  class GpuBoard extends Node.Service<GpuBoard>()("GpuBoard", {
+    make: Effect.fnUntraced(function*() {
+      yield* Renderer.nodes(Gpu.Gpu3D).draw((_, __, { size }) => {
+        seen([width, height] = size)
+        return null
+      })
+      yield* Gpu.show(loaded, {
+        camera: Effect.sync(() => ({
+          eye: [0, 0, 10], target: [0, 0, 0], near: 1, far: 100, projection: { kind: "orthographic", height }
+        })),
+        sheets: Effect.sync(() => [
+          { at: [0, 0, 0], size: [width, height, 1], color: 0x00ff00 },
+          { at: [width / 2 - 10, 10 - height / 2, 1], size: [20, 20, 1], color: 0xff0000 }
+        ])
+      })
+      return yield* Board.add("Board")
+    })
+  }) {}
+  return { view: Gpu.surface(GpuBoard, { size: "fill" }), layer: gpu.layer }
+})
+const boardOf = (name: Name, settings: Renderer.Resolution, seen: (size: Size) => void) =>
+  name === "Gpu" ? gpuBoard(settings, seen) : Effect.succeed({ view: boards[name](settings, seen), layer: Gpu.layer })
+
 /** An element at a known place of the page. */
 const mount = (css = "width:240px;height:120px") => Effect.acquireRelease(Effect.sync(() => {
   const element = document.createElement("div")
@@ -130,7 +161,8 @@ const frame = Effect.callback<void>(resume => {
 const opened = (name: Name, settings: Renderer.Resolution, css?: string) => Effect.gen(function*() {
   let size: Size = [0, 0]
   const element = yield* mount(css)
-  const handle = yield* Browser.attach(boards[name](settings, next => { size = next }), element, { actions: [Pad] })
+  const { view, layer } = yield* boardOf(name, settings, next => { size = next })
+  const handle = yield* Effect.provide(Browser.attach(view, element, { actions: [Pad] }), layer)
   const canvas = element.querySelector("canvas")!
   /** The size the view was given in what `run` does, and zero when nothing was drawn. */
   const given = (run: () => void) => {
@@ -197,8 +229,8 @@ it.live.each(renderers)("%s follows its element: h.size, the drawing buffer and 
   }).pipe(Effect.scoped, Effect.provide(services)))
 
 it.live.each(renderers)("%s shows a whole picture in every frame of a resize", name => Effect.gen(function*() {
-  const element = yield* mount()
-  yield* Effect.forkScoped(Browser.run(boards[name]({}, () => {}), element, { actions: [Pad] }))
+  const element = yield* mount(), { view, layer } = yield* boardOf(name, {}, () => {})
+  yield* Effect.forkScoped(Effect.provide(Browser.run(view, element, { actions: [Pad] }), layer))
   yield* Effect.promise(() => vi.waitFor(() => expect(element.querySelector("canvas")?.width).toBe(240)))
   const canvas = element.querySelector("canvas")!
   yield* frame
@@ -300,10 +332,11 @@ it.live.each(renderers)("%s waits for a hidden element and keeps its picture whi
     page.element.style.display = "none"
     yield* frame
     expect(page.given(() => present(page.handle))).toEqual([240, 120])
-    page.element.style.width = "300px"
-    page.element.style.display = "block"
-    yield* presentUntil(page.handle, () => page.canvas.width === 300)
-    expect(look(page.canvas)).toEqual({ buffer: [300, 120], middle: green, corner: red })
+    const shown = yield* changed(page.canvas, () => {
+      page.element.style.width = "300px"
+      page.element.style.display = "block"
+    }, () => look(page.canvas))
+    expect(shown).toEqual({ buffer: [300, 120], middle: green, corner: red })
   }).pipe(Effect.scoped, Effect.provide(services)))
 
 class Tile extends Node.Service<Tile>()("Tile", {

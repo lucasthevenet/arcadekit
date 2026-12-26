@@ -78,6 +78,8 @@ export class Torch extends Node.Service<Torch>()("Torch", {
 }) {}
 ```
 
+With `@arcadekit/gpu`, `Gpu.particles` emits in the same way and [gives a list a row for each](/guides/gpu/#emit-sparks-and-smoke). The shader of the game draws them.
+
 ## Draw them by hand
 
 `arcadekit/particles` has the emitters without a node, for a picture that needs more than turned squares.

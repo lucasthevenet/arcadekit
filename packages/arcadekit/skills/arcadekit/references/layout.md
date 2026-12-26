@@ -12,7 +12,7 @@ Use the public entry points in the package's `exports` map. Follow `types` to in
 | Test runner | `vitest` and `@effect/vitest` as dev dependencies compatible with the installed Effect version |
 | PixiJS | `@arcadekit/pixi` and `pixi.js` |
 | Three.js | `@arcadekit/three` and `three`, plus `@types/three` for TypeScript |
-| WebGPU | `@arcadekit/vgpu` and `vgpu` in a capable browser |
+| WebGPU | `@arcadekit/gpu` in a capable browser, or `@arcadekit/vgpu` with `vgpu` for passes of your own |
 | Rapier | `@arcadekit/rapier` and the [solver peer for the chosen dimension](./worlds.md) |
 
 Read the [getting started tutorial](https://arcadekit.dev/start/), [API reference](https://arcadekit.dev/api/) and [renderer guide](https://arcadekit.dev/guides/renderers/).
