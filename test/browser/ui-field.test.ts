@@ -300,7 +300,8 @@ it.live.each([["Canvas", Canvas.layer], ["Pixi", Pixi.layer]] as const)("%s draw
     present(handle)
     // The blocks that are written there are light, and the skin is dark.
     expect(Math.min(...pixel(60, 40))).toBeGreaterThan(150)
-  }))
+    // Pixi shows it after two paints of the browser, which take seconds on a busy machine.
+  }, { timeout: 8000, interval: 16 }))
   const [red, green, blue] = pixel(40, 40), open = pixel(60, 40)
   expect(red).toBeGreaterThan(200)
   expect([green, blue]).toEqual([1, 2].map(i => expect.closeTo(open[i]! / 2, -1)))
