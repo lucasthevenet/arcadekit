@@ -1,4 +1,4 @@
-import type { Reason } from "../../game/game.ts"
+import type { Reason } from "../../game/run.ts"
 import type { Blow } from "./blows.ts"
 
 /** One knock of a fall: seconds after its start, what is struck, how loud, and how fast it is played. */

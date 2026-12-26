@@ -1,10 +1,13 @@
 import { Browser } from "arcadekit/browser"
-import { fade, gameLogic, hopeless, Menu, type GameState, type Services, type Trouble } from "../game/game.ts"
+import { Effect } from "effect"
+import { fade, LastLight } from "../game/game.ts"
+import { Menu } from "../game/menu.ts"
+import { hopeless, type Trouble } from "../game/platform.ts"
 import { goal } from "../game/rival.ts"
 import { Ride, type RideState } from "../ride/contract.ts"
 import { sceneOf } from "../ride/moment.ts"
 import { courseIds, courses, type CourseId } from "../road/courses.ts"
-import { smooth } from "../road/road.ts"
+import { mix, smooth } from "../road/road.ts"
 import type { World } from "../world/world.ts"
 import { clock, count, feet, hud, span, words } from "./hud.ts"
 import { chart } from "./map.ts"
@@ -16,10 +19,9 @@ type Choice = (typeof Menu)["Go" | "Again" | "Onward" | "Pause" | "Leave"]
 const dawn = 28
 
 /** It fills before a ride opens, and clears over the first moments of the new one. */
-function white({ next, ride }: GameState, now: RideState | undefined) {
+function white(next: number, now: RideState | undefined) {
   if (next > 0 && next <= fade) return 1 - (next - 1) / fade
-  if (now) return 1 - smooth(0, dawn, now.ticks)
-  return ride === null ? 0 : 1
+  return now ? 1 - smooth(0, dawn, now.ticks) : 0
 }
 
 const troubles: Readonly<Record<Trouble, string>> = {
@@ -31,24 +33,44 @@ const troubles: Readonly<Record<Trouble, string>> = {
   connection: "Part of the game did not load. Check the connection and try again."
 }
 
-export function screen(services: Services, world: World) {
-  const logic = gameLogic(services)
-  // The canvas belongs to the game and not to a ride, so it stays when one ride gives way to the next.
-  const picture = world.renderer.scene(logic).make({
-    size: "fill",
-    view(h, m) {
-      const ride = h.get(Ride)
-      if (!ride || !m.ride) return null
-      return h.ride("ride", sceneOf(read => h.lerp(Ride, read)!, ride, courses[m.ride.road], String(m.ride.id)))
-    }
-  })
+export function screen(world: World) {
+  const moment = world.renderer.node(
+    Ride,
+    Effect.fnUntraced(function* (h, { state, course }) {
+      const now = yield* state
+      const before = h.between(ride => ride.state, then => then)
+      return h.ride("ride", sceneOf(pick => mix(pick(before), pick(now), h.alpha), now, course))
+    })
+  )
+  // The canvas belongs to the page and not to a ride, so it stays when one ride gives way to the next.
+  const picture = world.renderer.node(
+    LastLight,
+    { size: "fill" },
+    Effect.fnUntraced(function* (h, game) {
+      const run = yield* game.run
+      return run ? h.session(run.match, moment) : null
+    })
+  )
 
-  return Browser.scene(logic).make({
-    view(h, m) {
-      const riding = m.screen === "ride" || m.screen === "pause"
-      const now = h.get(Ride)
-      const best = m.records[m.road]
-      const course = courses[m.road]
+  return Browser.node(
+    LastLight,
+    Effect.fnUntraced(function* (h, game) {
+      const at = yield* game.screen
+      const run = yield* game.run
+      const now = run && (yield* run.ride)
+      const said = run && (yield* run.notice)
+      const records = yield* game.records
+      const result = yield* game.result
+      const muted = yield* game.muted
+      const eager = yield* game.eager
+      const next = yield* game.next
+      const picked = yield* game.roads.picked
+      const ready = yield* game.roads.ready
+      const share = yield* game.roads.share
+      const trouble = yield* game.roads.trouble
+      const riding = at === "ride" || at === "pause"
+      const best = records[picked]
+      const course = courses[picked]
       const icon = (name: string) =>
         h.svg
           .attrs({ class: "icon", viewBox: "0 0 24 24", "aria-hidden": "true" })
@@ -71,13 +93,13 @@ export function screen(services: Services, world: World) {
       function tools() {
         return h.nav.children(
           h.button
-            .attrs({ "aria-label": m.muted ? "Sound on" : "Sound off", title: "Sound (M)" })
+            .attrs({ "aria-label": muted ? "Sound on" : "Sound off", title: "Sound (M)" })
             .on("click", Menu.Sound)
-            .children(icon(m.muted ? "silent" : "sound")),
+            .children(icon(muted ? "silent" : "sound")),
           document.fullscreenEnabled
             ? h.button.attrs({ "aria-label": "Full screen" }).on("click", fullscreen).children(icon("expand"))
             : null,
-          m.screen === "ride"
+          at === "ride"
             ? h.button
                 .attrs({ "aria-label": "Pause", title: "Pause (Esc)" })
                 .on("click", Menu.Pause)
@@ -87,10 +109,10 @@ export function screen(services: Services, world: World) {
       }
 
       function notice() {
-        if (!m.notice || !riding) return null
-        const { id, kind, points, left } = m.notice
+        if (!said || !riding) return null
+        const { id, kind, points, left } = said
         const { title, help, touch = help } = words[kind]
-        const beginner = m.ride?.beginner
+        const beginner = run?.beginner
         return h.p
           .key("notice-" + id)
           .class(kind === "bend" ? "notice warning" : "notice")
@@ -109,30 +131,30 @@ export function screen(services: Services, world: World) {
         return h.div
           .class("dusk")
           .attr("aria-hidden", "true")
-          .children(h.div.children(h.i.style({ transform: `translateY(${100 * m.share}%)` })))
+          .children(h.div.children(h.i.style({ transform: `translateY(${100 * share}%)` })))
       }
 
       function road(id: CourseId) {
         const { title, start, finish, road } = courses[id]
         const { box: [width, height], road: path, spot } = charts.get(id)!
-        const time = m.records[id]?.time ?? null
-        const picked = id === m.road
-        const done = !picked ? 0 : id === m.ready ? 1 : m.share
-        const at = id === m.ride?.road && now ? spot(now.player.s, now.player.u) : null
+        const time = records[id]?.time ?? null
+        const chosen = id === picked
+        const done = !chosen ? 0 : id === ready ? 1 : share
+        const place = id === run?.course && now ? spot(now.player.s, now.player.u) : null
         const line = (name: string, value: string) => h.span.children(h.small(name), value)
         return h.button
           .key(id)
-          .attr("aria-pressed", picked ? "true" : "false")
+          .attr("aria-pressed", chosen ? "true" : "false")
           .on("click", Menu.Choose({ road: id }))
           .children(
             h.svg
               .attrs({ class: "chart", viewBox: `-7 -7 ${width + 14} ${height + 14}`, "aria-hidden": "true" })
               .children(
                 h.path.attrs({ class: "whole", d: path }),
-                picked
+                chosen
                   ? h.path.attrs({ class: "done", d: path, pathLength: "1", "stroke-dashoffset": (1 - done).toFixed(3) })
                   : null,
-                at && h.circle.attrs({ cx: at[0].toFixed(1), cy: at[1].toFixed(1), r: "4.4" })
+                place && h.circle.attrs({ cx: place[0].toFixed(1), cy: place[1].toFixed(1), r: "4.4" })
               ),
             h.strong(title),
             h.span.class("size").children(
@@ -145,13 +167,13 @@ export function screen(services: Services, world: World) {
       }
 
       function start() {
-        const share = m.road === m.ready || m.trouble ? "" : Math.round(100 * m.share) + "%"
+        const progress = picked === ready || trouble ? "" : Math.round(100 * share) + "%"
         return h.section.class("start").children(
           h.header(h.h1("Last Light"), h.p("Race Remy to the bottom of the hill while the sun is still up.")),
           h.div.class("roads").attrs({ role: "group", "aria-label": "Road" }).children(...courseIds.map(road)),
           h.footer(
-            m.trouble
-              ? h.p.class("trouble").attr("role", "alert").children(troubles[m.trouble])
+            trouble
+              ? h.p.class("trouble").attr("role", "alert").children(troubles[trouble])
               : [
                   h.p
                     .class("keys")
@@ -162,9 +184,9 @@ export function screen(services: Services, world: World) {
                     ),
                   h.p.class("touch").children("Thumbs left and right steer. The middle slides. Let go to tuck.")
                 ],
-            hopeless(m.trouble)
+            hopeless(trouble)
               ? null
-              : item(Menu.Go, m.trouble ? "Try again" : m.eager ? "Get ready" : "Start", "Enter", true, share)
+              : item(Menu.Go, trouble ? "Try again" : eager ? "Get ready" : "Start", "Enter", true, progress)
           )
         )
       }
@@ -182,8 +204,8 @@ export function screen(services: Services, world: World) {
       }
 
       function end() {
-        if (!m.result) return null
-        const { time, points, parts, won, margin, topSpeed, closest, record } = m.result
+        if (!result) return null
+        const { time, points, parts, won, margin, topSpeed, closest, record } = result
         const sum = (name: string, worth: number) => h.div.key(name).children(h.dt(name), h.dd("+" + count(worth)))
         return h.section
           .class("end")
@@ -212,18 +234,18 @@ export function screen(services: Services, world: World) {
           )
       }
 
-      return h.main.attr("data-screen", m.screen).children(
+      return h.main.attr("data-screen", at).children(
         h.viewport(picture, { label: course.title + ". Steer with A and D, slide with Space, tuck with W." }),
-        m.ride === null ? dusk() : null,
+        !run ? dusk() : null,
         h.div.class("shade"),
-        riding && !m.ride?.demo && now?.player.finished === null ? h.children.ride(hud) : null,
+        ...(riding && !run?.demo && now?.player.finished === null ? h.nodes(hud) : []),
         notice(),
-        h.div.class("white").style({ opacity: white(m, now).toFixed(3) }),
-        m.screen === "start" ? start() : null,
-        m.screen === "pause" ? pause() : null,
-        m.screen === "end" ? end() : null,
+        h.div.class("white").style({ opacity: white(next, now).toFixed(3) }),
+        at === "start" ? start() : null,
+        at === "pause" ? pause() : null,
+        at === "end" ? end() : null,
         tools()
       )
-    }
-  })
+    })
+  )
 }

@@ -1,8 +1,8 @@
 import type { Course } from "../road/courses.ts"
-import type { CarState, PropState, RiderState, SceneState } from "../world/scene.ts"
+import type { CarState, Moving, PropState, RiderState } from "../world/scene.ts"
 import type { RideState } from "./contract.ts"
 
-/** Reads one number of the ride between the last two ticks, as the view helper does. */
+/** Reads one number of the ride between the last two ticks. */
 export type Lerp = (pick: (m: RideState) => number) => number
 
 type Blended = "s" | "u" | "v" | "vu" | "steer" | "tuck" | "slide" | "carve" | "strain" | "sway"
@@ -11,8 +11,8 @@ const second = 60
 /** Nothing on the road moves this far in one tick. What does was put there, and must not fly across the picture. */
 const leap = 2.5
 
-/** What the picture shows between two ticks. `now` is the newest state, and `ride` changes when a ride starts again. */
-export function sceneOf(lerp: Lerp, now: RideState, course: Course, ride: string): SceneState {
+/** What the picture shows between two ticks. `now` is the newest state. */
+export function sceneOf(lerp: Lerp, now: RideState, course: Course): Moving {
   function rider(name: "player" | "rival"): RiderState {
     const r = now[name]
     const read = (key: Blended) => lerp(m => m[name][key])
@@ -45,7 +45,6 @@ export function sceneOf(lerp: Lerp, now: RideState, course: Course, ride: string
 
   return {
     course,
-    ride,
     player: rider("player"),
     rival: rider("rival"),
     cars: now.cars.map((car): CarState => ({

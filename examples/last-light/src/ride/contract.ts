@@ -1,7 +1,6 @@
-import { Message, Scene } from "arcadekit"
-import { Schema } from "effect"
-import { courseIds } from "../road/courses.ts"
-import { Skater } from "./controls.ts"
+import { Message, Node } from "arcadekit"
+import { Effect, Schema } from "effect"
+import { courseIds, type Course, type CourseId } from "../road/courses.ts"
 
 export const Cause = Schema.Literals(["edge", "car", "rock", "rider"])
 export type Cause = typeof Cause.Type
@@ -10,141 +9,204 @@ export const Face = Schema.Literals(["front", "back", "side"])
 export type Face = typeof Face.Type
 
 /** One skater. The player and the rival are the same machine with different hands on the controls. */
-const Rider = Schema.Struct({
+export interface Rider {
   /** Metres along the road and to the right of its middle, and how fast both of them change. */
-  s: Schema.Finite,
-  u: Schema.Finite,
-  v: Schema.Finite,
-  vu: Schema.Finite,
-  steer: Schema.Finite,
-  tuck: Schema.Finite,
+  readonly s: number
+  readonly u: number
+  readonly v: number
+  readonly vu: number
+  readonly steer: number
+  readonly tuck: number
   /** How far the board is across the road, 0 to 1, and the side of the lowered hand. */
-  slide: Schema.Finite,
-  side: Schema.Literals([-1, 1]),
+  readonly slide: number
+  readonly side: -1 | 1
   /** Ticks the slide has been asked for, and ticks a tapped one still lasts after the release. */
-  held: Schema.Int,
-  tapped: Schema.Int,
+  readonly held: number
+  readonly tapped: number
   /** Sideways acceleration the wheels supply, in m/s². */
-  carve: Schema.Finite,
+  readonly carve: number
   /** How far the body leans to the right, in radians. It follows the pull of the wheels a little later. */
-  lean: Schema.Finite,
+  readonly lean: number
   /** How near the wheels are to letting go, 0 to 1. */
-  strain: Schema.Finite,
+  readonly strain: number
   /** What is left of a knock by the other rider or a car, 0 to 1, and the side it pushes to. */
-  sway: Schema.Finite,
-  pushed: Schema.Finite,
+  readonly sway: number
+  readonly pushed: number
   /** The car he leaned on last and the ticks since then. It is gone once he has been clear of it for a while. */
-  leaned: Schema.optionalKey(Schema.Struct({ car: Schema.Int, since: Schema.Int })),
-  /** Ticks since the fall, or null while riding. The pose stays as it was at the fall, and the speed dies away. */
-  fallen: Schema.NullOr(Schema.Struct({
-    ticks: Schema.Int,
-    cause: Cause,
+  readonly leaned?: { readonly car: number; readonly since: number }
+  /** The fall, or null while riding. The pose stays as it was at the fall, and the speed dies away. */
+  readonly fallen: {
+    readonly ticks: number
+    readonly cause: Cause
     /** What a stone or a car has left of his speed along the road, in m/s. */
-    left: Schema.optionalKey(Schema.Finite),
+    readonly left?: number
     /** The car that did it, and how fast they met, in m/s. */
-    met: Schema.optionalKey(Schema.Struct({ car: Schema.Int, face: Face, speed: Schema.Finite }))
-  })),
+    readonly met?: { readonly car: number; readonly face: Face; readonly speed: number }
+  } | null
   /** Seconds on the clock at the line, worked out between two ticks. */
-  finished: Schema.NullOr(Schema.Finite)
-})
-export type Rider = typeof Rider.Type
-
-const Car = Schema.Struct({
-  /** Its place in the ride's plan. No other car of the same ride ever gets it. */
-  id: Schema.Int,
-  s: Schema.Finite,
-  u: Schema.Finite,
-  v: Schema.Finite,
-  direction: Schema.Literals([-1, 1]),
-  /** Which paint it wears, and the speed it likes. One that likes 0 is parked. */
-  paint: Schema.Int,
-  cruise: Schema.Finite,
-  /** The metre of road where it should meet the rider, whatever the rider's speed. */
-  meet: Schema.Finite,
-  brake: Schema.Finite,
-  /** Whether the player has gone by it, or touched it on the way, which pays nothing. */
-  passed: Schema.Boolean,
-  /** Whether somebody who fell has touched it. Its driver stops and stays. */
-  struck: Schema.Boolean
-})
-export type Car = typeof Car.Type
+  readonly finished: number | null
+}
 
 /** A car that has yet to come. It enters the road out of sight, in time for the metre where it meets the rider. */
-const Meeting = Schema.Struct({
-  id: Schema.Int,
-  meet: Schema.Finite,
-  direction: Schema.Literals([-1, 1]),
-  cruise: Schema.Finite,
-  paint: Schema.Int
-})
-export type Meeting = typeof Meeting.Type
+export interface Meeting {
+  /** Its place in the ride's plan. No other car of the same ride ever gets it. */
+  readonly id: number
+  /** The metre of road where it should meet the rider, whatever the rider's speed. */
+  readonly meet: number
+  readonly direction: -1 | 1
+  /** Which paint it wears, and the speed it likes. One that likes 0 is parked. */
+  readonly paint: number
+  readonly cruise: number
+}
+
+export interface Car extends Meeting {
+  readonly s: number
+  readonly u: number
+  readonly v: number
+  readonly brake: number
+  /** Whether the player has gone by it, or touched it on the way, which pays nothing. */
+  readonly passed: boolean
+  /** Whether somebody who fell has touched it. Its driver stops and stays. */
+  readonly struck: boolean
+}
 
 /** A stone from the hill, or a cone. `y` is the height of its middle above the road's edge. */
-const Prop = Schema.Struct({
-  id: Schema.Int,
-  kind: Schema.Literals(["stone", "cone"]),
-  s: Schema.Finite,
-  u: Schema.Finite,
-  y: Schema.Finite,
+export interface Prop {
+  readonly id: number
+  readonly kind: "stone" | "cone"
+  readonly s: number
+  readonly u: number
+  readonly y: number
   /** While a stone waits on the hill, these are the speeds it will start with. */
-  vs: Schema.Finite,
-  vu: Schema.Finite,
-  vy: Schema.Finite,
+  readonly vs: number
+  readonly vu: number
+  readonly vy: number
   /** The radius of a stone or the height of a cone, in metres. */
-  size: Schema.Finite,
+  readonly size: number
   /** How far it has turned, in radians. */
-  spin: Schema.Finite,
-  resting: Schema.Boolean
-})
-export type Prop = typeof Prop.Type
+  readonly spin: number
+  readonly resting: boolean
+}
 
-const Event = Schema.Struct({
-  kind: Schema.Literals(["rocks", "works"]),
+export interface Event {
+  readonly kind: "rocks" | "works"
   /** The first and the last metre that is blocked. */
-  start: Schema.Finite,
-  end: Schema.Finite,
+  readonly start: number
+  readonly end: number
   /** The middle of the way through, in metres right of the road's middle. It is free for a metre to either side. */
-  way: Schema.Finite,
+  readonly way: number
   /** Seconds the stones need until all of them lie still. */
-  lead: Schema.Finite,
-  stage: Schema.Literals(["waiting", "begun", "cleared"])
-})
-export type Event = typeof Event.Type
+  readonly lead: number
+  readonly stage: "waiting" | "begun" | "cleared"
+}
 
-const state = Schema.Struct({
+/** The time of the ride. */
+export interface Moment {
   /** Ticks since the picture opened. */
-  ticks: Schema.Int,
-  /** Seconds the world has moved. Unlike `time` they run on after the line, at the pace of the world. */
-  clock: Schema.Finite,
-  /** The clock on the screen, in seconds. It stops at the line and at a fall. */
-  time: Schema.Finite,
+  readonly ticks: number
+  /** Seconds the world had moved before this tick, and by how many this tick moves it on. */
+  readonly from: number
+  readonly dt: number
   /** 1 is real time. After the line the world slows down to 0.24, and once a fall has been watched it stands still. */
-  pace: Schema.Finite,
-  player: Rider,
-  rival: Rider,
-  cars: Schema.Array(Car),
-  /** The cars that have yet to come, nearest first. */
-  ahead: Schema.Array(Meeting),
-  props: Schema.Array(Prop),
-  event: Schema.NullOr(Event),
+  readonly pace: number
+}
+
+/** What the player has done so far. */
+export interface Tally {
+  /** The clock on the screen, in seconds. It stops at the line and at a fall. */
+  readonly time: number
   /** Points for sliding, and for everything else. */
-  slides: Schema.Finite,
-  points: Schema.Int,
+  readonly slides: number
+  readonly points: number
   /** Close passes and cleared events in a row, 1 to 3, and the ticks until the row ends. */
-  chain: Schema.Int,
-  linked: Schema.Int,
+  readonly chain: number
+  readonly linked: number
   /** The slide that is going on or the last one, and the ticks since it ended. No metres before the first. */
-  run: Schema.Struct({ metres: Schema.Finite, points: Schema.Finite, since: Schema.Int }),
-  topSpeed: Schema.Finite,
+  readonly run: { readonly metres: number; readonly points: number; readonly since: number }
+  readonly topSpeed: number
   /** The least room left to a car, in metres between the two bodies, or null before the first pass. */
-  closest: Schema.NullOr(Schema.Finite),
-  overtook: Schema.Boolean,
-  /** No bend before this metre is warned about again. */
-  warned: Schema.Finite,
+  readonly closest: number | null
+  readonly overtook: boolean
+}
+
+/** A whole ride at one tick, for whoever draws it or lets it be heard. */
+export interface RideState extends Omit<Tally, "linked"> {
+  readonly ticks: number
+  /** Seconds the world has moved. Unlike `time` they run on after the line, at the pace of the world. */
+  readonly clock: number
+  readonly pace: number
+  readonly player: Rider
+  readonly rival: Rider
+  readonly cars: readonly Car[]
+  readonly props: readonly Prop[]
+  readonly event: Event | null
   /** The ride is steered by thumbs on a glass, so no thumb at all means a tuck. */
-  glass: Schema.Boolean
+  readonly glass: boolean
+}
+
+/** Both riders have moved. `was` is where they came from. */
+export interface Moved {
+  readonly was: { readonly player: Rider; readonly rival: Rider }
+  /** Whether the player touched a car on the way. */
+  readonly scraped: boolean
+}
+
+/** The speed that a stone which brings a rider down leaves him, and the one at which it throws him aside, in m/s. */
+export interface Trip {
+  readonly left: number
+  readonly aside: number
+}
+
+export const RideProps = Schema.Struct({
+  course: Schema.Literals(courseIds),
+  /** Which ride on this road it is. It decides the traffic, so a lost ride comes back unchanged. */
+  number: Schema.Int,
+  /** The time in seconds the rival means to finish in. */
+  goal: Schema.Finite,
+  /** Nobody is at the controls: the ride shows itself. */
+  demo: Schema.Boolean,
+  /** Help through the first bend, and hints on the way. */
+  beginner: Schema.Boolean
 })
-export type RideState = typeof state.Type
+export interface RideProps {
+  readonly course: CourseId
+  readonly number: number
+  readonly goal: number
+  readonly demo: boolean
+  readonly beginner: boolean
+}
+
+/** What everybody on the road can ask of the ride. */
+export class Ride extends Node.Contract<Ride, {
+  readonly course: Course
+  readonly goal: number
+  readonly demo: boolean
+  readonly beginner: boolean
+  readonly moment: Effect.Effect<Moment>
+  readonly player: Effect.Effect<Rider>
+  readonly rival: Effect.Effect<Rider>
+  readonly moved: Node.Signal<Moved>
+  readonly event: Effect.Effect<Event | null>
+  readonly props: Effect.Effect<readonly Prop[]>
+  /** Ride through whatever lies on the road. */
+  readonly strike: (rider: Rider, before: Rider) => Effect.Effect<{ readonly rider: Rider; readonly blow: Trip | null }>
+  /** The event lies behind the player. */
+  readonly clear: Effect.Effect<void>
+  /** Every car, and what it was a tick ago. */
+  readonly cars: Effect.Effect<readonly { readonly car: Car; readonly was: Car }[]>
+  /** Remember of these cars that they are passed, or struck. */
+  readonly mark: (what: "passed" | "struck", cars: ReadonlySet<number>) => Effect.Effect<void>
+  readonly tally: Effect.Effect<Tally>
+  readonly state: Effect.Effect<RideState>
+}>()("Ride") {}
+
+/** Do something in every tick in which the world moves. */
+export const moving = <R>(step: (now: Moment) => Effect.Effect<unknown, never, R>) =>
+  Node.process(Effect.gen(function* () {
+    const ride = yield* Ride
+    const now = yield* ride.moment
+    if (now.pace > 0) yield* step(now)
+  }))
 
 /** A car went by with little room. `between` is true when two were passed at once. */
 export class Passed extends Message.make("Passed", {
@@ -180,29 +242,3 @@ export class Finished extends Message.make("Finished", {
   topSpeed: Schema.Finite,
   closest: Schema.NullOr(Schema.Finite)
 }) {}
-
-export const Ride = Scene.simulation({
-  name: "Ride",
-  props: Schema.Struct({
-    course: Schema.Literals(courseIds),
-    /** Which ride on this road it is. It decides the traffic, so a lost ride comes back unchanged. */
-    number: Schema.Int,
-    /** The time in seconds the rival means to finish in. */
-    goal: Schema.Finite,
-    /** Nobody is at the controls: the ride shows itself. */
-    demo: Schema.Boolean,
-    /** Help through the first bend, and hints on the way. */
-    beginner: Schema.Boolean
-  }),
-  input: Skater,
-  model: state,
-  shares: ({ model }) => model,
-  emits: [Passed, Overtook, Cleared, Warned, Advised, Bumped, Crashed, Finished],
-  invariants: {
-    Forward: ({ model }) => model.player.v >= 0 && model.rival.v >= 0,
-    Eased: ({ model }) =>
-      [model.player, model.rival].every(r => r.tuck >= 0 && r.tuck <= 1 && r.slide >= 0 && r.slide <= 1),
-    Chain: ({ model }) => model.chain >= 1 && model.chain <= 3,
-    Traffic: ({ model }) => model.cars.length <= 3
-  }
-})

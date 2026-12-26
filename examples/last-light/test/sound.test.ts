@@ -1,6 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import type { Reason } from "../src/game/game.ts"
+import type { Reason } from "../src/game/run.ts"
 import { courses, courseIds } from "../src/road/courses.ts"
 import { blows, cues } from "../src/web/sound/blows.ts"
 import { echoes } from "../src/web/sound/echoes.ts"

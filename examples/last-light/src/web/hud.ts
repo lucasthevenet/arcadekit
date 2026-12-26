@@ -1,6 +1,7 @@
 import { Browser } from "arcadekit/browser"
-import { fade, Game, type Kind } from "../game/game.ts"
-import { RideLogic } from "../ride/ride.ts"
+import { Effect } from "effect"
+import { fade, LastLight } from "../game/game.ts"
+import { Run, type Kind } from "../game/run.ts"
 import { courses } from "../road/courses.ts"
 import { alarm, bends, reach, strip } from "./map.ts"
 
@@ -55,14 +56,14 @@ const standing = (gap: number) =>
 const top = reach.ahead - 14
 
 /** The numbers over a ride. They keep to the corners, because the road needs the middle. */
-export const hud = Browser.scene(RideLogic).make({
-  uses: [Game],
-  view(h, m) {
-    const game = h.get(Game)
+export const hud = Browser.node(
+  Run,
+  Effect.fnUntraced(function* (h, { course: id, beginner, ...ridden }) {
+    const m = yield* ridden.ride
     const { player, rival, run } = m
-    const course = courses[h.props.course]
-    const best = game?.records[h.props.course]?.time
-    const { mph = 0, points = 0, gap = 0 } = game?.dial ?? {}
+    const course = courses[id]
+    const best = (yield* (yield* LastLight).records)[id]?.time
+    const { mph, points, gap } = yield* ridden.dial
     const { road, alarms, finish, spot } = strip(course, player.s, player.v)
     const coming = bends(course.road).find(bend => bend.to > player.s)
     const hot = coming && coming.from - player.s < 2.5 * player.v && alarm(coming, player.v) !== "none"
@@ -102,9 +103,9 @@ export const hud = Browser.scene(RideLogic).make({
           : null,
         h.div.class(hot ? "speed hot" : "speed").children(h.strong(String(mph)), h.span("mph"))
       ),
-      h.props.beginner && m.ticks < 600 && !player.fallen
+      beginner && m.ticks < 600 && !player.fallen
         ? h.div.class("thumbs").attr("aria-hidden", "true").children(h.span("Left"), h.span("Slide"), h.span("Right"))
         : null
     )
-  }
-})
+  })
+)

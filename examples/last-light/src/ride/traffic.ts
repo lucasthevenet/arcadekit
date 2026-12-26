@@ -1,7 +1,11 @@
+import { Node } from "arcadekit"
+import { Effect } from "effect"
 import { clamp, mix, smooth, type Road } from "../road/road.ts"
-import type { Car, Event, Meeting, Rider } from "./contract.ts"
+import { body } from "./contact.ts"
+import { moving, Ride, type Car, type Event, type Meeting, type Rider } from "./contract.ts"
 import type { Obstacle } from "./pilot.ts"
 import type { RidePlan } from "./plans.ts"
+import { brink, drift, restOf } from "./skate.ts"
 
 /** The middle of either lane. */
 export const laneOf = (direction: number) => 1.88 * direction
@@ -73,22 +77,33 @@ function placeOf({ meet, direction, cruise }: Meeting, player: Rider) {
   return meet - (direction * cruise * metres) / expected(player, metres)
 }
 
-/** Let cars in while they are still out of sight. A full road keeps the next one waiting. */
-export function enter(cars: readonly Car[], ahead: readonly Meeting[], player: Rider, opening = false) {
-  const inside = [...cars]
+/** Who comes in now, while still out of sight. A road with enough cars `inside` keeps the next one waiting. */
+export function enter(inside: number, ahead: readonly Meeting[], player: Rider, opening = false) {
+  const entering: Car[] = []
   const waiting = ahead.filter(meeting => {
     const s = placeOf(meeting, player)
     const { direction, cruise } = meeting
-    if (inside.length >= most || s - player.s > (direction < 0 || cruise === 0 ? sight.up : sight.down)) return true
+    const far = s - player.s > (direction < 0 || cruise === 0 ? sight.up : sight.down)
+    if (inside + entering.length >= most || far) return true
     if (!opening && s - player.s < 60) return false
-    inside.push({ ...meeting, s, u: laneOf(direction), v: cruise, brake: 0, passed: false, struck: false })
+    entering.push({ ...meeting, s, u: laneOf(direction), v: cruise, brake: 0, passed: false, struck: false })
     return false
   })
-  return { cars: inside, ahead: waiting }
+  return { entering, ahead: waiting }
+}
+
+/**
+ * What the driver of a car sees of a rider. Nobody drives past somebody who fell, on either side of the road, and who
+ * comes the other way may still slide a long way.
+ */
+function hindrance(r: Rider, car: Car): Obstacle {
+  if (!r.fallen) return { ...body(r), half: 1.3 }
+  const meets = car.direction < 0 && car.s > r.s
+  return { s: meets ? restOf(r) : r.s, u: r.u, v: meets ? 0 : drift(r), half: 2 * brink, long: 2 }
 }
 
 /** Drive on by one tick, faster or slower as the meeting asks, and brake for whoever is in the way. */
-export function drive(road: Road, car: Car, player: Rider, others: readonly Obstacle[], dt: number): Car {
+function drive(road: Road, car: Car, player: Rider, others: readonly Obstacle[], dt: number): Car {
   if (car.cruise === 0) return car
   const mine = (car.meet - car.s) * car.direction
   const theirs = car.meet - player.s
@@ -114,4 +129,57 @@ export function drive(road: Road, car: Car, player: Rider, others: readonly Obst
   return { ...car, v, s: car.s + v * car.direction * dt, brake }
 }
 
-export const stays = (car: Car, player: Rider) => car.s > player.s - behind && car.s > 2
+const stays = (car: Car, player: Rider) => car.s > player.s - behind && car.s > 2
+
+/** A car and whoever drives it. */
+class Driver extends Node.Service<Driver>()("Driver", {
+  make: Effect.fnUntraced(function* (start: Car) {
+    const state = yield* Node.state({ car: start, was: start })
+    return {
+      state: state.get,
+      drive: (car: Car) => state.update(({ car: was }) => ({ car, was })),
+      mark: (what: "passed" | "struck") => state.update(({ car, was }) => ({ car: { ...car, [what]: true }, was }))
+    }
+  })
+}) {}
+
+/** The cars of a ride: those on the road, and those that have yet to come, nearest first. */
+export class Traffic extends Node.Service<Traffic>()("Traffic", {
+  make: Effect.fnUntraced(function* (start: { readonly cars: readonly Car[]; readonly ahead: readonly Meeting[] }) {
+    const ahead = yield* Node.state(start.ahead)
+    const drivers = yield* Node.group("Drivers", Driver)
+    yield* Effect.forEach(start.cars, car => drivers.spawn(car), { discard: true })
+    const cars = Effect.flatMap(drivers.all, all => Effect.forEach(all, driver => driver.state))
+
+    yield* moving(Effect.fnUntraced(function* ({ dt }) {
+      const { course, ...ride } = yield* Ride
+      const [player, rival, event] = [yield* ride.player, yield* ride.rival, yield* ride.event]
+      const next = enter((yield* drivers.all).length, yield* ahead.get, player)
+      yield* ahead.set(next.ahead)
+      yield* Effect.forEach(next.entering, car => drivers.spawn(car), { discard: true })
+
+      // Every driver looks before the first of them moves.
+      const seen = (yield* cars).map(({ car }) => car)
+      const closed: Obstacle[] = event?.kind === "works" ? [{ s: event.start, u: 1.88, v: 0, half: 1.4, long: 0 }] : []
+      const left = new Set<number>()
+      for (const driver of yield* drivers.all) {
+        const { car } = yield* driver.state
+        const others = seen.filter(c => c.id !== car.id && c.direction === car.direction)
+          .map(c => ({ s: c.s, u: c.u, v: c.v * c.direction, half: 1.2, long: carBody.long }))
+        const riders = [hindrance(player, car), hindrance(rival, car)]
+        const moved = drive(
+          course.road, car, player, [...others, ...riders, ...(car.direction > 0 ? closed : [])], dt
+        )
+        yield* driver.drive(moved)
+        if (!stays(moved, player)) left.add(car.id)
+      }
+      yield* drivers.free(({ id }) => left.has(id))
+    }))
+    return {
+      cars,
+      mark: Effect.fnUntraced(function* (what: "passed" | "struck", which: ReadonlySet<number>) {
+        for (const driver of yield* drivers.all) if (which.has((yield* driver.state).car.id)) yield* driver.mark(what)
+      })
+    }
+  })
+}) {}

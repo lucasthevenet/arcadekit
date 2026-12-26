@@ -1,10 +1,6 @@
 import { expect, it } from "@effect/vitest"
-import { Player } from "arcadekit"
-import { Story } from "arcadekit/testing"
 import { Effect } from "effect"
-import { Ride } from "../src/ride/contract.ts"
 import { sceneOf } from "../src/ride/moment.ts"
-import { RideLogic } from "../src/ride/ride.ts"
 import { courseIds, courses, type Course } from "../src/road/courses.ts"
 import { ground } from "../src/road/ground.ts"
 import { place } from "../src/road/road.ts"
@@ -13,6 +9,7 @@ import type { Lens } from "../src/world/math.ts"
 import { add, dot, scale, sub, unit, type Vec } from "../src/world/mesh.ts"
 import { nearest, type Solid } from "../src/world/rider/solids.ts"
 import type { CarState, SceneState } from "../src/world/scene.ts"
+import { at, open } from "./rides.ts"
 
 const dt = 1 / 60
 const wide = 16 / 9
@@ -37,16 +34,15 @@ it.effect.each(courseIds)("the camera shows the whole rider on the %s and passes
   Effect.gen(function* () {
     const course = courses[id]
     const land = ground(course)
-    const props = { course: id, number: 2, goal: 52, demo: true, beginner: false } as const
-    const story = yield* Story.simulate(RideLogic, { roster: [Player.Id.make("0")], props })
+    const story = yield* open({ course: id, number: 2, demo: true })
     const camera = chase({ height: land.height, near: () => [] })
     const found = { land: Infinity, car: Infinity, left: 1, right: 0, top: 1, bottom: 0, quick: 0 }
     let last: number | undefined
     for (let i = 0; i < 6000; i++) {
       story.tick()
-      const now = story.model(Ride)!
+      const now = at(story)
       if (now.player.fallen || now.player.finished !== null) break
-      const state = sceneOf(pick => pick(now), now, course, "one")
+      const state = { ...sceneOf(pick => pick(now), now, course), ride: "one" }
       const lens = camera.follow(course, state, null, dt, i === 0, wide)
       const { s, u, tuck, slide } = state.player
       const [x, y, z] = lens.eye

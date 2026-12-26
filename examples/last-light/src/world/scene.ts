@@ -51,10 +51,9 @@ export interface PropState {
   readonly size: number
 }
 
-export interface SceneState {
+/** One moment of a ride. */
+export interface Moving {
   readonly course: Course
-  /** Changes whenever a ride starts again. Every memory of the last picture is dropped with it. */
-  readonly ride: string
   readonly player: RiderState
   readonly rival: RiderState | null
   readonly cars: readonly CarState[]
@@ -63,4 +62,9 @@ export interface SceneState {
   readonly works: number | null
   /** 1 is real time. The world slows down past the finish line, and stands still in a pause. */
   readonly pace: number
+}
+
+export interface SceneState extends Moving {
+  /** Changes whenever a ride starts again. Every memory of the last picture is dropped with it. */
+  readonly ride: string
 }

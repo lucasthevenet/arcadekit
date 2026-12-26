@@ -1,11 +1,7 @@
 import { expect, it } from "@effect/vitest"
-import { Player } from "arcadekit"
-import { Story } from "arcadekit/testing"
 import { Effect } from "effect"
 import { goal, paces } from "../src/game/rival.ts"
-import { Ride } from "../src/ride/contract.ts"
 import { planOf } from "../src/ride/plans.ts"
-import { RideLogic } from "../src/ride/ride.ts"
 import { study } from "../src/ride/rival.ts"
 import { laneOf } from "../src/ride/traffic.ts"
 import { courseIds, courses, type Course } from "../src/road/courses.ts"
@@ -13,8 +9,8 @@ import { ground, type Ground } from "../src/road/ground.ts"
 import { crown, halfWidth, place } from "../src/road/road.ts"
 import { themes } from "../src/world/themes.ts"
 import { verge } from "../src/world/verge.ts"
+import { at, open } from "./rides.ts"
 
-const me = Player.Id.make("0")
 const all = courseIds.map(id => courses[id])
 const lands = new Map<Course, Ground>()
 const landOf = (course: Course) => {
@@ -132,8 +128,8 @@ for (const course of all) {
       const { first, slowest } = paces[course.id]
       for (const number of range(1, 21, 1)) {
         const props = { course: course.id, number, goal: goal(course.id, null), demo: true, beginner: false }
-        const story = yield* Story.simulate(RideLogic, { roster: [me], props })
-        const now = () => story.model(Ride)!
+        const story = yield* open(props)
+        const now = () => at(story)
         for (let i = 0; i < 6000 && (now().player.finished === null || now().rival.finished === null); i++) story.tick()
         const { player, rival } = now()
         expect([number, player.fallen, rival.fallen]).toEqual([number, null, null])

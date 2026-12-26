@@ -1,6 +1,7 @@
 import type { Renderer } from "arcadekit/browser"
 import { Effect, Option, Schema, Stream } from "effect"
-import { Away, Failed, Loading, mph, Ready, Records, Slid, type Services, type Trouble } from "../game/game.ts"
+import { Records, type Services, type Trouble } from "../game/platform.ts"
+import { mph } from "../game/run.ts"
 import { courseIds, courses } from "../road/courses.ts"
 import { Missing } from "../world/riders.ts"
 import type { World } from "../world/world.ts"
@@ -39,21 +40,18 @@ export function services(world: World, sound: Sound): Services {
         }
       }),
     load: road => {
-      const progress = Stream.tick("100 millis").pipe(Stream.map(() => new Loading({ share: world.progress() })))
-      const end = world.load(courses[road]).pipe(
-        Effect.as(new Ready()),
-        Effect.catch(error => Effect.logError(error).pipe(Effect.as(new Failed({ trouble: trouble(error) }))))
-      )
-      return Stream.merge(progress, Stream.fromEffect(end), { haltStrategy: "right" })
+      const progress = Stream.tick("100 millis").pipe(Stream.map(world.progress))
+      const end = Stream.fromEffectDrain(world.load(courses[road]).pipe(Effect.tapError(Effect.logError)))
+      return Stream.merge(progress, end, { haltStrategy: "right" }).pipe(Stream.mapError(trouble))
     },
     away: Stream.fromEventListener(document, "visibilitychange").pipe(
       Stream.filter(() => document.hidden),
-      Stream.map(() => new Away())
+      Stream.map(() => undefined)
     ),
     body: Stream.tick("100 millis").pipe(
       Stream.map(() => world.fallen().player),
       Stream.filter(body => body !== null),
-      Stream.map(({ speed: [x, , z] }) => new Slid({ mph: mph(Math.hypot(x, z)) }))
+      Stream.map(({ speed: [x, , z] }) => mph(Math.hypot(x, z)))
     ),
     mute: sound.mute,
     rest: sound.pause,

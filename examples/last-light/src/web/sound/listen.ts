@@ -1,4 +1,4 @@
-import { reasonOf } from "../../game/game.ts"
+import { reasonOf } from "../../game/run.ts"
 import type { Rider, RideState } from "../../ride/contract.ts"
 import type { Falling, Placed } from "../../world/riders.ts"
 import { lands } from "./falls.ts"

@@ -1,4 +1,4 @@
-import type { Reason } from "../../game/game.ts"
+import type { Reason } from "../../game/run.ts"
 import { clamp, halfWidth, mix, smooth } from "../../road/road.ts"
 import type { Span } from "./falls.ts"
 import { drawnAt } from "./loops.ts"

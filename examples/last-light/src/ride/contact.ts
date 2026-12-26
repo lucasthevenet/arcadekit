@@ -1,5 +1,6 @@
 import { clamp, mix } from "../road/road.ts"
 import type { Rider } from "./contract.ts"
+import type { Obstacle } from "./pilot.ts"
 import { drift } from "./skate.ts"
 
 /** Below `brush` nobody notices, and from `fall` on both go down. */
@@ -47,3 +48,10 @@ const lying = { along: 0.9, across: 0.8 }
 export const trips = (r: Rider, other: Rider) =>
   other.fallen !== null && r.v - drift(other) > 2 &&
   Math.abs(other.s - r.s) < lying.along && Math.abs(other.u - r.u) < lying.across
+
+/**
+ * A rider as the others see him. Somebody who fell may lie across the road and a little beside the place that the rules
+ * know, and while he still slides, whoever comes sees him as if he lay there already.
+ */
+export const body = (r: Rider): Obstacle =>
+  ({ s: r.s, u: r.u, v: r.fallen ? 0 : r.v, half: r.fallen ? 2.4 : 0.9, long: 1, soft: !r.fallen })

@@ -4,11 +4,12 @@ import type { Course } from "../road/courses.ts"
 import { engine, type Engine } from "./engine.ts"
 import { connect, type Toolkit } from "./gpu.ts"
 import { pixels } from "./pixels.ts"
-import type { SceneState } from "./scene.ts"
+import type { Moving } from "./scene.ts"
 
+/** The key is that of the view and of the match it shows, so a new ride has a new one. */
 interface Node {
   readonly key: string
-  readonly state: SceneState
+  readonly state: Moving
 }
 
 /** A course that is ready to be drawn, on the device that holds it. */
@@ -19,7 +20,7 @@ interface Stage {
 
 /** The whole vocabulary of this renderer: a view describes one moment of a ride, and the engine draws it. */
 const draw = {
-  ride: (key: string, state: SceneState): Node => ({ key, state })
+  ride: (key: string, state: Moving): Node => ({ key, state })
 }
 export type Draw = typeof draw
 
@@ -118,15 +119,15 @@ export const makeWorld = Effect.gen(function* () {
                 width = Math.max(2, Math.round(across * dense))
                 height = Math.max(2, Math.round(down * dense))
               },
-              present(batches, _foreground, time) {
+              present([node], _foreground, time) {
                 if (failure) throw failure
-                const state = batches[0]?.nodes[0]?.state
-                const shown = state && stage(state.course)
+                const shown = node && stage(node.state.course)
                 const context = contexts.get(canvas)
                 if (!shown || !context) return
                 // A new size empties the canvas, so it waits for the picture that fills it.
                 if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, { width, height })
                 const full = Math.min(1, Math.sqrt(budget / (width * height)))
+                const state = { ...node.state, ride: node.key }
                 shown.engine.draw(context, state, time / 1000, width, height, full * quality.resolution())
               }
             }

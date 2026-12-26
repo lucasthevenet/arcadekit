@@ -1,5 +1,4 @@
 import { expect, it, vi } from "@effect/vitest"
-import type { Story } from "arcadekit/testing"
 import { Effect } from "effect"
 import { sceneOf } from "../src/ride/moment.ts"
 import { courses } from "../src/road/courses.ts"
@@ -11,7 +10,7 @@ import { riders } from "../src/world/riders.ts"
 import type { CarState, RiderState } from "../src/world/scene.ts"
 import { themes } from "../src/world/themes.ts"
 import { verge } from "../src/world/verge.ts"
-import { at, here, met, sharpest } from "./rides.ts"
+import { at, here, met, sharpest, type RideStory } from "./rides.ts"
 
 // Both bodies as the game moves them, on a graphics card that does nothing.
 
@@ -66,13 +65,13 @@ it.each(["player", "rival"] as const)("the %s who lies still stays there when th
 })
 
 /** How far the body of the player lies from where the rules have him in the end, along the road and beside it. */
-const off = (story: Story.Story) =>
+const off = (story: RideStory) =>
   Effect.gen(function* () {
     const show = yield* Effect.promise(open)
     let body: ReturnType<typeof show>["player"] = null
     for (let i = 0; i < 230; i++) {
       const now = at(story)
-      body = show(sceneOf(pick => pick(now), now, course, "one").player, null, i === 0).player
+      body = show(sceneOf(pick => pick(now), now, course).player, null, i === 0).player
       story.tick()
     }
     const { s, u } = land.near(body!.at[0], body!.at[2])

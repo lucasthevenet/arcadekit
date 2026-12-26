@@ -1,4 +1,4 @@
-import type { Cue } from "../../game/game.ts"
+import type { Cue } from "../../game/platform.ts"
 import { mix, smooth } from "../../road/road.ts"
 import { random as seeded } from "../../world/noise.ts"
 import {

@@ -37,12 +37,12 @@ Best times and the last road stay in this browser when storage is available. Wit
 The rules know nothing of the picture, and the picture decides nothing.
 
 1. **Road.** [road.ts](src/road/road.ts) turns a list of straights and bends into a line with a place and a heading for every metre. Everybody on the road is two numbers: metres along it (`s`) and metres to the right of its middle (`u`). [courses.ts](src/road/courses.ts) lists the roads that exist. The rules, the land, the strip in the HUD and the choice on the start screen all read the same list.
-2. **Ride.** [ride.ts](src/ride/ride.ts) is one ride as a `Scene.simulation` at 60 ticks a second: [skating](src/ride/skate.ts), [traffic](src/ride/traffic.ts), [rocks and cones](src/ride/works.ts), [contacts](src/ride/contact.ts), [crashes](src/ride/crash.ts), [points](src/ride/score.ts) and [Remy](src/ride/rival.ts). It is started with a number, and the same number and the same keys give the same ride. [contract.ts](src/ride/contract.ts) is all the other parts may know of it: its state and the messages it sends.
-3. **Game.** [game.ts](src/game/game.ts) holds everything around a ride: the screens, the records, the countdown between two rides and the words over the picture. It runs the ride as a child session, so a pause simply does not advance it, and a new key starts it again. The demo behind the start screen is the same ride with a [pilot](src/ride/pilot.ts) at the keys. [rival.ts](src/game/rival.ts) sets the time Remy aims for.
-4. **Screens.** [screen.ts](src/web/screen.ts) and [hud.ts](src/web/hud.ts) are pure functions from the state to HTML and SVG. They only run after a tick. [map.ts](src/web/map.ts) draws the road from above.
+2. **Ride.** [ride.ts](src/ride/ride.ts) is one ride as a tree of nodes at 60 ticks a second. [Works](src/ride/works.ts) are the rocks and cones, [Traffic](src/ride/traffic.ts) adds a node for every driver, and [Duel](src/ride/duel.ts) holds the [player](src/ride/player.ts) and [Remy](src/ride/rival.ts) and lets them meet each other, the cars and the edge of the road. [Score](src/ride/score.ts) counts points and [Coach](src/ride/coach.ts) warns of bends. They run in this order, so the score always counts what came of the same tick. How a board moves and how a body falls are plain functions in [skate.ts](src/ride/skate.ts) and [crash.ts](src/ride/crash.ts). A ride is started with a number, and the same number and the same keys give the same ride. [contract.ts](src/ride/contract.ts) is all the other parts may know of it: what the ride offers and the messages it sends.
+3. **Page.** [game.ts](src/game/game.ts) is the root node of the page: the screens, the records and the countdown between two rides. Its child [Roads](src/game/roads.ts) picks and loads a road. Its child [Run](src/game/run.ts) is one ride with its words and its sounds. It opens the ride as a session of its own, so a pause simply does not advance it, and a new key frees the old run and adds the next. The demo behind the start screen is the same ride with a [pilot](src/ride/pilot.ts) at the keys. [rival.ts](src/game/rival.ts) sets the time Remy aims for. What the page needs of the browser is one service, [Platform](src/game/platform.ts), so the stories run without one.
+4. **Screens.** [screen.ts](src/web/screen.ts) and [hud.ts](src/web/hud.ts) are views of the page and of the run. They read the nodes and give HTML and SVG, and decide nothing. They only run after a tick. [map.ts](src/web/map.ts) draws the road from above.
 5. **World.** [src/world](src/world) is a small WebGPU engine written for this game, with its own shaders and models. Nothing is downloaded but code, one font and [rider.bin](src/world/rider/rider.bin) (0.5 MB), the bodies and clothes of the two skaters: the land, the plants and the textures are made while the game loads. [tools/README.md](tools/README.md) tells how that file is made. What a road looks like is its [theme](src/world/themes.ts): the shader of its soil, its plants, its grass, what stands beside it and whether it has a sea. A theme gives data and functions, and the engine draws them.
 6. **Sound.** Every sound is made from noise and oscillators while the start screen is already there. [graph.ts](src/web/sound/graph.ts) keeps the wheels, the wind, Remy and three cars playing and moves them with the ride. [places.ts](src/web/sound/places.ts) says what each road adds: sea and gulls at the cape, a singing wind and the echo of both walls in the cut, birds and muffled air in the grove, and gravel or needles under wheels at the edge. [seams.ts](src/web/sound/seams.ts) finds the cracks that the shader paints, so a tick is heard where one is passed. [falls.ts](src/web/sound/falls.ts) is the score of every kind of fall: first the hollow bonnet, the dull tailgate, the rattling door or the board, louder the faster he met it, and then the body at the moment it comes down in the picture, on asphalt or beside it. Remy's falls are heard from where he is. The tyres of a car that brakes as hard as it can are heard too. [sound.ts](src/web/sound.ts) plays the short cues on Arcadekit's mixer.
-7. **Entry.** [main.ts](src/web/main.ts) opens the world and the audio device in one scope, attaches the screen, and only then makes the sounds and drives the clock. Closing the page closes the scope, and with it the device, the sound and every listener.
+7. **Entry.** [main.ts](src/web/main.ts) opens the world and the audio device in one scope, attaches the screen with the `Platform` of the browser, and only then makes the sounds and drives the clock. Closing the page closes the scope, and with it the device, the sound and every listener.
 
 ## How the renderer plugs into Arcadekit
 
@@ -50,7 +50,7 @@ The rules know nothing of the picture, and the picture decides nothing.
 
 ```ts
 const draw = {
-  ride: (key: string, state: SceneState) => ({ key, state })
+  ride: (key: string, state: Moving) => ({ key, state })
 }
 const renderer = Renderer.define({
   draw,
@@ -63,9 +63,8 @@ const renderer = Renderer.define({
             width = Math.round(across * ratio)
             height = Math.round(down * ratio)
           },
-          present(batches, _foreground, time) {
-            const state = batches[0]?.nodes[0]?.state
-            if (state) engine.draw(context, state, time / 1000, width, height)
+          present([node], _foreground, time) {
+            if (node) engine.draw(context, { ...node.state, ride: node.key }, time / 1000, width, height)
           }
         }
       },
@@ -76,22 +75,23 @@ const renderer = Renderer.define({
 })
 ```
 
-A view then describes the picture with that word. It runs for every frame, between two ticks. `h.get` reads another scene, and `h.lerp` reads one of its numbers at that moment:
+A view then describes the picture with that word. It runs for every frame, between two ticks. `h.between` reads the node as it was one tick earlier, and `h.alpha` is how far the frame is on its way to the newest tick. The view of the page finds the run and shows its session with the view of the ride:
 
 ```ts
-const picture = renderer.scene(gameLogic).make({
-  size: "fill",
-  view(h, m) {
-    const ride = h.get(Ride)
-    if (!ride) return null
-    return h.ride("ride", sceneOf(read => h.lerp(Ride, read)!, ride, course, rideId))
-  }
-})
+const moment = renderer.node(Ride, Effect.fnUntraced(function* (h, { state, course }) {
+  const now = yield* state
+  const before = h.between(ride => ride.state, then => then)
+  return h.ride("ride", sceneOf(pick => mix(pick(before), pick(now), h.alpha), now, course))
+}))
+const picture = renderer.node(LastLight, { size: "fill" }, Effect.fnUntraced(function* (h, game) {
+  const run = yield* game.run
+  return run ? h.session(run.match, moment) : null
+}))
 ```
 
 - **Placing it.** `h.viewport(picture)` puts the canvas into the HTML view, and Arcadekit opens and closes the renderer with it.
 - **Its size.** `size: "fill"` gives the canvas the size CSS gives it. Arcadekit calls `resize` when that changes, and the renderer decides how many pixels to draw.
-- **One canvas for every ride.** A canvas lives as long as the session its view belongs to. `picture` is therefore a view of the game, which stays, and reads the ride that runs now. A restart changes the ride and keeps the canvas.
+- **One canvas for every ride.** A canvas lives as long as the node its view belongs to. `picture` is therefore a view of the page, which stays, and shows the run of this moment. Arcadekit puts the path of the view and of the session before each key, so a new ride has a new key, and the engine forgets what it remembered of the last picture.
 - **Loading.** A course is far too much to make in the first frame. [world.ts](src/world/world.ts) gives the game a `load` effect besides the renderer. Another road is made on a device of its own while the old one stays in the picture, and its first ride takes the canvas over.
 - **A lost device.** The browser may take the device away at any time. The world then builds the course again behind the canvas, and the ride goes on.
 - **Slow machines.** The entry hands every frame interval to [pixels.ts](src/world/pixels.ts), which draws fewer pixels when pictures come late, and tries more again after a long smooth stretch. Text and strip stay sharp, because they are HTML and SVG.

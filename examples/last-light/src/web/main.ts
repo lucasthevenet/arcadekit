@@ -1,10 +1,10 @@
 import { Cause, Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Session } from "arcadekit"
+import { Input } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser, WebAudio } from "arcadekit/browser"
-import { Game, Menu } from "../game/game.ts"
-import { Ride } from "../ride/contract.ts"
+import { Menu } from "../game/menu.ts"
+import { Platform } from "../game/platform.ts"
 import { Skater } from "../ride/controls.ts"
 import { makeWorld } from "../world/world.ts"
 import { screen } from "./screen.ts"
@@ -20,15 +20,20 @@ const play = Effect.gen(function* () {
   yield* WebAudio.pauseWhileHidden(document)
   const world = yield* makeWorld
   const sound = yield* makeSound
-  const handle = yield* Browser.attach(screen(services(world, sound), world), app, { actions: [Menu, Skater] })
+  const handle = yield* Browser.attach(screen(world), app, { actions: [Menu, Skater] }).pipe(
+    Effect.provideService(Platform, services(world, sound))
+  )
   handle.clock.watch({
     drawn: ({ intervalMs }) => {
       if (intervalMs !== null) world.quality.sample(intervalMs)
-      const game = Session.at(handle.shell.state).model(Game)
-      if (!game) return
-      // Behind the start screen only the place is heard.
-      const ride = game.ride?.demo === false ? [...handle.shell.sessions.values()][0]?.model(Ride) : undefined
-      sound.ride(game.ride?.road ?? game.road, ride ? listen(ride, world.fallen()) : null)
+      handle.read(
+        Effect.fnUntraced(function* ({ run: runs, roads }) {
+          const run = yield* runs
+          // Behind the start screen only the place is heard.
+          const ride = run && !run.demo ? listen(yield* run.ride, world.fallen()) : null
+          sound.ride(run?.course ?? (yield* roads.picked), ride)
+        })
+      )
     }
   })
   yield* Effect.forkScoped(sound.prepare)

@@ -7,21 +7,23 @@ import { Skater } from "../src/ride/controls.ts"
 import { sceneOf } from "../src/ride/moment.ts"
 import { pilot } from "../src/ride/pilot.ts"
 import { planOf } from "../src/ride/plans.ts"
-import { RideLogic, slowWorld, watched } from "../src/ride/ride.ts"
+import { RideGame, rules, slowWorld, watched } from "../src/ride/ride.ts"
 import { skater } from "../src/ride/rival.ts"
 import { skate, tapTicks } from "../src/ride/skate.ts"
 import { carBody, laneOf, riderBody } from "../src/ride/traffic.ts"
 import { obstaclesOf } from "../src/ride/works.ts"
 import { courses } from "../src/road/courses.ts"
 import { place } from "../src/road/road.ts"
-import { at, here, me, met, open, sharpest, usual } from "./rides.ts"
+import { at, here, me, met, open, sharpest, usual, type RideStory } from "./rides.ts"
 
 const course = courses.coast
-const heard = (story: Story.Story, tag: string) => story.emitted.filter(fact => fact.tag === tag).map(fact => fact.body)
+type Told = InstanceType<(typeof rules)["emits"][number]>
+const heard = <T extends Told["_tag"]>(story: RideStory, tag: T) =>
+  story.emitted.map(({ message }) => message as Told).filter(told => told._tag === tag) as Extract<Told, { _tag: T }>[]
 const mph = (v: number) => v * 2.237
 
 /** Tick until something is true, and fail rather than ride on forever. */
-function until(story: Story.Story, done: (m: RideState) => boolean, hands: (m: RideState) => void = () => {}) {
+function until(story: RideStory, done: (m: RideState) => boolean, hands: (m: RideState) => void = () => {}) {
   for (let i = 0; i < 6000 && !done(at(story)); i++) {
     hands(at(story))
     story.tick()
@@ -32,7 +34,7 @@ function until(story: Story.Story, done: (m: RideState) => boolean, hands: (m: R
 const ended = (m: RideState) => m.player.fallen !== null || m.player.finished !== null
 
 /** Hold the controls the way the autopilot would, in a lane of our own choice and blind to traffic unless told. */
-const ride = (story: Story.Story, lane: number, careful = false) => (m: RideState) => {
+const ride = (story: RideStory, lane: number, careful = false) => (m: RideState) => {
   const obstacles = careful ? obstaclesOf(m.event, m.props) : []
   const wish = pilot(course.road, m.player, { effort: 0.8, lane, obstacles })
   story.hold(me, Skater.Steer, wish.steer)
@@ -141,14 +143,14 @@ it.effect("the wrong lane ends under a car, and every car there brakes", () =>
 
 it.effect("a car that is passed closely pays, and the second in a row pays double", () =>
   Effect.gen(function* () {
-    const story = yield* open({ number: 7, demo: true })
+    const story = yield* open({ number: 8, demo: true })
     until(story, m => m.chain === 2)
-    const [first, second] = (heard(story, "Passed") as { points: number; between: boolean }[]).slice(-2)
+    const [first, second] = heard(story, "Passed").slice(-2)
     expect(second!.between).toBe(true)
     expect(second!.points).toBeGreaterThan(1.5 * first!.points)
     expect(at(story).closest).toBeGreaterThan(0)
     expect(at(story).closest).toBeLessThan(1)
-    const { linked } = at(story)
+    const { linked } = story.read(ride => ride.tally)
     story.tick(linked)
     expect(at(story).chain).toBe(1)
   })
@@ -156,11 +158,21 @@ it.effect("a car that is passed closely pays, and the second in a row pays doubl
 
 it.effect("the number of a ride decides its traffic, and the seed of the session gives another set", () =>
   Effect.gen(function* () {
-    const plan = (story: Story.Story) => [at(story).cars, at(story).ahead, at(story).event, at(story).props]
-    const again = { roster: [me], props: { ...usual, number: 5 } }
+    /** Everything that waits on the road, found by riding down it. */
+    const plan = (story: RideStory) => {
+      const { event, props } = at(story)
+      const cars = new Map<number, unknown>()
+      for (let i = 0; i < 2400; i++) {
+        for (const { id, meet, paint, cruise } of at(story).cars) cars.set(id, { meet, paint, cruise })
+        story.tick()
+      }
+      return { event, props, cars: [...cars] }
+    }
+    const again = { roster: [me], props: { ...usual, number: 5, demo: true } }
     const [one, two, other, elsewhere] = [
-      yield* open({ number: 5 }), yield* open({ number: 5 }), yield* open({ number: 6 }),
-      yield* Story.simulate(RideLogic, { ...again, seed: 9 })
+      yield* open({ number: 5, demo: true }), yield* open({ number: 5, demo: true }),
+      yield* open({ number: 6, demo: true }),
+      yield* Story.simulate(RideGame, { ...again, seed: 9 })
     ]
     expect(plan(one)).toEqual(plan(two))
     expect(plan(one)).not.toEqual(plan(other))
@@ -216,7 +228,7 @@ it.effect("the clock stops between two ticks at the line, and the board rolls to
     expect(time).toBeLessThan(m.ticks / 60)
     expect(m.time).toBe(time)
     expect(m.player.s).toBeGreaterThan(course.finish)
-    const [told] = heard(story, "Finished") as { time: number; points: number; topSpeed: number }[]
+    const [told] = heard(story, "Finished")
     expect(told).toMatchObject({ time, points: m.points + Math.round(m.slides), topSpeed: m.topSpeed })
     story.tick(120)
     expect(at(story).pace).toBe(slowWorld)
@@ -320,13 +332,13 @@ it.effect("the picture blends two ticks", () =>
     story.tick()
     const now = at(story)
     const half = (then: RideState) => (pick: (m: RideState) => number) => (pick(then) + pick(now)) / 2
-    const scene = sceneOf(half(before), now, course, "1")
+    const scene = sceneOf(half(before), now, course)
     expect(scene.player.s).toBeCloseTo((before.player.s + now.player.s) / 2, 9)
     expect(scene.cars.map(c => c.id)).toEqual(now.cars.map(c => c.id))
     expect(scene.cars[0]!.s).toBeCloseTo((before.cars[0]!.s + now.cars[0]!.s) / 2, 9)
     expect(scene.props).toHaveLength(now.props.length)
 
-    const lonely = sceneOf(half({ ...before, cars: [], props: [] }), now, course, "1")
+    const lonely = sceneOf(half({ ...before, cars: [], props: [] }), now, course)
     expect(lonely.cars[0]!.s).toBe(now.cars[0]!.s)
   })
 )
@@ -335,7 +347,7 @@ const depth = (r: Rider, c: Car) => Math.min(
   carBody.long + riderBody.long - Math.abs(r.s - c.s), carBody.wide + riderBody.wide - Math.abs(r.u - c.u)
 )
 /** Watch until the fall has been shown, and never find a rider in a car. */
-function watch(story: Story.Story, ticks = watched) {
+function watch(story: RideStory, ticks = watched) {
   for (let i = 0; i < ticks; i++) {
     story.tick()
     const { player, rival, cars } = at(story)
@@ -346,7 +358,7 @@ function watch(story: Story.Story, ticks = watched) {
   }
   return at(story)
 }
-const fell = (story: Story.Story) => heard(story, "Crashed")
+const fell = (story: RideStory) => heard(story, "Crashed")
 const ahead = (metres: number) => here + carBody.long + riderBody.long + metres
 
 it.effect("a rider who meets a car head-on is stopped by it, and it stops too", () =>
@@ -476,7 +488,7 @@ it.effect("whoever leans on a car bumps once and scrapes on, and is paid nothing
   Effect.gen(function* () {
     const beside = carBody.wide + riderBody.wide
     const row = (vu: number) => met({ u: laneOf(1) - beside - 0.1, v: 20, vu }, [{ s: here + 3, v: 10 }])
-    const passing = (story: Story.Story, steer: number) => {
+    const passing = (story: RideStory, steer: number) => {
       story.hold(me, Skater.Steer, steer)
       story.tick(80)
       const { player, cars, closest } = at(story)
@@ -686,7 +698,7 @@ it.effect("the rival is as solid as the player, riding, fallen and between two c
     ], { u: -1.7, v: 18 })
     const end = watch(story)
     expect(end.rival.fallen?.cause).toBe("car")
-    expect(fell(story).filter(fact => (fact as { cause: string }).cause === "car")).toEqual([])
+    expect(fell(story).filter(crash => crash.cause === "car")).toEqual([])
     expect(end.rival.v).toBe(0)
   })
 )

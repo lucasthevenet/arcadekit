@@ -1,15 +1,20 @@
+import { Node } from "arcadekit"
+import { Effect } from "effect"
 import type { Course } from "../road/courses.ts"
 import { clamp, smooth } from "../road/road.ts"
-import type { Rider } from "./contract.ts"
-import { pilot } from "./pilot.ts"
+import { body } from "./contact.ts"
+import { Ride, type Moment, type Rider } from "./contract.ts"
+import { pilot, type Obstacle } from "./pilot.ts"
 import { planOf } from "./plans.ts"
-import { skate } from "./skate.ts"
+import { coast, skate, tumble } from "./skate.ts"
 
 const efforts = [0, 0.15, 0.3, 0.45, 0.6, 0.8, 1]
 /** Metres between two rows of a timetable. */
 const row = 8
 /** Where the rival rides when he has the road for himself. */
-export const lane = 1.1
+const lane = 1.1
+/** Where he stands in the end: metres right of the middle, and beyond the place of the player. */
+const resting = { u: -0.2, apart: 4 }
 
 export function skater(s: number, u: number, v: number): Rider {
   return {
@@ -98,3 +103,20 @@ export function effortOf(course: Course, rival: Rider, player: Rider, goal: numb
   const due = goal - plan(next, rest) - lead + wait
   return solve(due - clock, index => table.between(index, rival.s, next))
 }
+
+/** Remy. He rides by the same rules as the player, and only his hands know the road. */
+export class Rival extends Node.Service<Rival>()("Rival", {
+  make: Effect.fnUntraced(function* (start: Rider) {
+    const rider = yield* Node.state(start)
+    const move = Effect.fnUntraced(function* (hazards: readonly Obstacle[], other: Rider, { from, dt }: Moment) {
+      const { course, goal } = yield* Ride
+      const { road, stop } = course
+      const r = yield* rider.get
+      if (r.fallen) return tumble(road, r, dt)
+      if (r.finished !== null) return coast(road, r, stop + resting.apart, resting.u, dt)
+      const effort = effortOf(course, r, other, goal, from)
+      return skate(road, r, pilot(road, r, { effort, lane, obstacles: [...hazards, body(other)] }), dt)
+    })
+    return { rider: rider.get, place: rider.set, move }
+  })
+}) {}

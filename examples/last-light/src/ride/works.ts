@@ -1,6 +1,8 @@
+import { Node } from "arcadekit"
+import { Effect } from "effect"
 import type { Course } from "../road/courses.ts"
 import { clamp, crown, halfWidth, mix } from "../road/road.ts"
-import type { Event, Prop, Rider } from "./contract.ts"
+import { moving, Ride, type Event, type Prop, type Rider, type Trip } from "./contract.ts"
 import type { Obstacle } from "./pilot.ts"
 import type { Drawn } from "./traffic.ts"
 
@@ -90,11 +92,13 @@ function cones(start: number, end: number): readonly Prop[] {
   }))
 }
 
-/** Set the scene of an event before the ride begins. */
-export function prepare(course: Course, event: Drawn["event"], random: () => number): {
+export interface Scene {
   readonly event: Event | null
   readonly props: readonly Prop[]
-} {
+}
+
+/** Set the scene of an event before the ride begins. */
+export function prepare(course: Course, event: Drawn["event"], random: () => number): Scene {
   if (!event) return { event, props: [] }
   switch (event.kind) {
     case "rocks": {
@@ -109,25 +113,19 @@ export function prepare(course: Course, event: Drawn["event"], random: () => num
 }
 
 /** The hill lets go when the first rider would arrive a moment after the last stone has come to rest. */
-export function begins({ kind, stage, start, lead }: Event, riders: readonly Rider[]) {
+function begins({ kind, stage, start, lead }: Event, riders: readonly Rider[]) {
   return kind === "rocks" && stage === "waiting" &&
     riders.some(r => start - r.s < (lead + respite) * Math.max(r.v, 19))
 }
 
-export function tidy(course: Course, props: readonly Prop[], begun: boolean, dt: number): readonly Prop[] {
+function tidy(course: Course, props: readonly Prop[], begun: boolean, dt: number): readonly Prop[] {
   if (!begun && props.every(p => p.resting)) return props
   const land = landOf(course)
   return props.map(p => (begun ? roll(land, { ...p, resting: false }, dt) : p.resting ? p : roll(land, p, dt)))
 }
 
-/** The speed that a stone which brings a rider down leaves him, and the one at which it throws him aside, in m/s. */
-export interface Trip {
-  readonly left: number
-  readonly aside: number
-}
-
 /** Ride through whatever lies on the road. Cones fly, pebbles rattle, and a stone ends the ride. */
-export function strike(props: readonly Prop[], r: Rider, before: Rider) {
+function strike(props: readonly Prop[], r: Rider, before: Rider) {
   let blow = null as Trip | null
   // Whoever stands flies on over it. It holds more of one who is folded down or slides.
   const low = Math.max(r.tuck, r.slide)
@@ -163,3 +161,28 @@ export function obstaclesOf(event: Event | null, props: readonly Prop[]): readon
   const [s, long] = [(event.start + event.end) / 2, (event.end - event.start) / 2 + 1]
   return [-1, 1].map(side => ({ s, u: event.way + side * (free + 4.9), v: 0, half: 5, long }))
 }
+
+/** What lies on the road or is about to: stones from the hill, or the cones around roadworks. */
+export class Works extends Node.Service<Works>()("Works", {
+  make: Effect.fnUntraced(function* (scene: Scene) {
+    const event = yield* Node.state(scene.event)
+    const props = yield* Node.state(scene.props)
+    yield* moving(Effect.fnUntraced(function* ({ dt }) {
+      const ride = yield* Ride
+      const now = yield* event.get
+      const begun = now !== null && begins(now, [yield* ride.player, yield* ride.rival])
+      if (begun) yield* event.set({ ...now, stage: "begun" })
+      yield* props.update(all => tidy(ride.course, all, begun, dt))
+    }))
+    return {
+      event: event.get,
+      props: props.get,
+      strike: Effect.fnUntraced(function* (rider: Rider, before: Rider) {
+        const { props: left, ...struck } = strike(yield* props.get, rider, before)
+        yield* props.set(left)
+        return struck
+      }),
+      clear: event.update(now => now && { ...now, stage: "cleared" })
+    }
+  })
+}) {}

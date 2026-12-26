@@ -1,4 +1,3 @@
-import type { Story } from "arcadekit/testing"
 import type { Course } from "../src/road/courses.ts"
 import type { Ground } from "../src/road/ground.ts"
 import { place } from "../src/road/road.ts"
@@ -18,7 +17,7 @@ import { solidsOf, type Solid } from "../src/world/rider/solids.ts"
 import { tumble, type Tumble } from "../src/world/rider/tumble.ts"
 import { turned, undo } from "../src/world/rider/turn.ts"
 import type { RiderState } from "../src/world/scene.ts"
-import { at } from "./rides.ts"
+import { at, type RideStory } from "./rides.ts"
 
 // Looks at how a skater stands without a picture: what runs through what, and whether the soles are on the deck.
 
@@ -162,14 +161,14 @@ export function* fidgeted(course: Course, seed: number, seconds: number): Genera
 }
 
 /** The player of a ride as he is drawn after each tick, on his board and off it, with the cars and all else `near` him. */
-export function* drawn(story: Story.Story, course: Course, land: Ground, style: Style, near: Beside = () => []) {
+export function* drawn(story: RideStory, course: Course, land: Ground, style: Style, near: Beside = () => []) {
   const mind = mover(course.road, style)
   let moment: Moment | undefined
   let body: Tumble | undefined
   let before: readonly Solid[] = []
   for (;;) {
     const now = at(story)
-    const { player, rival, cars } = sceneOf(pick => pick(now), now, course, "1")
+    const { player, rival, cars } = sceneOf(pick => pick(now), now, course)
     const solids = solidsOf(course.road, cars, near(place(course.road, player.s, player.u)))
     if (moment && player.fallen !== null) body ??= tumble(land, stand(moment), moment.frame, player, before)
     moment = body ? body.step(1 / 60, solids) : mind.step(player, moment ? 1 / 60 : 0, !moment, cars, rival)
