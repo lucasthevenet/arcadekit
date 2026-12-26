@@ -4,8 +4,6 @@ import { Effect } from "effect"
 import { cdp } from "vitest/browser"
 import { Input, Node, Player } from "arcadekit"
 import { Browser, Canvas, Renderer } from "arcadekit/browser"
-import { Camera3D, Viewport } from "arcadekit/camera"
-import { Vec3 } from "arcadekit/math"
 import { Gpu } from "@arcadekit/gpu"
 import { Pixi } from "@arcadekit/pixi"
 import { Three } from "@arcadekit/three"
@@ -78,29 +76,32 @@ const boards = {
 const world = Gpu.given({ camera: Gpu.eye(), sheets: Gpu.list({ at: "vec3f", size: "vec3f", color: "color" }) })
 const sheets = Gpu.thing({ each: world.sheets, shape: Gpu.square(), color: ({ each }) => Gpu.wgsl`${each.color}` })
 const sheetsPicture = Gpu.picture({ given: world, sees: { camera: [sheets] }, show: world.camera })
-/** The same board on a renderer whose pictures are loaded before a view shows them. */
+/** The same board with nodes that draw themselves. */
 const gpuBoard = (settings: Renderer.Resolution, seen: (size: Size) => void) => Effect.gen(function*() {
   const gpu = Gpu.configure(settings), loaded = yield* gpu.load(sheetsPicture)
-  return gpu.scene(BoardLogic).make({
-    size: "fill",
-    view: h => {
-      const [width, height] = h.size
-      seen(h.size)
-      return h.show("board", loaded.with(() => ({
-        camera: Camera3D.make({
-          viewport: Viewport.make(width, height), eye: Vec3.make(0, 0, 10), target: Vec3.zero, near: 1, far: 100,
-          projection: { kind: "orthographic", height }
-        }),
-        sheets: [
+  let [width, height]: Size = [1, 1]
+  class GpuBoard extends Node.Service<GpuBoard>()("GpuBoard", {
+    make: Effect.fnUntraced(function*() {
+      yield* Renderer.nodes(Gpu.Gpu3D).draw((_, __, { size }) => {
+        seen([width, height] = size)
+        return null
+      })
+      yield* Gpu.show(loaded, {
+        camera: Effect.sync(() => ({
+          eye: [0, 0, 10], target: [0, 0, 0], near: 1, far: 100, projection: { kind: "orthographic", height }
+        })),
+        sheets: Effect.sync(() => [
           { at: [0, 0, 0], size: [width, height, 1], color: 0x00ff00 },
           { at: [width / 2 - 10, 10 - height / 2, 1], size: [20, 20, 1], color: 0xff0000 }
-        ]
-      })))
-    }
-  })
+        ])
+      })
+      return yield* Board.add("Board")
+    })
+  }) {}
+  return { view: Gpu.surface(GpuBoard, { size: "fill" }), layer: gpu.layer }
 })
 const boardOf = (name: Name, settings: Renderer.Resolution, seen: (size: Size) => void) =>
-  name === "Gpu" ? gpuBoard(settings, seen) : Effect.succeed(boards[name](settings, seen))
+  name === "Gpu" ? gpuBoard(settings, seen) : Effect.succeed({ view: boards[name](settings, seen), layer: Gpu.layer })
 
 /** An element at a known place of the page. */
 const mount = (css = "width:240px;height:120px") => Effect.acquireRelease(Effect.sync(() => {
@@ -160,8 +161,8 @@ const frame = Effect.callback<void>(resume => {
 const opened = (name: Name, settings: Renderer.Resolution, css?: string) => Effect.gen(function*() {
   let size: Size = [0, 0]
   const element = yield* mount(css)
-  const board = yield* boardOf(name, settings, next => { size = next })
-  const handle = yield* Browser.attach(board, element, { actions: [Pad] })
+  const { view, layer } = yield* boardOf(name, settings, next => { size = next })
+  const handle = yield* Effect.provide(Browser.attach(view, element, { actions: [Pad] }), layer)
   const canvas = element.querySelector("canvas")!
   /** The size the view was given in what `run` does, and zero when nothing was drawn. */
   const given = (run: () => void) => {
@@ -228,8 +229,8 @@ it.live.each(renderers)("%s follows its element: h.size, the drawing buffer and 
   }).pipe(Effect.scoped, Effect.provide(services)))
 
 it.live.each(renderers)("%s shows a whole picture in every frame of a resize", name => Effect.gen(function*() {
-  const element = yield* mount(), board = yield* boardOf(name, {}, () => {})
-  yield* Effect.forkScoped(Browser.run(board, element, { actions: [Pad] }))
+  const element = yield* mount(), { view, layer } = yield* boardOf(name, {}, () => {})
+  yield* Effect.forkScoped(Effect.provide(Browser.run(view, element, { actions: [Pad] }), layer))
   yield* Effect.promise(() => vi.waitFor(() => expect(element.querySelector("canvas")?.width).toBe(240)))
   const canvas = element.querySelector("canvas")!
   yield* frame

@@ -108,7 +108,16 @@ export interface Sun {
   readonly around: Three
   readonly reach: number
 }
-export type Look = Camera3D.Camera | Sun
+/** How a camera sees. An orthographic one shows `height` of the world from top to bottom. */
+type Seeing = Pick<Camera3D.Options, "near" | "far" | "projection">
+/** A camera. How wide it sees comes from the shape of its image. */
+export interface Camera extends Seeing {
+  readonly eye: Three
+  readonly target: Three
+  /** Defaults to `[0, 1, 0]`. */
+  readonly up?: Three
+}
+export type Look = Camera | Sun
 
 export type Declared = Readonly<Record<string, Kind | Group | ListField<Fields, never> | ImageField | MeshField | EyeField>>
 type DataOf<D> = D extends ListField<Fields, infer T> ? readonly T[] | null
@@ -116,7 +125,7 @@ type DataOf<D> = D extends ListField<Fields, infer T> ? readonly T[] | null
   : D extends Field ? FieldData<D>
   : D extends ImageField ? Pixels
   : { readonly [K in keyof D]: D[K] extends Kind ? Kinds[D[K]] : never }
-/** What the view returns for what `given` has declared, as in `Data<typeof world>`. */
+/** What there is of all that `given` has declared, as in `Data<typeof world>`. */
 export type Data<G> = G extends { readonly [declared]: infer D } ? { readonly [K in keyof D]: DataOf<D[K]> } : never
 
 // ---- What a shader can name
@@ -270,21 +279,28 @@ export interface PictureOptions<D extends Declared> {
 }
 export interface Picture<G = Given> extends Is<"picture"> { readonly given: G }
 
-export interface Moment {
-  /** The pixels of the panel, for `Viewport.make(...screen)`. */
-  readonly screen: Size
-}
-export interface Shot extends Is<"shot"> {}
 /** A picture that is ready to be shown. Only `load` makes one. */
-export interface Loaded<G = Given> extends Is<"loaded"> {
-  /** The picture of what there is now. `give` runs once for each time that it is painted. */
-  readonly with: (give: (at: Moment) => Data<G>) => Shot
-}
-export interface Node extends Is<"node"> { readonly key: string }
-export interface Draw {
-  /**
-   * Show a picture over the whole panel, on top of the nodes before it. What it holds on the graphics card belongs to
-   * `key`, and is let go of when that is no longer drawn.
-   */
-  readonly show: (key: string, shot: Shot) => Node
-}
+export interface Loaded<G = Given> extends Is<"loaded"> { readonly given: G }
+
+// ---- What the nodes of a page say
+
+/** Stands for the rows of a list, or for what an eye looks at, when nodes give them with `Gpu.row` and `Gpu.look`. */
+export interface FromNodes extends Is<"from nodes"> {}
+/** What a picture is shown with: all that its `given` has declared. */
+export type Gives<G> = G extends { readonly [declared]: infer D } ? {
+  readonly [K in keyof D]: DataOf<D[K]> | (D[K] extends ListField<Fields, never> | EyeField ? FromNodes : never)
+} : never
+
+/**
+ * What a node gives for its row. It stands where the node is, turned as the node is, so `at` and `turn` can be left out. If
+ * they are there, they are as seen from the node.
+ */
+export type RowOf<F extends Fields> =
+  & { readonly [K in Exclude<keyof F, "at" | "turn">]: FieldData<F[K]> }
+  & { readonly [K in Extract<keyof F, "at" | "turn">]?: FieldData<F[K]> }
+
+/** How a camera sees from its node. It looks along -z of the node, or at `target`, a point of the world. */
+export interface CameraLens extends Seeing { readonly target?: Three }
+/** A sun whose shadows are around its node. */
+export type SunLens = Pick<Sun, "sun" | "reach">
+export type Lens = CameraLens | SunLens

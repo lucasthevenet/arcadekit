@@ -16,7 +16,7 @@ const RinkView = Pixi.configure({ resolution: quality.resolution }).node(Rink, {
 })
 ```
 
-The view draws the rink of [A first node](/guides/first-node/#draw-the-rink). The same line works in a view of every renderer. Only a view with a `size` has `h.cost` and `h.gpuCost`. Give each canvas a controller of its own.
+The view draws the rink of [A first node](/guides/first-node/#draw-the-rink). The same line works in a view of every renderer. Only a view with a `size` has `h.cost` and `h.gpuCost`. Give each canvas a controller of its own. `@arcadekit/gpu` has no such views. `Gpu.configure(Quality.adaptive())` samples each picture itself.
 
 The controller averages the cost of `window` draws. An average above the budget lowers the scale, and sustained headroom raises it. `Canvas`, `Pixi`, `Three` and `Vgpu` multiply `pixelRatio` by the current `resolution()`. Keep the CSS size fixed, or let the view [fill its element](/guides/renderers/#fill-the-window), where the page decides it. Camera and simulation coordinates remain logical, and an active crossfade goes on at the new resolution. `Quality.presets` exposes low, medium and high defaults for scale, antialiasing, particles and shadows. Apply those choices when configuring a view.
 

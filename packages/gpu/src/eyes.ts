@@ -1,7 +1,9 @@
-import type { Look, Size, Sun, Three } from "./types.js"
+import { Camera3D, Viewport } from "arcadekit/camera"
+import { Vec3 } from "arcadekit/math"
+import type { Camera, Look, Size, Sun, Three } from "./types.js"
+import { three } from "./kinds.js"
 import { type Store, usage } from "./memory.js"
 
-const three = (v: Three) => "x" in v ? [v.x, v.y, v.z] as const : v
 type Vector = readonly [number, number, number]
 const dot = (a: Vector, b: Vector) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 const cross = (a: Vector, b: Vector): Vector => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
@@ -30,6 +32,13 @@ function sunNumbers({ sun, around, reach }: Sun, [width, height]: Size) {
   ]
 }
 
+const vector = (v: Three) => Vec3.make(...three(v))
+function cameraNumbers({ eye, target, up = [0, 1, 0], ...lens }: Camera, size: Size) {
+  const at = vector(eye)
+  const { matrix } = Camera3D.make({ ...lens, viewport: Viewport.make(...size), eye: at, target: vector(target), up: vector(up) })
+  return [...matrix, at.x, at.y, at.z]
+}
+
 /** An eye that is not there looks at a place where nothing is. */
 const nowhere = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1e9, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1]
 
@@ -38,10 +47,7 @@ function numbersOf(look: Look | null, size: Size) {
   const numbers = new Float32Array(28)
   if (!look) numbers.set(nowhere)
   else if ("sun" in look) numbers.set(sunNumbers(look, size))
-  else {
-    const v = look.view
-    numbers.set([...look.matrix, ...[0, 4, 8].map(i => -(v[i]! * v[12] + v[i + 1]! * v[13] + v[i + 2]! * v[14]))])
-  }
+  else numbers.set(cameraNumbers(look, size))
   numbers.set(size, 24)
   return numbers
 }
