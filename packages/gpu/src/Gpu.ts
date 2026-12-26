@@ -1,15 +1,17 @@
 import type * as Effect from "effect/Effect"
 import type * as Layer from "effect/Layer"
 import type * as Scope from "effect/Scope"
-import type { Node } from "arcadekit"
+import type { Node, Node3D } from "arcadekit"
 import { Renderer } from "arcadekit/browser"
+import { Quat } from "arcadekit/math"
+import { Particles3D } from "arcadekit/particles"
 import type {
   Blend, Corners, Declared, Eye, EyeField, EyeOptions, Fields, FromNodes, Given, Gives, Group, Hole, Image,
   ImageField, ImageOptions, InSum, Lens, Lights, List, ListField, Loaded, Mesh, MeshData, MeshField,
   PaintOptions, Picture, PictureOptions, Row, RowOf, Shapes, Size, Thing, ThingOptions, Three, Usual, Wgsl
 } from "./types.js"
 import * as Declare from "./declare.js"
-import { fromNodes as marker, type Said } from "./nodes.js"
+import { cloud, fromNodes as marker, type Said } from "./nodes.js"
 import { builder, Gpu3D } from "./panel.js"
 import * as Made from "./shapes.js"
 import * as Shader from "./wgsl.js"
@@ -240,6 +242,56 @@ export const show = <G>(loaded: Loaded<G>, gives: Renderer.Props<Gives<NoInfer<G
  */
 export const row = <F extends Fields>(list: List<F>, gives: Renderer.Props<RowOf<NoInfer<F>>>): Showing =>
   nodes.shape<object>((_, key, now): Said => ({ _tag: "Row", key, list: cast(list), gives: cast(now) }))(gives)
+
+export interface ParticlesProps<F extends Fields> extends Omit<Particles3D.Config, "rate"> {
+  /** Mean births per tick. Bind it to let smoke come only while something burns. It is 0 unless this says otherwise. */
+  readonly rate?: Renderer.Bound<number>
+  /**
+   * Turns a particle into a row, before each displayed frame. `x`, `y` and `z` are where it is in the world, so it can be
+   * given to `at` as it is.
+   */
+  readonly row: (particle: Readonly<Particles3D.Billboard>) => Row<F>
+}
+/**
+ * Emit sparks or smoke from where this node is, and give a list a row for each of them. They stay behind in the world while
+ * the node moves on, take one step on each tick and are shown on their way between two. The picture that has the list
+ * gives {@link fromNodes} for it.
+ *
+ * `burst` emits many at once. They end with the node, so give `drain` to `Node.ending` to wait for the last one.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node3D } from "arcadekit"
+ * import { Gpu } from "@arcadekit/gpu"
+ *
+ * const world = Gpu.given({ camera: Gpu.eye(), sparks: Gpu.list({ at: "vec3f", size: "f32", color: "color" }) })
+ * export const sparks = Gpu.thing({
+ *   each: world.sparks, shape: Gpu.ball(), blend: "add", color: ({ each }) => Gpu.wgsl`vec4f(${each.color}, 1.)`
+ * })
+ *
+ * export class Torch extends Node.Service<Torch>()("Torch", {
+ *   make: Effect.fnUntraced(function*() {
+ *     yield* Node3D.place({ x: 0, y: 2, z: 0 })
+ *     const flame = yield* Gpu.particles(world.sparks, {
+ *       capacity: 200, rate: 4, lifetime: [15, 35], speed: [0.01, 0.04], spread: 0.7, size: [0.1, 0], colors: [0xffb23c],
+ *       row: ({ size, tint, ...at }) => ({ at, size, color: tint })
+ *     })
+ *     yield* Node.ending(flame.drain)
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
+ */
+export const particles = <F extends Fields>(
+  list: List<F>, props: ParticlesProps<NoInfer<F>>
+): Effect.Effect<Renderer.Emitting<Node3D.At>, never, Node.Making | Node.OnPage | Gpu3D> =>
+  nodes.particles<ParticlesProps<F>>()(
+    Particles3D.make, ({ x, y, z, rotation = Quat.identity }: Node3D.At): Node3D.Pose => ({ x, y, z, rotation }),
+    (_, key, emitter, { alpha, row }): Said => cloud(key, cast(list), emitter, alpha, row)
+  )(props)
 
 /**
  * Let an eye look from where this node is, so one in the node of a car goes with the car. If several nodes do that for one

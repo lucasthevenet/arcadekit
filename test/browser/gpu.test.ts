@@ -1185,6 +1185,51 @@ it.live("Gpu shows one picture twice, once as nodes look at it and once as the p
   expect([see(1, 0), see(-3, 0), see(3, 0)]).toEqual(["ff0000", "ff0000", "000000"])
 }).pipe(Effect.scoped, Effect.provide(services)))
 
+it.live("Gpu shows particles where they were born, whatever carries their node, and until it ends", () => Effect.gen(function*() {
+  const still = { capacity: 300, lifetime: [1000, 1000], speed: [0, 0], size: [1, 1] } as const
+  let at = -3, rate = 0, ends = false
+  const { handle, paint, ready, see, canvas } = yield* page(loaded => Effect.gen(function*() {
+    class Ship extends Node.Service<Ship>()("Ship", { make: Effect.fnUntraced(function*() {
+      const place = yield* Node3D.place({ x: at, y: 0, z: 0, rotation: left })
+      yield* Node.process(Effect.suspend(() => place.update(pose => ({ ...pose, x: at }))))
+      const smoke = yield* Gpu.particles(bay.posts, { ...still, rate: Effect.sync(() => rate), colors: [red], row: ({ tint, ...at }) => ({ at, turn: 0, color: tint }) })
+      yield* smoke.burst(1)
+      // As seen from the ship, whose right is ahead.
+      yield* smoke.burst(1, { x: 2, y: 0, z: 0 })
+      yield* Gpu.row(bay.posts, { color: blue })
+    }) }) {}
+    const ships = yield* Node.group("Ships", Ship)
+    yield* ships.spawn()
+    yield* Node.process(Effect.suspend(() => ends ? ships.free() : Effect.void))
+    yield* Gpu.show(loaded, { ...fromAll, camera: above(8) })
+  }))
+  const go = Effect.andThen(handle.tick, Effect.sync(paint))
+  yield* ready
+  yield* go
+  at = 3
+  yield* go
+  yield* go
+  expect([see(-3, 0), see(-3, -2), see(3, 0), see(3, -2)]).toEqual(["ff0000", "ff0000", "0000ff", "000000"])
+  // Nothing moves, so nothing is painted.
+  const calm = painted(canvas())
+  yield* go
+  expect(painted(canvas())).toBe(calm)
+  // More than the list had room for. They are born where the ship is now.
+  at = 0
+  yield* go
+  rate = 250
+  yield* go
+  at = 3
+  rate = 0
+  yield* go
+  yield* go
+  expect([see(-3, 0), see(0, 0), see(3, 0)]).toEqual(["ff0000", "ff0000", "0000ff"])
+  ends = true
+  yield* go
+  yield* go
+  expect([see(-3, 0), see(0, 0), see(3, 0)]).toEqual(["000000", "000000", "000000"])
+}).pipe(Effect.scoped, Effect.provide(services)))
+
 it.live("Gpu says when what a node gives has nowhere to go or does not fit", () => Effect.gen(function*() {
   class Leaning extends Node.Service<Leaning>()("Leaning", { make: Effect.fnUntraced(function*() {
     yield* Node3D.place({ x: 0, y: 0, z: 0, rotation: down })
@@ -1194,6 +1239,9 @@ it.live("Gpu says when what a node gives has nowhere to go or does not fit", () 
   for (const [make, says] of [
     [(loaded: Gpu.Loaded<typeof bay>) => Gpu.show(loaded, { ...all, posts: [] }).pipe(Effect.andThen(Gpu.row(bay.posts, { color: red }))), "`posts: Gpu.fromNodes`"],
     [(loaded: Gpu.Loaded<typeof bay>) => Gpu.show(loaded, all).pipe(Effect.andThen(Gpu.row(field.dots, { color: red }))), '"dots", and no picture that is loaded has that'],
+    // It does not wait for the first particle to say so.
+    [(loaded: Gpu.Loaded<typeof bay>) => Gpu.show(loaded, all).pipe(Effect.andThen(Gpu.particles(field.dots, {
+      capacity: 1, lifetime: [1, 1], speed: [0, 0], size: [1, 1], row: ({ tint, ...at }) => ({ at, color: tint }) })), Effect.asVoid), '"dots", and no picture that is loaded has that'],
     [(loaded: Gpu.Loaded<typeof bay>) => Gpu.show(loaded, all).pipe(Effect.andThen(Leaning.add("Leaning")), Effect.asVoid), 'a row of "posts" leans']
   ] as const) {
     const says_ = yield* page(make).pipe(Effect.flatMap(({ ready }) => ready), Effect.scoped, Effect.exit,
