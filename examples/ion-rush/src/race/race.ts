@@ -1,4 +1,4 @@
-import { Node, Player } from "arcadekit"
+import { Node } from "arcadekit"
 import { Effect } from "effect"
 import { Pilot as Controls } from "./controls.ts"
 import { Boosted, Countdown, Finished, Impact, Race } from "./craft.ts"
@@ -11,7 +11,7 @@ export const RaceScene = Node.implement(Race, {
   make: Effect.gen(function* () {
     const clock = yield* Node.state(-180)
     const rivals = yield* Effect.forEach(grid, (_, slot) => Rival.add(`Rival ${slot + 1}`, { slot }))
-    const pilot = yield* Pilot.add("Pilot", { player: Player.Id.make("0") })
+    const pilot = yield* Pilot.add("Pilot")
 
     yield* Node.process(
       Effect.gen(function* () {
@@ -36,5 +36,6 @@ export const RaceScene = Node.implement(Race, {
 
 export const RaceGame = Node.simulation(RaceScene, {
   input: [Controls],
-  emits: [Countdown, Boosted, Impact, Finished]
+  emits: [Countdown, Boosted, Impact, Finished],
+  players: 1
 })

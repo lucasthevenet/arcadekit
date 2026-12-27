@@ -9,6 +9,8 @@ import { Save } from "arcadekit/save"
 import {
   Claimed, context, FerryGame, lamps, Log, night, Radio, Watch
 } from "./fixtures/dialogue/dialogue.ts"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, shared } from "./hosting.ts"
 
 const ok = Result.getOrThrow
 function failed<A, E>(result: Result.Result<A, E>) {
@@ -198,7 +200,7 @@ const turn = (
 
 it.effect("a mid-quest save resumes at the same prompt, including rejected and repeated answers", () => Effect.gen(function*() {
   const [a, b, c] = lamps.map(lamp => Watch.Signal({ lamp }))
-  const game = yield* Session.run(Session.local(FerryGame), {})
+  const game = yield* Session.run(FerryGame)
   assert.deepEqual(yield* turn(game, answer(help), a!, a!, answer(bell)),
     ["Answered", "Accepted", "Flashed", "QuestBlocked", "RadioBlocked"])
   const saved = game.state.model
@@ -210,7 +212,7 @@ it.effect("a mid-quest save resumes at the same prompt, including rejected and r
     return Option.getOrThrow(yield* profile.read("dock")).value
   }).pipe(Effect.provide(Save.memory))
   // A session resumed from the checkpoint stands exactly where the saved one does, and goes on the same way.
-  const resumed = yield* Session.run(Session.local(FerryGame, { resume: game.checkpoint() }), {})
+  const resumed = yield* Session.run(FerryGame, { resume: game.checkpoint() })
   assert.deepEqual(resumed.state.model, model)
   const batch = [b!, c!, answer(bell), answer(bell)] as const
   assert.deepEqual(yield* turn(resumed, ...batch), ["Flashed", "Flashed", "Answered", "Claimed", "RadioBlocked"])
@@ -232,10 +234,8 @@ it.effect("a late question retracts a predicted quest reward before the confirme
         return []
       }))
     // Two keepers share the radio. This machine is the authority, so it predicts and runs the policies it confirms.
-    const game = yield* Session.run(Session.online(FerryGame, { room: "pier", seats: 2 }), {
-      role: "authority", authority: "0", policies: [reward], record: true, checkpointInterval: 1
-    })
-    game.line.enroll(1, ["0", "1"])
+    const game = yield* shared(many(FerryGame, { room: "pier", seats: 2 }), { role: "authority", policies: [reward], record: true, checkpointInterval: 1 })
+    game.line.enroll(1, present(["0", "1"]))
     /** Three ticks of the second keeper: what they say, every buoy at once, and the bell. */
     const second = (says: readonly Input.Pressable[], bell: Input.Pressable) => Effect.gen(function*() {
       for (const inputs of [says, lamps.map(lamp => Watch.Signal({ lamp })), [bell]]) {

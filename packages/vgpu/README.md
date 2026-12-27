@@ -13,7 +13,7 @@ class RinkView extends Node.Service<RinkView>()("RinkView", {
     Draw2D.Circle.add("Skater", { x: Node.between(x), y: 90, radius: 8, fill: "#52dfc4" })
 }) {}
 
-const run = Browser.run(Browser.game(RinkGame, RinkView, { size: [320, 180] }), element, { actions: [Pad] }).pipe(
+const run = Browser.run(Browser.game(RinkGame, RinkView, { size: [320, 180] }), element, { input: [Pad] }).pipe(
   Effect.provide(Vgpu.configure({ background: 0x20233f }).layer), Effect.scoped)
 ```
 

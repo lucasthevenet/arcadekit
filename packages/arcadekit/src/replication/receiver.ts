@@ -1,4 +1,5 @@
 import { freeze } from "../internal/data.js"
+import type * as Player from "../Player.js"
 import { Failure, type Contract, type Limits, type Update, type View } from "./model.js"
 import { attempt, bounded, codecs, limits, readFrame, retain } from "./wire.js"
 
@@ -6,7 +7,6 @@ export interface ReceiverOptions extends Limits {
   /** Explicitly pass null for a spectator. */
   readonly player: string | null
   readonly match?: string
-  readonly signature?: string
 }
 
 export interface Receiver<S, V, O> {
@@ -28,7 +28,8 @@ export function receiver<S, V, O>(
   const points = new Map<number, Point>()
   const entered = new Map<string, number>()
   let current: Point | undefined, stream: string | undefined
-  let match = options.match, signature = options.signature, accepted = 0, generation = 0
+  let whose: Player.Info | null = null
+  let match = options.match, accepted = 0, generation = 0
 
   function reply(_tag: Update["_tag"], tick: number): Update {
     return { _tag, tick, reply: JSON.stringify({ _tag: _tag === "Resync" ? "Resync" : "Ack", stream, tick }) }
@@ -39,9 +40,9 @@ export function receiver<S, V, O>(
     const { tick, put } = frame
     if (stream !== undefined && stream !== frame.stream) throw new Failure({ reason: "protocol" })
     if (frame._tag === "Full") {
-      if (frame.name !== contract.name || frame.version !== contract.version || frame.player !== player ||
+      if (frame.name !== contract.name || frame.version !== contract.version || frame.player !== player || (frame.slot === undefined) !== (player === null) ||
           (frame.accepted === undefined) !== (player === null) || (frame.generation === undefined) !== (player === null) ||
-          match !== undefined && frame.match !== match || signature !== undefined && frame.game !== signature) {
+          match !== undefined && frame.match !== match) {
         throw new Failure({ reason: "protocol" })
       }
     } else if (!current || frame.base >= tick) throw new Failure({ reason: "protocol" })
@@ -72,15 +73,18 @@ export function receiver<S, V, O>(
     }
     if (rows.size > maxEntities) throw new Failure({ reason: "limit" })
 
+    // A player has one slot for as long as they are in the match, so only a whole snapshot says it.
+    const who = frame._tag === "Full" && player !== null
+      ? { id: player as Player.Id, slot: frame.slot! } : whose
     // Publish only after every edit and application codec has succeeded.
     const view: View<S, V, O> = freeze({
-      match: frame._tag === "Full" ? frame.match : match!, player, tick, shared, owner,
+      match: frame._tag === "Full" ? frame.match : match!, player: who, tick, shared, owner,
       entities: Array.from(rows.keys()).sort().map(id => ({ id, value: rows.get(id)! }))
     })
     if (frame._tag === "Full") {
+      whose = who
       match = frame.match
       stream = frame.stream
-      signature = frame.game
       accepted = frame.accepted ?? 0
       generation = frame.generation ?? 0
     }

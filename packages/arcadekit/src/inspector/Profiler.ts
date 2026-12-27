@@ -142,7 +142,7 @@ export class Unavailable extends Data.TaggedError("ProfilerUnavailable")<{ reado
  * }) {}
  *
  * export const report = Effect.scoped(Effect.gen(function*() {
- *   const session = yield* Session.run(Session.local(Node.simulation(Counter)))
+ *   const session = yield* Session.run(Node.simulation(Counter))
  *   const profile = yield* Profiler.attach(session, { maxTicks: 120 })
  *   yield* session.tick()
  *   return yield* profile.snapshot

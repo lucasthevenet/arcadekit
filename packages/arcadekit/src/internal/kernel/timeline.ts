@@ -13,8 +13,9 @@ import { hash } from "../../replay/values.js"
 import { Desync, WindowExceeded } from "../errors.js"
 import { fit, said } from "../input.js"
 import { save } from "./checkpoint.js"
+import { alike, type Member, members } from "./players.js"
 import type { Program } from "./program.js"
-import type { Fact, Input, Probe, State } from "./records.js"
+import type { Fact, Input, Note, Probe, State } from "./records.js"
 
 /** What enters a tick, and what a wheel turned beyond the step it takes, by member. The next tick takes that in. */
 interface Entered {
@@ -34,10 +35,12 @@ interface Step extends Entered {
   readonly facts: readonly Fact[]
 }
 
-/** What members have actually sent for one tick, and the roster the authority gave it. */
+/** What players have actually sent for one tick, and what the authority said of it. */
 interface Draft {
   readonly frames: Map<string, Frame>
-  roster?: readonly string[]
+  /** Everybody in the match from this tick on. */
+  players?: readonly Member[]
+  told?: readonly Note[]
   /** What happens once in this tick beside a member's own frame, as `Timeline.add` was given it. */
   readonly beside: Map<string, Frame>
 }
@@ -68,8 +71,6 @@ export interface Options {
   readonly retain?: number
   /** How far the prediction may run ahead of the confirmed tick. */
   readonly maxPrediction?: number
-  /** Whose frame may carry a `Message.authority`: a member's, or that of an authority that plays nobody. */
-  readonly authority?: string
   /**
    * What opens each simulated tick, asked once before the tick runs, rollbacks included. A development tool sets it
    * and takes it away again, so a session nobody watches pays one call and allocates nothing more.
@@ -77,14 +78,19 @@ export interface Options {
   readonly watch?: () => Probe | undefined
 }
 
-/** One rollback: the first tick that ran again, and how many did, the newest predicted one included. */
+/** One rollback. */
 export interface Correction {
+  /** The first tick that ran again. */
   readonly tick: number
+  /** How many ticks ran again, up to the newest predicted one. */
   readonly depth: number
 }
 
+/** How the prediction of a match is doing. The counts are totals since this machine joined. */
 export interface Progress {
+  /** The newest tick that every machine agrees on. */
   readonly confirmed: number
+  /** The newest tick this machine has run. */
   readonly predicted: number
   /** Times a simulated tick had to be run again. */
   readonly rollbacks: number
@@ -108,7 +114,7 @@ export interface Timeline {
   readonly submit: (tick: number, player: string, frame: Frame) => void
   /**
    * Add to an open tick what happens once in it, beside whatever frame the member has or gets for that tick: what a
-   * late frame did, what was pressed for a member another machine plays, and what the authority says.
+   * late frame did, and what was pressed for a member another machine plays.
    */
   readonly add: (tick: number, player: string, once: Frame) => void
   /**
@@ -121,8 +127,13 @@ export interface Timeline {
    * neutral frame, and every later one is open again, so whoever plays that member next inherits nothing.
    */
   readonly withdraw: (player: string) => void
-  /** The roster of a tick, in slot order. It holds for later ticks until another one is given. */
-  readonly enroll: (tick: number, roster: readonly string[]) => void
+  /**
+   * Everybody who is in the match on a tick, and who of them is here. It holds for later ticks until another list is
+   * given. Those who join in one tick get their slots in this order.
+   */
+  readonly enroll: (tick: number, players: readonly Member[]) => void
+  /** What the authority says in one tick. Nobody predicts it, so a tick that ran without it runs again. */
+  readonly tell: (tick: number, notes: readonly Note[]) => void
   /** Simulate one more tick from what is known, predicting the rest. */
   readonly advance: () => State
   /** Declare every frame up to and including `tick` final, which confirms those ticks in order. */
@@ -142,7 +153,6 @@ export interface Timeline {
 }
 
 
-
 /**
  * Open a timeline on a committed state.
  *
@@ -151,12 +161,14 @@ export interface Timeline {
  */
 export function sessionTimeline(program: Program, start: State, options: Options = {}): Timeline {
   const {
-    onConfirmed, hashInterval = 0, maxPrediction = Number.MAX_SAFE_INTEGER, authority, retain = 600, watch
+    onConfirmed, hashInterval = 0, maxPrediction = Number.MAX_SAFE_INTEGER, retain = 600, watch
   } = options
   if (!Number.isSafeInteger(retain) || retain < 1) throw new RangeError("Invalid retention window")
   /** Two runs of one tick are the same when their commits are, worlds included. */
   const same = (a: State, b: State) => program.compare(a) === program.compare(b)
-  let base: Step = { input: { roster: start.roster, frames: {} }, own: {}, over: new Map(), state: start, facts: [] }
+  let base: Step = {
+    input: { players: members(start.players), frames: {} }, own: {}, over: new Map(), state: start, facts: []
+  }
   /** Run one tick and keep what it emitted, which is all a later confirmation of that tick needs. */
   const step = (from: State, { input, own, over }: Entered): Step => {
     const facts: Fact[] = []
@@ -195,13 +207,13 @@ export function sessionTimeline(program: Program, start: State, options: Options
     return made
   }
 
-  /** The roster of a tick: the newest one given at or before it, else the roster the base ran with. */
-  function rosterAt(tick: number): readonly string[] {
+  /** Who is in the match on a tick: the newest list given at or before it, else the one the base ran with. */
+  function playersAt(tick: number): readonly Member[] {
     for (let at = tick; at > base.state.tick; at--) {
-      const given = sent.get(at)?.roster
+      const given = sent.get(at)?.players
       if (given) return given
     }
-    return base.input.roster
+    return base.input.players
   }
 
   const joined = (once: Frame | undefined, frame: Frame) => once === undefined ? frame : merge(once, frame)
@@ -215,8 +227,8 @@ export function sessionTimeline(program: Program, start: State, options: Options
     const ran = stepAt(tick - 1)?.own ?? {}
     const previous = tick === base.state.tick + 1 ? { ...ran, ...Object.fromEntries(holds) } : ran
     const given = sent.get(tick)
-    const roster = rosterAt(tick)
-    const own = roster.map(player =>
+    const players = playersAt(tick)
+    const own = players.map(({ id: player }) =>
       [player, given?.frames.get(player) ?? predict(previous[player] ?? neutral)] as const)
     const over = new Map<string, Frame>()
     const frames = own.map(([player, frame]) => {
@@ -224,13 +236,8 @@ export function sessionTimeline(program: Program, start: State, options: Options
       if (left !== undefined) over.set(player, left)
       return [player, took] as const
     })
-    if (authority !== undefined && !roster.includes(authority)) {
-      // It plays nobody, so what it holds counts for nothing and what it says is never predicted.
-      const [spoken] = entering(tick, authority, given?.frames.get(authority) ?? neutral)
-      if (spoken.messages.length > 0) frames.push([authority, spoken])
-    }
     return {
-      input: { roster, frames: Object.fromEntries(frames), ...(authority !== undefined && { authority }) },
+      input: { players, frames: Object.fromEntries(frames), ...(given?.told?.length && { told: given.told }) },
       own: Object.fromEntries(own),
       over
     }
@@ -293,7 +300,7 @@ export function sessionTimeline(program: Program, start: State, options: Options
         rollbacks,
         mispredicted,
         corrected: correction,
-        missing: Object.freeze(latest === base ? [] : latest.input.roster.filter(player => !known?.has(player)))
+        missing: Object.freeze(latest === base ? [] : latest.input.players.flatMap(({ id }) => known?.has(id) ? [] : [id]))
       })
     },
     submit,
@@ -315,16 +322,21 @@ export function sessionTimeline(program: Program, start: State, options: Options
       holds.delete(player)
       const simulated = tip().state.tick
       for (let tick = base.state.tick + 1; tick <= simulated; tick++) {
-        if (rosterAt(tick).includes(player) && !sent.get(tick)?.frames.has(player)) submit(tick, player, neutral)
+        if (playersAt(tick).some(({ id }) => id === player) && !sent.get(tick)?.frames.has(player)) submit(tick, player, neutral)
       }
       for (const [tick, { frames }] of sent) if (tick > simulated) frames.delete(player)
     },
-    enroll(tick, roster) {
+    enroll(tick, players) {
       if (tick <= base.state.tick) return
-      draft(tick).roster = roster
-      // A roster holds for the ticks after it too, so re-running from here covers them all.
-      const ran = stepAt(tick)?.input.roster
-      if (ran === undefined || ran.join() !== roster.join()) mark(tick)
+      const last = playersAt(tick), given = draft(tick).players = alike(last, players) ? last : members(players)
+      // The list holds for the ticks after it too, so re-running from here covers them all.
+      const ran = stepAt(tick)?.input.players
+      if (ran === undefined || !alike(ran, given)) mark(tick)
+    },
+    tell(tick, notes) {
+      if (tick <= base.state.tick) return
+      draft(tick).told = notes
+      if (JSON.stringify(stepAt(tick)?.input.told ?? []) !== JSON.stringify(notes)) mark(tick)
     },
     advance() {
       resolve(true)

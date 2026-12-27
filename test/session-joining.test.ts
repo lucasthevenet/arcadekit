@@ -9,11 +9,10 @@ import { describe, expect, it } from "vitest"
 import { Input, Node, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Replica } from "arcadekit/replication"
-import { SessionHost } from "arcadekit/server"
 import { Story, TestNetwork } from "arcadekit/testing"
+import { Room } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-
-const signature = "joining/1"
+import { type Hosted, many, openHost } from "./hosting.ts"
 
 class Race extends Node.Service<Race>()("Race", {
   props: Schema.Struct({ course: Schema.String }),
@@ -28,7 +27,8 @@ const Races = Node.simulation(Race)
 const Board = Replica.define({ name: "Board", version: 1, shared: Schema.String })
 const projected = Board.project(Races, { shared: ({ read }) => read(race => race.course) })
 
-const online = (room: string) => Session.online(Races, { room, seats: 2, props: { course: "?" } })
+/** A page plays with the props that the room has, whatever its own are. */
+const asking = (room: string) => ({ at: Session.room(room), props: { course: "?" } })
 
 /** Cheers for one match, and counts for how long. */
 class Crowd extends Node.Service<Crowd>()("Crowd", {
@@ -44,10 +44,10 @@ class Table extends Node.Service<Table>()("Table", {
   make: Effect.fnUntraced(function*({ room, shown }: { readonly room: string; readonly shown: boolean }) {
     yield* Crowd.add("Crowd")
     if (shown) {
-      const { link, model } = yield* Session.add("Match", Session.replica(Board, { room }))
+      const { link, model } = yield* Session.watch("Match", Board, { at: Session.room(room) })
       return { link, course: Effect.map(model, Option.map(board => board.shared)) }
     }
-    const { link, read } = yield* Session.add("Match", online(room))
+    const { link, read } = yield* Session.add("Match", Races, asking(room))
     return { link, course: read(race => race.course) }
   })
 }) {}
@@ -65,28 +65,27 @@ class Hall extends Node.Service<Hall>()("Hall", {
   })
 }) {}
 const hall = (shown = false) =>
-  Effect.map(Story.run(Browser.node(Hall, h => h.div.children("hall")), { actions: [], props: { shown } }), story => ({
+  Effect.map(Story.run(Browser.node(Hall, h => h.div.children("hall")), { input: [], props: { shown } }), story => ({
     story, tick: story.tick, move: (room: string) => story.click(Hall, hall => hall.move(room)),
     link: story.read(hall => hall.link), course: story.read(hall => hall.course)
   }))
 
 /** Rooms by name, each with a match of its own on the course it is named after. A room takes a moment to answer. */
 function town(options: { readonly replicated?: boolean; readonly answer?: Effect.Effect<void> } = {}) {
-  const hosts = new Map<string, SessionHost.Host>()
+  const hosts = new Map<string, Hosted>()
   const asked: string[] = [], left: string[] = []
   const layer = Layer.succeed(Session.Transport)(Session.Transport.of({
-    join: room => Effect.gen(function*() {
+    connect: room => Effect.gen(function*() {
       asked.push(room)
       yield* Effect.addFinalizer(() => Effect.sync(() => void left.push(room)))
       yield* options.answer ?? Effect.sleep("1 millis")
       const [here, there] = yield* Transport.pair()
-      const host = yield* SessionHost.host(
-        Session.online(Races, { room, seats: 2, props: { course: room } }),
-        { match: room, signature, authority: "1", ...(options.replicated && { replication: projected }) }
-      )
-      yield* host.serve("0", there)
+      const host = yield* openHost(many(Races, { room, seats: 2, props: { course: room } }), {
+        ...(options.replicated && { replication: projected })
+      })
+      yield* host.meet("0", there)
       hosts.set(room, host)
-      return { connection: here, member: "0", signature }
+      return here
     })
   }))
   /** One tick of every match that is open. */
@@ -140,13 +139,13 @@ describe("a page that goes on to another room", () => {
     class Stand extends Node.Service<Stand>()("Stand", {
       make: Effect.fnUntraced(function*() {
         // The second room is called what the path of a node below the first one looks like.
-        const first = yield* Session.add("First", Session.replica(Board, { room: "First" }))
-        const second = yield* Session.add("Second", Session.replica(Board, { room: "First/Crowd" }))
+        const first = yield* Session.watch("First", Board, { at: Session.room("First") })
+        const second = yield* Session.watch("Second", Board, { at: Session.room("First/Crowd") })
         return { models: Effect.all([first.model, second.model]) }
       })
     }) {}
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(Browser.node(Stand, h => h.div.children("stand")), { actions: [] })
+      const story = yield* Story.run(Browser.node(Stand, h => h.div.children("stand")), { input: [] })
       yield* story.tick()
       yield* wait(rooms)
       yield* story.tick(2)
@@ -205,7 +204,7 @@ const holding = <S, R>(match: Effect.Effect<{ readonly link: Effect.Effect<S> },
 describe("what a room is told of the session that joins it", () => {
   /** Run a page in a room that keeps what it was asked for and never answers. */
   const ask = <A, E>(page: Effect.Effect<Story.Local<{ readonly link: Effect.Effect<A> }>, E, Scope.Scope | Session.Transport>) => {
-    const asked: Session.Asked[] = []
+    const asked: Pick<Room.Caller, "room" | "game" | "props" | "pass" | "seats">[] = []
     return Effect.scoped(Effect.gen(function*() {
       const story = yield* page
       yield* story.tick()
@@ -214,9 +213,11 @@ describe("what a room is told of the session that joins it", () => {
       return { asked, link: yield* story.read(page => page.link) }
     })).pipe(
       Effect.provideService(Session.Transport, {
-        join: (_, wanted) => Effect.suspend(() => {
-          asked.push(wanted)
-          return Effect.never
+        connect: () => Effect.gen(function*() {
+          const [here, there] = yield* Transport.pair()
+          yield* Effect.forkScoped(Effect.map(Room.greet(there), ({ room, game, props, pass, seats }) =>
+            void asked.push({ room, game, props, pass, seats })))
+          return here
         })
       }),
       Effect.runPromise
@@ -228,56 +229,49 @@ describe("what a room is told of the session that joins it", () => {
     class Sprint extends Node.Service<Sprint>()("Sprint", { props: Stakes, make: () => Effect.void }) {}
     // Neither is a value JSON has.
     const props = { prize: 9007199254740993n, limit: Infinity }
-    const page = holding(Session.add("Match", Session.online(Node.simulation(Sprint), { room: "reef", props })))
-    const { asked, link } = await ask(Story.run(page, { actions: [], seats: 2 }))
-    expect(asked).toEqual([{ seats: 2, game: "Sprint", props: { prize: "9007199254740993", limit: "Infinity" } }])
+    const page = holding(Session.add("Match", Node.simulation(Sprint), { at: Session.room("reef"), props }))
+    const { asked, link } = await ask(Story.run(page, { input: [], seats: 2 }))
+    expect(asked).toEqual([{ room: "reef", game: "Sprint", props: { prize: "9007199254740993", limit: "Infinity" }, pass: null, seats: 2 }])
     // A server reads back what the session was given.
     expect(Schema.decodeUnknownSync(Schema.toCodecJson(Stakes))(JSON.parse(JSON.stringify(asked[0]!.props)))).toEqual(props)
     expect(link).toMatchObject({ status: "connecting" })
   })
 
-  it("is the name of the view when the session is a replica, which has no props", async () => {
-    const page = holding(Session.add("Match", Session.replica(Board, { room: "reef", seats: 0 })))
-    expect((await ask(Story.run(page, { actions: [] }))).asked).toEqual([{ seats: 0, game: "Board", props: {} }])
+  it("is the name of the view when the match is only shown, which has no props", async () => {
+    const page = holding(Session.watch("Match", Board, { at: Session.room("reef"), playing: Effect.succeed([]) }))
+    expect((await ask(Story.run(page, { input: [] }))).asked).toEqual([{ room: "reef", game: "Board", props: {}, pass: null, seats: 0 }])
   })
 
   it("is never sent props that do not fit the game, and the link says why", async () => {
-    const page = holding(Session.add("Match",
-      Session.online(Races, { room: "reef", props: { course: 7 as unknown as string } })))
-    const { asked, link } = await ask(Story.run(page, { actions: [] }))
+    const page = holding(Session.add("Match", Races, { at: Session.room("reef"), props: { course: 7 as unknown as string } }))
+    const { asked, link } = await ask(Story.run(page, { input: [] }))
     expect(asked).toEqual([])
     expect(link).toMatchObject({ status: "lost", reason: expect.stringContaining('["course"]') })
   })
 
   it("lets a server open the match its first player asks for, and nobody after that changes it", () => {
     // What a page may ask this server for.
-    const Wanted = Schema.fromJsonString(Schema.toCodecJson(
-      Schema.Struct({ game: Schema.Literal("Race"), props: Schema.Struct({ course: Schema.Literals(["harbor", "reef"]) }) })
-    ))
+    const Wanted = Schema.Struct({ course: Schema.Literals(["harbor", "reef"]) })
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const server = yield* Effect.scope
-      let match: SessionHost.Host | undefined
-      const enter = (room: string, connection: Transport.Connection) => Effect.gen(function*() {
-        const { props } = yield* Schema.decodeUnknownEffect(Wanted)(yield* connection.receive)
-        match ??= yield* SessionHost.host(Session.online(Races, { room, seats: 2, props }), {
-          match: room, signature, authority: "server"
-        }).pipe(Scope.provide(server))
-        const seat = yield* match.admit()
-        yield* connection.send(seat.player)
-        yield* seat.serve(connection)
-      }).pipe(Effect.onError(() => connection.close))
+      let match: Room.Room | undefined
+      const enter = (connection: Transport.Connection) => Effect.gen(function*() {
+        const caller = yield* Room.greet(connection), props = Schema.decodeUnknownOption(Wanted)(caller.props)
+        if (Option.isNone(props)) return yield* caller.refuse("denied", "There is no such course")
+        match ??= yield* Room.open(Races, { name: caller.room, props: props.value }).pipe(Scope.provide(server))
+        yield* match.admit(caller)
+      })
       const layer = Layer.succeed(Session.Transport)(Session.Transport.of({
-        join: (room, { game, props }) => Effect.gen(function*() {
+        connect: () => Effect.gen(function*() {
           const [here, there] = yield* Transport.pair()
-          yield* Effect.forkIn(Effect.provideService(enter(room, there), Scope.Scope, server), server)
-          yield* here.send(JSON.stringify({ game, props }))
-          return { connection: here, member: yield* here.receive, signature }
+          yield* Effect.forkIn(Effect.ignore(enter(there)), server)
+          return here
         })
       }))
       /** A page whose session names this course, two of its ticks after the server has answered it. */
       const page = (course: string) => Effect.gen(function*() {
-        const match = Session.add("Match", Session.online(Races, { room: "practice", props: { course } }))
-        const story = yield* Story.run(holding(match), { actions: [] })
+        const match = Session.add("Match", Races, { at: Session.room("practice"), props: { course } })
+        const story = yield* Story.run(holding(match), { input: [] })
         yield* story.tick()
         for (let i = 0; i < 50; i++) yield* Effect.yieldNow
         yield* story.tick(2)
@@ -285,7 +279,7 @@ describe("what a room is told of the session that joins it", () => {
       }).pipe(Effect.provide(layer))
 
       // A client can send anything, so a course this server does not have opens nothing.
-      expect(yield* page("moon")).toMatchObject({ course: undefined, link: { status: "lost" } })
+      expect(yield* page("moon")).toMatchObject({ course: undefined, link: { status: "refused", reason: "denied" } })
       expect(match).toBeUndefined()
       expect(yield* page("reef")).toMatchObject({ course: "reef", link: { status: "live", member: "0" } })
       // The match is there already, and its own props are what every machine plays with.
@@ -295,33 +289,28 @@ describe("what a room is told of the session that joins it", () => {
 })
 
 describe("the prediction window a room names", () => {
-  /** A room on a link that takes nine ticks each way. The host has one window, and the page is told another or none. */
-  const far = (host: number, told?: number) => {
-    let match: SessionHost.Host | undefined, step: Effect.Effect<void> = Effect.void
+  /** A room with this window on a link that takes nine ticks each way. */
+  const far = (window: number) => {
+    let match: Hosted | undefined, step: Effect.Effect<void> = Effect.void
     const layer = Layer.succeed(Session.Transport)(Session.Transport.of({
-      join: room => Effect.gen(function*() {
+      connect: room => Effect.gen(function*() {
         const link = yield* TestNetwork.pair({ latency: 9 })
-        const opened = match = yield* SessionHost.host(
-          Session.online(Races, { room, seats: 2, props: { course: room } }),
-          { match: room, signature, authority: "1", maxPrediction: host }
-        )
-        yield* opened.serve("0", link.server)
+        const opened = match = yield* openHost(many(Races, { room, seats: 2, props: { course: room } }), { maxPrediction: window })
+        yield* opened.meet("0", link.server)
         step = Effect.gen(function*() {
           link.advance()
           // Both ends read in fibers of their own.
           for (let i = 0; i < 5; i++) yield* Effect.yieldNow
           yield* Effect.orDie(opened.advance({ "1": Input.neutral }))
         })
-        return {
-          connection: link.client, member: "0", signature, ...(told !== undefined && { maxPrediction: told })
-        }
+        return link.client
       })
     }))
     class Page extends Node.Service<Page>()("Page", {
-      make: () => Effect.map(Session.add("Match", online("harbor")), match => ({ match }))
+      make: () => Effect.map(Session.add("Match", Races, asking("harbor")), match => ({ match }))
     }) {}
     return Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(Browser.node(Page, h => h.div()), { actions: [] })
+      const story = yield* Story.run(Browser.node(Page, h => h.div()), { input: [] })
       for (let i = 0; i < 150; i++) {
         yield* story.tick()
         yield* Effect.suspend(() => step)
@@ -334,13 +323,13 @@ describe("the prediction window a room names", () => {
         link,
         ahead: Option.getOrElse(predicted, () => 0) - Option.getOrElse(confirmed, () => 0),
         /** Whether the host has the frames of the page before it confirms their ticks. */
-        inTime: match!.peers.some(({ heard }) => heard >= match!.session.confirmed.tick)
+        inTime: match!.peers.some(({ player, heard }) => player === "0" && heard >= match!.session.confirmed.tick)
       }
     })).pipe(Effect.provide(layer), Effect.runPromise)
   }
 
   it("is how far the page predicts, so that its frames arrive in time on a slow link", async () => {
-    const wide = await far(24, 24)
+    const wide = await far(24)
     expect(wide.link).toMatchObject({ status: "live" })
     // The round trip and the two ticks of margin fit into this window, and not into the one of twelve ticks.
     expect(wide.ahead).toBeGreaterThanOrEqual(18)
@@ -350,12 +339,5 @@ describe("the prediction window a room names", () => {
     expect(usual.link).toMatchObject({ status: "live" })
     expect(usual.ahead).toBeLessThanOrEqual(12)
     expect(usual.inTime).toBe(false)
-  })
-
-  it("is refused when it is not the window of the host, and the link says so", async () => {
-    expect((await far(12, 24)).link)
-      .toMatchObject({ status: "lost", reason: expect.stringContaining("Expected maxPrediction 24, not 12") })
-    expect((await far(24)).link)
-      .toMatchObject({ status: "lost", reason: expect.stringContaining("Expected maxPrediction 12, not 24") })
   })
 })

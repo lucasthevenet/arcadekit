@@ -24,20 +24,19 @@ A clip starts over at its end. With `next` another clip follows it, and with `lo
 
 ```ts
 import { Effect } from "effect"
-import { Input, Node, Player } from "arcadekit"
+import { Input, Node } from "arcadekit"
 import { Animation } from "arcadekit/animation"
 import { Asset } from "arcadekit/assets"
 import { Draw2D } from "arcadekit/browser"
 import { Bird } from "./bird"
 
 const Wings = Input.actions("Wings", { Flap: Input.button([Input.key("Space")]) })
-const you = Player.Id.make("0")
 
 class Flyer extends Node.Service<Flyer>()("Flyer", {
   make: Effect.gen(function*() {
     const peaks = yield* Node.state(0)
     const body = yield* Animation.add("Body", Bird)
-    yield* Node.connect(Node.pressed(Wings.Flap, you), () => body.play("Fly"))
+    yield* Node.connect(Input.pressed(Wings.Flap), () => body.play("Fly"))
     yield* Node.connect(body.markers.Peak, () => peaks.update(n => n + 1))
     return { pose: body.pose, peaks: peaks.get }
   })

@@ -1,7 +1,7 @@
 /** Nodes of a page that are where an Effect says, and what a page gives to the nodes that follow a game. */
 import { Context, Effect, Exit } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Node, Node2D, Node3D, Session } from "arcadekit"
+import { Input, Node, Node2D, Node3D, Player, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Draw3D, Three } from "@arcadekit/three"
@@ -21,7 +21,7 @@ class Rail extends Node.Service<Rail>()("Rail", {
   make: Effect.fnUntraced(function*() {
     const carts = yield* Node.group("Carts", Cart)
     yield* carts.spawn({ start: 0 })
-    yield* Node.connect(Node.pressed(Pad.Add), () => carts.spawn({ start: 100 }))
+    yield* Node.connect(Player.anyone.pressed(Pad.Add), () => carts.spawn({ start: 100 }))
     return {}
   })
 }) {}
@@ -48,7 +48,7 @@ class Lamp extends Node.Service<Lamp>()("Lamp", {
 }) {}
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Match", Session.local(Node.simulation(Rail, { input: [Pad] })))
+    const match = yield* Session.add("Match", Node.simulation(Rail, { input: [Pad] }))
     yield* Effect.provideService(Node.follow(Cart, CartView, { in: match }), Track, { radius: 100 })
   })
 }) {}
@@ -67,7 +67,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, any>) => Effect.runPromise(Effect
 describe("a node that is where an Effect says", () => {
   const inPage = (test: (story: Story.Local<any>, drawn: (alpha?: number) => ReturnType<typeof spots>) => Effect.Effect<unknown, any, any>) =>
     run(Effect.gen(function*() {
-      const story = yield* Story.run(PageView, { actions: [Pad] })
+      const story = yield* Story.run(PageView, { input: [Pad] })
       yield* story.tick(2)
       yield* test(story as never, (alpha = 1) => spots(story.paint(PageView, { alpha }) as readonly Canvas.Node[]))
     }).pipe(Effect.provide(Canvas.layer)))
@@ -122,7 +122,7 @@ describe("a node that is where an Effect says", () => {
     }) {}
     class Shore extends Node.Service<Shore>()("Shore", {
       make: Effect.fnUntraced(function*() {
-        yield* Node.follow(Bay, BayView, { in: yield* Session.add("Bay", Session.local(Node.simulation(Bay))) })
+        yield* Node.follow(Bay, BayView, { in: yield* Session.add("Bay", Node.simulation(Bay)) })
         yield* Ring.add("Ring", { target: yield* Post.add("Post") })
       })
     }) {}
@@ -146,7 +146,7 @@ describe("a node that is where an Effect says", () => {
     const twice = yield* Effect.exit(Story.run(Browser.node(Twice, h => h.div())))
     expect(Exit.isFailure(twice) && String(twice.cause)).toMatch(/Twice has a place already/)
     class InGame extends Node.Service<InGame>()("InGame", { make: () => Node2D.bind(at) as Effect.Effect<void> }) {}
-    const inGame = yield* Effect.exit(Session.run(Session.local(Node.simulation(InGame))))
+    const inGame = yield* Effect.exit(Session.run(Node.simulation(InGame)))
     expect(Exit.isFailure(inGame) && String(inGame.cause)).toMatch(/only a page can do this/)
   })))
 })

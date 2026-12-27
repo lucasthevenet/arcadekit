@@ -100,7 +100,7 @@ class Other extends Node.Service<Other>()("Other", { make: () => Effect.succeed(
 const Game = Node.simulation(Box)
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Match", Session.local(Game))
+    const match = yield* Session.add("Match", Game)
     yield* Node.follow(Box, BoxView, { in: match })
     // @ts-expect-error the view is of another node
     yield* Node.follow(Other, BoxView, { in: match })
@@ -108,7 +108,7 @@ class Page extends Node.Service<Page>()("Page", {
 }) {}
 class PaintedPage extends Node.Service<PaintedPage>()("PaintedPage", {
   make: Effect.fnUntraced(function*() {
-    yield* Node.follow(Box, PaintedView, { in: yield* Session.add("Match", Session.local(Game)) })
+    yield* Node.follow(Box, PaintedView, { in: yield* Session.add("Match", Game) })
   })
 }) {}
 
@@ -133,7 +133,7 @@ class Mixed extends Node.Service<Mixed>()("Mixed", {
   make: Effect.fnUntraced(function*() { yield* Node.frame(() => Effect.void) })
 }) {}
 // @ts-expect-error a game has no display frames
-export const mixed = Session.run(Session.local(Node.simulation(Mixed))).pipe(Effect.runPromise)
+export const mixed = Session.run(Session.run(Node.simulation(Mixed))).pipe(Effect.runPromise)
 
 /** A view that needs something of the page around it says so, and what is above it provides that. */
 class Ink extends Context.Service<Ink, { readonly fill: string }>()("Ink") {}
@@ -148,7 +148,7 @@ class InkView extends Node.Service<InkView>()("InkView", {
 }) {}
 class Dry extends Node.Service<Dry>()("Dry", {
   make: Effect.fnUntraced(function*() {
-    yield* Node.follow(Box, InkView, { in: yield* Session.add("Match", Session.local(Game)) })
+    yield* Node.follow(Box, InkView, { in: yield* Session.add("Match", Game) })
   })
 }) {}
 class Inked extends Node.Service<Inked>()("Inked", {
@@ -161,7 +161,7 @@ export const inked = [
 ]
 class Bound extends Node.Service<Bound>()("Bound", { make: () => Node2D.bind(Effect.succeed({ x: 0, y: 0 })) }) {}
 // @ts-expect-error a game keeps where a node is as state, with `place`
-export const bound = Session.run(Session.local(Node.simulation(Bound))).pipe(Effect.runPromise)
+export const bound = Session.run(Session.run(Node.simulation(Bound))).pipe(Effect.runPromise)
 
 /** What a page asks about a game, about the place of a node, and about its surface. */
 class Asking extends Node.Service<Asking>()("Asking", {

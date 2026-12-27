@@ -2,10 +2,11 @@
  * Windward Cup: two boats sail to the windward mark, and every machine in the room runs the course.
  *
  * Seat zero sails Coral and seat one Azure. A boat goes slowly by itself, and a pull on the sail sends it forward, much
- * further while the wind gusts. A boat the room has seated nobody on sails at that slow pace to the end.
+ * further while the wind gusts. While nobody is at the controls of a player, an autopilot trims the sail. A boat of no
+ * player at all sails at that slow pace to the end.
  */
 import { Effect } from "effect"
-import { Input, Node, Node2D } from "arcadekit"
+import { Input, Node, Node2D, Player } from "arcadekit"
 
 /** Which boat a seat of the match sails. Seat zero is Coral. */
 export const sides = ["red", "blue"] as const
@@ -35,11 +36,11 @@ export class Boat extends Node.Service<Boat>()("Boat", {
   make: Effect.fnUntraced(function*({ side, slot }: { readonly side: Side; readonly slot: number }) {
     const place = yield* Node2D.place({ x: start, y: side === "red" ? 216 : 333 })
     const speed = yield* Node.state(0)
-    const player = Effect.map(Node.players, players => players[slot])
+    const player = Effect.map(Player.all, all => all.find(it => it.slot === slot)?.id)
     /** The sail fills again before the next pull. */
     const trim = yield* Node.timer("600 millis")
 
-    yield* Node.connect(Node.pressed(Pad.Trim), Effect.fnUntraced(function*({ player: by }) {
+    yield* Node.connect(Player.anyone.pressed(Pad.Trim), Effect.fnUntraced(function*({ by }) {
       const cup = yield* Cup
       if (by !== (yield* player) || (yield* trim.left) > 0 || !(yield* cup.sailing)) return
       yield* speed.set(gusts(yield* cup.time) ? 220 : 105)
@@ -59,11 +60,20 @@ export class Boat extends Node.Service<Boat>()("Boat", {
   })
 }) {}
 
+/** Sails for a player who is not there: the opponent of a race alone, or a skipper who lost the link. */
+class Autopilot extends Node.Service<Autopilot>()("Autopilot", {
+  make: Input.drive(Pad, Effect.gen(function*() {
+    if (yield* Player.here) return undefined
+    return { Trim: (yield* Node.tick) % 38 === 0 }
+  }))
+}) {}
+
 export const WindwardCup = Node.implement(Cup, {
   make: Effect.fnUntraced(function*() {
     const time = yield* Node.state(0)
     const winner = yield* Node.state<"" | Side | "tie">("")
     const boats = yield* Effect.forEach(sides, (side, slot) => Boat.add(side, { side, slot }))
+    yield* Player.each("Autopilots", Autopilot)
 
     // The boats move after the race has looked at them, so both have made the same way when one of them has won.
     yield* Node.process(Effect.gen(function*() {
@@ -79,4 +89,4 @@ export const WindwardCup = Node.implement(Cup, {
   })
 })
 
-export const CupGame = Node.simulation(WindwardCup, { input: [Pad] })
+export const CupGame = Node.simulation(WindwardCup, { input: [Pad], players: sides.length, rate: 30 })

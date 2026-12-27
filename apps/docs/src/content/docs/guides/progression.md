@@ -45,15 +45,15 @@ Use `Diver.skill` as a field of the choice that trains it, and `Diver.level`, `D
 
 ```ts
 import { Effect } from "effect"
-import { Input, Message, Node, type Player } from "arcadekit"
+import { Input, Message, Node } from "arcadekit"
 
 const Training = Input.actions("Training", { Train: Input.choice({ skill: Diver.skill }) })
 class LevelUp extends Message.make("LevelUp", { level: Diver.level }) {}
 
 class Explorer extends Node.Service<Explorer>()("Explorer", {
-  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
     const progress = yield* Node.state(Diver.initial())
-    yield* Node.connect(Node.pressed(Training.Train, player), ({ skill }) =>
+    yield* Node.connect(Input.pressed(Training.Train), ({ skill }) =>
       progress.update(now => Result.getOrElse(Diver.train(now, skill), () => now)))
     return {
       view: Effect.map(progress.get, now => Diver.view(now)),

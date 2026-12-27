@@ -34,7 +34,7 @@ A tick cannot wait, so a game never loads anything itself. A node of the page do
 ```ts
 class Run extends Node.Service<Run>()("Run", {
   make: Effect.fn(function*({ course }: { readonly course: typeof Course.Type }) {
-    const match = yield* Session.add("Match", Session.local(SprintGame, { props: { course } }))
+    const match = yield* Session.add("Match", SprintGame, { props: { course } })
     yield* Node.follow(Sprint, Track, { in: match })
     const car = yield* Node.load(Art.car)
     return { ready: Effect.map(car, car => car !== undefined) }

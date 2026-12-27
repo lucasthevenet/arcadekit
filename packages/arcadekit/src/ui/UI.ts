@@ -35,7 +35,7 @@
  *
  * class Page extends Node.Service<Page>()("Page", {
  *   make: Effect.gen(function*() {
- *     const match = yield* Session.add("Match", Session.local(Node.simulation(Craft)))
+ *     const match = yield* Session.add("Match", Node.simulation(Craft))
  *     yield* Node.follow(Craft, Status, { in: match })
  *   })
  * }) {}
@@ -210,7 +210,7 @@ export interface Handle {
   readonly now: Node.Reading<Now>
   /**
    * It was used: with a click, a tap, `Keys.Accept`, or by a screen reader. It says who did it. A pointer belongs to the
-   * first player at the machine. Only a button is ever used.
+   * seat whose branch the control is in, or else to the first one at the machine. Only a button is ever used.
    */
   readonly pressed: Node.Heard<Player.Id>
   /** Give it the focus. */
@@ -907,14 +907,14 @@ export interface ButtonProps extends Cell {
  * @example
  * ```ts
  * import { Effect } from "effect"
- * import { Node } from "arcadekit"
+ * import { Node, Seat } from "arcadekit"
  * import { Draw2D } from "arcadekit/browser"
  * import { UI } from "arcadekit/ui"
  *
  * export class PauseMenu extends Node.Service<PauseMenu>()("PauseMenu", {
  *   make: Effect.gen(function*() {
  *     // Nothing else hears the player now, and the focus stays in here until this node ends.
- *     yield* Node.capture("all")
+ *     yield* Seat.anyone.capture("all")
  *     yield* Draw2D.layer
  *     yield* UI.column({ align: { x: "center", y: "center" }, skin: "panel", label: "Paused" })
  *     yield* UI.Label.add("Title", { text: "Paused", heading: 1 })

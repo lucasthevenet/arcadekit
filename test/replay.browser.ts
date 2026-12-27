@@ -17,7 +17,7 @@ export function verify(json: string) {
 export function record() {
   return Effect.runPromise(Effect.gen(function*() {
     const element = yield* stage
-    const handle = yield* Browser.attach(RinkView, element, { actions: [Pad], record: true })
+    const handle = yield* Browser.attach(RinkView, element, { input: [Pad], record: true })
     yield* Effect.forkScoped(Browser.drive(handle, element))
     element.dispatchEvent(new KeyboardEvent("keydown", { code: "ArrowRight", bubbles: true }))
     const session = [...handle.page.sessions.values()][0]!.running!

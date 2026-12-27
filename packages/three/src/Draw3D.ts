@@ -29,7 +29,7 @@
  *
  * class Page extends Node.Service<Page>()("Page", {
  *   make: Effect.gen(function*() {
- *     const match = yield* Session.add("Match", Session.local(Node.simulation(Buoy)))
+ *     const match = yield* Session.add("Match", Node.simulation(Buoy))
  *     yield* Draw3D.DirectionalLight.add("Sun", { position: [1, 2, 3], intensity: 3 })
  *     yield* Node.follow(Buoy, BuoyView, { in: match })
  *     yield* Eye.add("Eye")

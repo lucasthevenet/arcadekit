@@ -98,7 +98,7 @@ browserTest("inspector", async open => {
   const checkpoint = JSON.parse(await download("checkpoint"))
   assert.equal(checkpoint.tick, live - 4)
   assert.equal(checkpoint.game, "Couriers")
-  assert.equal(checkpoint.format, 6)
+  assert.equal(checkpoint.format, 7)
   // Opening that checkpoint back shows the same commit, read against the session's own game.
   await ui.locator("#load").click()
   await ui.locator("#file").setInputFiles({

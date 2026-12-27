@@ -3,7 +3,7 @@
  *
  * A visit opens the socket, speaks the lobby's small protocol and remembers what it hears, until the room says the match
  * is on. Then a race joins over that same socket through `Session.Transport`, and the visit holds it open. The room
- * decides which member this page plays; the page never names one.
+ * decides which boat this page sails; the page never names one.
  */
 import { Context, Effect, Fiber, FiberSet, Layer, Option, type Scope, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
@@ -12,7 +12,7 @@ import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Transport } from "arcadekit/transport"
 import { Boat, countdown, CupGame, needle, Pad, type Side, sides, WindwardCup } from "./rooms.ts"
 import { boat, harbour } from "./rooms-paint.ts"
-import { club, Greeting, Lobby, Update, Welcome, wire, type Request } from "./rooms-service.ts"
+import { club, Greeting, Lobby, Update, Welcome, type Request } from "./rooms-service.ts"
 
 const endpoint = document.querySelector<HTMLMetaElement>('meta[name="cup-server"]')?.content
 const invitation = new URLSearchParams(location.hash.slice(1)).get("join")
@@ -62,7 +62,7 @@ interface Lane { readonly side: Side; readonly player: string | undefined; reado
 
 class Race extends Node.Service<Race>()("Race", {
   make: Effect.fnUntraced(function*({ lobby }: { readonly lobby: Lobby }) {
-    const match = yield* Session.add("Cup", Session.online(CupGame, { room: lobby.id, seats: 2 }))
+    const match = yield* Session.add("Cup", CupGame, { at: Session.room(lobby.id) })
     yield* Node.follow(WindwardCup, CupView, { in: match })
     /** The boats are where this page predicts them. The cup is won once the room has confirmed it. */
     const lanes = match.predicted(({ boats }) => Effect.forEach(boats, ({ side, player, sailed }) =>
@@ -79,10 +79,10 @@ const course = Browser.surface(Race, {
 })
 
 const RaceView = Browser.node(Race, Effect.fnUntraced(function*(h, { lobby, match, lanes, winner }) {
-  const { member, status } = yield* match.link, won = yield* winner, all = yield* lanes
-  const mine = all.find(lane => member !== null && lane.player === member)?.side
-  const label = ({ side, player, sailed }: Lane) =>
-    (player === undefined ? "CPU" : side === mine ? "You" : sailor(lobby, side)?.name ?? names[side])
+  const { status } = yield* match.link, [me] = yield* match.mine, won = yield* winner, all = yield* lanes
+  const mine = all.find(lane => me !== undefined && lane.player === me.player.id)?.side
+  const label = ({ side, sailed }: Lane) =>
+    (side === mine ? "You" : sailor(lobby, side)?.name ?? "CPU")
       + " · " + Math.min(100, Math.floor(100 * sailed)) + "%"
   return h.div.children(
     h.div.attr("id", "lanes").children(
@@ -104,13 +104,11 @@ const RaceView = Browser.node(Race, Effect.fnUntraced(function*(h, { lobby, matc
 // A stay at the club
 // ---------------------------------------------------------------------------------------------------------------------
 
-type Berth = { readonly connection: Transport.Connection; readonly member: string | null }
-
 /** Where this page's links to the club start. Without a server the club itself runs in the page. */
 class Pier extends Context.Service<Pier, {
   readonly connect: Effect.Effect<Transport.Connection, Transport.Failure, Scope.Scope>
-  /** The link and the seat of a visit whose match is on, by room, for its race to join with. */
-  readonly berths: Map<string, Berth>
+  /** The link of a visit whose match is on, by room, for its race to join with. */
+  readonly berths: Map<string, Transport.Connection>
 }>()("Pier") {}
 
 /** One stay at the club. It ends with the node, and the club then holds the seat for a while. */
@@ -144,8 +142,7 @@ class Visit extends Node.Service<Visit>()("Visit", {
         if ("error" in seen) return yield* over.emit("left")
         yield* lobby.set(seen)
         if (seen.phase === "playing") {
-          const me = yield* self
-          berths.set(seen.id, { connection: link, member: me?.role === "player" ? String(me.seat) : null })
+          berths.set(seen.id, link)
           yield* races.spawn({ lobby: seen })
           // The visit owns the socket, so it stays for as long as the race does.
           return yield* Effect.never
@@ -336,7 +333,7 @@ const HarborView = Browser.node(Harbor, Effect.fnUntraced(function*(h, harbor) {
 }))
 
 const pier = Layer.effect(Pier)(Effect.gen(function*() {
-  const berths = new Map<string, Berth>()
+  const berths = new Map<string, Transport.Connection>()
   if (endpoint) {
     const url = new URL(endpoint, location.href)
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:"
@@ -352,14 +349,14 @@ const pier = Layer.effect(Pier)(Effect.gen(function*() {
     berths
   }
 }))
-/** A race joins over the link of its visit. The lobby opened the socket and the room named the member. */
+/** A race joins over the link of its visit, which the lobby opened. */
 const served = Layer.effect(Session.Transport)(Effect.map(Pier, ({ berths }) => ({
-  join: (room: string) => Effect.sync(() => ({ ...berths.get(room)!, signature: wire.signature, maxPlayers: 2 }))
+  connect: (room: string) => Effect.sync(() => berths.get(room)!)
 })))
 
 if (endpoint && invitation) history.replaceState(null, "", location.pathname)
 const app = Effect.runFork(Effect.scoped(
-  Browser.run(HarborView, document.getElementById("game")!, { actions: [Pad], clock: Tick.fixed(30) }).pipe(
+  Browser.run(HarborView, document.getElementById("game")!, { input: [Pad], clock: Tick.fixed(30) }).pipe(
     Effect.provide(Layer.mergeAll(
       Layer.provideMerge(served, pier),
       Layer.provide(Input.layerBindings({ key: "windward" }), KeyValueStore.layerMemory),

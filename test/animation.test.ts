@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Node, Player, Session } from "arcadekit"
+import { Input, Node, Player, Session } from "arcadekit"
 import { Animation } from "arcadekit/animation"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
@@ -159,13 +159,13 @@ class Walker extends Node.Service<Walker>()("Walker", {
     const pace = yield* Node.state(2), heard = yield* Node.state<readonly string[]>([])
     const legs = yield* Animation.add("Legs", Legs, { speed: clip => clip === "Walk" ? pace.get : 1 })
     const note = (what: string) => Effect.flatMap(legs.clip, clip => heard.update(all => [...all, `${what} in ${clip}`]))
-    yield* Node.connect(Node.pressed(Wings.Flap, you), () => legs.play("Jump"))
+    yield* Node.connect(Input.pressed(Wings.Flap), () => legs.play("Jump"))
     yield* Node.connect(legs.markers.Step, () => note("Step"))
     yield* Node.connect(legs.ended, clip => note(`end of ${clip}`))
     return { pose: legs.pose, clip: legs.clip, heard: heard.get }
   })
 }) {}
-const Walk = Node.simulation(Walker, { input: [Wings] })
+const Walk = Node.simulation(Walker, { input: [Wings], players: 1 })
 
 it.effect("a player steps on its own and tells its node of markers and ends", () => Effect.gen(function*() {
   const story = yield* Story.simulate(Walk)
@@ -182,11 +182,12 @@ it.effect("a player steps on its own and tells its node of markers and ends", ()
 
 it.effect("a player goes back, plays on and loads to the same commits", () => Effect.gen(function*() {
   const run = program(Walk as never, { services: yield* Effect.context<never>() })
-  const input = (tick: number) => ({ roster: ["0"], frames: { "0": {
-    actions: tick % 7 === 3 ? { [Wings.Flap.id]: { held: true, pressed: true } } : {}, groups: [], messages: []
+  const players = [{ id: you, here: true }]
+  const input = (tick: number) => ({ players, frames: { "0": {
+    actions: tick % 7 === 3 ? { [Wings.Flap.id]: { held: true, pressed: true } } : {}, groups: []
   } } })
   const text = (commit: typeof all[number]) => JSON.stringify(save(run, commit))
-  const all = [run.start(["0"])]
+  const all = [run.start(players)]
   for (let i = 0; i < 80; i++) all.push(run.tick(all.at(-1)!, input(i)))
   assert.match(save(run, all[0]!), /"type":"Animation\.Legs"/)
   for (const from of [5, 11, 47]) {
@@ -210,13 +211,13 @@ it.effect("a pose moves with the display, for a player of a game and for one of 
   }) {}
   class Page extends Node.Service<Page>()("Page", {
     make: Effect.gen(function*() {
-      const match = yield* Session.add("Match", Session.local(Walk))
+      const match = yield* Session.add("Match", Walk)
       yield* Node.follow(Walker, View, { in: match })
       const own = yield* Animation.add("Own", Legs), seen = Node.between(own.pose, Animation.mix)
       yield* Canvas.paint(() => Effect.map(seen, now => { page = now; return null }))
     })
   }) {}
-  const view = Browser.surface(Page, { size: [10, 10] }), story = yield* Story.run(view, { actions: [Wings] })
+  const view = Browser.surface(Page, { size: [10, 10] }), story = yield* Story.run(view, { input: [Wings] })
   yield* story.tick(10)
   const at = (alpha: number) => {
     story.paint(view, { alpha })
@@ -246,7 +247,7 @@ it.effect("a class of the game that is called Animation is not mistaken for a pl
   }) {}
   class Page extends Node.Service<Page>()("Page", {
     make: Effect.gen(function*() {
-      const match = yield* Session.add("Match", Session.local(Node.simulation(Zoo)))
+      const match = yield* Session.add("Match", Node.simulation(Zoo))
       yield* Node.follow(Own, OwnView, { in: match })
     })
   }) {}

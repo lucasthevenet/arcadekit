@@ -19,7 +19,7 @@ const InnerView = Browser.node(Inner, (h, inner) => Effect.map(inner.steps, step
 
 class Outer extends Node.Service<Outer>()("Outer", {
   make: Effect.fnUntraced(function*() {
-    const game = yield* Session.add("Game", Session.local(Node.simulation(Inner)))
+    const game = yield* Session.add("Game", Node.simulation(Inner))
     return { game, steps: yield* counting }
   })
 }) {}

@@ -33,7 +33,7 @@ class BuoyView extends Node.Service<BuoyView>()("BuoyView", {
 }) {}
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Match", Session.local(Node.simulation(Bay)))
+    const match = yield* Session.add("Match", Node.simulation(Bay))
     yield* Node.follow(Buoy, BuoyView, { in: match })
     yield* Draw2D.Camera.add("Camera", { zoom: 2 })
   })

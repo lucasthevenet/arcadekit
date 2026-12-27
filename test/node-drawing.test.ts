@@ -103,7 +103,7 @@ it("names what it draws by the node, whatever else is drawn", () => run(Effect.g
 class Track extends Node.Service<Track>()("Track", {
   make: Effect.fnUntraced(function*({ at, frozen = false }: { readonly at: Node2D.At; readonly frozen?: boolean }) {
     yield* Node2D.place(at)
-    const match = yield* Session.add("Match", Session.local(Game), { frozen: Effect.succeed(frozen) })
+    const match = yield* Session.add("Match", Game, { frozen: Effect.succeed(frozen) })
     yield* Node.follow(Car, CarNumber, { in: match })
   })
 }) {}

@@ -55,7 +55,7 @@ const LedgeView = Browser.node(Ledge, Effect.fnUntraced(function*(h, ledge) {
 
 const bindings = Layer.provide(Input.layerBindings({ key: "animation" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Browser.run(LedgeView, document.getElementById("game")!, { actions: [Wings], clock, swallow: ["Space"] }))
+  Effect.scoped(Browser.run(LedgeView, document.getElementById("game")!, { input: [Wings], clock, swallow: ["Space"] }))
     .pipe(Effect.provide(bindings))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

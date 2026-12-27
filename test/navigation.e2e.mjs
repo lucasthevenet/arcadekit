@@ -15,7 +15,7 @@ const tap = (x, y) => Input.raise({
 test("route changes during a search survive checkpoint restore and replay", async ({ browser }) => {
   // Record a detour with checkpoints during both searches.
   const run = await Effect.runPromise(Effect.gen(function*() {
-    const session = yield* Session.run(Session.local(HarborGame), { record: true, checkpointInterval: 10 })
+    const session = yield* Session.run(HarborGame, { record: true, checkpointInterval: 10 })
     let midway
     for (let i = 0; i < 450; i++) {
       if (i === 0) session.press("0", Controls.Sail)

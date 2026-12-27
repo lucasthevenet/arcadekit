@@ -1,18 +1,17 @@
 /**
  * Lantern Reef: a survey two pilots dive, where neither page is ever told the whole reef.
  *
- * The simulation runs on the authority alone. Every peer selects `Session.replica`, so what reaches it is a
+ * The simulation runs in the room alone. Every page opens it with `Session.watch`, so what reaches it is a
  * projection of the committed game made for its own member: the public scores, the submarines, the specimens inside
  * its own sonar ring, and its own next order. A pilot's order and its progress toward a set never leave the host for
  * anyone else, and a spectator is told nothing of either pilot's orders at all.
  */
 import { Effect, Random, Schema } from "effect"
-import { Input, Node, Node2D, type Player } from "arcadekit"
+import { Input, Node, Node2D, Player } from "arcadekit"
 import { Interest, Replica } from "arcadekit/replication"
 
-/** The room both ends name. A session takes its match id from the room its page asked for. */
+/** The room that the server opens and the page asks for. */
 export const room = "reef"
-export const signature = "lantern-reef/1"
 export const width = 960, height = 480, range = 210, hz = 30
 
 const kinds = ["Starfish", "Scallop", "Pearl"] as const
@@ -28,7 +27,7 @@ export const Dive = Input.actions("Reef", {
   AimX: Input.axis([Input.pointer("x", { zone: sonar })], { steps: 255 }),
   AimY: Input.axis([Input.pointer("y", { zone: sonar })], { steps: 255 }),
   /** Held while a finger or the mouse is on the sonar, which is when the submarine steers to it. */
-  Point: Input.button([Input.press({ zone: sonar })])
+  Point: Input.button([Input.click({ zone: sonar })])
 })
 
 const places = [
@@ -52,7 +51,8 @@ export class Specimen extends Node.Service<Specimen>()("Specimen", {
  * may know.
  */
 export class Pilot extends Node.Service<Pilot>()("Pilot", {
-  make: Effect.fnUntraced(function*({ player, slot }: { readonly player: Player.Id; readonly slot: number }) {
+  make: Effect.gen(function*() {
+    const { id: player, slot } = yield* Player.Me
     // Each seat dives on its own side of the reef, with a first order of its own.
     const place = yield* Node2D.place({ x: slot === 0 ? 300 : 660, y: 240 })
     const facing = yield* Node.state(slot === 0 ? 1 : -1)
@@ -60,7 +60,7 @@ export class Pilot extends Node.Service<Pilot>()("Pilot", {
     const count = yield* Node.state(0)
 
     yield* Node.process(Effect.gen(function*() {
-      const { X, Y, AimX, AimY, Point } = yield* Node.input(Dive, player)
+      const { X, Y, AimX, AimY, Point } = yield* Input.read(Dive)
       const at = yield* place.get, step = 180 * (yield* Node.delta)
       const dx = Point ? ((AimX + 1) * width / 2 - at.x) / step : X
       const dy = Point ? ((AimY + 1) * height / 2 - at.y) / step : Y
@@ -90,16 +90,12 @@ export class Reef extends Node.Service<Reef>()("LanternReef", {
       const dx = yield* Random.nextIntBetween(-8, 8), dy = yield* Random.nextIntBetween(-8, 8)
       return yield* Specimen.add("Site " + i, { x: x + dx, y: y + dy, kind: kinds[i % kinds.length]! })
     }))
-    const pilots = yield* Node.group("Pilots", Pilot)
-    yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
-      yield* pilots.spawn({ player, slot: (yield* Node.players).indexOf(player) })
-    }))
-    yield* Node.connect(Node.left, player => pilots.free(pilot => pilot.player === player))
+    const pilots = yield* Player.each("Pilots", Pilot)
     return { specimens, pilots: pilots.all }
   })
 }) {}
 
-export const ReefGame = Node.simulation(Reef, { input: [Dive] })
+export const ReefGame = Node.simulation(Reef, { input: [Dive], players: 2, rate: hz })
 
 // ---------------------------------------------------------------------------------------------------------------------
 // What a peer is allowed to know, and nothing besides.

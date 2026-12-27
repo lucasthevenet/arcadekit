@@ -5,11 +5,12 @@
  */
 import { Effect, Option, Schema, type Scope } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Quat, Scalar, Vec3 } from "arcadekit/math"
 import { Story } from "arcadekit/testing"
 import { inRoom, pressing, type Room } from "./page-room.ts"
+import { many } from "./hosting.ts"
 
 const Pad = Input.actions("Street", { Go: Input.button(), Do: Input.button() })
 const step = 10
@@ -19,7 +20,7 @@ const size = [10, 10] as const
 class Walker extends Node.Service<Walker>()("Walker", {
   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
     const x = yield* Node.state(0), going = yield* Node.state(false)
-    yield* Node.connect(Node.pressed(Pad.Go, player), () => going.update(going => !going))
+    yield* Node.connect(Player.of(player).pressed(Pad.Go), () => going.update(going => !going))
     yield* Node.process(Effect.gen(function*() {
       if (yield* going.get) yield* x.update(x => x + step)
     }))
@@ -40,7 +41,7 @@ const DuelGame = Node.simulation(Duel, {
   input: [Pad],
   shows: { model: Schema.Struct({ mine: Schema.Finite, theirs: Schema.Finite }), read: ({ mine, theirs }) => Effect.all({ mine, theirs }) }
 })
-const online = Session.online(DuelGame, { room: "room", seats: 2 })
+const online = many(DuelGame, { room: "room", seats: 2 })
 
 const open = <A>(test: Effect.Effect<A, unknown, Scope.Scope>) => Effect.runPromise(Effect.scoped(test))
 /** What `ask` gives when the surface is drawn, from inside of that drawing. */
@@ -56,7 +57,7 @@ describe("a session of this machine", () => {
     }) {}
     class Page extends Node.Service<Page>()("Page", {
       make: Effect.fnUntraced(function*() {
-        const match = yield* Session.add("Duel", Session.local(DuelGame))
+        const match = yield* Session.add("Duel", DuelGame)
         const shown = Node.between(Effect.map(match.model, model => Option.isSome(model) ? model.value.mine : -1))
         const predicted = Node.between(Effect.map(match.predicted(duel => duel.mine), none), Scalar.lerp)
         yield* asked(Effect.all([shown, predicted]), values => { seen = values })
@@ -64,7 +65,7 @@ describe("a session of this machine", () => {
       })
     }) {}
     const view = Browser.surface(Page, { size })
-    const story = yield* Story.run(view, { actions: [Pad] })
+    const story = yield* Story.run(view, { input: [Pad] })
     yield* story.hold(0, Pad.Go, true)
     yield* story.tick(3)
     story.paint(view, { alpha: 0.25 })
@@ -77,14 +78,14 @@ describe("a session of this machine", () => {
     class Pauser extends Node.Service<Pauser>()("Pauser", {
       make: Effect.fnUntraced(function*() {
         const frozen = yield* Node.state(false)
-        yield* Node.connect(Node.pressed(Pad.Do), () => frozen.update(frozen => !frozen))
-        const match = yield* Session.add("Duel", Session.local(DuelGame), { frozen: frozen.get })
+        yield* Node.connect(Seat.anyone.pressed(Pad.Do), () => frozen.update(frozen => !frozen))
+        const match = yield* Session.add("Duel", DuelGame, { frozen: frozen.get })
         yield* asked(Node.between(Effect.map(match.predicted(duel => duel.mine), none)), at => { x = at })
       })
     }) {}
     let x: number | undefined
     const view = Browser.surface(Pauser, { size })
-    const story = yield* Story.run(view, { actions: [Pad] })
+    const story = yield* Story.run(view, { input: [Pad] })
     const drawn: (number | undefined)[] = []
     const frames = () => [0, 0.5, 1].forEach(alpha => {
       story.paint(view, { alpha })
@@ -141,7 +142,7 @@ describe("a value that is not one number", () => {
     }) {}
     class Page extends Node.Service<Page>()("Page", {
       make: Effect.fnUntraced(function*() {
-        const belt = yield* Session.add("Belt", Session.local(BeltGame))
+        const belt = yield* Session.add("Belt", BeltGame)
         const shown = Effect.map(belt.model, model => Option.isSome(model) ? model.value.rocks : [])
         yield* asked(Node.between(shown, byId), value => rocks.push(value))
         yield* Node.follow(Belt, BeltView, { in: belt })
@@ -181,7 +182,7 @@ describe("a node that showed null at the last tick", () => {
     }) {}
     class Page extends Node.Service<Page>()("Page", {
       make: Effect.fnUntraced(function*() {
-        const match = yield* Session.add("Ghost", Session.local(GhostGame))
+        const match = yield* Session.add("Ghost", GhostGame)
         yield* asked(Node.between<unknown, never>(Effect.map(match.model, Option.getOrThrow), pair), both => { pairs = [both] })
         yield* Node.follow(Ghost, GhostView, { in: match })
       })
@@ -210,7 +211,7 @@ describe("a node that was not there at the last tick", () => {
     class Fair extends Node.Service<Fair>()("Fair", {
       make: Effect.fnUntraced(function*() {
         const at = yield* Node.state(0), balloons = yield* Node.group("Balloons", Balloon)
-        yield* Node.connect(Node.pressed(Pad.Do), () => balloons.spawn())
+        yield* Node.connect(Player.anyone.pressed(Pad.Do), () => balloons.spawn())
         yield* Node.process(at.update(n => n + 1))
         return { at: at.get }
       })
@@ -228,7 +229,7 @@ describe("a node that was not there at the last tick", () => {
       })
     }) {}
     const view = Browser.game(Node.simulation(Fair, { input: [Pad] }), FairView, { size })
-    const story = yield* Story.run(view, { actions: [Pad] })
+    const story = yield* Story.run(view, { input: [Pad] })
     const drawn = () => {
       seen = []
       story.paint(view, { alpha: 0.5 })
@@ -251,7 +252,7 @@ describe("a node that was not there at the last tick", () => {
     }) {}
     class Table extends Node.Service<Table>()("Table", {
       make: Effect.fnUntraced(function*() {
-        const match = yield* Session.add("Duel", Session.local(DuelGame))
+        const match = yield* Session.add("Duel", DuelGame)
         yield* asked(Node.between(Effect.map(match.predicted(duel => duel.mine), none)), x => seen.push(x))
         yield* Node.follow(Duel, DuelView, { in: match })
       })
@@ -259,12 +260,12 @@ describe("a node that was not there at the last tick", () => {
     class Menu extends Node.Service<Menu>()("Menu", {
       make: Effect.fnUntraced(function*() {
         const tables = yield* Node.group("Table", Table)
-        yield* Node.connect(Node.joined, () => tables.spawn())
+        yield* tables.spawn()
         return { leave: tables.free(), play: Effect.asVoid(tables.spawn()) }
       })
     }) {}
     const view = Browser.surface(Menu, { size })
-    const story = yield* Story.run(view, { actions: [Pad] })
+    const story = yield* Story.run(view, { input: [Pad] })
     const drawn = () => {
       seen = []
       story.paint(view, { alpha: 0.5 })
@@ -314,7 +315,7 @@ describe("a session that predicts", () => {
     }) {}
     class Page extends Node.Service<Page>()("Page", {
       make: Effect.fnUntraced(function*() {
-        const match = yield* Session.add("Duel", online)
+        const match = yield* Session.add("Duel", online.game, { at: Session.room("room") })
         const at = (side: "mine" | "theirs") => Node.between(Effect.map(match.predicted(duel => duel[side]), none))
         yield* asked(
           Effect.all({ mine: at("mine"), theirs: at("theirs"), model: match.model }),
@@ -342,7 +343,7 @@ describe("a session that predicts", () => {
     test: (room: Room, frames: ReturnType<typeof pageOf>["frames"]) => Effect.Effect<void, unknown, Scope.Scope | Session.Transport>
   ) => {
     const { view, frames } = pageOf()
-    return inRoom(online, Story.run(view, { actions: [Pad] }).pipe(Effect.provide(Canvas.layer)), room => test(room as Room, frames))
+    return inRoom(online, Story.run(view, { input: [Pad] }).pipe(Effect.provide(Canvas.layer)), room => test(room as Room, frames))
   }
 
   it("glides once from a guess the room corrected to what is right", () => run(({ story, beat }, frames) => Effect.gen(function*() {

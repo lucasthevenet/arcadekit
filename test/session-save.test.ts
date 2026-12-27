@@ -19,7 +19,7 @@ class Sky extends Node.Service<Sky>()("Sky", { make: () => counting }) {}
 
 class Dock extends Node.Service<Dock>()("Dock", {
   make: Effect.fnUntraced(function*({ resume }: { readonly resume?: string }) {
-    const sea = yield* Session.add("Sea", Session.local(Node.simulation(Sea), resume === undefined ? {} : { resume }))
+    const sea = yield* Session.add("Sea", Node.simulation(Sea), { at: Session.here(resume === undefined ? {} : { resume }) })
     const revision = yield* Node.state(0), why = yield* Node.state("")
     // Autosave: the whole session, written under the revision the last write answered with.
     yield* Node.every("50 millis", Effect.gen(function*() {
@@ -66,7 +66,7 @@ describe("a session checkpoint taken from a page", () => {
     Effect.runPromise(Effect.scoped(Effect.provide(
       Effect.gen(function*() {
         // A checkpoint of another game: readable JSON, wrong tree.
-        const other = yield* Session.run(Session.local(Node.simulation(Sky)))
+        const other = yield* Session.run(Node.simulation(Sky))
         yield* other.tick()
 
         const page = yield* open(other.checkpoint())
@@ -74,8 +74,9 @@ describe("a session checkpoint taken from a page", () => {
         expect(yield* page.look(Sea, sea => sea.ticks)).toBeUndefined()
         expect(yield* page.read(dock => dock.sea.read(sea => sea.ticks))).toEqual(Option.none())
         const link = yield* page.read(dock => dock.sea.link)
-        expect(link.status).toBe("rejected")
-        expect(link.reason).toMatch(/^InvalidCheckpoint: (?!InvalidCheckpoint)/)
+        expect(link).toMatchObject({
+          status: "refused", reason: "checkpoint", detail: expect.stringMatching(/^InvalidCheckpoint: (?!InvalidCheckpoint)/)
+        })
       }),
       Save.memory
     ))))
@@ -86,11 +87,11 @@ describe("a session checkpoint taken from a page", () => {
         make: () => kite ? Effect.asVoid(Sky.add("Kite")) : Effect.void
       }))
       const full = festival(true), bare = festival(false)
-      const flight = yield* Session.run(Session.local(full))
+      const flight = yield* Session.run(full)
       yield* flight.tick()
       const resume = flight.checkpoint()
-      expect((yield* Session.run(Session.local(full, { resume }))).checkpoint()).toBe(resume)
-      const refused = yield* Effect.flip(Session.run(Session.local(bare, { resume })))
+      expect((yield* Session.run(full, { resume })).checkpoint()).toBe(resume)
+      const refused = yield* Effect.flip(Session.run(bare, { resume }))
       expect(refused._tag).toBe("InvalidCheckpoint")
       expect(refused.message).toContain("Festival has no Kite")
     }))))

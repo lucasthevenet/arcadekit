@@ -131,7 +131,7 @@ export function run(name: "Pixi" | "Three") {
   const table = <A, R>(follow: (match: Session.MatchOf<typeof RinkGame>) => Effect.Effect<void, never, R>, picture: Asset.Ref<A>) => {
     class Table extends Node.Service<Table>()("Table", {
       make: Effect.fnUntraced(function*() {
-        yield* follow(yield* Session.add("Match", Session.local(RinkGame)))
+        yield* follow(yield* Session.add("Match", RinkGame))
         return { ready: Effect.map(yield* Node.load(picture), one => one !== undefined) }
       })
     }) {}
@@ -139,7 +139,7 @@ export function run(name: "Pixi" | "Three") {
   }
   const onPixi = table(match => Node.follow(Rink, PixiRink, { in: match }), Art.car)
   const onThree = table(match => Node.follow(Rink, ThreeRink, { in: match }), shape)
-  const options = { actions: [Pad] }
+  const options = { input: [Pad] }
   const mount = (element: Element) => name === "Pixi"
     ? Effect.provide(Browser.attach(onPixi, element, options), pixi)
     : Effect.provide(Browser.attach(onThree, element, options), three)

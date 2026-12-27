@@ -10,7 +10,7 @@
  * @example
  * ```ts
  * import { Effect } from "effect"
- * import { Input, Node, Player } from "arcadekit"
+ * import { Input, Node } from "arcadekit"
  * import { Animation } from "arcadekit/animation"
  * import { Asset } from "arcadekit/assets"
  * import { Draw2D } from "arcadekit/browser"
@@ -29,7 +29,7 @@
  *   make: Effect.gen(function*() {
  *     const hits = yield* Node.state(0)
  *     const body = yield* Animation.add("Body", Knight)
- *     yield* Node.connect(Node.pressed(Pad.Strike, Player.Id.make("0")), () => body.play("Strike"))
+ *     yield* Node.connect(Input.pressed(Pad.Strike), () => body.play("Strike"))
  *     yield* Node.connect(body.markers.Hit, () => hits.update(n => n + 1))
  *     return { pose: body.pose, hits: hits.get }
  *   })

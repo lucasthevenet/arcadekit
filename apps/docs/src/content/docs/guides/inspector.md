@@ -12,7 +12,7 @@ import { Inspector } from "arcadekit/inspector"
 
 export function debug(element: HTMLElement) {
   return Effect.scoped(Effect.gen(function*() {
-    const handle = yield* Browser.attach(GameView, element, { actions: [Pad] })
+    const handle = yield* Browser.attach(GameView, element, { input: [Pad] })
     yield* Inspector.mount(handle, { open: true, maxTicks: 600 })
     yield* Browser.drive(handle, element)
   }))

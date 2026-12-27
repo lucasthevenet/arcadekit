@@ -52,7 +52,7 @@ type Queries<S extends Spec> = {
 type Relations<S extends Spec> = S extends { relations: readonly Relation.Any[] } ? S["relations"][number] : never
 type Reads<S extends Spec> = S extends { actions: Input.Group } ? Input.Values<S["actions"]> : {}
 
-/** One member of the roster with the actions this system reads, as that member's frame left them after routing. */
+/** One player of the match with the actions this system reads, as that member's frame left them after routing. */
 export interface Seated<A> {
   readonly slot: number
   readonly player: Player.Id
@@ -64,7 +64,7 @@ export type Context<S extends Spec> = Time & Relation.Reader<Relations<S>> & {
   readonly resources: Resources<S>
   /** What this system's actions hold, whoever holds them. */
   readonly input: Reads<S>
-  /** Every member of the roster in slot order, with what this system's actions held for that member. */
+  /** Every player of the match in slot order, with what this system's actions held for that member. */
   readonly seats: readonly Seated<Reads<S>>[]
 } & (S extends { query: Query.Query } ? { readonly rows: Query.Rows<S["query"]> } : {}) &
   (S extends { queries: object } ? { readonly queries: Queries<S> } : {}) &

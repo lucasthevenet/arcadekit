@@ -30,7 +30,7 @@ const collisions: NonNullable<Inspector.Options["collisions"]> = {
 
 export const debug = (element: HTMLElement) =>
   Effect.scoped(Effect.gen(function*() {
-    const handle = yield* Browser.attach(GameView, element, { actions: [Pad] })
+    const handle = yield* Browser.attach(GameView, element, { input: [Pad] })
     yield* Inspector.mount(handle, { open: true, tab: "profile", maxTicks: 240, collisions })
     yield* Browser.drive(handle, element)
   }))
@@ -48,7 +48,7 @@ import { Session } from "arcadekit"
 import { Profiler } from "arcadekit/inspector"
 
 const measured = Effect.scoped(Effect.gen(function*() {
-  const game = yield* Session.run(Session.local(RaceGame, { props: { runId: "practice" } }))
+  const game = yield* Session.run(RaceGame, { props: { runId: "practice" } })
   const profile = yield* Profiler.attach(game, { maxTicks: 120 })
   game.press("0", Pad.Boost)
   for (let i = 0; i < 12; i++) yield* game.tick()
@@ -65,29 +65,20 @@ One tool watches a game at a time, and `Inspector.mount` is one: a `Profiler.att
 
 ## Measure a transport
 
-Wrap the link the session actually speaks on, at the boundary where the room hands it over. A meter can aggregate several connections.
+Wrap the link that the match speaks on, where the page opens it. A meter can aggregate several connections.
 
 ```ts
 import { Effect, Layer } from "effect"
 import { Session } from "arcadekit"
 import { Profiler } from "arcadekit/inspector"
+import { Transport } from "arcadekit/transport"
 
 const meter = Profiler.traffic()
 
-/** The same room, with every link it hands over counted. */
-export const metered = (room: Layer.Layer<Session.Transport>) =>
-  Layer.provide(
-    Layer.effect(Session.Transport)(Session.Transport.use(transport =>
-      Effect.succeed(Session.Transport.of({
-        join: (name, options) =>
-          Effect.map(transport.join(name, options), joined => ({
-            ...joined,
-            connection: meter.wrap(joined.connection)
-          }))
-      }))
-    )),
-    room
-  )
+/** The way to the server, with everything that travels on it counted. */
+export const Metered = Layer.succeed(Session.Transport, {
+  connect: room => Effect.map(Transport.connect("wss://example.com/" + room), link => meter.wrap(link))
+})
 ```
 
 Counters advance after a send or a receive that succeeded. Packet sizes exclude WebSocket and lower-level headers. `meter.reset()` starts the count again, and for a link of your own `meter.packet("sent", packet)` and `meter.packet("received", reply)` count at the boundary. Pass `network: meter.read` to `Profiler.attach` or to `Inspector.mount` to put those counters in the report; a callback of your own can add readings such as `rttMs` and `lostPackets`. Provide `heapUsed` for a platform without `performance.memory`, and `now` for a monotonic clock of your own in milliseconds. A sample that throws or returns a value that does not fit increments `summary.sampleErrors` and never interrupts the game. The [rollback bench](../../../../../../bench/rollback.ts) measures packet volume this way, around a session host.

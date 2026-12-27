@@ -2,7 +2,7 @@ import { Effect, Layer, type Scope } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import { SessionHost } from "arcadekit/server"
+import { Room } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { Car, Pad, Track, TrackGame } from "./fixtures/multiplayer/multiplayer.ts"
 
@@ -13,8 +13,6 @@ declare global {
 }
 
 const room = "duel"
-const signature = "duel/1"
-const match = Session.online(TrackGame, { room, seats: 2 })
 
 const invite = (options?: Transport.PeerOptions) =>
   Transport.invite(text => Effect.promise(() => exchange(text)), options)
@@ -27,29 +25,28 @@ const CarScreen = Browser.node(Car, (h, { player }) =>
 const TrackScreen = Browser.node(Track, h => h.section(h.nodes(CarScreen)))
 
 class Page extends Node.Service<Page>()("Page", {
-  make: () => Effect.map(Session.add("Match", match), match => ({ match }))
+  make: () => Effect.map(Session.add("Match", TrackGame, { at: Session.room(room) }), match => ({ match }))
 }) {}
 const PageView = Browser.node(Page, (h, { match }) => Effect.map(match.link, ({ status }) =>
   h.main(h.p.attr("id", "link").children(status), h.session(match, TrackScreen))))
 
 const hosted = Effect.gen(function*() {
-  const host = yield* SessionHost.host(match, { match: room, signature })
-  const own = yield* Effect.orDie(host.admit({ player: "0" }))
-  const rival = yield* Effect.orDie(host.admit({ player: "1" }))
+  const duel = yield* Effect.orDie(Room.open(TrackGame, { name: room, fill: 2 }))
+  yield* Effect.forkScoped(Room.pace(duel))
+  const enter = Effect.fnUntraced(function*(link: Transport.Connection) {
+    yield* duel.admit(yield* Room.greet(link))
+  })
   const [here, there] = yield* Transport.pair()
-  yield* own.serve(there)
-  yield* rival.serve(yield* invite())
-  yield* Effect.forkScoped(SessionHost.pace(host))
-  return { connection: here, member: "0", signature }
+  yield* Effect.forkScoped(enter(there))
+  yield* Effect.forkScoped(Effect.flatMap(invite(), enter))
+  return here
 })
 
-const joined = Effect.map(accept(), connection => ({ connection, member: "1", signature }))
-
 export function play(role: "host" | "guest") {
-  const join = () => role === "host" ? hosted : joined
-  Effect.runFork(Effect.scoped(Browser.run(PageView, document.body, { actions: [Pad] })).pipe(
+  const connect = () => role === "host" ? hosted : accept()
+  Effect.runFork(Effect.scoped(Browser.run(PageView, document.body, { input: [Pad] })).pipe(
     Effect.provide(Layer.provide(Input.layerBindings({ key: "webrtc" }), KeyValueStore.layerMemory)),
-    Effect.provide(Layer.succeed(Session.Transport)(Session.Transport.of({ join })))
+    Effect.provide(Layer.succeed(Session.Transport)(Session.Transport.of({ connect })))
   ))
 }
 

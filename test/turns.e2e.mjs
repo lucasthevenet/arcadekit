@@ -10,7 +10,7 @@ const win = "333123"
 
 /** Play the same draft headless, and answer with the recording of the session the tree opened. */
 const record = Effect.gen(function*() {
-  const story = yield* Story.run(ParlorView, { actions: [Keys] })
+  const story = yield* Story.run(ParlorView, { input: [Keys] })
   yield* story.tick()
   for (const [at, digit] of [...win].entries()) {
     yield* story.press(0, Draw.Choose({ decision: fruit[Number(digit) - 1] }))

@@ -78,7 +78,7 @@ class Eye extends Node.Service<Eye>()("Eye", {
 }) {}
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.fn(function*({ yard }: { readonly yard: Gpu.Loaded<typeof world> }) {
-    const match = yield* Session.add("Match", Session.local(Node.simulation(Yard)))
+    const match = yield* Session.add("Match", Node.simulation(Yard))
     yield* Gpu.show(yard, {
       camera: Gpu.fromNodes,
       crates: Gpu.fromNodes,

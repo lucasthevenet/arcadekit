@@ -22,7 +22,7 @@ export class Plane extends Node.Service<Plane>()("Plane", {
   make: Effect.fnUntraced(function*() {
     const flying = yield* Node.state(start)
     yield* Node.process(Effect.gen(function*() {
-      const { Climb } = yield* Node.input(Stick, pilot), now = yield* flying.get
+      const { Climb } = yield* Input.read(Stick), now = yield* flying.get
       const v = Math.max(-6, Math.min(6, now.velocity * 0.87 + (Climb ? -0.95 : 0.95)))
       const y = Math.max(34, Math.min(height - 35, now.y + v))
       yield* flying.set({ y, velocity: y === now.y ? 0 : v })
@@ -57,7 +57,7 @@ export class Flight extends Node.Service<Flight>()("EchoPass", {
 
 const Model = Schema.Struct({ y: Schema.Finite, velocity: Schema.Finite, passed: Schema.Int, score: Schema.Int })
 export const FlightGame = Node.simulation(Flight, {
-  input: [Stick],
+  input: [Stick], players: 1,
   shows: {
     model: Model,
     read: ({ plane, course }) =>
@@ -91,7 +91,7 @@ export const openFlight = (mode: Mode) => Effect.gen(function*() {
     const aim = gates[passed] ?? 165
     const climb = held === "auto" ? y + velocity * 4 > aim : held
     const [frame] = devices.key("Space", climb).sample()
-    story.hold(pilot, Stick.Climb, Input.read(frame!, Stick.Climb))
+    story.hold(pilot, Stick.Climb, Stick.Climb.id in frame!.actions)
     story.tick()
     state = now()
     // Full poses make loss harmless. A delayed or duplicated sample must never move the echo backwards.

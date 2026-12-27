@@ -130,7 +130,7 @@ it.effect("every Orchard Draft path settles in three rounds, and each one resume
 
 it("the table opens its harvest screen on the confirmed round and deals a new draft on restart", () =>
   Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const story = yield* Story.run(ParlorView, { actions: [Keys] })
+    const story = yield* Story.run(ParlorView, { input: [Keys, OrchardGame] })
     const summary = story.look(Table, table => table.summary)
     const draft = Effect.map(
       story.look(Table, table => table.match.read(orchard => orchard.draft)), found => Option.getOrThrow(found!)

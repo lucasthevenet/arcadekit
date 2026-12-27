@@ -20,7 +20,7 @@ class RinkView extends Node.Service<RinkView>()("RinkView", {
 }) {}
 
 const page = Browser.game(RinkGame, RinkView, { size: [320, 180] })
-const run = Browser.run(page, element, { actions: [Pad] }).pipe(Effect.provide(Three.layer), Effect.scoped)
+const run = Browser.run(page, element, { input: [Pad] }).pipe(Effect.provide(Three.layer), Effect.scoped)
 ```
 
 Use `Rink`, `RinkGame` and `Pad` from [A first node](https://arcadekit.dev/guides/first-node/).

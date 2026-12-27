@@ -1,4 +1,4 @@
-import { Node, type Player } from "arcadekit"
+import { Input, Node } from "arcadekit"
 import { Effect } from "effect"
 import { Pilot as Controls } from "./controls.ts"
 import { halfWidth, laps, length, padHalfWidth, pads, turn } from "./course.ts"
@@ -68,12 +68,12 @@ function fly(craft: Flight, steer: number, brake: boolean, dt: number) {
 
 // The craft a player flies. It owns how it flies, its battery and its laps.
 export class Pilot extends Node.Service<Pilot>()("Pilot", {
-  make: Effect.fn(function* ({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function* () {
     // These numbers change together, so they are one value.
     const flight = yield* Node.state(grounded)
 
     yield* Node.connect(
-      Node.pressed(Controls.Boost, player),
+      Input.pressed(Controls.Boost),
       Effect.fn(function* () {
         const race = yield* Race
         const { charge, finished } = yield* flight.get
@@ -89,7 +89,7 @@ export class Pilot extends Node.Service<Pilot>()("Pilot", {
         const ticks = yield* race.clock
         const before = yield* flight.get
         if (ticks <= 0 || before.finished) return
-        const { Steer, Left, Right, Brake } = yield* Node.input(Controls, player)
+        const { Steer, Left, Right, Brake } = yield* Input.read(Controls)
         const next = fly(before, Number(Right) - Number(Left) || Steer, Brake, yield* Node.delta)
         const lapped = next.distance >= (before.splits.length + 1) * length
         const lapStart = before.splits.reduce((total, lap) => total + lap, 0)

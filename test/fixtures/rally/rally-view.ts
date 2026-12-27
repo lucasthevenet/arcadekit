@@ -2,8 +2,8 @@
  * The standalone page: Slipstream, with a test room beside it.
  *
  * The panel on the right is not part of the page. It picks the scenario, breaks the link and ends the run, and it
- * never sends a gameplay message. The room it stands for is a `SessionHost` in this same page: the queue reserves it,
- * `Session.Transport` hands the page the socket for it, and a pacer plays the other member.
+ * never sends a gameplay message. The room it stands for runs in this same page: the queue reserves it,
+ * `Session.Transport` hands the page the socket for it, and a pacer plays the other player.
  */
 import { Deferred, Effect, Layer, Schema, Stream } from "effect"
 import { KeyValueStore } from "effect/persistence"
@@ -11,12 +11,10 @@ import { UiSchema } from "effect/ui"
 import { BrowserHost as HtmlHost, Html, HtmlHead } from "effect/ui/html"
 import { Input, Session, Tick } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
-import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { ArenaGame, Pad } from "./rally.ts"
 import { Matchmaking, type News, Party, WebRally } from "./rally-page.ts"
-
-const signature = "slipstream/1"
+import { many, openHost } from "../../hosting.ts"
 
 // The test server sits outside WebRally. Its controls never send gameplay messages.
 const Stage = Schema.Literals(["practice", "search", "join", "race", "ended"])
@@ -60,9 +58,9 @@ const ServerPanel = Html.component({
   }
 })
 
-/** One sampled tick with the boost going down, which is how the pacer plays its member. */
+/** One sampled tick with the boost going down, which is how the pacer plays. */
 const tap: Input.Frame = Object.freeze({
-  actions: { [Pad.Boost.id]: { held: true, pressed: true } }, groups: [], messages: []
+  actions: { [Pad.Boost.id]: { held: true, pressed: true } }, groups: []
 })
 
 const demo = Effect.scoped(Effect.gen(function*() {
@@ -85,12 +83,11 @@ const demo = Effect.scoped(Effect.gen(function*() {
    */
   const rooms = new Map<string, {
     readonly connection: Transport.Connection
-    readonly member: string | null
     readonly over: Deferred.Deferred<void>
   }>()
   let sequence = 0
 
-  /** Open the room: a host, a seat reserved for this page, and the other member played here. */
+  /** Open the room: a host, a place kept for this page, and the other player, who is played here. */
   const reserve = (badSnapshot: boolean) =>
     Effect.gen(function*() {
       const room = "race-" + ++sequence
@@ -100,24 +97,19 @@ const demo = Effect.scoped(Effect.gen(function*() {
       const over = yield* Deferred.make<void>()
       yield* Effect.addFinalizer(() => Effect.sync(() => { rooms.delete(room) }))
       if (badSnapshot) {
-        rooms.set(room, { connection: mine, member: "0", over })
+        rooms.set(room, { connection: mine, over })
         yield* theirs.send("bad snapshot")
         return { room, over }
       }
-      const host = yield* SessionHost.host(
-        Session.online(ArenaGame, { props: { map: "circuit" }, room, seats: 2 }),
-        { match: room, signature, maxPlayers: 2, dt: 1 / 30, confirmationDelay: 2 }
-      )
-      const seat = yield* host.admit()
-      rooms.set(room, { connection: mine, member: seat.player, over })
-      yield* seat.serve(theirs)
-      // The other member is played here: a boost every 23 ticks, which is about every three quarters of a second.
-      const pacer = host.members.find(({ player }) => player !== seat.player)?.player
+      const host = yield* openHost(many(ArenaGame, { props: { map: "circuit" }, room, seats: 2 }), { maxPlayers: 2, dt: 1 / 30, confirmationDelay: 2 })
+      rooms.set(room, { connection: mine, over })
+      yield* host.meet("0", theirs)
+      // The other player is played here: a boost every 23 ticks, which is about every three quarters of a second.
       let beat = 0
       yield* Effect.forkScoped(Effect.orDie(Effect.forever(Effect.gen(function*() {
         yield* Effect.sleep(1000 / host.rate)
         beat++
-        yield* host.advance(pacer === undefined ? {} : { [pacer]: beat % 23 === 0 ? tap : Input.neutral })
+        yield* host.advance({ "1": beat % 23 === 0 ? tap : Input.neutral })
       }))))
       disconnect = yield* Deferred.make<void>()
       yield* Effect.forkScoped(Effect.andThen(Deferred.await(disconnect), theirs.close))
@@ -167,19 +159,19 @@ const demo = Effect.scoped(Effect.gen(function*() {
     }),
     // The room this page already reached. Letting go of the link is what ends the match.
     Layer.succeed(Session.Transport)(Session.Transport.of({
-      join: room =>
+      connect: room =>
         Effect.gen(function*() {
           const held = rooms.get(room)
           if (held === undefined) return yield* Effect.fail(new Transport.Failure({ reason: "closed" }))
           yield* Effect.addFinalizer(() => Effect.asVoid(Deferred.succeed(held.over, undefined)))
-          return { connection: held.connection, member: held.member, signature, maxPlayers: 2 }
+          return held.connection
         })
     }))
   )
 
   const bindings = Layer.provide(Input.layerBindings({ key: "slipstream" }), KeyValueStore.layerMemory)
   const game = Effect.scoped(
-    Browser.run(WebRally, document.getElementById("game")!, { actions: [Pad], clock: Tick.fixed(30) }).pipe(
+    Browser.run(WebRally, document.getElementById("game")!, { input: [Pad], clock: Tick.fixed(30) }).pipe(
       Effect.provide([services, bindings, Canvas.layer])
     )
   )

@@ -5,7 +5,7 @@
 import { expect, it, vi } from "@effect/vitest"
 import { Cause, Effect, Exit, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Node } from "arcadekit"
+import { Input, Node, Seat } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser, Canvas } from "arcadekit/browser"
 import { present, presentUntil, stage } from "../surfaces.ts"
@@ -48,8 +48,8 @@ class Board extends Node.Service<Board>()("Board", {
     const tags = yield* Node.group("Tags", Tag)
     yield* tags.spawn({ color: first, y: 0 })
     yield* Tag.add("Other", { color: second, y: 20 })
-    yield* Node.connect(Node.pressed(Pad.Clear), () => tags.free())
-    yield* Node.connect(Node.pressed(Pad.Swap), () => Effect.andThen(tags.free(), tags.spawn({ color: first, y: 0 })))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Clear), () => tags.free())
+    yield* Node.connect(Seat.anyone.pressed(Pad.Swap), () => Effect.andThen(tags.free(), tags.spawn({ color: first, y: 0 })))
   })
 }) {}
 const view = Browser.surface(Board, { size, label: "A board" })
@@ -58,7 +58,7 @@ const cyan = Asset.text("data:text/plain,cyan"), clear = [0, 0, 0, 0], shown = {
 /** The page under one store this test owns, so it can read the leases that store holds. */
 const attach = (first: Asset.Ref<string>, second: Asset.Ref<string>) => Effect.gen(function*() {
   const element = yield* stage, store = yield* Asset.make()
-  const handle = yield* Browser.attach(view, element, { actions: [Pad], props: { first, second } }).pipe(
+  const handle = yield* Browser.attach(view, element, { input: [Pad], props: { first, second } }).pipe(
     Effect.provideService(Asset.Store, store), Effect.provide([bindings, Canvas.layer]))
   yield* presentUntil(handle, () => element.querySelector("canvas") !== null)
   const press = (code: string) => Effect.gen(function*() {
@@ -118,7 +118,7 @@ it.live("shares what two nodes load, and gives each a lease that ends with its n
 it.live("ends the page with the error of the store when what it draws cannot be loaded", () => Effect.gen(function*() {
   const element = yield* stage, broken = gate("data:text/plain,broken")
   const running = yield* Effect.forkScoped(
-    Browser.run(view, element, { actions: [Pad], props: { first: broken.ref, second: cyan } }).pipe(
+    Browser.run(view, element, { input: [Pad], props: { first: broken.ref, second: cyan } }).pipe(
       Effect.provide([Layer.provide(Asset.layer(), KeyValueStore.layerMemory), bindings, Canvas.layer]))
   )
   yield* until(() => expect(element.querySelector("canvas")).not.toBeNull())
