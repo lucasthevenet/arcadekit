@@ -37,6 +37,8 @@ Input.actions("Sail", { Steer: Input.keys("KeyA", "KeyD") })
 Input.button([Input.key("Space")], { repeat: { delay: "20" } })
 // @ts-expect-error a global button cannot be declared not global
 const notGlobal: Input.Button<true> = Input.button([Input.key("Escape")])
+// @ts-expect-error a mouse has no such button
+Input.click("RMB")
 // @ts-expect-error bind takes the declared action, not its id
 Input.bind("Sail.Boost", Input.key("Space"))
 // @ts-expect-error an action id that was never declared

@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema"
 import { freeze } from "../internal/data.js"
+import { type PointerButton, pointerButtons } from "./mouse.js"
 import { axisIndex, buttonIndex, type PadAxis, type PadButton } from "./pads.js"
 
 /**
@@ -49,6 +50,8 @@ export type StickSource = Extract<AxisSource, { readonly _tag: "PadAxis" }>
 
 /** Which pointing devices a press listens to. `any` covers a mouse, a pen and a touch alike. */
 export type PointerDevice = "any" | "mouse" | "touch" | "pen"
+
+export type { PointerButton }
 
 const devices: readonly PointerDevice[] = ["any", "mouse", "touch", "pen"]
 
@@ -167,9 +170,16 @@ export const pointer = (
   })
 }
 
+export interface ClickOptions {
+  readonly device?: PointerDevice
+  readonly zone?: Zone
+  /** Only a click that landed on a renderer surface, so that a click on a map is not one on the chrome. */
+  readonly surface?: boolean
+}
+
 /**
  * A click, a pen tap or a finger on a surface that a view draws. It counts when the pointer goes down, and it is held
- * until the pointer lifts. Read `pointer("x")` and `pointer("y")` in the handler to learn where it landed.
+ * until the pointer lifts. It is the left button of a mouse, unless you name another one: `click("Right")`. Read `pointer("x")` and `pointer("y")` in the handler to learn where it landed.
  *
  * A pointer that goes down on HTML belongs to the page, so a button of the page that presses the same action is pressed
  * once. A page that draws no surface uses `on("click", action)` in a view.
@@ -178,24 +188,21 @@ export const pointer = (
  * ```ts
  * import { Input } from "arcadekit"
  *
- * const Court = Input.actions("Court", { Turn: Input.button([Input.key("Space"), Input.click()]) })
+ * const Court = Input.actions("Court", {
+ *   Turn: Input.button([Input.key("Space"), Input.click()]),
+ *   Aim: Input.button([Input.click("Right")])
+ * })
  * ```
  *
  * @category Sources
  * @since 1.0.0-alpha.3
  */
-export function click(
-  options: {
-    readonly device?: PointerDevice
-    /** 0 is the main button and a finger, 1 the middle one, 2 the right one, and 3 and 4 go back and forward. */
-    readonly button?: number
-    readonly zone?: Zone
-    /** Only a click that landed on a renderer surface, so that a click on a map is not one on the chrome. */
-    readonly surface?: boolean
-  } = {}
-): ButtonSource {
-  const button = options.button ?? 0
-  if (!Number.isSafeInteger(button) || button < 0 || button > 4) throw new RangeError("Invalid pointer button")
+export function click(options?: ClickOptions): ButtonSource
+export function click(button: PointerButton, options?: ClickOptions): ButtonSource
+export function click(first: PointerButton | ClickOptions = {}, second: ClickOptions = {}): ButtonSource {
+  const [name, options] = typeof first === "string" ? [first, second] : ["Left" as const, first]
+  const button = pointerButtons.indexOf(name)
+  if (button === -1) throw new TypeError(`Unknown button of a mouse ${name}`)
   const device = options.device ?? "any"
   if (!devices.includes(device)) throw new TypeError("Unknown pointing device " + String(device))
   const zone = region(options.zone)

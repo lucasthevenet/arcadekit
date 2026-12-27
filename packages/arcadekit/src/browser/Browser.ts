@@ -9,6 +9,7 @@ import * as Scope from "effect/Scope"
 import type { Component } from "effect/ui"
 import { BrowserHost as HtmlHost, Html } from "effect/ui/html"
 import { type ButtonSource, click, type StickSource } from "../input/actions.js"
+import { pointerButtons } from "../input/mouse.js"
 import { Devices } from "../input/Devices.js"
 import { above, BindingStore } from "../input/rebinding.js"
 import type { TickFailed, Unavailable } from "../internal/errors.js"
@@ -363,9 +364,9 @@ export function attach<V extends Root<unknown>, E = never, PR = never, const G e
     const keys = inputs({ element, win }, {
       drives: seats.drives, waiting: () => seats.listening() !== null, clear: () => page.hands.clear(), clicked, clicks: seats.clicks,
       pressed: button => {
-        const waiting = seats.listening()
+        const waiting = seats.listening(), name = pointerButtons[button]
         // The game hears a mouse on a picture only, so without one its buttons would press nothing.
-        return waiting !== null && surfaces.shown && seats.tap(waiting.seat, click({ button }))
+        return waiting !== null && name !== undefined && surfaces.shown && seats.tap(waiting.seat, click(name))
       },
       point: (canvas, sample) => page.hands.point(canvas, sample), wheel: (canvas, at, by) => page.hands.wheel(canvas, at, by), keyed: () => actions.some(({ id }) => id === Keys.Accept.id),
       menu: () => page.hands.scope !== undefined

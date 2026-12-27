@@ -61,6 +61,8 @@ void keys.listen(Stick.Turn)
 void Input.button([Input.press()])
 // @ts-expect-error a source has no press
 void Input.press({ device: "mouse" })
+// @ts-expect-error `Input.click("Right")`
+void Input.click({ button: 2 })
 // What a frame holds is in its `actions`.
 // @ts-expect-error
 void Input.read(Input.neutral, Pad.Go)

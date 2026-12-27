@@ -144,7 +144,7 @@ This is Effect's own split. `Toolkit.make` says what there is, `toLayer` says ho
 **The mouse is in the table.** In the first version of this shape no pointer was a source, and a surface named its actions. That would have left Fire on the right mouse button as the one control that a player cannot change. With the rule of section 2 a pointer source is safe, so the table is the whole answer to "which device makes me jump?".
 
 ```ts
-declare const pointerDown: (options?: { device?: PointerDevice; button?: number }) => ButtonSource   // was `click`
+declare const pointerDown: (button?: PointerButton, options?: { device?: PointerDevice }) => ButtonSource    // was `click`
 declare const pointer: (axis: "x" | "y") => PlacedSource                                             // always on the picture
 ```
 

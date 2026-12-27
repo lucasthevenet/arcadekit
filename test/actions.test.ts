@@ -237,16 +237,20 @@ test("a stored binding of the wrong kind or for an unknown action is ignored", (
   assert.deepEqual(seats.key("KeyD", true).tap("KeyB").sample()[0]!.actions, { "Sail.Steer": 1 })
 })
 
-test("a button of the mouse has the number that the browser gives it, and not its place in the mask", () => {
+test("a button of the mouse has a name, and the number that the browser gives it in what is saved", () => {
   const Mouse = Input.actions("Mouse", {
-    Left: Input.button([Input.click()]), Middle: Input.button([Input.click({ button: 1 })]), Right: Input.button([Input.click({ button: 2 })]),
-    Back: Input.button([Input.click({ button: 3 })])
+    Left: Input.button([Input.click()]), Middle: Input.button([Input.click("Middle")]), Right: Input.button([Input.click("Right")]),
+    Back: Input.button([Input.click("Back")])
   })
   for (const [buttons, id] of [[1, "Mouse.Left"], [2, "Mouse.Right"], [4, "Mouse.Middle"], [8, "Mouse.Back"]] as const) {
     const seat = Input.sampler({ actions: [Mouse] })
     seat.pointer({ type: "down", device: "mouse", id: 1, x: 0.5, y: 0.5, buttons })
     assert.deepEqual(seat.sample().actions, { [id]: { held: true, pressed: true } })
   }
+  // A binding that a player saved before the names has these numbers.
+  assert.deepEqual(Input.click("Right", { device: "mouse" }), { _tag: "PointerDown", device: "mouse", button: 2 })
+  assert.deepEqual(Input.click("Left"), Input.click())
+  assert.throws(() => Input.click("RMB" as never), /Unknown button of a mouse RMB/)
 })
 
 const left = { x: 0, y: 0, width: 0.5, height: 1 } as const

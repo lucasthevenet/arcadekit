@@ -169,6 +169,7 @@ A pointer belongs to what it goes down on, until it lifts. On the canvas it is t
 - A drag stays with what it began on. One that starts on a button, or beside the game, presses nothing when it reaches the canvas.
 - A wheel over HTML scrolls the page. A wheel over the canvas turns the game.
 - HTML that lies over the canvas takes the pointer, also where nothing is drawn. Give a HUD that covers the game `pointer-events: none`, and its buttons `pointer-events: auto`.
+- `Input.click()` is the left button of a mouse, a finger or a pen. `Input.click("Right")` is the right button, and `"Middle"`, `"Back"` and `"Forward"` are the others. Options come after the name: `Input.click("Right", { surface: true })`.
 - An element around the canvas does not hear a click on the canvas while a button of the game listens to `Input.click()`.
 - A page without a canvas has nothing that `Input.click()` could hear. Put `.on("click", …)` on the element that a player may press, or on the whole view. The console says so the first time a click does nothing there.
 

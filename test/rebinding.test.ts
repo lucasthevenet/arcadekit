@@ -138,7 +138,7 @@ describe("a slot", () => {
     assert.deepEqual(yield* answer(Pad.Run, 2, Input.padAxis("RightY")), [{ "Pad.Run": "A/D Axis 3" }, null])
     assert.deepEqual(yield* answer(Pad.Jump, 1, Input.pad("North")), [{ "Pad.Run": "A/D Axis 3", "Pad.Jump": "Space Pad 3 Click 0" }, null])
     // A key has no use for the place of a mouse button of an axis, and a button takes either.
-    assert.deepEqual(yield* answer(Pad.Duck, 0, Input.click({ button: 2 })), [
+    assert.deepEqual(yield* answer(Pad.Duck, 0, Input.click("Right")), [
       { "Pad.Run": "A/D Axis 3", "Pad.Jump": "Space Pad 3 Click 0", "Pad.Duck": "Click 2" }, null
     ])
     assert.deepEqual(yield* story.read(page => page.heard), [])

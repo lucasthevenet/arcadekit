@@ -352,7 +352,7 @@ The same steps apply to 3D. These names changed as well.
 | `Input.Bindings`, with a seat in every call | `Input.bindings` in the branch of a seat, or `Seat.of(seat).bindings` |
 | `keys.reset` | `keys.reset()`, or `keys.reset(action)` for one action |
 | `keys.listen(action)`, which replaced everything that drove the action | `keys.listen(slot)` with one of `keys.slots(action)`, which [exchanges one key](/guides/input/#rebind-controls). Given a button, `listen` adds a key |
-| `Input.click({ button: 1 })` for the right button of a mouse, and 2 for the middle one | 2 is the right one and 1 the middle one, as in the browser |
+| `button: 1` in `Input.press()` for the right button of a mouse, and 2 for the middle one | `Input.click("Right")` and `Input.click("Middle")`, with the other options after the name. `"Back"` and `"Forward"` are the ones at the side |
 | `actions` of `Browser.run`, `Browser.attach` and `Story.run` | `input`, which also takes games. What the page listens to and `input` lacks does not compile |
 | `authority` on a host or a session | Removed. What the authority says belongs to no player |
 | `messages` in a frame | Removed. `room.tell(message)` in a room, and `session.submit(message)` in `Session.run` |
