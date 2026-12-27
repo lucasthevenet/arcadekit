@@ -101,8 +101,6 @@ jobs:
       - name: Install the browser
         id: install
         run: |
-          # WebKit needs over 200 system packages. Skip the disk sync after each of them.
-          echo force-unsafe-io | sudo tee /etc/dpkg/dpkg.cfg.d/force-unsafe-io > /dev/null
           pnpm exec playwright install --no-shell ${{ matrix.install }}
           node -p '"CHROMIUM_PATH=" + require("playwright").chromium.executablePath()' >> "$GITHUB_ENV"
       - name: Compare replay, saves and physics against Node
