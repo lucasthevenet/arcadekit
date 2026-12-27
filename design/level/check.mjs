@@ -17,34 +17,26 @@ const report = (what, list) => {
 
 // The blocks with one name are one program.
 const programs = new Map()
-for (const [, shape, name, code] of doc.matchAll(/<!-- check: (\S+) (\S+) -->\n```ts\n([\s\S]*?)```/g)) {
-  const file = `${shape}-${name}.ts`
+for (const [, name, code] of doc.matchAll(/<!-- check: (\S+) -->\n```ts\n([\s\S]*?)```/g)) {
+  const file = `${name}.ts`
   programs.set(file, (programs.get(file) ?? "") + code)
 }
-assert.deepEqual([...programs.keys()].sort(), [
-  "alternative-games.ts", "recommended-cave.ts", "recommended-hoard.ts", "recommended-land.ts", "recommended-turret.ts"
-])
+assert.deepEqual([...programs.keys()].sort(), ["cave.ts", "hoard.ts", "land.ts", "turret.ts"])
 
 const work = mkdtempSync(join(here, ".check-"))
 try {
   for (const [file, code] of programs) writeFileSync(join(work, file), code)
-  for (const [title, shape, stub, more] of [
-    ["recommended shape", "recommended", "stub", ["stub/near.d.ts", "refused.ts"]],
-    ["shape A", "alternative", "stub/a", []]
-  ]) {
-    const files = [...programs.keys()].filter(file => file.startsWith(shape))
-    writeFileSync(join(work, "tsconfig.json"), JSON.stringify({
-      extends: join(root, "tsconfig.json"),
-      compilerOptions: {
-        composite: false, noEmit: true, noUnusedLocals: false, noUnusedParameters: false,
-        paths: Object.fromEntries(["level", "spatial"].map(name => [`arcadekit/${name}`, [join(here, stub, `arcadekit-${name}.d.ts`)]]))
-      },
-      files: [...files, ...more.map(file => join(here, file))], references: []
-    }))
-    const { status, stdout } = spawnSync(join(root, "node_modules/.bin/tsc"), ["-p", work], { encoding: "utf8" })
-    console.log(`${title}: tsc ${status === 0 ? "passes" : "fails"} on ${files.join(", ")}`)
-    if (status !== 0) report("errors", [stdout])
-  }
+  writeFileSync(join(work, "tsconfig.json"), JSON.stringify({
+    extends: join(root, "tsconfig.json"),
+    compilerOptions: {
+      composite: false, noEmit: true, noUnusedLocals: false, noUnusedParameters: false,
+      paths: Object.fromEntries(["level", "spatial"].map(name => [`arcadekit/${name}`, [join(here, "stub", `arcadekit-${name}.d.ts`)]]))
+    },
+    files: [...programs.keys(), join(here, "refused.ts")], references: []
+  }))
+  const { status, stdout } = spawnSync(join(root, "node_modules/.bin/tsc"), ["-p", work], { encoding: "utf8" })
+  console.log(`games: tsc ${status === 0 ? "passes" : "fails"} on ${[...programs.keys()].join(", ")}`)
+  if (status !== 0) report("errors", [stdout])
 } finally {
   rmSync(work, { recursive: true })
 }
@@ -62,7 +54,7 @@ const exportsOf = (folder, index) => [...read(`${folder}/${index}`).matchAll(/ex
 const dist = "../../packages/arcadekit/dist"
 const today = ["level", "spatial"].flatMap(name => exportsOf(`${dist}/${name}`, "index.d.ts"))
 const planned = ["level", "spatial"].flatMap(name => exportsOf("stub", `arcadekit-${name}.d.ts`))
-const rows = doc.split("### Old name to new name")[1].split("\n### ")[0].split("\n").filter(line => line.startsWith("| `"))
+const rows = doc.split("### Old name to new name")[1].split("\n### ")[0].split("\n").filter(line => /^\| (`|None \|)/.test(line))
 const names = column => new Set(rows.flatMap(row =>
   [...row.split(" | ")[column].matchAll(/`((?:Level|Partition|Region|Spatial[23]D|Transform[23]D)\.\w+)/g)].map(([, name]) => name)))
 const from = names(0), to = names(1)

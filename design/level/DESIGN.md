@@ -1,34 +1,36 @@
-# Level and Spatial: a map is content, a section is a node
+# Level and Spatial: the library owns how a map gets into a game
 
-Status: **proposal, waiting for review.** Nothing in `packages/` has changed. It covers `arcadekit/level` (`Level`, `Partition`, `Region`) and `arcadekit/spatial` (`Spatial2D`, `Spatial3D`, `Transform2D`, `Transform3D`). Both are older than nodes, and [#944](https://github.com/lucasthevenet/arcadekit/pull/944) barely touched them.
+Status: **second version. Shape A was chosen in review, and stage 1 is built.** Nothing in `packages/` has changed yet. It covers `arcadekit/level` (`Level`, `Partition`, `Region`) and `arcadekit/spatial` (`Spatial2D`, `Spatial3D`, `Transform2D`, `Transform3D`). Both are older than nodes, and [#944](https://github.com/lucasthevenet/arcadekit/pull/944) barely touched them.
 
+- The aim that decided it is a world too large for the machine of a player, as in an MMORPG.
+- The [first version](https://github.com/lucasthevenet/arcadekit/blob/bf0218700b41cf0ba1ec1e5a49fbafb24de9c759/design/level/DESIGN.md) recommended shape B and has the games in both shapes. Section 6 says why B lost.
 - The research on Godot is in [GODOT.md](GODOT.md). Section 2 sums it up.
-- `node design/level/check.mjs` type checks the games of sections 5 and 6 against the stub types in `stub/`. It also checks that the table of names covers every export.
-- "Measured" means that I ran it, on b9c975b with Node 22.24. "Inferred" means that I read the code and drew the conclusion.
+- `node design/level/check.mjs` type checks the games of section 5 against the stub types in `stub/`. It also checks that the table of names covers every export.
+- "Measured" means that I ran it, with Node 22.24. "Inferred" means that I read the code and drew the conclusion.
 
 ## In short
 
 ```ts
-const Cave = Level.define({ objects: { Coin: Schema.Struct({ points: Schema.Int }) }, tiles: ["Walls"] })
+const Cave = Level.define({ Coin: Schema.Struct({ points: Schema.Int }) }, { tiles: ["Walls"] })
 
-// The program provides the map, as it provides a physics solver. The game and the page read the same one.
-class CaveMap extends Context.Service<CaveMap, typeof Cave.schema.Type>()("CaveMap") {
-  static readonly layer = Layer.effect(CaveMap, Asset.acquire(Level.asset(Cave, "tiled", "/levels/cave.tmj")))
-}
+// In `make` of a node: a node for each object of a map. Forgetting a type does not compile.
+yield* Level.add(map, { Coin: (item, at) => Coin.add(item.id, { at, ...item.props }) })
 
-// In `make` of a node
-const { objects, tiles } = yield* CaveMap
-for (const coin of objects.Coin) yield* Coin.add(coin.id, { at: Level.at2D(coin), ...coin.props })
-yield* Level.stream("Sections", Section, { sections, around: playerBoxes, props })   // one node for each section near a player
+// A world in sections. The authority has the maps, and a game is told one when a player comes near.
+const Land = Level.world("Land", Cave, { mine: { bounds, map: Level.asset(Cave, "tiled", "/land/mine.tmj") } })
+yield* Land.stream("Sections", Section, { around: playerBoxes })
+const Game = Node.simulation(Overworld, { emits: [Land.Wanted], accepts: [Land.Arrived] })
+Room.open(Game, { name: "land", policies: [Land.load(Game)] })
 
-const [enemy] = yield* Node2D.near(Enemy, { within: 150 })                           // for nodes, without physics
+yield* Spatial2D.member({ radius: 8 })                                                // in `make` of an enemy
+const enemy = yield* Spatial2D.nearest(Enemy, { within: 150 })                        // an Option, without physics
 const index = Spatial2D.grid(boids, boid => Bounds2.point(boid.at), { cellSize: 20 }) // for any list, no entity refs
 ```
 
-- **A map is content.** It is the same for a whole match, so it no longer travels in props, in the state of a node, in messages or in checkpoints. In the same streamed world, a checkpoint goes from 912,541 to 22,463 bytes, and the p95 of a tick from 4.2 ms to 0.2 ms (measured).
-- **`Partition` and `Region` go**, and one function, `Level.stream`, takes their place. The game keeps which sections are there. It follows from where the players are, so no authority has to announce it.
-- **A map that must be announced still can be**, such as a secret one. That takes a message, a policy and a group, which exist. Section 5 shows one.
-- **`Spatial2D` and `Spatial3D` index any list** and give back its items. `Node2D.near` and `Node3D.near` answer "nearest enemy".
+- **`Level.world` takes the place of `Partition` and `Region`.** The library writes the streaming node, its two messages and the policy that loads. A game says where its players are and what a section is.
+- **No machine of a player needs the maps before the match.** The authority sends a map when a section comes near.
+- **For many players, show the match and do not share it.** `Room.open` has the option `shows` for that. A client then gets 13 KB per second in place of 444 KB, and no map (measured with 16 players).
+- **`Spatial2D` and `Spatial3D` index any list**, and they answer "nearest enemy" from an index that the tree keeps.
 - **`Transform2D` and `Transform3D` are another story.** They are components of an ECS world. Only their import path changes, and you can refuse that alone.
 
 ## 1. The problems
@@ -50,7 +52,7 @@ A **trap** is code that looks right and is wrong. **Untidy** code works and cost
 | 11 | A game writes the streaming node by hand | Announce, schedule, activate, spawn and free in `level.md:58` to `74`. In the fixture it is `test/fixtures/level/level.ts:94` to `142`, and the page has 20 more lines to diff, load and tell | **Untidy** |
 | 12 | The activation tick buys nothing | `Region.schedule` asks for a later tick, to spare clients a rollback. They roll back all the same, because the announcement itself is an input they did not predict. One rollback of 10 ticks with a lead of 6 ticks, and with a lead of 30 (measured) | **Untidy** |
 | 13 | `Level.spawn` is for entities only | `src/level/Level.ts:115` wants an `Entity` back, so a game of nodes writes its own loop over `spawns` | **Untidy** |
-| 14 | `bench:level` measures no game | `bench/level.ts` calls `Region` in a loop. It has no node, no message and no checkpoint of a match, so it cannot see problems 2 to 4 | **Untidy** |
+| 14 | `bench:level` measures no game | `bench/level.ts` called `Region` in a loop. It had no node, no message and no checkpoint of a match, so it could not see problems 2 to 4. Stage 1 repairs this | **Untidy** |
 
 The three facts of the task hold. `src/physics/internal/nodes.ts:22` invents refs too, for another reason, see below. `Body2D` has no "nearest" either. `raycast` gives the first hit, `overlap` has no order by distance, and both answer as of the last tick.
 
@@ -58,7 +60,7 @@ The three facts of the task hold. `src/physics/internal/nodes.ts:22` invents ref
 
 - **`entityOf` in the physics solver.** A solver serves nodes and ECS worlds and needs one kind of key. It is internal and never read back wrongly. Godot does the same with its RIDs.
 - **`Body2D.raycast`, `overlap`, `point` and `area`.** They are exact, and they are the right answer for whatever has a shape.
-- **`Interest` of `arcadekit/replication`.** It decides what a peer is sent, per peer. `Level.stream` decides what exists, for everybody. They share a word and nothing else.
+- **`Interest` of `arcadekit/replication`.** It decides what a peer is sent, per peer. `Level.world` decides what exists, for everybody. They share a word and nothing else.
 - **The readers for Tiled, LDtk and glTF**, and what they accept.
 
 ## 2. What Godot does
@@ -69,305 +71,276 @@ The three facts of the task hold. `src/physics/internal/nodes.ts:22` invents ref
 | --- | --- | --- |
 | **[TileMapLayer](GODOT.md#1-tilemaplayer-tileset-and-scene-tiles)**: tiles, and cells that stand for a scene | The layer owns the cells and frees the scenes it made. The caller paints, and asks `get_cell_tile_data(cell)` | A layer is a value one asks, not a name one looks up. Not the scene tiles: a coin that was collected comes back when the layer enters the tree again |
 | **[PackedScene](GODOT.md#2-packedscene-and-threaded-loading)**: a saved tree, and loading it on a thread | The engine has a cache by path, and each instance belongs to its parent. The caller requests, polls and adds | Content is shared and loaded once, an instance is a node. Not the moment: a load ends at no particular tick |
-| **[Streaming](GODOT.md#3-streaming-a-world)** | **No equivalent.** The game keeps a dictionary from chunk to node. The docs, two add-ons and four proposals all write the same loop | The loop is the job. It becomes `Level.stream` |
-| **[Area2D and groups](GODOT.md#4-area2d-groups-and-nearest-enemy)**: who is near | The physics server has the overlaps, one step late. "Nearest" is a loop over a group | A query for nodes of a class. **No equivalent** for one call that gives the nearest, nor for an index that scripts can use |
+| **[Streaming](GODOT.md#3-streaming-a-world)** | **No equivalent.** The game keeps a dictionary from chunk to node. The docs, two add-ons and four proposals all write the same loop | The loop is the job. It becomes the `stream` of a `Level.world` |
+| **[Area2D and groups](GODOT.md#4-area2d-groups-and-nearest-enemy)**: who is near | The physics server has the overlaps, one step late. "Nearest" is a loop over a group | An index that nodes ask to be in, one step late as in Godot. **No equivalent** for one call that gives the nearest, nor for an index that scripts can use |
 | **[Direct space state](GODOT.md#5-direct-space-state-queries)**: rays, shapes, points | The physics server. The caller asks during the physics tick | `Body2D` has it. Godot's lists have no order and stop at 32 without a word, so ours say their order and have no limit |
 | **[Visibility notifiers](GODOT.md#6-visibleonscreennotifier2d-and-visibleonscreenenabler2d)**: act while on the screen | The renderer decides. On a headless server nothing is ever on the screen | Only as a warning. What exists may depend on players, never on a camera |
-| **[Importers](GODOT.md#7-importers)** | The editor converts a file once. **No equivalent** for Tiled and LDtk, which are plugins, nor for a check of properties: a wrong `int` loads as 0 | Read once, before the game. Our schemas are ahead of it |
+| **[Importers](GODOT.md#7-importers)** | The editor converts a file once. **No equivalent** for Tiled and LDtk, which are plugins, nor for a check of properties: a wrong `int` loads as 0 | Read once, outside of the game. Our schemas are ahead of it |
 | **[MultiMesh and servers](GODOT.md#8-transforms-and-things-that-are-not-nodes)**: thousands of things | An array or a server object with a RID, apart from the tree | The line between nodes and an ECS world. Transforms of the two stay apart |
 
 **Where our needs differ**
 
 | Need | Godot | What follows |
 | --- | --- | --- |
-| Rollback | Nothing built in. A load or a spawn changes the tree and cannot be undone | Which sections are there has to be state of a node. What is in them must not be |
-| Deterministic ticks | Physics is documented as not deterministic, and a load ends whenever it ends | Nothing in a tick may wait for a load, or ask whether one is done |
-| An authority that announces loads | A spawn happens when its packet arrives. The lobby of the docs counts replies by hand | A message arrives on one tick for everybody here. So an announcement is an ordinary message |
-| Checkpoints | Each node writes its own `save()` | Whatever a node keeps is saved, so a map must not be kept |
+| Rollback | Nothing built in. A load or a spawn changes the tree and cannot be undone | Which sections are there has to be state of a node |
+| Deterministic ticks | Physics is documented as not deterministic, and a load ends whenever it ends | Nothing in a tick may wait for a load, or ask whether one is done. A map arrives as an input |
+| An authority that announces loads | A spawn happens when its packet arrives. The lobby of the docs counts replies by hand | A message arrives on one tick for everybody here. So the library can own the announcement |
+| Checkpoints | Each node writes its own `save()` | Whatever a node keeps is saved, so a map is kept once and not twice |
 | Effect types | Untyped metadata | Layers, object types and a missing map are errors of the compiler |
 
 ## 3. The rule
 
-**A map is content. The program provides it before the match starts, and a game never keeps it. The game keeps which sections are there, and what happened in them.**
+**A map gets into a game in one way: as data that the authority hands over. The library owns that way, and a section keeps its map while it is there.**
 
 Three things follow.
 
-1. **No protocol.** A client predicts which sections come in, because it knows the maps and predicts the players. A rollback brings a section back like any other node.
-2. **One owner for each thing.** The layer owns the maps. The stream owns the sections. A node that stays owns the progress, such as which coins are gone.
+1. **One owner for each thing.** The authority owns the files. The section owns its map. A node that stays owns the progress, such as which crystals are gone.
+2. **A map arrives as an input.** Every machine gets it on the same tick, it is recorded, and a replay needs no file. A load may take as long as it takes, because no tick was promised for it.
 3. **An entity ref names an entity.** Whatever is no entity is itself the key: a node by its class, an item of a list by the item.
-
-This turns one of the needs around. Today an authority announces every load. Here it announces only what a peer cannot know. If you want every load announced, shape A in section 6 is the better one.
 
 ## 4. The design
 
 ### `Level`
 
-- `Level.define({ objects, tiles })` names the object types with their properties, and the tile layers. Both may be left out.
-- A map has `objects.Coin`, a list of the coins in the order of their ids, and `tiles.Walls`, a list of grids. An infinite Tiled map has several grids in one layer.
-- **What the definition does not name is an error of the import.** That is so for object types today, and now also for layers. What is named and missing in the file is an empty list. So a spelling mistake shows up in the editor's file or in the compiler, whichever has it.
+- `Level.define(objects, { tiles })` names the object types with their properties, as today, and now also the tile layers.
+- **What the definition does not name is an error of the import.** That is so for object types today, and now also for layers.
 - An id that cannot name a node is an error of the import, with its path.
-- `Level.at2D(item)` and `Level.at3D(item)` give the place with its rotation, for `Node2D.place` and `Node3D.place`.
-- `Level.tileAt(tiles.Walls, point)` asks a layer. There is no name to look up.
+- `Level.add(map, handlers)` adds a node for each object. Every type needs a handler, or the word `"marker"` when it stands for no node. A handler gets the item and its place with the rotation.
+- `Level.tileAt(map, "Walls", point)` stays. A layer that the definition does not name does not compile.
+- `Level.spawn`, `Level.despawn` and the links stay as they are, for ECS worlds.
 
-### `Level.stream`
+### `Level.world`
 
-It keeps one node for each section whose bounds touch one of the boxes of `around`, and frees the others. `around` is asked on every tick, as a handler. `props` is asked once for each section that comes in, and its answer is saved with the node, as in `Player.each`. Sections come in the order of their ids. It gives `all` and `of(id)`.
+`Level.world(name, map, sections)` describes a world. Each section has bounds, flat or with a volume, and an asset. It gives five things.
 
-It is a group and about 15 lines on top, which I wrote with the public API. Its place in the library is worth it because the easy mistakes in those lines are mistakes of determinism: the order, what is saved, and what a section gets that comes back.
+| | What it is | Where it goes |
+| --- | --- | --- |
+| `props` | The fields `id` and `map` | Into the `props` of the section node, next to its own |
+| `stream(name, type, { around, props })` | One node for each section near a box of `around` | Into `make` |
+| `Wanted` | The message that asks for sections | `emits` of the game |
+| `Arrived` | The message that brings one map | `accepts` of the game |
+| `load(game)` | The policy that answers `Wanted` | `policies` of the room or the session |
 
-### Maps that only the authority may have
+This is what `stream` does, and I ran each line in a real `Room` with a prototype on the public API.
 
-A secret vault, a generated dungeon, or a world too large for each machine: the authority sends what the others cannot know. This needs nothing new. The section announces what it wants, `Policy.onConfirmed` loads it, and the answer is a `Message.authority` with the map. The section makes its contents when it hears it. An answer for a section that has left is heard by nobody, and a late one is only late.
+- **It asks for a section when a player comes near, and adds its node on the tick the map arrives.** `sections.of(id)` is empty until then, so a game can hold players at the border.
+- **It asks for at most four sections at a time.** The rest follow as maps arrive. Without the limit, nine sections of 256×256 tiles ended a match with `Packet too large`. With it, all nine were there after 7 ticks (measured).
+- **It asks again after ten seconds without an answer.** A policy that is at work when a server stops is not in the save, so its answer never comes. Without the second question, that section stayed missing. The prototype asked after one second (measured).
+- **A map that arrives for a section that nobody is near any more is dropped.** So is a second one for the same section.
+- **A load that fails is logged, and the match goes on.** The stream asks again. In a policy written by hand, a failed load ends the match. With two failures in a row, the section came in on the third try (measured).
+- **`props` is asked once for each section that comes in**, and its answer is saved with the node, as in `Player.each`. That is the place for progress, such as which crystals are gone. Without it, a class that needs more than `id` and `map` does not compile.
 
-It costs what it costs today. The map is in the checkpoint, once. The packet limit holds. Each answer is one rollback for each client (measured: 25 loads, 25 rollbacks of up to 9 ticks at 3 ticks of latency).
+A game with two worlds gives them two names, because the name is part of the tags `Land.Wanted` and `Land.Arrived`.
+
+### Many players
+
+By default, every machine of a room runs the whole game. So each one gets the map of every section that any player is near. That is right for a few friends and wrong for an MMORPG. `Room.open` can show the match in place of sharing it, and `Level.world` works with that as it is. The client is told which sections are near, and fetches their maps as it fetches pictures.
+
+| 16 players far apart, 48 sections of 64×64 tiles active | Everybody runs the game | Everybody is shown a view |
+| --- | --- | --- |
+| What one client receives | 444 KB per second | 13 KB per second |
+| What it receives in the first second | 823 KB | 13 KB |
+| One tick of the server, p50 / p95 | 0.53 / 8.7 ms | 0.67 / 8.2 ms |
+
+Measured with a prototype. All players walk all the time, so sections come and go all the time. The bytes are from one player's link. The times are medians of 5 rounds, and the ranges at p95 overlap, so the view saves traffic and no time on the server.
+
+Three limits remain, and this design does not lift them.
+
+- **One room is one process.** A world with thousands of players needs many rooms and a way to walk from one into the next. That is a design of its own.
+- **A large section stalls the server.** With sections of 256×256 tiles, the slowest 5% of ticks take 63 ms or more, and with 512×512 tiles about 255 ms (measured, 4 players, the second in one run). A tick at 60 per second has 16.7 ms. The map is checked, written and hashed on the tick it arrives. Sections of 64×64 fit.
+- **Four maps have to fit into one packet.** A room for one player can send 279,552 characters in a tick, and one for four players 697,344 (`src/internal/kernel/wire.ts:196`). A map of 256×256 tiles is about 143 KB. So four of them fit for four players and not for one.
 
 ### `Spatial2D` and `Spatial3D`
 
-`grid(items, bounds, { cellSize })` and `bvh(items, bounds)` take any list and a function that gives the box of an item. Queries give back the items. Equal distances are ordered by the list, where it was the index of the entity. `exclude` becomes `where`, which gets the item. For entities, put the ref or the live entity into the item, so nothing is lost.
+**For a list**, `grid(items, bounds, { cellSize })` and `bvh(items, bounds)` take the items and a function that gives the box of one. Queries give back the items. Equal distances are ordered by the list, where it was the index of the entity. `exclude` becomes `where`, which gets the item. For entities, put the ref or the live entity into the item, so nothing is lost.
 
-### `Node2D.near` and `Node3D.near`
+**For nodes**, `member({ radius })` in `make` puts a node into the index of its game. `nearest(Enemy, { within })` gives the nearest member of a class, without the asker.
 
-The nodes of one class, nearest first, with their distance and pose, without the asker. It asks the tree as it is now, not as of the last tick, and nodes at one distance come in tree order. It measures to the place of a node and not to its shape, for which `Body2D` is there.
-
-It goes through the nodes once for each question. That is right for a few who ask. When everybody asks, use an index:
-
-| Enemies | Nobody asks | 20 turrets, by hand today | 20 turrets, `near` | Every enemy, `near` | Every enemy, one `Spatial2D.grid` |
-| --- | --- | --- | --- | --- | --- |
-| 100 | 0.18 ms | 0.75 ms | 0.26 ms | 0.67 ms | 0.62 ms |
-| 300 | 0.49 ms | 2.19 ms | 0.75 ms | 4.87 ms | 1.24 ms |
-| 1,000 | 1.63 ms | 8.40 ms | 2.57 ms | 48.8 ms | 5.59 ms |
-
-The time of one tick, measured with a prototype on 4 cores. Each number is the median of 5 runs, and a run is the median of 60 ticks. The last column adds building and asking the index, timed alone, to the first one.
+- It answers as of the last tick, as `Body2D.raycast` does. So the order in which nodes run does not matter. A node that is new in this tick is found in the next one, and a node that was freed in this tick is not found.
+- The index follows from the poses. It is not in a checkpoint, and it is made anew after a rollback.
+- It is made once for each tick in a game that has members. A grid of 100, 300 and 1,000 boxes takes 0.08, 0.23 and 0.47 ms to make, and 20 questions take less than 0.1 ms (measured on the index of today, alone). What the tree adds to that is not measured, and stage 3 has to show it.
 
 ### `Transform2D` and `Transform3D`
 
-They do not belong in this story. They are components and a relation of an ECS world, and nodes have `Node2D.place` and `Node2D.pose`. The names, the functions and the saved form stay. I would move them to `arcadekit/ecs`, because `arcadekit/spatial` then needs no ECS and its name says what it is for. That is a stage of its own at the end.
+They do not belong in this story. They are components and a relation of an ECS world, and nodes have `Node2D.place` and `Node2D.pose`. The names, the functions and the saved form stay. I would move them to `arcadekit/ecs`, because `arcadekit/spatial` then says what it is for. That is a stage of its own at the end.
 
 ### `Session.add` and `Session.watch`
 
-They hand the services around them to the match, as their types already say. This repairs problem 9. A page can then show a loading screen of its own and give the map to the match when it is there.
+They hand the services around them to the match, as their types already say. This repairs problem 9. Shape A does not need it, and it is a mistake of the library all the same.
 
-## 5. The games in the recommended shape
+### What changed since the sketch you chose
 
-They pass the type checker as they stand here. I also ran the rules of the four games, the vault and the page with the loading screen on a throwaway implementation. What the views draw is only type checked.
+- **`Land.load` is `Land.load(LandGame)`.** A policy carries the name of its game, so it cannot be made without one.
+- **`Level.world` has a name**, so that a game can have two.
+- **`Land.section` is `Land.props`**, the fields and not a codec. A section can then have props of its own.
+- **`stream` takes `props`**, or a crystal that was picked would come back with its section.
+- **The limit of four, the second question and the log of a failed load** are new. The prototype showed that a match ends or loses a section without them.
+- **`Level.define` takes the tile layers**, which solves problem 6. The sketch left it.
+
+## 5. The games
+
+They pass the type checker as they stand here. I ran the protocol of game 2 in rooms, with the prototype and a smaller section. The rest of the games is only type checked.
 
 **1. A small tiled level**
 
-<!-- check: recommended cave -->
+<!-- check: cave -->
 ```ts
-import { Context, Effect, Layer, Schema } from "effect"
-import { Input, Node, Node2D, Player } from "arcadekit"
-import { Animation } from "arcadekit/animation"
+import { Effect, Schema } from "effect"
+import { Input, Node, Node2D, Player, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Level } from "arcadekit/level"
 
-const Cave = Level.define({
-  objects: { Coin: Schema.Struct({ points: Schema.Int }), Start: Schema.Struct({}) },
-  tiles: ["Walls"]
-})
-class CaveMap extends Context.Service<CaveMap, typeof Cave.schema.Type>()("CaveMap") {
-  static readonly layer = Layer.effect(CaveMap, Asset.acquire(Level.asset(Cave, "tiled", "/levels/cave.tmj")))
-}
+const Cave = Level.define({ Coin: Schema.Struct({ points: Schema.Int }), Start: Schema.Struct({}) }, { tiles: ["Walls"] })
 const Pad = Input.actions("Pad", { Walk: Input.vector() })
-const PadKeys = Input.bind(Pad, { Walk: { x: [Input.keys("KeyA", "KeyD")], y: [Input.keys("KeyW", "KeyS")] } })
 
+class Run extends Node.Contract<Run, { readonly free: (at: Node2D.At) => boolean }>()("Run") {}
+class Coin extends Node.Service<Coin>()("Coin", {
+  make: ({ at, points }: { readonly at: Node2D.At; readonly points: number }) => Effect.as(Node2D.place(at), { points })
+}) {}
 class Hero extends Node.Service<Hero>()("Hero", {
   make: Effect.gen(function*() {
-    const { objects, tiles } = yield* CaveMap
-    const place = yield* Node2D.place(Level.at2D(objects.Start[0]!)), purse = yield* Node.state(0)
+    const place = yield* Node2D.place({ x: 100, y: 100 })
     yield* Node.process(Effect.gen(function*() {
-      const { Walk } = yield* Input.read(Pad), { x, y, angle } = yield* place.get
-      const to = { x: x + Walk.x * 3, y: y + Walk.y * 3, angle }
-      if (Level.tileAt(tiles.Walls, to) === 0) yield* place.set(to)
-    }))
-    return { purse: purse.get, earn: (points: number) => purse.update(sum => sum + points) }
-  })
-}) {}
-class Coin extends Node.Service<Coin>()("Coin", {
-  make: Effect.fn(function*({ at, points }: { readonly at: Node2D.At; readonly points: number }) {
-    yield* Node2D.place(at)
-    yield* Node.process(Effect.gen(function*() {
-      const [hero] = yield* Node2D.near(Hero, { within: 12 })
-      if (!hero) return
-      yield* hero.part.earn(points)
-      yield* Node.free
+      const { Walk } = yield* Input.read(Pad), now = yield* place.get
+      const to = { ...now, x: now.x + Walk.x * 3, y: now.y + Walk.y * 3 }
+      if ((yield* Run).free(to)) yield* place.set(to)
     }))
   })
 }) {}
-class CaveRun extends Node.Service<CaveRun>()("CaveRun", {
-  make: Effect.gen(function*() {
-    const { objects } = yield* CaveMap
-    for (const coin of objects.Coin) yield* Coin.add(coin.id, { at: Level.at2D(coin), points: coin.props.points })
+const CaveRun = Node.implement(Run, {
+  props: Schema.Struct({ map: Cave.schema }),
+  make: Effect.fn(function*({ map }) {
+    yield* Level.add(map, {
+      Coin: (item, at) => Coin.add(item.id, { at, points: item.props.points }),
+      Start: "marker"
+    })
     yield* Player.each("Heroes", Hero)
-    return { coins: Node.all(Coin), heroes: Node.all(Hero) }
+    return { free: (at: Node2D.At) => Level.tileAt(map, "Walls", at) === 0 }
   })
-}) {}
+})
 const CaveGame = Node.simulation(CaveRun, { input: [Pad] })
-
-// The page reads the same map.
-const sheet = Animation.sheet({ width: 16, height: 16, columns: 8, rows: 8 })
-class Walls extends Node.Service<Walls>()("Walls", {
-  make: Effect.gen(function*() {
-    const { tiles } = yield* CaveMap, image = yield* Node.load(Asset.texture("/cave.png"))
-    yield* Canvas.paint(Effect.fnUntraced(function*(h) {
-      const atlas = yield* image
-      return atlas ? tiles.Walls.map((grid, i) => h.tilemap(`walls ${i}`, { image: atlas, grid, region: id => sheet.frame(id - 1) })) : null
-    }))
-  })
-}) {}
-class HeroView extends Node.Service<HeroView>()("HeroView", {
-  make: (_: Node.Observed<typeof Hero>) => Draw2D.Circle.add("Body", { x: 0, y: 0, radius: 6, fill: "gold" })
-}) {}
-class CaveView extends Node.Service<CaveView>()("CaveView", {
-  make: (_: Node.Observed<typeof CaveRun>) => Effect.all([Walls.add("Walls"), Node.follow(Hero, HeroView)])
-}) {}
-const play = (element: HTMLElement) => Browser.run(Browser.game(CaveGame, CaveView, { size: [320, 240] }), element).pipe(
-  Effect.provide(CaveMap.layer),
-  Effect.provide([Canvas.layer, Input.layer(PadKeys), Asset.layer()])
-)
+const play = Effect.gen(function*() {
+  const map = yield* Asset.acquire(Level.asset(Cave, "tiled", "/levels/cave.tmj"))
+  return yield* Session.run(CaveGame, { props: { map } })
+})
 ```
 
-A page that shows its own loading screen provides the map later. This needs the repair of problem 9.
-
-<!-- check: recommended cave -->
-```ts
-import { Session } from "arcadekit"
-
-class Playing extends Node.Service<Playing>()("Playing", {
-  make: ({ map }: { readonly map: typeof Cave.schema.Type }) =>
-    Effect.provideService(Session.add("Match", CaveGame), CaveMap, map)
-}) {}
-class Door extends Node.Service<Door>()("Door", {
-  make: Effect.gen(function*() {
-    const map = yield* Node.load(Level.asset(Cave, "tiled", "/levels/cave.tmj"))
-    const playing = yield* Node.group("Playing", Playing)
-    yield* Node.process(Effect.gen(function*() {
-      const loaded = yield* map
-      if (loaded && !(yield* playing.all).length) yield* playing.spawn({ map: loaded })
-    }))
-    return { ready: Effect.map(playing.all, all => all.length > 0) }
-  })
-}) {}
-const DoorView = Browser.node(Door, Effect.fn(function*(h, { ready }) { return h.p((yield* ready) ? "Go" : "Loading") }))
-```
+The map is a prop, so a recording has it. In a room, props travel in the greeting, which holds 65,536 characters (problem 3). For a larger map, use a `Level.world` with one section.
 
 **2. A streamed multiplayer world**
 
-<!-- check: recommended land -->
+<!-- check: land -->
 ```ts
-import { Context, Effect, Layer, Schema } from "effect"
-import { Input, Message, Node, Node2D, Player, Policy } from "arcadekit"
+import { Effect, Option, Schema } from "effect"
+import { Input, Node, Node2D, Player } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Level } from "arcadekit/level"
 import { Bounds2, Vec2 } from "arcadekit/math"
 import { Room } from "arcadekit/server"
 
-const Land = Level.define({ objects: { Crystal: Schema.Struct({ worth: Schema.Int }) }, tiles: ["Ground"] })
+const Ground = Level.define({ Crystal: Schema.Struct({ worth: Schema.Int }) }, { tiles: ["Grass"] })
+const places = {
+  mine: { bounds: Bounds2.make(Vec2.zero, Vec2.make(1024, 1024)), map: Level.asset(Ground, "tiled", "/land/mine.tmj") },
+  lake: { bounds: Bounds2.make(Vec2.make(1024, 0), Vec2.make(2048, 1024)), map: Level.asset(Ground, "tiled", "/land/lake.tmj") }
+}
+const Land = Level.world("Land", Ground, places)
 const Pad = Input.actions("Pad", { Walk: Input.vector() })
-const size = Vec2.make(1024, 1024), sight = Vec2.make(2048, 2048)
-const Place = Schema.Literals(["mine", "lake"])
-const sections = {
-  mine: Bounds2.make(Vec2.zero, size), lake: Bounds2.make(Vec2.make(1024, 0), Vec2.make(2048, 1024))
-}
-class Maps extends Context.Service<Maps, Readonly<Record<typeof Place.Type, typeof Land.schema.Type>>>()("Maps") {
-  static readonly layer = Layer.effect(Maps, Asset.load({
-    mine: Level.asset(Land, "tiled", "/land/mine.tmj"), lake: Level.asset(Land, "tiled", "/land/lake.tmj")
-  }))
-}
+const sight = ({ x, y }: Node2D.Pose) => Bounds2.fromCenter(Vec2.make(x, y), Vec2.make(2048, 2048))
 
+class World extends Node.Contract<World, { readonly pick: (name: string) => Effect.Effect<void> }>()("World") {}
 class Walker extends Node.Service<Walker>()("Walker", {
   make: Effect.gen(function*() {
     const place = yield* Node2D.place({ x: 100, y: 100 })
-    yield* Node.process(Effect.gen(function*() {
-      const { Walk } = yield* Input.read(Pad)
-      yield* place.update(now => ({ ...now, x: now.x + Walk.x * 4, y: now.y + Walk.y * 4 }))
-    }))
+    yield* Node.process(Effect.flatMap(Input.read(Pad), ({ Walk }) =>
+      place.update(now => ({ ...now, x: now.x + Walk.x * 4, y: now.y + Walk.y * 4 }))))
     return { place: place.get }
   })
 }) {}
 class Crystal extends Node.Service<Crystal>()("Crystal", {
   make: Effect.fn(function*({ at, name }: { readonly at: Node2D.At; readonly name: string }) {
     yield* Node2D.place(at)
-    yield* Node.process(Effect.gen(function*() {
-      if (!(yield* Node2D.near(Walker, { within: 20 })).length) return
-      yield* (yield* World).pick(name)
-      yield* Node.free
-    }))
+    return { pick: Effect.andThen(Effect.flatMap(World, world => world.pick(name)), Node.free) }
   })
 }) {}
 class Section extends Node.Service<Section>()("Section", {
-  props: Schema.Struct({ id: Place, picked: Schema.Array(Schema.String) }),
-  make: Effect.fn(function*({ id, picked }) {
-    const map = (yield* Maps)[id]
-    yield* Node2D.place(sections[id].min)
-    for (const item of map.objects.Crystal) {
-      const name = `${id}/${item.id}`
-      if (!picked.includes(name)) yield* Crystal.add(item.id, { at: Level.at2D(item), name })
-    }
+  props: Schema.Struct({ ...Land.props, picked: Schema.Array(Schema.String) }),
+  make: Effect.fn(function*({ id, map, picked }) {
+    yield* Node2D.place(places[id].bounds.min)
+    yield* Level.add(map, {
+      Crystal: (item, at) => {
+        const name = `${id}/${item.id}`
+        return picked.includes(name) ? Effect.void : Crystal.add(item.id, { at, name })
+      }
+    })
+    return { id }
   })
 }) {}
-
-class World extends Node.Contract<World, { readonly pick: (name: string) => Effect.Effect<void> }>()("World") {}
 const Overworld = Node.implement(World, {
   make: Effect.gen(function*() {
     const walkers = yield* Player.each("Walkers", Walker), picked = yield* Node.state<readonly string[]>([])
-    yield* Level.stream("Sections", Section, {
-      sections,
-      around: Effect.flatMap(walkers.all, all => Effect.forEach(all, ({ place }) =>
-        Effect.map(place, ({ x, y }) => Bounds2.fromCenter(Vec2.make(x, y), sight)))),
+    const sections = yield* Land.stream("Sections", Section, {
+      around: Effect.flatMap(walkers.all, all => Effect.forEach(all, walker => Effect.map(walker.place, sight))),
       props: () => Effect.map(picked.get, picked => ({ picked }))
     })
-    return { pick: (name: string) => picked.update(all => [...all, name]) }
+    return {
+      pick: (name: string) => picked.update(all => [...all, name]),
+      walkers, isThere: (id: keyof typeof places) => Effect.map(sections.of(id), Option.isSome)
+    }
   })
 })
-const LandGame = Node.simulation(Overworld, { input: [Pad], players: 16 })
+const LandGame = Node.simulation(Overworld, { input: [Pad], players: 16, emits: [Land.Wanted], accepts: [Land.Arrived] })
 
-const serve = Room.open(LandGame, { name: "land" }).pipe(Effect.provide(Maps.layer), Effect.provide(Asset.layer()))
+const serve = Room.open(LandGame, { name: "land", policies: [Land.load(LandGame)] }).pipe(Effect.provide(Asset.layer()))
 ```
 
-A player who joins late gets a checkpoint with ids. In a world of 10,000 sections with 15 active ones, a client that joined at tick 200 ended with the same sections as the room (measured, in a real `Room`).
+The same world for many players. The game does not change. The room shows a view of it, and the page draws from that.
 
-The same world with a part that is announced:
-
-<!-- check: recommended land -->
+<!-- check: land -->
 ```ts
-// A vault whose map no player may read before it opens.
-class Asked extends Message.make("Asked", { id: Schema.String }) {}
-class Opened extends Message.authority("Opened", { id: Schema.String, map: Land.schema }) {}
+import { Session } from "arcadekit"
+import { Browser } from "arcadekit/browser"
+import { Replica } from "arcadekit/replication"
 
-class Gem extends Node.Service<Gem>()("Gem", {
-  make: ({ at, worth }: { readonly at: Node2D.At; readonly worth: number }) => Effect.as(Node2D.place(at), { worth })
-}) {}
-class Inside extends Node.Service<Inside>()("Inside", {
-  props: Schema.Struct({ map: Land.schema }),
-  make: Effect.fn(function*({ map }) {
-    for (const item of map.objects.Crystal) yield* Gem.add(item.id, { at: Level.at2D(item), ...item.props })
-  })
-}) {}
-class Vault extends Node.Service<Vault>()("Vault", {
-  make: Effect.fn(function*({ id }: { readonly id: string }) {
-    const inside = yield* Node.group("Inside", Inside)
-    yield* Node.after("1 second", Node.announce(new Asked({ id })))
-    yield* Node.connect(Node.told(Opened), Effect.fnUntraced(function*(opened) {
-      if (opened.id === id && !(yield* inside.all).length) yield* inside.spawn({ map: opened.map })
+// What a player is told: where they are, and which sections to draw. No map and no other player's secrets.
+const Id = Schema.Literals(["mine", "lake"])
+const LandView = Replica.define({
+  name: "Land", version: 1,
+  shared: Schema.Null, owner: Schema.Struct({ x: Schema.Finite, y: Schema.Finite, sections: Schema.Array(Id) })
+})
+const shown = LandView.project(LandGame, {
+  shared: () => null,
+  owner: ({ read }, { member }) => read(({ walkers }) => Effect.flatMap(walkers.of(member), Option.match({
+    onNone: () => Effect.succeed({ x: 0, y: 0, sections: [] }),
+    onSome: walker => Effect.map(walker.place, at => ({
+      x: at.x, y: at.y, sections: Id.literals.filter(id => Bounds2.intersects(places[id].bounds, sight(at)))
     }))
-    return { open: Effect.map(inside.all, all => all.length > 0) }
+  })))
+})
+const serveMany = Room.open(LandGame, { name: "land", shows: shown, policies: [Land.load(LandGame)] })
+  .pipe(Effect.provide(Asset.layer()))
+
+// The page fetches a map as it fetches a picture, when its section is near.
+class Floor extends Node.Service<Floor>()("Floor", {
+  make: Effect.fn(function*(section: Node.Reading<typeof Id.Type>) {
+    return { map: yield* Node.load(places[yield* section].map) }
   })
 }) {}
-class Heist extends Node.Service<Heist>()("Heist", { make: Vault.add("Vault", { id: "east" }) }) {}
-const HeistGame = Node.simulation(Heist, { emits: [Asked], accepts: [Opened] })
-
-const load = Policy.onConfirmed(HeistGame, Asked, ({ message: { id } }) => Effect.scoped(Effect.gen(function*() {
-  const map = yield* Asset.acquire(Level.asset(Land, "tiled", `https://maps.internal/${id}.tmj`))
-  return [new Opened({ id, map })]
-})))
-const heist = Room.open(HeistGame, { name: "heist", policies: [load] })
+class Client extends Node.Service<Client>()("Client", {
+  make: Effect.gen(function*() {
+    const land = yield* Session.watch("Land", LandView, { at: Session.room("land") })
+    yield* Node.each("Floors", Floor, Effect.map(land.views, ([seen]) => seen?.owner?.sections ?? []), id => id)
+    return { floors: Node.all(Floor) }
+  })
+}) {}
+const ClientView = Browser.node(Client, Effect.fn(function*(h, { floors }) {
+  const maps = yield* Effect.forEach(yield* floors, floor => floor.map)
+  return h.p(`${maps.filter(map => map !== undefined).length} of ${maps.length} maps are here`)
+}))
 ```
 
 **3. "Nearest enemy" without physics**
 
-<!-- check: recommended turret -->
+<!-- check: turret -->
 ```ts
 import { Effect, Option } from "effect"
 import { Node, Node2D } from "arcadekit"
@@ -377,6 +350,7 @@ import { Spatial2D } from "arcadekit/spatial"
 class Enemy extends Node.Service<Enemy>()("Enemy", {
   make: Effect.fn(function*({ at }: { readonly at: Node2D.At }) {
     const place = yield* Node2D.place(at), health = yield* Node.state(3)
+    yield* Spatial2D.member({ radius: 8 })
     yield* Node.process(place.update(now => ({ ...now, x: now.x - 1 })))
     return { health: health.get, hit: health.update(points => points - 1) }
   })
@@ -385,15 +359,16 @@ class Turret extends Node.Service<Turret>()("Turret", {
   make: Effect.fn(function*({ at }: { readonly at: Node2D.At }) {
     const place = yield* Node2D.place(at)
     yield* Node.every("500 millis", Effect.gen(function*() {
-      const [target] = yield* Node2D.near(Enemy, { within: 150 })
-      if (!target) return
-      yield* place.update(now => ({ ...now, angle: Scalar.atan2(target.pose.y - now.y, target.pose.x - now.x) }))
-      yield* target.part.hit
+      const target = yield* Spatial2D.nearest(Enemy, { within: 150 })
+      if (Option.isNone(target)) return
+      const { part, pose } = target.value
+      yield* place.update(now => ({ ...now, angle: Scalar.atan2(pose.y - now.y, pose.x - now.x) }))
+      yield* part.hit
     }))
   })
 }) {}
 
-// A crowd in which everybody asks: one index for all of them, over whatever list the game has.
+// Things that are no nodes: one index over whatever list the game has.
 interface Boid { readonly at: Vec2.Vec2; readonly speed: Vec2.Vec2 }
 class Flock extends Node.Service<Flock>()("Flock", {
   make: Effect.gen(function*() {
@@ -412,162 +387,24 @@ class Flock extends Node.Service<Flock>()("Flock", {
 }) {}
 ```
 
-**4. A level that fills an ECS world**
+**4. A level that fills an ECS world**, as today
 
-<!-- check: recommended hoard -->
+<!-- check: hoard -->
 ```ts
-import { Context, Effect, Layer, Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { Node } from "arcadekit"
-import { Asset } from "arcadekit/assets"
-import { Component, Prefab, Query, World } from "arcadekit/ecs"
+import { Component, Prefab, Resource, World } from "arcadekit/ecs"
 import { Level } from "arcadekit/level"
 import { Vec3 } from "arcadekit/math"
 
-const Hoard = Level.define({ objects: { Coin: Schema.Struct({ points: Schema.Int }), Start: Schema.Struct({}) } })
-class HoardMap extends Context.Service<HoardMap, typeof Hoard.schema.Type>()("HoardMap") {
-  static readonly layer = Layer.effect(HoardMap, Asset.acquire(Level.asset(Hoard, "gltf", "/levels/hoard.gltf")))
-}
-const Position = Component.value("Position", Vec3.schema)
-const Points = Component.value("Points", Schema.Int)
-/** Which object of the map an entity is, for a save, a page or a rule that asks. */
-const Placed = Component.value("Placed", Schema.String)
-const Loot = Prefab.make("Loot", { position: Position, points: Points, placed: Placed })
-const Riches = World.define({ components: [Position, Points, Placed] })
-const Coins = Query.make({ with: [Placed] })
-
-class Treasury extends Node.Service<Treasury>()("Treasury", {
-  make: Effect.gen(function*() {
-    const { objects } = yield* HoardMap
-    const riches = yield* World.add("Riches", Riches, world => {
-      for (const coin of objects.Coin) {
-        const { x, y, z } = Level.at3D(coin)
-        world.spawn(Loot, { position: Vec3.make(x, y, z), points: coin.props.points, placed: coin.id })
-      }
-    })
-    return {
-      riches: riches.view,
-      empty: riches.change(world => {
-        for (const { entity } of world.rows(Coins)) world.despawn(entity)
-      })
-    }
-  })
-}) {}
-const TreasuryGame = Node.simulation(Treasury)
-```
-
-`Level.spawn` and `Level.despawn` have no successor. A loop over a typed list is as short, and a component says which object an entity came from. The links are not needed for that.
-
-**These do not compile**, and [refused.ts](refused.ts) holds each one to it:
-
-- A layer, an object type or a property that the definition does not have.
-- Writing into a map, and a format that no reader has.
-- Running a game without the layer of its map, or that layer without an asset store.
-- `Level.stream` without bounds for an id, without the `props` that a section needs, or with flat boxes around sections that have a volume.
-- A box of the wrong dimension in an index, a `where` for another kind of item, and a flat place in `Node3D.near`.
-- `Node2D.near` outside of a node.
-
-A game without its map says `Type 'CaveMap' is not assignable to type 'never'`.
-
-### What the compiler printed
-
-```
-$ node design/level/check.mjs
-recommended shape: tsc passes on recommended-cave.ts, recommended-land.ts, recommended-turret.ts, recommended-hoard.ts
-shape A: tsc passes on alternative-games.ts
-refused.ts: 14 mistakes, and tsc reports each one
-names: 66 exports today, 66 in the table. 25 exports planned, 25 in the table
-```
-
-## 6. The other shapes
-
-### Shape A: the library owns the protocol
-
-Maps stay data that travels. The library writes the streaming node, the messages and the policy, so an authority announces every load, as today. For questions of nearness, the tree keeps an index that nodes ask to be in, as a solver keeps its bodies. It is closer to Godot's servers.
-
-The same four games. They type check too, against `stub/a/`.
-
-<!-- check: alternative games -->
-```ts
-import { Effect, Option, Schema } from "effect"
-import { Input, Node, Node2D, Player, Session } from "arcadekit"
-import { Asset } from "arcadekit/assets"
-import { Component, Prefab, Resource, World } from "arcadekit/ecs"
-import { Level } from "arcadekit/level"
-import { Bounds2, Vec2, Vec3 } from "arcadekit/math"
-import { Room } from "arcadekit/server"
-import { Spatial2D } from "arcadekit/spatial"
-
-const Cave = Level.define({ Coin: Schema.Struct({ points: Schema.Int }), Start: Schema.Struct({}) })
-const Pad = Input.actions("Pad", { Walk: Input.vector() })
-class Coin extends Node.Service<Coin>()("Coin", {
-  make: ({ at, points }: { readonly at: Node2D.At; readonly points: number }) => Effect.as(Node2D.place(at), { points })
-}) {}
-class Hero extends Node.Service<Hero>()("Hero", {
-  make: Effect.gen(function*() {
-    const place = yield* Node2D.place({ x: 100, y: 100 })
-    yield* Node.process(Effect.flatMap(Input.read(Pad), ({ Walk }) =>
-      place.update(now => ({ ...now, x: now.x + Walk.x * 4, y: now.y + Walk.y * 4 }))))
-    return { place: place.get }
-  })
-}) {}
-
-// 1. A small tiled level. The map is a prop, and every object type has a handler.
-class CaveRun extends Node.Service<CaveRun>()("CaveRun", {
-  props: Schema.Struct({ map: Cave.schema }),
-  make: Effect.fn(function*({ map }) {
-    yield* Level.add(map, { Coin: (item, at) => Coin.add(item.id, { at, points: item.props.points }), Start: "marker" })
-    yield* Player.each("Heroes", Hero)
-  })
-}) {}
-const cave = Effect.gen(function*() {
-  const map = yield* Asset.acquire(Level.asset(Cave, "tiled", "/levels/cave.tmj"))
-  return yield* Session.run(Node.simulation(CaveRun, { input: [Pad] }), { props: { map } })
-})
-
-// 2. A streamed multiplayer world. The section is handed its map, on the tick that the authority announced it in.
-const Land = Level.world(Cave, {
-  mine: { bounds: Bounds2.make(Vec2.zero, Vec2.make(1024, 1024)), map: Level.asset(Cave, "tiled", "/land/mine.tmj") }
-})
-class Section extends Node.Service<Section>()("Section", {
-  props: Land.section,
-  make: ({ map }) => Level.add(map, { Coin: (item, at) => Coin.add(item.id, { at, points: item.props.points }), Start: "marker" })
-}) {}
-class Overworld extends Node.Service<Overworld>()("Overworld", {
-  make: Effect.gen(function*() {
-    const heroes = yield* Player.each("Heroes", Hero)
-    const sections = yield* Land.stream("Sections", Section, {
-      around: Effect.flatMap(heroes.all, all => Effect.forEach(all, ({ place }) =>
-        Effect.map(place, ({ x, y }) => Bounds2.fromCenter(Vec2.make(x, y), Vec2.make(2048, 2048)))))
-    })
-    return { ready: (id: string) => Effect.map(sections.of(id), Option.isSome) }
-  })
-}) {}
-const LandGame = Node.simulation(Overworld, { input: [Pad], players: 16, emits: [Land.Wanted], accepts: [Land.Arrived] })
-const serve = Effect.scoped(Room.open(LandGame, { name: "land", policies: [Land.load] }))
-
-// 3. Nearest enemy. Enemies ask to be in the index of the game, which is as old as the last tick.
-class Enemy extends Node.Service<Enemy>()("Enemy", {
-  make: Effect.fn(function*({ at }: { readonly at: Node2D.At }) {
-    yield* Node2D.place(at)
-    yield* Spatial2D.member({ radius: 8 })
-    const health = yield* Node.state(3)
-    return { hit: health.update(points => points - 1) }
-  })
-}) {}
-class Turret extends Node.Service<Turret>()("Turret", {
-  make: Node.every("500 millis", Effect.gen(function*() {
-    const target = yield* Spatial2D.nearest(Enemy, { within: 150 })
-    if (Option.isSome(target)) yield* target.value.part.hit
-  }))
-}) {}
-
-// 4. A level that fills an ECS world, as today.
+const Hoard = Level.define({ Coin: Schema.Struct({ points: Schema.Int }), Start: Schema.Struct({}) })
 const Position = Component.value("Position", Vec3.schema), Points = Component.value("Points", Schema.Int)
 const Loot = Prefab.make("Loot", { position: Position, points: Points })
 const Links = Resource.make("Links", Level.linksSchema, () => [])
 const Riches = World.define({ components: [Position, Points], resources: [Links] })
+
 class Treasury extends Node.Service<Treasury>()("Treasury", {
-  props: Schema.Struct({ map: Cave.schema }),
+  props: Schema.Struct({ map: Hoard.schema }),
   make: Effect.fn(function*({ map }) {
     const riches = yield* World.add("Riches", Riches, world => {
       world.setResource(Links, Level.spawn(map, {
@@ -575,52 +412,53 @@ class Treasury extends Node.Service<Treasury>()("Treasury", {
         Start: () => undefined
       }))
     })
-    return { empty: riches.change(world => { Level.despawn(world, world.resource(Links)) }) }
+    return {
+      riches: riches.view,
+      empty: riches.change(world => {
+        Level.despawn(world, world.resource(Links))
+        world.setResource(Links, [])
+      })
+    }
   })
 }) {}
+const TreasuryGame = Node.simulation(Treasury)
 ```
 
-### Shape C: only take away
+**These do not compile**, and [refused.ts](refused.ts) holds each one to it:
 
-`Partition` and `Region` go, the maps come from a layer, and nothing new is added. The guide shows the loop on `Node.group`, and "nearest" stays a loop over `Node.all`. Games 1 and 4 are as in section 5. Games 2 and 3 grow by the loops that each game then has to get right:
+- A layer, an object type or a property that the definition does not have, and `Level.add` without a handler for a type.
+- Writing into a map, a format that no reader has, and a section with a map of another definition.
+- `stream` without the `props` that a section needs, or with flat boxes around sections that have a volume, and `of` with an id that the world does not have.
+- A game that streams and does not list `Wanted`, and `load` for a game that does not stream.
+- A box of the wrong dimension in an index, a `where` for another kind of item, and `Spatial2D.nearest` outside of a node.
 
-<!-- check: recommended land -->
-```ts
-// The lines that `Level.stream` stands for, with the sections of game 2.
-class ByHand extends Node.Service<ByHand>()("ByHand", {
-  make: Effect.gen(function*() {
-    const walkers = yield* Player.each("Walkers", Walker), picked = yield* Node.state<readonly string[]>([])
-    const near = yield* Node.state<readonly (typeof Place.Type)[]>([]), group = yield* Node.group("Sections", Section)
-    yield* Node.process(Effect.gen(function*() {
-      const places = yield* Effect.forEach(yield* walkers.all, walker => walker.place)
-      const boxes = places.map(({ x, y }) => Bounds2.fromCenter(Vec2.make(x, y), sight)), had = yield* near.get
-      const now = Place.literals.filter(id => boxes.some(box => Bounds2.intersects(sections[id], box))).sort()
-      if (now.join() === had.join()) return
-      yield* near.set(now)
-      yield* group.free(({ id }) => !now.includes(id))
-      for (const id of now) if (!had.includes(id)) yield* group.spawn({ id, picked: yield* picked.get })
-    }))
-  })
-}) {}
+### What the compiler printed
+
+```
+$ node design/level/check.mjs
+games: tsc passes on cave.ts, land.ts, turret.ts, hoard.ts
+refused.ts: 15 mistakes, and tsc reports each one
+names: 66 exports today, 66 in the table. 37 exports planned, 37 in the table
 ```
 
-### Side by side
+## 6. The shapes that lost
 
-| | Today | A: protocol | **B: content** | C: take away |
-| --- | --- | --- | --- | --- |
-| Checkpoint of the streamed world | 912,541 bytes | 398,489 | **22,463** | as B |
-| One tick, p50 / p95 | 0.13 / 4.2 ms | 0.07 / 4.3 ms | **0.04 / 0.18 ms** | as B, plus the scan |
-| Rollbacks that a section causes on a client | 1 | 1 | **0** | 0 |
-| A section comes in | after a round trip | after a round trip | **on the tick a player is near** | as B |
-| Largest map | one packet | one packet | **what a machine can hold** | as B |
-| A machine needs the maps before the match | No | No | **Yes** | Yes |
-| A recording plays without the maps | Yes | Yes | **No** | No |
-| A secret map | Built in | Built in | **A recipe, the vault of section 5** | The same |
-| Exports of `arcadekit/level` | 34 | 21 | **15** | 13 |
+**B: a map is content.** Every machine loads all maps before the match, and a game keeps only the ids of its sections. **C: only take away.** `Partition` and `Region` go, and the guide shows the loop.
 
-The bytes and times are measured on one world: 10,000 sections of 64×64 tiles with four things each, four players, 600 ticks. They are medians of 5 rounds, in each of which the three shapes ran one after the other. At p95, B took 0.16 to 0.22 ms and today 4.1 to 5.0 ms. The time of A and of today includes writing the message with the maps, as a server does. The limiter is the schema of the maps: a profile of the whole run has 57% of its time in the parser of Effect. The other rows follow from the prototypes for B and today, and are inferred for A and C.
+| | Today | **A: the library owns the protocol** | B: content |
+| --- | --- | --- | --- |
+| A machine needs all maps before the match | No | **No** | Yes |
+| A recording plays without the maps | Yes | **Yes** | No |
+| A secret or generated map | Built in | **Built in** | About 30 lines in each game |
+| Machines with different maps | Cannot happen | **Cannot happen** | `Desync` |
+| Checkpoint of the streamed world | 912,092 bytes | **369,665** | 22,463 |
+| One tick of the authority, p50 / p95 | 0.17 / 4.2 ms | **0.09 / 3.5 ms** | 0.04 / 0.18 ms |
+| A section comes in | after a round trip | **after a round trip** | on the tick a player is near |
+| Largest map | one packet | **a quarter of a packet** | what a machine can hold |
 
-**I recommend B.** The needs that A serves in every game are needs of few games, and B serves them with parts that exist. A keeps problems 2 and 3, halves problem 4, and adds a second index that is as old as the last tick. C is close. I prefer B by the two functions that are hard to get right by hand, and if you think they are not worth their names, C is a good answer too.
+Bytes and times are measured on the world of `bench/level.ts`: 10,000 sections of 64×64 tiles, four players, 600 ticks. They are medians of 5 runs. B was measured the same way for the first version.
+
+B is faster and smaller in every row about cost. It asks each machine to hold the whole world, and a world as large as an MMORPG does not fit. C has the same condition.
 
 ## 7. What it costs
 
@@ -628,22 +466,19 @@ The bytes and times are measured on one world: 10,000 sections of 64×64 tiles w
 
 | Today | New | Note |
 | --- | --- | --- |
-| `Level.define(objects)` | `Level.define({ objects, tiles })` | Layers have names in the types |
-| `Level.decode`, `Level.asset` | `Level.decode`, `Level.asset` | The same. They give a `Level.Map` |
-| `Level.InvalidLevel`, `Level.Format`, `Level.Grid`, `Level.Objects`, `Level.Placement` | `Level.InvalidLevel`, `Level.Format`, `Level.Grid`, `Level.Objects`, `Level.Placement` | The same |
-| `Level.Definition` | `Level.Definition` | A second parameter for the layers |
-| `Level.Plan`, with `spawns`, `grids`, `format` | `Level.Map`, with `objects.Coin`, `tiles.Walls` | `format` goes. The tile functions no longer need it |
-| `Level.Spawn` | None | The items of a list have one type, so nobody looks at `_tag` |
-| `Level.position(item)` | `Level.at2D(item)`, `Level.at3D(item)` | With the rotation |
-| `Level.tileAt(plan, "Walls", point)` | `Level.tileAt(tiles.Walls, point)` | Flip flags go for every format |
-| `Level.spawn`, `Level.despawn` | None | A loop over `objects.Coin`. A node that is freed frees its children, and entities get a component to find them |
-| `Level.Links`, `Level.linksSchema` | None | The same component |
-| `Partition.make`, `Partition.make3D`, `Partition.interest` | `Level.stream`, option `sections` and `around` | For anything else, `Spatial2D.bvh(entries, entry => entry.bounds)` |
-| `Partition.Entry`, `Partition.Index` | None | A record from id to bounds |
-| `Region.State`, `Region.schema`, `Region.initial` | None | The nodes of `Level.stream` are the state |
-| `Region.diff`, `Region.schedule`, `Region.activate` | `Level.stream`, `Level.Sections` | |
-| `Region.Chunk`, `Region.Change`, `Region.Frame`, `Region.changeSchema` | None | A `Message.authority` with the map, where one is announced |
-| `Region.load`, `Region.UnknownRegion` | None | `Asset.load` in a layer. An id without a map does not compile |
+| `Level.define(objects)` | `Level.define(objects, { tiles })` | A map with tiles has to name its layers |
+| `Level.decode`, `Level.asset` | `Level.decode`, `Level.asset` | The same |
+| `Level.InvalidLevel`, `Level.Format`, `Level.Grid`, `Level.Objects`, `Level.Placement`, `Level.Spawn` | `Level.InvalidLevel`, `Level.Format`, `Level.Grid`, `Level.Objects`, `Level.Placement`, `Level.Spawn` | The same |
+| `Level.Plan`, `Level.Definition` | `Level.Plan`, `Level.Definition` | A second parameter for the layers |
+| `Level.position(item)` | `Level.position(item)` | The same. A node gets its place from `Level.add`, with the rotation |
+| `Level.tileAt(plan, "Walls", point)` | `Level.tileAt(map, "Walls", point)` | The name of the layer is checked |
+| `Level.spawn`, `Level.despawn`, `Level.Links`, `Level.linksSchema` | `Level.spawn`, `Level.despawn`, `Level.Links`, `Level.linksSchema` | The same. For nodes there is `Level.add` |
+| `Partition.make`, `Partition.make3D`, `Partition.Entry`, `Partition.Index` | `Level.world`, `Level.World` | A record from id to bounds and map |
+| `Partition.interest` | `Level.world`, option `around` of its `stream` | For anything else, `Spatial2D.bvh(entries, entry => entry.bounds)` |
+| `Region.State`, `Region.schema`, `Region.initial` | `Level.Sections` | The nodes are the state |
+| `Region.diff`, `Region.schedule`, `Region.activate` | `Level.world`, its `stream` | Nobody names a tick any more |
+| `Region.Chunk`, `Region.Change`, `Region.Frame`, `Region.changeSchema` | `Level.world`, its `Arrived` | One message for one map |
+| `Region.load`, `Region.UnknownRegion` | `Level.world`, its `load` | An id that the world does not have does not compile |
 | `Spatial2D.grid(entries, options)`, `Spatial2D.bvh(entries)` | `Spatial2D.grid(items, bounds, options)`, `Spatial2D.bvh(items, bounds)` | Any list |
 | `Spatial3D.grid(entries, options)`, `Spatial3D.bvh(entries)` | `Spatial3D.grid(items, bounds, options)`, `Spatial3D.bvh(items, bounds)` | |
 | `Spatial2D.Entry`, `Spatial3D.Entry` | None | `item => item.bounds` for a list that has this form |
@@ -652,24 +487,24 @@ The bytes and times are measured on one world: 10,000 sections of 64×64 tiles w
 | `Spatial2D.Index`, `Spatial3D.Index` | `Spatial2D.Index`, `Spatial3D.Index` | `size`, `overlap`, `within`, `nearest` and `raycast` stay and give items |
 | `Transform2D.Local`, `Transform2D.Parent`, `Transform2D.Hierarchy`, `Transform2D.matrix`, `Transform2D.fromMatrix`, `Transform2D.local`, `Transform2D.query`, `Transform2D.world`, `Transform2D.hierarchy`, `Transform2D.reparent` | The same names, from `arcadekit/ecs` | Stage 7 only |
 | `Transform3D.Local`, `Transform3D.Parent`, `Transform3D.Hierarchy`, `Transform3D.matrix`, `Transform3D.fromMatrix`, `Transform3D.local`, `Transform3D.query`, `Transform3D.world`, `Transform3D.hierarchy`, `Transform3D.reparent` | The same names, from `arcadekit/ecs` | Stage 7 only |
-
-New besides these are `Node2D.near` and `Node3D.near`.
+| None | `Level.add` | |
+| None | `Spatial2D.member`, `Spatial2D.nearest`, `Spatial2D.Near`, `Spatial3D.member`, `Spatial3D.nearest`, `Spatial3D.Near` | |
 
 ### Costs
 
-- **Recordings, saves and late joiners need the maps.** Today a recording carries them. A replay now gets `Maps.layer`, and an old recording needs the old maps.
-- **Everything is loaded before the match.** 100 sections of 64×64 tiles are 313 KB compressed, take 57 ms to read and 3.5 MB of memory. 1,000 sections are 12.8 MB of JSON, 469 ms and 40 MB (measured). Pictures and sounds still load as they are needed, on the page.
-- **Every program provides one more layer.** For the smallest game that is three lines more than a prop.
-- **Checkpoints of a streamed game do not load after the change**, because its state has another form.
+- **A map is in the game while its section is there**, so it is in checkpoints and in recordings. Problem 4 is halved and not gone.
+- **A section comes in after a round trip.** Each map causes one rollback on a client that runs the game. A client with a view has none.
+- **Checkpoints and recordings of a streamed game do not load after the change**, because its state and its messages have another form.
+- **A map with tile layers does not load until its definition names them.** The error says which one is missing.
 
 ### The weakest points
 
-1. **Two machines with different maps drift apart.** It is noticed: a client whose coins lie elsewhere ends with `Desync` at the first fingerprint, tick 60 (measured). But a wall that nobody touches differs in silence until somebody does. `sha256` of an asset pins a map today, and the guide would use it for multiplayer. A version of all maps in the greeting would be better, and is not in this design.
-2. **It reverses "an authority announces loads".** I think that need came from maps being data. If it is a need of its own, for example because your worlds do not fit on a machine, choose A.
-3. **A section does all its work in the tick it comes in.** The slowest tick was 1.7 to 2.4 ms for a few sections with four things each (measured). Hundreds of things in a section would be felt, and spreading them is up to the section.
-4. **A section that comes back starts anew.** What should last has to go through `props`. This is so today, and in Godot. A player who walks along a border makes sections come and go. A second, larger distance for leaving could be added later without breaking anything.
-5. **An object type that nobody places is silent.** `Level.spawn` wants a handler for each type, and a loop does not. The guide for nodes has no such check today either.
-6. **`at2D` gives the pivot.** That is the corner of a rectangle in Tiled, while a body is placed by its center. `size` and `pivot` are there as before, and I have not found a rule that fits all editors.
+1. **The limit of problem 2 stays.** A map that is too large for a packet still ends the match. Four at a time makes that rarer when many come at once, and lowers the size that is safe. Stage 6 has to check the size where the map is loaded, and fail that load with the id and the limit in the log.
+2. **A large map stalls the tick it arrives on.** I tried to write the tiles as one string. The p95 with 512×512 tiles went from 254 to 165 ms, and the save from 6.1 to 16.4 MB (one run each). That is not enough to justify it.
+3. **Policies run one at a time.** The four maps of one question load together, but a question waits for the one before it. One slow file delays the next sections. This is a rule of `Policy` and not of this design.
+4. **A section that comes back starts anew.** What should last has to go through `props`. This is so today, and in Godot. A player who walks along a border makes sections come and go, and each time the map is sent again. A second, larger distance for leaving could be added later without breaking anything.
+5. **The table of sections is in the bundle of a client that runs the game**, with the address of each map. An address that players must not know belongs into a game that is shown and not shared.
+6. **Everybody in the index pays for it on each tick**, also when nobody asks.
 
 ### What happens to every caller
 
@@ -682,49 +517,55 @@ New besides these are `Node2D.near` and `Node3D.near`.
 | `src/spatial/hierarchy.ts` | `bounds` of a hierarchy still gives `{ entity, bounds }`. Pass `item => item.bounds` to the index | 2 |
 | `apps/docs/src/components/examples/nearby.ts` | Indexes the points. The invented refs go | 2 |
 | `guides/math.mdx` | The section about indexes, and in stage 7 the import of `Transform2D` | 2, 7 |
-| `guides/level.md` | Written anew: read a map, provide it, stream it, announce one, fill an ECS world | 5, 6 |
-| `guides/sprites.md` | One sentence on where a grid comes from | 5 |
+| `guides/level.md` | `Level.add` in place of the loop, then `Level.world` in place of `Partition` and `Region`, with a part about many players. The part about ECS worlds stays | 5, 6 |
+| `guides/sprites.md` | None | |
 | `guides/migration.md` | A section with the table above | 2 to 7 |
 | `packages/arcadekit/README.md:82`, `:88`, `:108` | Lines 82 and 88 change, line 108 stays | 2, 6, 7 |
-| `skills/arcadekit/references/worlds.md:9`, `:132`, `:133` | "Pass it as a prop" and `Region` go, `Node2D.near` comes in | 3, 5, 6, 7 |
-| `bench/level.ts` | A game of nodes, and later the new shape | 1, 6 |
-| `bench/spatial.ts` | Indexes its boxes | 2 |
-| `test/fixtures/level/` (Alpine Post) | The dispatcher, `Ready` and the train that waits go. I rewrote its rules as a prototype: 80 lines in place of 151, with the same letters on the same round trip | 5, 6 |
+| `skills/arcadekit/references/worlds.md:9`, `:132`, `:133` | "Pass it as a prop" stays, `Region` goes, `Spatial2D.nearest` comes in | 3, 5, 6, 7 |
+| `bench/level.ts` | A game of nodes, which is done, and later the new shape | 1, 6 |
+| `bench/spatial.ts` | Indexes its boxes, and gets members | 2, 3 |
+| `test/fixtures/level/` (Alpine Post) | The dispatcher, `Ready` and the streaming node go. The train still waits at a border | 5, 6 |
 | `test/fixtures/spatial/` (Survey) | `{ item }` in place of `{ entity }`, and in stage 7 an import | 2, 7 |
 | `test/fixtures/sprites/` | None | |
-| `test/level.test.ts` | Import tests get the new form. Those of `Region` give way to tests of `Level.stream`: rollback, restore, a late joiner, replay | 5, 6 |
+| `test/level.test.ts` | Import tests get layers. Those of `Region` give way to tests of `Level.world` | 5, 6 |
 | `test/spatial.test.ts`, `test/transforms.test.ts` | Same cases, items in place of refs. Stage 7 changes imports | 2, 7 |
-| `test/level.contract.ts`, `test/spatial.contract.ts` | The lines of [refused.ts](refused.ts) | 2, 5, 6 |
-| `test/level.e2e.mjs`, `test/spatial.e2e.mjs` | The first loses "queued" and "Switch in", which no longer happen. The second stays | 6 |
+| `test/level.contract.ts`, `test/spatial.contract.ts` | The lines of [refused.ts](refused.ts) | 2, 3, 5, 6 |
+| `test/level.e2e.mjs`, `test/spatial.e2e.mjs` | The first loses "queued" and "Switch in", because no tick is named. The second stays | 6 |
 | `examples/`, other packages | None. Nothing there uses either module | |
 
 ### What does not change
 
-The readers and what they accept, `Level.InvalidLevel`, assets, physics queries, `Interest`, how a tree is saved and rolled back, and the wire.
+The readers and what they accept, `Level.InvalidLevel`, assets, physics queries, `Interest`, policies, how a tree is saved and rolled back, and the wire.
 
 ## 8. Stages
 
-Each is a pull request with its changeset, its rows in the migration guide and its lines in `test/gone.contract.ts`. Unit tests, contracts and the type check run in all of them. The numbers after a stage are what the prototypes gave on this machine, so each stage has to measure its own.
+Each stage after the first is a pull request with its changeset, its rows in the migration guide and its lines in `test/gone.contract.ts`. Unit tests, contracts and the type check run in all of them.
 
-1. **A benchmark that sees the problem.** `bench:level` runs the game of today's guide: nodes, messages and a checkpoint of the match. No API changes. *Check:* it asserts the active sections on every tick, and the match after a restore. *`bench:level`:* the old one gives p50 0.044 to 0.065 ms, p95 0.092 to 0.117 ms and 426,373 bytes. The new one starts at p50 0.13 ms, p95 4.2 ms and 912,541 bytes.
-2. **An index over any list.** `Spatial2D`, `Spatial3D`, `mesh.ts`, the fixture, the example and the math guide. *Check:* `test:spatial`, the navigation tests, and a property that compares each query with a scan, ties included. *`bench:spatial`:* grid build 7.5 to 8.4 ms before and 6.2 to 8.7 after, 500 queries 2.0 to 2.5 ms before and 1.9 to 2.7 after. BVH build 25.2 to 27.5 before and 24.4 to 25.3 after, queries 1.23 to 1.43 before and 1.34 to 1.44 after. That is no slower, and the stage must show the same.
-3. **`Node2D.near` and `Node3D.near`.** Also the example of `src/Node2D.ts:13`. *Check:* order, ties, boxes, freed nodes, bodies, and the same answer after a rollback. *Benchmarks:* `bench:level` and `bench:spatial` do not move. `bench:nodes` gets the turrets of section 4.
+1. **A benchmark that sees the problem. Built, in this pull request.** `bench:level` runs the game of today's guide: nodes, messages and a checkpoint of the match. No API changes. *Check:* it asserts the active sections and their trees on every timed tick, and that a match restored from the checkpoint ends in the same bytes. I broke the game in four ways, and each one failed the run. *`bench:level`:* see the table below.
+2. **An index over any list.** `Spatial2D`, `Spatial3D`, `mesh.ts`, the fixture, the example and the math guide. *Check:* `test:spatial`, the navigation tests, and a property that compares each query with a scan, ties included. *`bench:spatial`:* the prototype was no slower. Grid build 7.5 to 8.4 ms before and 6.2 to 8.7 after, 500 queries 2.0 to 2.5 ms before and 1.9 to 2.7 after. The stage must show the same.
+3. **`member` and `nearest`.** *Check:* order, ties, new and freed nodes, and the same answer after a rollback and after a restore. *`bench:spatial`:* gets 100, 300 and 1,000 members. *`bench:level`:* does not move, because its game has no members.
 4. **`Session.add` gives its match the services around it.** *Check:* the four lines of the appendix, which fail today, for `add` and for `watch`. A patched copy of the build passes them (measured). *Benchmarks:* none move.
-5. **Maps with typed objects and layers.** `Level.define`, `at2D`, `at3D`, `tileAt`, ids and layers checked at the import. `position`, `spawn`, `despawn`, `Links` and `linksSchema` go. `Region` still works, and the first half of the guide provides maps by a layer. *Check:* `test:level`, with each trap 5 to 7 as a test. *`bench:level`:* no slower than after stage 1.
-6. **`Level.stream`.** `Partition` and `Region` go, with the fixture, the second half of the guide and `bench:level`. Needs 2, 4 and 5. *Check:* `test:level` with the round trip of 1,840 ticks in Node and in Chromium, a late input that changes which sections are there, a late joiner in a `Room`, and the vault of section 5. *`bench:level`:* p95 from 4.2 to about 0.2 ms, and the checkpoint from 912,541 to about 22,463 bytes.
+5. **`Level.add`, and layers and ids checked at the import.** `Region` still works. *Check:* `test:level`, with each trap 5 to 7 as a test. *`bench:level`:* no slower than after stage 1.
+6. **`Level.world`.** `Partition` and `Region` go, with the fixture, the second half of the guide and `bench:level`. Needs 5. *Check:* `test:level` with its round trip in Node and in Chromium. In a real `Room`: a late joiner, a section left before its map arrives, a load that fails twice, a map that is too large, a server that stops between question and answer, and a room that shows a view. *`bench:level`:* p95 from 4.2 to about 3.5 ms, and the checkpoint from 912,092 to about 369,665 bytes.
 7. **`Transform2D` and `Transform3D` in `arcadekit/ecs`.** Only imports change, and a saved world loads as before. *Check:* `transforms.test.ts`, with a checkpoint from before. *Benchmarks:* `bench:spatial` does not move. Refuse it if a change of imports is not worth it to you.
 
-Stages 1 to 4 are worth having even if you refuse the rest.
+| `bench:level`, 5 runs of each in turn | p50 | p95 | p99 | Checkpoint |
+| --- | --- | --- | --- | --- |
+| Before stage 1, `Region` in a loop | 0.050 ms (0.044 to 0.059) | 0.107 ms (0.081 to 0.158) | 0.184 ms (0.135 to 0.313) | 426,373 bytes |
+| After stage 1, the game | 0.165 ms (0.157 to 0.187) | 4.208 ms (4.103 to 4.848) | 6.664 ms (6.378 to 8.252) | 912,092 bytes |
+
+Nothing became slower. The new benchmark includes the message with the maps, the nodes and the state of a match, which the old one left out. The checkpoint doubles because each map is in it twice (problem 4). A tick at p95 is one on which maps are announced. A profile of the same game has 57% of the run in the schema parser of Effect, which reads and writes the maps.
 
 ## 9. Rejected
 
-- **A game that holds its tick until each machine has loaded a section.** Then no machine needs all maps before the match, and loads are still no input. It changes the client, the start of a match, replays and rooms, and one slow machine stops everybody. It can come later without changing `Level.stream`.
-- **Maps in the layer, loaded when a section comes in.** A tick would ask whether a load is done, and machines would disagree.
-- **`near` for everything that has a position, with a filter.** A class already says what is meant, and the caller filters a sorted list better, because it can read state.
-- **An index that the tree keeps for `near`.** Everybody would pay for it on each tick. For 1,000 nodes it pays off only when dozens ask, and for them there is `Spatial2D`.
+- **Everything that needs all maps on every machine**, for the reason in section 6. A game with a small world can still put its maps into a layer today, and `Level.add` works with them.
+- **A tick on which a section becomes active**, as in `Region.schedule`. It does not save a client a rollback (problem 12), and a load that is slower than planned ends the match (problem 1).
+- **Options for the limit of four and the ten seconds.** Nobody has asked for other numbers, and options can come later.
+- **Asking for every section in sight at once.** It is faster when it works: 80 small sections were there after 2 ticks, and with the limit after 45 (measured). It ends the match when the maps are large.
+- **Tiles written as one string.** See the second of the weakest points.
+- **`nearest` that goes through all nodes for each question.** It needs no `member`. With 1,000 enemies that all ask, a tick took 48.8 ms, and 5.6 ms with an index (measured).
 - **Scene tiles.** A cell that makes a node hides who owns it, and Godot shows what follows: a collected coin comes back. An object layer says the same thing openly.
 - **Bounds of the sections from the editor.** A `.world` file of Tiled and the levels of LDtk have them. It would save a table, and it is a feature of the readers.
-- **`Level.each(map, { Coin, Start })` with a handler for each type.** It serves nodes and ECS worlds and forgets no type, but it is a second way to write a loop.
 
 ## Appendix: the reproductions
 
@@ -752,4 +593,4 @@ Level.tileAt(map, "Wals", Vec2.make(20, 4))           // 0, and 1 for "Walls"
 story.checkpoint().length                             // with "mine" active: 17,815 more, for a map of 8,704
 ```
 
-The prototypes were throwaway code and are not part of this pull request. They ran on the public API, except `near` and the patched copy for problem 9.
+The prototypes were throwaway code and are not part of this pull request. They ran on the public API, except the patched copy for problem 9.
