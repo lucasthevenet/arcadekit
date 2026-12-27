@@ -68,6 +68,8 @@ See [Put a HUD or a weapon over a 3D world](https://arcadekit.dev/guides/rendere
 
 `Three.gltf` creates an asset reference for a self-contained GLB or embedded glTF. Caller-supplied geometries and materials stay caller-owned.
 
+A shape with an `opacity` below 1 never hides what is behind it. For leaves and fences, give `Draw3D.Mesh` a material with a texture and an `alphaTest`, such as `new MeshStandardMaterial({ map, alphaTest: 0.5 })`. Every pixel is then either opaque or not there, so the order in which they are drawn does not matter. A glTF material with the alpha mode `MASK` does the same.
+
 Transforms accept Euler angles in `rotation` or an XYZW unit quaternion in `quaternion`. For a pose from `arcadekit/physics/3d`, pass `{ position: Vec3.toTuple(pose), quaternion: Quat.toTuple(Body.rotation(pose)) }` using `Vec3` and `Quat` from `arcadekit/math`.
 
 ## Lighting and post-processing
