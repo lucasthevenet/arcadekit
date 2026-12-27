@@ -256,6 +256,10 @@ export class Live {
   screen: Screen | undefined
   /** What a server keeps for this node, such as its body. */
   readonly parts = new Map<string, unknown>()
+  /** The cells that a page has set because of a prediction. */
+  guesses: Set<number> | undefined
+  /** Whether a page added it because of a prediction. */
+  readonly guessed: boolean
   /** Undone when the node ends. */
   readonly undo: (() => void)[] = []
   /** Set on a group: makes one member, which belongs to somebody if it is a branch. */
@@ -268,7 +272,9 @@ export class Live {
     readonly parent: Live | undefined, readonly id: number, readonly born: Born | undefined,
     /** What was around it when it was added: the services of the program, and what a node above provides. */
     readonly services: Context.Context<never>, readonly owner?: Owner | undefined
-  ) {}
+  ) {
+    this.guessed = tree.guess
+  }
 }
 
 /** What one node of a page adds to a surface: shapes, the camera that looks at them, that they are a picture of their own, how much is seen of them, or what is around them. */
@@ -364,6 +370,24 @@ export function touch(node: Live) {
   for (let at: Live | undefined = node; at && !at.touched; at = at.parent) at.touched = true
 }
 
+/** Say that a page asks for something that this node only has because of a prediction. */
+export function heed(node: Live) {
+  if (node.tree.agreed) {
+    throw new TypeError(`${pathOf(node)} keeps something that was only predicted, so it cannot say what is confirmed. ` +
+      "Set it from `.confirmed` or `Node.confirmed`, in a handler or a process that asks for nothing predicted")
+  }
+  node.tree.suspect()
+}
+/** The same for a cell, whenever it is read. */
+export function recall(node: Live, at: number) {
+  if (node.guesses?.has(at)) heed(node)
+}
+/** Say that a cell is set. When that follows from a prediction, so does the value from now on. */
+export function mark(node: Live, at: number, guess = node.tree.guess) {
+  if (guess) (node.guesses ??= new Set()).add(at)
+  else node.guesses?.delete(at)
+}
+
 /** The tree, for a question about the rest of the game. `make` gets no answer, because it could not get the same one again. */
 export function rest({ tree }: Live): Tree {
   // A page never makes a node a second time, so there is no other answer to be wrong about.
@@ -379,7 +403,7 @@ const MaxDepth = 256
 /** Run what a node does, with everything above the node in reach. A node that has been freed does nothing. */
 export const within = <A>(node: Live, effect: () => Run<A>): Run<A | void> => Effect.suspend((): Run<A | void> => {
   if (node.freed) return Effect.void
-  const { tree } = node, before = tree.running
+  const { tree } = node, { running: before, guess } = tree
   // Something that waited changes a page between two ticks. What follows from it is one piece of work all the same.
   if (!tree.busy) return Effect.sync(() => tree.now(within(node, effect)))
   if (tree.depth >= MaxDepth) throw new Error(`${pathOf(node)}: signals still answer each other after ${MaxDepth} calls`)
@@ -389,11 +413,14 @@ export const within = <A>(node: Live, effect: () => Run<A>): Run<A | void> => Ef
   return Effect.updateContext(Effect.suspend(effect), () => contextOf(node) as Context.Context<any>).pipe(
     Effect.map(value => {
       tree.running = before
+      tree.learned = tree.guess
+      tree.guess = guess
       tree.depth--
       return value
     }),
     Effect.catchCause(cause => {
       tree.running = before
+      tree.guess = guess
       tree.depth--
       return blame(node, cause)
     })
@@ -645,6 +672,7 @@ export class Tree {
         ? new NodeFailed({ node: pathOf(running), cause: new TypeError(this.page ? pageWaits : waits) }) : error
     } finally {
       this.busy = outer
+      if (!outer) this.guess = false
       if (!outer && !this.reading && this.page) {
         // A page changes between two ticks as well. What that freed is over before anything else goes on.
         this.bury()
@@ -926,7 +954,10 @@ export class Tree {
     touch(node)
     const left = now.left - 1
     node.cells[cell] = left > 0 ? { ...now, left } : now.every > 0 ? { ...now, left: now.every } : null
-    return left > 0 ? Effect.void : within(node, () => run)
+    return left > 0 ? Effect.void : within(node, () => {
+      recall(node, cell)
+      return run
+    })
   }
 
   // -------------------------------------------------------------------------------------------------------------------
@@ -947,6 +978,25 @@ export class Tree {
   earlier = false
   /** Whether a page is asked for what every machine agrees on, and not for what it predicts. */
   agreed = false
+  /** Whether what runs right now follows from a prediction. What it sets, adds and tells on the page does so too. */
+  guess = false
+  /** Whether what `within` ran last did. */
+  learned = false
+  /**
+   * What runs right now has asked for something predicted. While a node is made that says how the node is, and not what it
+   * does, so it does not count.
+   */
+  suspect() {
+    if (this.busy && !this.agreed && this.making === 0) this.guess = true
+  }
+  /** Run something because of a prediction. */
+  guessing(run: Run): Run {
+    return Effect.suspend(() => {
+      const before = this.guess
+      this.guess = true
+      return Effect.ensuring(run, Effect.sync(() => { this.guess = before }))
+    })
+  }
 
   /** The servers in use, in an order that does not depend on which one was needed first. */
   private serving() {
@@ -1131,6 +1181,7 @@ export class Tree {
   read<A>(node: Live, effect: (shape: never) => A | Run<A>): A {
     const before = this.reading
     this.reading = true
+    this.learned = false
     try {
       return this.now(within(node, () => {
         const made = effect(node.shape!.of as never)
@@ -1138,6 +1189,8 @@ export class Tree {
       })) as A
     } finally {
       this.reading = before
+      // Whoever asked has the answer.
+      if (this.learned) this.suspect()
     }
   }
 }

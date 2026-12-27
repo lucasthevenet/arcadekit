@@ -114,7 +114,9 @@ export class Followed {
   }
   /** Where another node of its game is between the last tick and this one, or nothing when it is not there. */
   other<P>(space: Space<P>, alpha: number, id: number): P | undefined {
-    const last = this.match.node.tree.agreed ? this.agreed() : this.last(), shown = this.match.shown()
+    const { tree } = this.match.node
+    tree.suspect()
+    const last = tree.agreed ? this.agreed() : this.last(), shown = this.match.shown()
     const game = last ?? shown?.now.game, here = game && posesOf(game, space).get(id)
     if (!here || last) return here?.pose
     // After a correction the same number can name another node.
@@ -130,6 +132,7 @@ export class Followed {
   pose<P>(space: Space<P>, alpha: number): P {
     const { id, type } = this.saved
     if (this.match.node.tree.agreed) return posesOf(this.agreed(), space).get(id)?.pose ?? space.identity
+    this.match.node.tree.suspect()
     const last = this.last()
     if (last) {
       if (this.rest?.at !== last) this.rest = { at: last, pose: posesOf(last, space).get(id)?.pose ?? space.identity }
@@ -196,6 +199,7 @@ function asked(followed: Followed, pick: (shape: never) => unknown) {
       }
       return sure!.value
     }
+    followed.match.node.tree.suspect()
     if (!earlier && known && known.at === followed.at()) return known.value
     const found = followed.find(earlier)
     if (!found) throw new TypeError(`${followed.saved.type} is not in the game`)
@@ -302,7 +306,7 @@ export class Ears {
     for (const [ear, those] of heard) {
       const open = [...ear.open], take = (at: number) => at >= 0 && open.splice(at, 1).length > 0
       const other = those.filter(i => !take(open.findIndex(it => it.tick === all[i]!.tick)))
-      for (const i of other) if (!take(open.length - 1)) told.push({ at: i, tell: () => ear.said.tell(all[i]!.value) })
+      for (const i of other) if (!take(open.length - 1)) told.push({ at: i, tell: () => this.match.node.tree.guessing(ear.said.tell(all[i]!.value)) })
       for (const i of those) if (i < sure.length) told.push({ at: i, tell: () => ear.sure.tell(all[i]!.value) })
       // What a correction took back can come back with the next one, so it is known until its tick is settled.
       ear.open = [...open.filter(it => it.tick > settled), ...those.filter(i => i >= sure.length).map(i => all[i]!)]

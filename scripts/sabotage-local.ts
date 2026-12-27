@@ -553,7 +553,52 @@ const rules: readonly Sabotage[] = [
   { rule: "a page cannot tell how far it predicts",
     breaks: "a page in a room knows how far it predicts", file: match,
     edits: [["Option.fromUndefinedOr(driver?.running?.progress())",
-      "Option.none()"]] }
+      "Option.none()"]] },
+
+  // What a page keeps of a prediction
+  { rule: "a predicted signal is told like any other", breaks: "does not pass for confirmed: a handler of its signal", file: follow,
+    edits: [["this.match.node.tree.guessing(ear.said.tell(all[i]!.value))", "ear.said.tell(all[i]!.value)"]] },
+  { rule: "what is read of a prediction is taken for a fact", breaks: "does not pass for confirmed: a process that reads it", file: follow,
+    edits: [["    followed.match.node.tree.suspect()\n", ""]] },
+  { rule: "what the match predicts is taken for a fact", breaks: "does not pass for confirmed: a process that asks the match", file: match,
+    edits: [["    if (at === \"now\") node.tree.suspect()\n", ""]] },
+  { rule: "where a node is predicted to be is taken for a fact", breaks: "does not pass for confirmed: where it is", file: follow,
+    edits: [["    this.match.node.tree.suspect()\n", ""]] },
+  { rule: "an answer that another node worked out from a prediction is taken for a fact", breaks: "does not pass for confirmed: where a node is that is bound to it",
+    file: "internal/node/tree.ts", edits: [["      if (this.learned) this.suspect()\n", ""]] },
+  { rule: "a place that follows a prediction is taken for a fact", breaks: "does not pass for confirmed: where a node is that was put there", file: place,
+    edits: [["    recall(node, cell.at)\n", "    recall(node, -1)\n"]] },
+  { rule: "what was kept of a prediction is a fact for whoever reads it", breaks: "does not pass for confirmed: something else that it keeps",
+    file: "internal/node/tree.ts", edits: [["  node.tree.suspect()\n", ""]] },
+  { rule: "what a timer does later is no guess", breaks: "does not pass for confirmed: a timer", file: "internal/node/tree.ts",
+    edits: [["      recall(node, cell)\n", ""]] },
+  { rule: "the end of a tween is no guess", breaks: "does not pass for confirmed: the end of a tween", file: "timeline/Tween.ts",
+    edits: [["      recall(node, cell.at)\n", "      recall(node, -1)\n"]] },
+  { rule: "what a timeline calls is no guess", breaks: "does not pass for confirmed: a call of a timeline", file: "internal/node/playback.ts",
+    edits: [["    recall(node, cell.at)\n", "    recall(node, -1)\n"]] },
+  { rule: "what a node begins with is no guess", breaks: "does not pass for confirmed: what a node began with", file: "internal/node/cell.ts",
+    edits: [["  mark(node, at)\n", ""]] },
+  { rule: "an entity that a prediction added is a fact", breaks: "does not pass for confirmed: a world of entities", file: "ecs/internal/node.ts",
+    edits: [["if (tree.guess) mark(node, 0)", "if (tree.guess) mark(node, -1)"]] },
+  { rule: "a member that a prediction added counts as one", breaks: "does not pass for confirmed: how many there are", file: "Node.ts",
+    edits: [["members.find(it => it.guessed)", "members.find(it => it.freed)"]] },
+  { rule: "a node that a prediction added counts as one", breaks: "does not pass for confirmed: every one there is", file: "Node.ts",
+    edits: [["it.guessed || followedOf(it)", "followedOf(it)"]] },
+  { rule: "an item of a predicted list is a fact", breaks: "does not pass for confirmed: the prop of a row", file: "Node.ts",
+    edits: [["          if (guess) heed(holder)\n", ""]] },
+  { rule: "what a predicted list adds is a fact", breaks: "does not pass for confirmed: a row of a list", file: "Node.ts",
+    edits: [["      if (guess) tree.guess = true\n", ""]] },
+  { rule: "a node is gone for good as soon as it is predicted to be", breaks: "says that a node is still there until every machine has its end",
+    file: "Node.ts", edits: [["    followed.agreed()\n    return false\n", "    return followed.last() !== undefined\n"]] },
+  { rule: "one guess makes a guess of everything after it", breaks: "is not taken for one: a press at this machine", file: "internal/node/tree.ts",
+    edits: [["      tree.learned = tree.guess\n      tree.guess = guess\n", "      tree.learned = tree.guess\n"],
+      ["      this.guess = true\n      return Effect.ensuring(run, Effect.sync(() => { this.guess = before }))", "      this.guess = before || true\n      return run"]] },
+  { rule: "a fact does not replace a guess", breaks: "is not taken for one: a guess that a fact replaced", file: "internal/node/tree.ts",
+    edits: [["  else node.guesses?.delete(at)\n", ""]] },
+  { rule: "a node that is made after a prediction is a guess", breaks: "is not taken for one: a node that reads the prediction while it is made",
+    file: "internal/node/tree.ts", edits: [["!this.agreed && this.making === 0", "!this.agreed"]] },
+  { rule: "a confirmed value counts as a prediction", breaks: "is not taken for one: a process that reads the match", file: match,
+    edits: [["if (at === \"now\") node.tree", "node.tree"]] }
 ]
 
 const suites = [
@@ -565,7 +610,7 @@ const suites = [
   "packages/arcadekit/test/session-joining.test.ts", "packages/arcadekit/test/session-link.test.ts", "packages/arcadekit/test/session-memory.test.ts", "packages/arcadekit/test/session-online.test.ts",
   "packages/arcadekit/test/session-policy.test.ts", "packages/arcadekit/test/session-replica.test.ts", "packages/arcadekit/test/session-save.test.ts", "packages/arcadekit/test/timers.test.ts",
   "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/rebinding.test.ts", "packages/arcadekit/test/layer.test.ts",
-  "packages/arcadekit/test/vector.test.ts"
+  "packages/arcadekit/test/vector.test.ts", "packages/arcadekit/test/page-guess.test.ts"
 ]
 
 const pages = [

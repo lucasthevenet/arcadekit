@@ -1,6 +1,6 @@
 # Audio: a sound belongs to a node, and its place in the clip belongs to it too
 
-Status: **first version, for review.** Nothing in `packages/` or `examples/` has changed. Everything below runs in [`prototype/`](prototype), on top of the package as it is at b9c975b.
+Status: **stage 1 is built, the rest is for review.** Of the audio nothing in `packages/` or `examples/` has changed. Everything below runs in [`prototype/`](prototype). What is measured of today's module was measured at b9c975b.
 
 The audio module is older than nodes. This version makes a sound a part of a page, as `Draw2D` and `Draw3D` make a picture a part of it. The reference is Godot 4.8, read in its source.
 
@@ -24,7 +24,7 @@ yield* Audio.mix(music, { lowpass: 500, gain: 0.6, fade: 250 })
 - **Nobody moves a voice or an ear.** A sound is heard from its node by the camera of the picture.
 - In ion-rush, `services.ts` keeps the record in `localStorage` and nothing else. The source of the game loses 86 lines and gains 34.
 
-**What I would like you to decide:** the shape (sections 2 to 6), stage 1, which changes the tree and not the audio, and what is dropped (section 7).
+**What I would like you to decide:** the shape (sections 2 to 6) and what is dropped (section 7). Stage 1 changes the tree and not the audio, and is worth having either way.
 
 ## 1. The problems
 
@@ -92,7 +92,7 @@ All four are tests in [`rollback.test.ts`](prototype/rollback.test.ts), with two
 
 ### What a page keeps of a guess
 
-One way around the rule is left, and I measured it too ([`guess.test.ts`](prototype/guess.test.ts)):
+A page had one more way around the rule. I measured it, and stage 1 closes it ([`guess.test.ts`](prototype/guess.test.ts)):
 
 ```ts
 const alarm = yield* Node.state(false)
@@ -100,15 +100,17 @@ yield* Node.connect(arena.struck, () => alarm.set(true))        // told for a gu
 yield* Audio.Sound.add("Siren", { clip: siren, loop: true, playing: alarm.get })
 ```
 
-`alarm` is state of the page, so asking for its confirmed value gives what it is. The siren plays for a hit that never was. The same happens with a mode that the handler goes to, and with a signal that a `Node.process` emits after it read the game.
+`alarm` is state of the page, so asking for its confirmed value gave what it is. The siren played for a hit that never was. The same happened with a mode that the handler goes to, and with a signal that a `Node.process` emits after it read the game.
 
-The audio module cannot see this. The tree can. While a prediction is told or read in a handler or a process, `tree.guess` is on. A cell that is set then, or a node that is made then, is marked. `Node.confirmed` of a marked cell throws, and so does a `Sound` or a `cue` that comes from one:
+The audio module cannot see this. The tree can. While a prediction is told or read in a handler or a process, `tree.guess` is on. A cell that is set then, or a node that is made then, is marked. `Node.confirmed` of a marked cell throws, and a `Sound` or a `cue` that comes from one will do the same:
 
-> Page/Arena.View/# keeps something that was only predicted, so it does not know what is confirmed. Set it from `.confirmed` or `Node.confirmed`
+> Page/Arena.View/# keeps something that was only predicted, so it cannot say what is confirmed. Set it from `.confirmed` or `Node.confirmed`, in a handler or a process that asks for nothing predicted
 
-I tried it in a copy of the package: 33 lines added in three files, and the 1223 unit tests pass after one fake match of a test got a tree. It is [`guess.patch`](prototype/guess.patch), and stage 1. The browser tests did not run with it, and I did not measure what it costs per tick.
+There are more ways into the state of a page than those three: where a node is, what `match.predicted` gives, a timer, a tween or a timeline that a guess started, a member that it added, a world of entities, and a row of a predicted list. Each has its test in [`page-guess.test.ts`](../../packages/arcadekit/test/page-guess.test.ts). Without the marks, all 20 pass a guess for confirmed.
 
-What still gets through is a guess that leaves the tree: a `let` beside the node, or work that `Node.fork` finishes later.
+A page with up to 3000 followed nodes and a tick of a game cost the same with the marks and without them, as far as I can measure.
+
+What still gets through is a guess that leaves the tree: a `let` beside the node, work that `Node.fork` finishes later, a body that a guess pushed, or a member that is missing because a guess ended it. What `make` reads does not count either, because it says what a node is like.
 
 ## 3. A sound that goes on
 
@@ -329,8 +331,8 @@ Three of its ideas are in the recommended shape: buses as constants, several cli
 
 ### The weakest points
 
-1. **A guess that leaves the tree is heard.** Section 2 says what gets through after stage 1. Without stage 1, state of the page gets through as well.
-2. **The marks can be too strict.** A process that reads something predicted and then sets a state from something confirmed gets that state marked. The way out is two processes, and the message does not say so yet.
+1. **A guess that leaves the tree is heard.** Section 2 says what still gets through.
+2. **The marks can be too strict.** A process that reads something predicted and then sets a state from something confirmed gets that state marked. The way out is two processes, and the message says so.
 3. **`ended` does not come while the device is locked.** An intro that waits for its narrator waits for the gesture. That is right for a voice and surprising for a splash screen, which should count ticks.
 4. **A confirmed sound is late.** On a remote match it comes about one round trip after the picture. That is so today. A shot that must follow the finger is a cue of `Seat.anyone.pressed`, and the page takes the risk that the game refuses the shot.
 5. **A frozen match does not hold its sounds.** The page says `playing`. The other shape did it by itself, but then the music over a pause menu needs an exception.
@@ -346,7 +348,7 @@ A game still announces and never plays. Checkpoints, recordings and the wire hav
 
 Each is a pull request with its changeset and its tests. Stages 2 to 6 add files that only their tests import, so nothing is half moved. Stage 7 exchanges the module.
 
-1. **The page knows what it only guesses.** The marks of [`guess.patch`](prototype/guess.patch), a sentence in the guide of `Node.confirmed`, and a measurement of the tick. It repairs `Node.confirmed` for pictures too, and is worth having if the rest is refused.
+1. **The page knows what it only guesses. Done.** The marks, their tests and rules, a paragraph in the guide, and a measurement of the tick. It repairs `Node.confirmed` for pictures too, and is worth having if the rest is refused.
 2. **`Audio.Sound` and the devices.** The clock of a sound, voices and priorities, buses as constants with their gain, `WebAudio.layer` with the lock and the hidden page, `Audio.silent`, `Audio.stream`, `prepare` and `stats`. Tests: the part of the proof before and at the gesture in Chromium, and the first two tests of `rules.test.ts`.
 3. **Sounds and rollback.** A sound waits for its node, outlives a wrong end, and is taken up again. Tests: `rollback.test.ts`, without its cue.
 4. **Places.** `point2D`, `point3D`, `ears2D`, `ears3D`, and what `Three` has to say about its camera. Tests: the moving source and the turning camera.
@@ -518,7 +520,7 @@ pnpm exec vitest run --config design/audio/prototype/vitest.config.ts
 | --- | --- |
 | [`rollback.test.ts`](prototype/rollback.test.ts) | Two machines and a room that disagrees. The last test is today's module, for problems 1 to 3 |
 | [`rules.test.ts`](prototype/rules.test.ts) | A stolen voice comes back in its place, reach, mixes, ends, and a locked device |
-| [`guess.test.ts`](prototype/guess.test.ts) | What a page keeps of a guess, without the marks of stage 1. With them it needs `GUESS=marks` |
+| [`guess.test.ts`](prototype/guess.test.ts) | What a page keeps of a guess, and that a sound from it is refused |
 | [`ion-rush/test/game.test.ts`](prototype/ion-rush/test/game.test.ts) | The test of the game, on the new shape |
 
 The prototype imports the inside of the built package, so run `pnpm run build` first.

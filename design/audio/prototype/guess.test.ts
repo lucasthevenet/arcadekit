@@ -1,6 +1,6 @@
 /**
- * What a page keeps of a prediction in its own state. The first three play for a hit that never was, on the package as it
- * is. With the marks of `guess.patch` they fail instead, and say what to write.
+ * What a page keeps of a prediction in its own state. Before the page marked it, the first three played for a hit that
+ * never was. Now they fail, and say what to write.
  */
 import { Effect } from "effect"
 import { expect, it } from "vitest"
@@ -85,15 +85,12 @@ const outcome = (make: (arena: Seen) => Effect.Effect<unknown, never, any>, riva
     }
   }).pipe(Effect.catchCause(cause => Effect.sync(() => void (why = /TypeError: (.*)/.exec(String(cause))?.[1] ?? String(cause)))))).then(() => why || heard)
 }
-const marks = process.env.GUESS === "marks"
 for (const [name, make] of Object.entries(cases)) {
   const sure = name.startsWith("the same")
   it(`${name}, for a hit that never was`, async () => {
     const got = await outcome(make, true)
-    console.log(`${name}: ${got}`)
     if (sure) expect(got).toBe(0)
-    else if (marks) expect(got).toMatch(/only predicted/)
-    else expect(got).toBe(1)
+    else expect(got).toMatch(/only predicted/)
   })
 }
 it("the last one plays both for a hit that was", async () => expect(await outcome(cases["the same, from what is confirmed"], false)).toBe(2))

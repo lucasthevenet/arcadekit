@@ -18,6 +18,12 @@ export class Mixer extends Context.Service<Mixer, {
 }>()("arcadekit/Audio/Mixer") {}
 
 const secondsOf = (input: Duration.Input | undefined) => input === undefined ? 0 : Duration.toSeconds(Duration.fromInputUnsafe(input))
+/** What says how something sounds may be a prediction, and what is done after it has been asked is none because of it. */
+const shown = <A>(run: Run<A>) => Effect.flatMap(Current, ({ tree }) => {
+  const { guess } = tree
+  return Effect.ensuring(run, Effect.sync(() => { tree.guess = guess }))
+}) as Run<A>
+const guessed = (what: string) => new TypeError(`${what} follows from something that was only predicted, so it could be heard for a tick that never was. Use \`.confirmed\` or \`Node.confirmed\``)
 const ask = <A>(value: A | Effect.Effect<A, never, any>): Run<A> => (Effect.isEffect(value) ? value : Effect.succeed(value)) as Run<A>
 /** The answer of the confirmed tick. While the game node is not in it, the last answer holds. */
 const surely = <A>(value: A | Effect.Effect<A, never, any>) => {
@@ -191,6 +197,7 @@ function loaded(desk: Desk, owner: Live, clip: Clip | Stream) {
 export const sounding = (props: SoundProps) => Effect.gen(function*() {
   const { desk } = yield* Mixer, node = yield* Making, { tree } = node, { driver } = desk
   pageOf(node)
+  if (node.guessed) throw guessed("This sound")
   const { clip, loop = false, bus = { _tag: "Master", name: "master" } as Master, priority = 0, from } = props
   const fade = secondsOf(props.fade), ended = yield* Node.signal(), track = loaded(desk, node, clip)
   const shared = stepOf(node), followed = followedBy(node), path = followed ? pathIn(node) : ""
@@ -214,7 +221,7 @@ export const sounding = (props: SoundProps) => Effect.gen(function*() {
     // Whether it is heard.
     const wants = there && (yield* playing) === true, now = (yield* level) ?? 0
     me.wants = wants && loadedNow !== "failed"
-    if (!shared) yield* step.beat(desk, node)
+    if (!shared) yield* shown(step.beat(desk, node))
     // The last one that stops takes the time with it, and not one tick later.
     if (!me.wants && step.cursor.runs && ![...step.members].some(it => it.wants)) step.cursor.hold(driver.clock(tree))
     if (loadedNow === "failed") {
@@ -222,8 +229,8 @@ export const sounding = (props: SoundProps) => Effect.gen(function*() {
       return yield* ended.emit()
     }
     // How it sounds.
-    const place = from ? placed(desk, node, from) : { near: 1, pan: yield* pan }
-    const next: Look = { ...place ?? { near: 0, pan: 0 }, lowpass: yield* lowpass }
+    const place = yield* shown(from ? Effect.sync(() => placed(desk, node, from)) : Effect.map(pan, pan => ({ near: 1, pan })))
+    const next: Look = { ...place ?? { near: 0, pan: 0 }, lowpass: yield* shown(lowpass) }
     if (!loadedNow || !step.cursor.runs) return me.voice && !wants ? stop() : undefined
     const time = driver.soon(tree), at = step.cursor.at(time), { seconds } = loadedNow
     if (!loop && step.cursor.at(driver.clock(tree)) >= seconds) {
@@ -270,7 +277,7 @@ export const cued = (signal: unknown, clip: Clip | readonly Clip[], shot: Tellin
   const followed = followedBy(node)
   let last = -1
   /** `last` is where it was when it left. */
-  const play = (value: unknown, was?: Pick<Look, "near" | "pan">): Run => Effect.map(
+  const play = (value: unknown, was?: Pick<Look, "near" | "pan">): Run => tree.guess ? Effect.die(guessed("This cue")) : Effect.map(
     // Whether there is a shot is asked of the confirmed tick, as everything is that can turn silence into sound.
     Node.confirmed(Effect.suspend(() => ask(typeof shot === "function" ? shot(value) as Shot | undefined : shot))) as Run<Shot | undefined>,
     one => {
@@ -285,7 +292,7 @@ export const cued = (signal: unknown, clip: Clip | readonly Clip[], shot: Tellin
       })
     }
   )
-  yield* Node.connect(signal as Node.Heard<unknown>, value => play(value))
+  yield* Node.connect(signal as Node.Heard<unknown>, value => Effect.suspend(() => play(value)))
   owner.processes.push(beatOf(desk, tree))
   // What a game node says at its end is confirmed when this node is gone already, so somebody has to stay and listen.
   if (!followed || Effect.isEffect(signal)) return

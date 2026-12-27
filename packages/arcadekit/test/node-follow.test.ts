@@ -272,7 +272,7 @@ describe("what a page has heard", () => {
   /** A match in which the test says what each beat brings. */
   const listening = () => {
     let now: { sure: Said[]; guessed: Said[] } = { sure: [], guessed: [] }, settled = 0
-    const ears = new Ears({ running: { echoes: () => now, get confirmed() { return { tick: settled } } } } as never)
+    const ears = new Ears({ running: { echoes: () => now, get confirmed() { return { tick: settled } } }, node: { tree: { guessing: (run: unknown) => run } } } as never)
     const listen = (at = 0) => {
       const heard: string[] = [], sure: string[] = []
       const followed = new Followed({} as never, ears, undefined, { id: 5, type: "Gun" } as never, {} as never, { at: undefined, id: undefined })

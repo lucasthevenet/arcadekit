@@ -62,7 +62,7 @@ import { type Game, gameOf, type InScope } from "./internal/kernel/game.js"
 import { gather, offered } from "./internal/node/branches.js"
 import { cellOf, type Heard, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
 import {
-  actor, adopt, pageOf, Channel, Countdown, Current, fill, type Kind, type Live, Making, pathOf, rest,
+  actor, adopt, pageOf, Channel, Countdown, Current, fill, heed, type Kind, type Live, Making, pathOf, rest,
   Wiring, within
 } from "./internal/node/tree.js"
 import { ticksIn } from "./internal/node/time.js"
@@ -70,7 +70,7 @@ import { acquire, type Store } from "./assets/Asset.js"
 import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
 import { ownTold } from "./internal/node/controls.js"
 import { isFromPlayer } from "./internal/said.js"
-import { followedBy, isAbsent, type Shown } from "./internal/page/follow.js"
+import { followedBy, followedOf, isAbsent, type Shown } from "./internal/page/follow.js"
 import type { Match } from "./internal/page/match.js"
 import { following } from "./internal/page/seats.js"
 import type * as Message from "./Message.js"
@@ -424,8 +424,12 @@ export const part = <Self, Shape>(
  * @since 1.0.0-alpha.3
  */
 export const all = <Self, Shape>(type: Context.Service<Self, Shape>): Effect.Effect<readonly Shape[], never, Current> =>
-  Effect.map(Current, node =>
-    rest(node).nodes().filter(it => it.kind.key === type.key && !it.freed).map(it => it.shape!.of as Shape))
+  Effect.map(Current, node => {
+    const tree = rest(node), those = tree.nodes().filter(it => it.kind.key === type.key && !it.freed)
+    const guess = tree.page && those.find(it => it.guessed || followedOf(it))
+    if (guess) heed(guess)
+    return those.map(it => it.shape!.of as Shape)
+  })
 
 /**
  * Put a part of this node into a box. `own` says what the box is, such as `Node2D.place`, `Draw2D.item` or
@@ -489,10 +493,15 @@ export const group = <Self, Offered, Shape extends Offered, Props, R, R2 = never
 ): Effect.Effect<Group<Props, Shape>, never, Current | Making | Wiring | Open<Self, R> | R2> =>
   gather(name, `Group/${type.key}`, kindOf(type), each && (it => each(offered(it), it.props as Props)), (holder, living): Group<Props, Shape> => {
     const those = (test: (props: Props) => boolean) => living().filter(it => test(it.props as Props))
+    const known = (members: readonly Live[]) => {
+      const guess = members.find(it => it.guessed)
+      if (guess) heed(guess)
+      return members
+    }
     return {
       spawn: (...[props]) => Effect.map(Effect.suspend(() => holder.join!(props ?? {}) as Effect.Effect<Live>), offered<Shape>),
-      all: Effect.sync(() => living().map(offered<Shape>)),
-      find: test => Effect.sync(() => Option.map(Option.fromUndefinedOr(those(test)[0]), offered<Shape>)),
+      all: Effect.sync(() => known(living()).map(offered<Shape>)),
+      find: test => Effect.sync(() => Option.map(Option.fromUndefinedOr(known(those(test))[0]), offered<Shape>)),
       free: (test = () => true) => Effect.sync(() => those(test).forEach(it => holder.tree.free(it)))
     }
   }) as never
@@ -742,8 +751,12 @@ export const each = <A, Self, Offered, Shape extends Offered, R, R2 = never>(
   const make = () => Effect.flatMap(Making, holder => {
     const members = new Map<string, Member>()
     let last: readonly A[] | undefined
+    /** Whether the list was a prediction when it was read. */
+    let guess = false
     const compare: Effect.Effect<void, never, any> = Effect.flatMap(within(parent, () => items as Effect.Effect<readonly A[]>), all => {
+      guess = tree.learned
       if (!all || all === last) return Effect.void
+      if (guess) tree.guess = true
       last = all
       const order = new Map<string, number>()
       for (const item of all) {
@@ -763,7 +776,10 @@ export const each = <A, Self, Offered, Shape extends Offered, R, R2 = never>(
         }
         const member: Member = { item, live: undefined }
         members.set(own, member)
-        return Effect.map(holder.join!(Effect.sync(() => member.item)), live => { member.live = live })
+        return Effect.map(holder.join!(Effect.sync(() => {
+          if (guess) heed(holder)
+          return member.item
+        })), live => { member.live = live })
       }, { discard: true }), Effect.sync(() => {
         const at = new Map([...members].map(([own, { live }]) => [live, order.get(own)!])), place = (node: Live) => at.get(node) ?? -1
         if (holder.children.some((node, i) => i > 0 && place(holder.children[i - 1]!) > place(node))) {
@@ -774,7 +790,7 @@ export const each = <A, Self, Offered, Shape extends Offered, R, R2 = never>(
     holder.join = props => tree.mount(kind, "#", props, holder)
     holder.processes.push(compare)
     // The node that has the list is ready then.
-    return tree.later(() => compare)
+    return tree.later(() => Effect.asVoid(within(holder, () => compare)))
   })
   return adopt<void>({ key: `Each/${type.key}`, make, of: kind }, name, {})
 }) as never
@@ -795,8 +811,21 @@ export const ending = <R>(effect: Effect.Effect<unknown, never, R>): Effect.Effe
     node.ending = Effect.asVoid(effect) as Effect.Effect<void>
   }) as never
 
-/** Whether the game node that this one follows is gone, so that this one plays its {@link ending}. */
-export const leaving: Effect.Effect<boolean, never, Current> = Effect.map(Current, node => followedBy(node)?.last() !== undefined)
+/**
+ * Whether the game node that this one follows is gone, so that this one plays its {@link ending}. In {@link confirmed} it
+ * is false until every machine agrees on that.
+ */
+export const leaving: Effect.Effect<boolean, never, Current> = Effect.map(Current, node => {
+  const followed = followedBy(node), { tree } = node
+  if (!followed) return false
+  if (tree.agreed) {
+    // It gives no answer without the game node, and one that the confirmed tick still has is not gone, whatever is shown.
+    followed.agreed()
+    return false
+  }
+  tree.suspect()
+  return followed.last() !== undefined
+})
 
 /**
  * Do something before each frame of the display, with the seconds since the last one, such as moving sparks. What the
@@ -891,6 +920,10 @@ export const between: {
  *
  * It gives nothing while the game node is not in that tick. That is so for one that has just come, and for one that is
  * gone for good. With {@link between} inside, a value goes smoothly from what was confirmed a tick before.
+ *
+ * What the page keeps itself has no confirmed value when it was set because of a prediction: by a handler of `flag.taken`,
+ * by a process that reads `flag.owner`, or in anything that follows from them. This fails then and names the node. Set it
+ * from `flag.taken.confirmed` or from this instead.
  *
  * @example
  * ```ts
