@@ -1,75 +1,8 @@
-import {
-  AdditiveBlending,
-  BufferGeometry,
-  Color,
-  DoubleSide,
-  Float32BufferAttribute,
-  MeshBasicMaterial,
-  MeshPhongMaterial,
-  PlaneGeometry
-} from "three"
-import { texture } from "./track.ts"
+import type { Three } from "@arcadekit/three"
+import { AdditiveBlending, Color, DoubleSide, MeshBasicMaterial, MeshStandardMaterial } from "three"
+import { alloy, carbon, glass, Panels, pearl, surfaceMap, titanium, type Vertex } from "./ship-panels.ts"
 
-type Point = readonly [x: number, y: number, z: number]
-type Section = readonly [z: number, x: number, y: number, halfWidth: number, halfHeight: number]
-
-const carbon = 0x171d29
-const titanium = 0x55637a
-const pearl = 0xfaf8f4
-
-// Each surface shares one buffer, even the small painted details. Duplicate the
-// vertices at each crease so the normals stay sharp on the machined edges.
-class Panels {
-  private readonly points: number[] = []
-  private readonly colors: number[] = []
-
-  constructor(private readonly fade?: (p: Point) => number) {}
-
-  face(paint: number, ...corners: Point[]) {
-    const color = new Color(paint)
-    for (let i = 2; i < corners.length; i++) {
-      for (const point of [corners[0]!, corners[i - 1]!, corners[i]!]) {
-        this.points.push(...point)
-        this.colors.push(color.r, color.g, color.b)
-        if (this.fade) this.colors.push(this.fade(point))
-      }
-    }
-  }
-
-  // Loft a series of chamfered cross sections down the ship's long axis.
-  shell(paint: number, ...sections: Section[]) {
-    let last: Point[] = []
-    for (const [z, x, y, w, h] of sections) {
-      const bevel = Math.min(w, h) * 0.5
-      const ring: Point[] = [
-        [x - w + bevel, y + h, z],
-        [x + w - bevel, y + h, z],
-        [x + w, y + h - bevel, z],
-        [x + w, y - h + bevel, z],
-        [x + w - bevel, y - h, z],
-        [x - w + bevel, y - h, z],
-        [x - w, y - h + bevel, z],
-        [x - w, y + h - bevel, z]
-      ]
-      if (last.length === 0) this.face(paint, ...ring)
-      else
-        ring.forEach((p, i) => {
-          const next = (i + 1) % ring.length
-          this.face(paint, last[i]!, p, ring[next]!, last[next]!)
-        })
-      last = ring
-    }
-    this.face(paint, ...last)
-  }
-
-  geometry() {
-    const geometry = new BufferGeometry()
-    geometry.setAttribute("position", new Float32BufferAttribute(this.points, 3))
-    geometry.setAttribute("color", new Float32BufferAttribute(this.colors, this.fade ? 4 : 3))
-    geometry.computeVertexNormals()
-    return geometry
-  }
-}
+type Point = Three.Vec3
 
 function fuselage(body: Panels, accent: number) {
   body.shell(
@@ -87,234 +20,351 @@ function fuselage(body: Panels, accent: number) {
     [1.6, 0, 0.13, 0.54, 0.12]
   )
   body.shell(accent, [-2.73, 0, 0.042, 0.13, 0.02], [-1.64, 0, 0.245, 0.22, 0.02], [0.61, 0, 0.35, 0.46, 0.02])
-  // Layer the windscreen over a narrow metallic seal.
-  body.shell(titanium, [-1.8, 0, 0.23, 0.26, 0.02], [-0.51, 0, 0.38, 0.48, 0.1], [0.74, 0, 0.34, 0.39, 0.04])
-  body.shell(
-    0x0b1c2d,
-    [-1.75, 0, 0.24, 0.25, 0.025],
-    [-0.56, 0, 0.43, 0.42, 0.215],
-    [-0.11, 0, 0.46, 0.42, 0.2],
-    [0.71, 0, 0.36, 0.33, 0.04]
-  )
-  body.shell(
-    0x386b87,
-    [-1.58, 0, 0.311, 0.18, 0.006],
-    [-0.56, 0, 0.647, 0.297, 0.006],
-    [-0.12, 0, 0.663, 0.302, 0.006]
-  )
-  body.shell(0x33405a, [-0.11, 0, 0.656, 0.304, 0.009], [0.11, 0, 0.59, 0.322, 0.009])
-  body.shell(0x608fa6, [-0.12, 0, 0.66, 0.305, 0.009], [-0.06, 0, 0.643, 0.31, 0.009])
+  // A stretched bubble canopy with a polished sill and two narrow hoops.
+  const dome = (u: number, v: number, trim = 0): Point => {
+    const arc = Math.PI * u
+    const angle = Math.PI * (v - 0.5)
+    const taper = Math.cos(angle)
+    const z = -0.45 + 1.38 * Math.sin(angle)
+    return [(0.49 + trim) * taper * Math.cos(arc), 0.319 + 0.068 * z + (0.42 + trim) * taper * Math.sin(arc), z]
+  }
+  body.patch(glass, 22, 30, dome)
+  body.patch(alloy, 22, 1, (u, v) => dome(u, 0.6 + v * 0.015, 0.01))
+  for (const side of [0, 1]) {
+    body.patch(titanium, 2, 22, (u, v) => dome(side + (u - 0.5) * 0.068, v, 0.012))
+    body.patch(carbon, 1, 22, (u, v) => dome(side + (u - 0.5) * 0.035, v, 0.017))
+  }
+  body.patch(carbon, 22, 1, (u, v) => dome(u, 0.37 + 0.006 * v, 0.007))
   body.shell(pearl, [0.46, 0, 0.405, 0.34, 0.082], [0.84, 0, 0.37, 0.41, 0.065], [1.93, 0, 0.18, 0.22, 0.045])
   for (let n = 0; n < 7; n++) {
     const z = 0.93 + n * 0.116
     const w = 0.29 - n * 0.018
     const y = 0.428 - n * 0.022
     body.shell(carbon, [z, 0, y, w, 0.011], [z + 0.074, 0, y - 0.005, w - 0.035, 0.02])
+    body.face(
+      titanium,
+      [-w, y + 0.013, z],
+      [w, y + 0.013, z],
+      [w, y + 0.015, z + 0.025],
+      [-w, y + 0.015, z + 0.025]
+    )
   }
 }
 
-function wing(body: Panels, lights: Panels, side: number, accent: number, player: boolean) {
-  // The outer skids are connected by a pair of exposed suspension arms.
-  for (const z of [-1.45, -0.31]) {
-    body.shell(titanium, [z, side, -0.14, 0.61, 0.055], [z + 0.16, side, -0.12, 0.62, 0.065])
+// Keep the suspension arms and paint attached to the curved stabilizer.
+function skid(body: Panels, lights: Panels, side: number, accent: number) {
+  const rail = (u: number, v: number): Point => {
+    const arc = 2 * Math.PI * u
+    const sweep = Math.sin(Math.PI * v)
+    const x = 1.04 + 0.896 * v + 0.111 * sweep
+    const y = -0.133 * v + 0.038 * sweep
+    const radius = 0.049 + 0.137 * sweep * (1.56 - 1.19 * v)
+    return [side * (x + radius * Math.cos(arc)), y + 0.92 * radius * Math.sin(arc), -2.47 + 4.08 * v]
   }
-  body.shell(
-    carbon,
-    [-2.32, side * 1.02, 0, 0.14, 0.085],
-    [-1.36, side * 1.39, -0.06, 0.22, 0.19],
-    [1.16, side * 1.89, -0.15, 0.086, 0.085]
-  )
-  body.shell(
-    pearl,
-    [-2.47, side * 1.05, 0.06, 0.06, 0.034],
-    [-1.31, side * 1.41, 0.03, 0.225, 0.126],
-    [1.55, side * 1.94, -0.13, 0.06, 0.042]
-  )
-  body.shell(
-    accent,
-    [-2.44, side * 1.05, 0.09, 0.035, 0.012],
-    [-1.31, side * 1.45, 0.15, 0.1, 0.013],
-    [0.77, side * 1.86, -0.015, 0.037, 0.014]
-  )
+  for (const [paint, start, end] of [
+    [pearl, -0.045, 0.415],
+    [alloy, 0.415, 0.478],
+    [carbon, 0.478, 0.859],
+    [accent, 0.859, 0.955]
+  ] as const) {
+    body.patch(paint, paint === pearl ? 12 : 4, 24, (u, v) => rail(start + u * (end - start), v))
+  }
+  for (const end of [0, 1]) {
+    body.face(carbon, ...Array.from({ length: 24 }, (_, i) => rail(i / 24, end)))
+  }
+  body.patch(accent, 4, 18, (u, v) => {
+    const [x, y, z] = rail(0.108 + 0.142 * u, 0.035 + 0.805 * v)
+    return [x + 0.002 * side, y + 0.003, z]
+  })
+  for (const v of [0.235, 0.54, 0.79, 0.94]) {
+    const [x, y, z] = rail(0.25, v)
+    const outer = Math.abs(x)
+    const center = 0.5 * (0.41 + outer)
+    const width = 0.5 * (outer - 0.41)
+    const h = Math.min(y - 0.059, -0.109)
+    body.shell(alloy, [z - 0.023, side * center, h, width, 0.045], [z + 0.119, side * center, h, width, 0.051])
+    body.shell(
+      titanium,
+      [z + 0.016, side * center, h + 0.046, width, 0.008],
+      [z + 0.053, side * center, h + 0.051, width, 0.008]
+    )
+  }
+  lights.shell(0x84faff, [1.575, side * 1.936, -0.122, 0.034, 0.02], [1.614, side * 1.936, -0.122, 0.029, 0.015])
+}
 
-  // Flat upper deck for the race paint, with a dark intake beneath the leading edge.
+function wing(body: Panels, lights: Panels, side: number, accent: number, player: boolean) {
+  skid(body, lights, side, accent)
+
+  // The deck, its rolled edges and the livery use the same surface, so
+  // stripes follow the crown of the wing as it sweeps back into the lamps.
   body.shell(
     carbon,
     [-0.94, side * 0.83, 0.025, 0.25, 0.07],
-    [0.28, side * 1.12, 0.05, 0.55, 0.24],
-    [2, side * 1.15, 0.05, 0.39, 0.22]
+    [0.28, side * 1.12, 0.05, 0.55, 0.21],
+    [2.1, side * 1.15, 0.05, 0.36, 0.15]
   )
-  body.shell(
-    pearl,
-    [-1, side * 0.78, 0.16, 0.18, 0.056],
-    [0.2, side * 1.065, 0.24, 0.61, 0.11],
-    [1.94, side * 1.05, 0.24, 0.5, 0.11]
-  )
-  body.shell(pearl, [1.94, side * 1.05, 0.24, 0.5, 0.11], [2.22, side * 1.02, 0.19, 0.39, 0.08])
-  const stripe = (x: number, width: number, paint: number) =>
-    body.face(
-      paint,
-      [side * x, 0.354, 0.21],
-      [side * (x + width), 0.354, 0.21],
-      [side * (x + width - 0.15), 0.354, 1.94],
-      [side * (x - 0.15), 0.354, 1.94]
-    )
-  stripe(1.25, 0.23, accent)
-  stripe(1.51, 0.04, carbon)
-  stripe(0.74, 0.012, titanium)
-  stripe(0.692, 0.034, accent)
-  for (let i = 0; i < 3; i++) {
-    const x = 0.85 + i * 0.074
-    body.face(
-      titanium,
-      [side * x, 0.356, 1.5],
-      [side * (x + 0.057), 0.356, 1.5],
-      [side * (x - 0.06), 0.356, 1.72],
-      [side * (x - 0.117), 0.356, 1.72]
+  const deck = (u: number, v: number, lift = 0): Point => {
+    const shoulder = 0.99 - 0.63 * (1 - v) ** 4 + 0.16 * Math.sin(Math.PI * v)
+    const x = 0.5 + shoulder * u
+    const y = 0.39 + 0.07 * Math.sin(v * Math.PI) - 0.19 * (u - 0.3) ** 2 - 0.145 * (1 - v) ** 5 - 0.115 * v ** 7
+    return [side * x, y + lift, -0.83 + 3.08 * v - 0.12 * (1 - u)]
+  }
+  body.patch(pearl, 12, 24, deck)
+  // Return the fairing around the outside and seal both ends.
+  for (const edge of [0, 1]) {
+    body.patch(pearl, 4, 24, (u, v) => {
+      const [x, y, z] = deck(edge, v)
+      return [x + side * (edge ? 1 : -1) * 0.039 * Math.sin(u * Math.PI), y - 0.17 * u, z - 0.055 * u]
+    })
+    body.patch(pearl, 12, 3, (u, v) => {
+      const [x, y, z] = deck(u, edge)
+      return [x, y - 0.17 * v, z - 0.055 * v]
+    })
+  }
+  const stripe = (start: number, w: number, paint: number) =>
+    body.patch(paint, 2, 18, (u, v) => deck(start + w * u - 0.082 * v, 0.148 + 0.85 * v, 0.003))
+  stripe(0.695, 0.044, accent)
+  stripe(0.759, 0.197, accent)
+  stripe(0.974, 0.009, alloy)
+  stripe(0.162, 0.012, titanium)
+  if (player) raceNumber(body, side, deck)
+  else stripe(0.25, 0.29, accent)
+  for (const v of [0.18, 0.59, 0.919]) {
+    body.patch(alloy, 16, 1, (u, w) => deck(u, v + w * 0.003, 0.004))
+    for (const x of [0.11, 0.62, 0.962])
+      body.patch(titanium, 1, 1, (u, w) => deck(x + 0.02 * u, v + 0.01 + 0.007 * w, 0.005))
+  }
+  for (let i = 0; i < 3; i++)
+    body.patch(alloy, 2, 3, (u, v) => deck(0.26 + 0.079 * i + 0.05 * u - 0.075 * v, 0.716 + 0.07 * v, 0.004))
+  // Recessed intakes and thin radiator vanes.
+  for (const h of [-0.102, 0.134])
+    body.shell(titanium, [0.337, side * 1.641, h, 0.064, 0.014], [1.447, side * 1.555, h, 0.078, 0.013])
+  body.shell(carbon, [0.334, side * 1.64, 0.015, 0.031, 0.114], [1.45, side * 1.544, 0.015, 0.043, 0.114])
+  for (let i = 0; i < 7; i++) {
+    const x = side * (1.68 - 0.012 * i)
+    body.shell(
+      alloy,
+      [0.41 + 0.148 * i, x, 0.007, 0.018, 0.116],
+      [0.49 + 0.148 * i, x + 0.01 * side, 0.029, 0.018, 0.12]
     )
   }
-  // Wrap the racing stripe around the lip at the trailing edge.
-  body.face(
-    accent,
-    [side * 1.1, 0.353, 1.94],
-    [side * 1.33, 0.353, 1.94],
-    [side * 1.313, 0.273, 2.22],
-    [side * 1.083, 0.273, 2.22]
-  )
-  if (!player) stripe(0.84, 0.33, accent)
 
-  // Swept, outward-canted stabilizers with painted tips.
-  const fin = (u: number, v: number, offset = 0): Point => [
-    side * (1.19 + 0.28 * v + offset),
-    0.34 + 0.54 * v,
-    0.82 + 1.1 * u + 1.02 * v - 0.33 * u * v
+  stabilizer(body, lights, side, accent)
+  taillight(body, lights, side)
+}
+
+// A swept carbon aerofoil, broad at the root and thin at the trailing edge.
+function stabilizer(body: Panels, lights: Panels, side: number, accent: number) {
+  const fin = (u: number, v: number, face: number): Point => [
+    side * (1.088 + 0.31 * v + face * (0.017 + 0.048 * Math.sin(Math.PI * u) * (1 - 0.53 * v))),
+    0.379 + 0.555 * v + 0.049 * Math.sin(Math.PI * u),
+    0.971 + 1.057 * u + 0.873 * v - 0.29 * u * v
   ]
   for (const face of [-1, 1]) {
-    const d = face * 0.043
-    body.face(carbon, fin(0, 0, d), fin(1, 0, d), fin(1, 1, d), fin(0, 1, d))
-    body.face(titanium, fin(0.51, 0, d * 1.1), fin(0.58, 0, d * 1.1), fin(0.58, 1, d * 1.1), fin(0.51, 1, d * 1.1))
-    body.face(accent, fin(0.69, 0, d * 1.1), fin(1, 0, d * 1.1), fin(1, 1, d * 1.1), fin(0.69, 1, d * 1.1))
+    body.patch(carbon, 14, 6, (u, v) => fin(u, v, face))
+    for (const [start, end] of [
+      [0.51, 0.57],
+      [0.621, 0.88]
+    ] as const)
+      body.patch(accent, 5, 6, (u, v) => fin(start + (end - start) * u + 0.045 * v, v, face * 1.095))
   }
-  for (const v of [0, 1])
-    body.face(titanium, fin(v, 0, -0.043), fin(v, 0, 0.043), fin(v, 1, 0.043), fin(v, 1, -0.043))
-  body.face(accent, fin(0, 1, -0.043), fin(0, 1, 0.043), fin(1, 1, 0.043), fin(1, 1, -0.043))
+  for (const edge of [0, 1]) {
+    body.patch(alloy, 1, 6, (u, v) => fin(edge, v, u * 2 - 1))
+    body.patch(carbon, 14, 1, (u, v) => fin(u, edge, v * 2 - 1))
+  }
+  body.shell(
+    alloy,
+    [0.904, side * 1.088, 0.439, 0.055, 0.023],
+    [1.18, side * 1.088, 0.449, 0.088, 0.041],
+    [2.033, side * 1.088, 0.362, 0.039, 0.035]
+  )
+  lights.patch(accent, 1, 5, (u, v) => fin(1.008, 0.065 + 0.903 * v, 1.3 * u - 0.65))
+}
 
-  // Twin segmented brake lamps.
-  body.shell(carbon, [2, side * 1.295, 0.055, 0.23, 0.14], [2.26, side * 1.25, 0.08, 0.21, 0.085])
-  for (const y of [0.05, 0.11]) {
-    lights.shell(0xff3026, [2.26, side * 1.25, y, 0.181, 0.018], [2.27, side * 1.25, y, 0.15, 0.017])
+// Slim, outward swept LED tail lights behind a polished bezel.
+function taillight(body: Panels, lights: Panels, side: number) {
+  const tail = (u: number, v: number, offset: number): Point => [
+    side * (1.025 + 0.407 * u + 0.037 * v),
+    0.035 + 0.138 * v + 0.023 * u,
+    2.214 + 0.039 * u + offset
+  ]
+  body.shell(carbon, [2.081, side * 1.217, 0.116, 0.247, 0.102], [2.202, side * 1.234, 0.117, 0.214, 0.084])
+  for (const edge of [0, 1]) {
+    const wall = (x: number, y: number, v: number): Point => {
+      const [a, b, c] = tail(x, y, 0)
+      return [a + side * (x - 0.5) * 0.066 * v, b + (y - 0.5) * 0.058 * v, c - 0.086 * v]
+    }
+    body.patch(alloy, 1, 1, (u, v) => wall(edge, u, v))
+    body.patch(carbon, 1, 1, (u, v) => wall(u, edge, v))
+  }
+  for (const [color, inset] of [
+    [alloy, 0.0],
+    [carbon, 0.045]
+  ] as const)
+    body.patch(color, 1, 1, (u, v) => tail(inset + u * (1 - 2 * inset), inset + v * (1 - 2 * inset), inset * 0.1))
+  for (const y of [0.22, 0.58]) {
+    lights.patch(0xff1813, 1, 1, (u, v) => tail(0.08 + u * 0.84, y + v * 0.22, 0.009))
+    for (let i = 0; i < 9; i++)
+      lights.patch(0xff9372, 1, 1, (u, v) => tail(0.103 + 0.089 * i + 0.068 * u, y + 0.065 + v * 0.079, 0.012))
   }
 }
 
 function engine(body: Panels, lights: Panels, x: number) {
-  for (const [z, w, h, paint] of [
-    [1.88, 0.51, 0.36, carbon],
-    [2.03, 0.496, 0.353, titanium],
-    [2.1, 0.487, 0.34, carbon],
-    [2.23, 0.47, 0.322, 0x354054],
-    [2.39, 0.457, 0.307, carbon],
-    [2.55, 0.448, 0.288, titanium],
-    [2.63, 0.436, 0.27, carbon]
+  // Superelliptical nozzles have long flat sides with smoothly rounded
+  // corners. Follow a single profile up the cowling and back down the throat.
+  const rim = (u: number, z: number, w: number, h: number): Point => {
+    const c = Math.cos(2 * Math.PI * u),
+      s = Math.sin(2 * Math.PI * u)
+    const radius = (c ** 4 + s ** 4) ** -0.25
+    return [x + w * c * radius, -0.123 + h * s * radius, z]
+  }
+  let start: [number, number, number] = [1.63, 0.5, 0.365]
+  for (const [surface, paint, z, w, h] of [
+    [body, carbon, 1.91, 0.519, 0.366],
+    [body, titanium, 1.963, 0.516, 0.365],
+    [body, alloy, 1.994, 0.501, 0.35],
+    [body, carbon, 2.22, 0.493, 0.34],
+    [body, titanium, 2.249, 0.495, 0.34],
+    [body, carbon, 2.282, 0.474, 0.325],
+    [body, alloy, 2.47, 0.472, 0.316],
+    [body, titanium, 2.489, 0.468, 0.317],
+    [body, carbon, 2.548, 0.466, 0.31],
+    [body, alloy, 2.645, 0.448, 0.296],
+    [body, titanium, 2.68, 0.426, 0.279],
+    [body, carbon, 2.68, 0.386, 0.24],
+    [lights, 0x007bfe, 2.663, 0.375, 0.229],
+    [body, alloy, 2.57, 0.352, 0.21],
+    [body, titanium, 2.55, 0.339, 0.197],
+    [lights, 0x009cff, 2.536, 0.325, 0.181],
+    [lights, 0x00dfff, 2.51, 0.302, 0.151],
+    [lights, 0x62faff, 2.483, 0.269, 0.115]
   ] as const) {
-    body.shell(paint, [z - 0.18, x, -0.123, w, h], [z, x, -0.123, w - 0.028, h - 0.018])
+    surface.patch(paint, 32, 1, (u, v) => (v ? rim(u, z, w, h) : rim(u, ...start)))
+    start = [z, w, h]
   }
-  // Thin vertical ribs along each nozzle.
-  for (let i = -2; i <= 2; i++) {
-    body.shell(titanium, [2.25, x + i * 0.094, 0.195, 0.019, 0.01], [2.58, x + i * 0.094, 0.142, 0.016, 0.009])
+  lights.face(0xffffff, ...Array.from({ length: 32 }, (_, i) => rim(i / 32, ...start)))
+  // Outer cooling jackets and alternating recessed ribs.
+  for (let i = 0; i < 24; i++) {
+    body.patch(i % 3 ? alloy : titanium, 2, 1, (u, v) =>
+      rim((i + 0.73 * u) / 24, 2.015 + 0.18 * v, 0.508 - 0.009 * v, 0.357 - 0.012 * v)
+    )
+    body.patch(alloy, 2, 1, (u, v) =>
+      rim((i + 0.88 * u) / 24, 2.295 + 0.157 * v, 0.481 - 0.003 * v, 0.334 - 0.009 * v)
+    )
+    body.patch(titanium, 1, 1, (u, v) =>
+      rim((i + 0.13 * u) / 24, 2.561 + 0.08 * v, 0.47 - 0.018 * v, 0.314 - 0.014 * v)
+    )
   }
-  lights.shell(0x008efc, [2.63, x, -0.123, 0.374, 0.224], [2.65, x, -0.123, 0.346, 0.202])
-  lights.shell(0x00edff, [2.65, x, -0.123, 0.302, 0.172], [2.666, x, -0.123, 0.288, 0.162])
-  lights.shell(0xc8ffff, [2.666, x, -0.123, 0.256, 0.118], [2.68, x, -0.123, 0.245, 0.105])
+  for (let i = 0; i < 12; i++) {
+    lights.patch(0x0088ff, 1, 1, (u, v) =>
+      rim((i + 0.05 * u) / 12, 2.567 + 0.089 * v, 0.355 + 0.021 * v, 0.211 + 0.017 * v)
+    )
+  }
+  for (let i = -2; i <= 2; i++)
+    body.shell(alloy, [2.229, x + 0.089 * i, 0.224, 0.031, 0.015], [2.54, x + 0.089 * i, 0.191, 0.03, 0.013])
 }
 
 // Stencil the number on both wings without font or texture dependencies.
-function raceNumber(body: Panels, side: number) {
-  const point = (x: number, z: number): Point => [side * 0.986 + x - 0.069 * z, 0.358, 0.34 + 0.64 * z]
+function raceNumber(body: Panels, side: number, deck: (u: number, v: number, lift: number) => Point) {
+  const point = (x: number, z: number): Point =>
+    deck(0.403 + side * (1.14 * x - 0.053 * z), 0.219 + 0.308 * z, 0.004)
   const bar = (x: number, z: number, w: number, h: number) =>
-    body.face(carbon, point(x, z), point(x + w, z), point(x + w, z + h), point(x, z + h))
+    body.patch(carbon, 3, 6, (u, v) => point(x + u * w, z + v * h))
   bar(-0.156, 0, 0.14, 0.16)
   bar(-0.156, 0.84, 0.14, 0.16)
-  bar(-0.156, 0.14, 0.045, 0.72)
-  bar(-0.061, 0.14, 0.045, 0.72)
+  bar(-0.156, 0.16, 0.045, 0.68)
+  bar(-0.061, 0.16, 0.045, 0.68)
   bar(0.021, 0, 0.14, 0.16)
-  body.face(carbon, point(0.116, 0.14), point(0.161, 0.14), point(0.08, 1), point(0.026, 1))
+  body.patch(carbon, 2, 8, (u, v) => point(0.113 + 0.048 * u - 0.086 * v, 0.16 + 0.84 * v))
 }
 
-// The nozzle sits at z = 0 in the plume mesh. Give the other vertices zero
-// alpha so the light fades along the jet and radially around the opening.
-function plumes() {
-  const jets = new Panels(([, , z]) => (z === 0 ? 1 : 0))
+// Concentric ion cones stay luminous even from a low side view. The core,
+// outer sheath and individual filaments share a single additive draw.
+function plumes(player: boolean) {
+  const jets = new Panels("light", player)
   for (const x of [-0.54, 0.54]) {
-    const rim = (i: number): Point => [x + Math.cos((i * Math.PI) / 10), 0.52 * Math.sin((i * Math.PI) / 10), 0.001]
-    for (let i = 0; i < 20; i++) jets.face(0x009cff, [x, 0, 0], rim(i), rim(i + 1))
-    for (const [width, height, length] of [
-      [0.3, 0.16, 1],
-      [0.21, 0.075, 0.64],
-      [0.13, 0.07, 1.42]
-    ] as const) {
-      for (const side of [-1, 1]) {
-        jets.face(
-          0x00acff,
-          [x - width, side * height, 0],
-          [x + width, side * height, 0],
-          [x + width * 0.68, side * height * 0.17, length],
-          [x - width * 0.68, side * height * 0.17, length]
-        )
-        jets.face(
-          0x0063e5,
-          [x + side * width, height, 0],
-          [x + side * width, -height, 0],
-          [x + side * width * 0.68, -height * 0.17, length],
-          [x + side * width * 0.68, height * 0.17, length]
-        )
-      }
+    const point = (u: number, radius: number): Vertex => [
+      x + radius * Math.cos(2 * Math.PI * u),
+      radius * 0.64 * Math.sin(2 * Math.PI * u),
+      0.32,
+      0.26 * (1 - radius) ** 2
+    ]
+    jets.patch(0x008bff, 20, 5, point)
+    function jet(
+      color: number,
+      offset: number,
+      y: number,
+      width: number,
+      height: number,
+      length: number,
+      alpha: number
+    ) {
+      jets.patch(color, 10, 5, (u, v) => {
+        const a = Math.PI * 2 * u
+        const taper = 1 - 0.59 * v
+        return [
+          x + offset + taper * width * Math.cos(a),
+          y + taper * height * Math.sin(a),
+          length * v,
+          alpha * (1 - v) ** 1.3
+        ]
+      })
+    }
+    jet(0x006bff, 0, 0, 0.356, 0.163, 1.23, 0.21)
+    jet(0x00cfff, 0, 0, 0.249, 0.092, 1.08, 0.47)
+    jet(0x94ffff, 0, 0, 0.146, 0.052, 0.893, 0.8)
+    for (let i = -4; i <= 4; i += player ? 1 : 2) {
+      jet(
+        i % 2 ? 0x14daff : 0xfaffff,
+        0.055 * i,
+        0.034 * Math.sin(5 * i),
+        0.014,
+        0.017,
+        0.88 + 0.376 * Math.cos(4 * i),
+        0.88
+      )
     }
   }
   return jets.geometry()
 }
 
-export function shadow() {
-  const map = texture(128, 128, c => {
-    const fade = c.createRadialGradient(64, 64, 5, 64, 64, 64)
-    fade.addColorStop(0, "#050715ed")
-    fade.addColorStop(0.6, "#070a17a8")
-    fade.addColorStop(1, "#06071900")
-    c.fillStyle = fade
-    c.fillRect(0, 0, 128, 128)
-  })
-  return {
-    material: new MeshBasicMaterial({ map, transparent: true, depthWrite: false }),
-    geometry: new PlaneGeometry(6, 8).rotateX(-Math.PI / 2)
-  }
-}
-
 export function ship(accent: number, player: boolean) {
-  const body = new Panels()
-  const lamps = new Panels()
+  const body = new Panels("paint", player)
+  const lights = new Panels("light", player)
   fuselage(body, accent)
   for (const side of [-1, 1]) {
-    wing(body, lamps, side, accent, player)
-    if (player) raceNumber(body, side)
-    engine(body, lamps, side * 0.54)
+    wing(body, lights, side, accent, player)
+    engine(body, lights, side * 0.54)
   }
+
+  const hull = body.geometry()
+  const lamps = lights.geometry()
+  const flame = plumes(player)
+  const finish = surfaceMap(player)
+  const paint = new MeshStandardMaterial({
+    vertexColors: true,
+    side: DoubleSide,
+    metalness: 1,
+    roughness: 1,
+    metalnessMap: finish,
+    roughnessMap: finish,
+    envMapIntensity: 0.87
+  })
+  const neon = new MeshBasicMaterial({ color: new Color(1.85, 1.6, 2), vertexColors: true, side: DoubleSide })
   const plasma = new MeshBasicMaterial({
     vertexColors: true,
     transparent: true,
     side: DoubleSide,
     blending: AdditiveBlending,
     depthWrite: false,
-    opacity: 0.45
+    color: new Color(1.38, 1.9, 2.3),
+    opacity: 0.82
   })
   plasma.forceSinglePass = true
+
   return {
-    hull: {
-      geometry: body.geometry(),
-      material: new MeshPhongMaterial({ vertexColors: true, side: DoubleSide, shininess: 45 })
-    },
-    lights: {
-      geometry: lamps.geometry(),
-      material: new MeshBasicMaterial({ vertexColors: true, side: DoubleSide })
-    },
-    plumes: { geometry: plumes(), material: plasma }
+    hull: { geometry: hull, material: paint, castShadow: true, receiveShadow: true },
+    lights: { geometry: lamps, material: neon },
+    plumes: { geometry: flame, material: plasma }
   }
 }

@@ -2,8 +2,9 @@ import { Cause, Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { Browser, WebAudio } from "arcadekit/browser"
-import { graphics, quality } from "./graphics.ts"
+import { Browser, Canvas, WebAudio } from "arcadekit/browser"
+import { Lens } from "../world/optics.ts"
+import { graphics } from "./graphics.ts"
 import { MenuKeys, PilotKeys } from "./keys.ts"
 import { screen } from "./screen.ts"
 import { platform } from "./services.ts"
@@ -13,6 +14,7 @@ import "./style.css"
 
 const app = document.getElementById("app")!
 const play = Effect.gen(function* () {
+  const { quality } = yield* Lens
   const handle = yield* Browser.attach(screen, app).pipe(Effect.provide(Input.layer(MenuKeys, PilotKeys)))
   handle.clock.watch({
     drawn: frame => {
@@ -25,6 +27,7 @@ const play = Effect.gen(function* () {
   Effect.provide(platform),
   Effect.provide([
     graphics,
+    Canvas.layer,
     Layer.provide(WebAudio.layer(), Asset.layer()),
     Layer.provide(Input.layerStore({ key: "ion-rush" }), KeyValueStore.layerMemory)
   ]),

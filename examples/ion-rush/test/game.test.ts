@@ -2,28 +2,28 @@ import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Input } from "arcadekit"
 import { Audio } from "arcadekit/audio"
-import { Browser } from "arcadekit/browser"
+import { Canvas } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { IonRush } from "../src/game/game.ts"
 import { Menu } from "../src/game/menu.ts"
 import { Platform } from "../src/game/platform.ts"
 import { Race } from "../src/race/craft.ts"
 import { MenuKeys, PilotKeys } from "../src/web/keys.ts"
+import { screen } from "../src/web/screen.ts"
 import { graphics } from "./art.ts"
 
 // Keep the real page and physical bindings. Only the display, the audio device and
 // the platform are replaced, so the test needs neither WebGL nor storage.
-const view = Browser.node(IonRush, h => h.main())
 function open(heard: string[] = []) {
   const trace = (event: Audio.Trace) => {
     if (event._tag === "Start" || event._tag === "Stop") heard.push(`${event._tag} ${event.url}`)
   }
-  return Story.run(view).pipe(
+  return Story.run(screen).pipe(
     Effect.provideService(Platform, {
       best: null,
       save: () => Effect.void
     }),
-    Effect.provide([graphics, Audio.silent({ trace }), Input.layer(MenuKeys, PilotKeys)])
+    Effect.provide([graphics, Canvas.layer, Audio.silent({ trace }), Input.layer(MenuKeys, PilotKeys)])
   )
 }
 const music = (heard: readonly string[]) => heard.filter(it => it.endsWith("music.mp3")).map(it => it.split(" ")[0])
@@ -62,7 +62,8 @@ it.effect("pausing freezes the clock and restarting replaces the session", () =>
 it.effect("the controls take the buttons of the menu behind them", () =>
   Effect.gen(function* () {
     const story = yield* open()
-    const press = (key: Parameters<typeof Input.key>[0]) => Effect.andThen(story.tap(0, Input.key(key)), page(story))
+    const press = (key: Parameters<typeof Input.key>[0]) =>
+      Effect.andThen(story.tap(0, Input.key(key)), page(story))
     expect(yield* press("KeyC")).toMatchObject({ screen: "title", controls: true })
     expect(yield* press("Enter")).toMatchObject({ screen: "title", controls: false })
     expect(yield* press("Enter")).toMatchObject({ screen: "race" })

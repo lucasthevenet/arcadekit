@@ -18,7 +18,9 @@ import { graphics } from "./art.ts"
 // The world around a race, without a menu, a HUD or a graphics card.
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.gen(function* () {
-    yield* World.add("World", { race: yield* Session.add("Race", RaceGame) })
+    const frozen = yield* Node.state(false)
+    yield* World.add("World", { race: yield* Session.add("Race", RaceGame, { frozen: frozen.get }) })
+    return { pause: frozen.set(true), resume: frozen.set(false) }
   })
 }) {}
 const view = Browser.surface(Page, { size: [1440, 810] })
@@ -44,25 +46,39 @@ function flat(nodes: readonly Three.Node[], above = new T.Matrix4()): readonly F
 const spot = ({ at }: Found) => new T.Vector3().setFromMatrixPosition(at)
 
 const open = Effect.gen(function* () {
-  const { ships, sparks, air } = yield* Art
+  const { ships, sparks, fragments, air } = yield* Art
   const story = yield* Story.run(view).pipe(Effect.provide(Input.layer(PilotKeys)))
   yield* story.tick()
   const drawn = (alpha = 1) => flat(story.paint(view, { alpha }) as readonly Three.Node[])
   const mesh = (geometry: T.BufferGeometry, alpha?: number) =>
     drawn(alpha).filter(({ shape }) => "geometry" in shape && shape.geometry === geometry)
+  const camera = () => drawn().find(({ shape }) => shape._tag === "Camera")!
+  const shift = () => {
+    const { shape } = camera()
+    if (shape._tag !== "Camera") throw new Error("Expected a camera")
+    const [x, y] = shape.props.shift ?? [0, 0]
+    return Math.hypot(1440 * x, 810 * y)
+  }
   return {
     story,
-    camera: () => drawn().find(({ shape }) => shape._tag === "Camera")!,
+    camera,
+    shift,
     pilot: (alpha?: number) => mesh(ships[0]!.hull.geometry, alpha),
     rivals: () => ships.slice(1).flatMap(({ hull }) => mesh(hull.geometry)),
     sparks: () => mesh(sparks.geometry),
+    fragments: () => mesh(fragments.geometry),
+    strips: () => drawn().find(({ shape }) => shape._tag === "Point")!.shape,
     air: () => mesh(air.geometry),
-    flight: () => Effect.map(story.look(Race, race => race.pilot), flight => flight!)
+    flight: () =>
+      Effect.map(
+        story.look(Race, race => race.pilot),
+        flight => flight!
+      )
   }
 })
 
 beforeEach(() => {
-  vi.stubGlobal("window", { innerWidth: 1440, innerHeight: 810 })
+  vi.stubGlobal("window", { innerWidth: 1440, innerHeight: 810, matchMedia: () => ({ matches: false }) })
 })
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -76,22 +92,24 @@ it.effect("chases the pilot, with the rivals ahead", () =>
     expect(rivals()).toHaveLength(5)
     // The camera looks along -z of its place.
     const seen = (one: Found) => spot(one).applyMatrix4(camera().at.clone().invert())
-    expect(seen(pilot()[0]!).z).toBeCloseTo(-10.8, 0)
-    for (const rival of rivals()) expect(seen(rival).z).toBeLessThan(-10.8)
+    const z = seen(pilot()[0]!).z
+    expect(z).toBeCloseTo(-9.4, 0)
+    for (const rival of rivals()) expect(seen(rival).z).toBeLessThan(z)
   }).pipe(Effect.provide(graphics))
 )
 
-it.effect("shakes the picture when the pilot hits the rail, and only then", () =>
+it.effect("shakes once when the pilot reaches the rail, even across a pause", () =>
   Effect.gen(function* () {
-    const { camera, flight, story } = yield* open
-    const shift = () => {
-      const [x, y] = (camera().shape as { readonly props: Three.Camera }).props.shift ?? [0, 0]
-      return Math.hypot(1440 * x, 810 * y)
-    }
-    while ((yield* flight()).hit === 0) {
+    const { flight, story, shift } = yield* open
+    yield* story.tick(180)
+    yield* story.hold(0, Pilot.Left, true)
+    for (let i = 0; i < 90 && (yield* flight()).hit === 0; i++) {
       expect(shift()).toBe(0)
       yield* story.tick()
     }
+    const impact = yield* flight()
+    expect(impact.hit).toBeGreaterThan(0)
+    yield* story.click(Page, page => page.pause)
     let most = 0
     for (let i = 0; i < 12; i++) {
       yield* story.tick()
@@ -99,6 +117,10 @@ it.effect("shakes the picture when the pilot hits the rail, and only then", () =
     }
     expect(most).toBeGreaterThan(3)
     yield* story.tick(20)
+    expect((yield* flight()).hit).toBe(impact.hit)
+    expect(shift()).toBe(0)
+    yield* story.click(Page, page => page.resume)
+    yield* story.tick()
     expect(shift()).toBe(0)
   }).pipe(Effect.provide(graphics))
 )
@@ -153,5 +175,59 @@ it.effect("streaks past in a boost, and sparks where the rail was hit", () =>
     yield* story.hold(0, Pilot.Left, false)
     yield* story.tick(now.hit)
     expect(sparks()).toHaveLength(0)
+  }).pipe(Effect.provide(graphics))
+)
+
+it.effect("shows one burst for a pilot collision and retires it as the ships separate", () =>
+  Effect.gen(function* () {
+    const { story, fragments, sparks, shift } = yield* open
+    yield* story.tick(180)
+    yield* story.press(0, Pilot.Boost)
+    yield* story.tick(60)
+    expect(fragments()).toHaveLength(0)
+    for (let i = 0; i < 30 && !fragments().length; i++) yield* story.tick()
+    expect(fragments()).toHaveLength(1)
+    expect(sparks()).toHaveLength(0)
+    yield* story.tick(2)
+    expect(shift()).toBeGreaterThan(0)
+    yield* story.tick(24)
+    expect(fragments()).toHaveLength(0)
+    expect(shift()).toBe(0)
+  }).pipe(Effect.provide(graphics))
+)
+
+it.effect("keeps collision effects without camera shake under reduced motion", () =>
+  Effect.gen(function* () {
+    vi.stubGlobal("window", { ...window, matchMedia: () => ({ matches: true }) })
+    const { story, fragments, sparks, shift } = yield* open
+    yield* story.tick(180)
+    yield* story.press(0, Pilot.Boost)
+    yield* story.tick(60)
+    for (let i = 0; i < 30 && !fragments().length; i++) yield* story.tick()
+    expect(fragments()).toHaveLength(1)
+    yield* story.tick(2)
+    expect(shift()).toBe(0)
+
+    yield* story.hold(0, Pilot.Left, true)
+    for (let i = 0; i < 120 && !sparks().length; i++) yield* story.tick()
+    expect(sparks()).toHaveLength(1)
+    yield* story.tick(2)
+    expect(shift()).toBe(0)
+  }).pipe(Effect.provide(graphics))
+)
+
+it.effect("turns the strip lights on in the tunnel and off again at the exit", () =>
+  Effect.gen(function* () {
+    const { story, strips } = yield* open
+    const intensity = () => {
+      const light = strips()
+      if (light._tag !== "Point") throw new Error("Expected a point light")
+      return light.props.intensity
+    }
+    expect(intensity()).toBe(0)
+    yield* story.tick(180 + 510)
+    expect(intensity()).toBeGreaterThan(0)
+    yield* story.tick(120)
+    expect(intensity()).toBe(0)
   }).pipe(Effect.provide(graphics))
 )

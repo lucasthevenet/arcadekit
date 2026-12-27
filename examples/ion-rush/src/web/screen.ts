@@ -1,33 +1,41 @@
+import { Node } from "arcadekit"
 import { Browser } from "arcadekit/browser"
+import { UI } from "arcadekit/ui"
 import { Effect, Option } from "effect"
 import { IonRush } from "../game/game.ts"
 import { Menu } from "../game/menu.ts"
-import { Run } from "../game/run.ts"
 import { laps } from "../race/course.ts"
+import { grid } from "../race/rival.ts"
 import { hud, outline, time } from "./hud.ts"
 
-const canyon = Browser.surface(Run, { size: "fill" })
-const running = Browser.node(Run, (h, { race }) =>
-  h.div
-    .class("race")
-    .children(
-      h.viewport(canyon, { label: "Solstice Canyon. Steer with A and D, Space to boost." }),
-      h.session(race, hud)
-    )
-)
+// The world and its controls share a single surface. The game owns the run,
+// so a restart replaces the race without replacing the browser host.
+class Screen extends Node.Service<Screen>()("Screen", {
+  make: Effect.gen(function* () {
+    const game = yield* IonRush.add("Game")
+    yield* UI.Html.add("Overlay", {}, overlay(game))
+    return game
+  })
+}) {}
 
-export const screen = Browser.node(
-  IonRush,
-  Effect.fn(function* (h, game) {
+export const screen = Browser.surface(Screen, {
+  size: "fill",
+  label: "Ion Rush · Solstice Canyon. Steer with A and D, Space to boost."
+})
+
+function overlay(game: typeof IonRush.Service) {
+  return Effect.fn(function* (h: Browser.HtmlHelper) {
     const now = yield* game.screen
     const muted = yield* game.muted
     const best = yield* game.best
     const record = yield* game.record
     const open = yield* game.controls
     const run = yield* game.run
-    const race = run && Option.getOrUndefined(
-      yield* run.race.predicted(({ pilot, clock, place, rivals }) => Effect.all({ pilot, clock, place, rivals }))
-    )
+    const race =
+      run &&
+      Option.getOrUndefined(
+        yield* run.race.predicted(({ pilot, clock, place, rivals }) => Effect.all({ pilot, clock, place, rivals }))
+      )
     const results = now === "results"
     const icon = (name: string) =>
       h.svg.attrs({ class: "icon", "aria-hidden": "true" }).children(h.use.attr("href", "#" + name))
@@ -47,10 +55,9 @@ export const screen = Browser.node(
 
     function titleScreen() {
       return h.div.attrs({ class: "title", inert: open ? "" : undefined }).children(
-        h.div.class("brand").children(
-          h.img.attrs({ src: "./arcadekit.svg", alt: "" }),
-          h.div(h.small("Made with"), "Arcadekit")
-        ),
+        h.div
+          .class("brand")
+          .children(h.img.attrs({ src: "./arcadekit.svg", alt: "" }), h.div(h.small("Made with"), "Arcadekit")),
         h.div
           .class("menu")
           .children(
@@ -69,7 +76,7 @@ export const screen = Browser.node(
                 "stroke-linejoin": "round"
               })
             ),
-            h.div(h.strong("Solstice Canyon"), h.small(laps + " laps", h.i(), "6 pilots"))
+            h.div(h.strong("Solstice Canyon"), h.small(laps + " laps", h.i(), `${grid.length + 1} pilots`))
           ),
           h.div
             .class("best")
@@ -151,10 +158,10 @@ export const screen = Browser.node(
     return h.main
       .attr("data-screen", now)
       .children(
-        ...h.nodes(running),
+        race ? hud(h, race, now === "race") : null,
         now === "title" ? titleScreen() : null,
         toolbar(),
         open ? controls() : raceMenu()
       )
   })
-)
+}
