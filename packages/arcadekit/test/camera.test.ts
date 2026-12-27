@@ -39,6 +39,22 @@ test("bounds account for rotation and dead zones keep a stationary target still"
   assert.throws(() => Camera2D.make({ ...c, zoom: 0 }))
 })
 
+test("half a second of following ends in one place, however many steps it takes", () => {
+  const after = (hz: number) => {
+    let camera = Camera2D.make({ viewport: surface, center: Vec2.zero })
+    const options = { deadZone: Vec2.make(20, 20), speed: 6, dt: 1 / hz }
+    for (let i = 0; i < hz / 2; i++) camera = Camera2D.follow(camera, Vec2.make(110, 0), options)
+    return camera.center.x
+  }
+  // The dead zone ends 100 away. A speed of 6 per second leaves e ** -3 of that after half a second.
+  for (const hz of [2, 30, 60, 144]) assert.ok(Math.abs(after(hz) - 95.0213) < 1e-4, `${hz} Hz ends at ${after(hz)}`)
+  const camera = Camera2D.make({ viewport: surface, center: Vec2.zero })
+  assert.deepEqual(Camera2D.follow(camera, Vec2.make(110, 0), { speed: 6, dt: 0 }).center, Vec2.zero)
+  for (const bad of [{ speed: -1, dt: 1 }, { speed: 6, dt: -1 }, { speed: NaN, dt: 1 }, { speed: 6, dt: Infinity }]) {
+    assert.throws(() => Camera2D.follow(camera, Vec2.one, bad), RangeError)
+  }
+})
+
 test("3D projection, unprojection and picking agree with both lens types", () => {
   const base = { viewport: map.viewport, eye: Vec3.make(3, 5, 7), target: Vec3.zero, near: .1, far: 100 }
   for (const projection of [{ kind: "perspective", fov: Math.PI / 3 }, { kind: "orthographic", height: 8 }] as const) {
