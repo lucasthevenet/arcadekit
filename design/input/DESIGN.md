@@ -58,7 +58,7 @@ Measured in Chromium at f911937, with real mouse and touch events, for `Boost: I
 - **`Input.press` and `Input.pressed`.** They are cause and effect of one thing. The word that did not fit was `click`.
 - **A wheel in an `axis`.** The frame already treats a turn on its own (`turned`), and one zoom from keys and a wheel is common. A vector refuses a wheel, because a direction says where something is.
 - **A click in a view outside a seat's branch counts for the first seat.** It surprised me, but the guide says so, and a shared mouse has no seat. A Pause button on a page for two has to work.
-- **The flat namespace (12).** Moving the host names touches about 280 places, nearly all of them tests, and prevents no mistake. It can be done at any time.
+- **The flat namespace (12).** Moving the host names touches about 300 places, nearly all of them tests, and prevents no mistake. It can be done at any time.
 
 ### Why `Input.vector()` went
 
