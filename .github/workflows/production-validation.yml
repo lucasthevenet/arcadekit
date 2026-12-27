@@ -75,10 +75,9 @@ jobs:
         include:
           - { target: chromium, install: chromium }
           - { target: firefox, install: firefox }
-          # The runner image has the system libraries of Chromium and Firefox, but not those of WebKit.
-          - { target: webkit, install: --with-deps webkit }
+          - { target: webkit, install: webkit }
           - { target: android-emulated, install: chromium }
-          - { target: ios-emulated, install: --with-deps webkit }
+          - { target: ios-emulated, install: webkit }
     env:
       VALIDATION_TARGET: ${{ matrix.target }}
       VALIDATION_SECONDS: ${{ inputs.seconds || '60' }}
@@ -98,6 +97,26 @@ jobs:
           cache: true
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build:physics
+      # The runner image has the system packages of Chromium and Firefox, but not those of WebKit.
+      - name: Name the cache of WebKit's system packages
+        if: matrix.install == 'webkit'
+        id: packages
+        run: echo "key=webkit-packages-$ImageOS-$ImageVersion-$(pnpm exec playwright --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        if: matrix.install == 'webkit'
+        id: cache
+        with:
+          path: ~/webkit-packages/*.deb
+          key: ${{ steps.packages.outputs.key }}
+      - name: Install WebKit's system packages from the cache
+        if: matrix.install == 'webkit' && steps.cache.outputs.cache-hit == 'true'
+        run: sudo apt-get install -y --no-install-recommends ~/webkit-packages/*.deb
+      - name: Download and install WebKit's system packages
+        if: matrix.install == 'webkit' && steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/webkit-packages/partial
+          echo "Dir::Cache::archives \"$HOME/webkit-packages\";" | sudo tee /etc/apt/apt.conf.d/99webkit-packages
+          pnpm exec playwright install-deps webkit
       - name: Install the browser
         id: install
         run: |
