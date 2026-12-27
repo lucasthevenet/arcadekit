@@ -140,3 +140,11 @@ it("Actions keeps failing measurements and distinguishes missing, rejected and p
   assert.equal(summarize(rows, rows.map(({ target }) => ({ target, passed: true })), 60).passed, false)
   assert.equal(summarize([], [], 60).passed, false)
 })
+
+it("a run of one target reports that target and asks for no other", () => {
+  const webkit = rows.filter(row => row.target === "webkit")
+  const { passed, markdown } = summarize(webkit, webkit, 60, "webkit")
+  assert.ok(passed)
+  assert.equal(markdown.match(/3600 \| 0 \| 60\.0/g)?.length, 1)
+  assert.equal(summarize([], webkit, 60, "webkit").passed, false)
+})
