@@ -441,23 +441,35 @@ class Keys extends Node.Service<Keys>()("Keys", {
 }) {}
 
 export const KeysView = Browser.node(Keys, Effect.fn(function*(h, { keys }) {
-  const waiting = (yield* keys.listening) !== null
+  const slots = (yield* Effect.forEach(keys.actions, keys.slots)).flat()
   return h.div(
-    // The next key or button that this seat presses becomes its fire button.
-    h.button.on("click", keys.listen(Pilot.Fire)).children(waiting ? "Press a key" : yield* keys.label(Pilot.Fire)),
+    // The next key that this seat presses takes the place of the one on the button.
+    ...slots.map((slot, i) => h.button.key(String(i)).on("click", keys.listen(slot)).children(
+      `${slot.action.id}: ${slot.listening ? "press a key" : slot.label}`
+    )),
+    h.button.on("click", keys.cancel).children("Cancel"),
     h.button.on("click", keys.rebind(Pilot.Move, [Input.keys("ArrowLeft", "ArrowRight")])).children("Use the arrow keys"),
-    h.button.on("click", keys.reset).children("Restore the defaults")
+    h.button.on("click", keys.reset()).children("Restore the defaults")
   )
 }))
 
 export class Settings extends Node.Service<Settings>()("Settings", { make: Seat.each("Keys", Keys) }) {}
 ```
 
-Listening works for buttons. Set an axis with `rebind`. `keys.actions` lists every action the page samples, for a screen with a row for each.
+A slot is one key, one gamepad button, one mouse button, one stick, or one end of an axis of two keys. `slot.end` says which end, -1 or 1. A touch zone, the position of a pointer and a wheel have no slot, and stay as they are.
+
+- **The other keys stay.** A new key for `Fire` leaves its gamepad button alone.
+- **A key that is taken is exchanged.** If another action of the same group has the new key, it gets the old one. Two groups may share a key, so Space can fire in the game and confirm in the menu. `slot.shared` lists the actions of the group that share a key from the start. Another seat keeps its keys, so two people at one keyboard have to agree on theirs.
+- **A slot waits for its own kind of device.** A gamepad button never takes the place of a key. It ends the wait instead, and so does a key while a slot waits for the gamepad, so nobody is stuck without a device.
+- **Mouse buttons** take the slot of a key of a button, on a page that draws a surface. The main one counts on the surface only, so that a click on Cancel cancels.
+- **The seat is mute while it waits**, so the answer does nothing else.
+- **A key that cannot be exchanged** changes nothing, and the seat waits on. That happens when an end of an axis would get a mouse button.
+
+`keys.change(Pilot.Fire, Input.key("Space"), Input.key("KeyK"))` does the same without waiting, and answers whether it could. `keys.listen(Pilot.Fire)` gives a button one more key. `keys.reset(Pilot.Fire)` restores one action, and an action that took its key gives it back. `keys.rebind` replaces everything that drives an action, for a preset.
 
 A node that is about several seats takes `yield* Seat.of(seat).bindings`.
 
-Bindings last as long as the page unless you store them. `Input.layerBindings({ key: "controls" })` keeps them in Effect's `KeyValueStore`. A stored binding that no longer decodes is left out, and its action falls back to the default keys. The other bindings stay.
+Bindings last as long as the page unless you store them. `Input.layerBindings({ key: "controls" })` keeps them in Effect's `KeyValueStore`. A stored binding that no longer decodes is left out, and its action falls back to the default keys. The other bindings stay. Only what differs from the defaults is stored, so every other action follows the defaults of your next release.
 
 ## Decide who receives input
 

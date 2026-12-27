@@ -9,6 +9,9 @@ import { compiledOf, type Game } from "./kernel/game.js"
 export const isPress = (entry: Entry | undefined): entry is Press => typeof entry === "object" && "held" in entry
 export const isChosen = (entry: Entry | undefined): entry is readonly Schema.Json[] => Array.isArray(entry)
 
+/** Where a button of a mouse is in `buttons` of an event, which has the right one before the middle one. */
+export const buttonBit = (button: number) => button === 1 ? 4 : button === 2 ? 2 : 1 << button
+
 export const clamp = (n: number) => Number.isFinite(n) ? Math.min(1, Math.max(-1, n)) : 0
 
 /** Where an axis stands, held to its range and to the steps it was declared with. */

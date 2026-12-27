@@ -1,6 +1,6 @@
 # Input: one owner for a pointer, a contract apart from its keys
 
-Status: **second version, approved.** Stages 1 and 2 are implemented, and the other stages are not. It builds on [#964](https://github.com/lucasthevenet/arcadekit/pull/964), which gave controls to branches of the tree, and changes none of that.
+Status: **second version, approved.** Stages 1 to 3 are implemented, and the other stages are not. It builds on [#964](https://github.com/lucasthevenet/arcadekit/pull/964), which gave controls to branches of the tree, and changes none of that.
 
 The [first version](https://github.com/lucasthevenet/arcadekit/blob/faaa36b/design/input/DESIGN.md) recommended to keep the devices inside the declaration. The review chose the other shape and asked for two more things. This version works them out:
 
@@ -235,6 +235,9 @@ const SettingsView = Browser.node(Settings, Effect.fn(function*(h, { keys }) {
 - **A key that is taken is exchanged.** If another action of the *same group* has the new key, it gets the old one. No action loses its key, and none fires by surprise. When the other side cannot take the old key, because an end of an axis takes no mouse button, nothing changes and the answer is `false`. Two groups may share a key, because Space is often Jump in the game and Confirm in the menu. `slot.shared` tells a screen about actions in one group that share a key from the start.
 - **A slot listens to its own device.** A keyboard slot takes a key, or a mouse button if it belongs to a button. A gamepad slot takes a button, and a stick slot takes the stick that is pushed more than halfway. So a player cannot lose the keyboard by touching the pad.
 - **While a seat listens**, its controls are mute, as now. The main mouse button counts only on the picture, so that Cancel can be clicked, and the others count anywhere. A screen that covers the picture can offer the main button with `change`.
+- **A key or a gamepad button that a slot cannot take ends the wait.** Without this, somebody who opens a gamepad slot and has no gamepad could never leave it with the keyboard, because the seat is mute.
+- **`reset(action)` gives keys back.** An action of the group that took one of them gets the other one in return, or both would have the same key.
+- **A page without a picture takes no mouse buttons**, because by the rule in section 2 nothing would hear them.
 - **The types refuse** a stick for a key, an axis source for a button and the reverse.
 
 **The config**
@@ -422,7 +425,7 @@ Each is a pull request with its changeset, its rows in the migration guide and i
 
 1. **One owner. Done.** The rule for pointers, clicks and wheels in `surface.ts`, and the log line. No name changes, and `surface` and `zone` still work. The test in the appendix fails today. It gets rows for a finger, an icon, a clickable `div` around and beside the picture, a drag in each direction, a press that starts outside, a wheel over a list, and a page without a canvas. The paragraph in the input guide that explains the trap goes.
 2. **A bad saved binding costs only itself. Done.** The store decodes entry by entry.
-3. **Keys that can be exchanged.** `slots`, `change`, `listen` for one slot, `cancel` and `reset` for one action. It works on today's declarations, so players get it before the large change. `harbor` gets a settings screen with a row for each slot. Tests: the gamepad survives a new key, each end of an axis, an exchange inside a group, two groups that share a key, and a reload.
+3. **Keys that can be exchanged. Done.** `slots`, `change`, `listen` for one slot, `cancel` and `reset` for one action. It works on today's declarations, so players get it before the large change. `harbor` gets a settings screen with a row for each slot. Tests: the gamepad survives a new key, each end of an axis, an exchange inside a group, two groups that share a key, and a reload.
 4. **`Message.player`** replaces `Input.choice`, with `told`, `tell`, `Player.drive` and `capture`. A recording made before it plays the same after it, which is a test.
 5. **`hold`.** `h.hold`, and `hold` of `UI.Button` and `UI.control`. ion-rush and the fixtures `rollback`, `worker`, `constraints` and `testing` move to it.
 6. **Contract and layer.** `Input.bind`, `Input.layer`, `Input.layerSeats`, `Input.layerStore` and `keys.use`. `click` becomes `pointerDown`, and `surface`, `zone` and `hover` go. Needs stages 1, 4 and 5. It is the large one, and so it comes when nothing else is mixed into it.

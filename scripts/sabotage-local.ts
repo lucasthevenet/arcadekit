@@ -74,7 +74,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a seat plays its own number instead of whom the room says", breaks: "waits for the room, and plays whom the room says",
     file: match, edits: [["Object.freeze({ seat, player: Object.freeze({ id, slot }) })", "Object.freeze({ seat, player: Object.freeze({ id, slot: slot * 0 + seat }) })"]] },
   { rule: "bindings of a seat say what another seat waits for", breaks: "are read, changed and reset without saying which seat",
-    file: "input/rebinding.ts", edits: [["now?.seat === seat ?", "now !== null ?"]] },
+    file: "input/rebinding.ts", edits: [["now?.seat === seat ? bound", "now !== null ? bound"]] },
   { rule: "an action listed twice is sampled twice",
     breaks: "list each action of the page once", file: "internal/input.ts",
     edits: [["[...new Set(sampled(input.flatMap(",
@@ -227,6 +227,28 @@ const rules: readonly Sabotage[] = [
     edits: [["        closing.push(Fiber.await(fiber))\n", "        void Fiber\n"]] },
   { rule: "a rebind changes every seat", breaks: "rebinds one seat", file: "input/rebinding.ts",
     edits: [["{ ...binding, seat }", "{ action: binding.action, sources: binding.sources }"]] },
+  { rule: "an action loses its key to another", breaks: "goes to whatever in the group had the new one", file: "input/slots.ts",
+    edits: [["!same(source, to) || stays(one)", "!same(source, to) || !stays(one)"]] },
+  { rule: "another group gives its key away", breaks: "may be the key of another group", file: "input/slots.ts",
+    edits: [["actions.filter(other => groupOf(other) === groupOf(action))", "actions.filter(other => groupOf(other) !== null || groupOf(action))"]] },
+  { rule: "a stick takes its dead zone with it", breaks: "is one end of an axis, or its stick", file: "input/slots.ts",
+    edits: [["here ? to : bare(mine.source)", "here ? to : bare(mine.source) && mine.source"]] },
+  { rule: "a gamepad takes the place of a key", breaks: "listens to its own device", file: "input/slots.ts",
+    edits: [["return to._tag === \"Key\" || to._tag", "return to._tag === \"Key\" || to._tag === \"Pad\" || to._tag"]] },
+  { rule: "a reset leaves two actions with one key", breaks: "go back for one action", file: "input/slots.ts",
+    edits: [["return without(changed)\n", "return without(table.changed ?? changed)\n"]] },
+  { rule: "a reset takes a key from who declared it too", breaks: "go back for one action", file: "input/slots.ts",
+    edits: [["!same(source, to) || stays(one)", "!same(source, to) || stays(one) && false"]] },
+  { rule: "a key of an axis that was saved leaves it without any", breaks: "are the declared ones where nothing", file: "input/actions.ts",
+    edits: [["fitting.length > 0 || binding!.sources.length === 0", "fitting.length >= 0 || binding!.sources.length === 0"]] },
+  { rule: "somebody without the device of a slot waits for ever", breaks: "listens to its own device", file: "input/rebinding.ts",
+    edits: [["if (gone || source._tag === \"Key\" || source._tag === \"Pad\") yield*", "if (gone) yield*"]] },
+  { rule: "a click on Cancel is the answer", breaks: "the main button of the mouse is an answer on the picture", page: true, file: "browser/surface.ts",
+    edits: [["owners.get(id) === null && event.button > 0", "owners.get(id) === null && event.button >= 0"]] },
+  { rule: "the browser opens its menu over an answer", breaks: "another button of the mouse is an answer on HTML", page: true, file: "browser/surface.ts",
+    edits: [["button === answer || ", "button === answer && button < 0 || "]] },
+  { rule: "a trigger that rests at -1 is an answer", breaks: "an axis that never rested is no answer", page: true, file: "internal/kernel/station.ts",
+    edits: [["rested.get(slot)?.has(index) && ", ""]] },
   { rule: "one saved binding that cannot be read takes the others with it", breaks: "lose only what cannot be read",
     file: "input/rebinding.ts", edits: [["flatMap(one => Option.toArray(decoded(one)))",
       "flatMap((one, _, all) => all.every(it => Option.isSome(decoded(it))) ? Option.toArray(decoded(one)) : [])"]] },
@@ -485,11 +507,11 @@ const suites = [
   "test/node-particles.test.ts", "test/particles.test.ts",
   "test/session-joining.test.ts", "test/session-link.test.ts", "test/session-memory.test.ts", "test/session-online.test.ts",
   "test/session-policy.test.ts", "test/session-replica.test.ts", "test/session-save.test.ts", "test/timers.test.ts",
-  "test/actions.test.ts"
+  "test/actions.test.ts", "test/rebinding.test.ts"
 ]
 
 const pages = [
-  "test/browser/input.test.ts", "test/browser/owner.test.ts", "test/browser/page-renderers.test.ts", "test/browser/gpu-cost.test.ts",
+  "test/browser/input.test.ts", "test/browser/owner.test.ts", "test/browser/rebinding.test.ts", "test/browser/page-renderers.test.ts", "test/browser/gpu-cost.test.ts",
   "test/browser/surface.test.ts", "test/browser/page-assets.test.ts",
   "test/browser/confirmed.test.ts"
 ]

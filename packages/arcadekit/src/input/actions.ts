@@ -41,6 +41,12 @@ export type AxisSource =
 
 export type Source = ButtonSource | AxisSource
 
+/** A key of the keyboard: a button of its own, or one end of an axis of two keys. */
+export type KeySource = Extract<ButtonSource, { readonly _tag: "Key" }>
+
+/** A stick of a gamepad. */
+export type StickSource = Extract<AxisSource, { readonly _tag: "PadAxis" }>
+
 /** Which pointing devices a press listens to. `any` covers a mouse, a pen and a touch alike. */
 export type PointerDevice = "any" | "mouse" | "touch" | "pen"
 
@@ -57,7 +63,7 @@ function code(value: string) {
  * @category Sources
  * @since 1.0.0-alpha.3
  */
-export const key = (value: string): ButtonSource => Object.freeze({ _tag: "Key" as const, code: code(value) })
+export const key = (value: string): KeySource => Object.freeze({ _tag: "Key" as const, code: code(value) })
 
 /**
  * A gamepad button by its standard name or index.
@@ -104,7 +110,7 @@ export interface StickOptions {
  * @category Sources
  * @since 1.0.0-alpha.3
  */
-export function padAxis(axis: PadAxis | number, options: StickOptions = {}): AxisSource {
+export function padAxis(axis: PadAxis | number, options: StickOptions = {}): StickSource {
   const { deadZone = 0, curve = 1 } = options
   if (!Number.isFinite(deadZone) || deadZone < 0 || deadZone >= 1) throw new RangeError("Invalid dead zone")
   if (!Number.isFinite(curve) || curve <= 0) throw new RangeError("Invalid response curve")
@@ -181,6 +187,7 @@ export const pointer = (
 export function click(
   options: {
     readonly device?: PointerDevice
+    /** 0 is the main button and a finger, 1 the middle one, 2 the right one, and 3 and 4 go back and forward. */
     readonly button?: number
     readonly zone?: Zone
     /** Only a click that landed on a renderer surface, so that a click on a map is not one on the chrome. */
@@ -517,7 +524,9 @@ export function sourcesOf(action: Action, seat: number, bindings: readonly Bindi
   const binding = bindings.find(entry => entry.action === action.id && entry.seat === seat) ??
     bindings.find(entry => entry.action === action.id && entry.seat === undefined)
   const kind = action.control._tag === "Axis" ? isAxisSource : isButtonSource
-  // A stored binding can outlive a control that changed kind, so ignore sources that no longer fit.
-  if (binding) return binding.sources.filter(kind)
+  // A stored binding can outlive a control that changed kind. One where nothing fits any more would leave the action
+  // without a key, and one that is empty means that.
+  const fitting = binding?.sources.filter(kind)
+  if (fitting && (fitting.length > 0 || binding!.sources.length === 0)) return fitting
   return action.control.seats[seat] ?? action.control.sources
 }

@@ -164,10 +164,16 @@ describe("harbor rush, the page", () => {
       ]))
       expect(yield* labels).toEqual(["ArrowUp Pad 12", "ArrowUp Pad 12", null])
 
-      yield* story.press(0, Ui.Confirm) // listen for Ui.Up on seat 0
+      yield* story.press(0, Ui.Confirm) // listen for the key of Ui.Up on seat 0
       expect((yield* labels)![2]).toBe("Ui.Up")
       yield* story.tap(0, Input.key("KeyQ"))
-      expect(yield* labels).toEqual(["Q", "ArrowUp Pad 12", null]) // the other seat keeps its default
+      expect(yield* labels).toEqual(["Q Pad 12", "ArrowUp Pad 12", null]) // the other seat keeps its default
+
+      // The last row restores the defaults.
+      const last = (yield* story.look(Settings, settings => settings.slots))!.length
+      for (let row = 0; row < last; row++) yield* story.press(0, Ui.Down)
+      yield* story.press(0, Ui.Confirm)
+      expect(yield* labels).toEqual(["ArrowUp Pad 12", "ArrowUp Pad 12", null])
     })))
 
   it("hears a key that two seats share once", () =>

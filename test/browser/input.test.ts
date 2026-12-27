@@ -205,13 +205,13 @@ const Deck = Input.actions("Deck", {
 })
 class Panel extends Node.Service<Panel>()("Panel", {
   make: Effect.fnUntraced(function*() {
-    const { label, listen, listening } = yield* Seat.of(Seat.first).bindings
+    const { label, listen, listening, slots } = yield* Seat.of(Seat.first).bindings
     const presses = yield* Node.state(0), jumps = yield* Node.state(0), confirms = yield* Node.state(0)
     yield* Node.connect(Seat.anyone.pressed(Deck.Jump), () => jumps.update(n => n + 1))
     yield* Node.connect(Seat.anyone.pressed(Deck.Confirm), () => confirms.update(n => n + 1))
     return {
       presses: presses.get, jumps: jumps.get, confirms: confirms.get, press: presses.update(n => n + 1),
-      ask: listen(Deck.Jump), key: label(Deck.Jump), listening
+      ask: Effect.flatMap(slots(Deck.Jump), ([slot]) => listen(slot!)), key: label(Deck.Jump), listening
     }
   })
 }) {}

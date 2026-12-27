@@ -134,7 +134,7 @@ it.live("a rebind is saved, and the next run starts from it", () => Effect.gen(f
   yield* Effect.promise(() => userEvent.keyboard("l"))
   yield* until(() => expect(shown()).toBe("listening"))
   yield* Effect.promise(() => userEvent.keyboard("q"))
-  yield* until(() => expect(saved).toEqual([[{ action: "Probe.Load", sources: [Input.key("KeyQ")], seat: 0 }]]))
+  yield* until(() => expect(saved).toEqual([[{ action: "Probe.Load", sources: [Input.key("KeyL"), Input.key("KeyQ")], seat: 0 }]]))
 }))
 
 it.live("text typed into a field stays in the field", () => Effect.gen(function*() {

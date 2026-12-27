@@ -351,8 +351,8 @@ describe("bindings of a seat", () => {
     make: Effect.gen(function*() {
       const { id } = yield* Seat.Me, keys = yield* Input.bindings
       const first = yield* keys.label(Ui.Up)
-      yield* Node.connect(Input.pressed(Ui.Menu), () => keys.listen(Ui.Up))
-      yield* Node.connect(Input.pressed(Pad.Again), () => keys.reset)
+      yield* Node.connect(Input.pressed(Ui.Menu), () => Effect.flatMap(keys.slots(Ui.Up), ([slot]) => keys.listen(slot!)))
+      yield* Node.connect(Input.pressed(Pad.Again), () => keys.reset())
       yield* Node.connect(Input.pressed(Pad.Boost), () => keys.rebind(Ui.Up, [Input.key("KeyU")]))
       yield* say(Effect.map(Effect.all([keys.label(Ui.Up), keys.listening, keys.sources(Ui.Up)]), ([label, waits, sources]) =>
         ({ id, first, label, waits: waits?.id ?? null, sources: sources.length })))

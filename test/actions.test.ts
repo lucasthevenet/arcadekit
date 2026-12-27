@@ -237,6 +237,18 @@ test("a stored binding of the wrong kind or for an unknown action is ignored", (
   assert.deepEqual(seats.key("KeyD", true).tap("KeyB").sample()[0]!.actions, { "Sail.Steer": 1 })
 })
 
+test("a button of the mouse has the number that the browser gives it, and not its place in the mask", () => {
+  const Mouse = Input.actions("Mouse", {
+    Left: Input.button([Input.click()]), Middle: Input.button([Input.click({ button: 1 })]), Right: Input.button([Input.click({ button: 2 })]),
+    Back: Input.button([Input.click({ button: 3 })])
+  })
+  for (const [buttons, id] of [[1, "Mouse.Left"], [2, "Mouse.Right"], [4, "Mouse.Middle"], [8, "Mouse.Back"]] as const) {
+    const seat = Input.sampler({ actions: [Mouse] })
+    seat.pointer({ type: "down", device: "mouse", id: 1, x: 0.5, y: 0.5, buttons })
+    assert.deepEqual(seat.sample().actions, { [id]: { held: true, pressed: true } })
+  }
+})
+
 const left = { x: 0, y: 0, width: 0.5, height: 1 } as const
 const right = { x: 0.5, y: 0, width: 0.5, height: 1 } as const
 const Lane = Input.actions("Lane", {

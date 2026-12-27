@@ -3,13 +3,13 @@ import * as Effect from "effect/Effect"
 import * as Scope from "effect/Scope"
 import * as Browser from "../browser/Browser.js"
 import type { Size } from "../browser/Renderer.js"
-import type { Action, Axis, Button, ButtonSource, Pressable, Value } from "../input/actions.js"
-import type { GamepadState } from "../input/Devices.js"
+import type { Action, Axis, Button, ButtonSource, Pressable, StickSource, Value } from "../input/actions.js"
+import type { GamepadState, Receiver } from "../input/Devices.js"
 import { type Frame, type Press, neutral, raise } from "../input/frame.js"
 import { above, BindingStore } from "../input/rebinding.js"
 import { freeze } from "../internal/data.js"
 import type { TickFailed } from "../internal/errors.js"
-import { inputOf, isWheel } from "../internal/input.js"
+import { buttonBit, inputOf, isWheel } from "../internal/input.js"
 import { jsonOf } from "../internal/json.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
 import { type Args, type Closed, compiledOf, type Game, type InScope, type ServicesOf, type Shape } from "../internal/kernel/game.js"
@@ -252,8 +252,11 @@ export interface Local<out Root = unknown, E = never, R = never> {
   readonly click: <const T extends Drawable>(
     type: T, what: Pressable | ((node: Offered<T>) => Pressable | Effect.Effect<unknown, never, any>)
   ) => Effect.Effect<void>
-  /** Press a physical button through the seat's bindings, for rebinding screens and buttons bound to two actions. */
-  readonly tap: (seat: number, source: ButtonSource) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
+  /**
+   * Press a physical button through the seat's bindings, or push a stick, for rebinding screens and buttons bound to two
+   * actions. A seat that waits for a key takes it as the answer.
+   */
+  readonly tap: (seat: number, source: ButtonSource | StickSource) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
   /** Do what the nodes do before a displayed frame, this many seconds after the last one. */
   readonly display: (seconds: number) => Effect.Effect<void>
   readonly paint: Paint
@@ -284,11 +287,31 @@ export interface Local<out Root = unknown, E = never, R = never> {
   readonly ui: (view: Surfaced<unknown, unknown>, options?: PaintOptions) => Ui<E, R>
 }
 
-const padState = (button: number): GamepadState => ({
+const padState = ({ button = -1, axis = -1 }: { readonly button?: number; readonly axis?: number }): GamepadState => ({
   connected: true,
-  axes: [],
+  axes: Array.from({ length: axis + 1 }, (_, at) => at === axis ? 1 : 0),
   buttons: Array.from({ length: button + 1 }, (_, at) => ({ pressed: at === button, value: at === button ? 1 : 0 }))
 })
+
+/** Use a source, or let go of it. A pointer is in the middle of the picture. */
+function use(seat: Receiver, source: ButtonSource | StickSource, down: boolean) {
+  switch (source._tag) {
+    case "Key": return seat.key(source.code, down)
+    case "Pad": return seat.poll(down ? [padState(source)] : [])
+    case "PadAxis": return seat.poll(down ? [padState(source)] : [])
+    case "PointerDown": {
+      const { x, y } = source.zone ? { x: source.zone.x + source.zone.width / 2, y: source.zone.y + source.zone.height / 2 } : { x: 0.5, y: 0.5 }
+      return seat.pointer({
+        type: down ? "down" : "up", device: source.device === "any" ? "mouse" : source.device, id: 1, x, y,
+        buttons: down ? buttonBit(source.button) : 0, on: { x, y }
+      })
+    }
+    default: {
+      const never: never = source
+      throw new TypeError(`Unknown source ${JSON.stringify(never)}`)
+    }
+  }
+}
 
 type Running<V, E, PR, G extends readonly Browser.Sampled[] | undefined> = Omit<StationOptions, "input"> & Pick<Browser.Options<E, PR, G>, "input">
   & Pick<PageOptions<E, PR>, "policies" | "record"> & Browser.PropsOf<V>
@@ -315,7 +338,7 @@ export function run<
     const { tree, bindings } = page
     const seats = stations({
       listening: () => tree.now(bindings.listening), changed: () => tree.now(bindings.changed),
-      rebind: (seat, binding) => tree.now(bindings.rebind(seat, binding))
+      answer: (seat, source) => tree.now(bindings.answer(seat, source))
     }, options)
     const held = new Map<number, Map<string, number | Press>>()
     const own = (seat: number) => held.get(seat) ?? held.set(seat, new Map()).get(seat)!
@@ -323,8 +346,8 @@ export function run<
     const wheels = new Set<string>()
     /** What each seat chose, for one tick. */
     const chosen = new Map<number, Pressable>()
-    /** Physical buttons a tap put down for one tick. */
-    let down: readonly ButtonSource[] = []
+    /** What a tap uses for one tick. */
+    let down: readonly (ButtonSource | StickSource)[] = []
 
     /** The first node of a class, and the tree that is at the tick the player is shown. */
     const first = (type: Drawable) => {
@@ -345,8 +368,7 @@ export function run<
     const step = Effect.gen(function*() {
       if (tree.controls) for (const view of looked.keys()) layOut(view)
       for (const source of down) {
-        if (source._tag === "Key") seats.seats.forEach(seat => seat.key(source.code, true))
-        else seats.seats.forEach(seat => seat.poll([padState(source.button)]))
+        seats.seats.forEach(seat => use(seat, source, true))
       }
       const frames = seats.frames(down.some(source => source._tag === "Pad") ? [] : undefined)
       for (const [seat, actions] of held) {
@@ -366,8 +388,7 @@ export function run<
       chosen.clear()
       yield* page.beat(frames)
       for (const source of down) {
-        if (source._tag === "Key") seats.seats.forEach(seat => seat.key(source.code, false))
-        else seats.seats.forEach(seat => seat.poll([]))
+        seats.seats.forEach(seat => use(seat, source, false))
       }
       down = []
       seats.refresh()

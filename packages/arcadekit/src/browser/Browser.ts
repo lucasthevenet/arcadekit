@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect"
 import * as Scope from "effect/Scope"
 import type { Component } from "effect/ui"
 import { BrowserHost as HtmlHost, Html } from "effect/ui/html"
-import type { ButtonSource } from "../input/actions.js"
+import { type ButtonSource, click, type StickSource } from "../input/actions.js"
 import { Devices } from "../input/Devices.js"
 import { above, BindingStore } from "../input/rebinding.js"
 import type { TickFailed, Unavailable } from "../internal/errors.js"
@@ -301,7 +301,7 @@ export interface Handle<E = never, PR = never, out Shape = unknown> {
   /** One beat: sample the devices, run the page, redraw. */
   readonly tick: Effect.Effect<void, TickFailed | E, Scope.Scope | PR>
   /** Hand a physical source to the seat waiting for a binding. The real devices do this themselves. */
-  readonly tap: (seat: number, source: ButtonSource) => void
+  readonly tap: (seat: number, source: ButtonSource | StickSource) => void
   /**
    * Paint every mounted renderer surface once, between host ticks. `run` does this on every animation frame.
    *
@@ -341,7 +341,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never, const G e
     const ask = <A>(effect: Effect.Effect<A>) => page.tree.now(effect)
     const seats = stations({
       listening: () => ask(bindings.listening), changed: () => ask(bindings.changed),
-      rebind: (seat, binding) => ask(bindings.rebind(seat, binding))
+      answer: (seat, source) => ask(bindings.answer(seat, source))
     }, options)
     const win = element.ownerDocument.defaultView!
     const devices = yield* Effect.map(
@@ -361,7 +361,12 @@ export function attach<V extends Root<unknown>, E = never, PR = never, const G e
     }
     // Gamepads come from the host's shared poll; keys and pointers from the element this tree is mounted on.
     const keys = inputs({ element, win }, {
-      drives: seats.drives, waiting: () => seats.listening() !== null, clear: () => page.hands.clear(), clicked,
+      drives: seats.drives, waiting: () => seats.listening() !== null, clear: () => page.hands.clear(), clicked, clicks: seats.clicks,
+      pressed: button => {
+        const waiting = seats.listening()
+        // The game hears a mouse on a picture only, so without one its buttons would press nothing.
+        return waiting !== null && surfaces.shown && seats.tap(waiting.seat, click({ button }))
+      },
       point: (canvas, sample) => page.hands.point(canvas, sample), wheel: (canvas, at, by) => page.hands.wheel(canvas, at, by), keyed: () => actions.some(({ id }) => id === Keys.Accept.id),
       menu: () => page.hands.scope !== undefined
     }, options)
@@ -382,10 +387,10 @@ export function attach<V extends Root<unknown>, E = never, PR = never, const G e
       ...idle,
       key: () => {},
       poll: pads => {
-        const fresh = presses(pads)
-        const waiting = seats.listening()
-        const source = waiting && fresh.get(options.pads?.[waiting.seat] ?? 0)
-        if (waiting && source) seats.tap(waiting.seat, source)
+        const fresh = presses(pads), waiting = seats.listening()
+        if (!waiting) return
+        const own = options.pads?.[waiting.seat]
+        for (const source of own === undefined ? [...fresh.values()].flat() : fresh.get(own) ?? []) seats.tap(waiting.seat, source)
       }
     }, { gamepad: true }))
     yield* Effect.addFinalizer(() => Effect.sync(() => stop.forEach(off => off())))

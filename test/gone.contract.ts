@@ -49,6 +49,12 @@ void Node.press
 void Node.capture
 // @ts-expect-error `Input.bindings`
 void Input.Bindings
+declare const keys: Input.Bindings
+const Stick = Input.actions("Stick", { Turn: Input.axis([Input.keys("KeyA", "KeyD")]) })
+// @ts-expect-error `reset()`, or `reset(action)` for one
+void Browser.node(Root, h => h.button.on("click", keys.reset))
+// @ts-expect-error one of its `slots`
+void keys.listen(Stick.Turn)
 
 // One name for a click on the game, and another for a press from the page.
 // @ts-expect-error `Input.click`

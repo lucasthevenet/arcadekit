@@ -32,6 +32,24 @@ class Hud extends Node.Service<Hud>()("Hud", {
     const { id } = yield* Seat.Me, me = yield* Player.Me, keys = yield* Input.bindings
     yield* Input.capture([Keys.Help])
     yield* Node.connect(Input.pressed(Keys.Help), () => keys.listen(Pad.Boost))
+    yield* keys.change(Pad.Boost, Input.key("Space"), Input.pad("South"))
+    yield* keys.change(Pad.Steer, Input.key("KeyA"), Input.key("KeyQ"))
+    yield* keys.change(Pad.Steer, Input.padAxis("LeftX"), Input.padAxis("RightX"))
+    // A screen with a row for each slot knows no more than that it is an action.
+    for (const slot of (yield* Effect.forEach(keys.actions, keys.slots)).flat()) {
+      yield* keys.listen(slot)
+      yield* keys.change(slot.action, slot.source, Input.click())
+    }
+    // @ts-expect-error a stick is no key
+    void keys.change(Pad.Steer, Input.key("KeyA"), Input.padAxis("LeftX"))
+    // @ts-expect-error a key is no stick
+    void keys.change(Pad.Steer, Input.padAxis("LeftX"), Input.key("KeyA"))
+    // @ts-expect-error the end of an axis takes a key only
+    void keys.change(Pad.Steer, Input.key("KeyA"), Input.pad("South"))
+    // @ts-expect-error a button takes no stick
+    void keys.change(Pad.Boost, Input.key("Space"), Input.padAxis("LeftX"))
+    // @ts-expect-error a choice has no key
+    void keys.change(Pad.Pick, Input.key("Space"), Input.key("KeyK"))
     const seat: Seat.Id = id, player: Player.Id = me.id
     // @ts-expect-error a seat is no player
     const wrong: Player.Id = id

@@ -36,6 +36,10 @@ export interface Seats {
   /** Whether a menu has the keys of the controls. Those that do not write leave a field of it then. */
   readonly menu?: () => boolean
   readonly clear?: () => void
+  /** A button of a mouse that went down, on a picture or, except for the main one, anywhere. Says whether a seat waited for it. */
+  readonly pressed?: (button: number) => boolean
+  /** Whether a seat drives an action with this button of a mouse. */
+  readonly clicks?: (button: number) => boolean
   /** Hears every click, and whether it was on a picture or on something that the browser itself uses. */
   readonly clicked?: (used: boolean) => void
   /** Whether a wheel is turned over a control. Where it is and how far it turns are parts of the size of the picture. */
@@ -133,6 +137,8 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
   let lifted = false
   /** Whether the page hears a click right now that belongs to a picture, such as the element around it does. */
   let taken = false
+  /** The button of the mouse that a seat waited for, until the next one goes down. */
+  let answer: number | undefined
   /** The last event of each pointer that is down or rests here, which says where it is until it moves again. */
   const resting = new Map<number, PointerEvent>()
   const painted = (event: PointerEvent, on: HTMLElement | null) => {
@@ -166,7 +172,11 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
       if (sample.device === "touch") return
       if (type !== "cancel") return each(reader => reader.pointer({ ...sample, type: "move", buttons: 0 }))
     }
+    if (type === "down" && sample.device !== "touch") press(event.button)
     each(reader => reader.pointer(sample))
+  }
+  const press = (button: number) => {
+    if (seats.pressed?.(button)) answer = button
   }
   const pointer = (event: PointerEvent) => {
     const { pointerId: id } = event
@@ -178,7 +188,10 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
     if (type === "move" && event.buttons === 0) owners.delete(id)
     if (type === "down") {
       if (!inside()) return
+      answer = undefined
       owners.set(id, pictureAt(event.target))
+      // The main button has to reach what cancels, and no other one does anything to HTML.
+      if (owners.get(id) === null && event.button > 0) press(event.button)
     } else if (!owners.has(id) && (!inside() || type === "up" || event.buttons !== 0)) return // It went down elsewhere.
     const owner = owners.get(id)
     if (type === "up" || type === "cancel") owners.delete(id)
@@ -214,6 +227,13 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
     if (taken) setTimeout(() => { taken = false })
   }, { signal, capture: true })
   element.addEventListener("click", ({ target }) => seats.clicked?.(pictureAt(target) !== null || uses(target)), { signal })
+  // The browser opens a menu, scrolls or leaves the page with these buttons, unless the game has them.
+  for (const name of ["mousedown", "mouseup", "auxclick", "contextmenu"] as const) {
+    element.addEventListener(name, event => {
+      const { button, target } = event as MouseEvent
+      if (button > 0 && (button === answer || pictureAt(target) && seats.clicks?.(button))) event.preventDefault()
+    }, { signal })
+  }
   element.addEventListener("wheel", event => {
     const { target, clientX, clientY, deltaX, deltaY, deltaMode } = event as WheelEvent
     const over = pictureAt(target), island = islandOf(target)

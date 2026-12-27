@@ -1,5 +1,5 @@
 import { freeze } from "../internal/data.js"
-import { clamp, sampled, scalar } from "../internal/input.js"
+import { buttonBit, clamp, sampled, scalar } from "../internal/input.js"
 import { type Action, type AxisSource, type Binding, type ButtonSource, type Group, sourcesOf, type StickOptions, type Zone } from "./actions.js"
 import type { Entry, Frame } from "./frame.js"
 import type { GamepadState, Pointer, Receiver } from "./Devices.js"
@@ -222,7 +222,7 @@ export function sampler(options: SamplerOptions): Sampler {
       readonly on?: Place
     }
   ) =>
-    (source.device === "any" || source.device === at.device) && (at.buttons & (1 << source.button)) !== 0 &&
+    (source.device === "any" || source.device === at.device) && (at.buttons & buttonBit(source.button)) !== 0 &&
     (source.zone === undefined || within(source.zone, at.from)) && (source.surface !== true || at.on !== undefined)
 
   const isDown = (source: ButtonSource) => {

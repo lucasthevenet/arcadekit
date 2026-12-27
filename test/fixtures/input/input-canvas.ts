@@ -118,8 +118,8 @@ class Cabinet extends Node.Service<Cabinet>()("Cabinet", {
         yield* coral.rebind(Pilot.Move, [first])
         yield* mint.rebind(Pilot.Move, [second])
       }),
-      /** Seat 0 goes mute until its player presses something, and that becomes the key that starts the run. */
-      change: coral.listen(Pilot.Toggle)
+      /** Seat 0 goes mute until its player presses a key, which starts the run from then on. The gamepad starts it as before. */
+      change: Effect.flatMap(coral.slots(Pilot.Toggle), ([first]) => first ? coral.listen(first) : Effect.void)
     }
   })
 }) {}
@@ -127,6 +127,7 @@ class Cabinet extends Node.Service<Cabinet>()("Cabinet", {
 const screen = Browser.surface(Cabinet, { size: [2 * size, 408] })
 
 const CabinetView = Browser.node(Cabinet, Effect.fnUntraced(function*(h, { match, coral, mint, swap, change }) {
+  const [start] = yield* coral.slots(Pilot.Toggle)
   return h.div.class("console").children(
     h.session(match, Hud),
     h.viewport(screen, {
@@ -138,7 +139,7 @@ const CabinetView = Browser.node(Cabinet, Effect.fnUntraced(function*(h, { match
       h.span(
         h.button.attrs({ id: "start", type: "button", class: "keys", "aria-label": "Change the start key" })
           .on("click", change)
-          .children((yield* coral.listening) === null ? yield* coral.label(Pilot.Toggle) : "Press a key"),
+          .children(start?.listening ? "Press a key" : start?.label ?? "None"),
         " Start / pause"
       ),
       h.span(h.kbd.attr("id", "right").children(yield* mint.label(Pilot.Move)), " Mint")
