@@ -59,15 +59,30 @@ export function minimap(bounds: Bounds2.Bounds2, viewport: Viewport.Viewport) {
   return make({ center: Bounds2.center(bounds), viewport: fitted, zoom: fitted.width / size.x })
 }
 
-/** Dead zone is the full size in world units. Response is the fraction to move this update. */
-export function follow(camera: Camera, target: Vec2.Vec2, options: { deadZone?: Vec2.Vec2; response?: number } = {}) {
-  const { deadZone = Vec2.zero, response = 1 } = options
-  if (!(response >= 0 && response <= 1) || deadZone.x < 0 || deadZone.y < 0) throw new RangeError("Invalid follow options")
+/**
+ * Move a camera towards a target. With a `speed` it slows down as it comes closer, and is in the same place after a
+ * second however many calls that took. Without one it is there at once.
+ */
+export function follow(camera: Camera, target: Vec2.Vec2, options:
+  | { readonly deadZone?: Vec2.Vec2; readonly speed?: never; readonly dt?: never }
+  | {
+    /** The full size, in world units, in which the target moves without the camera. */
+    readonly deadZone?: Vec2.Vec2
+    /** How fast the gap closes, per second. After `1 / speed` seconds about a third of it is left. */
+    readonly speed: number
+    /** Seconds since the last call. */
+    readonly dt: number
+  } = {}
+) {
+  const { deadZone = Vec2.zero, speed, dt } = options
+  const valid = speed === undefined || speed >= 0 && dt >= 0 && Number.isFinite(speed * dt)
+  if (!valid || deadZone.x < 0 || deadZone.y < 0) throw new RangeError("Invalid follow options")
+  const part = speed === undefined ? 1 : 1 - Math.exp(-speed * dt)
   const delta = Vec2.rotate(Vec2.subtract(target, camera.center), -camera.rotation)
   const caps = Vec2.scale(deadZone, .5)
   const dx = delta.x - Scalar.clamp(delta.x, -caps.x, caps.x)
   const dy = delta.y - Scalar.clamp(delta.y, -caps.y, caps.y)
-  const motion = Vec2.rotate(Vec2.make(dx * response, dy * response), camera.rotation)
+  const motion = Vec2.rotate(Vec2.make(dx * part, dy * part), camera.rotation)
   return make({ ...camera, center: Vec2.add(camera.center, motion) })
 }
 

@@ -15,3 +15,7 @@ draw.camera("bad", lens)
 lens.screenToWorld(Vec2.zero)
 // @ts-expect-error immutable center
 camera.center.x = 3
+Camera2D.follow(camera, Vec2.zero, { deadZone: Vec2.one })
+Camera2D.follow(camera, Vec2.zero, { speed: 5, dt: 1 / 60 })
+// @ts-expect-error A speed needs the time that has passed.
+Camera2D.follow(camera, Vec2.zero, { speed: 5 })

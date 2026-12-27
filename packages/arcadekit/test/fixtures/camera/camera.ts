@@ -20,7 +20,7 @@ export function travel(trail: Trail): Trail {
   const at = moving ? Vec2.lerp(trail.at, goal, Math.min(1, 7 / distance)) : trail.at
   return {
     ...trail, at, heading: moving ? Vec2.angle(Vec2.subtract(goal, trail.at)) : trail.heading,
-    camera: Camera2D.follow(trail.camera, at, { deadZone: Vec2.make(48, 48), response: .14 })
+    camera: Camera2D.follow(trail.camera, at, { deadZone: Vec2.make(48, 48), speed: 9, dt: 1 / 60 })
   }
 }
 
