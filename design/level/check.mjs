@@ -1,5 +1,5 @@
-// Type checks the examples of DESIGN.md against the stub types, and holds its table of names to what the modules export.
-// Run `pnpm run build:core` before it. Nothing of this is part of the library.
+// Type checks the examples of DESIGN.md, and holds its table of names to what the modules export.
+// `Level` is a stub until it is built, and all else is the package. Run `pnpm run build:core` before it. Nothing of this is part of the library.
 import { strict as assert } from "node:assert"
 import { spawnSync } from "node:child_process"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -30,7 +30,7 @@ try {
     extends: join(root, "tsconfig.json"),
     compilerOptions: {
       composite: false, noEmit: true, noUnusedLocals: false, noUnusedParameters: false,
-      paths: Object.fromEntries(["level", "spatial"].map(name => [`arcadekit/${name}`, [join(here, "stub", `arcadekit-${name}.d.ts`)]]))
+      paths: { "arcadekit/level": [join(here, "stub/arcadekit-level.d.ts")] }
     },
     files: [...programs.keys(), join(here, "refused.ts")], references: []
   }))
@@ -42,7 +42,7 @@ try {
 }
 console.log(`refused.ts: ${read("refused.ts").match(/^\/\/ @ts-expect-error/gm).length} mistakes, and tsc reports each one`)
 
-// Every export of the build is in the table, by its old name or by its new one. Every new name is in the stubs.
+// Every export of the build is in the table, by its old name or by its new one. Every new name is in the stubs, or built.
 const exportsOf = (folder, index) => [...read(`${folder}/${index}`).matchAll(/export \* as (\w+) from "\.\/(\w+)\.js"/g)]
   .flatMap(([, module, file]) => {
     const text = read(`${folder}/${file}.d.ts`)
@@ -53,7 +53,7 @@ const exportsOf = (folder, index) => [...read(`${folder}/${index}`).matchAll(/ex
   })
 const dist = "../../packages/arcadekit/dist"
 const today = ["level", "spatial"].flatMap(name => exportsOf(`${dist}/${name}`, "index.d.ts"))
-const planned = ["level", "spatial"].flatMap(name => exportsOf("stub", `arcadekit-${name}.d.ts`))
+const planned = [...exportsOf("stub", "arcadekit-level.d.ts"), ...today.filter(name => name.startsWith("Spatial"))]
 const rows = doc.split("### Old name to new name")[1].split("\n### ")[0].split("\n").filter(line => /^\| (`|None \|)/.test(line))
 const names = column => new Set(rows.flatMap(row =>
   [...row.split(" | ")[column].matchAll(/`((?:Level|Partition|Region|Spatial[23]D|Transform[23]D)\.\w+)/g)].map(([, name]) => name)))

@@ -1,11 +1,11 @@
 # Level and Spatial: the library owns how a map gets into a game
 
-Status: **second version. Shape A was chosen in review, and stages 1 and 2 are built.** It covers `arcadekit/level` (`Level`, `Partition`, `Region`) and `arcadekit/spatial` (`Spatial2D`, `Spatial3D`, `Transform2D`, `Transform3D`). Both are older than nodes, and [#944](https://github.com/lucasthevenet/arcadekit/pull/944) barely touched them.
+Status: **second version. Shape A was chosen in review, and stages 1 to 3 are built.** It covers `arcadekit/level` (`Level`, `Partition`, `Region`) and `arcadekit/spatial` (`Spatial2D`, `Spatial3D`, `Transform2D`, `Transform3D`). Both are older than nodes, and [#944](https://github.com/lucasthevenet/arcadekit/pull/944) barely touched them.
 
 - The aim that decided it is a world too large for the machine of a player, as in an MMORPG.
 - The [first version](https://github.com/lucasthevenet/arcadekit/blob/bf0218700b41cf0ba1ec1e5a49fbafb24de9c759/design/level/DESIGN.md) recommended shape B and has the games in both shapes. Section 6 says why B lost.
 - The research on Godot is in [GODOT.md](GODOT.md). Section 2 sums it up.
-- `node design/level/check.mjs` type checks the games of section 5 against the stub types in `stub/`. It also checks that the table of names covers every export.
+- `node design/level/check.mjs` type checks the games of section 5 against the package, and `Level` against its stub in `stub/`. It also checks that the table of names covers every export.
 - "Measured" means that I ran it, with Node 22.24. "Inferred" means that I read the code and drew the conclusion.
 
 ## In short
@@ -30,7 +30,7 @@ const index = Spatial2D.grid(boids, boid => Bounds2.point(boid.at), { cellSize: 
 - **`Level.world` takes the place of `Partition` and `Region`.** The library writes the streaming node, its two messages and the policy that loads. A game says where its players are and what a section is.
 - **No machine of a player needs the maps before the match.** The authority sends a map when a section comes near.
 - **For many players, show the match and do not share it.** `Room.open` has the option `shows` for that. A client then gets 13 KB per second in place of 444 KB, and no map (measured with 16 players).
-- **`Spatial2D` and `Spatial3D` index any list**, and they answer "nearest enemy" from an index that the tree keeps.
+- **`Spatial2D` and `Spatial3D` index any list**, and they answer "nearest enemy" for nodes that ask to be found.
 - **`Transform2D` and `Transform3D` are another story.** They are components of an ECS world. Only their import path changes, and you can refuse that alone.
 
 ## 1. The problems
@@ -154,11 +154,12 @@ Three limits remain, and this design does not lift them.
 
 **For a list**, `grid(items, bounds, { cellSize })` and `bvh(items, bounds)` take the items and a function that gives the box of one. Queries give back the items. Equal distances are ordered by the list, where it was the index of the entity. `exclude` becomes `where`, which gets the item. For entities, put the ref or the live entity into the item, so nothing is lost.
 
-**For nodes**, `member({ radius })` in `make` puts a node into the index of its game. `nearest(Enemy, { within })` gives the nearest member of a class, without the asker.
+**For nodes**, `member({ radius })` in `make` lets a node be found. `nearest(Enemy, { within })` gives the nearest member of a class, from where the asker is now. It is never the asker, nor a node that carries it, so the gun of a tank finds another tank.
 
 - It answers as of the last tick, as `Body2D.raycast` does. So the order in which nodes run does not matter. A node that is new in this tick is found in the next one, and a node that was freed in this tick is not found.
-- The index follows from the poses. It is not in a checkpoint, and it is made anew after a rollback.
-- It is made once for each tick in a game that has members. A grid of 100, 300 and 1,000 boxes takes 0.08, 0.23 and 0.47 ms to make, and 20 questions take less than 0.1 ms (measured on the index of today, alone). What the tree adds to that is not measured, and stage 3 has to show it.
+- The answer follows from the last commit. The tree keeps what it saved of each node, and a rollback brings that back. So nothing of it is in a checkpoint.
+- **It costs nothing on a tick in which nobody asks.** The first question of a tick collects the members. The first 100 questions about a class read its list, and then a BVH takes over. With 1,000 members and 20 questions, making the BVH takes 1.24 ms, and reading the list 0.14 ms (measured, alone). The answers are the same.
+- **A class cannot ask for itself without a type.** TypeScript refuses a class whose own type follows from a question about it, as it does with `Node.all`. The question then stands beside the class, with a type. The math guide shows it.
 
 ### `Transform2D` and `Transform3D`
 
@@ -438,7 +439,7 @@ const TreasuryGame = Node.simulation(Treasury)
 $ node design/level/check.mjs
 games: tsc passes on cave.ts, land.ts, turret.ts, hoard.ts
 refused.ts: 15 mistakes, and tsc reports each one
-names: 66 old and 37 new ones in the table, for 64 exports of the build and 37 planned
+names: 66 old and 37 new ones in the table, for 70 exports of the build and 37 planned
 ```
 
 ## 6. The shapes that lost
@@ -543,7 +544,7 @@ Each stage after the first is a pull request with its changeset, its rows in the
 
 1. **A benchmark that sees the problem. Built, in this pull request.** `bench:level` runs the game of today's guide: nodes, messages and a checkpoint of the match. No API changes. *Check:* it asserts the active sections and their trees on every timed tick, and that a match restored from the checkpoint ends in the same bytes. I broke the game in four ways, and each one failed the run. *`bench:level`:* see the table below.
 2. **An index over any list. Built, in this pull request.** `Spatial2D`, `Spatial3D`, `mesh.ts`, `Partition.ts`, the fixture, the example and the math guide. *Check:* `test:spatial`, the navigation tests, and a test that compares each query with a scan of the list, with many ties and with a filter. I broke the index in six ways, and each one failed a test. *`bench:spatial`:* builds are faster, and a query of the BVH takes 0.1 µs more, see the table below.
-3. **`member` and `nearest`.** *Check:* order, ties, new and freed nodes, and the same answer after a rollback and after a restore. *`bench:spatial`:* gets 100, 300 and 1,000 members. *`bench:level`:* does not move, because its game has no members.
+3. **`member` and `nearest`. Built, in this pull request.** `src/internal/node/near.ts` is new, and the tree did not change. *Check:* order, ties, modes, bodies, new and freed nodes, and two histories that go on from one commit. A crowd of 260 nodes compares each answer with a plain reading of the tick before, and gives the same bytes after each rollback and from each checkpoint. I broke it in nine ways, and each one failed a test. *`bench:spatial`:* plays a game with 100, 300 and 1,000 members, see the table below. *`bench:level`:* did not move.
 4. **`Session.add` gives its match the services around it.** *Check:* the four lines of the appendix, which fail today, for `add` and for `watch`. A patched copy of the build passes them (measured). *Benchmarks:* none move.
 5. **`Level.add`, and layers and ids checked at the import.** `Region` still works. *Check:* `test:level`, with each trap 5 to 7 as a test. *`bench:level`:* no slower than after stage 1.
 6. **`Level.world`.** `Partition` and `Region` go, with the fixture, the second half of the guide and `bench:level`. Needs 5. *Check:* `test:level` with its round trip in Node and in Chromium. In a real `Room`: a late joiner, a section left before its map arrives, a load that fails twice, a map that is too large, a server that stops between question and answer, and a room that shows a view. *`bench:level`:* p95 from 4.2 to about 3.5 ms, and the checkpoint from 912,092 to about 369,665 bytes.
@@ -562,6 +563,14 @@ Stage 1 made nothing slower. The new benchmark includes the message with the map
 | After stage 2 | 6.61 ms (5.91 to 7.44) | 2.14 ms (1.84 to 2.42) | 23.3 ms (22.9 to 24.1) | 1.36 ms (1.24 to 1.53) |
 
 The ranges of the queries overlap. So I also timed both versions in one process, 600 rounds each. The grid is the same, at 1.38 and 1.40 ms. The BVH goes from 0.78 to 0.83 ms for 500 queries, which is 0.1 µs for each. That is the step from a place in the list to its item. Two other ways to write it were no faster.
+
+| `bench:spatial`, a whole tick, 5 runs | Nobody asks | 20 turrets ask | Every member asks |
+| --- | --- | --- | --- |
+| 100 members | 0.14 ms (0.14 to 0.15) | 0.20 ms (0.20 to 0.23) | 0.36 ms (0.36 to 0.37) |
+| 300 members | 0.36 ms (0.34 to 0.37) | 0.50 ms (0.49 to 0.82) | 1.59 ms (1.58 to 1.62) |
+| 1,000 members | 1.06 ms (1.02 to 2.27) | 1.43 ms (1.39 to 1.59) | 6.74 ms (6.25 to 10.59) |
+
+The highest number of 1,000 members, and that of 300, are from one run. When 1,000 members ask, making the BVH takes the most time.
 
 ## 9. Rejected
 
