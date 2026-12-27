@@ -1,0 +1,328 @@
+/** Sounds of a page on the device of the browser, heard sample by sample. The first test needs a page that nobody has touched. */
+import { afterEach, expect, it, vi } from "@effect/vitest"
+import { Effect, Layer, type Scope } from "effect"
+import { userEvent } from "vitest/browser"
+import { Mode, Node } from "arcadekit"
+import { Asset } from "arcadekit/assets"
+import { Browser } from "arcadekit/browser"
+import * as Audio from "../../dist/internal/audio/Audio.js"
+import * as WebAudio from "../../dist/internal/audio/WebAudio.js"
+import { noise, recorded, wav } from "../fixtures/audio/recorded.ts"
+
+afterEach(() => { vi.restoreAllMocks() })
+
+type Output = Effect.Success<typeof recorded>
+const length = 24_000, content = noise(length)
+/** At another place it is another sound, so a stretch of it says where in the clip it is from. */
+const clip = Asset.sound("/noise.wav"), short = Asset.sound("/short.wav"), one = Asset.sound("/one.wav")
+const files = (rate: number): Readonly<Record<string, ArrayBuffer>> => ({
+  "/noise.wav": wav(content, rate), "/short.wav": wav(content.slice(0, 4800), rate), "/one.wav": wav(new Int16Array(4800).fill(32767), rate)
+})
+const layer = ({ context }: Output, settings: WebAudio.Settings = {}) => Layer.provideMerge(
+  WebAudio.layer({ context, ...settings }),
+  Asset.layer({ fetch: async url => new Response(files(context.sampleRate)[String(url)]!.slice(0)) })
+)
+/** Run a page until the scope closes. */
+const open = (make: Effect.Effect<unknown, never, any>, name = "Page") => Effect.gen(function*() {
+  class Page extends Node.Service<Page>()(name, { make: Effect.asVoid(make) as Effect.Effect<void, never, Audio.Mixer> }) {}
+  const target = document.body.appendChild(document.createElement("div"))
+  yield* Effect.addFinalizer(() => Effect.sync(() => target.remove()))
+  yield* Effect.forkScoped(Browser.run(Browser.node(Page, h => h.div()), target))
+}) as Effect.Effect<void, never, Audio.Mixer | Scope.Scope>
+/** The same on another device than the one of the test. */
+const openOn = (output: Output, make: Effect.Effect<unknown, never, any>, name: string) =>
+  Effect.flatMap(Layer.build(layer(output)), device => Effect.provide(open(make, name), device))
+const click = Effect.promise(() => userEvent.click(document.body))
+const box = <A>(value: A) => {
+  const held = { now: value }
+  return Object.assign(held, { get: Effect.sync(() => held.now) })
+}
+const url = (rate: number, name: string) => Effect.acquireRelease(
+  Effect.sync(() => URL.createObjectURL(new Blob([files(rate)[name]!], { type: "audio/wav" }))),
+  url => Effect.sync(() => URL.revokeObjectURL(url))
+)
+
+const first = (side: readonly number[], from = 0) => side.findIndex((sample, i) => i >= from && Math.abs(sample) > 1e-4)
+const loudest = (side: readonly number[]) => side.reduce((most, x) => Math.max(most, Math.abs(x)), 0)
+const jump = (side: readonly number[]) => side.reduce((most, x, i) => i ? Math.max(most, Math.abs(x - side[i - 1]!)) : 0, 0)
+/** Where in the noise this stretch of an output is from, or nothing when it is no part of it. */
+function head(side: readonly number[], at: number, gain = 1) {
+  const heard = side.slice(at, at + 64)
+  for (let place = 0; place < length; place++) {
+    let i = 0
+    while (i < 64 && Math.abs(heard[i]! - gain * content[(place + i) % length]! / 32768) < 0.001) i++
+    if (i === 64) return place
+  }
+  return undefined
+}
+/** How many samples of the two sides differ from here on. */
+const apart = ({ left, right }: Output, from: number) => left.slice(from).filter((x, i) => Math.abs(x - (right[from + i] ?? x)) > 1e-3).length
+
+it.live("before the first gesture time stands still, and with it a sound plays from its first sample", () => Effect.gen(function*() {
+  const music = yield* recorded, gone = yield* recorded, song = yield* recorded
+  expect(music.context.state).toBe("suspended")
+  let ends = 0
+  yield* Effect.gen(function*() {
+    yield* open(Effect.gen(function*() {
+      yield* Audio.Sound.add("Left", { clip, loop: true, pan: -1 })
+      const { ended } = yield* Audio.Sound.add("Short", { clip: short, pan: 1 })
+      yield* Node.connect(ended, () => Effect.sync(() => void ends++))
+    }))
+    yield* openOn(gone, Effect.gen(function*() {
+      const phase = yield* Mode.make<{ Splash: void; Title: void }>()("Phase", "Splash", () => ({
+        Splash: Audio.Sound.add("Splash", { clip, loop: true, fade: "2 seconds" }), Title: Effect.void
+      }))
+      yield* Node.after("300 millis", phase.go("Title"))
+    }), "Early")
+    const address = yield* url(song.context.sampleRate, "/noise.wav")
+    yield* openOn(song, Audio.Sound.add("Song", { clip: Audio.stream(address), loop: true, pan: -1 }), "Radio")
+    yield* Effect.sleep(1000)
+    expect((yield* Audio.stats)).toMatchObject({ state: "locked", voices: 2 })
+    expect(music.context.currentTime + music.left.length + ends).toBe(0)
+    yield* click
+    yield* Effect.sleep(700)
+    expect((yield* Audio.stats)).toMatchObject({ state: "running", voices: 1 })
+  }).pipe(Effect.scoped, Effect.provide(layer(music)))
+  const start = first(music.left)
+  expect(head(music.left, start + 1000)).toBe(1000)
+  expect(first(music.right)).toBe(start)
+  expect(ends).toBe(1)
+  // It would have faded out for two seconds.
+  expect(gone.context.currentTime).toBeGreaterThan(0.3)
+  expect(loudest(gone.left)).toBe(0)
+  // A stream has no exact start, and still nothing of it is lost.
+  const began = first(song.left)
+  expect(began).toBeGreaterThan(-1)
+  expect(head(song.left, began + 4800)).toBeLessThan(4800 + 480)
+}))
+
+/** A loop on the left that plays all the time, and one on the right that a test changes. */
+const beside = (props: Partial<Audio.SoundProps>, change: (output: Output) => Effect.Effect<void>) => Effect.gen(function*() {
+  const output = yield* recorded
+  yield* Effect.gen(function*() {
+    yield* click
+    yield* open(Effect.gen(function*() {
+      yield* Audio.Sound.add("Left", { clip, loop: true, pan: -1, ...props.rate !== undefined && { rate: props.rate } })
+      yield* Audio.Sound.add("Right", { clip, loop: true, pan: 1, ...props })
+    }))
+    yield* Effect.sleep(300)
+    yield* change(output)
+  }).pipe(Effect.scoped, Effect.provide(layer(output)))
+})
+
+it.live("a sound that was silent is on the same sample as one that was not, also at another rate", () => {
+  const gain = box(1), rate = box(1)
+  return beside({ gain: gain.get, rate: rate.get }, output => Effect.gen(function*() {
+    const { right } = output
+    for (const next of [1, 1.25]) {
+      rate.now = next
+      yield* Effect.sleep(150)
+      gain.now = 0
+      yield* Effect.sleep(250)
+      expect(loudest(right.slice(-2400))).toBe(0)
+      const from = right.length
+      gain.now = 1
+      yield* Effect.sleep(300)
+      const back = first(right, from)
+      expect(back).toBeGreaterThan(-1)
+      // It comes in for 20 ms.
+      expect(output.left.length - back).toBeGreaterThan(4800)
+      expect(apart(output, back + 1200)).toBe(0)
+    }
+  }))
+})
+
+it.live("a sound that was held goes on where it was", () => {
+  const playing = box(true)
+  return beside({ playing: playing.get }, ({ right }) => Effect.gen(function*() {
+    yield* Effect.sleep(100)
+    playing.now = false
+    yield* Effect.sleep(300)
+    let end = right.length - 1
+    while (Math.abs(right[end]!) < 1e-5) end--
+    const from = right.length
+    playing.now = true
+    yield* Effect.sleep(200)
+    const held = head(right, end - 2400), again = head(right, first(right, from) + 2400)
+    // Neither is in the 20 ms of a fade, and what faded out is played again.
+    const twice = (held! + 4800 - again! + length) % length / 48
+    expect(twice).toBeGreaterThanOrEqual(0)
+    expect(twice).toBeLessThan(60)
+  }))
+})
+
+/** The event is made up, and the device is real. */
+const hide = (hidden: boolean) => Effect.sync(() => {
+  if (hidden) Object.defineProperty(document, "hidden", { configurable: true, value: true })
+  else Reflect.deleteProperty(document, "hidden")
+  document.dispatchEvent(new Event("visibilitychange"))
+})
+
+it.live("a hidden page stands still, and goes on where it was", () => Effect.gen(function*() {
+  const output = yield* recorded, address = yield* url(output.context.sampleRate, "/noise.wav"), { context, left, right } = output
+  yield* Effect.gen(function*() {
+    yield* click
+    yield* open(Effect.gen(function*() {
+      yield* Audio.Sound.add("Left", { clip, loop: true, pan: -1 })
+      yield* Audio.Sound.add("Right", { clip: Audio.stream(address), loop: true, pan: 1 })
+    }))
+    yield* Effect.sleep(600)
+    yield* hide(true)
+    yield* Effect.sleep(100)
+    const time = context.currentTime, heard = left.length
+    expect((yield* Audio.stats).state).toBe("hidden")
+    yield* Effect.sleep(700)
+    expect(context.currentTime).toBe(time)
+    yield* hide(false)
+    yield* Effect.sleep(400)
+    expect((yield* Audio.stats).state).toBe("running")
+    const place = head(left, heard - 4800)!
+    expect(head(left, heard + 4800)).toBe((place + 9600) % length)
+    // The stream did not run ahead for the 700 ms.
+    const before = head(right, heard - 4800)!, after = head(right, heard + 9600)!
+    expect(Math.abs((after - before + length) % length - 14_400)).toBeLessThan(2400)
+  }).pipe(Effect.scoped, Effect.ensuring(hide(false)), Effect.provide(layer(output)))
+}))
+
+it.live("a sound that goes while a call has the device is not heard after it", () => Effect.gen(function*() {
+  const output = yield* recorded, { left } = output, on = box(true)
+  yield* Effect.gen(function*() {
+    yield* click
+    yield* open(Effect.gen(function*() {
+      const phase = yield* Mode.make<{ On: void; Off: void }>()("Phase", "On", () => ({
+        On: Audio.Sound.add("Tone", { clip: one, loop: true, fade: "2 seconds" }), Off: Effect.void
+      }))
+      yield* Node.process(Effect.suspend(() => on.now ? Effect.void : phase.go("Off")))
+    }))
+    yield* Effect.sleep(500)
+    expect(loudest(left)).toBeGreaterThan(0.05)
+    // The page is still shown, so it goes on.
+    yield* Effect.promise(() => output.context.suspend())
+    on.now = false
+    yield* Effect.sleep(100)
+    const from = left.length
+    yield* Effect.promise(() => output.context.resume())
+    yield* Effect.sleep(300)
+    expect((yield* Audio.stats).state).toBe("running")
+    expect(loudest(left.slice(from))).toBe(0)
+  }).pipe(Effect.scoped, Effect.provide(layer(output)))
+}))
+
+it.live("a stream ends once, goes on where it was held, and says when there is none", () => Effect.gen(function*() {
+  const output = yield* recorded, { right } = output, address = yield* url(output.context.sampleRate, "/noise.wav")
+  const ends: string[] = [], playing = box(true)
+  yield* Effect.gen(function*() {
+    yield* click
+    yield* open(Effect.gen(function*() {
+      for (const [name, props] of Object.entries({
+        Song: { clip: Audio.stream(address), pan: 1, playing: playing.get }, Missing: { clip: Audio.stream(address + "-gone"), loop: true }
+      })) {
+        const { ended } = yield* Audio.Sound.add(name, props)
+        yield* Node.connect(ended, () => Effect.sync(() => void ends.push(name)))
+      }
+    }))
+    yield* Effect.sleep(300)
+    expect(ends).toEqual(["Missing"])
+    playing.now = false
+    yield* Effect.sleep(500)
+    let end = right.length - 1
+    while (Math.abs(right[end]!) < 1e-5) end--
+    const from = right.length, held = head(right, end - 2400)!
+    playing.now = true
+    yield* Effect.sleep(200)
+    const again = head(right, first(right, from) + 2400)!
+    expect(Math.abs(held + 4800 - again) / 48).toBeLessThan(100)
+    expect(ends).toEqual(["Missing"])
+    yield* Effect.sleep(600)
+    expect(ends).toEqual(["Missing", "Song"])
+    expect((yield* Audio.stats).voices).toBe(0)
+  }).pipe(Effect.scoped, Effect.provide(layer(output)))
+}))
+
+it.live("a stream that the browser refuses plays with the next gesture", () => Effect.gen(function*() {
+  const output = yield* recorded, address = yield* url(output.context.sampleRate, "/noise.wav"), play = HTMLMediaElement.prototype.play
+  let allowed = false
+  // Some let an element play only from a gesture, although the device runs already.
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function(this: HTMLMediaElement) {
+    return allowed ? play.call(this) : Promise.reject(new DOMException("Not from here", "NotAllowedError"))
+  })
+  yield* Effect.gen(function*() {
+    yield* click
+    yield* open(Audio.Sound.add("Song", { clip: Audio.stream(address), loop: true }))
+    yield* Effect.sleep(300)
+    expect(loudest(output.left)).toBe(0)
+    allowed = true
+    yield* click
+    yield* Effect.sleep(300)
+    expect(loudest(output.left)).toBeGreaterThan(0.1)
+  }).pipe(Effect.scoped, Effect.provide(layer(output)))
+}))
+
+it.live("a sound fades in, to a new gain and out, through the gain of its bus, and never clicks", () => Effect.gen(function*() {
+  const output = yield* recorded, { left } = output, { sampleRate } = output.context, gain = box(1), on = box(true)
+  const music = Audio.bus("music", { gain: 0.5 })
+  yield* Effect.gen(function*() {
+    yield* click
+    yield* open(Effect.gen(function*() {
+      const phase = yield* Mode.make<{ On: void; Off: void }>()("Phase", "On", () => ({
+        On: Audio.Sound.add("Tone", { clip: one, loop: true, pan: -1, bus: music, gain: gain.get, fade: "200 millis" }), Off: Effect.void
+      }))
+      yield* Node.process(Effect.suspend(() => on.now ? Effect.void : phase.go("Off")))
+    }))
+    yield* Effect.sleep(400)
+    expect(left[first(left) + sampleRate / 10]).toBeCloseTo(0.25, 1)
+    expect(left.at(-1)).toBeCloseTo(0.5, 3)
+    gain.now = 0.4
+    // Another one in the middle of the first.
+    yield* Effect.sleep(100)
+    gain.now = 0.6
+    yield* Effect.sleep(400)
+    expect(left.at(-1)).toBeCloseTo(0.3, 3)
+    on.now = false
+    yield* Effect.sleep(100)
+    expect(left.at(-1)).toBeGreaterThan(0.01)
+    yield* Effect.sleep(300)
+    expect(left.at(-1)).toBe(0)
+    expect((yield* Audio.stats)).toMatchObject({ voices: 0, buses: { music: { gain: 0.5 } } })
+    expect(jump(left)).toBeLessThan(0.02)
+  }).pipe(Effect.scoped, Effect.provide(layer(output)))
+}))
+
+it.live("a filter and a side that move while it plays do not click, and leave the sample where it is", () => {
+  const lowpass = box<number>(20_000), pan = box(1)
+  return beside({ lowpass: lowpass.get, pan: pan.get }, ({ right }) => Effect.gen(function*() {
+    const high = () => Math.sqrt(right.slice(-4800).reduce((sum, x, i, all) => sum + (i ? (x - all[i - 1]!) ** 2 : 0), 0) / 4800)
+    const bright = high()
+    lowpass.now = 500
+    yield* Effect.sleep(300)
+    expect(high() / bright).toBeLessThan(0.02)
+    pan.now = -1
+    yield* Effect.sleep(200)
+    expect(loudest(right.slice(-2400))).toBeLessThan(1e-3)
+  }))
+})
+
+it.live("a decoded clip is shared, and prepare loads it on a device that stands still", () => Effect.gen(function*() {
+  const output = yield* recorded, { context } = output
+  yield* Effect.promise(() => context.suspend())
+  let decodes = 0
+  const decode = context.decodeAudioData.bind(context)
+  context.decodeAudioData = (...args: Parameters<typeof decode>) => {
+    decodes++
+    return decode(...args)
+  }
+  yield* Effect.gen(function*() {
+    yield* Audio.prepare(clip, short)
+    yield* open(Effect.andThen(Audio.Sound.add("One", { clip }), Audio.Sound.add("Two", { clip })))
+    yield* Effect.sleep(200)
+    expect((yield* Audio.stats).voices).toBe(2)
+    expect(decodes).toBe(2)
+  }).pipe(Effect.scoped, Effect.provide(layer(output)))
+}))
+
+it.live("a device that is not there is a failure", () => Effect.gen(function*() {
+  const context = new AudioContext()
+  yield* Effect.promise(() => context.close())
+  const error = yield* Effect.flip(Effect.scoped(Layer.build(Layer.provide(WebAudio.layer({ context }), Asset.layer()))))
+  expect(error).toMatchObject({ _tag: "AudioError", reason: "unavailable" })
+}))

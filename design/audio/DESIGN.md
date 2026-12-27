@@ -1,6 +1,6 @@
 # Audio: a sound belongs to a node, and its place in the clip belongs to it too
 
-Status: **stage 1 is built, the rest is for review.** Of the audio nothing in `packages/` or `examples/` has changed. Everything below runs in [`prototype/`](prototype). What is measured of today's module was measured at b9c975b.
+Status: **stages 1 and 2 are built, the rest is for review.** Stage 2 is in [`src/internal/audio`](../../packages/arcadekit/src/internal/audio), where only its tests import it, so `arcadekit/audio` is as it was. Everything below runs in [`prototype/`](prototype). What is measured of today's module was measured at b9c975b.
 
 The audio module is older than nodes. This version makes a sound a part of a page, as `Draw2D` and `Draw3D` make a picture a part of it. The reference is Godot 4.8, read in its source.
 
@@ -24,7 +24,7 @@ yield* Audio.mix(music, { lowpass: 500, gain: 0.6, fade: 250 })
 - **Nobody moves a voice or an ear.** A sound is heard from its node by the camera of the picture.
 - In ion-rush, `services.ts` keeps the record in `localStorage` and nothing else. The source of the game loses 86 lines and gains 34.
 
-**What I would like you to decide:** the shape (sections 2 to 6) and what is dropped (section 7). Stage 1 changes the tree and not the audio, and is worth having either way.
+**What is left to decide:** each stage from the third on, in section 8, and what is dropped (section 7), which happens with the seventh.
 
 ## 1. The problems
 
@@ -325,7 +325,7 @@ Three of its ideas are in the recommended shape: buses as constants, several cli
 
 - **It replaces the whole module.** That is 761 lines in `src/audio` and 415 in `WebAudio.ts`. The prototype has 1065 lines, without compressor, reverb and the workaround for fades that `WebAudio.ts` has today. I expect about 1300.
 - **1406 lines of tests** are about names that go. Most say something that stays true and have to be written again.
-- **Each `Sound` asks what is bound on each tick**, like a drawing does. I did not measure it with many sounds.
+- **Each `Sound` asks what is bound on each tick**, like a drawing does. With the silent device that is 0.07 ms a tick for 30 sounds with two bound props, and 2.7 ms for 1000 (medians).
 - **The module reaches into the page**: poses, cameras, and the ears of a followed node. `Three` has to say where its camera looks, because `lookAt` is a prop that only it understands.
 - **Five changesets that are not released yet** describe names that go. They are replaced and never published.
 
@@ -338,7 +338,7 @@ Three of its ideas are in the recommended shape: buses as constants, several cli
 5. **A frozen match does not hold its sounds.** The page says `playing`. The other shape did it by itself, but then the music over a pause menu needs an exception.
 6. **In step and followed, a wrong guess starts over.** A sound of a followed node goes on when its view is made again, but not yet when it is in step with others. The cases have their music in nodes that stay. Stage 6 has to solve it or refuse it.
 7. **A sound behind you is like one in front.** We compute the distance and the side ourselves, so a headless test hears the same as a browser. A device for headphones could do more, and could come later as an option of the layer.
-8. **Only Chromium.** The proof ran in Chromium 159 on Linux, without a real speaker. Safari and Firefox did not run. iOS has its own rules for the lock, and the prototype uses `cancelAndHoldAtTime`, for which stage 2 takes the code of today.
+8. **Only Chromium.** The proof ran in Chromium 159 on Linux, without a real speaker. Safari and Firefox did not run. iOS has its own rules for the lock. The prototype uses `cancelAndHoldAtTime`, which Firefox does not have, and stage 2 does not.
 
 ### What does not change
 
@@ -349,7 +349,11 @@ A game still announces and never plays. Checkpoints, recordings and the wire hav
 Each is a pull request with its changeset and its tests. Stages 2 to 6 add files that only their tests import, so nothing is half moved. Stage 7 exchanges the module.
 
 1. **The page knows what it only guesses. Done.** The marks, their tests and rules, a paragraph in the guide, and a measurement of the tick. It repairs `Node.confirmed` for pictures too, and is worth having if the rest is refused.
-2. **`Audio.Sound` and the devices.** The clock of a sound, voices and priorities, buses as constants with their gain, `WebAudio.layer` with the lock and the hidden page, `Audio.silent`, `Audio.stream`, `prepare` and `stats`. Tests: the part of the proof before and at the gesture in Chromium, and the first two tests of `rules.test.ts`.
+2. **`Audio.Sound` and the devices. Done.** The clock of a sound, voices and priorities, buses as constants with their gain, `WebAudio.layer` with the lock and the hidden page, `Audio.silent`, `Audio.stream`, `prepare` and `stats`. `playing` and `gain` are asked of the confirmed tick, and a sound that a guess added is refused. What a sound does when its game node is a guess is stage 3. Its tests are [`audio-sound.test.ts`](../../packages/arcadekit/test/audio-sound.test.ts), the one [in the browser](../../packages/arcadekit/test/browser/audio-sound.test.ts) and [what does not compile](../../packages/arcadekit/test/audio-sound.contract.ts). No changeset, because nobody can import it yet. What the prototype had wrong:
+   - Two sounds of the same priority took the last voice from each other on each tick. Now the one that lost it waits for room.
+   - A stream never told its end, and one that was held went on from where the clock was and not from where the stream was. A stream that cannot load now ends too, and is reported.
+   - A clip was decoded once for each sound that plays it. Now once.
+   - A browser that lets a stream play only from a gesture refused it for good. Now each gesture tries again.
 3. **Sounds and rollback.** A sound waits for its node, outlives a wrong end, and is taken up again. Tests: `rollback.test.ts`, without its cue.
 4. **Places.** `point2D`, `point3D`, `ears2D`, `ears3D`, and what `Three` has to say about its camera. Tests: the moving source and the turning camera.
 5. **`Audio.cue`.** With the shot that waits, several clips, and the last word of a node. Tests: the dying barrel, and the press that unlocks.

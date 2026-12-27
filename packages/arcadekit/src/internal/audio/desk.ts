@@ -1,0 +1,86 @@
+/** What the sounds of a page share: the voices of the device. */
+import * as Context from "effect/Context"
+import * as Effect from "effect/Effect"
+import type { Bus, Driver, Master, Stats } from "./device.js"
+import type { Tree } from "../node/tree.js"
+
+/** Whoever has a voice, or wants one. */
+export interface Holder {
+  readonly bus: Bus | Master
+  readonly priority: number
+  /** Something else has the voice now. */
+  readonly lose: () => void
+}
+
+export function limitOf(voices: number) {
+  if (!Number.isSafeInteger(voices) || voices < 1) throw new RangeError(`\`maxVoices\` is ${voices}, and has to be a whole number above 0`)
+  return voices
+}
+
+export class Desk {
+  /** Who has a voice, the oldest first. */
+  private readonly holders = new Set<Holder>()
+  private readonly buses = new Set<Bus | Master>()
+  private readonly silent = new Set<string>()
+  private readonly most: number
+  private last: { readonly tree: Tree; readonly tick: number } | undefined
+  constructor(readonly driver: Driver, maxVoices = 32) {
+    this.most = limitOf(maxVoices)
+  }
+
+  /** Every sound says that a tick has begun, and the first one tells the device. */
+  beat(tree: Tree) {
+    if (this.last?.tree === tree && this.last.tick === tree.tick) return
+    this.last = { tree, tick: tree.tick }
+    this.driver.beat(tree)
+  }
+
+  /**
+   * Take a voice. When there is none left, the oldest one of the lowest priority gives way. One that `waits` does not take
+   * it from its equals: they would take it back from each other on each tick.
+   */
+  take(holder: Holder, waits: boolean): boolean {
+    const { bus } = holder, limit = bus._tag === "Bus" && bus.maxVoices || Infinity
+    let own = 0, last: Holder | undefined, lastOwn: Holder | undefined
+    for (const it of this.holders) {
+      if (!last || it.priority < last.priority) last = it
+      if (it.bus !== bus) continue
+      own++
+      if (!lastOwn || it.priority < lastOwn.priority) lastOwn = it
+    }
+    const loser = own >= limit ? lastOwn : this.holders.size >= this.most ? last : undefined
+    if (loser) {
+      if (waits ? loser.priority >= holder.priority : loser.priority > holder.priority) return false
+      this.holders.delete(loser)
+      loser.lose()
+    }
+    this.holders.add(holder)
+    this.buses.add(bus)
+    return true
+  }
+  give(holder: Holder) {
+    this.holders.delete(holder)
+  }
+
+  /** Say why something is not heard, once for each address. */
+  report(url: string, error: unknown): Effect.Effect<void> {
+    return Effect.suspend(() => {
+      if (this.silent.has(url)) return Effect.void
+      this.silent.add(url)
+      return Effect.logWarning(`${url} stays silent`, error)
+    })
+  }
+
+  stats(): Stats {
+    const all = [...this.holders]
+    return {
+      state: this.driver.state(), voices: all.length,
+      buses: Object.fromEntries([...this.buses].map(bus => [bus.name, {
+        voices: all.filter(it => it.bus.name === bus.name).length, gain: bus._tag === "Bus" ? bus.gain ?? 1 : 1
+      }]))
+    }
+  }
+}
+
+/** The device of the program. `WebAudio.layer` provides the one of a browser, and `Audio.silent` one for a test. */
+export class Mixer extends Context.Service<Mixer, Desk>()("arcadekit/Audio/Mixer") {}

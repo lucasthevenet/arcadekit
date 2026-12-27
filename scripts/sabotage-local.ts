@@ -18,6 +18,9 @@ const camera = "internal/page/camera2d.ts"
 const place = "internal/node/place.ts"
 const particles = "internal/page/particles.ts"
 const seats = "internal/page/seats.ts"
+const sound = "internal/audio/sound.ts"
+const desk = "internal/audio/desk.ts"
+const web = "internal/audio/WebAudio.ts"
 
 /** Titles that several rules name. */
 const seated = "stays away when it frees itself, and a click in another one is of its own seat"
@@ -598,10 +601,43 @@ const rules: readonly Sabotage[] = [
   { rule: "a node that is made after a prediction is a guess", breaks: "is not taken for one: a node that reads the prediction while it is made",
     file: "internal/node/tree.ts", edits: [["!this.agreed && this.making === 0", "!this.agreed"]] },
   { rule: "a confirmed value counts as a prediction", breaks: "is not taken for one: a process that reads the match", file: match,
-    edits: [["if (at === \"now\") node.tree", "node.tree"]] }
+    edits: [["if (at === \"now\") node.tree", "node.tree"]] },
+
+  // What is heard of a sound
+  { rule: "a sound plays for a prediction", breaks: "starts no sound, and turns none up", file: sound,
+    edits: [["  return Effect.map(confirmed(value) as Run<A | undefined>", "  if (first !== undefined) return value as Run<A>\n  return Effect.map(confirmed(value) as Run<A | undefined>"]] },
+  { rule: "a sound that a prediction added plays", breaks: "cannot decide about a sound through the state of the page", file: sound,
+    edits: [["if (node.guessed) {", "if (node.guessed && !tree.page) {"]] },
+  { rule: "the end of a sound follows from how it sounds", breaks: "does not mark what follows from the end of a sound", file: sound,
+    edits: [["    // Whether it is heard.", "    yield* asked\n    // Whether it is heard."]] },
+  { rule: "a sound that is held goes on in silence", breaks: "holds its place while it does not play", file: sound,
+    edits: [["    if (!wants) return cursor.hold(driver.clock())", "    if (!wants) return"]] },
+  { rule: "a silent sound keeps its voice", breaks: "holds its place while it does not play", file: sound,
+    edits: [["if (!wants || loud === 0) {", "if (!wants) {"], ["    if (loud === 0) return\n", ""]] },
+  { rule: "a sound that lost its voice takes it back from its equals", breaks: "go to the newest of equals", file: sound,
+    edits: [["      waits = true\n      quiet(soft)", "      quiet(soft)"]] },
+  { rule: "a sound that has a new rate is where the old one had taken it", breaks: "says when it came to its end", file: "internal/audio/cursor.ts",
+    edits: [["this.put(this.at(time), time)", "this.put(this.position, time)"]] },
+  { rule: "the newest sound gives way", breaks: "go to the newest of equals", file: desk,
+    edits: [["if (!last || it.priority < last.priority)", "if (!last || it.priority <= last.priority)"]] },
+  { rule: "a sound takes a voice from what matters more", breaks: "go to what matters more", file: desk,
+    edits: [["loser.priority >= holder.priority : loser.priority > holder.priority", "loser.priority > holder.priority + 9 : loser.priority > holder.priority + 9"]] },
+  { rule: "a bus has as many voices as the device", breaks: "of a bus are not more than it has", file: desk,
+    edits: [["own >= limit ? lastOwn", "own > limit * 9 ? lastOwn"]] },
+  { rule: "a clip that cannot load is reported for every sound", breaks: "is reported once", file: desk,
+    edits: [["      this.silent.add(url)\n", ""]] },
+  { rule: "time goes on for a silent device that is locked", breaks: "lets time stand still for a sound", file: "internal/audio/silent.ts",
+    edits: [["if (state() === \"running\") time +=", "if (state() !== undefined) time +="]] },
+  { rule: "a sound that went while the device stood still fades out after it", breaks: "a sound that goes while a call has the device", file: web, page: true,
+    edits: [["          if (!running()) {", "          if (context.state === \"closed\") {"]] },
+  { rule: "a new rate comes in the middle of a block", breaks: "a sound that was silent is on the same sample", file: web, page: true,
+    edits: [["Math.ceil((context.currentTime + context.baseLatency + 0.03) * context.sampleRate / block) * block", "(Math.ceil((context.currentTime + context.baseLatency + 0.03) * context.sampleRate / block) * block + 50)"]] },
+  { rule: "a page that is hidden plays on", breaks: "a hidden page stands still", file: web, page: true,
+    edits: [["if (document.hidden) context.suspend().catch(() => {})", "if (document.hidden) return"]] }
 ]
 
 const suites = [
+  "packages/arcadekit/test/audio-sound.test.ts",
   "packages/arcadekit/test/session-places.test.ts", "packages/arcadekit/test/match-progress.test.ts",
   "packages/arcadekit/test/harbor-page.test.ts", "packages/arcadekit/test/seats.test.ts", "packages/arcadekit/test/ui-input.test.ts", "packages/arcadekit/test/page-nodes.test.ts", "packages/arcadekit/test/page-confirmed.test.ts", "packages/arcadekit/test/page-steering.test.ts",
   "packages/arcadekit/test/page-feeds.test.ts", "packages/arcadekit/test/camera.test.ts", "packages/arcadekit/test/node-between.test.ts", "packages/arcadekit/test/page-pause.test.ts", "packages/arcadekit/test/node-drawing.test.ts",
@@ -614,6 +650,7 @@ const suites = [
 ]
 
 const pages = [
+  "packages/arcadekit/test/browser/audio-sound.test.ts",
   "packages/arcadekit/test/browser/input.test.ts", "packages/arcadekit/test/browser/owner.test.ts", "packages/arcadekit/test/browser/hold.test.ts", "packages/arcadekit/test/browser/rebinding.test.ts", "test/browser/page-renderers.test.ts", "test/browser/gpu-cost.test.ts",
   "test/browser/surface.test.ts", "packages/arcadekit/test/browser/page-assets.test.ts",
   "packages/arcadekit/test/browser/confirmed.test.ts"
