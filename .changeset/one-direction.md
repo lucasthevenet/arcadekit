@@ -22,4 +22,4 @@ h.div.class("stick").attrs(h.hold(Walk.Move)) // A stick for a thumb
 - `Input.map`, `Input.drive`, `Input.capture`, a system of `World`, `Story.hold` and `UI.control` take a vector as `{ x, y }`.
 - Of `Player.anyone` it is the longest one.
 
-On the network, in a recording and in a saved binding a vector is two axes, `Walk.Move.x` and `Walk.Move.y`, so no format changes. Both are actions of their own for `keys.change`. A game that moves from two axes to a vector gives them new names there. See [reading a direction](https://arcadekit.dev/guides/input/#read-a-direction).
+On the network, in a recording and in a saved binding a vector is two axes, `Walk.Move.x` and `Walk.Move.y`, so no format changes. Both are actions of their own for `keys.change`. A game that moves from two axes to a vector gives them new names there, so its old recordings and the keys that players saved for those two axes no longer match. See [reading a direction](https://arcadekit.dev/guides/input/#read-a-direction).

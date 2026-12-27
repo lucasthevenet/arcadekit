@@ -193,7 +193,7 @@ export const play = (element: Element) =>
 | A choice in what `Input.drive` gives | `Player.drive`, which gives a list of messages |
 | `Input.Choices`, `Input.DataOf`, `Input.Chosen`, `Input.Declared`, `Input.Captures` | Removed. A message class is the type of its data, and `Input.Act` is a button or a message |
 | `Input.vector()` | [`Input.vector()`](/guides/input/#read-a-direction), with a list of sources for each axis in `Input.bind`: `Move: { x: [Input.keys("KeyA", "KeyD")], y: [Input.keys("KeyW", "KeyS")] }` |
-| Two axes for a direction, and `Math.hypot` so that diagonals are no faster | The same `Input.vector()`. It is never longer than 1. A recording has other names then, `Walk.Move.x` for `Walk.MoveX`, so those you have need the game they were made with |
+| Two axes for a direction, and `Math.hypot` so that diagonals are no faster | The same `Input.vector()`. It is never longer than 1. The names change with it, `Walk.Move.x` for `Walk.MoveX`. A recording you have needs the game it was made with, and keys that a player saved for the old axes no longer count, so they start from your table again |
 | `onPress`, `triggers` on a view | `Node.connect(Input.pressed(Pad.Turn), …)` in a game, `Seat.anyone.pressed` on a page |
 | `Input.mouse()`, `Input.touch()` | `Input.pointerDown("Left", { device: "mouse" })`, `Input.pointerDown("Left", { device: "touch" })` |
 | `Input.touchAxis(axis, zone)` for a stick on the screen | `h.hold` with a vector, as in [a stick on the screen](/guides/input/#put-a-stick-on-the-screen) |
