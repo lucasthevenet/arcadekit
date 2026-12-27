@@ -10,11 +10,11 @@ export interface Leaf extends Box {
 }
 
 /** A visit may tighten the distance bound for the remaining nodes. */
-export type Search = (
+export type Search<out L extends Leaf = Leaf> = (
   region: Box | undefined,
-  distance: (box: Box) => number,
+  distance: (box: Box | L) => number,
   limit: number,
-  visit: (leaf: Leaf, distance: number) => number
+  visit: (leaf: L, distance: number) => number
 ) => void
 
 function cells(box: Box, size: number, limit: number, visit: (key: string) => void) {
@@ -68,10 +68,10 @@ export function grid(leaves: readonly Leaf[], size: number): Search {
   }
 }
 
-type Node = Leaf | (Box & { readonly left: Node; readonly right: Node })
+type Node<L extends Leaf> = L | (Box & { readonly left: Node<L>; readonly right: Node<L> })
 
 /** Median splits keep recursion logarithmic, including when all boxes have the same center. */
-function split(entries: Leaf[]): Node {
+function split<L extends Leaf>(entries: L[]): Node<L> {
   if (entries.length === 1) return entries[0]!
   const min: [number, number, number] = [Infinity, Infinity, Infinity]
   const max: [number, number, number] = [-Infinity, -Infinity, -Infinity]
@@ -89,10 +89,10 @@ function split(entries: Leaf[]): Node {
   return { min, max, left: split(entries.slice(0, middle)), right: split(entries.slice(middle)) }
 }
 
-export function bvh(leaves: Leaf[]): Search {
+export function bvh<L extends Leaf>(leaves: L[]): Search<L> {
   const root = leaves.length ? split(leaves) : undefined
   return (_, distance, limit, visit) => {
-    function walk(node: Node, d: number) {
+    function walk(node: Node<L>, d: number) {
       if (d > limit || d === Infinity) return
       if ("at" in node) {
         limit = visit(node, d)

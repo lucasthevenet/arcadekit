@@ -1,4 +1,5 @@
-import { Option, pipe } from "effect"
+import { Effect, Option, pipe } from "effect"
+import { Node, Node2D, Session } from "arcadekit"
 import { Component, Entity, Phase, System, World } from "arcadekit/ecs"
 import { Bounds2, Mat3, Mat4, Quat, Vec2, Vec3 } from "arcadekit/math"
 import { Spatial2D, Spatial3D, Transform2D, Transform3D } from "arcadekit/spatial"
@@ -48,3 +49,29 @@ System.define("Scan", { phase: Phase.contacts, query: Transform2D.query }).make(
   // @ts-expect-error hierarchy queries require the parent relation
   Transform2D.hierarchy($)
 })
+
+// Nodes that are near
+class Rock extends Node.Service<Rock>()("Rock", {
+  make: Effect.as(Effect.andThen(Node2D.place(point), Spatial2D.member({ radius: 2 })), { weight: 3 })
+}) {}
+class Miner extends Node.Service<Miner>()("Miner", {
+  make: Node.process(Effect.gen(function*() {
+    const { node, part, pose, distance } = Option.getOrThrow(yield* Spatial2D.nearest(Rock, { within: 5 }))
+    const weight: number = part.weight, angle: number = pose.angle, ref: Node.Ref = node
+    void [weight, angle, ref, distance]
+    // @ts-expect-error a rock offers its weight and nothing else
+    void part.size
+    // @ts-expect-error a pose in the plane has no depth
+    void pose.z
+    const { pose: far } = Option.getOrThrow(yield* Spatial3D.nearest(Rock))
+    void [far.z, far.rotation]
+  }))
+}) {}
+void Miner
+class Late extends Node.Service<Late>()("Late", { make: Node.process(Spatial2D.member()) }) {}
+// @ts-expect-error a node is a member from `make` on, and not from a handler
+Session.run(Node.simulation(Late))
+// @ts-expect-error a program is no node, so nothing is near it
+Effect.runSync(Spatial2D.nearest(Rock))
+// @ts-expect-error the class says what is looked for, and not its name
+Spatial2D.nearest("Rock")
