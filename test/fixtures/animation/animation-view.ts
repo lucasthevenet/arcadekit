@@ -2,13 +2,13 @@ import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import { clock, deliveries, end, flight, Ledge, Pip, Post, Run, sheet, Wings } from "./animation.ts"
+import { clock, deliveries, end, flight, Ledge, Post, Run, sheet, Wings } from "./animation.ts"
 
 const Stage = Browser.node(Post, Effect.fnUntraced(function*(h, post) {
   const last = yield* post.last
   const letter = Math.floor(h.tick / flight), at = h.tick % flight
   const waiting = h.tick > 0 && h.tick < end && Math.floor(last / flight) !== letter
-  const poses = Pip.sample(yield* post.pose)
+  const poses = yield* post.pose
   return h.svg.attrs({
     id: "stage", viewBox: "0 0 760 400", role: "img", "aria-label": "A puffin on a rocky ledge below the mail route"
   }).children(
@@ -26,7 +26,7 @@ const Stage = Browser.node(Post, Effect.fnUntraced(function*(h, post) {
       const pose = poses[i]
       return h.svg.key("pose" + i).class("pose").attrs({
         x: "290", y: "82", width: "160", height: "240", overflow: "hidden",
-        viewBox: sheet.frame(pose?.frame ?? 0).join(" ")
+        viewBox: (pose?.region ?? sheet.frame(0)).join(" ")
       }).style({ opacity: String(pose?.weight ?? 0) }).children(h.use.attr("href", "#atlas"))
     }),
     h.svgText.attrs({ id: "bonus", x: "360", y: "50", "font-size": "32", "font-weight": "900", fill: "#184b51" })
