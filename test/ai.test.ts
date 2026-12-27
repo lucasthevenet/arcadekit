@@ -24,7 +24,6 @@ const mindOf = <Name extends string, R>(
       const mind = yield* Behavior.make(build({ log, on: on.get }))
       yield* Node.connect(Input.pressed(Pad.Toggle), () => on.update(now => !now))
       yield* Node.connect(Input.pressed(Pad.Restart), () => mind.restart)
-      yield* Node.process(mind.tick)
       return { active: mind.active, elapsed: mind.elapsed, lines: lines.get }
     })
   }) {}
@@ -129,7 +128,6 @@ it.effect("a restart interrupts what runs, also when a task of the tree asks for
         Behavior.ensuring(Behavior.wait("Rest", "1 second"), log("over"))
       ))
       yield* Node.connect(again, () => mind.restart)
-      yield* Node.process(mind.tick)
       return { active: mind.active, lines: lines.get }
     })
   }) {}
@@ -153,7 +151,6 @@ const rounds = Behavior.priority(
 const GuardScene = Node.implement(Guard, {
   make: Effect.fnUntraced(function*({ x }: { readonly x: number }) {
     const at = yield* Node.state(x), mind = yield* Behavior.make(rounds)
-    yield* Node.process(mind.tick)
     return { step: by => at.update(x => x + by), x: at.get, active: mind.active, restart: mind.restart }
   })
 })
@@ -199,6 +196,27 @@ it.effect("the tasks of a node run as that node, whoever starts its tree over", 
   assert.deepEqual(story.read(watch => watch.guards)[0], { x: 5.5, active: "Walk" })
 }))
 
+it("a tree stands still while it is told to, and goes on from there", () => {
+  class Sleeper extends Node.Service<Sleeper>()("Sleeper", {
+    make: Effect.gen(function*() {
+      const awake = yield* Node.state(true), lines = yield* Node.state<readonly string[]>([])
+      const log = (line: string) => lines.update(all => [...all, line])
+      const mind = yield* Behavior.make(Behavior.sequence(
+        Behavior.action("Begin", log("begin")), Behavior.ensuring(Behavior.wait("Work", ticks(3)), log("over"))
+      ), { while: awake.get })
+      yield* Node.connect(Input.pressed(Pad.Toggle), () => awake.update(on => !on))
+      yield* Node.connect(Input.pressed(Pad.Restart), () => mind.restart)
+      return { doing: mind.active, elapsed: Effect.map(mind.elapsed, time => Math.round(time * 60)), lines: lines.get }
+    })
+  }) {}
+  const game = Node.simulation(Sleeper, { input: [Pad], players: 1 })
+  const script = [...quiet(2), does(Pad.Toggle), ...quiet(5), does(Pad.Toggle), ...quiet(1), does(Pad.Toggle), does(Pad.Restart), ...quiet(2), does(Pad.Toggle)]
+  const seen = through(game, Sleeper, script, sleeper => Effect.all(sleeper))
+  assert.deepEqual(seen.map(it => it.elapsed), [1, 2, 2, 2, 2, 2, 2, 2, 3, 0, 0, 0, 0, 0, 1])
+  assert.deepEqual(seen.at(-1)!.lines, ["begin", "over", "begin"])
+  everywhere(game, script)
+})
+
 it("a tree in a mode begins anew with it, and a task may leave the mode", () => {
   class Sentry extends Node.Service<Sentry>()("Sentry", {
     make: Effect.gen(function*() {
@@ -206,13 +224,12 @@ it("a tree in a mode begins anew with it, and a task may leave the mode", () => 
       const log = (line: string) => lines.update(all => [...all, line])
       const duty = yield* Mode.make<{ Guard: void; Sleep: void }>()("Duty", "Guard", duty => ({
         Guard: Effect.gen(function*() {
-          const mind = yield* Behavior.make(Behavior.sequence(
+          yield* Behavior.make(Behavior.sequence(
             Behavior.action("Begin", log("begin")),
             Behavior.ensuring(Behavior.wait("Watch", ticks(3)), log("watched")),
             Behavior.action("Retire", duty.go("Sleep")),
             Behavior.action("Late", log("late"))
           ))
-          yield* Node.process(mind.tick)
           yield* Node.connect(Input.pressed(Pad.Toggle), () => duty.go("Sleep"))
         }),
         Sleep: Node.after(ticks(2), duty.go("Guard"))

@@ -31,11 +31,12 @@ Behavior.action("Walk", Effect.fail("no"))
 Behavior.when(Effect.succeed(1), Behavior.wait("Wait", "1 second"))
 // @ts-expect-error a tree has tasks
 Behavior.sequence()
+// @ts-expect-error the tree goes on while something is so, and not for a time
+Behavior.make(Behavior.wait("Wait", "1 second"), { while: 1 })
 
 class Robot extends Node.Service<Robot>()("Robot", {
   make: Effect.gen(function*() {
     const mind = yield* Behavior.make(plan)
-    yield* Node.process(mind.tick)
     const active: Effect.Effect<"Wait" | "Work" | null> = mind.active
     return { active, mind }
   })
@@ -54,5 +55,5 @@ Session.run(Node.simulation(Yard))
 declare const seen: Node.Observed<typeof Robot>
 const doing: Effect.Effect<"Wait" | "Work" | null> = seen.mind.active
 void doing
-// @ts-expect-error a page does not run the tree
-void seen.mind.tick
+// @ts-expect-error a page does not start it over
+void seen.mind.restart

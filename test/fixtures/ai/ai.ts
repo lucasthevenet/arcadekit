@@ -44,6 +44,8 @@ export class Meadow extends Node.Contract<Meadow, {
   readonly wet: Effect.Effect<boolean>
   /** The flower the keeper wants a bee to visit. */
   readonly flower: Effect.Effect<Flower>
+  /** Whether time passes in this tick. The keeper can stop it. */
+  readonly passing: Effect.Effect<boolean>
 }>()("Meadow") {}
 
 /** A bee with a mind of its own. It asks the meadow for the weather and for the flower to visit. */
@@ -87,14 +89,13 @@ export class Honeybee extends Node.Service<Honeybee>()("Honeybee", {
         ),
         Behavior.action("Collect", Effect.flatMap(flower, nectar.set))
       )
-    ))
+    ), { while: Effect.flatMap(Meadow, meadow => meadow.passing) })
     return {
       now: Effect.all({
         active: mind.active, elapsed: mind.elapsed, position: Effect.map(place.get, ({ x, y }) => Vec2.make(x, y)),
         left: left.get, nectar: nectar.get, honey: honey.get
       }),
       delivered,
-      live: mind.tick,
       restart: Effect.all([mind.restart, place.set({ ...home, angle: 0 }), left.set(false), nectar.set(null), honey.set(0)])
     }
   })
@@ -106,6 +107,9 @@ export const MeadowScene = Node.implement(Meadow, {
     const flower = yield* Node.state<Flower>(0)
     const time = yield* Node.state(0)
     const paused = yield* Node.state(false)
+    /** One tick that the keeper asked for during a pause. */
+    const advance = yield* Node.state(false)
+    const passing = yield* Node.state(true)
     // The meadow has a time of its own, which stands still while it is paused.
     const passed = yield* Node.signal()
     const sky = yield* Mode.make<{ Sunny: void; Rain: void; Drizzle: void }>()("Sky", "Sunny", sky => {
@@ -124,12 +128,6 @@ export const MeadowScene = Node.implement(Meadow, {
       }
     })
 
-    const pass = Effect.gen(function*() {
-      yield* passed.emit()
-      yield* bee.live
-      yield* time.update(n => n + 1)
-    })
-
     yield* Node.connect(bee.delivered, load => flower.update(now => now === load ? nextFlower[load] : now))
     yield* Node.connect(Input.pressed(Controls.Select), data => flower.set(data.flower))
     yield* Node.connect(Input.pressed(Controls.Tap), Effect.fnUntraced(function*() {
@@ -140,12 +138,20 @@ export const MeadowScene = Node.implement(Meadow, {
     yield* Node.connect(Input.pressed(Controls.Second), () => flower.set(1))
     yield* Node.connect(Input.pressed(Controls.Third), () => flower.set(2))
     yield* Node.connect(Input.pressed(Controls.Pause), () => paused.update(on => !on))
-    yield* Node.connect(Input.pressed(Controls.Advance), () => Effect.when(pass, paused.get))
+    yield* Node.connect(Input.pressed(Controls.Advance), () => Effect.when(advance.set(true), paused.get))
     yield* Node.connect(Input.pressed(Controls.Reset), () =>
       Effect.all([bee.restart, sky.go("Sunny"), flower.set(0), time.set(0), paused.set(false)]))
-    yield* Node.process(Effect.when(pass, Effect.map(paused.get, on => !on)))
+    // The meadow goes before the bee that is in it.
+    yield* Node.process(Effect.gen(function*() {
+      const goes = !(yield* paused.get) || (yield* advance.get)
+      yield* advance.set(false)
+      yield* passing.set(goes)
+      if (!goes) return
+      yield* passed.emit()
+      yield* time.update(n => n + 1)
+    }))
     return {
-      wet: Effect.map(sky.now, sky => sky !== "Sunny"), flower: flower.get,
+      wet: Effect.map(sky.now, sky => sky !== "Sunny"), flower: flower.get, passing: passing.get,
       bee: bee.now, sky: sky.now, time: time.get, paused: paused.get
     }
   })

@@ -40,7 +40,6 @@ class Bee extends Node.Service<Bee>()("Bee", {
         Behavior.action("Deposit", honey.update(n => n + 1))
       )
     ))
-    yield* Node.process(mind.tick)
     return { honey: honey.get, doing: mind.active }
   })
 }) {}
@@ -55,7 +54,7 @@ const MeadowScene = Node.implement(Meadow, {
 })
 ```
 
-`Behavior.make` gives the node its tree, and `Node.process(mind.tick)` goes through it once per tick. What the bee remembers is ordinary state of the bee, such as its place and its honey. The tree itself only remembers which task runs and for how long.
+`Behavior.make` gives the node its tree, and the node goes through it once per tick. What the bee remembers is ordinary state of the bee, such as its place and its honey. The tree itself only remembers which task runs and for how long.
 
 | Task | Rule |
 | --- | --- |
@@ -87,7 +86,6 @@ class Knight extends Node.Service<Knight>()("Knight", {
         shield.set(false)
       )
     ))
-    yield* Node.process(mind.tick)
     return { shield: shield.get, hit: hurt.set(true), doing: mind.active }
   })
 }) {}
@@ -109,11 +107,10 @@ class Guard extends Node.Service<Guard>()("Guard", {
     const rounds = yield* Node.state(0)
     const duty = yield* Mode.make<{ Day: void; Night: void }>()("Duty", "Day", duty => ({
       Day: Effect.gen(function*() {
-        const mind = yield* Behavior.make(Behavior.sequence(
+        yield* Behavior.make(Behavior.sequence(
           Behavior.wait("Walk", "3 seconds"),
           Behavior.action("Report", rounds.update(n => n + 1))
         ))
-        yield* Node.process(mind.tick)
         yield* Node.after("60 seconds", duty.go("Night"))
       }),
       Night: Node.after("30 seconds", duty.go("Day"))
@@ -130,11 +127,11 @@ A mode that ends does not run what its tree has in `Behavior.ensuring`. Keep a s
 - **Two things at once.** Give the node two trees, or give a child a tree of its own.
 - **A cooldown.** Declare a `Node.timer` and ask it in a guard: `Behavior.when(Effect.map(cooldown.left, left => left === 0), attack)`.
 - **Chance.** Use `Random` from Effect in a test or an action. It is that of the match, so every machine draws the same.
-- **A pause.** The time of a tree is that of its ticks. Without `mind.tick` it stands still.
+- **A pause.** Say when the tree goes on: `Behavior.make(tree, { while: awake.get })`. In between it stands still, and then it goes on with the same task. A guard would interrupt the task.
 - **A new start.** `mind.restart` interrupts what runs and begins at the root in the next tick. Any handler may ask for it, also another node that you offer it to.
 - **One tree for several classes.** A tree holds nothing of its node. Write it outside of `make` when its tasks find their node with `yield* Guard`.
 
-A tree can also play the game as a person does. Let its tasks set a state of the bot, run `mind.tick` in `Node.process`, and give that state to `Input.drive`. See [Let a bot play](/guides/input/#let-a-bot-play).
+A tree can also play the game as a person does. Let its tasks set a state of the bot, and give that state to `Input.drive`. See [Let a bot play](/guides/input/#let-a-bot-play).
 
 ## Save, replay and crowds
 

@@ -12,10 +12,9 @@ class Guard extends Node.Service<Guard>()("Guard", {
       Behavior.when(alarmed.get, Behavior.action("Hide", hide)),
       Behavior.sequence(Behavior.action("Walk", walk), Behavior.wait("Look", "2 seconds"))
     ))
-    yield* Node.process(mind.tick)
     return { doing: mind.active, alarm: alarmed.set(true) }
   })
 }) {}
 ```
 
-`Behavior.ensuring` runs an Effect when a task is over, also when it was interrupted. Times are durations in place of ticks. `Behavior.tree` and `invert` are gone, and behavior trees no longer run in the systems of an ECS world. [The upgrade guide](https://arcadekit.dev/guides/migration/#behavior-trees) lists each old name beside its replacement.
+The node goes through its tree on every tick by itself, and `{ while: awake.get }` lets it stand still. `Behavior.ensuring` runs an Effect when a task is over, also when it was interrupted. Times are durations in place of ticks. `Behavior.tree` and `invert` are gone, and behavior trees no longer run in the systems of an ECS world. [The upgrade guide](https://arcadekit.dev/guides/migration/#behavior-trees) lists each old name beside its replacement.

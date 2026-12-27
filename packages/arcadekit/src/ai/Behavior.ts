@@ -27,7 +27,6 @@
  *         Behavior.action("Return", walk(0))
  *       )
  *     ))
- *     yield* Node.process(mind.tick)
  *     return { doing: mind.active, alarm: alarmed.set(true) }
  *   })
  * }) {}
@@ -231,16 +230,19 @@ export const ensuring = <const Name extends string, R, R2>(
   })
 }
 
-/** A behavior tree that a node runs. */
+/** The behavior tree of a node. */
 export interface Mind<out Name extends string = string> {
-  /** Go through the tree once. Give it to `Node.process`. */
-  readonly tick: Effect.Effect<void>
   /** The task that is running. It is null before the first tick, and after one in which the tree came to its end. */
   readonly active: Effect.Effect<Name | null>
   /** Seconds that this task has been running. */
   readonly elapsed: Effect.Effect<number>
   /** Interrupt what is running, and begin at the root on the next tick. A task that asks for it ends its tick first. */
   readonly restart: Effect.Effect<void>
+}
+
+export interface Options<R = never> {
+  /** Go through the tree only in ticks in which this is so. In the others it stands still, and then goes on from there. */
+  readonly while?: Effect.Effect<boolean, never, R>
 }
 
 /** Where a tree stands. */
@@ -251,18 +253,19 @@ const json = jsonOf(Cursor)
 const root: Cursor = Object.freeze({ active: null, elapsed: 0 })
 
 /**
- * Give the node that is being made a behavior tree. Its tasks run as this node, whoever calls `tick` or `restart`.
+ * Give the node that is being made a behavior tree. The node goes through it once per tick, in its turn among what the
+ * node does with `Node.process`. Its tasks run as this node, whoever calls `restart`.
  *
  * Which task runs is part of every checkpoint. A save that names a task the tree does not have is refused.
  *
  * @category Constructors
  * @since 1.0.0-alpha.3
  */
-export const make = <Name extends string, R>(tree: Task<Name, R>): Effect.Effect<Mind<Name>, never, Making | Deferred<R>> =>
+export const make = <Name extends string, R, R2 = never>(
+  tree: Task<Name, R>, options: Options<R2> = {}
+): Effect.Effect<Mind<Name>, never, Making | Deferred<R | R2>> =>
   Effect.map(Making, (node): Mind<Name> => {
     const plan = planOf(tree), leaves: ReadonlyMap<string, unknown> = plan.leaves
-    // `make` asks for what the tasks need, and the node has all of it by the time that one runs.
-    const asNode = (run: () => Effect.Effect<void, never, R>) => within(node, run) as Effect.Effect<void>
     const cursor = cellOf<Cursor>(node, root, {
       encode: json.encode,
       decode(saved) {
@@ -276,29 +279,30 @@ export const make = <Name extends string, R>(tree: Task<Name, R>): Effect.Effect
     node.reads[cursor.at] = active
     // Nothing outlives a tick in here, so there is nothing for a rollback to put back.
     let visit: Visit | undefined
+    const tick = Effect.flatMap(cursor.get, now => {
+      const own: Visit = visit = {
+        dt: node.tree.dt, from: now.active, elapsed: now.elapsed, active: null, ran: 0, again: false
+      }
+      return plan.run(own).pipe(
+        Effect.flatMap(status => {
+          const name = status === "Running" ? own.active : null
+          if (own.again) return Effect.andThen(interrupt(plan, name), cursor.set(root))
+          return cursor.set(name === null ? root : { active: name, elapsed: name === now.active ? now.elapsed + 1 : 1 })
+        }),
+        Effect.ensuring(Effect.sync(() => { visit = undefined }))
+      )
+    })
+    // `make` asks for what the tasks need, and the node has all of it by the time that one runs.
+    node.processes.push((options.while ? Effect.asVoid(Effect.when(tick, options.while)) : tick) as Effect.Effect<void>)
     return {
       active,
       elapsed: Effect.map(cursor.get, now => now.elapsed * node.tree.dt),
-      tick: asNode(() => Effect.flatMap(cursor.get, now => {
-        if (visit) throw new TypeError("A behavior tree cannot run inside one of its own tasks")
-        const own: Visit = visit = {
-          dt: node.tree.dt, from: now.active, elapsed: now.elapsed, active: null, ran: 0, again: false
-        }
-        return plan.run(own).pipe(
-          Effect.flatMap(status => {
-            const name = status === "Running" ? own.active : null
-            if (own.again) return Effect.andThen(interrupt(plan, name), cursor.set(root))
-            return cursor.set(name === null ? root : { active: name, elapsed: name === now.active ? now.elapsed + 1 : 1 })
-          }),
-          Effect.ensuring(Effect.sync(() => { visit = undefined }))
-        )
-      })),
-      restart: asNode(() => {
+      restart: within(node, () => {
         if (visit) {
           visit.again = true
           return Effect.void
         }
-        return Effect.flatMap(cursor.get, now => Effect.andThen(cursor.set(root), interrupt(plan, now.active)))
-      })
+        return Effect.flatMap(cursor.get, now => Effect.andThen(cursor.set(root), interrupt(plan, now.active))) as Effect.Effect<void>
+      }) as Effect.Effect<void>
     }
   }) as never

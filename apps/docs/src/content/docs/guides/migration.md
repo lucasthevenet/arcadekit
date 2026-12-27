@@ -408,7 +408,7 @@ The tasks of a [behavior tree](/guides/ai/#choose-what-to-do-next) are Effects o
 | `b.wait("Gather", 60)` | `Behavior.wait("Gather", "1 second")` |
 | `b.condition(name, test)` | `Behavior.condition(test)` |
 | `b.invert(task)` | `Effect.map` in the test or the action |
-| `Node.state(Bee.initial(board))` and `Bee.step(state, input)` | `Node.process(mind.tick)` |
+| `Node.state(Bee.initial(board))` and `Bee.step(state, input)` | Nothing. The node does it |
 | `state.active`, `state.elapsed` | `mind.active`, `mind.elapsed` |
 | `interrupted` of a step | `Behavior.ensuring(task, effect)` |
 | `Component.value("Brain", Bee.schema)` in an ECS world | A node for each agent, or a system that decides for all rows |

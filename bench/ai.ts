@@ -14,8 +14,7 @@ const Patch = Node.implement(Meadow, {
       Rest: Node.after("667 millis", shift.go("Foraging"))
     }))
     yield* Node.connect(bee.delivered, at => flower.set(([1, 2, 0] as const)[at]))
-    yield* Node.process(bee.live)
-    return { wet: Effect.map(shift.now, now => now === "Rest"), flower: flower.get }
+    return { wet: Effect.map(shift.now, now => now === "Rest"), flower: flower.get, passing: Effect.succeed(true) }
   })
 })
 class Colony extends Node.Service<Colony>()("Colony", {
