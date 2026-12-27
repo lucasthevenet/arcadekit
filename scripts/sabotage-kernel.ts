@@ -1,6 +1,6 @@
 /**
  * The rules of the node kernel: what a tick runs and in which order, who hears which input, and that going back to a
- * commit or loading a checkpoint gives the same game.
+ * commit or loading a checkpoint gives the same game. Also those of modes, timelines and abilities, which stand on it.
  *
  * node --experimental-strip-types scripts/sabotage-kernel.ts [--only <text>] [--from <text>] [--check]
  */
@@ -10,6 +10,9 @@ const tree = "internal/node/tree.ts"
 const provided = "is that of the nodes below, also of those that join later, and of no other node"
 const routing = "internal/node/routing.ts"
 const cell = "internal/node/cell.ts"
+const time = "internal/node/time.ts"
+const mode = "internal/node/mode.ts"
+const playback = "internal/node/playback.ts"
 const branches = "internal/node/branches.ts"
 const asked = "internal/node/controls.ts"
 const program = "internal/kernel/program.ts"
@@ -29,6 +32,8 @@ const joins = "gives a player who joins a boat, takes it away with all it has"
 const reborn = "makes a member again when another history made it at another tick"
 const turn = "processes from the next tick on, whoever adds it"
 const filled = "belongs to the node that fills it, with its state, its handlers and its end"
+const only = "has its handlers, timers and children only while it is on"
+const goes = "goes on the same from every checkpoint and after every rollback"
 const each = "has a branch for each player, which ends when the player leaves"
 const named = "opens a branch for the player that is named, and holds back only what they do"
 const strongest = "are those of one player, or the strongest of everybody"
@@ -177,7 +182,7 @@ const rules: readonly Sabotage[] = [
     edits: [["find(it => it.kind.key === type.key && !it.freed)", "find(it => it.kind.key === type.key)"]] },
 
   // Timers
-  { rule: "a timer takes a tick more", breaks: "counts time in ticks of the match", file: "Node.ts",
+  { rule: "a timer takes a tick more", breaks: "counts time in ticks of the match", file: time,
     edits: [["Math.max(1, Math.round(", "1 + Math.max(1, Math.round("]] },
   { rule: "an interval runs once", breaks: "counts time in ticks of the match", file: tree,
     edits: [["now.every > 0 ? { ...now, left: now.every } : null", "null"]] },
@@ -188,7 +193,7 @@ const rules: readonly Sabotage[] = [
     edits: [["cell.set(from(time))", "Effect.flatMap(cell.get, now => cell.set(now ?? from(time)))"]] },
   { rule: "a timer that was stopped still runs", breaks: "moves when it starts again", file: "Node.ts",
     edits: [["    stop: cell.set(null)", "    stop: Effect.void"]] },
-  { rule: "a timer may have no end", breaks: "needs an end", file: "Node.ts",
+  { rule: "a timer may have no end", breaks: "needs an end", file: time,
     edits: [["if (!Number.isSafeInteger(ticks)) throw", "if (Number.isNaN(ticks)) throw"]] },
 
   // Members and what they do
@@ -424,6 +429,44 @@ const rules: readonly Sabotage[] = [
   { rule: "what is in a box is no part of the node", breaks: filled, file: "Node.ts",
     edits: [["it.kind.box ? partsOf(it) : [it]", "[it]"]] },
 
+  // Modes
+  { rule: "a mode that is left stays on", breaks: only, file: mode, edits: [["if (last) tree.free(last)", "if (last && from === to) tree.free(last)"]] },
+  { rule: "a mode is entered again by a rollback", breaks: goes, file: "Mode.ts",
+    edits: [["node.tree.restoring ? Effect.void : node", "node"]] },
+  { rule: "a new mode is entered before the change is told", breaks: only, file: mode,
+    edits: [["return Effect.andThen(mode.set(to), enter(data))",
+      "return Effect.andThen(Effect.andThen(mode.set(to), enter(data)), changed.emit({ from, to }))"],
+      ["        change = { from, to }\n", ""]] },
+  { rule: "the data of a mode may be anything", breaks: "takes data that can be saved", file: mode,
+    edits: [["{ data: freezeState(data) }", "{ data: [data, freezeState][0] }"]] },
+  { rule: "what a mode forks lasts as long as the node", breaks: "a page has screens as modes", file: "Node.ts",
+    edits: [["pageOf(node).fork(node, effect)", "pageOf(node).fork(actor(node), effect)"]] },
+  { rule: "a mode captures for itself alone", breaks: "a page has screens as modes", file: tree,
+    edits: [["({ ...one, node: actor(node) })", "({ ...one, node })"]] },
+
+  // Timelines and tweens
+  { rule: "a timeline plays by itself again after a rollback", breaks: "runs what stands at its start once", file: playback,
+    edits: [["autoplay && !tree.restoring", "autoplay"]] },
+  { rule: "a pause takes back a tick", breaks: "stands still while it is paused", file: playback,
+    edits: [["{ at: reached(now), since: null, over: false }", "{ at: Math.max(0, reached(now) - 1), since: null, over: false }"]] },
+  { rule: "skipping runs every call", breaks: "runs nothing it was sought past", file: playback,
+    edits: [["it.onSkip && it.at > from", "it.at > from"]] },
+  { rule: "a call cannot send its timeline elsewhere", breaks: "lets its calls send it elsewhere", file: playback,
+    edits: [["if (node.freed || next !== now && !waits) return", "if (node.freed || waits) return"]] },
+  { rule: "a page draws a timeline where it was at the last tick", breaks: "a page draws both on their way", file: playback,
+    edits: [["const behind = 1 - tree.alpha", "const behind = 0 * tree.alpha"]] },
+  { rule: "a tween that turns around jumps", breaks: "turns around from where it is", file: "timeline/Tween.ts",
+    edits: [["{ from: now(last), to: value", "{ from: last.to, to: value"]] },
+
+  // Abilities
+  { rule: "a new cast delays the charge that is on its way", breaks: "gets its charges back one by one", file: "abilities/Ability.ts",
+    edits: [["there.count === charges.max ? tree.tick : there.since", "tree.tick"]] },
+  { rule: "an ability is paid for before it is refused", breaks: "pays from every pool at once", file: "abilities/Ability.ts",
+    edits: [["      if (no) return yield* Effect.fail(no)\n      yield* pay(ability)\n",
+      "      yield* pay(ability)\n      if (no) return yield* Effect.fail(no)\n"]] },
+  { rule: "any cast can be cancelled", breaks: "stops when it is cancelled", file: "abilities/Ability.ts",
+    edits: [[" || ruleOf(ability).interruptible === false", ""]] },
+
   // Bots
   { rule: "a bot is asked before the match knows who is here", breaks: "plays while nobody is at the controls", file: tree,
     edits: [["        if (this.bots().length > 0) {\n", "        if (this.bots().length > 0) {\n          const now = this.players\n          this.players = before\n"],
@@ -472,6 +515,6 @@ sabotage({
   rules,
   suites: [
     "test/node-kernel.test.ts", "test/node-box.test.ts", "test/node-rollback.test.ts", "test/nodes.test.ts", "test/player-branches.test.ts", "test/bots.test.ts", "test/told.test.ts", "test/node-shows.test.ts", "test/world-node.test.ts",
-    "test/session-checkpoint.test.ts", "test/actions.test.ts"
+    "test/session-checkpoint.test.ts", "test/actions.test.ts", "test/mode.test.ts", "test/timeline.test.ts", "test/abilities.test.ts"
   ]
 })

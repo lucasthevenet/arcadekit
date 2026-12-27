@@ -50,7 +50,7 @@
  */
 import * as Cause from "effect/Cause"
 import * as Context from "effect/Context"
-import * as Duration from "effect/Duration"
+import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Option from "effect/Option"
@@ -62,9 +62,10 @@ import { type Game, gameOf, type InScope } from "./internal/kernel/game.js"
 import { gather, offered } from "./internal/node/branches.js"
 import { cellOf, type Heard, type Ref, refOf, type Signal, signalOf, type State } from "./internal/node/cell.js"
 import {
-  adopt, pageOf, Channel, Countdown, Current, fill, type Kind, type Live, Making, rest, type Tree,
+  actor, adopt, pageOf, Channel, Countdown, Current, fill, type Kind, type Live, Making, pathOf, rest,
   Wiring, within
 } from "./internal/node/tree.js"
+import { ticksIn } from "./internal/node/time.js"
 import { acquire, type Store } from "./assets/Asset.js"
 import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
 import { ownTold } from "./internal/node/controls.js"
@@ -341,12 +342,6 @@ export interface Timer {
   readonly left: Effect.Effect<number>
 }
 
-const ticksIn = (tree: Tree, duration: Duration.Input) => {
-  const ticks = Math.max(1, Math.round(Duration.toSeconds(Duration.fromInputUnsafe(duration)) / tree.dt))
-  if (!Number.isSafeInteger(ticks)) throw new RangeError("A timer needs an end")
-  return ticks
-}
-
 const countdown = <R>(effect: Effect.Effect<unknown, never, R>, given: {
   readonly duration?: Duration.Input
   readonly every?: boolean
@@ -398,7 +393,7 @@ export const timer = <R = never>(duration: Duration.Input, effect: Effect.Effect
 // ---------------------------------------------------------------------------------------------------------------------
 
 /** This node, for another one to remember. */
-export const self: Effect.Effect<Ref, never, Current> = Effect.map(Current, refOf)
+export const self: Effect.Effect<Ref, never, Current> = Effect.map(Current, node => refOf(actor(node)))
 
 /**
  * End this node and everything below it. It hears nothing more, and it leaves the tree when the tick is over.
@@ -406,7 +401,7 @@ export const self: Effect.Effect<Ref, never, Current> = Effect.map(Current, refO
  * @category Tree
  * @since 1.0.0-alpha.3
  */
-export const free: Effect.Effect<void, never, Current> = Effect.map(Current, node => node.tree.free(node))
+export const free: Effect.Effect<void, never, Current> = Effect.map(Current, node => node.tree.free(actor(node)))
 
 /** The children of a node. What is in a box is one of them, because the box belongs to the node. */
 const partsOf = (node: Live): readonly Live[] => node.children.flatMap(it => it.kind.box ? partsOf(it) : [it])
@@ -800,6 +795,7 @@ export const each = <A, Self, Offered, Shape extends Offered, R, R2 = never>(
 export const ending = <R>(effect: Effect.Effect<unknown, never, R>): Effect.Effect<void, never, Making | OnPage | Forked<R>> =>
   Effect.map(Making, node => {
     pageOf(node)
+    if (node.kind.mode) throw new TypeError(`${pathOf(node)} is a mode, and Node.ending is for when the whole node goes. Declare it outside`)
     node.ending = Effect.asVoid(effect) as Effect.Effect<void>
   }) as never
 

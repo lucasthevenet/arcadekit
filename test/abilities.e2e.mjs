@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { Effect } from "effect"
 import { Player, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Cast, Keeper, SkybloomGame } from "./fixtures/abilities/abilities.ts"
+import { Keeper, Rain, SkybloomGame, Sunbeam } from "./fixtures/abilities/abilities.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 const keeper = Player.Id.make("0")
@@ -11,17 +11,18 @@ const read = game => game.read(sky => sky.garden)
 /** A whole garden in Node: two trees grown, one beam cancelled, and Bloom refusing to be interrupted. */
 const record = Effect.gen(function*() {
   const game = yield* Session.run(SkybloomGame, { record: true })
-  const rain = target => new Cast({ request: { _tag: "Rain", target } })
-  const beam = target => new Cast({ request: { _tag: "Sunbeam", target } })
+  const tell = message => game.tell(keeper, message), press = button => game.press(keeper, button)
+  const rain = target => () => tell(new Rain({ target })), beam = target => () => tell(new Sunbeam({ target }))
+  const cancel = () => press(Keeper.Cancel)
   const timeline = {
-    1: rain(0), 2: rain(1), 37: beam(0), 81: Keeper.Cancel, 84: beam(0),
+    1: rain(0), 2: rain(1), 37: beam(0), 81: cancel, 84: beam(0),
     178: rain(1), 214: beam(1), 307: rain(2), 343: beam(2),
-    436: new Cast({ request: { _tag: "Bloom" } }), 450: Keeper.Cancel
+    436: () => press(Keeper.Bloom), 450: cancel
   }
   const rejected = []
   let seen = 0
   for (let tick = 1; tick <= 520; tick++) {
-    if (timeline[tick]) game.press(keeper, timeline[tick])
+    timeline[tick]?.()
     yield* game.tick()
     for (const fact of game.heard.slice(seen)) {
       if (fact.tag === "Blocked") rejected.push([tick, fact.message.reason._tag])
@@ -29,18 +30,19 @@ const record = Effect.gen(function*() {
     seen = game.heard.length
     const model = read(game)
     // Light tracks growth until Bloom spends it.
-    const spent = model.bloomedAt !== null || model.spells.active?.request._tag === "Bloom"
+    const spent = model.bloomedAt !== null || model.casting?.ability === "Bloom"
     const grown = model.trees.reduce((total, tree) => total + tree.growth, 0)
-    assert.equal(grown, model.spells.resources.light + (spent ? 9 : 0))
+    assert.equal(grown, model.light + (spent ? 9 : 0))
     if (tick === 81) {
-      assert.equal(model.spells.active, null)
+      assert.equal(model.casting, undefined)
       assert.equal(model.trees[0].growth, 1)
     }
-    if (tick === 168) assert.equal(model.spells.resources.light, 3)
-    if (tick === 427) assert.equal(model.spells.resources.light, 9)
-    if (tick === 436) assert.equal(model.spells.resources.light, 0)
+    if (tick === 168) assert.equal(model.light, 3)
+    if (tick === 427) assert.equal(model.light, 9)
+    if (tick === 436) assert.equal(model.light, 0)
+    if (tick === 450) assert.equal(model.casting?.ability, "Bloom")
   }
-  assert.deepEqual(rejected, [[2, "Cooldown"], [450, "Uninterruptible"]])
+  assert.deepEqual(rejected, [[2, "Cooldown"]])
   assert.equal(read(game).bloomedAt, 508)
   return Replay.encode(game.recording())
 })

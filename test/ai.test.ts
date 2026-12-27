@@ -1,108 +1,13 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Input, Message, Node, Player } from "arcadekit"
+import { Input, Node, Player } from "arcadekit"
 import { Component, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
 import { Controls, MeadowGame, Select } from "./fixtures/ai/ai.ts"
-import { Behavior, Statechart } from "arcadekit/ai"
+import { Behavior } from "arcadekit/ai"
 import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 import { many, shared } from "./hosting.ts"
-
-class Alert extends Message.make("Alert", { level: Schema.Int }) {}
-class Leave extends Message.make("Leave") {}
-class Wake extends Message.make("Wake") {}
-const duty = Statechart.make({
-  name: "Duty", initial: "Working", accepts: [Alert, Leave, Wake],
-  states: {
-    Working: { initial: "Patrol", on: { Alert: "Asleep", Leave: "Asleep" }, after: { ticks: 6, target: "Asleep" } },
-    Patrol: { parent: "Working", initial: "Look", on: { Wake: "Patrol" } },
-    Look: { parent: "Patrol", on: { Alert: [
-      { target: "Look", when: e => e.level >= 5 },
-      { target: "Move", when: (e, s) => e.level > 0 && s.elapsed >= 1 }
-    ] } },
-    Move: { parent: "Patrol", after: { ticks: 2, target: "Look" } },
-    Asleep: { on: { Wake: "Working" } }
-  }
-})
-const decodeMode = Schema.decodeUnknownSync(duty.schema)
-
-it("statecharts descend to the initial leaf, try guards in order and bubble unmatched messages", () => {
-  const start = duty.initial()
-  assert.ok(duty.matches(start, "Working") && duty.matches(start, "Patrol") && duty.matches(start, "Look"))
-  assert.equal(duty.matches(start, "Move"), false)
-  assert.equal(duty.send(start, new Alert({ level: 2 })).state.value, "Asleep")
-  const one = duty.step(start).state
-  const reentry = duty.send(one, new Alert({ level: 5 }))
-  assert.deepEqual(reentry.entered, ["Look"])
-  assert.deepEqual(reentry.exited, ["Look"])
-  assert.equal(reentry.state.elapsed, 0)
-  const change = duty.send(one, new Alert({ level: 2 }))
-  assert.deepEqual(change.exited, ["Look"])
-  assert.deepEqual(change.entered, ["Move"])
-  const reset = duty.send(change.state, new Wake())
-  assert.deepEqual(reset.exited, ["Move", "Patrol"])
-  assert.deepEqual(reset.entered, ["Patrol", "Look"])
-  assert.deepEqual(reset.state.parents.map(p => p.elapsed), [1, 0])
-  const sleep = duty.send(one, new Alert({ level: 0 }))
-  assert.deepEqual(sleep.exited, ["Look", "Patrol", "Working"])
-  assert.deepEqual(sleep.entered, ["Asleep"])
-  assert.equal(duty.send(sleep.state, new Leave()).state, sleep.state)
-  assert.deepEqual(duty.send(sleep.state, new Wake()).state, start)
-  assert.ok(Object.isFrozen(start.parents[0]) && Object.isFrozen(change.entered))
-})
-
-it("parent timers survive sibling switches, checkpoints and independent branches", () => {
-  const one = duty.step(duty.initial()).state
-  const move = duty.send(one, new Alert({ level: 2 })).state
-  const two = duty.step(move).state
-  assert.equal(two.value, "Move")
-  assert.equal(two.elapsed, 1)
-  const restored = decodeMode(JSON.parse(JSON.stringify(Schema.encodeSync(duty.schema)(two))))
-  const three = duty.step(restored)
-  assert.deepEqual(three, duty.step(two))
-  assert.deepEqual(three.entered, ["Look"])
-  assert.deepEqual(three.state.parents.map(p => p.elapsed), [3, 3])
-  const five = duty.step(duty.step(three.state).state).state
-  assert.equal(five.elapsed, 2)
-  const six = duty.step(five)
-  assert.deepEqual(six.entered, ["Asleep"])
-  assert.deepEqual(six.exited, ["Look", "Patrol", "Working"])
-  assert.equal(duty.step(one).state.elapsed, 2)
-  assert.equal(one.elapsed, 1)
-  assert.throws(() => decodeMode({ ...two, parents: [] }))
-  assert.throws(() => decodeMode({ ...two, value: "Patrol" }))
-  assert.throws(() => decodeMode({ ...two, elapsed: 2 }))
-  assert.throws(() => decodeMode({ ...two, parents: [...two.parents].reverse() }))
-  assert.throws(() => duty.step({ ...two, elapsed: -1 }))
-  assert.throws(() => duty.send(one, { _tag: "Alert", level: NaN }))
-})
-
-it("a simultaneous child timeout wins, then the overdue parent fires on the next tick", () => {
-  const chart = Statechart.make({
-    name: "Shift", initial: "Day",
-    states: {
-      Day: { initial: "Morning", after: { ticks: 1, target: "Night" } },
-      Morning: { parent: "Day", after: { ticks: 1, target: "Evening" } },
-      Evening: { parent: "Day" }, Night: {}
-    }
-  })
-  const first = chart.step(chart.initial())
-  assert.equal(first.state.value, "Evening")
-  assert.equal(chart.step(first.state).state.value, "Night")
-})
-
-it("malformed statecharts and dynamic handler errors fail at the boundary", () => {
-  const compile = (states: object) => Statechart.make({ name: "X", initial: "A", accepts: [Wake], states: states as never })
-  for (const states of [
-    {}, { A: { parent: "Missing" } }, { A: { initial: "A" } }, { A: {}, B: { parent: "A" } },
-    { A: { parent: "B", initial: "B" }, B: { parent: "A", initial: "A" } },
-    { A: { on: { Other: "A" } } }, { A: { on: { Wake: "Z" } } }, { A: { on: { Wake: [] } } },
-    { A: { on: { Wake: ["A", "A"] } } }, { A: { after: { ticks: 0, target: "A" } } }
-  ]) assert.throws(() => compile(states))
-  const bad = compile({ A: { on: { Wake: { target: "A", when: () => Promise.resolve(true) } } } })
-  assert.throws(() => bad.send(bad.initial(), new Wake()), /boolean/)
-})
 
 const work = Behavior.tree({
   name: "Work", board: Schema.Struct({ count: Schema.Int, paid: Schema.Int }), input: Schema.Boolean
@@ -221,21 +126,19 @@ it("invalid trees, asynchronous actions and invalid board updates are rejected",
 
 it.effect("agents sharing a tree keep independent ECS cursors after checkpoint and restore", () => Effect.gen(function*() {
   const Brain = Component.value("Brain", work.schema)
-  const Mode = Component.value("Mode", duty.schema)
-  const Worker = Prefab.make("Worker", { brain: Brain, mode: Mode })
-  const agents = Query.make({ write: { brain: Brain, mode: Mode } })
+  const Worker = Prefab.make("Worker", { brain: Brain })
+  const agents = Query.make({ write: { brain: Brain } })
   const decide = System.define("Decide", { phase: Phase.intent, query: agents })
     .make(({ rows, tick }) => {
       rows.forEach(row => {
         row.brain = work.step(row.brain, row.entity.index % 2 === 0 && tick < 4).state
-        row.mode = duty.step(row.mode).state
       })
     })
-  const Plant = World.define({ components: [Brain, Mode], systems: [decide] })
+  const Plant = World.define({ components: [Brain], systems: [decide] })
   class Factory extends Node.Service<Factory>()("Factory", {
     make: Effect.fnUntraced(function*() {
       const floor = yield* World.add("Floor", Plant, world => {
-        for (let i = 0; i < 32; i++) world.spawn(Worker, { brain: newWorker(), mode: duty.initial() })
+        for (let i = 0; i < 32; i++) world.spawn(Worker, { brain: newWorker() })
       })
       return { agents: Effect.map(floor.view, world => world.rows(agents)) }
     })
@@ -252,7 +155,6 @@ it.effect("agents sharing a tree keep independent ECS cursors after checkpoint a
     assert.equal(restored.checkpoint(), live.checkpoint())
   }
   for (const row of restored.read(factory => factory.agents)) {
-    assert.equal(row.mode.value, "Asleep")
     assert.equal(row.brain.board.paid, row.entity.index % 2 ? 2 : 1)
   }
   const again = yield* Story.simulate(FactoryGame)
@@ -277,10 +179,10 @@ it.effect("retargeting mid-gather cancels that wait and carrying keeps its load 
   story.tick()
   assert.equal(bee().active, "Shelter")
   story.tick(239)
-  assert.equal(story.read(meadow => meadow.sky).value, "Drizzle")
+  assert.equal(story.read(meadow => meadow.sky), "Drizzle")
   assert.equal(bee().board.nectar, 1)
   story.tick(160)
-  assert.equal(story.read(meadow => meadow.sky).value, "Sunny")
+  assert.equal(story.read(meadow => meadow.sky), "Sunny")
   assert.equal(bee().board.honey, 1)
   assert.equal(bee().board.nectar, null)
   assert.equal(story.read(meadow => meadow.flower), 2)

@@ -247,10 +247,9 @@ export function garden() {
   const back = cache(width, height, sky)
   const ledges = islands.map(id => cache(316,210,c => island(c, id)))
   /** `alpha` is where the display is between two ticks. */
-  return (c: Brush, { clock, spells, trees, bloomedAt }: Garden, alpha: number, selected: Island, reduced: boolean) => {
+  return (c: Brush, { clock, casting, trees, bloomedAt }: Garden, alpha: number, selected: Island, reduced: boolean) => {
     const time = clock + alpha
     const t = reduced ? 27 : time
-    const active = spells.active?.request
     const age = bloomedAt === null ? -1 : time - bloomedAt
     c.drawImage(back, 0, 0, width, height)
     for (let i=0;i<35;i++) {
@@ -260,10 +259,10 @@ export function garden() {
     for (const id of islands) {
       const [x,y] = positions[id]
       const plot = trees[id]!
-      const chosen = id === selected && age < 0 && active?._tag !== "Bloom"
+      const chosen = id === selected && age < 0 && casting?.ability !== "Bloom"
       const watering = plot.wateredAt === null ? -1 : time - plot.wateredAt
       const growing = plot.grewAt === null ? -1 : time - plot.grewAt
-      const beam = active?._tag === "Sunbeam" && active.target === id
+      const beam = casting?.ability === "Sunbeam" && casting.data === id
       c.save()
       c.translate(x,y + 5*Math.sin(t/45+id*2))
       for (let i=0;i<4;i++) {
@@ -287,7 +286,7 @@ export function garden() {
         c.strokeStyle = "#fffbe2"
         c.stroke()
       }
-      if (beam || active?._tag === "Bloom") sunbeam(c,t)
+      if (beam || casting?.ability === "Bloom") sunbeam(c,t)
       oval(c, plot.wateredAt === null ? "#7ab642a8":"#51c9be", 0,-5,56,10)
       c.save()
       c.translate(0,-7)

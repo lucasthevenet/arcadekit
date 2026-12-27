@@ -1,0 +1,128 @@
+---
+title: "Modes"
+topics: [core]
+sidebar: { attrs: { data-interactive: "true", title: Includes an interactive example } }
+---
+
+import { Code } from "@astrojs/starlight/components"
+import Weather from "../../../components/examples/Weather.astro"
+import sky from "../../../components/examples/sky.ts?raw"
+
+A guard is calm, or chases, or is stunned. A menu shows its title, or its settings. `Mode.make` gives a node modes like these. It is in one of them at a time, and each has its own state, children, timers and handlers.
+
+Choose **Heavy rain** and go on second by second. After four seconds rain becomes drizzle, and two seconds later the sun is back. **Clear** works in both, because it belongs to `Wet`. The pond belongs to the node, so it keeps its water.
+
+<Weather />
+
+<Code code={sky} lang="ts" title="sky.ts" />
+
+## Write a mode
+
+Name the modes and the data each one needs in the type, or `void` for none. Then give a name, the mode that is on first, and how each mode is made. The body of a mode is written like the `make` of a node.
+
+- `sky.go("Wet", { heavy: true })` ends the mode that is on and starts another. All the old one declared is gone with it: `Sunny` hears no `Clear`, and a timer that was running does not run out later.
+- `sky.now` is the name of the mode that is on.
+- `sky.changed` is a signal with the mode the node left and the one it went to, as `{ from, to }`.
+- `Mode.enter(effect)` runs once, when the node enters the mode. The first mode is entered too.
+
+A mode can have modes of its own, as `Wet` has. They end when it does. When both hear the same signal, the outer one hears it first. For two things that change apart from each other, such as how a guard feels and what it holds, call `Mode.make` twice.
+
+Use a [`Node.state`](/guides/nodes/) for something that is only a value, such as whether a light is on. Use modes when a node *does* different things.
+
+## Keep what has to last in the node
+
+A mode starts fresh each time. What it declared with `Node.state` begins again, and so do its timers. State that has to outlive a mode belongs to the node, like `pond`.
+
+This guard chases with a siren. When it calms down, the siren ends with the chase, and nobody has to remember to remove it.
+
+```ts
+import { Effect } from "effect"
+import { Input, Mode, Node } from "arcadekit"
+
+const Senses = Input.actions("Senses", { Seen: Input.button(), Hit: Input.button() })
+
+class Siren extends Node.Service<Siren>()("Siren", { make: Effect.void }) {}
+
+class Guard extends Node.Service<Guard>()("Guard", {
+  make: Effect.gen(function*() {
+    const x = yield* Node.state(0)
+    const mood = yield* Mode.make<{ Calm: void; Chase: { readonly speed: number }; Stunned: void }>()(
+      "Mood", "Calm", mood => ({
+        Calm: Node.connect(Input.pressed(Senses.Seen), () => mood.go("Chase", { speed: 120 })),
+        Chase: Effect.fn(function*({ speed }) {
+          yield* Siren.add("Siren")
+          yield* Node.process(Effect.gen(function*() {
+            const dt = yield* Node.delta
+            yield* x.update(x => x + speed * dt)
+          }))
+          yield* Node.connect(Input.pressed(Senses.Hit), () => mood.go("Stunned"))
+        }),
+        Stunned: Node.after("1 second", mood.go("Calm"))
+      })
+    )
+    return { mood: mood.now, x: x.get }
+  })
+}) {}
+```
+
+A mode in the [branch of a player](/guides/nodes/#give-each-player-a-branch) has the controls of that player, as the node has. An `Input.drive` in a mode plays for them while the mode is on.
+
+`Node.self` and `Node.free` in a mode are about the whole guard. Its [place](/guides/nodes/#draw-it) is its own too, so declare it outside of the modes. A part that is somewhere else is a child, which a mode can add.
+
+## Know the rules
+
+- **The body declares, handlers act.** The body of a mode runs again after a rollback, when the node has moved on. So it cannot read or change the game, and says so when it tries. Pass what it needs as data to `go`, or read it in `Mode.enter` or in a handler.
+- **The first mode needs no data.** Nobody has called `go` yet. A mode inside a mode may start with one or another, as the shower does with `heavy`.
+- **A new mode processes from the next tick on**, as a node that joins does.
+- **Going to the mode that is on starts it over.** Its timers count from the start again.
+- **`changed` is told before the new mode is entered**, and not for the first mode. A game that starts has no tick yet, so its first modes cannot announce anything.
+
+A checkpoint and a rollback keep the mode and what is in it. When you rename a mode, an older save that is in it is refused.
+
+## Use modes for screens
+
+A node of the [page](/guides/page/) has modes as well. What a mode draws, loads, forks and captures ends with it, so each screen can be a mode.
+
+```ts
+import { Seat } from "arcadekit"
+import { Browser, Draw2D } from "arcadekit/browser"
+
+const Keys = Input.actions("Keys", {
+  Enter: Input.button([Input.key("Enter")]), Help: Input.button([Input.key("KeyH")])
+})
+
+class Menu extends Node.Service<Menu>()("Menu", {
+  make: Effect.gen(function*() {
+    const start = yield* Node.signal()
+    const screen = yield* Mode.make<{ Title: void; Help: void }>()("Screen", "Title", screen => ({
+      Title: Effect.gen(function*() {
+        yield* Draw2D.Text.add("Title", { value: "Press Enter", x: 40, y: 60, font: "16px sans-serif", fill: "teal" })
+        yield* Node.connect(Seat.anyone.pressed(Keys.Enter), () => start.emit())
+        yield* Node.connect(Seat.anyone.pressed(Keys.Help), () => screen.go("Help"))
+      }),
+      Help: Effect.gen(function*() {
+        yield* Seat.anyone.capture("all")
+        yield* Draw2D.Text.add("Help", { value: "Steer with the arrows", x: 40, y: 60, font: "16px sans-serif", fill: "teal" })
+        yield* Node.connect(Seat.anyone.pressed(Keys.Help), () => screen.go("Title"))
+      })
+    }))
+    return { start, screen: screen.now }
+  })
+}) {}
+
+const picture = Browser.surface(Menu, { size: [320, 180] })
+```
+
+What a handler forks with `Node.fork` ends with the mode too. So a handler that leaves its mode and *then* forks starts nothing. Fork in the `Mode.enter` of the new mode, or in a handler of the node that hears `changed`.
+
+## Pick the right tool
+
+| What changes | Use |
+| --- | --- |
+| One value | `Node.state` |
+| What a node does, in one of a few ways | `Mode.make` |
+| How many of a thing there are | [`Node.group`](/guides/nodes/#add-and-remove-nodes-while-the-game-runs) |
+| Steps at set times | [`Timeline.make`](/guides/timeline/) |
+| Moves with a cost and a cooldown | [`Ability.make`](/guides/abilities/) |
+| The clips of a sprite or a model | [`Animation.add`](/guides/animation/) |
+| Which of many plans an agent follows | [`Behavior.tree`](/guides/ai/) |

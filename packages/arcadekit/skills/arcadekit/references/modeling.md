@@ -70,7 +70,9 @@ Define a ruleset once. For definitions that expose `.schema` and `.initial()`, k
 | Mechanic | Design choice |
 | --- | --- |
 | [Items and crafting](https://arcadekit.dev/guides/inventory/) | `Inventory` and `Crafting` from `arcadekit/inventory` check capacity and ingredients together. Test that a refused batch preserves every slot. |
-| [Abilities](https://arcadekit.dev/guides/abilities/) | Use `Ability` from `arcadekit/abilities` for costs, charges, cooldowns and channels. Process requests, step each actor once per tick and apply each pulse in the node. |
+| [Abilities](https://arcadekit.dev/guides/abilities/) | Use `Ability.make` from `arcadekit/abilities` for costs, charges, cooldowns and casts that take time. The cast is a `Timeline` whose calls act on the game. Handle the refusal of `cast`. |
+| [Modes](https://arcadekit.dev/guides/modes/) | Use `Mode.make` when a node does different things at different times. Declare handlers, timers and children in the mode they belong to. Do not keep a mode in a `Node.state` that every handler has to check. |
+| [Tweens and timelines](https://arcadekit.dev/guides/timeline/) | Use `Tween.make` for a value that is sent somewhere while the game runs and `Timeline.make` for a known sequence. |
 | [Turn order](https://arcadekit.dev/guides/turns/) | Use `Turns` from `arcadekit/turns` for simultaneous or sequential choices. Check the turn number and player. Advance timed windows in ticks. |
 | [Dialogue and quests](https://arcadekit.dev/guides/dialogue/) | Use `Dialogue` from `arcadekit/dialogue` for guarded replies and `Quest` from `arcadekit/quests` for objectives and one-time claims. |
 | [Progression](https://arcadekit.dev/guides/progression/) | Use `Progression` from `arcadekit/progression` for XP, unlocks and ranks. Derive available points from the track and bought ranks. |

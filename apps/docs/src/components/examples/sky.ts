@@ -1,17 +1,36 @@
-import { Schema } from "effect"
-import { Message } from "arcadekit"
-import { Statechart } from "arcadekit/ai"
+import { Effect, Schema } from "effect"
+import { Input, Message, Mode, Node, Player } from "arcadekit"
 
-export class Shower extends Message.make("Shower", { strength: Schema.Int }) {}
-export class Clear extends Message.make("Clear") {}
+export const you = Player.Id.make("You")
+export const Clouds = Input.actions("Clouds", { Clear: Input.button() })
+export class Shower extends Message.player("Clouds.Shower", { heavy: Schema.Boolean }) {}
 
-export const duration = { Rain: 240, Drizzle: 120 }
-export const Sky = Statechart.make({
-  name: "Sky", initial: "Sunny", accepts: [Shower, Clear],
-  states: {
-    Sunny: { on: { Shower: [{ target: "Drizzle", when: e => e.strength < 2 }, "Wet"] } },
-    Wet: { initial: "Rain", on: { Clear: "Sunny" } },
-    Rain: { parent: "Wet", after: { ticks: duration.Rain, target: "Drizzle" } },
-    Drizzle: { parent: "Wet", after: { ticks: duration.Drizzle, target: "Sunny" } }
-  }
-})
+export class Sky extends Node.Service<Sky>()("Sky", {
+  make: Effect.gen(function*() {
+    const falling = yield* Node.state(0), pond = yield* Node.state(0)
+    yield* Node.process(Effect.flatMap(falling.get, rain => pond.update(pond => pond + rain)))
+
+    const sky = yield* Mode.make<{ Sunny: void; Wet: { readonly heavy: boolean } }>()("Sky", "Sunny", sky => ({
+      Sunny: Effect.gen(function*() {
+        yield* Mode.enter(falling.set(0))
+        yield* Node.connect(Node.told(Shower), ({ heavy }) => sky.go("Wet", { heavy }))
+      }),
+      Wet: Effect.fn(function*({ heavy }) {
+        yield* Node.connect(Input.pressed(Clouds.Clear), () => sky.go("Sunny"))
+        yield* Mode.make<{ Rain: void; Drizzle: void }>()("Shower", heavy ? "Rain" : "Drizzle", shower => ({
+          Rain: Effect.gen(function*() {
+            yield* Mode.enter(falling.set(3))
+            yield* Node.after("4 seconds", shower.go("Drizzle"))
+          }),
+          Drizzle: Effect.gen(function*() {
+            yield* Mode.enter(falling.set(1))
+            yield* Node.after("2 seconds", sky.go("Sunny"))
+          })
+        }))
+      })
+    }))
+    return { mode: sky.now, falling: falling.get, pond: pond.get }
+  })
+}) {}
+
+export const SkyGame = Node.simulation(Sky, { input: [Clouds], accepts: [Shower], players: 1 })

@@ -3,7 +3,9 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
-import { type Bee, Controls, Meadow, MeadowGame, Select, Sky, flowers, height, home, sites, width } from "./ai.ts"
+import {
+  type Bee, Controls, flowers, height, home, Meadow, MeadowGame, Select, sites, width
+} from "./ai.ts"
 import { bee, meadow, paint } from "./meadow-art.ts"
 
 // The sprites are offscreen canvases with two pixels to a unit, built once when the page loads this module.
@@ -21,7 +23,7 @@ const drop = paint(12, 23, c => {
 /** The meadow and its weather, with the bee and the way that is left to where it is going. */
 class MeadowView extends Node.Service<MeadowView>()("MeadowView", {
   make: (meadow: Node.Observed<typeof Meadow>) => Canvas.paint(Effect.fnUntraced(function*(h) {
-    const { active, board } = yield* meadow.bee, sky = yield* meadow.sky, wet = Sky.matches(sky, "Wet")
+    const { active, board } = yield* meadow.bee, sky = yield* meadow.sky, wet = sky !== "Sunny"
     // Both stand still while the game is paused.
     const time = yield* Node.between(meadow.time)
     const at = yield* Node.between(Effect.map(meadow.bee, ({ board }) => board.position), Vec2.lerp)
@@ -42,7 +44,7 @@ class MeadowView extends Node.Service<MeadowView>()("MeadowView", {
         dot(p.x, p.y, 3.25, "#483243a8")
       }
       if (wet) {
-        const count = sky.value === "Rain" ? 120 : 45
+        const count = sky === "Rain" ? 120 : 45
         for (let i = 0; i < count; i++) {
           const fallen = (i * 179 + time * (10 + i % 5)) % (height + 40) - 20
           sprite(drop, (i * 113 + width - fallen * 0.35) % width, fallen)
@@ -81,7 +83,7 @@ const rain = (h: Browser.HtmlHelper) => h.svg.class("rain").attrs({ viewBox: "0 
 )
 
 const Toolbar = Browser.node(Meadow, Effect.fnUntraced(function*(h, meadow) {
-  const wet = Sky.matches(yield* meadow.sky, "Wet"), paused = yield* meadow.paused
+  const wet = (yield* meadow.sky) !== "Sunny", paused = yield* meadow.paused
   return h.header(h.h1("Pollen Patrol"),
     h.nav.attr("aria-label", "Game controls").children(
       h.button.attr("id", "weather").on("click", Controls.Weather).children(
@@ -104,10 +106,10 @@ const Toolbar = Browser.node(Meadow, Effect.fnUntraced(function*(h, meadow) {
 const picks = ([0, 1, 2] as const).map(flower => new Select({ flower }))
 /** What lies over the meadow: its weather, its honey and a button for each flower. */
 const Field = Browser.node(Meadow, Effect.fnUntraced(function*(h, meadow) {
-  const sky = yield* meadow.sky, wet = Sky.matches(sky, "Wet")
+  const sky = yield* meadow.sky, wet = sky !== "Sunny"
   const { board } = yield* meadow.bee, flower = yield* meadow.flower
   return h.div.class("field").children(
-    h.div.class("pill").attr("id", "skyBadge").children(wet ? rain(h) : sun(h), h.span.attr("id", "sky").children(sky.value)),
+    h.div.class("pill").attr("id", "skyBadge").children(wet ? rain(h) : sun(h), h.span.attr("id", "sky").children(sky)),
     h.div.class("pill").attr("id", "jar").children(
       h.svg.attrs({ viewBox: "0 0 24 24", stroke: "#ad5717", "stroke-width": "1.5", "aria-hidden": "true" }).children(
         h.rect.attrs({ x: "4", y: "6", width: "16", height: "16", rx: "5", fill: "#ffb527" }),

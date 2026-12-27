@@ -2,8 +2,9 @@
 import { expect, it, vi } from "@effect/vitest"
 import { Effect } from "effect"
 import { Node, Node2D, Session } from "arcadekit"
+import { Animation } from "arcadekit/animation"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
-import { drawnBy, shown } from "../draw2d-scenes.ts"
+import { drawnBy, shown, tiles } from "../draw2d-scenes.ts"
 
 class Buoy extends Node.Service<Buoy>()("Buoy", {
   make: Effect.fnUntraced(function*() {
@@ -91,3 +92,24 @@ it.live("shows what lies in a box, and in every box around that", () => Effect.g
   const { at } = yield* shown(Cut, Canvas.layer)
   expect([at(70, 70), at(50, 50), at(90, 90), at(25, 25), at(10, 10), at(104, 104)]).toEqual([white, black, black, red, black, red])
 }))
+
+it.live("an animated sprite shows the cell of its clip, and both cells in the middle of a fade", () => Effect.gen(function*() {
+  const Lamp = Animation.sprites({
+    sheet: Animation.sheet({ width: 8, height: 8, columns: 2, rows: 2 }), initial: "Off",
+    clips: { Off: { frames: [0] }, On: { frames: [2], blend: 2 } }
+  })
+  const half = Lamp.step(Lamp.play(Lamp.initial, "On")).state, on = Lamp.step(half).state
+  class Lamps extends Node.Service<Lamps>()("Lamps", {
+    make: () => Effect.forEach([Lamp.initial, half, on], (state, i) =>
+      Draw2D.AnimatedSprite.add(`Lamp${i}`, { image: tiles(), pose: Lamp.pose(state), x: 50 * i, y: 0, width: 40, height: 40 }),
+    { discard: true })
+  }) {}
+  const { at } = yield* shown(Lamps, Canvas.layer)
+  expect(at(20, 20)).toEqual([255, 0, 0])
+  expect(at(120, 20)).toEqual([0, 0, 255])
+  // Over black, the new one has half of the light, and the old one half of what shines through it.
+  const [red, green, blue] = at(70, 20)
+  expect(red).toBeCloseTo(64, -1)
+  expect(green).toBe(0)
+  expect(blue).toBeCloseTo(128, -1)
+}).pipe(Effect.scoped))

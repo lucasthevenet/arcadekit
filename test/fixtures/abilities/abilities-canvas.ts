@@ -9,7 +9,9 @@ import { Effect, Fiber, Layer, Option } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Seat, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
-import { Cast, Controls, type Garden, type Island, Keeper, Pulsed, SkybloomGame, type Spell, Spells, asked, islands, spells, validTarget } from "./abilities.ts"
+import {
+  aimed, Controls, type Garden, Grown, type Island, islands, Keeper, SkybloomGame, type Spell, spells, useful
+} from "./abilities.ts"
 import { garden, height, width } from "./skybloom-art.ts"
 
 const paint = garden()
@@ -24,25 +26,26 @@ class Visit extends Node.Service<Visit>()("Visit", {
     /** Aiming is refused while Bloom is opening the garden. */
     const aim = Effect.fnUntraced(function*(at: Island) {
       const now = Option.getOrUndefined(yield* garden)
-      if (now && now.bloomedAt === null && now.spells.active?.request._tag !== "Bloom") yield* selected.set(at)
+      if (now && now.bloomedAt === null && now.casting?.ability !== "Bloom") yield* selected.set(at)
     })
     yield* Node.connect(Seat.anyone.pressed(Controls.Left), () =>
       Effect.flatMap(selected.get, at => aim(islands[(at + 2) % 3]!)))
     yield* Node.connect(Seat.anyone.pressed(Controls.Right), () =>
       Effect.flatMap(selected.get, at => aim(islands[(at + 1) % 3]!)))
+    const { press, tell } = Seat.of(Seat.first)
+    const cast = (id: Spell, at: Island) => id === "Bloom" ? press(Keeper.Bloom) : tell(aimed(id, at))
     for (const id of spells) {
       yield* Node.connect(Seat.anyone.pressed(Controls[id]), () =>
-        Effect.flatMap(selected.get, at => Seat.of(Seat.first).tell(new Cast({ request: asked(id, at) }))))
+        Effect.flatMap(selected.get, at => cast(id, at)))
     }
     yield* Node.connect(Seat.anyone.pressed(Controls.Stop), Effect.fnUntraced(function*() {
-      const active = Option.map(yield* garden, now => now.spells.active?.request._tag)
-      if (Option.contains(active, "Sunbeam")) yield* Seat.of(Seat.first).press(Keeper.Cancel)
+      const now = Option.getOrUndefined(yield* garden)
+      if (now?.casting?.ability === "Sunbeam") yield* press(Keeper.Cancel)
     }))
     // A sunbeam that finished its tree moves the aim to the next sapling that still needs one.
-    yield* Node.connect(match.heard(Pulsed), Effect.fnUntraced(function*({ pulse: { request } }) {
-      if (request._tag !== "Sunbeam" || (yield* selected.get) !== request.target) return
+    yield* Node.connect(match.heard(Grown), Effect.fnUntraced(function*({ target, growth }) {
+      if (growth < 3 || (yield* selected.get) !== target) return
       const { trees } = Option.getOrThrow(yield* garden)
-      if (trees[request.target]!.growth < 3) return
       const next = islands.find(at => trees[at]!.growth < 3)
       if (next !== undefined) yield* selected.set(next)
     }))
@@ -66,53 +69,37 @@ class Skykeeper extends Node.Service<Skykeeper>()("Skykeeper", {
 const GardenPanel = Browser.surface(Visit, { size: [width, height] })
 
 const names = ["left", "middle", "right"]
-const hz = 60
+const inSeconds = (left: number) => "Ready in " + (Math.ceil(left * 10) / 10).toFixed(1) + "s"
 
 /** How one spell button reads: whether it can be cast now, what it says and how far its bar has run. */
 function spell(m: Garden, selected: Island, id: Spell) {
-  const { active, resources, timers } = m.spells
-  const cast = active?.request
-  const target = m.trees[selected]!
-  const done = m.bloomedAt !== null
-  const blooming = cast?._tag === "Bloom"
-  const status = Spells.status(m.spells, id)
-  const valid = validTarget(m, asked(id, selected))
-  const running = cast?._tag === id
-  const disabled = !valid || !status.ready
-  let label = "Ready", progress = 0
-  if (done) label = "Complete"
-  else if (running && active) {
-    const spec = Spells.get(id)
-    const frames = (spec.windup ?? 0) + (spec.channel ? (spec.channel.pulses - 1) * spec.channel.every : 0) + 1
-    progress = active.elapsed / frames
-    label = active.elapsed <= (spec.windup ?? 0) ? "Casting…" : "Channeling…"
-  } else if (id === "Bloom" && resources.light < 9) label = blooming ? "Casting…" : "Needs 9 light"
-  else if (!valid) label = id === "Rain" ? "Watered" : target.growth === 3 ? "Grown" : "Water first"
-  else if (active) label = "Casting " + cast!._tag
-  else if (status.failure && "remaining" in status.failure && status.failure.remaining) {
-    const delay = Math.max(status.cooldown, status.shared, m.spells.recovery, status.charges === 0 ? status.recharge : 0)
-    label = "Ready in " + (Math.ceil(delay * 10 / hz) / 10).toFixed(1) + "s"
-  } else if (id === "Rain") label = status.charges === 1 ? "1 charge" : "2 charges"
-  else if (id === "Sunbeam") label = "3 pulses"
-  else label = "Spend 9 light"
-  if (id === "Rain" && timers.Rain.recharge) {
-    progress = 1 - timers.Rain.recharge / Spells.get("Rain").charges!.recharge!
-  }
-  return { disabled, label, progress, running }
+  const { casting, light, rain } = m, reason = m.refusals[id], tree = m.trees[selected]!
+  const running = casting?.ability === id, valid = useful(m, id, selected)
+  const left = reason && "left" in reason ? reason.left : null
+  const label = m.bloomedAt !== null ? "Complete"
+    : running ? id === "Sunbeam" && casting.at >= .5 ? "Channeling…" : "Casting…"
+    : id === "Bloom" && light < 9 ? "Needs 9 light"
+    : !valid ? id === "Rain" ? "Watered" : tree.growth === 3 ? "Grown" : "Water first"
+    : casting ? "Casting " + casting.ability
+    : left !== null ? inSeconds(left)
+    : id === "Rain" ? rain.count === 1 ? "1 charge" : "2 charges"
+    : id === "Sunbeam" ? "3 pulses" : "Spend 9 light"
+  const progress = running && casting.left > 0 ? casting.at / (casting.at + casting.left)
+    : id === "Rain" && rain.next !== undefined ? 1 - rain.next / 2.6 : 0
+  return { disabled: !valid || reason !== undefined, label, progress, running }
 }
 
 const VisitView = Browser.node(Visit, Effect.fnUntraced(function*(h, visit) {
   const m = Option.getOrUndefined(yield* visit.match.predicted(sky => sky.garden)), selected = yield* visit.selected
   if (!m) return h.p("Waking the garden…")
-  const { active, resources } = m.spells
-  const cast = active?.request
+  const { casting, light } = m
   const target = m.trees[selected]!
   const done = m.bloomedAt !== null
-  const blooming = cast?._tag === "Bloom"
+  const blooming = casting?.ability === "Bloom"
   const hint = done ? "Garden restored! All three trees are in bloom."
     : blooming ? "Bloom is opening every flower…"
-    : cast?._tag === "Sunbeam" ? "Channeling Sunbeam over the " + names[cast.target] + " island…"
-    : resources.light === 9 ? "Your sunlight is full. Cast Bloom to wake the garden."
+    : casting?.ability === "Sunbeam" ? "Channeling Sunbeam over the " + names[casting.data] + " island…"
+    : light === 9 ? "Your sunlight is full. Cast Bloom to wake the garden."
     : target.growth === 3 ? "Choose another island to grow its tree."
     : target.wateredAt === null ? "Cast Rain to water the highlighted sapling."
     : "Cast Sunbeam to grow the watered sapling."
@@ -128,9 +115,9 @@ const VisitView = Browser.node(Visit, Effect.fnUntraced(function*(h, visit) {
           icon("Sunbeam"),
           h.span("Sunlight"),
           h.div.class("pips").children(
-            Array.from({ length: 9 }, (_, i) => h.i.attr("id", "pip" + i).class(i < resources.light && "lit"))
+            Array.from({ length: 9 }, (_, i) => h.i.attr("id", "pip" + i).class(i < light && "lit"))
           ),
-          h.span(h.span.attr("id", "light").children(String(resources.light)), " / 9")
+          h.span(h.span.attr("id", "light").children(String(light)), " / 9")
         ),
         h.button.attrs({ id: "reset", title: "Restart (R)", "aria-label": "Restart" })
           .on("click", Controls.Restart).children(icon("Reset", 24))
@@ -150,7 +137,7 @@ const VisitView = Browser.node(Visit, Effect.fnUntraced(function*(h, visit) {
     })),
     h.div.class("message").children(
       h.span.attrs({ id: "hint", role: "status" }).children(hint),
-      h.button.attrs({ id: "cancel", hidden: cast?._tag === "Sunbeam" ? undefined : "" })
+      h.button.attrs({ id: "cancel", hidden: casting?.ability === "Sunbeam" ? undefined : "" })
         .on("click", Controls.Stop).children("Cancel"),
       h.button.attrs({ id: "again", hidden: done ? undefined : "" })
         .on("click", Controls.Restart).children("Play again")

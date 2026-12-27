@@ -2,7 +2,7 @@ import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
-import { Controls, Crossing, Theater } from "./timeline.ts"
+import { Controls, hz, Theater } from "./timeline.ts"
 
 function path(c: CanvasRenderingContext2D, fill: string, d: string) {
   c.fillStyle = fill
@@ -15,7 +15,7 @@ function disc(c: CanvasRenderingContext2D, x: number, y: number, r: number, fill
   c.fill()
 }
 /** Paint the crossing at one moment. `time` drives the water and the boat's sway, `t` everything the timeline moves. */
-function draw(c: CanvasRenderingContext2D, t: ReturnType<typeof Crossing.sample>, time: number) {
+function draw(c: CanvasRenderingContext2D, t: Record<"x" | "y" | "moon" | "night" | "lights" | "sail", number>, time: number) {
   const gradient = c.createLinearGradient(0, 0, 0, 290)
   gradient.addColorStop(0, "#c66e82")
   gradient.addColorStop(1, "#ffcb88")
@@ -81,32 +81,30 @@ function draw(c: CanvasRenderingContext2D, t: ReturnType<typeof Crossing.sample>
 class Lake extends Node.Service<Lake>()("Lake", {
   make: Effect.fnUntraced(function*() {
     const theater = yield* Theater.add("Theater")
-    yield* Canvas.paint(h => Effect.map(theater.playback, playback => {
-      const time = playback.tick + (playback.status === "Running" ? h.alpha : 0)
-      return h.paint("lake", ctx => draw(ctx, Crossing.sample(playback, h.alpha), time))
-    }))
+    const { values, at } = theater.crossing
+    yield* Canvas.paint(h => Effect.map(Effect.all([Effect.all(values), at]), ([values, at]) =>
+      h.paint("lake", ctx => draw(ctx, values, at * hz))))
     return theater
   })
 }) {}
 const picture = Browser.surface(Lake, { size: [900, 440], label: "A sailboat crossing a mountain lake at moonrise" })
 
-const seconds = (ticks: number) => (ticks / 60).toFixed(1)
-
 const LakeView = Browser.node(Lake, Effect.fnUntraced(function*(h, theater) {
-  const { status, tick } = yield* theater.playback
+  const { crossing } = theater, { duration } = crossing
+  const at = yield* crossing.at, playing = yield* crossing.playing, over = (yield* crossing.left) === 0
   return h.main(
     h.header(h.h1("Moonrise Crossing"), h.output.attrs({ id: "cue", "aria-live": "polite" }).children(yield* theater.cue)),
     h.viewport(picture),
     h.div(
-      h.input.attrs({ id: "seek", type: "range", "aria-label": "Timeline", min: "0", max: String(Crossing.duration) })
-        .value(String(tick)).on("input", ({ value }) => theater.seek(Number(value))),
-      h.output.attr("id", "time").children(seconds(tick) + " / " + seconds(Crossing.duration) + " s")
+      h.input.attrs({ id: "seek", type: "range", "aria-label": "Timeline", min: "0", max: String(Math.round(duration * hz)) })
+        .value(String(Math.round(at * hz))).on("input", ({ value }) => theater.seek(Number(value))),
+      h.output.attr("id", "time").children(at.toFixed(1) + " / " + duration.toFixed(1) + " s")
     ),
     h.footer(
       h.button.attr("id", "toggle").on("click", Controls.Toggle)
-        .children(status === "Paused" ? "Resume" : status === "Running" ? "Pause" : "Play"),
+        .children(playing ? "Pause" : over ? "Play" : "Resume"),
       h.button.attr("id", "reset").on("click", Controls.Replay).children("Replay"),
-      h.button.attr("id", "skip").disabled(status === "Finished").on("click", Controls.Skip).children("Skip to harbor")
+      h.button.attr("id", "skip").disabled(over).on("click", Controls.Skip).children("Skip to harbor")
     )
   )
 }))
