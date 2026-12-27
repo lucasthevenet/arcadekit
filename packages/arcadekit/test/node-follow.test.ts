@@ -6,7 +6,7 @@ import { Asset } from "arcadekit/assets"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Story } from "arcadekit/testing"
-import { Drive } from "./fixtures/tanks/tanks.ts"
+import { Drive, DriveKeys } from "./fixtures/tanks/tanks.ts"
 import { Page, PageView, ShellView, TankView, TurretView } from "./fixtures/tanks/view.ts"
 import type { Live } from "../src/internal/node/tree.js"
 import { Ears, Followed } from "../src/internal/page/follow.js"
@@ -30,7 +30,7 @@ describe("tanks", () => {
   const inTanks = <A>(test: (story: Story.Local<any>) => Effect.Effect<A, any, any>) => {
     seats = 2
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(PageView, { input: [Drive], props: { seats: Effect.sync(() => seats) }, seats: 2 })
+      const story = yield* Story.run(PageView, { props: { seats: Effect.sync(() => seats) } }).pipe(Effect.provide(Input.layerSeats([{ controls: [DriveKeys] }, { controls: [DriveKeys] }])))
       yield* story.tick(3)
       return yield* test(story as never)
     })).pipe(Effect.provide(Layer.merge(Canvas.layer, Rapier2D.layer))) as Effect.Effect<A>)
@@ -109,7 +109,8 @@ describe("a surface", () => {
   })).pipe(Effect.provide(Layer.merge(Canvas.layer, Asset.layer())))))
 })
 
-const Pad = Input.actions("Range", { Fire: Input.button([Input.key("KeyF")]), Save: Input.button([Input.key("KeyS")]) })
+const Pad = Input.actions("Range", { Fire: Input.button(), Save: Input.button() })
+const PadKeys = Input.bind(Pad, { Fire: [Input.key("KeyF")], Save: [Input.key("KeyS")] })
 
 /** A target per member. Whoever fires ends the target of the first member, unless somebody saved it before. */
 class Target extends Node.Service<Target>()("Target", {
@@ -189,7 +190,7 @@ const pageOf = (match: ReturnType<typeof range>) => {
   strikes = 0
   const surface = Browser.surface(Lobby, { size: [10, 10] })
   Surface = surface
-  return Effect.provide(Story.run(surface, { input: [Pad] }), Canvas.layer)
+  return Effect.provide(Story.run(surface).pipe(Effect.provide(Input.layer(PadKeys))), Canvas.layer)
 }
 
 describe("in a match that goes back", () => {

@@ -126,7 +126,7 @@ const play = Effect.gen(function*() {
   yield* Browser.run(StarCensusView, panel, { clock: Tick.fixed(30) })
 }).pipe(
   Effect.scoped,
-  Effect.provide([Canvas.layer, Layer.provide(Input.layerBindings({ key: "quality" }), KeyValueStore.layerMemory)])
+  Effect.provide([Canvas.layer, Input.layer(Input.bind(Controls, { Load: [] })), Layer.provide(Input.layerStore({ key: "quality" }), KeyValueStore.layerMemory)])
 )
 
 const run = Effect.runFork(play.pipe(Effect.catchCause(cause => Effect.sync(() => {

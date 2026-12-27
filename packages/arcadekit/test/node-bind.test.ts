@@ -7,7 +7,8 @@ import { Quat, Vec3 } from "arcadekit/math"
 import { Draw3D, Three } from "@arcadekit/three"
 import { Story } from "arcadekit/testing"
 
-const Pad = Input.actions("Rail", { Add: Input.button([Input.key("KeyA")]) })
+const Pad = Input.actions("Rail", { Add: Input.button() })
+const PadKeys = Input.bind(Pad, { Add: [Input.key("KeyA")] })
 
 /** It is a distance along a rail in the game. Where that is on the screen is up to the page. */
 class Cart extends Node.Service<Cart>()("Cart", {
@@ -67,7 +68,7 @@ const run = <A, E>(effect: Effect.Effect<A, E, any>) => Effect.runPromise(Effect
 describe("a node that is where an Effect says", () => {
   const inPage = (test: (story: Story.Local<any>, drawn: (alpha?: number) => ReturnType<typeof spots>) => Effect.Effect<unknown, any, any>) =>
     run(Effect.gen(function*() {
-      const story = yield* Story.run(PageView, { input: [Pad] })
+      const story = yield* Story.run(PageView).pipe(Effect.provide(Input.layer(PadKeys)))
       yield* story.tick(2)
       yield* test(story as never, (alpha = 1) => spots(story.paint(PageView, { alpha }) as readonly Canvas.Node[]))
     }).pipe(Effect.provide(Canvas.layer)))

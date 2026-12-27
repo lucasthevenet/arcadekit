@@ -1,12 +1,12 @@
 import { Cause, Effect, Exit, Option } from "effect"
-import { Session } from "arcadekit"
+import { Input, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Profiler } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { PegDropGame } from "../../packages/arcadekit/test/fixtures/profiling/profiling.ts"
 import { services } from "../../packages/arcadekit/test/surfaces.ts"
-import { Board, Pad } from "./board.ts"
+import { Board, PadKeys } from "./board.ts"
 import { budgets, sampler } from "./metrics.ts"
 import { recoverAssets, recoverGraphics, recoverSave } from "./recovery.ts"
 
@@ -78,7 +78,7 @@ function validate(element: HTMLElement, recording: string, seconds: number) {
     const assets = yield* recoverAssets
     const replay = yield* Replay.verify(PegDropGame, yield* Replay.decode(recording))
     const start = replay.state.tick
-    const open = (resume: string) => Browser.attach(Board, element, { input: [Pad, PegDropGame], props: { resume } })
+    const open = (resume: string) => Browser.attach(Board, element, { props: { resume } }).pipe(Effect.provide(Input.layer(PadKeys)))
 
     // A damaged save is refused by its own session. The page around it keeps running, and says why.
     const { latest, prior } = yield* recoverSave(replay.checkpoint)

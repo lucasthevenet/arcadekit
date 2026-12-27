@@ -4,7 +4,7 @@ import { Input, Node, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
 import {
-  Controls, flowers, height, home, hz, MeadowGame, MeadowScene, Select, sites, width
+  Controls, flowers, height, home, hz, MeadowGame, MeadowScene, Select, sites, width, ControlsKeys
 } from "./ai.ts"
 import { bee, meadow, paint } from "./meadow-art.ts"
 
@@ -158,10 +158,10 @@ const Patrol = Browser.node(PatrolPage, (h, { match }) => h.div.class("hud").chi
   h.session(match, Priorities)
 ))
 
-export const play = (element: HTMLElement) => Browser.run(Patrol, element, { input: [Controls] }).pipe(
+export const play = (element: HTMLElement) => Browser.run(Patrol, element).pipe(
   Effect.scoped,
   Effect.provide([
     Canvas.configure({ pixelRatio: 2 }).layer,
-    Layer.provide(Input.layerBindings({ key: "ai" }), KeyValueStore.layerMemory)
+    Layer.provide(Input.layerStore({ key: "ai" }), KeyValueStore.layerMemory), Input.layer(ControlsKeys)
   ])
 )

@@ -8,7 +8,7 @@ import { Replica } from "arcadekit/replication"
 import { Room } from "arcadekit/server"
 import type { Transport } from "arcadekit/transport"
 
-const Pad = Input.actions("Pad", { Go: Input.button([Input.key("KeyG")]) })
+const Pad = Input.actions("Pad", { Go: Input.button() })
 class Whistle extends Message.authority("Whistle", { by: Schema.String }) {}
 class Other extends Message.authority("Other") {}
 class Track extends Node.Service<Track>()("Track", {

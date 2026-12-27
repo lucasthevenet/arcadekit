@@ -12,7 +12,7 @@ import { load, save } from "../src/internal/kernel/checkpoint.js"
 import type { Game as AnyGame } from "../src/internal/kernel/game.js"
 import { type Program, program } from "../src/internal/kernel/program.js"
 import type { Fact, Input as Frames, State } from "../src/internal/kernel/records.js"
-import { LapCompleted, Race as RaceRoot, RaceGame, RaceOver, Sail, Ui } from "./fixtures/harbor/index.ts"
+import { LapCompleted, LeftSail, Race as RaceRoot, RaceGame, RaceOver, Sail, UiKeys } from "./fixtures/harbor/index.ts"
 import { peer } from "./peers.ts"
 import { present } from "../src/internal/kernel/players.js"
 
@@ -35,8 +35,8 @@ const message = (run: () => unknown) => {
 // ---------------------------------------------------------------------------------------------------------------------
 
 const Pad = Input.actions("Pad", {
-  Left: Input.button([Input.key("KeyA")]),
-  Right: Input.button([Input.key("KeyD")])
+  Left: Input.button(),
+  Right: Input.button()
 })
 class Pay extends Message.player("Pad.Pay", { coins: Schema.Array(Schema.Int) }) {}
 class Ruled extends Message.authority("Ruled", { word: Schema.String }) {}
@@ -341,10 +341,16 @@ describe("a timer", () => {
 
 // `Ok` and `Go` share a button of the pad.
 const Desk = Input.actions("Desk", {
-  Ok: Input.button([Input.key("Enter"), Input.pad("South")]),
-  Go: Input.button([Input.key("Space"), Input.pad("South")]),
-  Push: Input.axis([Input.keys("KeyA", "KeyD")]),
-  Help: Input.button([Input.key("F1"), Input.pad("South")], { global: true })
+  Ok: Input.button(),
+  Go: Input.button(),
+  Push: Input.axis(),
+  Help: Input.button({ global: true })
+})
+const DeskKeys = Input.bind(Desk, {
+  Ok: [Input.key("Enter"), Input.pad("South")],
+  Go: [Input.key("Space"), Input.pad("South")],
+  Push: [Input.keys("KeyA", "KeyD")],
+  Help: [Input.key("F1"), Input.pad("South")]
 })
 /** Opens a panel for one player or for everybody. */
 class Open extends Message.player("Desk.Open", { by: Schema.NullOr(Player.Id) }) {}
@@ -431,7 +437,7 @@ const panel = (by: Player.Id | null) => ({ [one]: does(new Open({ by })) })
 const ok = does(Desk.Ok)
 /** What a pad sends when South goes down, and while it is held. */
 const south = () => {
-  const pad = TestDevices.seats({ actions: [Desk] }).button(0, "South", true)
+  const pad = TestDevices.seats([{ controls: [DeskKeys] }]).button(0, "South", true)
   return { down: pad.sample()[0]!, held: pad.sample()[0]! }
 }
 
@@ -486,7 +492,7 @@ describe("input", () => {
     }))
 
   it("is a press when a tap is shorter than a tick, and one press however long a button is held", () => {
-    const keys = TestDevices.seats({ actions: [Desk] })
+    const keys = TestDevices.seats([{ controls: [DeskKeys] }])
     const tapped = drive(office.start(present([one])), { [one]: keys.tap("Space").sample()[0]! })
     expect(seen(tapped).ear).toMatchObject({ go: "0", held: 1 })
 
@@ -638,7 +644,7 @@ describe("the nodes of a game", () => {
 describe("a long race", () => {
   const Join = 100, Leave = 420, Return = 500, Length = 900, laps = { laps: 1 }
   const race = open(RaceGame, laps)
-  const pad = () => TestDevices.seats({ actions: [Sail, Ui] })
+  const pad = () => TestDevices.seats([{ controls: [LeftSail, UiKeys] }])
   const pads = new Map([
     // Opens the bag, looks at both items and takes the first with the button that also boosts, which stays down.
     [one, pad().at(200, it => it.tap("Tab")).at(205, it => it.tap("ArrowDown")).at(208, it => it.tap("ArrowUp"))

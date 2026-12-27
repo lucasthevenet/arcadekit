@@ -191,23 +191,24 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
   const deviceOf = ({ pointerType }: PointerEvent): Pointer["device"] =>
     pointerType === "mouse" ? "mouse" : pointerType === "pen" ? "pen" : "touch"
   const send = (event: PointerEvent, type: Pointer["type"], over: HTMLElement | null, dx: number, dy: number) => {
-    const rect = element.getBoundingClientRect(), on = painted(event, over)
+    const at = painted(event, over)
     const sample: Pointer = {
       id: event.pointerId,
       type,
       device: deviceOf(event),
       buttons: event.buttons,
-      x: rect.width ? (event.clientX - rect.left) / rect.width : 0.5,
-      y: rect.height ? (event.clientY - rect.top) / rect.height : 0.5,
+      // Nobody can say where it is on a picture without a size, and it has pressed something all the same.
+      ...(at ?? { x: 0.5, y: 0.5 }),
       dx,
-      dy,
-      ...(on && { on })
+      dy
     }
-    if (seats.point?.(over, sample)) {
+    if (seats.point?.(at ? over : null, sample)) {
       // A finger on a control is no finger to the game, and a mouse only moves over it.
       if (sample.device === "touch") return
       if (type !== "cancel") return each(reader => reader.pointer({ ...sample, type: "move", buttons: 0 }))
     }
+    // Beside the picture a mouse is still where it was on it.
+    if (over === null && type !== "cancel") return
     if (type === "down" && sample.device !== "touch") press(event.button)
     each(reader => reader.pointer(sample))
   }

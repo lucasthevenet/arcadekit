@@ -10,12 +10,20 @@ const width = 860, height = 430
 
 /** Drag across the sky to lead the ribbon. A tap scatters sparks where it lands. The page's buttons do the rest. */
 const Pad = Input.actions("Bloom", {
-  Touch: Input.button([Input.click({ surface: true })]),
-  X: Input.axis([Input.pointer("x", { surface: true })]),
-  Y: Input.axis([Input.pointer("y", { surface: true })]),
+  Touch: Input.button(),
+  X: Input.axis(),
+  Y: Input.axis(),
   Burst: Input.button(),
   Pause: Input.button(),
   Clear: Input.button()
+})
+const PadKeys = Input.bind(Pad, {
+  Touch: [Input.pointerDown()],
+  X: [Input.pointer("x")],
+  Y: [Input.pointer("y")],
+  Burst: [],
+  Pause: [],
+  Clear: []
 })
 const pointed = ({ X, Y }: { readonly X: number; readonly Y: number }) =>
   Vec2.make((X + 1) / 2 * width, (Y + 1) / 2 * height)
@@ -128,9 +136,9 @@ const NightBloomView = Browser.node(NightBloom, Effect.fnUntraced(function*(h, b
   )
 }))
 
-const bindings = Layer.provide(Input.layerBindings({ key: "particles" }), KeyValueStore.layerMemory)
+const bindings = Layer.provide(Input.layerStore({ key: "particles" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Browser.run(NightBloomView, document.getElementById("ui")!, { input: [Pad], swallow: [] }))
+  Effect.scoped(Browser.run(NightBloomView, document.getElementById("ui")!, { swallow: [] }).pipe(Effect.provide(Input.layer(PadKeys))))
     .pipe(Effect.provide([bindings, Canvas.layer]))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

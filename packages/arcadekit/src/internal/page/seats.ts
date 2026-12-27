@@ -10,7 +10,7 @@ export const seatOf = ({ services }: Live): number | undefined =>
   Context.getOrUndefined(services as Context.Context<Here>, Here)?.id
 
 export const unknownSeat = (seat: number, count: number) =>
-  new RangeError(`There is no seat ${seat} at this machine, which has ${count}. Browser.run takes \`seats\``)
+  new RangeError(`There is no seat ${seat} at this machine, which has ${count}. \`Input.layerSeats\` gives it more`)
 
 /** One branch for each seat, or, with a match, for each seat that plays in it. */
 export const sat = <Shape>(

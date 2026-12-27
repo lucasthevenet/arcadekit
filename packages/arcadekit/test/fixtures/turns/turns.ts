@@ -47,11 +47,18 @@ export class Choose extends Message.player("Draw.Choose", { decision: Fruit }) {
 
 /** Keys for the three cards, the harvest screen and a fresh draft. The view's buttons raise the last two themselves. */
 export const Keys = Input.actions("Orchard", {
-  Apple: Input.button([Input.key("Digit1")]),
-  Pear: Input.button([Input.key("Digit2")]),
-  Plum: Input.button([Input.key("Digit3")]),
-  Next: Input.button([Input.key("Enter")]),
-  Restart: Input.button([Input.key("KeyR")])
+  Apple: Input.button(),
+  Pear: Input.button(),
+  Plum: Input.button(),
+  Next: Input.button(),
+  Restart: Input.button()
+})
+export const DefaultKeys = Input.bind(Keys, {
+  Apple: [Input.key("Digit1")],
+  Pear: [Input.key("Digit2")],
+  Plum: [Input.key("Digit3")],
+  Next: [Input.key("Enter")],
+  Restart: [Input.key("KeyR")]
 })
 
 /** The bot uses only its own prediction, the visible picks and this round's prices. */

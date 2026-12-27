@@ -13,7 +13,8 @@ import { guard } from "../../../arcadekit/test/browser/guard.ts"
 
 guard()
 
-const Pad = Input.actions("Bay", { Light: Input.button([Input.key("KeyL")]), Sink: Input.button([Input.key("KeyS")]) })
+const Pad = Input.actions("Bay", { Light: Input.button(), Sink: Input.button() })
+const PadKeys = Input.bind(Pad, { Light: [Input.key("KeyL")], Sink: [Input.key("KeyS")] })
 
 /** It lies on its side, so what is right of its middle is above it on the screen. */
 class Buoy extends Node.Service<Buoy>()("Buoy", {
@@ -68,7 +69,7 @@ it.live("draws in space what follows the game, and keeps one object for as long 
   const { layer } = Three.configure({
     preserveDrawingBuffer: true, beforeRender: scene => { scenes.set(scene.name, scene) }
   })
-  yield* Effect.forkScoped(Effect.provide(Browser.run(Browser.surface(Page, { size: [100, 100] }), at, { input: [Pad] }), Layer.merge(layer, services)))
+  yield* Effect.forkScoped(Effect.provide(Browser.run(Browser.surface(Page, { size: [100, 100] }), at).pipe(Effect.provide(Input.layer(PadKeys))), Layer.merge(layer, services)))
   /** The picture is ten units wide, with its origin in the middle. */
   const color = (x: number, y: number) => {
     const gl = at.querySelector("canvas")!.getContext("webgl2")!, pixel = new Uint8Array(4)
@@ -135,7 +136,7 @@ it.live("puts fog between the camera and what is far away, and none into a layer
   })
   own.near = 1000
   own.far = 2000
-  yield* Effect.forkScoped(Effect.provide(Browser.run(Browser.surface(Moor, { size: [100, 100] }), at, { input: [Pad] }), layer))
+  yield* Effect.forkScoped(Effect.provide(Browser.run(Browser.surface(Moor, { size: [100, 100] }), at).pipe(Effect.provide(Input.layer(PadKeys))), layer))
   const colors = () => [[0, 0], [2, 2], [-3, 3]].map(([x, y]) => {
     const gl = at.querySelector("canvas")!.getContext("webgl2")!, pixel = new Uint8Array(4)
     gl.readPixels(50 + x! * 10, 50 + y! * 10, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)

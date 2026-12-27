@@ -148,7 +148,7 @@ const hold = (name: string, opened: (node: Live) => Opened, following: unknown) 
  * ends, and a machine that shares one leaves the room.
  *
  * `at` says where it runs, which is `Session.here()` when it is left out. The rest of the page is the same for both, so one
- * screen serves practice at home and a match in a room. The page has to list the game in its `input`.
+ * screen serves practice at home and a match in a room. The page needs the controls of the game in its layer.
  *
  * `playing` and `frozen` are what the page can change while the match runs. Each is read before every tick, and it can ask
  * for the nodes above. The props are a wish when the match is in a room: those of the room win.

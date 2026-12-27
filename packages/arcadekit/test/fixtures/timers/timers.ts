@@ -17,6 +17,7 @@ export const cells = 12
 export const Hand = Input.actions("Hand", {
   Paint: Input.button()
 })
+export const HandKeys = Input.bind(Hand, { Paint: [] })
 export class Catch extends Message.player("Hand.Catch", { cell: Schema.Int }) {}
 
 export class Caught extends Message.make("Caught") {}
@@ -84,20 +85,36 @@ export const StarfallGame = Node.simulation(Starfall, {
 export const letters = "qwerasdfzxcv"
 
 export const Keys = Input.actions("Starfall", {
-  Q: Input.button([Input.key("KeyQ")]),
-  W: Input.button([Input.key("KeyW")]),
-  E: Input.button([Input.key("KeyE")]),
-  R: Input.button([Input.key("KeyR")]),
-  A: Input.button([Input.key("KeyA")]),
-  S: Input.button([Input.key("KeyS")]),
-  D: Input.button([Input.key("KeyD")]),
-  F: Input.button([Input.key("KeyF")]),
-  Z: Input.button([Input.key("KeyZ")]),
-  X: Input.button([Input.key("KeyX")]),
-  C: Input.button([Input.key("KeyC")]),
-  V: Input.button([Input.key("KeyV")]),
+  Q: Input.button(),
+  W: Input.button(),
+  E: Input.button(),
+  R: Input.button(),
+  A: Input.button(),
+  S: Input.button(),
+  D: Input.button(),
+  F: Input.button(),
+  Z: Input.button(),
+  X: Input.button(),
+  C: Input.button(),
+  V: Input.button(),
   Go: Input.button(),
-  Pause: Input.button([Input.key("Escape")])
+  Pause: Input.button()
+})
+export const DefaultKeys = Input.bind(Keys, {
+  Q: [Input.key("KeyQ")],
+  W: [Input.key("KeyW")],
+  E: [Input.key("KeyE")],
+  R: [Input.key("KeyR")],
+  A: [Input.key("KeyA")],
+  S: [Input.key("KeyS")],
+  D: [Input.key("KeyD")],
+  F: [Input.key("KeyF")],
+  Z: [Input.key("KeyZ")],
+  X: [Input.key("KeyX")],
+  C: [Input.key("KeyC")],
+  V: [Input.key("KeyV")],
+  Go: [],
+  Pause: [Input.key("Escape")]
 })
 const tiles = [
   Keys.Q, Keys.W, Keys.E, Keys.R, Keys.A, Keys.S, Keys.D, Keys.F, Keys.Z, Keys.X, Keys.C, Keys.V

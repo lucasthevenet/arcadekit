@@ -12,11 +12,12 @@ import {
   type Action, type Axis, type Binding, Binding as BindingSchema, type Button, type ButtonSource, type Control, type KeySource, type Source,
   sourcesOf, type StickSource
 } from "./actions.js"
-import { add, at, exchange, type Exchangeable, grouped, type Place, places, restore, same, type Table as Keys, takes } from "./slots.js"
+import type { Bound, Given } from "./layer.js"
+import { add, at, change, exchange, type Exchangeable, grouped, type Place, places, restore, same, type Table as Keys, takes } from "./slots.js"
 
 /**
  * One key, button or stick that drives an action, which a player can exchange for another. An axis of two keys has a slot
- * for each end. A touch zone, the position of a pointer and a wheel have none.
+ * for each end. A press of a finger or a pen, the position of a pointer and a wheel have none.
  */
 export interface Slot {
   readonly action: Action
@@ -39,13 +40,11 @@ export interface Waiting {
 }
 
 /** The bindings of every seat of a page. */
-export interface Bound {
+export interface Every {
   /** The seat that waits for a binding, and what it is for. */
   readonly listening: Effect.Effect<Waiting | null>
-  /** Every action the host samples, in declaration order. */
+  /** Every action the host samples, in the order of its layers. */
   readonly actions: readonly Action[]
-  /** The sources a seat drives an action with, for a view that draws them its own way. */
-  readonly sources: (seat: number, action: Action) => Effect.Effect<readonly Source[]>
   /** The sources a seat drives an action with, as text for a key cap. */
   readonly label: (seat: number, action: Action) => Effect.Effect<string>
   /** Everything of an action that a seat can exchange. */
@@ -58,11 +57,11 @@ export interface Bound {
   readonly answer: (seat: number, source: Exchangeable) => Effect.Effect<boolean>
   /** Wait no longer. */
   readonly cancel: (seat: number) => Effect.Effect<void>
-  /** Say what a seat drives an action with. */
-  readonly rebind: (seat: number, binding: Binding) => Effect.Effect<void>
-  /** Give a seat back the declared defaults of one action, or of all of them. */
+  /** Take a preset: what it binds is replaced, and the rest stays. */
+  readonly use: (seat: number, preset: Bound) => Effect.Effect<void>
+  /** Give a seat back the defaults of one action, or of all of them. */
   readonly reset: (seat: number, action?: Action) => Effect.Effect<void>
-  /** What differs from the declared defaults, for every seat. */
+  /** What differs from the defaults, for every seat. */
   readonly changed: Effect.Effect<readonly Binding[]>
 }
 
@@ -98,7 +97,7 @@ export function sourceLabel(source: Source): string {
 }
 
 /** The node above every page that owns the bindings of its seats. */
-class Table extends Node.Contract<Table, Bound>()("Bindings") {}
+class Table extends Node.Contract<Table, Every>()("Bindings") {}
 
 /** What `change` can find in an action of this kind. */
 type Holds<C> = C extends Button ? ButtonSource : C extends Axis ? KeySource | StickSource : never
@@ -107,12 +106,10 @@ type Fits<C, From> = C extends Button ? ButtonSource : C extends Axis ? From ext
 
 /** Which key does what for one seat. */
 export interface Bindings {
-  /** Every action the page samples, in the order of its `input`. */
+  /** Every action the page samples, in the order of its layers. */
   readonly actions: readonly Action[]
   /** The sources that drive an action, as text for a key cap. */
   readonly label: (action: Action) => Effect.Effect<string>
-  /** The sources that drive an action, for a view that draws them its own way. */
-  readonly sources: (action: Action) => Effect.Effect<readonly Source[]>
   /** Every key, button and stick of an action that this seat can exchange, for a screen with a row for each. */
   readonly slots: (action: Action) => Effect.Effect<readonly Slot[]>
   /**
@@ -125,9 +122,10 @@ export interface Bindings {
    * import { Effect } from "effect"
    * import { Input } from "arcadekit"
    *
-   * const Pad = Input.actions("Pad", {
-   *   Run: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")]),
-   *   Jump: Input.button([Input.key("Space"), Input.pad("South")])
+   * const Pad = Input.actions("Pad", { Run: Input.axis(), Jump: Input.button() })
+   * export const PadKeys = Input.bind(Pad, {
+   *   Run: [Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")],
+   *   Jump: [Input.key("Space"), Input.pad("South")]
    * })
    * export const mine = Effect.gen(function*() {
    *   const keys = yield* Input.bindings
@@ -144,25 +142,38 @@ export interface Bindings {
    * more key of that button. The seat is mute until then.
    *
    * A slot takes only what fits it: a key or a mouse button in the place of one, a gamepad button for a gamepad button, a
-   * stick that is pushed for a stick. A mouse button counts on a page that draws a surface, and the main one only on that
-   * surface. A key or a gamepad button that does not fit ends the wait, so nobody needs a device that they do not have.
+   * stick that is pushed for a stick. A mouse button counts on a page that has a picture, and the main one only on
+   * that picture. A key or a gamepad button that does not fit ends the wait, so nobody needs a device that they do not have.
    */
   readonly listen: (on: Slot | Action<string, Button>) => Effect.Effect<void>
   /** The action that waits for a key of this seat. */
   readonly listening: Effect.Effect<Action | null>
   /** Wait for no key any longer. */
   readonly cancel: Effect.Effect<void>
-  /** Replace everything that drives an action, for a preset. `change` replaces one key. */
-  readonly rebind: (action: Action, sources: readonly Source[]) => Effect.Effect<void>
   /**
-   * Go back to the declared defaults, for one action or for all of them. An action of the group that took a key of this
+   * Take a preset, such as one for the left hand: another `Input.bind`. It replaces everything that drives the actions of its
+   * group, and the other groups stay. `change` replaces one key.
+   *
+   * @example
+   * ```ts
+   * import { Effect } from "effect"
+   * import { Input } from "arcadekit"
+   *
+   * const Pad = Input.actions("Pad", { Run: Input.axis(), Jump: Input.button() })
+   * const LeftHanded = Input.bind(Pad, { Run: [Input.keys("KeyJ", "KeyL")], Jump: [Input.key("KeyF")] })
+   * export const left = Effect.flatMap(Input.bindings, keys => keys.use(LeftHanded))
+   * ```
+   */
+  readonly use: (preset: Bound) => Effect.Effect<void>
+  /**
+   * Go back to the defaults of the layer, for one action or for all of them. An action of the group that took a key of this
    * one gives it back.
    */
   readonly reset: (action?: Action) => Effect.Effect<void>
 }
 
 /** A page is made before the node above it is ready, and may ask for its bindings all the same. */
-const boundOf = new WeakMap<Tree, Bound>()
+const boundOf = new WeakMap<Tree, Every>()
 
 /** The bindings of one seat of the page that a node is on. */
 export function seatBindings({ tree }: Live, seat: number): Bindings {
@@ -171,11 +182,11 @@ export function seatBindings({ tree }: Live, seat: number): Bindings {
     actions: bound.actions, reset: action => bound.reset(seat, action), cancel: bound.cancel(seat),
     slots: action => bound.slots(seat, action),
     change: (action, from, to) => bound.change(seat, action, from, to),
-    label: action => bound.label(seat, action), sources: action => bound.sources(seat, action),
+    label: action => bound.label(seat, action),
     listen: on => bound.listen(seat, on),
     listening: Effect.map(bound.listening, now =>
       now?.seat === seat ? bound.actions.find(({ id }) => id === now.action) ?? null : null),
-    rebind: (action, sources) => bound.rebind(seat, { action: action.id, sources })
+    use: preset => bound.use(seat, preset)
   }
 }
 
@@ -188,8 +199,8 @@ export function seatBindings({ tree }: Live, seat: number): Bindings {
  * import { Effect } from "effect"
  * import { Input, Node, Seat } from "arcadekit"
  *
- * const Pad = Input.actions("Pad", { Boost: Input.button([Input.key("Space")]) })
- * const Ui = Input.actions("Ui", { Confirm: Input.button([Input.key("Enter")]) })
+ * const Pad = Input.actions("Pad", { Boost: Input.button() })
+ * const Ui = Input.actions("Ui", { Confirm: Input.button() })
  *
  * class Settings extends Node.Service<Settings>()("Settings", {
  *   make: Effect.gen(function*() {
@@ -216,7 +227,7 @@ export interface BindingStore {
 
 /**
  * Where the bindings of every seat are loaded from and saved to. The default keeps nothing, so they last as long as the
- * page. Provide `layerBindings` to remember them.
+ * page. Provide `layerStore` to remember them.
  *
  * @category Rebinding
  * @since 1.0.0-alpha.3
@@ -233,12 +244,12 @@ const decoded = Schema.decodeUnknownOption(Schema.toCodecJson(BindingSchema))
 /**
  * Keep every seat's bindings in Effect's key-value store, so a browser remembers them in `localStorage` and a test
  * remembers them in memory. A stored binding that cannot be read, such as one of another release, is left out. Its action
- * goes back to the declared default, and the others stay.
+ * goes back to its default, and the others stay.
  *
  * @category Rebinding
  * @since 1.0.0-alpha.3
  */
-export const layerBindings = (
+export const layerStore = (
   options: { readonly key: string }
 ): Layer.Layer<never, never, KeyValueStore.KeyValueStore> =>
   Layer.effect(BindingStore)(Effect.gen(function*() {
@@ -256,7 +267,7 @@ export const layerBindings = (
 
 /** The node a host mounts above the page it was given. */
 export const above = (
-  page: Kind, props: unknown, actions: readonly Action[], saved: readonly Binding[]
+  page: Kind, props: unknown, { actions, defaults }: Pick<Given, "actions" | "defaults">, saved: readonly Binding[]
 ): Kind => Node.implement(Table, {
   make: Effect.fnUntraced(function*() {
     const changed = yield* Node.state(saved)
@@ -270,18 +281,18 @@ export const above = (
       yield* changed.set(bindings)
       self.tree.page!.fork(self, store.save(bindings))
     })
-    const table = (seat: number): Effect.Effect<Keys> => Effect.map(changed.get, changed => ({ actions, seat, changed }))
-    const sources = (seat: number, action: Action) => Effect.map(changed.get, now => sourcesOf(action, seat, now))
-    const bound: Bound = {
-      actions, sources, changed: changed.get, listening: listening.get,
-      label: (seat, action) => Effect.map(sources(seat, action), found => found.map(sourceLabel).join(" ") || "none"),
+    const table = (seat: number): Effect.Effect<Keys> => Effect.map(changed.get, changed => ({ actions, defaults, seat, changed }))
+    const bound: Every = {
+      actions, changed: changed.get, listening: listening.get,
+      label: (seat, action) => Effect.map(changed.get, now =>
+        sourcesOf(defaults, action, seat, now).map(sourceLabel).join(" ") || "none"),
       slots: Effect.fnUntraced(function*(seat, action) {
         const { changed } = yield* table(seat), now = yield* listening.get
         const waiting = now?.seat === seat && now.action === action.id ? now.slot : undefined
         const others = grouped(actions, action).filter(({ id }) => id !== action.id)
-        return places(sourcesOf(action, seat, changed)).map(({ index: _, ...place }): Slot => ({
+        return places(sourcesOf(defaults, action, seat, changed)).map(({ index: _, ...place }): Slot => ({
           ...place, action, label: sourceLabel(place.source), listening: waiting !== undefined && at(waiting, place),
-          shared: others.filter(other => places(sourcesOf(other, seat, changed)).some(({ source }) => same(source, place.source)))
+          shared: others.filter(other => places(sourcesOf(defaults, other, seat, changed)).some(({ source }) => same(source, place.source)))
         }))
       }),
       change: Effect.fnUntraced(function*(seat, action, source, to) {
@@ -297,7 +308,7 @@ export const above = (
         if (now?.seat !== seat) return false
         const keys = yield* table(seat)
         // Somebody changed the slot in the meantime.
-        const gone = !action || now.slot && !places(sourcesOf(action, seat, keys.changed)).some(place => at(place, now.slot!))
+        const gone = !action || now.slot && !places(sourcesOf(defaults, action, seat, keys.changed)).some(place => at(place, now.slot!))
         if (gone || !takes(now.slot, action, source)) {
           // A mouse and a stick are used all the time, and say nothing.
           if (gone || source._tag === "Key" || source._tag === "Pad") yield* cancel(seat)
@@ -308,9 +319,10 @@ export const above = (
         return (yield* listening.get)?.seat === seat
       }),
       cancel,
-      rebind: (seat, binding) => Effect.flatMap(changed.get, now => keep(seat, [
-        ...now.filter(entry => !(entry.action === binding.action && entry.seat === seat)), { ...binding, seat }
-      ])),
+      use: (seat, preset) => Effect.flatMap(table(seat), now => keep(seat, change(now, new Map(preset.bindings.flatMap(({ action, sources }) => {
+        const own = actions.find(({ id }) => id === action)
+        return own ? [[own, sources] as const] : []
+      }))))),
       reset: (seat, action) => Effect.flatMap(table(seat), now =>
         keep(seat, action ? restore(now, action) : now.changed.filter(entry => entry.seat !== seat)))
     }

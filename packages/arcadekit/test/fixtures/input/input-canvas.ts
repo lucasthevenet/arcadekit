@@ -2,7 +2,8 @@ import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Seat, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
-import { finish, GateRush, gates, halfGap, lanes, period, Pilot, Rush, Vehicle } from "./input.ts"
+import { UI } from "arcadekit/ui"
+import { finish, GateRush, gates, halfGap, lanes, period, Pilot, Run, Rush, Vehicle, Arrows, Letters, RunKeys, RunPad } from "./input.ts"
 
 const colors = ["#ff937b", "#67e2c4"]
 const ship = ["    w    ", "    x    ", "   xwx   ", "  xxwxx  ", " xx...xx ", "xxx...xxx", "x  xxx  x"]
@@ -49,9 +50,17 @@ class TrackView extends Node.Service<TrackView>()("TrackView", {
   }))
 }) {}
 
-/** One lane's ship, in front of the track. */
+/** A finger or a mouse that is down on a lane steers it, as far as it is from the middle. */
+class Wheel extends Node.Service<Wheel>()("Wheel", {
+  make: ({ lane }: { readonly lane: number }) => Effect.asVoid(UI.control({
+    role: "image", label: `Steer ${lanes[lane]}`, hold: Pilot.Move,
+    size: { width: size, height: 408 }, align: { x: "start", y: "start" }, margin: { left: lane * size }
+  }))
+}) {}
+
+/** One lane's ship, in front of the track. It is in the branch of its player, and so is the wheel. */
 class ShipView extends Node.Service<ShipView>()("ShipView", {
-  make: (car: Node.Observed<typeof Vehicle>) => Canvas.paint(Effect.fnUntraced(function*(h) {
+  make: (car: Node.Observed<typeof Vehicle>) => Effect.andThen(Wheel.add("Wheel", { lane: car.lane }), Canvas.paint(Effect.fnUntraced(function*(h) {
     const left = car.lane * size
     const color = colors[car.lane]!
     const x = left + ((yield* Node.between(car.x)) + 1) * size / 2
@@ -71,7 +80,7 @@ class ShipView extends Node.Service<ShipView>()("ShipView", {
         }
       }
     })
-  }))
+  })))
 }) {}
 
 const Hud = Browser.node(Rush, Effect.fnUntraced(function*(h, race) {
@@ -87,7 +96,7 @@ const Hud = Browser.node(Rush, Effect.fnUntraced(function*(h, race) {
   return h.div.class("hud").children(
     h.header(
       h.h1("Gate ", h.em("Rush")),
-      h.button.attrs({ id: "toggle", type: "button" }).on("click", Pilot.Toggle).children(toggle)
+      h.button.attrs({ id: "toggle", type: "button" }).on("click", Run.Toggle).children(toggle)
     ),
     h.section(
       score("coral", coral, "Coral"),
@@ -98,28 +107,26 @@ const Hud = Browser.node(Rush, Effect.fnUntraced(function*(h, race) {
   )
 }))
 
-const letters = Input.keys("KeyA", "KeyD")
-const arrows = Input.keys("ArrowLeft", "ArrowRight")
-
 /** The machine this game runs on: the run its two seats play, and what each seat plays it with. */
 class Cabinet extends Node.Service<Cabinet>()("Cabinet", {
   make: Effect.fnUntraced(function*() {
     // Seat n plays roster slot n, so two seats on this machine are two lanes in the race.
     const match = yield* Session.add("Rush", GateRush)
+    const swapped = yield* Node.state(false)
     const coral = yield* Seat.of(Seat.first).bindings, mint = yield* Seat.of(Seat.Id.make(1)).bindings
     yield* Node.follow(Rush, TrackView, { in: match })
     yield* Node.follow(Vehicle, ShipView, { in: match })
     return {
       match, coral, mint,
-      /** One click hands each seat the other one's keys, which is two bindings and no new API. */
+      /** One click hands each seat the table of the other one, as a preset. */
       swap: Effect.gen(function*() {
-        const swapped = (yield* coral.sources(Pilot.Move)).some(it => it._tag === "Keys" && it.positive === "ArrowRight")
-        const [first, second] = swapped ? [letters, arrows] : [arrows, letters]
-        yield* coral.rebind(Pilot.Move, [first])
-        yield* mint.rebind(Pilot.Move, [second])
+        yield* swapped.update(on => !on)
+        const [first, second] = (yield* swapped.get) ? [Arrows, Letters] : [Letters, Arrows]
+        yield* coral.use(first)
+        yield* mint.use(second)
       }),
       /** Seat 0 goes mute until its player presses a key, which starts the run from then on. The gamepad starts it as before. */
-      change: Effect.flatMap(coral.slots(Pilot.Toggle), ([first]) => first ? coral.listen(first) : Effect.void)
+      change: Effect.flatMap(coral.slots(Run.Toggle), ([first]) => first ? coral.listen(first) : Effect.void)
     }
   })
 }) {}
@@ -127,7 +134,7 @@ class Cabinet extends Node.Service<Cabinet>()("Cabinet", {
 const screen = Browser.surface(Cabinet, { size: [2 * size, 408] })
 
 const CabinetView = Browser.node(Cabinet, Effect.fnUntraced(function*(h, { match, coral, mint, swap, change }) {
-  const [start] = yield* coral.slots(Pilot.Toggle)
+  const [start] = yield* coral.slots(Run.Toggle)
   return h.div.class("console").children(
     h.session(match, Hud),
     h.viewport(screen, {
@@ -148,9 +155,10 @@ const CabinetView = Browser.node(Cabinet, Effect.fnUntraced(function*(h, { match
 }))
 
 export const play = (element: HTMLElement) =>
-  Browser.run(CabinetView, element, { seats: 2, input: [Pilot], pads: { 0: 0, 1: 1 } }).pipe(
+  Browser.run(CabinetView, element).pipe(
     Effect.scoped,
     Effect.provide([
-      Canvas.layer, Layer.provide(Input.layerBindings({ key: "gate-rush" }), KeyValueStore.layerMemory)
+      Canvas.layer, Layer.provide(Input.layerStore({ key: "gate-rush" }), KeyValueStore.layerMemory),
+      Input.layerSeats([{ controls: [Letters, RunKeys], pad: 0 }, { controls: [Arrows, RunPad], pad: 1 }])
     ])
   )

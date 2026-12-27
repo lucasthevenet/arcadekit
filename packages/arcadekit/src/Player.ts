@@ -139,7 +139,7 @@ export interface EachOptions<in Shape, out R = never> {
  * import { Effect } from "effect"
  * import { Input, Node, Player } from "arcadekit"
  *
- * const Pad = Input.actions("Pad", { Move: Input.axis([Input.keys("KeyA", "KeyD")]) })
+ * const Pad = Input.actions("Pad", { Move: Input.axis() })
  *
  * class Boat extends Node.Service<Boat>()("Boat", {
  *   make: Effect.gen(function*() {
@@ -195,7 +195,7 @@ export interface Group<out Shape, Props> {
  * import { Effect } from "effect"
  * import { Input, Node, Player } from "arcadekit"
  *
- * const Pad = Input.actions("Pad", { Pause: Input.button([Input.key("Escape")]) })
+ * const Pad = Input.actions("Pad", { Pause: Input.button() })
  *
  * class Menu extends Node.Service<Menu>()("Menu", {
  *   make: Effect.gen(function*() {

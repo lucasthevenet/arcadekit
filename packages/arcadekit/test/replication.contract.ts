@@ -5,7 +5,7 @@ import { Room } from "arcadekit/server"
 
 class Reset extends Message.make("Reset") {}
 const Pad = Input.actions("Track", {
-  Move: Input.axis([Input.keys("KeyA", "KeyD")]), Dash: Input.button()
+  Move: Input.axis(), Dash: Input.button()
 })
 class Aim extends Message.player("Track.Aim", { at: Schema.Finite }) {}
 const Cars = Schema.Struct({ mint: Schema.Finite, ready: Schema.Int })

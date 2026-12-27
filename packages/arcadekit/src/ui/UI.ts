@@ -65,7 +65,7 @@ import * as Node from "../Node.js"
 import * as Node2D from "../Node2D.js"
 import type * as Player from "../Player.js"
 
-export { Keys } from "../internal/page/hands.js"
+export { DefaultKeys, Keys } from "../internal/page/hands.js"
 
 /** In logical units of the surface, like everything that `Draw2D` draws. */
 export interface Size {

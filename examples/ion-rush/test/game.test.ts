@@ -6,15 +6,15 @@ import { Story } from "arcadekit/testing"
 import { IonRush } from "../src/game/game.ts"
 import { Menu } from "../src/game/menu.ts"
 import { Platform } from "../src/game/platform.ts"
-import { Pilot } from "../src/race/controls.ts"
 import { Race } from "../src/race/craft.ts"
+import { MenuKeys, PilotKeys } from "../src/web/keys.ts"
 import { graphics } from "./art.ts"
 
 // Keep the real page and physical bindings. Only the display and the platform
 // are replaced, so the test needs neither WebGL nor storage.
 const view = Browser.node(IonRush, h => h.main())
 function open(audio: string[]) {
-  return Story.run(view, { input: [Menu, Pilot] }).pipe(
+  return Story.run(view).pipe(
     Effect.provideService(Platform, {
       best: null,
       save: () => Effect.void,
@@ -25,7 +25,7 @@ function open(audio: string[]) {
         }),
       sound: () => Effect.void
     }),
-    Effect.provide(graphics)
+    Effect.provide([graphics, Input.layer(MenuKeys, PilotKeys)])
   )
 }
 type Open = Effect.Success<ReturnType<typeof open>>

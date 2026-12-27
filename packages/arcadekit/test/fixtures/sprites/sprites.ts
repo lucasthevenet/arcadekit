@@ -22,8 +22,12 @@ export function advance(run: ReturnType<typeof start>) {
 
 /** Tap the sky, or press up or down, to change rails. */
 export const Pad = Input.actions("Cart", {
-  Hop: Input.button([Input.key("ArrowUp"), Input.key("ArrowDown"), Input.click({ surface: true })]),
+  Hop: Input.button(),
   Play: Input.button()
+})
+export const PadKeys = Input.bind(Pad, {
+  Hop: [Input.key("ArrowUp"), Input.key("ArrowDown"), Input.pointerDown()],
+  Play: []
 })
 
 /** The whole page. Nobody else plays along and nothing is kept, so it needs no session. */

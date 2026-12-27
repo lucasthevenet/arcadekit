@@ -8,14 +8,14 @@ import * as Effect from "effect/Effect"
 import * as Scope from "effect/Scope"
 import type { Component } from "effect/ui"
 import { BrowserHost as HtmlHost, Html } from "effect/ui/html"
-import { type ButtonSource, click, type StickSource } from "../input/actions.js"
+import { type ButtonSource, pointerDown, type StickSource } from "../input/actions.js"
 import { pointerButtons } from "../input/mouse.js"
 import { Devices } from "../input/Devices.js"
+import { given as layers } from "../input/layer.js"
 import { above, BindingStore } from "../input/rebinding.js"
 import type { TickFailed, Unavailable } from "../internal/errors.js"
-import { inputOf, type Sampled, type SampledIds } from "../internal/input.js"
 import { type Args, type Closed, compiledOf, type Game, type InScope, type Placement, type Shape } from "../internal/kernel/game.js"
-import { keyDown, padPresses, type Options as SeatOptions, stations } from "../internal/kernel/station.js"
+import { keyDown, padPresses, stations } from "../internal/kernel/station.js"
 import { placeOf } from "../internal/node/look.js"
 import { Current, type Kind, type Live, pageOf, type Screen } from "../internal/node/tree.js"
 import { Keys } from "../internal/page/hands.js"
@@ -149,7 +149,8 @@ export interface FollowedOptions extends GameOptions, Omit<SurfaceOptions, "unti
  * import { Input, Node } from "arcadekit"
  * import { Browser, Canvas, Draw2D } from "arcadekit/browser"
  *
- * const Pad = Input.actions("Pad", { Go: Input.button([Input.key("Space")]) })
+ * const Pad = Input.actions("Pad", { Go: Input.button() })
+ * const PadKeys = Input.bind(Pad, { Go: [Input.key("Space")] })
  * class Box extends Node.Service<Box>()("Box", {
  *   make: Effect.gen(function*() {
  *     const x = yield* Node.state(0)
@@ -164,8 +165,8 @@ export interface FollowedOptions extends GameOptions, Omit<SurfaceOptions, "unti
  * }) {}
  *
  * export const play = (element: Element) =>
- *   Browser.run(Browser.game(Game, BoxView, { size: [320, 180] }), element, { input: [Pad] }).pipe(
- *     Effect.provide(Canvas.layer), Effect.scoped, Effect.runFork
+ *   Browser.run(Browser.game(Game, BoxView, { size: [320, 180] }), element).pipe(
+ *     Effect.provide([Canvas.layer, Input.layer(PadKeys)]), Effect.scoped, Effect.runFork
  *   )
  * ```
  *
@@ -178,7 +179,7 @@ export function game<S extends Shape, R, R2>(
 export function game<S extends Shape, R, Self, Offered, Made extends Offered, R2>(
   game: Game<S, R> & Closed<R>, view: Node.Class<Self, Offered, Node.Sights<S["root"]>, R2, string, Made>,
   options: Placement<S> & FollowedOptions
-): Watching<R | Node.Paged<typeof view> | Node.Unsampled<typeof view> | Session.Samples<S["listens"]>>
+): Watching<R | Node.Paged<typeof view> | Session.Samples<S["listens"]>>
 export function game(
   game: Game<any, any>, view: HtmlView<any> | Viewer, options: (GameOptions | FollowedOptions) & { readonly props?: unknown } = {}
 ): any {
@@ -204,14 +205,11 @@ interface Watching<out R> extends Root<R>, Surfaced<unknown, R> {}
 /** The view of a node that can be a whole page. */
 export interface Root<out R = never> extends HtmlView<R>, Showing<unknown> {}
 /**
- * What the program provides for a page: the services its nodes and its views ask for. `Ids` are the actions the page
- * samples, and one that is missing is left over by name. Without them nothing is said about actions.
+ * What the program provides for a page: the services its nodes and its views ask for, and the actions that they and its matches
+ * listen to. An action that no `Input.layer` has is left over by name.
  */
-export type Needs<V, Ids extends string = any> = V extends Showing<infer T> & HtmlView<infer R>
-  ? Node.Settled<Exclude<R, Node.Hears<Ids>>> | (unknown extends T ? never : Node.Paged<T, Ids>) : never
-/** The ids of what `input` lists, or any id for a page that does not say. */
-type Known<G extends readonly Sampled[] | undefined> = G extends readonly Sampled[]
-  ? string extends SampledIds<G> ? any : SampledIds<G> : any
+export type Needs<V> = V extends Showing<infer T> & HtmlView<infer R>
+  ? Node.Settled<R> | (unknown extends T ? never : Node.Paged<T>) : never
 /** What the node of a page offers. */
 export type RootOf<V> = V extends Showing<infer T> ? Offered<T> : never
 /** The props of a page, optional when all of them are. */
@@ -221,14 +219,7 @@ export type PropsOf<V> = V extends Showing<infer T>
   : never
 type Given<V, O> = {} extends PropsOf<V> ? [options?: O & PropsOf<V>] : [options: O & PropsOf<V>]
 
-export interface Options<E = never, PR = never, G extends readonly Sampled[] | undefined = readonly Sampled[]>
-  extends Omit<PageOptions<E, PR>, "dt">, Omit<SeatOptions, "input">, InputOptions
-{
-  /**
-   * What every seat samples: groups of actions, and games and views of matches, which stand for all the actions they list.
-   * A page with a node or a match that listens to an action which is not here does not compile.
-   */
-  readonly input?: G
+export interface Options<E = never, PR = never> extends Omit<PageOptions<E, PR>, "dt" | "seats">, InputOptions {
   /** Simulation steps per second, whatever the display does. Defaults to 60. */
   readonly clock?: Tick.Fixed
 }
@@ -237,7 +228,6 @@ export interface Options<E = never, PR = never, G extends readonly Sampled[] | u
 export type Hosted = InScope<"Bindings"> | Painting | Scope.Scope
 
 type Shows = typeof Props.Type
-export type { Known, Sampled }
 
 const sixty = Tick.fixed(60)
 
@@ -319,9 +309,9 @@ export interface Handle<E = never, PR = never, out Shape = unknown> {
  * @category Hosts
  * @since 1.0.0-alpha.3
  */
-export function attach<V extends Root<unknown>, E = never, PR = never, const G extends readonly Sampled[] | undefined = undefined>(
-  view: V, element: Element, ...given: Given<V, Options<E, PR, G>>
-): Effect.Effect<Handle<E, PR, RootOf<V>>, never, Exclude<Needs<V, Known<G>>, Hosted> | Scope.Scope> {
+export function attach<V extends Root<unknown>, E = never, PR = never>(
+  view: V, element: Element, ...given: Given<V, Options<E, PR>>
+): Effect.Effect<Handle<E, PR, RootOf<V>>, never, Exclude<Needs<V>, Hosted> | Scope.Scope> {
   const options = (given[0] ?? {}) as Options<E, PR> & { readonly props?: unknown }
   return reported(Effect.gen(function*() {
     const store = yield* BindingStore
@@ -330,11 +320,11 @@ export function attach<V extends Root<unknown>, E = never, PR = never, const G e
     const shared = yield* Scope.fork(yield* Effect.scope)
     // The browser says nothing to a pointer that rests while the canvas under it changes its size.
     const surfaces = painting(() => keys.refresh(), shared, raised => page.raise(raised))
-    const actions = inputOf(options.input)
-    const services = yield* Effect.context<never>()
+    const services = yield* Effect.context<never>(), input = layers(services), { actions } = input
+    if (input.odd) yield* Effect.logWarning(input.odd)
     if (!("make" in (view.kind as object))) throw new TypeError(`${view.type} is a contract, which cannot be made`)
-    const page = open<E, PR>(above(view.kind as Kind, options.props ?? {}, actions, saved), {}, services, {
-      ...options, dt: (options.clock ?? sixty).dt, hold: (player, action, value) => seats.seats[Number(player)]!.hold(action, value),
+    const page = open<E, PR>(above(view.kind as Kind, options.props ?? {}, input, saved), {}, services, {
+      ...options, seats: input.seats.length, dt: (options.clock ?? sixty).dt, hold: (player, action, value) => seats.seats[Number(player)]!.hold(action, value),
       globals: new Set(actions.filter(({ control }) => control._tag === "Button" && control.global).map(({ id }) => id))
     })
     yield* Effect.addFinalizer(() => page.close)
@@ -343,7 +333,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never, const G e
     const seats = stations({
       listening: () => ask(bindings.listening), changed: () => ask(bindings.changed),
       answer: (seat, source) => ask(bindings.answer(seat, source))
-    }, options)
+    }, input)
     const win = element.ownerDocument.defaultView!
     const devices = yield* Effect.map(
       Effect.serviceOption(Devices),
@@ -366,7 +356,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never, const G e
       pressed: button => {
         const waiting = seats.listening(), name = pointerButtons[button]
         // The game hears a mouse on a picture only, so without one its buttons would press nothing.
-        return waiting !== null && name !== undefined && surfaces.shown && seats.tap(waiting.seat, click(name))
+        return waiting !== null && name !== undefined && surfaces.shown && seats.tap(waiting.seat, pointerDown(name))
       },
       point: (canvas, sample) => page.hands.point(canvas, sample), wheel: (canvas, at, by) => page.hands.wheel(canvas, at, by), keyed: () => actions.some(({ id }) => id === Keys.Accept.id),
       menu: () => page.hands.scope !== undefined
@@ -390,7 +380,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never, const G e
       poll: pads => {
         const fresh = presses(pads), waiting = seats.listening()
         if (!waiting) return
-        const own = options.pads?.[waiting.seat]
+        const own = input.seats[waiting.seat]?.pad
         for (const source of own === undefined ? [...fresh.values()].flat() : fresh.get(own) ?? []) seats.tap(waiting.seat, source)
       }
     }, { gamepad: true }))
@@ -491,23 +481,23 @@ export function attach<V extends Root<unknown>, E = never, PR = never, const G e
         return surfaces.failure
       }
     }
-  })) as Effect.Effect<Handle<E, PR, RootOf<V>>, never, Exclude<Needs<V, Known<G>>, Hosted> | Scope.Scope>
+  })) as Effect.Effect<Handle<E, PR, RootOf<V>>, never, Exclude<Needs<V>, Hosted> | Scope.Scope>
 }
 
 /**
  * Mount a page under an element and run it at a fixed rate until the scope closes. A hidden page stops the
- * clock. What a node forks lives as long as the node, and it finds the services this Effect was given.
+ * clock. `Input.layer` says what drives the actions of the page, and `Input.layerSeats` does so for several seats. What a node forks lives as long as the node, and it finds the services this Effect was given.
  *
  * @category Hosts
  * @since 1.0.0-alpha.3
  */
-export function run<V extends Root<unknown>, E = never, PR = never, const G extends readonly Sampled[] | undefined = undefined>(
-  view: V, element: Element, ...given: Given<V, Options<E, PR, G>>
-): Effect.Effect<never, Asset.LoadError | Unavailable, Exclude<Needs<V, Known<G>>, Hosted> | Scope.Scope | PR> {
+export function run<V extends Root<unknown>, E = never, PR = never>(
+  view: V, element: Element, ...given: Given<V, Options<E, PR>>
+): Effect.Effect<never, Asset.LoadError | Unavailable, Exclude<Needs<V>, Hosted> | Scope.Scope | PR> {
   return Effect.gen(function*() {
-    const handle = yield* attach<V, E, PR, G>(view, element, ...given)
+    const handle = yield* attach<V, E, PR>(view, element, ...given)
     return yield* drive(handle, element, given[0] as Options<E, PR> | undefined)
-  }) as Effect.Effect<never, Asset.LoadError | Unavailable, Exclude<Needs<V, Known<G>>, Hosted> | Scope.Scope | PR>
+  }) as Effect.Effect<never, Asset.LoadError | Unavailable, Exclude<Needs<V>, Hosted> | Scope.Scope | PR>
 }
 
 /**

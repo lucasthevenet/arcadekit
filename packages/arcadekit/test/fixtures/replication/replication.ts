@@ -17,17 +17,21 @@ export const width = 960, height = 480, range = 210, hz = 30
 const kinds = ["Starfish", "Scallop", "Pearl"] as const
 export type Treasure = typeof kinds[number]
 
-/** The sonar inside the page, in fractions of it, so a finger dragged over the reef aims a submarine. */
-const sonar = { x: 0, y: 0.2, width: 1, height: 0.72 }
-
 /** Steering. A drag on the sonar aims the submarine; the keys push it. */
 export const Dive = Input.actions("Reef", {
-  X: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")]),
-  Y: Input.axis([Input.keys("ArrowUp", "ArrowDown"), Input.keys("KeyW", "KeyS"), Input.padAxis("LeftY")]),
-  AimX: Input.axis([Input.pointer("x", { zone: sonar })], { steps: 255 }),
-  AimY: Input.axis([Input.pointer("y", { zone: sonar })], { steps: 255 }),
+  X: Input.axis(),
+  Y: Input.axis(),
+  AimX: Input.axis({ steps: 255 }),
+  AimY: Input.axis({ steps: 255 }),
   /** Held while a finger or the mouse is on the sonar, which is when the submarine steers to it. */
-  Point: Input.button([Input.click({ zone: sonar })])
+  Point: Input.button()
+})
+export const DiveKeys = Input.bind(Dive, {
+  X: [Input.keys("ArrowLeft", "ArrowRight"), Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")],
+  Y: [Input.keys("ArrowUp", "ArrowDown"), Input.keys("KeyW", "KeyS"), Input.padAxis("LeftY")],
+  AimX: [Input.pointer("x")],
+  AimY: [Input.pointer("y")],
+  Point: [Input.pointerDown()]
 })
 
 const places = [

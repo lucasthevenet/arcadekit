@@ -5,8 +5,9 @@ import type { Transport } from "arcadekit/transport"
 
 const you = Player.Id.make("you")
 const Pad = Input.actions("Pad", {
-  Move: Input.axis([Input.keys("KeyA", "KeyD")]), Go: Input.button([Input.key("Space")])
+  Move: Input.axis(), Go: Input.button()
 })
+const PadKeys = Input.bind(Pad, { Move: [Input.keys("KeyA", "KeyD")], Go: [Input.key("Space")] })
 class Dash extends Message.player("Pad.Dash", { by: Schema.Int }) {}
 class Close extends Message.authority("Close") {}
 class Boosted extends Message.make("Boosted") {}
@@ -33,7 +34,7 @@ const checking = Property.check(TrackGame, {
   message, invariant: (now, before) => now.read(track => track.mint) >= before.read(track => track.mint)
 })
 Property.check(RunGame, { props: { runId: "one" } })
-const seats = TestDevices.seats({ actions: [Pad] })
+const seats = TestDevices.seats([{ controls: [PadKeys] }])
 const [frame] = seats.at(1, d => d.key("KeyD", true)).sample()
 const held = frame!.actions[Pad.Move.id]
 export const outside = Effect.runSync(Story.simulate(RunGame, { props: { runId: "one" } }))

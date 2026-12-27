@@ -130,7 +130,7 @@ const PierView = Browser.node(Pier, Effect.fnUntraced(function*(h, pier) {
 const play = Effect.gen(function*() {
   const { record } = yield* Depot
   return yield* Browser.run(PierView, document.getElementById("ui")!, { policies: [record], swallow: [] })
-}).pipe(Effect.provide([depot, Layer.provide(Input.layerBindings({ key: "outbox" }), KeyValueStore.layerMemory)]))
+}).pipe(Effect.provide([depot, Layer.provide(Input.layerStore({ key: "outbox" }), KeyValueStore.layerMemory)]))
 
 const fiber = Effect.runFork(Effect.scoped(play))
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

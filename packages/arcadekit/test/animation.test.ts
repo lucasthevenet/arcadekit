@@ -7,7 +7,7 @@ import { Browser, Canvas } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { load, save } from "../src/internal/kernel/checkpoint.js"
 import { program } from "../src/internal/kernel/program.js"
-import { end, flight, PostGame, Wings } from "./fixtures/animation/animation.ts"
+import { end, flight, PostGame, Wings, WingsKeys } from "./fixtures/animation/animation.ts"
 
 const sheet = Animation.sheet({ width: 32, height: 16, columns: 3, rows: 2, margin: 1, spacing: 2 })
 const Pet = Animation.sprites({
@@ -217,7 +217,7 @@ it.effect("a pose moves with the display, for a player of a game and for one of 
       yield* Canvas.paint(() => Effect.map(seen, now => { page = now; return null }))
     })
   }) {}
-  const view = Browser.surface(Page, { size: [10, 10] }), story = yield* Story.run(view, { input: [Wings] })
+  const view = Browser.surface(Page, { size: [10, 10] }), story = yield* Story.run(view).pipe(Effect.provide(Input.layer(WingsKeys)))
   yield* story.tick(10)
   const at = (alpha: number) => {
     story.paint(view, { alpha })

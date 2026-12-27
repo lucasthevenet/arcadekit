@@ -10,7 +10,7 @@ import { Input, Node, Node2D, Session, Tick } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Transport } from "arcadekit/transport"
 import { backdrop, ball, paddle } from "./server-court.ts"
-import { Ball, CourtGame, Nudge, Pad, Paddle, RallyBay, type Side, room } from "./server.ts"
+import { Ball, CourtGame, Nudge, Pad, Paddle, PadKeys, RallyBay, room, type Side } from "./server.ts"
 
 /** The page. The picture of a paddle asks it who sits here. */
 class Bay extends Node.Contract<Bay, { readonly match: Session.MatchOf<typeof CourtGame> }>()("Bay") {}
@@ -146,9 +146,9 @@ const served = Layer.succeed(Session.Transport, {
   }
 })
 
-const bindings = Layer.provide(Input.layerBindings({ key: "rally" }), KeyValueStore.layerMemory)
+const bindings = Layer.provide(Input.layerStore({ key: "rally" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Browser.run(BayView, document.getElementById("game")!, { input: [Pad], clock: Tick.fixed(30) }))
+  Effect.scoped(Browser.run(BayView, document.getElementById("game")!, { clock: Tick.fixed(30) }).pipe(Effect.provide(Input.layer(PadKeys))))
     .pipe(Effect.provide([bindings, served, Canvas.layer]))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

@@ -6,6 +6,7 @@
 import * as Effect from "effect/Effect"
 import { actions, button, key, pad } from "../../input/actions.js"
 import type { Pointer } from "../../input/Devices.js"
+import { bind } from "../../input/layer.js"
 import { holderOf, inside, modalOf } from "../node/routing.js"
 import { type Live, type Run, type Tree, within } from "../node/tree.js"
 import type { Held, Place } from "./holding.js"
@@ -13,16 +14,22 @@ import { meet, type Rect, type Settled } from "./layout.js"
 import { seatOf } from "./seats.js"
 
 /**
- * What moves the focus between controls and uses the one that has it. List it in the `actions` of the page, so that a
- * gamepad works and a player can bind other keys.
+ * What moves the focus between controls and uses the one that has it. Give a page `UI.DefaultKeys` in its layer, or a table
+ * of your own, so that a gamepad works and a player can bind other keys.
  */
 export const Keys = actions("UI", {
-  Up: button([key("ArrowUp"), pad("Up")], { repeat: true }),
-  Down: button([key("ArrowDown"), pad("Down")], { repeat: true }),
-  Left: button([key("ArrowLeft"), pad("Left")], { repeat: true }),
-  Right: button([key("ArrowRight"), pad("Right")], { repeat: true }),
-  Accept: button([key("Enter"), key("Space"), pad("South")]),
-  Cancel: button([key("Escape"), pad("East")])
+  Up: button({ repeat: true }), Down: button({ repeat: true }), Left: button({ repeat: true }), Right: button({ repeat: true }),
+  Accept: button(), Cancel: button()
+})
+
+/** The arrows and Enter, Space and Escape, with the same on a gamepad: `Input.layer(PadKeys, UI.DefaultKeys)`. */
+export const DefaultKeys = bind(Keys, {
+  Up: [key("ArrowUp"), pad("Up")],
+  Down: [key("ArrowDown"), pad("Down")],
+  Left: [key("ArrowLeft"), pad("Left")],
+  Right: [key("ArrowRight"), pad("Right")],
+  Accept: [key("Enter"), key("Space"), pad("South")],
+  Cancel: [key("Escape"), pad("East")]
 })
 
 interface Way {
@@ -340,20 +347,20 @@ export class Hands {
   }
 
   /** Say where a pointer is on a surface, in parts of its size. It is true for one that belongs to a control. */
-  point(picture: object | null, { id, type, device, buttons, on: at }: Pointer): boolean {
+  point(picture: object | null, { id, type, device, buttons, x, y }: Pointer): boolean {
     const was = this.hands.get(id), held = was?.on
     if (type === "cancel") {
       this.drop(id)
       return held !== undefined && held !== null
     }
     const size = picture && this.pictures.get(picture)?.size
-    if (!picture || !size || !at) {
+    if (!picture || !size) {
       if (held === undefined) this.hands.delete(id)
       else if (was) was.over = undefined
       if (type === "up") this.drop(id)
       return held !== undefined && held !== null
     }
-    return this.move(picture, { id, type, device, buttons, x: at.x * size[0], y: at.y * size[1] })
+    return this.move(picture, { id, type, device, buttons, x: x * size[0], y: y * size[1] })
   }
 
   /** The same for a pointer that is on a surface, in its units. */

@@ -32,16 +32,28 @@ export type Tool = typeof tool.Type
  * click on the buttons around it is not a click on the water.
  */
 export const Controls = Input.actions("Pilot", {
-  X: Input.axis([Input.pointer("x", { surface: true })]),
-  Y: Input.axis([Input.pointer("y", { surface: true })]),
-  Tap: Input.button([Input.click({ surface: true })]),
-  Place: Input.button([Input.key("Enter")]),
-  Sail: Input.button([Input.key("Space")]),
-  Clear: Input.button([Input.key("KeyR")]),
-  Left: Input.button([Input.key("ArrowLeft")], { repeat: true }),
-  Right: Input.button([Input.key("ArrowRight")], { repeat: true }),
-  Up: Input.button([Input.key("ArrowUp")], { repeat: true }),
-  Down: Input.button([Input.key("ArrowDown")], { repeat: true })
+  X: Input.axis(),
+  Y: Input.axis(),
+  Tap: Input.button(),
+  Place: Input.button(),
+  Sail: Input.button(),
+  Clear: Input.button(),
+  Left: Input.button({ repeat: true }),
+  Right: Input.button({ repeat: true }),
+  Up: Input.button({ repeat: true }),
+  Down: Input.button({ repeat: true })
+})
+export const ControlsKeys = Input.bind(Controls, {
+  X: [Input.pointer("x")],
+  Y: [Input.pointer("y")],
+  Tap: [Input.pointerDown()],
+  Place: [Input.key("Enter")],
+  Sail: [Input.key("Space")],
+  Clear: [Input.key("KeyR")],
+  Left: [Input.key("ArrowLeft")],
+  Right: [Input.key("ArrowRight")],
+  Up: [Input.key("ArrowUp")],
+  Down: [Input.key("ArrowDown")]
 })
 export class Pick extends Message.player("Pilot.Pick", { tool }) {}
 export class Budget extends Message.player("Pilot.Budget", { budget }) {}

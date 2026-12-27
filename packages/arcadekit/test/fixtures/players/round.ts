@@ -13,7 +13,7 @@ export const countdown = 30
 /** How many members have to be in the match before it counts down. */
 export const quorum = 40
 
-export const Pad = Input.actions("Entrant", { Play: Input.button([Input.key("Space")]) })
+export const Pad = Input.actions("Entrant", { Play: Input.button() })
 
 export class RoundStarted extends Message.make("RoundStarted") {}
 

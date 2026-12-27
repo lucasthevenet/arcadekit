@@ -5,16 +5,13 @@ import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { AppView, Desktop } from "./app.ts"
-import { System, Ui } from "./controls.ts"
-import { RaceGame } from "./race.ts"
+import { LeftSail, RightSail, SystemKeys, UiKeys } from "./controls.ts"
 
 export const platform = Layer.mergeAll(
   Layer.succeed(Desktop)({ screenshot: Effect.void, quit: Effect.void }),
-  Layer.provide(Input.layerBindings({ key: "harbor-rush/bindings" }), KeyValueStore.layerMemory)
+  Layer.provide(Input.layerStore({ key: "harbor-rush/bindings" }), KeyValueStore.layerMemory),
+  Input.layerSeats([{ controls: [UiKeys, SystemKeys, LeftSail] }, { controls: [UiKeys, SystemKeys, RightSail] }])
 )
 
 export const play = (element: Element) =>
-  Effect.scoped(Effect.provide(
-    Browser.run(AppView, element, { seats: 2, input: [Ui, System, RaceGame] }),
-    platform
-  ))
+  Effect.scoped(Effect.provide(Browser.run(AppView, element), platform))

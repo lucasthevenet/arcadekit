@@ -10,8 +10,9 @@ import { Body, Body2D, type Physics2D, Shape } from "arcadekit/physics/2d"
 import { Story } from "arcadekit/testing"
 
 const Pad = Input.actions("Pad", {
-  Move: Input.axis([Input.keys("KeyA", "KeyD")]), Fire: Input.button([Input.key("Space")])
+  Move: Input.axis(), Fire: Input.button()
 })
+const PadKeys = Input.bind(Pad, { Move: [Input.keys("KeyA", "KeyD")], Fire: [Input.key("Space")] })
 class Pick extends Message.player("Pad.Pick", { slot: Schema.Int }) {}
 class Boom extends Message.make("Boom", { size: Schema.Int }) {}
 class Award extends Message.authority("Award", { points: Schema.Int }) {}
@@ -142,7 +143,8 @@ const Bomb = Node.implement(Node.Contract<{ readonly Bomb: true }, void>()("Bomb
     yield* Node.connect(Player.anyone.pressed(Boots[by]), () => Node.announce(wet ? new Fizz() : new Boom({ size: 2 })))
   })
 })
-const Boots = Input.actions("Boots", { Fire: Input.button([Input.key("KeyF")]), Kick: Input.button([Input.key("KeyK")]) })
+const Boots = Input.actions("Boots", { Fire: Input.button(), Kick: Input.button() })
+const BootsKeys = Input.bind(Boots, { Fire: [Input.key("KeyF")], Kick: [Input.key("KeyK")] })
 const Bombs = Node.simulation(Bomb, { input: [Boots], emits: [Boom, Fizz] })
 const bomb = { props: { wet: true, by: "Kick" } } as const
 Session.run(Bombs, bomb)
@@ -188,7 +190,7 @@ Session.run(Node.simulation(Page))
 
 const at = document.createElement("div")
 type Runs = Effect.Effect<unknown, unknown, Scope.Scope>
-export const page = Browser.run(Browser.node(Page, h => h.main()), at, { input: [Pad, Bombs] }) satisfies Runs
+export const page = Browser.run(Browser.node(Page, h => h.main()), at).pipe(Effect.provide(Input.layer(PadKeys, BootsKeys))) satisfies Runs
 // @ts-expect-error a page that is one gun has no arena
 export const lost = Browser.run(Browser.node(Gun, h => h.main()), at, { props: { player: "0" as Player.Id } }) satisfies Runs
 

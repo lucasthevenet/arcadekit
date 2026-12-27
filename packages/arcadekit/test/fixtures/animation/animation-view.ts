@@ -2,7 +2,7 @@ import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import { clock, deliveries, end, flight, Ledge, Post, Run, sheet, Wings } from "./animation.ts"
+import { clock, deliveries, end, flight, Ledge, Post, Run, sheet, Wings, WingsKeys } from "./animation.ts"
 
 const Stage = Browser.node(Post, Effect.fnUntraced(function*(h, post) {
   const last = yield* post.last
@@ -53,9 +53,9 @@ const LedgeView = Browser.node(Ledge, Effect.fnUntraced(function*(h, ledge) {
   )
 }))
 
-const bindings = Layer.provide(Input.layerBindings({ key: "animation" }), KeyValueStore.layerMemory)
+const bindings = Layer.provide(Input.layerStore({ key: "animation" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Browser.run(LedgeView, document.getElementById("game")!, { input: [Wings], clock, swallow: ["Space"] }))
+  Effect.scoped(Browser.run(LedgeView, document.getElementById("game")!, { clock, swallow: ["Space"] }).pipe(Effect.provide(Input.layer(WingsKeys))))
     .pipe(Effect.provide(bindings))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

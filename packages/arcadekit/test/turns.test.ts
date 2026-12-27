@@ -1,10 +1,10 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
-import { Player } from "arcadekit"
+import { Input, Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Turns } from "arcadekit/turns"
-import { Choose, Draft as Market, Keys, OrchardGame, ParlorView, Table, fruit } from "./fixtures/turns/turns.ts"
+import { Choose, DefaultKeys, Draft as Market, fruit, Keys, OrchardGame, ParlorView, Table } from "./fixtures/turns/turns.ts"
 
 const Draft = Turns.define({
   name: "Draft", players: ["A", "B", "C"], rounds: 2, decision: Schema.NumberFromString,
@@ -128,7 +128,7 @@ it.effect("every Orchard Draft path settles in three rounds, and each one resume
 
 it("the table opens its harvest screen on the confirmed round and deals a new draft on restart", () =>
   Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const story = yield* Story.run(ParlorView, { input: [Keys, OrchardGame] })
+    const story = yield* Story.run(ParlorView).pipe(Effect.provide(Input.layer(DefaultKeys)))
     const summary = story.look(Table, table => table.summary)
     const draft = Effect.map(
       story.look(Table, table => table.match.read(orchard => orchard.draft)), found => Option.getOrThrow(found!)

@@ -9,7 +9,7 @@ import { TestNetwork } from "arcadekit/testing"
 import { joinHost, many, openHost } from "./hosting.ts"
 
 const Pad = Input.actions("Machines", {
-  Push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 })
+  Push: Input.axis({ steps: 4 })
 })
 class Sign extends Message.player("Machines.Sign", { by: Schema.String }) {}
 

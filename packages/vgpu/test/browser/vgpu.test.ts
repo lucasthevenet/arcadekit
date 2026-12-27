@@ -89,7 +89,7 @@ function game() {
     }
   })
   const attach = (page: ReturnType<typeof beside>) =>
-    Effect.provide(Effect.flatMap(stage, element => Browser.attach(page, element)), layer)
+    Effect.provide(Effect.flatMap(stage, element => Browser.attach(page, element)), [layer, Input.layer(Input.bind(Step, { Next: [] }))])
   return {
     devices, surfaces, frames: () => frames,
     play: (page: ReturnType<typeof beside>) => Effect.map(attach(page), handle => ({

@@ -88,9 +88,10 @@ describe("a roster read back from outside", () => {
 
 describe("the controls of each member in one node", () => {
   const Pad = Input.actions("Bout", {
-    Lean: Input.axis([Input.keys("KeyA", "KeyD")]),
-    Guard: Input.button([Input.key("KeyG")])
+    Lean: Input.axis(),
+    Guard: Input.button()
   })
+  const PadKeys = Input.bind(Pad, { Lean: [Input.keys("KeyA", "KeyD")], Guard: [Input.key("KeyG")] })
   interface Hands {
     readonly player: Player.Id
     readonly Lean: number
@@ -180,7 +181,7 @@ describe("the controls of each member in one node", () => {
         return { hands: hands.get }
       })
     }) {}
-    const story = yield* Story.run(Browser.node(Desk, h => h.p.children("desk")), { input: [Pad], seats: 2 })
+    const story = yield* Story.run(Browser.node(Desk, h => h.p.children("desk"))).pipe(Effect.provide(Input.layerSeats([{ controls: [PadKeys] }, { controls: [PadKeys] }])))
     yield* story.hold(0, Pad.Lean, -1)
     yield* story.hold(1, Pad.Guard, true)
     yield* story.tick()

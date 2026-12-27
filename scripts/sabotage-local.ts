@@ -32,7 +32,6 @@ const hides = "hides a node with all below it, or lets what is behind them throu
 const layered = "draws a layer over the rest, where the camera does not move it"
 const nowhere = "is not drawn while it is nowhere, with all that is below it"
 const placedOnce = "has one place, and is part of a page"
-const surface = "a surface pointer reads the canvas under it and ignores the page around it"
 
 const rules: readonly Sabotage[] = [
   // What a session is left of a raw frame
@@ -75,10 +74,14 @@ const rules: readonly Sabotage[] = [
     file: match, edits: [["Object.freeze({ seat, player: Object.freeze({ id, slot }) })", "Object.freeze({ seat, player: Object.freeze({ id, slot: slot * 0 + seat }) })"]] },
   { rule: "bindings of a seat say what another seat waits for", breaks: "are read, changed and reset without saying which seat",
     file: "input/rebinding.ts", edits: [["now?.seat === seat ? bound", "now !== null ? bound"]] },
-  { rule: "an action listed twice is sampled twice",
-    breaks: "list each action of the page once", file: "internal/input.ts",
-    edits: [["[...new Set(sampled(input.flatMap(",
-      "[...Array.from(sampled(input.flatMap("]] },
+  { rule: "a group with two tables goes unnoticed", breaks: "refuses what nobody could decide", file: "input/layer.ts",
+    edits: [["if (entry.seats[seat]) throw", "if (entry.seats[seat] && seat < 0) throw"]] },
+  { rule: "every seat has the table of the first one", breaks: "gives each seat its own table", file: "input/layer.ts",
+    edits: [["sources: seats[seat] ?? []", "sources: seats[seat && 0] ?? []"]] },
+  { rule: "nobody hears that two layers count the seats differently", breaks: "says so when another layer counts", file: "input/layer.ts",
+    edits: [["entry.seats.length !== pads.length", "entry.seats.length < 0"]] },
+  { rule: "a preset takes back what was changed in other groups", breaks: "replaces what the player changed in its group", file: "input/rebinding.ts",
+    edits: [["keep(seat, change(now, new Map(", "keep(seat, change({ ...now, changed: [] }, new Map("]] },
   { rule: "a key two players share is heard twice", breaks: "hears a key that two seats share once",
     file: "internal/node/tree.ts",
     edits: [["const shared = this.page\n", "const shared = !this.page\n"]] },
@@ -225,8 +228,8 @@ const rules: readonly Sabotage[] = [
   { rule: "a beat does not wait until what has ended let go of everything",
     breaks: "says nothing while the tick that stopped it is closing a link", file: page,
     edits: [["        closing.push(Fiber.await(fiber))\n", "        void Fiber\n"]] },
-  { rule: "a rebind changes every seat", breaks: "rebinds one seat", file: "input/rebinding.ts",
-    edits: [["{ ...binding, seat }", "{ action: binding.action, sources: binding.sources }"]] },
+  { rule: "a rebind changes every seat", breaks: "leaves the other keys of its action, and the other seat", file: "input/slots.ts",
+    edits: [["[{ action: action.id, sources, seat }]", "[{ action: action.id, sources }]"]] },
   { rule: "an action loses its key to another", breaks: "goes to whatever in the group had the new one", file: "input/slots.ts",
     edits: [["!same(source, to) || stays(one)", "!same(source, to) || !stays(one)"]] },
   { rule: "another group gives its key away", breaks: "may be the key of another group", file: "input/slots.ts",
@@ -274,15 +277,9 @@ const rules: readonly Sabotage[] = [
     edits: [["    inputAt: tick => confirmedInputs[tick - oldest],",
       "    inputAt: tick => confirmedInputs[tick - oldest] ?? confirmedInputs.at(-1),"]] },
 
-  // Where a pointer landed: a zone is a region of the page, a surface is the drawing the player aimed at
-  { rule: "a surface source answers off the surface too", breaks: surface, file: "input/sampler.ts",
-    edits: [
-      ["(source.surface !== true || at.on !== undefined)", "(source.surface !== true || at.buttons !== 0)"],
-      ["          const at = onSurface()\n", "          const at = onSurface() ?? { x: mouse.x, y: mouse.y }\n"]
-    ] },
-  { rule: "a surface axis measures from the page rather than from the surface", breaks: surface, file: "input/sampler.ts",
-    edits: [["          return at === undefined ? 0 : clamp(2 * at[source.axis] - 1)",
-      "          return at === undefined ? 0 : mouse[source.axis]"]] },
+  // Where a pointer is: the picture that the player aims at, and not the page around it
+  { rule: "a mouse over a button of the page moves the aim", breaks: "a mouse over HTML leaves the aim", page: true, file: "browser/surface.ts",
+    edits: [["    if (over === null && type !== \"cancel\") return\n", ""]] },
 
   // What is drawn
   { rule: "a node is drawn without what carries it", breaks: "draws each part where the game has it", file: poses,
@@ -529,7 +526,7 @@ const suites = [
   "packages/arcadekit/test/node-particles.test.ts", "packages/arcadekit/test/particles.test.ts",
   "packages/arcadekit/test/session-joining.test.ts", "packages/arcadekit/test/session-link.test.ts", "packages/arcadekit/test/session-memory.test.ts", "packages/arcadekit/test/session-online.test.ts",
   "packages/arcadekit/test/session-policy.test.ts", "packages/arcadekit/test/session-replica.test.ts", "packages/arcadekit/test/session-save.test.ts", "packages/arcadekit/test/timers.test.ts",
-  "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/rebinding.test.ts"
+  "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/rebinding.test.ts", "packages/arcadekit/test/layer.test.ts"
 ]
 
 const pages = [

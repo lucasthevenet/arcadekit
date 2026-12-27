@@ -15,11 +15,19 @@ const reading = 96
 const Controls = Input.actions("Bells", {
   Reset: Input.button(),
   // The keyboard already moves between the bells. A controller does the same through these.
-  Left: Input.button([Input.pad("Left")]),
-  Right: Input.button([Input.pad("Right")]),
-  Up: Input.button([Input.pad("Up")]),
-  Down: Input.button([Input.pad("Down")]),
-  Activate: Input.button([Input.pad("South")])
+  Left: Input.button(),
+  Right: Input.button(),
+  Up: Input.button(),
+  Down: Input.button(),
+  Activate: Input.button()
+})
+const ControlsKeys = Input.bind(Controls, {
+  Reset: [],
+  Left: [Input.pad("Left")],
+  Right: [Input.pad("Right")],
+  Up: [Input.pad("Up")],
+  Down: [Input.pad("Down")],
+  Activate: [Input.pad("South")]
 })
 const direction = Schema.Literals(["left", "right", "up", "down", "first", "activate"])
 
@@ -152,10 +160,8 @@ const program = Effect.gen(function*() {
     osc.start()
     osc.stop(ctx.currentTime + .6)
   }
-  return yield* Browser.run(GardenView, document.getElementById("game")!, {
-    input: [Controls], swallow: [], props: { page, tone }
-  })
-}).pipe(Effect.provide(Layer.provide(Input.layerBindings({ key: "accessibility" }), KeyValueStore.layerMemory)))
+  return yield* Browser.run(GardenView, document.getElementById("game")!, { swallow: [], props: { page, tone } }).pipe(Effect.provide(Input.layer(ControlsKeys)))
+}).pipe(Effect.provide(Layer.provide(Input.layerStore({ key: "accessibility" }), KeyValueStore.layerMemory)))
 
 const fiber = Effect.runFork(Effect.scoped(program))
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

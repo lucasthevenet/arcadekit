@@ -11,8 +11,8 @@ import type { State } from "../src/internal/kernel/records.js"
 import { sessionTimeline } from "../src/internal/kernel/timeline.js"
 
 const Pad = Input.actions("Pad", {
-  Steer: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }),
-  Fire: Input.button([Input.key("KeyF")])
+  Steer: Input.axis({ steps: 4 }),
+  Fire: Input.button()
 })
 class Pick extends Message.player("Pad.Pick", { item: Schema.Int }) {}
 

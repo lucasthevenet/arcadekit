@@ -1,14 +1,15 @@
 import { Effect, type Scope } from "effect"
+import { Input } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { Browser, type Draw2D, type Renderer, WebAudio } from "arcadekit/browser"
-import { Cues, Pad } from "./fixtures/audio/cues.ts"
+import { Cues, PadKeys } from "./fixtures/audio/cues.ts"
 import { PracticeView } from "./fixtures/audio/feedback-canvas.ts"
 
 type Check<T extends true> = T
 type Equal<X, Y> = [X, Y] extends [Y, X] ? true : false
 declare const element: HTMLElement
-const opening = Browser.run(PracticeView, element, { input: [Pad] })
+const opening = Browser.run(PracticeView, element).pipe(Effect.provide(Input.layer(PadKeys)))
 const shot = Audio.play(Cues.boost)
 const streamed = Audio.stream("music.ogg")
 const device = WebAudio.make()

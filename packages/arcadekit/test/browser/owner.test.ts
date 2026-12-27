@@ -7,10 +7,17 @@ import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { mouse, touch } from "../controls.ts"
 
 const Pad = Input.actions("Owner", {
-  Boost: Input.button([Input.key("Space"), Input.click()]), Pause: Input.button([Input.key("KeyP")]),
-  Zoom: Input.axis([Input.wheel("y")]), Aim: Input.axis([Input.pointer("x", { surface: true })])
+  Boost: Input.button(), Pause: Input.button(),
+  Zoom: Input.axis(), Aim: Input.axis()
 })
-const Keys = Input.actions("Keys", { Boost: Input.button([Input.key("Space")]) })
+const PadKeys = Input.bind(Pad, {
+  Boost: [Input.key("Space"), Input.pointerDown()],
+  Pause: [Input.key("KeyP")],
+  Zoom: [Input.wheel("y")],
+  Aim: [Input.pointer("x")]
+})
+const Keys = Input.actions("Keys", { Boost: Input.button() })
+const DefaultKeys = Input.bind(Keys, { Boost: [Input.key("Space")] })
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.gen(function*() {
     yield* Draw2D.Rect.add("Field", { x: 0, y: 0, width: 400, height: 200, fill: "teal" })
@@ -108,8 +115,8 @@ const player = (tick: Effect.Effect<void, any, any>) => {
 }
 const opened = Effect.fnUntraced(function*(view: typeof Hud, shows = true) {
   const element = yield* box, said: string[] = []
-  const handle = yield* Browser.attach(view, element, { input: [Pad, Keys] }).pipe(
-    Effect.provide([Canvas.layer, Logger.layer([Logger.make(({ message }) => void said.push(String(message)))])])
+  const handle = yield* Browser.attach(view, element).pipe(
+    Effect.provide([Canvas.layer, Logger.layer([Logger.make(({ message }) => void said.push(String(message)))]), Input.layer(PadKeys, DefaultKeys)])
   )
   if (shows) yield* pictured(element)
   return {
@@ -157,7 +164,7 @@ it.live("a drag that ends beside its picture does not click the element around b
 
 it.live("the element around a picture hears every click when no action is pressed with a pointer", () => Effect.gen(function*() {
   const element = yield* box
-  const handle = yield* Browser.attach(QuietView, element, { input: [Keys] }).pipe(Effect.provide(Canvas.layer))
+  const handle = yield* Browser.attach(QuietView, element).pipe(Effect.provide([Canvas.layer, Input.layer(DefaultKeys)]))
   yield* pictured(element)
   yield* player(handle.tick).click(200, 150)
   expect(handle.read(page => page.boosts)).toBe(1)
@@ -180,6 +187,18 @@ it.live("a drag stays with what it began on", () => Effect.gen(function*() {
   yield* down(200, 150)
   expect(held()).toBe(true)
   yield* up(200, 150)
+}))
+
+it.live("a mouse over HTML leaves the aim where it left the picture", () => Effect.gen(function*() {
+  const { aim, click, move } = yield* opened(Hud)
+  yield* move(100, 150)
+  expect(aim()).toBe(-0.5)
+  yield* move(270, 20)
+  expect(aim()).toBe(-0.5)
+  yield* click(90, 20)
+  expect(aim()).toBe(-0.5)
+  yield* move(300, 150)
+  expect(aim()).toBe(0.5)
 }))
 
 it.live("a press that begins beside the page is not the game's", () => Effect.gen(function*() {

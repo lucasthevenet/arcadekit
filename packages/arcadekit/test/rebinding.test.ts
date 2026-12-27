@@ -7,14 +7,24 @@ import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
 const Pad = Input.actions("Pad", {
-  Run: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX", { deadZone: 0.2 })]),
-  Look: Input.axis([Input.padAxis("RightX"), Input.pointer("x")]),
-  Jump: Input.button([Input.key("Space"), Input.pad("South"), Input.click()]),
-  Fire: Input.button([Input.key("KeyF"), Input.pad("West")]),
-  Duck: Input.button([Input.key("KeyC")]), Slide: Input.button([Input.key("KeyC")]),
-  Touch: Input.button([Input.click({ zone: { x: 0, y: 0, width: 0.5, height: 1 } })])
+  Run: Input.axis(),
+  Look: Input.axis(),
+  Jump: Input.button(),
+  Fire: Input.button(),
+  Duck: Input.button(), Slide: Input.button(),
+  Touch: Input.button()
 })
-const Menu = Input.actions("Menu", { Confirm: Input.button([Input.key("Space"), Input.pad("South")]) })
+const PadKeys = Input.bind(Pad, {
+  Run: [Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX", { deadZone: 0.2 })],
+  Look: [Input.padAxis("RightX"), Input.pointer("x")],
+  Jump: [Input.key("Space"), Input.pad("South"), Input.pointerDown()],
+  Fire: [Input.key("KeyF"), Input.pad("West")],
+  Duck: [Input.key("KeyC")],
+  Slide: [Input.key("KeyC")],
+  Touch: [Input.pointerDown({ device: "touch" })]
+})
+const Menu = Input.actions("Menu", { Confirm: Input.button() })
+const MenuKeys = Input.bind(Menu, { Confirm: [Input.key("Space"), Input.pad("South")] })
 
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.gen(function*() {
@@ -25,7 +35,7 @@ class Page extends Node.Service<Page>()("Page", {
     return { keys: yield* Seat.of(Seat.first).bindings, other: yield* Seat.of(Seat.Id.make(1)).bindings, heard: heard.get }
   })
 }) {}
-const open = Story.run(Browser.node(Page, h => h.p("page")), { seats: 2, input: [Pad, Menu] })
+const open = Story.run(Browser.node(Page, h => h.p("page"))).pipe(Effect.provide(Input.layerSeats([{ controls: [PadKeys, MenuKeys] }, { controls: [PadKeys, MenuKeys] }])))
 type Open = Effect.Success<typeof open>
 const labels = (story: Open) => Effect.map(
   story.read(({ keys }) => Effect.forEach(keys.actions, action => Effect.map(keys.label(action), label => [action.id, label] as const))),
@@ -37,7 +47,7 @@ const differs = Effect.fnUntraced(function*(story: Open) {
 })
 const declared: Record<string, string> = {
   "Pad.Run": "KeyA/KeyD Axis 0".replace(/Key/g, ""), "Pad.Look": "Axis 2 Pointer X", "Pad.Jump": "Space Pad 0 Click 0", "Pad.Fire": "F Pad 2",
-  "Pad.Duck": "C", "Pad.Slide": "C", "Pad.Touch": "Click 0", "Menu.Confirm": "Space Pad 0"
+  "Pad.Duck": "C", "Pad.Slide": "C", "Pad.Touch": "Tap", "Menu.Confirm": "Space Pad 0"
 }
 /** Run something of the bindings, in the node that offers them. */
 const run = <A>(story: Open, what: (keys: Input.Bindings) => Effect.Effect<A>) => Effect.gen(function*() {
@@ -72,9 +82,10 @@ describe("a key that is exchanged", () => {
     assert.deepEqual(yield* differs(story), { "Pad.Run": "D/Q Axis 0" })
     // The other stick had no dead zone and gets none, and the one here keeps its own.
     assert.isTrue(yield* run(story, keys => keys.change(Pad.Run, Input.padAxis("LeftX"), Input.padAxis("RightX"))))
-    assert.deepEqual(yield* story.read(({ keys }) => Effect.all([keys.sources(Pad.Run), keys.sources(Pad.Look)])), [
-      [Input.keys("KeyD", "KeyQ"), Input.padAxis("RightX", { deadZone: 0.2 })], [Input.padAxis("LeftX"), Input.pointer("x")]
-    ])
+    const sources = (action: Input.Action) => story.read(({ keys }) => Effect.map(keys.slots(action), all => all.map(({ source }) => source)))
+    assert.deepEqual(yield* sources(Pad.Run), [Input.key("KeyD"), Input.key("KeyQ"), Input.padAxis("RightX", { deadZone: 0.2 })])
+    assert.deepEqual(yield* sources(Pad.Look), [Input.padAxis("LeftX")])
+    assert.equal((yield* differs(story))["Pad.Look"], "Axis 0 Pointer X")
   }))
 
   it.effect("goes to whatever in the group had the new one", Effect.fnUntraced(function*() {
@@ -99,7 +110,7 @@ describe("a key that is exchanged", () => {
     assert.isFalse(yield* run(story, keys => keys.change(Pad.Jump, Input.key("KeyZ"), Input.key("KeyK"))))
     // An end of an axis takes no gamepad button and no mouse button.
     assert.isFalse(yield* run(story, keys => keys.change(Pad.Jump, Input.pad("South"), Input.key("KeyA"))))
-    assert.isFalse(yield* run(story, keys => keys.change(Pad.Jump, Input.click(), Input.key("KeyA"))))
+    assert.isFalse(yield* run(story, keys => keys.change(Pad.Jump, Input.pointerDown(), Input.key("KeyA"))))
     const any: Input.Action = Pad.Run
     assert.isFalse(yield* run(story, keys => keys.change(any, Input.key("KeyA"), Input.pad("South"))))
     assert.deepEqual(yield* differs(story), {})
@@ -131,14 +142,14 @@ describe("a slot", () => {
       return [yield* differs(story), yield* waits(story)]
     })
     // Here a mouse and a stick say nothing, and a gamepad button ends it.
-    assert.deepEqual(yield* answer(Pad.Run, 0, Input.click(), Input.padAxis("RightY")), [{}, "Pad.Run"])
+    assert.deepEqual(yield* answer(Pad.Run, 0, Input.pointerDown(), Input.padAxis("RightY")), [{}, "Pad.Run"])
     yield* story.tap(0, Input.pad("South"))
     assert.deepEqual([yield* differs(story), yield* waits(story)], [{}, null])
     assert.deepEqual(yield* answer(Pad.Jump, 1, Input.key("KeyK")), [{}, null])
     assert.deepEqual(yield* answer(Pad.Run, 2, Input.padAxis("RightY")), [{ "Pad.Run": "A/D Axis 3" }, null])
     assert.deepEqual(yield* answer(Pad.Jump, 1, Input.pad("North")), [{ "Pad.Run": "A/D Axis 3", "Pad.Jump": "Space Pad 3 Click 0" }, null])
     // A key has no use for the place of a mouse button of an axis, and a button takes either.
-    assert.deepEqual(yield* answer(Pad.Duck, 0, Input.click("Right")), [
+    assert.deepEqual(yield* answer(Pad.Duck, 0, Input.pointerDown("Right")), [
       { "Pad.Run": "A/D Axis 3", "Pad.Jump": "Space Pad 3 Click 0", "Pad.Duck": "Click 2" }, null
     ])
     assert.deepEqual(yield* story.read(page => page.heard), [])
@@ -165,6 +176,29 @@ describe("a slot", () => {
   }))
 })
 
+describe("a preset", () => {
+  const LeftHanded = Input.bind(Pad, {
+    Run: [Input.keys("KeyJ", "KeyL")], Look: [], Jump: [Input.key("KeyI")], Fire: [Input.key("KeyF"), Input.pad("West")],
+    Duck: [Input.key("KeyK")], Slide: [Input.key("KeyC")], Touch: []
+  })
+  const taken = { "Pad.Run": "J/L", "Pad.Look": "none", "Pad.Jump": "I", "Pad.Duck": "K", "Pad.Touch": "none" }
+
+  it.effect("replaces what the player changed in its group, and leaves the other groups and the other seat", Effect.fnUntraced(function*() {
+    const story = yield* open
+    yield* run(story, keys => keys.change(Pad.Slide, Input.key("KeyC"), Input.key("KeyV")))
+    yield* run(story, keys => keys.change(Menu.Confirm, Input.key("Space"), Input.key("Enter")))
+    yield* run(story, keys => keys.use(LeftHanded))
+    assert.deepEqual(yield* differs(story), { ...taken, "Menu.Confirm": "Enter Pad 0" })
+    assert.strictEqual(yield* story.read(({ other }) => other.label(Pad.Jump)), "Space Pad 0 Click 0")
+    yield* story.tap(0, Input.key("KeyI"))
+    assert.deepEqual(yield* story.read(page => page.heard), ["Pad.Jump"])
+    yield* run(story, keys => keys.reset(Pad.Jump))
+    assert.deepEqual(yield* differs(story), { ...Object.fromEntries(Object.entries(taken).filter(([id]) => id !== "Pad.Jump")), "Menu.Confirm": "Enter Pad 0" })
+    yield* run(story, keys => keys.use(PadKeys))
+    assert.deepEqual(yield* differs(story), { "Menu.Confirm": "Enter Pad 0" })
+  }))
+})
+
 describe("the keys of a seat", () => {
   it.effect("go back for one action, and whoever took them gives them back", Effect.fnUntraced(function*() {
     const story = yield* open
@@ -181,7 +215,7 @@ describe("the keys of a seat", () => {
     assert.deepEqual(yield* differs(story), {})
   }))
 
-  const kept = Layer.provideMerge(Input.layerBindings({ key: "keys" }), KeyValueStore.layerMemory)
+  const kept = Layer.provideMerge(Input.layerStore({ key: "keys" }), KeyValueStore.layerMemory)
   it.effect("are saved with only what differs, and are there again after a reload", () => Effect.gen(function*() {
     const store = yield* KeyValueStore.KeyValueStore
     const saved = Effect.map(store.get("keys"), text => JSON.parse(text!) as unknown)
@@ -191,7 +225,7 @@ describe("the keys of a seat", () => {
       yield* run(story, keys => keys.change(Pad.Fire, Input.key("Space"), Input.key("KeyG")))
     }))
     assert.deepEqual(yield* saved, [
-      { action: "Pad.Jump", sources: [Input.key("KeyF"), Input.pad("South"), Input.click()], seat: 0 },
+      { action: "Pad.Jump", sources: [Input.key("KeyF"), Input.pad("South"), Input.pointerDown()], seat: 0 },
       { action: "Pad.Fire", sources: [Input.key("KeyG"), Input.pad("West")], seat: 0 }
     ])
     yield* Effect.scoped(Effect.gen(function*() {

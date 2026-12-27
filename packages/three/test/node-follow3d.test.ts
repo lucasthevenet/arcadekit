@@ -8,7 +8,7 @@ import { Browser } from "arcadekit/browser"
 import { Quat, Vec3 } from "arcadekit/math"
 import type { Three } from "@arcadekit/three"
 import { Story } from "arcadekit/testing"
-import { Stick } from "./fixtures/drones/drones.ts"
+import { Stick, StickKeys } from "./fixtures/drones/drones.ts"
 import { DroneView, layer, Page, PageView } from "./fixtures/drones/view.ts"
 
 interface Found { readonly shape: Three.Node; readonly at: T.Matrix4; readonly path: string; readonly layer: string | undefined }
@@ -32,7 +32,7 @@ describe("drones", () => {
   type Local = Story.Local<any>
   const inPage = (test: (story: Local, shapes: (tag: Three.Node["_tag"], alpha?: number) => readonly Found[]) => Effect.Effect<unknown, any, any>) =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(PageView, { input: [Stick] })
+      const story = yield* Story.run(PageView).pipe(Effect.provide(Input.layer(StickKeys)))
       yield* story.tick()
       yield* test(story as never, (tag, alpha = 1) =>
         flat(story.paint(PageView as never, { alpha }) as readonly Three.Node[]).filter(({ shape }) => shape._tag === tag))
@@ -106,8 +106,9 @@ describe("drones", () => {
 })
 
 const Keys = Input.actions("Words", {
-  Add: Input.button([Input.key("KeyA")]), Break: Input.button([Input.key("KeyB")]), End: Input.button([Input.key("KeyE")])
+  Add: Input.button(), Break: Input.button(), End: Input.button()
 })
+const DefaultKeys = Input.bind(Keys, { Add: [Input.key("KeyA")], Break: [Input.key("KeyB")], End: [Input.key("KeyE")] })
 class Word extends Node.Service<Word>()("Word", {
   make: Effect.fnUntraced(function*({ url }: { readonly url: string }) { return { text: yield* Node.load(Asset.text(url)) } })
 }) {}
@@ -122,7 +123,7 @@ class Words extends Node.Service<Words>()("Words", {
 }) {}
 
 it("gives back what a node loaded when the node ends, and says why something could not be loaded", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-  const story = yield* Story.run(Browser.node(Words, h => h.div()), { input: [Keys] })
+  const story = yield* Story.run(Browser.node(Words, h => h.div())).pipe(Effect.provide(Input.layer(DefaultKeys)))
   const leases = Effect.map(Asset.stats, ({ leases }) => leases), texts = story.read(words => words.texts)
   yield* story.press(0, Keys.Add)
   yield* Effect.promise(() => vi.waitFor(async () => expect(await Effect.runPromise(texts)).toEqual(["hello"])))

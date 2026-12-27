@@ -32,6 +32,7 @@ class InvalidTarget extends Message.make("InvalidTarget") {}
 export const Keeper = Input.actions("Keeper", {
   Cancel: Input.button(), Bloom: Input.button()
 })
+export const KeeperKeys = Input.bind(Keeper, { Cancel: [], Bloom: [] })
 export class Rain extends Message.player("Keeper.Rain", { target }) {}
 export class Sunbeam extends Message.player("Keeper.Sunbeam", { target }) {}
 
@@ -123,11 +124,20 @@ export const aimed = (id: Exclude<Spell, "Bloom">, target: Island) => id === "Ra
 
 /** What the keeper does on this machine. A spell is cast at the island the keeper aims at. */
 export const Controls = Input.actions("Skybloom", {
-  Left: Input.button([Input.key("ArrowLeft")]),
-  Right: Input.button([Input.key("ArrowRight")]),
-  Rain: Input.button([Input.key("Digit1")]),
-  Sunbeam: Input.button([Input.key("Digit2")]),
-  Bloom: Input.button([Input.key("Digit3")]),
-  Stop: Input.button([Input.key("Escape")]),
-  Restart: Input.button([Input.key("KeyR")])
+  Left: Input.button(),
+  Right: Input.button(),
+  Rain: Input.button(),
+  Sunbeam: Input.button(),
+  Bloom: Input.button(),
+  Stop: Input.button(),
+  Restart: Input.button()
+})
+export const ControlsKeys = Input.bind(Controls, {
+  Left: [Input.key("ArrowLeft")],
+  Right: [Input.key("ArrowRight")],
+  Rain: [Input.key("Digit1")],
+  Sunbeam: [Input.key("Digit2")],
+  Bloom: [Input.key("Digit3")],
+  Stop: [Input.key("Escape")],
+  Restart: [Input.key("KeyR")]
 })

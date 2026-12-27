@@ -4,7 +4,7 @@ import { Input, Player, Seat } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
 import {
-  AppView, Countdown, Desktop, Hud, Inventory, Menu, PauseMenu, Race, RaceGame, RaceScreen, Sail, Settings, System, Title, Ui
+  AppView, Countdown, Desktop, Hud, Inventory, LeftSail, Menu, PauseMenu, Race, RaceGame, RaceScreen, RightSail, Sail, Settings, System, SystemKeys, Title, Ui, UiKeys
 } from "./fixtures/harbor/index.ts"
 
 const one = Player.Id.make("0")
@@ -16,7 +16,9 @@ const run = <A, E>(body: Effect.Effect<A, E, Desktop | Scope.Scope>) =>
     quit: Effect.void
   })))
 
-const open = Story.run(AppView, { seats: 2, input: [Ui, System, RaceGame] })
+const open = Story.run(AppView).pipe(Effect.provide(Input.layerSeats([
+  { controls: [UiKeys, SystemKeys, LeftSail] }, { controls: [UiKeys, SystemKeys, RightSail] }
+])))
 type Open = Effect.Success<typeof open>
 
 const boats = (story: Open) => story.look(Race, race => race.fleet)

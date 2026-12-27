@@ -2,16 +2,6 @@ import * as Schema from "effect/Schema"
 import { type PointerButton, pointerButtons } from "./mouse.js"
 import { axisIndex, buttonIndex, type PadAxis, type PadButton } from "./pads.js"
 
-/**
- * A region of the surface, in fractions of its width and height from the top left. An on-screen control is a press or an axis that only answers inside its own part of the surface.
- */
-export interface Zone {
-  readonly x: number
-  readonly y: number
-  readonly width: number
-  readonly height: number
-}
-
 /** A physical source that is down or up. */
 export type ButtonSource =
   | { readonly _tag: "Key"; readonly code: string }
@@ -20,23 +10,13 @@ export type ButtonSource =
     readonly _tag: "PointerDown"
     readonly device: PointerDevice
     readonly button: number
-    readonly zone?: Zone
-    /** Only while the pointer is over a renderer surface, and read in that surface's own fractions. */
-    readonly surface?: true
   }
 
 /** A physical source that reads between -1 and 1. */
 export type AxisSource =
   | { readonly _tag: "Keys"; readonly negative: string; readonly positive: string }
   | { readonly _tag: "PadAxis"; readonly axis: number; readonly deadZone?: number; readonly curve?: number }
-  | {
-    readonly _tag: "Pointer"
-    readonly axis: "x" | "y"
-    readonly zone?: Zone
-    readonly surface?: true
-    /** Only a pointer that went down in the zone, and never a mouse or pen that rests there. */
-    readonly hover?: false
-  }
+  | { readonly _tag: "Pointer"; readonly axis: "x" | "y" }
   | { readonly _tag: "Wheel"; readonly axis: "x" | "y" }
 
 export type Source = ButtonSource | AxisSource
@@ -104,8 +84,9 @@ export interface StickOptions {
  * ```ts
  * import { Input } from "arcadekit"
  *
- * const Sail = Input.actions("Sail", {
- *   Steer: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX", { deadZone: 0.15, curve: 1.4 })])
+ * const Sail = Input.actions("Sail", { Steer: Input.axis() })
+ * const SailKeys = Input.bind(Sail, {
+ *   Steer: [Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX", { deadZone: 0.15, curve: 1.4 })]
  * })
  * ```
  *
@@ -121,64 +102,34 @@ export function padAxis(axis: PadAxis | number, options: StickOptions = {}): Sti
   })
 }
 
-function region(zone: Zone | undefined) {
-  if (zone === undefined) return undefined
-  const { x, y, width, height } = zone
-  if (![x, y].every(n => Number.isFinite(n) && n >= 0 && n <= 1) ||
-    ![width, height].every(n => Number.isFinite(n) && n > 0 && n <= 1) ||
-    x + width > 1.0000001 || y + height > 1.0000001) {
-    throw new RangeError("A zone is a region of the surface, in fractions from its top left")
-  }
-  return Object.freeze({ x, y, width, height })
-}
-
 /**
- * Mouse or pen position from -1 to 1, with positive Y pointing down. Given a `zone`, it is the position inside that
- * region only, and a finger down in the region moves it too, which is how an on-screen control reads.
+ * Where a pointer is on the picture, a surface that a view draws, from -1 to 1 with positive Y pointing down. A finger
+ * counts while it is down. A mouse or a pen that leaves the picture stays where it was on it, so a button of the page
+ * beside the game does not move the aim.
  *
- * With `surface`, it is the position inside the renderer surface under the pointer instead of inside the whole
- * mounted element, and it reads 0 while the pointer is over none. A view that draws a map on a canvas reads a cell
- * from it without knowing where the page put that canvas.
- *
- * With `hover: false`, an axis with a `zone` reads 0 until a finger, or a mouse or pen button, goes down in the zone.
- * It then follows that pointer until it lifts.
+ * For a control on the screen, such as a wheel or a stick, let an element hold the action: `h.hold(action)`.
  *
  * @example
  * ```ts
  * import { Input } from "arcadekit"
  *
- * const left = { x: 0, y: 0, width: 0.5, height: 1 }
- * const Lane = Input.actions("Lane", {
- *   Paddle: Input.axis([Input.pointer("x", { zone: left })]),
- *   Stick: Input.axis([Input.pointer("x", { zone: left, hover: false })])
- * })
+ * const Aim = Input.actions("Aim", { X: Input.axis(), Y: Input.axis() })
+ * const AimKeys = Input.bind(Aim, { X: [Input.pointer("x")], Y: [Input.pointer("y")] })
  * ```
  *
  * @category Sources
  * @since 1.0.0-alpha.3
  */
-export const pointer = (
-  axis: "x" | "y", options: { readonly zone?: Zone; readonly surface?: boolean; readonly hover?: boolean } = {}
-): AxisSource => {
-  const zone = region(options.zone)
-  if (zone && options.surface) throw new TypeError("A zone of a surface is not a region of the mounted element")
-  if (!zone && options.hover === false) throw new TypeError("A pointer that ignores hovering needs a zone")
-  return Object.freeze({
-    _tag: "Pointer" as const, axis, ...(zone && { zone }), ...(options.surface && { surface: true as const }),
-    ...(options.hover === false && { hover: false as const })
-  })
-}
+export const pointer = (axis: "x" | "y"): AxisSource => Object.freeze({ _tag: "Pointer" as const, axis })
 
-export interface ClickOptions {
+export interface PointerDownOptions {
   readonly device?: PointerDevice
-  readonly zone?: Zone
-  /** Only a click that landed on a renderer surface, so that a click on a map is not one on the chrome. */
-  readonly surface?: boolean
 }
 
 /**
- * A click, a pen tap or a finger on a surface that a view draws. It counts when the pointer goes down, and it is held
- * until the pointer lifts. It is the left button of a mouse, unless you name another one: `click("Right")`. Read `pointer("x")` and `pointer("y")` in the handler to learn where it landed.
+ * A mouse button, a pen or a finger that goes down on the picture, a surface that a view draws. It is held until the pointer
+ * lifts. It is the left button of a mouse, unless you name another one: `pointerDown("Right")`. Read `pointer("x")` and
+ * `pointer("y")` in the handler to learn where it landed.
  *
  * A pointer that goes down on HTML belongs to the page, so a button of the page that presses the same action is pressed
  * once. A page that draws no surface uses `on("click", action)` in a view.
@@ -187,29 +138,25 @@ export interface ClickOptions {
  * ```ts
  * import { Input } from "arcadekit"
  *
- * const Court = Input.actions("Court", {
- *   Turn: Input.button([Input.key("Space"), Input.click()]),
- *   Aim: Input.button([Input.click("Right")])
+ * const Court = Input.actions("Court", { Turn: Input.button(), Aim: Input.button() })
+ * const CourtKeys = Input.bind(Court, {
+ *   Turn: [Input.key("Space"), Input.pointerDown()],
+ *   Aim: [Input.pointerDown("Right")]
  * })
  * ```
  *
  * @category Sources
  * @since 1.0.0-alpha.3
  */
-export function click(options?: ClickOptions): ButtonSource
-export function click(button: PointerButton, options?: ClickOptions): ButtonSource
-export function click(first: PointerButton | ClickOptions = {}, second: ClickOptions = {}): ButtonSource {
+export function pointerDown(options?: PointerDownOptions): ButtonSource
+export function pointerDown(button: PointerButton, options?: PointerDownOptions): ButtonSource
+export function pointerDown(first: PointerButton | PointerDownOptions = {}, second: PointerDownOptions = {}): ButtonSource {
   const [name, options] = typeof first === "string" ? [first, second] : ["Left" as const, first]
   const button = pointerButtons.indexOf(name)
   if (button === -1) throw new TypeError(`Unknown button of a mouse ${name}`)
   const device = options.device ?? "any"
   if (!devices.includes(device)) throw new TypeError("Unknown pointing device " + String(device))
-  const zone = region(options.zone)
-  if (zone && options.surface) throw new TypeError("A zone of a surface is not a region of the mounted element")
-  return Object.freeze({
-    _tag: "PointerDown" as const, device, button, ...(zone && { zone }),
-    ...(options.surface && { surface: true as const })
-  })
+  return Object.freeze({ _tag: "PointerDown" as const, device, button })
 }
 
 /**
@@ -233,16 +180,9 @@ export interface Repeat {
 /** The first extra press lands 20 ticks after the press, then one every 6 ticks. At 60 Hz that is 333 ms, then 100 ms. */
 export const repeatDefault: Repeat = Object.freeze({ delay: 20, interval: 6 })
 
-interface Defaults<S> {
-  /** Replacement defaults for a seat, for two players sharing one keyboard. Other seats use `sources`. */
-  readonly seats?: Readonly<Record<number, readonly S[]>>
-}
-
 /** A continuous value in [-1, 1]. The strongest source wins. */
 export interface Axis {
   readonly _tag: "Axis"
-  readonly sources: readonly AxisSource[]
-  readonly seats: Readonly<Record<number, readonly AxisSource[]>>
   /** Steps between zero and full deflection. Without it the value is continuous. */
   readonly steps?: number
 }
@@ -254,8 +194,6 @@ export interface Axis {
 export interface Button<out Global extends boolean = boolean> {
   readonly _tag: "Button"
   readonly global: Global
-  readonly sources: readonly ButtonSource[]
-  readonly seats: Readonly<Record<number, readonly ButtonSource[]>>
   readonly repeat?: Repeat
 }
 
@@ -264,11 +202,12 @@ export type Control = Axis | Button
 /** What a view can press: a button as it is declared. */
 export type Pressable = Action<string, Button>
 
-export interface AxisOptions extends Defaults<AxisSource> {
+export interface AxisOptions {
+  /** Steps between zero and full deflection, so that frames stay small and compare exactly. */
   readonly steps?: number
 }
 
-export interface ButtonOptions extends Defaults<ButtonSource> {
+export interface ButtonOptions {
   /** `true` for `repeatDefault`, or the delay and interval to use instead. */
   readonly repeat?: boolean | { readonly delay?: number; readonly interval?: number }
   readonly global?: boolean
@@ -281,64 +220,46 @@ function steps(value: number | undefined) {
   return value
 }
 
-function seatDefaults<S extends Source>(value: Readonly<Record<number, readonly S[]>> | undefined, of: (source: S) => boolean) {
-  const entries = Object.entries(value ?? {}).map(([seat, sources]) => {
-    const index = Number(seat)
-    if (!Number.isSafeInteger(index) || index < 0) throw new RangeError("Invalid seat")
-    if (!sources.every(of)) throw new TypeError("Source of the wrong kind for this control")
-    return [index, Object.freeze([...sources])] as const
-  })
-  return Object.freeze(Object.fromEntries(entries)) as Readonly<Record<number, readonly S[]>>
-}
-
-const isAxisSource = (source: Source): source is AxisSource =>
+/** Whether an axis can read this. */
+export const isAxisSource = (source: Source): source is AxisSource =>
   source._tag === "Keys" || source._tag === "PadAxis" || source._tag === "Pointer" || source._tag === "Wheel"
-const isButtonSource = (source: Source): source is ButtonSource =>
+/** Whether this is down or up. */
+export const isButtonSource = (source: Source): source is ButtonSource =>
   source._tag === "Key" || source._tag === "Pad" || source._tag === "PointerDown"
 
 /**
- * Declare a continuous control. `steps` quantizes it so that frames stay small and compare exactly.
+ * Declare a continuous control. `steps` quantizes it so that frames stay small and compare exactly. What drives it is in
+ * `Input.bind`.
  *
  * @category Controls
  * @since 1.0.0-alpha.3
  */
-export function axis(sources: readonly AxisSource[], options: AxisOptions = {}): Axis {
-  if (!sources.every(isAxisSource)) throw new TypeError("Expected axis sources")
+export function axis(options: AxisOptions = {}): Axis {
   const quantization = steps(options.steps)
-  return Object.freeze({
-    _tag: "Axis" as const, sources: Object.freeze([...sources]),
-    seats: seatDefaults(options.seats, isAxisSource),
-    ...(quantization !== undefined && { steps: quantization })
-  })
+  return Object.freeze({ _tag: "Axis" as const, ...(quantization !== undefined && { steps: quantization }) })
 }
 
 /**
- * Declare a button. `repeat` presses it again while it is held. A button without sources is pressed by a view only.
+ * Declare a button. `repeat` presses it again while it is held. What drives it is in `Input.bind`.
  *
  * @example
  * ```ts
  * import { Input } from "arcadekit"
  *
- * const Ui = Input.actions("Ui", { Up: Input.button([Input.key("ArrowUp")], { repeat: true }) })
+ * const Ui = Input.actions("Ui", { Up: Input.button() })
  * ```
  *
  * @category Controls
  * @since 1.0.0-alpha.3
  */
-export function button(sources?: readonly ButtonSource[], options?: ButtonOptions & { readonly global?: false }): Button<false>
-export function button(sources: readonly ButtonSource[], options: ButtonOptions & { readonly global: true }): Button<true>
-export function button(sources: readonly ButtonSource[] = [], options: ButtonOptions = {}): Button<boolean> {
-  if (!sources.every(isButtonSource)) throw new TypeError("Expected button sources")
-  const { repeat } = options
+export function button(options?: ButtonOptions & { readonly global?: false }): Button<false>
+export function button(options: ButtonOptions & { readonly global: true }): Button<true>
+export function button({ repeat, global = false }: ButtonOptions = {}): Button<boolean> {
   const timing = repeat === true ? repeatDefault : repeat ? { ...repeatDefault, ...repeat } : undefined
   if (timing && ![timing.delay, timing.interval].every(n => Number.isSafeInteger(n) && n > 0)) {
     throw new RangeError("Invalid repeat timing")
   }
-  return Object.freeze({
-    _tag: "Button" as const, global: options.global === true, sources: Object.freeze([...sources]),
-    seats: seatDefaults(options.seats, isButtonSource),
-    ...(timing && { repeat: Object.freeze(timing) })
-  })
+  return Object.freeze({ _tag: "Button" as const, global, ...(timing && { repeat: Object.freeze(timing) }) })
 }
 
 /** A named control. Its id is the wire, recording and persistence key. */
@@ -353,16 +274,16 @@ export type Group = Readonly<Record<string, Action>>
 export type IdsOf<G> = G extends unknown ? { readonly [K in keyof G]: G[K] extends Action<infer Id> ? Id : never }[keyof G] : never
 
 /**
- * Declare a feature's controls next to the feature. Each id is the group name, a dot and the control name, so
- * `Sail.Boost` reads the same in code, in a recording and in a saved binding.
+ * Declare a feature's controls next to the feature: what a player can do, and not with which key. Each id is the group
+ * name, a dot and the control name, so `Sail.Boost` reads the same in code, in a recording and in a saved binding.
  *
  * @example
  * ```ts
  * import { Input } from "arcadekit"
  *
  * export const Sail = Input.actions("Sail", {
- *   Steer: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 127 }),
- *   Boost: Input.button([Input.key("Space")])
+ *   Steer: Input.axis(),
+ *   Boost: Input.button()
  * })
  * ```
  *
@@ -394,9 +315,10 @@ export type Buttons<G> = { [K in keyof G]: G[K] extends Action<string, Button> ?
 /** The axes and buttons of a group under the names they are read by. */
 export type Values<G> = { readonly [K in keyof G]: Value<G[K]> }
 
-type SourceOf<C> = C extends Axis ? AxisSource : C extends Button ? ButtonSource : never
+/** What can drive a control of this kind. */
+export type SourceOf<C> = C extends Axis ? AxisSource : C extends Button ? ButtonSource : never
 
-/** One action paired with the sources a seat drives it with. */
+/** One action paired with the sources a seat drives it with. It is plain data, and what a page saves. */
 export interface Binding {
   readonly action: string
   readonly sources: readonly Source[]
@@ -404,23 +326,11 @@ export interface Binding {
   readonly seat?: number
 }
 
-/**
- * Pair an action with sources of the matching kind, replacing its declared defaults.
- *
- * @category Bindings
- * @since 1.0.0-alpha.3
- */
-export function bind<C extends Control>(
-  action: Action<string, C>, ...sources: readonly SourceOf<NoInfer<C>>[]
-): Binding {
-  return Object.freeze({ action: action.id, sources: Object.freeze([...sources]) as readonly Source[] })
-}
-
 const name = Schema.String.check(Schema.isNonEmpty())
 const index = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
-const fraction = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThanOrEqualTo(1))
-const Region = Schema.Struct({ x: fraction, y: fraction, width: fraction, height: fraction })
+/** A control on the screen that was drawn with a zone. Without its zone it would be the whole picture, so it is not read. */
+const gone = Schema.optionalKey(Schema.Never)
 
 /** Persist bindings only. Declarations live in code. Every source a seat can be bound to is here. */
 export const Source: Schema.Codec<Source> = Schema.Union([
@@ -429,8 +339,7 @@ export const Source: Schema.Codec<Source> = Schema.Union([
   Schema.TaggedStruct("PointerDown", {
     device: Schema.Literals(["any", "mouse", "touch", "pen"]),
     button: index,
-    zone: Schema.optionalKey(Region),
-    surface: Schema.optionalKey(Schema.Literal(true))
+    zone: gone
   }),
   Schema.TaggedStruct("Keys", { negative: name, positive: name }),
   Schema.TaggedStruct("PadAxis", {
@@ -438,10 +347,7 @@ export const Source: Schema.Codec<Source> = Schema.Union([
     deadZone: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0), Schema.isLessThan(1))),
     curve: Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThan(0)))
   }),
-  Schema.TaggedStruct("Pointer", {
-    axis: Schema.Literals(["x", "y"]), zone: Schema.optionalKey(Region),
-    surface: Schema.optionalKey(Schema.Literal(true)), hover: Schema.optionalKey(Schema.Literal(false))
-  }),
+  Schema.TaggedStruct("Pointer", { axis: Schema.Literals(["x", "y"]), zone: gone }),
   Schema.TaggedStruct("Wheel", { axis: Schema.Literals(["x", "y"]) })
 ])
 
@@ -451,14 +357,28 @@ export const Binding: Schema.Codec<Binding> = Schema.Struct({
   seat: Schema.optionalKey(index)
 })
 
-/** The sources a seat drives an action with: its binding if it has one, else the declared default for that seat. */
-export function sourcesOf(action: Action, seat: number, bindings: readonly Binding[] = []): readonly Source[] {
+/** What drives an action of a seat when its player changed nothing. */
+export type Defaults = (action: Action, seat: number) => readonly Source[]
+
+/** The sources a seat drives an action with: its binding if it has one, else the default for that seat. */
+export function sourcesOf(defaults: Defaults, action: Action, seat: number, bindings: readonly Binding[] = []): readonly Source[] {
   const binding = bindings.find(entry => entry.action === action.id && entry.seat === seat) ??
     bindings.find(entry => entry.action === action.id && entry.seat === undefined)
-  const kind = action.control._tag === "Axis" ? isAxisSource : isButtonSource
   // A stored binding can outlive a control that changed kind. One where nothing fits any more would leave the action
   // without a key, and one that is empty means that.
-  const fitting = binding?.sources.filter(kind)
+  const fitting = binding?.sources.filter(drives(action.control))
   if (fitting && (fitting.length > 0 || binding!.sources.length === 0)) return fitting
-  return action.control.seats[seat] ?? action.control.sources
+  return defaults(action, seat)
+}
+
+/** Whether a source can drive a control. */
+export const drives = (control: Control): (source: Source) => boolean => {
+  switch (control._tag) {
+    case "Axis": return isAxisSource
+    case "Button": return isButtonSource
+    default: {
+      const never: never = control
+      throw new TypeError(`Unknown control ${JSON.stringify(never)}`)
+    }
+  }
 }

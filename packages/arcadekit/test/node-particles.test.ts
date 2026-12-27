@@ -304,7 +304,8 @@ describe("particles of a node", () => {
 })
 
 it("goes on emitting when a rollback brings back the node of the game", () => {
-  const Pad = Input.actions("Range", { Fire: Input.button([Input.key("KeyF")]), Save: Input.button([Input.key("KeyS")]) })
+  const Pad = Input.actions("Range", { Fire: Input.button(), Save: Input.button() })
+  const PadKeys = Input.bind(Pad, { Fire: [Input.key("KeyF")], Save: [Input.key("KeyS")] })
   class Fuse extends Node.Service<Fuse>()("Fuse", { make: () => Effect.succeed({ lit: true }) }) {}
   class Range extends Node.Service<Range>()("Range", {
     make: Effect.fnUntraced(function*() {
@@ -329,7 +330,7 @@ it("goes on emitting when a rollback brings back the node of the game", () => {
       yield* Node.follow(Fuse, FuseView, { in: yield* Session.add("Arena", match.game, { at: Session.room("room") }) })
     })
   }) {}
-  const page = Effect.provide(Story.run(Browser.surface(Lobby, { size }), { input: [Pad] }), paper)
+  const page = Effect.provide(Story.run(Browser.surface(Lobby, { size })).pipe(Effect.provide(Input.layer(PadKeys))), paper)
   return inRoom(match as any, page as any, ({ story, beat }) => Effect.gen(function*() {
     const seen: { readonly count: number; readonly leaving: boolean }[] = []
     yield* story.hold(0, Pad.Fire, true)

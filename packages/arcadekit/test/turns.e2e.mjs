@@ -1,8 +1,9 @@
 import { strict as assert } from "node:assert"
 import { Effect, Option } from "effect"
+import { Input } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
-import { Choose, Keys, ParlorView, Table, fruit } from "./fixtures/turns/turns.ts"
+import { Choose, DefaultKeys, fruit, Keys, ParlorView, Table } from "./fixtures/turns/turns.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 /** The six choices the page makes, as the keys the page presses and the fruit each one stands for. */
@@ -10,7 +11,7 @@ const win = "333123"
 
 /** Play the same draft headless, and answer with the recording of the session the tree opened. */
 const record = Effect.gen(function*() {
-  const story = yield* Story.run(ParlorView, { input: [Keys] })
+  const story = yield* Story.run(ParlorView).pipe(Effect.provide(Input.layer(DefaultKeys)))
   yield* story.tick()
   for (const [at, digit] of [...win].entries()) {
     yield* story.tell(0, new Choose({ decision: fruit[Number(digit) - 1] }))

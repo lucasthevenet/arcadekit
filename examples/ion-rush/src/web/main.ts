@@ -3,9 +3,8 @@ import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser, WebAudio } from "arcadekit/browser"
-import { Menu } from "../game/menu.ts"
-import { Pilot } from "../race/controls.ts"
 import { graphics, quality } from "./graphics.ts"
+import { MenuKeys, PilotKeys } from "./keys.ts"
 import { screen } from "./screen.ts"
 import { platform } from "./services.ts"
 import "@fontsource-variable/archivo/standard.css"
@@ -16,7 +15,7 @@ const app = document.getElementById("app")!
 const play = Effect.gen(function* () {
   yield* WebAudio.unlockOn(document)
   yield* WebAudio.pauseWhileHidden(document)
-  const handle = yield* Browser.attach(screen, app, { input: [Menu, Pilot] })
+  const handle = yield* Browser.attach(screen, app).pipe(Effect.provide(Input.layer(MenuKeys, PilotKeys)))
   handle.clock.watch({
     drawn: frame => {
       if (frame.intervalMs !== null) quality.sample(frame.intervalMs)
@@ -30,7 +29,7 @@ const play = Effect.gen(function* () {
     graphics,
     Asset.layer(),
     WebAudio.layer(),
-    Layer.provide(Input.layerBindings({ key: "ion-rush" }), KeyValueStore.layerMemory)
+    Layer.provide(Input.layerStore({ key: "ion-rush" }), KeyValueStore.layerMemory)
   ]),
   Effect.catchCause(cause =>
     Effect.sync(() => {

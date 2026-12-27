@@ -77,7 +77,7 @@ export function predict(frame: Frame): Frame {
  * ```ts
  * import { Input } from "arcadekit"
  *
- * const Sail = Input.actions("Sail", { Boost: Input.button([Input.key("Space")]) })
+ * const Sail = Input.actions("Sail", { Boost: Input.button() })
  * Input.raise(Input.neutral, Sail.Boost).actions // { "Sail.Boost": { held: false, pressed: true } }
  * ```
  *

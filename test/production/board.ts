@@ -64,9 +64,14 @@ function backdrop() {
 
 /** A tap drops one marble where it lands, and the space key drops one over the middle. */
 export const Pad = Input.actions("Trial", {
-  Aim: Input.axis([Input.pointer("x", { surface: true })]),
-  Tap: Input.button([Input.click({ surface: true })]),
-  Middle: Input.button([Input.key("Space")])
+  Aim: Input.axis(),
+  Tap: Input.button(),
+  Middle: Input.button()
+})
+export const PadKeys = Input.bind(Pad, {
+  Aim: [Input.pointer("x")],
+  Tap: [Input.pointerDown()],
+  Middle: [Input.key("Space")]
 })
 
 /** A marble is an entity and no node, so the board draws all of them. */

@@ -10,8 +10,9 @@ import { Input, Message, Node, Player } from "arcadekit"
 
 export const Pad = Input.actions("Slipstream", {
   /** One press is one boost, by key, click or finger. */
-  Boost: Input.button([Input.key("Space"), Input.click({ surface: true })])
+  Boost: Input.button()
 })
+export const PadKeys = Input.bind(Pad, { Boost: [Input.key("Space"), Input.pointerDown()] })
 
 export class Boosted extends Message.make("Boosted", { by: Player.Id }) {}
 

@@ -43,7 +43,7 @@ export interface Me {
 export const Me: Context.Service<Me, { readonly id: Id }> = Here as never
 
 /**
- * Every seat of this machine. `seats` of `Browser.run` says how many there are, and that does not change.
+ * Every seat of this machine. `Input.layerSeats` says how many there are, and that does not change.
  *
  * @category Seats
  * @since 1.0.0-alpha.3
@@ -84,7 +84,7 @@ export interface Branches<out Shape> {
  * import { Effect } from "effect"
  * import { Input, Node, Seat } from "arcadekit"
  *
- * const Ui = Input.actions("Ui", { Ready: Input.button([Input.key("Enter"), Input.pad("Start")]) })
+ * const Ui = Input.actions("Ui", { Ready: Input.button() })
  *
  * class Place extends Node.Service<Place>()("Place", {
  *   make: Effect.gen(function*() {
@@ -129,8 +129,8 @@ type Alone = { readonly in?: never }
  * import { Effect } from "effect"
  * import { Input, Node, Player, Seat, Session } from "arcadekit"
  *
- * const Pad = Input.actions("Pad", { Boost: Input.button([Input.key("Space")]) })
- * const Keys = Input.actions("Hud", { Help: Input.button([Input.key("KeyH")]) })
+ * const Pad = Input.actions("Pad", { Boost: Input.button() })
+ * const Keys = Input.actions("Hud", { Help: Input.button() })
  *
  * class Car extends Node.Service<Car>()("Car", {
  *   make: Effect.gen(function*() {
@@ -186,7 +186,7 @@ export interface Group<out Shape, Props> {
  * import { Input, Node, Seat } from "arcadekit"
  *
  * const Ui = Input.actions("Ui", {
- *   Pause: Input.button([Input.key("Escape"), Input.pad("Start")]), Back: Input.button([Input.key("Backspace")])
+ *   Pause: Input.button(), Back: Input.button()
  * })
  *
  * class Menu extends Node.Service<Menu>()("Menu", {

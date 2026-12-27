@@ -2,13 +2,13 @@ import { Particles } from "arcadekit/particles"
 import { Effect } from "effect"
 import * as P from "pixi.js"
 import * as T from "three"
-import { Node, Session } from "arcadekit"
+import { Input, Node, Session } from "arcadekit"
 import type { Asset } from "arcadekit/assets"
 import { Browser } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
 import { Draw3D, Three } from "@arcadekit/three"
 import { Art } from "../packages/arcadekit/test/fixtures/assets/assets.ts"
-import { Pad, Rink, RinkGame } from "../packages/arcadekit/test/fixtures/rink/rink.ts"
+import { PadKeys, Rink, RinkGame } from "../packages/arcadekit/test/fixtures/rink/rink.ts"
 import { present, presentUntil, services, stage } from "../packages/arcadekit/test/surfaces.ts"
 import { model, triangle } from "../packages/three/test/triangle.ts"
 
@@ -139,10 +139,10 @@ export function run(name: "Pixi" | "Three") {
   }
   const onPixi = table(match => Node.follow(Rink, PixiRink, { in: match }), Art.car)
   const onThree = table(match => Node.follow(Rink, ThreeRink, { in: match }), shape)
-  const options = { input: [Pad] }
+  const input = Input.layer(PadKeys)
   const mount = (element: Element) => name === "Pixi"
-    ? Effect.provide(Browser.attach(onPixi, element, options), pixi)
-    : Effect.provide(Browser.attach(onThree, element, options), three)
+    ? Effect.provide(Browser.attach(onPixi, element), [pixi, input])
+    : Effect.provide(Browser.attach(onThree, element), [three, input])
 
   return Effect.gen(function*() {
     const cycles = 5

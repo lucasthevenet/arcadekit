@@ -14,11 +14,11 @@ import { sessionTimeline } from "../src/internal/kernel/timeline.js"
 import { joinHost, many, openHost } from "./hosting.ts"
 
 const Pad = Input.actions("Pad", {
-  Steer: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }),
-  Fire: Input.button([Input.key("KeyF")])
+  Steer: Input.axis({ steps: 4 }),
+  Fire: Input.button()
 })
 class Pick extends Message.player("Pad.Pick", { item: Schema.Int.check(Schema.isGreaterThan(0)) }) {}
-const Horn = Input.actions("Horn", { Honk: Input.button([Input.key("KeyH")]) })
+const Horn = Input.actions("Horn", { Honk: Input.button() })
 
 const steer = (value: number): Input.Frame => ({ actions: { [Pad.Steer.id]: value }, groups: [] })
 const away = (id: string): Member => ({ id, here: false })
@@ -438,7 +438,10 @@ describe("players that nobody controls", () => {
         return { match, huds: Effect.map(huds.all, all => all.map(({ id }) => id)) }
       })
     }) {}
-    const story = yield* Story.run({ kind: Page } as never, { seats: 2, input: [RaceGame] } as never) as unknown as Effect.Effect<Story.Local<any>>
+    const own = { controls: [Input.bind(Pad, { Steer: [], Fire: [] })] }
+    const story = yield* Story.run({ kind: Page } as never, {} as never).pipe(
+      Effect.provide(Input.layerSeats([own, own]))
+    ) as unknown as Effect.Effect<Story.Local<any>>
     const look = () => story.read(page => Effect.all({
       huds: page.huds, players: page.match.players, seats: page.match.mine, link: page.match.link
     } as Record<string, Effect.Effect<any>>))

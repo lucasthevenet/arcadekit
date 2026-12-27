@@ -3,9 +3,10 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { Bell, BellWalk, BellWalkGame, Hike, Hiker, pin } from "./constraints.ts"
+import { Bell, BellWalk, BellWalkGame, Hike, HikeKeys, Hiker, pin } from "./constraints.ts"
 
-const Page = Input.actions("Trail", { Restart: Input.button([Input.key("KeyR")]) })
+const Page = Input.actions("Trail", { Restart: Input.button() })
+const PageKeys = Input.bind(Page, { Restart: [Input.key("KeyR")] })
 
 class Walk extends Node.Service<Walk>()("Walk", {
   make: () => Effect.map(Session.add("Match", BellWalkGame), match => ({ match }))
@@ -64,11 +65,9 @@ const TrailView = Browser.node(Trail, h => h.main(
   ...h.nodes(WalkView)
 ))
 
-const play = Browser.run(TrailView, document.getElementById("game")!, {
-  input: [Hike, Page], swallow: ["ArrowLeft", "ArrowRight"]
-}).pipe(Effect.provide([
+const play = Browser.run(TrailView, document.getElementById("game")!, { swallow: ["ArrowLeft", "ArrowRight"] }).pipe(Effect.provide([
   Rapier2D.layer,
-  Layer.provide(Input.layerBindings({ key: "constraints" }), KeyValueStore.layerMemory)
+  Layer.provide(Input.layerStore({ key: "constraints" }), KeyValueStore.layerMemory), Input.layer(HikeKeys, PageKeys)
 ]))
 
 const fiber = Effect.runFork(Effect.scoped(play))

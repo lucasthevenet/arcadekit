@@ -25,7 +25,7 @@ const LanternHill = Browser.node(Island, Effect.fnUntraced(function*(h, hillside
 
 const play = Browser.run(LanternHill, panel).pipe(
   Effect.scoped,
-  Effect.provide(Layer.provide(Input.layerBindings({ key: "lighting" }), KeyValueStore.layerMemory))
+  Effect.provide([Input.layer(Input.bind(Controls, { Sunset: [] })), Layer.provide(Input.layerStore({ key: "lighting" }), KeyValueStore.layerMemory)])
 )
 
 const run = Effect.runFork(play.pipe(Effect.catchCause(cause => Effect.sync(() => {

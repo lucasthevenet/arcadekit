@@ -13,6 +13,7 @@ import { inRoom, pressing, type Room } from "./page-room.ts"
 import { many } from "./hosting.ts"
 
 const Pad = Input.actions("Street", { Go: Input.button(), Do: Input.button() })
+const PadKeys = Input.bind(Pad, { Go: [], Do: [] })
 const step = 10
 const size = [10, 10] as const
 
@@ -65,7 +66,7 @@ describe("a session of this machine", () => {
       })
     }) {}
     const view = Browser.surface(Page, { size })
-    const story = yield* Story.run(view, { input: [Pad] })
+    const story = yield* Story.run(view).pipe(Effect.provide(Input.layer(PadKeys)))
     yield* story.hold(0, Pad.Go, true)
     yield* story.tick(3)
     story.paint(view, { alpha: 0.25 })
@@ -85,7 +86,7 @@ describe("a session of this machine", () => {
     }) {}
     let x: number | undefined
     const view = Browser.surface(Pauser, { size })
-    const story = yield* Story.run(view, { input: [Pad] })
+    const story = yield* Story.run(view).pipe(Effect.provide(Input.layer(PadKeys)))
     const drawn: (number | undefined)[] = []
     const frames = () => [0, 0.5, 1].forEach(alpha => {
       story.paint(view, { alpha })
@@ -229,7 +230,7 @@ describe("a node that was not there at the last tick", () => {
       })
     }) {}
     const view = Browser.game(Node.simulation(Fair, { input: [Pad] }), FairView, { size })
-    const story = yield* Story.run(view, { input: [Pad] })
+    const story = yield* Story.run(view).pipe(Effect.provide(Input.layer(PadKeys)))
     const drawn = () => {
       seen = []
       story.paint(view, { alpha: 0.5 })
@@ -265,7 +266,7 @@ describe("a node that was not there at the last tick", () => {
       })
     }) {}
     const view = Browser.surface(Menu, { size })
-    const story = yield* Story.run(view, { input: [Pad] })
+    const story = yield* Story.run(view).pipe(Effect.provide(Input.layer(PadKeys)))
     const drawn = () => {
       seen = []
       story.paint(view, { alpha: 0.5 })
@@ -343,7 +344,7 @@ describe("a session that predicts", () => {
     test: (room: Room, frames: ReturnType<typeof pageOf>["frames"]) => Effect.Effect<void, unknown, Scope.Scope | Session.Transport>
   ) => {
     const { view, frames } = pageOf()
-    return inRoom(online, Story.run(view, { input: [Pad] }).pipe(Effect.provide(Canvas.layer)), room => test(room as Room, frames))
+    return inRoom(online, Story.run(view).pipe(Effect.provide([Canvas.layer, Input.layer(PadKeys)])), room => test(room as Room, frames))
   }
 
   it("glides once from a guess the room corrected to what is right", () => run(({ story, beat }, frames) => Effect.gen(function*() {

@@ -4,7 +4,7 @@ import { Input, Node, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
 import { Nav } from "arcadekit/navigation"
-import { Budget, Controls, Harbor, HarborGame, Pick, type Tool, chart } from "./navigation.ts"
+import { Budget, chart, Controls, ControlsKeys, Harbor, HarborGame, Pick, type Tool } from "./navigation.ts"
 import { boat as hull, buoy, cell, flag, height, paint, terrain, width } from "./harbor-art.ts"
 
 // The sprites are offscreen canvases with two pixels to a unit, built once when the page loads this module.
@@ -150,10 +150,10 @@ const PilotView = Browser.node(Pilot, (h, { match }) => h.div(
 
 /** The browser entry: one element holds the chart and the page around it, because both are one view tree. */
 export const play = (element: HTMLElement) =>
-  Browser.run(PilotView, element, { input: [Controls] }).pipe(
+  Browser.run(PilotView, element).pipe(
     Effect.scoped,
     Effect.provide([
       Canvas.configure({ pixelRatio: 2 }).layer,
-      Layer.provide(Input.layerBindings({ key: "navigation" }), KeyValueStore.layerMemory)
+      Layer.provide(Input.layerStore({ key: "navigation" }), KeyValueStore.layerMemory), Input.layer(ControlsKeys)
     ])
   )

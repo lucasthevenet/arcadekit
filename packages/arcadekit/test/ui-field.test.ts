@@ -1,7 +1,7 @@
 /** Fields that a player writes in, and HTML as a part of a surface, without a browser. */
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { Node, Seat } from "arcadekit"
+import { Input, Node, Seat } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { UI } from "arcadekit/ui"
@@ -24,7 +24,7 @@ const form = (props: Partial<UI.TextFieldProps> = {}, kept = (text: string) => t
       return { name: name.get }
     })
   }) {}
-  const view = Browser.surface(Page, { size: [300, 120] }), story = yield* Story.run(view, { input: [UI.Keys] }), ui = story.ui(view)
+  const view = Browser.surface(Page, { size: [300, 120] }), story = yield* Story.run(view).pipe(Effect.provide(Input.layer(UI.DefaultKeys))), ui = story.ui(view)
   const texts = () => all(story.paint(view) as readonly Canvas.Node[]).flatMap(node => node._tag === "Text" ? [node.value] : [])
   return { log, story, ui, texts, name: story.read(page => page.name), field: ui.find("textbox", "Your name") }
 })

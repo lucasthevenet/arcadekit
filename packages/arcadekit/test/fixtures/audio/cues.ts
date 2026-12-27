@@ -40,8 +40,12 @@ export class Finished extends Message.make("Finished", { distance: Schema.Finite
 
 /** The keys the page offers, and a tap on the track. Its two buttons raise the same input. */
 export const Pad = Input.actions("Sprint", {
-  Boost: Input.button([Input.key("Space"), Input.click({ surface: true })]),
-  Restart: Input.button([Input.key("KeyR")])
+  Boost: Input.button(),
+  Restart: Input.button()
+})
+export const PadKeys = Input.bind(Pad, {
+  Boost: [Input.key("Space"), Input.pointerDown()],
+  Restart: [Input.key("KeyR")]
 })
 
 export class Sprint extends Node.Service<Sprint>()("Sprint", {

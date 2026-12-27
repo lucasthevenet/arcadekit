@@ -7,7 +7,8 @@ import { Story } from "arcadekit/testing"
 import { inRoom, pressing } from "./page-room.ts"
 import { many } from "./hosting.ts"
 
-const Pad = Input.actions("Ships", { Hit: Input.button([Input.key("KeyH")]), Sink: Input.button([Input.key("KeyS")]) })
+const Pad = Input.actions("Ships", { Hit: Input.button(), Sink: Input.button() })
+const PadKeys = Input.bind(Pad, { Hit: [Input.key("KeyH")], Sink: [Input.key("KeyS")] })
 
 class Gun extends Node.Service<Gun>()("Gun", {
   make: Effect.fnUntraced(function*() {
@@ -51,7 +52,7 @@ const play = <E>(
   class Page extends Node.Service<Page>()("Page", { make: () => make }) {}
   const view = Browser.surface(Page, { size })
   return Effect.runPromise(Effect.gen(function*() {
-    const story = yield* Story.run(view, { input: [Pad] })
+    const story = yield* Story.run(view).pipe(Effect.provide(Input.layer(PadKeys)))
     yield* story.tick(2)
     yield* test(story as never, at => void story.paint(view, at))
   }).pipe(Effect.provide(Canvas.layer), Effect.scoped) as Effect.Effect<void>)
@@ -193,7 +194,7 @@ describe("what every machine agrees on", () => {
       })
     }) {}
     const view = Browser.surface(Lobby, { size })
-    return inRoom(online, Story.run(view, { input: [Pad] }).pipe(Effect.provide(Canvas.layer)), ({ story, beat }) => Effect.gen(function*() {
+    return inRoom(online, Story.run(view).pipe(Effect.provide([Canvas.layer, Input.layer(PadKeys)])), ({ story, beat }) => Effect.gen(function*() {
       yield* story.hold(0, Pad.Hit, true)
       for (let i = 0; i < 12; i++) {
         yield* story.tick()
@@ -236,7 +237,7 @@ describe("what every machine agrees on", () => {
       make: Effect.fnUntraced(function*() { yield* Node.follow(Shot, ShotView, { in: yield* Session.add("Match", online.game, { at: Session.room("room") }) }) })
     }) {}
     const view = Browser.surface(Lobby, { size })
-    return inRoom(online, Story.run(view, { input: [Pad] }).pipe(Effect.provide(Canvas.layer)), ({ story, beat }) => Effect.gen(function*() {
+    return inRoom(online, Story.run(view).pipe(Effect.provide([Canvas.layer, Input.layer(PadKeys)])), ({ story, beat }) => Effect.gen(function*() {
       yield* story.hold(0, Pad.Hit, true)
       yield* story.tick()
       story.paint(view)
@@ -279,7 +280,7 @@ describe("what every machine agrees on", () => {
       make: Effect.fnUntraced(function*() { yield* Node.follow(Shot, ShotView, { in: yield* Session.add("Match", online.game, { at: Session.room("room") }) }) })
     }) {}
     const view = Browser.surface(Lobby, { size })
-    return inRoom(online, Story.run(view, { input: [Pad] }).pipe(Effect.provide(Canvas.layer)), ({ story, beat }) => Effect.gen(function*() {
+    return inRoom(online, Story.run(view).pipe(Effect.provide([Canvas.layer, Input.layer(PadKeys)])), ({ story, beat }) => Effect.gen(function*() {
       yield* story.hold(0, Pad.Hit, true)
       yield* story.tick()
       yield* beat(1, pressing(Pad.Hit))

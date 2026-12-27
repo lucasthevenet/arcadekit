@@ -268,7 +268,7 @@ describe("the confirm path", () => {
 
 // Rules of the timeline that only a session shows: what a prediction repeats, and what a recording carries ----------
 
-const Pad = Input.actions("Taps", { Go: Input.button([Input.key("Space")]) })
+const Pad = Input.actions("Taps", { Go: Input.button() })
 /** Counts the presses of everybody, and the ticks somebody held the button for. */
 class Taps extends Node.Service<Taps>()("Taps", {
   make: Effect.fnUntraced(function*() {

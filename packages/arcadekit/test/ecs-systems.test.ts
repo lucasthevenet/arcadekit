@@ -46,7 +46,7 @@ it("compilation orders phases and dependencies and rejects ambiguous schedules",
 })
 
 it.effect("a game lists what its systems read, and a node hears only what a system sends", () => Effect.gen(function*() {
-  const Pad = Input.actions("Systems", { Go: Input.button([Input.key("KeyG")]) })
+  const Pad = Input.actions("Systems", { Go: Input.button() })
   const drive = System.define("Drive", { phase: Phase.input, actions: { Go: Pad.Go } }).make(() => {})
   const say = System.define("Say", { phase: Phase.commit, sends: [Delivered] }).make(() => {})
   const host = (system: System.System, heard: Message.Any = Delivered) => {

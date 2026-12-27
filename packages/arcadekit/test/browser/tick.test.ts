@@ -5,7 +5,7 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 
-const memory = Layer.provide(Input.layerBindings({ key: "tick" }), KeyValueStore.layerMemory)
+const memory = Layer.provide(Input.layerStore({ key: "tick" }), KeyValueStore.layerMemory)
 const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { timeout: 5000, interval: 10 }))
 
 const counting = Effect.gen(function*() {

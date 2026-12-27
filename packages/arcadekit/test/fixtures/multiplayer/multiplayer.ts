@@ -13,8 +13,12 @@ export class Dashed extends Message.make("Dashed", { by: Player.Id }) {}
 export class Tired extends Message.make("Tired", { by: Player.Id }) {}
 
 export const Pad = Input.actions("Race", {
-  Move: Input.axis([Input.keys("KeyD", "KeyA"), Input.padAxis("LeftX", { deadZone: 0.15 })], { steps: 127 }),
-  Dash: Input.button([Input.key("Space"), Input.pad("South")])
+  Move: Input.axis({ steps: 127 }),
+  Dash: Input.button()
+})
+export const PadKeys = Input.bind(Pad, {
+  Move: [Input.keys("KeyD", "KeyA"), Input.padAxis("LeftX", { deadZone: 0.15 })],
+  Dash: [Input.key("Space"), Input.pad("South")]
 })
 
 export class Car extends Node.Service<Car>()("Car", {

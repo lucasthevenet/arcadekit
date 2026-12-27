@@ -16,8 +16,8 @@ const seen = Query.make({ read: { position: Position } })
 const Clicks = Resource.make("Clicks", Schema.Int, () => 0)
 
 const Pad = Input.actions("Drive", {
-  Push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }),
-  Honk: Input.button([Input.key("KeyH")]),
+  Push: Input.axis({ steps: 4 }),
+  Honk: Input.button(),
   Spawn: Input.button()
 })
 const you = Player.Id.make("0"), other = Player.Id.make("1")

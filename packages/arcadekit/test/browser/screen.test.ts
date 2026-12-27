@@ -6,7 +6,8 @@ import { userEvent } from "vitest/browser"
 import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 
-const Pad = Input.actions("Probe", { Load: Input.button([Input.key("KeyL")]) })
+const Pad = Input.actions("Probe", { Load: Input.button() })
+const PadKeys = Input.bind(Pad, { Load: [Input.key("KeyL")] })
 
 class Profile extends Context.Service<Profile, { readonly name: Effect.Effect<string> }>()("probe/Profile") {}
 
@@ -16,7 +17,7 @@ const mount = Effect.acquireRelease(Effect.sync(() => {
   return element
 }), element => Effect.sync(() => element.remove()))
 
-const memory = Layer.provide(Input.layerBindings({ key: "probe" }), KeyValueStore.layerMemory)
+const memory = Layer.provide(Input.layerStore({ key: "probe" }), KeyValueStore.layerMemory)
 const wait = (ms: number) => Effect.promise(() => new Promise(resolve => setTimeout(resolve, ms)))
 
 /** Poll until a check holds. A busy machine is slow, so only a result that never comes is a failure. */
@@ -40,9 +41,9 @@ const RootView = Browser.node(Root, Effect.fnUntraced(function*(h, root) {
 it.live.each(["a key", "a click"])("an effect that %s starts outlives its tick and meets the app's services", by =>
   Effect.gen(function*() {
     const element = yield* mount
-    yield* Effect.forkScoped(Browser.run(RootView, element, { input: [Pad] }).pipe(
+    yield* Effect.forkScoped(Browser.run(RootView, element).pipe(
       Effect.provideService(Profile, { name: Effect.andThen(Effect.sleep("60 millis"), Effect.succeed("Ada")) }),
-      Effect.provide(memory)
+      Effect.provide([memory, Input.layer(PadKeys)])
     ))
     yield* until(() => expect(element.querySelector(".root")).not.toBeNull())
     if (by === "a click") element.querySelector<HTMLElement>(".root")!.click()
@@ -58,8 +59,8 @@ it.live("the clock runs at the fixed rate whatever the display does", () => Effe
   let id = 0
   vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => (queue.set(++id, callback), id))
   vi.spyOn(window, "cancelAnimationFrame").mockImplementation(at => void queue.delete(at))
-  yield* Effect.forkScoped(Browser.run(RootView, element, { input: [Pad] }).pipe(
-    Effect.provideService(Profile, { name: Effect.succeed("Ada") }), Effect.provide(memory)
+  yield* Effect.forkScoped(Browser.run(RootView, element).pipe(
+    Effect.provideService(Profile, { name: Effect.succeed("Ada") }), Effect.provide([memory, Input.layer(PadKeys)])
   ))
   yield* wait(20)
   const ticks = () => Number((element.querySelector(".root") as HTMLElement).dataset.ticks)
@@ -107,7 +108,7 @@ const ShellView = Browser.node(Shell, h => h.div(...h.nodes(MineView)))
 
 it.live("a click in a player's own view speaks for that player", () => Effect.gen(function*() {
   const element = yield* mount
-  yield* Effect.forkScoped(Effect.provide(Browser.run(ShellView, element, { seats: 2 }), memory))
+  yield* Effect.forkScoped(Effect.provide(Browser.run(ShellView, element).pipe(Effect.provide(Input.layerSeats([{ controls: [PadKeys] }, { controls: [PadKeys] }]))), memory))
   yield* until(() => expect(element.querySelector(".mine-1")).not.toBeNull())
   ;(element.querySelector(".mine-1") as HTMLElement).click()
   yield* until(() => expect(element.querySelector(".mine-1")?.textContent).toBe("1"))
@@ -126,8 +127,8 @@ it.live("a rebind is saved, and the next run starts from it", () => Effect.gen(f
   const SetupView = Browser.node(Setup, Effect.fnUntraced(function*(h, { listening }) {
     return h.p.attrs({ class: "setup" }).children((yield* listening) ? "listening" : "idle")
   }))
-  yield* Effect.forkScoped(Browser.run(SetupView, element, { input: [Pad] }).pipe(
-    Effect.provideService(Input.BindingStore, store)
+  yield* Effect.forkScoped(Browser.run(SetupView, element).pipe(
+    Effect.provide(Input.layer(PadKeys)), Effect.provideService(Input.BindingStore, store)
   ))
   const shown = () => element.querySelector(".setup")?.textContent
   yield* until(() => expect(shown()).toBe("idle"))
@@ -142,8 +143,8 @@ it.live("text typed into a field stays in the field", () => Effect.gen(function*
   const field = document.createElement("input")
   element.before(field)
   yield* Effect.addFinalizer(() => Effect.sync(() => field.remove()))
-  yield* Effect.forkScoped(Browser.run(RootView, element, { input: [Pad] }).pipe(
-    Effect.provideService(Profile, { name: Effect.succeed("Ada") }), Effect.provide(memory)
+  yield* Effect.forkScoped(Browser.run(RootView, element).pipe(
+    Effect.provideService(Profile, { name: Effect.succeed("Ada") }), Effect.provide([memory, Input.layer(PadKeys)])
   ))
   const ticks = () => Number(element.querySelector<HTMLElement>(".root")?.dataset["ticks"])
   yield* until(() => expect(ticks()).toBeGreaterThan(0))
@@ -175,7 +176,7 @@ const SliderView = Browser.node(Slider, Effect.fnUntraced(function*(h, slider) {
 it.live("an HTML view has the input element and what its node hears beside it", () =>
   Effect.gen(function*() {
     const element = yield* mount
-    yield* Effect.forkScoped(Browser.run(SliderView, element, { input: [Pad] }).pipe(Effect.provide(memory)))
+    yield* Effect.forkScoped(Browser.run(SliderView, element).pipe(Effect.provide([memory, Input.layer(PadKeys)])))
     const dial = () => element.querySelector<HTMLInputElement>("#dial")
     yield* until(() => expect(dial()).not.toBeNull())
     expect(dial()!.type).toBe("range")
@@ -191,12 +192,12 @@ it.live("a page that provides no store keeps its bindings while it is open", () 
   const element = yield* mount
   class Setup extends Node.Service<Setup>()("Setup", {
     make: Effect.map(Seat.of(Seat.first).bindings, keys =>
-      ({ remap: keys.rebind(Pad.Load, [Input.key("KeyQ")]), key: keys.label(Pad.Load) }))
+      ({ remap: keys.use(Input.bind(Pad, { Load: [Input.key("KeyQ")] })), key: keys.label(Pad.Load) }))
   }) {}
   const SetupView = Browser.node(Setup, Effect.fnUntraced(function*(h, { remap, key }) {
     return h.button.attrs({ class: "setup" }).on("click", remap).children(yield* key)
   }))
-  yield* Effect.forkScoped(Browser.run(SetupView, element, { input: [Pad] }))
+  yield* Effect.forkScoped(Browser.run(SetupView, element).pipe(Effect.provide(Input.layer(PadKeys))))
   const button = () => element.querySelector<HTMLElement>(".setup")!
   yield* until(() => expect(button()?.textContent).toContain("L"))
   button().click()
@@ -223,10 +224,10 @@ it.live("a page that is one game shows a node that follows it or a screen of it,
     }) {}
     const html = yield* mount, painted = yield* mount
     const options = { props: { rope: 5 }, seed: 9 }
-    yield* Effect.forkScoped(Browser.run(Browser.game(TugGame, TugScreen, options), html, { input: [Pad], seats: 2 }))
+    yield* Effect.forkScoped(Browser.run(Browser.game(TugGame, TugScreen, options), html).pipe(Effect.provide(Input.layerSeats([{ controls: [PadKeys] }, { controls: [PadKeys] }]))))
     yield* Effect.forkScoped(Browser.run(
-      Browser.game(TugGame, Rope, { ...options, size: [40, 20], label: "A rope" }), painted, { input: [Pad] }
-    ).pipe(Effect.provide(Canvas.layer)))
+      Browser.game(TugGame, Rope, { ...options, size: [40, 20], label: "A rope" }), painted
+    ).pipe(Effect.provide([Canvas.layer, Input.layer(PadKeys)])))
     const shown = () => html.querySelector<HTMLElement>("main > .tug")
     yield* until(() => expect(shown()?.textContent).toBe("5 for 2"))
     yield* Effect.promise(() => userEvent.keyboard("l"))

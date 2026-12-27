@@ -12,7 +12,7 @@ import * as Fiber from "effect/Fiber"
 import * as Scheduler from "effect/Scheduler"
 import type * as Scope from "effect/Scope"
 import { type Act, type Frame, neutral, raise } from "../../input/frame.js"
-import type { Bound } from "../../input/rebinding.js"
+import type { Every } from "../../input/rebinding.js"
 import type { Hold } from "../../input/sampler.js"
 import { Id as PlayerId } from "../../Player.js"
 import type * as Policy from "../../Policy.js"
@@ -61,7 +61,7 @@ export interface Page<E = never, R = never> {
   readonly tree: Tree
   /** The node the program gave, below the one that holds the bindings. */
   readonly root: Live
-  readonly bindings: Bound
+  readonly bindings: Every
   /** What the players do with the controls. */
   readonly hands: Hands
   /** What they hold with an element or a control. */
@@ -172,7 +172,7 @@ export function page<E = never, R = never>(
   const tree = new Tree(services, start)
   tree.root = tree.now(tree.mount(kind, "Page", props, undefined))
   const root = tree.root.children[0]!
-  const bindings = tree.root.shape!.of as Bound
+  const bindings = tree.root.shape!.of as Every
 
   /** What a session is sent of one station's raw frame: what reaches its node, and of the messages those it accepts. */
   function passed(match: Driven<E, R>, { seat, player }: Seat<PlayerId>, frame: Frame): Frame {

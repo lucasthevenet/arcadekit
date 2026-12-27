@@ -1,12 +1,13 @@
 /** Wind Relay: menus around a session, a pause that stops its clock, and a save that brings it back. */
 import { Effect, Option, type Scope } from "effect"
 import { describe, expect, it } from "vitest"
+import { Input } from "arcadekit"
 import { Canvas } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
-import { Pad, Race } from "./fixtures/race/race.ts"
-import { Keys, Lobby, PauseMenu, Racing, RelayScreen, Results, WindRelay } from "./fixtures/relay/relay.ts"
+import { Pad, PadKeys, Race } from "./fixtures/race/race.ts"
+import { DefaultKeys, Keys, Lobby, PauseMenu, Racing, RelayScreen, Results, WindRelay } from "./fixtures/relay/relay.ts"
 
-const open = Effect.provide(Story.run(RelayScreen, { input: [Keys, Pad] }), Canvas.layer)
+const open = Effect.provide(Story.run(RelayScreen).pipe(Effect.provide(Input.layer(DefaultKeys, PadKeys))), Canvas.layer)
 const run = <A, E>(body: Effect.Effect<A, E, Scope.Scope>) => Effect.runPromise(Effect.scoped(body))
 type Page = Story.Local<typeof WindRelay.Service>
 

@@ -7,7 +7,7 @@ import type { Browser } from "arcadekit/browser"
 
 /** What a page would keep between runs, in memory. */
 export const services = Layer.mergeAll(
-  Layer.provide(Input.layerBindings({ key: "surfaces" }), KeyValueStore.layerMemory),
+  Layer.provide(Input.layerStore({ key: "surfaces" }), KeyValueStore.layerMemory),
   Asset.layer({ maxEntries: 0 })
 )
 

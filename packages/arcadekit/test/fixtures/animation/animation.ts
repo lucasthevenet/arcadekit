@@ -15,7 +15,8 @@ class Delivered extends Message.make("Delivered") {}
 class Busy extends Message.make("Busy") {}
 class Landed extends Message.make("Landed") {}
 /** One control for the whole page: it starts a run, flaps during it and starts the next one after it. */
-export const Wings = Input.actions("Wings", { Flap: Input.button([Input.key("Space")]) })
+export const Wings = Input.actions("Wings", { Flap: Input.button() })
+export const WingsKeys = Input.bind(Wings, { Flap: [Input.key("Space")] })
 export const flight = 72
 export const deliveries = 5
 export const end = flight * deliveries

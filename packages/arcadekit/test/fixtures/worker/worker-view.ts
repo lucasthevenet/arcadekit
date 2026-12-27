@@ -8,7 +8,7 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Session, Tick } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Transport } from "arcadekit/transport"
-import { Pad, Shoal, ShoalGame, draw, project, room } from "./worker.ts"
+import { Pad, Shoal, ShoalGame, draw, project, room, PadKeys } from "./worker.ts"
 
 declare const WORKER_SOURCE: string
 
@@ -65,10 +65,8 @@ const threaded = Layer.succeed(Session.Transport, {
     })
 })
 
-const bindings = Layer.provide(Input.layerBindings({ key: "current" }), KeyValueStore.layerMemory)
+const bindings = Layer.provide(Input.layerStore({ key: "current" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Browser.run(PageView, document.getElementById("game")!, {
-    input: [Pad], clock: Tick.fixed(30)
-  })).pipe(Effect.provide([bindings, threaded, Canvas.layer]))
+  Effect.scoped(Browser.run(PageView, document.getElementById("game")!, { clock: Tick.fixed(30) }).pipe(Effect.provide(Input.layer(PadKeys)))).pipe(Effect.provide([bindings, threaded, Canvas.layer]))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

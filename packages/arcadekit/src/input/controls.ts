@@ -42,7 +42,7 @@ export interface Controls<Need, By> {
  * import { Effect } from "effect"
  * import { Input, Node, Player } from "arcadekit"
  *
- * const Drive = Input.actions("Drive", { Steer: Input.axis([Input.keys("KeyA", "KeyD")]) })
+ * const Drive = Input.actions("Drive", { Steer: Input.axis() })
  *
  * class Car extends Node.Service<Car>()("Car", {
  *   make: Effect.gen(function*() {
@@ -74,7 +74,7 @@ export const read: Controls<Owned, void>["read"] = group => valuesOf(group, own)
  * import { Effect } from "effect"
  * import { Input, Node } from "arcadekit"
  *
- * const Pad = Input.actions("Pad", { Jump: Input.button([Input.key("Space")]) })
+ * const Pad = Input.actions("Pad", { Jump: Input.button() })
  *
  * class Runner extends Node.Service<Runner>()("Runner", {
  *   make: Effect.gen(function*() {
@@ -105,7 +105,7 @@ export const pressed: Controls<Owned, void>["pressed"] = action => didOf(action.
  * import { Effect } from "effect"
  * import { Input, Node } from "arcadekit"
  *
- * const Drive = Input.actions("Drive", { Gas: Input.button([Input.key("KeyW")]) })
+ * const Drive = Input.actions("Drive", { Gas: Input.button() })
  *
  * // Add it to the branch of a player who has just crashed.
  * export class Stunned extends Node.Service<Stunned>()("Stunned", {
@@ -144,7 +144,7 @@ export type Driven<G> = {
  * import { Effect } from "effect"
  * import { Input, Node, Player } from "arcadekit"
  *
- * const Pad = Input.actions("Pad", { Steer: Input.axis([Input.keys("KeyA", "KeyD")]) })
+ * const Pad = Input.actions("Pad", { Steer: Input.axis() })
  *
  * class Car extends Node.Contract<Car, { readonly x: Effect.Effect<number> }>()("Car") {}
  *
@@ -189,7 +189,7 @@ export const drive = <const G extends Group, R>(
  * import { Input, Node, Seat } from "arcadekit"
  * import { Browser } from "arcadekit/browser"
  *
- * const Pad = Input.actions("Pad", { Boost: Input.button([Input.key("Space")]) })
+ * const Pad = Input.actions("Pad", { Boost: Input.button() })
  *
  * class Hud extends Node.Service<Hud>()("Hud", { make: Effect.succeed({ boost: Input.press(Pad.Boost) }) }) {}
  * export const HudView = Browser.node(Hud, (h, { boost }) => h.button.on("click", boost).children("Boost"))

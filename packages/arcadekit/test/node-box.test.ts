@@ -9,7 +9,8 @@ import { program } from "../src/internal/kernel/program.js"
 import type { Input as Frames } from "../src/internal/kernel/records.js"
 import { present } from "../src/internal/kernel/players.js"
 
-const Pad = Input.actions("Pad", { Add: Input.button([Input.key("KeyA")]), End: Input.button([Input.key("KeyE")]) })
+const Pad = Input.actions("Pad", { Add: Input.button(), End: Input.button() })
+const PadKeys = Input.bind(Pad, { Add: [Input.key("KeyA")], End: [Input.key("KeyE")] })
 const size = [100, 100] as const
 const run = <A>(test: Effect.Effect<A, unknown, any>) =>
   Effect.runPromise(test.pipe(Effect.provide(Canvas.layer), Effect.scoped) as Effect.Effect<A>)
@@ -51,7 +52,7 @@ it("belongs to the node that fills it, with its state, its handlers and its end"
       return { heard: Effect.flatMap(desks.all, all => Effect.forEach(all, desk => desk.heard)), knobs: knobs.get }
     })
   }) {}
-  const story = yield* Story.run(Browser.surface(Page, { size }), { input: [Pad] })
+  const story = yield* Story.run(Browser.surface(Page, { size })).pipe(Effect.provide(Input.layer(PadKeys)))
   const press = Effect.andThen(story.press(0, Pad.Add), Effect.all([story.read(page => page.heard), story.read(page => page.knobs)]))
   expect(yield* press).toEqual([[0], 0])
   expect(yield* press).toEqual([[1], 1])

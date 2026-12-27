@@ -17,10 +17,11 @@ import { joinHost, many, openHost } from "../../hosting.ts"
 const room = "lab", hz = 30
 
 const Keys = Input.actions("Keys", {
-  Brake: Input.button([Input.key("KeyA")]),
-  Accelerate: Input.button([Input.key("KeyD")]),
-  Dash: Input.button([Input.key("Space")])
+  Brake: Input.button(),
+  Accelerate: Input.button(),
+  Dash: Input.button()
 })
+const DefaultKeys = Input.bind(Keys, { Brake: [Input.key("KeyA")], Accelerate: [Input.key("KeyD")], Dash: [Input.key("Space")] })
 type Pedal = "brake" | "accelerate"
 
 /** What Coral's session says after a tick: its prediction, what the room settled, and how often it ran again. */
@@ -181,9 +182,7 @@ const LabView = Browser.node(Lab, Effect.fnUntraced(function*(h, lab) {
 }))
 
 export const play = Effect.scoped(Effect.gen(function*() {
-  return yield* Browser.run(LabView, document.getElementById("game")!, {
-    props: yield* bench, input: [Keys], clock: Tick.fixed(hz)
-  })
+  return yield* Browser.run(LabView, document.getElementById("game")!, { props: yield* bench, clock: Tick.fixed(hz) }).pipe(Effect.provide(Input.layer(DefaultKeys)))
 })).pipe(Effect.provide([
-  Layer.provide(Input.layerBindings({ key: "rollback" }), KeyValueStore.layerMemory), Canvas.layer
+  Layer.provide(Input.layerStore({ key: "rollback" }), KeyValueStore.layerMemory), Canvas.layer
 ]))

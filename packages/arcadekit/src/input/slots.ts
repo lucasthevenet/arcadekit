@@ -1,5 +1,5 @@
 /** The places of an action that hold one key each, and what happens to the group when a player puts another key there. */
-import { type Action, type Binding, type ButtonSource, type Source, sourcesOf, type StickSource } from "./actions.js"
+import { type Action, type Binding, type ButtonSource, type Defaults, type Source, sourcesOf, type StickSource } from "./actions.js"
 
 /** A key, a button or a stick that a player can exchange for another. */
 export type Exchangeable = ButtonSource | StickSource
@@ -16,8 +16,8 @@ interface Found extends Place {
 }
 
 /**
- * Whatever a finger has to touch, where a pointer is and how far a wheel turned are no keys, so they have no place and
- * stay when a player changes the others.
+ * A press of a finger or a pen, where a pointer is and how far a wheel turned are no keys, so they have no place and stay
+ * when a player changes the others.
  */
 function placesOf(source: Source, index: number): readonly Found[] {
   switch (source._tag) {
@@ -26,7 +26,7 @@ function placesOf(source: Source, index: number): readonly Found[] {
     case "PadAxis":
       return [{ index, source }]
     case "PointerDown":
-      return source.zone === undefined && (source.device === "any" || source.device === "mouse") ? [{ index, source }] : []
+      return source.device === "any" || source.device === "mouse" ? [{ index, source }] : []
     case "Keys":
       return ([[-1, source.negative], [1, source.positive]] as const).map(([end, code]) =>
         ({ index, end, source: Object.freeze({ _tag: "Key" as const, code }) }))
@@ -49,7 +49,7 @@ export function same(one: Exchangeable, other: Exchangeable): boolean {
     case "Pad": return other._tag === "Pad" && other.button === one.button
     case "PadAxis": return other._tag === "PadAxis" && other.axis === one.axis
     case "PointerDown":
-      return other._tag === "PointerDown" && other.button === one.button && one.zone === undefined && other.zone === undefined &&
+      return other._tag === "PointerDown" && other.button === one.button &&
         (one.device === other.device || one.device === "any" || other.device === "any")
     default: {
       const never: never = one
@@ -80,17 +80,19 @@ export const grouped = (actions: readonly Action[], action: Action) => actions.f
 /** What a seat has, with what it changed. */
 export interface Table {
   readonly actions: readonly Action[]
+  readonly defaults: Defaults
   readonly seat: number
   readonly changed: readonly Binding[]
 }
 
 const equal = (one: readonly Source[], other: readonly Source[]) => JSON.stringify(one) === JSON.stringify(other)
 
-/** Say what a seat drives some actions with. What is as declared again is not kept, so it follows the next release. */
-function change({ changed, seat }: Table, next: ReadonlyMap<Action, readonly Source[]>): readonly Binding[] {
+/** Say what a seat drives some actions with. What is as by default again is not kept, so it follows the next release. */
+export function change(table: Table, next: ReadonlyMap<Action, readonly Source[]>): readonly Binding[] {
+  const { changed, seat } = table
   const others = changed.filter(entry => entry.seat !== seat || ![...next.keys()].some(({ id }) => id === entry.action))
   return [...others, ...[...next].flatMap(([action, sources]) =>
-    equal(sources, sourcesOf(action, seat, others)) ? [] : [{ action: action.id, sources, seat }])]
+    equal(sources, sourcesOf(table.defaults, action, seat, others)) ? [] : [{ action: action.id, sources, seat }])]
 }
 
 /**
@@ -100,7 +102,7 @@ function change({ changed, seat }: Table, next: ReadonlyMap<Action, readonly Sou
 export function exchange(
   table: Table, action: Action, from: Place, to: Exchangeable, stays: (other: Action) => boolean = () => false
 ): readonly Binding[] | undefined {
-  const now = (one: Action) => sourcesOf(one, table.seat, table.changed)
+  const now = (one: Action) => sourcesOf(table.defaults, one, table.seat, table.changed)
   // A caller that names a key of an axis does not say which end it is.
   const mine = places(now(action)).find(one => same(one.source, from.source) && (from.end === undefined || from.end === one.end))
   if (!mine || !table.actions.some(({ id }) => id === action.id)) return undefined
@@ -122,26 +124,26 @@ export function exchange(
 /** Give an action one more key. Nothing when another action of the group has it, because there is no key to give for it. */
 export function add(table: Table, action: Action, to: Exchangeable): readonly Binding[] | undefined {
   if (!takes(undefined, action, to) || !table.actions.some(({ id }) => id === action.id)) return undefined
-  const has = (one: Action) => places(sourcesOf(one, table.seat, table.changed)).some(({ source }) => same(source, to))
+  const has = (one: Action) => places(sourcesOf(table.defaults, one, table.seat, table.changed)).some(({ source }) => same(source, to))
   if (has(action)) return table.changed
   if (grouped(table.actions, action).some(has)) return undefined
-  return change(table, new Map([[action, [...sourcesOf(action, table.seat, table.changed), to]]]))
+  return change(table, new Map([[action, [...sourcesOf(table.defaults, action, table.seat, table.changed), to]]]))
 }
 
 /**
- * Give an action its declared keys back. An action of the group that took one of them gets what this one had for it, and
- * one that has it by its own declaration keeps it.
+ * Give an action its default keys back. An action of the group that took one of them gets what this one had for it, and
+ * one that has it by default keeps it.
  */
 export function restore(table: Table, action: Action): readonly Binding[] {
   const { seat } = table
   const without = (changed: readonly Binding[]) => changed.filter(entry => !(entry.action === action.id && entry.seat === seat))
-  const declared = sourcesOf(action, seat, without(table.changed))
+  const declared = sourcesOf(table.defaults, action, seat, without(table.changed))
   let { changed } = table
   for (const [nth, { source: to }] of places(declared).entries()) {
-    const from = places(sourcesOf(action, seat, changed))[nth]
+    const from = places(sourcesOf(table.defaults, action, seat, changed))[nth]
     const others = changed
     changed = from && exchange({ ...table, changed: others }, action, from, to, other =>
-      places(sourcesOf(other, seat, others.filter(entry => entry.action !== other.id))).some(({ source }) => same(source, to))) || changed
+      places(sourcesOf(table.defaults, other, seat, others.filter(entry => entry.action !== other.id))).some(({ source }) => same(source, to))) || changed
   }
   return without(changed)
 }

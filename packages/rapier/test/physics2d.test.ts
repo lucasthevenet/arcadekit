@@ -10,7 +10,7 @@ import { type Component, Entity, Phase, Query, type Resource, System, World } fr
 import { Body, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Physics3D } from "arcadekit/physics/3d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { DropView, Pad } from "../../arcadekit/test/fixtures/landing/landing-canvas.ts"
+import { DropView, PadKeys } from "../../arcadekit/test/fixtures/landing/landing-canvas.ts"
 import { Landed, Landing, LandingGame, physics as landing } from "../../arcadekit/test/fixtures/landing/landing.ts"
 
 const inspect = Query.make({ read: Body.parts })
@@ -239,8 +239,8 @@ it.effect("a failed solver input or later system cannot advance the last publish
   Effect.gen(function*() {
     const physics = Physics2D.define(zero)
     const Keys = Input.actions("Physics2d", {
-      Bad: Input.button([Input.key("KeyB")]),
-      Fail: Input.button([Input.key("KeyF")])
+      Bad: Input.button(),
+      Fail: Input.button()
     })
     const edit = System.define("Edit", {
       phase: Phase.motion, actions: { Bad: Keys.Bad }, query: Query.make({ write: { impulse: Body.Impulse } })
@@ -517,7 +517,7 @@ it.effect("invalid dimensions, collision groups, settings and undeclared contact
 
 it.effect("a physical contact routes a match after the sensor has updated the node", () =>
   Effect.scoped(Effect.gen(function*() {
-    const match = yield* Story.run(DropView, { input: [Pad] })
+    const match = yield* Story.run(DropView).pipe(Effect.provide(Input.layer(PadKeys)))
     yield* match.tick(45)
     assert.equal(yield* match.look(Landing, landing => landing.crossed), true)
     yield* match.tick(15)

@@ -4,7 +4,7 @@ import { Input, Message, Node, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { UI } from "arcadekit/ui"
 
-const Drive = Input.actions("Drive", { Brake: Input.button([]), Steer: Input.axis([]) })
+const Drive = Input.actions("Drive", { Brake: Input.button(), Steer: Input.axis() })
 class Honk extends Message.player("Honk") {}
 class Row extends Node.Service<Row>()("Row", {
   make: (room: Node.Reading<{ readonly id: string }>) => UI.Label.add("Text", { text: Effect.map(room, ({ id }) => id) })

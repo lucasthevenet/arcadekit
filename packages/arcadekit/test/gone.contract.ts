@@ -6,11 +6,11 @@ import { Effect } from "effect"
 import { Input, Node, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import * as Server from "arcadekit/server"
-import { Property, Story } from "arcadekit/testing"
+import { Property, Story, TestDevices } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 
 declare const element: Element
-const Pad = Input.actions("Pad", { Go: Input.button([Input.key("Space")]) })
+const Pad = Input.actions("Pad", { Go: Input.button() })
 class Root extends Node.Service<Root>()("Root", { make: Effect.succeed({}) }) {}
 const Game = Node.simulation(Root, { input: [Pad] }), View = Browser.node(Root, h => h.p("root"))
 
@@ -50,19 +50,62 @@ void Node.capture
 // @ts-expect-error `Input.bindings`
 void Input.Bindings
 declare const keys: Input.Bindings
-const Stick = Input.actions("Stick", { Turn: Input.axis([Input.keys("KeyA", "KeyD")]) })
+const Stick = Input.actions("Stick", { Turn: Input.axis() })
 // @ts-expect-error `reset()`, or `reset(action)` for one
 void Browser.node(Root, h => h.button.on("click", keys.reset))
 // @ts-expect-error one of its `slots`
 void keys.listen(Stick.Turn)
 
-// One name for a click on the game, and another for a press from the page.
-// @ts-expect-error `Input.click`
-void Input.button([Input.press()])
+// One name for a pointer that goes down on the picture, and another for a press from the page.
+// @ts-expect-error `Input.pointerDown`
+void Input.click
+// @ts-expect-error `Input.pointerDown`
+void Input.press()
 // @ts-expect-error a source has no press
 void Input.press({ device: "mouse" })
-// @ts-expect-error `Input.click("Right")`
-void Input.click({ button: 2 })
+// @ts-expect-error `Input.pointerDown("Right")`
+void Input.pointerDown({ button: 2 })
+// @ts-expect-error `Input.PointerDownOptions`
+export type Click = Input.ClickOptions
+
+// A pointer is always on the picture. What only a part of the screen does is a control of the page, with `hold`.
+const zone = { x: 0, y: 0, width: 0.5, height: 1 }
+// @ts-expect-error
+void Input.pointerDown({ zone })
+// @ts-expect-error
+void Input.pointerDown({ surface: true })
+// @ts-expect-error
+void Input.pointer("x", { zone })
+// @ts-expect-error
+void Input.pointer("x", { surface: true })
+// @ts-expect-error
+void Input.pointer("x", { zone, hover: false })
+// @ts-expect-error
+export type Part = Input.Zone
+// @ts-expect-error
+export type Follows = Input.PointerOptions
+// @ts-expect-error `x` and `y` of a pointer are its place on the picture
+export type On = Input.Pointer["on"]
+
+// A declaration names no device. `Input.bind` does, and `Input.layer` gives that to a page.
+// @ts-expect-error
+void Input.button([Input.key("Space")])
+// @ts-expect-error
+void Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 })
+// @ts-expect-error `Input.layerSeats`
+void Input.button({ seats: { 1: [Input.key("KeyN")] } })
+// @ts-expect-error a table for the whole group
+void Input.bind(Pad.Go, Input.key("Space"))
+// @ts-expect-error `Input.layerStore`
+void Input.layerBindings
+// @ts-expect-error `use`, with another `Input.bind`, or `change` for one key
+void keys.rebind
+// @ts-expect-error `slots`, or `label`
+void keys.sources
+// @ts-expect-error `controls`
+void Input.sampler({ actions: [Pad] })
+// @ts-expect-error `controls` of each seat
+void TestDevices.seats({ actions: [Pad], count: 2 })
 // What a frame holds is in its `actions`.
 // @ts-expect-error
 void Input.read(Input.neutral, Pad.Go)
@@ -88,10 +131,16 @@ Property.turns(Game, { choice: undefined as never })
 const turn: Property.Turn = { chosen: [] }
 void turn
 
-// `input` takes the groups and the games of a page.
+// A page asks for the actions it listens to, and `Input.layer` or `Input.layerSeats` has them.
 // @ts-expect-error
-void Browser.run(View, element, { actions: [Pad] })
+void Browser.run(View, element, { input: [Pad] })
 // @ts-expect-error
-void Browser.attach(View, element, { actions: [Pad] })
+void Browser.attach(View, element, { input: [Pad] })
 // @ts-expect-error
-void Story.run(View, { actions: [Pad] })
+void Story.run(View, { input: [Pad] })
+// @ts-expect-error `Input.layerSeats`
+void Browser.run(View, element, { seats: 2 })
+// @ts-expect-error `Input.layerSeats`
+void Story.run(View, { seats: 2 })
+// @ts-expect-error `pad` of a seat in `Input.layerSeats`
+void Browser.run(View, element, { pads: { 0: 0 } })

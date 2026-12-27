@@ -15,9 +15,14 @@ const renderers = ["Canvas", "Pixi", "Three", "Gpu", "Vgpu"] as const
 type Name = typeof renderers[number]
 
 const Pad = Input.actions("Fill", {
-  X: Input.axis([Input.pointer("x", { surface: true })]),
-  Y: Input.axis([Input.pointer("y", { surface: true })]),
-  Hold: Input.button([Input.click({ surface: true })])
+  X: Input.axis(),
+  Y: Input.axis(),
+  Hold: Input.button()
+})
+const PadKeys = Input.bind(Pad, {
+  X: [Input.pointer("x")],
+  Y: [Input.pointer("y")],
+  Hold: [Input.pointerDown()]
 })
 /** What the page hears of the pointer. */
 class Board extends Node.Service<Board>()("Board", {
@@ -191,7 +196,7 @@ const opened = (name: Name, settings: Renderer.Resolution, css?: string) => Effe
   let size: Size = [0, 0]
   const element = yield* mount(css)
   const { view, layer } = yield* boardOf(name, settings, next => { size = next })
-  const handle = yield* Effect.provide(Browser.attach(view, element, { input: [Pad] }), layer)
+  const handle = yield* Effect.provide(Browser.attach(view, element).pipe(Effect.provide(Input.layer(PadKeys))), layer)
   /** The size the view was given in what `run` does, and zero when nothing was drawn. */
   const given = (run: () => void) => {
     size = [0, 0]
@@ -254,17 +259,17 @@ it.live.each(renderers)("%s follows its element: h.size, the drawing buffer and 
     expect(heard).toMatchObject({ held: false, presses: 1 })
     expect([heard.x, heard.y].map(at => at.toFixed(2))).toEqual(["0.50", "0.50"])
 
-    // The mouse rests now. It stays over the canvas, and then the canvas shrinks away from under it.
+    // The mouse rests now. It stays over the canvas, and then the canvas shrinks away from under it, and it keeps its place.
     yield* changed(canvas, () => { element.style.width = "400px" }, () => {})
     heard = yield* page.heard
     expect([heard.x, heard.y].map(at => at.toFixed(2))).toEqual(["0.80", "0.50"])
     yield* changed(canvas, () => { element.style.width = "300px" }, () => {})
-    expect(yield* page.heard).toMatchObject({ x: 0, y: 0, held: false, presses: 1 })
+    expect(yield* page.heard).toMatchObject({ x: heard.x, y: heard.y, held: false, presses: 1 })
   }).pipe(Effect.scoped, Effect.provide(services)))
 
 it.live.each(renderers)("%s shows a whole picture in every frame of a resize", name => Effect.gen(function*() {
   const element = yield* mount(), { view, layer } = yield* boardOf(name, {}, () => {})
-  yield* Effect.forkScoped(Effect.provide(Browser.run(view, element, { input: [Pad] }), layer))
+  yield* Effect.forkScoped(Effect.provide(Browser.run(view, element).pipe(Effect.provide(Input.layer(PadKeys))), layer))
   yield* Effect.promise(() => vi.waitFor(() => expect(element.querySelector("canvas")?.width).toBe(240)))
   const canvas = element.querySelector("canvas")!
   yield* frame
@@ -469,7 +474,7 @@ it.live("a crossfade goes on through a resize", () => Effect.gen(function*() {
     })
   }) {}
   const element = yield* mount()
-  const handle = yield* Browser.attach(Browser.surface(Show, { size: "fill", crossfadeMs: 1000 }), element, { input: [Pad] })
+  const handle = yield* Browser.attach(Browser.surface(Show, { size: "fill", crossfadeMs: 1000 }), element).pipe(Effect.provide(Input.layer(PadKeys)))
   yield* presentUntil(handle, () => element.querySelector("canvas") !== null)
   const canvas = element.querySelector("canvas")!
   present(handle, 0)

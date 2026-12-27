@@ -6,8 +6,8 @@ import { Input, Message, Node, Player, Session } from "arcadekit"
 import { Property } from "arcadekit/testing"
 
 const Pad = Input.actions("Run", {
-  Go: Input.button([Input.key("KeyG")]),
-  Steer: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 })
+  Go: Input.button(),
+  Steer: Input.axis({ steps: 4 })
 })
 class Dash extends Message.player("Run.Dash", { by: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 9 })) }) {}
 class Close extends Message.authority("Close") {}

@@ -1,6 +1,6 @@
 import type { Three } from "@arcadekit/three"
 import { afterEach, beforeEach, expect, it, vi } from "@effect/vitest"
-import { Node, Session } from "arcadekit"
+import { Input, Node, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { Effect } from "effect"
@@ -9,6 +9,7 @@ import { Pilot } from "../src/race/controls.ts"
 import { halfWidth } from "../src/race/course.ts"
 import { Race } from "../src/race/craft.ts"
 import { RaceGame } from "../src/race/race.ts"
+import { PilotKeys } from "../src/web/keys.ts"
 import { Art } from "../src/world/art.ts"
 import { frame } from "../src/world/track.ts"
 import { World } from "../src/world/world.ts"
@@ -44,7 +45,7 @@ const spot = ({ at }: Found) => new T.Vector3().setFromMatrixPosition(at)
 
 const open = Effect.gen(function* () {
   const { ships, sparks, air } = yield* Art
-  const story = yield* Story.run(view, { input: [Pilot] })
+  const story = yield* Story.run(view).pipe(Effect.provide(Input.layer(PilotKeys)))
   yield* story.tick()
   const drawn = (alpha = 1) => flat(story.paint(view, { alpha }) as readonly Three.Node[])
   const mesh = (geometry: T.BufferGeometry, alpha?: number) =>

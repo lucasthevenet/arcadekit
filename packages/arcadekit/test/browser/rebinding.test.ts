@@ -1,12 +1,16 @@
 /** A settings screen beside a picture, whose player answers with a real keyboard, mouse and gamepad. */
 import { afterEach, expect, it, vi } from "@effect/vitest"
-import { Effect } from "effect"
+import { Effect, type Layer } from "effect"
 import { cdp, userEvent } from "vitest/browser"
 import { Input, Node, Seat } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 
 const Pad = Input.actions("Pad", {
-  Run: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")]), Jump: Input.button([Input.key("Space"), Input.pad("South")])
+  Run: Input.axis(), Jump: Input.button()
+})
+const PadKeys = Input.bind(Pad, {
+  Run: [Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")],
+  Jump: [Input.key("Space"), Input.pad("South")]
 })
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.gen(function*() {
@@ -35,7 +39,8 @@ const gamepad = (buttons: readonly number[], axes: readonly number[] = [0, 0]): 
 })
 afterEach(() => { vi.restoreAllMocks() })
 
-const opened = Effect.fnUntraced(function*(picture = true, options: Browser.Options = {}) {
+const controls = Input.layer(PadKeys)
+const opened = Effect.fnUntraced(function*(picture = true, input: Layer.Layer<Layer.Success<typeof controls>> = controls) {
   const element = yield* Effect.acquireRelease(Effect.sync(() => {
     const element = document.createElement("div")
     element.style.cssText = "position:fixed;left:0;top:0;width:400px;height:200px"
@@ -43,7 +48,7 @@ const opened = Effect.fnUntraced(function*(picture = true, options: Browser.Opti
     return element
   }), element => Effect.sync(() => element.remove()))
   const pads = vi.spyOn(navigator, "getGamepads").mockReturnValue([null])
-  const handle = yield* Browser.attach(view(picture), element, { input: [Pad], ...options }).pipe(Effect.provide(Canvas.layer))
+  const handle = yield* Browser.attach(view(picture), element).pipe(Effect.provide([Canvas.layer, input]))
   if (picture) yield* Effect.promise(() => vi.waitFor(() =>
     expect(element.querySelector<HTMLElement>("[data-arcadekit-surface]")?.style.touchAction).toBe("none")))
   const tick = Effect.orDie(handle.tick), names = ["left", "middle", "right", "back", "forward"]
@@ -147,7 +152,7 @@ it.live("a gamepad answers for its own slots, whichever one it is", () => Effect
 }))
 
 it.live("an axis that never rested is no answer, and the gamepad of another seat is none either", () => Effect.gen(function*() {
-  const page = yield* opened(true, { seats: 2, pads: { 0: 0, 1: 1 } })
+  const page = yield* opened(true, Input.layerSeats([{ controls: [PadKeys], pad: 0 }, { controls: [PadKeys], pad: 1 }]))
   yield* page.listen(2)
   yield* page.use(gamepad([], [0, -1])) // Some triggers say -1 when nobody touches them.
   yield* page.use(gamepad([], [0, -1]))

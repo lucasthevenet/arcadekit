@@ -84,6 +84,7 @@ class Blocked extends Message.make("Blocked", { reason: Diver.failure }) {}
 export const Sub = Input.actions("Sub", {
   Respec: Input.button()
 })
+export const SubKeys = Input.bind(Sub, { Respec: [] })
 export class Move extends Message.player("Sub.Move", { to: cell }) {}
 export class Train extends Message.player("Sub.Train", { skill: Diver.skill }) {}
 
@@ -148,18 +149,32 @@ export const ReefRunnerGame = Node.simulation(ReefRunner, {
 
 /** One button for every way to swim, because a direction a handler reads off an axis is gone by the next tick. */
 export const Keys = Input.actions("Reef", {
-  West: Input.button([Input.key("ArrowLeft"), Input.key("KeyA")]),
-  East: Input.button([Input.key("ArrowRight"), Input.key("KeyD")]),
-  North: Input.button([Input.key("ArrowUp"), Input.key("KeyW")]),
-  South: Input.button([Input.key("ArrowDown"), Input.key("KeyS")]),
-  Northwest: Input.button([Input.key("KeyQ")]),
-  Northeast: Input.button([Input.key("KeyE")]),
-  Southwest: Input.button([Input.key("KeyZ")]),
-  Southeast: Input.button([Input.key("KeyC")]),
-  Fins: Input.button([Input.key("Digit1")]),
-  Tank: Input.button([Input.key("Digit2")]),
-  Magnet: Input.button([Input.key("Digit3")]),
-  Restart: Input.button([Input.key("KeyR")])
+  West: Input.button(),
+  East: Input.button(),
+  North: Input.button(),
+  South: Input.button(),
+  Northwest: Input.button(),
+  Northeast: Input.button(),
+  Southwest: Input.button(),
+  Southeast: Input.button(),
+  Fins: Input.button(),
+  Tank: Input.button(),
+  Magnet: Input.button(),
+  Restart: Input.button()
+})
+export const DefaultKeys = Input.bind(Keys, {
+  West: [Input.key("ArrowLeft"), Input.key("KeyA")],
+  East: [Input.key("ArrowRight"), Input.key("KeyD")],
+  North: [Input.key("ArrowUp"), Input.key("KeyW")],
+  South: [Input.key("ArrowDown"), Input.key("KeyS")],
+  Northwest: [Input.key("KeyQ")],
+  Northeast: [Input.key("KeyE")],
+  Southwest: [Input.key("KeyZ")],
+  Southeast: [Input.key("KeyC")],
+  Fins: [Input.key("Digit1")],
+  Tank: [Input.key("Digit2")],
+  Magnet: [Input.key("Digit3")],
+  Restart: [Input.key("KeyR")]
 })
 
 const learned = {

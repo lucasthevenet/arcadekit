@@ -3,7 +3,7 @@ import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Rapier3D } from "@arcadekit/rapier/3d"
-import { count, DominoRun, Tabletop } from "./dominoes.ts"
+import { count, DominoRun, Tabletop, TabletopKeys } from "./dominoes.ts"
 import { boardView, DominoPage, Pieces, renderer } from "./dominoes-three.ts"
 
 const panel = document.getElementById("ui")!
@@ -57,9 +57,9 @@ const Page = Browser.node(DominoPage, (h, { match, overhead, turn }) => Effect.m
     h.session(match, Score)
   )))
 
-const play = Effect.scoped(Browser.run(Page, panel, { input: [Tabletop] })).pipe(Effect.provide([
+const play = Effect.scoped(Browser.run(Page, panel).pipe(Effect.provide(Input.layer(TabletopKeys)))).pipe(Effect.provide([
   Rapier3D.layer, Pieces.layer, renderer,
-  Layer.provide(Input.layerBindings({ key: "dominoes" }), KeyValueStore.layerMemory)
+  Layer.provide(Input.layerStore({ key: "dominoes" }), KeyValueStore.layerMemory)
 ]))
 
 const run = Effect.runFork(play.pipe(Effect.catchCause(cause => Effect.sync(() => {

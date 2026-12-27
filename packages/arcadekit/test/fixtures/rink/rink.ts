@@ -4,8 +4,9 @@ import { Input, Node } from "arcadekit"
 import { Browser, Draw2D } from "arcadekit/browser"
 
 export const Pad = Input.actions("Rink", {
-  Steer: Input.axis([Input.keys("ArrowLeft", "ArrowRight")])
+  Steer: Input.axis()
 })
+export const PadKeys = Input.bind(Pad, { Steer: [Input.keys("ArrowLeft", "ArrowRight")] })
 
 export class Rink extends Node.Service<Rink>()("Rink", {
   make: Effect.fnUntraced(function*() {

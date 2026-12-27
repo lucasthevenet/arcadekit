@@ -146,7 +146,7 @@ function advance(state: DuelState, moves: readonly [number, number]): DuelState 
   return { tick, round, clock, fighters: f, impacts, serial, minds, luck }
 }
 
-const Hands = Input.actions("Duel", { Move: Input.axis([Input.keys("ArrowLeft", "ArrowRight")]) })
+const Hands = Input.actions("Duel", { Move: Input.axis() })
 
 const [left, right] = [Player.Id.make("0"), Player.Id.make("1")]
 

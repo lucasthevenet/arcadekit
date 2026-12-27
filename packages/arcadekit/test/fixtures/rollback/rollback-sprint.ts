@@ -13,8 +13,8 @@ export type Lane = typeof lanes[number]
 export class Dashed extends Message.make("Dashed", { by: Player.Id }) {}
 
 export const Pad = Input.actions("Lab", {
-  Move: Input.axis([Input.keys("KeyD", "KeyA"), Input.padAxis("LeftX")], { steps: 127 }),
-  Dash: Input.button([Input.key("Space"), Input.pad("South")])
+  Move: Input.axis({ steps: 127 }),
+  Dash: Input.button()
 })
 
 export class Racer extends Node.Service<Racer>()("Racer", {

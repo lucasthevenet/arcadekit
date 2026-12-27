@@ -12,8 +12,9 @@ const middle = { x: width / 2, y: height / 2 }
 
 /** One press reverses the paddle, however long it is held. */
 export const Pad = Input.actions("Court", {
-  Turn: Input.button([Input.key("Space"), Input.click()])
+  Turn: Input.button()
 })
+export const PadKeys = Input.bind(Pad, { Turn: [Input.key("Space"), Input.pointerDown()] })
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The game

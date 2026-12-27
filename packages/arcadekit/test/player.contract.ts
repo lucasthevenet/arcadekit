@@ -7,7 +7,7 @@ import { Input, Message, Node, Player, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 
 const Pad = Input.actions("Pad", {
-  Move: Input.axis([Input.keys("KeyA", "KeyD")]), Fire: Input.button([Input.key("Space")])
+  Move: Input.axis(), Fire: Input.button()
 })
 class Pick extends Message.player("Pad.Pick", { slot: Schema.Int }) {}
 

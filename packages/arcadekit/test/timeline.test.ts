@@ -8,8 +8,16 @@ import { Timeline, Tween } from "arcadekit/timeline"
 import { does, everywhere, quiet, through, ticks } from "./everywhere.ts"
 
 const Pad = Input.actions("Pad", {
-  A: Input.button([Input.key("KeyA")]), B: Input.button([Input.key("KeyB")]), C: Input.button([Input.key("KeyC")]),
-  D: Input.button([Input.key("KeyD")]), E: Input.button([Input.key("KeyE")]), F: Input.button([Input.key("KeyF")])
+  A: Input.button(), B: Input.button(), C: Input.button(),
+  D: Input.button(), E: Input.button(), F: Input.button()
+})
+const PadKeys = Input.bind(Pad, {
+  A: [Input.key("KeyA")],
+  B: [Input.key("KeyB")],
+  C: [Input.key("KeyC")],
+  D: [Input.key("KeyD")],
+  E: [Input.key("KeyE")],
+  F: [Input.key("KeyF")]
 })
 class Ringer extends Node.Contract<Ringer, { readonly rung: Effect.Effect<number>; readonly ring: Effect.Effect<void> }>()("Ringer") {}
 const { call, during, parallel, repeat, sequence, to, wait } = Timeline
@@ -242,7 +250,7 @@ it.effect("a page draws both on their way between two ticks", () => Effect.gen(f
     })
   }) {}
   const view = Browser.surface(Page, { size: [10, 10] })
-  const story = yield* Story.run(view, { input: [Pad] })
+  const story = yield* Story.run(view).pipe(Effect.provide(Input.layer(PadKeys)))
   const paint = () => {
     drawn.length = 0
     for (const alpha of [0, .5, 1]) story.paint(view, { alpha })

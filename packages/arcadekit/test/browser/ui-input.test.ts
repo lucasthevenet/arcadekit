@@ -4,7 +4,7 @@ import { Effect } from "effect"
 import { cdp } from "vitest/browser"
 import { Input, Node, Player, Seat } from "arcadekit"
 import { UI } from "arcadekit/ui"
-import { button, keyboard, list, mouse, opened, Pad, touch } from "../controls.ts"
+import { button, keyboard, list, mouse, opened, PadKeys, touch } from "../controls.ts"
 
 /** At the upper left, 60 by 30 units, which is 120 by 60 pixels. */
 const corner = { align: { x: "start", y: "start" }, minWidth: 60, maxWidth: 60, minHeight: 30, maxHeight: 30, padding: 0 } as const
@@ -114,7 +114,7 @@ it.live("goes through its buttons with Tab, and uses them with the keys that the
 
 it.live("a button without the keys of the page is used by those of the browser, and a rebound one is not", () => Effect.gen(function*() {
   const plain = yield* Effect.scoped(Effect.gen(function*() {
-    const { log, frame, named } = yield* opened(log => button(log, "One", corner), [Pad])
+    const { log, frame, named } = yield* opened(log => button(log, "One", corner), [PadKeys])
     named("One").focus()
     yield* keyboard("[Space]")
     yield* frame
@@ -123,8 +123,8 @@ it.live("a button without the keys of the page is used by those of the browser, 
     return log
   }))
   expect(plain).toEqual(["One", "One"])
-  const Other = { ...UI.Keys, Accept: { ...UI.Keys.Accept, control: Input.button([Input.key("KeyE")]) } }
-  const { log, frame, named } = yield* opened(log => button(log, "One", corner), [Other as never])
+  const Other = Input.bind(UI.Keys, { Up: [], Down: [], Left: [], Right: [], Accept: [Input.key("KeyE")], Cancel: [] })
+  const { log, frame, named } = yield* opened(log => button(log, "One", corner), [Other])
   named("One").focus()
   yield* keyboard("[Enter]")
   yield* keyboard("[Space]")

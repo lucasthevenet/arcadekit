@@ -48,7 +48,9 @@ class Band extends Node.Service<Band>()("Band", {
     return { again: Effect.andThen(stages.free(), stages.spawn()) }
   })
 }) {}
-const band = Story.run(Browser.node(Band, h => h.p.children("band")))
+/** The tests strike with a click. */
+const controls = Input.layer(Input.bind(Sticks, { Strike: [] }))
+const band = Story.run(Browser.node(Band, h => h.p.children("band"))).pipe(Effect.provide(controls))
 
 /** Every clip the device was asked to play, in order. */
 const played = (durationMs?: number) => {
@@ -152,7 +154,7 @@ it.live("a cue whose clip cannot load reports the failure and leaves the page ti
   }) {}
   const { device } = played()
   return withPage(Effect.gen(function*() {
-    const story = yield* Story.run(Browser.node(Broken, h => h.p.children("broken")))
+    const story = yield* Story.run(Browser.node(Broken, h => h.p.children("broken"))).pipe(Effect.provide(controls))
     yield* story.tick()
     yield* story.click(Drum, Sticks.Strike)
     yield* story.tick()

@@ -24,9 +24,14 @@ class Moved extends Message.make("Moved") {}
 
 /** The pointer over the chart. Holding it down drags the scanner along. */
 export const Scanner = Input.actions("Survey", {
-  X: Input.axis([Input.pointer("x", { surface: true })]),
-  Y: Input.axis([Input.pointer("y", { surface: true })]),
-  Drag: Input.button([Input.click({ surface: true })])
+  X: Input.axis(),
+  Y: Input.axis(),
+  Drag: Input.button()
+})
+export const ScannerKeys = Input.bind(Scanner, {
+  X: [Input.pointer("x")],
+  Y: [Input.pointer("y")],
+  Drag: [Input.pointerDown()]
 })
 /** The page's own controls: the index in use, the radius it searches and whether time runs. */
 export class Configure extends Message.player("Survey.Configure", config) {}

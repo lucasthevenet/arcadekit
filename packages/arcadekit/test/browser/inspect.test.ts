@@ -14,7 +14,8 @@ import { Inspector, Profiler } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
 import { CouriersGame, Dispatch } from "../fixtures/couriers/couriers.ts"
 
-const Pad = Input.actions("Probe", { Send: Input.button([Input.key("KeyS")]) })
+const Pad = Input.actions("Probe", { Send: Input.button() })
+const PadKeys = Input.bind(Pad, { Send: [Input.key("KeyS")] })
 
 class Depot extends Node.Service<Depot>()("Depot", {
   make: Effect.fnUntraced(function*() {
@@ -29,7 +30,7 @@ class Depot extends Node.Service<Depot>()("Depot", {
 const DepotView = Browser.node(Depot, (h, { sent }) =>
   Effect.map(sent, sent => h.p.attrs({ class: "depot" }).children(String(sent))))
 
-const memory = Layer.provide(Input.layerBindings({ key: "probe" }), KeyValueStore.layerMemory)
+const memory = Layer.provide(Input.layerStore({ key: "probe" }), KeyValueStore.layerMemory)
 
 const mount = Effect.acquireRelease(
   Effect.sync(() => {
@@ -45,7 +46,7 @@ const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { ti
 it.live("mounts one panel over a page and takes it away again", () =>
   Effect.gen(function*() {
     const element = yield* mount
-    const handle = yield* Browser.attach(DepotView, element, { input: [Pad, CouriersGame] })
+    const handle = yield* Browser.attach(DepotView, element).pipe(Effect.provide(Input.layer(PadKeys)))
     const panel = yield* Inspector.mount(handle, { open: true })
     const frame = document.querySelector<HTMLIFrameElement>("iframe[data-arcadekit-inspector]")
     expect(frame).not.toBeNull()
@@ -120,7 +121,7 @@ it.live("says whose a branch is, of the page and of the game", () =>
       })
     }) {}
     const element = yield* mount
-    const handle = yield* Browser.attach(Browser.node(Couch, h => h.p("Couch")), element, { seats: 2 })
+    const handle = yield* Browser.attach(Browser.node(Couch, h => h.p("Couch")), element).pipe(Effect.provide(Input.layerSeats([{ controls: [] }, { controls: [] }])))
     yield* Inspector.mount(handle, { open: true })
     for (let i = 0; i < 3; i++) yield* handle.tick
     const shown = (type: string) => {
@@ -144,7 +145,7 @@ it.live("opens a recording and shows any tick of it, and the game does not notic
     const recording = Replay.encode(other.recording()!)
 
     const element = yield* mount
-    const handle = yield* Browser.attach(DepotView, element, { input: [Pad, CouriersGame] })
+    const handle = yield* Browser.attach(DepotView, element).pipe(Effect.provide(Input.layer(PadKeys)))
     yield* Inspector.mount(handle, { open: true })
     yield* handle.tick
     const [route] = handle.page.sessions.keys(), before = handle.page.sessions.get(route!)!.running!.state
@@ -170,7 +171,7 @@ it.live("opens a recording and shows any tick of it, and the game does not notic
 it.live("pauses and steps the clock of a running page", () =>
   Effect.gen(function*() {
     const element = yield* mount
-    const handle = yield* Browser.attach(DepotView, element, { input: [Pad, CouriersGame] })
+    const handle = yield* Browser.attach(DepotView, element).pipe(Effect.provide(Input.layer(PadKeys)))
     yield* Effect.forkScoped(Browser.drive(handle, element))
     yield* until(() => expect(handle.page.tick).toBeGreaterThan(1))
     handle.clock.pause()
@@ -185,7 +186,7 @@ it.live("pauses and steps the clock of a running page", () =>
 it.live("asks the clock nothing while nobody watches a display frame", () =>
   Effect.gen(function*() {
     const element = yield* mount
-    const handle = yield* Browser.attach(DepotView, element, { input: [Pad, CouriersGame] })
+    const handle = yield* Browser.attach(DepotView, element).pipe(Effect.provide(Input.layer(PadKeys)))
     const frames: number[] = []
     handle.draw({ alpha: 0, dropped: 0, backlog: 0 }, 16)
     handle.clock.watch({ drawn: frame => frames.push(frame.drawMs) })

@@ -12,11 +12,18 @@ import { Scalar } from "arcadekit/math"
 export const room = "little-current"
 
 export const Pad = Input.actions("Current", {
-  Dive: Input.axis([Input.keys("ArrowUp", "ArrowDown"), Input.padAxis("LeftY")], { steps: 127 }),
+  Dive: Input.axis({ steps: 127 }),
   /** The buttons of the page, which dive for as long as one is down. */
   Up: Input.button(), Down: Input.button(),
   Turn: Input.button(),
   Pause: Input.button()
+})
+export const PadKeys = Input.bind(Pad, {
+  Dive: [Input.keys("ArrowUp", "ArrowDown"), Input.padAxis("LeftY")],
+  Up: [],
+  Down: [],
+  Turn: [],
+  Pause: []
 })
 
 export class Turned extends Message.make("Turned") {}

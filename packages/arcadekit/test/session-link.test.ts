@@ -16,8 +16,9 @@ import { joinHost, many, openHost, shared } from "./hosting.ts"
 class Bumped extends Message.make("Bumped", { at: Schema.Int }) {}
 
 const Pad = Input.actions("Link", {
-  Go: Input.button([Input.key("KeyG")]), Zoom: Input.axis([Input.wheel("y")])
+  Go: Input.button(), Zoom: Input.axis()
 })
+const PadKeys = Input.bind(Pad, { Go: [Input.key("KeyG")], Zoom: [Input.wheel("y")] })
 class Wave extends Message.player("Link.Wave", { by: Schema.Int }) {}
 class Write extends Message.player("Note.Write", { text: Schema.String }) {}
 
@@ -80,7 +81,9 @@ const LobbyView = Browser.node(Lobby, h => h.div(...h.nodes(TableView)))
 const plan = many(RaceGame, { room: "harbor", seats: 2 })
 const hosting = openHost(plan)
 type Host = Effect.Success<typeof hosting>
-const seated = (seats: number, seat = 0) => Story.run(LobbyView, { input: [Pad], seats, props: { seat } })
+const own = { controls: [PadKeys] }
+const seated = (seats: 1 | 2, seat = 0) =>
+  Story.run(LobbyView, { props: { seat } }).pipe(Effect.provide(seats === 1 ? Input.layerSeats([own]) : Input.layerSeats([own, own])))
 const playing = seated(1)
 type Page = Effect.Success<typeof playing>
 
@@ -411,7 +414,7 @@ const tap: Input.Frame = Object.freeze({
 
 /** One sampled tick of the pad with its wheel turned this many notches. */
 function notch(notches = 1): Input.Frame {
-  const seat = Input.sampler({ actions: [Pad] })
+  const seat = Input.sampler({ controls: [PadKeys] })
   seat.wheel(0, 100 * notches)
   return seat.sample()
 }
@@ -936,7 +939,7 @@ describe("the authority and a member it stops hearing", () => {
   ])("counts what a sampled wheel turned once on the ticks it %s", (_name, mine, theirs) =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const { client, host } = yield* open
-      const seat = Input.sampler({ actions: [Pad] })
+      const seat = Input.sampler({ controls: [PadKeys] })
       let turned = 0
       for (let at = 0; at < 60 * mine; at++) {
         if (at % 3 === 0) {
@@ -964,7 +967,7 @@ describe("the authority and a member it stops hearing", () => {
       yield* host.serve("0", network.server)
       network.advance(10)
       const client = yield* joinHost(RaceGame, network.client, { match: "harbor" })
-      const seat = Input.sampler({ actions: [Pad] })
+      const seat = Input.sampler({ controls: [PadKeys] })
       let turned = 0
       /** Ticks of the client against ticks of the host. The wheel turns several notches on end, and some of them back. */
       const play = (times: number, mine: number, theirs: number, wheel = [1, 1, 1, 0, -1]) =>

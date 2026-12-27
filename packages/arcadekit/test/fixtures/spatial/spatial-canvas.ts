@@ -2,7 +2,7 @@ import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
-import { Configure, Scanner, Survey, SurveyGame, size, systems } from "./spatial.ts"
+import { Configure, ScannerKeys, size, Survey, SurveyGame, systems } from "./spatial.ts"
 
 const stars = Array.from({ length: 235 }, (_, i) => ({
   x: (i * 131 + i * i * 19) % 960, y: (i * 179 + Math.floor(i / 3) * 71) % 480
@@ -115,7 +115,7 @@ const StationView = Browser.node(Station, (h, { match }) => h.main(
   h.session(match, Findings)
 ))
 
-export const play = Browser.run(StationView, document.getElementById("ui")!, { input: [Scanner] }).pipe(
+export const play = Browser.run(StationView, document.getElementById("ui")!).pipe(
   Effect.scoped,
-  Effect.provide([Canvas.layer, Layer.provide(Input.layerBindings({ key: "spatial" }), KeyValueStore.layerMemory)])
+  Effect.provide([Canvas.layer, Layer.provide(Input.layerStore({ key: "spatial" }), KeyValueStore.layerMemory), Input.layer(ScannerKeys)])
 )

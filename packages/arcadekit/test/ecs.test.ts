@@ -129,7 +129,7 @@ it.effect("same-phase structural changes wait for the barrier and later phases s
 
 it.effect("resource access, sparse values, actions, frequency and system order are explicit", () => Effect.gen(function*() {
   const Total = Resource.make("Total", Schema.Int, () => 0)
-  const Pad = Input.actions("Ecs", { Boost: Input.button([Input.key("Space")]) })
+  const Pad = Input.actions("Ecs", { Boost: Input.button() })
   const Multiply = System.define("Multiply", {
     phase: Phase.motion, write: { total: Total }, query: Query.make({ write: { package: Cargo } })
   }).make(({ resources, rows }) => {

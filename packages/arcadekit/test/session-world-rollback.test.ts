@@ -18,8 +18,9 @@ const movers = Query.make({ write: { position: Position } })
 const seen = Query.make({ read: { position: Position } })
 
 const Pad = Input.actions("WorldRollback", {
-  Push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 })
+  Push: Input.axis({ steps: 4 })
 })
+const PadKeys = Input.bind(Pad, { Push: [Input.keys("KeyA", "KeyD")] })
 class Plant extends Message.player("WorldRollback.Plant", { plot: Schema.String }) {}
 const you = Player.Id.make("0")
 const push = (value: number): Input.Frame => ({ actions: { [Pad.Push.id]: value }, groups: [] })
@@ -165,7 +166,7 @@ describe("restoring a world", () => {
       class Dock extends Node.Service<Dock>()("Dock", {
         make: () => Effect.map(Session.add("Sea", Later, { at: Session.here({ resume }) }), sea => ({ sea }))
       }) {}
-      const story = yield* Story.run(Browser.node(Dock, h => h.p.children("dock")))
+      const story = yield* Story.run(Browser.node(Dock, h => h.p.children("dock"))).pipe(Effect.provide(Input.layer(PadKeys)))
       yield* story.tick(2)
       expect(yield* story.read(dock => dock.sea.read(patch => patch.far))).toEqual(Option.none())
       const link = yield* story.read(dock => dock.sea.link)

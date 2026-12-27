@@ -6,7 +6,8 @@ import { Browser } from "arcadekit/browser"
 import { Room } from "arcadekit/server"
 import { Story, TestNetwork } from "arcadekit/testing"
 
-const Pad = Input.actions("Race", { Dash: Input.button([Input.key("Space")]) })
+const Pad = Input.actions("Race", { Dash: Input.button() })
+const PadKeys = Input.bind(Pad, { Dash: [Input.key("Space")] })
 
 class Car extends Node.Service<Car>()("Car", {
   make: Effect.gen(function*() {
@@ -39,8 +40,8 @@ it.effect("a page in a room knows how far it predicts and how deep the last corr
     yield* Effect.forkScoped(Effect.flatMap(Room.greet(link.server), caller => room.admit(caller)))
     return link.client
   })
-  const open = Story.run(view, { input: [Pad], props: { at: Session.room("practice") } }).pipe(
-    Effect.provideService(Session.Transport, { connect })
+  const open = Story.run(view, { props: { at: Session.room("practice") } }).pipe(
+    Effect.provide(Input.layer(PadKeys)), Effect.provideService(Session.Transport, { connect })
   )
   const coral = yield* open
   expect(yield* coral.read(race => race.match.progress)).toEqual(Option.none())
@@ -70,7 +71,7 @@ it.effect("a page in a room knows how far it predicts and how deep the last corr
 }))
 
 it.effect("a match at home predicts nothing", () => Effect.gen(function*() {
-  const story = yield* Story.run(view, { input: [Pad], props: { at: Session.here() } })
+  const story = yield* Story.run(view, { props: { at: Session.here() } }).pipe(Effect.provide(Input.layer(PadKeys)))
   yield* story.tick(5)
   expect(yield* story.read(race => race.match.progress)).toMatchObject(
     Option.some({ confirmed: 5, predicted: 5, rollbacks: 0, corrected: undefined })

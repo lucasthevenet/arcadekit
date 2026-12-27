@@ -22,8 +22,8 @@ browserTest("input", async open => {
 
   // One click hands each seat the other one's keys, which is two bindings of the node above the page.
   await page.getByRole("button", { name: "Swap keys" }).click()
-  await page.waitForFunction(() => document.getElementById("left").textContent === "ArrowLeft/ArrowRight")
-  assert.equal(await page.locator("#right").textContent(), "A/D")
+  await page.waitForFunction(() => document.getElementById("left").textContent === "ArrowLeft/ArrowRight Axis 0")
+  assert.equal(await page.locator("#right").textContent(), "A/D Axis 0")
 
   // The seat goes mute while it waits, and whatever it presses becomes the key that starts the run.
   await page.getByRole("button", { name: "Change the start key" }).click()

@@ -19,16 +19,28 @@ const clock = Tick.fixed(hz)
  * flower is a click on the painting, and one on the buttons around it is not.
  */
 export const Controls = Input.actions("Meadow", {
-  X: Input.axis([Input.pointer("x", { surface: true })]),
-  Y: Input.axis([Input.pointer("y", { surface: true })]),
-  Tap: Input.button([Input.click({ surface: true })]),
-  Pause: Input.button([Input.key("Space")]),
-  Weather: Input.button([Input.key("KeyR")]),
-  Advance: Input.button([Input.key("KeyN")]),
+  X: Input.axis(),
+  Y: Input.axis(),
+  Tap: Input.button(),
+  Pause: Input.button(),
+  Weather: Input.button(),
+  Advance: Input.button(),
   Reset: Input.button(),
-  First: Input.button([Input.key("Digit1")]),
-  Second: Input.button([Input.key("Digit2")]),
-  Third: Input.button([Input.key("Digit3")])
+  First: Input.button(),
+  Second: Input.button(),
+  Third: Input.button()
+})
+export const ControlsKeys = Input.bind(Controls, {
+  X: [Input.pointer("x")],
+  Y: [Input.pointer("y")],
+  Tap: [Input.pointerDown()],
+  Pause: [Input.key("Space")],
+  Weather: [Input.key("KeyR")],
+  Advance: [Input.key("KeyN")],
+  Reset: [],
+  First: [Input.key("Digit1")],
+  Second: [Input.key("Digit2")],
+  Third: [Input.key("Digit3")]
 })
 export class Select extends Message.player("Meadow.Select", { flower }) {}
 

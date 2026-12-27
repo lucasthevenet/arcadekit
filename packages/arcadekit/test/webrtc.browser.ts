@@ -4,7 +4,7 @@ import { Input, Node, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Room } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Car, Pad, Track, TrackGame } from "./fixtures/multiplayer/multiplayer.ts"
+import { Car, PadKeys, Track, TrackGame } from "./fixtures/multiplayer/multiplayer.ts"
 
 declare global {
   function exchange(invite: string): Promise<string>
@@ -44,8 +44,8 @@ const hosted = Effect.gen(function*() {
 
 export function play(role: "host" | "guest") {
   const connect = () => role === "host" ? hosted : accept()
-  Effect.runFork(Effect.scoped(Browser.run(PageView, document.body, { input: [Pad] })).pipe(
-    Effect.provide(Layer.provide(Input.layerBindings({ key: "webrtc" }), KeyValueStore.layerMemory)),
+  Effect.runFork(Effect.scoped(Browser.run(PageView, document.body).pipe(Effect.provide(Input.layer(PadKeys)))).pipe(
+    Effect.provide(Layer.provide(Input.layerStore({ key: "webrtc" }), KeyValueStore.layerMemory)),
     Effect.provide(Layer.succeed(Session.Transport)(Session.Transport.of({ connect })))
   ))
 }

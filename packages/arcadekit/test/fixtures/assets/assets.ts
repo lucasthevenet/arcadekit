@@ -28,8 +28,9 @@ export const manifest = Manifest.version("1", Art)
 
 /** Space or a tap sends the car back to the start line. */
 export const Pad = Input.actions("Sprint", {
-  Restart: Input.button([Input.key("Space"), Input.click()])
+  Restart: Input.button()
 })
+export const PadKeys = Input.bind(Pad, { Restart: [Input.key("Space"), Input.pointerDown()] })
 
 export class Sprint extends Node.Service<Sprint>()("Sprint", {
   props: Schema.Struct({ course: Course }),

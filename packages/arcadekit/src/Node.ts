@@ -105,23 +105,19 @@ type Inside = Current | Making | Wiring
 export type Open<Self, R> = Exclude<R, Inside | Later<Self>>
 /** What is left at the root. A service is what the program has to provide, and anything else is a mistake by name. */
 export type Settled<R> = R extends Later<infer A> ? Named<A> : Named<R>
-/** Listening to one of these, wherever a node does it. */
-export type Hears<Ids extends string> = Ids extends string ? Listens<Ids> | Later<Listens<Ids>> : never
 /**
- * What the root of a page still asks for, when the page has the actions with these ids. A page holds the bindings of its
- * seats itself. Without ids it may listen to any action.
+ * What the root of a page still asks for: services of the program, and by its id each action that something on it listens to,
+ * which `Input.layer` provides.
  */
-export type Paged<T, Ids extends string = any> = T extends Class<infer Self, any, any, infer R, any, any>
-  ? Settled<Exclude<Open<Self, R>, OnPage | Later<OnPage> | Later<InTick> | Hears<Ids>>> : never
-/** The actions a page listens to, still to be found in its `input`. */
-export type Unsampled<T> = T extends Class<any, any, any, infer R, any, any> ? Extract<R, Listens<any> | Later<Listens<any>>> : never
+export type Paged<T> = T extends Class<infer Self, any, any, infer R, any, any>
+  ? Settled<Exclude<Open<Self, R>, OnPage | Later<OnPage> | Later<InTick>>> : never
 type Named<R> =
   R extends OnPage ? InScope<"Browser.run">
   : R extends { readonly "~arcadekit/Node": infer Id extends string } ? InScope<Id>
   : R extends Listens<infer Id> | Announces<infer Id> | Accepts<infer Id> ? InScope<Id>
   : R extends Making | Wiring ? InScope<"Node.Making"> : R
 
-/** Asks the game to list an action in `input`. */
+/** Asks the game to list an action in `input`, or a page to have it in a layer. */
 export interface Listens<in out Id extends string> {
   readonly "~arcadekit/Node/Listens": (_: Id) => Id
 }

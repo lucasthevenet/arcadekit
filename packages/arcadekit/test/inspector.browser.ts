@@ -1,12 +1,12 @@
 /** The pages of `packages/arcadekit/test/inspector.e2e.mjs`: a rink whose display clock the test turns by hand, and a bare session. */
 import { Effect, Exit, Scope } from "effect"
-import { Session } from "arcadekit"
+import { Input, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
 import { CouriersGame, Dispatch } from "./fixtures/couriers/couriers.ts"
 import { TrackGame } from "./fixtures/multiplayer/multiplayer.ts"
-import { Pad, RinkGame, RinkView } from "./fixtures/rink/rink.ts"
+import { PadKeys, RinkGame, RinkView } from "./fixtures/rink/rink.ts"
 import { services } from "./surfaces.ts"
 
 /** The page's animation frames, turned by hand. The overlay still receives real DOM input and interval callbacks. */
@@ -46,7 +46,7 @@ export async function rink() {
   const element = document.body.appendChild(document.createElement("div"))
   const inside = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.runPromise(Scope.provide(effect, scope))
   const game = await inside(
-    Browser.attach(RinkView, element, { input: [Pad], record: true }).pipe(Effect.provide([services, Canvas.layer])))
+    Browser.attach(RinkView, element, { record: true }).pipe(Effect.provide([services, Canvas.layer, Input.layer(PadKeys)])))
   const match = () => [...game.page.sessions.values()][0]!.running!
   const tool = await inside(Inspector.mount(game, { maxTicks: 6 }))
   await inside(Effect.forkScoped(Browser.drive(game, element)))

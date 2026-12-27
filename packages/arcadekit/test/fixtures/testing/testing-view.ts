@@ -6,8 +6,12 @@ import { finish, flightChecks, gates, ground, height, hz, openFlight, type Mode,
 import { course } from "./testing-art.ts"
 
 const Cockpit = Input.actions("Cockpit", {
-  Climb: Input.button([Input.key("Space"), Input.click({ surface: true })]),
-  Restart: Input.button([Input.key("KeyR")])
+  Climb: Input.button(),
+  Restart: Input.button()
+})
+const CockpitKeys = Input.bind(Cockpit, {
+  Climb: [Input.key("Space"), Input.pointerDown()],
+  Restart: [Input.key("KeyR")]
 })
 
 /**
@@ -205,10 +209,8 @@ const AirfieldView = Browser.node(Airfield, Effect.fnUntraced(function*(h, airfi
   )
 }))
 
-const program = Browser.run(AirfieldView, document.getElementById("game")!, {
-  input: [Cockpit], clock: Tick.fixed(hz)
-}).pipe(Effect.provide([
-  Canvas.configure({ pixelRatio: 2 }).layer, Layer.provide(Input.layerBindings({ key: "testing" }), KeyValueStore.layerMemory)
+const program = Browser.run(AirfieldView, document.getElementById("game")!, { clock: Tick.fixed(hz) }).pipe(Effect.provide([
+  Canvas.configure({ pixelRatio: 2 }).layer, Layer.provide(Input.layerStore({ key: "testing" }), KeyValueStore.layerMemory), Input.layer(CockpitKeys)
 ]))
 
 const fiber = Effect.runFork(Effect.scoped(program))

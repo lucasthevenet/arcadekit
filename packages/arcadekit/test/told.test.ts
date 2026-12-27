@@ -8,7 +8,8 @@ import { Browser } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
 
-const Table = Input.actions("Table", { Lift: Input.button([Input.key("Space")]) })
+const Table = Input.actions("Table", { Lift: Input.button() })
+const TableKeys = Input.bind(Table, { Lift: [Input.key("Space")] })
 class Play extends Message.player("Table.Play", { card: Schema.String, on: Schema.optionalKey(Schema.Int) }) {}
 class Bid extends Message.player("Table.Bid", { coins: Schema.BigInt }) {}
 class Dealt extends Message.authority("Dealt", { card: Schema.String }) {}
@@ -157,7 +158,7 @@ it.effect("a page passes a message on for the seat of a branch, or for the one i
       return { match, second: Seat.of(Seat.Id.make(1)).tell(new Play({ card: "Hare" })) }
     })
   }) {}
-  const story = yield* Story.run(Browser.node(Page, h => h.p("cards")), { seats: 2, input: [Table] })
+  const story = yield* Story.run(Browser.node(Page, h => h.p("cards"))).pipe(Effect.provide(Input.layerSeats([{ controls: [TableKeys] }, { controls: [TableKeys] }])))
   yield* story.tick()
   yield* story.click(Ask, ask => ask.yes)
   yield* story.click(Page, page => page.second)

@@ -88,8 +88,9 @@ class WrongSignal extends Message.make("WrongSignal", { expected: lamp }) {}
 
 /** What a keeper does on the pier. The page's buttons raise it, and so do the number and letter keys of the desk. */
 export const Watch = Input.actions("Watch", {
-  Restart: Input.button([Input.key("KeyR")])
+  Restart: Input.button()
 })
+export const WatchKeys = Input.bind(Watch, { Restart: [Input.key("KeyR")] })
 export class Answer extends Message.player("Watch.Answer", { reply: Radio.reply }) {}
 export class Signal extends Message.player("Watch.Signal", { lamp }) {}
 
@@ -159,11 +160,18 @@ export const FerryGame = Node.simulation(Ferry, {
 })
 
 export const Keys = Input.actions("Keeper", {
-  First: Input.button([Input.key("Digit1")]),
-  Second: Input.button([Input.key("Digit2")]),
-  A: Input.button([Input.key("KeyA")]),
-  B: Input.button([Input.key("KeyB")]),
-  C: Input.button([Input.key("KeyC")])
+  First: Input.button(),
+  Second: Input.button(),
+  A: Input.button(),
+  B: Input.button(),
+  C: Input.button()
+})
+export const DefaultKeys = Input.bind(Keys, {
+  First: [Input.key("Digit1")],
+  Second: [Input.key("Digit2")],
+  A: [Input.key("KeyA")],
+  B: [Input.key("KeyB")],
+  C: [Input.key("KeyC")]
 })
 
 /** What the keeper can say now, in the order the page and the number keys offer it. */

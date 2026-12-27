@@ -24,9 +24,9 @@ type Axes<G> = { [K in keyof G]: G[K] extends Action<string, Axis> ? K : never }
  * import { Vec2 } from "arcadekit/math"
  *
  * const Pad = Input.actions("Pad", {
- *   MoveX: Input.axis([Input.keys("KeyA", "KeyD")]),
- *   MoveY: Input.axis([Input.keys("KeyW", "KeyS")]),
- *   Look: Input.axis([Input.keys("KeyQ", "KeyE")])
+ *   MoveX: Input.axis(),
+ *   MoveY: Input.axis(),
+ *   Look: Input.axis()
  * })
  *
  * // `Seat.each("Cameras", HeroCamera, { in: match })` adds one for each player at this machine.

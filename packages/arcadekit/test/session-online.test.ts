@@ -9,7 +9,8 @@ import { many, openHost } from "./hosting.ts"
 
 class Pushed extends Message.make("Pushed", { by: Schema.String }) {}
 
-const Pad = Input.actions("Room", { Push: Input.button([Input.key("KeyG")]) })
+const Pad = Input.actions("Room", { Push: Input.button() })
+const PadKeys = Input.bind(Pad, { Push: [Input.key("KeyG")] })
 
 class Race extends Node.Service<Race>()("Race", {
   make: Effect.fnUntraced(function*() {
@@ -65,7 +66,7 @@ describe("a page on an online session", () => {
   it("reports connecting, then runs the match and hears what it confirmed once", () => {
     const harbor = room("0")
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(LobbyView, { input: [Pad], seats: 2 })
+      const story = yield* Story.run(LobbyView).pipe(Effect.provide(Input.layerSeats([{ controls: [PadKeys] }, { controls: [PadKeys] }])))
       const link = story.read(lobby => lobby.race.link)
       yield* story.tick()
       // The room has not answered yet, so there is no game to look at.
@@ -92,7 +93,7 @@ describe("a page on an online session", () => {
   it("predicts ahead of the confirmed tick and hears nothing before it is confirmed", () => {
     const harbor = room("0")
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(LobbyView, { input: [Pad], seats: 1 })
+      const story = yield* Story.run(LobbyView).pipe(Effect.provide(Input.layer(PadKeys)))
       yield* story.tick()
       yield* Effect.sleep("30 millis")
       yield* story.click(Race, Pad.Push)
@@ -109,7 +110,7 @@ describe("a page on an online session", () => {
   it("has no game to show once the link is lost, and says why", () => {
     const harbor = room("0")
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(LobbyView, { input: [Pad], seats: 2 })
+      const story = yield* Story.run(LobbyView).pipe(Effect.provide(Input.layerSeats([{ controls: [PadKeys] }, { controls: [PadKeys] }])))
       const link = story.read(lobby => lobby.race.link)
       yield* story.tick()
       yield* Effect.sleep("30 millis")
@@ -125,7 +126,7 @@ describe("a page on an online session", () => {
   it("hears what the room confirmed right before the link broke", () => {
     const harbor = room("0")
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(LobbyView, { input: [Pad], seats: 2 })
+      const story = yield* Story.run(LobbyView).pipe(Effect.provide(Input.layerSeats([{ controls: [PadKeys] }, { controls: [PadKeys] }])))
       yield* story.tick()
       yield* Effect.sleep("30 millis")
       yield* story.tick()

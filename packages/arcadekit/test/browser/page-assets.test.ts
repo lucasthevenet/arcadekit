@@ -10,7 +10,7 @@ import { Asset } from "arcadekit/assets"
 import { Browser, Canvas } from "arcadekit/browser"
 import { present, presentUntil, stage } from "../surfaces.ts"
 
-const bindings = Layer.provide(Input.layerBindings({ key: "page-assets" }), KeyValueStore.layerMemory)
+const bindings = Layer.provide(Input.layerStore({ key: "page-assets" }), KeyValueStore.layerMemory)
 
 /** Poll until a check holds. A busy machine is slow, so only a result that never comes is a failure. */
 const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { timeout: 5000, interval: 10 }))
@@ -31,7 +31,8 @@ function gate(url: string) {
   return { ref, open, fail }
 }
 
-const Pad = Input.actions("Assets", { Clear: Input.button([Input.key("KeyC")]), Swap: Input.button([Input.key("KeyS")]) })
+const Pad = Input.actions("Assets", { Clear: Input.button(), Swap: Input.button() })
+const PadKeys = Input.bind(Pad, { Clear: [Input.key("KeyC")], Swap: [Input.key("KeyS")] })
 
 const size = [64, 64] as const
 /** A square in the color that it loads. */
@@ -58,8 +59,8 @@ const cyan = Asset.text("data:text/plain,cyan"), clear = [0, 0, 0, 0], shown = {
 /** The page under one store this test owns, so it can read the leases that store holds. */
 const attach = (first: Asset.Ref<string>, second: Asset.Ref<string>) => Effect.gen(function*() {
   const element = yield* stage, store = yield* Asset.make()
-  const handle = yield* Browser.attach(view, element, { input: [Pad], props: { first, second } }).pipe(
-    Effect.provideService(Asset.Store, store), Effect.provide([bindings, Canvas.layer]))
+  const handle = yield* Browser.attach(view, element, { props: { first, second } }).pipe(
+    Effect.provideService(Asset.Store, store), Effect.provide([bindings, Canvas.layer, Input.layer(PadKeys)]))
   yield* presentUntil(handle, () => element.querySelector("canvas") !== null)
   const press = (code: string) => Effect.gen(function*() {
     document.dispatchEvent(new KeyboardEvent("keydown", { code }))
@@ -118,8 +119,8 @@ it.live("shares what two nodes load, and gives each a lease that ends with its n
 it.live("ends the page with the error of the store when what it draws cannot be loaded", () => Effect.gen(function*() {
   const element = yield* stage, broken = gate("data:text/plain,broken")
   const running = yield* Effect.forkScoped(
-    Browser.run(view, element, { input: [Pad], props: { first: broken.ref, second: cyan } }).pipe(
-      Effect.provide([Layer.provide(Asset.layer(), KeyValueStore.layerMemory), bindings, Canvas.layer]))
+    Browser.run(view, element, { props: { first: broken.ref, second: cyan } }).pipe(
+      Effect.provide([Layer.provide(Asset.layer(), KeyValueStore.layerMemory), bindings, Canvas.layer, Input.layer(PadKeys)]))
   )
   yield* until(() => expect(element.querySelector("canvas")).not.toBeNull())
   broken.fail(new Error("no bytes"))

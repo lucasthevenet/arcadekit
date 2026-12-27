@@ -1,8 +1,9 @@
 import { freeze } from "../internal/data.js"
-import { buttonBit, clamp, sampled, scalar } from "../internal/input.js"
-import { type Action, type AxisSource, type Binding, type ButtonSource, type Group, sourcesOf, type StickOptions, type Zone } from "./actions.js"
+import { buttonBit, clamp, scalar } from "../internal/input.js"
+import { type Action, type AxisSource, type Binding, type ButtonSource, sourcesOf, type StickOptions } from "./actions.js"
 import type { Entry, Frame } from "./frame.js"
 import type { GamepadState, Pointer, Receiver } from "./Devices.js"
+import { defaultsOf, type Station } from "./layer.js"
 
 type Pads = readonly (GamepadState | null)[]
 
@@ -26,15 +27,12 @@ export interface Sampler extends Receiver {
   readonly rebind: (bindings: readonly Binding[]) => void
 }
 
-export interface SamplerOptions {
-  /** The declarations this seat produces, as groups from `actions` or as single actions. */
-  readonly actions: readonly (Action | Group)[]
+/** What one seat samples: its tables, and its gamepad. Every connected one by default. */
+export interface SamplerOptions extends Station {
   /** The station on this machine. Seat 0 by default. */
   readonly seat?: number
-  /** Replacements for the declared defaults, by action id. Build a new sampler when a seat rebinds. */
+  /** What the player changed, by action id. */
   readonly bindings?: readonly Binding[]
-  /** Read this gamepad slot only. Every connected pad by default. */
-  readonly pad?: number
 }
 
 interface Tracked {
@@ -48,19 +46,12 @@ interface Tracked {
   age: number
 }
 
-const zoneKey = (zone: Zone | undefined) =>
-  zone === undefined ? "" : `:${zone.x},${zone.y},${zone.width},${zone.height}`
-
 const sourceKey = (source: ButtonSource) =>
   source._tag === "Key"
     ? "Key:" + source.code
     : source._tag === "Pad"
       ? "Pad:" + source.button
-      : `PointerDown:${source.device}:${source.button}${zoneKey(source.zone)}${source.surface ? ":surface" : ""}`
-
-/** Whether a point of the surface, in fractions from its top left, lies in a region of it. */
-const within = (zone: Zone, at: { readonly x: number; readonly y: number }) =>
-  at.x >= zone.x && at.x <= zone.x + zone.width && at.y >= zone.y && at.y <= zone.y + zone.height
+      : `PointerDown:${source.device}:${source.button}`
 
 /** A notch of a typical wheel, in CSS pixels. One notch is a full step of a wheel axis. */
 const notch = 100
@@ -88,8 +79,8 @@ function shaped(n: number, { deadZone = 0, curve = 1 }: StickOptions) {
  * ```ts
  * import { Input } from "arcadekit"
  *
- * const Sail = Input.actions("Sail", { Boost: Input.button([Input.key("Space")]) })
- * const seat = Input.sampler({ actions: [Sail] })
+ * const Sail = Input.actions("Sail", { Boost: Input.button() })
+ * const seat = Input.sampler({ controls: [Input.bind(Sail, { Boost: [Input.key("Space")] })] })
  * seat.key("Space", true)
  * seat.sample().actions // { "Sail.Boost": { held: true, pressed: true } }
  * ```
@@ -103,7 +94,8 @@ export function sampler(options: SamplerOptions): Sampler {
   if (options.pad !== undefined && (!Number.isSafeInteger(options.pad) || options.pad < 0)) {
     throw new RangeError("Invalid gamepad index")
   }
-  const own = sampled(options.actions)
+  const own = options.controls.flatMap(({ actions }) => actions), table = defaultsOf([options])
+  const defaults = (action: Action) => table(action, 0)
   const driven = new Map<string, string[]>()
   const pointerSources: (ButtonSource & { readonly _tag: "PointerDown" })[] = []
   const tracking = (action: Action, sources: readonly (AxisSource | ButtonSource)[]): Tracked => {
@@ -144,7 +136,7 @@ export function sampler(options: SamplerOptions): Sampler {
   /** What was held here and is not among the actions of this seat. No device drives it. */
   const others = new Map<string, Action>()
   const track = (bindings: readonly Binding[] | undefined) => [
-    ...own.map(action => tracking(action, sourcesOf(action, seat, bindings))), ...[...others.values()].map(action => tracking(action, []))
+    ...own.map(action => tracking(action, sourcesOf(defaults, action, seat, bindings))), ...[...others.values()].map(action => tracking(action, []))
   ]
   let tracked = track(options.bindings)
   interface Holding {
@@ -161,33 +153,19 @@ export function sampler(options: SamplerOptions): Sampler {
   const down = new Set<number>()
   /** Pad buttons that were down when the focus was lost. Each one has to be let go before it can press again. */
   const stale = new Set<number>()
-  type Place = { readonly x: number; readonly y: number }
-  /**
-   * Which pointers are down, what each one is and where it is, so a press can ask for a mouse, a pen or a finger.
-   * A pointer belongs to the region it went down in until it lifts, so a thumb may slide off its stick.
-   */
-  const touching = new Map<number, {
-    readonly device: Pointer["device"]; readonly buttons: number; readonly x: number; readonly y: number
-    readonly from: Place
-    /** Where it is inside the renderer surface it is over, or `undefined` when it is over none. */
-    readonly on?: { readonly x: number; readonly y: number }
-  }>()
-  /** Where a mouse or a pen rests, in fractions of the surface, which is what a zoned axis reads while hovering. */
-  const hover: { x: number; y: number; seen: boolean; on: { readonly x: number; readonly y: number } | undefined } =
-    { x: 0.5, y: 0.5, seen: false, on: undefined }
-  type At = { readonly x: number; readonly y: number; readonly on?: { readonly x: number; readonly y: number } }
-  /** Where each pointer that went down since the last tick pressed, so a tap is read where it landed. */
+  type At = { readonly x: number; readonly y: number }
+  /** Which pointers are down, what each one is and where it is on the picture. */
+  const touching = new Map<number, At & { readonly device: Pointer["device"]; readonly buttons: number }>()
+  /** Where a mouse or a pen was on the picture the last time. */
+  let rests: At | undefined
+  /** Where each finger that went down since the last tick pressed, so a tap is read where it landed. */
   const landed = new Map<number, At>()
-  /**
-   * Where a tap that started and ended inside this tick pressed. A finger holds nothing once it lifts, so a drag
-   * that ends recentres its axis, but a tap too short to span a tick is still read at the place it happened.
-   */
+  /** Where a finger pressed that has lifted since the last tick. A tap too short to span a tick is still read there. */
   let released: At | undefined
   const edges = new Set<string>()
   /** The actions that went from nothing holding them to something, even when the last tick still saw them held. */
   const starts = new Set<string>()
   const went: string[] = []
-  const mouse = { x: 0, y: 0 }
   const scroll = { x: 0, y: 0 }
   let pads: Pads = []
 
@@ -240,14 +218,8 @@ export function sampler(options: SamplerOptions): Sampler {
   }
 
   const matches = (
-    source: ButtonSource & { readonly _tag: "PointerDown" },
-    at: {
-      readonly device: Pointer["device"]; readonly buttons: number; readonly from: Place
-      readonly on?: Place
-    }
-  ) =>
-    (source.device === "any" || source.device === at.device) && (at.buttons & buttonBit(source.button)) !== 0 &&
-    (source.zone === undefined || within(source.zone, at.from)) && (source.surface !== true || at.on !== undefined)
+    source: ButtonSource & { readonly _tag: "PointerDown" }, at: { readonly device: Pointer["device"]; readonly buttons: number }
+  ) => (source.device === "any" || source.device === at.device) && (at.buttons & buttonBit(source.button)) !== 0
 
   const isDown = (source: ButtonSource) => {
     switch (source._tag) {
@@ -261,34 +233,16 @@ export function sampler(options: SamplerOptions): Sampler {
 
   const holding = ({ id, buttons }: Tracked) => buttons.some(isDown) || [...holds].some(hold => hold.id === id)
 
-  /** The pointer a zoned axis follows: one that went down in it, else a mouse or pen resting there if it `hovers`. */
-  const pointing = (zone: Zone, hovers: boolean) => {
-    for (const at of touching.values()) if (within(zone, at.from)) return at
-    if (hovers && touching.size === 0 && hover.seen && within(zone, hover)) return hover
-    return released && within(zone, released) ? released : undefined
-  }
-
-  /** The pointer a surface axis follows: one that is down on a surface, else a mouse or pen resting on one. */
-  const onSurface = () => {
-    for (const at of touching.values()) if (at.on) return at.on
-    return (hover.seen ? hover.on : undefined) ?? released?.on
-  }
+  /** Where the pointer axes are: under a finger, else where a mouse or a pen rests. */
+  const pointed = () => [...touching.values()].find(({ device }) => device === "touch") ?? released ?? rests
 
   function value(source: AxisSource) {
     switch (source._tag) {
       case "Keys": return Number(held.has(source.positive)) - Number(held.has(source.negative))
       case "PadAxis": return shaped(padValue(source.axis), source)
       case "Pointer": {
-        if (source.surface === true) {
-          const at = onSurface()
-          return at === undefined ? 0 : clamp(2 * at[source.axis] - 1)
-        }
-        if (source.zone === undefined) return mouse[source.axis]
-        const at = pointing(source.zone, source.hover !== false)
-        if (at === undefined) return 0
-        const start = source.zone[source.axis]
-        const span = source.axis === "x" ? source.zone.width : source.zone.height
-        return clamp(2 * (at[source.axis] - start) / span - 1)
+        const at = pointed()
+        return at === undefined ? 0 : clamp(2 * at[source.axis] - 1)
       }
       case "Wheel": return scroll[source.axis] / notch
     }
@@ -303,31 +257,22 @@ export function sampler(options: SamplerOptions): Sampler {
       } else held.delete(code)
     },
     pointer(event: Pointer) {
-      // A finger has no resting position, so only a mouse or a pen moves the pointer axes.
-      if (event.device !== "touch") {
-        const cancel = event.type === "cancel"
-        mouse.x = cancel ? 0 : clamp(2 * event.x - 1)
-        mouse.y = cancel ? 0 : clamp(2 * event.y - 1)
-        hover.x = event.x
-        hover.y = event.y
-        hover.seen = !cancel
-        hover.on = cancel || event.on === undefined ? undefined : event.on
-      }
+      const { id, type, device, x, y } = event
+      // A finger that lifts is nowhere, so only a mouse or a pen rests.
+      if (device !== "touch") rests = type === "cancel" ? undefined : { x, y }
       // A touch reports no buttons, so a finger counts as the primary one.
-      const buttons = event.type === "up" || event.type === "cancel"
-        ? 0
-        : event.buttons === 0 && event.device === "touch" ? 1 : event.buttons
-      const was = touching.get(event.id)
-      const from = was?.from ?? { x: event.x, y: event.y }
-      const now = { device: event.device, buttons, from, x: event.x, y: event.y, ...(event.on && { on: event.on }) }
-      if (event.type === "down") landed.set(event.id, { x: event.x, y: event.y, ...(event.on && { on: event.on }) })
-      if (buttons === 0 && event.type !== "move") released = landed.get(event.id) ?? released
+      const buttons = type === "up" || type === "cancel" ? 0 : event.buttons === 0 && device === "touch" ? 1 : event.buttons
+      const was = touching.get(id), now = { device, buttons, x, y }
+      if (device === "touch") {
+        if (type === "down") landed.set(id, { x, y })
+        if (type === "up" || type === "cancel") released = landed.get(id) ?? released
+      }
       for (const source of pointerSources) {
         const before = was !== undefined && matches(source, was)
         if (!before && matches(source, now)) edge(sourceKey(source))
       }
-      if (buttons === 0) touching.delete(event.id)
-      else touching.set(event.id, now)
+      if (buttons === 0) touching.delete(id)
+      else touching.set(id, now)
     },
     wheel(x, y) {
       scroll.x += x
@@ -363,11 +308,7 @@ export function sampler(options: SamplerOptions): Sampler {
       edges.clear()
       starts.clear()
       went.length = 0
-      mouse.x = mouse.y = 0
-      hover.x = hover.y = 0.5
-      hover.seen = false
-      hover.on = undefined
-      released = undefined
+      rests = released = undefined
       landed.clear()
       scroll.x = scroll.y = 0
       touching.clear()

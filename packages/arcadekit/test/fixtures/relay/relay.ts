@@ -2,15 +2,16 @@
 import { Effect } from "effect"
 import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
-import { Finished, Pad, Race, RaceGame } from "../race/race.ts"
+import { Finished, PadKeys, Race, RaceGame } from "../race/race.ts"
 
 const size = [480, 160] as const
 const title = "bold 32px sans-serif", small = "16px sans-serif"
 
 export const Keys = Input.actions("Relay", {
-  Confirm: Input.button([Input.key("Enter")]),
-  Pause: Input.button([Input.key("KeyP")])
+  Confirm: Input.button(),
+  Pause: Input.button()
 })
+export const DefaultKeys = Input.bind(Keys, { Confirm: [Input.key("Enter")], Pause: [Input.key("KeyP")] })
 
 /** What a screen does once the player confirms it. Only the node above knows what comes next. */
 interface Next {
@@ -115,6 +116,6 @@ export class WindRelay extends Node.Service<WindRelay>()("WindRelay", {
 export const RelayScreen = Browser.surface(WindRelay, { size })
 
 /** Run with Effect.runFork(play(element)). Interrupt the fiber to unmount. */
-export const play = (element: Element) => Browser.run(RelayScreen, element, { input: [Keys, Pad] }).pipe(
-  Effect.provide(Canvas.layer), Effect.scoped
+export const play = (element: Element) => Browser.run(RelayScreen, element).pipe(
+  Effect.provide([Canvas.layer, Input.layer(DefaultKeys, PadKeys)]), Effect.scoped
 )

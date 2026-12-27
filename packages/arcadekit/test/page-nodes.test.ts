@@ -6,8 +6,9 @@ import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
 const Pad = Input.actions("Pad", {
-  Go: Input.button([Input.key("Space")]), Boost: Input.button(), Dismiss: Input.button()
+  Go: Input.button(), Boost: Input.button(), Dismiss: Input.button()
 })
+const PadKeys = Input.bind(Pad, { Go: [Input.key("Space")], Boost: [], Dismiss: [] })
 class Trim extends Message.player("Pad.Trim", { by: Schema.Int }) {}
 
 describe("a page", () => {
@@ -76,7 +77,7 @@ describe("a page", () => {
           yield* notices.spawn()
         })
       }) {}
-      const story = yield* Story.run(Browser.node(Desk, h => h.div.children("harbor")))
+      const story = yield* Story.run(Browser.node(Desk, h => h.div.children("harbor"))).pipe(Effect.provide(Input.layer(PadKeys)))
       yield* story.tick()
       const sail = Effect.gen(function*() {
         yield* story.click(Boat, Pad.Boost)
@@ -103,7 +104,7 @@ describe("a page", () => {
           return { count: Effect.all({ presses: presses.get, held: held.get }) }
         })
       }) {}
-      const story = yield* Story.run(Browser.node(Counter, h => h.div.children("counter")), { input: [Pad], seats: 1 })
+      const story = yield* Story.run(Browser.node(Counter, h => h.div.children("counter"))).pipe(Effect.provide(Input.layer(PadKeys)))
       yield* story.hold(0, Pad.Go, true)
       yield* story.tick(5)
       expect(yield* story.read(counter => counter.count)).toEqual({ presses: 1, held: 5 })
@@ -187,7 +188,7 @@ describe("a page", () => {
           return { heard: heard.get }
         })
       }) {}
-      const story = yield* Story.run(Browser.node(Hall, h => h.div()), { input: [Pad] })
+      const story = yield* Story.run(Browser.node(Hall, h => h.div())).pipe(Effect.provide(Input.layer(PadKeys)))
       const heard = story.read(hall => hall.heard)
       yield* story.press(0, Pad.Go)
       expect(yield* heard).toBe(0)
@@ -226,7 +227,7 @@ describe("a page", () => {
           yield* Node.after(`${5 / 60} seconds`, tables.spawn())
         })
       }) {}
-      const story = yield* Story.run(Browser.node(Page, h => h.div()), { input: [Pad] })
+      const story = yield* Story.run(Browser.node(Page, h => h.div())).pipe(Effect.provide(Input.layer(PadKeys)))
       yield* story.hold(0, Pad.Go, true)
       yield* story.tick(12)
       expect(story.now).toBe(12)

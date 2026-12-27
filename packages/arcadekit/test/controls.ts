@@ -7,7 +7,10 @@ import { UI } from "arcadekit/ui"
 import { present, presentUntil, services } from "./surfaces.ts"
 
 export const Pad = Input.actions("Ship", {
-  Zoom: Input.axis([Input.wheel("y")]), Fire: Input.button([Input.click(), Input.key("Space")]), Aim: Input.axis([Input.pointer("x", { surface: true })])
+  Zoom: Input.axis(), Fire: Input.button(), Aim: Input.axis()
+})
+export const PadKeys = Input.bind(Pad, {
+  Zoom: [Input.wheel("y")], Fire: [Input.pointerDown(), Input.key("Space")], Aim: [Input.pointer("x")]
 })
 type Inside = Effect.Effect<unknown, never, any>
 export const list = (...all: readonly Inside[]) => Effect.all(all, { discard: true })
@@ -18,7 +21,7 @@ export const without = Layer.effect(Draw2D.Renderer2D, Effect.map(Draw2D.Rendere
 )
 
 /** A page over the whole of 400 by 200 pixels, whose surface has half as many units. */
-export const opened = (make: (log: string[]) => Inside, input: Browser.Options["input"] = [Pad, UI.Keys], options: Browser.Options = {}, renderer: Layer.Layer<Draw2D.Renderer2D> = Canvas.layer, size: Browser.SurfaceOptions["size"] = [200, 100]) =>
+export const opened = (make: (log: string[]) => Inside, input: readonly Input.Bound[] = [PadKeys, UI.DefaultKeys], options: Browser.Options = {}, renderer: Layer.Layer<Draw2D.Renderer2D> = Canvas.layer, size: Browser.SurfaceOptions["size"] = [200, 100]) =>
   Effect.gen(function*() {
     const log: string[] = []
     let aim = 0, zoom = 0
@@ -44,7 +47,7 @@ export const opened = (make: (log: string[]) => Inside, input: Browser.Options["
       element.remove()
     })).pipe(Effect.map(({ element }) => element))
     const view = Browser.surface(Page, { size, label: "Ship" })
-    const handle = yield* Browser.attach(view, element, { input, ...options } as never).pipe(Effect.provide(services), Effect.provide(renderer))
+    const handle = yield* Browser.attach(view, element, options as never).pipe(Effect.provide([services, renderer, Input.layer(...input)]))
     const frame = Effect.andThen(handle.tick, Effect.sync(() => present(handle)))
     yield* presentUntil(handle, () => element.querySelector("canvas") !== null && element.querySelector("[data-arcadekit-control]") !== null)
     yield* frame

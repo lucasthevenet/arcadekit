@@ -11,18 +11,7 @@ import type { Waiting } from "../../input/rebinding.js"
 import { type Sampler, sampler } from "../../input/sampler.js"
 import type { Exchangeable } from "../../input/slots.js"
 import type { GamepadState } from "../../input/Devices.js"
-import { inputOf, type Sampled } from "../input.js"
-
-export interface Options {
-  /** Stations on this machine. */
-  readonly seats?: number
-  /**
-   * What every seat samples: groups of actions, and games and views of matches, which stand for all the actions they list.
-   */
-  readonly input?: readonly Sampled[]
-  /** Read one gamepad slot for a seat instead of every connected pad. */
-  readonly pads?: Readonly<Record<number, number>>
-}
+import type { Given } from "../../input/layer.js"
 
 export interface Stations {
   /** One per seat, in seat order. A host hands device observations to these. */
@@ -33,7 +22,7 @@ export interface Stations {
   readonly refresh: () => void
   /** Hand what a seat just used to it: an answer while it listens, nothing otherwise. Says whether it listened. */
   readonly tap: (seat: number, source: Exchangeable) => boolean
-  /** Whether a seat drives an action with this key, by its own binding or the declared default. */
+  /** Whether a seat drives an action with this key, by its own binding or the default. */
   readonly drives: (code: string) => boolean
   /** The actions that a pointer presses on a picture, by the binding of any seat. */
   readonly pointed: () => readonly string[]
@@ -84,29 +73,21 @@ export function padPresses() {
 
 export const keyDown = keyOf
 
-export function stations({ listening, changed, answer }: Bound, options: Options = {}): Stations {
-  const count = options.seats ?? 1
-  const own = inputOf(options.input)
+export function stations({ listening, changed, answer }: Bound, { actions: own, defaults, seats: places }: Given): Stations {
   let bindings = changed()
   /** Seats whose last press answered a rebind. It does nothing else, though its binding counts from now on. */
   const answered = new Set<number>()
-  const seats = Array.from({ length: count }, (_, seat) =>
-    sampler({
-      actions: own,
-      seat,
-      bindings,
-      ...(options.pads?.[seat] !== undefined && { pad: options.pads[seat]! })
-    }))
+  const seats = places.map((place, seat) => sampler({ ...place, seat, bindings }))
 
   const points = () => own.flatMap(action => {
-    const buttons = seats.flatMap((_, seat) => sourcesOf(action, seat, bindings)).flatMap(it => it._tag === "PointerDown" ? [it.button] : [])
+    const buttons = seats.flatMap((_, seat) => sourcesOf(defaults, action, seat, bindings)).flatMap(it => it._tag === "PointerDown" ? [it.button] : [])
     return buttons.length > 0 ? [{ id: action.id, buttons }] : []
   })
   let pointed = points()
 
   return {
     seats,
-    drives: code => seats.some((_, seat) => own.some(action => sourcesOf(action, seat, bindings).some(source =>
+    drives: code => seats.some((_, seat) => own.some(action => sourcesOf(defaults, action, seat, bindings).some(source =>
       source._tag === "Key" ? source.code === code
         : source._tag === "Keys" && (source.negative === code || source.positive === code)))),
     pointed: () => pointed.map(({ id }) => id),

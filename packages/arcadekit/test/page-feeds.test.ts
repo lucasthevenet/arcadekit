@@ -214,7 +214,8 @@ describe("a feed that is a node", () => {
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const line = yield* Queue.make<void>(), bell = yield* Queue.make<void>()
       let left = 0
-      const Reins = Input.actions("Reins", { Leave: Input.button([Input.key("KeyL")]) })
+      const Reins = Input.actions("Reins", { Leave: Input.button() })
+      const ReinsKeys = Input.bind(Reins, { Leave: [Input.key("KeyL")] })
       class Track extends Node.Service<Track>()("Track", { make: () => Effect.void }) {}
       class Ride extends Node.Service<Ride>()("Ride", {
         make: Effect.fnUntraced(function*({ note }: { readonly note: Note }) {
@@ -244,7 +245,7 @@ describe("a feed that is a node", () => {
         )
       }))
       yield* Effect.gen(function*() {
-        const story = yield* Story.run(Browser.node(Rider, h => h.p.children("rider")), { input: [Reins], seats: 2 })
+        const story = yield* Story.run(Browser.node(Rider, h => h.p.children("rider"))).pipe(Effect.provide(Input.layerSeats([{ controls: [ReinsKeys] }, { controls: [ReinsKeys] }])))
         yield* story.tick(2)
         yield* Queue.offer(line, undefined)
         yield* moment

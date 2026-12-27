@@ -19,8 +19,9 @@ import { present } from "../src/internal/kernel/players.js"
 import { type Client, type Hosted, joinHost, many, openHost } from "./hosting.ts"
 
 const Pad = Input.actions("Pause", {
-  Move: Input.axis([Input.keys("KeyA", "KeyD")]), Dash: Input.button([Input.key("Space")])
+  Move: Input.axis(), Dash: Input.button()
 })
+const PadKeys = Input.bind(Pad, { Move: [Input.keys("KeyA", "KeyD")], Dash: [Input.key("Space")] })
 
 /** A dash moves the car once, and then has to cool down for sixty ticks. */
 class Car extends Node.Service<Car>()("Car", {
@@ -594,7 +595,8 @@ describe("whoever comes and goes during a pause", () => {
 })
 
 /** A page whose player opens and closes a menu. The match behind it stands still for as long as the menu is open. */
-const Keys = Input.actions("Page", { Menu: Input.button([Input.key("Escape")]) })
+const Keys = Input.actions("Page", { Menu: Input.button() })
+const DefaultKeys = Input.bind(Keys, { Menu: [Input.key("Escape")] })
 const menu = Effect.gen(function*() {
   const open = yield* Node.state(false)
   yield* Node.connect(Seat.anyone.pressed(Keys.Menu), () => open.update(open => !open))
@@ -650,7 +652,7 @@ const played = <Root extends Parameters<typeof linkOf>[0]>(
   })
 
 describe("a page that freezes a match", () => {
-  const settings = { input: [Keys, Pad], seats: 1 }
+  const settings = Effect.provide(Input.layer(DefaultKeys, PadKeys))
   const pauses = <Root extends Parameters<typeof linkOf>[0]>(
     page: Effect.Effect<Story.Local<Root>, never, Scope.Scope | Session.Transport>, replication?: typeof board
   ) => Effect.gen(function*() {
@@ -674,7 +676,7 @@ describe("a page that freezes a match", () => {
     yield* beat(20)
     expect(car(host.session, "1")!.dashes).toBe(1)
   })
-  it.live("pauses an online one for everybody, and every page can tell", () => pauses(Story.run(OnlineView, settings)))
+  it.live("pauses an online one for everybody, and every page can tell", () => pauses(Story.run(OnlineView).pipe(settings)))
   it.live("pauses a replicated one for everybody, and every page can tell", () =>
-    pauses(Story.run(WatchingView, settings), board))
+    pauses(Story.run(WatchingView).pipe(settings), board))
 })

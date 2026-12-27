@@ -4,11 +4,11 @@
  */
 import { Deferred, Effect, Layer, Option, Stream } from "effect"
 import { expect, it } from "vitest"
-import { Session } from "arcadekit"
+import { Input, Session } from "arcadekit"
 import { Canvas } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { ArenaGame, Pad } from "./fixtures/rally/rally.ts"
+import { ArenaGame, Pad, PadKeys } from "./fixtures/rally/rally.ts"
 import { Matchmaking, type News, Party, Rally, WebRally } from "./fixtures/rally/rally-page.ts"
 import { type Hosted, many, openHost } from "./hosting.ts"
 
@@ -180,7 +180,7 @@ const boosts = (story: Page, slot: "practice" | "race") => Effect.map(seen(story
 it("keeps practice playable through a search, and a cancel hands the reservation back", () => {
   const queue = queueing()
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const story = yield* Story.run(WebRally, { input: [Pad], seats: 1 })
+    const story = yield* Story.run(WebRally).pipe(Effect.provide(Input.layer(PadKeys)))
     yield* beat(story, queue)
     expect(yield* status(story, "practice")).toBe("live")
 
@@ -204,7 +204,7 @@ it("keeps practice playable through a search, and a cancel hands the reservation
 it("plays the match once its link is live and brings a fresh practice back when the link breaks", () => {
   const queue = queueing()
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const story = yield* Story.run(WebRally, { input: [Pad], seats: 1 })
+    const story = yield* Story.run(WebRally).pipe(Effect.provide(Input.layer(PadKeys)))
     yield* beat(story, queue)
     yield* story.press(0, Pad.Boost)
     yield* settle(story, queue, 2)
@@ -243,7 +243,7 @@ it("plays the match once its link is live and brings a fresh practice back when 
 it("stays in practice when a room arrives after the search was called off", () => {
   const queue = queueing()
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const story = yield* Story.run(WebRally, { input: [Pad], seats: 1 })
+    const story = yield* Story.run(WebRally).pipe(Effect.provide(Input.layer(PadKeys)))
     yield* beat(story, queue)
     yield* play(story, queue)
     yield* story.click(Rally, rally => rally.cancel)
@@ -261,7 +261,7 @@ it("stays in practice when a room arrives after the search was called off", () =
 it("keeps practice when the room refuses the page, and reports the break on the link", () => {
   const queue = queueing()
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const story = yield* Story.run(WebRally, { input: [Pad], seats: 1 })
+    const story = yield* Story.run(WebRally).pipe(Effect.provide(Input.layer(PadKeys)))
     yield* beat(story, queue)
     yield* story.press(0, Pad.Boost)
     yield* settle(story, queue, 2)
@@ -291,7 +291,7 @@ it("gives the room and the party back when the page leaves and then goes away", 
   const queue = queueing()
   return Effect.runPromise(Effect.gen(function*() {
     yield* Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(WebRally, { input: [Pad], seats: 1 })
+      const story = yield* Story.run(WebRally).pipe(Effect.provide(Input.layer(PadKeys)))
       yield* beat(story, queue)
       expect(queue.parties()).toBe(1)
       yield* play(story, queue)

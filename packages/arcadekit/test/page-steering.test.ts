@@ -12,15 +12,23 @@ import { changes, inRoom } from "./page-room.ts"
 import { many } from "./hosting.ts"
 
 const Pad = Input.actions("Field", {
-  MoveX: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 127 }),
-  MoveY: Input.axis([Input.keys("KeyW", "KeyS")], { steps: 127 }),
-  PanX: Input.axis([Input.wheel("x")]),
-  PanY: Input.axis([Input.wheel("y")]),
-  Jump: Input.button([Input.key("Space")])
+  MoveX: Input.axis({ steps: 127 }),
+  MoveY: Input.axis({ steps: 127 }),
+  PanX: Input.axis(),
+  PanY: Input.axis(),
+  Jump: Input.button()
+})
+const PadKeys = Input.bind(Pad, {
+  MoveX: [Input.keys("KeyA", "KeyD")],
+  MoveY: [Input.keys("KeyW", "KeyS")],
+  PanX: [Input.wheel("x")],
+  PanY: [Input.wheel("y")],
+  Jump: [Input.key("Space")]
 })
 const Camera = Input.actions("Camera", {
-  Turn: Input.axis([Input.padAxis("RightX")]), Map: Input.button([Input.key("KeyM")])
+  Turn: Input.axis(), Map: Input.button()
 })
+const CameraKeys = Input.bind(Camera, { Turn: [Input.padAxis("RightX")], Map: [Input.key("KeyM")] })
 const [me, rival] = ["0", "1"].map(id => Player.Id.make(id)) as [Player.Id, Player.Id]
 
 /** A runner who remembers how the pad stood on every tick: `path[n]` is tick n + 1. */
@@ -89,7 +97,7 @@ class Lobby extends Node.Service<Lobby>()("Lobby", {
 }) {}
 const FieldView = Browser.node(Field, h => h.p.children("field"))
 const LobbyView = Browser.node(Lobby, (h, { match }) => h.div(h.session(match, FieldView)))
-const lobby = Story.run(LobbyView, { input: [Pad, Camera] })
+const lobby = Story.run(LobbyView).pipe(Effect.provide(Input.layer(PadKeys, CameraKeys)))
 
 const running = (x: number): Input.Frame => ({ actions: { [Pad.MoveX.id]: x }, groups: [] })
 /** The newest tick the page predicts, which a runner has a place on its path for. */
@@ -179,7 +187,7 @@ describe("an online session", () => {
         return { open: Effect.map(menus.all, all => all.length > 0) }
       })
     }) {}
-    const page = Story.run(Browser.node(Title, h => h.p.children("title")), { input: [Pad] })
+    const page = Story.run(Browser.node(Title, h => h.p.children("title"))).pipe(Effect.provide(Input.layer(PadKeys)))
     return inRoom(online, page, ({ story, host, play }) => Effect.gen(function*() {
       const jumps = () => host.session.read(field => field.mine).jumps
       // The room stands still, so the page gets as far ahead as it wants to be and takes no more ticks.
@@ -198,7 +206,8 @@ describe("an online session", () => {
 
   it("may be told where the player looks, on an axis that no device moves", () => {
     // The game aims, so every machine has to know the direction. The game turns by it.
-    const Gun = Input.actions("Range", { Look: Input.axis([], { steps: 32_767 }), Fire: Input.button([Input.key("Space")]) })
+    const Gun = Input.actions("Range", { Look: Input.axis({ steps: 32_767 }), Fire: Input.button() })
+    const GunKeys = Input.bind(Gun, { Look: [], Fire: [Input.key("Space")] })
     class Range extends Node.Service<Range>()("Range", {
       make: Effect.fnUntraced(function*() {
         const faced = yield* Node.state<readonly number[]>([]), shots = yield* Node.state<readonly number[]>([])
@@ -222,7 +231,7 @@ describe("an online session", () => {
         return { yaw }
       })
     }) {}
-    const page = Story.run(Browser.node(Hunter, h => h.p.children("range")), { input: [Gun, Camera] })
+    const page = Story.run(Browser.node(Hunter, h => h.p.children("range"))).pipe(Effect.provide(Input.layer(GunKeys, CameraKeys)))
     return inRoom(range, page, ({ story, host, play }) => Effect.gen(function*() {
       const tickOf = Effect.map(story.look(Range, range => range.faced), faced => faced!.length)
       const expected = new Map<number, number>()
@@ -260,7 +269,7 @@ describe("an online session", () => {
         yield* Seat.each("Drifts", Drift, { in: yield* Session.add("Field", online.game, { at: Session.room("room") }) })
       })
     }) {}
-    const page = Story.run(Browser.node(Chart, h => h.p.children("map")), { input: [Pad] })
+    const page = Story.run(Browser.node(Chart, h => h.p.children("map"))).pipe(Effect.provide(Input.layer(PadKeys)))
     return inRoom(online, page, ({ story, host, beat, play }) => Effect.gen(function*() {
       const start = yield* tickOf(story)
       let notches = 0
@@ -295,7 +304,7 @@ describe("a session of this machine", () => {
       })
     }) {}
     const View = Browser.node(Couch, (h, { match }) => h.div(h.session(match, FieldView)))
-    return Story.run(View, { input: [Pad], seats: 2 })
+    return Story.run(View).pipe(Effect.provide(Input.layerSeats([{ controls: [PadKeys] }, { controls: [PadKeys] }])))
   }
 
   it("is sent each seat's frame as the page maps it, held to the range of its axes", () =>

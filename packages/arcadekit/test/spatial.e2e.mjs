@@ -5,7 +5,7 @@ import { Effect } from "effect"
 import { Input, Session } from "arcadekit"
 import * as math from "arcadekit/math"
 import { Replay } from "arcadekit/replay"
-import { Configure, Scanner, SurveyGame } from "./fixtures/spatial/spatial.ts"
+import { Configure, ScannerKeys, SurveyGame } from "./fixtures/spatial/spatial.ts"
 
 test("Orbit Survey matches Node for 100 ticks and 1000 poses", async ({ browser }) => {
   // Playwright evaluates this same function against the browser bundle.
@@ -19,11 +19,11 @@ test("Orbit Survey matches Node for 100 ticks and 1000 poses", async ({ browser 
 
   const run = await Effect.runPromise(Effect.gen(function*() {
     const session = yield* Session.run(SurveyGame, { record: true, checkpointInterval: 25 })
-    const pointer = Input.sampler({ actions: [Scanner] })
+    const pointer = Input.sampler({ controls: [ScannerKeys] })
     const at = i => ({ x: i / 100, y: (1 + Math.cos(i / 10)) / 2 })
     for (let i = 0; i < 100; i++) {
       if (i === 50) session.tell("0", new Configure({ paused: false, mode: "bvh", radius: 220 }))
-      pointer.pointer({ type: i === 0 ? "down" : "move", id: 1, device: "mouse", buttons: 1, ...at(i), on: at(i) })
+      pointer.pointer({ type: i === 0 ? "down" : "move", id: 1, device: "mouse", buttons: 1, ...at(i) })
       yield* session.tick({ 0: pointer.sample() })
     }
     const { cursor, hits, mode } = session.read(survey => Effect.gen(function*() {

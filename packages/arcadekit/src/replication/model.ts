@@ -17,7 +17,7 @@ export interface Contract<S, V = never, O = never, Id extends string = string> {
   readonly name: string
   readonly version: number
   readonly shared: Schema.ConstraintCodec<S, unknown>
-  /** The axes and the buttons of the match. A page that lists the view in its `input` samples them. */
+  /** The axes and the buttons of the match. A page that shows it needs them in its layer. */
   readonly input?: Readonly<Record<string, Action<Id>>>
   /** The messages a member may send. A peer does not have the game, so it sends the authority none but these. */
   readonly accepts?: readonly FromPlayer[]

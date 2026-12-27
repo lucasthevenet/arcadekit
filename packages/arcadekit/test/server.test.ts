@@ -164,7 +164,7 @@ it.live("a client hears what the authority sends as the host does, whatever its 
     assert.deepEqual(game.read(prizes => prizes), prizes)
   }))
 
-const Stick = Input.actions("Stick", { Move: Input.axis([Input.keys("KeyA", "KeyD")]) })
+const Stick = Input.actions("Stick", { Move: Input.axis() })
 class Car extends Node.Service<Car>()("Car", {
   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
     const x = yield* Node.state(0)

@@ -10,7 +10,7 @@ import { Browser, Canvas } from "arcadekit/browser"
 import { Replica } from "arcadekit/replication"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { type Chart, ChartView, Dive, Pilot, ReefGame, room, survey } from "./fixtures/replication/replication.ts"
+import { type Chart, ChartView, Dive, DiveKeys, Pilot, ReefGame, room, survey } from "./fixtures/replication/replication.ts"
 import { type Hosted, many, openHost } from "./hosting.ts"
 
 const steering = (x: number): Input.Frame => ({ actions: { [Dive.X.id]: x }, groups: [] })
@@ -186,7 +186,7 @@ describe("a replicated peer", () => {
   it("shows the chart its member was sent, and its steering reaches the authority", () => {
     const reef = reefRoom()
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(DeckView, { input: [Dive], seats: 1 })
+      const story = yield* Story.run(DeckView).pipe(Effect.provide(Input.layer(DiveKeys)))
       const status = Effect.map(story.read(deck => deck.reef.link), link => link.status), chart = story.read(deck => deck.chart)
       yield* story.tick()
       // The room has not answered inside the first tick, so there is no chart yet.
@@ -218,7 +218,7 @@ describe("a replicated peer", () => {
   it("sends its steering as the page maps it", () => {
     const reef = reefRoom()
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(DeckView, { input: [Dive], seats: 1, props: { mirrored: true } })
+      const story = yield* Story.run(DeckView, { props: { mirrored: true } }).pipe(Effect.provide(Input.layer(DiveKeys)))
       const chart = story.read(deck => deck.chart)
       yield* story.tick()
       yield* reef.answer(story)
@@ -232,7 +232,7 @@ describe("a replicated peer", () => {
   it("sends a frame for every tick after its first view, because the authority waits for each of them", () => {
     const reef = reefRoom()
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(DeckView, { input: [Dive], seats: 1 })
+      const story = yield* Story.run(DeckView).pipe(Effect.provide(Input.layer(DiveKeys)))
       yield* story.tick()
       yield* reef.answer(story)
       yield* story.tick()
@@ -248,7 +248,7 @@ describe("a replicated peer", () => {
   it("asks the room for no station when it only wants to watch", () => {
     const reef = reefRoom()
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(WatchView, { input: [Dive], seats: 1 })
+      const story = yield* Story.run(WatchView).pipe(Effect.provide(Input.layer(DiveKeys)))
       yield* story.tick()
       yield* reef.answer(story)
       expect(reef.served.asked).toBe(0)
@@ -265,8 +265,9 @@ describe("a replicated peer", () => {
 /** A card table: a hand is private to its player, and only the page can play a card or clear the table. */
 const Cards = Input.actions("Cards", {
   Clear: Input.button(),
-  Fan: Input.axis([Input.wheel("y")])
+  Fan: Input.axis()
 })
+const CardsKeys = Input.bind(Cards, { Clear: [], Fan: [Input.wheel("y")] })
 class Play extends Message.player("Cards.Play", { card: Schema.Int }) {}
 class Whisper extends Message.player("Cards.Whisper", { text: Schema.String }) {}
 class Hand extends Node.Service<Hand>()("Hand", {
@@ -325,7 +326,7 @@ const seated = Effect.gen(function*() {
       return { ...here, send }
     })
   }))
-  const story = yield* Effect.provide(Story.run(PlaceView, { seats: 1 }), layer)
+  const story = yield* Effect.provide(Story.run(PlaceView), [layer, Input.layer(CardsKeys)])
   const tick = Effect.orDie(Effect.provide(Effect.gen(function*() {
     yield* story.tick()
     yield* Effect.orDie(host.advance())
@@ -393,7 +394,7 @@ it("holds still on a tick that brought no news instead of moving again", () => {
       })
     }) {}
     const Chart = Browser.surface(Plot, { size: [10, 10] })
-    const story = yield* Story.run(Chart, { input: [Dive], seats: 1 })
+    const story = yield* Story.run(Chart).pipe(Effect.provide(Input.layer(DiveKeys)))
     const at = story.read(plot => plot.tick)
     /** The tick of the chart as it is drawn, this far from the last tick of the page to the newest. */
     const seen = (alpha: number) => {

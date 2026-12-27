@@ -17,7 +17,7 @@ const Position = Component.struct("Position", { x: Field.f32() })
 const Mover = Prefab.make("Mover", { position: Position })
 const movers = Query.make({ write: { position: Position } })
 const Pad = Input.actions("RollbackFuzz", {
-  Push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 })
+  Push: Input.axis({ steps: 4 })
 })
 class Spawn extends Message.player("RollbackFuzz.Spawn", { n: Schema.Int }) {}
 

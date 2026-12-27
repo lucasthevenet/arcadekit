@@ -21,10 +21,16 @@ export function catalog(sources: readonly string[]) {
 
 /** The driving keys. The buttons of the page raise them too. */
 export const Controls = Input.actions("Alpine", {
-  West: Input.button([Input.key("ArrowLeft")]),
-  East: Input.button([Input.key("ArrowRight")]),
-  Stop: Input.button([Input.key("Space")]),
-  Restart: Input.button([Input.key("KeyR")])
+  West: Input.button(),
+  East: Input.button(),
+  Stop: Input.button(),
+  Restart: Input.button()
+})
+export const ControlsKeys = Input.bind(Controls, {
+  West: [Input.key("ArrowLeft")],
+  East: [Input.key("ArrowRight")],
+  Stop: [Input.key("Space")],
+  Restart: [Input.key("KeyR")]
 })
 
 const chunks = Schema.Array(Schema.Struct({ id: Schema.String, value: Stops.schema }))

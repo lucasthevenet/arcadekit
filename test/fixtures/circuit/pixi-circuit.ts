@@ -4,11 +4,11 @@
  * The car texture is the picture's, so the node that draws the car loads it and holds the lease.
  */
 import { Effect, Fiber } from "effect"
-import { Node, Session } from "arcadekit"
+import { Input, Node, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
-import { Art, garageOf, type OnCourse, Pad, Sprint, SprintGame } from "../../../packages/arcadekit/test/fixtures/assets/assets.ts"
+import { Art, garageOf, type OnCourse, PadKeys, Sprint, SprintGame } from "../../../packages/arcadekit/test/fixtures/assets/assets.ts"
 
 const Coral = Pixi.configure({ background: 0x12243e, pixelRatio: 2, scaleMode: "nearest" }).layer
 
@@ -62,7 +62,7 @@ const RunView = Browser.node(Run, h =>
 export const screen = Browser.node(garageOf(Run), h => h.main(...h.nodes(RunView)))
 
 export const play = (element: HTMLElement) =>
-  Browser.run(screen, element, { input: [Pad] }).pipe(Effect.provide([Asset.layer(), Coral]))
+  Browser.run(screen, element).pipe(Effect.provide([Asset.layer(), Coral, Input.layer(PadKeys)]))
 
 export const mount = (element: HTMLElement) => {
   const fiber = Effect.runFork(Effect.scoped(play(element)))

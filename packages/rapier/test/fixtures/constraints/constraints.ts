@@ -3,9 +3,14 @@ import { Input, Node, Player } from "arcadekit"
 import { Body, Body2D, Groups, Joint, Shape } from "arcadekit/physics/2d"
 
 export const Hike = Input.actions("Hike", {
-  Walk: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.keys("KeyA", "KeyD")]),
+  Walk: Input.axis(),
   /** The buttons of the page, which the walk reads beside the keys. */
   Left: Input.button(), Right: Input.button()
+})
+export const HikeKeys = Input.bind(Hike, {
+  Walk: [Input.keys("ArrowLeft", "ArrowRight"), Input.keys("KeyA", "KeyD")],
+  Left: [],
+  Right: []
 })
 export const platforms = [[0, 3, 0], [3, 5, .2], [5, 10, .4]] as const
 export const pin = { x: 8, y: 3.2 }
