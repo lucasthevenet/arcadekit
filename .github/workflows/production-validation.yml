@@ -110,7 +110,10 @@ jobs:
           key: ${{ steps.packages.outputs.key }}
       - name: Install WebKit's system packages from the cache
         if: matrix.install == 'webkit' && steps.cache.outputs.cache-hit == 'true'
-        run: sudo apt-get install -y --no-install-recommends ~/webkit-packages/*.deb
+        # Without the package sources, because apt downloads a package again when a source has the same version.
+        run: >-
+          sudo apt-get -o Dir::Etc::SourceList=/dev/null -o Dir::Etc::SourceParts=/dev/null
+          install -y --no-install-recommends ~/webkit-packages/*.deb
       - name: Download and install WebKit's system packages
         if: matrix.install == 'webkit' && steps.cache.outputs.cache-hit != 'true'
         run: |
