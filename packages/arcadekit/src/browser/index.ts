@@ -10,7 +10,7 @@ export * as Pictures from "./pictures.js"
 export * as Renderer from "./Renderer.js"
 /** Reconcile keyed objects across frames and dispose of objects that are gone. */
 export * as Retained from "./retained.js"
-/** Provide a browser mixer and unlock playback in response to a user gesture. */
+/** Play the sounds of a page on the device of a browser, from the first gesture of the player on. */
 export * as WebAudio from "./WebAudio.js"
 /** Acquire a WebGL surface and handle the lifetime of its graphics context. */
 export * as WebGL from "./webgl.js"

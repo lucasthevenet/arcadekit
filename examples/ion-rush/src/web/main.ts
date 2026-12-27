@@ -13,8 +13,6 @@ import "./style.css"
 
 const app = document.getElementById("app")!
 const play = Effect.gen(function* () {
-  yield* WebAudio.unlockOn(document)
-  yield* WebAudio.pauseWhileHidden(document)
   const handle = yield* Browser.attach(screen, app).pipe(Effect.provide(Input.layer(MenuKeys, PilotKeys)))
   handle.clock.watch({
     drawn: frame => {
@@ -27,8 +25,7 @@ const play = Effect.gen(function* () {
   Effect.provide(platform),
   Effect.provide([
     graphics,
-    Asset.layer(),
-    WebAudio.layer(),
+    Layer.provide(WebAudio.layer(), Asset.layer()),
     Layer.provide(Input.layerStore({ key: "ion-rush" }), KeyValueStore.layerMemory)
   ]),
   Effect.catchCause(cause =>

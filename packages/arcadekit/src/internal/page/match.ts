@@ -359,6 +359,7 @@ export function held<E, R>(
   node.undo.push(() => { if (matches.byPath.get(path) === match) matches.byPath.delete(path) })
 
   const read = (at: "now" | "confirmed"): Match["read"] => what => Effect.sync(() => {
+    if (at === "now") node.tree.suspect()
     const commit = moment(at)?.game
     return commit ? Option.some(commit.read(what as never)) : Option.none()
   }) as never

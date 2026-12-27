@@ -1,5 +1,6 @@
 import { Mode, Node, Seat } from "arcadekit"
 import { Effect } from "effect"
+import { Audio } from "arcadekit/audio"
 import { Help, Menu } from "./menu.ts"
 import { Platform } from "./platform.ts"
 import { Run } from "./run.ts"
@@ -12,7 +13,7 @@ export class IonRush extends Node.Service<IonRush>()("IonRush", {
     const best = yield* Node.state(saved)
     const record = yield* Node.state(false)
 
-    const stage = yield* Mode.make<{ title: void; run: void }>()("Stage", "title", stage => ({
+    yield* Mode.make<{ title: void; run: void }>()("Stage", "title", stage => ({
       title: Effect.gen(function* () {
         yield* Help.add("Help")
         yield* Node.connect(Seat.anyone.pressed(Menu.Confirm), () => stage.go("run"))
@@ -35,17 +36,8 @@ export class IonRush extends Node.Service<IonRush>()("IonRush", {
         )
       })
     }))
-    yield* Node.connect(stage.changed, ({ to }) =>
-      Node.fork(Platform.use(platform => platform.raceAudio(to === "run" ? "start" : "stop")))
-    )
-    yield* Node.connect(
-      Seat.anyone.pressed(Menu.Sound),
-      Effect.fn(function* () {
-        yield* muted.update(now => !now)
-        const silent = yield* muted.get
-        yield* Node.fork(Platform.use(platform => platform.mute(silent)))
-      })
-    )
+    yield* Node.connect(Seat.anyone.pressed(Menu.Sound), () => muted.update(now => !now))
+    yield* Audio.mix(Audio.master, { gain: Effect.map(muted.get, muted => (muted ? 0 : 1)) })
 
     const run = Effect.map(Node.all(Run), ([run]) => run)
     const screen = Effect.flatMap(run, run => run?.phase ?? Effect.succeed("title" as const))

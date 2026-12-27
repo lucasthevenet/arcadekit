@@ -222,6 +222,7 @@ export const YardView = Browser.node(Yard, Effect.fn(function*(h, yard) {
 - **Predicted** is for what has to keep up with the picture, such as a camera that follows a car or a name above it.
 - What a node of the page does with a prediction stays done when the prediction was wrong. Start sounds, saves and screens from the confirmed state.
 - A node can be in one state and not yet in the other. `Node.confirmed` and `h.confirmed` then give `undefined`.
+- State of the page that was set because of a prediction has no confirmed value. `Node.confirmed(alarm.get)` fails and names the node when a handler of `flag.taken`, or a process that reads `flag.owner`, has set `alarm`. Set it from `flag.taken.confirmed` or `Node.confirmed(flag.owner)`. A process that also reads something predicted counts as a prediction, so write two. The page does not notice a prediction that a variable or `Node.fork` carries on.
 
 A match on this machine predicts nothing. Both states are the same there, so one set of nodes and views plays offline and online.
 

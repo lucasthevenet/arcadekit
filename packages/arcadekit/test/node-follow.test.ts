@@ -1,5 +1,5 @@
 /** Nodes of a page that follow the nodes of a game: what they draw, what they hear, and what a rollback does to them. */
-import { Effect, Layer } from "effect"
+import { Cause, Effect, Exit, Layer } from "effect"
 import { describe, expect, it, vi } from "vitest"
 import { Input, Node, Node2D, Player, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
@@ -99,6 +99,20 @@ describe("a surface", () => {
     })
   }) {}
   const SceneView = Browser.surface(Scene, { size: [320, 180] })
+
+  it("says why it could not be made, also when it had begun to load something", async () => {
+    class Broken extends Node.Service<Broken>()("Broken", {
+      make: Effect.andThen(Node.load(picture), Effect.sync((): { readonly paint: string } => { throw new TypeError("There is no paint") }))
+    }) {}
+    // The part that loads is made already, and what holds it is not.
+    class Held extends Node.Service<Held>()("Held", {
+      make: Effect.andThen(Node.box("Frame", Effect.void, Node.load(picture)), Effect.sync((): { readonly paint: string } => { throw new TypeError("There is no paint") }))
+    }) {}
+    for (const page of [Broken, Held]) {
+      const exit = await Effect.runPromiseExit(Effect.scoped(Story.run(Browser.surface(page as typeof Broken, { size: [320, 180] }))).pipe(Effect.provide(Canvas.layer)) as Effect.Effect<unknown>)
+      expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("There is no paint")
+    }
+  })
 
   it("draws a layer over the rest, where the camera does not move it, and a picture once it is loaded", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const story = yield* Story.run(SceneView), paint = () => story.paint(SceneView) as readonly Shape[]
@@ -272,7 +286,7 @@ describe("what a page has heard", () => {
   /** A match in which the test says what each beat brings. */
   const listening = () => {
     let now: { sure: Said[]; guessed: Said[] } = { sure: [], guessed: [] }, settled = 0
-    const ears = new Ears({ running: { echoes: () => now, get confirmed() { return { tick: settled } } } } as never)
+    const ears = new Ears({ running: { echoes: () => now, get confirmed() { return { tick: settled } } }, node: { tree: { guessing: (run: unknown) => run } } } as never)
     const listen = (at = 0) => {
       const heard: string[] = [], sure: string[] = []
       const followed = new Followed({} as never, ears, undefined, { id: 5, type: "Gun" } as never, {} as never, { at: undefined, id: undefined })

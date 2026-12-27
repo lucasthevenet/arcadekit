@@ -75,8 +75,8 @@ const rules: readonly Sabotage[] = [
     file: tree, edits: [["const MaxDepth = 256", "const MaxDepth = 257"]] },
   { rule: "a handler that is done still counts as a call", breaks: "finishes a long tick in one piece",
     file: tree,
-    edits: [["      tree.running = before\n      tree.depth--\n      return value",
-      "      tree.running = before\n      return value"]] },
+    edits: [["      tree.guess = guess\n      tree.depth--\n      return value",
+      "      tree.guess = guess\n      return value"]] },
   { rule: "whoever is above a node that fails is blamed for it", breaks: "names the node that fails", file: tree,
     edits: [["error instanceof NodeFailed ? error : traced(", "traced("]] },
   { rule: "a node that fails does not say what it had called", breaks: "says which functions a node had called", file: tree,
@@ -176,8 +176,8 @@ const rules: readonly Sabotage[] = [
   { rule: "an unused solver stays", breaks: "goes on from a checkpoint after the last body left", file: tree,
     edits: [["    for (const [name, { idle }] of this.servers) if (idle()) this.servers.delete(name)\n", ""]] },
   { rule: "a node that ended still hears", breaks: ends, file: tree, edits: [
-    ["      owner.freed || may && !may(node) ?", "      owner === undefined || may && !may(node) ?"],
-    ["  if (node.freed) return Effect.void\n  const { tree } = node, before", "  const { tree } = node, before"]
+    ["      owner.freed && !aside || may && !may(node) ?", "      owner === undefined || may && !may(node) ?"],
+    ["  if (node.freed) return Effect.void\n  const { tree } = node, { running: before", "  const { tree } = node, { running: before"]
   ] },
   { rule: "a node that ended is still found", breaks: ends, file: "Node.ts",
     edits: [["find(it => it.kind.key === type.key && !it.freed)", "find(it => it.kind.key === type.key)"]] },

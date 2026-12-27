@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect"
 import { poseFrom, poseOn } from "../page/standing.js"
 import { cellOf, type Ref, type State } from "./cell.js"
 import type { Deferred, OnPage } from "../../Node.js"
-import { actor, Current, type Live, Making, pageOf, pathOf, rest, type Space } from "./tree.js"
+import { actor, Current, type Live, Making, pageOf, pathOf, recall, rest, type Space } from "./tree.js"
 
 export interface Placed<P> {
   /** Put this node somewhere, relative to the nearest node above that is somewhere. */
@@ -27,7 +27,11 @@ function open(node: Live) {
 export function placeOf<P>(node: Live, space: Space<P>, at: P, free: boolean) {
   open(node)
   const cell = cellOf(node, at)
-  node.place = { space, own: () => node.cells[cell.at], cell: cell.at, free }
+  const own = () => {
+    recall(node, cell.at)
+    return node.cells[cell.at]
+  }
+  node.place = { space, own, cell: cell.at, free }
   return cell
 }
 

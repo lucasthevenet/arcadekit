@@ -413,3 +413,20 @@ it.live.each(cards)("$name forgets gpuCost with a lost device, and measures agai
       yield* measured
     }
   }).pipe(Effect.scoped, Effect.provide(services)))
+
+it.live("a frame that comes while a surface closes draws on no device that is gone", () => Effect.gen(function*() {
+  const work = working(), element = yield* stage
+  const { deleteQuery } = WebGL2RenderingContext.prototype
+  let drawn: number | undefined
+  yield* Effect.scoped(Effect.gen(function*() {
+    const handle = yield* cards[2].open().attach(work, element)
+    yield* presentUntil(handle, () => work.readings.length >= 2)
+    vi.spyOn(WebGL2RenderingContext.prototype, "deleteQuery").mockImplementation(function(this: WebGL2RenderingContext, query) {
+      Reflect.apply(deleteQuery, this, [query])
+      const before = work.readings.length
+      present(handle)
+      drawn = work.readings.length - before
+    })
+  }))
+  expect(drawn).toBe(0)
+}).pipe(Effect.provide(services)))

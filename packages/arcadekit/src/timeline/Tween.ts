@@ -26,7 +26,7 @@ import type * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import { cellOf, type Heard, signalOf } from "../internal/node/cell.js"
 import { ticksIn } from "../internal/node/time.js"
-import { Channel, Making } from "../internal/node/tree.js"
+import { Channel, Making, recall } from "../internal/node/tree.js"
 import * as Scalar from "../math/Scalar.js"
 
 /** The curves that have a name. Each takes the part of the time that has passed, from 0 to 1. */
@@ -127,6 +127,7 @@ export const make: {
       return time >= ticks ? to : time <= 0 ? from : mix(from, to, curve(ease)(time / ticks))
     }
     node.processes.push(Effect.suspend(() => {
+      recall(node, cell.at)
       const { since, ticks } = node.cells[cell.at] as Glide<A>
       return ticks > 0 && tree.tick === since + ticks ? arrived.emit() : Effect.void
     }))

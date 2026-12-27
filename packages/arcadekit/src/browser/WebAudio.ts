@@ -1,415 +1,348 @@
-import * as Deferred from "effect/Deferred"
+/** The device of a browser, which plays what the nodes of a page say with `arcadekit/audio`. */
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
-import type * as Scope from "effect/Scope"
-import { Audio } from "../audio/index.js"
-import type { Asset } from "../assets/index.js"
+import { Asset } from "../assets/index.js"
+import { compressing } from "../internal/audio/ask.js"
+import { Desk, Mixer, soft } from "../internal/audio/desk.js"
+import {
+  AudioError, type Bus, type Clip, type Compressor, type Driver, type Level, type Look, type Master, master, restingOf, type Reverb,
+  type Start, type State, type Track, type Voice
+} from "../internal/audio/device.js"
+import { type Faded, fader, insert, lowpass } from "../internal/audio/fader.js"
 
-export interface Settings extends Audio.Settings {
-  /** The host closes a supplied context. Otherwise this layer owns it. */
+export interface Settings {
+  /** Sounds at once. 32 by default. */
+  readonly maxVoices?: number
+  /** Whoever made a context closes it. Without one, this layer makes and closes its own. */
   readonly context?: AudioContext
   readonly latencyHint?: AudioContextLatencyCategory | number
+  /** For everything that is heard, as the last thing before the speakers. */
+  readonly compressor?: Compressor
+  /** Whose gestures unlock the device. The document by default. */
+  readonly unlockOn?: EventTarget
+  /** Go on while the page is hidden. */
+  readonly playHidden?: boolean
 }
 
-/** Fades one parameter, each time from where it is at that moment. */
-function fader(ctx: AudioContext, param: AudioParam, curve: "linear" | "exponential" = "linear") {
-  // Remember the last fade, because `param.value` lags behind changes the device has not rendered yet.
-  let from = param.value
-  let to = from
-  let start = 0
-  let end = 0
-  const ramp = (value: number, at: number) => curve === "linear"
-    ? param.linearRampToValueAtTime(value, at)
-    : param.exponentialRampToValueAtTime(value, at)
-  return (value: number, ms: number) => {
-    const now = ctx.currentTime
-    if (now < end) {
-      const done = (now - start) / (end - start)
-      from = curve === "linear" ? from + (to - from) * done : from * (to / from) ** done
-      // End the running fade here with a ramp. After a set, Chromium can play the fade's first value for one sample.
-      ramp(from, now)
-      param.cancelScheduledValues(end)
-    } else {
-      from = to
-      // A ramp counts from the event before it. Without one at this moment that is the last change, and the ramp jumps.
-      param.setValueAtTime(from, now)
-    }
-    to = value
-    start = now
-    end = now + ms / 1000
-    if (ms === 0) param.setValueAtTime(value, now)
-    else ramp(value, end)
-  }
-}
+/** A browser takes a new rate at the start of a block of this many samples. */
+const block = 128
+/** A touch counts when it ends, and a mouse when it begins. */
+const gestures = ["pointerdown", "pointerup", "touchend", "click", "keydown"]
+/** Seconds in which a voice follows what is bound, so that no step of it is a click. */
+const glide = 0.02
 
-function move(ctx: AudioContext, node: AudioListener | PannerNode, point: Audio.Position) {
-  const { x, y, z = 0 } = point
-  if (!node.positionX) return node.setPosition(x, y, z)
-  node.positionX.setValueAtTime(x, ctx.currentTime)
-  node.positionY.setValueAtTime(y, ctx.currentTime)
-  node.positionZ.setValueAtTime(z, ctx.currentTime)
-}
-
-const deviceError = (cause: unknown) => new Audio.AudioError({ reason: "device", cause })
-const playbackError = (cause: unknown) => new Audio.AudioError({ reason: "play", cause })
-
-interface Faded<T extends AudioNode> {
-  readonly node: T
-  readonly fade: ReturnType<typeof fader>
-}
-
-/**
- * Puts a node between two others while they play. The old path goes last, because a source that leads nowhere stands
- * still, and a loop would stay behind the others from then on.
- */
-function insert(from: AudioNode, node: AudioNode, to: AudioNode) {
-  node.connect(to)
-  from.connect(node)
-  from.disconnect(to)
-}
-
-/** Open at first. At half the sample rate it changes nothing, so it can join a sound that is playing. */
-function lowpass(ctx: AudioContext) {
-  const node = ctx.createBiquadFilter()
-  const highest = ctx.sampleRate / 2
-  node.type = "lowpass"
-  node.frequency.value = highest
-  // The ear hears pitch by ratio. A linear ramp would do all of the muffling in its last moments.
-  const fade = fader(ctx, node.frequency, "exponential")
-  return { node, fade: (frequency: number, ms: number) => fade(Math.min(frequency, highest), ms) }
-}
-
-/** input (compressor, reverb) -> gain -> low-pass filter -> master and sends. Without effects all of it is `gain`. */
-interface Bus {
+/** What a bus is made of: compressor, reverb, gain, and then a low-pass once it asks for one. The master and the sends come last. */
+interface Strip {
+  /** Where a sound goes in. */
+  readonly input: AudioNode
   readonly gain: Faded<GainNode>
-  readonly sends: Map<string, Faded<GainNode>>
-  input: AudioNode
-  output: AudioNode
-  convolver?: ConvolverNode
-  filter?: Faded<BiquadFilterNode>
+  readonly sends: Map<Bus, Faded<GainNode>>
+  readonly echo: { readonly node: ConvolverNode; readonly impulse: Clip; state: "empty" | "loading" | "ready" } | undefined
+  filter: Faded<BiquadFilterNode> | undefined
+  level: Level
 }
 
-function device(ctx: AudioContext) {
-  const buses = new Map<string, Bus>()
-  // Retain decoded samples only while the corresponding cache value is reachable.
-  const samples = new WeakMap<Asset.Sound, Promise<AudioBuffer>>()
+function reverberating(context: AudioContext, { impulse, wet = 1, dry = 0 }: Reverb, to: AudioNode) {
+  // Otherwise the input turns mono when a sound ends, and the echo of whatever is on the right ends with it.
+  const input = new GainNode(context), node = new ConvolverNode(context, { channelCount: 2, channelCountMode: "explicit" })
+  input.connect(node).connect(new GainNode(context, { gain: wet })).connect(to)
+  input.connect(new GainNode(context, { gain: dry })).connect(to)
+  return { input, echo: { node, impulse, state: "empty" as const } }
+}
 
-  const parent = (name: string) => name === "master" ? ctx.destination : bus("master").input
-  function bus(name: string): Bus {
-    let item = buses.get(name)
-    if (!item) {
-      const node = ctx.createGain()
-      node.connect(parent(name))
-      item = { gain: { node, fade: fader(ctx, node.gain) }, sends: new Map(), input: node, output: node }
-      buses.set(name, item)
+/** The nodes that a voice of any kind has: source, low-pass and distance once it asks for them, gain, pan, and then the bus. */
+function output(context: AudioContext, source: AudioNode, { gain, fade, at, look }: Start, bus: AudioNode) {
+  const level = new GainNode(context, { gain: fade > 0 ? 0 : gain }), side = new StereoPannerNode(context, { pan: look.pan })
+  const rise = fader(context, level.gain), turn = fader(context, side.pan)
+  let filter: Faded<BiquadFilterNode> | undefined, way: Faded<GainNode> | undefined
+  let now: Look = { near: 1, pan: look.pan, lowpass: undefined }
+  source.connect(level).connect(side).connect(bus)
+  if (fade > 0) rise(gain, fade * 1000, at)
+  const show = (next: Look, seconds: number) => {
+    if (next.near !== now.near) {
+      if (!way) {
+        const node = new GainNode(context)
+        way = { node, fade: fader(context, node.gain) }
+        insert(level, node, side)
+      }
+      way.fade(next.near, seconds * 1000)
     }
-    return item
+    if (next.pan !== now.pan) turn(next.pan, seconds * 1000)
+    if (next.lowpass !== undefined && !filter) insert(source, (filter = lowpass(context)).node, level)
+    if (next.lowpass !== now.lowpass) filter?.fade(next.lowpass ?? Infinity, seconds * 1000)
+    now = next
   }
-  function decode(data: Asset.Sound) {
-    return Effect.tryPromise({
-      try: () => {
-        let result = samples.get(data)
-        if (!result) {
-          // decodeAudioData detaches its input. The store's bytes may have other readers.
-          result = ctx.decodeAudioData(Uint8Array.from(data.bytes).buffer)
-          samples.set(data, result)
-          result.catch(() => { samples.delete(data) })
-        }
-        return result
-      },
-      catch: cause => new Audio.AudioError({ reason: "decode", cause })
-    })
-  }
-
-  const driver: Audio.Driver = {
-    state: () => ctx.state,
-    nextStart: () => {
-      // The device renders `baseLatency` ahead at once. Stay beyond that, with time left for every call of `start`.
-      const time = ctx.currentTime + ctx.baseLatency + 0.05
-      // A start between two samples would make the browser interpolate the whole sound.
-      return Math.ceil(time * ctx.sampleRate) / ctx.sampleRate
-    },
-    unlock: Effect.tryPromise({ try: () => ctx.resume(), catch: deviceError }),
-    suspend: Effect.tryPromise({ try: () => ctx.suspend(), catch: deviceError }),
-    listener: position => move(ctx, ctx.listener, position),
-    gain: (name, value, ms) => bus(name).gain.fade(value, ms),
-    effects: (name, { compressor, reverb }) => {
-      const item = bus(name)
-      if (reverb) {
-        const entry = ctx.createGain()
-        const convolver = ctx.createConvolver()
-        // Otherwise the input turns mono when a sound ends, and the echo of whatever is on the right ends with it.
-        convolver.channelCount = 2
-        convolver.channelCountMode = "explicit"
-        const wet = ctx.createGain()
-        const dry = ctx.createGain()
-        wet.gain.value = reverb.wet
-        dry.gain.value = reverb.dry
-        entry.connect(convolver).connect(wet).connect(item.gain.node)
-        entry.connect(dry).connect(item.gain.node)
-        item.convolver = convolver
-        item.input = entry
-      }
-      if (compressor) {
-        const node = ctx.createDynamicsCompressor()
-        node.threshold.value = compressor.threshold
-        node.knee.value = compressor.knee
-        node.ratio.value = compressor.ratio
-        node.attack.value = compressor.attackMs / 1000
-        node.release.value = compressor.releaseMs / 1000
-        node.connect(item.input)
-        item.input = node
-      }
-    },
-    lowpass: (name, frequency, ms) => {
-      const item = bus(name)
-      let { filter } = item
-      if (!filter) {
-        item.filter = filter = lowpass(ctx)
-        const { node } = filter
-        insert(item.gain.node, node, parent(name))
-        for (const send of item.sends.values()) insert(item.gain.node, node, send.node)
-        item.output = node
-      }
-      filter.fade(frequency, ms)
-    },
-    send: (name, to, value, ms) => {
-      const item = bus(name)
-      let send = item.sends.get(to)
-      if (!send) {
-        const node = ctx.createGain()
-        node.gain.value = 0
-        node.connect(bus(to).input)
-        item.output.connect(node)
-        send = { node, fade: fader(ctx, node.gain) }
-        item.sends.set(to, send)
-      }
-      send.fade(value, ms)
-    },
-    impulse: (name, data) => Effect.flatMap(decode(data), buffer => Effect.try({
-      try: () => {
-        const { convolver } = bus(name)
-        if (convolver && !convolver.buffer) convolver.buffer = buffer
-      },
-      // A convolver takes one, two or four channels.
-      catch: cause => new Audio.AudioError({ reason: "decode", cause })
-    })),
-    prepare: data => Effect.asVoid(decode(data)),
-    channel: (media, options) => Effect.gen(function*() {
-      const buffer = media.kind === "sound" ? yield* decode(media) : undefined
-      const owner = yield* Effect.scope
-      const nodes: AudioNode[] = []
-      let sample: AudioBufferSourceNode | undefined
-      let element: HTMLAudioElement | undefined
-      yield* Effect.addFinalizer(() => Effect.sync(() => {
-        if (sample) {
-          sample.onended = null
-          try { sample.stop() } catch { /* The source may never have started. */ }
-        }
-        if (element) {
-          element.onended = null
-          element.onerror = null
-          element.pause()
-          element.removeAttribute("src")
-          element.load()
-        }
-        for (const node of nodes) node.disconnect()
-      }))
-
-      return yield* Effect.try({
-        try: (): Audio.Channel => {
-          if (owner.state._tag === "Closed") throw new Error("Voice closed during decode")
-          const gain = ctx.createGain()
-          const pan = ctx.createStereoPanner()
-          nodes.push(gain, pan)
-          gain.gain.value = options.gain
-          pan.pan.value = options.pan
-          gain.connect(pan)
-          const output = bus(options.bus).input
-          pan.connect(output)
-          let panner: PannerNode | undefined
-          const spatial = (position: Audio.Position) => {
-            if (!panner) {
-              panner = ctx.createPanner()
-              nodes.push(panner)
-              insert(pan, panner, output)
-            }
-            move(ctx, panner, position)
-          }
-          if (options.position) spatial(options.position)
-          /** What a sound and a stream have in common once there is a source. */
-          const controls = (source: AudioNode): Omit<Audio.Controls, "rate"> => {
-            nodes.push(source)
-            source.connect(gain)
-            let filter: Faded<BiquadFilterNode> | undefined
-            const muffle = (frequency: number, ms: number) => {
-              if (!filter) {
-                filter = lowpass(ctx)
-                nodes.push(filter.node)
-                insert(source, filter.node, gain)
-              }
-              filter.fade(frequency, ms)
-            }
-            if (options.lowpass !== undefined) muffle(options.lowpass, 0)
-            return { gain: fader(ctx, gain.gain), lowpass: muffle, pan: value => { pan.pan.value = value }, spatial }
-          }
-          if (buffer) {
-            const source = sample = ctx.createBufferSource()
-            source.buffer = buffer
-            source.loop = options.loop
-            source.playbackRate.value = options.rate
-            return {
-              ...controls(source),
-              rate: fader(ctx, source.playbackRate, "exponential"),
-              start: (ended, at) => Effect.try({
-                try: () => {
-                  source.onended = ended
-                  source.start(at)
-                },
-                catch: playbackError
-              })
-            }
-          }
-
-          const audio = element = new globalThis.Audio()
-          audio.crossOrigin = "anonymous"
-          audio.preload = "none"
-          audio.loop = options.loop
-          audio.src = media.url
-          // An element cannot glide, and browsers refuse speeds beyond these. A new source sets the speed back to 1.
-          const rate = (value: number) => { audio.playbackRate = Math.min(16, Math.max(1 / 16, value)) }
-          rate(options.rate)
-          return {
-            ...controls(ctx.createMediaElementSource(audio)),
-            rate,
-            start: ended => Effect.tryPromise({
-              try: async () => {
-                audio.onended = ended
-                await audio.play()
-                if (owner.state._tag !== "Closed") audio.onerror = ended
-              },
-              catch: playbackError
-            })
-          }
-        },
-        catch: playbackError
-      })
-    })
-  }
+  show(look, 0)
   return {
-    driver,
+    gain: (gain: number, seconds: number) => rise(gain, seconds * 1000),
+    look: (look: Look) => show(look, glide),
     disconnect: () => {
-      for (const { output } of buses.values()) output.disconnect()
-      buses.clear()
+      source.disconnect()
+      side.disconnect()
     }
   }
 }
 
-export function make(settings: Settings = {}) {
-  return Effect.gen(function*() {
-    const ctx = yield* Effect.acquireRelease(
-      Effect.try({
-        try: () => {
-          const context = settings.context ?? new AudioContext({ latencyHint: settings.latencyHint ?? "interactive" })
-          if (context.state === "closed") throw new Error("AudioContext already closed")
-          return context
-        },
-        catch: cause => new Audio.AudioError({ reason: "unavailable", cause })
-      }),
-      context => settings.context || context.state === "closed"
-        ? Effect.void
-        : Effect.promise(() => context.close())
-    )
-    const { driver, disconnect } = device(ctx)
-    yield* Effect.addFinalizer(() => Effect.sync(disconnect))
-    return yield* Audio.make(driver, settings)
-  })
-}
+const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn = document, playHidden = false, compressor }: Settings) => Effect.gen(function*() {
+  const scope = yield* Effect.scope, services = yield* Effect.context<never>()
+  let unlocked = context.state === "running"
+  const running = () => context.state === "running", state = (): State => running() ? "running" : unlocked ? "hidden" : "locked"
 
-export const layer = (settings?: Settings) => Layer.effect(Audio.Mixer, make(settings))
-
-/**
- * Resume the device inside the player's first gesture and learn when that worked.
- *
- * A browser keeps a new device suspended until the player acts, and only some gestures count. Every pointer press, key
- * press and click on `target` therefore tries again, inside the event callback, until one attempt succeeds. A failed
- * attempt goes to `onError` and the next gesture tries again.
- *
- * This installs the listeners and yields a second effect, which waits for the attempt that succeeds. When the device
- * already runs, that effect is complete from the start and no listeners are installed.
- *
- * Closing this scope removes the listeners. If it closes before an attempt succeeds, the second effect never completes,
- * so fork whatever waits for it in the same scope.
- *
- * @category Lifetime
- * @since 1.0.0-alpha.3
- */
-export function unlockOn(
-  target: EventTarget,
-  onError?: (error: Audio.AudioError) => void
-): Effect.Effect<Effect.Effect<void>, never, Audio.Mixer | Scope.Scope> {
-  return Effect.gen(function*() {
-    const mixer = yield* Audio.Mixer
-    if ((yield* mixer.stats).state === "running") return Effect.void
-    const scope = yield* Effect.scope
-    const ready = yield* Deferred.make<void>()
-    const events = ["pointerdown", "keydown", "click"]
-    // An object, because the EventTarget of Node ignores a boolean when it removes a listener.
-    const options = { capture: true }
-    const remove = () => {
-      for (const name of events) target.removeEventListener(name, resume, options)
+  // Buses -------------------------------------------------------------------------------------------------------------
+  const strips = new Map<Bus | Master, Strip>()
+  const wayOut = (bus: Bus | Master) => bus._tag === "Bus" ? strip(master).input : context.destination
+  function strip(bus: Bus | Master): Strip {
+    let made = strips.get(bus)
+    if (!made) {
+      const level = restingOf(bus), gain = new GainNode(context, { gain: level.gain })
+      const { reverb = undefined, compressor: own = undefined } = bus._tag === "Bus" ? bus : { compressor }
+      gain.connect(wayOut(bus))
+      const { input, echo } = reverb ? reverberating(context, reverb, gain) : { input: gain, echo: undefined }
+      const first = own && new DynamicsCompressorNode(context, compressing(own))
+      first?.connect(input)
+      made = {
+        input: first ?? input, echo, gain: { node: gain, fade: fader(context, gain.gain) }, sends: new Map(), filter: undefined,
+        level: { ...level, lowpass: Infinity, sends: new Map() }
+      }
+      strips.set(bus, made)
+      show(bus, made, level, 0)
     }
-    // An attempt made without user activation can stay pending forever, so it must not hold back the next gesture.
-    function resume() {
-      const task = Effect.matchEffect(mixer.unlock, {
-        onSuccess: () => Effect.andThen(Effect.sync(remove), Deferred.succeed(ready, undefined)),
-        onFailure: error => Effect.sync(() => onError?.(error))
+    return made
+  }
+  /** Tell it what changed. All of a tick begin at one time, or two that follow each other would be heard as two. */
+  function show(bus: Bus | Master, made: Strip, level: Level, seconds: number, at?: number) {
+    const { gain, sends, level: before } = made, ms = seconds * 1000
+    made.level = level
+    if (level.gain !== before.gain) gain.fade(level.gain, ms, at)
+    if (level.lowpass !== before.lowpass) {
+      if (!made.filter) {
+        const { node } = made.filter = lowpass(context)
+        insert(gain.node, node, wayOut(bus))
+        for (const send of sends.values()) insert(gain.node, node, send.node)
+      }
+      made.filter.fade(level.lowpass, ms, at)
+    }
+    for (const to of new Set([...before.sends.keys(), ...level.sends.keys()])) {
+      const next = level.sends.get(to) ?? 0
+      if (next === (before.sends.get(to) ?? 0)) continue
+      let send = sends.get(to)
+      if (!send) {
+        const node = new GainNode(context, { gain: 0 })
+        node.connect(strip(to).input)
+        ;(made.filter?.node ?? gain.node).connect(node)
+        sends.set(to, send = { node, fade: fader(context, node.gain) })
+      }
+      send.fade(next, ms, at)
+    }
+  }
+  const told = new Set<string>()
+  /** Load the echo of a bus. One that failed is tried again by the next node that uses the bus. */
+  function ready(bus: Bus | Master) {
+    const { echo } = strip(bus)
+    if (echo?.state !== "empty") return
+    const { node, impulse } = echo
+    echo.state = "loading"
+    const load = Effect.flatMap(store.acquire(impulse), sound => Effect.tryPromise({
+      // A convolver takes one, two or four channels.
+      try: async () => { node.buffer = await decoded(sound) },
+      catch: cause => new AudioError({ reason: "decode", cause })
+    }))
+    Effect.runForkWith(services)(Effect.forkIn(Effect.matchEffect(Effect.scoped(load), {
+      onSuccess: () => Effect.sync(() => { echo.state = "ready" }),
+      onFailure: error => Effect.suspend(() => {
+        echo.state = "empty"
+        if (told.has(bus.name)) return Effect.void
+        told.add(bus.name)
+        return Effect.logWarning(`The bus "${bus.name}" has no echo, because ${impulse.source.url} cannot be loaded`, error)
       })
-      Effect.runSync(Effect.forkIn(task, scope, { startImmediately: true }))
+    }), scope))
+  }
+
+  // Clips -------------------------------------------------------------------------------------------------------------
+  /** Decoded samples are as long there as the bytes are that they come from. */
+  const samples = new WeakMap<Asset.Sound, Promise<AudioBuffer>>()
+  const decoded = (sound: Asset.Sound) => {
+    let result = samples.get(sound)
+    if (!result) {
+      // Decoding takes the bytes away, and the ones of the store may have other readers.
+      result = context.decodeAudioData(Uint8Array.from(sound.bytes).buffer)
+      samples.set(sound, result)
+      result.catch(() => samples.delete(sound))
     }
-    yield* Effect.acquireRelease(
-      Effect.sync(() => {
-        for (const name of events) target.addEventListener(name, resume, options)
-      }),
-      () => Effect.sync(remove)
-    )
-    return Deferred.await(ready)
+    return result
+  }
+  const clip = (buffer: AudioBuffer): Track => ({
+    seconds: buffer.duration,
+    play: (start): Voice => {
+      const { loop, rate, at, offset } = start, source = new AudioBufferSourceNode(context, { buffer, loop, playbackRate: rate })
+      const { gain, look, disconnect } = output(context, source, start, strip(start.bus).input)
+      source.start(at, offset)
+      source.onended = disconnect
+      return {
+        gain, look, rate: (rate, at) => void source.playbackRate.setValueAtTime(rate, at),
+        stop: seconds => {
+          // While the clock stands still a fade would wait, and be heard when it goes on.
+          if (!running()) {
+            source.stop()
+            return disconnect()
+          }
+          gain(0, seconds)
+          source.stop(context.currentTime + seconds)
+        },
+        // It plays its last samples and then disconnects itself.
+        done: () => {}
+      }
+    }
   })
-}
+
+  // Streams -----------------------------------------------------------------------------------------------------------
+  interface Played {
+    /** Play when the device runs, and in a `gesture` also before it does: some browsers let an element play only from there. */
+    readonly go: (gesture: boolean) => void
+    readonly release: () => void
+  }
+  const streams = new Set<Played>()
+  const stream = (url: string): Track => {
+    let seconds = Infinity
+    return {
+      get seconds() {
+        return seconds
+      },
+      play: (start): Voice => {
+        const { loop, offset } = start, media = new globalThis.Audio()
+        let end: "ended" | AudioError | undefined, ready = false
+        // A browser refuses speeds beyond these.
+        const rate = (rate: number) => { media.playbackRate = Math.min(16, Math.max(1 / 16, rate)) }
+        const fail = (cause: unknown) => { end ??= new AudioError({ reason: "decode", cause }) }
+        media.crossOrigin = "anonymous"
+        media.loop = loop
+        media.onloadedmetadata = () => {
+          ready = true
+          seconds = media.duration
+          if (!loop && offset >= seconds) {
+            end = "ended"
+            media.pause()
+          } else if (offset > 0) media.currentTime = loop && seconds < Infinity ? offset % seconds : offset
+        }
+        media.onended = () => { end ??= "ended" }
+        media.onerror = () => fail(media.error)
+        media.src = url
+        // A new source sets the speed back.
+        media.defaultPlaybackRate = 1
+        rate(start.rate)
+        const source = context.createMediaElementSource(media), { gain, look, disconnect } = output(context, source, start, strip(start.bus).input)
+        const played: Played = {
+          go: gesture => {
+            if (end !== undefined) return
+            if (running() || gesture && !document.hidden) media.play().catch((error: DOMException) => {
+              // Refused without a gesture, it tries again with the next one. Paused meanwhile, it was meant to be.
+              if (error.name !== "NotAllowedError" && error.name !== "AbortError") fail(error)
+            })
+            else media.pause()
+          },
+          release: () => {
+            streams.delete(played)
+            media.onloadedmetadata = media.onended = media.onerror = null
+            media.pause()
+            media.removeAttribute("src")
+            media.load()
+            disconnect()
+          }
+        }
+        streams.add(played)
+        played.go(false)
+        return {
+          gain, look, rate, done: played.release,
+          stop: seconds => {
+            if (!running()) return played.release()
+            gain(0, seconds)
+            setTimeout(played.release, seconds * 1000)
+          },
+          stream: { place: () => ready ? media.currentTime : offset, end: () => end }
+        }
+      }
+    }
+  }
+
+  // The lock ----------------------------------------------------------------------------------------------------------
+  /** A browser that does not allow it yet leaves this open, and the next gesture asks again. */
+  const resume = () => {
+    if (!running() && (playHidden || !document.hidden)) context.resume().catch(() => {})
+  }
+  const gesture = () => {
+    resume()
+    for (const { go } of streams) go(true)
+  }
+  const change = () => {
+    if (running()) unlocked = true
+    for (const { go } of streams) go(false)
+  }
+  const visibility = () => {
+    if (playHidden) return
+    if (document.hidden) context.suspend().catch(() => {})
+    else resume()
+  }
+  yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      for (const name of gestures) unlockOn.addEventListener(name, gesture, { capture: true })
+      document.addEventListener("visibilitychange", visibility)
+      context.addEventListener("statechange", change)
+      if (document.hidden) visibility()
+    }),
+    () => Effect.sync(() => {
+      for (const name of gestures) unlockOn.removeEventListener(name, gesture, { capture: true })
+      document.removeEventListener("visibilitychange", visibility)
+      context.removeEventListener("statechange", change)
+      for (const { release } of streams) release()
+      for (const { gain, filter } of strips.values()) (filter ?? gain).node.disconnect()
+    })
+  )
+
+  // The device goes on while a tick runs, and all sounds of that tick go by one time, or they would not be in step.
+  let now = context.currentTime, next = 0
+  /** What the device has rendered. It is `baseLatency` ahead at once. */
+  const rendered = () => context.currentTime + context.baseLatency
+  // Stay beyond that, with time left for every start of a tick.
+  const soon = () => {
+    const { sampleRate } = context, past = rendered()
+    if (next < past) next = Math.ceil((past + 0.03) * sampleRate / block) * block / sampleRate
+    return next
+  }
+  const driver: Driver = {
+    state, clock: () => now, soon, ready,
+    beat: () => {
+      now = context.currentTime
+      next = 0
+    },
+    level: (bus, level, seconds) => running()
+      // Without a fade it is there when the sounds of this tick start. While the clock stands still it is there at once.
+      ? show(bus, strip(bus), level, Math.max(seconds, soft), Math.max(soon() - soft, rendered())) : show(bus, strip(bus), level, 0),
+    load: ref => "kind" in ref ? Effect.succeed(stream(ref.url)) : Effect.flatMap(store.acquire(ref), sound => Effect.map(
+      Effect.tryPromise({ try: () => decoded(sound), catch: cause => new AudioError({ reason: "decode", cause }) }), clip
+    ))
+  }
+  return driver
+})
 
 /**
- * Stop the device while the page is hidden and resume it when the page comes back.
+ * The device of a browser. It unlocks itself with the first gesture that the browser accepts, and stands still while the
+ * page is hidden.
  *
- * A browser throttles a hidden tab, so a game that keeps playing in the background both wastes the device and
- * arrives out of step when the player returns. This holds for this scope and leaves the mixer's own gains alone, so
- * music and ducking are exactly as the player left them.
- *
- * @category Lifetime
+ * @category Devices
  * @since 1.0.0-alpha.3
  */
-export function pauseWhileHidden(
-  doc: Document = document,
-  onError?: (error: Audio.AudioError) => void
-): Effect.Effect<void, never, Audio.Mixer | Scope.Scope> {
-  return Effect.gen(function*() {
-    const mixer = yield* Audio.Mixer
-    const scope = yield* Effect.scope
-    // Only a device this hook suspended is resumed: a page the player never unlocked stays silent until they act.
-    let ours = false
-    const change = () => {
-      const task = doc.hidden
-        ? Effect.flatMap(mixer.stats, ({ state }) =>
-          state === "running" ? Effect.andThen(mixer.suspend, Effect.sync(() => { ours = true })) : Effect.void)
-        : ours
-        ? Effect.andThen(mixer.unlock, Effect.sync(() => { ours = false }))
-        : Effect.void
-      Effect.runSync(Effect.forkIn(
-        Effect.catch(task, error => Effect.sync(() => onError?.(error))), scope, { startImmediately: true }
-      ))
-    }
-    yield* Effect.acquireRelease(
-      Effect.sync(() => doc.addEventListener("visibilitychange", change)),
-      () => Effect.sync(() => doc.removeEventListener("visibilitychange", change))
-    )
-  })
-}
+export const layer = (settings: Settings = {}): Layer.Layer<Mixer, AudioError, Asset.Store> => Layer.effect(Mixer)(Effect.gen(function*() {
+  const store = yield* Asset.Store, { latencyHint = "interactive" } = settings
+  const context = yield* Effect.acquireRelease(
+    Effect.try({
+      try: () => {
+        const context = settings.context ?? new AudioContext({ latencyHint })
+        if (context.state === "closed") throw new Error("The AudioContext is closed already")
+        return context
+      },
+      catch: cause => new AudioError({ reason: "unavailable", cause })
+    }),
+    context => settings.context || context.state === "closed" ? Effect.void : Effect.promise(() => context.close())
+  )
+  return new Desk(yield* device(context, store, settings), settings.maxVoices)
+}))
