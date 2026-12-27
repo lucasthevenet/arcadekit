@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest"
 import { grid } from "../src/race/rival.ts"
+import { finishCount } from "../src/world/ship-panels.ts"
 import { fleet } from "../src/world/ship.ts"
 
 const ships = fleet()
@@ -31,4 +32,21 @@ it("keeps the entire starting grid within three geometry batches per ship and 61
     }
   }
   expect(triangles).toBeLessThan(61_000)
+})
+
+it("shares a compact finish atlas across rivals and keeps each triangle within its material strip", () => {
+  const finish = ships[1]!.hull.material.roughnessMap
+  expect(finish).not.toBeNull()
+  for (const { hull } of ships.slice(1)) expect(hull.material.roughnessMap).toBe(finish)
+  expect(ships[0]!.hull.material.roughnessMap).not.toBe(finish)
+  for (const { hull } of ships) {
+    const uv = hull.geometry.getAttribute("uv")
+    const triangles = hull.geometry.index!.array
+    expect(uv.array.every(Number.isFinite)).toBe(true)
+    const strip = (i: number) => Math.floor(uv.getX(triangles[i]!) * finishCount)
+    for (let i = 0; i < triangles.length; i += 3) {
+      expect(strip(i + 1)).toBe(strip(i))
+      expect(strip(i + 2)).toBe(strip(i))
+    }
+  }
 })

@@ -44,7 +44,11 @@ The [camera](src/world/camera.ts) arcs around the player during the countdown. I
 
 The [finish sequence](src/world/parade.ts) uses elapsed display time to move the ships while the simulation stays frozen. The camera pulls back above the road and sweeps around the pilot, leaving space for the results. With reduced motion enabled it follows the ship from a steady angle.
 
-The [six hull designs](src/world/ship-models.ts) range from the player’s twin-turbine Peregrine to a ring wing and an asymmetric outrigger. Each [ship](src/world/ship.ts) takes three draws for the hull, lights and exhaust. [Panel geometry](src/world/ship-panels.ts) packs the polished glass, carbon, alloy and painted surfaces into one hull with a shared roughness and metalness map. Rivals use fewer triangles. The [tunnel](src/world/tunnel.ts) follows the same banked frames as the deck. As the pilot enters, the environment light fades and a blue light pulses in time with the overhead ribs.
+The [Peregrine](src/world/peregrine.ts) has a split nose, an exposed power unit and a pair of armored engine pods. The [five rivals](src/world/rival-ships.ts) use different frames, from a twin-hull hydroplane to an asymmetric outrigger. Their [windscreens, radiators and pipes](src/world/ship-parts.ts) share a set of builders. Each engine mount sets the position and size of both the exhaust and its plume.
+
+Each [ship](src/world/ship.ts) takes three draws for the hull, lights and exhaust. [Panel geometry](src/world/ship-panels.ts) packs occlusion, roughness and metalness into a texture atlas. Its seeded pattern places chipped paint along the edges of body panels. The player’s ship uses a finer atlas with bump mapping for close shots. The five rivals share a smaller atlas and one set of materials.
+
+The [tunnel](src/world/tunnel.ts) follows the same banked frames as the deck. As the pilot enters, the environment light fades and a blue light pulses in time with the overhead ribs.
 
 ## How the sky uses WebGPU
 

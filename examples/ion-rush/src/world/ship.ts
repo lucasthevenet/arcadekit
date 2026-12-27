@@ -1,49 +1,76 @@
 import { AdditiveBlending, Color, DoubleSide, MeshBasicMaterial, MeshStandardMaterial } from "three"
-import { alloy, carbon, Panels, surfaceMap, titanium, type Point, type Vertex } from "./ship-panels.ts"
-import { halo, hornet, lancer, manta, marlin, peregrine, type Model, type Mount } from "./ship-models.ts"
+import { alloy, carbon, chamfer, Panels, surfaceMap, titanium, type Point, type Vertex } from "./ship-panels.ts"
+import { halo, hornet, lancer, manta, marlin } from "./rival-ships.ts"
+import { peregrine } from "./peregrine.ts"
+import { sides, type Model, type Mount } from "./ship-parts.ts"
 
-// Each turbine has a turned housing, heat shielding, an illuminated
-// annular throat and a small central plug. Only the profile changes.
-function engine(body: Panels, lights: Panels, [x, width, height, section]: Mount) {
-  const rim = (u: number, z: number, r: number): Point => {
-    const c = Math.cos(2 * Math.PI * u),
-      s = Math.sin(2 * Math.PI * u)
-    const radius = section === "square" ? r * (c ** 4 + s ** 4) ** -0.25 : r
-    return [x + width * c * radius, -0.123 + height * s * radius, z]
-  }
-  let start: [number, number] = [1.43, 0.91]
-  for (const [surface, paint, z, radius] of [
-    [body, carbon, 1.89, 1],
-    [body, titanium, 1.94, 1.01],
-    [body, carbon, 1.98, 0.96],
-    [body, carbon, 2.22, 0.94],
-    [body, titanium, 2.25, 0.976],
-    [body, alloy, 2.29, 0.94],
-    [lights, 0x007bff, 2.34, 0.94],
-    [body, carbon, 2.38, 0.97],
-    [body, alloy, 2.57, 0.93],
-    [body, titanium, 2.65, 0.91],
-    [body, carbon, 2.69, 0.88],
-    [body, carbon, 2.69, 0.78],
-    [lights, 0x028cff, 2.67, 0.74],
-    [body, alloy, 2.59, 0.68],
-    [lights, 0x0077ff, 2.55, 0.64],
-    [lights, 0x00dfff, 2.515, 0.53],
-    [lights, 0x8bffff, 2.5, 0.41],
-    [lights, 0xffffff, 2.51, 0.278],
-    [body, titanium, 2.57, 0.249],
-    [body, carbon, 2.67, 0.148]
+// Cross sections of a thrust reverser. A clipped rectangular bell surrounds
+// the recessed plasma channels, with cooling ribs on the exposed casing.
+function engine(body: Panels, lights: Panels, [x, w, h]: Mount) {
+  const y = -0.123
+  const rim = (z: number, r: number) => chamfer(z, x, y, w * r, h * r, 0.33)
+  let last = rim(1.43, 0.88)
+  body.face(carbon, ...last)
+  for (const [z, r, paint] of [
+    [1.85, 1, alloy],
+    [2.1, 1, carbon],
+    [2.14, 1.03, titanium],
+    [2.2, 1.03, alloy],
+    [2.23, 0.96, carbon],
+    [2.51, 0.96, alloy],
+    [2.61, 0.91, titanium],
+    [2.69, 0.91, carbon],
+    [2.69, 0.77, titanium],
+    [2.59, 0.73, alloy],
+    [2.535, 0.72, carbon]
   ] as const) {
-    surface.patch(paint, 32, 1, (u, v) => (v ? rim(u, z, radius) : rim(u, ...start)))
-    start = [z, radius]
+    const ring = rim(z, r)
+    ring.forEach((p, i) => {
+      const next = (i + 1) % ring.length
+      body.face(paint, last[i]!, p, ring[next]!, last[next]!)
+    })
+    last = ring
   }
-  lights.face(0x00deff, ...Array.from({ length: 16 }, (_, i) => rim(i / 16, ...start)))
-  for (let i = 0; i < 20; i++) {
-    body.patch(i % 3 ? alloy : titanium, 2, 1, (u, v) =>
-      rim((i + 0.8 * u) / 20, 1.985 + 0.213 * v, 0.997 - 0.016 * v)
+  body.face(carbon, ...last)
+  for (const s of sides) {
+    const point = (u: number, v: number, z: number): Point => [x + u * w, y + s * v * h, z]
+    lights.face(
+      0x008eff,
+      point(-0.6, 0.72, 2.6),
+      point(0.6, 0.72, 2.6),
+      point(0.6, 0.77, 2.694),
+      point(-0.6, 0.77, 2.694)
     )
-    body.patch(i % 2 ? carbon : alloy, 2, 1, (u, v) => rim((i + 0.84 * u) / 20, 2.39 + 0.19 * v, 0.984 - 0.025 * v))
-    lights.patch(0x00baff, 1, 1, (u, v) => rim((i + 0.135 * u) / 20, 2.591 + 0.084 * v, 0.697 + 0.055 * v))
+    for (let i = -3; i <= 3; i++) {
+      const u = i * 0.217
+      body.face(
+        carbon,
+        point(u - 0.067, 0.967, 2.24),
+        point(u + 0.067, 0.967, 2.24),
+        point(u + 0.058, 0.967, 2.5),
+        point(u - 0.058, 0.967, 2.5)
+      )
+      body.face(
+        titanium,
+        point(u - 0.067, 0.97, 2.24),
+        point(u - 0.036, 1.015, 2.24),
+        point(u - 0.032, 1.015, 2.5),
+        point(u - 0.058, 0.97, 2.5)
+      )
+    }
+  }
+  for (const v of [-0.39, 0, 0.39]) {
+    const strip = (paint: number, a: number, b: number, z: number) =>
+      lights.face(
+        paint,
+        [x - w * a, y + h * (v - b), z],
+        [x + w * a, y + h * (v - b), z],
+        [x + w * a, y + h * (v + b), z],
+        [x - w * a, y + h * (v + b), z]
+      )
+    strip(0x008aff, 0.646, 0.156, 2.54)
+    strip(0x42eeff, 0.59, 0.1, 2.545)
+    strip(0xeaffff, 0.51, 0.048, 2.55)
   }
 }
 
@@ -71,13 +98,13 @@ function plumes(player: boolean, mounts: readonly Mount[]) {
         ]
       })
     }
-    jet(0x006bff, 0, 0, 0.59, 0.59, 1.23, 0.16)
-    jet(0x00cfff, 0, 0, 0.37, 0.37, 1.08, 0.32)
-    jet(0x94ffff, 0, 0, 0.22, 0.22, 0.893, 0.51)
+    jet(0x006bff, 0, 0, 0.72, 0.44, 1.23, 0.16)
+    jet(0x00cfff, 0, 0, 0.59, 0.28, 1.08, 0.32)
+    jet(0x94ffff, 0, 0, 0.45, 0.15, 0.893, 0.51)
     for (let i = -4; i <= 4; i += player ? 1 : 2) {
       jet(
         i % 2 ? 0x14daff : 0xfaffff,
-        0.091 * i,
+        0.128 * i,
         0.12 * Math.sin(5 * i),
         0.029,
         0.036,
@@ -89,21 +116,16 @@ function plumes(player: boolean, mounts: readonly Mount[]) {
   return jets.geometry()
 }
 
-function ship(accent: number, player: boolean, model: Model) {
-  const body = new Panels("paint", player)
-  const lights = new Panels("light", player)
-  const mounts = model({ body, lights, accent })
-  for (const mount of mounts) engine(body, lights, mount)
-
-  const hull = body.geometry()
-  const lamps = lights.geometry()
-  const flame = plumes(player, mounts)
+function materials(player: boolean) {
   const finish = surfaceMap(player)
   const paint = new MeshStandardMaterial({
     vertexColors: true,
     side: DoubleSide,
     metalness: 1,
     roughness: 1,
+    aoMap: finish,
+    bumpMap: player ? finish : null,
+    bumpScale: 0.18,
     metalnessMap: finish,
     roughnessMap: finish,
     envMapIntensity: 0.87
@@ -119,6 +141,18 @@ function ship(accent: number, player: boolean, model: Model) {
     opacity: 0.82
   })
   plasma.forceSinglePass = true
+  return { paint, neon, plasma, player }
+}
+
+function ship(accent: number, model: Model, { paint, neon, plasma, player }: ReturnType<typeof materials>) {
+  const body = new Panels("paint", player)
+  const lights = new Panels("light", player)
+  const mounts = model({ body, lights, accent })
+  for (const mount of mounts) engine(body, lights, mount)
+
+  const hull = body.geometry()
+  const lamps = lights.geometry()
+  const flame = plumes(player, mounts)
 
   return {
     hull: { geometry: hull, material: paint, castShadow: true, receiveShadow: true },
@@ -129,12 +163,13 @@ function ship(accent: number, player: boolean, model: Model) {
 
 // Grid order is shared with the race. Only the pilot needs close-up detail.
 export function fleet() {
+  const rivals = materials(false)
   return [
-    ship(0xd6ff12, true, peregrine),
-    ship(0xf83612, false, manta),
-    ship(0x09a6fc, false, marlin),
-    ship(0xffad14, false, hornet),
-    ship(0x9b57fa, false, halo),
-    ship(0xff375a, false, lancer)
+    ship(0xd6ff12, peregrine, materials(true)),
+    ship(0xf83612, manta, rivals),
+    ship(0x09a6fc, marlin, rivals),
+    ship(0xffad14, hornet, rivals),
+    ship(0x9b57fa, halo, rivals),
+    ship(0xff375a, lancer, rivals)
   ]
 }
