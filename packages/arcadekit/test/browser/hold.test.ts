@@ -7,9 +7,10 @@ import { UI } from "arcadekit/ui"
 import { button, keyboard, mouse, opened, touch } from "../controls.ts"
 
 const Pad = Input.actions("Hold", {
-  Brake: Input.button([Input.key("Space")]), Fire: Input.button([Input.click()]), Horn: Input.button([]),
-  Steer: Input.axis([], { steps: 4 }), Lift: Input.axis([])
+  Brake: Input.button(), Fire: Input.button(), Horn: Input.button(),
+  Steer: Input.axis({ steps: 4 }), Lift: Input.axis()
 })
+const PadKeys = Input.bind(Pad, { Brake: [Input.key("Space")], Fire: [Input.pointerDown()], Horn: [], Steer: [], Lift: [] })
 interface Said {
   readonly brakes: number
   readonly fires: number
@@ -39,6 +40,8 @@ const at = (left: number, width = 60) => `position:absolute;box-sizing:border-bo
 const View = Browser.node(Page, Effect.fnUntraced(function*(h, page) {
   return h.div(
     h.viewport(Field),
+    (yield* page.gone.get) ? null : h.p.attr("style", "position:absolute;top:150px").children("3"),
+    h.button.key("horn").attrs({ style: at(100) + ";top:50px", id: "horn", ...h.hold(Pad.Horn) }).children("Horn"),
     (yield* page.gone.get) ? null : h.button.attrs({ style: at(0), id: "brake", ...h.hold(Pad.Brake) }).disabled(yield* page.off.get)
       .children(h.b.attr("style", "display:block;height:30px").children("Brake")),
     h.div.attrs({ style: at(100, 100), id: "wheel", ...h.hold(Pad.Steer) }).children(h.i("Wheel")),
@@ -61,7 +64,7 @@ const box = Effect.acquireRelease(Effect.sync(() => {
 
 const page = Effect.gen(function*() {
   const element = yield* box
-  const handle = yield* Browser.attach(View, element, { input: [Pad] }).pipe(Effect.provide(Canvas.layer))
+  const handle = yield* Browser.attach(View, element).pipe(Effect.provide([Canvas.layer, Input.layer(PadKeys)]))
   yield* Effect.promise(() => vi.waitFor(() =>
     expect(element.querySelector<HTMLElement>("[data-arcadekit-surface]")?.style.touchAction).toBe("none")))
   const tick = Effect.orDie(handle.tick) as Effect.Effect<void>
@@ -201,6 +204,18 @@ it.live.each([["disabled", "off"], ["gone", "gone"]] as const)("a button that is
   expect(heard().brakes).toBe(1)
 }))
 
+it.live("a button with a key is held on when what was before it is gone", () => Effect.gen(function*() {
+  const { down, element, now, set, tick, up } = yield* page
+  yield* down(120, 70)
+  expect(now().Horn).toBe(true)
+  yield* set(page => page.gone.set(true))
+  yield* Effect.promise(() => vi.waitFor(() => expect(element.querySelector("#brake")).toBe(null)))
+  yield* tick
+  expect(now().Horn).toBe(true)
+  yield* up(120, 70)
+  expect(now().Horn).toBe(false)
+}))
+
 it.live("nothing behind a menu holds an action, not even for the menu", () => Effect.gen(function*() {
   const { down, heard, now, set, tick, up } = yield* page
   yield* down(30, 15)
@@ -231,7 +246,8 @@ it.live("everything is let go when the window loses the focus", () => Effect.gen
   yield* up(40, 15)
 }))
 
-const Drive = Input.actions("Drive", { Gas: Input.button([]) })
+const Drive = Input.actions("Drive", { Gas: Input.button() })
+const DriveKeys = Input.bind(Drive, { Gas: [] })
 class Go extends Message.make("Go") {}
 class Car extends Node.Service<Car>()("Car", {
   make: Effect.gen(function*() {
@@ -253,7 +269,7 @@ const RoadView = Browser.node(Road, h => h.div(...h.nodes(CarView)))
 const LobbyView = Browser.node(Lobby, (h, { match }) => h.main(h.session(match, RoadView)))
 
 it.live("a button in the branch of a player holds the action for that player", () => Effect.gen(function*() {
-  const element = yield* box, handle = yield* Browser.attach(LobbyView, element, { input: [RoadGame], seats: 2 })
+  const element = yield* box, handle = yield* Browser.attach(LobbyView, element).pipe(Effect.provide(Input.layerSeats([{ controls: [DriveKeys] }, { controls: [DriveKeys] }])))
   const cars = () => handle.read(({ match }) => Effect.map(match.predicted(road => Effect.flatMap(road.cars, cars => Effect.all(cars.map(car => car.far)))), found => found))
   const ticks = (count: number) => Effect.forEach(Array.from({ length: count }), () => handle.tick, { discard: true })
   yield* ticks(2)
@@ -269,7 +285,7 @@ it.live("a button in the branch of a player holds the action for that player", (
 // ---------------------------------------------------------------------------------------------------------------------
 
 const corner = { align: { x: "start", y: "start" }, minWidth: 60, maxWidth: 60, minHeight: 30, maxHeight: 30, padding: 0 } as const
-const drawn = (input: Browser.Options["input"] = [Pad, UI.Keys]) => Effect.gen(function*() {
+const drawn = (input: readonly Input.Bound[] = [PadKeys, UI.DefaultKeys]) => Effect.gen(function*() {
   let brake = false, steer = 0, brakes = 0
   const set: { off?: Effect.Effect<void> } = {}
   const made = yield* opened(log => Effect.gen(function*() {
@@ -323,7 +339,7 @@ it.live("a finger on a drawn button in a list holds it, and does not scroll the 
       button(log, "Brake", { minHeight: 60, hold: Pad.Brake }), button(log, "Low", { minHeight: 200 })
     ], { discard: true })))
     yield* Node.process(Effect.map(Seat.of(Seat.first).read(Pad), now => { brake = now.Brake }))
-  }), [Pad, UI.Keys])
+  }), [PadKeys, UI.DefaultKeys])
   const top = () => named("Brake").getBoundingClientRect().top, was = top()
   yield* touch("touchStart", { id: 1, x: 60, y: 100 })
   yield* frame
@@ -374,7 +390,7 @@ it.live("a drawn wheel holds an axis", () => Effect.gen(function*() {
   expect(steer()).toBe(0)
 }))
 
-for (const [how, input] of [["the keys of the controls", [Pad, UI.Keys]], ["those of the browser", [Pad]]] as const) {
+for (const [how, input] of [["the keys of the controls", [PadKeys, UI.DefaultKeys]], ["those of the browser", [PadKeys]]] as const) {
   it.live(`Enter holds a drawn button that has the focus, by ${how}`, () => Effect.gen(function*() {
     const { brake, brakes, frame, named } = yield* drawn(input)
     named("Brake").focus()

@@ -66,8 +66,10 @@ export const hud = Browser.node(
         : showLap
           ? h.div.class("split").children("Lap " + m.splits.length + "   " + time(lastLap))
           : null,
-      // Each finger holds its own, so a tap on the boost does not interrupt a turn.
+      // Each finger holds its own, so a tap on the boost does not interrupt a turn. The key keeps the buttons when the count
+      // before them comes or goes. New ones would let go of what a finger holds.
       h.div
+        .key("thumbs")
         .class("thumbs")
         .children(
           h.button.attrs({ class: "left", "aria-label": "Left", ...h.hold(Pilot.Left) }),
