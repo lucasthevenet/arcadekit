@@ -96,6 +96,8 @@ const Surface = Mount.make(
           stop()
         }))
         const canvases = new Map<Sheet["open"], Canvas | "opening">()
+        // The devices open later than the page starts to draw this surface, but they close after it stopped.
+        const devices = yield* Scope.fork(yield* Effect.scope)
         const fork = yield* FiberSet.makeRuntime<Scope.Scope>()
         const add = ({ open, flat, holds }: Sheet) => {
           canvases.set(open, "opening")
@@ -105,7 +107,7 @@ const Surface = Mount.make(
           fork(Effect.gen(function*() {
             const canvas = yield* Effect.acquireRelease(Effect.succeed(made), one => Effect.sync(() => one.remove()))
             canvases.set(open, yield* opened(canvas, { type, size }, open(canvas, sized(), crossfadeMs, registry.host)))
-          }).pipe(Effect.catchCause(cause => failing(registry, type, cause))))
+          }).pipe(Scope.provide(devices), Effect.catchCause(cause => failing(registry, type, cause))))
         }
         let latest: Frame
         /** Show HTML that a node wrote, as the page shows a view of its own. */
