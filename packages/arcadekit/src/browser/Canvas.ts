@@ -1,8 +1,6 @@
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
-import * as Camera2D from "../camera/Camera2D.js"
-import * as Viewport from "../camera/Viewport.js"
 import { drawsElements } from "../internal/canvas.js"
 import type { Making } from "../internal/node/tree.js"
 import type { Stage } from "../internal/page/drawing.js"
@@ -65,7 +63,6 @@ export type Node =
   | (Sprites.Tilemap & { readonly _tag: "Tilemap"; readonly key: string })
   | (Sprites.BitmapText & { readonly _tag: "BitmapText"; readonly key: string })
   | (Sprites.Backdrop & { readonly _tag: "Parallax"; readonly key: string })
-  | { readonly _tag: "Camera"; readonly key: string; readonly camera: Camera2D.Camera; readonly children: readonly Node[] }
   | (Circle & { readonly _tag: "Circle"; readonly key: string })
   | (Rect & { readonly _tag: "Rect"; readonly key: string })
   | (Image & { readonly _tag: "Image"; readonly key: string })
@@ -83,7 +80,6 @@ export interface Draw {
   readonly tilemap: (key: string, props: Sprites.Tilemap) => Node
   readonly bitmapText: (key: string, props: Sprites.BitmapText) => Node
   readonly parallax: (key: string, props: Sprites.Backdrop) => Node
-  readonly camera: (key: string, camera: Camera2D.Camera, ...children: readonly Node[]) => Node
   readonly circle: (key: string, props: Circle) => Node
   readonly rect: (key: string, props: Rect) => Node
   readonly image: (key: string, props: Image) => Node
@@ -100,7 +96,6 @@ export const draw: Draw = {
   tilemap: (key, props) => ({ ...props, key, _tag: "Tilemap" }),
   bitmapText: (key, props) => ({ ...props, key, _tag: "BitmapText" }),
   parallax: (key, props) => ({ ...props, key, _tag: "Parallax" }),
-  camera: (key, camera, ...children) => ({ _tag: "Camera", key, camera, children }),
   circle: (key: string, props: Circle): Node => ({ ...props, key, _tag: "Circle" }),
   rect: (key: string, props: Rect): Node => ({ ...props, key, _tag: "Rect" }),
   image: (key: string, props: Image): Node => ({ ...props, key, _tag: "Image" }),
@@ -165,10 +160,8 @@ export function configure(options: Renderer.Resolution = {}) {
   const stage: Stage<Node, Node2D.Pose> = {
     space: Node2D.space,
     place: (key, { x, y, angle }, nodes) => draw.group(key, { transform: Mat3.compose(Vec2.make(x, y), angle) }, ...nodes),
-    // It stays upright, whatever carries it.
-    camera: (key, { zoom = 1 }: Pick<Partial<Camera2D.Camera>, "zoom">, { x, y }, nodes, [width, height]) => [draw.camera(key, Camera2D.make({
-      center: Vec2.make(x, y), viewport: Viewport.make(width, height), zoom
-    }), ...nodes)],
+    camera: (key, { placed: { x, y, angle, scale } }: Renderer.View2D, _, nodes) =>
+      [draw.group(key, { transform: Mat3.compose(Vec2.make(x, y), angle, Vec2.make(scale, scale)) }, ...nodes)],
     layer: (key, nodes) => draw.group(key, {}, ...nodes)
   }
   return {
@@ -216,21 +209,6 @@ export const paint = <R = never>(
  */
 export const layer = configure().layer
 
-/** Clip and map one world view, preserving the enclosing transform. */
-export function withCamera(ctx: CanvasRenderingContext2D, camera: Camera2D.Camera, paint: () => undefined) {
-  const { matrix: m, viewport: v } = camera
-  ctx.save()
-  try {
-    ctx.beginPath()
-    ctx.rect(v.x, v.y, v.width, v.height)
-    ctx.clip()
-    ctx.transform(m[0], m[1], m[3], m[4], m[6], m[7])
-    paint()
-  } finally {
-    ctx.restore()
-  }
-}
-
 /** A rectangle with round corners, a line inside its edge, or both. */
 function rounded(ctx: CanvasRenderingContext2D, { x, y, width, height, radius = 0, stroke }: Rect) {
   const half = Math.min(Math.abs(width), Math.abs(height)) / 2, round = Math.min(Math.max(radius, 0), half)
@@ -271,10 +249,6 @@ export function drawNodes(ctx: CanvasRenderingContext2D, nodes: readonly Node[])
   for (const node of nodes) {
     if (keys.has(node.key)) throw new TypeError(`Duplicate canvas key ${node.key}`)
     keys.add(node.key)
-    if (node._tag === "Camera") {
-      withCamera(ctx, node.camera, () => { drawNodes(ctx, node.children) })
-      continue
-    }
     switch (node._tag) {
       case "Paint":
         ctx.save()

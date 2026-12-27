@@ -50,6 +50,19 @@ A controller is the exception to the rule that [a follower only reads](/guides/f
 
 ## Choose a renderer and cull
 
-Yield `Quality.probe` in a browser and pass its result to `Quality.select(caps, [{ name: "Three", requires: ["webgl2"] }, { name: "Canvas", requires: ["canvas"] }])`. The first supported choice wins or the Effect fails with `Quality.Unsupported`. Device creation can still fail. `Visibility.visible(camera2D, bounds)` tests the visible rectangle. Reuse `Visibility.frustum(camera3D)` to reject off-screen boxes and spheres for one frame.
+Yield `Quality.probe` in a browser and pass its result to `Quality.select(caps, [{ name: "Three", requires: ["webgl2"] }, { name: "Canvas", requires: ["canvas"] }])`. The first supported choice wins or the Effect fails with `Quality.Unsupported`. Device creation can still fail.
+
+A shape that is not in sight still costs time. `camera.visible` of a [`Draw2D.Camera`](/guides/camera/#ask-the-camera) is the box to test shapes against, and `camera.frustum` of a `Draw3D.Camera` tests balls and boxes. Ask for them once in a frame:
+
+```ts
+import { Draw2D } from "arcadekit/browser"
+import { Bounds2 } from "arcadekit/math"
+
+interface Star { readonly x: number; readonly y: number; readonly box: Bounds2.Bounds2 }
+
+/** Only the stars that the camera sees. */
+export const inSight = (camera: typeof Draw2D.Camera.Service, stars: readonly Star[]) =>
+  Effect.map(camera.visible, visible => stars.filter(({ box }) => Bounds2.intersects(visible, box)))
+```
 
 Run `pnpm run test:quality` for adaptive scaling, `pnpm run test:renderers` for GPU resolution tests and `pnpm run bench:quality` for a million sphere tests.

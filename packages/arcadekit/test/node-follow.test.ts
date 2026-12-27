@@ -14,10 +14,12 @@ import { inRoom, pressing } from "./page-room.ts"
 import { many } from "./hosting.ts"
 
 type Shape = Canvas.Node
-/** Every shape with where it is in the end, by its kind. */
+/** What a camera makes of a picture. */
+type Seen = Extract<Shape, { _tag: "Group" }>
+/** Every shape with where it is in its picture in the end, by its kind. */
 function flat(nodes: readonly unknown[], above: Node2D.Pose = { x: 0, y: 0, angle: 0 }): { readonly tag: string; readonly at: Node2D.Pose; readonly shape: Shape }[] {
   return (nodes as readonly Shape[]).flatMap(node => {
-    if (node._tag === "Camera") return flat(node.children, above)
+    if (node.key.endsWith("/camera")) return flat((node as Seen).children, above)
     if (node._tag !== "Group") return [{ tag: node._tag, at: above, shape: node }]
     const m = node.transform
     return flat(node.children, m ? Node2D.compose(above, { x: m[6], y: m[7], angle: Math.atan2(m[1], m[0]) }) : above)
@@ -38,8 +40,8 @@ describe("tanks", () => {
   const views = (story: Story.Local<any>, type: { readonly key: string }) => flat(story.paint(PageView as never)).filter(({ tag }) => tag === type.key)
 
   it("draws each part where the game has it", () => inTanks(story => Effect.gen(function*() {
-    const [camera] = story.paint(PageView as never, { size: [640, 360] }) as readonly Extract<Shape, { _tag: "Camera" }>[]
-    expect(camera).toMatchObject({ _tag: "Camera", camera: { zoom: 20 } })
+    const [camera] = story.paint(PageView as never, { size: [640, 360] }) as readonly Seen[]
+    expect(camera).toMatchObject({ transform: [20, 0, 0, 0, 20, 0, 320, 180, 1] })
     const rects = views(story, { key: "Rect" })
     // Hull, health and barrel of each tank. The second one looks the other way.
     expect(rects).toHaveLength(6)
@@ -100,10 +102,10 @@ describe("a surface", () => {
 
   it("draws a layer over the rest, where the camera does not move it, and a picture once it is loaded", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const story = yield* Story.run(SceneView), paint = () => story.paint(SceneView) as readonly Shape[]
-    expect(paint().map(({ _tag }) => _tag)).toEqual(["Camera", "Group"])
+    expect(paint().map(({ _tag }) => _tag)).toEqual(["Group", "Group"])
     yield* Effect.promise(() => vi.waitFor(() => expect(flat(paint()).map(({ tag }) => tag)).toEqual(["Image", "Text"])))
     const [world, label] = paint()
-    expect(world).toMatchObject({ camera: { zoom: 2, center: { x: 100, y: 50 } } })
+    expect(world).toMatchObject({ transform: [2, 0, 0, 0, 2, 0, -40, -10, 1] })
     expect(flat([world])).toMatchObject([{ tag: "Image", at: { x: 100, y: 50 } }])
     expect(flat([label])).toMatchObject([{ tag: "Text", at: { x: 0, y: 0 } }])
   })).pipe(Effect.provide(Layer.merge(Canvas.layer, Asset.layer())))))

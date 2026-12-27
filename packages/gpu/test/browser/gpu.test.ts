@@ -3,8 +3,7 @@ import { expect, it, vi } from "@effect/vitest"
 import { Effect } from "effect"
 import { Node } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import { Camera3D, Viewport } from "arcadekit/camera"
-import { Vec3 } from "arcadekit/math"
+import { Mat4, Vec3 } from "arcadekit/math"
 import { Gpu } from "@arcadekit/gpu"
 import { present, presentUntil, services, stage } from "../../../arcadekit/test/surfaces.ts"
 import {
@@ -112,7 +111,9 @@ const byHand = (cubes: readonly Cube[], shadows = true) => Effect.promise(async 
   }
   const seen = texture(screen, "rgba16float", usage.seen)
   draw(pipeline(false), light, [], map)
-  draw(pipeline(true), uniform(Camera3D.make({ ...lens, viewport: Viewport.make(...screen) }).matrix), [{
+  draw(pipeline(true), uniform(Mat4.multiply(
+    Mat4.perspective(lens.projection.fov, screen[0] / screen[1], lens.near, lens.far), Mat4.lookAt(lens.eye, lens.target, lens.up)
+  )), [{
     view: texture(screen, "rgba16float", usage.attached, 4), resolveTarget: seen, clearValue: [0, 0, 0, 1], loadOp: "clear", storeOp: "discard"
   }], texture(screen, "depth32float", usage.attached, 4))
   const copy = device.createRenderPipeline({

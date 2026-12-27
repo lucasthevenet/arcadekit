@@ -1,4 +1,3 @@
-import { Viewport } from "arcadekit/camera"
 import { Vec2 } from "arcadekit/math"
 import { movementSound } from "./sounds.ts"
 
@@ -14,8 +13,10 @@ export function mapInput(
     if (x !== before.x || y !== before.y) movementSound(1 - y / bounds.height)
   }
   function point(event: PointerEvent) {
-    const p = Viewport.pointer(bounds, svg.getBoundingClientRect(), Vec2.make(event.clientX, event.clientY))
-    move(Vec2.make(Math.round(p.x), Math.round(p.y)))
+    const { left, top, width, height } = svg.getBoundingClientRect()
+    move(Vec2.make(
+      Math.round((event.clientX - left) / width * bounds.width), Math.round((event.clientY - top) / height * bounds.height)
+    ))
   }
   svg.addEventListener("pointerdown", event => {
     if (!event.isPrimary || event.button !== 0) return

@@ -67,7 +67,8 @@ function looked<A>(
 /** What a surface draws, for the canvases of `on`. Without a page to use its controls it is only drawn. */
 const shown = (frame: Frame, spot: Spot, at: Partial<Timing>, size: Size, starts: (live: Live) => boolean, on?: object, inside?: Tree["elements"]) =>
   looked(frame, spot, at, size, (live, at, screen) => {
-    const ready = starts(live), hands = live.tree.page?.hands
+    const ready = starts(live), { page } = live.tree, hands = page?.hands
+    if (on) page?.pointing.shows(on, live, size)
     let controls: readonly Settled[] = []
     const placed = (all: readonly Settled[]) => {
       controls = all

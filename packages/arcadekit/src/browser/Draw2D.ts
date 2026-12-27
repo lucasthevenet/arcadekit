@@ -40,7 +40,8 @@
  */
 import * as Context from "effect/Context"
 import type { Pose as Playing, SpriteLayer } from "../animation/clips.js"
-import type * as Camera2D from "../camera/Camera2D.js"
+import { type Look2D, optics2D } from "../internal/page/camera2d.js"
+import { viewports } from "../internal/page/scene.js"
 import * as Node from "../Node.js"
 import type * as Node2D from "../Node2D.js"
 import * as Emitter from "../particles/Particles.js"
@@ -49,6 +50,7 @@ import * as Renderer from "./Renderer.js"
 import type { Sprite as SpriteShape } from "./sprites.js"
 
 export type { Bound } from "./Renderer.js"
+export type { Drag } from "../internal/page/camera2d.js"
 
 /** Squares that are each turned and coloured in their own way, such as particles. */
 export interface Quads {
@@ -238,11 +240,54 @@ export class Particles extends Node.Service<Particles>()("Particles", {
 }) {}
 
 /**
- * Looks at the place where it is, so one that is added to a tank's node goes with the tank. The first one of a surface
- * shows everything on it. `Node2D.place` on the node that adds it moves it away from there.
+ * The props of a {@link Camera}. They work in this order: the node pulls the camera along by its `drag`, the `limits` hold
+ * it back, and `smoothing` takes it there. `offset` comes last, and then a shake.
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
+ */
+export type CameraProps = Look2D
+
+/**
+ * Looks at the place where it is, so one that is added to a tank's node goes with the tank. A surface, a {@link layer} and
+ * a {@link viewport} are each seen through one camera, the current one. That is the first in the tree, until another one
+ * says `makeCurrent`.
+ *
+ * It takes one step on each tick, after everything else has moved, and is drawn on its way between two.
+ *
+ * In a handler it answers for the picture that was drawn last, which is what the player saw. In a prop or a paint it
+ * answers for the one that is being drawn.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Node, Node2D, Seat } from "arcadekit"
+ * import { Browser, Draw2D } from "arcadekit/browser"
+ * import { Bounds2, Vec2 } from "arcadekit/math"
+ *
+ * const Pad = Input.actions("Boat", { Tap: Input.button() })
+ * const sea = Bounds2.make(Vec2.zero, Vec2.make(1920, 960))
+ *
+ * export class Boat extends Node.Service<Boat>()("Boat", {
+ *   make: Effect.gen(function*() {
+ *     const place = yield* Node2D.place({ x: 100, y: 240 })
+ *     const camera = yield* Draw2D.Camera.add("Camera", { zoom: 1.5, limits: sea, smoothing: "200 millis", drag: 0.2 })
+ *     yield* Node.connect(Seat.anyone.pressed(Pad.Tap), Effect.fn(function*() {
+ *       const at = yield* Browser.pointer
+ *       if (!at) return
+ *       const { x, y } = yield* camera.screenToWorld(at)
+ *       yield* place.update(pose => ({ ...pose, x, y }))
+ *       yield* camera.shake({ amplitude: 6, duration: "300 millis" })
+ *     }))
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
  */
 export class Camera extends Node.Service<Camera>()("Camera", {
-  make: nodes.camera<{ readonly zoom?: Camera2D.Camera["zoom"] }>()
+  make: nodes.camera(optics2D)
 }) {}
 
 /**
@@ -256,6 +301,36 @@ export class Camera extends Node.Service<Camera>()("Camera", {
  * @since 1.0.0-alpha.3
  */
 export const layer = nodes.layer
+
+/**
+ * Make what this node and those below it draw a picture of its own in this part of the surface, for a split screen or a map.
+ * Its camera has its `limits` and `drag` for that part, and nothing is seen outside of it. Without a camera it is drawn from
+ * the corner of its part.
+ *
+ * What is drawn in space is not in it, and goes on filling the surface.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Draw2D } from "arcadekit/browser"
+ * import { Bounds2, Vec2 } from "arcadekit/math"
+ *
+ * const sea = Bounds2.make(Vec2.zero, Vec2.make(1920, 960))
+ *
+ * export class SeaMap extends Node.Service<SeaMap>()("SeaMap", {
+ *   make: Effect.gen(function*() {
+ *     yield* Draw2D.viewport({ x: 730, y: 360, width: 220, height: 110 })
+ *     yield* Draw2D.Rect.add("Water", { x: 0, y: 0, width: 1920, height: 960, fill: "steelblue" })
+ *     yield* Draw2D.Camera.add("Camera", { limits: sea, zoom: "fit" })
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
+ */
+export const viewport = viewports(Renderer2D)
 
 /**
  * Hide this node with everything below it, or let what is behind them through. What `opacity` says multiplies with that of

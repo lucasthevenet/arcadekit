@@ -108,7 +108,7 @@ export const play = (element: Element) =>
 
 A mouse or a pen that leaves the canvas, or rests on a button of the page, keeps its last place there, so the aim does not move. A finger counts while it is down, and of several the first one.
 
-On the page, turn a position on the canvas into units with the size of `Browser.screen`, as in `(X + 1) / 2 * width`. That also holds for a surface that [fills its element](/guides/renderers/#fill-the-window).
+A page that needs the place in units of the surface asks `Browser.pointer`, and [a camera](/guides/camera/#ask-the-camera) says which point of the world is there.
 
 A wheel says how far it turned. Every other source says where the axis is. Add up a wheel axis on every tick, as in `zoom.update(zoom => zoom + Zoom)`. A match in a room counts every notch once, whether it skips a tick or [runs two for one sample](/guides/multiplayer/#hold-a-measured-lead).
 

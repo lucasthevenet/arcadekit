@@ -126,3 +126,24 @@ test("math schemas round trip JSON and reject malformed values", () => {
   assert.equal(Schema.is(Quat.schema)({ x: 0, y: 0, z: 0, w: 0 }), false)
   assert.equal(Schema.is(Bounds2.schema)({ min: Vec2.one, max: Vec2.zero }), false)
 })
+
+test("a lens and a view match Three.js, with a depth from 0 to 1", () => {
+  const eye = Vec3.make(3, -2, 5), target = Vec3.make(-1, 0.5, 0), point = new Three.Vector3(0.4, 0.3, 1.2), aspect = 1.6
+  for (const [lens, camera] of [
+    [Mat4.perspective(0.9, aspect, 0.5, 40), new Three.PerspectiveCamera(Scalar.degrees(0.9), aspect, 0.5, 40)],
+    [Mat4.orthographic(8, aspect, -5, 40), new Three.OrthographicCamera(-4 * aspect, 4 * aspect, 4, -4, -5, 40)]
+  ] as const) {
+    camera.position.set(eye.x, eye.y, eye.z)
+    camera.lookAt(target.x, target.y, target.z)
+    camera.updateMatrixWorld()
+    const { x, y, z } = Mat4.transformPoint(Mat4.multiply(lens, Mat4.lookAt(eye, target)), Vec3.make(point.x, point.y, point.z))
+    const other = point.clone().project(camera)
+    close([x, y, z * 2 - 1], other.toArray())
+  }
+  assert.throws(() => Mat4.lookAt(Vec3.zero, Vec3.unitY), /up/)
+  assert.throws(() => Mat4.lookAt(Vec3.one, Vec3.one), RangeError)
+  for (const [fov, aspect, near, far] of [[0, 1, 1, 2], [4, 1, 1, 2], [1, 0, 1, 2], [1, 1, 0, 2], [1, 1, 2, 2]] as const) {
+    assert.throws(() => Mat4.perspective(fov, aspect, near, far), RangeError)
+  }
+  assert.throws(() => Mat4.orthographic(0, 1, 1, 2), RangeError)
+})

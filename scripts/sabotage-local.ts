@@ -13,6 +13,8 @@ const poses = "internal/page/poses.ts"
 const follow = "internal/page/follow.ts"
 const scene = "internal/page/scene.ts"
 const standing = "internal/page/standing.ts"
+const cameras = "internal/page/cameras.ts"
+const camera = "internal/page/camera2d.ts"
 const place = "internal/node/place.ts"
 const particles = "internal/page/particles.ts"
 const seats = "internal/page/seats.ts"
@@ -30,6 +32,7 @@ const window = "keeps only the retained window of confirmed input"
 const renumbered = "knows a node that a correction gave another number"
 const hides = "hides a node with all below it, or lets what is behind them through"
 const layered = "draws a layer over the rest, where the camera does not move it"
+const current = "is the one that was chosen last, and the one before it when that is gone or nowhere"
 const nowhere = "is not drawn while it is nowhere, with all that is below it"
 const placedOnce = "has one place, and is part of a page"
 
@@ -326,7 +329,34 @@ const rules: readonly Sabotage[] = [
       "    const base: unknown[] = picture === outer ? into : [], inner = moved ? [] : base, seen = seeing(node, shown)\n    if (picture !== outer) picture.nodes.push(stage.place(\"moved\", above.here, base))\n"]] },
   { rule: "a layer is drawn where its node was added", breaks: "draws the small map in a picture of its own", file: scene,
     edits: [["    pictures.push(picture)\n", "    pictures.unshift(picture)\n"]] },
-  { rule: "the last camera is used", breaks: layered, file: scene, edits: [["        if (picture.look) return\n", ""]] },
+  { rule: "the last camera in the tree is current", breaks: current, file: scene,
+    edits: [["chosen <= picture.camera.chosen", "chosen < picture.camera.chosen"]] },
+  { rule: "a camera that was chosen does not know it", breaks: current, file: cameras,
+    edits: [["drawing.chosen() <= last", "drawing.chosen() < last && last < 0"]] },
+  { rule: "a camera moves before what it looks at", breaks: "goes after everything else has moved", file: "internal/node/tree.ts",
+    edits: [["        for (const { node, step } of this.late) if (!node.freed) yield* within(node, () => step)\n", ""],
+      ["        for (const count of running) yield* count()\n", "        for (const { node, step } of this.late) if (!node.freed) yield* within(node, () => step)\n        for (const count of running) yield* count()\n"]] },
+  { rule: "smoothing forgets that the goal moved during the tick", breaks: "lags behind an even way", file: cameras,
+    edits: [["goal * (1 - behind) + was * (behind - left)", "goal * (1 - left) + 0 * was * behind"]] },
+  { rule: "a snap is as slow as the smoothing", breaks: "goes there at once after a snap", file: cameras,
+    edits: [["snap: change(() => { was = now = undefined })", "snap: change(() => { was = now })"]] },
+  { rule: "a zoomed camera shakes more", breaks: "moves the picture by units of the surface", file: camera,
+    edits: [["y + height / 2 + shift.y)", "y + height / 2 + shift.y * zoom ** 2)"]] },
+  { rule: "a weak shake ends a strong one", breaks: "moves the picture by units of the surface", file: cameras,
+    edits: [["amount = Math.max(amount, amplitude * (1 - past) ** 2)", "amount = amplitude * (1 - past) ** 2"]] },
+  { rule: "a margin is as wide at any zoom", breaks: "goes along when its node passes a margin", file: camera,
+    edits: [["area.width / (2 * zoom)), past", "area.width / 2), past"]] },
+  { rule: "an offset stops at a limit", breaks: "moves the view by its offset past the limits", file: camera,
+    edits: [["Vec2.add(limited(at, look, area, zoom, angle), Vec2.rotate(look.offset ?? Vec2.zero, angle))",
+      "limited(Vec2.add(at, Vec2.rotate(look.offset ?? Vec2.zero, angle)), look, area, zoom, angle)"]] },
+  { rule: "a turned camera shows what is past its limits", breaks: "stays upright, or turns with its node", file: camera,
+    edits: [["(width * c + height * s)", "(width + height * 0 * c * s)"]] },
+  { rule: "a camera waits for its own answer", breaks: "refuses a prop that asks the camera itself", file: cameras,
+    edits: [["      if (asking) throw", "      if (asking && tree.tick < 0) throw"]] },
+  { rule: "a camera in a part of the surface is for all of it", breaks: "has a camera of its own, whose limits", file: cameras,
+    edits: [["return layer?.box ?? Effect.succeed(", "return layer && width < 0 ? layer.box! : Effect.succeed("]] },
+  { rule: "a part of the surface is drawn at its corner", breaks: "is drawn from its corner without a camera", file: scene,
+    edits: [["{ x: box.x, y: box.y, angle: 0 } satisfies", "{ x: 0 * box.x, y: 0, angle: 0 } satisfies"]] },
   { rule: "the opacity of a node replaces that of what is around it", breaks: hides, file: scene,
     edits: [["seen.opacity * own", "own"]] },
   { rule: "a node in a hidden one is drawn", breaks: hides, file: scene,
@@ -358,7 +388,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a node draws with what is not loaded yet", breaks: "shows nothing, and asks for nothing, until", file: scene,
     edits: [["ready ? contents(painter, root, at, over) : { nodes: [], behind: undefined }", "ready || !ready ? contents(painter, root, at, over) : { nodes: [], behind: undefined }"]] },
   { rule: "the layer of a space holds the plane as well", breaks: "does not move the plane with what stands in space", file: standing,
-    edits: [[" && by.renderer.stage.space === space)", " && by.renderer.stage.space !== undefined && space !== undefined)"]] },
+    edits: [[" && drawing.by.renderer.stage.space === space)", " && drawing.by.renderer.stage.space !== undefined && space !== undefined)"]] },
   { rule: "what is said first is behind, whether it is flat or not", breaks: "draws the plane over what is in space", file: scene,
     edits: [[".sort((a, b) => Number(flat(a)) - Number(flat(b)))", ""]] },
   { rule: "a plane hides the world without a word", breaks: "says so when the plane would hide the space", file: scene,
@@ -529,7 +559,7 @@ const rules: readonly Sabotage[] = [
 const suites = [
   "packages/arcadekit/test/session-places.test.ts", "packages/arcadekit/test/match-progress.test.ts",
   "packages/arcadekit/test/harbor-page.test.ts", "packages/arcadekit/test/seats.test.ts", "packages/arcadekit/test/ui-input.test.ts", "packages/arcadekit/test/page-nodes.test.ts", "packages/arcadekit/test/page-confirmed.test.ts", "packages/arcadekit/test/page-steering.test.ts",
-  "packages/arcadekit/test/page-feeds.test.ts", "packages/arcadekit/test/node-between.test.ts", "packages/arcadekit/test/page-pause.test.ts", "packages/arcadekit/test/node-drawing.test.ts",
+  "packages/arcadekit/test/page-feeds.test.ts", "packages/arcadekit/test/camera.test.ts", "packages/arcadekit/test/node-between.test.ts", "packages/arcadekit/test/page-pause.test.ts", "packages/arcadekit/test/node-drawing.test.ts",
   "packages/arcadekit/test/node-follow.test.ts", "packages/three/test/node-follow3d.test.ts", "packages/arcadekit/test/node-bind.test.ts", "packages/arcadekit/test/node-surface.test.ts", "packages/arcadekit/test/node-reading.test.ts",
   "packages/arcadekit/test/node-particles.test.ts", "packages/arcadekit/test/particles.test.ts",
   "packages/arcadekit/test/session-joining.test.ts", "packages/arcadekit/test/session-link.test.ts", "packages/arcadekit/test/session-memory.test.ts", "packages/arcadekit/test/session-online.test.ts",

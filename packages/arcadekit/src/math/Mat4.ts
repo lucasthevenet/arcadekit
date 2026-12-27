@@ -36,6 +36,41 @@ export const inverse = (m: Mat4) => Matrix.inverse(4, m)
 export const isAffine = (m: Mat4) => m[3] === 0 && m[7] === 0 && m[11] === 0 && m[15] === 1
 export const position = (m: Mat4) => Vec3.make(m[12], m[13], m[14])
 
+/** See what is before `eye`, with `target` in the middle. A camera looks along -z, with x to the right and y up. */
+export function lookAt(eye: Vec3.Vec3, target: Vec3.Vec3, up: Vec3.Vec3 = Vec3.unitY): Mat4 {
+  const z = Vec3.normalize(Vec3.subtract(eye, target)), x = Vec3.normalize(Vec3.cross(up, z)), y = Vec3.cross(z, x)
+  if (x === Vec3.zero) throw new RangeError("A view needs a direction that up does not lie along")
+  return make(
+    x.x, y.x, z.x, 0,
+    x.y, y.y, z.y, 0,
+    x.z, y.z, z.z, 0,
+    -Vec3.dot(eye, x), -Vec3.dot(eye, y), -Vec3.dot(eye, z), 1
+  )
+}
+
+function lens(near: number, far: number, aspect: number, half: number) {
+  if (!(near < far && Number.isFinite(near) && Number.isFinite(far))) throw new RangeError("Expected a near plane before a far one")
+  if (!(aspect > 0 && half > 0 && Number.isFinite(aspect) && Number.isFinite(half))) throw new RangeError("A lens has to see something")
+  return 1 / half
+}
+
+/**
+ * The lens of a camera that shows what is further away smaller. `fov` is what it sees from top to bottom, in radians, and
+ * `aspect` its width divided by its height. What it shows is from -1 to 1 to the right and up, and from 0 to 1 deep.
+ */
+export function perspective(fov: number, aspect: number, near: number, far: number): Mat4 {
+  if (!(near > 0)) throw new RangeError("A perspective needs a near plane above 0")
+  if (!(fov > 0 && fov < Math.PI)) throw new RangeError("Invalid vertical field of view")
+  const k = lens(near, far, aspect, Math.tan(fov / 2)), depth = far / (far - near)
+  return make(k / aspect, 0, 0, 0, 0, k, 0, 0, 0, 0, -depth, -1, 0, 0, -near * depth, 0)
+}
+
+/** The lens of a camera that shows everything as large, wherever it is. `height` is what it sees from top to bottom. */
+export function orthographic(height: number, aspect: number, near: number, far: number): Mat4 {
+  const k = lens(near, far, aspect, height / 2), depth = 1 / (far - near)
+  return make(k / aspect, 0, 0, 0, 0, k, 0, 0, 0, 0, -depth, 0, 0, 0, -near * depth, 1)
+}
+
 export const transformPoint = binary((m: Mat4, v: Vec3.Vec3) => {
   const w = m[3] * v.x + m[7] * v.y + m[11] * v.z + m[15]
   if (!Number.isFinite(w) || w === 0) throw new RangeError("Point at infinity")

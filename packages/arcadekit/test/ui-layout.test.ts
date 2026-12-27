@@ -34,7 +34,6 @@ function drawn(nodes: readonly Shape[], x = 0, y = 0): readonly (readonly [strin
   return nodes.flatMap((node): readonly (readonly [string, number, number, ...unknown[]])[] => {
     switch (node._tag) {
       case "Group": return drawn(node.children, x + (node.transform?.[6] ?? 0), y + (node.transform?.[7] ?? 0))
-      case "Camera": return drawn(node.children, x, y)
       case "Rect": return [[node.fill, x + node.x, y + node.y, node.width, node.height]]
       case "Circle": return [[node.fill, x + node.x, y + node.y]]
       case "Text": return [[node.value, x + node.x, y + node.y]]

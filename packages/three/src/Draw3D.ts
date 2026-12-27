@@ -180,16 +180,51 @@ export class Fog extends Node.Service<Fog>()("Fog", {
 }) {}
 
 /** How a camera sees. Where it is and which way it looks is up to the node that adds it. */
-export interface CameraProps extends Omit<Three.Camera, keyof Three.Transform> {
-  /** Look at this point of the picture. Without it, a camera looks along -z of its node. */
-  readonly lookAt?: Three.Vec3
-}
+export interface CameraProps extends Renderer.Look3D, Pick<Three.Camera, "panel"> {}
+
+const camera = nodes.camera(Renderer.optics3D)
 /**
- * Looks from where the node is that adds it, so one in the node of a car goes with the car. The first one of a picture is
- * used, and the next one when that is gone.
+ * Looks from where the node is that adds it, so one in the node of a car goes with the car. A surface and a {@link layer}
+ * are each seen through one camera, the current one. That is the first in the tree, until another one says `makeCurrent`.
+ *
+ * It takes one step on each tick, after everything else has moved, and is drawn on its way between two.
+ *
+ * In a handler it answers for the picture that was drawn last, which is what the player saw. In a prop or a paint it
+ * answers for the one that is being drawn.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Node, Node3D, Seat } from "arcadekit"
+ * import { Browser } from "arcadekit/browser"
+ * import { Vec3 } from "arcadekit/math"
+ * import { Draw3D } from "@arcadekit/three"
+ *
+ * const Pad = Input.actions("Lookout", { Tap: Input.button() })
+ *
+ * export class Lookout extends Node.Service<Lookout>()("Lookout", {
+ *   make: Effect.gen(function*() {
+ *     const goal = yield* Node.state(Vec3.zero)
+ *     yield* Node3D.place({ x: 0, y: 6, z: 12 })
+ *     const camera = yield* Draw3D.Camera.add("Camera", { lookAt: [0, 0, 0], fov: 45 })
+ *     yield* Node.connect(Seat.anyone.pressed(Pad.Tap), Effect.fn(function*() {
+ *       const at = yield* Browser.pointer
+ *       if (!at) return
+ *       const { origin, direction } = yield* camera.ray(at)
+ *       // Where it meets the ground, which is at y = 0.
+ *       const far = -origin.y / direction.y
+ *       if (far > 0) yield* goal.set(Vec3.add(origin, Vec3.scale(direction, far)))
+ *     }))
+ *     return { goal: goal.get }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
  */
 export class Camera extends Node.Service<Camera>()("Camera", {
-  make: nodes.camera<CameraProps>()
+  make: (props: Renderer.Props<CameraProps>) => camera(props)
 }) {}
 
 /**
