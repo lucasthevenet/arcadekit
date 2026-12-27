@@ -188,6 +188,7 @@ it.effect("a player goes back, plays on and loads to the same commits", () => Ef
   const text = (commit: typeof all[number]) => JSON.stringify(save(run, commit))
   const all = [run.start(["0"])]
   for (let i = 0; i < 80; i++) all.push(run.tick(all.at(-1)!, input(i)))
+  assert.match(save(run, all[0]!), /"type":"Animation\.Legs"/)
   for (const from of [5, 11, 47]) {
     let back = all[from]!, loaded = load(run, JSON.parse(text(back)))
     for (let i = from; i < 80; i++) {

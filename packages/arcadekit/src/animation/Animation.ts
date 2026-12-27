@@ -111,5 +111,5 @@ export const add = <K extends string, M extends string, L extends Layer<K>, R = 
     }
   })
   // Nodes are found by this key, so it must not be a name that a game gives to a class of its own.
-  return adopt({ key: "Animation.player", make }, name, {}) as never
+  return adopt({ key: `Animation.${name}`, make }, name, {}) as never
 }
