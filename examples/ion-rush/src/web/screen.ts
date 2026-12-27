@@ -90,24 +90,29 @@ function overlay(game: typeof IonRush.Service) {
 
     function toolbar() {
       return h.nav.attrs({ inert: open || now === "pause" ? "" : undefined }).children(
-        // WebAudio unlocks on the first gesture anywhere on the page.
+        // The first gesture unlocks WebAudio and removes the play button.
+        // Keep the other buttons under the same finger through that change.
         locked
           ? h.button
+              .key("listen")
               .attrs({ class: "listen", "aria-label": "Play music" })
               .children(icon("play"), h.span("Play music"))
           : null,
         now === "race"
           ? h.button
+              .key("pause")
               .attrs({ "aria-label": "Pause", title: "Pause (Esc)" })
               .on("click", Menu.Pause)
               .children(icon("pause"))
           : null,
         h.button
+          .key("sound")
           .attrs({ "aria-label": muted ? "Unmute" : "Mute", title: "Sound (M)" })
           .on("click", Menu.Sound)
           .children(icon(muted ? "muted" : "sound")),
         document.fullscreenEnabled
           ? h.button
+              .key("fullscreen")
               .attrs({ "aria-label": "Toggle fullscreen", title: "Fullscreen" })
               .on("click", fullscreen)
               .children(icon("expand"))
