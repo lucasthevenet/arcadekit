@@ -59,9 +59,10 @@ function head(side: readonly number[], at: number, gain = 1) {
 const apart = ({ left, right }: Output, from: number) => left.slice(from).filter((x, i) => Math.abs(x - (right[from + i] ?? x)) > 1e-3).length
 
 it.live("before the first gesture time stands still, and with it a sound plays from its first sample", () => Effect.gen(function*() {
-  const music = yield* recorded, gone = yield* recorded, song = yield* recorded
+  const music = yield* recorded, gone = yield* recorded, song = yield* recorded, shots = yield* recorded
   expect(music.context.state).toBe("suspended")
-  let ends = 0
+  let ends = 0, down = false
+  document.addEventListener("pointerdown", () => { down = true }, { once: true })
   yield* Effect.gen(function*() {
     yield* open(Effect.gen(function*() {
       yield* Audio.Sound.add("Left", { clip, loop: true, pan: -1 })
@@ -76,7 +77,19 @@ it.live("before the first gesture time stands still, and with it a sound plays f
     }), "Early")
     const address = yield* url(song.context.sampleRate, "/noise.wav")
     yield* openOn(song, Audio.Sound.add("Song", { clip: Audio.stream(address), loop: true, pan: -1 }), "Radio")
-    yield* Effect.sleep(1000)
+    // A bell on the left twenty times a second, until just before the click, and what the click itself does on the right.
+    yield* openOn(shots, Effect.gen(function*() {
+      const rung = yield* Node.signal(), pressed = yield* Node.signal(), ringing = yield* Node.every("50 millis", rung.emit())
+      yield* Node.after("800 millis", ringing.stop)
+      yield* Audio.cue(rung, short, { pan: -1 })
+      yield* Audio.cue(pressed, short, { pan: 1 })
+      yield* Node.process(Effect.suspend(() => {
+        if (!down) return Effect.void
+        down = false
+        return pressed.emit()
+      }))
+    }), "Shots")
+    yield* Effect.sleep(1300)
     expect((yield* Audio.stats)).toMatchObject({ state: "locked", voices: 2 })
     expect(music.context.currentTime + music.left.length + ends).toBe(0)
     yield* click
@@ -90,6 +103,13 @@ it.live("before the first gesture time stands still, and with it a sound plays f
   // It would have faded out for two seconds.
   expect(gone.context.currentTime).toBeGreaterThan(0.3)
   expect(loudest(gone.left)).toBe(0)
+  // The shot of the press is there from its first sample, and once. The bells were too long ago.
+  const shot = first(shots.right)
+  expect(shot).toBeGreaterThan(-1)
+  expect(shots.context.currentTime).toBeGreaterThan(0.3)
+  expect(head(shots.right, shot)).toBeLessThan(8)
+  expect(loudest(shots.right.slice(shot + 4800 + 128))).toBe(0)
+  expect(loudest(shots.left)).toBeLessThan(1e-6)
   // A stream has no exact start, and still nothing of it is lost.
   const began = first(song.left)
   expect(began).toBeGreaterThan(-1)
@@ -331,6 +351,30 @@ it.live("a filter and a side that move while it plays do not click, and leave th
     expect(loudest(right.slice(-2400))).toBeLessThan(1e-3)
   }))
 })
+
+it.live("a shot starts at once on a device that runs, plays to its end without its node, and gives its voice back", () => Effect.gen(function*() {
+  const output = yield* recorded, { left, right } = output
+  yield* Effect.gen(function*() {
+    yield* click
+    yield* open(Effect.gen(function*() {
+      const now = yield* Node.signal()
+      const phase = yield* Mode.make<{ There: void; Gone: void }>()("Phase", "There", () => ({
+        There: Audio.cue(now, short, () => ({ pan: -1, rate: 0.5 })), Gone: Effect.void
+      }))
+      yield* Audio.Sound.add("Beside", { clip, loop: true, pan: 1 })
+      yield* Node.after("300 millis", Effect.andThen(now.emit(), phase.go("Gone")))
+    }))
+    yield* Effect.sleep(400)
+    expect((yield* Audio.stats).voices).toBe(2)
+    yield* Effect.sleep(400)
+    expect((yield* Audio.stats).voices).toBe(1)
+  }).pipe(Effect.scoped, Effect.provide(layer(output)))
+  const start = first(left), end = left.length - [...left].reverse().findIndex(sample => Math.abs(sample) > 1e-4)
+  expect(start).toBeGreaterThan(-1)
+  expect(first(right)).toBeGreaterThan(-1)
+  // A tenth of a second at half the speed.
+  expect(Math.abs(end - start - 9600)).toBeLessThan(32)
+}))
 
 it.live("a decoded clip is shared, and prepare loads it on a device that stands still", () => Effect.gen(function*() {
   const output = yield* recorded, { context } = output

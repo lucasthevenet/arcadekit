@@ -15,6 +15,7 @@ import * as Node3D from "../../Node3D.js"
 import { limitOf, Mixer } from "./desk.js"
 import type { AudioError, Bus, BusSettings, Clip, Stats, Stream } from "./device.js"
 import { hearing, type Point } from "./places.js"
+import { cueing } from "./shot.js"
 import { gainOf, sounding } from "./sound.js"
 
 export { Mixer } from "./desk.js"
@@ -125,9 +126,9 @@ export const ears2D: Effect.Effect<void, never, Node.Making | Node.OnPage | Mixe
 export const ears3D: Effect.Effect<void, never, Node.Making | Node.OnPage | Mixer> = hearing(Node3D.space)
 
 /** Where a sound comes from: a place in a picture, or two sides without one. */
-type Side =
+type Side<Pan> =
   | { /** A place that goes with the node: {@link point2D} or {@link point3D}. */ readonly from: Point; readonly pan?: never }
-  | { readonly from?: never; /** From -1, which is left, to 1. */ readonly pan?: Bound<number> }
+  | { readonly from?: never; /** From -1, which is left, to 1. */ readonly pan?: Pan }
 
 /**
  * The props of a {@link Sound}. One that is an Effect is asked on each tick.
@@ -135,7 +136,7 @@ type Side =
  * @category Sounds
  * @since 1.0.0-alpha.3
  */
-export type SoundProps = Side & {
+export type SoundProps = Side<Bound<number>> & {
   readonly clip: Clip | Stream
   /** Start over at the end. */
   readonly loop?: boolean
@@ -204,6 +205,88 @@ export class Sound extends Node.Service<Sound>()("Sound", {
     readonly ended: Node.Heard<void>
   }, never, Node.Making | Node.OnPage | Mixer> => sounding(props)
 }) {}
+
+/**
+ * How one shot of a {@link cue} sounds. It is said once, so nothing here is bound.
+ *
+ * @category Shots
+ * @since 1.0.0-alpha.3
+ */
+export type Shot = Side<number> & {
+  /** Linear, and 1 is as it was recorded. */
+  readonly gain?: number
+  /** Speed and pitch together: 2 is an octave higher and twice as fast. */
+  readonly rate?: number
+  /** Cutoff of a low-pass filter in hertz, at least 10. */
+  readonly lowpass?: number
+  /** The {@link master} unless this says otherwise. */
+  readonly bus?: Bus
+  /** Who gives way when there are more sounds than voices, as for a {@link Sound}. A shot that gives way is over. */
+  readonly priority?: number
+}
+
+/**
+ * A signal that no rollback takes back: what a match has `heard`, a press at this machine, what a node of the page tells, or
+ * the `confirmed` of a signal of a followed node. That signal itself is told for a prediction as well, so it is not one.
+ *
+ * @category Shots
+ * @since 1.0.0-alpha.3
+ */
+export type Sure<A> = Node.Heard<A> & { readonly confirmed?: never }
+
+/**
+ * Something that happens: play a clip each time a signal is told, for as long as this node is there. Of several clips it is
+ * another one each time. They load with the node, so that the first shot is on time.
+ *
+ * Give a function to say how a shot sounds from what was told, with nothing for no shot. What it asks a game node is of the
+ * last tick that every machine agrees on.
+ *
+ * A shot plays to its end, also when the node is gone by then. It is on time or not at all: while the device is locked or
+ * the clip still loads, the last one waits for a fifth of a second. So the click that unlocks the device is heard, and
+ * nothing piles up before it. While the page is hidden there are no shots.
+ *
+ * The last word of a followed game node is heard too, from where it was, although the node here is gone when every machine
+ * agrees on it. Before they agree that the game node is there at all, nothing is heard here, a press neither.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Message, Node, Seat, type Session } from "arcadekit"
+ * import { Asset } from "arcadekit/assets"
+ * import { Audio } from "arcadekit/audio"
+ *
+ * class Lap extends Message.make("Lap") {}
+ * class Kart extends Node.Service<Kart>()("Kart", {
+ *   make: Effect.gen(function*() {
+ *     const crashed = yield* Node.signal<number>()
+ *     yield* Node.every("5 seconds", Node.announce(new Lap()))
+ *     return { crashed }
+ *   })
+ * }) {}
+ * const Race = Node.simulation(Kart, { emits: [Lap] })
+ * const Ui = Input.actions("Ui", { Open: Input.button() })
+ *
+ * export class KartView extends Node.Service<KartView>()("KartView", {
+ *   make: (kart: Node.Observed<typeof Kart>) =>
+ *     Audio.cue(kart.crashed.confirmed, [Asset.sound("/crash-1.ogg"), Asset.sound("/crash-2.ogg")],
+ *       force => ({ from: Audio.point2D(), gain: force }))
+ * }) {}
+ * export class Sounds extends Node.Service<Sounds>()("Sounds", {
+ *   make: Effect.fn(function*({ match }: { readonly match: Session.MatchOf<typeof Race> }) {
+ *     yield* Audio.cue(match.heard(Lap), Asset.sound("/bell.ogg"), { priority: 5 })
+ *     yield* Audio.cue(Seat.anyone.pressed(Ui.Open), Asset.sound("/click.ogg"))
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Shots
+ * @since 1.0.0-alpha.3
+ */
+export const cue = <A, R = never, R2 = never>(
+  signal: Sure<A> | Effect.Effect<Sure<A>, never, R2>, clip: Clip | readonly [Clip, ...Clip[]],
+  shot: Shot | ((value: A) => Shot | undefined | Effect.Effect<Shot | undefined, never, R>) = {}
+): Effect.Effect<void, never, Node.Current | Node.Making | Node.OnPage | Mixer | Node.Deferred<R> | Node.Deferred<R2>> =>
+  cueing(signal, clip, shot) as never
 
 /**
  * Wait until these are loaded and decoded, and keep them for this scope. A locked device allows it. A sound loads what it

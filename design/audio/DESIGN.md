@@ -1,6 +1,6 @@
 # Audio: a sound belongs to a node, and its place in the clip belongs to it too
 
-Status: **stages 1 to 4 are built, the rest is for review.** Stages 2 to 4 are in [`src/internal/audio`](../../packages/arcadekit/src/internal/audio), where only its tests import it, so `arcadekit/audio` is as it was. Everything below runs in [`prototype/`](prototype). What is measured of today's module was measured at b9c975b.
+Status: **stages 1 to 5 are built, the rest is for review.** Stages 2 to 5 are in [`src/internal/audio`](../../packages/arcadekit/src/internal/audio), where only its tests import it, so `arcadekit/audio` is as it was. Everything below runs in [`prototype/`](prototype). What is measured of today's module was measured at b9c975b.
 
 The audio module is older than nodes. This version makes a sound a part of a page, as `Draw2D` and `Draw3D` make a picture a part of it. The reference is Godot 4.8, read in its source.
 
@@ -24,7 +24,7 @@ yield* Audio.mix(music, { lowpass: 500, gain: 0.6, fade: 250 })
 - **Nobody moves a voice or an ear.** A sound is heard from its node by the camera of the picture.
 - In ion-rush, `services.ts` keeps the record in `localStorage` and nothing else. The source of the game loses 86 lines and gains 34.
 
-**What is left to decide:** each stage from the third on, in section 8, and what is dropped (section 7), which happens with the seventh.
+**What is left to decide:** stages 6 and 7, in section 8, and what is dropped (section 7), which happens with the seventh.
 
 ## 1. The problems
 
@@ -88,7 +88,7 @@ A `Sound` that is freed before the gesture is never heard, and does not fade out
 | The right end | The sound stops when the end is confirmed, also when the view goes on with its `Node.ending` |
 | A signal in the last tick of a node | It is heard once, when it is confirmed. The cue keeps listening after its view is gone, and remembers where the view was |
 
-All four are tests in [`rollback.test.ts`](prototype/rollback.test.ts), with two machines and a room that disagrees. The first three are in [`audio-rollback.test.ts`](../../packages/arcadekit/test/audio-rollback.test.ts) too, for what is built.
+All four are tests in [`rollback.test.ts`](prototype/rollback.test.ts), with two machines and a room that disagrees. They are in [`audio-rollback.test.ts`](../../packages/arcadekit/test/audio-rollback.test.ts) too, for what is built.
 
 ### What a page keeps of a guess
 
@@ -366,7 +366,13 @@ Each is a pull request with its changeset and its tests. Stages 2 to 6 add files
    - The ears of the plane turned with the node that says `ears2D`, so a hero who faces left heard the right side of the screen at the left. Now left and right are those of the picture.
 
    Whether something is within `far` is asked of what is shown, unlike `playing` and `gain`. A wrong guess about a place can so take the voice of a sound for a moment, and it goes on where it would be. A place costs 0.03 ms a tick for 30 sounds, and 0.9 ms for 1000, on top of what a sound costs without one.
-5. **`Audio.cue`.** With the shot that waits, several clips, and the last word of a node. Tests: the dying barrel, and the press that unlocks.
+5. **`Audio.cue`. Done.** With the shot that waits, several clips, and the last word of a node. Its tests are [`audio-cue.test.ts`](../../packages/arcadekit/test/audio-cue.test.ts), the ones about last words in `audio-rollback.test.ts`, and two more in the browser, one of them the press that unlocks. No changeset, for the same reason. What the prototype had wrong, or did not say:
+   - A last word was silent when the function of its cue asked the node for something, and its place was kept only for a shot that was said without a function. Now both work, and the function is asked about the last confirmed tick that had the node. What a node changes in the tick in which it goes is in no commit, so a signal has to carry it.
+   - A view of a node that is only a guess is silent, also when the page itself or a press tells its cue.
+   - A click that closes a menu is heard, although the cue goes with the menu. And a cue does not count as somebody who waits for a press, so adding one never changes where a press goes.
+   - Two sounds that began in the same tick could be some milliseconds apart, because the device goes on while a tick runs. That was in stage 2 as well. Now all sounds of a tick go by one time. Stage 6 needs that.
+
+   A cue that waits costs about 1 µs a tick, so 1000 of them cost 1.2 ms.
 6. **`Audio.mix` and `Audio.inStep`.** With compressor, reverb and sends, which move over from today's `WebAudio.ts`, and point 6 above. Tests: every line about steps in the appendix, and the existing tests of effects.
 7. **The exchange.** The old module goes. ion-rush, the fixtures, the guide, the skill and the README move. The tables of section 7 go to the migration guide, and every name in them gets its line in `packages/arcadekit/test/gone.contract.ts`. `design/audio/prototype` goes too.
 

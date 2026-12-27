@@ -12,16 +12,28 @@ import * as Audio from "../dist/internal/audio/Audio.js"
 import { many } from "./hosting.ts"
 import { inRoom, pressing } from "./page-room.ts"
 
-const Pad = Input.actions("Arena", { Hit: Input.button(), Shield: Input.button() })
-const PadKeys = Input.bind(Pad, { Hit: [Input.key("KeyE")], Shield: [] })
+const Pad = Input.actions("Arena", { Hit: Input.button(), Shield: Input.button(), Knock: Input.button() })
+const PadKeys = Input.bind(Pad, { Hit: [Input.key("KeyE")], Shield: [], Knock: [] })
 
 /** It goes with its barrel. */
 class Fuse extends Node.Service<Fuse>()("Fuse", { make: Effect.succeed({ length: 3 }) }) {}
-class Barrel extends Node.Service<Barrel>()("Barrel", { make: Effect.as(Fuse.add("Fuse"), { size: 1 }) }) {}
+class Barrel extends Node.Service<Barrel>()("Barrel", {
+  make: Effect.gen(function*() {
+    yield* Fuse.add("Fuse")
+    const dents = yield* Node.state(0), broken = yield* Node.signal<number>()
+    return { size: 1, dents: dents.get, broken, hit: (force: number) => Effect.andThen(dents.update(dents => dents + 1), broken.emit(force)) }
+  })
+}) {}
 /** What is left for the player who hit first. */
 class Prize extends Node.Service<Prize>()("Prize", { make: ({ for: player }: { readonly for: string }) => Effect.succeed({ player }) }) {}
 /** It is there for two ticks, which is less than the round trip. */
-class Spark extends Node.Service<Spark>()("Spark", { make: Effect.as(Node.after("33 millis", Node.free), { size: 1 }) }) {}
+class Spark extends Node.Service<Spark>()("Spark", {
+  make: Effect.gen(function*() {
+    const out = yield* Node.signal()
+    yield* Node.after("33 millis", Effect.andThen(out.emit(), Node.free))
+    return { size: 1, out }
+  })
+}) {}
 class Arena extends Node.Service<Arena>()("Arena", {
   make: Effect.gen(function*() {
     const barrels = yield* Node.group("Barrels", Barrel), prizes = yield* Node.group("Prizes", Prize)
@@ -30,9 +42,14 @@ class Arena extends Node.Service<Arena>()("Arena", {
     yield* Node.connect(Player.anyone.pressed(Pad.Hit), Effect.fnUntraced(function*({ by }) {
       if ((yield* first.get) !== null) return
       yield* first.set(by)
+      // The last thing it says, in the tick in which it goes.
+      for (const barrel of yield* barrels.all) yield* barrel.hit(by === "0" ? 0.25 : 0.75)
       yield* barrels.free()
       yield* prizes.spawn({ for: by })
       yield* sparks.spawn()
+    }))
+    yield* Node.connect(Player.anyone.pressed(Pad.Knock), () => Effect.gen(function*() {
+      for (const barrel of yield* barrels.all) yield* barrel.hit(0.5)
     }))
     yield* Node.connect(Player.anyone.pressed(Pad.Shield), ({ by }) => first.update(who => who ?? by))
     return { first: first.get }
@@ -136,6 +153,122 @@ describe("a guess that was right", () => {
     })
     expect(told).toEqual(["a prize for 0", "hum Stop"])
   })
+})
+
+describe("the last word of a node", () => {
+  const shots = (traces: readonly Audio.Trace[]) => traces.flatMap(it => it._tag === "Start" && !it.loop ? [`${nameOf(it.url)} at ${it.gain}`] : [])
+  const crack = sound("crack")
+  type Barrels = NonNullable<Views["barrel"]>
+  const cracking: Barrels = barrel => Audio.cue(barrel.broken.confirmed, crack, force => ({ gain: force }))
+
+  it("is heard once every machine agrees on it, although its view is gone", async () => {
+    const { after, traces } = await hit({ barrel: cracking })
+    expect(shots(traces)).toEqual(["crack at 0.25"])
+    const seen = after.find(({ what }) => what === "a prize for 0")!, heard = after.find(({ what }) => what === "crack Start")!
+    expect(heard.at - seen.at).toBeGreaterThanOrEqual(3)
+  })
+
+  it("is that of the rival who was first", async () => {
+    const { traces } = await hit({ barrel: cracking }, pressing(Pad.Hit))
+    expect(shots(traces)).toEqual(["crack at 0.75"])
+  })
+
+  it("is not heard when it was never said", async () => {
+    const { told, traces } = await hit({ barrel: cracking }, missed)
+    expect(told).toEqual(["a prize for 0", "a barrel"])
+    expect(shots(traces)).toEqual([])
+  })
+
+  it("is left to the new view when that end was wrong, so nothing is heard twice", async () => {
+    // The shield and the knock arrive together, and the knock is for the barrel that is there again.
+    const both = { ...missed, actions: { ...missed.actions, ...pressing(Pad.Knock).actions } }
+    const { told, traces } = await hit({ barrel: cracking }, both)
+    expect(told).toEqual(["a prize for 0", "a barrel", "crack Start"])
+    expect(shots(traces)).toEqual(["crack at 0.5"])
+  })
+
+  it("is heard once by a view that plays its ending, and by one that is long gone", async () => {
+    for (const ending of [Effect.never, Effect.sleep("1 millis")]) {
+      const { traces } = await hit({ barrel: barrel => Effect.andThen(Node.ending(ending), cracking(barrel)) })
+      expect(shots(traces)).toEqual(["crack at 0.25"])
+    }
+  })
+
+  it("is that of a node which is gone before every machine agrees that it came", async () => {
+    const { told, traces } = await hit({ spark: spark => Audio.cue(spark.out.confirmed, sound("fizz")) })
+    expect(told).toContain("a spark")
+    expect(shots(traces)).toEqual(["fizz at 1"])
+    const wrong = await hit({ spark: spark => Audio.cue(spark.out.confirmed, sound("fizz")) }, missed)
+    expect(wrong.told).toContain("a spark")
+    expect(shots(wrong.traces)).toEqual([])
+  })
+
+  it("is asked about the node as it was", async () => {
+    const asked: unknown[] = []
+    await hit({
+      barrel: barrel => Audio.cue(barrel.broken.confirmed, crack, force => Effect.gen(function*() {
+        asked.push(force, yield* barrel.dents, yield* Node.confirmed(barrel.dents), barrel.size)
+        return {}
+      }))
+    })
+    // The last commit that has the barrel is the one before the hit, which is in no commit of its own.
+    expect(asked).toEqual([0.25, 0, 0, 1])
+  })
+
+  it("comes from where the node was", async () => {
+    const at = { x: 100 }
+    const { traces } = await hit({
+      barrel: barrel => Effect.andThen(Node2D.bind(Effect.sync(() => ({ x: at.x, y: 0 }))),
+        Audio.cue(barrel.broken.confirmed, crack, () => ({ from: Audio.point2D({ near: 50 }) })))
+    }, Input.neutral, {
+      each: tick => { if (tick === 2) at.x = 900 },
+      page: (follow, match) => Effect.gen(function*() {
+        yield* follow(yield* match)
+        yield* Node.box("Ears", Effect.andThen(Node2D.place({ x: 0, y: 0 }), Audio.ears2D), Effect.void)
+      })
+    })
+    expect(traces).toMatchObject([{ _tag: "Start", look: { near: 0.5, pan: 1 } }])
+  })
+
+  it("is nothing for whatever else heard the signal, whose node is gone", async () => {
+    const heard: number[] = []
+    const { traces } = await hit({
+      barrel: barrel => Effect.andThen(cracking(barrel), Node.connect(barrel.broken.confirmed, force => Effect.sync(() => void heard.push(force))))
+    })
+    expect(shots(traces)).toEqual(["crack at 0.25"])
+    expect(heard).toEqual([])
+  })
+
+  it("is all in one order with what goes on", async () => {
+    const jingling = () => Audio.Sound.add("Jingle", { clip: jingle, loop: true })
+    const { told } = await hit({ barrel: barrel => Effect.andThen(humming(), cracking(barrel)), prize: jingling })
+    expect(told).toEqual(["a prize for 0", "crack Start", "hum Stop", "jingle Start"])
+  })
+})
+
+it("is nothing that a view says itself, before every machine agrees that its node came", async () => {
+  const beeping = () => Effect.gen(function*() {
+    const now = yield* Node.signal()
+    yield* Node.process(now.emit())
+    yield* Audio.cue(now, sound("beep"))
+  })
+  const right = await hit({ prize: beeping }), beeps = right.after.filter(({ what }) => what === "beep Start")
+  expect(right.told[0]).toBe("a prize for 0")
+  expect(beeps[0]!.at - right.after[0]!.at).toBeGreaterThanOrEqual(3)
+  expect(beeps.length).toBeGreaterThan(10)
+  const wrong = await hit({ prize: beeping }, missed)
+  expect(wrong.told).toEqual(["a prize for 0", "a barrel"])
+})
+
+it("knows where a cue is when that goes, and nothing follows from it", async () => {
+  const barrel = (it: Node.Observed<typeof Barrel>) => Effect.gen(function*() {
+    const phase = yield* Mode.make<{ Calm: void; Wild: void }>()("Phase", "Calm", () => ({
+      Calm: Audio.cue(it.broken.confirmed, sound("crack"), { from: Audio.point2D() }), Wild: humming()
+    }))
+    yield* Node.after("100 millis", phase.go("Wild"))
+  })
+  const { before } = await hit({ barrel })
+  expect(before).toEqual(["a barrel", "hum Start"])
 })
 
 it("does not begin for a node that is gone before every machine agrees that it came", async () => {
@@ -257,9 +390,9 @@ describe("a guess that was wrong", () => {
 })
 
 describe("a page that leaves before it knows", () => {
-  const leaving = (inside: boolean) => {
+  const leaving = (inside: boolean, barrel: NonNullable<Views["barrel"]> = humming, rival = missed) => {
     const here = { now: true }
-    return hit({ barrel: humming }, missed, {
+    return hit({ barrel }, rival, {
       each: tick => { here.now = tick < 2 },
       page: (follow, match) => Effect.gen(function*() {
         const around = inside ? undefined : yield* match
@@ -275,6 +408,10 @@ describe("a page that leaves before it knows", () => {
     expect(after.map(({ what }) => what)).toEqual(["a prize for 0", "hum Stop"])
     // At the latest with the next tick.
     expect(after[1]!.at).toBeLessThanOrEqual(3)
+  })
+  it.each([["the match", true], ["what follows it", false]])("does not hear the last word of %s either", async (_, inside) => {
+    const { after } = await leaving(inside, barrel => Audio.cue(barrel.broken.confirmed, sound("crack")), Input.neutral)
+    expect(after.map(({ what }) => what)).toEqual(["a prize for 0"])
   })
   it("does not hear a match whose link is lost", async () => {
     const { after } = await hit({ barrel: humming }, missed, { drops: 1, each: () => {} })

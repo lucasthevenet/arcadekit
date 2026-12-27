@@ -7,12 +7,10 @@ import { type Live, Making, pageOf, pathOf, type Run } from "../node/tree.js"
 import { reading } from "../page/drawing.js"
 import { followedBy, followedOf } from "../page/follow.js"
 import { Cursor } from "./cursor.js"
-import { type Desk, type Holder, Mixer } from "./desk.js"
-import { type Point, placed } from "./places.js"
+import { type Desk, type Holder, Mixer, soft } from "./desk.js"
+import { type Point, reaching, spotOf } from "./places.js"
 import { type Bus, type Clip, type Look, type Master, master, type Stream, type Track, type Voice } from "./device.js"
 
-/** What takes the click out of a sound that starts in its middle, or stops there. In seconds. */
-const soft = 0.02
 /** The largest 32-bit float. A device keeps its values as such and refuses larger ones. */
 const largest = 2 ** 128 - 2 ** 104
 
@@ -23,6 +21,16 @@ export function checked(name: string, value: number, min: number, max = largest)
   return value
 }
 export const gainOf = (gain: number) => checked("gain", gain, 0)
+/** What a voice is told, once it is known that a device can do it. */
+export function looking(rate: number, look: Look): Look {
+  checked("rate", rate, 1e-6)
+  checked("pan", look.pan, -1, 1)
+  if (look.lowpass !== undefined) checked("lowpass", look.lowpass, 10)
+  return look
+}
+/** Why a node cannot be heard. */
+export const guessed = (node: Live, how = "is there") => new TypeError(`${pathOf(node)} ${how} because of something that was only predicted, ` +
+  "so it could be heard for a tick that never was. Go by `.confirmed` or `Node.confirmed`")
 const secondsOf = (input: Duration.Input) => checked("fade", Duration.toSeconds(Duration.fromInputUnsafe(input)), 0)
 
 /**
@@ -36,7 +44,7 @@ function surely<A>(value: Bound<A>, first: A): Run<A> {
 }
 
 /** Load for as long as a node lives. */
-function loaded(node: Live, load: Effect.Effect<Track, unknown, any>) {
+export function loaded(node: Live, load: Effect.Effect<Track, unknown, any>) {
   let answer: { readonly track: Track } | { readonly error: unknown } | undefined
   pageOf(node).fork(node, Effect.matchEffect(load, {
     onFailure: error => Effect.sync(() => { answer = { error } }),
@@ -101,10 +109,7 @@ export interface Playing {
 export const sounding = (props: Playing): Effect.Effect<{ readonly ended: Heard<void> }, never, Making | OnPage | Mixer> => Effect.gen(function*() {
   const desk = yield* Mixer, node: Live = yield* Making, { tree } = node, { driver } = desk
   pageOf(node)
-  if (node.guessed) {
-    throw new TypeError(`${pathOf(node)} is there because of something that was only predicted, so it could be heard for a tick that never was. ` +
-      "Add it from `.confirmed` or `Node.confirmed`")
-  }
+  if (node.guessed) throw guessed(node)
   const { clip, loop = false, bus = master, priority = 0, from } = props, fade = secondsOf(props.fade ?? 0)
   const answer = loaded(node, driver.load(clip)), ended = yield* signal()
   const playing = surely(props.playing ?? true, false), level = surely(props.gain ?? 1, 0)
@@ -146,10 +151,8 @@ export const sounding = (props: Playing): Effect.Effect<{ readonly ended: Heard<
     }
 
     // How it sounds.
-    const { rate, ...said } = yield* asked, next: Look = { near: 1, ...said, ...from && (yield* placed(desk, node, from)) }
-    checked("rate", rate, 1e-6)
-    checked("pan", next.pan, -1, 1)
-    if (next.lowpass !== undefined) checked("lowpass", next.lowpass, 10)
+    const { rate, ...said } = yield* asked
+    const next = looking(rate, { near: 1, ...said, ...from && reaching(from, yield* spotOf(desk, node, from.space)) })
     if (!track) return
     const at = driver.soon()
     if (rate !== cursor.rate) {

@@ -16,9 +16,14 @@ export interface Point {
   readonly at: unknown
 }
 type Reached = Pick<Look, "near" | "pan">
+/** Where a node is in its picture, and where that is heard from. */
+export interface Spot { readonly here: unknown; readonly ears: unknown }
 
-/** Where a sound is from its ears. Closer than `near` its side matters less and less. */
-export function reaching({ x, y, z = 0 }: { readonly x: number; readonly y: number; readonly z?: number }, near: number, far: number): Reached {
+/** How a point that is seen from a node is heard. Closer than `near` its side matters less and less. While the node is nowhere, nothing is. */
+export function reaching({ space, near, far, at }: Point, spot: Spot | undefined): Reached {
+  if (!spot) return { near: 0, pan: 0 }
+  const { x, y, z = 0 }: { readonly x: number; readonly y: number; readonly z?: number } =
+    space.relative(spot.ears, at ? space.compose(spot.here, at) : spot.here)
   const away = Math.hypot(x, y, z), least = Math.max(away, near)
   const left = far === Infinity ? 1 : Math.min(1, Math.max(0, (far - away) / (far - near)))
   return { near: near / least * left, pan: x / least }
@@ -60,10 +65,8 @@ const earsOf = (desk: Desk, space: Space<any>, picture: Live): Run<any> => Effec
   })
 })
 
-/** How a node hears a point that is seen from it. While the node is nowhere, nothing is heard. */
-export const placed = (desk: Desk, node: Live, { space, near, far, at }: Point): Run<Reached> => Effect.suspend(() => {
+/** Where a node is and who hears it there, or nothing while it is nowhere. */
+export const spotOf = (desk: Desk, node: Live, space: Space<any>): Run<Spot | undefined> => Effect.suspend(() => {
   const here = standing(space, node, 1)
-  if (!here) return Effect.succeed({ near: 0, pan: 0 })
-  return Effect.map(earsOf(desk, space, pictureOf(space, node)), ears =>
-    reaching(space.relative(ears, at ? space.compose(here, at) : here), near, far))
+  return here === undefined ? Effect.undefined : Effect.map(earsOf(desk, space, pictureOf(space, node)), ears => ({ here, ears }))
 })

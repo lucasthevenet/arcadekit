@@ -1,7 +1,7 @@
 /** What the sounds of a page share: the voices of the device. */
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
-import type { Bus, Driver, Master, Stats } from "./device.js"
+import type { Bus, Driver, Master, Start, Stats, Track, Voice } from "./device.js"
 import type { Live, Space, Tree } from "../node/tree.js"
 import type { Followed } from "../page/follow.js"
 
@@ -23,6 +23,23 @@ export interface Kept<A> {
   readonly end: () => void
 }
 
+/** One time that something happens. */
+export interface Shot {
+  /** The cue it is of. */
+  readonly of: object
+  readonly tree: Tree
+  readonly bus: Bus | Master
+  readonly priority: number
+  readonly start: Omit<Start, "at">
+  /** Nothing while it loads. */
+  readonly track: () => Track | "failed" | undefined
+}
+/** Seconds that a shot may be late. A click that unlocks the device is told a tick or two before the device runs. */
+const patience = 0.2
+/** What takes the click out of something that stops before its end. In seconds. */
+export const soft = 0.02
+const timeOf = ({ tick, dt }: Tree) => tick * dt
+
 export function limitOf(voices: number) {
   if (!Number.isSafeInteger(voices) || voices < 1) throw new RangeError(`\`maxVoices\` is ${voices}, and has to be a whole number above 0`)
   return voices
@@ -41,6 +58,11 @@ export class Desk {
   readonly ears = new Map<Live, Space<any>>()
   /** Where the ears of each picture are at this tick, for as far as a sound has asked. */
   readonly heard = new Map<Live, Map<Space<any>, unknown>>()
+  /** What is heard of the shots, and when it is over. Nobody else looks after them. */
+  private readonly shots = new Map<Holder, { readonly tree: Tree; readonly voice: Voice; readonly until: number }>()
+  /** The last shot of each cue that could not be heard yet. If more of them waited, all would be heard at once. */
+  private readonly waiting = new Map<object, { readonly shot: Shot; readonly until: number }>()
+  private readonly tended = new WeakSet<Tree>()
   private last: { readonly tree: Tree; readonly tick: number } | undefined
   constructor(readonly driver: Driver, maxVoices = 32) {
     this.most = limitOf(maxVoices)
@@ -52,6 +74,52 @@ export class Desk {
     this.last = { tree, tick: tree.tick }
     this.heard.clear()
     this.driver.beat(tree)
+    for (const [holder, { voice, until }] of this.shots) if (this.driver.clock() >= until) {
+      voice.done()
+      this.shots.delete(holder)
+      this.give(holder)
+    }
+    for (const [cue, { shot, until }] of this.waiting) if (timeOf(shot.tree) > until || this.fire(shot)) this.waiting.delete(cue)
+  }
+
+  /** Look after the shots of the page of a node, also when no node is left that made one. */
+  tend(node: Live) {
+    const { tree } = node
+    if (this.tended.has(tree)) return
+    this.tended.add(tree)
+    let root = node
+    while (root.parent) root = root.parent
+    root.processes.push(Effect.sync(() => this.beat(tree)))
+    root.undo.push(() => {
+      for (const [cue, { shot }] of this.waiting) if (shot.tree === tree) this.waiting.delete(cue)
+      for (const [holder, shot] of this.shots) if (shot.tree === tree) {
+        holder.lose()
+        this.give(holder)
+      }
+    })
+  }
+  /** Play it now, or within a moment, or never. */
+  shoot(shot: Shot) {
+    this.beat(shot.tree)
+    this.waiting.delete(shot.of)
+    if (!this.fire(shot)) this.waiting.set(shot.of, { shot, until: timeOf(shot.tree) + patience })
+  }
+  /** Whether it is done with: it is heard, or never will be. */
+  private fire({ tree, bus, priority, start, track }: Shot): boolean {
+    const now = track(), state = this.driver.state()
+    if (now === "failed" || state === "hidden") return true
+    if (now === undefined || state === "locked") return false
+    const holder: Holder = {
+      bus, priority,
+      lose: () => {
+        this.shots.get(holder)?.voice.stop(soft)
+        this.shots.delete(holder)
+      }
+    }
+    if (!this.take(holder, false)) return true
+    const at = this.driver.soon()
+    this.shots.set(holder, { tree, voice: now.play({ ...start, at }), until: at + now.seconds / start.rate })
+    return true
   }
 
   /**

@@ -123,7 +123,8 @@ export function page<E = never, R = never>(
     let stopped = false, end = () => {}
     // It starts once the page is whole again, because it may look at anything.
     waiting.push(() => {
-      if (node.freed || stopped) return
+      // One that could not be made starts nothing. The page fails, and says why.
+      if (node.freed || stopped || !node.shape) return
       const fiber = Effect.runForkWith(outside(node) as Context.Context<any>)(Effect.scoped(effect).pipe(
         Effect.catchCause(cause => Cause.hasInterruptsOnly(cause) ? Effect.void
           : Effect.logError(`What ${pathOf(node)} started has failed`, cause))

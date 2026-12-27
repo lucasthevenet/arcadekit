@@ -2,7 +2,7 @@
 import { Draw3D, Three } from "@arcadekit/three"
 import { Effect, Layer, type Scope } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Node, Node2D, Node3D, Session } from "arcadekit"
+import { Input, Mode, Node, Node2D, Node3D, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Quat, Vec3 } from "arcadekit/math"
@@ -84,6 +84,45 @@ describe("the way to the ears", () => {
         expect((yield* tick()).get("hum")).toMatchObject(is(1 / 3 * (200 / 400), 1))
         expect(inPlace()).toBe(i + 1)
       }
+    }))
+  })
+
+  it("is that of a shot when it is told, and takes no voice where nobody hears it", () => {
+    const at = box<Node2D.At | undefined>({ x: 200, y: 0 }), starts: Look[] = []
+    return listen(Effect.gen(function*() {
+      const now = yield* Node.signal()
+      yield* Node.process(now.emit())
+      yield* Audio.ears2D
+      yield* Node.box("Source", Effect.gen(function*() {
+        yield* Node2D.bind(at.get)
+        yield* Audio.cue(now, sound("shot"), { from: Audio.point2D({ near: 100, far: 500 }) })
+        yield* Audio.cue(now, sound("asked"), () => ({ from: Audio.point2D({ near: 100, far: 500, at: { x: 0, y: 50 } }) }))
+      }), Effect.void)
+    }), ({ tick, heard }) => Effect.gen(function*() {
+      yield* tick()
+      starts.push(...heard.flatMap(it => it._tag === "Start" ? [it.look] : []))
+      const away = Math.hypot(200, 50)
+      expect(starts).toMatchObject([is(1 / 2 * (300 / 400), 1), is(100 / away * (500 - away) / 400, 200 / away)])
+      const { length } = heard
+      for (const nowhere of [{ x: 500, y: 0 }, undefined]) {
+        at.now = nowhere
+        yield* tick(3)
+        expect(heard).toHaveLength(length)
+      }
+      expect((yield* Audio.stats).voices).toBe(2)
+    }))
+  })
+
+  it("is asked in space as well, for a shot whose node goes with what it says", () => {
+    return listen(Effect.gen(function*() {
+      const last = yield* Node.signal()
+      const phase = yield* Mode.make<{ There: void; Gone: void }>()("Phase", "There", () => ({
+        There: Node.box("Source", Effect.andThen(Node3D.place({ x: 4, y: 0, z: 0 }), Audio.cue(last, sound("pop"), () => ({ from: Audio.point3D() }))), Effect.void),
+        Gone: Effect.void
+      }))
+      yield* Node.after("50 millis", Effect.andThen(phase.go("Gone"), last.emit()))
+    }), ({ tick }) => Effect.gen(function*() {
+      expect((yield* tick(10)).get("pop")).toMatchObject(is(1 / 4, 1))
     }))
   })
 

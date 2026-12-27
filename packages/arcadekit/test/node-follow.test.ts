@@ -1,5 +1,5 @@
 /** Nodes of a page that follow the nodes of a game: what they draw, what they hear, and what a rollback does to them. */
-import { Effect, Layer } from "effect"
+import { Cause, Effect, Exit, Layer } from "effect"
 import { describe, expect, it, vi } from "vitest"
 import { Input, Node, Node2D, Player, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
@@ -99,6 +99,14 @@ describe("a surface", () => {
     })
   }) {}
   const SceneView = Browser.surface(Scene, { size: [320, 180] })
+
+  it("says why it could not be made, also when it had begun to load something", async () => {
+    class Broken extends Node.Service<Broken>()("Broken", {
+      make: Effect.andThen(Node.load(picture), Effect.sync((): { readonly paint: string } => { throw new TypeError("There is no paint") }))
+    }) {}
+    const exit = await Effect.runPromiseExit(Effect.scoped(Story.run(Browser.surface(Broken, { size: [320, 180] }))).pipe(Effect.provide(Canvas.layer)) as Effect.Effect<unknown>)
+    expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("There is no paint")
+  })
 
   it("draws a layer over the rest, where the camera does not move it, and a picture once it is loaded", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const story = yield* Story.run(SceneView), paint = () => story.paint(SceneView) as readonly Shape[]

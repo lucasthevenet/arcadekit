@@ -176,7 +176,7 @@ const rules: readonly Sabotage[] = [
   { rule: "an unused solver stays", breaks: "goes on from a checkpoint after the last body left", file: tree,
     edits: [["    for (const [name, { idle }] of this.servers) if (idle()) this.servers.delete(name)\n", ""]] },
   { rule: "a node that ended still hears", breaks: ends, file: tree, edits: [
-    ["      owner.freed || may && !may(node) ?", "      owner === undefined || may && !may(node) ?"],
+    ["      owner.freed && !aside || may && !may(node) ?", "      owner === undefined || may && !may(node) ?"],
     ["  if (node.freed) return Effect.void\n  const { tree } = node, { running: before", "  const { tree } = node, { running: before"]
   ] },
   { rule: "a node that ended is still found", breaks: ends, file: "Node.ts",

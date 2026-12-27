@@ -1,6 +1,6 @@
 /** What a page may say about a sound. A line under `@ts-expect-error` that starts to compile fails the type check. */
-import { Effect } from "effect"
-import { Node, Session } from "arcadekit"
+import { Effect, Schema } from "effect"
+import { Input, Message, Node, Seat, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
@@ -35,8 +35,46 @@ export class Page extends Node.Service<Page>()("Page", {
     yield* Audio.Sound.add("Image", { clip: Asset.image("/hum.png") })
     // @ts-expect-error Only the sound itself says that it has ended.
     void ended.emit
+    yield* Audio.cue(ended, clip)
+    yield* Audio.cue(ended, [clip, clip], { bus: Audio.bus("ui"), priority: 1, gain: 0.5, rate: 2, lowpass: 900, pan: -1 })
+    // @ts-expect-error What goes on is a `Sound`.
+    yield* Audio.cue(ended, clip, { loop: true })
+    // @ts-expect-error A shot is said once.
+    yield* Audio.cue(ended, clip, { gain: Effect.succeed(1) })
+    // @ts-expect-error One with a place is at a side already.
+    yield* Audio.cue(ended, clip, { from: Audio.point2D(), pan: 1 })
+    // @ts-expect-error A stream is not there on time.
+    yield* Audio.cue(ended, Audio.stream("/radio.mp3"))
+    // @ts-expect-error There is something to play.
+    yield* Audio.cue(ended, [])
   })
 }) {}
+
+class Kart extends Node.Service<Kart>()("Kart", {
+  make: Effect.gen(function*() {
+    const speed = yield* Node.state(0), crashed = yield* Node.signal<number>()
+    return { speed: speed.get, crashed }
+  })
+}) {}
+class Lap extends Message.make("Lap", { by: Schema.String }) {}
+const Race = Node.simulation(Kart, { emits: [Lap] }), Ui = Input.actions("Ui", { Open: Input.button() })
+export class KartView extends Node.Service<KartView>()("KartView", {
+  make: Effect.fn(function*({ kart, match }: { readonly kart: Node.Observed<typeof Kart>; readonly match: Session.MatchOf<typeof Race> }) {
+    yield* Audio.cue(kart.crashed.confirmed, clip, force => ({ from: Audio.point3D(), gain: force }))
+    yield* Audio.cue(kart.crashed.confirmed, clip, force => force > 1 ? Effect.map(kart.speed, speed => ({ rate: 1 + speed })) : undefined)
+    yield* Audio.cue(match.heard(Lap), clip, ({ by }) => ({ pan: by === "0" ? -1 : 1 }))
+    yield* Audio.cue(Seat.anyone.pressed(Ui.Open), clip)
+    // @ts-expect-error A rollback takes this one back, and `confirmed` is the same signal without that.
+    yield* Audio.cue(kart.crashed, clip)
+    // @ts-expect-error A crash has a number.
+    yield* Audio.cue(kart.crashed.confirmed, clip, (name: string) => ({ gain: name.length }))
+  })
+}) {}
+class Honking extends Node.Service<Honking>()("Honking", {
+  make: Effect.gen(function*() { yield* Audio.cue(yield* Node.signal(), clip) })
+}) {}
+// @ts-expect-error A game has no cues, so a server needs no device.
+export const honking = Session.run(Node.simulation(Honking))
 
 // A page with sound needs a device, and a test names a silent one.
 const run = (page: Effect.Effect<unknown, never>) => page, view = Browser.node(Page, h => h.main())

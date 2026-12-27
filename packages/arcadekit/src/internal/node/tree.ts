@@ -135,6 +135,11 @@ export interface Listener {
   readonly owner: Live
   readonly seq: number
   readonly hear: (value: any) => Run
+  /**
+   * It only listens in, as what plays a sound does. No press waits for it, and it hears what ends its own node, until it
+   * leaves by itself.
+   */
+  readonly aside?: true
 }
 
 /** One time a node of a game emitted a signal, for a page that listens. A tick that runs again says it again. */
@@ -162,9 +167,13 @@ export class Channel<out A = any> {
       if (at >= 0) this.listeners.splice(at, 1)
     }
   }
+  /** Whether anybody listens. */
+  get heard() {
+    return this.listeners.length > 0
+  }
   /** Whether a node in or below this one listens. */
   heardIn(node: Live) {
-    return this.listeners.some(it => !it.owner.freed && inside(it.node, node))
+    return this.listeners.some(it => !it.aside && !it.owner.freed && inside(it.node, node))
   }
   /** Tell everyone, or those of them who may hear it. */
   tell(value: unknown, may?: (node: Live) => boolean): Run {
@@ -174,8 +183,10 @@ export class Channel<out A = any> {
     // which they connected says nothing: a node that was made again connected late.
     const heard = this.listeners.toSorted((a, b) =>
       a.node.id - b.node.id || a.owner.id - b.owner.id || a.seq - b.seq)
-    return Effect.forEach(heard, ({ node, owner, hear }) =>
-      owner.freed || may && !may(node) ? Effect.void : within(node, () => hear(value)), { discard: true })
+    return Effect.forEach(heard, ({ node, owner, hear, aside }) =>
+      owner.freed && !aside || may && !may(node) ? Effect.void
+        : node.freed && aside ? Effect.provide(hear(value), contextOf(node)) as Run
+        : within(node, () => hear(value)), { discard: true })
   }
 }
 
@@ -252,6 +263,8 @@ export class Live {
   readonly frames: ((seconds: number) => Run)[] = []
   /** What a node that follows another one still plays when that one is gone. */
   ending: Run | undefined
+  /** What a page node does right before it goes, while it still knows where it is. */
+  parting: (() => void)[] | undefined
   /** The surface it was last drawn on, with all below it. */
   screen: Screen | undefined
   /** What a server keeps for this node, such as its body. */
@@ -756,6 +769,12 @@ export class Tree {
     if (!node.parent) throw new TypeError(`${pathOf(node)} is the root of the game, and a game without it is over`)
     touch(node.parent)
     this.order = undefined
+    const part = (at: Live) => {
+      if (at.freed) return
+      at.parting?.forEach(last => last())
+      at.children.forEach(part)
+    }
+    if (this.page) part(node)
     const mark = (at: Live) => {
       at.freed = true
       at.touched = true
@@ -976,8 +995,11 @@ export class Tree {
   past: ReadonlyMap<string, State> | undefined
   /** Whether a page is asked for what it showed at the last tick. */
   earlier = false
-  /** Whether a page is asked for what every machine agrees on, and not for what it predicts. */
-  agreed = false
+  /**
+   * Whether a page is asked for what every machine agrees on, and not for what it predicts. For `"last"` a game node that is
+   * gone answers too, as it was in the last such tick that had it.
+   */
+  agreed: boolean | "last" = false
   /** Whether what runs right now follows from a prediction. What it sets, adds and tells on the page does so too. */
   guess = false
   /** Whether what `within` ran last did. */
