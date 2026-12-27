@@ -15,11 +15,17 @@ pnpm install --frozen-lockfile
 pnpm test
 ```
 
-`pnpm test` builds all five library packages, checks the TypeScript contracts and runs the Vitest unit suite in Node. For a faster iteration on the core, rebuild it and run a single test file.
+`pnpm test` builds all five library packages, checks the TypeScript contracts and runs the Vitest unit suite in Node. While you work, run only the tests that your edits can affect. The first run is a full one, because it records which files each test loads.
+
+```sh
+pnpm run test:affected
+```
+
+An edit to a module that most of the core imports still runs most of the tests. Run `pnpm test` before you push. To run a single test file, rebuild the core first.
 
 ```sh
 pnpm run build:core
-pnpm exec vitest run --project unit test/race.test.ts
+pnpm exec vitest run --project unit packages/arcadekit/test/race.test.ts
 ```
 
 ## Where to make changes
@@ -46,7 +52,7 @@ pnpm exec playwright install --no-shell chromium
 pnpm run test:e2e
 ```
 
-`pnpm run test:e2e` runs the browser and end-to-end tests. Some run inside Chromium with Vitest Browser Mode, and `pnpm run test:browser` runs those alone. The others drive complete games with Playwright. CI runs `pnpm test` and `pnpm run test:e2e`. Use focused scripts such as `pnpm run test:navigation` or `pnpm run bench:navigation` when working on a single subsystem. See [production validation](apps/docs/src/content/docs/guides/validation.md) for the cross-browser matrix, sustained load tests and CI results.
+`pnpm run test:e2e` runs the browser and end-to-end tests. Some run inside Chromium with Vitest Browser Mode, and `pnpm run test:browser` runs those alone. The others drive complete games with Playwright. CI runs `pnpm test` and splits `pnpm run test:e2e` over several runners. Use focused scripts such as `pnpm run test:navigation` or `pnpm run bench:navigation` when working on a single subsystem. See [production validation](apps/docs/src/content/docs/guides/validation.md) for the cross-browser matrix, sustained load tests and CI results.
 
 ## Work on the documentation
 

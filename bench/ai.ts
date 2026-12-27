@@ -1,6 +1,6 @@
 import { Effect } from "effect"
 import { Mode, Node } from "arcadekit"
-import { Honeybee, Meadow } from "../test/fixtures/ai/ai.ts"
+import { Honeybee, Meadow } from "../packages/arcadekit/test/fixtures/ai/ai.ts"
 import { measure } from "./measure.ts"
 
 const agents = 1000

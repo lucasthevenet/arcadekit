@@ -3,7 +3,7 @@ import { build } from "esbuild"
 import { Effect } from "effect"
 
 import { Replay, Snapshot } from "arcadekit/replay"
-import { RinkGame } from "./fixtures/rink/rink.ts"
+import { RinkGame } from "../packages/arcadekit/test/fixtures/rink/rink.ts"
 import { tabletop } from "./production.browser.ts"
 import { matrix } from "./production/matrix.mjs"
 

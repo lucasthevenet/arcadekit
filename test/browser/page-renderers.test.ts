@@ -7,7 +7,7 @@ import { Canvas, Browser, Draw2D } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
 import { Draw3D, Three } from "@arcadekit/three"
 import { Vgpu } from "@arcadekit/vgpu"
-import { presentUntil, services } from "../surfaces.ts"
+import { presentUntil, services } from "../../packages/arcadekit/test/surfaces.ts"
 
 const memory = Layer.provide(Input.layerBindings({ key: "page-renderers" }), KeyValueStore.layerMemory)
 const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { timeout: 8000, interval: 16 }))

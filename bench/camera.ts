@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { setup, travel } from "../test/fixtures/camera/camera.ts"
+import { setup, travel } from "../packages/arcadekit/test/fixtures/camera/camera.ts"
 import { Vec2 } from "arcadekit/math"
 
 let rover = setup(true, 1)[0]!

@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import { Effect } from "effect"
 import { SessionAuth } from "arcadekit/rooms"
 import { Room } from "arcadekit/server"
-import * as Rooms from "../test/fixtures/rooms/directory.ts"
-import { CupGame } from "../test/fixtures/rooms/rooms.ts"
+import * as Rooms from "../packages/arcadekit/test/fixtures/rooms/directory.ts"
+import { CupGame } from "../packages/arcadekit/test/fixtures/rooms/rooms.ts"
 
 await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const guests = yield* SessionAuth.guests()

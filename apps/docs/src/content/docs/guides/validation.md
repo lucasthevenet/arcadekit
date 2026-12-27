@@ -2,25 +2,26 @@
 title: "Production validation"
 ---
 
-Open [Production validation in GitHub Actions](https://github.com/lucasthevenet/arcadekit/actions/workflows/production-validation.yml), select the commit or pull request and read **Summary**. The browser table includes versions, compatibility and load outcomes, simulation ticks, dropped steps, FPS, timing percentiles and WebGL recovery. Failed checks include the error and any available measurements. A missing target fails the summary.
+Open [Production validation in GitHub Actions](https://github.com/lucasthevenet/arcadekit/actions/workflows/production-validation.yml), select the commit or pull request and read **Summary**. Each browser has a table with versions, compatibility and load outcomes, simulation ticks, dropped steps, FPS, timing percentiles and WebGL recovery. Failed checks include the error and any available measurements. A missing result fails the job of its browser.
 
 The [workflow](../../../../../../.github/workflows/production-validation.yml) runs on pull requests and pushes to `main`. Each browser runs for 60 seconds. Choose **Run workflow** to select a branch and either 60 or 300 seconds per target.
 
 ## What runs
 
-- **Workspace and recovery** runs two commands. `pnpm test` builds the packages, checks types and runs the unit tests in Node. `pnpm run test:e2e` runs the browser and end-to-end tests in Chromium. Vitest Browser Mode checks keyboard input, five forced losses per Pixi, Three and vgpu renderer, and storage quota exhaustion. The end-to-end tests drive complete games with Playwright. They check room reconnection, matches hosted in a worker and over WebRTC, profiler overlays and export. A new test file runs in CI without a change to the workflow.
-- **Browser compatibility and sustained load** runs on a separate Linux runner. It installs the Playwright browsers pinned by the lockfile. It runs the targets sequentially to limit timing interference. Firefox runs under Xvfb so it can exercise WebGL. CI requires context loss and successful redraw on every target.
+- **Types and unit tests** runs `pnpm test`, which builds the packages, checks types and runs the unit tests in Node.
+- **Renderer and service recovery** runs the browser and end-to-end tests in Chromium, like `pnpm run test:e2e`. The tests are split over five runners. Vitest Browser Mode checks keyboard input, five forced losses per Pixi, Three and vgpu renderer, and storage quota exhaustion. The end-to-end tests drive complete games with Playwright. They check room reconnection, matches hosted in a worker and over WebRTC, profiler overlays and export. A new test file runs in CI without a change to the workflow.
+- **Browser compatibility and sustained load** runs each target on its own Linux runner, so targets cannot disturb each other's timing. Each runner installs the Playwright browser pinned by the lockfile. Firefox runs under Xvfb so it can exercise WebGL. CI requires context loss and successful redraw on every target.
 
 The browser targets are `chromium`, `firefox`, `webkit`, `android-emulated` (Chromium with Pixel 5 settings) and `ios-emulated` (WebKit with iPhone 13 settings). The phone profiles exercise touch input and viewport changes between portrait and landscape. Physical desktop, Android Chrome and iOS Safari testing remains open. Hosted runners use software graphics.
 
 ### Investigate a failure
 
-Download the **production-validation** artifact from the run. Actions retains it for 14 days. The runners write one row after each target, continue after a failure and return a nonzero exit code if any target fails. Upload and summary steps run after failures too.
+Download the **production-validation** artifact of the target from the run. Actions retains it for 14 days. Targets do not stop each other when one fails. Upload and summary steps run after failures too.
 
 | Report | Checks and measurements |
 | --- | --- |
-| `compatibility.json` | Verify a browser recording in Node, restore a paused match after reloading IndexedDB, reject a competing writer and match five checkpoint hashes during a 300-tick Rapier 3D run. The match restores at tick 120. |
-| `performance-60.json` or `performance-300.json` | Verify a 96-tick Rapier 2D recording from Node, recover from a failed download and invalid digest, reject a damaged save, restore the prior revision, interrupt and remount the host, restore WebGL after a resize and drive the game with real browser input events. Includes totals and per-second samples. |
+| `compatibility-<target>.json` | Verify a browser recording in Node, restore a paused match after reloading IndexedDB, reject a competing writer and match five checkpoint hashes during a 300-tick Rapier 3D run. The match restores at tick 120. |
+| `performance-60-<target>.json` or `performance-300-<target>.json` | Verify a 96-tick Rapier 2D recording from Node, recover from a failed download and invalid digest, reject a damaged save, restore the prior revision, interrupt and remount the host, restore WebGL after a resize and drive the game with real browser input events. Includes totals and per-second samples. |
 
 If setup fails before a report exists, inspect the first failed step in the job log. When a target exceeds a timing limit, check the slow windows and reproduce on an idle machine.
 
@@ -51,9 +52,9 @@ pnpm run test:production
 pnpm run test:soak
 ```
 
-`test:production` runs compatibility and eight seconds of load per target. `test:soak` runs the one-minute load test. To print the same table as CI, run `node test/production/summary.ts 60` after both suites. Reports are written to `dist/validation/`. Repeating a command replaces its report.
+`test:production` runs compatibility and eight seconds of load per target. `test:soak` runs the one-minute load test. To print one table for all targets, run `node test/production/summary.ts 60` after both suites. Reports are written to `dist/validation/`. Repeating a command replaces its report.
 
-To reproduce the browser job on Linux, use the same Chromium binary, display and WebGL requirements as CI.
+To reproduce the browser jobs on Linux, use the same Chromium binary, display and WebGL requirements as CI.
 
 ```sh
 export CHROMIUM_PATH="$(node -p "require('playwright').chromium.executablePath()")"
@@ -63,6 +64,6 @@ xvfb-run -a pnpm run test:soak
 node test/production/summary.ts 60
 ```
 
-Run `VALIDATION_TARGET=webkit pnpm run test:production` to isolate one target. Single-target runs have a separate filename. Use `VALIDATION_SECONDS=300 pnpm run test:soak` for five minutes per target. The runners accept `CHROMIUM_PATH`, `FIREFOX_PATH` and `WEBKIT_PATH` to select compatible executables. Locally, without `REQUIRE_WEBGL=1`, a browser without WebGL 2 or its loss extension reports that limitation and continues.
+Run `VALIDATION_TARGET=webkit pnpm run test:production` to isolate one target. Single-target runs have a separate filename, and the summary reads it when `VALIDATION_TARGET` is set. Use `VALIDATION_SECONDS=300 pnpm run test:soak` for five minutes per target. The runners accept `CHROMIUM_PATH`, `FIREFOX_PATH` and `WEBKIT_PATH` to select compatible executables. Locally, without `REQUIRE_WEBGL=1`, a browser without WebGL 2 or its loss extension reports that limitation and continues.
 
 Local and online matches run the same tree of nodes. An online match needs every node to be made the same way on every machine.

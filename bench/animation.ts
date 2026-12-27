@@ -3,7 +3,7 @@ import { Effect, Schema } from "effect"
 import { Node } from "arcadekit"
 import { Animation } from "arcadekit/animation"
 import { Story } from "arcadekit/testing"
-import { Pip } from "../test/fixtures/animation/animation.ts"
+import { Pip } from "../packages/arcadekit/test/fixtures/animation/animation.ts"
 
 const count = 512
 const quantiles = (times: number[]) => {

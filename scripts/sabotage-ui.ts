@@ -275,6 +275,6 @@ const rules: readonly Sabotage[] = [
 ]
 
 sabotage({
-  name: "ui", rules, suites: ["test/ui-layout.test.ts", "test/ui-input.test.ts", "test/ui-scroll.test.ts", "test/ui-field.test.ts"],
-  pages: ["test/browser/ui-input.test.ts", "test/browser/ui-field.test.ts"]
+  name: "ui", rules, suites: ["packages/arcadekit/test/ui-layout.test.ts", "packages/arcadekit/test/ui-input.test.ts", "packages/arcadekit/test/ui-scroll.test.ts", "packages/arcadekit/test/ui-field.test.ts"],
+  pages: ["packages/arcadekit/test/browser/ui-input.test.ts", "packages/arcadekit/test/browser/ui-field.test.ts"]
 })
