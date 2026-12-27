@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
-import { count, DominoRunGame, Tabletop } from "../test/fixtures/dominoes/dominoes.ts"
+import { count, DominoRunGame, Tabletop } from "../packages/rapier/test/fixtures/dominoes/dominoes.ts"
 
 const player = Player.Id.make("player")
 // Time only live simulation. Include ECS, contact processing and binary snapshots.

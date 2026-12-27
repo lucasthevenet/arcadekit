@@ -461,20 +461,20 @@ const rules: readonly Sabotage[] = [
 ]
 
 const suites = [
-  "test/session-places.test.ts", "test/match-progress.test.ts",
-  "test/harbor-page.test.ts", "test/seats.test.ts", "test/ui-input.test.ts", "test/page-nodes.test.ts", "test/page-confirmed.test.ts", "test/page-steering.test.ts",
-  "test/page-feeds.test.ts", "test/node-between.test.ts", "test/page-pause.test.ts", "test/node-drawing.test.ts",
-  "test/node-follow.test.ts", "test/node-follow3d.test.ts", "test/node-bind.test.ts", "test/node-surface.test.ts", "test/node-reading.test.ts",
-  "test/node-particles.test.ts", "test/particles.test.ts",
-  "test/session-joining.test.ts", "test/session-link.test.ts", "test/session-memory.test.ts", "test/session-online.test.ts",
-  "test/session-policy.test.ts", "test/session-replica.test.ts", "test/session-save.test.ts", "test/timers.test.ts",
-  "test/actions.test.ts"
+  "packages/arcadekit/test/session-places.test.ts", "packages/arcadekit/test/match-progress.test.ts",
+  "packages/arcadekit/test/harbor-page.test.ts", "packages/arcadekit/test/seats.test.ts", "packages/arcadekit/test/ui-input.test.ts", "packages/arcadekit/test/page-nodes.test.ts", "packages/arcadekit/test/page-confirmed.test.ts", "packages/arcadekit/test/page-steering.test.ts",
+  "packages/arcadekit/test/page-feeds.test.ts", "packages/arcadekit/test/node-between.test.ts", "packages/arcadekit/test/page-pause.test.ts", "packages/arcadekit/test/node-drawing.test.ts",
+  "packages/arcadekit/test/node-follow.test.ts", "packages/three/test/node-follow3d.test.ts", "packages/arcadekit/test/node-bind.test.ts", "packages/arcadekit/test/node-surface.test.ts", "packages/arcadekit/test/node-reading.test.ts",
+  "packages/arcadekit/test/node-particles.test.ts", "packages/arcadekit/test/particles.test.ts",
+  "packages/arcadekit/test/session-joining.test.ts", "packages/arcadekit/test/session-link.test.ts", "packages/arcadekit/test/session-memory.test.ts", "packages/arcadekit/test/session-online.test.ts",
+  "packages/arcadekit/test/session-policy.test.ts", "packages/arcadekit/test/session-replica.test.ts", "packages/arcadekit/test/session-save.test.ts", "packages/arcadekit/test/timers.test.ts",
+  "packages/arcadekit/test/actions.test.ts"
 ]
 
 const pages = [
-  "test/browser/input.test.ts", "test/browser/page-renderers.test.ts", "test/browser/gpu-cost.test.ts",
-  "test/browser/surface.test.ts", "test/browser/page-assets.test.ts",
-  "test/browser/confirmed.test.ts"
+  "packages/arcadekit/test/browser/input.test.ts", "test/browser/page-renderers.test.ts", "test/browser/gpu-cost.test.ts",
+  "test/browser/surface.test.ts", "packages/arcadekit/test/browser/page-assets.test.ts",
+  "packages/arcadekit/test/browser/confirmed.test.ts"
 ]
 
 sabotage({ name: "page", rules, suites, pages })

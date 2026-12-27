@@ -1,5 +1,5 @@
 import { strict as assert } from "node:assert"
-import { Crossing } from "../test/fixtures/timeline/timeline.ts"
+import { Crossing } from "../packages/arcadekit/test/fixtures/timeline/timeline.ts"
 
 const times: number[] = []
 let total = 0

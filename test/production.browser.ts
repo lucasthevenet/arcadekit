@@ -2,10 +2,10 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Snapshot } from "arcadekit/replay"
-import { count, DominoRunGame, Tabletop } from "./fixtures/dominoes/dominoes.ts"
+import { count, DominoRunGame, Tabletop } from "../packages/rapier/test/fixtures/dominoes/dominoes.ts"
 
-export * as saves from "./save.browser.ts"
-export { record } from "./replay.browser.ts"
+export * as saves from "../packages/arcadekit/test/save.browser.ts"
+export { record } from "../packages/arcadekit/test/replay.browser.ts"
 
 // The same simulation runs unbundled on Node and in the optimized browser build.
 export const tabletop = () => Effect.runPromise(Effect.gen(function*() {

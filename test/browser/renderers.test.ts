@@ -9,9 +9,9 @@ import { Vgpu } from "@arcadekit/vgpu"
 import { prepareShader } from "@vgpu/wgsl/prepare"
 import type { Surface } from "vgpu"
 import { run as webgl } from "../pixi-three.browser.ts"
-import { present, presentUntil, services, stage } from "../surfaces.ts"
+import { present, presentUntil, services, stage } from "../../packages/arcadekit/test/surfaces.ts"
 import { run as webgpu } from "../vgpu.browser.ts"
-import { guard } from "./guard.ts"
+import { guard } from "../../packages/arcadekit/test/browser/guard.ts"
 
 guard()
 

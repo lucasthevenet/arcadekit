@@ -7,8 +7,8 @@ import { Input, Node, Node2D, Node3D, Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D, Renderer } from "arcadekit/browser"
 import { Draw3D, Three } from "@arcadekit/three"
 import { Pixi } from "@arcadekit/pixi"
-import { present, presentUntil, services, stage } from "../surfaces.ts"
-import { guard } from "./guard.ts"
+import { present, presentUntil, services, stage } from "../../packages/arcadekit/test/surfaces.ts"
+import { guard } from "../../packages/arcadekit/test/browser/guard.ts"
 
 guard()
 

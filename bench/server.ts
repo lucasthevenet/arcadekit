@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import { Effect } from "effect"
 import { Transport } from "arcadekit/transport"
-import { CourtGame, Pad, room } from "../test/fixtures/server/server.ts"
-import { joinHost, many, openHost } from "../test/hosting.ts"
+import { CourtGame, Pad, room } from "../packages/arcadekit/test/fixtures/server/server.ts"
+import { joinHost, many, openHost } from "../packages/arcadekit/test/hosting.ts"
 
 await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const host = yield* openHost(many(CourtGame, { room, seats: 2 }), { dt: 1 / 30 })

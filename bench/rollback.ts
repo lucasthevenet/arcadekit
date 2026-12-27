@@ -3,8 +3,8 @@ import { Effect, Exit, Scope } from "effect"
 import { Profiler } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
 import { Transport } from "arcadekit/transport"
-import { ArenaGame, Pad } from "../test/fixtures/players/arena.ts"
-import { joinHost, many, openHost } from "../test/hosting.ts"
+import { ArenaGame, Pad } from "../packages/arcadekit/test/fixtures/players/arena.ts"
+import { joinHost, many, openHost } from "../packages/arcadekit/test/hosting.ts"
 
 // Run the authority, the transport queues and every peer in one process.
 // Packet delays are counted in simulation steps, independent of workstation speed.

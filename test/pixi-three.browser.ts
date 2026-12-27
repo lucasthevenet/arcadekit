@@ -7,10 +7,10 @@ import type { Asset } from "arcadekit/assets"
 import { Browser } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
 import { Draw3D, Three } from "@arcadekit/three"
-import { Art } from "./fixtures/assets/assets.ts"
-import { Pad, Rink, RinkGame } from "./fixtures/rink/rink.ts"
-import { present, presentUntil, services, stage } from "./surfaces.ts"
-import { model, triangle } from "./triangle.ts"
+import { Art } from "../packages/arcadekit/test/fixtures/assets/assets.ts"
+import { Pad, Rink, RinkGame } from "../packages/arcadekit/test/fixtures/rink/rink.ts"
+import { present, presentUntil, services, stage } from "../packages/arcadekit/test/surfaces.ts"
+import { model, triangle } from "../packages/three/test/triangle.ts"
 
 function check(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message)

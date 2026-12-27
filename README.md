@@ -25,7 +25,7 @@ An edit to a module that most of the core imports still runs most of the tests. 
 
 ```sh
 pnpm run build:core
-pnpm exec vitest run --project unit test/race.test.ts
+pnpm exec vitest run --project unit packages/arcadekit/test/race.test.ts
 ```
 
 ## Where to make changes
