@@ -19,10 +19,10 @@ test("the garden simulation matches Node for 610 ticks and reacts to pointer and
       if (tick === 388) {
         assert.equal(model.sky, "Drizzle")
         assert.equal(model.bee.active, "Shelter")
-        assert.equal(model.bee.board.nectar, 0)
+        assert.equal(model.bee.nectar, 0)
       }
       if (tick === 610) {
-        assert.equal(model.bee.board.honey, 1)
+        assert.equal(model.bee.honey, 1)
         assert.equal(model.flower, 2)
       }
       if ([78, 388, 610].includes(tick)) checkpoints.push(session.checkpoint())
