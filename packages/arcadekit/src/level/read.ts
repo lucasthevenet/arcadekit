@@ -1,5 +1,6 @@
 import * as Data from "effect/Data"
 import * as Schema from "effect/Schema"
+import { canName, unnameable } from "../internal/node/name.js"
 import * as Mat4 from "../math/Mat4.js"
 import * as Vec2 from "../math/Vec2.js"
 
@@ -21,8 +22,9 @@ export const grid = Schema.Struct({
   width: positive, height: positive, data: Schema.Array(cell)
 }).check(Schema.makeFilter(g => g.width * g.height === g.data.length))
 export type Grid = typeof grid.Type
+const spawnId = Schema.String.check(Schema.makeFilter(id => canName(id) || `${JSON.stringify(id)} cannot be the id of an object. ${unnameable}`))
 export const placement = {
-  id: text, name: Schema.String, layer: Schema.String,
+  id: spawnId, name: Schema.String, layer: Schema.String,
   transform: Mat4.schema.check(Schema.makeFilter(Mat4.isAffine)),
   size: Vec2.schema.check(Schema.makeFilter(v => v.x >= 0 && v.y >= 0)), pivot: Vec2.schema
 }
@@ -50,6 +52,13 @@ export function array(value: unknown, path: string): readonly unknown[] {
 export function string(value: unknown, path: string, empty = false) {
   if (typeof value !== "string" || (!empty && !value.trim())) throw new TypeError(`${path} must be a string`)
   return value
+}
+
+/** The id of an object, which names its node. */
+export function identity(value: unknown, path: string) {
+  const id = string(value, path)
+  if (!canName(id)) throw new TypeError(`${path} is ${JSON.stringify(id)}. ${unnameable}`)
+  return id
 }
 
 export function number(value: unknown, path: string) {

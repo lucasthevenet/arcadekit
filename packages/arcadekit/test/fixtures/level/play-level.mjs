@@ -56,7 +56,6 @@ strong{font-size:19px;letter-spacing:-.025em}
 .track{display:flex;position:relative;gap:4px}
 .track div{flex:1;height:13px;background:#e4e9e9;border-radius:3px;position:relative}
 .track .active{background:#177871}
-.track .queued{background:#f3aa32}
 .track .collected:before{content:"";position:absolute;top:3px;left:50%;width:5px;height:8px;border:solid #173445;
   border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg)}
 .track .active.collected:before{border-color:white}
@@ -70,8 +69,7 @@ footer{justify-content:space-between;gap:10px;margin:17px 2px;color:#4d6978;font
 .legend{gap:15px}
 .legend span{gap:6px}
 .legend i{width:10px;height:10px;border-radius:3px;background:#177871}
-.legend span+span i{background:#f3aa32}
-.legend span+span+span i{background:#d2402c;border-radius:50%}
+.legend span+span i{background:#d2402c;border-radius:50%}
 @media(max-width:760px){
   header,section,footer{flex-wrap:wrap}
   header{margin-bottom:14px}
@@ -112,7 +110,7 @@ footer{justify-content:space-between;gap:10px;margin:17px 2px;color:#4d6978;font
   <div id="ui"></div>
   <footer>
     <span>Head east to collect all five letters. Use the arrow keys and Space to brake.</span>
-    <div class="legend"><span><i></i>Active</span><span><i></i>Scheduled</span><span><i></i>Train</span></div>
+    <div class="legend"><span><i></i>Active</span><span><i></i>Train</span></div>
   </footer>
 </main>
 <script>${bundle.outputFiles[0].text.replaceAll("</script", "<\\/script")}</script>

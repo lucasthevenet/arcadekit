@@ -2,12 +2,11 @@ import { Effect, Layer, Option, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Input, Node, Seat, Session } from "arcadekit"
+import { Input, Node, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Canvas, Browser } from "arcadekit/browser"
-import { Region } from "arcadekit/level"
 import { Scalar } from "arcadekit/math"
-import { AlpineGame, AlpineRoute, Controls, Ready, catalog, length, sections, ControlsKeys } from "./level.ts"
+import { AlpineGame, AlpineRoute, Controls, ControlsKeys, length, Line, packed, sections } from "./level.ts"
 import { height, painter, width } from "./alpine-art.ts"
 
 const paint = painter()
@@ -28,33 +27,17 @@ class RouteView extends Node.Service<RouteView>()("RouteView", {
     }))
 }) {}
 
-/**
- * The dispatcher of this machine. Loading maps is work outside simulation time, so a node of the page holds the session
- * and fetches what the train asks for, then hands the plans over as `Ready`. That is input, which a session
- * records, so replays and restores never need the editor files again.
- */
-class Dispatcher extends Node.Service<Dispatcher>()("Dispatcher", {
-  make: Effect.fnUntraced(function*({ maps }: { readonly maps: ReturnType<typeof catalog> }) {
+class Desk extends Node.Service<Desk>()("Desk", {
+  make: Effect.fnUntraced(function*() {
     const match = yield* Session.add("Route", AlpineGame)
     /** In percent. The slider starts there too. */
     const zoom = yield* Node.state(100)
     yield* RouteView.add("View", { match, zoom: zoom.get })
-    const asked = yield* Node.state("")
-    yield* Node.process(Effect.gen(function*() {
-      const route = yield* match.read(({ wanted, run }) => Effect.all({ wanted, run }))
-      if (Option.isNone(route)) return
-      const { wanted: { enter }, run } = route.value, key = run + ":" + enter.join()
-      if (!enter.length || key === (yield* asked.get)) return
-      yield* asked.set(key)
-      // A map that cannot be read is a broken build, not a state this game plays on.
-      const load = Effect.scoped(Effect.orDie(Region.load(maps, enter)))
-      yield* Node.fork(Effect.flatMap(load, chunks => Seat.of(Seat.first).tell(new Ready({ chunks }))))
-    }))
     return { match, zoom: zoom.set }
   })
 }) {}
 
-const screen = Browser.surface(Dispatcher, { size: [width, height] })
+const screen = Browser.surface(Desk, { size: [width, height] })
 
 const Toolbar = Browser.node(AlpineRoute, Effect.fnUntraced(function*(h, { train }) {
   const heading = yield* train.direction
@@ -91,23 +74,17 @@ const Mail = Browser.node(AlpineRoute, Effect.fnUntraced(function*(h, route) {
 }))
 
 const Journey = Browser.node(AlpineRoute, Effect.fnUntraced(function*(h, route) {
-  const { tick, active, pending } = yield* route.regions, x = yield* route.train.x, collected = yield* route.collected
-  const remaining = pending[0] ? pending[0].tick - tick : 0
+  const open = yield* route.sections, x = yield* route.train.x, collected = yield* route.collected
   const location = collected.length === sections.length ? "Mail run complete" :
     "Section " + (Math.floor(x / length) + 1) + " of " + sections.length
-  const phase = remaining ? "Switch in " + remaining + (remaining === 1 ? " tick" : " ticks") :
-    (yield* route.wanted).enter.length ? "Loading…" : active.length + (active.length === 1 ? " active section" : " active sections")
+  const phase = open.length === 0 ? "Loading…" : open.length + (open.length === 1 ? " active section" : " active sections")
   return h.div.class("route").children(
     h.div.class("bar").children(
       h.strong.attrs({ id: "location", "aria-live": "polite" }).children(location),
       h.span.attr("id", "phase").children(phase)
     ),
     h.div.class("track").children(
-      sections.map(id => {
-        const status = active.some(c => c.id === id) ? "active" :
-          pending.some(p => p.enter.some(c => c.id === id)) ? "queued" : ""
-        return h.div.attr("id", "zone" + id).class(status, collected.includes(id) && "collected")
-      }),
+      sections.map(id => h.div.attr("id", "zone" + id).class(open.includes(id) && "active", collected.includes(id) && "collected")),
       h.i.attr("id", "marker").style({ left: (x / (length * sections.length) * 100).toFixed(2) + "%" })
     )
   )
@@ -129,7 +106,7 @@ const Zoom = Html.component({
   )
 })
 
-const Page = Browser.node(Dispatcher, (h, { match, zoom }) => h.div.class("hud").children(
+const Page = Browser.node(Desk, (h, { match, zoom }) => h.div.class("hud").children(
   h.session(match, Toolbar),
   h.viewport(screen, { label: "Train route. Left or right to travel, Space to stop and R to restart." }),
   h.session(match, Mail),
@@ -137,10 +114,10 @@ const Page = Browser.node(Dispatcher, (h, { match, zoom }) => h.div.class("hud")
 ))
 
 export const play = (element: HTMLElement, sources: readonly string[]) =>
-  Browser.run(Page, element, { props: { maps: catalog(sources) } }).pipe(
+  Browser.run(Page, element, { policies: [Line.load(AlpineGame)] }).pipe(
     Effect.scoped,
     Effect.provide([
-      Asset.layer({ maxEntries: 2 }), Canvas.configure({ pixelRatio: 2 }).layer,
+      Asset.layer({ maxEntries: 2, ...packed(sources) }), Canvas.configure({ pixelRatio: 2 }).layer,
       Layer.provide(Input.layerStore({ key: "level" }), KeyValueStore.layerMemory), Input.layer(ControlsKeys)
     ])
   )

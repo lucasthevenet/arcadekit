@@ -81,13 +81,13 @@ Make a node a physics body with `Body2D.make` from `arcadekit/physics/2d` or `Bo
 
 For hundreds of equal things, put an ECS world in one node with `World.add` from `arcadekit/ecs`. A game does not need one otherwise.
 
-Import `Vec2`, `Vec3`, `Quat`, `Mat3`, `Mat4`, `Bounds2`, `Bounds3` and `Scalar` from `arcadekit/math`. Use `Transform2D` and `Transform3D` from `arcadekit/spatial` to resolve parented entities, then build an immutable `Spatial2D` or `Spatial3D` grid or BVH for overlap, radius, nearest and ray queries.
+Import `Vec2`, `Vec3`, `Quat`, `Mat3`, `Mat4`, `Bounds2`, `Bounds3` and `Scalar` from `arcadekit/math`. Use `Transform2D` and `Transform3D` from `arcadekit/ecs` to resolve parented entities, and `Spatial2D` or `Spatial3D` from `arcadekit/spatial` to index any list in a grid or BVH for overlap, radius, nearest and ray queries. `Spatial2D.nearest(Enemy)` finds the nearest node among those that call `Spatial2D.member()`.
 
 Import `Nav` and `Steering` from `arcadekit/navigation` for weighted grids and convex 2D navigation meshes. Call `Nav.findPath(map, from, to)` for an immediate route, or keep `Nav.start(map, from, to)` in a `Node.state` with `Nav.searchSchema` and call `Nav.advance(search, budget)` each tick. Once the route is found, `Steering.follow(position, route.path, next, speed * dt)` moves along the waypoints.
 
 Use `Behavior.make` from `arcadekit/ai` for a node that chooses between many plans. Its tasks are Effects that move the node, read its state and ask the nodes above, and the node runs them on every tick. For a few clear ways to act, use `Mode.make`.
 
-Import `Level`, `Partition` and `Region` from `arcadekit/level` to turn Tiled, LDtk or glTF JSON metadata into typed spawn plans. Query nearby sections with `Partition.interest`, load them in an Effect scope and apply `Region.schedule` and `Region.activate` on simulation ticks.
+Import `Level` from `arcadekit/level` to turn Tiled, LDtk or glTF JSON metadata into typed maps. `Level.add` makes a node of each object. For a large world, `Level.world` keeps a node for each section near a player and loads its map on the authority. See [Authored worlds and streaming](https://arcadekit.dev/guides/level/).
 
 Use `Inventory.define` and `Crafting.define` from `arcadekit/inventory` for stack limits, slot moves, transfers and recipe batches. Share the definitions and store separate inventories in your nodes, ECS or save profile. Inventory edits return a synchronous Effect `Result`.
 

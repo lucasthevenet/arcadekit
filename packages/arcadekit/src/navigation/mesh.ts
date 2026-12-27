@@ -109,15 +109,15 @@ export function mesh(input: readonly Polygon[]): Mesh {
   if (input.length === 0) throw new RangeError("Expected a nonempty mesh")
   const polygons = Object.freeze(Array.from(input, polygon))
   const centers = polygons.map(center)
-  const entries = polygons.map((face, index) => ({ entity: { index, generation: 1 }, bounds: bounds(face) }))
-  const index = Spatial2D.bvh(entries)
+  const boxes = polygons.map(bounds)
+  const index = Spatial2D.bvh([...boxes.keys()], id => boxes[id]!)
   const links = polygons.map(() => new Map<number, Portal>())
   const edges = new Map<string, number>()
   const key = (a: Point, b: Point) => [a.x, a.y, b.x, b.y].join(",")
   for (const [id, face] of polygons.entries()) {
-    for (const other of index.overlap(entries[id]!.bounds)) {
-      if (other.index >= id) break
-      const neighbor = polygons[other.index]!
+    for (const other of index.overlap(boxes[id]!)) {
+      if (other >= id) break
+      const neighbor = polygons[other]!
       if (!separates(face, neighbor) && !separates(neighbor, face)) throw new RangeError("Overlapping mesh faces")
     }
     for (const [i, a] of face.entries()) {
@@ -137,7 +137,7 @@ export function mesh(input: readonly Polygon[]): Mesh {
     size: polygons.length,
     point: id => centers[id]!,
     locate(p) {
-      for (const { index: id } of index.overlap(Bounds2.point(p))) {
+      for (const id of index.overlap(Bounds2.point(p))) {
         const face = polygons[id]!
         if (face.every((a, i) => side(a, next(face, i), p) >= 0)) return id
       }

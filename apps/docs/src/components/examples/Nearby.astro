@@ -16,8 +16,8 @@ const found = nearby(center, radius)
       </defs>
       <rect width="320" height="108" fill="url(#grid-dots)" />
       <circle data-range cx={center.x} cy={center.y} r={radius} fill="var(--tint)" fill-opacity=".72" stroke="var(--accent)" />
-      {points.map(({ x, y }, i) => (
-        <circle class="point" data-hit={String(found.has(i))} cx={x} cy={y} r="3.5" />
+      {points.map(point => (
+        <circle class="point" data-hit={String(found.has(point))} cx={point.x} cy={point.y} r="3.5" />
       ))}
       <path d="M-5 0H5M0 -5V5" stroke="var(--accent)" stroke-width="1.6" transform={`translate(${center.x} ${center.y})`} />
     </svg>
@@ -31,13 +31,13 @@ const found = nearby(center, radius)
 
 <script>
   import { Vec2 } from "arcadekit/math"
-  import { center, nearby } from "./nearby.ts"
+  import { center, nearby, points } from "./nearby.ts"
   import { mapInput } from "./map-input.ts"
 
   const root = document.querySelector("#nearby")!
   const svg = root.querySelector<SVGSVGElement>("svg[tabindex]")!
   const range = svg.querySelector("[data-range]")!
-  const points = svg.querySelectorAll(".point")
+  const dots = svg.querySelectorAll(".point")
   const slider = root.querySelector("input")!
   let point = center
 
@@ -51,7 +51,7 @@ const found = nearby(center, radius)
     range.setAttribute("cy", String(y))
     range.setAttribute("r", slider.value)
     svg.querySelector("path")!.setAttribute("transform", `translate(${x} ${y})`)
-    points.forEach((dot, i) => dot.setAttribute("data-hit", String(found.has(i))))
+    dots.forEach((dot, i) => dot.setAttribute("data-hit", String(found.has(points[i]!))))
     root.querySelector("[data-radius]")!.textContent = slider.value
     root.querySelector("output span")!.textContent = `Center ${x}, ${y}. `
     root.querySelector("output b")!.textContent = String(found.size)

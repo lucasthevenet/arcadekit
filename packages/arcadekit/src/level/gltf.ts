@@ -3,7 +3,7 @@ import * as Mat4 from "../math/Mat4.js"
 import * as Quat from "../math/Quat.js"
 import * as Vec2 from "../math/Vec2.js"
 import * as Vec3 from "../math/Vec3.js"
-import { array, at, integer, record, string, type ObjectData, type Output } from "./read.js"
+import { array, at, identity, integer, record, string, type ObjectData, type Output } from "./read.js"
 
 const f = Schema.Finite
 const vector = Schema.decodeUnknownSync(Schema.Tuple([f, f, f]))
@@ -52,7 +52,7 @@ export function gltf(source: ObjectData, out: Output) {
       if (extras && typeof extras === "object" && "arcadekit" in extras) {
         const spawn = record(extras.arcadekit, "extras.arcadekit")
         out.spawns.push({
-          id: string(spawn.id ?? String(id), "id"), name: string(node.name ?? "", "name", true),
+          id: identity(spawn.id ?? String(id), "id"), name: string(node.name ?? "", "name", true),
           layer, _tag: string(spawn.type, "type"), props: spawn.props ?? {}, transform, size: Vec2.zero, pivot: Vec2.zero
         })
       }

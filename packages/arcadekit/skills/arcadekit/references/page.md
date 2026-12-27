@@ -196,7 +196,7 @@ In Beacon Run a clear tries to [save a personal best](./persistence.md). The pag
 - When only the latest request counts, make each request a node in a `Node.group`, and call `free()` on the group before `spawn`. An answer of a node that was freed is never heard. Read [overlapping requests](https://arcadekit.dev/guides/page/#decide-what-overlapping-requests-do).
 - When the rules themselves need an answer, such as a server's approval, use a `Policy` that returns a `Message.authority`. The game hears it with `Node.told`.
 
-A service a node needs appears in the type of the finished program. Provide its Layer once, [at the entry](./layout.md).
+A service a node needs appears in the type of the finished program. Provide its Layer once, [at the entry](./layout.md). For one match, use `Effect.provideService` around its `Session.add` or `Session.watch`.
 
 ## Bind resources to the right lifetime
 

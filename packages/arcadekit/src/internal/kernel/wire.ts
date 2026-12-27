@@ -134,6 +134,8 @@ const maxHeader = 4096
  * for an entry of at least 33. And late turns of a wheel join any frame, but only for the axes that the game lists.
  */
 const maxFrame = maxInput + maxInput / 16
+/** What the authority can say in one tick, as JSON. A commit keeps this free, whatever the players of the tick send. */
+export const maxTold = 2 * maxFrame
 
 function bounded(packet: string, limit: number) {
   if (packet.length > limit) throw new RangeError("Packet too large")
@@ -190,10 +192,8 @@ export interface ProtocolOptions {
 /** The codec of one session. It validates, it does not decide: the timeline decides what to do with a packet. */
 export function sessionProtocol(options: ProtocolOptions) {
   const { game, rules = 1, maxPlayers = 16, maxPrediction = 12, dt = 1 / 60 } = options
-  /** Room for one frame of every member, and for what the authority says. */
-  const maxFrames = maxPlayers + 1
   // A member's frame of one tick can carry the presses and messages of one that came too late for its own.
-  const maxCommit = 2 * maxFrame * maxFrames + 1024
+  const maxCommit = 2 * maxFrame * maxPlayers + maxTold + 1024
 
   const guard = (data: { readonly match: string }, match: string) => {
     if (data.match !== match) throw new TypeError("This packet is for another match")

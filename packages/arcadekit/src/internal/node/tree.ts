@@ -31,6 +31,7 @@ import type { Holding } from "../page/holding.js"
 import type { Pointing } from "../page/pointing.js"
 import { type Drive, driven } from "./bots.js"
 import type { Turn } from "./maps.js"
+import { canName, unnameable } from "./name.js"
 import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
 
 export type Run<A = void> = Effect.Effect<A, never, any>
@@ -1305,9 +1306,7 @@ export const adopt = <Shape>(kind: Kind, name: string, props: unknown): Run<Shap
   Effect.map(join(kind, name, props), made => made.shape!.of as Shape)
 
 const join = (kind: Kind, name: string, props: unknown): Run<Live> => Effect.flatMap(Into, parent => {
-  if (!name.trim() || name.includes("/") || name.startsWith("#")) {
-    throw new TypeError("A node needs a name without a slash that does not start with #")
-  }
+  if (!canName(name)) throw new TypeError(unnameable)
   if (parent.children.some(it => it.name === name)) throw new TypeError(`${pathOf(parent)} has two children named ${name}`)
   return parent.tree.mount(kind, name, props, parent)
 })

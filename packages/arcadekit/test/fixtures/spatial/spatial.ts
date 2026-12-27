@@ -1,8 +1,8 @@
 import { Effect, Schema } from "effect"
 import { Input, Message, Node } from "arcadekit"
-import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
+import { Component, Field, Phase, Prefab, Query, Resource, System, Transform2D, World } from "arcadekit/ecs"
 import { Bounds2, Mat3, Vec2 } from "arcadekit/math"
-import { Spatial2D, Transform2D } from "arcadekit/spatial"
+import { Spatial2D } from "arcadekit/spatial"
 
 export const size = [960, 480] as const
 export const systems = [
@@ -109,11 +109,11 @@ export class Survey extends Node.Service<Survey>()("Survey", {
     yield* Node.connect(space.heard(Moved), Effect.fnUntraced(function*() {
       const world = yield* space.view, { mode, radius } = yield* settings.get
       const entries = Transform2D.hierarchy(world).bounds(entity => world.has(entity, Orbit) ? point : undefined)
-      const index = mode === "grid" ? Spatial2D.grid(entries, { cellSize: 64 }) : Spatial2D.bvh(entries)
+      const index = mode === "grid" ? Spatial2D.grid(entries, it => it.bounds, { cellSize: 64 }) : Spatial2D.bvh(entries, it => it.bounds)
       const matches = index.within(yield* cursor.get, radius)
       yield* found.set({
-        hits: matches.map(hit => hit.entity.index),
-        closest: matches[0]?.entity.index ?? -1, distance: matches[0]?.distance ?? 0
+        hits: matches.map(hit => hit.item.entity.index),
+        closest: matches[0]?.item.entity.index ?? -1, distance: matches[0]?.distance ?? 0
       })
     }))
     return {

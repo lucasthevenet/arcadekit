@@ -1,10 +1,11 @@
 import { strict as assert } from "node:assert"
+import { readFileSync } from "node:fs"
 import { it } from "@effect/vitest"
 import { Effect, Option } from "effect"
 import { Node } from "arcadekit"
-import { Component, Entity, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
+import { Component, Entity, Phase, Prefab, Query, System, Transform2D, Transform3D, World } from "arcadekit/ecs"
 import { Bounds2, Mat3, Mat4, Quat, Vec2, Vec3 } from "arcadekit/math"
-import { Spatial2D, Transform2D, Transform3D } from "arcadekit/spatial"
+import { Spatial2D } from "arcadekit/spatial"
 import { Story } from "arcadekit/testing"
 
 function close(a: readonly number[], b: readonly number[]) {
@@ -37,9 +38,9 @@ it("child-first views resolve ancestors once and provide independent spatial sna
   assert.deepEqual(Transform2D.world(view, end), expected)
   assert.deepEqual(hierarchy.entries.map(n => n.entity), [end, mid, root])
   const box = Bounds2.fromCenter(Vec2.zero, Vec2.one)
-  const index = Spatial2D.grid(hierarchy.bounds(id => view.has(id, Leaf) ? box : undefined), { cellSize: 4 })
+  const index = Spatial2D.grid(hierarchy.bounds(id => view.has(id, Leaf) ? box : undefined), it => it.bounds, { cellSize: 4 })
   const point = Mat3.position(expected)
-  assert.deepEqual(index.overlap(Bounds2.point(point)), [Entity.ref(end)])
+  assert.deepEqual(index.overlap(Bounds2.point(point)).map(it => it.entity), [end])
   const removed = tree.commands(view, w => w.despawn(end))
   const next = tree.commands(removed, w => { w.spawn(Joint, { local: local() }) })
   const replacement = next.rows(Transform2D.query)[0]!.entity
@@ -47,8 +48,8 @@ it("child-first views resolve ancestors once and provide independent spatial sna
   assert.throws(() => hierarchy.world(replacement), /Missing/)
   assert.throws(() => Transform2D.world(next, end), /Missing/)
   const hit = Option.getOrThrow(index.nearest(point))
-  assert.ok(Option.isNone(next.resolve(hit.entity)))
-  assert.equal(Option.getOrThrow(view.resolve(hit.entity)), end)
+  assert.ok(Option.isNone(next.resolve(Entity.ref(hit.item.entity))))
+  assert.equal(hit.item.entity, end)
 })
 
 it("keepWorld reparenting preserves shear and queues the matrix with the link", () => {
@@ -125,7 +126,7 @@ it.effect("a system reads typed borrowed rows after motion and restores a graph 
     phase: Phase.contacts, query: Transform2D.query, relations: [Parent]
   }).make($ => {
     const entries = Transform2D.hierarchy($).bounds(Bounds2.point(Vec2.zero))
-    const hit = Option.getOrThrow(Spatial2D.bvh(entries).nearest(Vec2.make(100, 0)))
+    const hit = Option.getOrThrow(Spatial2D.bvh(entries, it => it.bounds).nearest(Vec2.make(100, 0)))
     seen.push(hit.point.x)
   })
   const world = World.define({ components: [Local, Leaf], systems: [scan, move], relations: [Parent] })
@@ -170,3 +171,38 @@ it("3D reparenting retains rotations, reflections and nonuniform scales", () => 
   close(world(next, c), expected)
   close(Vec3.toTuple(Mat4.position(world(next, c))), Vec3.toTuple(Mat4.position(hierarchy(next).world(c))))
 })
+
+it.effect("goes on from a match that was saved when transforms were in `arcadekit/spatial`", () => Effect.gen(function*() {
+  const Flat = Prefab.make("Flat", { local: Transform2D.Local }), Solid = Prefab.make("Solid", { local: Transform3D.Local })
+  const move = System.define("Move", { phase: Phase.motion, query: Query.make({ write: { local: Transform2D.Local } }) })
+    .make($ => { $.rows.forEach(({ local }) => { local.x += 0.5 }) })
+  const turn = System.define("Turn", { phase: Phase.motion, query: Query.make({ write: { local: Transform3D.Local } }) })
+    .make($ => { $.rows.forEach(({ local }) => { local.y -= 0.25 }) })
+  const plan = World.define({
+    components: [Transform2D.Local, Transform3D.Local], relations: [Transform2D.Parent, Transform3D.Parent], systems: [move, turn]
+  })
+  class Rig extends Node.Service<Rig>()("Rig", {
+    make: () => Effect.map(World.add("World", plan, world => {
+      const ship = world.spawn(Flat, { local: Transform2D.local({ x: 1, angle: 0.5, scale: Vec2.make(2, -3) }) })
+      const light = world.spawn(Flat, { local: Transform2D.local({ x: 3 }) })
+      world.relate(light, Transform2D.Parent, ship)
+      const arm = world.spawn(Solid, { local: Transform3D.local({ z: 2, rotation: Quat.fromEuler(Vec3.one) }) })
+      const hand = world.spawn(Solid, { local: Transform3D.local({ x: 4 }) })
+      world.relate(hand, Transform3D.Parent, arm)
+    }), held => held.view)
+  }) {}
+  const saved = readFileSync(new URL("./fixtures/recordings/transforms.json", import.meta.url), "utf8").trim()
+  const Game = Node.simulation(Rig), played = yield* Story.simulate(Game), story = yield* Story.simulate(Game)
+  played.tick(5)
+  // The same match played now is saved in the same form, letter by letter.
+  assert.equal(played.checkpoint(), saved)
+  story.restore(saved)
+  assert.equal(story.checkpoint(), saved)
+  const view = story.read(view => view)
+  const [, light] = Transform2D.hierarchy(view).entries, [, hand] = Transform3D.hierarchy(view).entries
+  assert.deepEqual(Mat3.position(light!.matrix), Vec2.make(13.1534081807941, 5.273680924646233))
+  assert.deepEqual(Mat4.position(hand!.matrix), Vec3.make(1.736017218671766, 2.4787604747006076, 2.8031746626890377))
+  story.tick(5)
+  played.tick(5)
+  assert.equal(story.checkpoint(), played.checkpoint())
+}))

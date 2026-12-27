@@ -308,7 +308,15 @@ Take a service in `make`, as in `const courses = yield* Courses`, when the node 
 
 If the player leaves the screen while the file loads, the node ends, the load is interrupted and no race starts.
 
-Provide the service where the page runs, as in `Browser.run(...).pipe(Effect.provide(layer))`. A program that lacks one does not compile. An Effect that fails in `Node.fork` is logged and changes nothing else, so handle a failure the player should see.
+Provide the service where the page runs, as in `Browser.run(...).pipe(Effect.provide(layer))`. A program that lacks one does not compile. For one part of the page, provide it around that part. A match gets the services around `Session.add` in the same way, at home and in a room:
+
+```ts
+const match = yield* Effect.provideService(Session.add("Match", PinballGame), Physics2D.Engine, engine)
+```
+
+A game gets nothing else of the page, neither its nodes nor the seat it is in. In a room every machine provides its own service, so all of them have to give the same answers.
+
+An Effect that fails in `Node.fork` is logged and changes nothing else, so handle a failure the player should see.
 
 To listen to a stream, run it in the same way, with `Node.fork(Stream.runForEach(stream, handler))`. It is heard as long as the node lives.
 

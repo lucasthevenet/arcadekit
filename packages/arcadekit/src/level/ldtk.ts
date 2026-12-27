@@ -1,7 +1,7 @@
 import * as Mat4 from "../math/Mat4.js"
 import * as Vec2 from "../math/Vec2.js"
 import * as Vec3 from "../math/Vec3.js"
-import { array, at, cells, fields, integer, record, string, vector, type ObjectData, type Output } from "./read.js"
+import { array, at, cells, fields, identity, integer, record, string, vector, type ObjectData, type Output } from "./read.js"
 
 export function ldtk(source: ObjectData, out: Output) {
   if (Array.isArray(source.worlds) && source.worlds.length) throw new TypeError("Pass one LDtk world at a time")
@@ -33,7 +33,7 @@ export function ldtk(source: ObjectData, out: Output) {
         const pos = Vec2.add(origin, vector(entity.px, "px"))
         const tag = string(entity.__identifier, "__identifier")
         out.spawns.push({
-          id: string(entity.iid, "iid"), name: tag, _tag: tag, layer: name,
+          id: identity(entity.iid, "iid"), name: tag, _tag: tag, layer: name,
           transform: Mat4.translation(Vec3.make(pos.x, pos.y, 0)),
           size: Vec2.make(integer(entity.width, "width", 0), integer(entity.height, "height", 0)),
           pivot: vector(entity.__pivot ?? [0, 0], "__pivot"),

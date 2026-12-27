@@ -5,7 +5,7 @@
  * business of its driver, so nothing here asks whether it is at home or in a room once it is open.
  */
 import * as Cause from "effect/Cause"
-import type * as Context from "effect/Context"
+import * as Context from "effect/Context"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -31,7 +31,7 @@ import type { Progress } from "../kernel/timeline.js"
 import { greeting } from "../kernel/wire.js"
 import { type Signal, signalOf } from "../node/cell.js"
 import { placeOf } from "../node/look.js"
-import { Channel, type Live, type View as Nodes } from "../node/tree.js"
+import { Channel, givenTo, Here, type Live, Plays, type View as Nodes } from "../node/tree.js"
 import { alone, type Driver, joined, watched } from "./driver.js"
 import { unknownSeat } from "./seats.js"
 import { find } from "./views.js"
@@ -100,7 +100,6 @@ export interface Match<out S extends Shape = Shape> extends Held {
 }
 
 export interface MatchHost<E, R> {
-  readonly services: Context.Context<never>
   readonly dt: number
   readonly policies: readonly Policy.Authority<E, R>[]
   readonly record: boolean
@@ -174,8 +173,10 @@ const nobody: readonly never[] = Object.freeze([])
 export function held<E, R>(
   host: MatchHost<E, R>, node: Live, opened: Opened, live: Following<any>
 ): Match & Watched<unknown, unknown, unknown> {
-  const { services, dt, policies, record: keep, stations, matches } = host
+  const { dt, policies, record: keep, stations, matches } = host
   const { session: plan, view, through } = opened
+  // What is around the node that holds the match. A game knows no page, so it does not get whose branch of one it is in.
+  const services = Context.omit(Me, Here, Plays)(givenTo(node) as Context.Context<any>) as Context.Context<never>
   // What is shown of a room needs the game of a projection no more than any other peer does.
   const game = plan.mode === "replica" ? undefined : opened.game
   const { name } = game ?? view!
@@ -248,7 +249,7 @@ export function held<E, R>(
       enter(watched(peer))
       return yield* Effect.raceFirst(peer.run, Deferred.await(over))
     }
-    const client = yield* joinMatch(game, connection, { ...options, match: room })
+    const client = yield* joinMatch(game, connection, services, { ...options, match: room })
     enter(joined<E, R>(client as never))
     return yield* Deferred.await(over)
   })).pipe(Effect.catchCause(cause => Effect.sync(() => { if (!Cause.hasInterruptsOnly(cause)) ended(cause) })))

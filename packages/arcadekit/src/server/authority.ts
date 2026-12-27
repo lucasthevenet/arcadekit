@@ -28,7 +28,7 @@ import { compiledOf, encodeProps, type Game, type ServicesOf, type Shape, stepOf
 import { alike, type Member as Present, members } from "../internal/kernel/players.js"
 import type { Paused, State } from "../internal/kernel/records.js"
 import { type Child, defaultWindow, open, type OpenOptions, type Running } from "../internal/kernel/session.js"
-import { type Ask, type Mine, refusal, sessionProtocol } from "../internal/kernel/wire.js"
+import { type Ask, maxTold, type Mine, refusal, sessionProtocol } from "../internal/kernel/wire.js"
 import type { Publisher } from "../replication/model.js"
 import type { Projector } from "../replication/session.js"
 import { streamOf } from "../replication/wire.js"
@@ -37,7 +37,7 @@ import { closed, pressure } from "../transport/connection.js"
 import * as Transport from "../transport/Transport.js"
 import { pauses } from "./pause.js"
 
-export interface Options<E = never, R = never, G = Game> extends Omit<OpenOptions<E, R>, "role" | "checkpoint"> {
+export interface Options<E = never, R = never, G = Game> extends Omit<OpenOptions<E, R>, "role" | "checkpoint" | "maxTold"> {
   /** The match every packet names. A packet for another match is rejected. */
   readonly match: string
   /** How many players the match has places for. */
@@ -192,7 +192,9 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
     const compiled = compiledOf(child.game), dt = stepOf(child.game, options.dt)
     const home = yield* Effect.scope
     const session = open<E, R, S>(child, yield* Effect.context<never>(), {
-      ...rest, role: "authority", ...(maxPrediction !== undefined && { maxPrediction })
+      ...rest, role: "authority", ...(maxPrediction !== undefined && { maxPrediction }),
+      // A peer that is shown a view gets none of what the authority tells the game.
+      ...(replication === undefined && { maxTold })
     })
     const listed = session.program.compiled.actions
     const wire = sessionProtocol({
