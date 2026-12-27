@@ -11,14 +11,14 @@ export type ValueCodec<A, E = A> = Schema.Codec<A, E> & {
 type Value<Tag extends string, F extends Fields> = { readonly _tag: Tag } & Schema.Struct<F>["Type"]
 
 /** A protocol declaration doubles as a constructor and a synchronous Effect codec. */
-export type Declaration<Tag extends string, F extends Fields> =
-  Schema.Class<Value<Tag, F>, Schema.TaggedStruct<Tag, F>, {}> & { readonly tag: Tag }
+export type Declaration<Tag extends string, F extends Fields, Extra = {}> =
+  Schema.Class<Value<Tag, F> & Extra, Schema.TaggedStruct<Tag, F>, Extra> & { readonly tag: Tag }
 
 export interface Named extends Schema.ConstraintCodec<{ readonly _tag: string }, unknown> {
   readonly tag: string
 }
 
-export function declaration<Tag extends string, F extends Fields>(tag: Tag, fields: F): Declaration<Tag, F> {
+export function declaration<Tag extends string, F extends Fields, Extra = {}>(tag: Tag, fields: F): Declaration<Tag, F, Extra> {
   if (!tag.trim() || Object.hasOwn(fields, "_tag")) {
     throw new TypeError("A message needs a nonempty name and cannot redefine _tag")
   }
@@ -26,5 +26,5 @@ export function declaration<Tag extends string, F extends Fields>(tag: Tag, fiel
     if (!Schema.isSchema(schema)) throw new TypeError(`The field ${field} of ${tag} is not a schema`)
   }
   const base = Schema.TaggedClass<Value<Tag, F>>(tag)(tag, fields)
-  return Object.assign(base, { tag }) as unknown as Declaration<Tag, F>
+  return Object.assign(base, { tag }) as unknown as Declaration<Tag, F, Extra>
 }

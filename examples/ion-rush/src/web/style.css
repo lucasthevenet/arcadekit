@@ -2,8 +2,10 @@
   --lime:#dcff33;
   --night:#09101c;
   --gutter:5.4vw;
-  color:white;
   background:var(--night);
+}
+main {
+  color:white;
   font:600 16px "Archivo Variable",Arial,sans-serif;
   font-variant-numeric:tabular-nums;
   text-transform:uppercase;
@@ -14,10 +16,10 @@
 * { box-sizing:border-box }
 body,h1,h2,p { margin:0 }
 body { overflow:hidden }
-#app,main,.race,.title,.veil,.hud,.race canvas {
+#app,main,.title,.veil,.hud,#app [data-arcadekit-surface] {
   position:absolute; inset:0; width:100%; height:100%;
 }
-.race canvas { display:block; outline:0 }
+#app [data-arcadekit-surface] { outline:0 }
 .title {
   background:
     linear-gradient(0deg,#040911e6,transparent 26%),
@@ -172,13 +174,15 @@ p { font-size:16px; text-transform:none; color:#edeff4; font-weight:480; line-he
 .thumbs { display:none }
 @media (pointer:coarse) {
   .thumbs { display:flex; bottom:3%; width:100%; justify-content:space-around }
-  .thumbs span { width:19%; padding:14px 0; text-align:center; border-radius:6px; border:1px solid #fffa; background:#06122177; font-size:14px }
+  .thumbs button { width:21%; height:64px; pointer-events:auto; border-radius:6px; border-color:#fffa; background:#06122177; font-size:14px }
+  .thumbs button:active { background:#0d2440cc }
   .thumbs .left::before, .thumbs .right::before {
     content:""; display:inline-block; width:12px; height:12px; border:solid white;
     border-width:0 3px 3px 0; transform:rotate(135deg)
   }
   .thumbs .right::before { transform:rotate(-45deg) }
-  .thumbs span:last-child { background:#dcff33ba; color:black; text-shadow:none }
+  .thumbs button:last-child { background:#dcff33ba; color:black; text-shadow:none }
+  .thumbs button:last-child:active { background:var(--lime) }
   .map { bottom:25% }
   .telemetry { bottom:23% }
 }
@@ -227,5 +231,5 @@ p { font-size:16px; text-transform:none; color:#edeff4; font-weight:480; line-he
   .clock { top:max(14%,58px) }
 }
 @media (pointer:coarse) and (orientation:landscape) {
-  .map,.telemetry { bottom:calc(5% + 46px) }
+  .map,.telemetry { bottom:calc(5% + 64px) }
 }

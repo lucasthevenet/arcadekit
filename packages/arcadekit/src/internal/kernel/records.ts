@@ -1,14 +1,20 @@
 /** The data a game is made of between two ticks, and what enters and leaves one. */
+import * as Schema from "effect/Schema"
 import type { Frame } from "../../input/frame.js"
+import type { Refusal } from "../errors.js"
 import type { View } from "../node/tree.js"
+import type { Member, Placed } from "./players.js"
 
 export type { Frame }
 
 /** A message of the authority on its way into a tick. Its body is JSON. */
 export interface Note {
   readonly tag: string
-  readonly body: unknown
+  readonly body: Schema.Json
 }
+
+/** What the authority says in one tick, for the wire and a recording. */
+export const Notes = Schema.Array(Schema.Struct({ tag: Schema.String, body: Schema.Json }))
 
 /** What the game announced in one tick. */
 export interface Fact {
@@ -18,18 +24,20 @@ export interface Fact {
 
 /** Everything that enters one tick. The same commit and the same input make the same next commit, on every machine. */
 export interface Input {
-  /** The members, in slot order. */
-  readonly roster: readonly string[]
+  /** Everybody in the match. Those who join in the same tick get their slots in this order. */
+  readonly players: readonly Member[]
   readonly frames: Readonly<Record<string, Frame>>
-  /** Whose frame may carry messages of the authority. It need not be a member. */
-  readonly authority?: string
+  /** What the authority says in this tick. It is nobody's frame, and it is never predicted. */
+  readonly told?: readonly Note[]
 }
 
 /** One commit of a game. */
 export interface State<out Root = unknown, out Model = unknown> {
   readonly tick: number
   readonly seed: number
-  /** The members, in slot order. */
+  /** Everybody in the match, in slot order. */
+  readonly players: readonly Placed[]
+  /** Their ids. */
   readonly roster: readonly string[]
   /** The tree of nodes as it was at this tick. */
   readonly game: View<Root>
@@ -51,23 +59,31 @@ export interface Paused {
   readonly left: number
 }
 
-/** How a session stands with its room. */
-export interface Link {
-  /** The room an online session joined. A local session has none. */
+interface Linked {
+  /** The room of the match. One that this machine runs alone has none. */
   readonly room: string | null
-  /**
-   * `connecting` while the room has not answered, `live` once the match is running, `lost` when the link ended,
-   * `desynced` when this machine and its peers disagreed about a confirmed tick, and `rejected` when a checkpoint
-   * the session was told to resume from does not belong to this game. A local session is otherwise always `live`.
-   */
-  readonly status: "connecting" | "live" | "lost" | "desynced" | "rejected"
-  /** The member this machine plays, once the room assigned one. */
+  /** The first player of this machine, once it has one. `mine` of the match has all of them. */
   readonly member: string | null
-  /** Why the link is no longer live. */
-  readonly reason?: string
-  /** The pause a member asked the room for, from the moment the room announces it. The link stays `live`. */
+  /** The pause a player asked the room for, from the moment the room announces it. Only a `live` match has one. */
   readonly paused?: Paused
+  /** Why there is no match. */
+  readonly reason?: string
 }
+
+/** How this machine stands with the room of a match. A match at home is `live` at once. */
+export type Link = Linked & (
+  /** The room has not answered yet. */
+  | { readonly status: "connecting" }
+  /** The match runs. */
+  | { readonly status: "live" }
+  /**
+   * The room said no, or the versions differ. At home it is a checkpoint that does not belong to this game. `detail` says
+   * more, for a developer.
+   */
+  | { readonly status: "refused"; readonly reason: Refusal; readonly detail?: string }
+  /** The link ended, or this machine and the room disagreed about a tick. */
+  | { readonly status: "lost" | "desynced"; readonly reason: string }
+)
 
 /** What a tool can watch of a tick. A tick costs nothing more while nobody watches. */
 export interface Probe {

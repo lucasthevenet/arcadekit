@@ -188,7 +188,7 @@ export function builder(settings: Settings): Configured {
   const open = (canvas: HTMLCanvasElement, initial: Size, fade: number, game: Scope.Scope): Effect.Effect<Renderer.Device<Said>, Renderer.Unavailable, Scope.Scope> =>
     Effect.gen(function*() {
       yield* attempt(() => Renderer.pixelRatio(settings))
-      if (fade > 0) return yield* fail(new Error("Crossfades require the Canvas 2D adapter"))
+      if (fade > 0) return yield* fail(new Error("Crossfades require Canvas.layer"))
       const shared = yield* device
       // The next canvas of the game goes on with it, also when this one is gone by then.
       if (!games.has(game)) {
@@ -230,5 +230,5 @@ export function builder(settings: Settings): Configured {
       layer: (key, nodes) => place(key, Node3D.space.identity, nodes)
     }
   })
-  return { layer: Layer.merge(space, Layer.succeed(Draw2D.Renderer2D, { ...plane, open })), load: cast(load) }
+  return { layer: Layer.merge(space, Layer.succeed(Draw2D.Renderer2D, { ...plane, open, opaque: true })), load: cast(load) }
 }

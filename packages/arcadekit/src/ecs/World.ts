@@ -224,7 +224,7 @@ export function define<const C extends Component.Any, const R extends Resource.A
  * const Snow = World.define({ components: [Position], systems: [Fall] })
  *
  * export class Sky extends Node.Service<Sky>()("Sky", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const snow = yield* World.add("Snow", Snow)
  *     yield* Node.every("1 second", snow.change(world => { world.spawn(Flake, { position: { y: 0 } }) }))
  *     return { flakes: Effect.map(snow.view, world => world.size) }

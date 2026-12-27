@@ -22,7 +22,7 @@ import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 
 class Ball extends Node.Service<Ball>()("Ball", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Body2D.setup({ gravity: { x: 0, y: -9.81 }, substeps: 2 })
     const body = yield* Body2D.make(Body.dynamic({ shape: Shape.circle(0.25) }), { x: 0, y: 3 })
     return { height: Effect.map(body.pose.get, pose => pose.y) }
@@ -30,7 +30,7 @@ class Ball extends Node.Service<Ball>()("Ball", {
 }) {}
 
 const run = Effect.gen(function*() {
-  const session = yield* Session.run(Session.local(Node.simulation(Ball)))
+  const session = yield* Session.run(Node.simulation(Ball))
   yield* session.tick()
   return session.read(ball => ball.height)
 })

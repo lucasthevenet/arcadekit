@@ -22,7 +22,7 @@ import { Story } from "arcadekit/testing"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 
 class Floor extends Node.Service<Floor>()("Floor", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Body3D.make(Body.fixed({ shape: Shape.box(10, 0.5, 10) }), { x: 0, y: -0.25, z: 0 })
   })
 }) {}
@@ -30,7 +30,7 @@ class Floor extends Node.Service<Floor>()("Floor", {
 const wood = Body.dynamic({ shape: Shape.box(1, 1, 1), friction: 0.7, ccd: true })
 
 class Crate extends Node.Service<Crate>()("Crate", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const body = yield* Body3D.make(wood, {
       x: 0, y: 3, z: 0,
       rotation: Quat.fromAxisAngle(Vec3.unitY, Math.PI / 4),
@@ -41,7 +41,7 @@ class Crate extends Node.Service<Crate>()("Crate", {
 }) {}
 
 class Tumble extends Node.Service<Tumble>()("Tumble", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Body3D.setup({ substeps: 2 })
     yield* Floor.add("Floor")
     return yield* Crate.add("Crate")
@@ -69,7 +69,7 @@ Set `lengthUnit` in `Body3D.setup` to the typical size of a dynamic body in metr
 
 The `pose` of a body is `{ x, y, z, rotation }`, where `rotation` is a unit quaternion. Its `velocity` and what you give to `push` have `x`, `y`, `z` in metres per second and `angularX`, `angularY`, `angularZ` in radians per second. `push` takes any of the six, for example `body.push({ y: 2, angularY: 0.5 })`. Only dynamic bodies accept impulses. The solver consumes them once, including when a tick has multiple substeps. `Body3D.make` accepts initial linear velocity as `vx`, `vy`, `vz` and angular velocity as a vector.
 
-`h.nodes` in a [Three.js view](/guides/renderers/) puts what a node draws at the pose of its body. For an object that you place yourself, pass `position: Vec3.toTuple(pose)` and `quaternion: Quat.toTuple(pose.rotation)`. The solver owns the pose of a body in the game. The node above it and visual scale do not change a collider.
+A node that [follows](/guides/nodes/#draw-it) another one is drawn at the pose of its body. For an object that you place yourself, pass `position: Vec3.toTuple(pose)` and `quaternion: Quat.toTuple(pose.rotation)`. The solver owns the pose of a body in the game. The node above it and visual scale do not change a collider.
 
 ## Shapes and contacts
 

@@ -1,11 +1,14 @@
 /** How the library reads what a player did. `Input` exports the declarations and leaves these out. */
 import type * as Schema from "effect/Schema"
-import type { Action, Button, Chosen, Group, Pressable } from "../input/actions.js"
 import type { Entry, Frame, Press } from "../input/frame.js"
 import { freeze } from "./data.js"
 
 export const isPress = (entry: Entry | undefined): entry is Press => typeof entry === "object" && "held" in entry
-export const isChosen = (entry: Entry | undefined): entry is readonly Schema.Json[] => Array.isArray(entry)
+/** Whether these are the messages that a player sent, each as its data. */
+export const isTold = (entry: Entry | undefined): entry is readonly Schema.Json[] => Array.isArray(entry)
+
+/** Where a button of a mouse is in `buttons` of an event, which has the right one before the middle one. */
+export const buttonBit = (button: number) => button === 1 ? 4 : button === 2 ? 2 : 1 << button
 
 export const clamp = (n: number) => Number.isFinite(n) ? Math.min(1, Math.max(-1, n)) : 0
 
@@ -41,8 +44,7 @@ const turning = (turns: readonly Turn[]): Frame | undefined =>
   turns.length === 0 ? undefined : freeze({
     actions: Object.fromEntries(turns),
     turned: Object.fromEntries(turns.map(([action]) => [action, 0])),
-    groups: [],
-    messages: []
+    groups: []
   })
 
 /** What a wheel turned in a frame, on the axes asked for and without anything else the frame says. */
@@ -67,35 +69,9 @@ export function fit(frame: Frame): readonly [now: Frame, left: Frame | undefined
  * What a frame says, as text. A neutral entry says the same as none, so it is left out. An axis that a wheel moved also
  * says where it goes from there.
  */
-export const said = ({ actions, turned, groups, messages }: Frame): string =>
+export const said = ({ actions, turned, groups }: Frame): string =>
   JSON.stringify([
-    Object.entries(actions).filter(([, entry]) => isChosen(entry) ? entry.length > 0 : level(entry) !== 0)
+    Object.entries(actions).filter(([, entry]) => isTold(entry) ? entry.length > 0 : level(entry) !== 0)
       .map(([action, entry]) => [action, entry, turned?.[action]]),
-    groups, messages
+    groups
   ])
-
-/** Read what a view, a handler or a test pressed. Anything that is not input, such as a message, gives nothing. */
-export function pressable(value: unknown): Pressable | undefined {
-  if (typeof value === "function" && "id" in value && "control" in value) {
-    throw new TypeError(`Call ${String(value.id)} with its data: it is a choice`)
-  }
-  if (typeof value !== "object" || value === null || !("id" in value) || typeof value.id !== "string") return undefined
-  if ("data" in value) return value as Chosen
-  const { control } = value as Partial<Action>
-  if (control?._tag === "Axis") throw new TypeError(`${value.id} is an axis. Only a button or a choice can be pressed`)
-  return control?._tag === "Button" ? value as Action<string, Button> : undefined
-}
-
-/** Whether nothing but a wheel drives an axis, so that a number given for it can only be how far it was turned. */
-export function isWheel({ control }: Action): boolean {
-  if (control._tag !== "Axis") return false
-  const sources = [control.sources, ...Object.values(control.seats)].flat()
-  return sources.length > 0 && sources.every(source => source._tag === "Wheel")
-}
-
-const isAction = (entry: Action | Group): entry is Action =>
-  typeof (entry as Action).id === "string" && typeof (entry as Action).control === "object"
-
-/** The actions a host samples, flattened out of their groups, in declaration order. No device makes a choice. */
-export const sampled = (actions: readonly (Action | Group)[] = []): readonly Action[] =>
-  actions.flatMap(entry => isAction(entry) ? [entry] : Object.values(entry)).filter(({ control }) => control._tag !== "Choice")

@@ -1,5 +1,4 @@
 import type { Asset } from "arcadekit/assets"
-import type { Camera3D } from "arcadekit/camera"
 import type { Mat4, Quat, Vec2, Vec3 } from "arcadekit/math"
 
 declare const is: unique symbol
@@ -115,8 +114,13 @@ export interface Sun {
   readonly around: Three
   readonly reach: number
 }
-/** How a camera sees. An orthographic one shows `height` of the world from top to bottom. */
-type Seeing = Pick<Camera3D.Options, "near" | "far" | "projection">
+/** How a camera sees. */
+interface Seeing {
+  readonly near: number
+  readonly far: number
+  /** What it sees from top to bottom: an angle in radians, or a `height` of the world. */
+  readonly projection: { readonly kind: "perspective"; readonly fov: number } | { readonly kind: "orthographic"; readonly height: number }
+}
 /** A camera. How wide it sees comes from the shape of its image. */
 export interface Camera extends Seeing {
   readonly eye: Three

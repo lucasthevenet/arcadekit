@@ -38,7 +38,7 @@ function racingLine(rival: Craft, line: number, pilot: Craft, field: readonly Cr
 }
 
 export class Rival extends Node.Service<Rival>()("Rival", {
-  make: Effect.fnUntraced(function* ({ slot }: { readonly slot: number }) {
+  make: Effect.fn(function* ({ slot }: { readonly slot: number }) {
     const { lane, start, pace } = grid[slot]!
     const craft = yield* Node.state<Craft>({ x: lane, distance: start, speed: 0, kick: 0 })
 

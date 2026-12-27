@@ -1,5 +1,7 @@
 import type { Game, Shape } from "../internal/kernel/game.js"
 import { capacity } from "../internal/runtime.js"
+import { isFromPlayer } from "../internal/said.js"
+import type { Any } from "../Message.js"
 import type { Contract, Definition } from "./model.js"
 import { projector, type SessionProjection } from "./session.js"
 
@@ -9,8 +11,8 @@ export { type Projector, type SessionProjection } from "./session.js"
 
 /**
  * Declare what leaves the authority: a public view, the entities one member may see, and what only its owner may.
- * `input` declares the other direction: the choices a member may send. A peer needs nothing else of the game, so this
- * file can ship to a client that never holds the rules. That client opens it with `Session.replica`.
+ * `accepts` declares the other direction: each `Message.player` a member may send. A peer needs nothing else of the game, so this
+ * file can ship to a client that never holds the rules. That client opens it with `Session.watch`.
  *
  * @example
  * ```ts
@@ -19,7 +21,7 @@ export { type Projector, type SessionProjection } from "./session.js"
  * import { Replica } from "arcadekit/replication"
  *
  * class Round extends Node.Service<Round>()("Round", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const score = yield* Node.state(0), deck = yield* Node.state([3, 1, 2])
  *     return { score: score.get, deck: deck.get }
  *   })
@@ -33,9 +35,13 @@ export { type Projector, type SessionProjection } from "./session.js"
  * @category Constructors
  * @since 1.0.0-alpha.0
  */
-export function define<S, V = never, O = never>(contract: Contract<S, V, O>): Definition<S, V, O> {
+export function define<S, V = never, O = never, const Id extends string = never>(
+  contract: Contract<S, V, O, Id>
+): Definition<S, V, O, Id> {
   if (!contract.name.trim() || contract.name.length > 256) throw new TypeError("Invalid replication name")
   capacity(contract.version)
+  const other = (contract.accepts as readonly Any[] | undefined)?.find(message => !isFromPlayer(message))
+  if (other) throw new TypeError(`${other.tag} is not a Message.player, and a member sends nothing else`)
   const view = Object.freeze({ ...contract })
   return Object.freeze({
     ...view,

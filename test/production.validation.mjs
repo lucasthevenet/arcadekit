@@ -4,7 +4,7 @@ import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay, Snapshot } from "arcadekit/replay"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { Feed, PegDropGame } from "./fixtures/profiling/profiling.ts"
+import { Drop, PegDropGame } from "../packages/arcadekit/test/fixtures/profiling/profiling.ts"
 import { checkReport } from "./production/evidence.ts"
 import { matrix } from "./production/matrix.mjs"
 
@@ -12,8 +12,8 @@ const seconds = Number(process.env.VALIDATION_SECONDS ?? (import.meta.env.MODE =
 assert.ok([8, 60, 300].includes(seconds), "Set VALIDATION_SECONDS to 8, 60 or 300")
 
 const { recording, hash } = await Effect.runPromise(Effect.gen(function*() {
-  const session = yield* Session.run(Session.local(PegDropGame, { seed: 25 }), { record: true, checkpointInterval: 120 })
-  session.press("0", Feed.Drop({ x: 5.6, burst: true }))
+  const session = yield* Session.run(PegDropGame, { seed: 25, record: true, checkpointInterval: 120 })
+  session.tell("0", new Drop({ x: 5.6, burst: true }))
   for (let i = 0; i < 96; i++) yield* session.tick()
   return { recording: Replay.encode(session.recording()), hash: Snapshot.hash(session.checkpoint()) }
 }).pipe(Effect.provide(Rapier2D.layer)))
@@ -22,7 +22,7 @@ const bundle = await build({
   entryPoints: ["test/production/load.browser.ts"], bundle: true, minify: true, write: false, globalName: "trial"
 })
 const html = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>canvas{display:block;width:min(100%,560px)}</style><main id="game"></main><script src="/trial.js"></script>`
+<style>[data-arcadekit-surface]{display:block;width:min(100%,560px)}</style><main id="game"></main><script src="/trial.js"></script>`
 
 async function drive(page, touch) {
   await page.waitForFunction(() => trial.progress.running)

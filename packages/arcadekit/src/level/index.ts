@@ -1,6 +1,2 @@
-/** Decode authored level data, look up tiles and spawn the corresponding entities. */
+/** Decode maps of an editor, add nodes or entities for their objects, look up tiles and stream worlds in sections. */
 export * as Level from "./Level.js"
-/** Index parts of a world and find the regions relevant to a view or player. */
-export * as Partition from "./Partition.js"
-/** Plan changes to the active regions and load their contents. */
-export * as Region from "./Region.js"

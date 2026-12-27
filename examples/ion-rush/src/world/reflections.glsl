@@ -4,8 +4,14 @@ float distanceAt(vec2 uv) {
   return lens[3][2] / (2.0 * depth - 1.0 + lens[2][2]);
 }
 
+// Camera shake shifts the projection centre. Keep the depth rays and
+// their reflected screen positions aligned with that same projection.
+vec3 unprojectPoint(vec2 uv, vec2 focal) {
+  return vec3((uv * 2.0 - 1.0 + lens[2].xy) / focal, -1.0) * distanceAt(uv);
+}
+
 vec2 projectPoint(vec3 p, vec2 focal) {
-  return 0.5 - 0.5 * focal * p.xy / p.z;
+  return 0.5 - 0.5 * (focal * p.xy / p.z + lens[2].xy);
 }
 
 // Integrate nearby depth samples over a spiral in the surface hemisphere.
@@ -18,7 +24,7 @@ float occlusion(vec2 uv, vec2 focal, vec3 point, vec3 normal, float jitter) {
   float blocked = 0.0;
   for (int i = 0; i < 10; ++i) {
     vec2 tap = uv + span * dir * (0.08 + 0.1 * float(i));
-    vec3 offset = vec3((tap * 2.0 - 1.0) / focal, -1.0) * distanceAt(tap) - point;
+    vec3 offset = unprojectPoint(tap, focal) - point;
     float r = max(length(offset), 0.001);
     float facing = max(0.0, (dot(offset, normal) - 0.012) / r - 0.06);
     blocked += facing * (1.0 - smoothstep(0.15, 1.25, r));
@@ -65,7 +71,7 @@ vec4 reflectRoad(vec3 origin, vec3 normal, vec2 focal, float jitter) {
 // of base light removed by occlusion and reflection in A.
 vec4 shade(vec2 uv) {
   vec2 focal = vec2(lens[0][0], lens[1][1]);
-  vec3 origin = vec3((uv * 2.0 - 1.0) / focal, -1.0) * distanceAt(uv);
+  vec3 origin = unprojectPoint(uv, focal);
   vec3 normal = normalize(cross(dFdx(origin), dFdy(origin)));
   if (-origin.z > 90.0) return vec4(0.0);
   float jitter = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.00584))));

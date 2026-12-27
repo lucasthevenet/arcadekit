@@ -32,8 +32,8 @@ const picture = Gpu.picture({
 - `Gpu.row(world.crates, { color })` gives a list a row where its node is, for as long as the node is there.
 - `Gpu.particles(world.sparks, { capacity, rate, lifetime, speed, size, row })` emits from where its node is, and gives a list a row for each particle.
 - `Gpu.look(world.camera, { near, far, projection })` looks from where its node is.
-- `Gpu.surface(Page, { size: "fill" })` is the view for `Browser.run`, and `Gpu.layer` paints it.
-- `Draw2D.layer` puts text, shapes and sprites over the world, such as a score. `Gpu.layer` also draws a `Draw2D.surface` without a world.
+- `Browser.surface(Page, { size: "fill" })` is the view for `Browser.run`, and `Gpu.layer` paints it.
+- Text, shapes and sprites of `Draw2D` lie over the world, such as a score, and are also drawn without one.
 
 What the renderer takes care of:
 

@@ -6,12 +6,13 @@
  * same birth and the same props, so what follows it survives a rollback with all it holds.
  */
 import * as Effect from "effect/Effect"
+import { NodeFailed } from "../errors.js"
 import type { Heard } from "../node/cell.js"
 import { placeOf } from "../node/look.js"
 import {
-  bornOf, Channel, type Echo, type Follow, type Live, type Page, pathOf, type Run, type Saved, type Space, type View
+  bornOf, Channel, type Echo, type Follow, type Live, type Owner, type Page, pathOf, type Run, type Saved, type Space, type View
 } from "../node/tree.js"
-import type { Held, Matches } from "./match.js"
+import type { Driven, Matches, Playing } from "./match.js"
 import { posesOf } from "./poses.js"
 import { find } from "./views.js"
 
@@ -25,26 +26,35 @@ const same = (a: Origin | undefined, b: Origin | undefined): boolean => {
   if (a === b) return true
   if (!a || !b) return false
   const one = a.saved, two = b.saved
-  return (one === two || one.type === two.type && one.born!.tick === two.born!.tick && one.born!.random === two.born!.random
+  return (one === two || one.type === two.type && one.owner?.id === two.owner?.id && one.born!.tick === two.born!.tick && one.born!.random === two.born!.random
     && (one.props === two.props || JSON.stringify(one.props) === JSON.stringify(two.props))) && same(a.above, b.above)
 }
 /**
  * Whether two commits have the same game node here. Its number is no part of that: when a correction adds a node before
  * this one, all later ones get another number. Within what was made together the numbers always have the same distance.
  */
-const alike = (a: Found, b: Found) =>
+const alike = (a: Pick<Found, "saved" | "origin">, b: Pick<Found, "saved" | "origin">) =>
   a.saved.type === b.saved.type && a.saved.id - a.origin.saved.id === b.saved.id - b.origin.saved.id && same(a.origin, b.origin)
 
 interface Found {
   readonly saved: Saved
   readonly origin: Origin
+  /** The player whose branch it is in. */
+  readonly owner: Owner | undefined
 }
 
-function collect(saved: Saved, type: string, above: Origin | undefined, into: Found[]) {
+function collect(saved: Saved, type: string, above: Origin | undefined, into: Found[], around?: Owner) {
   if (saved.freed) return
-  const origin = saved.born ? { saved, above } : above!
-  if (saved.type === type) into.push({ saved, origin })
-  for (const child of saved.children) collect(child, type, origin, into)
+  const origin = saved.born ? { saved, above } : above!, owner = saved.owner ?? around
+  if (saved.type === type) into.push({ saved, origin, owner })
+  for (const child of saved.children) collect(child, type, origin, into, owner)
+}
+
+/** Thrown where a page asks for what every machine agrees on, and the game node is not there. `Node.confirmed` knows it. */
+export const absent = new Error("The game node is not in the confirmed tick")
+/** Whether that is why something failed, however deep in what was asked. */
+export function isAbsent(cause: unknown): boolean {
+  return cause === absent || cause instanceof NodeFailed && isAbsent(cause.cause)
 }
 
 /** One game node, as the page node that follows it knows it. */
@@ -55,9 +65,13 @@ export class Followed {
   stop: (() => void) | undefined
   live: Live | undefined
   readonly ears: Ear[] = []
-  private rest: { readonly at: View<unknown>; readonly pose: unknown } | undefined
+  /** The newest commit that every machine agrees on and that had it, as far as anybody asked. */
+  private known: View<unknown> | undefined
+  private rest: { readonly at: View<unknown>; readonly space: Space<any>; readonly pose: unknown } | undefined
+  /** The last commit that was asked whether it has the node, and the answer. */
+  private sure: { readonly at: View<unknown>; readonly there: boolean } | undefined
   constructor(
-    readonly match: Held<any, any>, readonly heard: Ears, readonly above: Followed | undefined,
+    readonly match: Driven<any, any>, readonly heard: Ears, readonly above: Followed | undefined,
     public saved: Saved, public origin: Origin,
     /** Its number in the commit before it got the one it has. Without one it was not there. */
     public was: { readonly at: View<unknown> | undefined; readonly id: number | undefined }
@@ -67,7 +81,20 @@ export class Followed {
     return this.last() ?? this.match.shown()?.now.game
   }
   last(): View<unknown> | undefined {
-    return this.end ?? this.above?.last()
+    return this.match.past ? undefined : this.end ?? this.above?.last()
+  }
+  /** Whether it is drawn. In the earlier commit of a development tool it may not be there yet. */
+  drawn(): boolean {
+    const { past } = this.match
+    return !past || this.isIn(past.game)
+  }
+  /** Whether a commit has this node. In another history the same number can belong to another one. */
+  private isIn(at: View<unknown>): boolean {
+    if (this.sure?.at !== at) {
+      const { saved, origin } = this, live = find(at, saved.id)?.live, born = live && bornOf(live), own = origin.saved.born!
+      this.sure = { at, there: live?.kind.key === saved.type && born!.tick === own.tick && born!.random === own.random }
+    }
+    return this.sure.there
   }
   /** What was shown at the last tick, and the number it had then. */
   private earlier(): { readonly at: View<unknown>; readonly id: number } | undefined {
@@ -81,11 +108,74 @@ export class Followed {
     const view = this.at(), now = find(view, this.saved.id)
     return now && { ...now, view: view! }
   }
+  /** The confirmed commit, when this node is in it. */
+  agreed(): View<unknown> {
+    const at = this.match.asked("confirmed")?.game
+    if (at && this.isIn(at)) return this.known = at
+    const last = this.match.node.tree.agreed !== "last" ? undefined
+      : this.known && this.isIn(this.known) ? this.known : this.last()
+    if (!last) throw absent
+    return last
+  }
+  /** Remember how it was agreed on, with what holds it, for when it is gone. */
+  look() {
+    if (this.isThere()) this.known = this.match.shown()!.confirmed.game
+    this.above?.look()
+  }
+  /** Whether every machine has agreed on it at some time. */
+  wasThere(): boolean {
+    return this.known !== undefined || this.isThere()
+  }
+  /** Whether the tick that every machine agrees on has it. */
+  isThere(): boolean {
+    const at = this.match.shown()?.confirmed.game
+    return at !== undefined && this.isIn(at)
+  }
+  /** Whether it is gone from what is shown because of a guess, and somebody would follow it again if that is wrong. */
+  mayReturn(): boolean {
+    return this.isThere() && this.isAway()
+  }
+  /** Whether it is gone from what is shown, and may have said something that every machine has yet to agree on. */
+  maySpeak(): boolean {
+    const at = this.match.shown()?.confirmed
+    return at !== undefined && (this.isThere() || at.tick < this.origin.saved.born!.tick) && this.isAway()
+  }
+  /** Whether it is gone from what is shown, on a page that still follows the ones of its class. */
+  isAway(): boolean {
+    const { match } = this, now = match.shown()?.now.game
+    // What was held by a node that is gone comes back with that one.
+    let top: Followed = this
+    while (top.above?.last()) top = top.above
+    return !match.node.freed && top.live?.parent?.freed === false && now !== undefined && !this.isIn(now)
+  }
+  /** Whether both follow the same game node, although a correction made the page follow it once more. */
+  isAlso(other: Followed): boolean {
+    return this.match === other.match && alike(this, other)
+  }
+  /** Where another node of its game is between the last tick and this one, or nothing when it is not there. */
+  other<P>(space: Space<P>, alpha: number, id: number): P | undefined {
+    const { tree } = this.match.node
+    tree.suspect()
+    const last = tree.agreed ? this.agreed() : this.last(), shown = this.match.shown()
+    const game = last ?? shown?.now.game, here = game && posesOf(game, space).get(id)
+    if (!here || last) return here?.pose
+    // After a correction the same number can name another node.
+    const past = shown!.before?.now.game, then = past && posesOf(past, space).get(id)
+    return then?.type === here.type ? space.lerp(then.pose, here.pose, alpha) : here.pose
+  }
+  /** Whether it is somewhere, or what carries it is. */
+  placed(space: Space<any>): boolean {
+    const game = this.last() ?? this.match.shown()?.now.game
+    return game !== undefined && posesOf(game, space).get(this.saved.id)?.placed === true
+  }
   /** Where it is between the last tick and this one. */
   pose<P>(space: Space<P>, alpha: number): P {
-    const { id, type } = this.saved, last = this.last()
+    const { id, type } = this.saved
+    if (this.match.node.tree.agreed) return posesOf(this.agreed(), space).get(id)?.pose ?? space.identity
+    this.match.node.tree.suspect()
+    const last = this.last()
     if (last) {
-      if (this.rest?.at !== last) this.rest = { at: last, pose: posesOf(last, space).get(id)?.pose ?? space.identity }
+      if (this.rest?.at !== last || this.rest.space !== space) this.rest = { at: last, space, pose: posesOf(last, space).get(id)?.pose ?? space.identity }
       return this.rest.pose as P
     }
     const game = this.match.shown()?.now.game, past = this.earlier()
@@ -138,8 +228,18 @@ function observe(followed: Followed, shape: unknown, select: (shape: never) => u
 
 function asked(followed: Followed, pick: (shape: never) => unknown) {
   let known: { readonly at: View<unknown>; readonly value: unknown } | undefined
+  let sure: typeof known
   return Effect.sync(() => {
-    const { earlier } = followed.match.node.tree
+    const { earlier, agreed } = followed.match.node.tree
+    if (agreed) {
+      const at = followed.agreed()
+      if (sure?.at !== at) {
+        const { tree, live } = find(at, followed.saved.id)!
+        sure = { at, value: tree.read(live, pick as never) }
+      }
+      return sure!.value
+    }
+    followed.match.node.tree.suspect()
     if (!earlier && known && known.at === followed.at()) return known.value
     const found = followed.find(earlier)
     if (!found) throw new TypeError(`${followed.saved.type} is not in the game`)
@@ -170,6 +270,10 @@ interface Ear {
   /** What it has heard that a rollback may still take back. */
   open: readonly Echo[]
 }
+/** The ears whose confirmed side a signal is. */
+const sides = new WeakMap<Channel, Ear>()
+/** The game node that a signal is of, when it is the confirmed one of a followed node. */
+export const speakerOf = (sure: Channel): Followed | undefined => sides.get(sure)?.followed
 const nameOf = ({ node, at }: { readonly node: number; readonly at: number }) => `${node}/${at}`
 const from = ({ node, at, born }: Ear["key"], echo: Echo) =>
   node === echo.node && at === echo.at && born.tick === echo.born.tick && born.random === echo.born.random
@@ -179,9 +283,11 @@ export class Ears {
   private readonly byName = new Map<string, Set<Ear>>()
   /** Those that heard something a rollback may still take back. */
   private readonly waiting = new Set<Ear>()
+  /** Those of nodes that are gone, whose last words are still to be confirmed. */
+  private readonly late = new Set<Ear>()
   /** What was predicted a beat ago. Who starts to listen now has missed that. */
   private past: readonly Echo[] = []
-  constructor(readonly match: Held<any, any>) {}
+  constructor(readonly match: Driven<any, any>) {}
 
   private place(ear: Ear) {
     const name = nameOf(ear.key), there = this.byName.get(name) ?? new Set()
@@ -200,16 +306,26 @@ export class Ears {
     if (!ear) {
       ear = { followed, key, said: new Channel(), sure: new Channel(), open: this.past.filter(echo => from(key, echo)) }
       followed.ears.push(ear)
+      sides.set(ear.sure, ear)
       this.place(ear)
       if (ear.open.length > 0) this.waiting.add(ear)
     }
     return { "~arcadekit/Node/Signal": ear.said, confirmed: { "~arcadekit/Node/Signal": ear.sure } } as Shown<never>
   }
 
-  forget({ ears }: Followed) {
-    for (const ear of ears.splice(0)) {
-      this.remove(ear)
+  forget(followed: Followed) {
+    for (const ear of followed.ears.splice(0)) {
       this.waiting.delete(ear)
+      // Somebody may have stayed for its last word.
+      if (ear.sure.heard && followed.maySpeak()) this.late.add(ear)
+      else this.remove(ear)
+    }
+  }
+  /** What the page saw go is there again and has new ears, or everything it said is settled. */
+  private settle(over: (followed: Followed) => boolean) {
+    for (const ear of this.late) if (over(ear.followed)) {
+      this.late.delete(ear)
+      this.remove(ear)
     }
   }
 
@@ -231,7 +347,8 @@ export class Ears {
     if (!running) return Effect.void
     const { sure, guessed } = running.echoes(), settled = running.confirmed.tick
     this.past = guessed
-    if (sure.length + guessed.length + this.waiting.size === 0) return Effect.void
+    this.settle(followed => !followed.isAway())
+    if (sure.length + guessed.length + this.waiting.size + this.late.size === 0) return Effect.void
     const all = [...sure, ...guessed], heard = new Map<Ear, number[]>()
     all.forEach((echo, i) => {
       for (const ear of this.byName.get(nameOf(echo)) ?? []) {
@@ -246,14 +363,20 @@ export class Ears {
     for (const [ear, those] of heard) {
       const open = [...ear.open], take = (at: number) => at >= 0 && open.splice(at, 1).length > 0
       const other = those.filter(i => !take(open.findIndex(it => it.tick === all[i]!.tick)))
-      for (const i of other) if (!take(open.length - 1)) told.push({ at: i, tell: () => ear.said.tell(all[i]!.value) })
+      for (const i of other) if (!take(open.length - 1)) told.push({ at: i, tell: () => this.match.node.tree.guessing(ear.said.tell(all[i]!.value)) })
       for (const i of those) if (i < sure.length) told.push({ at: i, tell: () => ear.sure.tell(all[i]!.value) })
       // What a correction took back can come back with the next one, so it is known until its tick is settled.
       ear.open = [...open.filter(it => it.tick > settled), ...those.filter(i => i >= sure.length).map(i => all[i]!)]
       if (ear.open.length > 0) this.waiting.add(ear)
       else this.waiting.delete(ear)
     }
-    return Effect.forEach(told.sort((a, b) => a.at - b.at), ({ tell }) => tell(), { discard: true })
+    return Effect.andThen(
+      Effect.forEach(told.sort((a, b) => a.at - b.at), ({ tell }) => tell(), { discard: true }),
+      Effect.sync(() => this.settle(followed => {
+        followed.look()
+        return !followed.maySpeak()
+      }))
+    )
   }
 }
 
@@ -262,12 +385,14 @@ export class Ears {
 // ---------------------------------------------------------------------------------------------------------------------
 
 interface Group extends Follow {
-  readonly match: Held<any, any>
+  readonly match: Driven<any, any>
   readonly ears: Ears
   readonly above: Followed | undefined
   /** The commit it was last compared with, and the part of that commit it looks at. */
   view: View<unknown> | undefined
   part: Saved | undefined
+  /** Who sat here then, for a group that is about them. */
+  sat: readonly Playing[] | undefined
   readonly members: Map<number, Followed>
   /** The nodes that still play their end. */
   readonly leaving: Set<Followed>
@@ -277,7 +402,7 @@ interface Group extends Follow {
 
 export class Followers {
   private readonly groups = new Set<Group>()
-  private readonly ears = new Map<Held<any, any>, Ears>()
+  private readonly ears = new Map<Driven<any, any>, Ears>()
   constructor(private readonly matches: Matches<any, any>, private readonly fork: Page["fork"]) {}
 
   readonly add = (follow: Follow): Run => Effect.suspend(() => {
@@ -290,7 +415,7 @@ export class Followers {
     const ears = this.ears.get(match) ?? new Ears(match)
     this.ears.set(match, ears)
     const group: Group = {
-      ...follow, match, ears, above, view: undefined, part: undefined, members: new Map(), leaving: new Set(), gone: []
+      ...follow, match, ears, above, view: undefined, part: undefined, sat: undefined, members: new Map(), leaving: new Set(), gone: []
     }
     this.groups.add(group)
     holder.undo.push(() => this.groups.delete(group))
@@ -317,11 +442,17 @@ export class Followers {
       if (holder.freed || above?.last()) return Effect.void
       const view = group.match.shown()?.now.game, part = above ? above.saved : view?.image.root, last = group.view
       group.view = view
-      if (part === group.part) return Effect.void
+      const sat = group.mine ? group.match.mine : undefined
+      if (part === group.part && sat === group.sat) return Effect.void
       group.part = part
-      const found: Found[] = [], fresh: Found[] = []
+      group.sat = sat
+      let found: Found[] = []
+      const fresh: Found[] = []
       if (part && above) for (const child of part.children) collect(child, group.type, above.origin, found)
-      else if (part) collect(part, group.type, undefined, found)
+      // All of a game for one player is in the branch of that player, and nothing in the commit says so.
+      else if (part) collect(part, group.type, undefined, found, view!.tree.solo ? view!.image.players[0] : undefined)
+      const sitter = ({ owner }: Found) => sat?.find(({ player }) => player.id === owner?.id)
+      if (sat) found = found.filter(one => sitter(one) !== undefined)
       const there = new Set<Followed>(), next = new Map<number, Followed>()
       const keep = (known: Followed, one: Found) => {
         const by = one.saved.id - known.saved.id
@@ -364,8 +495,9 @@ export class Followers {
       }
       if (moved.length === 0) return Effect.void
       return Effect.andThen(
-        Effect.forEach(fresh, ({ saved, origin }) =>
-          this.come(group, new Followed(group.match, group.ears, above, saved, origin, { at: last, id: undefined })), { discard: true }),
+        Effect.forEach(fresh, one => this.come(
+          group, new Followed(group.match, group.ears, above, one.saved, one.origin, { at: last, id: undefined }), sitter(one)
+        ), { discard: true }),
         Effect.sync(() => {
           // One that is drawn later is in front, so what came late because of a correction takes the place it always had.
           const at = (node: Live) => followedOf(node)!.saved.id
@@ -377,14 +509,14 @@ export class Followers {
     })
   }
 
-  private come(group: Group, followed: Followed): Run {
+  private come(group: Group, followed: Followed, sitter: Playing | undefined): Run {
     return Effect.suspend(() => {
       const { saved } = followed, found = find(followed.at(), saved.id)
       if (!found) return Effect.void
       const props = observe(followed, found.live.shape!.of, shape => shape)
       seen.set(props, followed)
       group.members.set(saved.id, followed)
-      return Effect.map(group.holder.join!(props), live => {
+      return Effect.map(group.holder.join!(props, sitter && { ...sitter, match: group.match.node }), live => {
         followed.live = live
         live.undo.push(() => {
           group.leaving.delete(followed)

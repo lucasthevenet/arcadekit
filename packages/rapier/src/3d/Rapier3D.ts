@@ -29,14 +29,14 @@ async function load() {
  * import { Rapier3D } from "@arcadekit/rapier/3d"
  *
  * class Ball extends Node.Service<Ball>()("Ball", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const body = yield* Body3D.make(Body.dynamic({ shape: Shape.sphere(0.5) }), { x: 0, y: 5, z: 0 })
  *     return { pose: body.pose.get }
  *   })
  * }) {}
  *
  * const program = Effect.gen(function*() {
- *   const session = yield* Session.run(Session.local(Node.simulation(Ball)))
+ *   const session = yield* Session.run(Node.simulation(Ball))
  *   yield* session.tick()
  *   return session.read(ball => ball.pose)
  * })

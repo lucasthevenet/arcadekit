@@ -1,0 +1,47 @@
+import { Effect, Schema, type Scope } from "effect"
+import type { Policy } from "arcadekit"
+import { Message, Node } from "arcadekit"
+import { SessionAuth } from "arcadekit/rooms"
+import { Room } from "arcadekit/server"
+import * as Rooms from "./fixtures/rooms/directory.ts"
+
+export class Scored extends Message.make("Scored", { points: Schema.Int }) {}
+class Ranked extends Node.Service<Ranked>()("Ranked", {
+  props: Schema.Struct({ runId: Schema.String }),
+  make: (_: { readonly runId: string }) => Effect.void
+}) {}
+const RankedGame = Node.simulation(Ranked, { emits: [Scored] })
+
+interface Scores { readonly scores: unique symbol }
+interface Unavailable { readonly _tag: "Unavailable" }
+interface Accounts { readonly accounts: unique symbol }
+declare const authenticate: SessionAuth.Verify<{ token: string }, "expired", Accounts>
+/** A policy of the match carries both what the host needs and how the match can end. */
+declare const ranking: Policy.Authority<Unavailable, Scores>
+const opening = Rooms.open(plan => Room.open(RankedGame, { ...plan, props: { runId: "a" }, policies: [ranking] }), {
+  teams: ["red", "blue"], authenticate
+})
+declare const directory: Effect.Success<typeof opening>
+const joining = directory.matchmake({ token: "demo" }, { pool: "ranked", team: "blue" })
+declare const member: Effect.Success<typeof joining>
+member.invite({ role: "spectator" })
+member.setTeam("red")
+type Equal<A, B> = [A, B] extends [B, A] ? true : false
+type Check<A extends true> = A
+export type Checks = [
+  Check<Equal<Effect.Services<typeof opening>, Scope.Scope | Scores | Accounts>>,
+  Check<Equal<Effect.Error<typeof joining>, "expired" | Rooms.Failure>>,
+  Check<Unavailable extends Effect.Error<typeof member.awaitEnd> ? true : false>,
+  // A seat is a place in the roster, so a view names one by number and never by a member of its own.
+  Check<Equal<Effect.Success<typeof member.read>["members"][number]["role"], "player" | "spectator">>
+]
+// @ts-expect-error A room keeps the props its game needs
+Rooms.open(plan => Room.open(RankedGame, plan), { teams: ["red", "blue"], authenticate })
+// @ts-expect-error The match is a room that is open, and not a game
+Rooms.open(() => RankedGame, { teams: ["red"], authenticate })
+// @ts-expect-error The verifier requires an object with a token
+directory.create("raw")
+// @ts-expect-error Unknown team
+member.setTeam("green")
+// @ts-expect-error Reconnecting requires both authentication and the seat secret
+directory.reconnect({ token: "demo" })

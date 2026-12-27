@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect"
 import type * as Message from "../../Message.js"
 import { type Signal, signalOf } from "../../internal/node/cell.js"
 import {
-  adopt, Channel, type Kind, Making, pathOf, reach, rest, touch, type Current
+  adopt, Channel, type Kind, Making, mark, pathOf, reach, recall, rest, touch, type Current
 } from "../../internal/node/tree.js"
 import { worldKey } from "../../internal/node/look.js"
 import { draw, hash } from "../../internal/kernel/records.js"
@@ -45,7 +45,7 @@ export function hold<V, W>(
   const world = plan["~arcadekit/World"]
   const make = () => Effect.map(Making, (node): Held<V, W> => {
     const { tree } = node, { services } = tree
-    const actions = world.actions(tree.lists)
+    const actions = world.actions(tree.actions)
     /** Open for as long as the systems of a tick run. Handlers they call work on the same world. */
     let now: Transaction<V, W> | undefined
     const edit = (tx: Transaction<V, W>, change: (world: W) => undefined) => {
@@ -76,23 +76,19 @@ export function hold<V, W>(
     node.cells.push(within(tx => { if (setup) edit(tx, setup) }, world.begin()))
     node.codecs.push({ encode: world.encode, decode: world.decode })
     node.processes.push(Effect.sync(() => {
-      const beat = rest(node).beat!, input: Record<string, number> = {}
-      const seats = tree.roster.map((player, slot) => {
+      const beat = rest(node).beat!
+      const seats = tree.players.map(({ id: player, slot }) => {
         const own = Object.fromEntries(actions.map(action =>
           [action, tree.hears(node, player, action) ? beat.level(player, action) : 0]))
-        // Several members may hold one axis. The strongest of them counts.
-        for (const [action, value] of Object.entries(own)) {
-          if (Math.abs(value) > Math.abs(input[action] ?? 0)) input[action] = value
-        }
         return { slot, player: player as Id, input: own }
       })
       const dice = tree.dice, frame: Frame = {
-        services, tick: tree.tick, dt: tree.dt, input, seats, timer: beat.timer,
+        services, tick: tree.tick, dt: tree.dt, seats, timer: beat.timer,
         random: Object.assign(() => dice.nextDoubleUnsafe(), {
           for: streams(`${tree.seed}/${node.id}/${tree.tick}`)
         }),
         engine(type, read) { if (heard.has(type.tag)) read().forEach(tell) },
-        send: tell, announce: beat.announce
+        send: tell
       }
       touch(node)
       node.cells[0] = within(tx => tx.execute(frame), world.begin(node.cells[0]))
@@ -101,10 +97,13 @@ export function hold<V, W>(
     return {
       view: Effect.sync(() => {
         reach(node)
+        recall(node, 0)
         return now ? now.reader : node.cells[0] as V
       }),
       change: change => Effect.sync(() => {
         touch(node)
+        // A change is only a part of the world, so what was guessed about the rest of it still is.
+        if (tree.guess) mark(node, 0)
         if (now) edit(now, change)
         else node.cells[0] = within(tx => edit(tx, change), world.begin(node.cells[0]))
       }),
@@ -115,5 +114,5 @@ export function hold<V, W>(
     }
   })
   const kind: Kind = { key: worldKey, make }
-  return Effect.flatMap(Making, parent => adopt(kind, name, {}, parent)) as never
+  return adopt(kind, name, {}) as never
 }

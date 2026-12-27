@@ -8,14 +8,12 @@ interface Shot {
   speed: number
   boost: number
   lean: number
-  shake: number
   narrow: boolean
   reducedMotion: boolean
 }
 
 export function raceCamera(f: ReturnType<typeof frame>, shot: Shot) {
   const { d, x, time, speed, boost, lean, narrow, reducedMotion } = shot
-  const shake = reducedMotion ? 0 : shot.shake
   // Arc around the starting grid, settling into chase before the lights
   // change. Blend viewing directions so the distant apex can't pull the
   // camera away from the pilot at the beginning of the shot.
@@ -23,10 +21,7 @@ export function raceCamera(f: ReturnType<typeof frame>, shot: Shot) {
   const angle = (ready - 1) * (narrow ? 0.45 : 0.715)
   const radius = T.MathUtils.lerp(narrow ? 10.8 : 7.35, 9.2, ready)
   const eye = f
-    .at(
-      (narrow ? 0.96 : 0.84) * x + radius * Math.sin(angle) + shake * 0.16 * Math.sin(time * 121),
-      2.84 + 0.93 * ready + shake * 0.18 * Math.cos(time * 85)
-    )
+    .at((narrow ? 0.96 : 0.84) * x + radius * Math.sin(angle), 2.84 + 0.93 * ready)
     .addScaledVector(f.forward, -radius * Math.cos(angle))
   const chase = frame(d + 21)
     .at(0.75 * x, 0.76)

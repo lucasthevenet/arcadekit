@@ -3,16 +3,17 @@ title: "Inspect a running game"
 topics: [inspector]
 ---
 
-Mount the inspector in the same Effect scope as your page during development. It works with any handle `Browser.attach` returns, whatever the view draws. The panel runs in a local iframe and has no server, network connection or dependency on Effect UI. Use your root view for `GameView` and your input group for `Pad`.
+Mount the inspector in the same Effect scope as your page during development. It works with any handle `Browser.attach` returns, whatever the view draws. The panel runs in a local iframe and has no server, network connection or dependency on Effect UI. Use your root view for `GameView` and your [table of keys](/guides/input/#say-which-keys-do-it) for `PadKeys`.
 
 ```ts
 import { Effect } from "effect"
+import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 
 export function debug(element: HTMLElement) {
   return Effect.scoped(Effect.gen(function*() {
-    const handle = yield* Browser.attach(GameView, element, { actions: [Pad] })
+    const handle = yield* Browser.attach(GameView, element).pipe(Effect.provide(Input.layer(PadKeys)))
     yield* Inspector.mount(handle, { open: true, maxTicks: 600 })
     yield* Browser.drive(handle, element)
   }))
@@ -21,12 +22,12 @@ export function debug(element: HTMLElement) {
 
 A page is a tree of nodes, and some of them hold a match. The picker beside the transport buttons says which part the panel reads. **Page** shows the nodes of the page itself. A match goes by the path of the node that holds it, such as `Page/Match`, and shows the nodes of the game with the clock, the checkpoint and the recording that belong to it.
 
-**Pause** stops the host clock, so every match on the page stops with it. Use the arrows to browse the window or advance one tick while paused. Scrubbing the timeline, or selecting an activity row or a profile bar, pauses the game on that tick. The panel and the page both show it: the nodes, worlds and physics bodies of each match go back to where that commit had them, and forward again as you return. No tick runs again. A tick keeps one commit of each match, the predicted one. The nodes of the page keep no past, so a menu or a score that the page counts stays as it is. **Resume** returns to the live edge.
+**Pause** stops the host clock, so every match on the page stops with it. Use the arrows to browse the window or advance one tick while paused. Scrubbing the timeline, or selecting an activity row or a profile bar, pauses the game on that tick. The panel and the page both show it: the nodes, worlds and physics bodies of each match go back to where that commit had them, and forward again as you return. No tick runs again. A tick keeps one commit of each match, the predicted one. The nodes of the page keep no past, so a menu or a score that the page counts stays as it is. What [follows a game node](/guides/page/) ended with it, so a game node that is gone by now is not drawn in an earlier tick. **Resume** returns to the live edge.
 
 | Tab | What to look for |
 | --- | --- |
 | **Nodes** | Select a node to see its states, its pose, its props and the link of a match it holds. A state goes by the name `make` returns it under. One that a node keeps to itself goes by its place, such as `State 2`. Changed scalar fields show the preceding value. The root of a match also shows what the game `shows`, the seed, the roster and the random state. |
-| **Activity** | Filter by kind, or by a name or node. **Input** is a press or a choice, with the player that made it. **Emitted** is a message the game announced. A **Transition** is a node that came or went. Select a row to read its data. |
+| **Activity** | Filter by kind, or by a name or node. **Input** is a press or a message of a player, with the player that made it. **Emitted** is a message the game announced. A **Transition** is a node that came or went. Select a row to read its data. |
 | **World** | Select a node that holds an [ECS world](/guides/ecs/). Enter an entity index or step between live entities. Inspect its generation, components and relations, and the resources and systems of the world. |
 | **Profile** | Select a slow tick, see which nodes and systems took the time and compare display frames, memory and network samples. |
 

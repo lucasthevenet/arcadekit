@@ -1,4 +1,4 @@
-import { Node, type Player } from "arcadekit"
+import { Input, Node } from "arcadekit"
 import { Effect } from "effect"
 import { Pilot as Controls } from "./controls.ts"
 import { impactTicks, limit } from "./contacts.ts"
@@ -8,7 +8,6 @@ import { approach, Boosted, type Flight, Race } from "./craft.ts"
 const finish = laps * length
 export const cruiseSpeed = 110
 export const boostSpeed = 155
-export { impactTicks }
 const rechargeTicks = 8 * 60
 
 const grounded: Flight = {
@@ -82,13 +81,13 @@ function score(before: Flight, motion: ReturnType<typeof fly>, ticks: number): F
 
 // The craft a player flies. It owns how it flies, its battery and its laps.
 export class Pilot extends Node.Service<Pilot>()("Pilot", {
-  make: Effect.fnUntraced(function* ({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function* () {
     // These numbers change together, so they are one value.
     const flight = yield* Node.state(grounded)
 
     yield* Node.connect(
-      Node.pressed(Controls.Boost, player),
-      Effect.fnUntraced(function* () {
+      Input.pressed(Controls.Boost),
+      Effect.fn(function* () {
         const race = yield* Race
         const { charge, finished } = yield* flight.get
         if ((yield* race.clock) < 0 || finished || charge < 1) return
@@ -97,8 +96,8 @@ export class Pilot extends Node.Service<Pilot>()("Pilot", {
       })
     )
 
-    const steer = Effect.fnUntraced(function* (before: Flight, dt: number) {
-      const { Steer, Left, Right, Brake } = yield* Node.input(Controls, player)
+    const steer = Effect.fn(function* (before: Flight, dt: number) {
+      const { Steer, Left, Right, Brake } = yield* Input.read(Controls)
       return fly(before, Number(Right) - Number(Left) || Steer, Brake, dt)
     })
     const commit = (before: Flight, motion: ReturnType<typeof fly>, ticks: number) => {

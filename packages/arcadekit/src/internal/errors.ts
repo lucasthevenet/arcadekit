@@ -45,6 +45,23 @@ export class Desync extends Data.TaggedError("Desync")<{
   readonly actual: string
 }> {}
 
+/** Why a machine may not be in a match. */
+export type Refusal = "full" | "denied" | "version" | "game" | "closed" | "checkpoint"
+
+/**
+ * The room said no, or this machine cannot play what the room plays. A `Session.Transport` fails with it to say why, and
+ * the link of the match is `refused` then.
+ */
+export class Refused extends Data.TaggedError("Refused")<{
+  readonly reason: Refusal
+  /** The same for a developer, such as which version was expected. */
+  readonly detail?: string
+}> {
+  override get message() {
+    return this.detail ?? `The match refused this machine: ${this.reason}`
+  }
+}
+
 /** The policies of a session fell further behind than its queue holds. */
 export class PolicyBusy extends Data.TaggedError("PolicyBusy") {}
 

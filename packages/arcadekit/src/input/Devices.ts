@@ -6,7 +6,10 @@ export interface GamepadState {
   readonly buttons: readonly { readonly pressed: boolean; readonly value: number }[]
 }
 
-/** Absolute positions are fractions of the surface. Movement and wheel distances are CSS pixels. */
+/**
+ * What a pointer does on the picture, a surface that a view draws. Where it is counts in fractions of the picture from the top
+ * left, and beyond them for a drag that has left it. Movement and wheel distances are CSS pixels.
+ */
 export interface Pointer {
   readonly type: "down" | "move" | "up" | "cancel"
   readonly device: "mouse" | "pen" | "touch"
@@ -16,11 +19,6 @@ export interface Pointer {
   readonly buttons: number
   readonly dx?: number
   readonly dy?: number
-  /**
-   * Where the pointer is inside the renderer surface it is over, in fractions from that surface's top left, or
-   * absent when it is over none. A host that paints on canvases fills this in; a headless one leaves it out.
-   */
-  readonly on?: { readonly x: number; readonly y: number }
 }
 
 /** A mounted reader accepts ordered hardware observations without depending on the DOM. */

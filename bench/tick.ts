@@ -11,6 +11,7 @@
 import assert from "node:assert/strict"
 import { Effect } from "effect"
 import { Input, Node, Player, Session } from "arcadekit"
+import { present } from "../packages/arcadekit/dist/internal/kernel/players.js"
 
 interface Wound {
   readonly id: number
@@ -145,7 +146,7 @@ function advance(state: DuelState, moves: readonly [number, number]): DuelState 
   return { tick, round, clock, fighters: f, impacts, serial, minds, luck }
 }
 
-const Hands = Input.actions("Duel", { Move: Input.axis([Input.keys("ArrowLeft", "ArrowRight")]) })
+const Hands = Input.actions("Duel", { Move: Input.axis() })
 
 const [left, right] = [Player.Id.make("0"), Player.Id.make("1")]
 
@@ -153,7 +154,7 @@ class Duel extends Node.Service<Duel>()("Duel", {
   make: Effect.fnUntraced(function*() {
     const duel = yield* Node.state(begin())
     yield* Node.process(Effect.gen(function*() {
-      const mine = yield* Node.input(Hands, left), theirs = yield* Node.input(Hands, right)
+      const mine = yield* Player.of(left).read(Hands), theirs = yield* Player.of(right).read(Hands)
       yield* duel.update(now => advance(now, [mine.Move, theirs.Move]))
     }))
     return { now: duel.get }
@@ -166,7 +167,7 @@ const sound = ({ fighters }: DuelState) =>
 
 const ticks = 1500, depth = 12, warmup = 4, rounds = 11
 const round = (n: number) => Math.round(n * 100) / 100
-const open = () => Effect.runSync(Session.run(Session.local(DuelGame, { seats: 2 })))
+const open = () => Effect.runSync(Session.run(DuelGame, { people: 2 }))
 
 /** Microseconds per run of `once`, by round. The first rounds warm up the code and fill the lists of the state. */
 function measure(once: () => void) {
@@ -195,12 +196,12 @@ assert.deepEqual(local.confirmed.game.read(duel => duel.now), state, "the sessio
 function corrected() {
   const session = open(), { line } = session
   const walking = (at: number): Input.Frame =>
-    ({ actions: { [Hands.Move.id]: at % 2 ? 1 : -1 }, groups: [], messages: [] })
+    ({ actions: { [Hands.Move.id]: at % 2 ? 1 : -1 }, groups: [] })
   let alone = begin()
   const samples: number[] = []
   const total = (warmup + rounds) * ticks / depth
   for (let at = 1; at < total + depth; at++) {
-    line.enroll(at, ["0", "1"])
+    line.enroll(at, present(["0", "1"]))
     line.submit(at, "0", Input.neutral)
     line.advance()
     const late = at - depth + 1

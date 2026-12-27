@@ -12,10 +12,11 @@ topics: [inspector]
 | **Memory** | Nodes, live entities, allocated entity slots, typed columns and presence maps, Rapier snapshot bytes, bodies and active contacts, summed over the page and its matches. JS heap use appears when available. |
 | **Network** | UTF-8 bytes, packets and backpressure, plus the prediction lead and rollback totals the session's own timeline keeps. |
 
-For a Rapier game, set `collisions` on the panel. The overlay needs two things from the page: which canvas it draws over, and where a point in world space lands on it. This example uses 50 pixels per metre with positive Y pointing down. Supply your root view as `GameView` and its input group as `Pad`.
+For a Rapier game, set `collisions` on the panel. The overlay needs two things from the page: which canvas it draws over, and where a point in world space lands on it. This example uses 50 pixels per metre with positive Y pointing down. Supply your root view as `GameView` and its [table of keys](/guides/input/#say-which-keys-do-it) as `PadKeys`.
 
 ```ts
 import { Effect } from "effect"
+import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 
@@ -30,13 +31,13 @@ const collisions: NonNullable<Inspector.Options["collisions"]> = {
 
 export const debug = (element: HTMLElement) =>
   Effect.scoped(Effect.gen(function*() {
-    const handle = yield* Browser.attach(GameView, element, { actions: [Pad] })
+    const handle = yield* Browser.attach(GameView, element).pipe(Effect.provide(Input.layer(PadKeys)))
     yield* Inspector.mount(handle, { open: true, tab: "profile", maxTicks: 240, collisions })
     yield* Browser.drive(handle, element)
   }))
 ```
 
-**Collisions** draws Rapier's debug lines over the tick the panel shows. For a 3D camera read `x`, `y` and `z` in `project` and return `undefined` for a point behind the camera. The callback also receives `size`, `dimension` and `tick`. `Collisions.lines(session.state.game)` gives the same geometry for a renderer of your own, while the solver's scope is open. Geometry is asked for on demand, and only while the overlay is on.
+**Collisions** draws Rapier's debug lines over the tick the panel shows. For a 3D camera give `camera.worldToScreen` of `x`, `y` and `z`, which is `undefined` for a point behind it. The callback also receives `size`, `dimension` and `tick`. `Collisions.lines(session.state.game)` gives the same geometry for a renderer of your own, while the solver's scope is open. Geometry is asked for on demand, and only while the overlay is on.
 
 ## Profile without a browser
 
@@ -48,7 +49,7 @@ import { Session } from "arcadekit"
 import { Profiler } from "arcadekit/inspector"
 
 const measured = Effect.scoped(Effect.gen(function*() {
-  const game = yield* Session.run(Session.local(RaceGame, { props: { runId: "practice" } }))
+  const game = yield* Session.run(RaceGame, { props: { runId: "practice" } })
   const profile = yield* Profiler.attach(game, { maxTicks: 120 })
   game.press("0", Pad.Boost)
   for (let i = 0; i < 12; i++) yield* game.tick()
@@ -65,29 +66,20 @@ One tool watches a game at a time, and `Inspector.mount` is one: a `Profiler.att
 
 ## Measure a transport
 
-Wrap the link the session actually speaks on, at the boundary where the room hands it over. A meter can aggregate several connections.
+Wrap the link that the match speaks on, where the page opens it. A meter can aggregate several connections.
 
 ```ts
 import { Effect, Layer } from "effect"
 import { Session } from "arcadekit"
 import { Profiler } from "arcadekit/inspector"
+import { Transport } from "arcadekit/transport"
 
 const meter = Profiler.traffic()
 
-/** The same room, with every link it hands over counted. */
-export const metered = (room: Layer.Layer<Session.Transport>) =>
-  Layer.provide(
-    Layer.effect(Session.Transport)(Session.Transport.use(transport =>
-      Effect.succeed(Session.Transport.of({
-        join: (name, options) =>
-          Effect.map(transport.join(name, options), joined => ({
-            ...joined,
-            connection: meter.wrap(joined.connection)
-          }))
-      }))
-    )),
-    room
-  )
+/** The way to the server, with everything that travels on it counted. */
+export const Metered = Layer.succeed(Session.Transport, {
+  connect: room => Effect.map(Transport.connect("wss://example.com/" + room), link => meter.wrap(link))
+})
 ```
 
 Counters advance after a send or a receive that succeeded. Packet sizes exclude WebSocket and lower-level headers. `meter.reset()` starts the count again, and for a link of your own `meter.packet("sent", packet)` and `meter.packet("received", reply)` count at the boundary. Pass `network: meter.read` to `Profiler.attach` or to `Inspector.mount` to put those counters in the report; a callback of your own can add readings such as `rttMs` and `lostPackets`. Provide `heapUsed` for a platform without `performance.memory`, and `now` for a monotonic clock of your own in milliseconds. A sample that throws or returns a value that does not fit increments `summary.sampleErrors` and never interrupts the game. The [rollback bench](../../../../../../bench/rollback.ts) measures packet volume this way, around a session host.

@@ -2,11 +2,10 @@ import { Cause, Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { Browser, WebAudio } from "arcadekit/browser"
-import { Menu } from "../game/game.ts"
-import { Pilot } from "../race/controls.ts"
+import { Browser, Canvas, WebAudio } from "arcadekit/browser"
 import { Lens } from "../world/optics.ts"
 import { graphics } from "./graphics.ts"
+import { MenuKeys, PilotKeys } from "./keys.ts"
 import { screen } from "./screen.ts"
 import { platform } from "./services.ts"
 import "@fontsource-variable/archivo/standard.css"
@@ -15,10 +14,8 @@ import "./style.css"
 
 const app = document.getElementById("app")!
 const play = Effect.gen(function* () {
-  yield* WebAudio.unlockOn(document)
-  yield* WebAudio.pauseWhileHidden(document)
   const { quality } = yield* Lens
-  const handle = yield* Browser.attach(screen, app, { actions: [Menu, Pilot] })
+  const handle = yield* Browser.attach(screen, app).pipe(Effect.provide(Input.layer(MenuKeys, PilotKeys)))
   handle.clock.watch({
     drawn: frame => {
       if (frame.intervalMs !== null) quality.sample(frame.intervalMs)
@@ -30,9 +27,9 @@ const play = Effect.gen(function* () {
   Effect.provide(platform),
   Effect.provide([
     graphics,
-    Asset.layer(),
-    WebAudio.layer(),
-    Layer.provide(Input.layerBindings({ key: "ion-rush" }), KeyValueStore.layerMemory)
+    Canvas.layer,
+    Layer.provide(WebAudio.layer(), Asset.layer()),
+    Layer.provide(Input.layerStore({ key: "ion-rush" }), KeyValueStore.layerMemory)
   ]),
   Effect.catchCause(cause =>
     Effect.sync(() => {

@@ -11,7 +11,7 @@
  * import { Rapier3D } from "@arcadekit/rapier/3d"
  *
  * class Ball extends Node.Service<Ball>()("Ball", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     yield* Body3D.setup({ gravity: { x: 0, y: -20, z: 0 } })
  *     const body = yield* Body3D.make(Body.dynamic({ shape: Shape.sphere(0.5) }), { x: 0, y: 8, z: 0 })
  *     return { pose: body.pose.get }
@@ -19,7 +19,7 @@
  * }) {}
  *
  * export const program = Effect.gen(function*() {
- *   const session = yield* Session.run(Session.local(Node.simulation(Ball)))
+ *   const session = yield* Session.run(Node.simulation(Ball))
  *   yield* session.tick()
  * }).pipe(Effect.provide(Rapier3D.layer))
  * ```

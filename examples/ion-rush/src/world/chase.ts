@@ -20,10 +20,10 @@ interface Shot {
 }
 
 class Eye extends Node.Service<Eye>()("Eye", {
-  make: Effect.fnUntraced(function* ({ view, power, inside }: Shot) {
+  make: Effect.fn(function* ({ view, power, inside }: Shot) {
     const lens = yield* Lens
     yield* Node3D.bind(Effect.map(view, ({ eye: { x, y, z }, rotation }) => ({ x, y, z, rotation })))
-    yield* Draw3D.Camera.add("Camera", {
+    return yield* Draw3D.Camera.add("Camera", {
       near: 0.45,
       far: 1900,
       fov: Effect.map(view, ({ fov }) => fov),
@@ -35,7 +35,7 @@ class Eye extends Node.Service<Eye>()("Eye", {
 // Follow the pilot's interpolated track position. The sky follows the eye's
 // position only, so looking into a bend leaves the sun on the horizon.
 export class Chase extends Node.Service<Chase>()("Chase", {
-  make: Effect.fnUntraced(function* () {
+  make: Effect.gen(function* () {
     const race = yield* Race
     const { sun, quality } = yield* Lens
     const { sky } = yield* Art
@@ -47,13 +47,7 @@ export class Chase extends Node.Service<Chase>()("Chase", {
     const lap = Effect.map(flight, ({ distance }) => distance % length)
     const inside = Effect.map(lap, tunnelLight)
     const view = Effect.gen(function* () {
-      const { distance, x, speed, hit } = yield* flight
-      // The pilot comes first in a contact pair. Take the strongest kick
-      // so several impacts on one tick don't shake the camera off course.
-      let shake = hit / impactTicks
-      for (const contact of yield* race.contacts) {
-        if (contact.a === 0) shake = Math.max(shake, 0.55 * contact.strength * (contact.ticks / impactTicks) ** 2)
-      }
+      const { distance, x, speed } = yield* flight
       return raceCamera(frame(distance), {
         d: distance,
         x,
@@ -61,7 +55,6 @@ export class Chase extends Node.Service<Chase>()("Chase", {
         lean: yield* lean,
         time: (yield* clock) / 60,
         boost: surge(speed),
-        shake,
         narrow: window.innerWidth < window.innerHeight,
         reducedMotion: motion?.matches ?? false
       })
@@ -92,6 +85,26 @@ export class Chase extends Node.Service<Chase>()("Chase", {
       material: sky.material,
       position: Effect.map(view, ({ eye }) => eye.toArray())
     })
-    yield* Eye.add("Eye", { view, power, inside })
+    const camera = yield* Eye.add("Eye", { view, power, inside })
+
+    // A paused session holds the same impact for many page ticks. Trigger
+    // only on the first one, taking the strongest impact in a pile-up.
+    const lastImpact = yield* Node.state(-1)
+    yield* Node.process(
+      Effect.gen(function* () {
+        const tick = yield* race.clock
+        if (tick === (yield* lastImpact.get)) return
+        const { hit } = yield* race.pilot
+        let strength = hit === impactTicks ? 1 : 0
+        for (const contact of yield* race.contacts) {
+          if (contact.a === 0 && contact.ticks === impactTicks) {
+            strength = Math.max(strength, 0.55 * contact.strength)
+          }
+        }
+        if (strength === 0) return
+        yield* lastImpact.set(tick)
+        if (!motion?.matches) yield* camera.shake({ amplitude: 12 * strength, duration: "400 millis" })
+      })
+    )
   })
 }) {}

@@ -15,7 +15,7 @@ import { Node } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
 class Garden extends Node.Service<Garden>()("Garden", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const height = yield* Node.state(0), blooming = yield* Node.state(false)
     const bloom = yield* Node.timer("2 seconds", blooming.set(true))
     const season: Node.Timer = yield* Node.every("1 second", Effect.gen(function*() {
@@ -75,13 +75,13 @@ Use `Random` of Effect. Every draw is part of the match, so a replay rolls the s
 | `yield* Random.choice(["fox", "hare"])` | One of a list |
 | `yield* Random.shuffle(deck)` | The list in another order |
 
-The seed is an option of the match, as in `Session.local(Game, { seed: 7 })`. The same seed and the same input give the same game. Without one the seed is 1, so give every match its own if it should not repeat the last one.
+The seed is an option of the match, as in `at: Session.here({ seed: 7 })`. The same seed and the same input give the same game. Without one the seed is 1, so give every match its own if it should not repeat the last one.
 
 All nodes of a match draw from one row of numbers. One more draw somewhere changes every number after it. Nothing is wrong with that, but a test that expects certain numbers has to be adjusted when you add a draw.
 
 [Entity systems](/guides/ecs/) draw from the same numbers with `random()`. They can also call `random.for("sparks")`, which gives numbers that depend only on the seed, the node of the world, the tick and that name. It starts over on every tick and changes nobody else's numbers.
 
-A view cannot draw from the match. Sparks and leaves that only decorate the picture belong to [particles](/guides/particles/), which have a seed of their own.
+The page cannot draw from the match. Sparks and leaves that only decorate the picture belong to [particles](/guides/particles/), which have a seed of their own.
 
 On a page, `Random` and `Clock` are those of the machine. That is the place to choose a new seed.
 
@@ -91,9 +91,9 @@ import { Session } from "arcadekit"
 const GardenGame = Node.simulation(Garden)
 
 export class Visit extends Node.Service<Visit>()("Visit", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const seed = yield* Random.nextIntBetween(1, 1_000_000)
-    return { match: yield* Session.add("Match", Session.local(GardenGame, { seed })) }
+    return { match: yield* Session.add("Match", GardenGame, { at: Session.here({ seed }) }) }
   })
 }) {}
 ```

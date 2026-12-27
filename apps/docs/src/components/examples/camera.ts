@@ -1,19 +1,17 @@
-import { Camera2D, Viewport } from "arcadekit/camera"
-import { Bounds2, Vec2 } from "arcadekit/math"
+import { Bounds2, Scalar, Vec2 } from "arcadekit/math"
 
-const viewport = Viewport.make(240, 120)
-const bounds = Bounds2.make(Vec2.zero, Vec2.make(viewport.width, viewport.height))
-export const start = Viewport.center(viewport)
+const size = Vec2.make(240, 120), half = Vec2.scale(size, 0.5)
+export const start = half
 export const zoom = 2
 
-export function project(center: Vec2.Vec2, zoom: number) {
-  const camera = Camera2D.make({ viewport, center, bounds, zoom })
-  const { min } = camera.visible
-  const size = Bounds2.size(camera.visible)
-  const origin = camera.worldToScreen(Vec2.zero)
+/** What `Draw2D.Camera` shows of a park of this size, for a picture in SVG that has no nodes. */
+export function project({ x, y }: Vec2.Vec2, zoom: number) {
+  const view = Vec2.scale(half, 1 / zoom)
+  const center = Vec2.make(Scalar.clamp(x, view.x, size.x - view.x), Scalar.clamp(y, view.y, size.y - view.y))
+  const visible = Bounds2.fromCenter(center, Vec2.scale(view, 2))
   return {
-    center: camera.center,
-    frame: { x: min.x, y: min.y, width: size.x, height: size.y },
-    transform: `translate(${origin.x} ${origin.y}) scale(${camera.zoom})`
+    center,
+    frame: { x: visible.min.x, y: visible.min.y, width: 2 * view.x, height: 2 * view.y },
+    transform: `translate(${half.x - center.x * zoom} ${half.y - center.y * zoom}) scale(${zoom})`
   }
 }

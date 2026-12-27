@@ -1,12 +1,13 @@
 /**
  * Nodes that draw themselves in space: boxes, meshes, glTF models, particles, lights, fog and a camera. Add them to a node
- * of a page, most often to one that follows a node of a game, and put a {@link surface} on the page that shows them. `Three.layer` draws
- * them.
+ * of a page, most often to one that follows a node of a game, and put them on the page with `Browser.surface`.
+ * `Three.layer` draws them. What `Draw2D` draws lies over them, on a canvas of its own from a renderer such as
+ * `Canvas.layer`.
  *
  * Each of them is one object of Three.js for as long as its node lives, so a rollback of the game does not make it again.
  *
  * Every shape is drawn relative to the node that adds it, which is where `Node3D.place` or the game puts it. A game that
- * is flat has no such place in space. `Node3D.bind` puts a view where its data says.
+ * is flat has no such place in space. `Node3D.bind` puts a node where its data says.
  *
  * @example
  * ```ts
@@ -16,7 +17,7 @@
  * import { Draw3D, Three } from "@arcadekit/three"
  *
  * class Buoy extends Node.Service<Buoy>()("Buoy", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const at = yield* Node3D.place({ x: 0, y: 0, z: 0 })
  *     yield* Node.process(at.update(pose => ({ ...pose, x: pose.x + 0.01 })))
  *   })
@@ -27,21 +28,21 @@
  * }) {}
  *
  * class Page extends Node.Service<Page>()("Page", {
- *   make: Effect.fnUntraced(function*() {
- *     const match = yield* Session.add("Match", Session.local(Node.simulation(Buoy)))
+ *   make: Effect.gen(function*() {
+ *     const match = yield* Session.add("Match", Node.simulation(Buoy))
  *     yield* Draw3D.DirectionalLight.add("Sun", { position: [1, 2, 3], intensity: 3 })
  *     yield* Node.follow(Buoy, BuoyView, { in: match })
  *     yield* Eye.add("Eye")
  *   })
  * }) {}
  * class Eye extends Node.Service<Eye>()("Eye", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     yield* Node3D.place({ x: 0, y: 2, z: 6 })
  *     yield* Draw3D.Camera.add("Camera", { lookAt: [0, 0, 0] })
  *   })
  * }) {}
  *
- * export const program = Browser.run(Draw3D.surface(Page, { size: "fill" }), document.body).pipe(
+ * export const program = Browser.run(Browser.surface(Page, { size: "fill" }), document.body).pipe(
  *   Effect.provide(Three.layer), Effect.scoped
  * )
  * ```
@@ -128,7 +129,7 @@ export interface ParticlesProps extends Omit<Particles3D.Config, "rate"> {
  * import { Draw3D } from "@arcadekit/three"
  *
  * class Craft extends Node.Service<Craft>()("Craft", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const place = yield* Node3D.place({ x: 0, y: 1, z: 0 }), speed = yield* Node.state(0.2)
  *     yield* Node.process(Effect.flatMap(speed.get, speed => place.update(at => ({ ...at, z: at.z - speed }))))
  *     return { speed: speed.get }
@@ -136,7 +137,7 @@ export interface ParticlesProps extends Omit<Particles3D.Config, "rate"> {
  * }) {}
  *
  * export class CraftView extends Node.Service<CraftView>()("CraftView", {
- *   make: Effect.fnUntraced(function*(craft: Node.Observed<typeof Craft>) {
+ *   make: Effect.fn(function*(craft: Node.Observed<typeof Craft>) {
  *     yield* Draw3D.Box.add("Hull", { scale: [1, 0.4, 2], lit: true })
  *     const flame = yield* Draw3D.Particles.add("Flame", {
  *       capacity: 400, rate: Effect.map(craft.speed, speed => speed * 20), lifetime: [10, 25], speed: [0.02, 0.06],
@@ -179,16 +180,51 @@ export class Fog extends Node.Service<Fog>()("Fog", {
 }) {}
 
 /** How a camera sees. Where it is and which way it looks is up to the node that adds it. */
-export interface CameraProps extends Omit<Three.Camera, keyof Three.Transform> {
-  /** Look at this point of the picture. Without it, a camera looks along -z of its node. */
-  readonly lookAt?: Three.Vec3
-}
+export interface CameraProps extends Renderer.Look3D, Pick<Three.Camera, "panel"> {}
+
+const camera = nodes.camera(Renderer.optics3D)
 /**
- * Looks from where the node is that adds it, so one in the node of a car goes with the car. The first one of a picture is
- * used, and the next one when that is gone.
+ * Looks from where the node is that adds it, so one in the node of a car goes with the car. A surface and a {@link layer}
+ * are each seen through one camera, the current one. That is the first in the tree, until another one says `makeCurrent`.
+ *
+ * It takes one step on each tick, after everything else has moved, and is drawn on its way between two.
+ *
+ * In a handler it answers for the picture that was drawn last, which is what the player saw. In a prop or a paint it
+ * answers for the one that is being drawn.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Node, Node3D, Seat } from "arcadekit"
+ * import { Browser } from "arcadekit/browser"
+ * import { Vec3 } from "arcadekit/math"
+ * import { Draw3D } from "@arcadekit/three"
+ *
+ * const Pad = Input.actions("Lookout", { Tap: Input.button() })
+ *
+ * export class Lookout extends Node.Service<Lookout>()("Lookout", {
+ *   make: Effect.gen(function*() {
+ *     const goal = yield* Node.state(Vec3.zero)
+ *     yield* Node3D.place({ x: 0, y: 6, z: 12 })
+ *     const camera = yield* Draw3D.Camera.add("Camera", { lookAt: [0, 0, 0], fov: 45 })
+ *     yield* Node.connect(Seat.anyone.pressed(Pad.Tap), Effect.fn(function*() {
+ *       const at = yield* Browser.pointer
+ *       if (!at) return
+ *       const { origin, direction } = yield* camera.ray(at)
+ *       // Where it meets the ground, which is at y = 0.
+ *       const far = -origin.y / direction.y
+ *       if (far > 0) yield* goal.set(Vec3.add(origin, Vec3.scale(direction, far)))
+ *     }))
+ *     return { goal: goal.get }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
  */
 export class Camera extends Node.Service<Camera>()("Camera", {
-  make: nodes.camera<CameraProps>()
+  make: (props: Renderer.Props<CameraProps>) => camera(props)
 }) {}
 
 /**
@@ -200,11 +236,3 @@ export class Camera extends Node.Service<Camera>()("Camera", {
  * @since 1.0.0-alpha.3
  */
 export const layer = nodes.layer
-
-/**
- * Show everything that a node of a page and the nodes below it draw. The page shows it like any HTML view.
- *
- * @category Constructors
- * @since 1.0.0-alpha.3
- */
-export const surface: Renderer.Nodes<Renderer3D, Renderer3D["Service"]>["surface"] = nodes.surface

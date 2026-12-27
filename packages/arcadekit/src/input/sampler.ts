@@ -1,28 +1,42 @@
 import { freeze } from "../internal/data.js"
-import { clamp, sampled, scalar } from "../internal/input.js"
-import { type Action, type AxisSource, type Binding, type ButtonSource, type Group, sourcesOf, type StickOptions, type Zone } from "./actions.js"
+import { buttonBit, clamp, scalar } from "../internal/input.js"
+import { levels, type Part, partsOf } from "../internal/parts.js"
+import { magnitude } from "../math/internal.js"
+import {
+  type Action, type AxisSource, type Binding, type ButtonSource, type LevelOf, sourcesOf, type StickOptions, type VectorAction
+} from "./actions.js"
 import type { Entry, Frame } from "./frame.js"
 import type { GamepadState, Pointer, Receiver } from "./Devices.js"
+import { defaultsOf, type Station } from "./layer.js"
 
 type Pads = readonly (GamepadState | null)[]
+
+/** An action that is held without a device, such as by a button of the page under a finger. */
+export interface Hold<V = LevelOf<Action>> {
+  /** Put an axis or a vector somewhere else. */
+  readonly move: (value: V) => void
+  readonly end: () => void
+}
 
 /** A receiver that turns one seat's device observations into one raw frame per host tick. */
 export interface Sampler extends Receiver {
   /** Everything observed since the previous call, as one frame. */
   readonly sample: (pads?: Pads) => Frame
+  /**
+   * Hold an action until `end`, whether or not a device drives it. A button is pressed by it unless something holds it
+   * already. An axis stands at `value`, from -1 to 1, and a vector at `{ x, y }`.
+   */
+  readonly hold: <const A extends Action>(action: A, value?: LevelOf<A>) => Hold<LevelOf<A>>
   /** Read other sources from now on. What is held stays held, and none of it counts as a new press. */
   readonly rebind: (bindings: readonly Binding[]) => void
 }
 
-export interface SamplerOptions {
-  /** The declarations this seat produces, as groups from `actions` or as single actions. */
-  readonly actions: readonly (Action | Group)[]
+/** What one seat samples: its tables, and its gamepad. Every connected one by default. */
+export interface SamplerOptions extends Station {
   /** The station on this machine. Seat 0 by default. */
   readonly seat?: number
-  /** Replacements for the declared defaults, by action id. Build a new sampler when a seat rebinds. */
+  /** What the player changed, by action id. */
   readonly bindings?: readonly Binding[]
-  /** Read this gamepad slot only. Every connected pad by default. */
-  readonly pad?: number
 }
 
 interface Tracked {
@@ -31,24 +45,19 @@ interface Tracked {
   readonly axes: readonly AxisSource[]
   readonly buttons: readonly ButtonSource[]
   readonly steps: number | undefined
+  /** The vector that this is an axis of, and which one. */
+  readonly of?: { readonly vector: VectorAction; readonly end: "x" | "y" }
   readonly delay: number
   readonly interval: number
   age: number
 }
-
-const zoneKey = (zone: Zone | undefined) =>
-  zone === undefined ? "" : `:${zone.x},${zone.y},${zone.width},${zone.height}`
 
 const sourceKey = (source: ButtonSource) =>
   source._tag === "Key"
     ? "Key:" + source.code
     : source._tag === "Pad"
       ? "Pad:" + source.button
-      : `PointerDown:${source.device}:${source.button}${zoneKey(source.zone)}${source.surface ? ":surface" : ""}`
-
-/** Whether a point of the surface, in fractions from its top left, lies in a region of it. */
-const within = (zone: Zone, at: { readonly x: number; readonly y: number }) =>
-  at.x >= zone.x && at.x <= zone.x + zone.width && at.y >= zone.y && at.y <= zone.y + zone.height
+      : `PointerDown:${source.device}:${source.button}`
 
 /** A notch of a typical wheel, in CSS pixels. One notch is a full step of a wheel axis. */
 const notch = 100
@@ -68,17 +77,18 @@ function shaped(n: number, { deadZone = 0, curve = 1 }: StickOptions) {
  * and a `repeat` button is pressed again on its repeat ticks. Axes are quantized to their `steps`, the strongest
  * source wins an axis and any source holds a button. An axis that a wheel wins is also in `turned`, because only
  * sampling knows which source moved it. On the tick a physical button goes down, the actions it
- * drives for this seat form one press group, so that routing can tell one button from two.
+ * drives for this seat form one press group, so that routing can tell one button from two. The two axes of a vector are
+ * two entries. Its dead zone is round, and it counts for sticks and for what an element holds, so that a stick that rests
+ * beside its center does not bend the way of a key.
  *
- * Bindings for actions this sampler does not know, and sources of the wrong kind for their action, are ignored. A
- * choice has no source, so a sampler skips it.
+ * Bindings for actions this sampler does not know, and sources of the wrong kind for their action, are ignored.
  *
  * @example
  * ```ts
  * import { Input } from "arcadekit"
  *
- * const Sail = Input.actions("Sail", { Boost: Input.button([Input.key("Space")]) })
- * const seat = Input.sampler({ actions: [Sail] })
+ * const Sail = Input.actions("Sail", { Boost: Input.button() })
+ * const seat = Input.sampler({ controls: [Input.bind(Sail, { Boost: [Input.key("Space")] })] })
  * seat.key("Space", true)
  * seat.sample().actions // { "Sail.Boost": { held: true, pressed: true } }
  * ```
@@ -92,11 +102,11 @@ export function sampler(options: SamplerOptions): Sampler {
   if (options.pad !== undefined && (!Number.isSafeInteger(options.pad) || options.pad < 0)) {
     throw new RangeError("Invalid gamepad index")
   }
-  const own = sampled(options.actions)
+  const own = options.controls.flatMap(({ actions }) => actions), table = defaultsOf([options])
+  const defaults = (action: Action) => table(action, 0)
   const driven = new Map<string, string[]>()
   const pointerSources: (ButtonSource & { readonly _tag: "PointerDown" })[] = []
-  const track = (bindings: readonly Binding[] | undefined) => own.map((action): Tracked => {
-    const sources = sourcesOf(action, seat, bindings)
+  const tracking = (action: Part, sources: readonly (AxisSource | ButtonSource)[], of?: Tracked["of"]): Tracked => {
     const axes: AxisSource[] = []
     const buttons: ButtonSource[] = []
     function drives(source: ButtonSource) {
@@ -128,49 +138,52 @@ export function sampler(options: SamplerOptions): Sampler {
     return {
       id: action.id, axis: control._tag === "Axis", axes, buttons,
       steps: control._tag === "Axis" ? control.steps : undefined,
-      delay: repeat?.delay ?? 0, interval: repeat?.interval ?? 0, age: 0
+      ...(of && { of }), delay: repeat?.delay ?? 0, interval: repeat?.interval ?? 0, age: 0
     }
-  })
+  }
+  const trackAll = (action: Action, from: (part: Part) => readonly (AxisSource | ButtonSource)[]) => partsOf(action).map((part, i) =>
+    tracking(part, from(part), action.control._tag === "Vector" ? { vector: action as VectorAction, end: i === 0 ? "x" : "y" } : undefined))
+  /** What was held here and is not among the actions of this seat. No device drives it. */
+  const others = new Map<string, Action>()
+  const track = (bindings: readonly Binding[] | undefined) => [
+    ...own.flatMap(action => trackAll(action, part => sourcesOf(defaults, part, seat, bindings))),
+    ...[...others.values()].flatMap(action => trackAll(action, () => []))
+  ]
   let tracked = track(options.bindings)
+  interface Holding {
+    readonly id: string
+    value: number
+    /** Whether no tick has seen it yet. */
+    fresh: boolean
+  }
+  const holds = new Set<Holding>()
+  /** What was held and let go inside this tick, so an axis is still read where it was tapped. */
+  const tapped = new Set<Holding>()
 
   const held = new Set<string>()
   const down = new Set<number>()
   /** Pad buttons that were down when the focus was lost. Each one has to be let go before it can press again. */
   const stale = new Set<number>()
-  type Place = { readonly x: number; readonly y: number }
-  /**
-   * Which pointers are down, what each one is and where it is, so a press can ask for a mouse, a pen or a finger.
-   * A pointer belongs to the region it went down in until it lifts, so a thumb may slide off its stick.
-   */
-  const touching = new Map<number, {
-    readonly device: Pointer["device"]; readonly buttons: number; readonly x: number; readonly y: number
-    readonly from: Place
-    /** Where it is inside the renderer surface it is over, or `undefined` when it is over none. */
-    readonly on?: { readonly x: number; readonly y: number }
-  }>()
-  /** Where a mouse or a pen rests, in fractions of the surface, which is what a zoned axis reads while hovering. */
-  const hover: { x: number; y: number; seen: boolean; on: { readonly x: number; readonly y: number } | undefined } =
-    { x: 0.5, y: 0.5, seen: false, on: undefined }
-  type At = { readonly x: number; readonly y: number; readonly on?: { readonly x: number; readonly y: number } }
-  /** Where each pointer that went down since the last tick pressed, so a tap is read where it landed. */
-  const tapped = new Map<number, At>()
-  /**
-   * Where a tap that started and ended inside this tick pressed. A finger holds nothing once it lifts, so a drag
-   * that ends recentres its axis, but a tap too short to span a tick is still read at the place it happened.
-   */
+  type At = { readonly x: number; readonly y: number }
+  /** Which pointers are down, what each one is and where it is on the picture. */
+  const touching = new Map<number, At & { readonly device: Pointer["device"]; readonly buttons: number }>()
+  /** Where a mouse or a pen was on the picture the last time. */
+  let rests: At | undefined
+  /** Where each finger that went down since the last tick pressed, so a tap is read where it landed. */
+  const landed = new Map<number, At>()
+  /** Where a finger pressed that has lifted since the last tick. A tap too short to span a tick is still read there. */
   let released: At | undefined
   const edges = new Set<string>()
   /** The actions that went from nothing holding them to something, even when the last tick still saw them held. */
   const starts = new Set<string>()
   const went: string[] = []
-  const mouse = { x: 0, y: 0 }
   const scroll = { x: 0, y: 0 }
   let pads: Pads = []
 
   /** A source goes down. Called before it counts as held, so an action that nothing else holds is pressed by it. */
   function edge(source: string) {
     for (const action of tracked) {
-      if (action.buttons.some(it => sourceKey(it) === source) && !action.buttons.some(isDown)) starts.add(action.id)
+      if (action.buttons.some(it => sourceKey(it) === source) && !holding(action)) starts.add(action.id)
     }
     if (edges.has(source)) return
     edges.add(source)
@@ -216,14 +229,8 @@ export function sampler(options: SamplerOptions): Sampler {
   }
 
   const matches = (
-    source: ButtonSource & { readonly _tag: "PointerDown" },
-    at: {
-      readonly device: Pointer["device"]; readonly buttons: number; readonly from: Place
-      readonly on?: Place
-    }
-  ) =>
-    (source.device === "any" || source.device === at.device) && (at.buttons & (1 << source.button)) !== 0 &&
-    (source.zone === undefined || within(source.zone, at.from)) && (source.surface !== true || at.on !== undefined)
+    source: ButtonSource & { readonly _tag: "PointerDown" }, at: { readonly device: Pointer["device"]; readonly buttons: number }
+  ) => (source.device === "any" || source.device === at.device) && (at.buttons & buttonBit(source.button)) !== 0
 
   const isDown = (source: ButtonSource) => {
     switch (source._tag) {
@@ -235,36 +242,44 @@ export function sampler(options: SamplerOptions): Sampler {
     }
   }
 
-  /** The pointer a zoned axis follows: one that went down in it, else a mouse or pen resting there if it `hovers`. */
-  const pointing = (zone: Zone, hovers: boolean) => {
-    for (const at of touching.values()) if (within(zone, at.from)) return at
-    if (hovers && touching.size === 0 && hover.seen && within(zone, hover)) return hover
-    return released && within(zone, released) ? released : undefined
-  }
+  const holding = ({ id, buttons }: Tracked) => buttons.some(isDown) || [...holds].some(hold => hold.id === id)
 
-  /** The pointer a surface axis follows: one that is down on a surface, else a mouse or pen resting on one. */
-  const onSurface = () => {
-    for (const at of touching.values()) if (at.on) return at.on
-    return (hover.seen ? hover.on : undefined) ?? released?.on
-  }
+  /** Where the pointer axes are: under a finger, else where a mouse or a pen rests. */
+  const pointed = () => [...touching.values()].find(({ device }) => device === "touch") ?? released ?? rests
 
   function value(source: AxisSource) {
     switch (source._tag) {
       case "Keys": return Number(held.has(source.positive)) - Number(held.has(source.negative))
       case "PadAxis": return shaped(padValue(source.axis), source)
       case "Pointer": {
-        if (source.surface === true) {
-          const at = onSurface()
-          return at === undefined ? 0 : clamp(2 * at[source.axis] - 1)
-        }
-        if (source.zone === undefined) return mouse[source.axis]
-        const at = pointing(source.zone, source.hover !== false)
-        if (at === undefined) return 0
-        const start = source.zone[source.axis]
-        const span = source.axis === "x" ? source.zone.width : source.zone.height
-        return clamp(2 * (at[source.axis] - start) / span - 1)
+        const at = pointed()
+        return at === undefined ? 0 : clamp(2 * at[source.axis] - 1)
       }
       case "Wheel": return scroll[source.axis] / notch
+    }
+  }
+
+  const heldAt = (id: string) => [...holds, ...tapped].filter(hold => hold.id === id).map(({ value }) => value)
+  const most = (values: readonly number[]) => values.reduce((most, next) => Math.abs(next) > Math.abs(most) ? next : most, 0)
+
+  /** Where a vector stands without its keys, after its dead zone. It leaves the dead zone from 0 and keeps its direction. */
+  function tilted({ x, y, control: { deadZone = 0 } }: VectorAction) {
+    const [atX, atY] = [x, y].map(({ id }) =>
+      most([...tracked.find(action => action.id === id)!.axes.filter(({ _tag }) => _tag !== "Keys").map(value), ...heldAt(id)])) as [number, number]
+    const far = magnitude(atX, atY), by = far <= deadZone ? 0 : Math.min(1, (far - deadZone) / (1 - deadZone)) / far
+    return { x: atX * by, y: atY * by }
+  }
+
+  /** One thing that holds an entry. */
+  function holdPart(action: Part, value: number): Hold<number> {
+    const own = tracked.find(({ id }) => id === action.id)!, hold: Holding = { id: action.id, value, fresh: true }
+    if (!own.axis && !holding(own)) starts.add(action.id)
+    holds.add(hold)
+    return {
+      move(value) { hold.value = value },
+      end() {
+        if (holds.delete(hold) && hold.fresh) tapped.add(hold)
+      }
     }
   }
 
@@ -277,37 +292,40 @@ export function sampler(options: SamplerOptions): Sampler {
       } else held.delete(code)
     },
     pointer(event: Pointer) {
-      // A finger has no resting position, so only a mouse or a pen moves the pointer axes.
-      if (event.device !== "touch") {
-        const cancel = event.type === "cancel"
-        mouse.x = cancel ? 0 : clamp(2 * event.x - 1)
-        mouse.y = cancel ? 0 : clamp(2 * event.y - 1)
-        hover.x = event.x
-        hover.y = event.y
-        hover.seen = !cancel
-        hover.on = cancel || event.on === undefined ? undefined : event.on
-      }
+      const { id, type, device, x, y } = event
+      // A finger that lifts is nowhere, so only a mouse or a pen rests.
+      if (device !== "touch") rests = type === "cancel" ? undefined : { x, y }
       // A touch reports no buttons, so a finger counts as the primary one.
-      const buttons = event.type === "up" || event.type === "cancel"
-        ? 0
-        : event.buttons === 0 && event.device === "touch" ? 1 : event.buttons
-      const was = touching.get(event.id)
-      const from = was?.from ?? { x: event.x, y: event.y }
-      const now = { device: event.device, buttons, from, x: event.x, y: event.y, ...(event.on && { on: event.on }) }
-      if (event.type === "down") tapped.set(event.id, { x: event.x, y: event.y, ...(event.on && { on: event.on }) })
-      if (buttons === 0 && event.type !== "move") released = tapped.get(event.id) ?? released
+      const buttons = type === "up" || type === "cancel" ? 0 : event.buttons === 0 && device === "touch" ? 1 : event.buttons
+      const was = touching.get(id), now = { device, buttons, x, y }
+      if (device === "touch") {
+        if (type === "down") landed.set(id, { x, y })
+        if (type === "up" || type === "cancel") released = landed.get(id) ?? released
+      }
       for (const source of pointerSources) {
         const before = was !== undefined && matches(source, was)
         if (!before && matches(source, now)) edge(sourceKey(source))
       }
-      if (buttons === 0) touching.delete(event.id)
-      else touching.set(event.id, now)
+      if (buttons === 0) touching.delete(id)
+      else touching.set(id, now)
     },
     wheel(x, y) {
       scroll.x += x
       scroll.y += y
     },
     poll,
+    hold(action, value) {
+      const parts = partsOf(action)
+      if (!tracked.some(({ id }) => id === parts[0]!.id)) {
+        others.set(action.id, action)
+        tracked = [...tracked, ...trackAll(action, () => [])]
+      }
+      const all = levels(action, value ?? (parts.length > 1 ? { x: 0, y: 0 } : 1)).map(([part, value]) => holdPart(part, value))
+      return {
+        move(value) { for (const [i, [, one]] of levels(action, value).entries()) all[i]!.move(one) },
+        end() { for (const one of all) one.end() }
+      }
+    },
     rebind(bindings) {
       const ages = new Map(tracked.map(action => [action.id, action.age]))
       driven.clear()
@@ -322,14 +340,12 @@ export function sampler(options: SamplerOptions): Sampler {
       edges.clear()
       starts.clear()
       went.length = 0
-      mouse.x = mouse.y = 0
-      hover.x = hover.y = 0.5
-      hover.seen = false
-      hover.on = undefined
-      released = undefined
-      tapped.clear()
+      rests = released = undefined
+      landed.clear()
       scroll.x = scroll.y = 0
       touching.clear()
+      holds.clear()
+      tapped.clear()
       pads = []
       for (const action of tracked) action.age = 0
     },
@@ -343,7 +359,8 @@ export function sampler(options: SamplerOptions): Sampler {
           let wheel = false
           /** Where the axis stands without a wheel. */
           let at = 0
-          for (const source of action.axes) {
+          if (action.of) best = at = most([...action.axes.filter(({ _tag }) => _tag === "Keys").map(value), tilted(action.of.vector)[action.of.end]])
+          else for (const source of action.axes) {
             const next = value(source)
             const turns = source._tag === "Wheel"
             if (Math.abs(next) > Math.abs(best)) {
@@ -351,6 +368,10 @@ export function sampler(options: SamplerOptions): Sampler {
               wheel = turns
             }
             if (!turns && Math.abs(next) > Math.abs(at)) at = next
+          }
+          if (!action.of) for (const value of heldAt(action.id)) {
+            if (Math.abs(value) > Math.abs(best)) [best, wheel] = [value, false]
+            if (Math.abs(value) > Math.abs(at)) at = value
           }
           const quantized = scalar(best, action.steps)
           if (quantized !== 0) {
@@ -360,22 +381,24 @@ export function sampler(options: SamplerOptions): Sampler {
           continue
         }
         // An action already held keeps that press: a second source going down is not a second press.
-        const holding = action.buttons.some(isDown)
+        const isHeld = holding(action)
         let pressed = starts.has(action.id)
         if (pressed) action.age = 0
-        else if (holding && action.interval > 0 && action.age >= action.delay &&
+        else if (isHeld && action.interval > 0 && action.age >= action.delay &&
           (action.age - action.delay) % action.interval === 0) pressed = true
-        action.age = holding ? action.age + 1 : 0
-        if (holding || pressed) actions[action.id] = { held: holding, pressed }
+        action.age = isHeld ? action.age + 1 : 0
+        if (isHeld || pressed) actions[action.id] = { held: isHeld, pressed }
       }
       const groups = went.map(source => driven.get(source) ?? []).filter(group => group.length > 1)
       released = undefined
+      landed.clear()
       tapped.clear()
+      for (const hold of holds) hold.fresh = false
       scroll.x = scroll.y = 0
       edges.clear()
       starts.clear()
       went.length = 0
-      return freeze({ actions, ...(Object.keys(turned).length > 0 && { turned }), groups, messages: [] })
+      return freeze({ actions, ...(Object.keys(turned).length > 0 && { turned }), groups })
     }
   }
 }

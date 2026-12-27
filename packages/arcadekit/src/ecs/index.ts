@@ -16,6 +16,10 @@ export * as Relation from "./Relation.js"
 export * as Resource from "./Resource.js"
 /** Declare component access, order systems relative to one another and control which ticks they run on. */
 export * as System from "./System.js"
+/** Convert between local and world coordinates and reparent objects in a transform hierarchy. */
+export * as Transform2D from "./Transform2D.js"
+/** Compose parent and child transforms and query an object’s pose in world space. */
+export * as Transform3D from "./Transform3D.js"
 /** Assemble the components, prefabs, resources and systems a node holds, then compare world snapshots. */
 export * as World from "./World.js"
 export type { Commands } from "./Commands.js"

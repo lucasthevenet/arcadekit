@@ -12,8 +12,11 @@ export interface Stage<N, P> {
   /** `Node2D.space` or `Node3D.space`. */
   readonly space: Space<P>
   readonly place: (key: string, pose: P, nodes: readonly N[]) => N
-  /** The shapes of one picture, looked at by a camera that is at `pose`. `look` has the other props of that camera. */
-  readonly camera: (key: string, look: any, pose: P, nodes: readonly N[], size: Size) => readonly N[]
+  /**
+   * The shapes of one picture, seen through its camera. `view` says what that shows, as a `Renderer.View2D` or a
+   * `Renderer.View3D`, and `look` has the props of the camera.
+   */
+  readonly camera: (key: string, view: any, look: any, nodes: readonly N[], size: Size) => readonly N[]
   /** A picture over what comes before it, which shares neither camera nor depth with that. */
   readonly layer: (key: string, nodes: readonly N[]) => N
 }
@@ -26,6 +29,11 @@ export interface Drawer<N, P> {
   readonly stage: Stage<N, P>
   readonly open: (canvas: HTMLCanvasElement, size: Size, crossfadeMs: number, host: Scope.Scope) =>
     Effect.Effect<Device<N>, Unavailable, Scope.Scope>
+  /**
+   * Set this when its canvas always has a background. The plane is drawn over what is in space, so a renderer of the
+   * plane with a background would hide a space that another renderer draws.
+   */
+  readonly opaque?: boolean
 }
 
 /** Read the props that are bound. When none is, there is nothing to run. */

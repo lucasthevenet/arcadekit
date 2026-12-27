@@ -52,9 +52,7 @@ export interface Frame {
   readonly tick: number
   readonly dt: number
   readonly random: Random
-  /** The strongest value any member gave each action, by action id. */
-  readonly input: Readonly<Record<string, number>>
-  /** One entry per roster slot, with that member's routed action values. */
+  /** One entry per player in slot order, with the routed number of each action part, by its id. */
   readonly seats: readonly {
     readonly slot: number
     readonly player: Id
@@ -62,7 +60,6 @@ export interface Frame {
   }[]
   readonly engine: (type: Message.Any, read: () => readonly { readonly _tag: string }[]) => void
   readonly send: (message: { readonly _tag: string }) => void
-  readonly announce: (message: { readonly _tag: string }) => void
 }
 
 export interface Transaction<V, W> {
@@ -82,8 +79,8 @@ export interface Plan<V = unknown, W = unknown> {
   readonly "~arcadekit/World": {
     /** Whether a system sends this message, or the solver of the world reports it. */
     readonly sends: (type: Message.Any) => boolean
-    /** The ids of the actions the systems read. It throws when the game does not list what a system reads or emits. */
-    readonly actions: (lists: { readonly actions: Names; readonly emits: Names } | undefined) => readonly string[]
+    /** The ids of the actions the systems read. It throws when the game does not list one of them. */
+    readonly actions: (listed: Names | undefined) => readonly string[]
     /** Without a previous commit the world starts from nothing. */
     readonly begin: (previous?: unknown) => Transaction<V, W>
     readonly encode: (view: unknown) => unknown

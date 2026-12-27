@@ -1,6 +1,6 @@
 /**
  * Nodes that draw themselves: sprites, shapes, text, particles and a camera. Add them to a node of a page, most often to one that
- * follows a node of a game, and put a {@link surface} on the page that shows them.
+ * follows a node of a game, and put them on the page with `Browser.surface`.
  *
  * They look the same with every renderer that provides `Renderer2D`: `Canvas.layer`, `Pixi.layer` from
  * `@arcadekit/pixi`, `Vgpu.layer` from `@arcadekit/vgpu`, or `Gpu.layer` from `@arcadekit/gpu`.
@@ -12,7 +12,7 @@
  * import { Browser, Canvas, Draw2D } from "arcadekit/browser"
  *
  * class Buoy extends Node.Service<Buoy>()("Buoy", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const size = yield* Node.state(4)
  *     yield* Node2D.place({ x: 90, y: 100 })
  *     yield* Node.process(size.update(n => n + 0.01))
@@ -21,33 +21,36 @@
  * }) {}
  *
  * class BuoyView extends Node.Service<BuoyView>()("BuoyView", {
- *   make: Effect.fnUntraced(function*(buoy: Node.Observed<typeof Buoy>) {
+ *   make: Effect.fn(function*(buoy: Node.Observed<typeof Buoy>) {
  *     yield* Draw2D.Circle.add("Body", { x: 0, y: 0, radius: buoy.size, fill: "tomato" })
  *   })
  * }) {}
  *
  * class Page extends Node.Service<Page>()("Page", {
- *   make: Effect.fnUntraced(function*() {
- *     const match = yield* Session.add("Match", Session.local(Node.simulation(Buoy)))
+ *   make: Effect.gen(function*() {
+ *     const match = yield* Session.add("Match", Node.simulation(Buoy))
  *     yield* Node.follow(Buoy, BuoyView, { in: match })
  *   })
  * }) {}
  *
- * export const program = Browser.run(Draw2D.surface(Page, { size: [320, 180] }), document.body).pipe(
+ * export const program = Browser.run(Browser.surface(Page, { size: [320, 180] }), document.body).pipe(
  *   Effect.provide(Canvas.layer), Effect.scoped
  * )
  * ```
  */
 import * as Context from "effect/Context"
-import type * as Camera2D from "../camera/Camera2D.js"
+import type { Pose as Playing, SpriteLayer } from "../animation/clips.js"
+import { type Look2D, optics2D } from "../internal/page/camera2d.js"
+import { viewports } from "../internal/page/scene.js"
 import * as Node from "../Node.js"
 import type * as Node2D from "../Node2D.js"
 import * as Emitter from "../particles/Particles.js"
-import type { Circle as CircleShape, Image as ImageShape, Rect as RectShape, Text as TextShape } from "./Canvas.js"
+import type { Box, Circle as CircleShape, Image as ImageShape, Rect as RectShape, Text as TextShape } from "./Canvas.js"
 import * as Renderer from "./Renderer.js"
 import type { Sprite as SpriteShape } from "./sprites.js"
 
 export type { Bound } from "./Renderer.js"
+export type { Drag } from "../internal/page/camera2d.js"
 
 /** Squares that are each turned and coloured in their own way, such as particles. */
 export interface Quads {
@@ -63,15 +66,29 @@ export interface Quads {
 /** What a renderer can draw for the nodes of this module. `N` is a shape of it. */
 export interface Vocabulary<in out N> {
   readonly circle: (key: string, props: CircleShape) => N
+  /**
+   * `radius` rounds its corners, up to half of its shorter side. `stroke` is a line inside its edge, and the fill ends where
+   * that line begins.
+   */
   readonly rect: (key: string, props: RectShape) => N
   /** It is written from `x`, on a line at `y`. */
   readonly text: (key: string, props: TextShape) => N
   readonly image: (key: string, props: ImageShape) => N
   readonly sprite: (key: string, props: SpriteShape) => N
   readonly quads: (key: string, props: Quads) => N
-  /** Shapes that let through what is behind them. */
+  /** Show only what lies in the box. One in another shows what lies in both. */
+  readonly clip: (key: string, box: Box, shapes: readonly N[]) => N
+  /** A shape that lets through what is behind it. One in another lets through more. */
   readonly fade: (key: string, opacity: number, shape: N) => N
+  /**
+   * Draw an element that is in the canvas, as the browser showed it last. Nothing, before it did. Leave this out when the
+   * renderer or the browser cannot do that. Fields and HTML then lie over the canvas.
+   */
+  readonly element?: (key: string, props: ElementShape) => N
 }
+
+/** An element that is drawn, and where. */
+export interface ElementShape extends Box { readonly element: HTMLElement }
 
 /** What draws the nodes of this module. The program provides it, as a Layer. */
 export class Renderer2D extends Context.Service<Renderer2D, Renderer.Drawer<any, Node2D.Pose> & {
@@ -79,23 +96,28 @@ export class Renderer2D extends Context.Service<Renderer2D, Renderer.Drawer<any,
 }>()("arcadekit/browser/Draw2D/Renderer2D") {}
 
 /** Every prop of a shape, each fixed or bound. */
-export type Props<P> = Renderer.Props<P & {
+export type Props<P> = Renderer.Props<P & Seen>
+/** How much is seen of something. */
+export interface Seen {
   /** Whether it is drawn. It is unless this says otherwise. */
   readonly visible?: boolean
   /** From 0, which is not there, to 1. */
   readonly opacity?: number
-}>
+}
 /** A shape with a picture that may still be loading, and is not drawn before it is there. */
 type Pictured<P extends { readonly image: unknown }> = Omit<P, "image"> & { readonly image: P["image"] | undefined }
 
 const nodes = Renderer.nodes(Renderer2D)
 
+function opacityOf({ visible = true, opacity = 1 }: Seen) {
+  if (!(opacity >= 0 && opacity <= 1)) throw new RangeError(`Invalid opacity ${opacity}`)
+  return visible ? opacity : undefined
+}
 const shape = <P extends object>(draw: (vocabulary: Vocabulary<unknown>, key: string, props: P) => unknown) =>
-  nodes.shape<P & { readonly visible?: boolean; readonly opacity?: number }>(({ draw: vocabulary }, key, props) => {
-    const { visible = true, opacity = 1, ...own } = props
-    if (!(opacity >= 0 && opacity <= 1)) throw new RangeError(`Invalid opacity ${opacity}`)
-    const made = visible ? draw(vocabulary, key, own as unknown as P) : null
-    return made === null || opacity === 1 ? made : vocabulary.fade(`${key}/fade`, opacity, made)
+  nodes.shape<P & Seen>(({ draw: vocabulary }, key, props) => {
+    const { visible: _, opacity: __, ...own } = props, opacity = opacityOf(props)
+    const made = opacity === undefined ? null : draw(vocabulary, key, own as unknown as P)
+    return made === null || opacity === undefined || opacity === 1 ? made : vocabulary.fade(`${key}/fade`, opacity, made)
   })
 const pictured = <P extends { readonly image: unknown }>(draw: (vocabulary: Vocabulary<unknown>, key: string, props: P) => unknown) =>
   shape<Pictured<P>>((vocabulary, key, props) => props.image === undefined ? null : draw(vocabulary, key, props as unknown as P))
@@ -104,7 +126,7 @@ const pictured = <P extends { readonly image: unknown }>(draw: (vocabulary: Voca
 export class Circle extends Node.Service<Circle>()("Circle", {
   make: shape<CircleShape>((draw, key, props) => draw.circle(key, props))
 }) {}
-/** A filled rectangle. */
+/** A filled rectangle. `radius` rounds its corners, and `stroke` is a line inside its edge. */
 export class Rect extends Node.Service<Rect>()("Rect", {
   make: shape<RectShape>((draw, key, props) => draw.rect(key, props))
 }) {}
@@ -116,9 +138,51 @@ export class Text extends Node.Service<Text>()("Text", {
 export class Image extends Node.Service<Image>()("Image", {
   make: pictured<ImageShape>((draw, key, props) => draw.image(key, props))
 }) {}
-/** A part of a picture, such as one frame of an animation. */
+/** A part of a picture. For one that changes with time, use {@link AnimatedSprite}. */
 export class Sprite extends Node.Service<Sprite>()("Sprite", {
   make: pictured<SpriteShape>((draw, key, props) => draw.sprite(key, props))
+}) {}
+
+export interface AnimatedSpriteProps extends Omit<Pictured<SpriteShape>, "region"> {
+  /** What a player of `Animation.sprites` offers as its `pose`. */
+  readonly pose: Playing<SpriteLayer>
+}
+/**
+ * What an animation shows of its sheet now, with `image` as the picture of that sheet. While one clip fades into another it
+ * draws both.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Animation } from "arcadekit/animation"
+ * import { Asset } from "arcadekit/assets"
+ * import { Draw2D } from "arcadekit/browser"
+ *
+ * const Torch = Animation.sprites({
+ *   sheet: Animation.sheet({ width: 16, height: 16, columns: 4, rows: 1 }),
+ *   initial: "Burn", clips: { Burn: { frames: [0, 1, 2, 3], ticks: 6 } }
+ * })
+ *
+ * export class TorchView extends Node.Service<TorchView>()("TorchView", {
+ *   make: Effect.gen(function*() {
+ *     const image = yield* Node.load(Asset.texture("/torch.png"))
+ *     const { pose } = yield* Animation.add("Flame", Torch)
+ *     yield* Draw2D.AnimatedSprite.add("Torch", { image, pose, x: -8, y: -16, width: 16, height: 16 })
+ *   })
+ * }) {}
+ * ```
+ */
+export class AnimatedSprite extends Node.Service<AnimatedSprite>()("AnimatedSprite", {
+  make: nodes.shape<AnimatedSpriteProps & Seen>(({ draw }, key, props) => {
+    const { image, pose, visible: _, opacity: __, ...box } = props, opacity = opacityOf(props)
+    if (image === undefined || opacity === undefined) return null
+    // The newest clip is the first of a pose, and what is drawn last is in front.
+    return pose.toReversed().map(({ region, weight }, i) => {
+      const own = `${key}/${i}`, sprite = draw.sprite(own, { ...box, image, region }), seen = opacity * weight
+      return seen === 1 ? sprite : draw.fade(`${own}/fade`, seen, sprite)
+    })
+  })
 }) {}
 
 export interface ParticlesProps extends Omit<Emitter.Config, "rate"> {
@@ -145,7 +209,7 @@ export interface ParticlesProps extends Omit<Emitter.Config, "rate"> {
  * import { Draw2D } from "arcadekit/browser"
  *
  * class Kart extends Node.Service<Kart>()("Kart", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const place = yield* Node2D.place({ x: 0, y: 40 }), crashed = yield* Node.signal()
  *     yield* Node.process(place.update(at => ({ ...at, x: at.x + 3 })))
  *     yield* Node.after("1 second", Effect.andThen(crashed.emit(), Node.free))
@@ -154,7 +218,7 @@ export interface ParticlesProps extends Omit<Emitter.Config, "rate"> {
  * }) {}
  *
  * export class KartView extends Node.Service<KartView>()("KartView", {
- *   make: Effect.fnUntraced(function*(kart: Node.Observed<typeof Kart>) {
+ *   make: Effect.fn(function*(kart: Node.Observed<typeof Kart>) {
  *     yield* Draw2D.Rect.add("Body", { x: -8, y: -4, width: 16, height: 8, fill: "tomato" })
  *     const smoke = yield* Draw2D.Particles.add("Smoke", {
  *       capacity: 300, rate: 1, lifetime: [20, 40], speed: [0.2, 1], size: [4, 12], colors: [0x888888]
@@ -176,11 +240,54 @@ export class Particles extends Node.Service<Particles>()("Particles", {
 }) {}
 
 /**
- * Looks at the place where it is, so one that is added to a tank's node goes with the tank. The first one of a surface
- * shows everything on it. `Node2D.place` on the node that adds it moves it away from there.
+ * The props of a {@link Camera}. They work in this order: the node pulls the camera along by its `drag`, the `limits` hold
+ * it back, and `smoothing` takes it there. `offset` comes last, and then a shake.
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
+ */
+export type CameraProps = Look2D
+
+/**
+ * Looks at the place where it is, so one that is added to a tank's node goes with the tank. A surface, a {@link layer} and
+ * a {@link viewport} are each seen through one camera, the current one. That is the first in the tree, until another one
+ * says `makeCurrent`.
+ *
+ * It takes one step on each tick, after everything else has moved, and is drawn on its way between two.
+ *
+ * In a handler it answers for the picture that was drawn last, which is what the player saw. In a prop or a paint it
+ * answers for the one that is being drawn.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Node, Node2D, Seat } from "arcadekit"
+ * import { Browser, Draw2D } from "arcadekit/browser"
+ * import { Bounds2, Vec2 } from "arcadekit/math"
+ *
+ * const Pad = Input.actions("Boat", { Tap: Input.button() })
+ * const sea = Bounds2.make(Vec2.zero, Vec2.make(1920, 960))
+ *
+ * export class Boat extends Node.Service<Boat>()("Boat", {
+ *   make: Effect.gen(function*() {
+ *     const place = yield* Node2D.place({ x: 100, y: 240 })
+ *     const camera = yield* Draw2D.Camera.add("Camera", { zoom: 1.5, limits: sea, smoothing: "200 millis", drag: 0.2 })
+ *     yield* Node.connect(Seat.anyone.pressed(Pad.Tap), Effect.fn(function*() {
+ *       const at = yield* Browser.pointer
+ *       if (!at) return
+ *       const { x, y } = yield* camera.screenToWorld(at)
+ *       yield* place.update(pose => ({ ...pose, x, y }))
+ *       yield* camera.shake({ amplitude: 6, duration: "300 millis" })
+ *     }))
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
  */
 export class Camera extends Node.Service<Camera>()("Camera", {
-  make: nodes.camera<{ readonly zoom?: Camera2D.Camera["zoom"] }>()
+  make: nodes.camera(optics2D)
 }) {}
 
 /**
@@ -188,24 +295,68 @@ export class Camera extends Node.Service<Camera>()("Camera", {
  * camera of the rest does not move it. It can have a camera too, and without one it is drawn from the corner of the
  * surface.
  *
- * It can also lie over a world in space, if one renderer draws both. That is so for `Gpu.surface` of `@arcadekit/gpu`.
+ * What is drawn in the plane lies over a world in space without one, and this does nothing to that world.
  *
  * @category Nodes
  * @since 1.0.0-alpha.3
  */
 export const layer = nodes.layer
 
-export interface SurfaceOptions {
-  /** A fixed size in logical units, or `"fill"` to follow the element. */
-  readonly size: Renderer.PanelSize
-  /** Milliseconds to blend from what another node drew here before. */
-  readonly crossfadeMs?: number
-}
-
 /**
- * Show everything that a node of a page and the nodes below it draw. The page shows it like any HTML view.
+ * Make what this node and those below it draw a picture of its own in this part of the surface, for a split screen or a map.
+ * Its camera has its `limits` and `drag` for that part, and nothing is seen outside of it. Without a camera it is drawn from
+ * the corner of its part.
  *
- * @category Constructors
+ * What is drawn in space is not in it, and goes on filling the surface.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Draw2D } from "arcadekit/browser"
+ * import { Bounds2, Vec2 } from "arcadekit/math"
+ *
+ * const sea = Bounds2.make(Vec2.zero, Vec2.make(1920, 960))
+ *
+ * export class SeaMap extends Node.Service<SeaMap>()("SeaMap", {
+ *   make: Effect.gen(function*() {
+ *     yield* Draw2D.viewport({ x: 730, y: 360, width: 220, height: 110 })
+ *     yield* Draw2D.Rect.add("Water", { x: 0, y: 0, width: 1920, height: 960, fill: "steelblue" })
+ *     yield* Draw2D.Camera.add("Camera", { limits: sea, zoom: "fit" })
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Nodes
  * @since 1.0.0-alpha.3
  */
-export const surface = nodes.surface
+export const viewport = viewports(Renderer2D)
+
+/**
+ * Hide this node with everything below it, or let what is behind them through. What `opacity` says multiplies with that of
+ * what is around the node. Each shape is faded by itself, so two of them that lie over each other show both.
+ *
+ * It is about what is drawn. A hidden node goes on, and a camera below it still looks. A world in space is not changed.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Draw2D } from "arcadekit/browser"
+ *
+ * export class Hint extends Node.Service<Hint>()("Hint", {
+ *   make: Effect.gen(function*() {
+ *     const left = yield* Node.state(1)
+ *     yield* Node.process(left.update(n => Math.max(0, n - 0.02)))
+ *     yield* Draw2D.item({ opacity: left.get })
+ *     yield* Draw2D.Rect.add("Back", { x: 0, y: 0, width: 120, height: 24, fill: "#223", radius: 6 })
+ *     yield* Draw2D.Text.add("Text", { x: 8, y: 16, value: "Jump with Space", font: "12px sans-serif", fill: "white" })
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Nodes
+ * @since 1.0.0-alpha.3
+ */
+export const item = nodes.item<Seen>(opacityOf, ({ draw }) => draw.fade)
+

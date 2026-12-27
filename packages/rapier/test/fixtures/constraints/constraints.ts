@@ -1,0 +1,76 @@
+import { Effect, Option } from "effect"
+import { Input, Node, Player } from "arcadekit"
+import { Body, Body2D, Groups, Joint, Shape } from "arcadekit/physics/2d"
+
+export const Hike = Input.actions("Hike", {
+  Walk: Input.axis(),
+  /** The buttons of the page, which the walk reads beside the keys. */
+  Left: Input.button(), Right: Input.button()
+})
+export const HikeKeys = Input.bind(Hike, {
+  Walk: [Input.keys("ArrowLeft", "ArrowRight"), Input.keys("KeyA", "KeyD")],
+  Left: [],
+  Right: []
+})
+export const platforms = [[0, 3, 0], [3, 5, .2], [5, 10, .4]] as const
+export const pin = { x: 8, y: 3.2 }
+
+class Platform extends Node.Service<Platform>()("Platform", {
+  make: ({ from, to, top }: { readonly from: number; readonly to: number; readonly top: number }) =>
+    Effect.asVoid(Body2D.make(
+      Body.fixed({ shape: Shape.box(to - from, 1), groups: Groups.make(1) }), { x: (from + to) / 2, y: top - .5 }
+    ))
+}) {}
+
+export class Hiker extends Node.Service<Hiker>()("Hiker", {
+  make: Effect.gen(function*() {
+    const body = yield* Body2D.make(Body.kinematic({ shape: Shape.box(.58, .9) }), { x: 1, y: .46 })
+    const way = yield* Node.state(0)
+    yield* Node.process(Effect.gen(function*() {
+      const { Walk, Left, Right } = yield* Input.read(Hike)
+      yield* way.set(Walk || Number(Right) - Number(Left))
+      const dt = yield* Node.delta, { x } = yield* body.pose.get
+      const step = Math.min(9.6 - x, Math.max(.4 - x, (yield* way.get) * 3.5 * dt))
+      // Sliding follows the steps. The velocity-driven body can still push the bell.
+      yield* body.slide({ x: step / dt, y: -.04 / dt }, {
+        groups: Groups.make(1, 1), step: { height: .25, width: .15 }, snap: .3
+      })
+    }))
+    return { pose: body.pose.get, way: way.get }
+  })
+}) {}
+
+class Pin extends Node.Service<Pin>()("Pin", {
+  make: Effect.fnUntraced(function*() {
+    yield* Body2D.make(Body.fixed({ shape: Shape.circle(.1) }), pin)
+    return { ref: yield* Node.self }
+  })
+}) {}
+
+export class Bell extends Node.Service<Bell>()("Bell", {
+  make: Effect.fnUntraced(function*() {
+    const { ref } = yield* Pin.add("Pin")
+    const body = yield* Body2D.make(Body.dynamic({
+      shape: Shape.circle(.37), groups: Groups.make(2), angularDamping: .45,
+      joints: [Joint.revolute({ parent: Body2D.entity(ref), anchor: { x: 0, y: 2 } })]
+    }), { x: pin.x, y: pin.y - 2 })
+    const rings = yield* Node.state(0)
+    yield* Node.connect(body.entered, Effect.fnUntraced(function*(other) {
+      if (Option.isSome(yield* Node.part(other, Hiker))) yield* rings.update(n => n + 1)
+    }))
+    return { pose: body.pose.get, rings: rings.get }
+  })
+}) {}
+
+export class BellWalk extends Node.Service<BellWalk>()("BellWalk", {
+  make: Effect.fnUntraced(function*() {
+    yield* Body2D.setup({ substeps: 2 })
+    const ledges = yield* Node.group("Platforms", Platform)
+    for (const [from, to, top] of platforms) yield* ledges.spawn({ from, to, top })
+    const bell = yield* Bell.add("Bell")
+    yield* Player.each("Hikers", Hiker)
+    return { rings: bell.rings }
+  })
+}) {}
+
+export const BellWalkGame = Node.simulation(BellWalk, { input: [Hike] })

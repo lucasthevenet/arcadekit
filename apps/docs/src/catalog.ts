@@ -13,19 +13,19 @@ export function areaFor(path: string) {
 // Guide groups in reading order. Guide filenames supply the URL slugs.
 export const sections = {
   "Game loop": [
-    "first-node", "nodes", "messages", "input", "game", "page", "time", "commands"
+    "first-node", "nodes", "messages", "input", "game", "page", "time", "modes"
   ],
   "Simulation": [
     "ecs", "math", "physics2d", "physics3d", "constraints", "navigation", "ai", "level"
   ],
   "Rendering and sound": [
-    "renderers", "gpu", "assets", "sprites", "animation", "timeline", "camera", "lighting", "particles", "audio", "ui", "accessibility", "quality"
+    "renderers", "gpu", "assets", "sprites", "animation", "timeline", "camera", "lighting", "particles", "audio", "controls", "ui", "accessibility", "quality"
   ],
   "Gameplay": [
     "inventory", "abilities", "dialogue", "progression", "turns"
   ],
   "Runtime and storage": [
-    "save", "replay", "worker", "plugins", "outbox"
+    "save", "replay", "worker", "outbox"
   ],
   "Multiplayer": [
     "multiplayer", "server", "rooms", "replication"

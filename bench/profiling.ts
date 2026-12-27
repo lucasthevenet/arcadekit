@@ -9,16 +9,16 @@
  */
 import assert from "node:assert/strict"
 import { Effect } from "effect"
-import { type Input, Session } from "arcadekit"
+import { Input, Session } from "arcadekit"
 import { Profiler } from "arcadekit/inspector"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { CouriersGame, Orders } from "../test/fixtures/couriers/couriers.ts"
-import { Feed, PegDropGame } from "../test/fixtures/profiling/profiling.ts"
+import { CouriersGame, Dispatch } from "../packages/arcadekit/test/fixtures/couriers/couriers.ts"
+import { Drop, PegDropGame } from "../packages/arcadekit/test/fixtures/profiling/profiling.ts"
 
 interface Case<E, R> {
   readonly name: string
   readonly open: Effect.Effect<Session.Running, E, R>
-  readonly input: Input.Pressable
+  readonly input: Input.Act
   readonly every: number
   readonly ticks: number
 }
@@ -30,8 +30,7 @@ const compare = <E, R>({ every, input, name, open, ticks }: Case<E, R>) => Effec
       const profile = watched ? yield* Profiler.attach(game, { maxTicks: 120 }) : undefined
       const start = performance.now()
       for (let i = 0; i < ticks; i++) {
-        if (i % every === 0) game.press("0", input)
-        yield* game.tick()
+        yield* game.tick(i % every === 0 ? { "0": Input.raise(Input.neutral, input) } : undefined)
       }
       const us = (performance.now() - start) * 1000 / ticks
       if (profile) {
@@ -68,15 +67,15 @@ const compare = <E, R>({ every, input, name, open, ticks }: Case<E, R>) => Effec
 await Effect.runPromise(Effect.gen(function*() {
   yield* compare({
     name: "Couriers",
-    open: Session.run(Session.local(CouriersGame, { seats: 1, seed: 123, props: { distance: 12 } })),
-    input: Orders.Dispatch({ parcel: "test", speed: 1 }),
+    open: Session.run(CouriersGame, { seed: 123, props: { distance: 12 } }),
+    input: new Dispatch({ parcel: "test", speed: 1 }),
     every: 6,
     ticks: 2000
   })
   yield* compare({
     name: "PegDrop",
-    open: Session.run(Session.local(PegDropGame, { seats: 1, seed: 123 })),
-    input: Feed.Drop({ x: 2, burst: true }),
+    open: Session.run(PegDropGame, { seed: 123 }),
+    input: new Drop({ x: 2, burst: true }),
     every: 90,
     ticks: 240
   })

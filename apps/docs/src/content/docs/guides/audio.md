@@ -3,7 +3,14 @@ title: "Play sounds"
 topics: [audio]
 ---
 
-A game announces what happened, and never plays a sound itself. The node of the page that holds the session hears the message and starts the sound with `Node.fork`. This race announces `Boosted` when the player spends a charge and `Finished` when the time is up.
+A game announces what happened, and never plays a sound itself. Sound belongs to the [page](/guides/page/), where a node says what is heard as it says what is seen. There are two kinds:
+
+| What you want to hear | Use |
+| --- | --- |
+| Something that happens: a shot, a click, a finish | `Audio.cue`, which plays a clip each time a signal is told |
+| Something that goes on: music, an engine, a voice-over | `Audio.Sound`, a node that is heard while it is there |
+
+This race announces `Boosted` when the player spends a charge and `Finished` when the time is up. Its page has a sound for both, and music.
 
 ```ts
 import { Effect } from "effect"
@@ -11,40 +18,39 @@ import { Input, Message, Node, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 
-const Pad = Input.actions("Race", { Boost: Input.button([Input.key("Space")]) })
+const Pad = Input.actions("Race", { Boost: Input.button() })
 class Boosted extends Message.make("Boosted") {}
 class Finished extends Message.make("Finished") {}
 
 class Race extends Node.Service<Race>()("Race", {
-  make: Effect.fnUntraced(function*() {
-    const charges = yield* Node.state(3)
-    yield* Node.connect(Node.pressed(Pad.Boost), Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
+    const charges = yield* Node.state(3), speed = yield* Node.state(10)
+    yield* Node.connect(Input.pressed(Pad.Boost), Effect.fn(function*() {
       if ((yield* charges.get) === 0) return
       yield* charges.update(n => n - 1)
+      yield* speed.update(speed => speed + 5)
       yield* Node.announce(new Boosted())
     }))
     yield* Node.after("30 seconds", Node.announce(new Finished()))
+    return { speed: speed.get }
   })
 }) {}
-const RaceGame = Node.simulation(Race, { input: [Pad], emits: [Boosted, Finished] })
+const RaceGame = Node.simulation(Race, { input: [Pad], emits: [Boosted, Finished], players: 1 })
 
-const boost = Asset.sound("/boost.ogg")
-const finish = Asset.sound("/finish.ogg")
+const music = Audio.bus("music", { gain: 0.6 })
+const effects = Audio.bus("effects", { maxVoices: 12 })
 
 class Practice extends Node.Service<Practice>()("Practice", {
-  make: Effect.fnUntraced(function*() {
-    const race = yield* Session.add("Race", Session.local(RaceGame))
-    yield* Node.connect(race.heard(Boosted), () =>
-      Node.fork(Audio.cue(boost, { bus: "effects" })))
-    yield* Node.connect(race.heard(Finished), () =>
-      Node.fork(Audio.cue(finish, { bus: "effects", priority: 5 })))
+  make: Effect.gen(function*() {
+    const race = yield* Session.add("Race", RaceGame)
+    yield* Audio.Sound.add("Music", { clip: Asset.sound("/drive.ogg"), loop: true, bus: music, fade: "1 second" })
+    yield* Audio.cue(race.heard(Boosted), Asset.sound("/boost.ogg"), { bus: effects })
+    yield* Audio.cue(race.heard(Finished), Asset.sound("/finish.ogg"), { bus: effects, priority: 5 })
   })
 }) {}
 ```
 
-`Audio.cue` starts one sound and waits for its end. It logs a load or playback failure, or calls `onError`, and never fails. It releases its voice when the sound ends. A forked sound stops with the node that forked it. Fork it in a node that stays, such as the root of the page, so that the last shot of a level that has just ended is still heard.
-
-A page hears what a session announces once, when it is confirmed. A tick the session rolls back never confirms, so a prediction that is taken back makes no sound. For a sound that has to follow the finger, such as the click of a button, connect the node of the page to `Node.pressed` itself.
+A sound loads its clip by itself. One that cannot be loaded is reported in the log and stays silent, and the page goes on.
 
 ## Provide a device
 
@@ -52,138 +58,285 @@ A page hears what a session announces once, when it is confirmed. A tick the ses
 import { Layer } from "effect"
 import { Browser, WebAudio } from "arcadekit/browser"
 
+const PadKeys = Input.bind(Pad, { Boost: [Input.key("Space")] })
 const PracticeView = Browser.node(Practice, h => h.main("Listen"))
 
 export const play = (element: HTMLElement) =>
-  Effect.scoped(Effect.gen(function*() {
-    yield* WebAudio.unlockOn(element.ownerDocument)
-    yield* WebAudio.pauseWhileHidden(element.ownerDocument)
-    yield* Audio.prepare(finish)
-    return yield* Browser.run(PracticeView, element, { actions: [Pad] })
-  })).pipe(Effect.provide(Layer.merge(Asset.layer(), WebAudio.layer({ maxVoices: 32 }))))
+  Effect.scoped(Browser.run(PracticeView, element)).pipe(
+    Effect.provide([Input.layer(PadKeys), Layer.provide(WebAudio.layer(), Asset.layer())])
+  )
 ```
 
-`WebAudio.unlockOn` resumes audio inside the player's first pointer, click or key press. If an attempt fails or the browser ignores it, the next gesture tries again. Alternatively run `Audio.unlock` in your own gesture handler. A suspended device rejects playback with `AudioError` and reason `"suspended"`. `WebAudio.pauseWhileHidden` suspends the device while the page is hidden. It only resumes a device it suspended itself, so a page the player never unlocked stays silent.
+If the page loads pictures too, use `Layer.provideMerge` in place of `Layer.provide`, so that both share one store.
 
-`WebAudio.unlockOn` yields a second effect that waits until one of these gestures has unlocked the device. Use it to start music that should play as soon as the browser allows it:
+A browser keeps the device **locked** until the player clicks, taps or presses a key. The layer unlocks it with the first gesture that the browser accepts, and nobody has to wait for that:
+
+- Time stands still for an `Audio.Sound` until then. Music that a title screen adds is heard from its first sample with the gesture.
+- A shot of an `Audio.cue` is on time or not at all. It waits for a fifth of a second, so the click that unlocks the device is heard, and nothing piles up before it.
+
+While the page is hidden the device stands still in the same way, and goes on where it was. `yield* Audio.stats` says whether the device is `"locked"`, `"running"` or `"hidden"`, for a hint that a click turns the sound on.
+
+| Setting of `WebAudio.layer` | Meaning |
+| --- | --- |
+| `maxVoices` | Sounds at once, 32 by default. See [voices](#when-there-are-more-sounds-than-voices) |
+| `unlockOn: element` | Listen to the gestures of this element only, and not of the document |
+| `playHidden: true` | Go on while the page is hidden |
+| `compressor` | [Evens out](#declare-buses) everything, as the last thing before the speakers |
+| `context`, `latencyHint` | Share an `AudioContext`, which its owner closes, or say how the layer makes its own |
+
+Serve the audio files at the paths in `Asset.sound`. Start the page with `Effect.runFork(play(element))` and press Space to boost.
+
+## Play what happens
+
+`Audio.cue(signal, clip, shot)` plays the clip each time the signal is told, for as long as the node is there. Give several clips, and it is another one each time. Give a function, and what was told decides how the shot sounds. It returns nothing for no shot.
 
 ```ts
-export const titleMusic = (element: HTMLElement) =>
-  Effect.gen(function*() {
-    const music = yield* Audio.music
-    const ready = yield* WebAudio.unlockOn(element.ownerDocument)
-    yield* Effect.forkScoped(Effect.andThen(ready, music.transition("/title.ogg")))
+import { Seat } from "arcadekit"
+
+const Menu = Input.actions("Menu", { Open: Input.button() })
+
+class Wall extends Node.Service<Wall>()("Wall", {
+  make: Effect.gen(function*() {
+    return { hit: yield* Node.signal<number>() }
   })
+}) {}
+
+export class WallView extends Node.Service<WallView>()("WallView", {
+  make: Effect.fn(function*(wall: Node.Observed<typeof Wall>) {
+    yield* Audio.cue(wall.hit.confirmed, [Asset.sound("/hit-1.ogg"), Asset.sound("/hit-2.ogg")],
+      force => force > 0.1 ? { gain: force, rate: 0.9 + force / 5, bus: effects } : undefined)
+    yield* Audio.cue(Seat.anyone.pressed(Menu.Open), Asset.sound("/click.ogg"))
+  })
+}) {}
 ```
 
-If the device already runs, `ready` completes at once. If the scope closes before a gesture unlocks the device, `ready` never completes. Fork what waits for it in the same scope, as above.
+A sound cannot be taken back. In an online match a page shows a [prediction](/guides/multiplayer/#show-what-is-confirmed-or-predicted) that can turn out wrong, so a cue takes only signals that are certain:
 
-`Audio.prepare` fetches and decodes a clip ahead of its first use, also while the device is suspended. Here the game opens once the finish sound is ready. Use `WebAudio.layer({ context })` to share an existing `AudioContext`. The owner of a supplied context closes it.
-
-## Start sounds together
-
-Adaptive music is often a set of loops of one length, faded up and down while they play. A few milliseconds between them are audible, so start them with `Audio.playTogether`. It loads and decodes every clip first, then starts all of them on the same sample.
-
-```ts
-const layer = { bus: "music", loop: true, priority: 10 }
-
-export const raceMusic = Effect.gen(function*() {
-  const [calm, chase] = yield* Audio.playTogether([
-    { clip: Asset.sound("/calm.ogg"), ...layer },
-    { clip: Asset.sound("/chase.ogg"), ...layer, gain: 0 }
-  ])
-  const heat = (on: boolean) => Effect.andThen(calm.fade(on ? 0.3 : 1, 700), chase.fade(on ? 1 : 0, 700))
-  return { heat }
-})
-```
-
-Each part takes a clip and the options of `Audio.play`. The voices come back in the same order and are independent from then on. Loops stay in step while they have the same length and `rate`, also after the device was suspended. `voice.rate` takes a loop out of step. Streams have no exact start, so `playTogether` takes clips only.
-
-All sounds of a group start, or none does:
-
-| When | Result |
+| Signal | When it is heard |
 | --- | --- |
-| The device is locked or suspended | It fails with reason `"suspended"` and loads nothing. Wait for the effect `WebAudio.unlockOn` yields, then start the group. |
-| A clip fails to load | It fails with the error of that clip and releases the others. To play without a missing layer, run `Audio.prepare` on each clip first and leave out the ones that fail. |
-| The voice limits have no room for all | It fails with reason `"limit"` and stops no other voice. As for a single sound, voices of the same or a lower priority make room. |
+| `race.heard(Finished)` | Once, when every machine agrees on what the game announced |
+| `wall.hit.confirmed` | The same, for a signal of the game node that this node follows. `wall.hit` itself does not compile |
+| `Seat.anyone.pressed(Menu.Open)` | With the press. Use it for what has to follow the finger |
+| A signal of a node of the page | When it is told. A handler of something predicted cannot tell it to a cue |
 
-## Control what plays
+A shot plays to its end, also when its node is gone by then. So the last word of a node, such as the crash that ends it, is heard too.
 
-| API | Behavior |
-| --- | --- |
-| `yield* Audio.play(clip, { loop: true, gain: 0.5 })` | Return a voice holding an asset lease. It plays until its scope closes. |
-| `yield* Audio.stream(url, { bus: "music" })` | Stream a long track through a media element. Cross-origin servers must allow the request. |
-| `voice.rate(value, ms)`, `voice.lowpass(hertz, ms)` | Glide the speed or a low-pass filter of one voice. See [Change a sound while it plays](#change-a-sound-while-it-plays). |
-| `voice.fade(gain, ms)`, `voice.pan(value)`, `voice.spatial({ x, y, z })` | Schedule gain changes, pan from −1 to 1 or move a source. `Audio.listener` sets the listener position. |
-| `voice.stop`, `voice.awaitEnd` | Stop early or wait for cleanup. End reasons include natural completion, voice stealing and scope release. |
-| `Audio.bus("effects").mute(true)`, `Audio.snapshot({ music: 0.4, effects: 1 }, 250)` | Route named buses through `master` and change levels. Gains are linear. Fade durations are milliseconds. |
-| `Audio.bus("music").lowpass(500, 250)`, `Audio.bus("effects").send("hall", 0.5, 800)` | Fade a filter or a send like a gain. See [Put effects on a bus](#put-effects-on-a-bus). |
-| `yield* Audio.duck("music", 0.25, 100)` | Hold music at one quarter of its level until scope exit. The strongest active attenuation wins. |
-| `const music = yield* Audio.music` | Use `yield* music.transition(clipOrUrl, { fadeMs: 500 })` to crossfade looping tracks. `music.stop` stops both sides. |
-| `yield* Audio.stats` | Inspect device state, active and pending counts, and bus levels. |
+## Play what goes on
 
-The mixer defaults to 32 voices. `maxPending` separately bounds downloads and decodes awaiting playback and defaults to the voice limit. Configure individual buses with `buses: { effects: { maxVoices: 12, gain: 0.8 } }`. When full, the mixer retires the oldest voice at the lowest eligible priority. A lower-priority request fails with reason `"limit"`. Encoded clips use the asset budget. Each Web Audio device caches decoded buffers by the corresponding asset value, with decoded memory outside that budget.
-
-Serve the two audio files at the paths in `Asset.sound`. Start the page with `Effect.runFork(play(element))` and press Space to boost. Interrupt the fiber to remove the view and release the device.
-
-For a headless run, provide `Audio.silent({ trace })` in place of the Web Audio layer. It simulates short clips with the Effect clock and leaves loops running until stopped.
-
-## Change a sound while it plays
-
-An engine rises with its speed and the wind opens up. Start one loop and move its gain, speed and filter:
+An `Audio.Sound` starts when its node comes, and fades out when it goes. Give each [mode](/guides/modes/) its own track, and they crossfade:
 
 ```ts
-export const wind = Effect.gen(function*() {
-  const voice = yield* Audio.play(Asset.sound("/wind.ogg"), { loop: true, gain: 0, rate: 0.8, lowpass: 400 })
-  /** `speed` goes from 0 to 1. */
-  return (speed: number) => Effect.all([
-    voice.fade(speed, 100),
-    voice.rate(0.8 + 0.5 * speed, 100),
-    voice.lowpass(400 * 20 ** speed, 100)
-  ], { discard: true })
-})
+import { Mode } from "arcadekit"
+
+const track = (url: string) => ({ clip: Asset.sound(url), loop: true, bus: music, fade: "1 second" }) as const
+
+export class Band extends Node.Service<Band>()("Band", {
+  make: Effect.gen(function*() {
+    const phase = yield* Mode.make<{ Title: void; Race: void }>()("Phase", "Title", () => ({
+      Title: Audio.Sound.add("Theme", track("/theme.ogg")),
+      Race: Audio.Sound.add("Drive", track("/drive.ogg"))
+    }))
+    return { race: phase.go("Race") }
+  })
+}) {}
 ```
 
-Every change starts from the current value, so you can call it for every frame. With about 100 ms the sound follows without steps.
+| Prop | Meaning |
+| --- | --- |
+| `clip` | An `Asset.sound`, or `Audio.stream(url)` for a long track that plays while it loads. Another origin has to allow the request |
+| `loop: true` | Start over at the end |
+| `playing` | Whether it plays. While it does not, it holds its place |
+| `gain` | How loud it is. Linear, and 1 is as it was recorded |
+| `rate` | Speed and pitch together, above 0. 2 is an octave higher and twice as fast. A stream keeps its pitch |
+| `lowpass` | Cutoff of a low-pass filter in hertz, at least 10. Without it there is no filter |
+| `pan` | From -1, which is left, to 1 |
+| `from` | [A place](#give-a-sound-a-place) in the plane or in space, in place of `pan` |
+| `fade` | How long it takes to come in, to go out and to reach a new `gain` |
+| `bus` | [Where it goes](#declare-buses). The master without it |
+| `priority` | Who gives way when there are [more sounds than voices](#when-there-are-more-sounds-than-voices) |
 
-- `voice.rate` changes speed and pitch together. 2 is an octave higher and twice as fast, and the speed must be above 0. A stream changes at once and keeps its pitch, and its speed stays between 1/16 and 16.
-- `voice.lowpass` takes a cutoff in hertz, at least 10. A voice has no filter until the first call or the option `lowpass`, and 20000 lets everything through. Use the option when a sound starts muffled, because a call after `play` can come a moment too late.
-
-To muffle many sounds at once, use the filter of their bus.
-
-`Audio.silent({ trace })` reports these calls as `Rate` and `Filter` events. A new speed counts at once there, whatever `ms` is. A one-shot then ends earlier when it plays faster and later when it plays slower.
-
-## Put effects on a bus
-
-Describe effects in the settings of a bus. Buses share a reverb by sending to one that has it.
+`playing`, `gain`, `rate`, `lowpass` and `pan` can be Effects, which are asked on each tick. An engine rises with the speed of the car:
 
 ```ts
-export const device = WebAudio.layer({
-  buses: {
-    music: { compressor: { threshold: -18, ratio: 4 } },
-    effects: { sends: { hall: 0.3 } },
-    voices: { sends: { hall: 0.1 } },
-    hall: { reverb: { impulse: Asset.sound("/hall.wav") } }
-  }
+export class RaceView extends Node.Service<RaceView>()("RaceView", {
+  make: Effect.fn(function*(race: Node.Observed<typeof Race>) {
+    yield* Audio.Sound.add("Engine", {
+      clip: Asset.sound("/engine.ogg"), loop: true, bus: effects,
+      rate: Effect.map(race.speed, speed => 0.7 + speed / 50),
+      lowpass: Effect.map(race.speed, speed => 400 + speed * 100)
+    })
+  })
+}) {}
+```
+
+A step from one tick to the next does not click. For a glide that you decide on, bind a [`Tween`](/guides/timeline/).
+
+`Audio.Sound.add` returns `ended`, a signal for the end of a sound that does not loop. It is told as well when the clip cannot be loaded, so nobody waits for good. While the device is locked no sound comes to its end, so count the ticks of a splash screen and not its jingle.
+
+In a node that follows a node of an online match, a sound starts once every machine agrees that the game node is there. A wrong prediction of its end does not interrupt the sound. `playing` and `gain` are asked of the confirmed tick, and the other props of what the player sees.
+
+### Pause with the match
+
+A match that is `frozen` does not hold its sounds, because music may go on behind a menu. Say it with `playing`:
+
+```ts
+export class Run extends Node.Service<Run>()("Run", {
+  make: Effect.gen(function*() {
+    const paused = yield* Node.state(false)
+    const race = yield* Session.add("Race", RaceGame, { frozen: paused.get })
+    yield* Node.connect(Seat.anyone.pressed(Menu.Open), () => paused.update(paused => !paused))
+    yield* Audio.Sound.add("Turbine", {
+      clip: Asset.sound("/turbine.ogg"), loop: true, fade: "350 millis",
+      playing: Effect.map(paused.get, paused => !paused)
+    })
+    return { race }
+  })
+}) {}
+```
+
+## Give a sound a place
+
+With `from`, a sound comes from where its node is. Nothing has to move it, and nothing has to move the ears: the [camera](/guides/camera/) hears.
+
+```ts
+import { Node3D } from "arcadekit"
+
+class Kart extends Node.Service<Kart>()("Kart", {
+  make: Effect.gen(function*() {
+    const place = yield* Node3D.place({ x: 0, y: 0, z: 0 })
+    yield* Node.process(place.update(({ x, ...at }) => ({ ...at, x: x + 0.2 })))
+  })
+}) {}
+
+export class KartView extends Node.Service<KartView>()("KartView", {
+  make: Audio.Sound.add("Engine", {
+    clip: Asset.sound("/engine.ogg"), loop: true, from: Audio.point3D({ near: 6, far: 150 })
+  })
+}) {}
+```
+
+`Audio.point2D` is the same in the plane. Both work in a shot of a cue too.
+
+| Option | Meaning |
+| --- | --- |
+| `near` | Up to here all of it is heard, and at twice as far half of it. 200 in the plane and 1 in space by default |
+| `far` | From here on it is silent and takes no voice |
+| `at` | Where it is, seen from the node |
+
+Without a camera, the middle of the picture hears. To hear from a hero and not from the camera, say `yield* Audio.ears2D` in the node of the hero, or `Audio.ears3D` in space.
+
+A `Node.box` takes it as a part of what the box is: `Node.box("Hero", Effect.andThen(Node2D.place(at), Audio.ears2D), …)`.
+
+## Declare buses
+
+A bus is a constant. Everything that goes through it can be changed together, and goes on to `Audio.master`.
+
+```ts
+const hall = Audio.bus("hall", { reverb: { impulse: Asset.sound("/hall.wav") } })
+export const voices = Audio.bus("voices", {
+  gain: 0.9, compressor: { threshold: -18, ratio: 4 }, sends: [{ to: hall, gain: 0.1 }]
 })
-
-export const loadHall = Audio.bus("hall").prepare
-
-/** Muffle the music while a menu is open. */
-export const menu = (open: boolean) => Audio.bus("music").lowpass(open ? 500 : 20_000, 250)
 ```
 
 | Setting | Effect |
 | --- | --- |
-| `lowpass: 4000` | Low-pass filter with its cutoff in hertz. `Audio.bus(name).lowpass(hertz, ms)` fades it, also on a bus without this setting. 20000 lets everything through. |
-| `compressor: { threshold, knee, ratio, attackMs, releaseMs }` | Evens out loud and quiet sounds. `{}` takes the defaults of the Web Audio compressor. |
-| `reverb: { impulse, wet, dry }` | Echo of a place, from a recording of one short bang in it with one, two or four channels. `wet` is the gain of the echo and defaults to 1. `dry` is the gain of the sound itself and defaults to 0, for a bus that others send to. |
-| `sends: { hall: 0.3 }` | Feed another bus as well, at this gain. `Audio.bus(name).send(to, gain, ms)` fades it, for example when the player walks into the hall. |
+| `gain: 0.8` | How loud it is while nobody asks for something else. Linear |
+| `maxVoices: 12` | How many voices of the device it has at most |
+| `lowpass: 4000` | Low-pass filter with its cutoff in hertz |
+| `compressor: { threshold, knee, ratio, attack, release }` | Evens out loud and quiet sounds. `{}` takes the defaults of a browser |
+| `reverb: { impulse, wet, dry }` | Echo of a place, from a recording of one short bang in it with one, two or four channels. `wet` is the gain of the echo and defaults to 1. `dry` is the gain of the sound itself and defaults to 0, for a bus that others send to |
+| `sends: [{ to: hall, gain: 0.3 }]` | Feed another bus as well. Several buses can share a reverb this way |
 
-A reverb is silent until `Audio.bus(name).prepare` has loaded its impulse response. If that fails, `prepare` fails with the load or decode error, sounds play without the echo, and you can try again. Like `Audio.prepare`, it works on a locked device.
+A sound passes the compressor, the reverb, the gain and then the filter of its bus. Sends come last, so a bus that is quiet or muffled sends less as well. Buses cannot send in a circle, and two buses cannot have the same name.
 
-A sound passes the compressor, the reverb, the gain and then the filter of its bus. Sends come last, so a bus that is muted, ducked or muffled sends less as well. Buses cannot send in a circle, and `master` cannot send at all. Such a send throws a `RangeError`.
+An impulse loads when the first node uses its bus, and until then there is no echo. A compressor delays its bus by 6 ms, so keep sounds that must stay in step on one bus.
 
-A compressor delays its bus by 6 ms. Keep sounds that must stay in step on one bus.
+## Change a bus for a while
 
-`Audio.silent({ trace })` reports effects as `Effects`, `Lowpass`, `Send` and `Impulse` events, so a test can check them without a device.
+`Audio.mix` changes a bus for as long as its node is there. A pause menu that muffles the music needs no code for its end:
+
+```ts
+export class Page extends Node.Service<Page>()("Page", {
+  make: Effect.gen(function*() {
+    const muted = yield* Node.state(false)
+    yield* Audio.mix(Audio.master, { gain: Effect.map(muted.get, muted => muted ? 0 : 1) })
+    const phase = yield* Mode.make<{ Play: void; Pause: void }>()("Phase", "Play", () => ({
+      Play: Effect.void,
+      Pause: Audio.mix(music, { lowpass: 500, gain: 0.6, fade: "250 millis" })
+    }))
+    return { mute: muted.update(muted => !muted), pause: phase.go("Pause"), play: phase.go("Play") }
+  })
+}) {}
+```
+
+`gain`, `lowpass` and the gain of `sends` can be Effects. Several mixes of one bus count together: gains multiply, and of the filters and the sends the strongest one counts. So a menu, a volume that the player chose and a voice that ducks the music do not have to know of each other.
+
+## Keep layers in step
+
+Adaptive music is often a set of loops of one length, which come and go while they play. A few milliseconds between them are audible. `Audio.inStep` gives all sounds below a node one clock:
+
+```ts
+const layer = (url: string) => ({ clip: Asset.sound(url), loop: true, bus: music, fade: "700 millis" }) as const
+
+export class Score extends Node.Service<Score>()("Score", {
+  make: Effect.gen(function*() {
+    const danger = yield* Node.state(false)
+    yield* Audio.inStep()
+    yield* Audio.Sound.add("Calm", layer("/calm.ogg"))
+    yield* Audio.Sound.add("Chase", { ...layer("/chase.ogg"), gain: Effect.map(danger.get, danger => danger ? 1 : 0) })
+    return { alarm: danger.set(true) }
+  })
+}) {}
+```
+
+They start on the same sample once all of them are loaded. A layer that comes later, for example with a mode, joins where the others are, and so does one that was silent or had lost its voice. One that cannot be loaded holds up nobody.
+
+`Audio.inStep({ rate })` sets the speed of all layers together, so they have no `rate` of their own. A stream cannot be a layer, because nobody knows exactly where it is.
+
+## When there are more sounds than voices
+
+The device plays 32 sounds at once unless `maxVoices` says otherwise, and a bus can have a limit of its own. When there are more, the ones with the highest `priority` are heard, and of equal ones the newest.
+
+A `Sound` without a voice goes on in silence, and comes back where it would be as soon as there is room. A shot without a voice is over. A sound that is held, has a `gain` of 0 or is beyond its `far` takes no voice.
+
+## Wait for a clip
+
+Each sound loads what it plays, and a cue loads its clips with its node, so that the first shot is on time. To load a clip on a loading screen, or to do something else when it fails, use `Audio.prepare`. It also works while the device is locked, and keeps the clips for its scope:
+
+```ts
+export const ready = Effect.catch(
+  Audio.prepare(Asset.sound("/drive.ogg"), Asset.sound("/finish.ogg")),
+  error => Effect.logWarning("Playing without music", error)
+)
+```
+
+## Test what is heard
+
+Provide `Audio.silent` in place of the Web Audio layer. It makes no sound, and its time is that of the ticks of the page. So a test hears the same every time, and needs no browser:
+
+```ts
+import { Story } from "arcadekit/testing"
+
+export const boosts = Effect.gen(function*() {
+  const heard: string[] = []
+  const device = Audio.silent({ trace: event => { if (event._tag === "Start") heard.push(event.url) } })
+  yield* Effect.gen(function*() {
+    const story = yield* Story.run(PracticeView)
+    yield* story.tick()
+    yield* story.click(Race, Pad.Boost)
+    yield* story.tick()
+  }).pipe(Effect.scoped, Effect.provide([device, Input.layer(PadKeys)]))
+  return heard // ["/drive.ogg", "/boost.ogg"]
+})
+```
+
+| Event of the trace | When |
+| --- | --- |
+| `Start`, with `id`, `url`, `at`, `bus`, `loop`, `offset`, `gain`, `rate` and `look` | A voice starts. `offset` is where in the clip |
+| `Gain`, `Rate`, `Look` | It changes. `look` has `near`, `pan` and `lowpass`, as the ears have them |
+| `End`, `Stop` | It came to its end, or it was stopped before |
+| `Bus`, with `bus`, `gain`, `lowpass`, `sends` and `fade` | A bus sounds different from now on |
+
+Each clip is one second long unless `length` says otherwise. `state` is asked on each tick, so a test can start with a locked device and unlock it.
+
+A game, a server and a replay need no device. A sound inside a game does not compile.

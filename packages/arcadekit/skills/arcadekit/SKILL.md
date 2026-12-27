@@ -11,7 +11,7 @@ A game is a tree of nodes, as in Godot. A car, a turret, a door and a match are 
 | --- | --- | --- |
 | **Node** | `class Car extends Node.Service<Car>()("Car", { make })`. Its state, its children, what it does on a tick and on a signal, and what it offers to others. | The node that adds it, its view, and tests |
 | **Game** | `Node.simulation(Match, { input, emits })`. The root node, with the controls it reads and the messages it announces. | The page, a server, a replay and tests |
-| **View** | `Canvas.node(Car, view)`, or `Browser`, `Pixi`, `Three` or `Vgpu`. How a node looks. | The view above it |
+| **View** | `class CarView`, a node of the page that follows a `Car` and draws it. `Browser.node` makes HTML. | The page |
 
 There are two kinds of tree, built from the same nodes. A **game** holds the rules everybody must agree on. It is deterministic, and it can be tested, replayed, saved and shared over a network. The **page** belongs to one machine. Menus, pause, a HUD and requests to services go there. A node of the page opens a game with `Session.add`.
 
@@ -34,24 +34,26 @@ For more specific requirements, see the following references.
 
 - [Worlds and physics](./references/worlds.md) covers bodies, areas, joints, crowds in an ECS world, maps, pathfinding and Rapier.
 - [Saves and replay](./references/persistence.md) covers checkpoints, profile migrations, recording, verification and durable results.
-- [Multiplayer](./references/multiplayer.md) covers local seats, prediction, rollback, server and client hosts, and per-player views.
+- [Multiplayer](./references/multiplayer.md) covers local players, prediction, rollback, server and client hosts, and per-player views.
 
 ## Choose a building block
 
 | What the player needs | Where it belongs |
 | --- | --- |
 | Something with a name and a behavior of its own | A node. Add it with `Car.add("Red", props)`, or with a `Node.group` when it comes and goes. |
-| Steering, braking or anything held | `yield* Node.input(Group, player)` in `Node.process`. |
-| One press that does something once | `Node.connect(Node.pressed(Group.Jump, player), ...)`. |
-| A request with data, such as buying an item | An `Input.choice`, heard with `Node.pressed`. The view raises it, as `.on("click", Shop.Buy({ item }))`. |
+| Something for each player, such as a car | `Player.each("Cars", Car)`. Every node in it belongs to that player, and `yield* Player.Me` gives their `id` and `slot`. |
+| Steering, braking or anything held | `yield* Input.read(Group)` in `Node.process`, in the branch of a player or anywhere in a game with `players: 1`. |
+| One press that does something once | `Node.connect(Input.pressed(Group.Jump), ...)`. |
+| A request with data, such as buying an item | A `Message.player`, heard with `Node.told` in the branch of a player and listed in `accepts`. The view sends it, as `.on("click", new Buy({ item }))`. On a page, call a method of the node instead. |
 | Motion or progress over time | `Node.process`. |
 | Something that happens later | `Node.after`, `Node.every`, or `Node.timer` for a cooldown. |
 | One node that wants something of another | Call what the other one offers. A child asks for a node above with `yield* Match`. |
 | Something others may want to know | A `Node.signal`. The node that emits it does not know who listens. |
 | An outcome the page or a policy needs | `Node.announce(message)`, with the message in `emits`. The page hears `match.heard(Message)`. |
-| A menu that takes over the controls | A node of the page with `Node.capture("all")`. Everything outside it reads neutral input while it exists. |
-| A pause | `frozen` on `Session.add`. The clock of that session stops. For `Session.online` it asks the host, which allows a pause with `pause: { seconds }`. |
-| A save, a request or a sound | `Node.fork(effect)` in a node of the page, from the handler of what the game announced. |
+| A menu that takes over the controls | A node of the page with `Seat.anyone.capture("all")`. Everything outside it reads neutral input while it exists. |
+| A pause | `frozen` on `Session.add`. The clock of that session stops. In a room it asks the host, which allows a pause with `pause: { seconds }`. |
+| A save or a request | `Node.fork(effect)` in a node of the page, from the handler of what the game announced. |
+| A sound | `Audio.cue(match.heard(Message), clip)` for what happens, `Audio.Sound.add` for what goes on, both in a node of the page. |
 | Hundreds of equal things | An ECS world inside a node, with `World.add`. A game does not need one otherwise. |
 
 ## Preserve deterministic play
@@ -60,7 +62,7 @@ For more specific requirements, see the following references.
 - `Random` and `Clock` from Effect are those of the match in a game, and give the same values on every machine. Never use `Math.random` or `Date.now`.
 - Whatever a node remembers belongs in `Node.state`. A rollback cannot put a plain variable back.
 - State is plain, frozen data. Set a new value instead of changing the old one.
-- Keep drawing independent of decisions. Frames can be skipped or repeated, and a view cannot change the game.
+- Keep drawing independent of decisions. Frames can be skipped or repeated, and what draws cannot change the game.
 
 ## Review a change
 

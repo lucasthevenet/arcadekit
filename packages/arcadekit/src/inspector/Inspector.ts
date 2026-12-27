@@ -111,7 +111,7 @@ function attach(source: Source, options: Options): Handle {
  * import { Inspector } from "arcadekit/inspector"
  *
  * class Counter extends Node.Service<Counter>()("Counter", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const ticks = yield* Node.state(0)
  *     yield* Node.process(ticks.update(n => n + 1))
  *     return { ticks: ticks.get }
@@ -119,7 +119,7 @@ function attach(source: Source, options: Options): Handle {
  * }) {}
  *
  * export const watched = Effect.scoped(Effect.gen(function*() {
- *   const session = yield* Session.run(Session.local(Node.simulation(Counter)))
+ *   const session = yield* Session.run(Node.simulation(Counter))
  *   yield* Inspector.mount(session, { open: true })
  *   yield* session.tick()
  * }))

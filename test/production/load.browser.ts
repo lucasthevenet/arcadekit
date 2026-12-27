@@ -1,12 +1,12 @@
 import { Cause, Effect, Exit, Option } from "effect"
-import { Session } from "arcadekit"
-import { Browser } from "arcadekit/browser"
+import { Input, Session } from "arcadekit"
+import { Browser, Canvas } from "arcadekit/browser"
 import { Profiler } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { PegDropGame } from "../fixtures/profiling/profiling.ts"
-import { services } from "../surfaces.ts"
-import { backdrop, board, Pad } from "./board.ts"
+import { PegDropGame } from "../../packages/arcadekit/test/fixtures/profiling/profiling.ts"
+import { services } from "../../packages/arcadekit/test/surfaces.ts"
+import { Board, PadKeys } from "./board.ts"
 import { budgets, sampler } from "./metrics.ts"
 import { recoverAssets, recoverGraphics, recoverSave } from "./recovery.ts"
 
@@ -78,16 +78,15 @@ function validate(element: HTMLElement, recording: string, seconds: number) {
     const assets = yield* recoverAssets
     const replay = yield* Replay.verify(PegDropGame, yield* Replay.decode(recording))
     const start = replay.state.tick
-    const view = board(backdrop())
-    const open = (resume: string) => Browser.attach(view, element, { actions: [Pad], props: { resume } })
+    const open = (resume: string) => Browser.attach(Board, element, { props: { resume } }).pipe(Effect.provide(Input.layer(PadKeys)))
 
     // A damaged save is refused by its own session. The page around it keeps running, and says why.
     const { latest, prior } = yield* recoverSave(replay.checkpoint)
     const rejected = yield* Effect.scoped(Effect.map(open(latest.value), game => game.read(({ match }) => match.link)))
-    if (rejected.status !== "rejected") throw new Error("Expected the damaged checkpoint to fail")
+    if (rejected.status !== "refused") throw new Error("Expected the damaged checkpoint to fail")
     clean(element)
     // The page opens the board and runs its next tick in one go, so that tick is what a restore is held to.
-    const expected = yield* Session.run(Session.local(PegDropGame, { resume: replay.checkpoint }))
+    const expected = yield* Session.run(PegDropGame, { resume: replay.checkpoint })
     yield* expected.tick()
     for (let i = 0; i < 3; i++) {
       yield* Effect.scoped(Effect.gen(function*() {
@@ -131,8 +130,8 @@ function validate(element: HTMLElement, recording: string, seconds: number) {
     const { total, windows } = samples.finish(lastTick)
     return {
       assets, replay: { tick: start, hash: replay.hash },
-      save: { rejected: rejected.reason?.split(":")[0], revision: prior.revision },
+      save: { rejected: rejected.detail?.split(":")[0], revision: prior.revision },
       graphics, seconds, budgets, total, windows, score: score() - before, ...drops(), resumes: clock.resumes
     }
-  })).pipe(Effect.provide([services, Rapier2D.layer]))
+  })).pipe(Effect.provide([services, Rapier2D.layer, Canvas.configure({ pixelRatio: 2 }).layer]))
 }

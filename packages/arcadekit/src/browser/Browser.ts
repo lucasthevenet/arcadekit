@@ -8,31 +8,38 @@ import * as Effect from "effect/Effect"
 import * as Scope from "effect/Scope"
 import type { Component } from "effect/ui"
 import { BrowserHost as HtmlHost, Html } from "effect/ui/html"
-import type { ButtonSource } from "../input/actions.js"
+import { type ButtonSource, pointerDown, type StickSource } from "../input/actions.js"
+import { pointerButtons } from "../input/mouse.js"
 import { Devices } from "../input/Devices.js"
+import { given as layers } from "../input/layer.js"
 import { above, BindingStore } from "../input/rebinding.js"
 import type { TickFailed, Unavailable } from "../internal/errors.js"
-import { sampled } from "../internal/input.js"
-import type { Args, Closed, Game, InScope, Shape } from "../internal/kernel/game.js"
-import { keyDown, padPresses, type Options as SeatOptions, stations } from "../internal/kernel/station.js"
+import { type Args, type Closed, compiledOf, type Game, type InScope, type Placement, type Shape } from "../internal/kernel/game.js"
+import { keyDown, padPresses, stations } from "../internal/kernel/station.js"
 import { placeOf } from "../internal/node/look.js"
-import type { Kind } from "../internal/node/tree.js"
-import { type Commits, type Options as PageOptions, page as open, type Page } from "../internal/page/page.js"
-import { type Failure, painting, Painting, type Timing } from "../internal/page/paint.js"
+import { Current, type Kind, type Live, pageOf, type Screen } from "../internal/node/tree.js"
+import { Keys } from "../internal/page/hands.js"
+import { type Options as PageOptions, page as open, type Page } from "../internal/page/page.js"
+import { type Failure, painting, Painting, type Timing } from "../internal/page/painting.js"
 import { type HtmlView, htmlViews, type Labelled, type Props, type Raised, type Showing } from "../internal/page/screen.js"
-import type { Frame, Offered } from "../internal/page/views.js"
+import { layerOf } from "../internal/page/standing.js"
+import { surface as drawn, type Surfaced, type SurfaceOptions } from "../internal/page/surface.js"
+import type { Commits, Frame, Offered } from "../internal/page/views.js"
 import type { Asset } from "../assets/index.js"
 import * as Node from "../Node.js"
+import * as Node2D from "../Node2D.js"
 import * as Session from "../Session.js"
 import * as Tick from "../Tick.js"
 import { live } from "./devices.js"
-import { type Options as SurfaceOptions, surface } from "./surface.js"
+import { type Options as InputOptions, surface as inputs } from "./surface.js"
 
 export type { HtmlHelper, HtmlView, Labelled } from "../internal/page/screen.js"
+export type { Screen } from "../internal/node/tree.js"
+export type { SurfaceOptions } from "../internal/page/surface.js"
 
 /**
  * Say how one class of nodes looks, in HTML. The view gets what the node offers and can ask for the nodes above it. A
- * click presses a button, makes a choice, or runs an Effect in the node, as any handler of it does.
+ * click presses a button, sends a `Message.player`, or runs an Effect in the node, as any handler of it does.
  *
  * An Effect that the node offers, or that a method of it gives, may need a service of the program, such as one that it
  * forks. The view then asks the program for that service as well. Any other Effect has to find its service in `make`.
@@ -44,13 +51,13 @@ export type { HtmlHelper, HtmlView, Labelled } from "../internal/page/screen.js"
  * import { Browser } from "arcadekit/browser"
  *
  * class Door extends Node.Service<Door>()("Door", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const open = yield* Node.state(false)
  *     return { open: open.get, toggle: open.update(now => !now) }
  *   })
  * }) {}
  *
- * export const DoorView = Browser.node(Door, Effect.fnUntraced(function*(h, door) {
+ * export const DoorView = Browser.node(Door, Effect.fn(function*(h, door) {
  *   return h.button.on("click", door.toggle).children((yield* door.open) ? "Close" : "Open")
  * }))
  * ```
@@ -60,33 +67,152 @@ export type { HtmlHelper, HtmlView, Labelled } from "../internal/page/screen.js"
  */
 export const node = htmlViews(Html.component as never)
 
-/** How a page plays its one game. */
-export interface GameOptions extends Session.LocalOptions, Labelled {}
+/**
+ * Show everything that a node of a page and the nodes below it draw, in the plane with `Draw2D` and in space with a
+ * renderer such as `@arcadekit/three`. The page shows it like a view in HTML.
+ *
+ * The plane always lies over what is in space, so a score needs nothing to be on top of a world. A renderer that draws
+ * both, such as `@arcadekit/gpu`, does so on one canvas. Otherwise the surface has a canvas for each, which opens at the
+ * first drawing that needs it.
+ *
+ * Make a surface once, outside the view that shows it. One that is made in a view is another surface each time the view
+ * runs, with a new canvas.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Browser, Canvas, Draw2D } from "arcadekit/browser"
+ *
+ * class Page extends Node.Service<Page>()("Page", {
+ *   make: Effect.gen(function*() {
+ *     yield* Draw2D.Text.add("Title", { x: 20, y: 40, value: "Harbour", font: "24px sans-serif", fill: "white" })
+ *   })
+ * }) {}
+ *
+ * export const play = (element: Element) =>
+ *   Browser.run(Browser.surface(Page, { size: "fill", label: "Harbour" }), element).pipe(
+ *     Effect.provide(Canvas.layer), Effect.scoped
+ *   )
+ * ```
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export const surface = drawn
+
+const blank: Screen = Object.freeze({ size: [0, 0] as const, cost: 0, gpuCost: undefined })
 
 /**
- * A page that is one game: it runs the game alone and shows it with this view of its root node. Write a node for the page
- * once it has a menu, a pause or a second game.
+ * The surface that this node is drawn on: how large it is, and what its last draw took. It is all zero before the first
+ * draw. Use the size to put something at the right or the bottom, and the times to feed `Quality.adaptive`.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node, Node2D } from "arcadekit"
+ * import { Browser, Draw2D } from "arcadekit/browser"
+ *
+ * export class Corner extends Node.Service<Corner>()("Corner", {
+ *   make: Effect.gen(function*() {
+ *     yield* Node2D.bind(Effect.map(Browser.screen, ({ size: [width] }) => ({ x: width - 40, y: 40 })))
+ *     yield* Draw2D.Circle.add("Dot", { x: 0, y: 0, radius: 8, fill: "tomato" })
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const screen: Node.Reading<Screen> = Effect.map(Current, node => {
+  pageOf(node)
+  // Two surfaces can show one node, and then it is the one that is drawn now.
+  if (node.tree.screen) return node.tree.screen
+  for (let at: Live | undefined = node; at; at = at.parent) if (at.screen) return at.screen
+  return blank
+})
+
+/**
+ * Where the pointer is on the surface that this node is drawn on, in units of that. A camera turns it into a point of the
+ * world. It is where a finger is, or went down for a tap that has just ended, and else where the mouse is.
+ *
+ * It is nothing while the pointer is on another surface or on none, and for a node in a `Draw2D.viewport` while it is
+ * outside of that. So a tap is about one picture only.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Node, Seat } from "arcadekit"
+ * import { Browser, Draw2D } from "arcadekit/browser"
+ * import { Vec2 } from "arcadekit/math"
+ *
+ * const Pad = Input.actions("Meadow", { Tap: Input.button() })
+ *
+ * export class Meadow extends Node.Service<Meadow>()("Meadow", {
+ *   make: Effect.gen(function*() {
+ *     const goal = yield* Node.state(Vec2.zero), camera = yield* Draw2D.Camera.add("Camera", { zoom: 2 })
+ *     yield* Node.connect(Seat.anyone.pressed(Pad.Tap), Effect.fn(function*() {
+ *       const at = yield* Browser.pointer
+ *       if (at) yield* goal.set(yield* camera.screenToWorld(at))
+ *     }))
+ *     return { goal: goal.get }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const pointer: Node.Reading<{ readonly x: number; readonly y: number } | undefined> = Effect.flatMap(Current, node => {
+  const { pointing } = pageOf(node)
+  let root: Live | undefined = node
+  while (root && !root.screen) root = root.parent
+  const at = root && pointing.on(root)
+  let picture = node
+  while (picture.parent && !layerOf(Node2D.space, picture)) picture = picture.parent
+  const box = layerOf(Node2D.space, picture)?.box
+  if (!at || !box) return Effect.succeed(at)
+  return Effect.map(box, ({ x, y, width, height }) => at.x >= x && at.y >= y && at.x < x + width && at.y < y + height ? at : undefined)
+})
+
+/** A class of nodes that follows whatever it is given. */
+type Viewer = Node.Class<any, unknown, any, Node.Making>
+
+/** How a page plays its one game, with every seat of the machine in it. */
+export interface GameOptions extends Omit<Session.Here, "_tag">, Labelled {}
+/** The same, with the surface for a class of nodes that follows the root of the game. */
+export interface FollowedOptions extends GameOptions, Omit<SurfaceOptions, "until"> {}
+
+/**
+ * A page that is one game: it runs the game alone and shows it. Say how with a class of nodes that follows the root of the
+ * game, as `Node.follow` takes it, and with the `size` of the surface. An HTML view of that root works as well. Write a
+ * node for the page once it has a menu, a pause or a second game.
  *
  * @example
  * ```ts
  * import { Effect } from "effect"
  * import { Input, Node } from "arcadekit"
- * import { Browser, Canvas } from "arcadekit/browser"
+ * import { Browser, Canvas, Draw2D } from "arcadekit/browser"
  *
- * const Pad = Input.actions("Pad", { Go: Input.button([Input.key("Space")]) })
+ * const Pad = Input.actions("Pad", { Go: Input.button() })
+ * const PadKeys = Input.bind(Pad, { Go: [Input.key("Space")] })
  * class Box extends Node.Service<Box>()("Box", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const x = yield* Node.state(0)
- *     yield* Node.connect(Node.pressed(Pad.Go), () => x.update(n => n + 10))
+ *     yield* Node.connect(Input.pressed(Pad.Go), () => x.update(n => n + 10))
  *     return { x: x.get }
  *   })
  * }) {}
- * const Game = Node.simulation(Box, { input: [Pad] })
- * const BoxView = Canvas.node(Box, { size: [320, 180] }, h =>
- *   h.rect("box", { x: h.lerp(box => box.x), y: 0, width: 20, height: 20, fill: "teal" }))
+ * const Game = Node.simulation(Box, { input: [Pad], players: 1 })
+ * class BoxView extends Node.Service<BoxView>()("BoxView", {
+ *   make: (box: Node.Observed<typeof Box>) =>
+ *     Draw2D.Rect.add("Box", { x: Node.between(box.x), y: 0, width: 20, height: 20, fill: "teal" })
+ * }) {}
  *
  * export const play = (element: Element) =>
- *   Effect.runFork(Effect.scoped(Browser.run(Browser.game(Game, BoxView), element, { actions: [Pad] })))
+ *   Browser.run(Browser.game(Game, BoxView, { size: [320, 180] }), element).pipe(
+ *     Effect.provide([Canvas.layer, Input.layer(PadKeys)]), Effect.scoped, Effect.runFork
+ *   )
  * ```
  *
  * @category Constructors
@@ -94,18 +220,41 @@ export interface GameOptions extends Session.LocalOptions, Labelled {}
  */
 export function game<S extends Shape, R, R2>(
   game: Game<S, R> & Closed<R>, view: HtmlView<R2>, ...options: Args<S, GameOptions>
-): Root<R | R2> {
-  const { label, ...rest } = (options[0] ?? {}) as GameOptions
-  class Page extends Node.Service<Page>()("Page", {
-    make: () => Effect.map(Session.add("Game", Session.local(game, rest as never)), match => ({ match }))
-  }) {}
-  return node(Page, (h, { match }) => h.main(h.session(match, view, label === undefined ? {} : { label }))) as never
+): Root<R | R2 | Session.Samples<S["listens"]>>
+export function game<S extends Shape, R, Self, Offered, Made extends Offered, R2>(
+  game: Game<S, R> & Closed<R>, view: Node.Class<Self, Offered, Node.Sights<S["root"]>, R2, string, Made>,
+  options: Placement<S> & FollowedOptions
+): Watching<R | Node.Paged<typeof view> | Session.Samples<S["listens"]>>
+export function game(
+  game: Game<any, any>, view: HtmlView<any> | Viewer, options: (GameOptions | FollowedOptions) & { readonly props?: unknown } = {}
+): any {
+  const { label, props, seed, fill, resume } = options
+  const at = Session.here({ ...(seed !== undefined && { seed }), ...(fill !== undefined && { fill }), ...(resume !== undefined && { resume }) })
+  const match = Session.add("Game", game as Game<any, never>, { props, at } as never)
+  if ("make" in view) {
+    const { size, crossfadeMs } = options as FollowedOptions
+    class Page extends Node.Service<Page>()("Page", {
+      make: Effect.fnUntraced(function*() {
+        const played = yield* match
+        yield* Node.follow(compiledOf(game).kind as never, view as never, { in: played })
+        return { match: played }
+      })
+    }) {}
+    return drawn(Page, { size, label: label ?? game.name, ...(crossfadeMs !== undefined && { crossfadeMs }) })
+  }
+  class Page extends Node.Service<Page>()("Page", { make: Effect.map(match, match => ({ match })) }) {}
+  return node(Page, (h, { match }) => h.main(h.session(match, view, label === undefined ? {} : { label })))
 }
 
+interface Watching<out R> extends Root<R>, Surfaced<unknown, R> {}
 /** The view of a node that can be a whole page. */
 export interface Root<out R = never> extends HtmlView<R>, Showing<unknown> {}
-/** What the program provides for a page: the services its nodes and its views ask for. */
-export type Needs<V> = V extends Showing<infer T> & HtmlView<infer R> ? unknown extends T ? R : R | Node.Paged<T> : never
+/**
+ * What the program provides for a page: the services its nodes and its views ask for, and the actions that they and its matches
+ * listen to. An action that no `Input.layer` has is left over by name.
+ */
+export type Needs<V> = V extends Showing<infer T> & HtmlView<infer R>
+  ? Node.Settled<R> | (unknown extends T ? never : Node.Paged<T>) : never
 /** What the node of a page offers. */
 export type RootOf<V> = V extends Showing<infer T> ? Offered<T> : never
 /** The props of a page, optional when all of them are. */
@@ -115,9 +264,7 @@ export type PropsOf<V> = V extends Showing<infer T>
   : never
 type Given<V, O> = {} extends PropsOf<V> ? [options?: O & PropsOf<V>] : [options: O & PropsOf<V>]
 
-export interface Options<E = never, PR = never>
-  extends Omit<PageOptions<E, PR>, "dt">, SeatOptions, SurfaceOptions
-{
+export interface Options<E = never, PR = never> extends Omit<PageOptions<E, PR>, "dt" | "seats">, InputOptions {
   /** Simulation steps per second, whatever the display does. Defaults to 60. */
   readonly clock?: Tick.Fixed
 }
@@ -190,12 +337,12 @@ export interface Handle<E = never, PR = never, out Shape = unknown> {
   /** One beat: sample the devices, run the page, redraw. */
   readonly tick: Effect.Effect<void, TickFailed | E, Scope.Scope | PR>
   /** Hand a physical source to the seat waiting for a binding. The real devices do this themselves. */
-  readonly tap: (seat: number, source: ButtonSource) => void
+  readonly tap: (seat: number, source: ButtonSource | StickSource) => void
   /**
    * Paint every mounted renderer surface once, between host ticks. `run` does this on every animation frame.
    *
-   * A view that threw while drawing is a bug in the game and comes back as `PaintFailed`. A manifest a panel could
-   * not load comes back as the store's own `Asset.LoadError`, and a surface that could not open as
+   * A node that threw while it was drawn is a bug in the game and comes back as `PaintFailed`. A picture of `Node.load`
+   * that could not be loaded comes back as its own `Asset.LoadError`, and a surface that could not open as
    * `Renderer.Unavailable`. `run` fails with either.
    */
   readonly draw: (at: Timing, time: number) => Failure | undefined
@@ -217,12 +364,12 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
     // Older than the page below, so it closes after every surface on it.
     const shared = yield* Scope.fork(yield* Effect.scope)
     // The browser says nothing to a pointer that rests while the canvas under it changes its size.
-    const surfaces = painting(() => keys.refresh(), shared)
-    const actions = sampled(options.actions)
-    const services = yield* Effect.context<never>()
+    const surfaces = painting(() => keys.refresh(), shared, raised => page.raise(raised))
+    const services = yield* Effect.context<never>(), input = layers(services), { actions } = input
+    if (input.odd) yield* Effect.logWarning(input.odd)
     if (!("make" in (view.kind as object))) throw new TypeError(`${view.type} is a contract, which cannot be made`)
-    const page = open<E, PR>(above(view.kind as Kind, options.props ?? {}, actions, saved), {}, services, {
-      ...options, dt: (options.clock ?? sixty).dt,
+    const page = open<E, PR>(above(view.kind as Kind, options.props ?? {}, input, saved), {}, services, {
+      ...options, seats: input.seats.length, dt: (options.clock ?? sixty).dt, hold: (player, action, value) => seats.seats[Number(player)]!.hold(action, value),
       globals: new Set(actions.filter(({ control }) => control._tag === "Button" && control.global).map(({ id }) => id))
     })
     yield* Effect.addFinalizer(() => page.close)
@@ -230,15 +377,41 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
     const ask = <A>(effect: Effect.Effect<A>) => page.tree.now(effect)
     const seats = stations({
       listening: () => ask(bindings.listening), changed: () => ask(bindings.changed),
-      rebind: (seat, binding) => ask(bindings.rebind(seat, binding))
-    }, options)
+      answer: (seat, source) => ask(bindings.answer(seat, source))
+    }, input)
     const win = element.ownerDocument.defaultView!
     const devices = yield* Effect.map(
       Effect.serviceOption(Devices),
       found => found._tag === "Some" ? found.value : live(win)
     )
+    /** Whether a view did something since the last click, and whether the page was told about a pointer that nothing hears. */
+    let answered = false, told = false
+    const clicked = (used: boolean) => {
+      const lost = used || answered || told || surfaces.shown ? [] : seats.pointed()
+      answered = false
+      if (lost.length === 0) return
+      told = true
+      Effect.runForkWith(services)(Effect.logWarning(
+        `Nothing heard a click. A pointer presses ${lost.join(", ")} on a picture, and this page has shown none. Use \`.on("click", …)\` in a view.`
+      ))
+    }
     // Gamepads come from the host's shared poll; keys and pointers from the element this tree is mounted on.
-    const keys = surface({ element, win }, { drives: seats.drives, waiting: () => seats.listening() !== null }, options)
+    const keys = inputs({ element, win }, {
+      drives: seats.drives, waiting: () => seats.listening() !== null, clear: () => page.hands.clear(), hold: (mark, at) => page.holding.read(mark, at), clicked, clicks: seats.clicks,
+      pressed: button => {
+        const waiting = seats.listening(), name = pointerButtons[button]
+        // The game hears a mouse on a picture only, so without one its buttons would press nothing.
+        return waiting !== null && name !== undefined && surfaces.shown && seats.tap(waiting.seat, pointerDown(name))
+      },
+      point: (canvas, sample) => {
+        const used = page.hands.point(canvas, sample)
+        // A finger on a control is no tap on the picture behind it. A mouse is somewhere, whatever it is over.
+        if (!(used && sample.device === "touch")) page.pointing.hear(canvas, sample)
+        return used
+      },
+      wheel: (canvas, at, by) => page.hands.wheel(canvas, at, by), keyed: () => actions.some(({ id }) => id === Keys.Accept.id),
+      menu: () => page.hands.scope !== undefined
+    }, options)
     yield* Effect.addFinalizer(() => Effect.sync(() => keys.close()))
     const stop = seats.seats.flatMap(seat => [devices.listen(seat, { gamepad: true }), keys.listen(seat)])
     // While a seat waits for a binding it is mute, and the next source it drives becomes the binding.
@@ -256,10 +429,10 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
       ...idle,
       key: () => {},
       poll: pads => {
-        const fresh = presses(pads)
-        const waiting = seats.listening()
-        const source = waiting && fresh.get(options.pads?.[waiting.seat] ?? 0)
-        if (waiting && source) seats.tap(waiting.seat, source)
+        const fresh = presses(pads), waiting = seats.listening()
+        if (!waiting) return
+        const own = input.seats[waiting.seat]?.pad
+        for (const source of own === undefined ? [...fresh.values()].flat() : fresh.get(own) ?? []) seats.tap(waiting.seat, source)
       }
     }, { gamepad: true }))
     yield* Effect.addFinalizer(() => Effect.sync(() => stop.forEach(off => off())))
@@ -271,7 +444,14 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
       view.component as Component.Component<string, Shows, {}, never, Raised, never, Html.Elements>,
       shows(latest),
       element,
-      { onEmit: page.raise, head: false }
+      {
+        onEmit: raised => {
+          // The game had this click already.
+          if (keys.taken() && seats.pointed().length > 0) return
+          answered = true
+          page.raise(raised)
+        }, head: false
+      }
     ), Painting, surfaces.service)
 
     // A development tool stops the clock. The host keeps asking for ticks, and each one is refused until it steps.
@@ -294,6 +474,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
         due--
       }
       const started = watching?.ticked === undefined ? 0 : performance.now()
+      keys.settle()
       yield* page.beat(seats.frames(devices.gamepads()))
       watching?.ticked?.(page.tick, performance.now() - started)
       steps++
@@ -356,7 +537,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
 
 /**
  * Mount a page under an element and run it at a fixed rate until the scope closes. A hidden page stops the
- * clock. What a node forks lives as long as the node, and it finds the services this Effect was given.
+ * clock. `Input.layer` says what drives the actions of the page, and `Input.layerSeats` does so for several seats. What a node forks lives as long as the node, and it finds the services this Effect was given.
  *
  * @category Hosts
  * @since 1.0.0-alpha.3
@@ -391,7 +572,7 @@ export function drive<E, PR>(
       const timing = clock.advance(time)
       for (let step = 0; step < timing.steps; step++) yield* Effect.orDie(handle.tick)
       const failed = handle.draw(timing, time)
-      // A view that throws while drawing is a bug in the game, so it ends the run instead of failing every frame.
+      // A node that throws while it draws is a bug in the game, so it ends the run instead of failing every frame.
       // A missing asset or a machine without the renderer is not: it ends the run with its own error.
       if (failed) return yield* failed._tag === "PaintFailed" ? Effect.die(failed) : Effect.fail(failed)
     }))

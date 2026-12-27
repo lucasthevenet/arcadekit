@@ -27,7 +27,7 @@ interface DepthInput<S extends Scope> {
 /** Referencing this sampler requests a depth texture for the panel. */
 export type Depth = DepthInput<"panel">
 
-/** Bind this description to a camera with `h.camera(key, { panel })`. */
+/** Bind this description to a camera with the `panel` of `Draw3D.Camera`. */
 export interface Panel extends Pipeable.Pipeable {
   readonly color: Color<"panel">
   readonly depth: Depth
@@ -68,10 +68,10 @@ function size(options: TargetOptions) {
  *
  * @example
  * ```ts
- * import { RenderGraph, Three } from "@arcadekit/three"
+ * import { Draw3D, RenderGraph } from "@arcadekit/three"
  *
  * const world = RenderGraph.panel()
- * export const eye = (h: Three.Draw) => h.camera("eye", { panel: world })
+ * export const eye = Draw3D.Camera.add("Eye", { panel: world })
  * export const graph = world.pipe(({ color, depth }) => RenderGraph.shader({
  *   uniforms: { picture: color, depthMap: depth },
  *   fragment: `vec4 shade(vec2 uv) {

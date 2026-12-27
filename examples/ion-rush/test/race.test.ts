@@ -8,7 +8,8 @@ import { halfWidth, laps, length, pads } from "../src/race/course.ts"
 import { Finished } from "../src/race/craft.ts"
 import { RaceGame } from "../src/race/race.ts"
 
-const pilot = Player.Id.make("0")
+// The one-player game reads its roster's controls regardless of the player's ID.
+const pilot = Player.Id.make("pilot-07")
 const grid = Story.simulate(RaceGame, { roster: [pilot] })
 type Grid = Effect.Success<typeof grid>
 // Read all six craft and their contacts at the same committed tick.

@@ -49,7 +49,7 @@ export interface Options {
  * import { Story } from "arcadekit/testing"
  *
  * class Crate extends Node.Service<Crate>()("Crate", {
- *   make: Effect.fnUntraced(function*() {
+ *   make: Effect.gen(function*() {
  *     const { pose } = yield* Body2D.make(Body.dynamic({ shape: Shape.box(1, 1) }), { x: 0, y: 4 })
  *     return { pose: pose.get }
  *   })

@@ -26,7 +26,7 @@ class RaceView extends Node.Service<RaceView>()("RaceView", {
 
 // Solstice Canyon, with everyone who races through it.
 export class World extends Node.Service<World>()("World", {
-  make: Effect.fnUntraced(function* ({ race }: { readonly race: Session.MatchOf<typeof RaceGame> }) {
+  make: Effect.fn(function* ({ race }: { readonly race: Session.MatchOf<typeof RaceGame> }) {
     const { rocks, track, batches } = yield* Art
     const { hdr } = yield* Lens
     yield* Draw3D.AmbientLight.add("Fill", { color: 0xb0cdff, intensity: hdr ? 1.24 : 2.4 })

@@ -6,14 +6,16 @@ Import `it` and `expect` from `@effect/vitest` and write each test as `it.effect
 
 ## Specify behavior with a story
 
-`yield* Story.simulate(Game, { props, roster, seed })` starts a game at tick zero and moves only when told to.
+`yield* Story.simulate(Game, { props, roster, fill, seed })` starts a game at tick zero and moves only when told to. `fill: 4` adds players that nobody controls until there are four, for bots to play.
 
 | Method | What it does |
 | --- | --- |
 | `hold(player, action, value)` | Holds a control from the next tick until it is set again |
-| `press(player, input)` | Holds a button for one tick and releases it for one tick, so time moves by two. A choice such as `Shop.Buy({ item })` takes one tick. |
-| `raise(player, input)` | Puts a press or a choice into the next tick without running it |
+| `press(player, input)` | Holds a button for one tick and releases it for one tick, so time moves by two. |
+| `tell(player, message)` | Sends a message for a player, such as `new Buy({ item })`, and takes one tick |
+| `raise(player, input)` | Puts a press or a message into the next tick without running it |
 | `submit(message)` | Puts a `Message.authority` into the next tick, as a policy would |
+| `drop(player)`, `back(player)` | Cuts the link of a player and gives it back, which the game sees in `here` of `Player.all` |
 | `tick(n)` | Advances |
 | `read(root => ...)` | Asks the root node something, as of the last tick |
 | `state.model` | What the game `shows` |
@@ -101,11 +103,11 @@ Read [Test gameplay](https://arcadekit.dev/guides/testing/).
 - Specify a legal path from the initial state to the goal, then restart. Check which values reset and which persist.
 - Exercise each refusal and check that it leaves the protected values intact. Account for movement and other handlers that still run on that tick.
 - Test the tick before, on and after an expiry or crossing. Presses are heard first, then timers, then `Node.process`.
-- Raise two choices that compete for the same resource on one tick. Verify order and the final balance.
+- Raise two messages that compete for the same resource on one tick. Verify order and the final balance.
 
 ## Generate inputs and reproduce failures
 
-Use `Property.check(Game, options)` for generated play. It draws controls and choices from the `input` of the game, so every input is one a player could make. `invariant(now, before)` compares consecutive ticks. Return `false` or throw when a rule is broken. Limit `runs` and `maxTicks` to a useful budget.
+Use `Property.check(Game, options)` for generated play. It draws controls from the `input` of the game and messages from its `accepts`, so every input is one a player could make. `invariant(now, before)` compares consecutive ticks. Return `false` or throw when a rule is broken. Limit `runs` and `maxTicks` to a useful budget.
 
 `seed` controls generation and shrinking. `simulationSeed` fixes the game's own randomness. `checkpointEvery` compares restored play with uninterrupted play, which finds state kept outside `Node.state`. A failure prints a `replay` string. Pass it back as `replay` to run that case again.
 
@@ -133,7 +135,7 @@ For a bug from live play, [record and verify a replay](./persistence.md). Read [
 
 ## Check the real screens and controls
 
-`Story.run(view, { actions })` runs the whole page headless, with its menus, bindings and services. Pass the same action groups the entry uses.
+`Story.run(view)` runs the whole page headless, with its menus, bindings and services. Give it the same tables of keys as the entry.
 
 | Method | What it does |
 | --- | --- |
@@ -148,13 +150,15 @@ For a bug from live play, [record and verify a replay](./persistence.md). Read [
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Input } from "arcadekit"
+import { Canvas } from "arcadekit/browser"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
 import { Boat } from "../src/run/boat.ts"
 import { Helm, Menu } from "../src/run/controls.ts"
+import { HelmKeys, MenuKeys } from "../src/web/keys.ts"
 import { CampaignScreen } from "../src/web/views.ts"
 
-const open = Story.run(CampaignScreen, { actions: [Helm, Menu] })
+const open = Story.run(CampaignScreen).pipe(Effect.provide(Input.layer(HelmKeys, MenuKeys)))
 
 it.effect("the real keys depart, steer, and pause without moving the boat", () =>
   Effect.gen(function*() {
@@ -172,7 +176,7 @@ it.effect("the real keys depart, steer, and pause without moving the boat", () =
     yield* story.tap(0, Input.key("Enter"))
     yield* story.tick(5)
     expect(yield* boat).toBeGreaterThan(paused!)
-  }).pipe(Effect.scoped, Effect.provide(Save.memory)))
+  }).pipe(Effect.scoped, Effect.provide([Save.memory, Canvas.layer])))
 ```
 
 A held key across ticks, rebinding and a pad are worth a test each. Test actual focus, touch and pointer capture in a browser.

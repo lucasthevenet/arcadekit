@@ -1,0 +1,88 @@
+import { Effect } from "effect"
+import { Input, Node, Player } from "arcadekit"
+
+// Each lane has the same controls, whatever the player holding them is using.
+export const lanes = ["coral", "mint"] as const
+export const gates = [-0.45, 0.32, 0.7, -0.2, -0.72, 0.52, 0, -0.5, 0.73, 0.34, -0.6, 0.1]
+export const period = 90
+export const finish = gates.length * period
+export const halfGap = 0.24
+
+/** The controls, declared beside the game they steer. */
+export const Pilot = Input.actions("Rush", {
+  Move: Input.axis({ steps: 64 })
+})
+/** One key starts the run for both lanes, so it reaches the race wherever a seat's attention is. */
+export const Run = Input.actions("Run", { Toggle: Input.button({ global: true }) })
+
+/**
+ * What each seat steers with. Two players share this machine, so the second one takes the other half of the keyboard and the
+ * second gamepad. Both can change anything here through the `bindings` of their seat.
+ */
+export const Letters = Input.bind(Pilot, {
+  Move: [Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX", { deadZone: 0.15 })]
+})
+export const Arrows = Input.bind(Pilot, {
+  Move: [Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX", { deadZone: 0.15 })]
+})
+export const RunKeys = Input.bind(Run, { Toggle: [Input.key("Space"), Input.pad("South")] })
+export const RunPad = Input.bind(Run, { Toggle: [Input.pad("South")] })
+
+/** What a lane has to know about the run. The race makes the lanes, so this half of it comes before them. */
+export class Rush extends Node.Contract<Rush, {
+  /** Ticks since the start of this run. */
+  readonly time: Effect.Effect<number>
+  readonly running: Effect.Effect<boolean>
+  /** The score of each lane. */
+  readonly scores: Effect.Effect<readonly number[]>
+}>()("GateRush") {}
+
+/** One lane. It is the branch of the player who steers it, so it reads the controls of their seat. */
+export class Vehicle extends Node.Service<Vehicle>()("Vehicle", {
+  make: Effect.gen(function*() {
+    const { slot: lane } = yield* Player.Me
+    const x = yield* Node.state(0), score = yield* Node.state(0)
+    yield* Node.process(Effect.gen(function*() {
+      const race = yield* Rush
+      if (!(yield* race.running)) return
+      const { Move } = yield* Input.read(Pilot), step = Move * 1.8 * (yield* Node.delta)
+      yield* x.update(x => Math.min(0.9, Math.max(-0.9, x + step)))
+    }))
+    return {
+      lane, x: x.get, score: score.get,
+      /** The race's own, for the flame of the ship. */
+      time: Effect.flatMap(Rush, race => race.time),
+      /** Go through a gate, or miss it. */
+      pass: Effect.fnUntraced(function*(gate: number) {
+        if (Math.abs((yield* x.get) - gate) <= halfGap) yield* score.update(n => n + 1)
+      }),
+      restart: Effect.andThen(x.set(0), score.set(0))
+    }
+  })
+}) {}
+
+const RushNode = Node.implement(Rush, {
+  make: Effect.fnUntraced(function*() {
+    const time = yield* Node.state(0), running = yield* Node.state(false)
+    const cars = yield* Player.each("Cars", Vehicle)
+    yield* Node.connect(Player.anyone.pressed(Run.Toggle), Effect.fnUntraced(function*() {
+      if ((yield* time.get) < finish) return yield* running.update(on => !on)
+      // A new run starts every lane over, wherever it had got to.
+      for (const car of yield* cars.all) yield* car.restart
+      yield* time.set(0)
+      yield* running.set(true)
+    }))
+    yield* Node.process(Effect.gen(function*() {
+      if (!(yield* running.get)) return
+      const now = (yield* time.get) + 1
+      yield* time.set(now)
+      yield* running.set(now < finish)
+      if (now % period === 0) for (const car of yield* cars.all) yield* car.pass(gates[now / period - 1]!)
+    }))
+    return {
+      time: time.get, running: running.get, scores: Effect.flatMap(cars.all, Effect.forEach(car => car.score))
+    }
+  })
+})
+
+export const GateRush = Node.simulation(RushNode, { input: [Pilot, Run], players: lanes.length })

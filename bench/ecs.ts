@@ -4,7 +4,7 @@ import { performance } from "node:perf_hooks"
 import { Effect } from "effect"
 import { Node, Session } from "arcadekit"
 import { Phase, Prefab, System, World } from "arcadekit/ecs"
-import { Drift, Frozen, Movers, Position, Velocity } from "../test/fixtures/couriers/couriers.ts"
+import { Drift, Frozen, Movers, Position, Velocity } from "../packages/arcadekit/test/fixtures/couriers/couriers.ts"
 
 const Particle = Prefab.make("Particle", { p: Position, v: Velocity })
 const Bulk = System.define("Bulk", { phase: Phase.motion, query: Movers }).make(({ rows }) => {
@@ -28,7 +28,7 @@ function movement(count: number, system: typeof Drift | typeof Bulk) {
       }
     }), held => held.view)
   }) {}
-  const session = Effect.runSync(Session.run(Session.local(Node.simulation(Movement))))
+  const session = Effect.runSync(Session.run(Node.simulation(Movement)))
   const times: number[] = []
   return {
     run(measure: boolean) {

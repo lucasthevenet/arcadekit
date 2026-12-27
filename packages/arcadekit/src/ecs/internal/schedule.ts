@@ -7,6 +7,7 @@ import * as Phase from "../Phase.js"
 import type * as Query from "../Query.js"
 import type * as Resource from "../Resource.js"
 import * as System from "../System.js"
+import { partsOf, readOf, strongest } from "../../internal/parts.js"
 import { queriesOf } from "./access.js"
 import { lease, rows, synchronous } from "./rows.js"
 import { type Draft, related } from "./storage.js"
@@ -57,17 +58,14 @@ export function schedule(
     plan,
     sends: (type: Message.Any) => plan.some(system =>
       producer(system)?.type === type || system.spec.sends?.some(it => it === type) === true),
-    actions(lists: { readonly actions: Names; readonly emits: Names } | undefined): readonly string[] {
+    actions(listed: Names | undefined): readonly string[] {
       const needed = new Set<string>()
       for (const { name, spec } of plan) {
-        for (const action of Object.values(spec.actions ?? {})) {
-          if (lists && !lists.actions.has(action.id)) {
+        for (const action of Object.values(spec.actions ?? {}).flatMap(partsOf)) {
+          if (listed && !listed.has(action.id)) {
             throw new TypeError(`The game does not list ${action.id} in input, which ${name} reads`)
           }
           needed.add(action.id)
-        }
-        for (const { tag } of spec.emits ?? []) {
-          if (lists && !lists.emits.has(tag)) throw new TypeError(`The game does not list ${tag} in emits, which ${name} emits`)
         }
       }
       return Object.freeze([...needed])
@@ -113,28 +111,18 @@ function run(system: System.System, draft: Draft, frame: Frame) {
       })
     }
   }
-  // Preserve send/emit order while keeping handlers out of active row callbacks.
-  type Value = { readonly _tag: string }
-  const outputs: { deliver: (value: Value) => unknown; value: Value }[] = []
-  function send(message: Value) {
+  // Handlers run once the system has returned, so none of them works inside a row callback.
+  const sent: { readonly _tag: string }[] = []
+  function send(message: { readonly _tag: string }) {
     guard()
     if (!spec.sends?.some(({ tag }) => tag === message._tag)) {
       throw new TypeError(`${system.name} does not list ${message._tag} in sends`)
     }
-    outputs.push({ deliver: frame.send, value: message })
+    sent.push(message)
   }
-  function emit(message: Value) {
-    guard()
-    if (!spec.emits?.some(({ tag }) => tag === message._tag)) {
-      throw new TypeError(`${system.name} does not list ${message._tag} in emits`)
-    }
-    outputs.push({ deliver: frame.announce, value: message })
-  }
-  const read = (values: Readonly<Record<string, number>>) =>
-    Object.freeze(Object.fromEntries(Object.entries(spec.actions ?? {}).map(([name, action]) =>
-      [name, action.control._tag === "Axis" ? values[action.id] ?? 0 : (values[action.id] ?? 0) !== 0])))
-  const seats = Object.freeze(frame.seats.map(seat =>
-    Object.freeze({ slot: seat.slot, player: seat.player, input: read(seat.input) })))
+  const own = Object.entries(spec.actions ?? {}), all = frame.seats.map(({ input }) => (id: string) => input[id] ?? 0)
+  const seats = Object.freeze(frame.seats.map(({ slot, player }, i) =>
+    Object.freeze({ slot, player, input: Object.freeze(Object.fromEntries(own.map(([name, action]) => [name, readOf(action, all[i]!)]))) })))
   const links = (direction: "forward" | "reverse") => (id: Entity, relation: Relation.Any) => {
     guard()
     if (!spec.relations?.includes(relation)) throw new Error("Undeclared system relation")
@@ -144,7 +132,7 @@ function run(system: System.System, draft: Draft, frame: Frame) {
   const borrow = (query: Query.Query) => rows(shared, query, guard)
   const context = Object.freeze({
     targets: links("forward"), sources: links("reverse"),
-    tick: frame.tick, dt: frame.dt, input: read(frame.input), seats,
+    tick: frame.tick, dt: frame.dt, input: Object.freeze(Object.fromEntries(own.map(([name, action]) => [name, strongest(action, all)]))), seats,
     random: Object.assign(() => { guard(); return frame.random() }, {
       for(key: string) {
         guard()
@@ -159,7 +147,6 @@ function run(system: System.System, draft: Draft, frame: Frame) {
     }),
     ...(spec.commands && draft.commands(guard, spec.relations ?? [])),
     ...(spec.sends && { send }),
-    ...(spec.emits && { emit }),
     [PhysicsServices]: frame.services
   })
   try {
@@ -167,7 +154,7 @@ function run(system: System.System, draft: Draft, frame: Frame) {
   } finally {
     open = false
   }
-  for (const { deliver, value } of outputs) deliver(value)
+  sent.forEach(frame.send)
   const source = producer(system)
   if (source) frame.engine(source.type, () => source.read(draft.store.resources.get(source.resource)))
 }

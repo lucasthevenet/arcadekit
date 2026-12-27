@@ -1,63 +1,35 @@
-import { strict as assert } from "node:assert"
-import { Result, Schema } from "effect"
+import { Effect } from "effect"
+import { Node } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
+import { Timeline } from "arcadekit/timeline"
+import { measure } from "./measure.ts"
 
-const Kit = Ability.define({
-  name: "Gardener",
-  resources: { light: 6 }, groups: { weather: 12 },
-  abilities: {
-    Rain: { group: "weather", cooldown: 18 },
-    Sunbeam: {
-      target: Schema.Int, windup: 6, channel: { pulses: 3, every: 4 }, recovery: 3,
-      cost: { light: 2 }, cooldown: 25, charges: { max: 2, recharge: 30 }, group: "weather"
-    }
-  }
-})
-const garden = Schema.Array(Kit.schema)
-type Garden = typeof garden.Type
-
-// Stagger casts so every tick includes new requests, active channels, recovery and recharge.
-function step(actors: Garden, tick: number) {
-  let pulses = 0
-  const next = actors.map((state, i) => {
-    const phase = (tick + i) % 30
-    if (phase === 0) state = Result.getOrThrow(Kit.cast(state, { _tag: "Sunbeam", target: i }))
-    if (phase === 20) state = Kit.gain(state, "light", 2)
-    const frame = Kit.step(state)
-    if (frame.pulse) pulses++
-    return frame.state
+const { call, repeat, sequence, wait } = Timeline
+const actors = 512
+// Casts are staggered, so every tick has new ones, some that play and some that cool down.
+class Gardener extends Node.Service<Gardener>()("Gardener", {
+  make: Effect.fnUntraced(function*({ index }: { readonly index: number }) {
+    const grown = yield* Node.state(0)
+    const spells = yield* Ability.make<{ Sunbeam: number }>()("Spells", {
+      pools: { light: { max: 6 } }, groups: { weather: "200 millis" }
+    }, () => ({
+      Sunbeam: {
+        cost: { light: 2 }, cooldown: "400 millis", charges: { max: 2, every: "500 millis" }, group: "weather",
+        cast: by => sequence(wait("100 millis"), repeat(3, sequence(call(grown.update(n => n + by)), wait("50 millis"))))
+      }
+    }))
+    yield* Node.process(Effect.gen(function*() {
+      const phase = ((yield* Node.tick) + index) % 30
+      if (phase === 0) yield* Effect.orDie(spells.cast("Sunbeam", index))
+      if (phase === 20) yield* spells.pools.light.add(2)
+    }))
   })
-  return { next, pulses }
-}
+}) {}
+class Garden extends Node.Service<Garden>()("Garden", {
+  make: Effect.gen(function*() {
+    const gardeners = yield* Node.group("Gardeners", Gardener)
+    for (let index = 0; index < actors; index++) yield* gardeners.spawn({ index })
+  })
+}) {}
 
-let actors: Garden = Array.from({ length: 512 }, () => Kit.initial())
-for (let tick = 0; tick < 60; tick++) actors = step(actors, tick).next
-const encode = Schema.encodeSync(garden)
-const checkpoint = JSON.stringify(encode(actors))
-const times: number[] = []
-let pulses = 0
-for (let tick = 0; tick < 300; tick++) {
-  const start = performance.now()
-  const frame = step(actors, tick)
-  times.push(performance.now() - start)
-  pulses += frame.pulses
-  actors = frame.next
-}
-let restored = Schema.decodeUnknownSync(garden)(JSON.parse(checkpoint))
-let replayed = 0
-for (let tick = 0; tick < times.length; tick++) {
-  const frame = step(restored, tick)
-  replayed += frame.pulses
-  restored = frame.next
-}
-assert.equal(pulses, actors.length * 3 * times.length / 30)
-assert.equal(replayed, pulses)
-assert.deepEqual(restored, actors)
-assert.equal(JSON.stringify(encode(actors)), checkpoint)
-times.sort((a, b) => a - b)
-const percentile = (p: number) => +times[Math.ceil(times.length * p) - 1]!.toFixed(3)
-console.table({
-  actors: actors.length, ticks: times.length, pulses,
-  p50ms: percentile(0.5), p95ms: percentile(0.95), p99ms: percentile(0.99),
-  checkpointBytes: Buffer.byteLength(checkpoint)
-})
+await measure(Node.simulation(Garden), { warm: 60, ticks: 300 }, { actors })

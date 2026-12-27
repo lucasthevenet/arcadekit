@@ -3,7 +3,7 @@ title: "Replay and debug a run"
 topics: [replay]
 ---
 
-A recording captures the seed, props, roster and each player's input on every tick. Replay runs the same rules with that input to reproduce the session.
+A recording captures the seed, the props, who was in the match, and each player's input on every tick. Replay runs the same rules with that input to reproduce the session.
 
 Use `Pad` and `RaceGame` from [Test a game](/guides/testing/). The two boosts add 24 units to the 31 travelled by tick 31, so the replay should show a distance of 55.
 
@@ -13,10 +13,9 @@ import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 
 const inspect = Effect.gen(function*() {
-  const live = yield* Session.run(
-    Session.local(RaceGame, { props: { runId: "practice" } }),
-    { record: true, checkpointInterval: 15 }
-  )
+  const live = yield* Session.run(RaceGame, {
+    props: { runId: "practice" }, record: true, checkpointInterval: 15
+  })
   for (let tick = 1; tick <= 76; tick++) {
     if (tick === 1 || tick === 31) live.press("0", Pad.Boost)
     yield* live.tick()
@@ -31,7 +30,7 @@ const inspect = Effect.gen(function*() {
 await Effect.runPromise(inspect)
 ```
 
-Player `"0"` is seat 0 of a local session. A page records its matches when `Browser.run` or `Browser.attach` receives `record: true`, and `Story.run` always does. The node that added the match reads the tape with `yield* match.recording`. It is an `Option`, which is `None` while an online match is still connecting.
+Player `"0"` is the first seat of a match on one machine. A page records its matches when `Browser.run` or `Browser.attach` receives `record: true`, and `Story.run` always does. The node that added the match reads the tape with `yield* match.recording`. It is an `Option`, which is `None` while an online match is still connecting.
 
 Use the same rules that produced the recording. Replaying starts no effects and submits no scores, because the nodes of a game have neither. A game with [physics](/guides/physics2d/) needs its solver layer here too, at the version that made the recording.
 
@@ -55,10 +54,9 @@ A position's checkpoint starts a new session. Send different input and compare t
 ```ts
 const branch = Effect.gen(function*() {
   const run = (resume?: string) => Effect.gen(function*() {
-    const race = yield* Session.run(
-      Session.local(RaceGame, { props: { runId: "practice" }, ...(resume !== undefined && { resume }) }),
-      { record: true }
-    )
+    const race = yield* Session.run(RaceGame, {
+      props: { runId: "practice" }, record: true, ...(resume !== undefined && { resume })
+    })
     if (resume === undefined) race.press("0", Pad.Boost)
     for (let tick = 0; tick < 30; tick++) yield* race.tick()
     return race.recording()!
@@ -75,11 +73,11 @@ await Effect.runPromise(branch)
 ## What a recording holds
 
 - Only confirmed ticks. A prediction that rollback takes back is never recorded, and neither is a tick that failed.
-- Only the match. Menus, the HUD, key bindings and browser timing are outside it. So are the requests a [policy](/guides/messages/#ask-a-service) makes. Its answer enters as a message, and the recording holds that message.
+- Only the match. Menus, the HUD, key bindings and browser timing are outside it. So are the requests a [policy](/guides/messages/#ask-a-service) makes. Its answer enters as a message, and the recording holds that message in `told` of its tick.
 - A checkpoint every 60 ticks. Change it with `checkpointInterval`, or pass `0` for none. Checkpoints make seeking fast and give `Replay.verify` something to compare. Large ECS worlds and physics snapshots make them expensive.
 - The whole session. Ticks do not expire, so leave recording off in a game that runs for hours.
 - Public member IDs. Account keys, reconnect secrets and connection details stay outside the simulation. Review the props, the input and the state of the nodes before you share a recording, and only load recordings you trust.
 
-This is replay format 11, which carries checkpoint format 6. Earlier recordings need the version of ArcadeKit that made them.
+This is replay format 12, which carries checkpoint format 7. Earlier recordings need the version of ArcadeKit that made them.
 
 Run `pnpm run test:replay` to replay a Node Rapier recording in Chromium and a browser keyboard run in Node.

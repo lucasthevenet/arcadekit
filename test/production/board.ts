@@ -1,13 +1,14 @@
 import { Effect } from "effect"
-import { Input, Node, Session } from "arcadekit"
+import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
-import { Feed, PegDrop, PegDropGame, pegs, Released, scale, scores } from "../fixtures/profiling/profiling.ts"
+import { Drop, PegDrop, PegDropGame, Released, pegs, scale, scores } from "../../packages/arcadekit/test/fixtures/profiling/profiling.ts"
 
 const accents = ["#74aaff", "#a699fc", "#63ddcd", "#ffd669", "#63ddcd", "#a699fc", "#74aaff"]
 const width = 560, height = 420
 
-/** Cache the static artwork. Moving bodies are still rendered by the Canvas adapter on every frame. */
-export function backdrop() {
+/** The static artwork is drawn once. Moving bodies are still drawn on every frame. */
+const image = backdrop()
+function backdrop() {
   const image = document.createElement("canvas")
   image.width = width * 2
   image.height = height * 2
@@ -63,23 +64,46 @@ export function backdrop() {
 
 /** A tap drops one marble where it lands, and the space key drops one over the middle. */
 export const Pad = Input.actions("Trial", {
-  Aim: Input.axis([Input.pointer("x", { surface: true })]),
-  Tap: Input.button([Input.press({ surface: true })]),
-  Middle: Input.button([Input.key("Space")])
+  Aim: Input.axis(),
+  Tap: Input.button(),
+  Middle: Input.button()
+})
+export const PadKeys = Input.bind(Pad, {
+  Aim: [Input.pointer("x")],
+  Tap: [Input.pointerDown()],
+  Middle: [Input.key("Space")]
 })
 
+/** A marble is an entity and no node, so the board draws all of them. */
+class BoardView extends Node.Service<BoardView>()("BoardView", {
+  make: (game: Node.Observed<typeof PegDrop>) => Canvas.paint(h => Effect.map(game.marbles, marbles => [
+    h.image("board", { image, x: 0, y: 0, width, height }),
+    ...marbles.flatMap(({ entity, pose }) => {
+      const x = pose.x * scale, y = pose.y * scale
+      const key = String(entity.index)
+      const color = ["#69efd2", "#ffad6a", "#ffe572"][entity.index % 3]!
+      return [
+        h.circle("halo" + key, { x, y, radius: 15, fill: color + "21" }),
+        h.circle("ball" + key, { x, y, radius: 8.5, fill: color }),
+        h.circle("glint" + key, { x: x - 2.5, y: y - 3, radius: 2.5, fill: "#ffffffcc" })
+      ]
+    })
+  ]))
+}) {}
+
 /** A page that goes on with a saved board. The counters say how many drops the board itself reported. */
-export class Trial extends Node.Service<Trial>()("Trial", {
+class Trial extends Node.Service<Trial>()("Trial", {
   make: Effect.fnUntraced(function*({ resume }: { readonly resume: string }) {
-    const match = yield* Session.add("Board", Session.local(PegDropGame, { resume, seats: 1 }))
+    const match = yield* Session.add("Board", PegDropGame, { at: Session.here({ resume }) })
+    yield* Node.follow(PegDrop, BoardView, { in: match })
     const inputs = yield* Node.state(0), bursts = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Pad.Tap), Effect.fnUntraced(function*({ player }) {
-      const { Aim } = yield* Node.input(Pad, player)
-      yield* Node.press(Feed.Drop({ x: (Aim + 1) * 5.6, burst: false }))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Tap), Effect.fnUntraced(function*({ by }) {
+      const { Aim } = yield* Seat.of(by).read(Pad)
+      yield* Seat.of(Seat.first).tell(new Drop({ x: (Aim + 1) * 5.6, burst: false }))
     }))
-    yield* Node.connect(Node.pressed(Pad.Middle), () => Node.press(Feed.Drop({ x: 5.6, burst: false })))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Middle), () => Seat.of(Seat.first).tell(new Drop({ x: 5.6, burst: false })))
     // The trial keeps the board full by itself, whatever the player does. The first burst comes soon after the start.
-    const burst = Node.press(Feed.Drop({ x: 5.6, burst: true }))
+    const burst = Seat.of(Seat.first).tell(new Drop({ x: 5.6, burst: true }))
     yield* Node.after("50 millis", burst)
     yield* Node.every("1.5 seconds", burst)
     yield* Node.connect(match.heard(Released), ({ burst }) => (burst ? bursts : inputs).update(n => n + 1))
@@ -87,20 +111,4 @@ export class Trial extends Node.Service<Trial>()("Trial", {
   })
 }) {}
 
-export function board(image: HTMLCanvasElement) {
-  const Board = Canvas.configure({ pixelRatio: 2 }).node(PegDrop, { size: [width, height] }, (h, game) =>
-    Effect.map(game.marbles, marbles => [
-      h.image("board", { image, x: 0, y: 0, width, height }),
-      ...marbles.flatMap(({ entity, pose }) => {
-        const x = pose.x * scale, y = pose.y * scale
-        const key = String(entity.index)
-        const color = ["#69efd2", "#ffad6a", "#ffe572"][entity.index % 3]!
-        return [
-          h.circle("halo" + key, { x, y, radius: 15, fill: color + "21" }),
-          h.circle("ball" + key, { x, y, radius: 8.5, fill: color }),
-          h.circle("glint" + key, { x: x - 2.5, y: y - 3, radius: 2.5, fill: "#ffffffcc" })
-        ]
-      })
-    ]))
-  return Browser.node(Trial, (h, { match }) => h.div(h.session(match, Board, { label: "Pegboard" })))
-}
+export const Board = Browser.surface(Trial, { size: [width, height], label: "Pegboard" })

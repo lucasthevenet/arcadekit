@@ -6,7 +6,8 @@
 | --- | --- |
 | A single range test or a handful of static shapes | Pure math in the node. `arcadekit/math` provides vectors, matrices, bounds and quaternions. |
 | Things that fall, push, hit or notice each other | `Body2D` or `Body3D`, which make a node a body |
-| Nearby objects, picking or visibility | `Spatial2D` or `Spatial3D` from `arcadekit/spatial` for overlap, nearest, radius and ray queries |
+| Nearby objects, picking or visibility | `Spatial2D` or `Spatial3D` from `arcadekit/spatial` for overlap, nearest, radius and ray queries over any list, such as `Spatial2D.grid(items, item => box, { cellSize })` |
+| The nearest enemy, pickup or player | `Spatial2D.member({ radius })` in `make` of its class, and `Spatial2D.nearest(Enemy, { within })` in a handler of the node that asks. It gives an `Option` of `{ node, part, pose, distance }` as of the last tick. `Spatial3D` has both too |
 | Hundreds of equal things with one rule | An ECS world in one node, with `World.add` from `arcadekit/ecs` |
 
 ## Make a node a body
@@ -48,7 +49,7 @@ class Ferry extends Node.Service<Ferry>()("Ferry", {
 }) {}
 
 class Dock extends Node.Service<Dock>()("Dock", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Body2D.setup({ gravity: { x: 0, y: 0 } })
     const touched = yield* Node.state(false)
     yield* Pier.add("Pier")
@@ -90,7 +91,7 @@ import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit
 const Position = Component.struct("Position", { x: Field.f32() })
 const Speed = Component.struct("Speed", { value: Field.f32() })
 const Ferry = Prefab.make("Ferry", { position: Position, speed: Speed })
-export const ferries = Query.make({ read: { speed: Speed }, write: { position: Position } })
+const ferries = Query.make({ read: { speed: Speed }, write: { position: Position } })
 
 const Sail = System.define("Sail", { phase: Phase.motion, query: ferries })
   .make(({ rows, dt }) => {
@@ -102,7 +103,7 @@ const Sail = System.define("Sail", { phase: Phase.motion, query: ferries })
 const Bay = World.define({ components: [Position, Speed], systems: [Sail] })
 
 export class Traffic extends Node.Service<Traffic>()("Traffic", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const places = yield* Effect.replicateEffect(Random.next, 12)
     const speeds = yield* Effect.replicateEffect(Random.next, 12)
     const bay = yield* World.add("Bay", Bay, world => {
@@ -110,7 +111,8 @@ export class Traffic extends Node.Service<Traffic>()("Traffic", {
         world.spawn(Ferry, { position: { x: place * 320 }, speed: { value: 8 + speeds[i]! * 12 } })
       })
     })
-    return { bay: bay.view }
+    // A view gets data. The world itself has functions, so it stays in here.
+    return { ferries: Effect.map(bay.view, bay => bay.rows(ferries)) }
   })
 }) {}
 
@@ -120,18 +122,17 @@ export const TrafficGame = Node.simulation(Traffic)
 The systems run when the world has its turn among the nodes, in the phases `input`, `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`.
 
 - Order competing writers in one phase explicitly with `System.before`, `System.after` or `System.group`. Field writes are visible at once, to every query of the system and to the next system. Structural commands inside a system require `commands: true` and become visible at phase boundaries. Until then a despawned entity still matches, so despawn it once.
-- To tell the node something, list a message in the system's `sends` and call `send(message)`. The node connects to `bay.heard(Message)` and hears it before the next system runs. To tell the page, list a message in `emits` of the system and of the game, and call `emit(message)`.
+- To tell the node something, list a message in the system's `sends` and call `send(message)`. The node connects to `bay.heard(Message)` and hears it before the next system runs. To tell the page as well, pass it on with `Node.connect(bay.heard(Message), Node.announce)` and list it in the `emits` of the game.
 - List the controls a system reads in its `actions`. `input` holds their values and `seats` has one entry per member with that member's own. `random.for(key)` draws a stream that starts again each tick.
 - Bodies of a crowd belong in the world too. Pass `Physics2D.define` or `Physics3D.define` to `World.define`, and connect to `bay.heard(Physics2D.Contact)`.
-- For modules that contribute related systems and resources, `Plugin.assemble` from `arcadekit/plugins` composes declarations and Layers.
 
-Read [ECS](https://arcadekit.dev/guides/ecs/) and [Plugins](https://arcadekit.dev/guides/plugins/).
+Read [ECS](https://arcadekit.dev/guides/ecs/).
 
 ## Load maps and move agents
 
-1. Decode authored map data with `Level` from `arcadekit/level`. Validate it before the game starts and pass it as a prop. Use `Partition` and `Region` for streaming when the whole level cannot stay active.
-2. Resolve parent transforms of entities with `Transform2D` or `Transform3D` before building a spatial index. Keep gameplay coordinates independent of screen pixels.
+1. Decode authored map data with `Level` from `arcadekit/level`. Validate it before the game starts and pass it as a prop. List its tile layers in `tiles` of `Level.define`, and add its objects with `Level.add` in `make`. When the whole level cannot stay active, describe its sections with `const Land = Level.world("Land", Map, { mine: { bounds, map: Level.asset(...) } })`. Give the section node `Land.props`, add `Land.stream("Sections", Section, { around })` in `make`, list `Land.Wanted` in `emits` and `Land.Arrived` in `accepts`, and pass `Land.load(Game)` in `policies`. A section that comes back starts anew, so hand it what should last with `props`.
+2. Resolve parent transforms of entities with `Transform2D` or `Transform3D` from `arcadekit/ecs` before building a spatial index. Keep gameplay coordinates independent of screen pixels.
 3. Use `Nav.findPath` from `arcadekit/navigation` for an immediate route. For large searches, keep the search in a `Node.state` and call `Nav.advance` with a fixed budget per tick. Restart an affected search after a map edit. Use `Steering` for movement along a path.
-4. Use `Statechart` from `arcadekit/ai` for modes and `Behavior` for decisions. Share definitions and keep one state per actor, in its node.
+4. Give an agent `Mode.make` for a few ways to act, and `Behavior.make` from `arcadekit/ai` to choose between many plans. The node goes through the tree on every tick by itself. Its tasks are Effects that use the state of the node and ask the nodes above. A behavior tree does not run in an ECS system.
 
-Read [Levels](https://arcadekit.dev/guides/level/), [Math and spatial queries](https://arcadekit.dev/guides/math/), [Navigation](https://arcadekit.dev/guides/navigation/) and [AI](https://arcadekit.dev/guides/ai/).
+Read [Levels](https://arcadekit.dev/guides/level/), [Math and spatial queries](https://arcadekit.dev/guides/math/), [Navigation](https://arcadekit.dev/guides/navigation/), [Modes](https://arcadekit.dev/guides/modes/) and [Behavior trees](https://arcadekit.dev/guides/ai/).

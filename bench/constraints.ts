@@ -3,7 +3,7 @@ import { Effect } from "effect"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { BellWalkGame, Hike } from "../test/fixtures/constraints/constraints.ts"
+import { BellWalkGame, Hike } from "../packages/rapier/test/fixtures/constraints/constraints.ts"
 
 const hiker = Player.Id.make("hiker")
 await Effect.runPromise(Effect.gen(function*() {

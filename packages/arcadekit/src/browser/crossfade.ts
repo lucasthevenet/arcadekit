@@ -1,4 +1,4 @@
-/** Capture the last presented bitmap. A fade never retains the outgoing node or runs its view. */
+/** Capture the last presented bitmap. A fade neither retains the outgoing node nor asks it what it draws. */
 export function crossfade(canvas: HTMLCanvasElement, duration: number) {
   let from: HTMLCanvasElement | undefined
   let started = 0

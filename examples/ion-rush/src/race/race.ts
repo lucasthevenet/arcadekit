@@ -1,4 +1,4 @@
-import { Node, Player } from "arcadekit"
+import { Node } from "arcadekit"
 import { Effect } from "effect"
 import { type Contact, impactTicks, resolveContacts } from "./contacts.ts"
 import { Pilot as Controls } from "./controls.ts"
@@ -9,11 +9,11 @@ import { grid, Rival } from "./rival.ts"
 // Each craft owns its motion. The race coordinates one common tick so every
 // driver sees the same starting positions before any impulses are applied.
 export const RaceScene = Node.implement(Race, {
-  make: Effect.fnUntraced(function* () {
+  make: Effect.gen(function* () {
     const clock = yield* Node.state(-180)
     const contacts = yield* Node.state<readonly Contact[]>([])
     const rivals = yield* Effect.forEach(grid, (_, slot) => Rival.add(`Rival ${slot + 1}`, { slot }))
-    const pilot = yield* Pilot.add("Pilot", { player: Player.Id.make("0") })
+    const pilot = yield* Pilot.add("Pilot")
 
     const crafts = Effect.forEach(rivals, rival => rival.craft)
     const place = Effect.gen(function* () {
@@ -53,5 +53,6 @@ export const RaceScene = Node.implement(Race, {
 
 export const RaceGame = Node.simulation(RaceScene, {
   input: [Controls],
-  emits: [Countdown, Boosted, Impact, Finished]
+  emits: [Countdown, Boosted, Impact, Finished],
+  players: 1
 })

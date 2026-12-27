@@ -1,6 +1,6 @@
 ---
 title: How a game runs
-description: Follow a jump through input, a fixed simulation tick and a Canvas view.
+description: Follow a jump through input, a fixed simulation tick and a drawing.
 ---
 
 Imagine pressing Space just before the first gem. Three things have to happen. The game reads the button, works out where the runner goes and draws the result.
@@ -36,6 +36,6 @@ Both stories start from the same position and differ only in their input. The sa
 
 In the browser, `Browser.run` reads input and advances the game at a fixed rate. The default is 60 ticks per second. The display can refresh at a different rate.
 
-The **view** reads the state and draws the runner and the remaining gems. Moving from a square to an animated sprite only changes the view. The jump still reaches the same height on the same tick.
+Another node **follows** the game. It reads the state and draws the runner and the remaining gems. Drawing an animated sprite only changes that node. The jump still reaches the same height on the same tick.
 
 In [Build Gem Run](/start/), you'll use Effect to run the browser host and stop it when Vite reloads your code.

@@ -6,23 +6,23 @@ sidebar: { attrs: { data-interactive: "true", title: Includes an interactive exa
 
 import Analog from "../../../components/examples/Analog.astro"
 
-Declare the controls of a feature beside the feature. An action has a name and default sources. A node reads what a player holds with `Node.input` and reacts to a press with `Node.pressed`.
+Declare the controls of a feature beside the feature. An action has a name and says whether it is an axis or a button. A node reads what its player holds with `Input.read` and reacts to a press with `Input.pressed`. Which keys do that is said [somewhere else](#say-which-keys-do-it), so the rules never name a device.
 
 ```ts
 import { Effect } from "effect"
 import { Input, Node, Player } from "arcadekit"
 
 export const Skate = Input.actions("Skate", {
-  Steer: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX", { deadZone: 0.15 })], { steps: 64 }),
-  Jump: Input.button([Input.key("Space"), Input.pad("South"), Input.press()])
+  Steer: Input.axis({ steps: 64 }),
+  Jump: Input.button()
 })
 
 export class Skater extends Node.Service<Skater>()("Skater", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
     const x = yield* Node.state(0), height = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Skate.Jump, player), () => height.update(height => height > 0 ? height : 1))
+    yield* Node.connect(Input.pressed(Skate.Jump), () => height.update(height => height > 0 ? height : 1))
     yield* Node.process(Effect.gen(function*() {
-      const { Steer } = yield* Node.input(Skate, player)
+      const { Steer } = yield* Input.read(Skate)
       const dt = yield* Node.delta
       yield* x.update(x => x + Steer * dt)
       yield* height.update(height => Math.max(0, height - 2 * dt))
@@ -32,10 +32,8 @@ export class Skater extends Node.Service<Skater>()("Skater", {
 }) {}
 
 export class Rink extends Node.Service<Rink>()("Rink", {
-  make: Effect.fnUntraced(function*() {
-    const skaters = yield* Node.group("Skaters", Skater)
-    yield* Node.connect(Node.joined, player => skaters.spawn({ player }))
-    yield* Node.connect(Node.left, player => skaters.free(skater => skater.player === player))
+  make: Effect.gen(function*() {
+    const skaters = yield* Player.each("Skaters", Skater)
     return { skaters: skaters.all }
   })
 }) {}
@@ -43,32 +41,61 @@ export class Rink extends Node.Service<Rink>()("Rink", {
 export const RinkGame = Node.simulation(Rink, { input: [Skate] })
 ```
 
-- **An axis** is a number in `[-1, 1]`. The source that is furthest from zero wins. `steps` rounds each side of zero to that many values, which keeps network frames small.
-- **A button** is a boolean. Any of its sources can hold it. Read it with `Node.input` while it is held. Use `Node.pressed` for something that happens once. A tap that starts and ends between two ticks still arrives there.
+- **An axis** is a number in `[-1, 1]`. The device that is furthest from zero wins. `steps` rounds each side of zero to that many values, which keeps network frames small.
+- **A vector** is a direction, `{ x, y }`, that is never longer than 1. [Read a direction](#read-a-direction) has the details.
+- **A button** is a boolean. Any of its devices can hold it. Read it with `Input.read` while it is held. Use `Input.pressed` for something that happens once. A tap that starts and ends between two ticks still arrives there.
 - **A repeating button** presses again while it is held. `{ repeat: true }` waits 20 ticks and then presses every 6. Pass `{ delay, interval }` to choose.
-- **A choice** carries data, such as the card a player picked. [A view makes it](#put-a-button-on-the-page), and `Node.pressed` brings the data.
 
-Every input belongs to a player. `Node.pressed(Skate.Jump, player)` hears that player. `Node.pressed(Skate.Jump)` hears anybody, and its value says who, as `{ player, data }`.
+What carries data, such as the card a player picked, is no action. It is [a message of the player](#send-what-carries-data).
+
+Every input belongs to a player. `Player.each` gives each player a skater of their own, and `Input` in a skater means the controls of its player. [Give each player a branch](/guides/nodes/#give-each-player-a-branch) has the details.
+
+| Whose controls | Held in this tick | Pressed |
+| --- | --- | --- |
+| The player this node belongs to | `Input.read(Skate)` | `Input.pressed(Skate.Jump)` |
+| A player you name | `Player.of(id).read(Skate)` | `Player.of(id).pressed(Skate.Jump)` |
+| Everybody | `Player.anyone.read(Skate)`, the strongest of each | `Player.anyone.pressed(Skate.Jump)`, which brings `{ by }` |
+
+The nodes of a page, such as a menu, are not in a match. They are about the [seats](#several-players-on-one-machine) of this machine. `Seat.anyone.pressed(Skate.Jump)` hears all of them, and its value is `{ by }`.
 
 A game lists the groups its nodes read in `input`. Leave one out and the program does not compile. The error names the action.
 
 Every renderer uses the same actions. A recording stores the sampled values, so an old recording still plays after you change a binding. It stores them under the action's ID, `Skate.Jump`, and so does a saved binding. Renaming an action breaks both.
 
-Give the page the groups it should sample.
+## Say which keys do it
+
+`Input.bind` is the table of a group: for each action, what drives it. `Input.layer` gives the tables to a page.
 
 ```ts
 import { Effect } from "effect"
-import { Browser, Canvas } from "arcadekit/browser"
+import { Input, Node } from "arcadekit"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Rink, RinkGame, Skate, Skater } from "./skate"
 
-const SkaterView = Canvas.node(Skater, Effect.fnUntraced(function*(h, skater) {
-  return h.circle("skater", { x: 160 + 150 * (yield* skater.x), y: 140 - 60 * (yield* skater.height), radius: 8, fill: "teal" })
-}))
-const RinkView = Canvas.node(Rink, { size: [320, 180] }, h => h.nodes(SkaterView))
+export const SkateKeys = Input.bind(Skate, {
+  Steer: [Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX", { deadZone: 0.12 })],
+  Jump: [Input.key("Space"), Input.pad("South"), Input.pointerDown()]
+})
+
+class SkaterView extends Node.Service<SkaterView>()("SkaterView", {
+  make: ({ x, height }: Node.Observed<typeof Skater>) => Draw2D.Circle.add("Body", {
+    x: Effect.map(x, x => 160 + 150 * x), y: Effect.map(height, height => 140 - 60 * height), radius: 8, fill: "teal"
+  })
+}) {}
+class RinkView extends Node.Service<RinkView>()("RinkView", {
+  make: (_: Node.Observed<typeof Rink>) => Node.follow(Skater, SkaterView)
+}) {}
 
 export const play = (element: Element) =>
-  Effect.scoped(Browser.run(Browser.game(RinkGame, RinkView), element, { actions: [Skate] }))
+  Browser.run(Browser.game(RinkGame, RinkView, { size: [320, 180] }), element).pipe(
+    Effect.provide([Canvas.layer, Input.layer(SkateKeys)]), Effect.scoped
+  )
 ```
+
+- **Every action has a line.** An empty list says that no device drives it, as for a button that only the page shows. Without the line, or with a key for an axis, the table does not compile.
+- **A page without a layer for an action does not compile either.** The error names the action, such as `InScope<"Skate.Jump">`.
+- **Layers add up.** A feature can bring its own `Input.layer`, and `Input.layer(SkateKeys, MenuKeys)` takes several tables. The same group twice is an error, because nobody could say which one counts. Offer another set of keys as [a preset](#offer-a-preset).
+- **Keep a table beside the page**, and not beside the rules. A server and a test run the game without one.
 
 ## Sources
 
@@ -76,80 +103,176 @@ export const play = (element: Element) =>
 | --- | --- |
 | `keys("KeyA", "KeyD")` | Two physical keys as negative and positive. Opposing keys cancel. |
 | `padAxis("LeftX", { deadZone, curve })` | A gamepad stick. |
-| `pointer("x")` | A mouse or pen over the mounted element. The left or top edge is −1 and the center is 0. |
-| `pointer("x", { zone })` | The same inside one region, given as `{ x, y, width, height }` in fractions from the top left. A finger that is down in the region moves it too. |
-| `pointer("x", { zone, hover: false })` | The same, but 0 until a finger or a mouse or pen button goes down in the region. It follows that pointer until it lifts. Use it for [a stick on the screen](#put-a-stick-on-the-screen). |
-| `pointer("x", { surface: true })` | The position on the canvas under the pointer. It is 0 while the pointer is over the page around it. |
-| `wheel("y")` | The notches turned since the last tick, one at most. |
+| `pointer("x")` | Where the pointer is on the canvas. The left or top edge is −1 and the center is 0. |
+| `wheel("y")` | The notches turned over the canvas since the last tick, one at most. |
 
-A view turns a position on the canvas into its own units with `h.size`, as in `(h.input.X + 1) / 2 * h.size[0]`. That also holds for a panel that [fills its element](/guides/renderers/#fill-the-window).
+A mouse or a pen that leaves the canvas, or rests on a button of the page, keeps its last place there, so the aim does not move. A finger counts while it is down, and of several the first one.
 
-A wheel says how far it turned. Every other source says where the axis is. Add up a wheel axis on every tick, as in `zoom.update(zoom => zoom + Zoom)`. An online session counts every notch once, whether it skips a tick or [runs two for one sample](/guides/multiplayer/#drive-the-two-clocks).
+A page that needs the place in units of the surface asks `Browser.pointer`, and [a camera](/guides/camera/#ask-the-camera) says which point of the world is there.
+
+A wheel says how far it turned. Every other source says where the axis is. Add up a wheel axis on every tick, as in `zoom.update(zoom => zoom + Zoom)`. A match in a room counts every notch once, whether it skips a tick or [runs two for one sample](/guides/multiplayer/#hold-a-measured-lead).
 
 | Button source | Reads |
 | --- | --- |
 | `key("Space")` | A physical key code. |
 | `pad("South")` | A gamepad button by its standard name or index. |
-| `press({ device, button, zone, surface })` | A click, a pen tap or a finger. Every option narrows it. |
+| `pointerDown("Left", { device })` | A mouse button, a pen or a finger on the canvas. It counts when the pointer goes down, and it is held until the pointer lifts. Without a name it is the left button. `device: "touch"` narrows it to one kind. |
 
 The host leaves keys to the browser while Ctrl, Alt, Meta or text composition is active, and while the player types in a field. [Share the keyboard with the page](#share-the-keyboard-with-the-page) covers the rest. It reads gamepads once per tick, so a pad tap that falls entirely between two reads can be missed. Losing the window's focus or hiding the page lets go of everything held.
 
 ## Put a button on the page
 
-What a player clicks is input as well. Give `on("click", …)` of an HTML view the action itself, or a choice with its data.
+What a player clicks is input as well. Give `on("click", …)` of an HTML view the action itself. What concerns only the page needs no action: a view calls a method of its node.
 
 ```ts
-import { Effect, Random, Schema } from "effect"
-import { Input, Node } from "arcadekit"
+import { Effect, Random } from "effect"
+import { Input, Node, Seat } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 
 const Draw = Input.actions("Draw", {
-  Play: Input.choice({ card: Schema.String }),
-  Shuffle: Input.button([Input.key("KeyS")]),
+  Shuffle: Input.button(),
   Undo: Input.button()
 })
 
 class Hand extends Node.Service<Hand>()("Hand", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const cards = yield* Node.state<readonly string[]>(["Fox", "Hare", "Owl"])
     const played = yield* Node.state<readonly string[]>([])
 
-    yield* Node.connect(Node.pressed(Draw.Play), Effect.fnUntraced(function*({ data }) {
-      if (!(yield* cards.get).includes(data.card)) return
-      yield* cards.update(all => all.filter(card => card !== data.card))
-      yield* played.update(all => [...all, data.card])
-    }))
-    yield* Node.connect(Node.pressed(Draw.Shuffle), Effect.fnUntraced(function*() {
+    yield* Node.connect(Seat.anyone.pressed(Draw.Shuffle), Effect.fn(function*() {
       yield* cards.set(yield* Random.shuffle(yield* cards.get))
     }))
-    yield* Node.connect(Node.pressed(Draw.Undo), Effect.fnUntraced(function*() {
+    yield* Node.connect(Seat.anyone.pressed(Draw.Undo), Effect.fn(function*() {
       const card = (yield* played.get).at(-1)
       if (card === undefined) return
       yield* played.update(all => all.slice(0, -1))
       yield* cards.update(all => [...all, card])
     }))
-    return { cards: cards.get, played: played.get }
+    return {
+      cards: cards.get, played: played.get,
+      play: Effect.fn("Hand.play")(function*(card: string) {
+        yield* cards.update(all => all.filter(it => it !== card))
+        yield* played.update(all => [...all, card])
+      })
+    }
   })
 }) {}
 
-export const HandView = Browser.node(Hand, Effect.fnUntraced(function*(h, hand) {
+export const DrawKeys = Input.bind(Draw, { Shuffle: [Input.key("KeyS")], Undo: [] })
+
+export const HandView = Browser.node(Hand, Effect.fn(function*(h, hand) {
   const cards = yield* hand.cards, played = yield* hand.played
   return h.div(
-    ...cards.map(card => h.button.on("click", Draw.Play({ card })).children(card)),
+    ...cards.map(card => h.button.on("click", hand.play(card)).children(card)),
     h.button.on("click", Draw.Shuffle).children("Shuffle"),
     h.button.disabled(played.length === 0).on("click", Draw.Undo).children("Undo")
   )
 }))
 ```
 
-- `Shuffle` answers to its key and to the click. `Undo` has no source, so only the page presses it.
-- A choice checks its data against the schema where it is made. The node still decides whether the move is allowed, because a player may ask for a card they no longer have.
-- A handler can also be a function, such as `.on("input", ({ value }) => Menu.Volume({ level: Number(value) }))`.
-- From there a click takes the way of a key. Every node that listens to the action receives it, unless another one [captures](#decide-who-receives-input) it. When one node of several has to act, put into the data which one.
+- `Shuffle` answers to its key and to the click. `Undo` has no key in the table, so only the page presses it.
+- A card calls `hand.play`, an Effect that runs in the node of the view. That node is part of the page, so no match has to know.
+- A handler can also be a function, such as `.on("input", ({ value }) => options.volume(Number(value)))`.
+- The click on `Shuffle` takes the way of a key from there. Every node that listens to the action receives it, unless another one [captures](#decide-who-receives-input) it.
 
-A click is made by a player too. In the view of a game, it is the player this machine plays in that match, and the first one when several sit here. A page with a panel for each of them says who with [`Node.press`](/guides/page/#press-a-control-from-the-page).
+A click is made by a player too. In the view of a node in [the branch of a seat](/guides/page/#give-each-person-a-part-of-the-page) it counts for that seat. Elsewhere it is the player this machine plays in that match, and the first one when several sit here.
 
-`Input.press()` hears every pointer that goes down on the mounted element, on the page's own buttons too. If one of them raises the same action, a click acts twice. Use `Input.press({ surface: true })`, which hears the canvas alone.
+### Hold an action with an element
+
+`on("click", …)` is for something that happens, and `hold` is for something that lasts, such as a brake or a wheel. Give `h.hold(action)` to the attributes of an element.
+
+```ts
+import { Effect } from "effect"
+import { Input, Node } from "arcadekit"
+import { Browser } from "arcadekit/browser"
+
+const Drive = Input.actions("Drive", {
+  Steer: Input.axis(),
+  Brake: Input.button()
+})
+
+class Car extends Node.Service<Car>()("Car", {
+  make: Effect.gen(function*() {
+    const x = yield* Node.state(0), speed = yield* Node.state(0)
+    yield* Node.process(Effect.gen(function*() {
+      const { Steer, Brake } = yield* Input.read(Drive), dt = yield* Node.delta
+      yield* speed.update(speed => Brake ? Math.max(0, speed - 60 * dt) : Math.min(80, speed + 20 * dt))
+      const now = yield* speed.get
+      yield* x.update(x => x + Steer * now * dt)
+    }))
+    return { x: x.get, speed: speed.get }
+  })
+}) {}
+
+export const CarView = Browser.node(Car, h =>
+  h.div(
+    h.div.class("wheel").attrs(h.hold(Drive.Steer)),
+    h.button.attrs(h.hold(Drive.Brake)).children("Brake")
+  ))
+```
+
+It lasts from when a pointer goes down on the element until that pointer lifts, wherever it goes in between. Each finger holds its own, so one can steer while another brakes.
+
+- **A button** is down. The node reads it like a key, and `Input.pressed` hears it once. Space or Enter holds it too while the element has the focus, and an `on("click", …)` for something else hears it when the key is let go, as with a pointer.
+- **An axis** is where the pointer is across the box of the element: 0 in the middle, −1 at the left edge and 1 at the right one. `h.hold(action, { along: "y" })` runs from the upper edge to the lower one. No key holds an axis, so give it keys of its own.
+- **A vector** points from the middle of the element to the pointer, for [a stick](#put-a-stick-on-the-screen).
+- **The game hears nothing else of that pointer**, so `Input.pointerDown()` does not count it.
+- **It ends early** when the element is disabled or gone, when a menu [captures everything](#decide-who-receives-input), and when the window loses the focus. An element that follows something that comes and goes, such as a countdown, needs a key: `h.button.key("brake")`. Without one it is made anew, and the hold ends.
+- **What is inside keeps its own press**: a link, a button or a canvas in an element that holds an action.
+- Do not put `h.hold` and `on("click", …)` of the same action on one element. That presses twice.
+
+The style of the element is yours. While a finger is on it, the page does not scroll and selects no text. On a canvas, [`UI.Button` takes `hold`](/guides/controls/#hold-an-action-with-a-control).
+
+### Which clicks the game hears
+
+A pointer belongs to what it goes down on, until it lifts. On the canvas it is the game's, and `Input.pointerDown()` hears it. On any HTML it is the page's, so a button and `Input.pointerDown()` can press the same action, and one click presses it once.
+
+- A drag stays with what it began on. One that starts on a button, or beside the game, presses nothing when it reaches the canvas.
+- A wheel over HTML scrolls the page. A wheel over the canvas turns the game.
+- HTML that lies over the canvas takes the pointer, also where nothing is drawn. Give a HUD that covers the game `pointer-events: none`, and its buttons `pointer-events: auto`.
+- `Input.pointerDown()` is the left button of a mouse, a finger or a pen. `Input.pointerDown("Right")` is the right button, and `"Middle"`, `"Back"` and `"Forward"` are the others.
+- An element around the canvas does not hear a click on the canvas while a button of the game listens to `Input.pointerDown()`.
+- A page without a canvas has nothing that `Input.pointerDown()` could hear. Put `.on("click", …)` on the element that a player may press, or on the whole view. The console says so the first time a click does nothing there.
+
+## Send what carries data
+
+A view cannot call a node of a match, because the match may run on several machines. It lets the player do something there. Without data that is a button. With data, such as which card, it is a `Message.player`.
+
+```ts
+import { Effect, Schema } from "effect"
+import { Message, Node, Player } from "arcadekit"
+import { Browser } from "arcadekit/browser"
+
+class Play extends Message.player("Table.Play", { card: Schema.String }) {}
+
+class Tray extends Node.Service<Tray>()("Tray", {
+  make: Effect.gen(function*() {
+    const cards = yield* Node.state<readonly string[]>(["Fox", "Hare", "Owl"])
+    yield* Node.connect(Node.told(Play), ({ card }) => cards.update(all => all.filter(it => it !== card)))
+    return { cards: cards.get }
+  })
+}) {}
+class Table extends Node.Service<Table>()("Table", { make: Player.each("Trays", Tray) }) {}
+export const TableGame = Node.simulation(Table, { accepts: [Play] })
+
+export const TrayView = Browser.node(Tray, Effect.fn(function*(h, tray) {
+  return h.div(...(yield* tray.cards).map(card => h.button.on("click", new Play({ card })).children(card)))
+}))
+```
+
+If a key could do it, it is an input. If it carries data, it is a message.
+
+- `accepts` lists what the game takes from a player. A game that listens to a message it does not list does not compile.
+- `new Play({ card })` checks the data against the schema. The host checks it again and ignores what does not fit. The node still decides whether the move is allowed, because a player may ask for a card they no longer have.
+- A message goes with the input of its tick. It is recorded, predicted and rolled back like a press, and it happens once. The tag, `Table.Play`, is its name in a recording, as the ID is for an action.
+
+| Whose messages | Write |
+| --- | --- |
+| Those of the player this node belongs to | `Node.told(Play)`, which brings the message |
+| Those of a player you name | `Player.of(id).told(Play)` |
+| Everybody's | `Player.anyone.told(Play)`, which brings `{ by, data }` |
+
+A node of the page can pass one on, for example after asking whether the player is sure. `Seat.tell(new Play({ card }))` sends it for the seat of its branch, and `Seat.of(seat).tell(…)` for one you name.
 
 ## Share the keyboard with the page
 
@@ -160,16 +283,17 @@ A button, link or `<summary>` reached with the keyboard keeps the keys that pres
 Pass `swallow` to `Browser.run` to choose the keys yourself. The list replaces the bound keys, and `[]` keeps nothing from the browser. The game still hears every bound key.
 
 ```ts
-const Menu = Input.actions("Menu", { Close: Input.button([Input.key("Escape")]), Go: Input.button([Input.key("Space")]) })
+const Menu = Input.actions("Menu", { Close: Input.button(), Go: Input.button() })
+const MenuKeys = Input.bind(Menu, { Close: [Input.key("Escape")], Go: [Input.key("Space")] })
 
 // Escape still closes a native dialog on the page around the game.
 export const playInPage = (element: Element) =>
-  Effect.scoped(Browser.run(HandView, element, { actions: [Draw, Menu], swallow: ["Space"] }))
+  Effect.scoped(Browser.run(HandView, element, { swallow: ["Space"] }).pipe(Effect.provide(Input.layer(DrawKeys, MenuKeys))))
 ```
 
 ## Shape a stick
 
-A worn stick seldom returns to its exact center. Give every stick that steers a dead zone.
+A worn stick seldom returns to its exact center. Give every stick that steers a dead zone. That of a single axis is an option of `padAxis`, and that of a direction [belongs to the vector](#read-a-direction).
 
 Move the stick toward the center. Inside the shaded dead zone, `Steer` stays at zero. Outside it, the curve softens small movements. The dashed line shows the raw input.
 
@@ -177,206 +301,301 @@ Move the stick toward the center. Inside the shaded dead zone, `Steer` stays at 
 
 The value leaves the dead zone from zero, and full deflection stays full. The host shapes the stick when it samples the device, before the strongest source is chosen. A drifting stick therefore never beats a key.
 
-## Put a stick on the screen
+## Read a direction
 
-An on-screen stick is two axes over one zone. Give both `hover: false`. The node keeps where the stick is, so that the view can draw the knob.
+`Input.vector()` is a direction, such as where to walk. It reads as `{ x, y }`, and in a table it has a list for each axis.
 
 ```ts
 import { Effect } from "effect"
-import { Input, Node, type Player } from "arcadekit"
-import { Canvas } from "arcadekit/browser"
+import { Input, Node } from "arcadekit"
 import { Vec2 } from "arcadekit/math"
 
-const base = { x: 60, y: 130, radius: 36 }
-/** The square around the base, in fractions of a canvas of 320 by 180. */
-const zone = {
-  x: (base.x - base.radius) / 320, y: (base.y - base.radius) / 180,
-  width: 2 * base.radius / 320, height: 2 * base.radius / 180
-}
-
-const Stick = Input.actions("Stick", {
-  X: Input.axis([Input.keys("KeyA", "KeyD"), Input.pointer("x", { zone, hover: false })]),
-  Y: Input.axis([Input.keys("KeyW", "KeyS"), Input.pointer("y", { zone, hover: false })])
+export const Walk = Input.actions("Walk", {
+  Move: Input.vector({ steps: 127, deadZone: 0.15 })
+})
+export const WalkKeys = Input.bind(Walk, {
+  Move: {
+    x: [Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")],
+    y: [Input.keys("KeyW", "KeyS"), Input.padAxis("LeftY")]
+  }
 })
 
-class Walker extends Node.Service<Walker>()("Walker", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
-    const at = yield* Node.state(Vec2.make(160, 90)), stick = yield* Node.state(Vec2.zero)
+export class Hiker extends Node.Service<Hiker>()("Hiker", {
+  make: Effect.gen(function*() {
+    const at = yield* Node.state(Vec2.zero), stick = yield* Node.state(Vec2.zero)
     yield* Node.process(Effect.gen(function*() {
-      const { X, Y } = yield* Node.input(Stick, player), dt = yield* Node.delta
-      const pushed = Vec2.make(X, Y)
-      // The corners of the square are farther away than the rim of the stick.
-      const tilt = Vec2.scale(pushed, 1 / Math.max(1, Vec2.length(pushed)))
-      yield* stick.set(tilt)
-      yield* at.update(at => Vec2.add(at, Vec2.scale(tilt, 60 * dt)))
+      const { Move } = yield* Input.read(Walk), dt = yield* Node.delta
+      yield* stick.set(Move)
+      yield* at.update(at => Vec2.add(at, Vec2.scale(Move, 60 * dt)))
     }))
     return { at: at.get, stick: stick.get }
   })
 }) {}
+```
 
-export const WalkerView = Canvas.node(Walker, Effect.fnUntraced(function*(h, walker) {
-  const at = yield* walker.at
-  const knob = Vec2.add(base, Vec2.scale(yield* walker.stick, base.radius))
-  return [
-    h.circle("walker", { x: at.x, y: at.y, radius: 8, fill: "teal" }),
-    h.circle("base", { ...base, fill: "lightgray" }),
-    h.circle("knob", { x: knob.x, y: knob.y, radius: 14, fill: "gray" })
-  ]
+- **It is never longer than 1.** Two keys at once are no faster than one, and neither is a player who sends more than their keys could.
+- **`deadZone` is round**, so a stick answers alike in every direction. It leaves the dead zone from zero. A key does not have one, and a stick that rests beside its center does not bend the way of a key.
+- **Positive `y` points down**, as on the screen.
+- **A wheel does not fit**, because it says how far it turned. A table with one does not compile.
+- **A pointer is a way to aim.** A vector keeps no more than 1 of where it is, and the corners of the canvas are further away. For the place itself, use two axes.
+
+In a recording, on the network and in a saved binding it is two axes, `Walk.Move.x` and `Walk.Move.y`. Each is an action as well, so a settings screen can write `keys.change(Walk.Move.x, Input.key("KeyA"), Input.key("KeyQ"))`. `keys.slots(Walk.Move)`, `keys.label` and `keys.reset` are about both.
+
+## Put a stick on the screen
+
+An element can [hold](#hold-an-action-with-an-element) a vector. It points from the middle of the element to the finger, and is 1 long at the edge.
+
+```ts
+import { Browser } from "arcadekit/browser"
+
+export const StickView = Browser.node(Hiker, Effect.fn(function*(h, hiker) {
+  const { x, y } = yield* hiker.stick
+  return h.div.class("stick").attrs(h.hold(Walk.Move)).children(
+    h.i.class("knob").attr("style", `translate: ${100 * x}% ${100 * y}%`)
+  )
 }))
 ```
 
-A stick turns hover off because a mouse that only rests over it must not move the character, and a paddle leaves it on because it follows the mouse without a press.
+- A thumb may slide off the stick and still steers. The value keeps the way to the thumb and its length of 1. A thumb that slides onto the stick does not steer.
+- The knob returns to the center when the thumb lifts, and a mouse that only rests over it moves nothing.
+- The other thumb has its own finger, so it can press [a button beside the stick](#hold-an-action-with-an-element).
 
-- A press belongs to the zone it began in. A thumb may slide off the stick and still steers. One that slides onto it does not.
-- The knob returns to the center when the thumb lifts.
-- A zone is a region of the mounted element. Let the canvas cover that element, or the stick is not where the player sees it.
+On a canvas, [a control](/guides/controls/#hold-an-action-with-a-control) holds a vector in the same way.
 
 ## Turn a stick by the camera
 
-When the camera can turn, a player who pushes the stick forward means away from the camera. The rules cannot know where it points, because a camera belongs to one machine. Turn the stick before the match gets it. `Input.map` says how, and `Session.add` takes it as `input`.
+When the camera can turn, a player who pushes the stick forward means away from the camera. The rules cannot know where it points, because a camera belongs to one person. Turn the stick before the match gets it. `Input.map` does that for the player of a [branch of a seat](/guides/page/#give-each-person-a-part-of-the-page), where the camera is as well.
 
 ```ts
 import { Effect } from "effect"
-import { Input, Node, type Player, Session } from "arcadekit"
+import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Vec2 } from "arcadekit/math"
 
 const Walk = Input.actions("Walk", {
-  MoveX: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")]),
-  MoveY: Input.axis([Input.keys("KeyW", "KeyS"), Input.padAxis("LeftY")])
+  Move: Input.vector()
 })
 const Orbit = Input.actions("Orbit", {
-  Turn: Input.axis([Input.keys("KeyQ", "KeyE"), Input.padAxis("RightX")])
+  Turn: Input.axis()
 })
 
 class Hiker extends Node.Service<Hiker>()("Hiker", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
     const at = yield* Node.state(Vec2.zero)
     yield* Node.process(Effect.gen(function*() {
-      const { MoveX, MoveY } = yield* Node.input(Walk, player), dt = yield* Node.delta
-      yield* at.update(at => Vec2.add(at, Vec2.make(MoveX * dt, MoveY * dt)))
+      const { Move } = yield* Input.read(Walk), dt = yield* Node.delta
+      yield* at.update(at => Vec2.add(at, Vec2.scale(Move, dt)))
     }))
     return { at: at.get }
   })
 }) {}
 class Meadow extends Node.Service<Meadow>()("Meadow", {
-  make: Effect.fnUntraced(function*() {
-    const hikers = yield* Node.group("Hikers", Hiker)
-    yield* Node.connect(Node.joined, player => hikers.spawn({ player }))
-  })
+  make: Player.each("Hikers", Hiker)
 }) {}
 const MeadowGame = Node.simulation(Meadow, { input: [Walk] })
 
-/** Turn a stick by an angle in radians. Two keys at once are no faster than one. */
-const turned = (yaw: number) => Input.map(Walk, ({ MoveX, MoveY }) => {
-  const stick = Vec2.rotate(Vec2.make(MoveX, MoveY), yaw), length = Math.max(1, Vec2.length(stick))
-  return { MoveX: stick.x / length, MoveY: stick.y / length }
-})
-
-/** The page holds the camera of this machine. */
-export class Page extends Node.Service<Page>()("Page", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+/** The camera of one person, which follows their hiker and turns their stick. */
+class HikerCamera extends Node.Service<HikerCamera>()("HikerCamera", {
+  make: Effect.fn(function*(hiker: Node.Observed<typeof Hiker>) {
     const yaw = yield* Node.state(0)
     yield* Node.process(Effect.gen(function*() {
-      const { Turn } = yield* Node.input(Orbit, player), dt = yield* Node.delta
+      const { Turn } = yield* Input.read(Orbit), dt = yield* Node.delta
       yield* yaw.update(yaw => yaw + 2 * Turn * dt)
     }))
-    const match = yield* Session.add("Match", Session.local(MeadowGame), { input: Effect.map(yaw.get, turned) })
-    return { match, yaw: yaw.get }
+    yield* Input.map(Walk, ({ Move }) => Effect.map(yaw.get, yaw => ({ Move: Vec2.rotate(Move, yaw) })))
+    return { at: hiker.at, yaw: yaw.get }
+  })
+}) {}
+
+export class Page extends Node.Service<Page>()("Page", {
+  make: Effect.gen(function*() {
+    const match = yield* Session.add("Match", MeadowGame)
+    yield* Seat.follow(Hiker, HikerCamera, { in: match })
+    return { match }
   })
 }) {}
 ```
 
-- The mapping runs once each time the page samples the controls. The match, a replay and the other machines of an [online match](/guides/multiplayer/) get the turned stick, and a rollback never turns it again.
-- `input` is an Effect that is read before every tick, so the mapping follows the state of the page, like `yaw` here.
-- Return the axes to change. The others stay as they are. Buttons can be read but not changed. The second argument is the seat.
-- A new value is held to the range of its axis and rounded to its `steps`. Give an axis that you turn many of them, such as 127, or the stick snaps to a few directions.
+- The mapping runs before every tick, for as long as its node lives. The match, a replay and the other machines of an [online match](/guides/multiplayer/) get the turned stick, and a rollback never turns it again.
+- The function returns an Effect, so it can read what only this machine knows, like `yaw` here, and ask for the nodes above.
+- Return the axes and vectors to change. The others stay as they are. Buttons can be read but not changed.
+- The branch comes with the first tick that has its player. Until then nothing is changed.
+- A new value is held to the range of its axis and rounded to its `steps`. Give a stick that you turn many of them, such as 127, or the stick snaps to a few directions.
 - It works on what [captures](#decide-who-receives-input) have left. While a menu holds the stick, the mapping finds it centered.
 
-Turn the stick inside the game instead when the rules need to know where a player looks, for example to aim or to see who faces whom. Send the angle on an axis of its own. One without sources moves only through the mapping.
+Turn the stick inside the game instead when the rules need to know where a player looks, for example to aim or to see who faces whom. Send the angle on an axis of its own. With `Look: []` in its table it moves only through the mapping.
 
 ```ts
 const Aim = Input.actions("Aim", {
-  Look: Input.axis([], { steps: 2048 })
+  Look: Input.axis({ steps: 2048 })
 })
 
 export class Archer extends Node.Service<Archer>()("Archer", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
     const at = yield* Node.state(Vec2.zero), yaw = yield* Node.state(0)
     yield* Node.process(Effect.gen(function*() {
-      const { MoveX, MoveY } = yield* Node.input(Walk, player), { Look } = yield* Node.input(Aim, player)
+      const { Move } = yield* Input.read(Walk), { Look } = yield* Input.read(Aim)
       const dt = yield* Node.delta, angle = Look * Math.PI
       yield* yaw.set(angle)
-      yield* at.update(at => Vec2.add(at, Vec2.scale(Vec2.rotate(Vec2.make(MoveX, MoveY), angle), dt)))
+      yield* at.update(at => Vec2.add(at, Vec2.scale(Vec2.rotate(Move, angle), dt)))
     }))
     return { at: at.get, yaw: yaw.get }
   })
 }) {}
 
-/** The yaw of the page's camera, from -π to π. */
-export const aimed = (yaw: number) => Input.map(Aim, () => ({ Look: yaw / Math.PI }))
+/** Goes into the branch of a seat. `yaw` is that of the camera there, from -π to π. */
+export class Sight extends Node.Service<Sight>()("Sight", {
+  make: ({ yaw }: { readonly yaw: Effect.Effect<number> }) =>
+    Input.map(Aim, () => Effect.map(yaw, yaw => ({ Look: yaw / Math.PI })))
+}) {}
 ```
 
 Every machine has to come to the same result there. Use `Vec2.rotate`, or `Scalar.sin` and `Scalar.cos`, from [the math module](/guides/math/). The last digit of `Math.sin` can differ from browser to browser.
 
 ## Several players on one machine
 
-A **seat** is a place to play at this machine. Pass `{ seats: 2 }` to `Browser.run`. Give a seat its own defaults where two players share a device.
+A **seat** is a place to play at this machine. `Input.layerSeats` takes the place of `Input.layer` and has one entry for each seat, with its tables.
 
 ```ts
 import { Input } from "arcadekit"
 
-const half = (seat: number) => ({ x: seat / 2, y: 0, width: 0.5, height: 1 })
-
 export const Pilot = Input.actions("Pilot", {
-  Move: Input.axis([Input.keys("KeyA", "KeyD")], { seats: { 1: [Input.keys("ArrowLeft", "ArrowRight")] } }),
-  Fire: Input.button([Input.press({ zone: half(0) })], { seats: { 1: [Input.press({ zone: half(1) })] } })
+  Move: Input.axis(),
+  Fire: Input.button()
 })
+export const Letters = Input.bind(Pilot, {
+  Move: [Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX", { deadZone: 0.12 })],
+  Fire: [Input.key("Space"), Input.pad("South")]
+})
+export const Arrows = Input.bind(Pilot, {
+  Move: [Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX", { deadZone: 0.12 })],
+  Fire: [Input.key("Enter"), Input.pad("South")]
+})
+
+export const controls = Input.layerSeats([{ controls: [Letters], pad: 0 }, { controls: [Arrows], pad: 1 }])
 ```
 
-`Session.local(Game, { seats: 2 })` puts both seats into the game. Each seat becomes one player of the match, so `Node.joined` fires twice and [a node for each player](/guides/nodes/#add-and-remove-nodes-while-the-game-runs) is all it takes. A node that all players share reads each of them with `Node.input(Pilot, player)`. See [Resolve every player in one node](/guides/multiplayer/#resolve-every-player-in-one-node).
+Every seat of the page plays in a match that `Session.add` opens. Say [who plays](/guides/multiplayer/#play-with-several-people-at-one-machine) with `playing` when that should change. Each seat becomes one player of the match, so [a branch for each player](/guides/nodes/#give-each-player-a-branch) is all it takes. A node that all players share reads each of them with `Player.of(id).read(Pilot)`. See [Resolve every player in one node](/guides/multiplayer/#resolve-every-player-in-one-node).
 
-The option `pads: { 0: 0, 1: 1 }` of `Browser.run` pairs seats with gamepads. An unpaired seat reads every gamepad.
+- **Every seat needs a table for each action** that the page listens to, or the program does not compile. Two seats may have the same table, such as that of a menu.
+- **`pad`** is the slot of the gamepad that belongs to the seat. A seat without one reads every gamepad.
+- **Two people at one touchscreen** each need something to touch: [hold an action](#hold-an-action-with-an-element) in the branch of each player.
 
-In a view, `h.seats` lists each seat and the player it controls.
+A page gives each seat a branch with `Seat.each`, such as [a HUD for each person](/guides/ui/) or [a menu of their own](/guides/page/#give-each-person-a-part-of-the-page).
 
-## Rebind controls
+## Let a bot play
 
-`Input.Bindings` is a node above every page. It holds the bindings of every seat. Ask for it like for any other node above, in a handler or in a view.
+A bot is a node that works the controls of the player whose branch it is in. The rest of the game cannot tell it from a person.
 
 ```ts
 import { Effect } from "effect"
-import { Input, Node } from "arcadekit"
-import { Browser } from "arcadekit/browser"
-import { Pilot } from "./pilot"
+import { Input, Node, Player, Session } from "arcadekit"
 
-class Keys extends Node.Service<Keys>()("Keys", { make: () => Effect.succeed({}) }) {}
+const Wheel = Input.actions("Wheel", {
+  Steer: Input.axis(),
+  Boost: Input.button()
+})
 
-export const KeysView = Browser.node(Keys, Effect.fnUntraced(function*(h) {
-  const bindings = yield* Input.Bindings
-  const listening = yield* bindings.listening
-  const arrows = Input.bind(Pilot.Move, Input.keys("ArrowLeft", "ArrowRight"))
-  return h.div(
-    // The next key or button that seat 0 presses becomes its fire button.
-    h.button.on("click", bindings.listen(0, Pilot.Fire))
-      .children(listening ? "Press a key" : yield* bindings.label(0, Pilot.Fire)),
-    h.button.on("click", bindings.rebind(0, arrows)).children("Use the arrow keys"),
-    h.button.on("click", bindings.reset(0)).children("Restore the defaults")
-  )
-}))
+class Kart extends Node.Contract<Kart, { readonly x: Effect.Effect<number> }>()("Kart") {}
+
+class Bot extends Node.Service<Bot>()("Bot", {
+  make: Input.drive(Wheel, Effect.gen(function*() {
+    if (yield* Player.here) return undefined
+    const x = yield* (yield* Kart).x
+    return { Steer: -Math.sign(x), Boost: Math.abs(x) < 1 }
+  }))
+}) {}
+
+const KartScene = Node.implement(Kart, {
+  make: Effect.gen(function*() {
+    const { slot } = yield* Player.Me
+    const x = yield* Node.state(slot * 20)
+    yield* Bot.add("Bot")
+    yield* Node.process(Effect.flatMap(Input.read(Wheel), ({ Steer }) => x.update(x => x + Steer)))
+    return { x: x.get }
+  })
+})
+
+class Karts extends Node.Service<Karts>()("Karts", { make: Player.each("Karts", KartScene) }) {}
+const KartGame = Node.simulation(Karts, { input: [Wheel] })
+
+/** One person at this machine and three bots. */
+const race = Session.add("Race", KartGame, { at: Session.here({ fill: 4 }) })
 ```
 
-Listening works for buttons. Set an axis with `rebind`.
+`Input.drive` asks the bot at the start of every tick. The bot sees the game as the last tick left it.
 
-Bindings last as long as the page unless you store them. `Input.layerBindings({ key: "controls" })` keeps them in Effect's `KeyValueStore`. A stored binding that no longer decodes is ignored, and the seat falls back to its defaults.
+- **The answer takes the place of the whole group.** What it leaves out is let go, so `{}` keeps the hands off everything.
+- **`undefined` leaves the controls to the person.** This bot plays while nobody is there, and stops in the tick in which somebody is.
+- **A button that goes down is a press.** Say `true` for as long as the bot holds it. A bot sends [messages](#send-what-carries-data) with `Player.drive`, whose Effect gives a list, such as `[new Play({ card })]`, in every tick. The list takes the place of all that the player says, and `undefined` leaves it to the person.
+- **`Input.read` in the bot gives what the person does.** So a bot can also help, by steering a little less than the person asks for.
+- **Whatever holds back the player holds back the bot.** During a countdown that [captures](#decide-who-receives-input) `Wheel`, the bot waits like everybody else.
+- **Of two bots on one action, the one that joined last has it.** Add a bot for a moment to take over, and free it to give the controls back.
+
+`fill` of `Session.here` keeps at least that many players in the match. Nobody is at the controls of those without a seat, so `Player.here` is `false` for them. A seat that joins `playing` takes over the next of them as it stands, and gives it back when it stops. With `fill: 4` and `playing: Effect.succeed([])` the game plays itself, such as behind a title screen.
+
+A bot remembers with `Node.state`, and takes chances with `Random` from Effect. It can follow [a behavior tree](/guides/ai/). In an online match every machine runs the bots, so nothing is sent for them. See [Play for whoever is missing](/guides/multiplayer/#play-for-whoever-is-missing).
+
+## Rebind controls
+
+`Input.bindings` holds which key does what for the [seat](/guides/page/#give-each-person-a-part-of-the-page) whose branch a node is in.
+
+```ts
+import { Effect } from "effect"
+import { Input, Node, Seat } from "arcadekit"
+import { Browser } from "arcadekit/browser"
+import { Arrows } from "./pilot"
+
+class Keys extends Node.Service<Keys>()("Keys", {
+  make: Effect.gen(function*() {
+    return { keys: yield* Input.bindings }
+  })
+}) {}
+
+export const KeysView = Browser.node(Keys, Effect.fn(function*(h, { keys }) {
+  const slots = (yield* Effect.forEach(keys.actions, keys.slots)).flat()
+  return h.div(
+    // The next key that this seat presses takes the place of the one on the button.
+    ...slots.map((slot, i) => h.button.key(String(i)).on("click", keys.listen(slot)).children(
+      `${slot.action.id}: ${slot.listening ? "press a key" : slot.label}`
+    )),
+    h.button.on("click", keys.cancel).children("Cancel"),
+    h.button.on("click", keys.use(Arrows)).children("Use the arrow keys"),
+    h.button.on("click", keys.reset()).children("Restore the defaults")
+  )
+}))
+
+export class Settings extends Node.Service<Settings>()("Settings", { make: Seat.each("Keys", Keys) }) {}
+```
+
+A slot is one key, one gamepad button, one mouse button, one stick, or one end of an axis of two keys. `slot.end` says which end, -1 or 1. A finger, the position of a pointer and a wheel have no slot, and stay as they are.
+
+- **The other keys stay.** A new key for `Fire` leaves its gamepad button alone.
+- **A key that is taken is exchanged.** If another action of the same group has the new key, it gets the old one. Two groups may share a key, so Space can fire in the game and confirm in the menu. `slot.shared` lists the actions of the group that share a key from the start. Another seat keeps its keys, so two people at one keyboard have to agree on theirs.
+- **A slot waits for its own kind of device.** A gamepad button never takes the place of a key. It ends the wait instead, and so does a key while a slot waits for the gamepad, so nobody is stuck without a device.
+- **Mouse buttons** take the slot of a key of a button, on a page with a canvas. The main one counts on the canvas only, so that a click on Cancel cancels.
+- **The seat is mute while it waits**, so the answer does nothing else.
+- **A key that cannot be exchanged** changes nothing, and the seat waits on. That happens when an end of an axis would get a mouse button.
+
+`keys.change(Pilot.Fire, Input.key("Space"), Input.key("KeyK"))` does the same without waiting, and answers whether it could. `keys.listen(Pilot.Fire)` gives a button one more key. `keys.reset(Pilot.Fire)` restores one action, and an action that took its key gives it back.
+
+### Offer a preset
+
+A preset is another table for the same group, such as `Arrows` above. `keys.use(Arrows)` replaces everything that drives its actions for this seat. The other groups stay. The player can exchange single keys from there, and `keys.reset()` goes back to the table of the layer.
+
+### Keep the keys of a player
+
+A node that is about several seats takes `yield* Seat.of(seat).bindings`.
+
+Bindings last as long as the page unless you store them. `Input.layerStore({ key: "controls" })` keeps them in Effect's `KeyValueStore`. A stored binding that no longer decodes is left out, and its action falls back to the default keys. The other bindings stay. Only what differs from the defaults is stored, so every other action follows the defaults of your next release.
 
 ## Decide who receives input
 
-Several nodes can listen to the same action, and each of them receives it. `Node.capture` holds input back from every node that is neither the one that captures nor below it, for as long as that node lives.
+Several nodes can listen to the same action, and each of them receives it. A capture holds input back from every node that is neither the one that captures nor below it, for as long as that node lives.
 
 ```ts
 export class Countdown extends Node.Service<Countdown>()("Countdown", {
-  make: Effect.fnUntraced(function*() {
-    yield* Node.capture([Skate])
+  make: Effect.gen(function*() {
+    yield* Player.anyone.capture([Skate])
     yield* Node.after("3 seconds", Node.free)
   })
 }) {}
@@ -384,12 +603,13 @@ export class Countdown extends Node.Service<Countdown>()("Countdown", {
 
 While this countdown is in the rink, nobody skates. When it ends, the controls come back by themselves. The skaters know nothing about it.
 
-- `Node.capture([Skate.Jump])` takes one action, and `Node.capture("all")` takes everything. A menu over a game does that. [Pause a match](/guides/page/#pause-a-match) shows one.
-- `Node.capture([Skate], player)` takes the input of one player. The others play on.
+- `[Skate.Jump]` takes one action, `[Play]` takes [a message](#send-what-carries-data), and `"all"` takes everything.
+- `Input.capture([Skate])` in the branch of a player takes the input of that player. The others play on. `Player.of(id).capture([Skate])` does it from outside.
+- On a page, a menu over a game takes everything with `Seat.anyone.capture("all")`, and `Input.capture("all")` in the branch of a seat takes what is of that seat. [Pause a match](/guides/page/#pause-a-match) shows one.
 - It starts with the next tick. A button that was pressed while something captured it stays with that node until it is let go, so the press that closes a menu does not also fire a cannon.
-- `Input.button(sources, { global: true })` makes a button that nothing can capture, such as a screenshot key.
+- `Input.button({ global: true })` makes a button that nothing can capture, such as a screenshot key.
 
-A capture in a page also holds input back from the matches of that page. A choice reaches a match only if its game lists it, so what a player types into a panel of the page stays on their machine.
+A capture in a page also holds input back from the matches of that page. A message reaches a match only if its game accepts it.
 
 ## Drive a page of your own
 
@@ -399,16 +619,17 @@ A capture in a page also holds input back from the matches of that page. A choic
 import { Effect } from "effect"
 import { Input, Session } from "arcadekit"
 import { RinkGame, Skate } from "./skate"
+import { SkateKeys } from "./page"
 
 const run = Effect.gen(function*() {
-  const session = yield* Session.run(Session.local(RinkGame))
-  const seat = Input.sampler({ actions: [Skate] })
+  const session = yield* Session.run(RinkGame)
+  const seat = Input.sampler({ controls: [SkateKeys] })
   seat.key("KeyD", true)
   for (let i = 0; i < 60; i++) yield* session.tick({ 0: seat.sample() })
   return session.read(rink => Effect.flatMap(rink.skaters, Effect.forEach(skater => skater.x)))
 })
 ```
 
-`Input.read(frame, Skate.Steer)` reads one action from a frame. In a test, [`Story`](/guides/testing/) holds and presses actions directly.
+`frame.actions[Skate.Steer.id]` is what a frame holds for one action, and nothing when the action is neutral. In a test, [`Story`](/guides/testing/) holds and presses actions directly.
 
 Run `pnpm run test:input` for the Chromium checks, including touch cancellation, simulated gamepads and cleanup.

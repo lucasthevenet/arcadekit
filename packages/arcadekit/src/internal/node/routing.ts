@@ -50,10 +50,19 @@ function front(captors: readonly Captor[]): Captor | undefined {
   return nested.length > 0 ? front(nested) : winner
 }
 
+/** Who holds this action back, whoever does it. */
+export const holderOf = (tree: Tree, action: string): Captor | undefined =>
+  front(tree.captors().filter(({ actions }) => actions === "all" || actions.has(action)))
+/** The node that holds back everything of everybody. */
+export const modalOf = (tree: Tree): Live | undefined =>
+  front(tree.captors().filter(({ actions, player }) => actions === "all" && player === undefined))?.node
+
 export function route(
   tree: Tree, frames: Readonly<Record<string, Frame>>, spent: Routing["spent"], globals: ReadonlySet<string>
 ): Routing {
-  const captors = tree.captors()
+  const { focus } = tree
+  // The control that has the focus takes its keys from everything else, also when it is in no menu.
+  const captors = focus ? [...tree.captors(), { node: focus.node, actions: focus.uses, player: focus.player }] : tree.captors()
   if (captors.length === 0 && spent === nobody) return open
   const captor = (player: string, action: string) => globals.has(action) ? undefined
     : front(captors.filter(one =>
@@ -90,7 +99,7 @@ export function route(
       const winner = captor(player, action)
       return !winner || inside(node, winner.node)
     },
-    modal: front(captors.filter(one => one.actions === "all" && one.player === undefined))?.node,
+    modal: modalOf(tree),
     spent: later.length > 0 ? Object.freeze(Object.fromEntries(later)) : nobody
   }
 }

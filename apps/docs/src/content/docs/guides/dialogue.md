@@ -48,7 +48,7 @@ console.log(sailed.node, Watch.status(log, "Crossing")) // sail Available
 
 `view` returns the speaker, text and choices in authored order. A line can have choices, a linear `next` or no outgoing link. Use `line.next` as the reply for a Continue button. A terminal line has `ended` set to true. Loops are allowed. Duplicate choice IDs within one line, missing destinations and unreachable nodes fail at definition time.
 
-Use `Captain.reply` as a field of an [`Input.choice`](/guides/input/#put-a-button-on-the-page) and make that choice with the reply the view returned. It carries the node, turn and choice ID. A delayed reply returns `Stale` even after looping back to the same line. A choice with `once: true` disappears after use. A guarded choice stays visible with `enabled: false` until its condition passes. `respond` checks again using the current context. Keep guards pure and synchronous. Omit `context` and the last argument to `view` and `respond` for a self-contained conversation.
+Use `Captain.reply` as a field of [a `Message.player`](/guides/input/#send-what-carries-data) and send it with the reply the view returned. It carries the node, turn and choice ID. A delayed reply returns `Stale` even after looping back to the same line. A choice with `once: true` disappears after use. A guarded choice stays visible with `enabled: false` until its condition passes. `respond` checks again using the current context. Keep guards pure and synchronous. Omit `context` and the last argument to `view` and `respond` for a self-contained conversation.
 
 ## Track progress and award rewards
 
@@ -64,18 +64,18 @@ Each change returns an Effect `Result`. Use `Watch.objective` for a typed quest 
 
 ```ts
 import { Effect } from "effect"
-import { Input, Message, Node } from "arcadekit"
+import { Message, Node, Player } from "arcadekit"
 
-const Talk = Input.actions("Talk", { Reply: Input.choice({ reply: Captain.reply }) })
+class Reply extends Message.player("Talk.Reply", { reply: Captain.reply }) {}
 class Rewarded extends Message.make("Rewarded", { quest: Watch.id }) {}
 
 class Moss extends Node.Service<Moss>()("Moss", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const talk = yield* Node.state(Captain.initial())
     const journal = yield* Node.state(started)
     const context = Effect.map(journal.get, log => ({ ready: Watch.status(log, "Lights") === "Ready" }))
 
-    yield* Node.connect(Node.pressed(Talk.Reply), Effect.fnUntraced(function*({ data: { reply } }) {
+    yield* Node.connect(Player.anyone.told(Reply), Effect.fn(function*({ data: { reply } }) {
       const next = Captain.respond(yield* talk.get, reply, yield* context)
       if (Result.isFailure(next)) return
       if (next.success.node === "sail") {
@@ -95,7 +95,7 @@ class Moss extends Node.Service<Moss>()("Moss", {
 }) {}
 ```
 
-A lantern calls `light` when somebody lights it. A view shows `line` and answers with `Talk.Reply({ reply })`. The handler checks the reply and the claim before it changes anything. Do external work, such as writing the reward to an account, in a [policy](/guides/messages/#ask-a-service) that runs when the message is confirmed, so a predicted reward can be rolled back.
+A lantern calls `light` when somebody lights it. A view shows `line` and answers with `new Reply({ reply })`. The handler checks the reply and the claim before it changes anything. Do external work, such as writing the reward to an account, in a [policy](/guides/messages/#ask-a-service) that runs when the message is confirmed, so a predicted reward can be rolled back.
 
 The conversation and the journal are plain data. Use `Captain.schema` and `Watch.schema` for the props of a node, an ECS value component or a save profile. They preserve the conversation position, used choices and quest progress. Keep IDs stable and migrate saved data when changing the graph or objectives.
 

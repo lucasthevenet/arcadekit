@@ -21,8 +21,8 @@ export interface Options {
 }
 
 /**
- * Feed measured render costs. In a view with a surface of its own that is `Math.max(h.cost, h.gpuCost ?? 0)`, the slower
- * of the processor and the graphics card. Require extra headroom before moving back up. A cost of zero says that nothing
+ * Feed measured render costs. With what `Browser.screen` says that is `Math.max(cost, gpuCost ?? 0)`, the slower of the
+ * processor and the graphics card. Require extra headroom before moving back up. A cost of zero says that nothing
  * was drawn, as before the first draw of a surface, so it is skipped.
  */
 export function adaptive(options: Options = {}) {

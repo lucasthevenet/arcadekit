@@ -43,7 +43,7 @@ const Course = World.define({
 })
 
 class Road extends Node.Service<Road>()("Road", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const couriers = yield* World.add("Couriers", Course, world => {
       world.spawn(Courier, {
         position: { x: 32, y: 18 }, velocity: { x: 1, y: 0 }
@@ -54,7 +54,7 @@ class Road extends Node.Service<Road>()("Road", {
 }) {}
 
 export const drift = Effect.gen(function*() {
-  const session = yield* Session.run(Session.local(Node.simulation(Road)))
+  const session = yield* Session.run(Node.simulation(Road))
   const start = session.read(road => road.couriers)
   yield* session.tick()
   const now = session.read(road => road.couriers)
@@ -83,13 +83,13 @@ export const drift = Effect.gen(function*() {
 | `Resource.make("FinishLine", Schema.Int, () => 12)` | One value per world. Register it in `resources` and declare system access with `read` or `write`. |
 | `Relation.one`, `Relation.many`, `Relation.parent` | One outgoing target, any number of targets, or a cycle-checked child-to-parent link. Register links in `relations` on the world and each system that uses them. |
 
-Use `world.relate(child, Parent, owner)` and `world.unrelate(child, Parent, owner)` to edit links. Read either direction with `targets` or `sources`. When a target disappears, `onDelete` defaults to `"detach"`. Choose `"cascade"` to delete the sources too, or `"restrict"` to block deletion while surviving sources reference the target.
+Use `world.relate(child, Parent, owner)` and `world.unrelate(child, Parent, owner)` to edit links. Read either direction with `targets` or `sources`. When an entity should also move with the one that carries it, use [`Transform2D` or `Transform3D`](/guides/math/#parent-transforms). When a target disappears, `onDelete` defaults to `"detach"`. Choose `"cascade"` to delete the sources too, or `"restrict"` to block deletion while surviving sources reference the target.
 
 ## How a tick runs
 
 The phases are `input`, `decisions`, `intent`, `motion`, `physics`, `contacts`, `gameplay`, `cleanup` and `commit`. A world is a child of the node that adds it. On each tick the handlers of presses run first, then the timers that are due, then the `Node.process` of that node, and then all phases of its world.
 
-A system can tell its node something. List the message in `sends` and call `send(message)`. The node connects to `heard(Message)`. Once the system returns, the node hears what it sent, in order, before the next system runs. A system can also announce something to the page and to policies. List that message in `emits` of the system and of `Node.simulation`, and call `emit(message)`. A system that reads controls lists them in `actions`, and `Node.simulation` lists their group in `input`. The system finds their values in `input`, and `seats` has one entry per member with that member's own.
+A system can tell its node something. List the message in `sends` and call `send(message)`. The node connects to `heard(Message)`. Once the system returns, the node hears what it sent, in order, before the next system runs. To tell the page and policies too, the node passes the message on with `Node.connect(world.heard(Message), Node.announce)`, and `Node.simulation` lists it in `emits`. A system that reads controls lists them in `actions`, and `Node.simulation` lists their group in `input`. The system finds their values in `input`, and `seats` has one entry per member with that member's own.
 
 - Inspect the compiled order with `Course.plan`. Registration order breaks ties. Order same-phase writers to the same component or resource explicitly with `System.before`, `System.after` or `System.group(A, B, C)`. What any query of a system writes counts, whether or not it matches an entity. Missing dependencies, cycles and ambiguous writes fail at definition time. Use `.pipe(System.every(3), System.when(({ tick }) => tick <= 60))` to limit a system's runs.
 - Numeric row writes and value replacements are visible at once, to the rest of the system and to the next one. Structural commands such as `spawn`, `attach`, `detach`, `despawn` and link edits become visible at the end of the phase. A spawn reserves its handle immediately. Set `commands: true` to enable these operations inside a system.
@@ -147,15 +147,15 @@ const Wall = Prefab.make("Wall", { at: Position, strength: Strength })
 const Battle = World.define({
   components: [Position, Velocity, Frozen, Strength], systems: [Drift, Splat]
 })
-const Arm = Input.actions("Arm", { Throw: Input.button([Input.key("Space")]) })
+const Arm = Input.actions("Arm", { Throw: Input.button() })
 
 class Yard extends Node.Service<Yard>()("Yard", {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const battle = yield* World.add("Battle", Battle, world => {
       world.spawn(Wall, { at: { x: 12, y: 0 }, strength: { left: 2 } })
     })
     const hits = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Arm.Throw), () => battle.change(world => {
+    yield* Node.connect(Input.pressed(Arm.Throw), () => battle.change(world => {
       world.spawn(Snowball, { at: { x: 0, y: 0 }, velocity: { x: 3, y: 0 } })
     }))
     yield* Node.connect(battle.heard(Hit), () => hits.update(n => n + 1))
@@ -163,12 +163,12 @@ class Yard extends Node.Service<Yard>()("Yard", {
   })
 }) {}
 
-export const YardGame = Node.simulation(Yard, { input: [Arm] })
+export const YardGame = Node.simulation(Yard, { input: [Arm], players: 1 })
 ```
 
 ## Reading and replaying a world
 
-This `Yard` offers `battle`, so whoever can read the node can read the world. A view does `yield* yard.battle`. A session, a story and a [replay position](/guides/replay/) do `read(yard => yard.battle)`. A world you kept from an earlier tick still shows that tick. `get(id, Position)` returns an Effect `Option`. `rows(Movers)` returns immutable rows in entity index order. Use `count(Movers)` for a count alone. Each reader can call `World.diff(previous, current, Movers)` with two world snapshots to get added, changed and removed rows. Removed rows carry their previous values.
+Whoever can read this `Yard` can read its world with `battle`. A node that [draws it](/guides/nodes/#draw-it) gets data only, so offer the rows too: `Effect.map(battle.view, world => world.rows(Movers))`. A session, a story and a [replay position](/guides/replay/) do `read(yard => yard.battle)`. A world you kept from an earlier tick still shows that tick. `get(id, Position)` returns an Effect `Option`. `rows(Movers)` returns immutable rows in entity index order. Use `count(Movers)` for a count alone. Each reader can call `World.diff(previous, current, Movers)` with two world snapshots to get added, changed and removed rows. Removed rows carry their previous values.
 
 Checkpoints include the world layout, components, resources, links and slot reuse order. A live handle belongs to its own world. To keep a reference across a restore, save `Entity.ref(id)` and call `resolve(ref)` on the restored world. A recycled slot has a new generation, so a stale reference resolves to `Option.none`. Bump the world version when changing the meaning of saved component data.
 

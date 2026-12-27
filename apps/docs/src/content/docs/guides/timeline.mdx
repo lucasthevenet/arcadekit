@@ -1,5 +1,5 @@
 ---
-title: "Tweens and cutscene timelines"
+title: "Tweens and timelines"
 topics: [timeline]
 sidebar: { attrs: { data-interactive: "true", title: Includes an interactive example } }
 ---
@@ -10,57 +10,112 @@ A tween changes a value over time. The easing curve controls how quickly it move
 
 <Easing />
 
-At halfway, `Tween.sample(0, 100, 0.5, "inCubic")` returns `12.5`. Switch to `"outCubic"` and the value is already `87.5`. You can pass a built-in curve name or four cubic Bézier coordinates.
+At halfway, `Tween.sample(0, 100, 0.5, "inCubic")` returns `12.5`. Switch to `"outCubic"` and the value is already `87.5`. An ease is the name of a curve in `Tween.curves`, or four cubic Bézier coordinates.
 
-## Compose a timeline
+Two tools move values in a node. Both belong to the node that makes them: they are saved and rolled back with it, and end with it.
 
-In this entrance, the first five ticks are a delay. Then the object slides into place over 24 ticks with `outCubic` easing. It fades in during the first 10 of those ticks. The `Ready` cue fires when the slide ends.
+| Use | When |
+| --- | --- |
+| `Tween.make` | A value is told where to go while the game runs, such as a drawer or the light of a menu |
+| `Timeline.make` | You know the whole sequence when you write it, such as an entrance or a cutscene |
 
-```ts
-import { Timeline, Tween } from "arcadekit/timeline"
-
-const Entrance = Timeline.define({
-  name: "Entrance", initial: { x: -80, opacity: 0 },
-  timeline: Timeline.sequence(
-    Timeline.wait(5),
-    Timeline.parallel(Tween.to("x", 0, 24, "outCubic"), Tween.to("opacity", 1, 10)),
-    Timeline.cue("Ready", { onSkip: true })
-  )
-})
-const frame = Entrance.advance(Entrance.initial(), 12)
-const { x, opacity } = Entrance.sample(frame.state, 0.5)
-```
-
-A sequence runs each part in order. Parallel branches begin together and finish when the longest branch ends. Overlapping writes to the same channel fail at definition time.
-
-## Control playback
-
-Positions and durations use integer ticks. `sample` interpolates playback between ticks, and `at` previews a fractional time directly.
-
-`advance` returns the new state, all crossed cues in order and a one-time `completed` flag. A cue at zero fires on the first positive advance. `pause` and `resume` preserve position. `cancel` stops without cues. `skip` reaches the final pose and delivers remaining cues marked `onSkip`. `seek` moves silently and can reopen a finished or cancelled timeline. Seeking backward allows cues to play again. Use `Entrance.cue` as a field of a message, and `Entrance.schema` where the state needs a schema.
-
-A node keeps the state and advances it by one tick at a time.
+## Send a value somewhere
 
 ```ts
 import { Effect } from "effect"
-import { Node } from "arcadekit"
+import { Input, Node } from "arcadekit"
+import { Tween } from "arcadekit/timeline"
 
-class Banner extends Node.Service<Banner>()("Banner", {
-  make: Effect.fnUntraced(function*() {
-    const cursor = yield* Node.state(Entrance.initial())
-    const ready = yield* Node.signal()
-    const show = Effect.fnUntraced(function*({ state, cues }: ReturnType<typeof Entrance.skip>) {
-      yield* cursor.set(state)
-      if (cues.includes("Ready")) yield* ready.emit()
-    })
-    yield* Node.process(Effect.flatMap(cursor.get, state => show(Entrance.advance(state))))
-    return {
-      ready,
-      look: Effect.map(cursor.get, state => Entrance.sample(state)),
-      skip: Effect.flatMap(cursor.get, state => show(Entrance.skip(state)))
-    }
+const Pad = Input.actions("Pad", { Open: Input.button(), Close: Input.button() })
+
+class Drawer extends Node.Service<Drawer>()("Drawer", {
+  make: Effect.gen(function*() {
+    const width = yield* Tween.make(0), shut = yield* Node.signal()
+    yield* Node.connect(Input.pressed(Pad.Open), () => width.to(240, "300 millis", "outCubic"))
+    yield* Node.connect(Input.pressed(Pad.Close), () => width.to(0, "200 millis"))
+    yield* Node.connect(width.arrived, Effect.fn(function*() {
+      if ((yield* width.get) === 0) yield* shut.emit()
+    }))
+    return { width: width.get, shut }
   })
 }) {}
 ```
 
-Run `pnpm run test:timeline` to check playback controls. `pnpm run bench:timeline` measures full crossings with fractional samples.
+`to` starts from where the value is. A player who closes the drawer while it opens sees it turn around without a jump. `set` puts the value somewhere at once, and `arrived` is told when it came to where it was sent.
+
+A value that is not a number needs a function that mixes two of them, as in `Tween.make(Vec2.make(0, 0), Vec2.lerp)`.
+
+## Play a sequence
+
+In this entrance the first 100 milliseconds are a delay. Then a banner slides into place, and fades in during the first part of that. When the slide ends, the round begins.
+
+```ts
+import { Timeline } from "arcadekit/timeline"
+
+class Banner extends Node.Service<Banner>()("Banner", {
+  make: Effect.gen(function*() {
+    const ready = yield* Node.signal()
+    const entrance = yield* Timeline.make({
+      from: { x: -80, opacity: 0 },
+      autoplay: true,
+      play: Timeline.sequence(
+        Timeline.wait("100 millis"),
+        Timeline.parallel(
+          Timeline.to("x", 0, "400 millis", "outCubic"),
+          Timeline.to("opacity", 1, "150 millis")
+        ),
+        Timeline.call(ready.emit(), { onSkip: true })
+      )
+    })
+    return { ready, x: entrance.values.x, opacity: entrance.values.opacity, skip: entrance.skip }
+  })
+}) {}
+```
+
+| Part | What it does |
+| --- | --- |
+| `Timeline.wait(time)` | Lets time pass. `"Infinity"` waits until the timeline is skipped, sought or ends |
+| `Timeline.to("x", 0, time, ease)` | Moves a value of `from`, from where the timeline has it by then |
+| `Timeline.call(effect)` | Runs an Effect, such as a method of another node, a signal or `Node.announce` |
+| `Timeline.during(time, progress => effect)` | Runs an Effect on every tick of a stretch. `progress` ends at 1 |
+| `Timeline.sequence(...parts)` | One part after another |
+| `Timeline.parallel(...parts)` | All at once, for as long as the longest takes |
+| `Timeline.repeat(3, part)` | A part several times in a row |
+
+A value that is not in `from` is a type error. Two parts that move the same value at the same time fail when the node is made.
+
+An Effect in a timeline may ask for the nodes above, as a handler may. It runs in the tick in which the timeline gets there.
+
+## Control playback
+
+| Use | What it does |
+| --- | --- |
+| `entrance.play` | Plays from the start, also when it plays already |
+| `entrance.pause`, `entrance.resume` | Stops where it is, and goes on from there |
+| `entrance.seek("200 millis")` | Goes there without running a call on the way |
+| `entrance.skip` | Goes to the end, and runs the calls marked `onSkip` that were still to come |
+| `entrance.finished` | A signal for the end, whether it got there or was skipped |
+| `entrance.playing`, `entrance.at`, `entrance.left` | Whether it plays, and the seconds since the start and until the end |
+
+Mark a call `onSkip` when the game needs it, such as one that hands control back to the player. Leave the mark off for a sound or a shake of the camera.
+
+`autoplay` starts the timeline as soon as its node is ready, and `loop` starts it over at the end. A timeline in a [mode](/guides/modes/) ends with the mode, so a boss that is stunned stops its attack by itself.
+
+## Draw it
+
+A tween and the values of a timeline are on their way between two ticks while a page is drawn. So a follower uses them as they are, without `Node.between`.
+
+```ts
+import { Draw2D } from "arcadekit/browser"
+
+class BannerView extends Node.Service<BannerView>()("BannerView", {
+  make: ({ x, opacity }: Node.Observed<typeof Banner>) =>
+    Draw2D.Rect.add("Banner", { x, y: 40, width: 80, height: 24, opacity, fill: "teal" })
+}) {}
+```
+
+`Tween.sample(from, to, progress, ease)` gives one value without a node, for a picture you draw by hand.
+
+For the frames of a sprite or the clips of a model, use [`Animation`](/guides/animation/).
+
+Run `pnpm run test:timeline` to check playback controls. `pnpm run bench:timeline` plays 1,000 timelines and reads their values each tick.

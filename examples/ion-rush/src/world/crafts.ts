@@ -29,7 +29,7 @@ interface Flying {
 
 // Hovers over the node that adds it, and leans into a bend.
 class Ship extends Node.Service<Ship>()("Ship", {
-  make: Effect.fnUntraced(function* ({ slot, craft, lean }: Flying) {
+  make: Effect.fn(function* ({ slot, craft, lean }: Flying) {
     const { hull, lights, plumes } = (yield* Art).ships[slot]!
     const race = yield* Race
     const seconds = Effect.map(Node.between(race.clock), ticks => ticks / 60)
@@ -62,14 +62,14 @@ class Ship extends Node.Service<Ship>()("Ship", {
 
 // Ground light and fragments follow the road's bank, independently of
 // the ship's lean. The fragment source follows the hovering hull.
-const addCraft = Effect.fnUntraced(function* (props: Flying) {
+const addCraft = Effect.fn(function* (props: Flying) {
   yield* Draw3D.Mesh.add("Shadow", { ...(yield* Art).shadow, position: [0, 0.1, 0] })
   const { height } = yield* Ship.add("Ship", props)
   yield* Fragments.add("Fragments", { slot: props.slot, height })
 })
 
 export class PilotView extends Node.Service<PilotView>()("PilotView", {
-  make: Effect.fnUntraced(function* (pilot: Node.Observed<typeof Pilot>) {
+  make: Effect.fn(function* (pilot: Node.Observed<typeof Pilot>) {
     const flight = Node.between(pilot.flight, glide)
     const lean = Node.between(Effect.map(pilot.flight, now => now.lean))
 
@@ -81,7 +81,7 @@ export class PilotView extends Node.Service<PilotView>()("PilotView", {
 }) {}
 
 export class RivalView extends Node.Service<RivalView>()("RivalView", {
-  make: Effect.fnUntraced(function* (rival: Node.Observed<typeof Rival>) {
+  make: Effect.fn(function* (rival: Node.Observed<typeof Rival>) {
     const race = yield* Race
     const craft = Node.between(rival.craft, glide)
     const pilot = Node.between(race.pilot, glide)

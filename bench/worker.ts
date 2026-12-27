@@ -1,11 +1,8 @@
 import assert from "node:assert/strict"
 import { Effect } from "effect"
-import { Session } from "arcadekit"
-import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { Pad, project, room, ShoalGame, signature } from "../test/fixtures/worker/worker.ts"
-
-const wire = { match: room, signature, maxPlayers: 1, dt: 1 / 30 }
+import { Pad, ShoalGame, project, room } from "../packages/arcadekit/test/fixtures/worker/worker.ts"
+import { joinHost, many, openHost } from "../packages/arcadekit/test/hosting.ts"
 
 await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const { port1, port2 } = new MessageChannel()
@@ -15,17 +12,14 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   }))
   const inside = yield* Transport.port(port1)
   const outside = yield* Transport.port(port2)
-  const host = yield* SessionHost.host(Session.online(ShoalGame, { room, seats: 1 }), {
-    ...wire, authority: "bench"
-  })
-  const seat = yield* host.admit({ player: "0" })
-  yield* seat.serve(inside)
-  const client = yield* SessionHost.join(ShoalGame, outside, { ...wire, player: "0" })
+  const host = yield* openHost(many(ShoalGame, { room, seats: 1 }), { dt: 1 / 30 })
+  yield* host.serve("0", inside)
+  const client = yield* joinHost(ShoalGame, outside, { match: room })
 
   const frames = 1000, samples: number[] = []
   for (let tick = 1; tick <= frames; tick++) {
     const start = performance.now()
-    yield* client.tick({ actions: { [Pad.Dive.id]: Math.sin(tick / 30) }, groups: [], messages: [] })
+    yield* client.tick({ actions: { [Pad.Dive.id]: Math.sin(tick / 30) }, groups: [] })
     while (host.peers.some(peer => peer.received < tick)) yield* Effect.yieldNow
     yield* host.advance()
     yield* client.settle

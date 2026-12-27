@@ -11,17 +11,17 @@ const shot = {
   speed: 0,
   boost: 0,
   lean: 0,
-  shake: 0,
   time: 0,
   narrow: false,
   reducedMotion: false
 }
 
-it("settles before launch and skips the sweep and shake with reduced motion", () => {
+it("settles before launch and skips the sweep and lean with reduced motion", () => {
   const chase = raceCamera(grid, shot)
   expect(raceCamera(grid, { ...shot, time: -3 })).not.toEqual(chase)
   expect(raceCamera(grid, { ...shot, time: -0.3 })).toEqual(chase)
-  expect(raceCamera(grid, { ...shot, time: -3, reducedMotion: true, shake: 1 })).toEqual(chase)
+  expect(raceCamera(grid, { ...shot, lean: 1 }).rotation).not.toEqual(chase.rotation)
+  expect(raceCamera(grid, { ...shot, time: -3, reducedMotion: true, lean: 1 })).toEqual(chase)
 })
 
 it("keeps the pilot and both wingtips in frame during the countdown", () => {

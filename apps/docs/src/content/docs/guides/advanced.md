@@ -7,7 +7,7 @@ Run generated play against your game, simulate devices and network conditions, a
 
 ## Generate and replay play
 
-`Property.check` plays a game with generated input. Each player holds controls at values their devices can produce and makes choices with data that fits. Both come from the groups the game lists in `input`, so a case never does something a player could not do. Pass an `invariant` to compare every tick with the one before it. Return `false` or throw to report a violation. For the [race](/guides/testing/), check that the distance never gets smaller.
+`Property.check` plays a game with generated input. Each player holds controls at values their devices can produce and sends messages with data that fits. They come from the `input` and the `accepts` of the game, so a case never does something a player could not do. Pass an `invariant` to compare every tick with the one before it. Return `false` or throw to report a violation. For the [race](/guides/testing/), check that the distance never gets smaller.
 
 ```ts
 import { Effect } from "effect"
@@ -24,9 +24,9 @@ await Effect.runPromise(check)
 
 `now.read` asks the root node, `now.emitted` lists what the game announced in that tick, and `now.tick` is its number.
 
-The default is 1 to 60 ticks, two players, and up to two choices from each player per tick. Set equal bounds for a fixed duration. `seed` controls generation and shrinking. `simulationSeed` fixes the game's own seed. Otherwise each case has one of its own. `checkpointEvery` saves and restores along the way and compares what follows with uninterrupted play. It finds a node that keeps something outside of `Node.state`.
+The default is 1 to 60 ticks, two players, and up to two messages from each player per tick. Set equal bounds for a fixed duration. `seed` controls generation and shrinking. `simulationSeed` fixes the game's own seed. Otherwise each case has one of its own. `checkpointEvery` saves and restores along the way and compares what follows with uninterrupted play. It finds a node that keeps something outside of `Node.state`.
 
-- Pass `choice` to generate choices of your own, or `turn` when controls and choices depend on each other. A message is never generated, because no player sends one.
+- Pass `message` to generate messages of your own, or `turn` when controls and messages depend on each other. `maxMessages` is the most a player sends in a tick. A `Message.authority` is never generated, because no player sends one.
 - A failed check returns `Property.Failure` through the Effect error channel. When `error.result._tag` is `"Falsified"`, inspect `initialInput`, `shrunkInput`, `shrinks` and `replay`. The error message names the failing tick. Pass the token as `replay` with the same options to repeat the search. To keep a regression test after fixing the bug, run the concrete `shrunkInput` with `Property.run(game, scenario, options)`. Shrinking is bounded and may find a local minimum.
 - For a property that needs services, pass `Property.scenarios(game, options)` to `Arbitrary.checkEffect` from `effect`. Create fresh mutable state for each evaluation so that shrinking a failure starts from the same conditions.
 
@@ -39,14 +39,16 @@ import { Input } from "arcadekit"
 import { TestDevices } from "arcadekit/testing"
 
 const Runner = Input.actions("Runner", {
-  Move: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")]),
-  Jump: Input.button([Input.key("Space")])
+  Move: Input.axis(),
+  Jump: Input.button()
 })
 const seats = TestDevices.seats({ actions: [Runner] })
 seats.at(1, d => d.key("KeyD", true).tap("Space"))
   .at(3, d => d.key("KeyD", false).axis(0, "LeftX", -0.5))
-const moves = seats.advance(3).map(([frame]) => Input.read(frame!, Runner.Move)) // [1, 1, -0.5]
+const moves = seats.advance(3).map(([frame]) => frame!.actions[Runner.Move.id]) // [1, 1, -0.5]
 ```
+
+A frame leaves out an action that is neutral. An axis is a number, and a button is `{ held, pressed }`.
 
 `sample()` advances one tick and returns one frame per seat. Pass `count: 2` for two seats and `bindings` to replace the defaults of a seat. `pointer`, `touch` and `wheel` use the production coordinates. Set one gamepad axis or button by name or index, replace a whole pad with `pad(slot, state)`, or unplug it with `pad(slot, null)`. `blur()` releases everything.
 

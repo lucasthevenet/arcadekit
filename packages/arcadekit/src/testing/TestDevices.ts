@@ -8,7 +8,7 @@ type Button = Parameters<typeof Input.pad>[0]
 export interface Hardware {
   key(code: string, down: boolean): this
   tap(code: string): this
-  /** Mouse, pen or touch. Positions are surface fractions and deltas are CSS pixels. */
+  /** Mouse, pen or touch. Positions are fractions of the picture and deltas are CSS pixels. */
   pointer(event: Input.Pointer): this
   touch(id: number, type: Input.Pointer["type"], x: number, y: number): this
   wheel(x: number, y: number): this
@@ -155,39 +155,25 @@ export interface Seats extends Hardware {
 }
 
 /**
- * Drive the action samplers of one or more seats with virtual hardware, one absolute tick at a time.
+ * Drive the action samplers of one or more seats with virtual hardware, one absolute tick at a time. Each seat has its tables,
+ * as `Input.layerSeats` takes them, and what its player changed.
  *
  * @example
  * ```ts
  * import { Input } from "arcadekit"
  * import { TestDevices } from "arcadekit/testing"
  *
- * const Sail = Input.actions("Sail", { Boost: Input.button([Input.key("Space")]) })
- * const seats = TestDevices.seats({ actions: [Sail] })
+ * const Sail = Input.actions("Sail", { Boost: Input.button() })
+ * const seats = TestDevices.seats([{ controls: [Input.bind(Sail, { Boost: [Input.key("Space")] })] }])
  * seats.tap("Space").sample()[0]!.actions // { "Sail.Boost": { held: false, pressed: true } }
  * ```
  *
  * @category Constructors
  * @since 1.0.0-alpha.3
  */
-export function seats(options: {
-  readonly actions: readonly (Input.Action | Input.Group)[]
-  /** Stations on this machine. One by default. */
-  readonly count?: number
-  /** Replacements for the declared defaults, by seat. */
-  readonly bindings?: Readonly<Record<number, readonly Input.Binding[]>>
-  /** The gamepad slot each seat reads, as `Browser.run` takes it. A seat with none reads every pad. */
-  readonly pads?: Readonly<Record<number, number>>
-}): Seats {
-  const count = options.count ?? 1
-  if (!Number.isSafeInteger(count) || count < 1) throw new RangeError("Invalid local player count")
-  const samplers = Array.from({ length: count }, (_, seat) => {
-    const bindings = options.bindings?.[seat]
-    const pad = options.pads?.[seat]
-    return Input.sampler({
-      actions: options.actions, seat, ...(bindings && { bindings }), ...(pad !== undefined && { pad })
-    })
-  })
+export function seats(all: readonly Omit<Input.SamplerOptions, "seat">[]): Seats {
+  if (all.length === 0) throw new RangeError("Invalid local player count")
+  const samplers = all.map((one, seat) => Input.sampler({ ...one, seat }))
   const every = (run: (sampler: Input.Sampler) => void) => { for (const sampler of samplers) run(sampler) }
   const { device, pads } = hardware({
     key: (code, down) => every(s => s.key(code, down)),

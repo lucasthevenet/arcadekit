@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { createServer } from "node:http"
 import { once } from "node:events"
 import { afterAll, beforeAll, describe, test } from "vitest"
-import { chromiumPath } from "../chromium.ts"
+import { chromiumPath } from "../../packages/arcadekit/test/chromium.ts"
 import { chromium, firefox, webkit, devices } from "playwright"
 import { targets } from "./targets.ts"
 

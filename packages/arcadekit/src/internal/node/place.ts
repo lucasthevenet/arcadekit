@@ -1,26 +1,37 @@
 /** Where nodes are: each relative to its parent, or by itself when it is a body. */
 import * as Effect from "effect/Effect"
-import { cellOf, type State } from "./cell.js"
+import { poseFrom, poseOn } from "../page/standing.js"
+import { cellOf, type Ref, type State } from "./cell.js"
 import type { Deferred, OnPage } from "../../Node.js"
-import { Current, type Live, Making, pageOf, pathOf, rest, type Space } from "./tree.js"
+import { actor, Current, type Live, Making, pageOf, pathOf, recall, rest, type Space } from "./tree.js"
 
 export interface Placed<P> {
   /** Put this node somewhere, relative to the nearest node above that is somewhere. */
   readonly place: (at: P) => Effect.Effect<State<P>, never, Making>
   /** Put this node where `pose` says, each time it is asked. */
   readonly bind: <R>(pose: Effect.Effect<P | undefined, never, R>) => Effect.Effect<void, never, Making | OnPage | Deferred<R>>
-  /** Where this node is in the game, with everything that carries it. */
+  /** Where this node is, with everything that carries it. */
   readonly pose: Effect.Effect<P, never, Current>
+  /** Where another node is, or nothing when it is gone. */
+  readonly poseOf: (ref: Ref) => Effect.Effect<P | undefined, never, Current>
 }
 
 function open(node: Live) {
+  if (node.kind.mode) {
+    throw new TypeError(`${pathOf(node)} is a mode, which is where its node is. ` +
+      "Place the node itself, or give what the mode adds a node of its own")
+  }
   if (node.place) throw new TypeError(`${pathOf(node)} has a place already. A body has one, so give a part of it a node of its own`)
 }
 
 export function placeOf<P>(node: Live, space: Space<P>, at: P, free: boolean) {
   open(node)
   const cell = cellOf(node, at)
-  node.place = { space, own: () => node.cells[cell.at], cell: cell.at, free }
+  const own = () => {
+    recall(node, cell.at)
+    return node.cells[cell.at]
+  }
+  node.place = { space, own, cell: cell.at, free }
   return cell
 }
 
@@ -42,5 +53,11 @@ export const placed = <P>(space: Space<P>): Placed<P> => ({
     open(node)
     node.place = { space, own: () => node.tree.read(node, () => pose as Effect.Effect<P | undefined>), cell: undefined, free: false }
   }) as never,
-  pose: Effect.map(Current, node => (rest(node), poseOf(node, space)))
+  pose: Effect.map(Current, node => rest(node).page ? poseOn(space, actor(node)) : poseOf(actor(node), space)),
+  poseOf: ref => Effect.map(Current, asker => {
+    const tree = rest(asker)
+    if (tree.page) return poseFrom(space, asker, ref.node)
+    const node = tree.byId.get(ref.node)
+    return node && !node.freed ? poseOf(node, space) : undefined
+  })
 })

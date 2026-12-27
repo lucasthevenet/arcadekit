@@ -11,17 +11,17 @@ This guide builds a match between cars that shoot at each other. Read [A first n
 
 ## Write a node
 
-`make` is an Effect that runs once, when the node joins the tree. It declares state, adds children and connects handlers. What it returns is what other nodes can use.
+`make` is an Effect that runs once, when the node joins the tree. It declares state, adds children and connects handlers. What it returns is what other nodes can use. Write it as `Effect.gen(function*() { ... })`, or as `Effect.fn(function*(props) { ... })` when the node has props.
 
 ```ts
 import { Effect } from "effect"
 import { Node } from "arcadekit"
 
 class Health extends Node.Service<Health>()("Health", {
-  make: Effect.fnUntraced(function*({ max }: { readonly max: number }) {
+  make: Effect.fn(function*({ max }: { readonly max: number }) {
     const points = yield* Node.state(max)
     const died = yield* Node.signal()
-    const damage = Effect.fnUntraced(function*(amount: number) {
+    const damage = Effect.fn("Health.damage")(function*(amount: number) {
       const before = yield* points.get, after = Math.max(0, before - amount)
       yield* points.set(after)
       if (before > 0 && after === 0) yield* died.emit()
@@ -33,26 +33,26 @@ class Health extends Node.Service<Health>()("Health", {
 
 `Node.state` holds a value. It is saved, rolled back and replayed, and you write no code for that. Do not keep anything in a plain variable: a rollback cannot put it back. The [inspector](/guides/inspector/) shows a state under the name that `make` returns it as, so this one is `points`.
 
-`Node.signal` is how a node says that something happened. `Health` does not know who listens. `damage` is a method, which the owner of the health calls.
+`Node.signal` is how a node says that something happened. `Health` does not know who listens. `damage` is a method, which the owner of the health calls. `Effect.fn` gives it a name for traces. Recording a call takes about two microseconds, so use `Effect.fnUntraced` for a function that runs hundreds of times per tick.
 
 ## Add children
 
 A car is a body with health and a turret. `Turret.add("Turret", props)` makes one as a child of this node, and gives you what its `make` returned. The children of one node need different names. An error names a node by its path, such as `Match/Red/Turret`.
 
 ```ts
-import { Node2D, Input, Message, type Player } from "arcadekit"
+import { Node2D, Input, Message, Player } from "arcadekit"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 import { Schema } from "effect"
 
 const Drive = Input.actions("Drive", {
-  Steer: Input.axis([Input.keys("KeyA", "KeyD")]),
-  Gas: Input.axis([Input.keys("KeyS", "KeyW")]),
-  Fire: Input.button([Input.key("Space")])
+  Steer: Input.axis(),
+  Gas: Input.axis(),
+  Fire: Input.button()
 })
 class Wrecked extends Message.make("Wrecked", { player: Schema.String }) {}
 
 class Turret extends Node.Service<Turret>()("Turret", {
-  make: Effect.fnUntraced(function*({ at }: { readonly at: Node2D.At }) {
+  make: Effect.fn(function*({ at }: { readonly at: Node2D.At }) {
     yield* Node2D.place(at)
     const loading = yield* Node.timer("250 millis")
     const fire = Effect.gen(function*() {
@@ -70,15 +70,16 @@ class Turret extends Node.Service<Turret>()("Turret", {
 const hull = Body.dynamic({ shape: Shape.box(1.6, 1), gravityScale: 0, linearDamping: 2, angularDamping: 4 })
 
 class Car extends Node.Service<Car>()("Car", {
-  make: Effect.fnUntraced(function*({ player, x }: { readonly player: Player.Id; readonly x: number }) {
-    const body = yield* Body2D.make(hull, { x, y: 0 })
+  make: Effect.gen(function*() {
+    const { id: player, slot } = yield* Player.Me
+    const body = yield* Body2D.make(hull, { x: slot * 10, y: 0 })
     const health = yield* Health.add("Health", { max: 3 })
     const turret = yield* Turret.add("Turret", { at: { x: 1.1, y: 0 } })
 
-    yield* Node.connect(Node.pressed(Drive.Fire, player), () => turret.fire)
+    yield* Node.connect(Input.pressed(Drive.Fire), () => turret.fire)
     yield* Node.connect(health.died, () => Effect.andThen(Node.announce(new Wrecked({ player })), Node.free))
     yield* Node.process(Effect.gen(function*() {
-      const { Steer, Gas } = yield* Node.input(Drive, player)
+      const { Steer, Gas } = yield* Input.read(Drive)
       const { angle } = yield* body.pose.get
       yield* body.push({ x: Math.cos(angle) * Gas * 0.5, y: Math.sin(angle) * Gas * 0.5, angular: Steer * 0.06 })
     }))
@@ -87,7 +88,7 @@ class Car extends Node.Service<Car>()("Car", {
 }) {}
 ```
 
-`Node.connect` does something each time a signal is emitted. A press of a button is a signal too. `Node.free` ends a node and everything below it, and the connections of a node end with it.
+`Node.connect` does something each time a signal is emitted. A press of a button is a signal too. `Player.Me` is the player this car belongs to, and `Input` gives their controls. [Give each player a branch](#give-each-player-a-branch) shows how the car got its player. `Node.free` ends a node and everything below it, and the connections of a node end with it.
 
 `Node2D.place`, a body and an area give a node a position. The position of a node is relative to the node above it, so the turret goes where the car goes. `Node2D.pose` is where the node is in the game. A body is the exception: the physics moves it, whatever node it is under. [2D physics](/guides/physics2d/) has more about bodies.
 
@@ -105,11 +106,11 @@ class Match extends Node.Contract<Match, {
 const round = Body.dynamic({ shape: Shape.circle(0.15), gravityScale: 0, ccd: true })
 
 class Shell extends Node.Service<Shell>()("Shell", {
-  make: Effect.fnUntraced(function*({ from }: { readonly from: Node2D.Pose }) {
+  make: Effect.fn(function*({ from }: { readonly from: Node2D.Pose }) {
     const body = yield* Body2D.make(round, {
       ...from, vx: Math.cos(from.angle) * 30, vy: Math.sin(from.angle) * 30
     })
-    yield* Node.connect(body.entered, Effect.fnUntraced(function*(other) {
+    yield* Node.connect(body.entered, Effect.fn(function*(other) {
       const health = yield* Node.part(other, Health)
       if (health._tag === "Some") yield* health.value.damage(1)
       yield* Node.free
@@ -119,44 +120,88 @@ class Shell extends Node.Service<Shell>()("Shell", {
 }) {}
 
 const MatchScene = Node.implement(Match, {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     yield* Body2D.setup({ gravity: { x: 0, y: 0 } })
-    const cars = yield* Node.group("Cars", Car)
+    const cars = yield* Player.each("Cars", Car)
     const shells = yield* Node.group("Shells", Shell)
-    yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
-      const slot = (yield* Node.players).indexOf(player)
-      yield* cars.spawn({ player, x: slot * 10 })
-    }))
-    yield* Node.connect(Node.left, player => cars.free(car => car.player === player))
     return { shoot: from => Effect.asVoid(shells.spawn({ from })), cars: cars.all }
   })
 })
 ```
 
-The contract is what the nodes below see. `cars` is not in it, so only the view and the tests of the match can use that.
+The contract is what the nodes below see. `cars` is not in it, so only the page and the tests of the match can use that.
 
 A game that lacks something does not compile. Put a `Turret` in a tree without a `Match` and the error says that `Match` is not in scope.
 
 A node can also provide a service that is not a node. `Effect.provideService(Car.add("Car", props), Surface, ice)` gives it to that car and everything below it. Around `Node.group` it is there for every member, also for one that joins later.
 
+## Put a part of a node into a box
+
+Some of what a node adds belongs together, such as a turret that turns with its barrel and its glow. It needs no class of its own. `Node.box` takes what the box is, and then what goes into it.
+
+```ts
+import { Draw2D } from "arcadekit/browser"
+
+class TankView extends Node.Service<TankView>()("TankView", {
+  make: Effect.gen(function*() {
+    const heat = yield* Node.state(1)
+    yield* Draw2D.Rect.add("Hull", { x: -12, y: -8, width: 24, height: 16, fill: "olive" })
+    yield* Node.box("Turret", Node2D.place({ x: 4, y: 0, angle: 0.3 }), Effect.gen(function*() {
+      yield* Draw2D.Rect.add("Barrel", { x: 0, y: -2, width: 18, height: 4, fill: "gray" })
+      yield* Draw2D.Circle.add("Glow", { x: 18, y: 0, radius: 3, fill: "red", opacity: heat.get })
+      yield* Node.process(heat.update(value => value * 0.95))
+    }))
+  })
+}) {}
+```
+
+A box only holds. The `Node.process` above is one of `TankView`, and so is all else that is declared in there: state, handlers, timers, what is captured, and `Node.free`, which ends the whole tank. `Node.box` gives you what the second Effect returns.
+
 ## Add and remove nodes while the game runs
 
-`Node.group` is a child that holds nodes which come and go. `Node.joined` and `Node.left` say who plays, and everybody who is there at the start joins on the first tick.
+`Node.group` is a child that holds nodes which come and go, such as the shells above.
 
 | Write | What it does |
 | --- | --- |
-| `cars.spawn({ player, x })` | Adds a member with these props and gives you what it offers |
-| `cars.all` | Every member, in the order they joined |
-| `cars.find(car => car.player === player)` | The first member whose props pass, as an `Option` |
-| `cars.free(car => car.player === player)` | Ends every member whose props pass |
-| `cars.free()` | Ends every member |
-| `Node.group("Cars", Car, (car, props) => ...)` | Runs for each member that joins, to [connect to its signals](/guides/messages/#listen-to-a-signal) |
+| `shells.spawn({ from })` | Adds a member with these props and gives you what it offers |
+| `shells.all` | Every member, in the order they joined |
+| `shells.find(shell => shell.from.y > 0)` | The first member whose props pass, as an `Option` |
+| `shells.free(shell => shell.from.y > 0)` | Ends every member whose props pass |
+| `shells.free()` | Ends every member |
+| `Node.group("Shells", Shell, (shell, props) => ...)` | Runs for each member that joins, to [connect to its signals](/guides/messages/#listen-to-a-signal) |
 
-A member that is spawned during a tick is there at once, and hears presses and signals from then on. Its own `Node.process` and its timers run from the next tick on, whatever it was that spawned it: a player who joined, a press, a timer or another `Node.process`.
+A member that is spawned during a tick is there at once, and hears presses and signals from then on. Its own `Node.process` and its timers run from the next tick on, whatever it was that spawned it: a press, a timer or another `Node.process`.
 
 What `spawn` gives you is good for as long as the member lives. Use it on the spot, and do not keep it in a state, or in a variable that a handler sets. A `make` that spawns a member may keep it, because `make` runs again whenever the member does. After the tick in which the member ended, reading its state fails. [Keep its `Node.self`](#find-another-node) to come back to it later.
 
 The function you give to `Node.group` runs again when an online match goes back to an earlier tick or a save is loaded. So it can only connect to signals. It fails when it reads or changes the rest of the game. Do that in the handler, or after `spawn`.
+
+## Give each player a branch
+
+`Player.each("Cars", Car)` keeps one car for each player. It adds one when a player joins and ends it when they leave. The car, and every node below it, is the **branch** of that player.
+
+A node in a branch does not have to be told whose it is.
+
+| Write | What it gives |
+| --- | --- |
+| `yield* Player.Me` | The `id` and the [`slot`](/guides/multiplayer/#know-who-is-in-the-match) of the player. They never change, so `make` can ask |
+| `yield* Player.here` | Whether somebody is at the controls right now, in a handler |
+| `yield* Input.read(Drive)` | What the player holds in this tick |
+| `Input.pressed(Drive.Fire)` | The signal of a press |
+| `Node.told(Play)` | The signal of [a message](/guides/input/#send-what-carries-data) from the player |
+| `Input.capture([Drive])` | Holds the controls of this player [back](/guides/input/#decide-who-receives-input) from the rest of the game |
+| `Input.drive(Drive, think)` | Works the controls of this player, as [a bot](/guides/input/#let-a-bot-play) does |
+
+Use one of these in a node that is in no branch and the game does not compile. With `players: 1` in `Node.simulation` the whole game is one branch, so `Input` works everywhere in it.
+
+What `Player.each` returns reaches the branches from outside:
+
+- `cars.all` lists them by slot, and `cars.of(player)` finds the one of a player, as an `Option`.
+- `cars.renew(player)` ends the branch of a player and makes a new one, such as a car for the next round. A branch that ends by itself, as this car does with `Node.free`, stays away until then.
+- `props` in the third argument gives a branch its props, as in `{ props: ({ slot }) => ({ colour: colours[slot] }) }`. It may look at the rest of the game.
+- `wire` connects to the signals of each branch, as the third argument of `Node.group` does.
+
+`Player.group("Menus", Menu)` opens branches when you say so. `menus.spawn(player)` makes one for that player, such as the menu of whoever pressed Escape. A player can have several of them, and they end when the player leaves.
 
 ## Find another node
 
@@ -164,8 +209,9 @@ The function you give to `Node.group` runs again when an online match goes back 
 | --- | --- |
 | A node you added | What `add` or `spawn` returned |
 | A node above | `yield* Match` in a handler |
-| What a body touched | `Node.part(other, Health)`, which is the `Health` of that node or of a child of it, as an `Option` |
+| What a body touched | `Node.part(other, Health)`, which is the `Health` of that node or of a child of it, also of one in a box, as an `Option` |
 | Every node of a class | `yield* Node.all(Car)`, in tree order |
+| The nearest node of a class | `yield* Spatial2D.nearest(Car)`, for [nodes that are members](/guides/math/#find-the-nearest-node) |
 | A node you want to remember | Keep its `Node.self` in a state, and ask `Node.part` for it later. It gives `Option.none()` once the node is gone |
 
 The shell uses `Node.part` to find out what it hit. It does not care whether that is a car or a crate, only whether it has a `Health`.
@@ -181,14 +227,14 @@ import { Rapier2D } from "@arcadekit/rapier/2d"
 const Game = Node.simulation(MatchScene, { input: [Drive], emits: [Wrecked] })
 
 const run = Effect.gen(function*() {
-  const session = yield* Session.run(Session.local(Game))
+  const session = yield* Session.run(Game)
   yield* session.tick()
 }).pipe(Effect.provide(Rapier2D.layer))
 ```
 
-The same `Game` works with `Session.online`, a replay, a save and a server. `Rapier2D.layer` is the physics solver. A game with a body does not compile without one.
+The same `Game` works in a room, in a replay, a save and a server. `Rapier2D.layer` is the physics solver. A game with a body does not compile without one.
 
-A root with props takes them next to the other options, as in `Session.local(Game, { props: { laps: 3 } })`.
+A root with props takes them next to the other options, as in `Session.run(Game, { props: { laps: 3 } })`.
 
 ### Say what the page may show
 
@@ -207,12 +253,13 @@ It is read after each tick. A page finds it as [the `model` of the match](/guide
 
 ### What happens in one tick
 
-1. Players who left and players who joined are announced to the nodes.
-2. Nodes hear what the [authority of the match](/guides/messages/#ask-a-service) told them.
-3. Buttons that were pressed and choices that were made reach the nodes that listen, player by player.
-4. Timers that are due run.
-5. `Node.process` runs. A node runs before its children, and children run in the order they were added. Nodes that joined in this tick wait for the next one.
-6. The physics moves the bodies, and nodes hear what touched.
+1. [Bots](/guides/input/#let-a-bot-play) say what they do with their controls.
+2. `Player.left` tells who left. Then their branches end, new players get theirs, and `Player.joined` tells who came.
+3. Nodes hear what the [authority of the match](/guides/messages/#ask-a-service) told them.
+4. Buttons that were pressed and messages that were sent reach the nodes that listen, player by player.
+5. Timers that are due run.
+6. `Node.process` runs. A node runs before its children, and children run in the order they were added. Nodes that joined in this tick wait for the next one.
+7. The physics moves the bodies, and nodes hear what touched.
 
 A signal is heard at once, inside the call that emits it. A node that was freed hears nothing more and leaves the tree at the end of the tick.
 
@@ -220,34 +267,51 @@ A child that you added in `make` can end as well, such as the turret of a wreck.
 
 ## Draw it
 
-Say how each class of nodes looks, and give those views to `h.nodes`. The rules never import a renderer, so a server does not load one.
+A node of the page draws a node of the game by following it. The rules never import a renderer, so a server does not load one.
 
 ```ts
-import { Browser, Canvas } from "arcadekit/browser"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 
-const CarView = Canvas.node(Car, Effect.fnUntraced(function*(h, car) {
-  const health = yield* car.health
-  return [
-    h.rect("hull", { x: -0.8, y: -0.5, width: 1.6, height: 1, fill: "#2b6cb0" }),
-    h.rect("health", { x: -0.8, y: -0.8, width: 1.6 * health / 3, height: 0.15, fill: "#38a169" })
-  ]
-}))
-const TurretView = Canvas.node(Turret, h => h.rect("barrel", { x: 0, y: -0.1, width: 0.6, height: 0.2, fill: "#1a365d" }))
-const ShellView = Canvas.node(Shell, h => h.circle("shell", { x: 0, y: 0, radius: 0.15, fill: "#d69e2e" }))
+class ShellView extends Node.Service<ShellView>()("ShellView", {
+  make: (_: Node.Observed<typeof Shell>) =>
+    Draw2D.Circle.add("Shell", { x: 0, y: 0, radius: 0.15, fill: "#d69e2e" })
+}) {}
+class TurretView extends Node.Service<TurretView>()("TurretView", {
+  make: (_: Node.Observed<typeof Turret>) =>
+    Draw2D.Rect.add("Barrel", { x: 0, y: -0.1, width: 0.6, height: 0.2, fill: "#1a365d" })
+}) {}
+class CarView extends Node.Service<CarView>()("CarView", {
+  make: Effect.fn(function*({ health }: Node.Observed<typeof Car>) {
+    const width = Effect.map(health, points => 1.6 * points / 3)
+    yield* Draw2D.Rect.add("Hull", { x: -0.8, y: -0.5, width: 1.6, height: 1, fill: "#2b6cb0" })
+    yield* Draw2D.Rect.add("Health", { x: -0.8, y: -0.8, width, height: 0.15, fill: "#38a169" })
+    yield* Node.follow(Turret, TurretView)
+  })
+}) {}
+class MatchView extends Node.Service<MatchView>()("MatchView", {
+  make: Effect.fn(function*(_: Node.Observed<typeof MatchScene>) {
+    yield* Draw2D.Camera.add("Camera", { zoom: 20 })
+    yield* Node.follow(Shell, ShellView)
+    yield* Node.follow(Car, CarView)
+  })
+}) {}
 
-const MatchView = Canvas.node(MatchScene, { size: [640, 360] }, h =>
-  h.group("world", { transform: [20, 0, 0, 0, 20, 0, 320, 180, 1] }, ...h.nodes(ShellView, CarView, TurretView)))
+const DriveKeys = Input.bind(Drive, {
+  Steer: [Input.keys("KeyA", "KeyD")], Gas: [Input.keys("KeyS", "KeyW")], Fire: [Input.key("Space")]
+})
 
-export const play = (element: Element) => Effect.runFork(Effect.scoped(
-  Browser.run(Browser.game(Game, MatchView), element, { actions: [Drive] })
-).pipe(Effect.provide(Rapier2D.layer)))
+export const play = (element: Element) => Effect.runFork(
+  Browser.run(Browser.game(Game, MatchView, { size: [640, 360] }), element).pipe(
+    Effect.provide([Rapier2D.layer, Canvas.layer, Input.layer(DriveKeys)]), Effect.scoped
+  )
+)
 ```
 
-A view with a `size` has a canvas of its own. The others are drawn on it. `h.nodes` finds every node below that has a view in the list, however deep it sits.
+`Node.follow` makes a `CarView` for each car below the match, however deep it sits, and ends it with the car. `Node.Observed` is what the car offers, without what could change the game.
 
-A view draws around its own origin. The renderer puts it where the node is and moves it smoothly between ticks. Views draw in tree order. Call `h.nodes` twice for two layers, such as shadows below everything else. `h.poseOf(ref)` says where another node is, for a camera that follows a car.
+A follower draws around its own origin. It is where its game node is, and moves smoothly between ticks. What is added or followed later is in front. The camera looks at the origin of the match here. In `CarView` it goes with the car. `Node2D.poseOf(ref)` says where another node is, for a line to a target.
 
-PixiJS and three.js work the same way, and the three.js view uses `Node3D` poses. WebGPU has no groups, so there a view draws at `h.pose`. [Renderers](/guides/renderers/) compares them.
+PixiJS and WebGPU draw the same shapes with another layer. In three.js, shapes of `Draw3D` follow `Node3D` poses. [Renderers](/guides/renderers/) compares them.
 
 ## Know the rules
 
@@ -267,7 +331,7 @@ A node runs without the game around it. Wrap it in a root that provides what it 
 import { Story } from "arcadekit/testing"
 
 const Range = Node.implement(Match, {
-  make: Effect.fnUntraced(function*() {
+  make: Effect.gen(function*() {
     const shots = yield* Node.state(0)
     const turret = yield* Turret.add("Turret", { at: { x: 0, y: 0 } })
     yield* Node.process(turret.fire)

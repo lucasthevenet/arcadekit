@@ -41,23 +41,23 @@ Use nonnegative safe integers for XP and points. `initial(xp)` starts with all a
 
 `train` and `refund` return an Effect `Result`. Handle a failure where the node decides, and store the new state where it succeeds. Each branch must be affordable at maximum level, counting shared prerequisites once. Branches can compete for the same points. Definitions reject cycles, missing ranks and duplicate unlocks.
 
-Use `Diver.skill` as a field of the choice that trains it, and `Diver.level`, `Diver.unlock` and `Diver.failure` in the messages a game announces. If one award crosses several levels, announce a message for each entry in `gain.levels`. Do external rewards in a [policy](/guides/messages/#ask-a-service), which runs only on confirmed messages, so a rolled-back prediction cannot pay out.
+Use `Diver.skill` as a field of [the message](/guides/input/#send-what-carries-data) that trains it, and `Diver.level`, `Diver.unlock` and `Diver.failure` in the messages a game announces. If one award crosses several levels, announce a message for each entry in `gain.levels`. Do external rewards in a [policy](/guides/messages/#ask-a-service), which runs only on confirmed messages, so a rolled-back prediction cannot pay out.
 
 ```ts
 import { Effect } from "effect"
-import { Input, Message, Node, type Player } from "arcadekit"
+import { Message, Node } from "arcadekit"
 
-const Training = Input.actions("Training", { Train: Input.choice({ skill: Diver.skill }) })
+class Train extends Message.player("Training.Train", { skill: Diver.skill }) {}
 class LevelUp extends Message.make("LevelUp", { level: Diver.level }) {}
 
 class Explorer extends Node.Service<Explorer>()("Explorer", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
     const progress = yield* Node.state(Diver.initial())
-    yield* Node.connect(Node.pressed(Training.Train, player), ({ skill }) =>
+    yield* Node.connect(Node.told(Train), ({ skill }) =>
       progress.update(now => Result.getOrElse(Diver.train(now, skill), () => now)))
     return {
       view: Effect.map(progress.get, now => Diver.view(now)),
-      gain: Effect.fnUntraced(function*(xp: number) {
+      gain: Effect.fn("Explorer.gain")(function*(xp: number) {
         const gain = Diver.gain(yield* progress.get, xp)
         yield* progress.set(gain.state)
         for (const level of gain.levels) yield* Node.announce(new LevelUp({ level }))
