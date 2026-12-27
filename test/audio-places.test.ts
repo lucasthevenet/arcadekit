@@ -4,10 +4,10 @@ import { Effect, Layer, type Scope } from "effect"
 import { describe, expect, it } from "vitest"
 import { Input, Mode, Node, Node2D, Node3D, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
+import { Audio } from "arcadekit/audio"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Quat, Vec3 } from "arcadekit/math"
 import { Story } from "arcadekit/testing"
-import * as Audio from "../packages/arcadekit/dist/internal/audio/Audio.js"
 
 const size = [400, 200] as const
 const box = <A>(value: A) => {
@@ -25,7 +25,8 @@ interface Scene {
   readonly heard: readonly Audio.Trace[]
 }
 /** Show a page on a surface of 400 by 200, and listen to it. */
-const listen = (make: Effect.Effect<unknown, never, any>, test: (scene: Scene) => Effect.Effect<unknown, never, Audio.Mixer | Scope.Scope>) => {
+const listen = (make: Effect.Effect<unknown, never, any>, test: (scene: Scene) => Effect.Effect<unknown, never, Audio.Mixer | Scope.Scope>,
+  shown = true) => {
   const heard: Audio.Trace[] = [], playing = new Map<number, string>(), now = new Map<string, Look>()
   const trace = (event: Audio.Trace) => {
     heard.push(event)
@@ -39,7 +40,7 @@ const listen = (make: Effect.Effect<unknown, never, any>, test: (scene: Scene) =
     const view = Browser.surface(Page, { size }), story = yield* Story.run(view)
     const paint = () => void story.paint(view, { alpha: 1 })
     // The size of a surface is known once it was drawn.
-    paint()
+    if (shown) paint()
     yield* test({ heard, paint, tick: (times = 1) => Effect.as(Effect.orDie(Effect.repeat(story.tick(), { times: times - 1 })), now) })
   }).pipe(Effect.scoped, Effect.provide(layers)) as Effect.Effect<void>)
 }
@@ -124,6 +125,24 @@ describe("the way to the ears", () => {
     }), ({ tick }) => Effect.gen(function*() {
       expect((yield* tick(10)).get("pop")).toMatchObject(is(1 / 4, 1))
     }))
+  })
+
+  it("matters to a shot that has a place, and not to one beside it that has none", () => {
+    // As a camera that asks the browser for its window, in a test without one.
+    const blind = Effect.sync((): number => { throw new Error("There is no window") })
+    return listen(Effect.gen(function*() {
+      const last = yield* Node.signal()
+      const phase = yield* Mode.make<{ There: void; Gone: void }>()("Phase", "There", () => ({
+        There: Effect.andThen(
+          Node.box("Eye", Node3D.place({ x: 0, y: 0, z: 0 }), Draw3D.Camera.add("Camera", { lookAt: Effect.as(blind, [0, 0, 0] as const) })),
+          Audio.cue(last, sound("pop"), () => ({ gain: 0.5 }))
+        ),
+        Gone: Effect.void
+      }))
+      yield* Node.after("50 millis", Effect.andThen(phase.go("Gone"), last.emit()))
+    }), ({ tick }) => Effect.gen(function*() {
+      expect((yield* tick(10)).has("pop")).toBe(true)
+    }), false)
   })
 
   it.each([[{ near: 0 }, "`near` is 0"], [{ near: NaN }, "`near` is NaN"], [{ near: 5, far: 5 }, "`far` is 5"], [{ far: 100 }, "`far` is 100"]])(

@@ -3,9 +3,9 @@ import { Cause, Effect, Exit } from "effect"
 import { describe, expect, it } from "vitest"
 import { Mode, Node, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
+import { Audio } from "arcadekit/audio"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
-import * as Audio from "../dist/internal/audio/Audio.js"
 
 const sound = (name: string) => Asset.sound(`/${name}.ogg`), nameOf = (url: string) => url.replace(/^\/|\.ogg$/g, "")
 type Tick = (times?: number) => Effect.Effect<void>

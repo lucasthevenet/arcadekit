@@ -75,6 +75,8 @@ See [Build bigger games with nodes](https://arcadekit.dev/guides/nodes/).
 
 The core includes `arcadekit/testing`, `arcadekit/ecs`, `arcadekit/assets`, `arcadekit/audio` and `arcadekit/browser`.
 
+Say what a page sounds like in its nodes: `Audio.cue` plays a clip when something happens, and `Audio.Sound` is music or an engine that comes from where its node is. `WebAudio.layer` from `arcadekit/browser` is the device.
+
 Make a node a physics body with `Body2D.make` from `arcadekit/physics/2d` or `Body3D.make` from `arcadekit/physics/3d`, or a trigger with `area`. Your program provides the solver as an Effect layer. For Rapier, install [`@arcadekit/rapier`](https://github.com/lucasthevenet/arcadekit/tree/main/packages/rapier) and the solver for your dimension. Provide `Rapier2D.layer` from `@arcadekit/rapier/2d` with `@dimforge/rapier2d-compat@0.21.0`, or `Rapier3D.layer` from `@arcadekit/rapier/3d` with `@dimforge/rapier3d-compat@0.21.0`.
 
 For hundreds of equal things, put an ECS world in one node with `World.add` from `arcadekit/ecs`. A game does not need one otherwise.

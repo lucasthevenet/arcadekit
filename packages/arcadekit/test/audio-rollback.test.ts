@@ -4,11 +4,11 @@
  */
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Mode, Node, Node2D, Player, Session } from "arcadekit"
+import { Input, Mode, Node, Node2D, Node3D, Player, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
+import { Audio } from "arcadekit/audio"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
-import * as Audio from "../dist/internal/audio/Audio.js"
 import { many } from "./hosting.ts"
 import { inRoom, pressing } from "./page-room.ts"
 
@@ -215,16 +215,20 @@ describe("the last word of a node", () => {
     expect(asked).toEqual([0.25, 0, 0, 1])
   })
 
-  it("comes from where the node was", async () => {
-    const at = { x: 100 }
+  it.each([
+    ["in the plane", (at: Effect.Effect<number>) => Node2D.bind(Effect.map(at, x => ({ x, y: 0 }))), Audio.point2D({ near: 50 }),
+      Effect.andThen(Node2D.place({ x: 0, y: 0 }), Audio.ears2D)],
+    ["in space", (at: Effect.Effect<number>) => Node3D.bind(Effect.map(at, x => ({ x, y: 0, z: 0 }))), Audio.point3D({ near: 50 }),
+      Effect.andThen(Node3D.place({ x: 0, y: 0, z: 0 }), Audio.ears3D)]
+  ] as const)("comes from where the node was %s", async (_, bind, from, ears) => {
+    let x = 100
     const { traces } = await hit({
-      barrel: barrel => Effect.andThen(Node2D.bind(Effect.sync(() => ({ x: at.x, y: 0 }))),
-        Audio.cue(barrel.broken.confirmed, crack, () => ({ from: Audio.point2D({ near: 50 }) })))
+      barrel: barrel => Effect.andThen(bind(Effect.sync(() => x)), Audio.cue(barrel.broken.confirmed, crack, () => ({ from })))
     }, Input.neutral, {
-      each: tick => { if (tick === 2) at.x = 900 },
+      each: tick => { if (tick === 2) x = 900 },
       page: (follow, match) => Effect.gen(function*() {
         yield* follow(yield* match)
-        yield* Node.box("Ears", Effect.andThen(Node2D.place({ x: 0, y: 0 }), Audio.ears2D), Effect.void)
+        yield* Node.box("Ears", ears, Effect.void)
       })
     })
     expect(traces).toMatchObject([{ _tag: "Start", look: { near: 0.5, pan: 1 } }])

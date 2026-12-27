@@ -114,7 +114,7 @@ class Page extends Node.Service<Page>()("Page", {
 }) {}
 ```
 
-A message leaves the game when its tick is **confirmed**, and then once. In an online match the machine first predicts a tick and may have to correct it. A sound for an announced lap never plays for a lap that was taken back.
+A message leaves the game when its tick is **confirmed**, and then once. In an online match the machine first predicts a tick and may have to correct it. [A sound](/guides/audio/) for an announced lap never plays for a lap that was taken back.
 
 In a test, `story.emitted` holds what the game announced.
 

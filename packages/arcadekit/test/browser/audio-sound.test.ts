@@ -4,9 +4,8 @@ import { Effect, Layer, type Scope } from "effect"
 import { userEvent } from "vitest/browser"
 import { Mode, Node, Node2D, Node3D } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { Browser } from "arcadekit/browser"
-import * as Audio from "../../dist/internal/audio/Audio.js"
-import * as WebAudio from "../../dist/internal/audio/WebAudio.js"
+import { Audio } from "arcadekit/audio"
+import { Browser, WebAudio } from "arcadekit/browser"
 import { noise, recorded, wav } from "../fixtures/audio/recorded.ts"
 
 afterEach(() => { vi.restoreAllMocks() })
@@ -394,7 +393,37 @@ it.live("a decoded clip is shared, and prepare loads it on a device that stands 
     yield* Effect.sleep(200)
     expect((yield* Audio.stats).voices).toBe(2)
     expect(decodes).toBe(2)
+    expect((yield* Asset.stats).leases).toBeGreaterThan(0)
+  }).pipe(Effect.scoped, Effect.andThen(Effect.gen(function*() {
+    // The page is gone, and with it what it had loaded.
+    expect((yield* Audio.stats).voices).toBe(0)
+    expect((yield* Asset.stats).leases).toBe(0)
+  })), Effect.provide(layer(output)))
+}))
+
+it.live("a gesture that the browser leaves waiting does not hold back the next one, and none counts once the device is gone", () => Effect.gen(function*() {
+  const output = yield* recorded, { context } = output, resume = context.resume.bind(context)
+  // The tests before this one have clicked already, so the browser would let it run.
+  yield* Effect.promise(() => context.suspend())
+  let asked = 0
+  context.resume = () => ++asked === 1 ? new Promise(() => {}) : resume()
+  const press = Effect.sync(() => void document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true })))
+  yield* Effect.gen(function*() {
+    yield* press
+    yield* Effect.sleep(50)
+    expect((yield* Audio.stats).state).toBe("locked")
+    yield* click
+    yield* Effect.sleep(200)
+    expect((yield* Audio.stats).state).toBe("running")
+    // A device that runs is left alone.
+    const before = asked
+    yield* press
+    expect(asked).toBe(before)
   }).pipe(Effect.scoped, Effect.provide(layer(output)))
+  yield* Effect.promise(() => context.suspend())
+  const before = asked
+  yield* press
+  expect(asked).toBe(before)
 }))
 
 it.live("a device that is not there is a failure", () => Effect.gen(function*() {

@@ -1,13 +1,13 @@
 import { Mode, Node, Seat, Session } from "arcadekit"
 import { Effect } from "effect"
+import { Audio } from "arcadekit/audio"
 import { Boosted, Countdown, Finished, Impact } from "../race/craft.ts"
 import { RaceGame } from "../race/race.ts"
 import { World } from "../world/world.ts"
+import { clips } from "./clips.ts"
 import { Help, Menu } from "./menu.ts"
-import { Platform } from "./platform.ts"
 
 // One attempt at the race, from the grid to the results. A restart is a new one.
-// It hears confirmed messages only, so no cue ever plays for a guess.
 export class Run extends Node.Service<Run>()("Run", {
   make: Effect.gen(function* () {
     const finished = yield* Node.signal<number>()
@@ -25,25 +25,22 @@ export class Run extends Node.Service<Run>()("Run", {
         yield* Node.connect(Seat.anyone.pressed(Menu.Pause), () => closed.emit("leave"))
       })
     }))
-    const race = yield* Session.add("Race", RaceGame, {
-      frozen: Effect.map(phase.now, now => now !== "race")
-    })
+    const racing = Effect.map(phase.now, now => now === "race")
+    const race = yield* Session.add("Race", RaceGame, { frozen: Effect.map(racing, racing => !racing) })
     yield* World.add("World", { race })
-    const cue = (name: "rush" | "signal" | "impact", rate?: number) =>
-      Node.fork(Platform.use(platform => platform.sound(name, rate)))
 
-    yield* Node.connect(phase.changed, ({ to }) => {
-      const action = ({ race: "resume", pause: "pause", results: "stop" } as const)[to]
-      return Node.fork(Platform.use(platform => platform.raceAudio(action)))
-    })
-    yield* Node.connect(race.heard(Boosted), () => cue("rush"))
-    yield* Node.connect(race.heard(Impact), () => cue("impact"))
-    yield* Node.connect(race.heard(Countdown), ({ seconds }) => cue("signal", seconds === 0 ? 1.5 : 1))
+    // Both loops hold their place while the race stands still.
+    const loop = { loop: true, playing: racing } as const
+    yield* Audio.Sound.add("Turbine", { ...loop, clip: clips.turbine, gain: 0.63, fade: 350 })
+    yield* Audio.Sound.add("Music", { ...loop, clip: clips.music, gain: 0.26, fade: 600 })
+    yield* Audio.cue(race.heard(Boosted), clips.rush, { gain: 0.8 })
+    yield* Audio.cue(race.heard(Impact), clips.impact, { gain: 1.2 })
+    yield* Audio.cue(race.heard(Countdown), clips.signal, ({ seconds }) => ({ gain: 3, rate: seconds === 0 ? 1.5 : 1 }))
+    yield* Audio.cue(race.heard(Finished), clips.signal, { gain: 3, rate: 1.5 })
     yield* Node.connect(
       race.heard(Finished),
       Effect.fn(function* ({ ticks }) {
         yield* phase.go("results")
-        yield* cue("signal", 1.5)
         yield* finished.emit(ticks)
       })
     )

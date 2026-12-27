@@ -2,9 +2,9 @@
 import { Effect, Schema } from "effect"
 import { Input, Message, Node, Seat, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
+import { Audio } from "arcadekit/audio"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
-import * as Audio from "../dist/internal/audio/Audio.js"
 
 const clip = Asset.sound("/hum.ogg"), hum = { clip, loop: true } as const
 

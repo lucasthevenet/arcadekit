@@ -1,6 +1,6 @@
 # Audio: a sound belongs to a node, and its place in the clip belongs to it too
 
-Status: **stages 1 to 6 are built.** Stages 2 to 6 are in [`src/internal/audio`](../../packages/arcadekit/src/internal/audio), where only its tests import it, so `arcadekit/audio` is as it was. Everything below runs in [`prototype/`](prototype). What is measured of today's module was measured at b9c975b.
+Status: **all seven stages are built.** `arcadekit/audio` is what this describes, and [the guide](../../apps/docs/src/content/docs/guides/audio.md) teaches it. "Today" below is the module before that, which went with stage 7. Everything below ran first in [`prototype/`](https://github.com/lucasthevenet/arcadekit/tree/a76dcc51ba1bb7395bdea9d8eaa45b6a9402ecfe/design/audio/prototype). That is no longer in the tree, and its links lead to the last commit that has it. What is measured of today's module was measured at b9c975b.
 
 The audio module is older than nodes. This version makes a sound a part of a page, as `Draw2D` and `Draw3D` make a picture a part of it. The reference is Godot 4.8, read in its source.
 
@@ -24,7 +24,7 @@ yield* Audio.mix(music, { lowpass: 500, gain: 0.6, fade: 250 })
 - **Nobody moves a voice or an ear.** A sound is heard from its node by the camera of the picture.
 - In ion-rush, `services.ts` keeps the record in `localStorage` and nothing else. The source of the game loses 86 lines and gains 34.
 
-**What is left to decide:** stage 7, in section 8, and what is dropped (section 7), which happens with the seventh.
+**What is dropped** is in section 7, with the reason for each.
 
 ## 1. The problems
 
@@ -32,7 +32,7 @@ A **trap** is code that looks right and is wrong. **Untidy** code works and cost
 
 | # | Problem | Example | Verdict |
 | --- | --- | --- | --- |
-| 1 | A signal of a followed node plays for a guess | `Node.connect(arena.struck, () => Node.fork(Audio.cue(thud)))`: the thud is heard for a hit that never was (measured, [`rollback.test.ts`](prototype/rollback.test.ts)) | **Trap** |
+| 1 | A signal of a followed node plays for a guess | `Node.connect(arena.struck, () => Node.fork(Audio.cue(thud)))`: the thud is heard for a hit that never was (measured, [`rollback.test.ts`](https://github.com/lucasthevenet/arcadekit/blob/a76dcc51ba1bb7395bdea9d8eaa45b6a9402ecfe/design/audio/prototype/rollback.test.ts)) | **Trap** |
 | 2 | A loop starts over when a guess was wrong | The barrel breaks in the prediction and not in the room. Its view is made again, and so is its hum: `start, stop, start` (measured) | **Trap** |
 | 3 | The last word of a node is lost | `crashed.emit()` and `Node.free` in one tick: the view goes in the same beat, and the forked sound with it (measured). Nor does a view that is gone hear `.confirmed` | **Trap** |
 | 4 | A sound in the plane has one side | With pixels as positions, a source 1 px to the right is heard on the right alone, and 200 px away it is at 0.005 (measured) | **Trap** |
@@ -88,11 +88,11 @@ A `Sound` that is freed before the gesture is never heard, and does not fade out
 | The right end | The sound stops when the end is confirmed, also when the view goes on with its `Node.ending` |
 | A signal in the last tick of a node | It is heard once, when it is confirmed. The cue keeps listening after its view is gone, and remembers where the view was |
 
-All four are tests in [`rollback.test.ts`](prototype/rollback.test.ts), with two machines and a room that disagrees. They are in [`audio-rollback.test.ts`](../../packages/arcadekit/test/audio-rollback.test.ts) too, for what is built.
+All four are tests in [`rollback.test.ts`](https://github.com/lucasthevenet/arcadekit/blob/a76dcc51ba1bb7395bdea9d8eaa45b6a9402ecfe/design/audio/prototype/rollback.test.ts), with two machines and a room that disagrees. They are in [`audio-rollback.test.ts`](../../packages/arcadekit/test/audio-rollback.test.ts) too, for what is built.
 
 ### What a page keeps of a guess
 
-A page had one more way around the rule. I measured it, and stage 1 closes it ([`guess.test.ts`](prototype/guess.test.ts)):
+A page had one more way around the rule. I measured it, and stage 1 closes it ([`guess.test.ts`](https://github.com/lucasthevenet/arcadekit/blob/a76dcc51ba1bb7395bdea9d8eaa45b6a9402ecfe/design/audio/prototype/guess.test.ts)):
 
 ```ts
 const alarm = yield* Node.state(false)
@@ -161,7 +161,7 @@ A bus is a constant, like an `Input.actions` or an `Asset`, and the device has n
 
 They pass the type checker, and the ones named here also ran. The files are complete, and this shows what matters in each.
 
-**ion-rush** ([`run.ts`](prototype/ion-rush/src/game/run.ts), [`game.ts`](prototype/ion-rush/src/game/game.ts)). The test of the game runs against this, with the silent device in place of its stub for `raceAudio`.
+**ion-rush** ([`run.ts`](https://github.com/lucasthevenet/arcadekit/blob/a76dcc51ba1bb7395bdea9d8eaa45b6a9402ecfe/design/audio/prototype/ion-rush/src/game/run.ts), [`game.ts`](https://github.com/lucasthevenet/arcadekit/blob/a76dcc51ba1bb7395bdea9d8eaa45b6a9402ecfe/design/audio/prototype/ion-rush/src/game/game.ts)). The test of the game runs against this, with the silent device in place of its stub for `raceAudio`.
 
 ```ts
 const racing = Effect.map(phase.now, now => now === "race")
@@ -178,7 +178,7 @@ yield* Audio.mix(Audio.master, { gain: Effect.map(muted.get, muted => (muted ? 0
 
 One thing changes for the player: after a pause the song goes on where it was. Today it runs on in silence.
 
-**A one-shot on a confirmed message** ([`confirmed.ts`](prototype/cases/confirmed.ts)), and on a signal of a node, and on a press:
+**A one-shot on a confirmed message** ([`confirmed.ts`](https://github.com/lucasthevenet/arcadekit/blob/a76dcc51ba1bb7395bdea9d8eaa45b6a9402ecfe/design/audio/prototype/cases/confirmed.ts)), and on a signal of a node, and on a press:
 
 ```ts
 yield* Audio.cue(race.heard(Lap), bell, ({ left }) => ({ rate: left === 1 ? 1.5 : 1, priority: 5 }))
@@ -186,7 +186,7 @@ yield* Audio.cue(kart.crashed.confirmed, crash, force => ({ bus: effects, from: 
 yield* Audio.cue(Seat.anyone.pressed(Ui.Open), click, { bus: ui })
 ```
 
-**A moving 3D source and a moving camera** ([`space.ts`](prototype/cases/space.ts)). Nothing in the page mentions a position twice:
+**A moving 3D source and a moving camera** ([`space.ts`](https://github.com/lucasthevenet/arcadekit/blob/a76dcc51ba1bb7395bdea9d8eaa45b6a9402ecfe/design/audio/prototype/cases/space.ts)). Nothing in the page mentions a position twice:
 
 ```ts
 class KartView … {                                            // follows a kart
@@ -199,7 +199,7 @@ class KartView … {                                            // follows a kar
 class Crane … { yield* Node3D.bind(orbit); yield* Draw3D.Camera.add("Camera", { lookAt: [0, 0, 0] }) }
 ```
 
-**Layered music in step** ([`layers.ts`](prototype/cases/layers.ts)). The drums are a node of a mode, and join on the sample:
+**Layered music in step** ([`layers.ts`](https://github.com/lucasthevenet/arcadekit/blob/a76dcc51ba1bb7395bdea9d8eaa45b6a9402ecfe/design/audio/prototype/cases/layers.ts)). The drums are a node of a mode, and join on the sample:
 
 ```ts
 yield* Audio.inStep({ rate: Effect.map(duel.danger, danger => danger ? 1.05 : 1) })
@@ -211,7 +211,7 @@ yield* Mode.make<{ Alone: void; Boss: void }>()("Guest", "Alone", guest => ({
 }))
 ```
 
-**A pause menu that muffles the music** ([`pause.ts`](prototype/cases/pause.ts)):
+**A pause menu that muffles the music** ([`pause.ts`](https://github.com/lucasthevenet/arcadekit/blob/a76dcc51ba1bb7395bdea9d8eaa45b6a9402ecfe/design/audio/prototype/cases/pause.ts)):
 
 ```ts
 Pause: Effect.gen(function*() {
@@ -220,7 +220,7 @@ Pause: Effect.gen(function*() {
 })
 ```
 
-**These do not compile**, and [`refused.ts`](prototype/refused.ts) checks each one:
+**These do not compile**, and [`refused.ts`](https://github.com/lucasthevenet/arcadekit/blob/a76dcc51ba1bb7395bdea9d8eaa45b6a9402ecfe/design/audio/prototype/refused.ts) checks each one:
 
 - a `Sound`, a `cue` or a `mix` in a game;
 - a `cue` of `kart.crashed` without `.confirmed`, of a stream, or with `loop`;
@@ -231,7 +231,7 @@ Pause: Effect.gen(function*() {
 
 ### The shape that was not chosen
 
-I drew three shapes on the same cases. A reviewer that saw only the code compared them and picked the same one. The strongest other one is a faithful port of Godot, and it is in [`prototype/other`](prototype/other): its cases type check, and it does not run.
+I drew three shapes on the same cases. A reviewer that saw only the code compared them and picked the same one. The strongest other one is a faithful port of Godot, and it is in [`prototype/other`](https://github.com/lucasthevenet/arcadekit/tree/a76dcc51ba1bb7395bdea9d8eaa45b6a9402ecfe/design/audio/prototype/other): its cases type check, and it does not run.
 
 ```ts
 const bang = yield* Audio.Player2D.add("Bang", { stream: Audio.random([crash1, crash2]), polyphony: 3 })
@@ -328,7 +328,7 @@ Three of its ideas are in the recommended shape: buses as constants, several cli
 - **1406 lines of tests** are about names that go. Most say something that stays true and have to be written again.
 - **Each `Sound` asks what is bound on each tick**, like a drawing does. With the silent device that is 0.07 ms a tick for 30 sounds with two bound props, and 2.7 ms for 1000 (medians). In views that follow a game and ask it for their `gain`, 30 sounds add 0.09 ms and 1000 add 4.1 ms.
 - **The module reaches into the page**: poses, cameras, and the ears of a followed node. A camera has to say where it is at a tick, also between two frames, so what draws and what is heard cannot drift apart.
-- **Five changesets that are not released yet** describe names that go. They are replaced and never published.
+- **Five changesets that were not released yet** described names that go. One takes their place.
 
 ### The weakest points
 
@@ -384,7 +384,8 @@ Each is a pull request with its changeset and its tests. Stages 2 to 6 add files
    - A compressor on the master, which is possible today, was not in this design. It is a setting of the layer.
 
    Layers in step cost what other sounds cost, and 30 mixes cost 0.05 ms a tick.
-7. **The exchange.** The old module goes. ion-rush, the fixtures, the guide, the skill and the README move. The tables of section 7 go to the migration guide, and every name in them gets its line in `packages/arcadekit/test/gone.contract.ts`. `design/audio/prototype` goes too.
+7. **The exchange. Done.** The old module and its tests are gone. ion-rush, the fixtures, the guide, the skill and the README have moved. The tables of section 7 are in [the migration guide](../../apps/docs/src/content/docs/guides/migration.md#sound), and what is gone has its line in [`gone.contract.ts`](../../packages/arcadekit/test/gone.contract.ts). The prototype went too. One changeset takes the place of the five about names that were never published. What it found:
+   - A cue with a function notes where its node is before that goes, in case the shot has a place. So a camera that failed took a cue with it that never has one, as in the test of ion-rush, which has no window. Now it fails only the shot that needs it.
 
 ## 9. What Godot does
 
@@ -439,10 +440,10 @@ Godot has no rollback, so section 2 has no model there.
 The riskiest part is that a voice which starts at any time is on the same sample as one that has played for a while, also after the lock, a new rate and a hold. The page records every sample that it plays. It runs with the autoplay policy of a normal browser. The page runs its own script and asks for the first key press through the console, because `page.evaluate` of Playwright already counts as a gesture.
 
 ```bash
-cd design/audio/prototype && CHROMIUM_PATH=/opt/pw-browsers/chromium node run.mjs nodes
+git checkout a76dcc5 && pnpm install && pnpm run build && cd design/audio/prototype && CHROMIUM_PATH=/opt/pw-browsers/chromium node run.mjs nodes
 ```
 
-These are nodes of real pages, with the recommended API ([`nodes.ts`](prototype/nodes.ts)). It ran five times in a row at the end, and all 24 checks passed each time:
+These are nodes of real pages, with the recommended API ([`nodes.ts`](https://github.com/lucasthevenet/arcadekit/blob/a76dcc51ba1bb7395bdea9d8eaa45b6a9402ecfe/design/audio/prototype/nodes.ts)). It ran five times in a row at the end, and all 24 checks passed each time:
 
 ```
 Chromium 159.0.8154.112
@@ -499,7 +500,7 @@ result
     all as designed
 ```
 
-What the browser itself does, without any of our code (`node run.mjs device`, [`device.html`](prototype/device.html)). The last five lines are the device as today's module uses it, and are problems 4 and 5:
+What the browser itself does, without any of our code (`node run.mjs device`, [`device.html`](https://github.com/lucasthevenet/arcadekit/blob/a76dcc51ba1bb7395bdea9d8eaa45b6a9402ecfe/design/audio/prototype/device.html)). The last five lines are the device as today's module uses it, and are problems 4 and 5:
 
 ```
 Chromium 159.0.8154.112
@@ -548,9 +549,9 @@ pnpm exec vitest run --config design/audio/prototype/vitest.config.ts
 
 | Test | What it shows |
 | --- | --- |
-| [`rollback.test.ts`](prototype/rollback.test.ts) | Two machines and a room that disagrees. The last test is today's module, for problems 1 to 3 |
-| [`rules.test.ts`](prototype/rules.test.ts) | A stolen voice comes back in its place, reach, mixes, ends, and a locked device |
-| [`guess.test.ts`](prototype/guess.test.ts) | What a page keeps of a guess, and that a sound from it is refused |
-| [`ion-rush/test/game.test.ts`](prototype/ion-rush/test/game.test.ts) | The test of the game, on the new shape |
+| [`rollback.test.ts`](https://github.com/lucasthevenet/arcadekit/blob/a76dcc51ba1bb7395bdea9d8eaa45b6a9402ecfe/design/audio/prototype/rollback.test.ts) | Two machines and a room that disagrees. The last test is today's module, for problems 1 to 3 |
+| [`rules.test.ts`](https://github.com/lucasthevenet/arcadekit/blob/a76dcc51ba1bb7395bdea9d8eaa45b6a9402ecfe/design/audio/prototype/rules.test.ts) | A stolen voice comes back in its place, reach, mixes, ends, and a locked device |
+| [`guess.test.ts`](https://github.com/lucasthevenet/arcadekit/blob/a76dcc51ba1bb7395bdea9d8eaa45b6a9402ecfe/design/audio/prototype/guess.test.ts) | What a page keeps of a guess, and that a sound from it is refused |
+| [`ion-rush/test/game.test.ts`](https://github.com/lucasthevenet/arcadekit/blob/a76dcc51ba1bb7395bdea9d8eaa45b6a9402ecfe/design/audio/prototype/ion-rush/test/game.test.ts) | The test of the game, on the new shape |
 
 The prototype imports the inside of the built package, so run `pnpm run build` first.

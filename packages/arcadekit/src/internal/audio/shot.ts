@@ -33,11 +33,22 @@ const lastly = (tree: Tree, ask: () => Run<Answer>): Run<Answer> => Effect.suspe
   )
 })
 
-/** Where a node is, for each space that a shot may be in, before it goes. That it was asked says nothing of who asks. */
-function spots(desk: Desk, node: Live, shot: Firings): ReadonlyMap<Space<any>, Spot | undefined> {
+/**
+ * Where a node is, for each space that a shot may be in, before it goes. That it was asked says nothing of who asks. A
+ * function names its space only with a shot, so a camera that cannot say where it is fails the shot that needs it, and not
+ * the cue that never does.
+ */
+function spots(desk: Desk, node: Live, shot: Firings): ReadonlyMap<Space<any>, () => Spot | undefined> {
   const { tree } = node, { guess } = tree
   const spaces: readonly Space<any>[] = typeof shot === "function" ? [Node2D.space, Node3D.space] : shot.from ? [shot.from.space] : []
-  const all = new Map(spaces.map(space => [space, tree.read(node, () => spotOf(desk, node, space))]))
+  const all = new Map(spaces.map((space): [Space<any>, () => Spot | undefined] => {
+    try {
+      const spot = tree.read(node, () => spotOf(desk, node, space))
+      return [space, () => spot]
+    } catch (error) {
+      return [space, () => { throw error }]
+    }
+  }))
   tree.guess = guess
   return all
 }
@@ -66,7 +77,7 @@ export const cueing = (
     })
     if (!one) return
     const { from, bus = master, priority = 0, rate = 1 } = one, gain = gainOf(one.gain ?? 1)
-    const spot = from && (was ? was.get(from.space) : yield* spotOf(desk, node, from.space))
+    const spot = from && (was ? was.get(from.space)?.() : yield* spotOf(desk, node, from.space))
     const look = looking(rate, { ...from ? reaching(from, spot) : { near: 1, pan: one.pan ?? 0 }, lowpass: one.lowpass })
     if (gain === 0 || look.near === 0) return
     // Another clip than the last time, of those that can be heard at all.

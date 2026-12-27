@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Input } from "arcadekit"
+import { Audio } from "arcadekit/audio"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { IonRush } from "../src/game/game.ts"
@@ -10,24 +11,22 @@ import { Race } from "../src/race/craft.ts"
 import { MenuKeys, PilotKeys } from "../src/web/keys.ts"
 import { graphics } from "./art.ts"
 
-// Keep the real page and physical bindings. Only the display and the platform
-// are replaced, so the test needs neither WebGL nor storage.
+// Keep the real page and physical bindings. Only the display, the audio device and
+// the platform are replaced, so the test needs neither WebGL nor storage.
 const view = Browser.node(IonRush, h => h.main())
-function open(audio: string[]) {
+function open(heard: string[] = []) {
+  const trace = (event: Audio.Trace) => {
+    if (event._tag === "Start" || event._tag === "Stop") heard.push(`${event._tag} ${event.url}`)
+  }
   return Story.run(view).pipe(
     Effect.provideService(Platform, {
       best: null,
-      save: () => Effect.void,
-      mute: () => Effect.void,
-      raceAudio: action =>
-        Effect.sync(() => {
-          audio.push(action)
-        }),
-      sound: () => Effect.void
+      save: () => Effect.void
     }),
-    Effect.provide([graphics, Input.layer(MenuKeys, PilotKeys)])
+    Effect.provide([graphics, Audio.silent({ trace }), Input.layer(MenuKeys, PilotKeys)])
   )
 }
+const music = (heard: readonly string[]) => heard.filter(it => it.endsWith("music.mp3")).map(it => it.split(" ")[0])
 type Open = Effect.Success<ReturnType<typeof open>>
 const craft = (story: Open) => story.look(Race, race => race.pilot)
 const page = (story: Open) =>
@@ -35,8 +34,8 @@ const page = (story: Open) =>
 
 it.effect("pausing freezes the clock and restarting replaces the session", () =>
   Effect.gen(function* () {
-    const audio: string[] = []
-    const story = yield* open(audio)
+    const heard: string[] = []
+    const story = yield* open(heard)
     yield* story.tap(0, Input.key("Enter"))
     yield* story.tick(190)
     yield* story.tap(0, Input.key("Space"))
@@ -54,14 +53,15 @@ it.effect("pausing freezes the clock and restarting replaces the session", () =>
     yield* story.tick()
     expect(yield* page(story)).toMatchObject({ screen: "title" })
     expect(yield* craft(story)).toBeUndefined()
-    yield* Effect.yieldNow
-    expect(audio).toEqual(["start", "pause", "resume", "start", "stop"])
+    // It pauses and goes on, and the restart begins a new one.
+    expect(music(heard)).toEqual(["Start", "Stop", "Start", "Stop", "Start", "Stop"])
+    expect(heard.filter(it => it === "Start ./rush.mp3")).toHaveLength(1)
   })
 )
 
 it.effect("the controls take the buttons of the menu behind them", () =>
   Effect.gen(function* () {
-    const story = yield* open([])
+    const story = yield* open()
     const press = (key: Parameters<typeof Input.key>[0]) => Effect.andThen(story.tap(0, Input.key(key)), page(story))
     expect(yield* press("KeyC")).toMatchObject({ screen: "title", controls: true })
     expect(yield* press("Enter")).toMatchObject({ screen: "title", controls: false })
@@ -83,8 +83,8 @@ it.effect("the controls take the buttons of the menu behind them", () =>
 
 it.effect("the confirmed finish sets a record that survives the next grid", () =>
   Effect.gen(function* () {
-    const audio: string[] = []
-    const story = yield* open(audio)
+    const heard: string[] = []
+    const story = yield* open(heard)
     yield* story.tap(0, Input.key("Enter"))
     yield* story.tick(5500)
     const time = (yield* story.look(Race, race => race.clock))!
@@ -92,7 +92,6 @@ it.effect("the confirmed finish sets a record that survives the next grid", () =
     yield* story.tap(0, Input.key("Enter"))
     expect(yield* page(story)).toMatchObject({ screen: "race", best: time, record: false })
     expect((yield* story.look(Race, race => race.clock))!).toBeLessThan(0)
-    yield* Effect.yieldNow
-    expect(audio).toEqual(["start", "stop", "start"])
+    expect(music(heard)).toEqual(["Start", "Stop", "Start"])
   })
 )

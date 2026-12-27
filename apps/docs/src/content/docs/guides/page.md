@@ -187,7 +187,7 @@ Define views and surfaces at the top of a module. One that is made again on ever
 | `match.link` | How the match stands with its room: `connecting`, `live`, `lost` or `refused` and why |
 | `match.checkpoint`, `match.recording` | What [a save](/guides/save/) and [a replay](/guides/replay/) keep |
 
-Use `predicted` for a speedometer, which has to match the picture. Use `heard` and `read` for what counts, such as a sound, a result or a save. In a match of one machine they are the same.
+Use `predicted` for a speedometer, which has to match the picture. Use `heard` and `read` for what counts, such as a result or a save. [A sound](/guides/audio/) for what the game announced is `Audio.cue(match.heard(Finished), clip)`. In a match of one machine they are the same.
 
 A HUD is a node of the page that is given the match. `Session.MatchOf` is its type.
 

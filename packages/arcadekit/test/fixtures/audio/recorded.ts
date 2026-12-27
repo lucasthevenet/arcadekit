@@ -1,7 +1,5 @@
 /** Records what a real device plays, one array for each side, so a browser test can compare samples. */
 import { Effect } from "effect"
-import { userEvent } from "vitest/browser"
-import { Audio } from "arcadekit/audio"
 
 /** A mono file with 16 bits a sample. */
 export function wav(samples: Int16Array, sampleRate: number) {
@@ -58,6 +56,3 @@ export const recorded = Effect.gen(function*() {
   Object.defineProperty(context, "destination", { value: node })
   return { context, left, right }
 })
-
-/** A browser starts a device only after the player has acted. */
-export const unlock = Effect.andThen(Effect.promise(() => userEvent.click(document.body)), Audio.unlock)

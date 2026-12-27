@@ -221,12 +221,14 @@ Read [Run a game](https://arcadekit.dev/guides/game/).
 
 Declare reusable `Asset` references from `arcadekit/assets` once. Load one in the node that draws it, as `const hull = yield* Node.load(Art.hull)`, and give `hull` to a `Draw2D.Image`. The shape is not drawn before it is loaded. The node holds the asset for as long as it lives. Provide `Asset.layer()` at the entry.
 
-Start a sound from the node of the page that hears what happened, with `Node.fork(Audio.cue(clip))` from `arcadekit/audio`. Provide `WebAudio.layer()` from `arcadekit/browser` next to the asset layer and run `const ready = yield* WebAudio.unlockOn(document)` in the same scope for the first user gesture. `ready` is an effect that waits until the device is unlocked. To start music then, fork `Effect.andThen(ready, music.transition(url))` in that scope. In headless tests, provide `Audio.silent()`. A sound started in a paint would play again on every frame.
+Sound is a part of the page, and never of the game. Import `Audio` from `arcadekit/audio`:
 
-Start the layers of adaptive music with `Audio.playTogether([{ clip, bus: "music", loop: true }, ...])`, which starts all of them on the same sample or fails without starting any. Separate `Audio.play` calls can be a few milliseconds apart.
+- **What happens** is a cue: `yield* Audio.cue(match.heard(Boosted), Sounds.boost, { bus: effects })` in the `make` of a node. Give it `match.heard(…)`, the `confirmed` of a signal of a followed node, or a press for what has to follow the finger. A function in place of the options says how each shot sounds from what was told.
+- **What goes on** is a node: `yield* Audio.Sound.add("Music", { clip, loop: true, bus: music, fade: "1 second" })`. It is heard while its node is there, so give each mode its own track and they crossfade. Bind `gain`, `rate`, `lowpass` and `pan` to state for an engine or wind. A frozen match does not hold its sounds, so bind `playing` too.
+- **Where it is**: `from: Audio.point2D()` or `Audio.point3D({ near, far })` lets a sound come from where its node is. The camera hears. Do not compute a pan or a distance yourself.
+- **Buses** are constants, as `const music = Audio.bus("music", { gain: 0.8 })`, with `compressor`, `reverb` and `sends`. Change one with `Audio.mix(music, { lowpass: 500, fade: "250 millis" })` in the node that wants it, such as a pause menu. It is undone when that node goes. Mute everything with a mix of `Audio.master`.
+- **Layers of adaptive music** go below a node that says `yield* Audio.inStep()`. They start on the same sample and stay there. Fade them with `gain`.
 
-Move a sounding voice with `voice.fade(gain, ms)`, `voice.rate(value, ms)` for speed and pitch and `voice.lowpass(hertz, ms)` for a filter of its own, for example for an engine or wind. Each call glides from the current value, so it can follow a value on every frame. A speed must be above 0 and a cutoff at least 10. A stream changes its speed at once and keeps its pitch. Start a muffled sound with the option `lowpass`.
-
-Describe effects in the settings of a bus, as in `WebAudio.layer({ buses: { effects: { sends: { hall: 0.3 } }, hall: { reverb: { impulse } } } })`. Run `Audio.bus("hall").prepare` once, because the reverb is silent until then. `Audio.bus("music").lowpass(500, 250)` muffles music behind a menu and `lowpass(20_000, 250)` opens it again.
+Provide `Layer.provide(WebAudio.layer(), Asset.layer())` at the entry, or `Layer.provideMerge` when nodes load art too. The layer unlocks the device with the first gesture and stands still while the page is hidden, so write no code for that. In a headless test provide `Audio.silent({ trace })`, whose `Start` events say what was heard.
 
 Read [Load assets](https://arcadekit.dev/guides/assets/) and [Play sounds](https://arcadekit.dev/guides/audio/).

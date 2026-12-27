@@ -1,11 +1,11 @@
 /** What is heard of a `Sound`, on the silent device and its exact time. A clip lasts one second, and a tick a sixtieth of it. */
-import { Cause, Effect, Exit, Logger } from "effect"
+import { Cause, Effect, Exit, Layer, Logger } from "effect"
 import { describe, expect, it } from "vitest"
 import { Input, Mode, Node, Player, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { Browser } from "arcadekit/browser"
+import { Audio } from "arcadekit/audio"
+import { Browser, WebAudio } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
-import * as Audio from "../dist/internal/audio/Audio.js"
 import { many } from "./hosting.ts"
 import { inRoom, pressing } from "./page-room.ts"
 
@@ -328,4 +328,9 @@ describe("a prediction", () => {
     expect(failed).toBe("")
     expect(counted.at(-1)).toBe(1)
   })
+})
+
+it("needs a browser for the device of a browser, and says so", async () => {
+  const error = await Effect.runPromise(Effect.flip(Effect.scoped(Layer.build(Layer.provide(WebAudio.layer(), Asset.layer())))))
+  expect(error).toMatchObject({ _tag: "AudioError", reason: "unavailable" })
 })

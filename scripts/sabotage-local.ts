@@ -20,7 +20,7 @@ const particles = "internal/page/particles.ts"
 const seats = "internal/page/seats.ts"
 const sound = "internal/audio/sound.ts"
 const desk = "internal/audio/desk.ts"
-const web = "internal/audio/WebAudio.ts"
+const web = "browser/WebAudio.ts"
 const places = "internal/audio/places.ts"
 const shot = "internal/audio/shot.ts"
 const step = "internal/audio/step.ts"
@@ -706,7 +706,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a cue does not ask a node that is gone", breaks: "is asked about the node as it was", file: shot,
     edits: [["tree.agreed = \"last\"", "tree.agreed = true"]] },
   { rule: "a shot comes from where its node is no more", breaks: "comes from where the node was", file: shot,
-    edits: [["was ? was.get(from.space) : yield* spotOf", "was && !tree.page ? was.get(from.space) : yield* spotOf"]] },
+    edits: [["was ? was.get(from.space)?.() : yield* spotOf", "was && !tree.page ? was.get(from.space)?.() : yield* spotOf"]] },
   { rule: "where a cue was makes what follows a prediction", breaks: "knows where a cue is when that goes", file: shot,
     edits: [["  tree.guess = guess\n", "  tree.guess ||= guess\n"]] },
   { rule: "a cue leaves before the last word of its game node", breaks: "is heard once every machine agrees on it", file: shot,
@@ -739,6 +739,8 @@ const rules: readonly Sabotage[] = [
     edits: [["    root.processes.push(Effect.sync(() => this.beat(tree)))\n", ""]] },
   { rule: "a shot ends without its rate", breaks: "plays its clip each time", file: desk,
     edits: [["until: at + now.seconds / start.rate", "until: at + now.seconds"]] },
+  { rule: "a camera that fails takes a cue without a place with it", breaks: "matters to a shot that has a place", file: shot,
+    edits: [["return [space, () => { throw error }]", "throw error"]] },
   { rule: "a page that cannot be made does not say why", breaks: "says why it could not be made", file: "internal/page/page.ts",
     edits: [["if (node.freed || stopped || !isMade(node)) return", "if (node.freed || stopped) return"]] },
   { rule: "the click that unlocks the device is not heard", breaks: "before the first gesture time stands still", file: desk, page: true,

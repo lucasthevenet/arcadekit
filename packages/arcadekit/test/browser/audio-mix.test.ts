@@ -4,9 +4,8 @@ import { Effect, Layer, type Scope } from "effect"
 import { userEvent } from "vitest/browser"
 import { Mode, Node } from "arcadekit"
 import { Asset } from "arcadekit/assets"
-import { Browser } from "arcadekit/browser"
-import * as Audio from "../../dist/internal/audio/Audio.js"
-import * as WebAudio from "../../dist/internal/audio/WebAudio.js"
+import { Audio } from "arcadekit/audio"
+import { Browser, WebAudio } from "arcadekit/browser"
 import { noise, recorded, wav } from "../fixtures/audio/recorded.ts"
 
 type Output = Effect.Success<typeof recorded>

@@ -9,7 +9,7 @@ Saves, recordings and network packets from earlier versions are refused, so fini
 
 The "before" columns hold names from `1.0.0-alpha.2` and from the snapshots of the main branch that came after it. Skip the rows you never used.
 
-The math, spatial, navigation, particle, inventory, dialogue, quest, progression and turn modules keep their data and functions. Only the place where you keep such a value changed, from the model of a scene to the state of a node. Statecharts, timelines, tweens and abilities are [now part of a node](#modes-timelines-and-abilities), and so are [behavior trees](#behavior-trees). The animation module changed too, and has [a node that plays clips](#animation). A camera is [a node that does everything](#cameras).
+The math, spatial, navigation, particle, inventory, dialogue, quest, progression and turn modules keep their data and functions. Only the place where you keep such a value changed, from the model of a scene to the state of a node. Statecharts, timelines, tweens and abilities are [now part of a node](#modes-timelines-and-abilities), and so are [behavior trees](#behavior-trees). The animation module changed too, and has [a node that plays clips](#animation). A camera is [a node that does everything](#cameras), and [sound is a part of the page](#sound).
 
 ## From scenes to nodes
 
@@ -332,6 +332,78 @@ A node plays the clips now, so the state, the step and the signals for markers n
 
 The clip that fades out moves on, where it stood still before.
 
+### Sound
+
+A node says what is heard, so nothing holds a voice, a controller or the mixer any more. [Play sounds](/guides/audio/) shows how. A race that played music and a sound for a boost did this:
+
+```ts title="before.ts"
+class Practice extends Node.Service<Practice>()("Practice", {
+  make: Effect.gen(function*() {
+    const race = yield* Session.add("Race", RaceGame)
+    yield* Node.connect(race.heard(Boosted), () => Node.fork(Audio.cue(boost, { bus: "effects" })))
+  })
+}) {}
+
+const play = Effect.gen(function*() {
+  const music = yield* Audio.music
+  const ready = yield* WebAudio.unlockOn(document)
+  yield* WebAudio.pauseWhileHidden(document)
+  yield* Effect.forkScoped(Effect.andThen(ready, music.transition(drive, { fadeMs: 1000 })))
+  return yield* Browser.run(PracticeView, element)
+}).pipe(Effect.scoped, Effect.provide([Asset.layer(), WebAudio.layer({ buses: { music: { gain: 0.6 } } })]))
+```
+
+It does this now:
+
+```ts title="after.ts"
+const music = Audio.bus("music", { gain: 0.6 }), effects = Audio.bus("effects")
+
+class Practice extends Node.Service<Practice>()("Practice", {
+  make: Effect.gen(function*() {
+    const race = yield* Session.add("Race", RaceGame)
+    yield* Audio.Sound.add("Music", { clip: drive, loop: true, bus: music, fade: "1 second" })
+    yield* Audio.cue(race.heard(Boosted), boost, { bus: effects })
+  })
+}) {}
+
+const play = Browser.run(PracticeView, element).pipe(
+  Effect.scoped, Effect.provide(Layer.provide(WebAudio.layer(), Asset.layer()))
+)
+```
+
+| Before | Now |
+| --- | --- |
+| `Node.connect(signal, () => Node.fork(Audio.cue(clip, options)))` | `Audio.cue(signal, clip, options)` in `make` |
+| `onError` of `Audio.cue` | `Audio.prepare`, which fails. A sound that cannot be loaded is reported in the log once |
+| `Audio.play(clip, { loop: true, gain: 0.5 })` | `Audio.Sound.add(name, { clip, loop: true, gain: 0.5 })` |
+| `Audio.stream(url, { bus: "music" })` | `Audio.Sound.add(name, { clip: Audio.stream(url), bus: music })` |
+| `voice.fade(gain, ms)`, `voice.rate`, `voice.lowpass`, `voice.pan` | Bind `gain`, `rate`, `lowpass` and `pan`. `fade` says how long a new `gain` takes |
+| `voice.spatial({ x, y, z })`, the option `position`, `Audio.listener` | `from: Audio.point2D()` or `Audio.point3D()`. The camera hears, or [another node](/guides/audio/#give-a-sound-a-place) |
+| `voice.stop` | The node goes, or `playing` is false |
+| `voice.awaitEnd` | The signal `ended` of a `Sound`, without a reason |
+| `Audio.music` with `transition` and `stop`, `fadeMs` | A `Sound` with a `fade` [in each mode](/guides/audio/#play-what-goes-on) |
+| `Audio.playTogether(parts)` | [`Audio.inStep()`](/guides/audio/#keep-layers-in-step) and a `Sound` for each part. A layer that cannot be loaded or has no voice does not hold up the others |
+| `bus: "effects"`, and the bus `"effects"` of a sound without one | A constant, `const effects = Audio.bus("effects", settings)`. A sound without a bus is on `Audio.master` |
+| `Audio.bus(name)` with `gain`, `fade`, `lowpass` and `send` | [`Audio.mix(music, { gain, lowpass, sends, fade })`](/guides/audio/#change-a-bus-for-a-while) in the node that wants it |
+| `Audio.bus(name).mute(true)` | `Audio.mix(music, { gain: 0 })` |
+| `Audio.bus(name).prepare` | Nothing. The impulse loads with the first node on the bus |
+| `Audio.snapshot({ music: 0.4, effects: 1 }, 250)` | An `Audio.mix` for each bus |
+| `Audio.duck("music", 0.25, 100)` | `Audio.mix(music, { gain: 0.25, fade: 100 })`. Two of them multiply, where the strongest one won |
+| `Audio.prepare(clip)` | `Audio.prepare(...clips)` |
+| `Audio.unlock`, `WebAudio.unlockOn(target)` | `WebAudio.layer()` does it, or `WebAudio.layer({ unlockOn: element })` |
+| `Audio.suspend`, `WebAudio.pauseWhileHidden(document)` | `WebAudio.layer()` does it. For silence, `Audio.mix(Audio.master, { gain: 0 })` |
+| `buses` of `WebAudio.layer` and `Audio.silent` | The constants. For `master`, `WebAudio.layer({ compressor })` and `Audio.mix(Audio.master, …)` |
+| `sends: { hall: 0.3 }`, `attackMs`, `releaseMs` | `sends: [{ to: hall, gain: 0.3 }]`, `attack`, `release` |
+| `lowpass: 20000` for an open filter | Leave it out, or bind `undefined` in a mix |
+| `Audio.silent({ suspended, durationMs })` | `Audio.silent({ state, length })`. Its time is that of the ticks |
+| `Play`, `Release`, `Fade`, `Filter`, `Pan`, `Position` in a trace | [`Start`, `Stop`, `End`, `Gain`, `Rate` and `Look`](/guides/audio/#test-what-is-heard) |
+| `Effects`, `Lowpass`, `Send` and `Impulse` in a trace | `Bus`, with everything that a node asked of it |
+| `maxPending`, `pending` of `Audio.stats` | Removed. A cue loads its clips with its node, and not with each shot |
+| `state` of `Audio.stats` with `"suspended"` and `"interrupted"` | `"locked"` and `"hidden"` |
+| `muted` of a bus in `Audio.stats` | A `gain` of 0 |
+| `AudioError` with `"suspended"`, `"closed"`, `"limit"`, `"play"` and `"device"` | `"unavailable"` and `"decode"` are left. The others are no failures any more |
+| `Audio.make`, `Audio.makeSilent`, `WebAudio.make` and a `Driver` of your own | Removed. `WebAudio.layer` and `Audio.silent` are the devices |
+
 ## Sessions and tests
 
 | Before | Now |
@@ -560,6 +632,7 @@ The imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and 
 - Deadlines on a request. A press or a message that reaches the authority late happens in the next open tick.
 - Drawing from a worker onto an `OffscreenCanvas`. The worker runs the match and the page draws it.
 - Interpolation settings of a replica. Use `Node.between(table.model, mix)`.
+- A sound without a page. A page can be one node.
 - One subtree that stops while its siblings go on. Freeze the whole match, or skip the work in `Node.process`.
 
 ## Names only alpha 2 had

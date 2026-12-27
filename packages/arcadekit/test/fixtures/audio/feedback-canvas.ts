@@ -17,28 +17,27 @@ class SprintView extends Node.Service<SprintView>()("SprintView", {
   })
 }) {}
 
-/** One run, from the start to the line. */
+const effects = Audio.bus("effects")
+
+/**
+ * One run, from the start to the line, and what it sounds like. It hears a message once the session confirms its tick, so
+ * a boost that was predicted and rolled back is never heard. A shot plays to its end, so the last tone of a run still
+ * sounds when the next one begins.
+ */
 class Run extends Node.Service<Run>()("Run", {
   make: Effect.fnUntraced(function*() {
     const match = yield* Session.add("Sprint", SprintGame)
     yield* Node.follow(Sprint, SprintView, { in: match })
+    yield* Audio.cue(match.heard(Boosted), Cues.boost, { bus: effects })
+    yield* Audio.cue(match.heard(Finished), Cues.finish, { bus: effects, priority: 5 })
     return { match }
   })
 }) {}
 
-/**
- * The page around the runs. It turns what the runner did into sound. It hears a message once the session confirms its
- * tick, so a boost that was predicted and rolled back is never heard twice.
- *
- * `Node.fork` starts a cue outside the tick, so a slow or locked device never stalls the game. The page forks it and not
- * the run, so the last tone of a run still sounds when the next one begins.
- */
+/** The page around the runs. */
 class Practice extends Node.Service<Practice>()("Practice", {
   make: Effect.fnUntraced(function*() {
-    const runs = yield* Node.group("Run", Run, ({ match }) => Effect.andThen(
-      Node.connect(match.heard(Boosted), () => Node.fork(Audio.cue(Cues.boost, { bus: "effects" }))),
-      Node.connect(match.heard(Finished), () => Node.fork(Audio.cue(Cues.finish, { bus: "effects", priority: 5 })))
-    ))
+    const runs = yield* Node.group("Run", Run)
     yield* runs.spawn()
     yield* Node.connect(Seat.anyone.pressed(Pad.Restart), () => Effect.andThen(runs.free(), runs.spawn()))
   })
@@ -75,16 +74,11 @@ export const PracticeView = Browser.node(Practice, h =>
 /**
  * The browser entry: one element holds the whole page, because the HUD is part of the view and not a second mount.
  *
- * The device is unlocked by the player's first gesture and suspended while the page is hidden.
+ * The device unlocks itself with the player's first gesture, and stands still while the page is hidden.
  */
 export function play(element: HTMLElement) {
-  return Effect.scoped(Effect.gen(function*() {
-    yield* WebAudio.unlockOn(element.ownerDocument)
-    yield* WebAudio.pauseWhileHidden(element.ownerDocument)
-    yield* Browser.run(PracticeView, element).pipe(Effect.provide(Input.layer(PadKeys)))
-  })).pipe(Effect.provide(Layer.mergeAll(
-    Asset.layer(),
-    Canvas.layer,
-    WebAudio.layer()
-  )))
+  return Browser.run(PracticeView, element).pipe(
+    Effect.scoped,
+    Effect.provide([Canvas.layer, Input.layer(PadKeys), Layer.provide(WebAudio.layer(), Asset.layer())])
+  )
 }
