@@ -1,4 +1,4 @@
-/** Sample the transition between two values over time using an easing curve. */
+/** Give a node a value that glides to where it is told to go. */
 export * as Tween from "./Tween.js"
-/** Order cues and delays in sequences or run several tracks in parallel. */
+/** Give a node a sequence that moves values and runs effects at set times. */
 export * as Timeline from "./Timeline.js"

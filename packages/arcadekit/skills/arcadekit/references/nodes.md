@@ -149,6 +149,7 @@ export const RunGame = Node.simulation(Run, {
 | A value that lasts | `Node.state(initial)`. Never a plain variable. Pass `{ schema }` for a value JSON does not hold, such as an `Option`. |
 | Something on every tick | `Node.process(effect)`, with `yield* Node.delta` for the seconds of a tick and `yield* Node.tick` for its number |
 | Something later, or again and again | `Node.after("2 seconds", effect)`, `Node.every`, or `Node.timer` for a cooldown with `start`, `stop` and `left` |
+| Doing different things at different times, such as calm and chasing | `Mode.make`. Each mode declares its own state, children, timers and handlers, which end with it |
 | A child that is always there | `yield* Turret.add("Turret", props)` in `make`. It returns what the child offers. |
 | Children that move, fade or hide together | `yield* Node.box("Turret", Node2D.place(at), inside)`. No class is needed. What `inside` declares is still of this node, `Node.free` too, and its result is what `box` gives. |
 | Things that come and go | `yield* Node.group("Shells", Shell)`, then `spawn`, `all`, `find` and `free`. A third argument connects to the signals of each member, and can do nothing else: it runs again after a rollback. |

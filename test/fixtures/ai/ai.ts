@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect"
-import { Input, Message, Node, Tick } from "arcadekit"
-import { Behavior, Statechart } from "arcadekit/ai"
+import { Input, Mode, Node, Tick } from "arcadekit"
+import { Behavior } from "arcadekit/ai"
 import { Vec2 } from "arcadekit/math"
 import { Steering } from "arcadekit/navigation"
 
@@ -14,19 +14,6 @@ const nextFlower = [1, 2, 0] as const
 export const hz = 60
 export const gatherTicks = 60, storeTicks = 30
 const clock = Tick.fixed(hz)
-
-class Shower extends Message.make("Shower") {}
-class Sunshine extends Message.make("Sunshine") {}
-
-export const Sky = Statechart.make({
-  name: "Sky", initial: "Sunny", accepts: [Shower, Sunshine],
-  states: {
-    Sunny: { on: { Shower: "Wet" } },
-    Wet: { initial: "Rain", on: { Sunshine: "Sunny" } },
-    Rain: { parent: "Wet", after: { ticks: hz * 4, target: "Drizzle" } },
-    Drizzle: { parent: "Wet", after: { ticks: hz * 2, target: "Sunny" } }
-  }
-})
 
 const board = Schema.Struct({
   position: Vec2.schema, left: Schema.Boolean, nectar: Schema.NullOr(flower), honey: Schema.Int
@@ -104,19 +91,35 @@ export class Honeybee extends Node.Service<Honeybee>()("Honeybee", {
 export class Meadow extends Node.Service<Meadow>()("Meadow", {
   make: Effect.fnUntraced(function*() {
     const bee = yield* Honeybee.add("Bee")
-    const sky = yield* Node.state(Sky.initial())
     const flower = yield* Node.state<Flower>(0)
     const time = yield* Node.state(0)
     const paused = yield* Node.state(false)
+    // The meadow has a time of its own, which stands still while it is paused.
+    const passed = yield* Node.signal()
+    const sky = yield* Mode.make<{ Sunny: void; Rain: void; Drizzle: void }>()("Sky", "Sunny", sky => {
+      const wet = (ticks: number, next: "Drizzle" | "Sunny") => Effect.gen(function*() {
+        const left = yield* Node.state(ticks)
+        yield* Node.connect(passed, Effect.fnUntraced(function*() {
+          yield* left.update(n => n - 1)
+          if ((yield* left.get) === 0) yield* sky.go(next)
+        }))
+        yield* Node.connect(Input.pressed(Controls.Weather), () => sky.go("Sunny"))
+      })
+      return {
+        Sunny: Node.connect(Input.pressed(Controls.Weather), () => sky.go("Rain")),
+        Rain: wet(hz * 4, "Drizzle"),
+        Drizzle: wet(hz * 2, "Sunny")
+      }
+    })
 
     const select = Effect.fnUntraced(function*(next: Flower) {
       if (next !== (yield* flower.get)) yield* bee.leave
       yield* flower.set(next)
     })
     const pass = Effect.gen(function*() {
-      yield* sky.update(now => Sky.step(now).state)
+      yield* passed.emit()
       const target = yield* flower.get, { board: before } = yield* bee.mind
-      yield* bee.live({ wet: Sky.matches(yield* sky.get, "Wet"), flower: target })
+      yield* bee.live({ wet: (yield* sky.now) !== "Sunny", flower: target })
       const { board } = yield* bee.mind
       if (board.honey > before.honey && before.nectar === target) yield* flower.set(nextFlower[target])
       yield* time.update(n => n + 1)
@@ -130,14 +133,12 @@ export class Meadow extends Node.Service<Meadow>()("Meadow", {
     yield* Node.connect(Input.pressed(Controls.First), () => select(0))
     yield* Node.connect(Input.pressed(Controls.Second), () => select(1))
     yield* Node.connect(Input.pressed(Controls.Third), () => select(2))
-    yield* Node.connect(Input.pressed(Controls.Weather), () =>
-      sky.update(now => Sky.send(now, Sky.matches(now, "Wet") ? new Sunshine() : new Shower()).state))
     yield* Node.connect(Input.pressed(Controls.Pause), () => paused.update(on => !on))
     yield* Node.connect(Input.pressed(Controls.Advance), () => Effect.when(pass, paused.get))
     yield* Node.connect(Input.pressed(Controls.Reset), () =>
-      Effect.all([bee.restart, sky.set(Sky.initial()), flower.set(0), time.set(0), paused.set(false)]))
+      Effect.all([bee.restart, sky.go("Sunny"), flower.set(0), time.set(0), paused.set(false)]))
     yield* Node.process(Effect.when(pass, Effect.map(paused.get, on => !on)))
-    return { bee: bee.mind, sky: sky.get, flower: flower.get, time: time.get, paused: paused.get }
+    return { bee: bee.mind, sky: sky.now, flower: flower.get, time: time.get, paused: paused.get }
   })
 }) {}
 

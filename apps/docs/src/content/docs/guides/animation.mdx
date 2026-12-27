@@ -59,7 +59,7 @@ class FlyerView extends Node.Service<FlyerView>()("FlyerView", {
 | `ended` | A signal with the clip that came to its end. A clip that starts over never ends. |
 
 - **In the game or on the page.** Add it to a node of the game when the rules depend on it, such as the moment a sword hits. It is saved, rolled back and replayed with the rest. Add it to a node of the page when it is only seen, such as a torch on a wall. It costs the game nothing there.
-- **Your node decides.** A clip does not know what may follow it. Ask `body.clip` in a handler, or give each state of a [statechart](/guides/ai/) its clip.
+- **Your node decides.** A clip does not know what may follow it. Ask `body.clip` in a handler, or say it in the [mode](/guides/modes/) it belongs to, with `Mode.enter(body.play("Fly"))`.
 - **After its parent.** The player goes on after the node that adds it has processed, so `play` in `Node.process` counts from the same tick. When you hear a marker or the end, `clip` and `pose` are already those after it.
 - **A fade** keeps the clip before it moving. Only the newest clip passes markers. When a fade is interrupted, all of the clips go on together.
 - **Two sprites in a fade** are both drawn, each with a part of the opacity. What is behind them shines through a little. Leave out `blend` for pixel art.

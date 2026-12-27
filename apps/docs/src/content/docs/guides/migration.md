@@ -9,7 +9,7 @@ Saves, recordings and network packets from earlier versions are refused, so fini
 
 The "before" columns hold names from `1.0.0-alpha.2` and from the snapshots of the main branch that came after it. Skip the rows you never used.
 
-The math, spatial, navigation, camera, timeline, particle, inventory, dialogue, quest, progression and turn modules keep their data and functions. Only the place where you keep such a value changed, from the model of a scene to the state of a node. The animation module changed too, and has [a node that plays clips](#animation).
+The math, spatial, navigation, camera, particle, inventory, dialogue, quest, progression and turn modules keep their data and functions. Only the place where you keep such a value changed, from the model of a scene to the state of a node. Statecharts, timelines, tweens and abilities are [now part of a node](#modes-timelines-and-abilities). The animation module changed too, and has [a node that plays clips](#animation).
 
 ## From scenes to nodes
 
@@ -335,6 +335,65 @@ The same steps apply to 3D. These names changed as well.
 | `messages` on an ECS system | `sends` |
 | `events` on an ECS system | `sends` too. The node passes them on with `Node.connect(world.heard(Finished), Node.announce)` |
 
+## Modes, timelines and abilities
+
+These three were values that you kept in a model and stepped on each tick. A node now makes them in `make`. It saves them, moves them on and rolls them back by itself, so the cursor in a `Node.state`, its `schema` and the call to `step` are gone.
+
+### Statecharts
+
+`Statechart` is gone from `arcadekit/ai`. Use [`Mode.make`](/guides/modes/) from `arcadekit`.
+
+| Before | Now |
+| --- | --- |
+| `Statechart.make({ states, initial })` | `Mode.make<{ Calm: void; Chase: { readonly speed: number } }>()("Mood", "Calm", mood => ({ Calm: …, Chase: … }))` |
+| `on: { Seen: "Chase" }`, `accepts` | `Node.connect(…, () => mood.go("Chase", { speed: 3 }))` in the mode that reacts to it |
+| `{ target, when }` | An `if` in the handler |
+| `after: { ticks: 60, target: "Calm" }` | `Node.after("1 second", mood.go("Calm"))` in the mode |
+| `parent` | `Mode.make` in the body of the outer mode |
+| `Chart.send`, `Chart.step`, `Chart.schema` | Nothing. The node does it |
+| `state.value`, `Chart.matches(state, "Calm")` | `mood.now` |
+| `exited`, `entered` | `mood.changed`, and `Mode.enter` in the mode |
+
+Each `Mode.make` has a `now` of its own. So ask the outer one whether the sky is wet and the inner one whether it is rain or drizzle.
+
+### Timelines and tweens
+
+See [tweens and timelines](/guides/timeline/). Times are durations such as `"400 millis"`, not ticks.
+
+| Before | Now |
+| --- | --- |
+| `Timeline.define({ initial, timeline })` | `yield* Timeline.make({ from, play })` |
+| `Tween.to("x", 0, 24, "outCubic")` | `Timeline.to("x", 0, "400 millis", "outCubic")` |
+| `Timeline.cue("Ready", { onSkip: true })` | `Timeline.call(ready.emit(), { onSkip: true })`, with what the cue was for |
+| `Entrance.advance(state)` | Nothing. Give `autoplay: true`, or call `entrance.play` |
+| `Entrance.sample(state, alpha).x` | `entrance.values.x`, which is smooth on a page by itself |
+| `pause`, `resume`, `seek`, `skip` | The same on what `make` returned, without a state |
+| `cancel` | `entrance.pause`, or let the node or its mode end |
+| `completed` | `entrance.finished` |
+| A timeline that is built again to send a value elsewhere | [`Tween.make`](/guides/timeline/#send-a-value-somewhere) |
+
+`Tween.sample` and `Tween.curves` are as they were.
+
+### Abilities
+
+See [abilities](/guides/abilities/).
+
+| Before | Now |
+| --- | --- |
+| `Ability.define({ resources, groups, abilities })` | `yield* Ability.make<{ Boost: void; Land: { readonly pad: number } }>()("Flight", { pools, groups }, flight => ({ Boost: …, Land: … }))` |
+| `resources: { energy: 8 }` | `pools: { energy: { max: 8 } }` |
+| `target: Schema.Struct({ pad })` | The data of the ability in the type |
+| `windup`, `channel`, `recovery` | `cast`, a timeline with `Timeline.wait` and `Timeline.repeat` |
+| A `pulse` that the node applies | `Timeline.call(…)` in the cast |
+| `charges: { max: 2, recharge: 90 }` | `charges: { max: 2, every: "1500 millis" }` |
+| `Flight.cast(state, request)`, a `Result` | `flight.cast("Land", { pad: 7 })`, an Effect that fails with an `Ability.Refusal` |
+| `Flight.step(state)` | Nothing. The node does it |
+| `Flight.cancel(state)`, with `Idle` or `Uninterruptible` | `flight.cancel`, which says whether it stopped a cast |
+| `Flight.status(state, "Boost")` | `flight.refusal("Boost")` and `flight.charges("Boost")` |
+| `Flight.gain`, `Flight.grant` | `flight.pools.energy.add(2)`, `flight.grant("Boost")` |
+| `Flight.request` in an `Input.choice` | An `Input.button` for each ability, or a choice with the target |
+| `Flight.failure` in a message | `Ability.Refusal` |
+
 ## Multiplayer
 
 | Before | Now |
@@ -416,4 +475,3 @@ The imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and 
 | `Scene.withPreparation` | A node of the page that loads with `Node.fork` and passes the result as `props`. See [loading](/guides/page/#use-a-service-and-wait-for-it) |
 | `$.random.for(key)` | `Random` of Effect. Systems keep the keyed form |
 | `Game`, `Roster` | `Node.simulation`, and the options of a session |
-| `events` on a statechart | `accepts` |

@@ -11,12 +11,11 @@ const read = game => game.read(sky => sky.garden)
 /** A whole garden in Node: two trees grown, one beam cancelled, and Bloom refusing to be interrupted. */
 const record = Effect.gen(function*() {
   const game = yield* Session.run(SkybloomGame, { record: true })
-  const rain = target => Keeper.Cast({ request: { _tag: "Rain", target } })
-  const beam = target => Keeper.Cast({ request: { _tag: "Sunbeam", target } })
+  const rain = target => Keeper.Rain({ target }), beam = target => Keeper.Sunbeam({ target })
   const timeline = {
     1: rain(0), 2: rain(1), 37: beam(0), 81: Keeper.Cancel, 84: beam(0),
     178: rain(1), 214: beam(1), 307: rain(2), 343: beam(2),
-    436: Keeper.Cast({ request: { _tag: "Bloom" } }), 450: Keeper.Cancel
+    436: Keeper.Bloom, 450: Keeper.Cancel
   }
   const rejected = []
   let seen = 0
@@ -29,18 +28,19 @@ const record = Effect.gen(function*() {
     seen = game.heard.length
     const model = read(game)
     // Light tracks growth until Bloom spends it.
-    const spent = model.bloomedAt !== null || model.spells.active?.request._tag === "Bloom"
+    const spent = model.bloomedAt !== null || model.casting?.ability === "Bloom"
     const grown = model.trees.reduce((total, tree) => total + tree.growth, 0)
-    assert.equal(grown, model.spells.resources.light + (spent ? 9 : 0))
+    assert.equal(grown, model.light + (spent ? 9 : 0))
     if (tick === 81) {
-      assert.equal(model.spells.active, null)
+      assert.equal(model.casting, undefined)
       assert.equal(model.trees[0].growth, 1)
     }
-    if (tick === 168) assert.equal(model.spells.resources.light, 3)
-    if (tick === 427) assert.equal(model.spells.resources.light, 9)
-    if (tick === 436) assert.equal(model.spells.resources.light, 0)
+    if (tick === 168) assert.equal(model.light, 3)
+    if (tick === 427) assert.equal(model.light, 9)
+    if (tick === 436) assert.equal(model.light, 0)
+    if (tick === 450) assert.equal(model.casting?.ability, "Bloom")
   }
-  assert.deepEqual(rejected, [[2, "Cooldown"], [450, "Uninterruptible"]])
+  assert.deepEqual(rejected, [[2, "Cooldown"]])
   assert.equal(read(game).bloomedAt, 508)
   return Replay.encode(game.recording())
 })
