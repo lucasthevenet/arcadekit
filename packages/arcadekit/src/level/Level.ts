@@ -16,6 +16,7 @@ import { ldtk } from "./ldtk.js"
 import { tiled } from "./tiled.js"
 
 export { InvalidLevel, type Format, type Grid, type Placement }
+export { type Sections, world, type World } from "./world.js"
 export type Objects = Readonly<Record<string, Schema.ConstraintCodec<unknown, unknown>>>
 type Item<T extends Objects, Side extends "Type" | "Encoded"> = {
   [K in keyof T & string]: Placement & { readonly _tag: K; readonly props: T[K][Side] }

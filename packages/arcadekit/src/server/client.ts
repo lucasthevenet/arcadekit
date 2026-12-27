@@ -52,7 +52,7 @@ export interface Client<E = never, R = never, out S extends Shape = Shape> {
   readonly lead: () => number
 }
 
-export interface JoinOptions<E = never, R = never> extends Omit<OpenOptions<E, R>, "role" | "checkpoint" | "maxPrediction"> {
+export interface JoinOptions<E = never, R = never> extends Omit<OpenOptions<E, R>, "role" | "checkpoint" | "maxPrediction" | "maxTold"> {
   readonly match: string
 }
 

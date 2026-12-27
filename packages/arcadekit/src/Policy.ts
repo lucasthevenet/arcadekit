@@ -14,6 +14,11 @@ export interface Authority<E = never, R = never> {
   readonly tag: string
   readonly run: (occasion: { readonly tick: number; readonly message: unknown }) =>
     Effect.Effect<readonly { readonly _tag: string }[], E, R>
+  /**
+   * What to do with an answer larger than a packet has room for in any tick. The game is then not told. Without it the
+   * answer is sent all the same, and it ends the match when the packet cannot hold it. Sizes are in characters.
+   */
+  readonly oversized?: (message: { readonly _tag: string }, size: number, limit: number) => Effect.Effect<void>
 }
 
 /**

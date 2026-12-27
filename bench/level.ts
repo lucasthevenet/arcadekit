@@ -5,9 +5,10 @@
 import { strict as assert } from "node:assert"
 import { performance } from "node:perf_hooks"
 import { Effect, Schema } from "effect"
-import { Message, Node, Node2D } from "arcadekit"
-import { Level, Partition, Region } from "arcadekit/level"
+import { Node, Node2D } from "arcadekit"
+import { Level } from "arcadekit/level"
 import { Bounds2, Vec2 } from "arcadekit/math"
+import { Spatial2D } from "arcadekit/spatial"
 import { Story } from "arcadekit/testing"
 
 const Terrain = Level.define({ Tree: Schema.Struct({}) }, { tiles: ["Floor"] })
@@ -22,81 +23,81 @@ const maps = Array.from({ length: 16 }, (_, i) => Effect.runSync(Level.decode(Te
     objects: Array.from({ length: 4 }, (_, j) => ({ id: j + 1, type: "Tree", x: j * 9, y: j * 7 }))
   }]
 })))
-const catalog = Partition.make(Array.from({ length: 10_000 }, (_, i) => ({
-  id: String(i), bounds: Bounds2.fromCenter(Vec2.make(i % 100 * 64, Math.floor(i / 100) * 64), Vec2.make(64, 64)),
-  value: maps[i % maps.length]!
-})))
-const players = [0, 1, 2, 3], lead = 4
-const near = (tick: number) => Partition.interest(catalog, players.map(i =>
-  Bounds2.fromCenter(Vec2.make(200 + tick * (i + 2), 900 + i * 1250 + tick), Vec2.make(144, 144))))
-
-class Announced extends Message.authority("Announced", { change: Region.changeSchema(Terrain.schema) }) {}
+const ids = Array.from({ length: 10_000 }, (_, i) => String(i)), mapOf = (id: string) => maps[Number(id) % maps.length]!
+const places = Object.fromEntries(ids.map((id, i) => [id, {
+  bounds: Bounds2.fromCenter(Vec2.make(i % 100 * 64, Math.floor(i / 100) * 64), Vec2.make(64, 64)),
+  // The maps are in memory, so nothing loads these.
+  map: Level.asset(Terrain, "tiled", `${id}.tmj`)
+}]))
+const World = Level.world("World", Terrain, places), index = Spatial2D.bvh(ids, id => places[id]!.bounds)
+const players = [0, 1, 2, 3]
+const areas = (tick: number) => players.map(i =>
+  Bounds2.fromCenter(Vec2.make(200 + tick * (i + 2), 900 + i * 1250 + tick), Vec2.make(144, 144)))
+const near = (tick: number) => [...new Set(areas(tick).flatMap(area => index.overlap(area)))].sort()
 
 class Tree extends Node.Service<Tree>()("Tree", {
   make: ({ at }: { readonly at: Node2D.At }) => Effect.as(Node2D.place(at), {})
 }) {}
 class Section extends Node.Service<Section>()("Section", {
-  props: Schema.Struct({ id: Schema.String, plan: Terrain.schema }),
-  make: Effect.fnUntraced(function*({ id, plan }) {
-    yield* Level.add(plan, { Tree: (item, at) => Tree.add(item.id, { at }) })
+  props: Schema.Struct(World.props),
+  make: Effect.fnUntraced(function*({ id, map }) {
+    yield* Level.add(map, { Tree: (item, at) => Tree.add(item.id, { at }) })
     return { id }
   })
 }) {}
 class Land extends Node.Service<Land>()("Land", {
   make: Effect.gen(function*() {
-    const state = yield* Node.state(Region.initial<typeof Terrain.schema.Type>(), { schema: Region.schema(Terrain.schema) })
-    const sections = yield* Node.group("Sections", Section)
-    yield* Node.connect(Node.told(Announced), ({ change }) => state.update(now => Region.schedule(now, change)))
-    yield* Node.process(Effect.gen(function*() {
-      const next = Region.activate(yield* state.get, yield* Node.tick)
-      yield* state.set(next.state)
-      yield* sections.free(({ id }) => next.exited.some(chunk => chunk.id === id))
-      for (const { id, value } of next.entered) yield* sections.spawn({ id, plan: value })
-    }))
+    const sections = yield* World.stream("Sections", Section, { around: Effect.map(Node.tick, areas) })
     return {
       active: Effect.map(sections.all, all => all.map(({ id }) => id).sort()),
-      trees: Effect.map(Node.all(Tree), all => all.length),
-      missing: (wanted: readonly string[]) => Effect.map(state.get, now => Region.diff(now, wanted))
+      trees: Effect.map(Node.all(Tree), all => all.length)
     }
   })
 }) {}
-const Game = Node.simulation(Land, { accepts: [Announced] })
+const Game = Node.simulation(Land, { emits: [World.Wanted], accepts: [World.Arrived] })
 
 const open = () => Effect.runSync(Story.simulate(Game))
+/** The sections that the authority tells each tick of, for the machine that goes on from the checkpoint. */
+const told: (readonly string[])[] = []
+let answered = 0
 /** What an authority does for a tick, with every map already in memory. */
-function advance(story: ReturnType<typeof open>, tick: number) {
-  const { enter, leave } = story.read(({ missing }) => missing(near(tick)))
-  if (enter.length || leave.length) {
-    story.submit(new Announced({
-      change: { tick: tick + lead, enter: enter.map(id => ({ id, value: catalog.get(id) })), leave }
-    }))
-  }
+function advance(tick: number) {
+  const questions = story.emitted.slice(answered)
+  answered = story.emitted.length
+  told[tick] = questions.flatMap(({ message }) => (message as typeof World.Wanted.Type).ids)
+  tell(story, tick)
+}
+function tell(story: ReturnType<typeof open>, tick: number) {
+  for (const id of told[tick]!) story.submit(new World.Arrived({ id, map: mapOf(id) }))
   story.tick()
 }
 
 const story = open()
-for (let tick = 1; tick <= 100; tick++) advance(story, tick)
+for (let tick = 1; tick <= 100; tick++) advance(tick)
 const checkpoint = story.checkpoint()
 const times: number[] = []
 for (let tick = 101; tick <= 700; tick++) {
   const start = performance.now()
-  advance(story, tick)
+  advance(tick)
   times.push(performance.now() - start)
-  const active = near(tick - lead)
-  assert.deepEqual(story.read(({ active }) => active), active)
+  const active = story.read(({ active }) => active), now = near(tick)
+  assert.ok(active.every(id => now.includes(id)))
+  // A map takes a tick, and more when the players uncover more than four sections at once.
+  const seen = [1, 2, 3].map(ago => near(tick - ago))
+  assert.deepEqual(now.filter(id => !active.includes(id) && seen.every(ids => ids.includes(id))), [])
   assert.equal(story.read(({ trees }) => trees), active.length * 4)
 }
 
 // Another machine goes on from the checkpoint and ends in the same match.
 const resumed = open()
 resumed.restore(checkpoint)
-for (let tick = 101; tick <= 700; tick++) advance(resumed, tick)
+for (let tick = 101; tick <= 700; tick++) tell(resumed, tick)
 assert.equal(resumed.checkpoint(), story.checkpoint())
 
 times.sort((a, b) => a - b)
 const percentile = (p: number) => +times[Math.ceil(times.length * p) - 1]!.toFixed(3)
 console.table({
-  sections: catalog.ids.length, players: players.length, ticks: times.length,
+  sections: ids.length, players: players.length, ticks: times.length,
   p50ms: percentile(0.5), p95ms: percentile(0.95), p99ms: percentile(0.99),
   checkpointBytes: Buffer.byteLength(checkpoint)
 })

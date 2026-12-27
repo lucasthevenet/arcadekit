@@ -63,6 +63,11 @@ export interface OpenOptions<E = never, R = never> {
   /** Policies of this session. They run only when this machine is the authority. */
   readonly policies?: readonly Policy.Authority<E, R>[]
   /**
+   * How many characters the authority can say in one tick, when a packet has to hold them. What does not fit waits for the
+   * next tick.
+   */
+  readonly maxTold?: number
+  /**
    * Online only. An authority confirms a tick as soon as every member's frame is in, and runs the policies of that
    * tick. A client predicts and waits to be told. A local session is always the authority of its own simulation.
    */
@@ -167,7 +172,7 @@ export function open<E = never, R = never, S extends Shape = Shape>(
 ): Running<E, R, S> {
   const plan = child.session
   if (plan.mode === "replica") throw new TypeError("A replicated session runs on its authority alone")
-  const { policies = [], record: keep = false, checkpointInterval = 60, maxPrediction, retain, dt } = options
+  const { policies = [], record: keep = false, checkpointInterval = 60, maxPrediction, maxTold = Infinity, retain, dt } = options
   const window = maxPrediction ?? defaultWindow
   const grace = options.confirmationDelay ?? Math.max(1, Math.floor(window / 2))
   if (!Number.isSafeInteger(grace) || grace < 1 || grace > window) {
@@ -192,8 +197,8 @@ export function open<E = never, R = never, S extends Shape = Shape>(
   let sure: Echo[] | undefined
   /** What was pressed and told for each member since the last tick. */
   const acted = new Map<string, Act[]>()
-  /** What the authority says in the next tick. */
-  let notes: readonly Note[] = []
+  /** What the authority says next, in this order. */
+  let notes: readonly { readonly note: Note; readonly size: number }[] = []
   const tape = keep
     ? recorder(game, start, {
       props: () => encodeProps(game.compiled, plan.props), checkpointInterval
@@ -240,10 +245,22 @@ export function open<E = never, R = never, S extends Shape = Shape>(
   const carried = (player: string, frame: Frame): Frame => raise(frame, ...acted.get(player) ?? [])
 
   /** The message goes into a tick as JSON, so every machine reads the same and the recording holds it. */
-  const post = (message: { readonly _tag: string }) => {
+  const written = (message: { readonly _tag: string }) => {
     const declared = game.compiled.accepts.get(message._tag)
     if (!declared) throw new TypeError(`${game.name} does not list ${message._tag} in accepts`)
-    notes = [...notes, freeze({ tag: message._tag, body: jsonOf(declared, "ignore").encode(message) })]
+    const note: Note = freeze({ tag: message._tag, body: jsonOf(declared, "ignore").encode(message) })
+    return { note, size: maxTold === Infinity ? 0 : JSON.stringify(note).length + 1 }
+  }
+  /** What goes into the next tick: as much as fits, and one message in any case. */
+  const due = () => {
+    let count = 0
+    for (let size = 0; count < notes.length; count++) {
+      size += notes[count]!.size
+      if (count > 0 && size > maxTold) break
+    }
+    const now = notes.slice(0, count).map(({ note }) => note)
+    notes = notes.slice(count)
+    return now
   }
 
   /** What a policy has still to handle, in tick order. One worker at a time takes them, so answers keep that order. */
@@ -254,7 +271,11 @@ export function open<E = never, R = never, S extends Shape = Shape>(
   const answer = Effect.gen(function*() {
     for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
       const { tick, fact, policy } = next
-      for (const message of yield* policy.run({ tick, message: fact.message })) post(message)
+      for (const message of yield* policy.run({ tick, message: fact.message })) {
+        const next = written(message)
+        if (next.size > maxTold && policy.oversized) yield* policy.oversized(message, next.size, maxTold)
+        else notes = [...notes, next]
+      }
     }
   }).pipe(Effect.ensuring(Effect.sync(() => { working = false })))
 
@@ -321,7 +342,7 @@ export function open<E = never, R = never, S extends Shape = Shape>(
     },
     submit(message) {
       if (role !== "authority") throw new TypeError("Only the authority of a session sends it messages")
-      post(message)
+      notes = [...notes, written(message)]
     },
     outgoing(player, frame) {
       const full = carried(player, frame)
@@ -365,10 +386,10 @@ export function open<E = never, R = never, S extends Shape = Shape>(
           // for it, and so does what the authority says. A client is told both, so it adds neither.
           if (role === "authority") {
             for (const player of acted.keys()) if (!mine.includes(player)) line.add(next, player, carried(player, neutral))
-            if (notes.length > 0) line.tell(next, notes)
+            const told = due()
+            if (told.length > 0) line.tell(next, told)
           }
           acted.clear()
-          notes = []
           if (local) line.settle(next)
           else {
             line.advance()

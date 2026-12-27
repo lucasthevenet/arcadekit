@@ -3,13 +3,12 @@ import { readFileSync } from "node:fs"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { Input, Node, Node2D, Player } from "arcadekit"
-import { Asset } from "arcadekit/assets"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
-import { Level, Partition, Region } from "arcadekit/level"
-import { Bounds2, Bounds3, Mat4, Vec2, Vec3 } from "arcadekit/math"
+import { Level } from "arcadekit/level"
+import { Mat4, Vec2, Vec3 } from "arcadekit/math"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
-import { AlpineGame, Controls, Ready, Stops, length } from "./fixtures/level/level.ts"
+import { AlpineGame, Controls, Line, type SectionId, Stops, length } from "./fixtures/level/level.ts"
 import { present } from "../src/internal/kernel/players.js"
 import { many, shared } from "./hosting.ts"
 
@@ -258,194 +257,70 @@ it.effect("spawn bindings survive ECS restore and unloading never removes a recy
   assert.notEqual(second.entity.generation, links[0]!.entity.generation)
 }))
 
-const box = (x: number) => Bounds2.make(Vec2.make(x, -5), Vec2.make(x + 10, 5))
-
-const section = (id: string) => {
+const section = (id: SectionId) => {
   const source = readFileSync(new URL(`./fixtures/level/levels/${id}.tmj`, import.meta.url), "utf8")
-  return { id, value: Effect.runSync(Level.decode(Stops, "tiled", source)) }
+  return new Line.Arrived({ id, map: Effect.runSync(Level.decode(Stops, "tiled", source)) })
 }
 
-it.effect("Alpine Post waits at inactive boundaries, ignores stale loads and clears a scheduled change on reset", () => Effect.gen(function*() {
-  const ready = (id: string) => new Ready({ chunks: [section(id)] })
-  const { East: east, West: west } = Controls
+it.effect("Alpine Post waits at the border of a section that is not there, and gets its letters back on a restart", () => Effect.gen(function*() {
   const driver = Player.Id.make("0")
   const story = yield* Story.simulate(AlpineGame, { roster: [driver] })
-  const model = () => story.read(route =>
-    Effect.all({ x: route.train.x, regions: route.regions, collected: route.collected, wanted: route.wanted }))
-  const advance = (n: number, ...inputs: (Input.Pressable | Ready)[]) => {
-    for (const input of inputs) story.raise(driver, input)
+  const model = () => story.read(route => Effect.all({
+    x: route.train.x, open: route.sections, collected: route.collected, letters: Effect.map(route.letters, all => all.map(it => it.section))
+  }))
+  const advance = (n: number, input?: Input.Pressable) => {
+    if (input) story.raise(driver, input)
     story.tick(n)
   }
+  const { East: east, West: west } = Controls
   advance(60, east)
-  assert.equal(model().x, 190)
-  advance(24, ready("1"))
-  assert.deepEqual(model().regions.active, [])
-  assert.equal(model().regions.pending.length, 1)
+  assert.deepEqual(model(), { x: 190, open: [], collected: [], letters: [] })
+  story.submit(section("1"))
   advance(1)
-  assert.deepEqual(model().regions.active.map(c => c.id), ["1"])
+  assert.deepEqual(model().open, ["1"])
+  assert.deepEqual(model().letters, ["1"])
   advance(160)
-  assert.deepEqual(model().wanted.enter, ["2"])
   assert.ok(model().x < length && model().x >= length - 4)
-  advance(125, west)
-  advance(1, ready("2"))
-  assert.deepEqual(model().regions.pending, [])
-  advance(20, east)
-  advance(1, ready("2"))
-  assert.equal(model().regions.pending.length, 1)
-  advance(25, Controls.Restart)
-  assert.deepEqual(model().wanted, { enter: ["1"], leave: [] })
-  assert.deepEqual(model().regions.active, [])
-  assert.equal(model().collected.length, 0)
+  assert.deepEqual([model().collected, model().letters], [["1"], []])
+  story.submit(section("2"))
+  advance(20)
+  assert.ok(model().x > length)
+  // The first section goes and comes back, and its letter stays collected.
+  advance(150)
+  assert.deepEqual(model().open, ["2"])
+  advance(200, west)
+  story.submit(section("1"))
+  advance(130)
+  assert.deepEqual([model().open, model().collected, model().letters], [["1"], ["1", "2"], []])
+  advance(1, Controls.Restart)
+  assert.deepEqual(model(), { x: 190, open: ["1"], collected: [], letters: ["1"] })
 }))
 
-it.effect("a late announcement rolls a predicted section back and replays to the same state", () =>
-  Effect.gen(function*() {
-    // The dispatcher's machine is the authority and the driver's frames reach it; the window is wider than the
-    // stretch below, so the authority waits for the driver instead of confirming its own prediction.
-    const dispatch = Player.Id.make("0"), driver = Player.Id.make("1")
-    const game = yield* shared(many(AlpineGame, { room: "alpine", seats: 2 }), { role: "authority", record: true, checkpointInterval: 1, maxPrediction: 48, confirmationDelay: 36 })
-    game.line.enroll(1, present([dispatch, driver]))
-    const both = { [dispatch]: Input.neutral, [driver]: Input.neutral }
-    for (let tick = 1; tick <= 104; tick++) {
-      yield* game.tick(both)
-      yield* game.confirm(tick)
-    }
-    assert.deepEqual(game.read(route => route.wanted), { enter: ["1"], leave: [] })
-
-    // Thirty ticks neither machine has acknowledged, so the empty route below is a prediction.
-    for (let i = 0; i < 30; i++) yield* game.tick()
-    assert.deepEqual(game.read(route => route.regions).active, [])
-    assert.deepEqual(game.progress().missing, [dispatch, driver])
-
-    // The section the dispatcher announced on the first of them arrives late, and it activates inside the re-run.
-    game.tell(dispatch, new Ready({ chunks: [section("1")] }))
-    game.line.submit(105, dispatch, game.outgoing(dispatch, Input.neutral))
-    for (let tick = 106; tick <= 134; tick++) game.line.submit(tick, dispatch, Input.neutral)
-    for (let tick = 105; tick <= 134; tick++) game.line.submit(tick, driver, Input.neutral)
-    yield* game.confirm(134)
-    assert.deepEqual(game.progress(), {
-      confirmed: 134, predicted: 134, rollbacks: 1, mispredicted: 1, corrected: { tick: 105, depth: 30 }, missing: []
-    })
-    assert.deepEqual(game.read(route => route.regions).active.map(c => c.id), ["1"])
-
-    // The recording carries the announced plans, so a replay never needs the editor files.
-    const tape = yield* Replay.decode(Replay.encode(game.recording()!))
-    const end = yield* Replay.run(AlpineGame, tape)
-    assert.deepEqual(end.diverged, [])
-    assert.equal(end.checkpoint, game.checkpoint())
-  }))
-
-it.effect("the authority drops a peer's unreadable announcement and keeps the match running", () => Effect.gen(function*() {
-  // A message crosses the network as data, and a peer can send one that does not fit the schema it claims.
-  const dispatch = Player.Id.make("0"), driver = Player.Id.make("1")
-  const game = yield* shared(many(AlpineGame, { room: "alpine", seats: 2 }), { role: "authority", checkpointInterval: 1, maxPrediction: 48, confirmationDelay: 2 })
-  game.line.enroll(1, present([dispatch, driver]))
-  const broken = { actions: { [Ready.tag]: [{ chunks: [{ id: "1" }] }] }, groups: [] }
-  const both = { [dispatch]: Input.neutral, [driver]: broken }
-  for (let tick = 1; tick <= 4; tick++) {
-    yield* game.tick(both)
+it.effect("a map that comes late rolls a predicted match back and replays to the same state", () => Effect.gen(function*() {
+  // The window is wider than the stretch below, so the authority waits for the driver and does not confirm its own prediction.
+  const driver = Player.Id.make("0")
+  const game = yield* shared(many(AlpineGame, { room: "alpine", seats: 1 }), { role: "authority", record: true, checkpointInterval: 1, maxPrediction: 48, confirmationDelay: 36 })
+  game.line.enroll(1, present([driver]))
+  for (let tick = 1; tick <= 104; tick++) {
+    yield* game.tick({ [driver]: Input.neutral })
     yield* game.confirm(tick)
   }
-  assert.equal(game.progress().confirmed, 4)
-  assert.deepEqual(game.read(route => route.regions).pending, [])
-  assert.deepEqual(game.read(route => route.wanted), { enter: ["1"], leave: [] })
+  game.submit(section("1"))
+  for (let i = 0; i < 30; i++) yield* game.tick()
+  assert.deepEqual(game.read(route => route.sections), ["1"])
+  const east = { actions: { [Controls.East.id]: { held: true, pressed: true } }, groups: [] }
+  game.line.submit(105, driver, east)
+  for (let tick = 106; tick <= 134; tick++) game.line.submit(tick, driver, Input.neutral)
+  yield* game.confirm(134)
+  assert.deepEqual(game.progress(), {
+    confirmed: 134, predicted: 134, rollbacks: 1, mispredicted: 1, corrected: { tick: 105, depth: 30 }, missing: []
+  })
+  assert.deepEqual(game.read(route => route.sections), ["1"])
+  assert.ok(game.read(route => route.train.x) > 190)
 
-  // An announcement the game can read is still heard, in the frame right after the one it dropped.
-  game.tell(dispatch, new Ready({ chunks: [section("1")] }))
-  yield* game.tick(both)
-  assert.equal(game.read(route => route.regions).pending.length, 1)
-}))
-
-it("2D and 3D interest includes shared boundaries and is independent of player and region order", () => {
-  const entries = [{ id: "z", value: 4, bounds: box(-10) }, { id: "a", value: 2, bounds: box(0) },
-    { id: "b", value: 0, bounds: box(10) }]
-  const map = Partition.make(entries)
-  const shared = Bounds2.point(Vec2.zero), edge = Bounds2.point(Vec2.make(20, 0))
-  assert.deepEqual(Partition.interest(map, [shared, shared]), ["a", "z"])
-  assert.deepEqual(Partition.interest(map, [edge, shared]), ["a", "b", "z"])
-  assert.deepEqual(Partition.interest(Partition.make(entries.reverse()), [shared, edge]), ["a", "b", "z"])
-  assert.deepEqual(Partition.interest(map, []), [])
-  assert.equal(map.get("b"), 0)
-  assert.throws(() => map.get("missing"))
-  assert.throws(() => Partition.make([...entries, ...entries]))
-  const stacked = Partition.make3D([0, 1].map(z => ({
-    id: String(z), bounds: Bounds3.point(Vec3.make(0, 0, z)), value: z
-  })))
-  assert.deepEqual(Partition.interest(stacked, [Bounds3.point(Vec3.unitZ)]), ["1"])
-})
-
-it("interest queries agree with a scan over a sparse region catalog", () => {
-  const entries = Array.from({ length: 500 }, (_, i) => ({
-    id: String(i), bounds: Bounds2.fromCenter(Vec2.make((i * 37) % 239, (i * 479) % 181), Vec2.make(i % 13, i % 12)), value: i
-  }))
-  const map = Partition.make(entries)
-  for (let i = 0; i < 100; i++) {
-    const areas = [box(i), Bounds2.fromCenter(Vec2.make(i + 40, i * 2), Vec2.make(15, 10))]
-    const expected = entries.filter(e => areas.some(a => Bounds2.intersects(a, e.bounds))).map(e => e.id).sort()
-    assert.deepEqual(Partition.interest(map, areas), expected)
-  }
-})
-
-it("future region batches are immutable, checkpointable and applied only on the announced tick", () => {
-  const codec = Region.schema(things.schema)
-  const first = Region.initial([{ id: "a", value: plan }])
-  const second = Region.schedule(first, { tick: 4, enter: ["z", "b"].map(id => ({ id, value: plan })), leave: ["a"] })
-  const diff = Region.diff(second, ["b", "a", "b"])
-  assert.deepEqual(diff, { enter: ["a"], leave: ["z"] })
-  const third = Region.schedule(second, { tick: 6, enter: [{ id: "a", value: plan }], leave: diff.leave })
-  const before = Region.activate(third, 3)
-  assert.equal(before.state.active, first.active)
-  assert.deepEqual(before.entered, [])
-  const data = Schema.encodeSync(codec)(before.state)
-  const restore = Schema.decodeUnknownSync(codec)
-  const restored = restore(JSON.parse(JSON.stringify(data)))
-  const four = Region.activate(restored, 4)
-  assert.deepEqual(four, Region.activate(before.state, 4))
-  assert.deepEqual(four.entered.map(c => c.id), ["b", "z"])
-  assert.deepEqual(four.exited.map(c => c.id), ["a"])
-  const six = Region.activate(four.state, 6)
-  assert.deepEqual(six.state.active.map(c => c.id), ["a", "b"])
-  assert.ok(Object.isFrozen(six.state.active[0]!.value))
-  assert.equal(first.pending.length, 0)
-  assert.equal(second.pending.length, 1)
-  assert.throws(() => Region.activate(third, 5))
-  assert.throws(() => Region.activate(third, 0))
-  assert.throws(() => Region.schedule(second, { tick: 4, enter: [], leave: [] }))
-  assert.throws(() => Region.schedule(second, { tick: 5, enter: [], leave: ["a"] }))
-  assert.throws(() => Region.schedule(second, { tick: 5, enter: [{ id: "z", value: plan }], leave: ["z"] }))
-  assert.throws(() => Region.initial([...first.active, ...first.active]))
-  assert.throws(() => restore({ ...data, tick: 4 }))
-  assert.throws(() => restore({ ...data, active: [] }))
-  assert.throws(() => restore({ ...data, pending: [...data.pending].reverse() }))
-})
-
-it.live("assets load independently of activation, share cache entries and release on failure or scope exit", () => Effect.gen(function*() {
-  const requests: string[] = []
-  const ref = Level.asset(things, "tiled", "cave.tmj")
-  const bad = Level.asset(things, "tiled", "bad.tmj")
-  const map = Partition.make([
-    { id: "a", value: ref, bounds: box(0) }, { id: "b", value: ref, bounds: box(10) },
-    { id: "bad", value: bad, bounds: box(20) }
-  ])
-  yield* Effect.gen(function*() {
-    const missing = yield* Effect.flip(Region.load(map, ["a", "missing"]))
-    assert.ok(missing instanceof Region.UnknownRegion)
-    assert.deepEqual(requests, [])
-    const chunks = yield* Effect.scoped(Region.load(map, ["b", "a", "a"]))
-    assert.deepEqual(chunks.map(c => c.id), ["a", "b"])
-    assert.equal(chunks[0]!.value, chunks[1]!.value)
-    assert.deepEqual(chunks[0]!.value, plan)
-    assert.deepEqual(requests, ["cave.tmj"])
-    assert.equal((yield* Asset.stats).leases, 0)
-    const failure = yield* Effect.flip(Region.load(map, ["a", "bad"]))
-    assert.ok(failure instanceof Asset.LoadError)
-    assert.equal(failure.stage, "decode")
-    assert.ok(failure.cause instanceof Level.InvalidLevel)
-    assert.equal((yield* Asset.stats).leases, 0)
-  }).pipe(Effect.scoped, Effect.provide(Asset.layer({
-    fetch: async url => {
-      requests.push(url)
-      return Response.json(url === "bad.tmj" ? {} : tiled())
-    }
-  })))
+  // The recording has the maps, so a replay never needs the editor files.
+  const tape = yield* Replay.decode(Replay.encode(game.recording()!))
+  const end = yield* Replay.run(AlpineGame, tape)
+  assert.deepEqual(end.diverged, [])
+  assert.equal(end.checkpoint, game.checkpoint())
 }))

@@ -1,5 +1,5 @@
 // Type checks the examples of DESIGN.md, and holds its table of names to what the modules export.
-// `Level.world` is a stub until it is built, and all else is the package. Run `pnpm run build:core` before it. Nothing of this is part of the library.
+// Run `pnpm run build:core` before it. Nothing of this is part of the library.
 import { strict as assert } from "node:assert"
 import { spawnSync } from "node:child_process"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
@@ -29,8 +29,7 @@ try {
   writeFileSync(join(work, "tsconfig.json"), JSON.stringify({
     extends: join(root, "tsconfig.json"),
     compilerOptions: {
-      composite: false, noEmit: true, noUnusedLocals: false, noUnusedParameters: false,
-      paths: { "arcadekit/level": [join(here, "stub/arcadekit-level.d.ts")] }
+      composite: false, noEmit: true, noUnusedLocals: false, noUnusedParameters: false
     },
     files: [...programs.keys(), join(here, "refused.ts")], references: []
   }))
@@ -42,7 +41,7 @@ try {
 }
 console.log(`refused.ts: ${read("refused.ts").match(/^\/\/ @ts-expect-error/gm).length} mistakes, and tsc reports each one`)
 
-// Every export of the build is in the table, by its old name or by its new one. Every new name is in the stubs, or built.
+// Every export of the build is in the table, by its old name or by its new one, and every new name is built.
 const exportsOf = (folder, index) => [...read(`${folder}/${index}`).matchAll(/export \* as (\w+) from "\.\/(\w+)\.js"/g)]
   .flatMap(([, module, file]) => {
     const text = read(`${folder}/${file}.d.ts`)
@@ -53,12 +52,10 @@ const exportsOf = (folder, index) => [...read(`${folder}/${index}`).matchAll(/ex
   })
 const dist = "../../packages/arcadekit/dist"
 const today = ["level", "spatial"].flatMap(name => exportsOf(`${dist}/${name}`, "index.d.ts"))
-const planned = [...exportsOf("stub", "arcadekit-level.d.ts"), ...today.filter(name => name.startsWith("Spatial"))]
 const rows = doc.split("### Old name to new name")[1].split("\n### ")[0].split("\n").filter(line => /^\| (`|None \|)/.test(line))
 const names = column => new Set(rows.flatMap(row =>
   [...row.split(" | ")[column].matchAll(/`((?:Level|Partition|Region|Spatial[23]D|Transform[23]D)\.\w+)/g)].map(([, name]) => name)))
 const from = names(0), to = names(1)
-console.log(`names: ${from.size} old and ${to.size} new ones in the table, for ${today.length} exports of the build and ${planned.length} planned`)
+console.log(`names: ${from.size} old and ${to.size} new ones in the table, for ${today.length} exports of the build`)
 report("no row", today.filter(name => !from.has(name) && !to.has(name)))
-report("planned without a row", planned.filter(name => !to.has(name)))
-report("not planned", [...to].filter(name => !planned.includes(name)))
+report("not built", [...to].filter(name => !today.includes(name)))

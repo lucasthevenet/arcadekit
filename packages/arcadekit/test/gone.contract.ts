@@ -5,6 +5,7 @@
 import { Effect } from "effect"
 import { Input, Node, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
+import * as Levels from "arcadekit/level"
 import * as Quality from "arcadekit/quality"
 import * as Server from "arcadekit/server"
 import { Bounds2, Vec2 } from "arcadekit/math"
@@ -170,3 +171,9 @@ index.nearest(Vec2.zero, { exclude: things[0]!.entity })
 void index.within(Vec2.zero, 1)[0]!.entity
 // @ts-expect-error the type of your own items
 export type Indexed = Spatial2D.Entry
+
+// A world in sections is one thing, and nobody names the tick in which a section comes in.
+// @ts-expect-error `Level.world`
+void Levels.Partition
+// @ts-expect-error `stream` and `load` of a `Level.world`
+void Levels.Region

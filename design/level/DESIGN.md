@@ -1,11 +1,11 @@
 # Level and Spatial: the library owns how a map gets into a game
 
-Status: **second version. Shape A was chosen in review, and stages 1 to 5 are built.** It covers `arcadekit/level` (`Level`, `Partition`, `Region`) and `arcadekit/spatial` (`Spatial2D`, `Spatial3D`, `Transform2D`, `Transform3D`). Both are older than nodes, and [#944](https://github.com/lucasthevenet/arcadekit/pull/944) barely touched them.
+Status: **second version. Shape A was chosen in review, and stages 1 to 6 are built.** It covers `arcadekit/level` (`Level`, `Partition`, `Region`) and `arcadekit/spatial` (`Spatial2D`, `Spatial3D`, `Transform2D`, `Transform3D`). Both are older than nodes, and [#944](https://github.com/lucasthevenet/arcadekit/pull/944) barely touched them.
 
 - The aim that decided it is a world too large for the machine of a player, as in an MMORPG.
 - The [first version](https://github.com/lucasthevenet/arcadekit/blob/bf0218700b41cf0ba1ec1e5a49fbafb24de9c759/design/level/DESIGN.md) recommended shape B and has the games in both shapes. Section 6 says why B lost.
 - The research on Godot is in [GODOT.md](GODOT.md). Section 2 sums it up.
-- `node design/level/check.mjs` type checks the games of section 5 against the package, and `Level.world` against its stub in `stub/`. It also checks that the table of names covers every export.
+- `node design/level/check.mjs` type checks the games of section 5 against the package. It also checks that the table of names covers every export.
 - "Measured" means that I ran it, with Node 22.24. "Inferred" means that I read the code and drew the conclusion.
 
 ## In short
@@ -121,13 +121,14 @@ Three things follow.
 | `Arrived` | The message that brings one map | `accepts` of the game |
 | `load(game)` | The policy that answers `Wanted` | `policies` of the room or the session |
 
-This is what `stream` does, and I ran each line in a real `Room` with a prototype on the public API.
+This is what `stream` does. Each line has a test, most of them in a real `Room` (`test/level-world.test.ts`).
 
 - **It asks for a section when a player comes near, and adds its node on the tick the map arrives.** `sections.of(id)` is empty until then, so a game can hold players at the border.
-- **It asks for at most four sections at a time.** The rest follow as maps arrive. Without the limit, nine sections of 256×256 tiles ended a match with `Packet too large`. With it, all nine were there after 7 ticks (measured).
-- **It asks again after ten seconds without an answer.** A policy that is at work when a server stops is not in the save, so its answer never comes. Without the second question, that section stayed missing. The prototype asked after one second (measured).
+- **It asks for at most four sections at a time.** The rest follow as maps arrive. It also keeps a tick short. Without it, p95 of `bench:level` is 4.2 ms in place of 3.0 ms (measured).
+- **It asks again after ten seconds without an answer.** A policy that is at work when a server stops is not in the save, so its answer never comes. Without the second question, that section stayed missing (measured). A section that was asked for in vain comes after all others, so a few broken maps cannot keep the rest away.
 - **A map that arrives for a section that nobody is near any more is dropped.** So is a second one for the same section.
 - **A load that fails is logged, and the match goes on.** The stream asks again. In a policy written by hand, a failed load ends the match. With two failures in a row, the section came in on the third try (measured).
+- **A map that is too large for a packet is logged, and the match goes on.** The log has the id, the size and the limit. The size is checked in the session, because only the session knows its packets. `Policy.Authority` has a new hook for it, `oversized`.
 - **`props` is asked once for each section that comes in**, and its answer is saved with the node, as in `Player.each`. That is the place for progress, such as which crystals are gone. Without it, a class that needs more than `id` and `map` does not compile.
 
 A game with two worlds gives them two names, because the name is part of the tags `Land.Wanted` and `Land.Arrived`.
@@ -148,7 +149,7 @@ Three limits remain, and this design does not lift them.
 
 - **One room is one process.** A world with thousands of players needs many rooms and a way to walk from one into the next. That is a design of its own.
 - **A large section stalls the server.** With sections of 256×256 tiles, the slowest 5% of ticks take 63 ms or more, and with 512×512 tiles about 255 ms (measured, 4 players, the second in one run). A tick at 60 per second has 16.7 ms. The map is checked, written and hashed on the tick it arrives. Sections of 64×64 fit.
-- **Four maps have to fit into one packet.** A room for one player can send 279,552 characters in a tick, and one for four players 697,344 (`src/internal/kernel/wire.ts:196`). A map of 256×256 tiles is about 143 KB. So four of them fit for four players and not for one.
+- **In a shared room, a map has at most 139,264 characters.** A packet keeps that much free for the authority, whatever the players send in the same tick. What does not fit waits for the next tick, so several maps are spread. A map of 128×128 tiles fits, and one of 256×256 tiles, about 143 KB, does not. The prototype let it through when the players sent little, and then a player could have ended the match by sending more. A game on one machine and a room that shows a view have no limit.
 
 ### `Spatial2D` and `Spatial3D`
 
@@ -439,7 +440,7 @@ const TreasuryGame = Node.simulation(Treasury)
 $ node design/level/check.mjs
 games: tsc passes on cave.ts, land.ts, turret.ts, hoard.ts
 refused.ts: 15 mistakes, and tsc reports each one
-names: 66 old and 37 new ones in the table, for 71 exports of the build and 37 planned
+names: 66 old and 37 new ones in the table, for 57 exports of the build
 ```
 
 ## 6. The shapes that lost
@@ -500,7 +501,7 @@ B is faster and smaller in every row about cost. It asks each machine to hold th
 
 ### The weakest points
 
-1. **The limit of problem 2 stays.** A map that is too large for a packet still ends the match. Four at a time makes that rarer when many come at once, and lowers the size that is safe. Stage 6 has to check the size where the map is loaded, and fail that load with the id and the limit in the log.
+1. **A map that is too large for a shared room never comes in.** It no longer ends the match, and the log of the server says why. The players still stand at the border of a section that stays closed, and the server loads the map again every ten seconds. A larger limit would need maps in several packets, which is a change of the wire.
 2. **A large map stalls the tick it arrives on.** I tried to write the tiles as one string. The p95 with 512×512 tiles went from 254 to 165 ms, and the save from 6.1 to 16.4 MB (one run each). That is not enough to justify it.
 3. **Policies run one at a time.** The four maps of one question load together, but a question waits for the one before it. One slow file delays the next sections. This is a rule of `Policy` and not of this design.
 4. **A section that comes back starts anew.** What should last has to go through `props`. This is so today, and in Godot. A player who walks along a border makes sections come and go, and each time the map is sent again. A second, larger distance for leaving could be added later without breaking anything.
@@ -512,6 +513,7 @@ B is faster and smaller in every row about cost. It asks each machine to hold th
 | Caller | Change | Stage |
 | --- | --- | --- |
 | `src/level/Partition.ts` | Uses the new index until it goes | 2, 6 |
+| `src/internal/kernel/session.ts`, `src/server/authority.ts`, `src/Policy.ts` | The authority spreads what it says over ticks, and a policy hears of an answer that is too large | 6 |
 | `src/navigation/mesh.ts` | Indexes the polygons themselves. `overlap` keeps the order of the list, on which its loop relies | 2 |
 | `src/browser/sprites.ts` | None. `Level.Grid` stays | |
 | `packages/arcadekit/package.json` | None. The paths `./level` and `./spatial` stay | |
@@ -528,7 +530,7 @@ B is faster and smaller in every row about cost. It asks each machine to hold th
 | `test/fixtures/level/` (Alpine Post) | The dispatcher, `Ready` and the streaming node go. The train still waits at a border | 5, 6 |
 | `test/fixtures/spatial/` (Survey) | `{ item }` in place of `{ entity }`, and in stage 7 an import | 2, 7 |
 | `test/fixtures/sprites/` | None | |
-| `test/level.test.ts` | Import tests get layers. Those of `Region` give way to tests of `Level.world` | 5, 6 |
+| `test/level.test.ts` | Import tests get layers. Those of `Region` give way to `test/level-world.test.ts` | 5, 6 |
 | `test/spatial.test.ts`, `test/transforms.test.ts` | Same cases, items in place of refs. Stage 7 changes imports | 2, 7 |
 | `test/level.contract.ts`, `test/spatial.contract.ts` | The lines of [refused.ts](refused.ts) | 2, 3, 5, 6 |
 | `test/level.e2e.mjs`, `test/spatial.e2e.mjs` | The first loses "queued" and "Switch in", because no tick is named. The second stays | 6 |
@@ -536,7 +538,7 @@ B is faster and smaller in every row about cost. It asks each machine to hold th
 
 ### What does not change
 
-The readers and what they accept, `Level.InvalidLevel`, assets, physics queries, `Interest`, policies, how a tree is saved and rolled back, and the wire.
+The readers and what they accept, `Level.InvalidLevel`, assets, physics queries, `Interest`, how a tree is saved and rolled back, and the wire. Policies get `oversized`, and nothing they have changes.
 
 ## 8. Stages
 
@@ -547,7 +549,7 @@ Each stage after the first is a pull request with its changeset, its rows in the
 3. **`member` and `nearest`. Built, in this pull request.** `src/internal/node/near.ts` is new, and the tree did not change. *Check:* order, ties, modes, bodies, new and freed nodes, and two histories that go on from one commit. A crowd of 260 nodes compares each answer with a plain reading of the tick before, and gives the same bytes after each rollback and from each checkpoint. I broke it in nine ways, and each one failed a test. *`bench:spatial`:* plays a game with 100, 300 and 1,000 members, see the table below. *`bench:level`:* did not move.
 4. **`Session.add` gives its match the services around it. Built, in this pull request.** `Session.watch` does it too, at home and in a room. No name changes, so there is no row in the migration guide. A match in a room had the seat, the player and the nodes of its page in reach, and it no longer has. *Check:* a service, a nearer one, a view, a solver for one match, and a match that keeps its own time and chance. I broke it in six ways, and each one failed a test. *Benchmarks:* neither of them opens a page, so none move (inferred).
 5. **`Level.add`, and layers and ids checked at the import. Built, in this pull request.** `Region` still works. The tree and the import share one rule for names, in `src/internal/node/name.ts`. Alpine Post adds its things from a handler, so it keeps its loop until stage 6. *Check:* `test:level`, with each trap 5 to 7 as a test. I broke it in eleven ways, and each one failed a test. *`bench:level`:* uses `Level.add` and did not move, see the table below.
-6. **`Level.world`.** `Partition` and `Region` go, with the fixture, the second half of the guide and `bench:level`. Needs 5. *Check:* `test:level` with its round trip in Node and in Chromium. In a real `Room`: a late joiner, a section left before its map arrives, a load that fails twice, a map that is too large, a server that stops between question and answer, and a room that shows a view. *`bench:level`:* p95 from 4.2 to about 3.5 ms, and the checkpoint from 912,092 to about 369,665 bytes.
+6. **`Level.world`. Built, in this pull request.** `Partition` and `Region` are gone, with the fixture, the second half of the guide and `bench:level`. The session spreads what an authority says over several ticks when a packet cannot hold it. *Check:* `test:level` with its round trip in Node and in Chromium. In a real `Room`: a late joiner, a section left before its map arrives, a load that fails twice, a map that is too large, a server that stops between question and answer, and a room that shows a view. I broke it in 19 ways, and each one fails a test. *`bench:level`:* p95 from 4.2 to 3.0 ms, and the checkpoint from 912,092 to 369,618 bytes, see the table below.
 7. **`Transform2D` and `Transform3D` in `arcadekit/ecs`.** Only imports change, and a saved world loads as before. *Check:* `transforms.test.ts`, with a checkpoint from before. *Benchmarks:* `bench:spatial` does not move. Refuse it if a change of imports is not worth it to you.
 
 | `bench:level`, 5 runs of each in turn | p50 | p95 | p99 | Checkpoint |
@@ -556,8 +558,12 @@ Each stage after the first is a pull request with its changeset, its rows in the
 | After stage 1, the game | 0.165 ms (0.157 to 0.187) | 4.208 ms (4.103 to 4.848) | 6.664 ms (6.378 to 8.252) | 912,092 bytes |
 | Before stage 5, the same day | 0.149 ms (0.140 to 0.155) | 4.087 ms (4.061 to 4.126) | 5.803 ms (5.449 to 6.100) | 912,092 bytes |
 | After stage 5 | 0.149 ms (0.147 to 0.153) | 4.081 ms (4.039 to 4.140) | 5.773 ms (5.762 to 6.134) | 912,092 bytes |
+| Before stage 6, 7 runs | 0.151 ms (0.142 to 0.160) | 4.174 ms (4.040 to 4.244) | 5.568 ms (5.518 to 6.332) | 912,092 bytes |
+| After stage 6, 7 runs | 0.078 ms (0.075 to 0.084) | 2.962 ms (2.901 to 3.301) | 4.631 ms (4.199 to 5.416) | 369,618 bytes |
 
 Stage 1 made nothing slower. The new benchmark includes the message with the maps, the nodes and the state of a match, which the old one left out. The checkpoint doubles because each map is in it twice (problem 4). A tick at p95 is one on which maps are announced. A profile of the same game has 57% of the run in the schema parser of Effect, which reads and writes the maps.
+
+Stage 6 does not make a map cheaper. Its p95 is lower because at most four maps come in one tick, where up to seven did. The same 539 maps then take 170 ticks in place of 143. Without the limit of four, p95 is 4.223 ms (4.138 to 4.325), as before the stage. So a player who uncovers many sections at once waits a few ticks longer for the last one. The checkpoint is smaller because a map is in it once.
 
 | `bench:spatial`, 7 runs of each in turn, 10,000 boxes | Grid build | Grid, 500 queries | BVH build | BVH, 500 queries |
 | --- | --- | --- | --- | --- |
@@ -579,7 +585,7 @@ The highest number of 1,000 members, and that of 300, are from one run. When 1,0
 - **Everything that needs all maps on every machine**, for the reason in section 6. A game with a small world can still put its maps into a layer today, and `Level.add` works with them.
 - **A tick on which a section becomes active**, as in `Region.schedule`. It does not save a client a rollback (problem 12), and a load that is slower than planned ends the match (problem 1).
 - **Options for the limit of four and the ten seconds.** Nobody has asked for other numbers, and options can come later.
-- **Asking for every section in sight at once.** It is faster when it works: 80 small sections were there after 2 ticks, and with the limit after 45 (measured). It ends the match when the maps are large.
+- **Asking for every section in sight at once.** It is faster when it works: 80 small sections were there after 2 ticks, and with the limit after 45 (measured). It also makes the slowest ticks longer.
 - **Tiles written as one string.** See the second of the weakest points.
 - **`nearest` that goes through all nodes for each question.** It needs no `member`. With 1,000 enemies that all ask, a tick took 48.8 ms, and 5.6 ms with an index (measured).
 - **Scene tiles.** A cell that makes a node hides who owns it, and Godot shows what follows: a collected coin comes back. An object layer says the same thing openly.

@@ -484,7 +484,7 @@ See [abilities](/guides/abilities/).
 
 ## Levels
 
-What a map has and its definition does not is an error of the import. `Level.add` turns the objects of a map into nodes.
+What a map has and its definition does not is an error of the import. `Level.add` turns the objects of a map into nodes, and `Level.world` streams a world in sections. `Partition` and `Region` are gone.
 
 | Before | Now |
 | --- | --- |
@@ -494,6 +494,14 @@ What a map has and its definition does not is an error of the import. `Level.add
 | `{ at: Level.position(item) }`, which has no rotation | The `at` that a handler of `Level.add` gets |
 | An ID with a slash or a leading `#` | Another ID. Such a map no longer loads |
 | `Level.Plan<T, "Encoded">` | `Level.Plan<T, string, "Encoded">` |
+| `Partition.make([{ id, bounds, value }])`, `Partition.make3D` | `Level.world("Land", Cave, { mine: { bounds, map } })`, flat or with volumes |
+| `Partition.interest(catalog, areas)` | `around` of `Land.stream`. For anything else, `Spatial2D.bvh(entries, entry => entry.bounds)` and its `overlap` |
+| A state with `Region.schema`, and a `process` that calls `Region.activate`, adds and frees | `Land.stream("Sections", Section, { around })` |
+| A message with `Region.changeSchema`, sent for a later tick | `emits: [Land.Wanted]` and `accepts: [Land.Arrived]` of the game. Nobody names a tick |
+| `Region.diff` and `Region.load` in a policy or a page | `policies: [Land.load(Game)]` |
+| `Region.UnknownRegion` | None. An ID that the world does not have does not compile |
+
+Checkpoints and recordings of a game that used `Region` do not load any more, because its state and its messages have another form.
 
 ## Behavior trees
 
