@@ -1,6 +1,6 @@
 # Level and Spatial: the library owns how a map gets into a game
 
-Status: **second version. Shape A was chosen in review, and stage 1 is built.** Nothing in `packages/` has changed yet. It covers `arcadekit/level` (`Level`, `Partition`, `Region`) and `arcadekit/spatial` (`Spatial2D`, `Spatial3D`, `Transform2D`, `Transform3D`). Both are older than nodes, and [#944](https://github.com/lucasthevenet/arcadekit/pull/944) barely touched them.
+Status: **second version. Shape A was chosen in review, and stages 1 and 2 are built.** It covers `arcadekit/level` (`Level`, `Partition`, `Region`) and `arcadekit/spatial` (`Spatial2D`, `Spatial3D`, `Transform2D`, `Transform3D`). Both are older than nodes, and [#944](https://github.com/lucasthevenet/arcadekit/pull/944) barely touched them.
 
 - The aim that decided it is a world too large for the machine of a player, as in an MMORPG.
 - The [first version](https://github.com/lucasthevenet/arcadekit/blob/bf0218700b41cf0ba1ec1e5a49fbafb24de9c759/design/level/DESIGN.md) recommended shape B and has the games in both shapes. Section 6 says why B lost.
@@ -35,7 +35,7 @@ const index = Spatial2D.grid(boids, boid => Bounds2.point(boid.at), { cellSize: 
 
 ## 1. The problems
 
-A **trap** is code that looks right and is wrong. **Untidy** code works and costs attention. Paths without a folder in front are in `packages/arcadekit/`, and `level.md` is `apps/docs/src/content/docs/guides/level.md`.
+The lines are those of b9c975b, before any stage. A **trap** is code that looks right and is wrong. **Untidy** code works and costs attention. Paths without a folder in front are in `packages/arcadekit/`, and `level.md` is `apps/docs/src/content/docs/guides/level.md`.
 
 | # | Problem | Where, and an example | Verdict |
 | --- | --- | --- | --- |
@@ -438,7 +438,7 @@ const TreasuryGame = Node.simulation(Treasury)
 $ node design/level/check.mjs
 games: tsc passes on cave.ts, land.ts, turret.ts, hoard.ts
 refused.ts: 15 mistakes, and tsc reports each one
-names: 66 exports today, 66 in the table. 37 exports planned, 37 in the table
+names: 66 old and 37 new ones in the table, for 64 exports of the build and 37 planned
 ```
 
 ## 6. The shapes that lost
@@ -542,7 +542,7 @@ The readers and what they accept, `Level.InvalidLevel`, assets, physics queries,
 Each stage after the first is a pull request with its changeset, its rows in the migration guide and its lines in `test/gone.contract.ts`. Unit tests, contracts and the type check run in all of them.
 
 1. **A benchmark that sees the problem. Built, in this pull request.** `bench:level` runs the game of today's guide: nodes, messages and a checkpoint of the match. No API changes. *Check:* it asserts the active sections and their trees on every timed tick, and that a match restored from the checkpoint ends in the same bytes. I broke the game in four ways, and each one failed the run. *`bench:level`:* see the table below.
-2. **An index over any list.** `Spatial2D`, `Spatial3D`, `mesh.ts`, the fixture, the example and the math guide. *Check:* `test:spatial`, the navigation tests, and a property that compares each query with a scan, ties included. *`bench:spatial`:* the prototype was no slower. Grid build 7.5 to 8.4 ms before and 6.2 to 8.7 after, 500 queries 2.0 to 2.5 ms before and 1.9 to 2.7 after. The stage must show the same.
+2. **An index over any list. Built, in this pull request.** `Spatial2D`, `Spatial3D`, `mesh.ts`, `Partition.ts`, the fixture, the example and the math guide. *Check:* `test:spatial`, the navigation tests, and a test that compares each query with a scan of the list, with many ties and with a filter. I broke the index in six ways, and each one failed a test. *`bench:spatial`:* builds are faster, and a query of the BVH takes 0.1 µs more, see the table below.
 3. **`member` and `nearest`.** *Check:* order, ties, new and freed nodes, and the same answer after a rollback and after a restore. *`bench:spatial`:* gets 100, 300 and 1,000 members. *`bench:level`:* does not move, because its game has no members.
 4. **`Session.add` gives its match the services around it.** *Check:* the four lines of the appendix, which fail today, for `add` and for `watch`. A patched copy of the build passes them (measured). *Benchmarks:* none move.
 5. **`Level.add`, and layers and ids checked at the import.** `Region` still works. *Check:* `test:level`, with each trap 5 to 7 as a test. *`bench:level`:* no slower than after stage 1.
@@ -554,7 +554,14 @@ Each stage after the first is a pull request with its changeset, its rows in the
 | Before stage 1, `Region` in a loop | 0.050 ms (0.044 to 0.059) | 0.107 ms (0.081 to 0.158) | 0.184 ms (0.135 to 0.313) | 426,373 bytes |
 | After stage 1, the game | 0.165 ms (0.157 to 0.187) | 4.208 ms (4.103 to 4.848) | 6.664 ms (6.378 to 8.252) | 912,092 bytes |
 
-Nothing became slower. The new benchmark includes the message with the maps, the nodes and the state of a match, which the old one left out. The checkpoint doubles because each map is in it twice (problem 4). A tick at p95 is one on which maps are announced. A profile of the same game has 57% of the run in the schema parser of Effect, which reads and writes the maps.
+Stage 1 made nothing slower. The new benchmark includes the message with the maps, the nodes and the state of a match, which the old one left out. The checkpoint doubles because each map is in it twice (problem 4). A tick at p95 is one on which maps are announced. A profile of the same game has 57% of the run in the schema parser of Effect, which reads and writes the maps.
+
+| `bench:spatial`, 7 runs of each in turn, 10,000 boxes | Grid build | Grid, 500 queries | BVH build | BVH, 500 queries |
+| --- | --- | --- | --- | --- |
+| Before stage 2 | 7.87 ms (7.38 to 8.21) | 1.96 ms (1.89 to 2.18) | 25.6 ms (24.6 to 26.3) | 1.27 ms (1.22 to 1.41) |
+| After stage 2 | 6.61 ms (5.91 to 7.44) | 2.14 ms (1.84 to 2.42) | 23.3 ms (22.9 to 24.1) | 1.36 ms (1.24 to 1.53) |
+
+The ranges of the queries overlap. So I also timed both versions in one process, 600 rounds each. The grid is the same, at 1.38 and 1.40 ms. The BVH goes from 0.78 to 0.83 ms for 500 queries, which is 0.1 µs for each. That is the step from a place in the list to its item. Two other ways to write it were no faster.
 
 ## 9. Rejected
 

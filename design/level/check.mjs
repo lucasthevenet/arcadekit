@@ -42,7 +42,7 @@ try {
 }
 console.log(`refused.ts: ${read("refused.ts").match(/^\/\/ @ts-expect-error/gm).length} mistakes, and tsc reports each one`)
 
-// Every export of today has its row, and every name in the second column exists.
+// Every export of the build is in the table, by its old name or by its new one. Every new name is in the stubs.
 const exportsOf = (folder, index) => [...read(`${folder}/${index}`).matchAll(/export \* as (\w+) from "\.\/(\w+)\.js"/g)]
   .flatMap(([, module, file]) => {
     const text = read(`${folder}/${file}.d.ts`)
@@ -58,8 +58,7 @@ const rows = doc.split("### Old name to new name")[1].split("\n### ")[0].split("
 const names = column => new Set(rows.flatMap(row =>
   [...row.split(" | ")[column].matchAll(/`((?:Level|Partition|Region|Spatial[23]D|Transform[23]D)\.\w+)/g)].map(([, name]) => name)))
 const from = names(0), to = names(1)
-console.log(`names: ${today.length} exports today, ${from.size} in the table. ${planned.length} exports planned, ${to.size} in the table`)
-report("no row", today.filter(name => !from.has(name)))
-report("not an export today", [...from].filter(name => !today.includes(name)))
+console.log(`names: ${from.size} old and ${to.size} new ones in the table, for ${today.length} exports of the build and ${planned.length} planned`)
+report("no row", today.filter(name => !from.has(name) && !to.has(name)))
 report("planned without a row", planned.filter(name => !to.has(name)))
 report("not planned", [...to].filter(name => !planned.includes(name)))
