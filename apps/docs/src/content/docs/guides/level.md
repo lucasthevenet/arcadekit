@@ -136,4 +136,4 @@ class Treasury extends Node.Service<Treasury>()("Treasury", {
 
 Keep the links in a resource, beside the entities they point at. `Level.despawn(world, links)` resolves each original entity generation, so another entity can safely reuse a collected item's slot.
 
-Run `pnpm run test:level` to replay a 1,840-tick round trip from Node in Chromium with fetching disabled and exercise the browser controls. `pnpm run bench:level` measures interest, scheduling, activation and state validation for four players in 10,000 regions. It checks membership every tick and repeats the run from a checkpoint.
+Run `pnpm run test:level` to replay a 1,840-tick round trip from Node in Chromium with fetching disabled and exercise the browser controls. `pnpm run bench:level` times the game of this guide for an authority with four players in 10,000 sections, with its messages and its checkpoint. It checks the active sections every tick and repeats the run from the checkpoint.
