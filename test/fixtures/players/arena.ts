@@ -52,4 +52,4 @@ export class Arena extends Node.Service<Arena>()("Relay", {
   })
 }) {}
 
-export const ArenaGame = Node.simulation(Arena, { input: [Pad], emits: [Lap] })
+export const ArenaGame = Node.simulation(Arena, { input: [Pad], emits: [Lap], players: 64 })

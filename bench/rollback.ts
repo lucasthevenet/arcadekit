@@ -43,7 +43,9 @@ function run(size: number, stress: boolean) {
     const delay = stress ? 2 : 0
     let step = -warmup
     const traffic = Profiler.traffic()
-    const host = yield* openHost(many(ArenaGame, { room, seats: size, props: { length: 32 } }), { dt: 1 / hz, record: true, ...(delay > 0 && { confirmationDelay: delay }) })
+    const host = yield* openHost(many(ArenaGame, { room, seats: size, props: { length: 32 } }), {
+      dt: 1 / hz, record: true, ...(delay > 0 && { confirmationDelay: delay })
+    })
     function connect(player: string) {
       return Effect.gen(function*() {
         const scope = yield* Effect.acquireRelease(Scope.make(), closing => Scope.close(closing, Exit.void))
@@ -52,7 +54,8 @@ function run(size: number, stress: boolean) {
         const held: Held[] = []
         // One peer in six sends late, and under stress every peer does now and then.
         const lag = () => stress && (step + Number(player)) % 23 === 0 ? 1 + Math.abs(step) % 2 : 0
-        const client = yield* joinHost(ArenaGame, holding(remote, held, () => step, lag), { match: room }).pipe(Scope.provide(scope))
+        const client = yield* joinHost(ArenaGame, holding(remote, held, () => step, lag), { match: room, dt: 1 / hz })
+          .pipe(Scope.provide(scope))
         return { scope, player, wire: remote, client, held, unread: 0 }
       })
     }

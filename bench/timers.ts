@@ -29,7 +29,7 @@ class Timers extends Node.Service<Timers>()("Timers", {
 const Game = Node.simulation(Timers, { emits: [Drew] })
 
 const open = (checkpoint?: string) =>
-  Session.run(Game, { seed: 7, ...checkpoint === undefined ? {} : { checkpoint } })
+  Session.run(Game, { seed: 7, ...checkpoint === undefined ? {} : { resume: checkpoint } })
 
 await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const game = yield* open()
