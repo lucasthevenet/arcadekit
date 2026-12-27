@@ -10,12 +10,20 @@ import { Replay } from "arcadekit/replay"
 
 // These tests need control over complete pages, including navigation, workers and multiple clients.
 export const test = base.extend({
-  browser: async ({}, use) => {
+  chromium: [async ({}, use) => {
     const browser = await chromium.launch({ executablePath: chromiumPath })
     try {
       await use(browser)
     } finally {
       await browser.close()
+    }
+  }, { scope: "worker" }],
+  /** The browser of the worker. Its pages close with the test, so no game plays on beside the next one. */
+  browser: async ({ chromium }, use) => {
+    try {
+      await use(chromium)
+    } finally {
+      await Promise.all(chromium.contexts().map(context => context.close()))
     }
   }
 })
