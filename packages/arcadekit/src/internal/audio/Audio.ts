@@ -12,28 +12,111 @@ import type { Bound } from "../../browser/Renderer.js"
 import * as Node from "../../Node.js"
 import * as Node2D from "../../Node2D.js"
 import * as Node3D from "../../Node3D.js"
+import { compressing, cutoffOf, gainOf } from "./ask.js"
 import { limitOf, Mixer } from "./desk.js"
-import type { AudioError, Bus, BusSettings, Clip, Stats, Stream } from "./device.js"
+import type { AudioError, Bus, BusSettings, Clip, Master, Send, Stats, Stream } from "./device.js"
+import { mixing } from "./mix.js"
 import { hearing, type Point } from "./places.js"
 import { cueing } from "./shot.js"
-import { gainOf, sounding } from "./sound.js"
+import { sounding } from "./sound.js"
+import { stepping } from "./step.js"
 
 export { Mixer } from "./desk.js"
-export { AudioError, type Bus, type BusSettings, type Clip, type Master, master, type State, type Stats, type Stream } from "./device.js"
+export {
+  AudioError, type Bus, type BusSettings, type Clip, type Compressor, type Master, master, type Reverb, type Send, type State, type Stats,
+  type Stream
+} from "./device.js"
 export type { Point } from "./places.js"
 export { silent, type SilentSettings, type Trace } from "./silent.js"
 
 /**
  * Declare a bus, as a constant beside the sounds that use it. Everything goes on to the {@link master}.
  *
+ * A sound passes its compressor, its reverb, its gain and then its filter. The sends come last, so a bus that is quiet or
+ * muffled sends less as well. What changes while the page runs is for {@link mix}.
+ *
+ * @example
+ * ```ts
+ * import { Asset } from "arcadekit/assets"
+ * import { Audio } from "arcadekit/audio"
+ *
+ * export const music = Audio.bus("music", { gain: 0.8, compressor: { threshold: -18, ratio: 4 } })
+ * export const hall = Audio.bus("hall", { reverb: { impulse: Asset.sound("/hall.wav") } })
+ * export const effects = Audio.bus("effects", { maxVoices: 12, sends: [{ to: hall, gain: 0.3 }] })
+ * ```
+ *
  * @category Buses
  * @since 1.0.0-alpha.3
  */
 export const bus = (name: string, settings: BusSettings = {}): Bus => {
-  if (settings.gain !== undefined) gainOf(settings.gain)
+  const { gain, lowpass, compressor, reverb, sends = [] } = settings
+  if (name === "master") throw new TypeError("Every bus goes on to the master, and `Audio.master` is that one")
+  for (const one of [gain, reverb?.wet, reverb?.dry, ...sends.map(it => it.gain)]) if (one !== undefined) gainOf(one)
+  if (lowpass !== undefined) cutoffOf(lowpass)
+  if (compressor) compressing(compressor)
   if (settings.maxVoices !== undefined) limitOf(settings.maxVoices)
   return { ...settings, _tag: "Bus", name }
 }
+
+/**
+ * What a {@link mix} asks of a bus. What is an Effect is asked on each tick.
+ *
+ * @category Buses
+ * @since 1.0.0-alpha.3
+ */
+export interface MixProps {
+  /**
+   * Linear. It multiplies the gain of the bus and what other nodes ask for, and at 0 the bus is silent. It is asked of the
+   * tick that every machine agrees on, because it can turn silence into sound.
+   */
+  readonly gain?: Bound<number>
+  /** Cutoff of a low-pass filter in hertz, at least 10. The lowest one that anybody asks for counts. */
+  readonly lowpass?: Bound<number | undefined>
+  /** Feed another bus as well. The highest gain that anybody asks for counts. */
+  readonly sends?: readonly Send<Bound<number>>[]
+  /** How long the bus takes to get there, and back when this node goes. Without it there is no wait, and no click either. */
+  readonly fade?: Duration.Input
+}
+/**
+ * Change a bus for as long as this node is there: a volume that the player chose, music that goes down while somebody
+ * speaks, a filter while a menu is open. When the node goes, or its mode is left, what it asked for goes with it, and
+ * nobody has to know how the bus was before or who else changes it.
+ *
+ * Two of them count together: gains multiply, and of the filters and the sends the strongest one counts. For a followed
+ * game node it counts from when every machine agrees that the node is there until they agree on its end.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Mode, Node, Seat } from "arcadekit"
+ * import { Asset } from "arcadekit/assets"
+ * import { Audio } from "arcadekit/audio"
+ *
+ * const hall = Audio.bus("hall", { reverb: { impulse: Asset.sound("/hall.wav") } }), music = Audio.bus("music")
+ * const Menu = Input.actions("Menu", { Pause: Input.button(), Quieter: Input.button() })
+ *
+ * export class Page extends Node.Service<Page>()("Page", {
+ *   make: Effect.gen(function*() {
+ *     const volume = yield* Node.state(1)
+ *     yield* Node.connect(Seat.anyone.pressed(Menu.Quieter), () => volume.update(now => Math.max(0, now - 0.1)))
+ *     yield* Audio.mix(Audio.master, { gain: volume.get })
+ *     yield* Mode.make<{ Play: void; Pause: void }>()("Phase", "Play", phase => ({
+ *       Play: Node.connect(Seat.anyone.pressed(Menu.Pause), () => phase.go("Pause")),
+ *       Pause: Effect.gen(function*() {
+ *         yield* Audio.mix(music, { lowpass: 500, gain: 0.6, sends: [{ to: hall, gain: 0.5 }], fade: "250 millis" })
+ *         yield* Node.connect(Seat.anyone.pressed(Menu.Pause), () => phase.go("Play"))
+ *       })
+ *     }))
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Buses
+ * @since 1.0.0-alpha.3
+ */
+export const mix = <B extends Bus | Master>(
+  bus: B, props: MixProps & (B extends Master ? { /** There is nothing behind the master. */ readonly sends?: never } : unknown)
+): Effect.Effect<void, never, Node.Making | Node.OnPage | Mixer> => mixing(bus, props)
 
 /**
  * Play this address while it loads, such as a long piece of music. It has no exact start, and it keeps its pitch at another
@@ -205,6 +288,45 @@ export class Sound extends Node.Service<Sound>()("Sound", {
     readonly ended: Node.Heard<void>
   }, never, Node.Making | Node.OnPage | Mixer> => sounding(props)
 }) {}
+
+/**
+ * Keep the sounds below this node in step, such as the layers of one piece of music. They have one clock, so all of them
+ * start on the same sample once all are loaded. One that comes later, or comes back from silence, joins where the others are.
+ *
+ * Fade a layer in with its `gain`, or let a mode add it. Hold all of them with the `playing` of each. When no layer plays
+ * any more, the clock stands still. `rate` is that of all of them. Of a stream nobody knows where it is, so it cannot be one.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Mode, Node } from "arcadekit"
+ * import { Asset } from "arcadekit/assets"
+ * import { Audio } from "arcadekit/audio"
+ *
+ * const layer = (url: string) => ({ clip: Asset.sound(url), loop: true, fade: "700 millis" }) as const
+ *
+ * export class Score extends Node.Service<Score>()("Score", {
+ *   make: Effect.gen(function*() {
+ *     const danger = yield* Node.state(false)
+ *     yield* Audio.inStep({ rate: Effect.map(danger.get, danger => danger ? 1.05 : 1) })
+ *     yield* Audio.Sound.add("Calm", layer("/calm.ogg"))
+ *     yield* Audio.Sound.add("Chase", { ...layer("/chase.ogg"), gain: Effect.map(danger.get, danger => danger ? 1 : 0) })
+ *     const guest = yield* Mode.make<{ Alone: void; Boss: void }>()("Guest", "Alone", () => ({
+ *       Alone: Effect.void,
+ *       Boss: Audio.Sound.add("Drums", layer("/drums.ogg"))
+ *     }))
+ *     return { alarm: danger.set(true), boss: guest.go("Boss") }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Sounds
+ * @since 1.0.0-alpha.3
+ */
+export const inStep = ({ rate = 1 }: {
+  /** Speed and pitch of all of them: 2 is an octave higher and twice as fast. */
+  readonly rate?: Bound<number>
+} = {}): Effect.Effect<void, never, Node.Making | Node.OnPage | Mixer> => stepping(rate)
 
 /**
  * How one shot of a {@link cue} sounds. It is said once, so nothing here is bound.

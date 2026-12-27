@@ -2,9 +2,11 @@
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import { Asset } from "../../assets/index.js"
-import { Desk, Mixer } from "./desk.js"
+import { compressing } from "./ask.js"
+import { Desk, Mixer, soft } from "./desk.js"
 import {
-  AudioError, type Bus, type Driver, type Look, type Master, master, type Start, type State, type Track, type Voice
+  AudioError, type Bus, type Clip, type Compressor, type Driver, type Level, type Look, type Master, master, restingOf, type Reverb,
+  type Start, type State, type Track, type Voice
 } from "./device.js"
 import { type Faded, fader, insert, lowpass } from "./fader.js"
 
@@ -14,6 +16,8 @@ export interface Settings {
   /** Whoever made a context closes it. Without one, this layer makes and closes its own. */
   readonly context?: AudioContext
   readonly latencyHint?: AudioContextLatencyCategory | number
+  /** For everything that is heard, as the last thing before the speakers. */
+  readonly compressor?: Compressor
   /** Whose gestures unlock the device. The document by default. */
   readonly unlockOn?: EventTarget
   /** Go on while the page is hidden. */
@@ -26,6 +30,25 @@ const block = 128
 const gestures = ["pointerdown", "pointerup", "touchend", "click", "keydown"]
 /** Seconds in which a voice follows what is bound, so that no step of it is a click. */
 const glide = 0.02
+
+/** What a bus is made of: compressor, reverb, gain, and then a low-pass once it asks for one. The master and the sends come last. */
+interface Strip {
+  /** Where a sound goes in. */
+  readonly input: AudioNode
+  readonly gain: Faded<GainNode>
+  readonly sends: Map<Bus, Faded<GainNode>>
+  readonly echo: { readonly node: ConvolverNode; readonly impulse: Clip; state: "empty" | "loading" | "ready" } | undefined
+  filter: Faded<BiquadFilterNode> | undefined
+  level: Level
+}
+
+function reverberating(context: AudioContext, { impulse, wet = 1, dry = 0 }: Reverb, to: AudioNode) {
+  // Otherwise the input turns mono when a sound ends, and the echo of whatever is on the right ends with it.
+  const input = new GainNode(context), node = new ConvolverNode(context, { channelCount: 2, channelCountMode: "explicit" })
+  input.connect(node).connect(new GainNode(context, { gain: wet })).connect(to)
+  input.connect(new GainNode(context, { gain: dry })).connect(to)
+  return { input, echo: { node, impulse, state: "empty" as const } }
+}
 
 /** The nodes that a voice of any kind has: source, low-pass and distance once it asks for them, gain, pan, and then the bus. */
 function output(context: AudioContext, source: AudioNode, { gain, fade, at, look }: Start, bus: AudioNode) {
@@ -60,20 +83,79 @@ function output(context: AudioContext, source: AudioNode, { gain, fade, at, look
   }
 }
 
-const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn = document, playHidden = false }: Settings) => Effect.gen(function*() {
+const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn = document, playHidden = false, compressor }: Settings) => Effect.gen(function*() {
+  const scope = yield* Effect.scope, services = yield* Effect.context<never>()
   let unlocked = context.state === "running"
   const running = () => context.state === "running", state = (): State => running() ? "running" : unlocked ? "hidden" : "locked"
 
   // Buses -------------------------------------------------------------------------------------------------------------
-  const strips = new Map<Bus | Master, GainNode>()
-  function strip(bus: Bus | Master): GainNode {
+  const strips = new Map<Bus | Master, Strip>()
+  const wayOut = (bus: Bus | Master) => bus._tag === "Bus" ? strip(master).input : context.destination
+  function strip(bus: Bus | Master): Strip {
     let made = strips.get(bus)
     if (!made) {
-      made = new GainNode(context, { gain: bus._tag === "Bus" ? bus.gain ?? 1 : 1 })
-      made.connect(bus._tag === "Bus" ? strip(master) : context.destination)
+      const level = restingOf(bus), gain = new GainNode(context, { gain: level.gain })
+      const { reverb = undefined, compressor: own = undefined } = bus._tag === "Bus" ? bus : { compressor }
+      gain.connect(wayOut(bus))
+      const { input, echo } = reverb ? reverberating(context, reverb, gain) : { input: gain, echo: undefined }
+      const first = own && new DynamicsCompressorNode(context, compressing(own))
+      first?.connect(input)
+      made = {
+        input: first ?? input, echo, gain: { node: gain, fade: fader(context, gain.gain) }, sends: new Map(), filter: undefined,
+        level: { ...level, lowpass: Infinity, sends: new Map() }
+      }
       strips.set(bus, made)
+      show(bus, made, level, 0)
     }
     return made
+  }
+  /** Tell it what changed. All of a tick begin at one time, or two that follow each other would be heard as two. */
+  function show(bus: Bus | Master, made: Strip, level: Level, seconds: number, at?: number) {
+    const { gain, sends, level: before } = made, ms = seconds * 1000
+    made.level = level
+    if (level.gain !== before.gain) gain.fade(level.gain, ms, at)
+    if (level.lowpass !== before.lowpass) {
+      if (!made.filter) {
+        const { node } = made.filter = lowpass(context)
+        insert(gain.node, node, wayOut(bus))
+        for (const send of sends.values()) insert(gain.node, node, send.node)
+      }
+      made.filter.fade(level.lowpass, ms, at)
+    }
+    for (const to of new Set([...before.sends.keys(), ...level.sends.keys()])) {
+      const next = level.sends.get(to) ?? 0
+      if (next === (before.sends.get(to) ?? 0)) continue
+      let send = sends.get(to)
+      if (!send) {
+        const node = new GainNode(context, { gain: 0 })
+        node.connect(strip(to).input)
+        ;(made.filter?.node ?? gain.node).connect(node)
+        sends.set(to, send = { node, fade: fader(context, node.gain) })
+      }
+      send.fade(next, ms, at)
+    }
+  }
+  const told = new Set<string>()
+  /** Load the echo of a bus. One that failed is tried again by the next node that uses the bus. */
+  function ready(bus: Bus | Master) {
+    const { echo } = strip(bus)
+    if (echo?.state !== "empty") return
+    const { node, impulse } = echo
+    echo.state = "loading"
+    const load = Effect.flatMap(store.acquire(impulse), sound => Effect.tryPromise({
+      // A convolver takes one, two or four channels.
+      try: async () => { node.buffer = await decoded(sound) },
+      catch: cause => new AudioError({ reason: "decode", cause })
+    }))
+    Effect.runForkWith(services)(Effect.forkIn(Effect.matchEffect(Effect.scoped(load), {
+      onSuccess: () => Effect.sync(() => { echo.state = "ready" }),
+      onFailure: error => Effect.suspend(() => {
+        echo.state = "empty"
+        if (told.has(bus.name)) return Effect.void
+        told.add(bus.name)
+        return Effect.logWarning(`The bus "${bus.name}" has no echo, because ${impulse.source.url} cannot be loaded`, error)
+      })
+    }), scope))
   }
 
   // Clips -------------------------------------------------------------------------------------------------------------
@@ -93,7 +175,7 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
     seconds: buffer.duration,
     play: (start): Voice => {
       const { loop, rate, at, offset } = start, source = new AudioBufferSourceNode(context, { buffer, loop, playbackRate: rate })
-      const { gain, look, disconnect } = output(context, source, start, strip(start.bus))
+      const { gain, look, disconnect } = output(context, source, start, strip(start.bus).input)
       source.start(at, offset)
       source.onended = disconnect
       return {
@@ -148,7 +230,7 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
         // A new source sets the speed back.
         media.defaultPlaybackRate = 1
         rate(start.rate)
-        const source = context.createMediaElementSource(media), { gain, look, disconnect } = output(context, source, start, strip(start.bus))
+        const source = context.createMediaElementSource(media), { gain, look, disconnect } = output(context, source, start, strip(start.bus).input)
         const played: Played = {
           go: gesture => {
             if (end !== undefined) return
@@ -212,24 +294,29 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
       document.removeEventListener("visibilitychange", visibility)
       context.removeEventListener("statechange", change)
       for (const { release } of streams) release()
-      strips.get(master)?.disconnect()
+      for (const { gain, filter } of strips.values()) (filter ?? gain).node.disconnect()
     })
   )
 
   // The device goes on while a tick runs, and all sounds of that tick go by one time, or they would not be in step.
   let now = context.currentTime, next = 0
+  /** What the device has rendered. It is `baseLatency` ahead at once. */
+  const rendered = () => context.currentTime + context.baseLatency
+  // Stay beyond that, with time left for every start of a tick.
+  const soon = () => {
+    const { sampleRate } = context, past = rendered()
+    if (next < past) next = Math.ceil((past + 0.03) * sampleRate / block) * block / sampleRate
+    return next
+  }
   const driver: Driver = {
-    state, clock: () => now,
+    state, clock: () => now, soon, ready,
     beat: () => {
       now = context.currentTime
       next = 0
     },
-    // The device renders `baseLatency` ahead at once. Stay beyond that, with time left for every start of a tick.
-    soon: () => {
-      const { currentTime, baseLatency, sampleRate } = context, rendered = currentTime + baseLatency
-      if (next < rendered) next = Math.ceil((rendered + 0.03) * sampleRate / block) * block / sampleRate
-      return next
-    },
+    level: (bus, level, seconds) => running()
+      // Without a fade it is there when the sounds of this tick start. While the clock stands still it is there at once.
+      ? show(bus, strip(bus), level, Math.max(seconds, soft), Math.max(soon() - soft, rendered())) : show(bus, strip(bus), level, 0),
     load: ref => "kind" in ref ? Effect.succeed(stream(ref.url)) : Effect.flatMap(store.acquire(ref), sound => Effect.map(
       Effect.tryPromise({ try: () => decoded(sound), catch: cause => new AudioError({ reason: "decode", cause }) }), clip
     ))

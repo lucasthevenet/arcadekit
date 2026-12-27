@@ -6,10 +6,11 @@ import * as Node2D from "../../Node2D.js"
 import * as Node3D from "../../Node3D.js"
 import { type Channel, type Current, type Live, Making, pageOf, type Run, type Space, type Tree, within } from "../node/tree.js"
 import { followedBy, isAbsent, speakerOf } from "../page/follow.js"
+import { gainOf, guessed, looking } from "./ask.js"
 import { type Desk, Mixer } from "./desk.js"
 import { type Bus, type Clip, master } from "./device.js"
 import { type Point, reaching, type Spot, spotOf } from "./places.js"
-import { gainOf, guessed, loaded, looking } from "./sound.js"
+import { loaded } from "./sound.js"
 
 export interface Firing {
   readonly bus?: Bus
@@ -52,6 +53,7 @@ export const cueing = (
   const followed = followedBy(node)
   let last = -1, was: ReturnType<typeof spots> | undefined
   desk.tend(node)
+  if (typeof shot !== "function") desk.buses.use(shot.bus ?? master)
 
   const play = (value: unknown, own: boolean): Run => Effect.gen(function*() {
     if (tree.guess) throw guessed(node, "is told something")

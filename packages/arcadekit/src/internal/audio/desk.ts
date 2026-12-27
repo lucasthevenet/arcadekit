@@ -1,6 +1,7 @@
-/** What the sounds of a page share: the voices of the device. */
+/** What the sounds of a page share: the voices of the device, and the buses. */
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import { Buses } from "./buses.js"
 import type { Bus, Driver, Master, Start, Stats, Track, Voice } from "./device.js"
 import type { Live, Space, Tree } from "../node/tree.js"
 import type { Followed } from "../page/follow.js"
@@ -48,12 +49,12 @@ export function limitOf(voices: number) {
 export class Desk {
   /** Who has a voice, the oldest first. */
   private readonly holders = new Set<Holder>()
-  private readonly buses = new Set<Bus | Master>()
   private readonly silent = new Set<string>()
   private readonly kept = new Set<Kept<unknown>>()
   /** The sessions that look after what is kept for them. */
   private readonly keepers = new WeakSet<Live>()
   private readonly most: number
+  readonly buses: Buses
   /** The nodes that say they hear a space. */
   readonly ears = new Map<Live, Space<any>>()
   /** Where the ears of each picture are at this tick, for as far as a sound has asked. */
@@ -66,6 +67,7 @@ export class Desk {
   private last: { readonly tree: Tree; readonly tick: number } | undefined
   constructor(readonly driver: Driver, maxVoices = 32) {
     this.most = limitOf(maxVoices)
+    this.buses = new Buses(driver)
   }
 
   /** Every sound says that a tick has begun, and the first one tells the device. */
@@ -141,8 +143,8 @@ export class Desk {
       this.holders.delete(loser)
       loser.lose()
     }
+    this.buses.use(bus)
     this.holders.add(holder)
-    this.buses.add(bus)
     return true
   }
   give(holder: Holder) {
@@ -189,9 +191,7 @@ export class Desk {
     const all = [...this.holders]
     return {
       state: this.driver.state(), voices: all.length,
-      buses: Object.fromEntries([...this.buses].map(bus => [bus.name, {
-        voices: all.filter(it => it.bus.name === bus.name).length, gain: bus._tag === "Bus" ? bus.gain ?? 1 : 1
-      }]))
+      buses: Object.fromEntries(this.buses.gains().map(([name, gain]) => [name, { voices: all.filter(it => it.bus.name === name).length, gain }]))
     }
   }
 }

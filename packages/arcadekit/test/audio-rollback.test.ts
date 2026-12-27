@@ -452,3 +452,101 @@ it("is heard and gone in the tick in which it is seen, when the match is at this
   // A view goes at the end of the tick in which its node is gone.
   expect(said.slice(0, 4)).toEqual(["Start", "seen", "Stop", "not seen"])
 })
+
+describe("what a view asks of a bus", () => {
+  const music = Audio.bus("music"), quiet = () => Audio.mix(music, { gain: 0.5, fade: "100 millis" })
+  const gains = (traces: readonly Audio.Trace[]) => traces.flatMap(it => it._tag === "Bus" ? [it.gain] : [])
+  /** When a bus was told something, counted from the hit, beside when the page saw something. */
+  const timed = async (views: Views) => {
+    const all: (readonly [number, number])[] = []
+    let now = 0
+    const { after, traces } = await hit(views, Input.neutral, {
+      each: at => { now = at },
+      page: (follow, match) => Effect.gen(function*() {
+        const { driver } = yield* Audio.Mixer, { level } = driver
+        Object.assign(driver, { level: (...[bus, to, seconds]: Parameters<typeof level>) => {
+          all.push([now, to.gain])
+          level(bus, to, seconds)
+        } })
+        yield* follow(yield* match)
+      })
+    })
+    // Closing the page is one more.
+    return { after, all: all.slice(0, gains(traces).length) }
+  }
+
+  it("lasts until every machine agrees that its node is gone, also when that view goes on with its ending", async () => {
+    for (const ending of [Effect.void, Node.ending(Effect.never)]) {
+      const { after, all } = await timed({ barrel: () => Effect.andThen(ending, quiet()) })
+      expect(all.map(([, gain]) => gain)).toEqual([0.5, 1])
+      expect(all[1]![0] - after[0]!.at).toBeGreaterThanOrEqual(3)
+    }
+  })
+
+  it("begins when every machine agrees that the node came, and not when it is seen", async () => {
+    const { after, all } = await timed({ prize: quiet })
+    expect(all.map(([, gain]) => gain)).toEqual([0.5])
+    expect(all[0]![0] - after[0]!.at).toBeGreaterThanOrEqual(3)
+    expect(gains((await hit({ prize: quiet }, missed)).traces)).toEqual([])
+  })
+
+  it("is not touched by a wrong end, and the new view changes it from there", async () => {
+    const both = () => Effect.andThen(quiet(), Audio.mix(music, { gain: 0.8 }))
+    const { told, traces } = await hit({ barrel: both }, missed)
+    expect(told).toEqual(["a prize for 0", "a barrel"])
+    // Each of the two is the one that it was.
+    expect(gains(traces)).toEqual([0.5, 0.4])
+    let views = 0
+    const other = await hit({ barrel: () => Audio.mix(music, { gain: views++ ? 0.25 : 0.5 }) }, missed)
+    expect(gains(other.traces)).toEqual([0.5, 0.25])
+  })
+
+  it("has the gain that every machine agrees on", async () => {
+    // The hit never was, and the knock of the rival came with the shield.
+    const both = { ...missed, actions: { ...missed.actions, ...pressing(Pad.Knock).actions } }
+    const { traces } = await hit({ barrel: barrel => Audio.mix(music, { gain: Effect.map(barrel.dents, dents => 1 / (1 + dents)) }) }, both)
+    expect(gains(traces)).toEqual([0.5])
+  })
+})
+
+describe("layers of a view that are in step", () => {
+  const layers = () => Effect.gen(function*() {
+    yield* Audio.inStep()
+    for (const name of ["calm", "chase"]) yield* Audio.Sound.add(name, { clip: sound(name), loop: true })
+  })
+  const starts = (traces: readonly Audio.Trace[]) => traces.flatMap(it => it._tag === "Start" ? [{ name: nameOf(it.url), at: it.at, offset: it.offset }] : [])
+
+  it("go on together through a wrong end, and one that comes later joins them", async () => {
+    const { told, traces } = await hit({
+      barrel: () => Effect.gen(function*() {
+        yield* layers()
+        const phase = yield* Mode.make<{ Alone: void; Boss: void }>()("Phase", "Alone", () => ({
+          Alone: Effect.void, Boss: Audio.Sound.add("Drums", { clip: sound("drums"), loop: true })
+        }))
+        yield* Node.after("150 millis", phase.go("Boss"))
+      })
+    }, missed)
+    expect(told.slice(0, 2)).toEqual(["a prize for 0", "a barrel"])
+    expect(told.filter(it => it.startsWith("calm") || it.startsWith("chase"))).toEqual([])
+    const [calm, chase, ...drums] = starts(traces)
+    expect(chase).toMatchObject({ at: calm!.at, offset: 0 })
+    expect(drums.length).toBeGreaterThan(0)
+    for (const { at, offset } of drums) expect(offset).toBeCloseTo((at - calm!.at) % 1, 5)
+  })
+
+  it("follow the page's own clock when that keeps them in step, and leave it when their node is gone", async () => {
+    const beside = (it: Effect.Effect<unknown, never, any>, rival: Input.Frame) => hit({ barrel: () => it }, rival, {
+      page: (follow, match) => Effect.gen(function*() {
+        yield* Audio.inStep()
+        yield* Audio.Sound.add("Base", { clip: sound("base"), loop: true })
+        yield* follow(yield* match)
+      })
+    })
+    const layer = Audio.Sound.add("Lead", { clip: sound("lead"), loop: true })
+    const wrong = await beside(layer, missed)
+    expect(wrong.told).toEqual(["a prize for 0", "a barrel"])
+    const [base, lead] = starts(wrong.traces)
+    expect(lead!.offset).toBeCloseTo((lead!.at - base!.at) % 1, 5)
+    expect((await beside(layer, Input.neutral)).told).toEqual(["a prize for 0", "lead Stop"])
+  })
+})

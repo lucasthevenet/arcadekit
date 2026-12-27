@@ -23,6 +23,9 @@ const desk = "internal/audio/desk.ts"
 const web = "internal/audio/WebAudio.ts"
 const places = "internal/audio/places.ts"
 const shot = "internal/audio/shot.ts"
+const step = "internal/audio/step.ts"
+const buses = "internal/audio/buses.ts"
+const mix = "internal/audio/mix.ts"
 
 /** Titles that several rules name. */
 const seated = "stays away when it frees itself, and a click in another one is of its own seat"
@@ -606,14 +609,14 @@ const rules: readonly Sabotage[] = [
     edits: [["if (at === \"now\") node.tree", "node.tree"]] },
 
   // What is heard of a sound
-  { rule: "a sound plays for a prediction", breaks: "starts no sound, and turns none up", file: sound,
+  { rule: "a sound plays for a prediction", breaks: "starts no sound, and turns none up", file: "internal/audio/ask.ts",
     edits: [["  return Effect.map(confirmed(value) as Run<A | undefined>", "  if (first !== undefined) return value as Run<A>\n  return Effect.map(confirmed(value) as Run<A | undefined>"]] },
   { rule: "a sound that a prediction added plays", breaks: "cannot decide about a sound through the state of the page", file: sound,
     edits: [["if (node.guessed) throw guessed(node)", "if (node.guessed && !tree.page) throw guessed(node)"]] },
   { rule: "the end of a sound follows from how it sounds", breaks: "does not mark what follows from the end of a sound", file: sound,
     edits: [["    // Whether it is heard.", "    yield* asked\n    // Whether it is heard."]] },
   { rule: "a sound that is held goes on in silence", breaks: "holds its place while it does not play", file: sound,
-    edits: [["    if (!wants) return cursor.hold(driver.clock())", "    if (!wants) return"]] },
+    edits: [["else if (!wants) this.cursor.hold(this.desk.driver.clock())", "else if (!wants) this.cursor.go(this.desk.driver.clock())"]] },
   { rule: "a silent sound keeps its voice", breaks: "holds its place while it does not play", file: sound,
     edits: [["const silent = loud === 0 || next.near === 0", "const silent = !tree.page"]] },
   { rule: "a sound that lost its voice takes it back from its equals", breaks: "go to the newest of equals", file: sound,
@@ -655,9 +658,9 @@ const rules: readonly Sabotage[] = [
   { rule: "a sound that went while the device stood still fades out after it", breaks: "a sound that goes while a call has the device", file: web, page: true,
     edits: [["          if (!running()) {", "          if (context.state === \"closed\") {"]] },
   { rule: "a new rate comes in the middle of a block", breaks: "a sound that was silent is on the same sample", file: web, page: true,
-    edits: [["Math.ceil((rendered + 0.03) * sampleRate / block) * block", "(Math.ceil((rendered + 0.03) * sampleRate / block) * block + 50)"]] },
+    edits: [["Math.ceil((past + 0.03) * sampleRate / block) * block", "(Math.ceil((past + 0.03) * sampleRate / block) * block + 50)"]] },
   { rule: "each sound of a tick starts at a time of its own", breaks: "all sounds of a tick go by one time", file: web, page: true,
-    edits: [["if (next < rendered) next =", "if (next < Infinity) next ="]] },
+    edits: [["if (next < past) next =", "if (next < Infinity) next ="]] },
   { rule: "each sound of a tick is held at a time of its own", breaks: "all sounds of a tick go by one time", file: web, page: true,
     edits: [["clock: () => now,", "clock: () => context.currentTime + now * 0,"]] },
   { rule: "a page that is hidden plays on", breaks: "a hidden page stands still", file: web, page: true,
@@ -737,13 +740,64 @@ const rules: readonly Sabotage[] = [
   { rule: "a shot ends without its rate", breaks: "plays its clip each time", file: desk,
     edits: [["until: at + now.seconds / start.rate", "until: at + now.seconds"]] },
   { rule: "a page that cannot be made does not say why", breaks: "says why it could not be made", file: "internal/page/page.ts",
-    edits: [["if (node.freed || stopped || !node.shape) return", "if (node.freed || stopped) return"]] },
+    edits: [["if (node.freed || stopped || !isMade(node)) return", "if (node.freed || stopped) return"]] },
   { rule: "the click that unlocks the device is not heard", breaks: "before the first gesture time stands still", file: desk, page: true,
-    edits: [["const patience = 0.2", "const patience = 0"]] }
+    edits: [["const patience = 0.2", "const patience = 0"]] },
+  { rule: "of two mixes the last one counts", breaks: "counts together with others", file: buses,
+    edits: [["gain: all.gain * one.gain", "gain: one.gain"]] },
+  { rule: "of two filters the last one counts", breaks: "counts together with others", file: buses,
+    edits: [["lowpass: Math.min(all.lowpass, one.lowpass)", "lowpass: one.lowpass"]] },
+  { rule: "of two sends the last one counts", breaks: "counts together with others", file: buses,
+    edits: [["sends.set(to, Math.max(gain, sends.get(to) ?? 0))", "sends.set(to, gain)"]] },
+  { rule: "a device is told what it knows", breaks: "counts together with others", file: buses,
+    edits: [["    if (same(strip.level, next)) return\n", ""]] },
+  { rule: "a bus sends to itself through another one", breaks: "never sends in a circle", file: buses,
+    edits: [["this.fed(from).some(next => this.reaches(next, to))", "false"]] },
+  { rule: "a way that a mix opened is forgotten", breaks: "never sends in a circle", file: buses,
+    edits: [["    this.ways.set(from, ways.add(to))\n", "    ways.add(to)\n"]] },
+  { rule: "two buses have one name", breaks: "is of the constant", file: buses,
+    edits: [["if (other.name === bus.name) {", "if (other.name === bus.name && other === bus) {"]] },
+  { rule: "a mix stays when its node is gone", breaks: "changes a bus while its node is there", file: mix,
+    edits: [["    else end()\n", ""]] },
+  { rule: "a mix counts one tick after its node came", breaks: "of one mode is followed by that of the next", file: mix,
+    edits: [["  yield* tree.later(() => within(node, () => beat))\n", ""], [", within }", " }"]] },
+  { rule: "a mix counts for a node that is only a guess", breaks: "begins when every machine agrees that the node came", file: mix,
+    edits: [["if (followed && !followed.isThere())", "if (followed && !tree.page)"]] },
+  { rule: "a mix goes with a view whose game node may return", breaks: "is not touched by a wrong end", file: mix,
+    edits: [["if (followed?.mayReturn()) desk.keep", "if (followed?.mayReturn() && !tree.page) desk.keep"]] },
+  { rule: "a guess turns a bus up", breaks: "is asked of the confirmed tick for its gain", file: mix,
+    edits: [["const level = surely(gain, 1)", "const level = now(gain)"], [", surely }", " }"]] },
+  { rule: "layers start as they are loaded", breaks: "start together once all of them are loaded", file: step,
+    edits: [["playing.every(it => it.track)", "playing.length > 0"]] },
+  { rule: "a layer starts the clock of all", breaks: "start together once all of them are loaded", file: sound,
+    edits: [["if (!shared) cursor.go(at)", "cursor.go(at)"]] },
+  { rule: "the clock of layers goes on without one", breaks: "join where the others are", file: step,
+    edits: [["if (this.rest && ++this.rest.ticks >= patience)", "if (this.rest && ++this.rest.ticks < -patience)"]] },
+  { rule: "the clock of layers stands still between two modes", breaks: "join where the others are", file: step,
+    edits: [["const patience = 3", "const patience = 1"]] },
+  { rule: "layers are held where they are when somebody notices", breaks: "are held together and go on together", file: step,
+    edits: [["cursor.hold(this.rest.since)", "cursor.hold(driver.clock())"]] },
+  { rule: "a layer that is gone still counts", breaks: "join where the others are", file: step,
+    edits: [["    this.members.delete(member)\n", "    this.members.add(member)\n"]] },
+  { rule: "only new layers have the new rate", breaks: "have one rate", file: step,
+    edits: [["      for (const { voice } of this.members) voice?.rate(rate, at)\n", ""]] },
+  { rule: "the clock of layers goes with a view whose game node may return", breaks: "go on together through a wrong end", file: step,
+    edits: [["if (followed?.mayReturn()) desk.keep", "if (followed?.mayReturn() && !tree.page) desk.keep"]] },
+  { rule: "a bus changes in one step", breaks: "a mix without a fade is there when the sounds of its tick start", file: web, page: true,
+    edits: [["level, Math.max(seconds, soft), Math.max", "level, seconds, Math.max"]] },
+  { rule: "a sound starts before its bus has changed", breaks: "a mix without a fade is there when the sounds of its tick start", file: web, page: true,
+    edits: [["Math.max(soon() - soft, rendered())", "Math.max(soon(), rendered())"]] },
+  { rule: "a filter leaves the sends of its bus alone", breaks: "two buses share one echo", file: web, page: true,
+    edits: [["        for (const send of sends.values()) insert(gain.node, node, send.node)\n", ""]] },
+  { rule: "an echo that could not be loaded is not tried again", breaks: "two buses share one echo", file: web, page: true,
+    edits: [["        echo.state = \"empty\"\n", ""]] },
+  { rule: "nothing is before the speakers", breaks: "a compressor brings a loud and a quiet sound closer together", file: web, page: true,
+    edits: [["bus : { compressor }", "bus : { compressor: compressor && undefined }"]] }
 ]
 
 const suites = [
   "packages/arcadekit/test/audio-cue.test.ts",
+  "packages/arcadekit/test/audio-mix.test.ts",
   "packages/arcadekit/test/audio-rollback.test.ts",
   "packages/arcadekit/test/audio-sound.test.ts",
   "test/audio-places.test.ts",
@@ -760,6 +814,7 @@ const suites = [
 
 const pages = [
   "packages/arcadekit/test/browser/audio-sound.test.ts",
+  "packages/arcadekit/test/browser/audio-mix.test.ts",
   "packages/arcadekit/test/browser/input.test.ts", "packages/arcadekit/test/browser/owner.test.ts", "packages/arcadekit/test/browser/hold.test.ts", "packages/arcadekit/test/browser/rebinding.test.ts", "test/browser/page-renderers.test.ts", "test/browser/gpu-cost.test.ts",
   "test/browser/surface.test.ts", "packages/arcadekit/test/browser/page-assets.test.ts",
   "packages/arcadekit/test/browser/confirmed.test.ts"

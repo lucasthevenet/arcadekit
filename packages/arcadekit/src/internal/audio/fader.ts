@@ -58,6 +58,6 @@ export function lowpass(ctx: AudioContext) {
   node.frequency.value = highest
   // The ear hears pitch by ratio. A linear ramp would do all of the muffling in its last moments.
   const fade = fader(ctx, node.frequency, "exponential")
-  return { node, fade: (frequency: number, ms: number) => fade(Math.min(frequency, highest), ms) }
+  return { node, fade: (frequency: number, ms: number, at?: number) => fade(Math.min(frequency, highest), ms, at) }
 }
 

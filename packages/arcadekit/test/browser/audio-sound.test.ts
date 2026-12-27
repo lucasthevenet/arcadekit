@@ -62,6 +62,9 @@ it.live("before the first gesture time stands still, and with it a sound plays f
   const music = yield* recorded, gone = yield* recorded, song = yield* recorded, shots = yield* recorded
   expect(music.context.state).toBe("suspended")
   let ends = 0, down = false
+  // Some ticks pass between the click and a device that runs, on some machines more than on others.
+  const resume = shots.context.resume.bind(shots.context)
+  shots.context.resume = () => new Promise(resolve => setTimeout(resolve, 60)).then(resume)
   document.addEventListener("pointerdown", () => { down = true }, { once: true })
   yield* Effect.gen(function*() {
     yield* open(Effect.gen(function*() {

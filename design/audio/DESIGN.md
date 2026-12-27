@@ -1,6 +1,6 @@
 # Audio: a sound belongs to a node, and its place in the clip belongs to it too
 
-Status: **stages 1 to 5 are built, the rest is for review.** Stages 2 to 5 are in [`src/internal/audio`](../../packages/arcadekit/src/internal/audio), where only its tests import it, so `arcadekit/audio` is as it was. Everything below runs in [`prototype/`](prototype). What is measured of today's module was measured at b9c975b.
+Status: **stages 1 to 6 are built.** Stages 2 to 6 are in [`src/internal/audio`](../../packages/arcadekit/src/internal/audio), where only its tests import it, so `arcadekit/audio` is as it was. Everything below runs in [`prototype/`](prototype). What is measured of today's module was measured at b9c975b.
 
 The audio module is older than nodes. This version makes a sound a part of a page, as `Draw2D` and `Draw3D` make a picture a part of it. The reference is Godot 4.8, read in its source.
 
@@ -24,7 +24,7 @@ yield* Audio.mix(music, { lowpass: 500, gain: 0.6, fade: 250 })
 - **Nobody moves a voice or an ear.** A sound is heard from its node by the camera of the picture.
 - In ion-rush, `services.ts` keeps the record in `localStorage` and nothing else. The source of the game loses 86 lines and gains 34.
 
-**What is left to decide:** stages 6 and 7, in section 8, and what is dropped (section 7), which happens with the seventh.
+**What is left to decide:** stage 7, in section 8, and what is dropped (section 7), which happens with the seventh.
 
 ## 1. The problems
 
@@ -155,7 +155,7 @@ export const effects = Audio.bus("effects", { maxVoices: 12, sends: [{ to: hall,
 yield* Audio.mix(music, { gain?, lowpass?, sends?, fade? })   // each value may be bound
 ```
 
-A bus is a constant, like an `Input.actions` or an `Asset`, and the device has no list of them. It can only send to one that is declared above it, so there is no circle. What nodes ask of one bus is put together: gains multiply, the lowest filter counts, and the highest send counts. When a node goes, what it asked goes with it.
+A bus is a constant, like an `Input.actions` or an `Asset`, and the device has no list of them. It can only send to one that is declared above it, and a `mix` that would close a circle is refused. Two buses cannot have one name. What nodes ask of one bus is put together: gains multiply, the lowest filter counts, and the highest send counts. When a node goes, what it asked goes with it.
 
 ## 6. The cases
 
@@ -287,7 +287,8 @@ Three of its ideas are in the recommended shape: buses as constants, several cli
 | --- | --- |
 | `lowpass: 4000` | The same in `Audio.bus(name, { … })`. No filter is `undefined`, and not 20000 |
 | `compressor: { threshold, knee, ratio, attackMs, releaseMs }` | `attack` and `release` are durations, as everywhere |
-| `reverb: { impulse, wet, dry }` | The same. The device loads the impulse with the first sound on the bus |
+| `reverb: { impulse, wet, dry }` | The same. The device loads the impulse with the first node that uses the bus |
+| `buses: { master: { compressor } }` | `WebAudio.layer({ compressor })`, because the master is no bus that a game declares. Its gain and its filter are a `mix` |
 | `sends: { hall: 0.3 }` | `sends: [{ to: hall, gain: 0.3 }]` |
 
 ### Every other old name
@@ -336,7 +337,7 @@ Three of its ideas are in the recommended shape: buses as constants, several cli
 3. **`ended` does not come while the device is locked.** An intro that waits for its narrator waits for the gesture. That is right for a voice and surprising for a splash screen, which should count ticks.
 4. **A confirmed sound is late.** On a remote match it comes about one round trip after the picture. That is so today. A shot that must follow the finger is a cue of `Seat.anyone.pressed`, and the page takes the risk that the game refuses the shot.
 5. **A frozen match does not hold its sounds.** The page says `playing`. The other shape did it by itself, but then the music over a pause menu needs an exception.
-6. **In step and followed, a wrong guess starts over.** A sound of a followed node goes on when its view is made again, but not yet when it is in step with others. The cases have their music in nodes that stay. Stage 6 has to solve it or refuse it.
+6. **In step and followed, a wrong guess starts over.** That was so in the prototype. Stage 6 solved it: the clock of the layers is kept like a sound is, and the new view takes up both.
 7. **A sound behind you is like one in front.** We compute the distance and the side ourselves, so a headless test hears the same as a browser. A device for headphones could do more, and could come later as an option of the layer.
 8. **Only Chromium.** The proof ran in Chromium 159 on Linux, without a real speaker. Safari and Firefox did not run. iOS has its own rules for the lock. The prototype uses `cancelAndHoldAtTime`, which Firefox does not have, and stage 2 does not.
 9. **What lives shorter than the round trip is silent.** Its view is gone before the tick that has the node is confirmed, so its `Sound` never begins. On one machine it is heard. A `cue` is for that, because a signal is confirmed also when its view is gone.
@@ -373,7 +374,16 @@ Each is a pull request with its changeset and its tests. Stages 2 to 6 add files
    - Two sounds that began in the same tick could be some milliseconds apart, because the device goes on while a tick runs. That was in stage 2 as well. Now all sounds of a tick go by one time. Stage 6 needs that.
 
    A cue that waits costs about 1 µs a tick, so 1000 of them cost 1.2 ms.
-6. **`Audio.mix` and `Audio.inStep`.** With compressor, reverb and sends, which move over from today's `WebAudio.ts`, and point 6 above. Tests: every line about steps in the appendix, and the existing tests of effects.
+6. **`Audio.mix` and `Audio.inStep`. Done.** With compressor, reverb and sends, which moved over from today's `WebAudio.ts`, and point 6 above. Its tests are [`audio-mix.test.ts`](../../packages/arcadekit/test/audio-mix.test.ts), the ones about buses and layers in `audio-rollback.test.ts`, and eight [in the browser](../../packages/arcadekit/test/browser/audio-mix.test.ts). No changeset, for the same reason. What the prototype had wrong, or did not say:
+   - A mix of a followed node was undone by a wrong guess about its end. Now it lasts until the end is confirmed, as a sound does.
+   - Two modes with a layer each were some ticks apart in their crossfade, because the clock stood still when the first one went. Now it waits three ticks for the next layer, and then stands where the last one left it.
+   - A mix without a fade began together with the sounds of its tick, so they were too loud for a moment. Now it is there when they start.
+   - Only circles of what was declared were refused. A circle of two mixes would be silent in a browser, so it is refused too, also when the first mix is gone already.
+   - Somebody who writes `Audio.bus("music")` twice, as with today's names, would change a bus that nobody hears. Now that is refused.
+   - `Audio.inStep` counted for the sounds after it. Now it counts for all below its node.
+   - A compressor on the master, which is possible today, was not in this design. It is a setting of the layer.
+
+   Layers in step cost what other sounds cost, and 30 mixes cost 0.05 ms a tick.
 7. **The exchange.** The old module goes. ion-rush, the fixtures, the guide, the skill and the README move. The tables of section 7 go to the migration guide, and every name in them gets its line in `packages/arcadekit/test/gone.contract.ts`. `design/audio/prototype` goes too.
 
 ## 9. What Godot does

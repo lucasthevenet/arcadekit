@@ -112,6 +112,7 @@ export function page<E = never, R = never>(
     acted.set(player, [...acted.get(player) ?? [], one])
   }
 
+  const isMade = ({ shape, parent }: Live): boolean => shape !== undefined && (!parent || isMade(parent))
   /** A node's own context, with the time and the scheduler of the program instead of those of a beat. */
   const outside = (node: Live) => Context.mergeAll(
     contextOf(node) as Context.Context<any>,
@@ -123,8 +124,8 @@ export function page<E = never, R = never>(
     let stopped = false, end = () => {}
     // It starts once the page is whole again, because it may look at anything.
     waiting.push(() => {
-      // One that could not be made starts nothing. The page fails, and says why.
-      if (node.freed || stopped || !node.shape) return
+      // What could not be made starts nothing, and neither does what is in it. The page fails, and says why.
+      if (node.freed || stopped || !isMade(node)) return
       const fiber = Effect.runForkWith(outside(node) as Context.Context<any>)(Effect.scoped(effect).pipe(
         Effect.catchCause(cause => Cause.hasInterruptsOnly(cause) ? Effect.void
           : Effect.logError(`What ${pathOf(node)} started has failed`, cause))

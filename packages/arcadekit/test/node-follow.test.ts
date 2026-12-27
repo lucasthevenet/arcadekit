@@ -104,8 +104,14 @@ describe("a surface", () => {
     class Broken extends Node.Service<Broken>()("Broken", {
       make: Effect.andThen(Node.load(picture), Effect.sync((): { readonly paint: string } => { throw new TypeError("There is no paint") }))
     }) {}
-    const exit = await Effect.runPromiseExit(Effect.scoped(Story.run(Browser.surface(Broken, { size: [320, 180] }))).pipe(Effect.provide(Canvas.layer)) as Effect.Effect<unknown>)
-    expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("There is no paint")
+    // The part that loads is made already, and what holds it is not.
+    class Held extends Node.Service<Held>()("Held", {
+      make: Effect.andThen(Node.box("Frame", Effect.void, Node.load(picture)), Effect.sync((): { readonly paint: string } => { throw new TypeError("There is no paint") }))
+    }) {}
+    for (const page of [Broken, Held]) {
+      const exit = await Effect.runPromiseExit(Effect.scoped(Story.run(Browser.surface(page as typeof Broken, { size: [320, 180] }))).pipe(Effect.provide(Canvas.layer)) as Effect.Effect<unknown>)
+      expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("There is no paint")
+    }
   })
 
   it("draws a layer over the rest, where the camera does not move it, and a picture once it is loaded", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {

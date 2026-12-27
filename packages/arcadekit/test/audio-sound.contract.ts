@@ -47,6 +47,20 @@ export class Page extends Node.Service<Page>()("Page", {
     yield* Audio.cue(ended, Audio.stream("/radio.mp3"))
     // @ts-expect-error There is something to play.
     yield* Audio.cue(ended, [])
+    const hall = Audio.bus("hall", { reverb: { impulse: clip, wet: 0.5 }, compressor: { attack: "5 millis" } })
+    const steps = Audio.bus("steps", { lowpass: 900, sends: [{ to: hall, gain: 0.3 }] })
+    yield* Audio.mix(steps, { gain: Effect.succeed(1), lowpass: Effect.succeed(undefined), sends: [{ to: hall, gain: Effect.succeed(1) }], fade: 250 })
+    yield* Audio.mix(Audio.master, { gain: 0, lowpass: 500 })
+    // @ts-expect-error There is nothing behind the master.
+    yield* Audio.mix(Audio.master, { sends: [{ to: hall, gain: 1 }] })
+    // @ts-expect-error A bus is a constant, so its name cannot be misspelt.
+    yield* Audio.mix("steps", { gain: 0 })
+    // @ts-expect-error A compressor stays as it was declared.
+    yield* Audio.mix(steps, { compressor: {} })
+    // @ts-expect-error A name says nothing about the bus that it sends to.
+    Audio.bus("far", { sends: { hall: 1 } })
+    yield* Audio.inStep()
+    yield* Audio.inStep({ rate: Effect.succeed(2) })
   })
 }) {}
 
@@ -75,6 +89,9 @@ class Honking extends Node.Service<Honking>()("Honking", {
 }) {}
 // @ts-expect-error A game has no cues, so a server needs no device.
 export const honking = Session.run(Node.simulation(Honking))
+class Quiet extends Node.Service<Quiet>()("Quiet", { make: Effect.andThen(Audio.mix(Audio.master, { gain: 0 }), Audio.inStep()) }) {}
+// @ts-expect-error It has no buses and no layers either.
+export const quiet = Session.run(Node.simulation(Quiet))
 
 // A page with sound needs a device, and a test names a silent one.
 const run = (page: Effect.Effect<unknown, never>) => page, view = Browser.node(Page, h => h.main())

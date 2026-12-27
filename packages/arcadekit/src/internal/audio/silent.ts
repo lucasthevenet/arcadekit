@@ -15,6 +15,13 @@ export type Trace =
   }
   | { readonly _tag: "Gain" | "Rate"; readonly id: number; readonly to: number }
   | { readonly _tag: "Look"; readonly id: number; readonly look: Look }
+  /** How a bus sounds from now on, once a node asks for something else than what it was declared with. */
+  | {
+    readonly _tag: "Bus"; readonly bus: string; readonly gain: number; readonly lowpass: number | undefined
+    readonly sends: Readonly<Record<string, number>>
+    /** How long it takes to get there, in seconds. */
+    readonly fade: number
+  }
   /** `End` is one that came to its end, and `Stop` is any other. */
   | { readonly _tag: "Stop" | "End"; readonly id: number; readonly url: string; readonly at: number }
 
@@ -57,6 +64,11 @@ export const silent = ({ maxVoices, length = "1 second", state = () => "running"
         if (state() === "running") time += Math.max(0, now - last)
         last = Math.max(last, now)
       },
+      ready: () => {},
+      level: ({ name: bus }, { gain, lowpass, sends }, fade) => trace?.({
+        _tag: "Bus", bus, gain, lowpass: lowpass === Infinity ? undefined : lowpass, fade,
+        sends: Object.fromEntries([...sends].map(([{ name }, gain]) => [name, gain]))
+      }),
       load: clip => Effect.succeed({ seconds, play: play("kind" in clip ? clip.url : clip.source.url) })
     }
     return new Desk(driver, maxVoices)
