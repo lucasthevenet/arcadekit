@@ -283,7 +283,7 @@ it.live("a picture can switch from Three to Canvas without replacing the overvie
     }) {}
     class Lobby extends Node.Service<Lobby>()("Lobby", {
       make: Effect.fnUntraced(function*() {
-        yield* Session.add("Table", Session.local(TableGame))
+        yield* Session.add("Table", TableGame)
         const deep = yield* Node.group("Deep", Deep), flat = yield* Node.group("Flat", Flat)
         yield* deep.spawn()
         yield* flat.spawn({ name: "overview" })

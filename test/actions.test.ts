@@ -3,6 +3,7 @@ import { Schema } from "effect"
 import { test } from "vitest"
 import { Input } from "arcadekit"
 import { TestDevices } from "arcadekit/testing"
+import { pressed, read } from "./frames.ts"
 
 const Sail = Input.actions("Sail", {
   Steer: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")], {
@@ -27,8 +28,8 @@ test("a tap shorter than a tick is a press without a hold, and several taps are 
   assert.deepEqual(again.actions, { "Sail.Boost": { held: false, pressed: true } })
   assert.deepEqual(again.groups, [])
   // The tick the button was down for any part of reads as down.
-  assert.equal(Input.read(again, Sail.Boost), true)
-  assert.equal(Input.read(seats.sample()[0]!, Sail.Boost), false)
+  assert.equal(read(again, Sail.Boost), true)
+  assert.equal(read(seats.sample()[0]!, Sail.Boost), false)
 })
 
 test("a held button is pressed once, and a repeat button presses again on its repeat ticks", () => {
@@ -40,15 +41,15 @@ test("a held button is pressed once, and a repeat button presses again on its re
   ])
   assert.deepEqual(seats.key("Space", false).sample()[0]!.actions, {})
   const repeats = one(seats.key("ArrowDown", true).advance(8))
-  assert.deepEqual(repeats.map(frame => Input.pressed(frame, Ui.Down)), [
+  assert.deepEqual(repeats.map(frame => pressed(frame, Ui.Down)), [
     true, false, true, false, false, true, false, false
   ])
-  assert.ok(repeats.every(frame => Input.read(frame, Ui.Down)))
+  assert.ok(repeats.every(frame => read(frame, Ui.Down)))
 })
 
 test("a button let go and pressed again between two ticks is a second press, although both ticks see it held", () => {
   const Two = Input.actions("Two", {
-    Fire: Input.button([Input.key("Digit3"), Input.key("Space"), Input.press()])
+    Fire: Input.button([Input.key("Digit3"), Input.key("Space"), Input.click()])
   })
   const seat = Input.sampler({ actions: [Two] })
   const tick = () => seat.sample().actions["Two.Fire"]
@@ -90,7 +91,7 @@ test("repeat defaults to 20 ticks and then every 6", () => {
   const Menu = Input.actions("Menu", { Up: Input.button([Input.key("ArrowUp")], { repeat: true }) })
   const seats = TestDevices.seats({ actions: [Menu] })
   const ticks = one(seats.key("ArrowUp", true).advance(28))
-    .flatMap((frame, index) => Input.pressed(frame, Menu.Up) ? [index + 1] : [])
+    .flatMap((frame, index) => pressed(frame, Menu.Up) ? [index + 1] : [])
   assert.deepEqual(ticks, [1, 21, 27])
 })
 
@@ -101,7 +102,7 @@ test("an axis quantizes to its steps, the strongest source wins and neutral is a
   assert.deepEqual(seats.key("KeyD", false).axis(0, "LeftX", 0).sample()[0]!.actions, {})
   const pointer = seats.pointer({ type: "move", id: 1, device: "mouse", x: 0.75, y: 0.5, buttons: 0 })
   assert.deepEqual(pointer.sample()[0]!.actions, { "Sail.Look": 0.5 })
-  assert.equal(Input.read(pointer.sample()[0]!, Sail.Look), 0.5)
+  assert.equal(read(pointer.sample()[0]!, Sail.Look), 0.5)
 })
 
 test("each seat uses its own default bindings", () => {
@@ -151,14 +152,14 @@ test("a prediction repeats held values and axes and never repeats a press", () =
     actions: {
       "Sail.Steer": -0.75, "Sail.Boost": { held: true, pressed: true }, "Ui.Confirm": { held: false, pressed: true }
     },
-    groups: [["Ui.Confirm", "Sail.Boost"]], messages: []
+    groups: [["Ui.Confirm", "Sail.Boost"]]
   }
   const once = Input.predict(frame)
   assert.deepEqual(once, {
     actions: {
       "Sail.Steer": -0.75, "Sail.Boost": { held: true, pressed: false }, "Ui.Confirm": { held: false, pressed: false }
     },
-    groups: [], messages: []
+    groups: []
   })
   assert.deepEqual(Input.predict(once), once)
   assert.deepEqual(Input.predict(Input.neutral), Input.neutral)
@@ -214,7 +215,7 @@ test("a frame round-trips through its schema", () => {
   const frame = seats.button(0, "South", true).axis(0, "LeftX", 0.5).key("ArrowDown", true).sample()[0]!
   assert.deepEqual(decode(JSON.parse(JSON.stringify(encode(frame)))), frame)
   assert.deepEqual(decode(encode(Input.neutral)), Input.neutral)
-  assert.throws(() => decode({ actions: { "Sail.Boost": "down" }, groups: [], messages: [] }))
+  assert.throws(() => decode({ actions: { "Sail.Boost": "down" }, groups: [] }))
 })
 
 test("declarations reject names, sources and timings that cannot be sampled", () => {
@@ -239,8 +240,8 @@ test("a stored binding of the wrong kind or for an unknown action is ignored", (
 const left = { x: 0, y: 0, width: 0.5, height: 1 } as const
 const right = { x: 0.5, y: 0, width: 0.5, height: 1 } as const
 const Lane = Input.actions("Lane", {
-  Mine: Input.button([Input.press({ device: "touch", zone: left })]),
-  Yours: Input.button([Input.press({ device: "touch", zone: right })]),
+  Mine: Input.button([Input.click({ device: "touch", zone: left })]),
+  Yours: Input.button([Input.click({ device: "touch", zone: right })]),
   Target: Input.axis([Input.pointer("x", { zone: left })])
 })
 
@@ -278,33 +279,33 @@ const mouse = (type: Input.Pointer["type"], x: number, buttons = 0): Input.Point
 
 test("a zoned axis without hover waits for a press and follows it until it lifts", () => {
   const seats = TestDevices.seats({ actions: [Stick] })
-  const read = () => {
+  const both = () => {
     const [frame] = seats.sample()
-    return [Input.read(frame!, Stick.Pushed), Input.read(frame!, Stick.Followed)]
+    return [read(frame!, Stick.Pushed), read(frame!, Stick.Followed)]
   }
   seats.pointer(mouse("move", 0.125))
-  assert.deepEqual(read(), [0, -0.5])
+  assert.deepEqual(both(), [0, -0.5])
   seats.pointer(mouse("down", 0.125, 1))
-  assert.deepEqual(read(), [-0.5, -0.5])
+  assert.deepEqual(both(), [-0.5, -0.5])
   seats.pointer(mouse("move", 0.375, 1))
-  assert.deepEqual(read(), [0.5, 0.5])
+  assert.deepEqual(both(), [0.5, 0.5])
   seats.pointer(mouse("move", 0.9, 1))
-  assert.deepEqual(read(), [1, 1])
+  assert.deepEqual(both(), [1, 1])
   seats.pointer(mouse("move", 0.375, 1)).sample()
   seats.pointer(mouse("up", 0.375))
-  assert.deepEqual(read(), [0, 0.5])
+  assert.deepEqual(both(), [0, 0.5])
   seats.pointer(mouse("move", 0.9)).pointer(mouse("down", 0.9, 1)).pointer(mouse("move", 0.125, 1))
-  assert.deepEqual(read(), [0, 0])
+  assert.deepEqual(both(), [0, 0])
   seats.pointer(mouse("up", 0.9))
   seats.touch(2, "down", 0.375, 0.5)
-  assert.deepEqual(read(), [0.5, 0.5])
+  assert.deepEqual(both(), [0.5, 0.5])
   seats.touch(2, "up", 0.375, 0.5)
-  assert.deepEqual(read(), [0, 0])
+  assert.deepEqual(both(), [0, 0])
 })
 
 test("a tap inside one tick moves an axis without hover once", () => {
   const seats = TestDevices.seats({ actions: [Stick] })
-  const pushed = () => Input.read(seats.sample()[0]!, Stick.Pushed)
+  const pushed = () => read(seats.sample()[0]!, Stick.Pushed)
   seats.pointer(mouse("move", 0.125)).pointer(mouse("down", 0.125, 1)).pointer(mouse("up", 0.125))
   assert.deepEqual([pushed(), pushed()], [-0.5, 0])
   seats.touch(2, "down", 0.375, 0.5).touch(2, "up", 0.375, 0.5)
@@ -317,9 +318,9 @@ test("a saved binding still ignores a resting mouse", () => {
   const loaded = Schema.decodeUnknownSync(Input.Binding)(JSON.parse(text))
   const seat = Input.sampler({ actions: [Stick], bindings: [loaded] })
   seat.pointer(mouse("move", 0.125))
-  assert.equal(Input.read(seat.sample(), Stick.Followed), 0)
+  assert.equal(read(seat.sample(), Stick.Followed), 0)
   seat.pointer(mouse("down", 0.125, 1))
-  assert.equal(Input.read(seat.sample(), Stick.Followed), -0.5)
+  assert.equal(read(seat.sample(), Stick.Followed), -0.5)
 })
 
 test("a pointer without a zone cannot ignore hovering", () => {
@@ -357,7 +358,7 @@ test("a rebind keeps what is held and presses nothing by itself", () => {
   // A repeating button goes on counting from its press, so opening a settings row does not restart the list.
   const menu = Input.sampler({ actions: [Ui] })
   menu.key("ArrowDown", true)
-  const presses = (ticks: number) => Array.from({ length: ticks }, () => Input.pressed(menu.sample(), Ui.Down))
+  const presses = (ticks: number) => Array.from({ length: ticks }, () => pressed(menu.sample(), Ui.Down))
   assert.deepEqual(presses(2), [true, false])
   menu.rebind([])
   assert.deepEqual(presses(4), [true, false, false, true])
@@ -365,7 +366,7 @@ test("a rebind keeps what is held and presses nothing by itself", () => {
 
 test("every physical source a seat can be bound to round trips through the binding codec", () => {
   const sources: readonly Input.Source[] = [
-    Input.key("Space"), Input.pad("South"), Input.press({ device: "touch", zone: left }),
+    Input.key("Space"), Input.pad("South"), Input.click({ device: "touch", zone: left }),
     Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX"), Input.padAxis("LeftY", { deadZone: 0.15, curve: 2 }),
     Input.pointer("x", { zone: right }), { _tag: "Pointer", axis: "y", zone: right, hover: false },
     Input.wheel("y")
@@ -374,7 +375,7 @@ test("every physical source a seat can be bound to round trips through the bindi
     const text = JSON.stringify(Schema.encodeUnknownSync(Schema.Array(Input.Source))([source]))
     assert.deepEqual(Schema.decodeUnknownSync(Schema.Array(Input.Source))(JSON.parse(text)), [source])
   }
-  assert.throws(() => Input.press({ zone: { x: 0.8, y: 0, width: 0.5, height: 1 } }), RangeError)
+  assert.throws(() => Input.click({ zone: { x: 0.8, y: 0, width: 0.5, height: 1 } }), RangeError)
 })
 
 test("a resting stick reads nothing inside its dead zone, and leaves it from zero", () => {
@@ -387,12 +388,12 @@ test("a resting stick reads nothing inside its dead zone, and leaves it from zer
   // A worn stick rests off its center. It must not steer, nor beat a key.
   assert.deepEqual(stick(0.2).actions, {})
   assert.deepEqual(stick(-0.12).actions, {})
-  assert.equal(Input.read(seats.key("KeyA", true).sample()[0]!, Helm.Steer), -1)
+  assert.equal(read(seats.key("KeyA", true).sample()[0]!, Helm.Steer), -1)
   seats.key("KeyA", false)
-  assert.ok(Input.read(stick(0.21), Helm.Steer) < 0.02)
-  assert.ok(Math.abs(Input.read(stick(-0.6), Helm.Steer) + 0.5) < 1e-12)
-  assert.ok(Math.abs(Input.read(stick(-0.6), Helm.Aim) + 0.25) < 1e-12)
-  assert.equal(Input.read(stick(1), Helm.Aim), 1)
+  assert.ok(read(stick(0.21), Helm.Steer) < 0.02)
+  assert.ok(Math.abs(read(stick(-0.6), Helm.Steer) + 0.5) < 1e-12)
+  assert.ok(Math.abs(read(stick(-0.6), Helm.Aim) + 0.25) < 1e-12)
+  assert.equal(read(stick(1), Helm.Aim), 1)
   for (const options of [{ deadZone: 1 }, { deadZone: -0.1 }, { deadZone: Number.NaN }, { curve: 0 }]) {
     assert.throws(() => Input.padAxis("LeftX", options), RangeError)
   }
@@ -401,7 +402,7 @@ test("a resting stick reads nothing inside its dead zone, and leaves it from zer
 const Chart = Input.actions("Map", {
   X: Input.axis([Input.pointer("x", { surface: true })]),
   Y: Input.axis([Input.pointer("y", { surface: true })]),
-  Place: Input.button([Input.press({ surface: true })])
+  Place: Input.button([Input.click({ surface: true })])
 })
 
 test("a surface pointer reads the canvas under it and ignores the page around it", () => {
@@ -416,17 +417,17 @@ test("a surface pointer reads the canvas under it and ignores the page around it
   const down = seats.pointer({
     type: "down", id: 1, device: "mouse", x: 0.2, y: 0.4, buttons: 1, on: { x: 0.75, y: 0.25 }
   })
-  assert.deepEqual(Input.read(down.sample()[0]!, Chart.Place), true)
+  assert.deepEqual(read(down.sample()[0]!, Chart.Place), true)
   // A press on the page outside every surface is not a press on the map.
   const chrome = seats.pointer({ type: "up", id: 1, device: "mouse", x: 0.2, y: 0.9, buttons: 0 })
     .pointer({ type: "down", id: 2, device: "mouse", x: 0.2, y: 0.9, buttons: 1 })
-  assert.equal(Input.read(chrome.sample()[0]!, Chart.Place), false)
+  assert.equal(read(chrome.sample()[0]!, Chart.Place), false)
 })
 
 test("a surface pointer cannot also name a zone of the mounted element", () => {
   const zone = { x: 0, y: 0, width: 0.5, height: 1 }
   assert.throws(() => Input.pointer("x", { zone, surface: true }))
-  assert.throws(() => Input.press({ zone, surface: true }))
+  assert.throws(() => Input.click({ zone, surface: true }))
 })
 
 test("a tap too short to span a tick is read where it landed, and a lifted finger steers nothing", () => {

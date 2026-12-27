@@ -1,7 +1,7 @@
 /** Requests and long-lived feeds of a page: which answers a node still hears, and what stops when the node ends. */
 import { Deferred, Effect, Layer, Queue, References, Stream } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Node, Session } from "arcadekit"
+import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
@@ -218,7 +218,7 @@ describe("a feed that is a node", () => {
       class Track extends Node.Service<Track>()("Track", { make: () => Effect.void }) {}
       class Ride extends Node.Service<Ride>()("Ride", {
         make: Effect.fnUntraced(function*({ note }: { readonly note: Note }) {
-          yield* Session.add("Track", Session.online(Node.simulation(Track), { room: "track" }))
+          yield* Session.add("Track", Node.simulation(Track), { at: Session.room("track") })
           yield* Feed.add("Line", { from: "line", line, note })
         })
       }) {}
@@ -227,13 +227,13 @@ describe("a feed that is a node", () => {
           const { heard, note } = yield* notes, rides = yield* Node.group("Ride", Ride)
           yield* rides.spawn({ note })
           yield* Feed.add("Bell", { from: "bell", line: bell, note })
-          yield* Node.connect(Node.pressed(Reins.Leave), () => rides.free())
+          yield* Node.connect(Seat.anyone.pressed(Reins.Leave), () => rides.free())
           return { heard, riding: Effect.map(rides.all, all => all.length > 0) }
         })
       }) {}
       // Leaving the room takes a while, and both feeds hear about it first.
       const transport = Layer.succeed(Session.Transport)(Session.Transport.of({
-        join: () => Effect.andThen(
+        connect: () => Effect.andThen(
           Effect.addFinalizer(() => Effect.gen(function*() {
             yield* Queue.offer(line, undefined)
             yield* Queue.offer(bell, undefined)
@@ -244,7 +244,7 @@ describe("a feed that is a node", () => {
         )
       }))
       yield* Effect.gen(function*() {
-        const story = yield* Story.run(Browser.node(Rider, h => h.p.children("rider")), { actions: [Reins], seats: 2 })
+        const story = yield* Story.run(Browser.node(Rider, h => h.p.children("rider")), { input: [Reins], seats: 2 })
         yield* story.tick(2)
         yield* Queue.offer(line, undefined)
         yield* moment

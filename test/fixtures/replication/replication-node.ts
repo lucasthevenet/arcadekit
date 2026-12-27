@@ -1,11 +1,10 @@
 import { readFile } from "node:fs/promises"
 import type { Server } from "node:http"
-import { Effect, FiberSet, type Scope } from "effect"
+import { Effect, FiberSet } from "effect"
 import { WebSocketServer } from "ws"
-import { Session } from "arcadekit"
-import { SessionHost } from "arcadekit/server"
+import { Room } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { hz, ReefGame, room, signature, survey } from "./replication.ts"
+import { ReefGame, room, survey } from "./replication.ts"
 
 export async function onlinePage() {
   const file = await readFile("dist/replication.html", "utf8")
@@ -13,17 +12,14 @@ export async function onlinePage() {
 }
 
 /**
- * One survey, hosted here. `replication: survey` is what makes every connection a projected one: the host never sends
- * a checkpoint or a commit of the game, only the chart it made for that connection's own member. A page that asks to
- * watch is served without a seat, and is told nothing about either pilot's orders.
+ * One survey. `shows: survey` is what keeps it secret: the room never sends the game itself, only the chart it made for the
+ * pilot of each page. A page that comes to watch, or that finds both stations taken, is told nothing of either pilot's
+ * orders.
  */
-export const listen = (http: Server): Effect.Effect<SessionHost.Host, never, Scope.Scope> =>
+export const listen = (http: Server) =>
   Effect.gen(function*() {
-    const host = yield* SessionHost.host(Session.online(ReefGame, { room, seats: 1 }), {
-      match: room, signature, authority: "reef", maxPlayers: 2, dt: 1 / hz, confirmationDelay: 2,
-      replication: survey, record: true
-    })
-    yield* Effect.forkScoped(Effect.orDie(SessionHost.pace(host)))
+    const reef = yield* Room.open(ReefGame, { name: room, shows: survey, confirmationDelay: 2, record: true })
+    yield* Effect.forkScoped(Effect.orDie(Room.pace(reef)))
     const run = yield* FiberSet.makeRuntime()
     const sockets = yield* Effect.acquireRelease(
       Effect.sync(() =>
@@ -35,24 +31,16 @@ export const listen = (http: Server): Effect.Effect<SessionHost.Host, never, Sco
           wss.close()
         })
     )
-    sockets.on("connection", (socket, request) => {
-      const watching = new URL(request.url ?? "/", "http://reef").searchParams.has("watch")
+    sockets.on("connection", socket => {
       run(Effect.scoped(Effect.gen(function*() {
         const link = yield* Transport.webSocket(socket, { maxPacketBytes: 65_536, capacity: 24 })
-        const seat = watching ? undefined
-          : yield* host.admit().pipe(Effect.catchTag("SeatRejected", () => Effect.succeed(undefined)))
-        yield* link.send(JSON.stringify({ match: room, signature, player: seat?.player ?? null }))
-        // The seat lives as long as this socket: closing it releases the member and the reef sails that submarine.
-        if (seat) yield* seat.serve(link)
-        else yield* host.serve(null, link)
-        yield* Effect.callback<void>(resume => {
-          socket.once("close", () => resume(Effect.void))
-        })
+        // A pilot leaves with the page. Whoever watches because the stations are taken gets the next one that is free.
+        yield* reef.admit(yield* Room.greet(link), { wait: true })
       })).pipe(
         Effect.catch(error =>
           error._tag === "TransportFailure" && error.reason === "closed" ? Effect.void : Effect.logWarning(error._tag)
         )
       ))
     })
-    return host
+    return reef
   })

@@ -1,10 +1,11 @@
 /** What a node of a page can ask: a value on its way between two ticks or as it is confirmed, where things are drawn, and on what. */
 import { Effect, Option, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Node, Node2D, Node3D, Session } from "arcadekit"
+import { Input, Node, Node2D, Node3D, Player, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { inRoom, pressing } from "./page-room.ts"
+import { many } from "./hosting.ts"
 
 const Pad = Input.actions("Ships", { Hit: Input.button([Input.key("KeyH")]), Sink: Input.button([Input.key("KeyS")]) })
 
@@ -27,8 +28,8 @@ class Sea extends Node.Service<Sea>()("Sea", {
   make: Effect.fnUntraced(function*() {
     const ships = yield* Node.group("Ships", Ship), first = yield* ships.spawn({ y: 0 }), second = yield* ships.spawn({ y: 100 })
     const seen = yield* Node.state<Node2D.Pose | null>(null)
-    yield* Node.connect(Node.pressed(Pad.Hit), () => first.hits.update(n => n + 1))
-    yield* Node.connect(Node.pressed(Pad.Sink), () => ships.free(({ y }) => y === 100))
+    yield* Node.connect(Player.anyone.pressed(Pad.Hit), () => first.hits.update(n => n + 1))
+    yield* Node.connect(Player.anyone.pressed(Pad.Sink), () => ships.free(({ y }) => y === 100))
     yield* Node.process(Effect.flatMap(Node2D.poseOf(second.me), pose => seen.set(pose ?? null)))
     return { x: first.x, second: second.me, seen: seen.get }
   })
@@ -50,12 +51,12 @@ const play = <E>(
   class Page extends Node.Service<Page>()("Page", { make: () => make }) {}
   const view = Browser.surface(Page, { size })
   return Effect.runPromise(Effect.gen(function*() {
-    const story = yield* Story.run(view, { actions: [Pad] })
+    const story = yield* Story.run(view, { input: [Pad] })
     yield* story.tick(2)
     yield* test(story as never, at => void story.paint(view, at))
   }).pipe(Effect.provide(Canvas.layer), Effect.scoped) as Effect.Effect<void>)
 }
-const match = Session.add("Match", Session.local(Game))
+const match = Session.add("Match", Game)
 
 describe("a value of a match", () => {
   it("is on its way between two ticks, both when it is predicted and when the game shows it", () => {
@@ -182,17 +183,17 @@ describe("what every machine agrees on", () => {
         at: Node.confirmed(Node2D.pose), now: Node2D.pose
       }), one => seen.push(one))
     }) {}
-    const online = Session.online(Game, { room: "room", seats: 2 })
+    const online = many(Game, { room: "room", seats: 2 })
     let whole: readonly number[] = []
     class Lobby extends Node.Service<Lobby>()("Lobby", {
       make: Effect.fnUntraced(function*() {
-        const sea = yield* Session.add("Match", online), x = Effect.map(sea.predicted(sea => sea.x), none)
+        const sea = yield* Session.add("Match", online.game, { at: Session.room("room") }), x = Effect.map(sea.predicted(sea => sea.x), none)
         yield* Node.follow(Ship, ShipView, { in: sea })
         yield* asked(Effect.all([Node.confirmed(x), Effect.map(sea.read(sea => sea.x), none), x]), all => { whole = all as number[] })
       })
     }) {}
     const view = Browser.surface(Lobby, { size })
-    return inRoom(online, Story.run(view, { actions: [Pad] }).pipe(Effect.provide(Canvas.layer)), ({ story, beat }) => Effect.gen(function*() {
+    return inRoom(online, Story.run(view, { input: [Pad] }).pipe(Effect.provide(Canvas.layer)), ({ story, beat }) => Effect.gen(function*() {
       yield* story.hold(0, Pad.Hit, true)
       for (let i = 0; i < 12; i++) {
         yield* story.tick()
@@ -222,7 +223,7 @@ describe("what every machine agrees on", () => {
     class Duel extends Node.Service<Duel>()("Duel", {
       make: Effect.fnUntraced(function*() {
         const shots = yield* Node.group("Shots", Shot)
-        yield* Node.connect(Node.pressed(Pad.Hit), ({ player }) => shots.spawn({ by: player }))
+        yield* Node.connect(Player.anyone.pressed(Pad.Hit), ({ by: player }) => shots.spawn({ by: player }))
         return {}
       })
     }) {}
@@ -230,12 +231,12 @@ describe("what every machine agrees on", () => {
       make: (shot: Node.Observed<typeof Shot>) =>
         asked(Node.confirmed(shot.there), there => seen.push({ by: shot.by, sure: there === true }))
     }) {}
-    const online = Session.online(Node.simulation(Duel, { input: [Pad] }), { room: "room", seats: 2 })
+    const online = many(Node.simulation(Duel, { input: [Pad] }), { room: "room", seats: 2 })
     class Lobby extends Node.Service<Lobby>()("Lobby", {
-      make: Effect.fnUntraced(function*() { yield* Node.follow(Shot, ShotView, { in: yield* Session.add("Match", online) }) })
+      make: Effect.fnUntraced(function*() { yield* Node.follow(Shot, ShotView, { in: yield* Session.add("Match", online.game, { at: Session.room("room") }) }) })
     }) {}
     const view = Browser.surface(Lobby, { size })
-    return inRoom(online, Story.run(view, { actions: [Pad] }).pipe(Effect.provide(Canvas.layer)), ({ story, beat }) => Effect.gen(function*() {
+    return inRoom(online, Story.run(view, { input: [Pad] }).pipe(Effect.provide(Canvas.layer)), ({ story, beat }) => Effect.gen(function*() {
       yield* story.hold(0, Pad.Hit, true)
       yield* story.tick()
       story.paint(view)
@@ -261,7 +262,7 @@ describe("what every machine agrees on", () => {
     class Duel extends Node.Service<Duel>()("Duel", {
       make: Effect.fnUntraced(function*() {
         const shots = yield* Node.group("Shots", Shot)
-        yield* Node.connect(Node.pressed(Pad.Hit), Effect.fnUntraced(function*({ player }) {
+        yield* Node.connect(Player.anyone.pressed(Pad.Hit), Effect.fnUntraced(function*({ by: player }) {
           if ((yield* shots.all).length === 0) yield* shots.spawn({ by: player })
         }))
         return {}
@@ -273,12 +274,12 @@ describe("what every machine agrees on", () => {
         yield* Node.ending(Effect.never)
       })
     }) {}
-    const online = Session.online(Node.simulation(Duel, { input: [Pad] }), { room: "room", seats: 2 })
+    const online = many(Node.simulation(Duel, { input: [Pad] }), { room: "room", seats: 2 })
     class Lobby extends Node.Service<Lobby>()("Lobby", {
-      make: Effect.fnUntraced(function*() { yield* Node.follow(Shot, ShotView, { in: yield* Session.add("Match", online) }) })
+      make: Effect.fnUntraced(function*() { yield* Node.follow(Shot, ShotView, { in: yield* Session.add("Match", online.game, { at: Session.room("room") }) }) })
     }) {}
     const view = Browser.surface(Lobby, { size })
-    return inRoom(online, Story.run(view, { actions: [Pad] }).pipe(Effect.provide(Canvas.layer)), ({ story, beat }) => Effect.gen(function*() {
+    return inRoom(online, Story.run(view, { input: [Pad] }).pipe(Effect.provide(Canvas.layer)), ({ story, beat }) => Effect.gen(function*() {
       yield* story.hold(0, Pad.Hit, true)
       yield* story.tick()
       yield* beat(1, pressing(Pad.Hit))

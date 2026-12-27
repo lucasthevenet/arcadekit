@@ -48,7 +48,7 @@ it.effect("what a system sends can end the node of its world, and the next one o
       const done = yield* Node.group("Done", Done)
       yield* routes.spawn({ distance: 12 })
       yield* Node.connect(arrived, parcel => Effect.andThen(routes.free(), done.spawn({ parcel })))
-      yield* Node.connect(Node.pressed(Pad.Again), () =>
+      yield* Node.connect(Player.anyone.pressed(Pad.Again), () =>
         Effect.andThen(done.free(), routes.spawn({ distance: 12 })))
       return { done: done.all, courses: Effect.flatMap(routes.all, Effect.forEach(course)) }
     })

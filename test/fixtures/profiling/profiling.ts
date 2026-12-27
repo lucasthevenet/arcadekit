@@ -61,7 +61,7 @@ export class PegDrop extends Node.Service<PegDrop>()("PegDrop", {
       for (let i = 1; i < 7; i++) world.spawn(Body.prefab, Body.at(divider, { x: i * 1.6, y: 7.8 }))
     })
     const score = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Feed.Drop), Effect.fnUntraced(function*({ data: { x, burst } }) {
+    yield* Node.connect(Input.pressed(Feed.Drop), Effect.fnUntraced(function*({ x, burst }) {
       const count = Math.min(burst ? 20 : 1, 80 - (yield* board.view).count(marbles))
       if (count <= 0) return
       const falling = yield* Effect.forEach(Array.from({ length: count }, (_, i) => i), Effect.fnUntraced(function*(i) {
@@ -81,4 +81,4 @@ export class PegDrop extends Node.Service<PegDrop>()("PegDrop", {
   })
 }) {}
 
-export const PegDropGame = Node.simulation(PegDrop, { input: [Feed], emits: [Released, Scored] })
+export const PegDropGame = Node.simulation(PegDrop, { input: [Feed], players: 1, emits: [Released, Scored] })

@@ -17,7 +17,7 @@ class Ball extends Node.Service<Ball>()("Ball", {
 }) {}
 
 const program = Effect.gen(function*() {
-  const session = yield* Session.run(Session.local(Node.simulation(Ball)))
+  const session = yield* Session.run(Node.simulation(Ball))
   yield* session.tick()
 }).pipe(Effect.provide(Rapier2D.layer))
 ```
@@ -32,4 +32,4 @@ To move a game with physics:
 
 The same steps apply to 3D. `Physics.withContacts` and `Physics.withDiagnostics` are gone. `Physics2D.Engine` is now the contract that a solver implements, so a layer of your own can replace Rapier.
 
-**Sessions and stories.** This change is for every game. `Session.run(session)` and `Story.simulate(game)` return an Effect that opens the session or the story. Write `yield*` before the call, and turn a plain `it` test into `it.effect`. In a script with no Effect program, use `Effect.runSync(Story.simulate(game))`. The story you get stays synchronous. `Session.run` now fails with `Session.InvalidCheckpoint` for a bad `resume` or `checkpoint`. It used to throw.
+**Sessions and stories.** This change is for every game. `Session.run(game)` and `Story.simulate(game)` return an Effect that opens the session or the story. Write `yield*` before the call, and turn a plain `it` test into `it.effect`. In a script with no Effect program, use `Effect.runSync(Story.simulate(game))`. The story you get stays synchronous. `Session.run` now fails with `Session.InvalidCheckpoint` for a bad `resume` or `checkpoint`. It used to throw.

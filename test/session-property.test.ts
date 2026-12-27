@@ -16,17 +16,17 @@ class Dashed extends Message.make("Dashed", { by: Player.Id }) {}
 class Runner extends Node.Service<Runner>()("Runner", {
   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
     const dashes = yield* Node.state(0), presses = yield* Node.state(0), held = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Pad.Dash, player), ({ by }) =>
+    yield* Node.connect(Player.of(player).pressed(Pad.Dash), ({ by }) =>
       Effect.andThen(dashes.update(n => n + by), Node.announce(new Dashed({ by: player }))))
-    yield* Node.connect(Node.pressed(Pad.Go, player), () => presses.update(n => n + 1))
-    yield* Node.process(Effect.flatMap(Node.input(Pad, player), ({ Go }) => held.update(n => n + Number(Go))))
+    yield* Node.connect(Player.of(player).pressed(Pad.Go), () => presses.update(n => n + 1))
+    yield* Node.process(Effect.flatMap(Player.of(player).read(Pad), ({ Go }) => held.update(n => n + Number(Go))))
     return { score: Effect.all({ dashes: dashes.get, presses: presses.get, held: held.get }) }
   })
 }) {}
 class Track extends Node.Service<Track>()("Track", {
   make: Effect.fnUntraced(function*(_: { readonly laps: number }) {
     const runners = yield* Node.group("Runners", Runner)
-    yield* Node.connect(Node.joined, player => runners.spawn({ player }))
+    yield* Node.connect(Player.joined, ({ id: player }) => runners.spawn({ player }))
     yield* Node.connect(Node.told(Close), () => runners.free())
     return {
       score: (player: string) => Effect.flatMap(runners.find(it => it.player === player), Option.match({
@@ -133,8 +133,8 @@ class Fuse extends Node.Service<Fuse>()("Fuse", {
   make: Effect.fnUntraced(function*({ start }: { readonly start: number }) {
     const burnt = yield* Node.state(start)
     yield* Node.process(Effect.gen(function*() {
-      const [player] = yield* Node.players
-      if ((yield* Node.input(Pad, player!)).Go) yield* burnt.update(n => n + 1)
+      const { Go } = yield* Player.anyone.read(Pad)
+      if (Go) yield* burnt.update(n => n + 1)
       if ((yield* burnt.get) > 3) throw new RangeError("burnt out")
     }))
     if (start > 3) throw new RangeError("burnt out")

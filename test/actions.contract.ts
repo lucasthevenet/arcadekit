@@ -18,15 +18,12 @@ const frame = TestDevices.seats({ actions: [Sail, System] }).sample()[0]!
 const id: "Sail.Boost" = Sail.Boost.id
 const global: Input.Button<true> = System.Pause.control
 const names: Input.Buttons<typeof Sail> = "Boost"
-const steer: number = Input.read(frame, Sail.Steer)
-const boost: boolean = Input.read(frame, Sail.Boost)
-const press: boolean = Input.pressed(frame, Sail.Boost)
 const binding: Input.Binding = Input.bind(Sail.Steer, Input.padAxis("RightX"))
 const choices: Input.Choices<typeof Hold> = "Stow"
 const stowed: Input.Pressable = Hold.Stow({ slot: 2 })
 const carried: { readonly slot: number; readonly note?: string } = {} as Input.DataOf<typeof Hold.Stow>
 Input.raise(frame, stowed, Hold.Close, Sail.Boost)
-void [id, global, names, steer, boost, press, binding, choices, carried]
+void [id, global, names, binding, choices, carried]
 
 // @ts-expect-error an axis is driven by axis sources
 Input.axis([Input.key("KeyA")])
@@ -48,12 +45,10 @@ Input.bind(Sail.Jump, Input.key("Space"))
 Input.bind(Sail.Steer, Input.key("KeyA"))
 // @ts-expect-error a sampler reads declarations, not sources
 Input.sampler({ actions: [Input.key("Space")] })
-// @ts-expect-error a button is not a number
-const wrong: number = Input.read(frame, Sail.Boost)
-// @ts-expect-error an axis is not a boolean
-const wrongAxis: boolean = Input.read(frame, Sail.Steer)
 // @ts-expect-error an axis has no press
-Input.pressed(frame, Sail.Steer)
+Input.pressed(Sail.Steer)
+// @ts-expect-error a choice is handled, not read
+const read: { readonly Stow: unknown } = {} as Input.Values<typeof Hold>
 // @ts-expect-error an axis is not a button of its group
 const wrongName: Input.Buttons<typeof Sail> = "Steer"
 // @ts-expect-error a choice comes with its data
@@ -70,10 +65,8 @@ Input.raise(frame, Hold.Stow)
 Input.raise(frame, Sail.Steer)
 // @ts-expect-error no source drives a choice
 Input.bind(Hold.Stow, Input.key("KeyE"))
-// @ts-expect-error a choice is handled, not read
-Input.read(frame, Hold.Stow)
 // @ts-expect-error a choice is not a button of its group
 const wrongButton: Input.Buttons<typeof Hold> = "Stow"
 // @ts-expect-error a frame is read-only
 frame.actions["Sail.Boost"] = { held: true, pressed: true }
-void [notGlobal, wrong, wrongAxis, wrongName, wrongButton]
+void [notGlobal, wrongName, wrongButton, read]

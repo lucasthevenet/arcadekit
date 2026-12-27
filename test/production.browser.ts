@@ -9,14 +9,14 @@ export { record } from "./replay.browser.ts"
 
 // The same simulation runs unbundled on Node and in the optimized browser build.
 export const tabletop = () => Effect.runPromise(Effect.gen(function*() {
-  let session = yield* Session.run(Session.local(DominoRunGame, { seed: 25 }))
+  let session = yield* Session.run(DominoRunGame, { seed: 25 })
   session.press("0", Tabletop.Push)
   const hashes = []
   for (let i = 1; i <= 300; i++) {
     yield* session.tick()
     if (i % 60 === 0) hashes.push(Snapshot.hash(session.checkpoint()))
     // Carry on from a saved copy halfway, which must not change anything after it.
-    if (i === 120) session = yield* Session.run(Session.local(DominoRunGame, { resume: session.checkpoint() }))
+    if (i === 120) session = yield* Session.run(DominoRunGame, { resume: session.checkpoint() })
   }
   const { fallen } = session.confirmed.game.read(game => game.run)
   if (fallen !== count) throw new Error(`Only ${fallen} of ${count} dominoes fell`)

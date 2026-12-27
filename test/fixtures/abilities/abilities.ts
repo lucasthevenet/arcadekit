@@ -5,7 +5,7 @@
  * here: a cast names its island.
  */
 import { Effect, Result, Schema } from "effect"
-import { Input, Message, Node } from "arcadekit"
+import { Input, Message, Node, Player } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
 
 export const islands = [0, 1, 2] as const
@@ -80,13 +80,13 @@ export class Skybloom extends Node.Service<Skybloom>()("Skybloom", {
       trees: Effect.flatMap(saplings.all, Effect.forEach(({ tree }) => tree))
     })
 
-    yield* Node.connect(Node.pressed(Keeper.Cancel), Effect.fnUntraced(function*() {
+    yield* Node.connect(Player.anyone.pressed(Keeper.Cancel), Effect.fnUntraced(function*() {
       const result = Spells.cancel(yield* spells.get)
       if (Result.isFailure(result)) return yield* Node.announce(new Blocked({ reason: result.failure }))
       yield* spells.set(result.success)
       yield* Node.announce(new Interrupted())
     }))
-    yield* Node.connect(Node.pressed(Keeper.Cast), Effect.fnUntraced(function*({ data: { request } }) {
+    yield* Node.connect(Player.anyone.pressed(Keeper.Cast), Effect.fnUntraced(function*({ data: { request } }) {
       const now = yield* garden, { failure } = Spells.status(now.spells, request._tag)
       if (failure) return yield* Node.announce(new Blocked({ reason: failure }))
       if (!validTarget(now, request)) return yield* Node.announce(new InvalidTarget())

@@ -1,7 +1,7 @@
 /** Controls that scroll, and the children that a node keeps for the items of a list. */
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Node } from "arcadekit"
+import { Input, Node, Seat } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { UI } from "arcadekit/ui"
@@ -11,7 +11,7 @@ const Pad = Input.actions("Pad", { One: Input.button([]), Two: Input.button([]) 
 const opened = (make: (log: string[]) => Inside, size: readonly [number, number] = [200, 100]) => Effect.gen(function*() {
   const log: string[] = []
   class Page extends Node.Service<Page>()("Page", { make: () => Effect.asVoid(make(log)) as Effect.Effect<void> }) {}
-  const view = Browser.surface(Page, { size }), story = yield* Story.run(view, { actions: [Pad, UI.Keys] }), ui = story.ui(view)
+  const view = Browser.surface(Page, { size }), story = yield* Story.run(view, { input: [Pad, UI.Keys] }), ui = story.ui(view)
   const seen = Effect.map(ui.all, all => [...new Set(all.filter(({ role, seen }) => (role === "button" || role === "text") && seen).map(({ name }) => name))])
   return { log, story, ui, view, seen, press: (action: keyof typeof UI.Keys) => story.press(0, UI.Keys[action]) }
 })
@@ -68,7 +68,7 @@ describe("a container that scrolls", () => {
   })))
 
   it("keeps what has the focus in sight, until the player scrolls away", () => run(Effect.gen(function*() {
-    const { ui, seen, press } = yield* opened(log => Effect.andThen(Node.capture([UI.Keys]), UI.Column.add("All", { gap: 0 }, Effect.andThen(
+    const { ui, seen, press } = yield* opened(log => Effect.andThen(Seat.anyone.capture([UI.Keys]), UI.Column.add("All", { gap: 0 }, Effect.andThen(
       UI.Scroll.add("List", { label: "List", padding: 0, grow: 1 }, rows(log, 6)), UI.Button.add("Back", { label: "Back", padding: 0, minHeight: 30, maxHeight: 30 })
     ))))
     expect(yield* seen).toEqual(["Row 0", "Row 1", "Row 2", "Back"])
@@ -114,7 +114,7 @@ describe("a container that scrolls", () => {
   })))
 
   it("lets keys go through rows that scroll sideways in a list that scrolls down", () => run(Effect.gen(function*() {
-    const { ui, press } = yield* opened(() => Effect.andThen(Node.capture([UI.Keys]), UI.Scroll.add("Shelves", { label: "Shelves", padding: 0 },
+    const { ui, press } = yield* opened(() => Effect.andThen(Seat.anyone.capture([UI.Keys]), UI.Scroll.add("Shelves", { label: "Shelves", padding: 0 },
       UI.Column.add("All", { gap: 0 }, Effect.forEach([0, 1, 2], shelf =>
         UI.Scroll.add(`Shelf ${shelf}`, { label: `Shelf ${shelf}`, axis: "x", padding: 0 }, UI.Row.add("Row", { gap: 0 }, Effect.forEach([0, 1, 2, 3], i =>
           UI.Button.add(`${i}`, { label: `${shelf}/${i}`, minWidth: 80, minHeight: 60 }), { discard: true }))), { discard: true })))))
@@ -129,7 +129,7 @@ describe("a container that scrolls", () => {
   })))
 
   it("can have the focus itself when nothing in it can, and keys scroll it", () => run(Effect.gen(function*() {
-    const { ui, seen, press } = yield* opened(() => Effect.andThen(Node.capture([UI.Keys]), UI.Column.add("All", { gap: 0 }, Effect.andThen(
+    const { ui, seen, press } = yield* opened(() => Effect.andThen(Seat.anyone.capture([UI.Keys]), UI.Column.add("All", { gap: 0 }, Effect.andThen(
       UI.Scroll.add("Story", { label: "Story", padding: 0, grow: 1 }, labels(6)), UI.Button.add("Back", { label: "Back", padding: 0, minHeight: 30, maxHeight: 30 })
     ))))
     expect(yield* seen).toEqual(["Line 0", "Line 1", "Line 2", "Line 3", "Back"])
@@ -186,7 +186,7 @@ describe("the children for the items of a list", () => {
     }) {}
     const items = yield* Node.state(first), next = yield* Node.state(0)
     yield* UI.Column.add("Rows", { gap: 0 }, Node.each("Row", Row, items.get, ({ id }) => id))
-    yield* Node.connect(Node.pressed(Pad.One), () => Effect.gen(function*() {
+    yield* Node.connect(Seat.anyone.pressed(Pad.One), () => Effect.gen(function*() {
       yield* items.set(then[yield* next.get]!)
       yield* next.update(n => n + 1)
     }))

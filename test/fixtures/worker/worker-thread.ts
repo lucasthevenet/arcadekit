@@ -1,26 +1,20 @@
 /**
- * The worker thread of Little Current: it hosts the session and paces it.
+ * The worker thread of Little Current: a room with one page in it.
  *
- * This entry runs in a `DedicatedWorkerGlobalScope`, which is one end of the page's port. The thread is the room: it
- * names the member and the page plays it, so the page never names a member of its own.
+ * This entry runs in a `DedicatedWorkerGlobalScope`, which is one end of the page's port. The page says on it what it wants
+ * to play, and the thread lets it in, because nobody else can be at the other end.
  */
 import { Effect } from "effect"
-import { Session } from "arcadekit"
-import { SessionHost } from "arcadekit/server"
+import { Room } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
-import { room, ShoalGame, signature } from "./worker.ts"
+import { room, ShoalGame } from "./worker.ts"
 
 declare const self: Transport.PortLike
 
 Effect.runFork(Effect.scoped(Effect.gen(function*() {
   const link = yield* Transport.port(self)
-  const host = yield* SessionHost.host(Session.online(ShoalGame, { room, seats: 1 }), {
-    match: room, signature, dt: 1 / 30, authority: "current"
-  })
-  const seat = yield* host.admit({ player: "0" })
-  // The page learns which member it plays from this greeting, before the session's own start packet follows it.
-  yield* link.send(JSON.stringify({ player: seat.player, signature }))
-  yield* seat.serve(link)
+  const current = yield* Room.open(ShoalGame, { name: room })
+  yield* Effect.forkScoped(Effect.flatMap(Room.greet(link), caller => current.admit(caller)))
   // `pace` is the match clock of this thread, and the only way it ever stops is by failing.
-  yield* SessionHost.pace(host)
+  yield* Room.pace(current)
 })))

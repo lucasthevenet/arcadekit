@@ -3,7 +3,7 @@ import { expect, it, vi } from "@effect/vitest"
 import { Cause, Effect, Exit, Layer } from "effect"
 import * as T from "three"
 import { userEvent } from "vitest/browser"
-import { Input, Node, Node3D, Session } from "arcadekit"
+import { Input, Node, Node3D, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Asset } from "arcadekit/assets"
 import { Quat, Vec3 } from "arcadekit/math"
@@ -20,7 +20,7 @@ class Buoy extends Node.Service<Buoy>()("Buoy", {
   make: Effect.fnUntraced(function*() {
     const lit = yield* Node.state(false)
     yield* Node3D.place({ x: 2, y: 0, z: 0, rotation: Quat.fromAxisAngle(Vec3.unitZ, Math.PI / 2) })
-    yield* Node.connect(Node.pressed(Pad.Light), () => lit.set(true))
+    yield* Node.connect(Player.anyone.pressed(Pad.Light), () => lit.set(true))
     return { color: Effect.map(lit.get, lit => lit ? 0x00ff00 : 0xff0000) }
   })
 }) {}
@@ -28,7 +28,7 @@ class Bay extends Node.Service<Bay>()("Bay", {
   make: Effect.fnUntraced(function*() {
     const buoys = yield* Node.group("Buoys", Buoy)
     yield* buoys.spawn()
-    yield* Node.connect(Node.pressed(Pad.Sink), () => buoys.free(() => true))
+    yield* Node.connect(Player.anyone.pressed(Pad.Sink), () => buoys.free(() => true))
   })
 }) {}
 class BuoyView extends Node.Service<BuoyView>()("BuoyView", {
@@ -55,7 +55,7 @@ class Page extends Node.Service<Page>()("Page", {
     yield* Eye.add("Eye")
     yield* Draw3D.Plane.add("Water", { position: [0, 0, -1], scale: 20, color: 0x0000ff })
     yield* Draw3D.Plane.add("Wall", { position: [-4, 4, 7], scale: 2, color: 0xffffff })
-    yield* Node.follow(Buoy, BuoyView, { in: yield* Session.add("Match", Session.local(Node.simulation(Bay, { input: [Pad] }))) })
+    yield* Node.follow(Buoy, BuoyView, { in: yield* Session.add("Match", Node.simulation(Bay, { input: [Pad] })) })
   })
 }) {}
 
@@ -68,7 +68,7 @@ it.live("draws in space what follows the game, and keeps one object for as long 
   const { layer } = Three.configure({
     preserveDrawingBuffer: true, beforeRender: scene => { scenes.set(scene.name, scene) }
   })
-  yield* Effect.forkScoped(Effect.provide(Browser.run(Browser.surface(Page, { size: [100, 100] }), at, { actions: [Pad] }), Layer.merge(layer, services)))
+  yield* Effect.forkScoped(Effect.provide(Browser.run(Browser.surface(Page, { size: [100, 100] }), at, { input: [Pad] }), Layer.merge(layer, services)))
   /** The picture is ten units wide, with its origin in the middle. */
   const color = (x: number, y: number) => {
     const gl = at.querySelector("canvas")!.getContext("webgl2")!, pixel = new Uint8Array(4)
@@ -107,8 +107,8 @@ class Moor extends Node.Service<Moor>()("Moor", {
     yield* Draw3D.Plane.add("Wall", { position: [0, 0, -50], scale: 20, color: 0x0000ff })
     yield* Draw3D.Plane.add("Post", { position: [2, 2, -1], scale: 1, color: 0x0000ff })
     yield* Draw3D.Fog.add("Haze", { color: 0x00ff00, density: density.get })
-    yield* Node.connect(Node.pressed(Pad.Light), () => density.set(0.1))
-    yield* Node.connect(Node.pressed(Pad.Sink), () => banks.free())
+    yield* Node.connect(Seat.anyone.pressed(Pad.Light), () => density.set(0.1))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Sink), () => banks.free())
     yield* banks.spawn()
     yield* Clear.add("Clear")
   })
@@ -135,7 +135,7 @@ it.live("puts fog between the camera and what is far away, and none into a layer
   })
   own.near = 1000
   own.far = 2000
-  yield* Effect.forkScoped(Effect.provide(Browser.run(Browser.surface(Moor, { size: [100, 100] }), at, { actions: [Pad] }), layer))
+  yield* Effect.forkScoped(Effect.provide(Browser.run(Browser.surface(Moor, { size: [100, 100] }), at, { input: [Pad] }), layer))
   const colors = () => [[0, 0], [2, 2], [-3, 3]].map(([x, y]) => {
     const gl = at.querySelector("canvas")!.getContext("webgl2")!, pixel = new Uint8Array(4)
     gl.readPixels(50 + x! * 10, 50 + y! * 10, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel)

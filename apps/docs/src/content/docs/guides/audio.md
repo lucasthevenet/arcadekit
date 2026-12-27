@@ -18,7 +18,7 @@ class Finished extends Message.make("Finished") {}
 class Race extends Node.Service<Race>()("Race", {
   make: Effect.gen(function*() {
     const charges = yield* Node.state(3)
-    yield* Node.connect(Node.pressed(Pad.Boost), Effect.fn(function*() {
+    yield* Node.connect(Input.pressed(Pad.Boost), Effect.fn(function*() {
       if ((yield* charges.get) === 0) return
       yield* charges.update(n => n - 1)
       yield* Node.announce(new Boosted())
@@ -26,14 +26,14 @@ class Race extends Node.Service<Race>()("Race", {
     yield* Node.after("30 seconds", Node.announce(new Finished()))
   })
 }) {}
-const RaceGame = Node.simulation(Race, { input: [Pad], emits: [Boosted, Finished] })
+const RaceGame = Node.simulation(Race, { input: [Pad], emits: [Boosted, Finished], players: 1 })
 
 const boost = Asset.sound("/boost.ogg")
 const finish = Asset.sound("/finish.ogg")
 
 class Practice extends Node.Service<Practice>()("Practice", {
   make: Effect.gen(function*() {
-    const race = yield* Session.add("Race", Session.local(RaceGame))
+    const race = yield* Session.add("Race", RaceGame)
     yield* Node.connect(race.heard(Boosted), () =>
       Node.fork(Audio.cue(boost, { bus: "effects" })))
     yield* Node.connect(race.heard(Finished), () =>
@@ -59,7 +59,7 @@ export const play = (element: HTMLElement) =>
     yield* WebAudio.unlockOn(element.ownerDocument)
     yield* WebAudio.pauseWhileHidden(element.ownerDocument)
     yield* Audio.prepare(finish)
-    return yield* Browser.run(PracticeView, element, { actions: [Pad] })
+    return yield* Browser.run(PracticeView, element, { input: [Pad] })
   })).pipe(Effect.provide(Layer.merge(Asset.layer(), WebAudio.layer({ maxVoices: 32 }))))
 ```
 

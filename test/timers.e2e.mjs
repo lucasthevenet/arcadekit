@@ -7,7 +7,7 @@ import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 /** A whole night in Node, repainted now and then, as the frames one session recorded. */
 const record = Effect.gen(function*() {
-  const story = yield* Story.run(NightView, { actions: [Keys] })
+  const story = yield* Story.run(NightView, { input: [Keys] })
   yield* story.press(0, Keys.Go)
   for (let i = 0; i < rounds * period; i++) {
     if (i % 8 === 0) yield* story.click(Sky, Hand.Paint)

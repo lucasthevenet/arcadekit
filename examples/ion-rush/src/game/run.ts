@@ -10,9 +10,7 @@ import { Platform } from "./platform.ts"
 export class Run extends Node.Service<Run>()("Run", {
   make: Effect.gen(function* () {
     const phase = yield* Node.state<"race" | "pause" | "results">("race")
-    const race = yield* Session.add("Race", Session.local(RaceGame), {
-      frozen: Effect.map(phase.get, now => now !== "race")
-    })
+    const race = yield* Session.add("Race", RaceGame, { frozen: Effect.map(phase.get, now => now !== "race") })
     yield* World.add("World", { race })
     const finished = yield* Node.signal<number>()
     const cue = (name: "rush" | "signal" | "impact", rate?: number) =>

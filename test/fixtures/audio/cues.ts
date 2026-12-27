@@ -40,14 +40,14 @@ export class Finished extends Message.make("Finished", { distance: Schema.Finite
 
 /** The keys the page offers, and a tap on the track. Its two buttons raise the same input. */
 export const Pad = Input.actions("Sprint", {
-  Boost: Input.button([Input.key("Space"), Input.press({ surface: true })]),
+  Boost: Input.button([Input.key("Space"), Input.click({ surface: true })]),
   Restart: Input.button([Input.key("KeyR")])
 })
 
 export class Sprint extends Node.Service<Sprint>()("Sprint", {
   make: Effect.fnUntraced(function*() {
     const distance = yield* Node.state(0), charges = yield* Node.state(3), finished = yield* Node.state(false)
-    yield* Node.connect(Node.pressed(Pad.Boost), Effect.fnUntraced(function*() {
+    yield* Node.connect(Input.pressed(Pad.Boost), Effect.fnUntraced(function*() {
       if ((yield* finished.get) || (yield* charges.get) === 0) return
       yield* charges.update(n => n - 1)
       yield* distance.update(n => n + 12)
@@ -63,4 +63,4 @@ export class Sprint extends Node.Service<Sprint>()("Sprint", {
     return { distance: distance.get, charges: charges.get, finished: finished.get }
   })
 }) {}
-export const SprintGame = Node.simulation(Sprint, { input: [Pad], emits: [Boosted, Finished] })
+export const SprintGame = Node.simulation(Sprint, { input: [Pad], players: 1, emits: [Boosted, Finished] })

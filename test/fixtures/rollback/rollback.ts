@@ -7,15 +7,14 @@
  */
 import { Effect, Layer, Semaphore } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Node, Session, Tick } from "arcadekit"
+import { Input, Node, Seat, Tick } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
-import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { Pad, type Reached, SprintGame } from "./rollback-sprint.ts"
 import { draw } from "./rollback-track.ts"
+import { joinHost, many, openHost } from "../../hosting.ts"
 
-const room = "lab", signature = "rollback-lab/1", hz = 30
-const wire = { match: room, signature, dt: 1 / hz, maxPlayers: 2, maxPrediction: 24 }
+const room = "lab", hz = 30
 
 const Keys = Input.actions("Keys", {
   Brake: Input.button([Input.key("KeyA")]),
@@ -50,17 +49,14 @@ const holding = (link: Transport.Connection, held: Held[], now: () => number, la
 
 /** The room and its two clients. Each `advance` ticks both clients once and lets the room confirm what it can. */
 const bench = Effect.gen(function*() {
-  const host = yield* SessionHost.host(Session.online(SprintGame, { room, seats: 2 }), {
-    ...wire, authority: "lab"
-  })
+  const host = yield* openHost(many(SprintGame, { room, seats: 2 }), { dt: 1 / hz, maxPrediction: 24 })
   let step = 0, delay = 0
   const connect = (player: string, lag: () => number) =>
     Effect.gen(function*() {
-      const seat = yield* host.admit({ player })
       const [mine, theirs] = yield* Transport.pair({ capacity: 256 })
-      yield* seat.serve(theirs)
+      yield* host.serve(player, theirs)
       const held: Held[] = []
-      const client = yield* SessionHost.join(SprintGame, holding(mine, held, () => step, lag), { ...wire, player })
+      const client = yield* joinHost(SprintGame, holding(mine, held, () => step, lag), { match: room, dt: 1 / hz })
       return { player, link: mine, held, client }
     })
 
@@ -81,9 +77,9 @@ const bench = Effect.gen(function*() {
     delay = ticks
     if (dash) coral.client.session.press("0", Pad.Dash)
     if (step % 145 === 45) mint.client.session.press("1", Pad.Dash)
-    yield* coral.client.tick({ actions: { [Pad.Move.id]: move }, groups: [], messages: [] })
+    yield* coral.client.tick({ actions: { [Pad.Move.id]: move }, groups: [] })
     yield* mint.client.tick({
-      actions: { [Pad.Move.id]: step % 120 < 60 ? 0.4 : 1 }, groups: [], messages: []
+      actions: { [Pad.Move.id]: step % 120 < 60 ? 0.4 : 1 }, groups: []
     })
     // Release every packet whose delay has run out, then let the room confirm the ticks it can.
     let released = 0
@@ -116,10 +112,10 @@ class Lab extends Node.Service<Lab>()("Lab", {
 
     yield* Canvas.paint(h => Effect.map(reading.get, ({ ahead, settled }) =>
       h.paint("track", ctx => draw(ctx, ahead, settled))))
-    yield* Node.connect(Node.pressed(Keys.Dash), () => dash.set(true))
+    yield* Node.connect(Seat.anyone.pressed(Keys.Dash), () => dash.set(true))
     yield* Node.process(Effect.gen(function*() {
-      const [player] = yield* Node.players, finger = yield* held.get
-      const keys = player === undefined ? undefined : yield* Node.input(Keys, player)
+      const [player] = yield* Seat.all, finger = yield* held.get
+      const keys = player === undefined ? undefined : yield* Seat.of(player).read(Keys)
       const down = keys?.Brake ? "brake" : keys?.Accelerate ? "accelerate" : finger
       yield* pedal.set(down)
       if ((yield* paused.get) && !(yield* stepping.get)) return
@@ -188,7 +184,7 @@ const LabView = Browser.node(Lab, Effect.fnUntraced(function*(h, lab) {
 
 export const play = Effect.scoped(Effect.gen(function*() {
   return yield* Browser.run(LabView, document.getElementById("game")!, {
-    props: yield* bench, actions: [Keys], clock: Tick.fixed(hz)
+    props: yield* bench, input: [Keys], clock: Tick.fixed(hz)
   })
 })).pipe(Effect.provide([
   Layer.provide(Input.layerBindings({ key: "rollback" }), KeyValueStore.layerMemory), Canvas.layer

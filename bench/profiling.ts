@@ -68,14 +68,14 @@ const compare = <E, R>({ every, input, name, open, ticks }: Case<E, R>) => Effec
 await Effect.runPromise(Effect.gen(function*() {
   yield* compare({
     name: "Couriers",
-    open: Session.run(Session.local(CouriersGame, { seats: 1, seed: 123, props: { distance: 12 } })),
+    open: Session.run(CouriersGame, { seed: 123, props: { distance: 12 } }),
     input: Orders.Dispatch({ parcel: "test", speed: 1 }),
     every: 6,
     ticks: 2000
   })
   yield* compare({
     name: "PegDrop",
-    open: Session.run(Session.local(PegDropGame, { seats: 1, seed: 123 })),
+    open: Session.run(PegDropGame, { seed: 123 }),
     input: Feed.Drop({ x: 2, burst: true }),
     every: 90,
     ticks: 240

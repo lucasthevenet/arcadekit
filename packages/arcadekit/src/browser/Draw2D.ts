@@ -28,7 +28,7 @@
  *
  * class Page extends Node.Service<Page>()("Page", {
  *   make: Effect.gen(function*() {
- *     const match = yield* Session.add("Match", Session.local(Node.simulation(Buoy)))
+ *     const match = yield* Session.add("Match", Node.simulation(Buoy))
  *     yield* Node.follow(Buoy, BuoyView, { in: match })
  *   })
  * }) {}

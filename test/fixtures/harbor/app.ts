@@ -1,6 +1,6 @@
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
-import { Node } from "arcadekit"
+import { Node, Seat } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { App } from "./contracts.ts"
 import { System } from "./controls.ts"
@@ -21,7 +21,7 @@ export const AppScene = Node.implement(App, {
     const race = yield* Node.group("Race", RaceScreen)
     const clear = Effect.andThen(title.free(), race.free())
     yield* title.spawn({ winner: null })
-    yield* Node.connect(Node.pressed(System.Screenshot), () => Node.fork(Desktop.use(desktop => desktop.screenshot)))
+    yield* Node.connect(Seat.anyone.pressed(System.Screenshot), () => Node.fork(Desktop.use(desktop => desktop.screenshot)))
     const quitting = yield* Node.signal()
     yield* Node.connect(quitting, () => Node.fork(Desktop.use(desktop => desktop.quit)))
     return {

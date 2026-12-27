@@ -28,18 +28,17 @@ A node keeps the state in `Node.state` and steps it once per tick. The node that
 
 ```ts
 import { Effect } from "effect"
-import { Input, Node, Player } from "arcadekit"
+import { Input, Node } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Canvas } from "arcadekit/browser"
 
 const Wings = Input.actions("Wings", { Flap: Input.button([Input.key("Space")]) })
-const you = Player.Id.make("0")
 
 class Flyer extends Node.Service<Flyer>()("Flyer", {
   make: Effect.gen(function*() {
     const pose = yield* Node.state(Bird.initial())
     const peaked = yield* Node.signal()
-    yield* Node.connect(Node.pressed(Wings.Flap, you), () => pose.update(now => Bird.send(now, "Jump")))
+    yield* Node.connect(Input.pressed(Wings.Flap), () => pose.update(now => Bird.send(now, "Jump")))
     yield* Node.process(Effect.gen(function*() {
       const { state, markers } = Bird.step(yield* pose.get)
       yield* pose.set(state)

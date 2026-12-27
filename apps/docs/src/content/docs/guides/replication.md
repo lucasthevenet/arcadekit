@@ -11,35 +11,33 @@ A definition has a `shared` value that everybody gets. It can add an `owner` val
 
 ```ts
 import { Effect, Option, Random, Schema } from "effect"
-import { Input, Node, type Player, Session } from "arcadekit"
+import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Interest, Replica } from "arcadekit/replication"
-import { SessionHost } from "arcadekit/server"
-import { Transport } from "arcadekit/transport"
+import { Room } from "arcadekit/server"
+import type { Transport } from "arcadekit/transport"
 
 const Cards = Input.actions("Cards", { Play: Input.choice({ card: Schema.String }) })
 
 class Hand extends Node.Service<Hand>()("Hand", {
-  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
     const deck = yield* Random.shuffle(["Fox", "Hare", "Owl"])
     const cards = yield* Node.state(deck.slice(0, 2)), played = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Cards.Play, player), Effect.fn(function*({ card }) {
+    yield* Node.connect(Input.pressed(Cards.Play), Effect.fn(function*({ card }) {
       if (!(yield* cards.get).includes(card)) return
       yield* cards.update(all => all.filter(it => it !== card))
       yield* played.update(n => n + 1)
     }))
-    return { player, cards: cards.get, played: played.get }
+    return { cards: cards.get, played: played.get }
   })
 }) {}
 class Duel extends Node.Service<Duel>()("Duel", {
   make: Effect.gen(function*() {
-    const hands = yield* Node.group("Hands", Hand)
-    yield* Node.connect(Node.joined, player => hands.spawn({ player }))
-    yield* Node.connect(Node.left, player => hands.free(hand => hand.player === player))
-    return { hands: hands.all }
+    const hands = yield* Player.each("Hands", Hand)
+    return { hands: hands.all, of: hands.of }
   })
 }) {}
-const DuelGame = Node.simulation(Duel, { input: [Cards] })
+const DuelGame = Node.simulation(Duel, { input: [Cards], players: 2 })
 
 const DuelView = Replica.define({
   name: "Duel", version: 1, input: Cards,
@@ -52,52 +50,52 @@ const dealt = DuelView.project(DuelGame, {
     for (const hand of yield* hands) played += yield* hand.played
     return played
   })),
-  owner: ({ read }, { member }) => read(Effect.fn(function*({ hands }) {
-    const mine = (yield* hands).find(hand => hand.player === member)
-    return mine ? yield* mine.cards : []
-  }))
+  owner: ({ read }, { member }) => read(({ of }) => Effect.flatMap(of(member), Option.match({
+    onNone: () => Effect.succeed<readonly string[]>([]),
+    onSome: hand => hand.cards
+  })))
 })
 ```
 
-A projection reads a `Replica.Commit`. `read` asks the root node something, private parts included. `tick` is the tick of the commit and `roster` holds the members in slot order. `model` is what the game [shows](/guides/nodes/#say-what-the-page-may-show). Deciding what leaves the server is the projection's job.
+A projection reads a `Replica.Commit`. `read` asks the root node something, private parts included. `tick` is the tick of the commit and `roster` holds the ids of everybody in the match, in slot order. `model` is what the game [shows](/guides/nodes/#say-what-the-page-may-show). Deciding what leaves the server is the projection's job.
 
-- `owner` runs once per member. A spectator never receives an owner payload.
+- `owner` runs once per member. Its second argument has their `slot`, which stays when somebody else leaves. A spectator never receives an owner payload.
 - Keep projections synchronous and explicit. The codecs reject unexpected fields, but a field you put into `shared` or `entity` is visible to everyone who gets it.
 - A client can keep anything it was ever sent. Hiding a panel or removing a row does not take the knowledge back.
 - Keep secret rules and content out of the client bundle. A client needs the definition and its view. It does not need the nodes of the game.
 
 ## Host the projection
 
-Pass the projection to `SessionHost.host` as `replication`. Every connection of that host then receives a projection and nothing else. Seats, spectators, policies, recordings and `SessionHost.pace` work as they do for any [host](/guides/server/).
+Give the projection to `Room.open` as `shows`. Every link of that room then receives a projection and nothing else, and a page that wants to run the game itself is refused. Everything else works as in any [room](/guides/server/).
 
 ```ts
 const table = Effect.gen(function*() {
-  const host = yield* SessionHost.host(Session.online(DuelGame, { room: "table-1", seats: 2 }), {
-    match: "table-1", signature: "duel/1", replication: dealt
-  })
-  const seat = yield* host.admit()
-  const [client, connection] = yield* Transport.pair()
-  yield* seat.serve(connection)
-  yield* host.advance()
-  return yield* client.receive // The first view of this member, as a packet.
+  const room = yield* Room.open(DuelGame, { name: "table-1", shows: dealt, grace: 60 })
+  yield* Effect.forkScoped(Room.pace(room))
+  return room
+})
+
+/** Run this for each link whose account the server knows. */
+const sit = Effect.fn(function*(room: Room.Room, account: string, link: Transport.Connection) {
+  yield* room.admit(yield* Room.greet(link), { key: account, players: 1 })
 })
 ```
 
 ## Show it
 
-`Session.replica` opens the received view on a page. The node that adds it reads the newest `Replica.View` from `model`. It is `None` until the first one arrives.
+`Session.watch` opens a match that the page sees only through a view of it. `views` has the newest `Replica.View` of each player at this machine, or that of a spectator when nobody here plays. It is empty until the first one arrives.
 
 ```ts
 class Lounge extends Node.Service<Lounge>()("Lounge", {
   make: Effect.gen(function*() {
-    const table = yield* Session.add("Table", Session.replica(DuelView, { room: "table-1" }))
-    return { felt: table.model, link: table.link }
+    const table = yield* Session.watch("Table", DuelView, { at: Session.room("table-1") })
+    return { felt: table.views, link: table.link }
   })
 }) {}
 const LoungeView = Browser.node(Lounge, Effect.fn(function*(h, { felt }) {
-  const seen = yield* felt
-  if (Option.isNone(seen)) return h.p("Finding a table")
-  const { owner = [], shared } = seen.value
+  const [seen] = yield* felt
+  if (!seen) return h.p("Finding a table")
+  const { owner = [], shared } = seen
   return h.main(
     h.p(`${shared} played`),
     owner.map(card => h.button.key(card).on("click", Cards.Play({ card })).children(card))
@@ -105,12 +103,52 @@ const LoungeView = Browser.node(Lounge, Effect.fn(function*(h, { felt }) {
 }))
 ```
 
-The room answers as it does for `Session.online`, through a `Session.Transport` layer. `seats: 0` asks to watch. The page leaves the room when the node ends. To change rooms, free the node and spawn another one.
+The room answers as it does for `Session.add`, through a `Session.Transport` layer. `playing` says which seats play, and `Effect.succeed([])` asks to watch. The page leaves the room when the node ends. To change rooms, free the node and spawn another one.
+
+### Show each person their own part
+
+Two people at one machine have two views, each with secrets of its own. In the branch of a seat, `view` of the match is that of its player:
+
+```ts
+type Table = Session.Watched<number, never, readonly string[]>
+
+class Fan extends Node.Service<Fan>()("Fan", {
+  make: Effect.fn(function*({ table }: { readonly table: Table }) {
+    const { slot } = yield* Player.Me
+    return { slot, view: table.view }
+  })
+}) {}
+const FanView = Browser.node(Fan, Effect.fn(function*(h, { slot, view }) {
+  const seen = yield* view
+  if (Option.isNone(seen)) return h.p("Dealing")
+  const { owner = [] } = seen.value
+  return h.section.attr("aria-label", `Player ${slot + 1}`).children(
+    owner.map(card => h.button.key(card).on("click", Cards.Play({ card })).children(card))
+  )
+}))
+
+class Hands extends Node.Service<Hands>()("Hands", {
+  make: Effect.fn(function*({ at }: { readonly at: Session.Place }) {
+    const table = yield* Session.watch("Table", dealt, { at })
+    yield* Seat.each("Fans", Fan, { in: table, props: () => ({ table }) })
+  })
+}) {}
+export const HandsView = Browser.node(Hands, h => h.main(...h.nodes(FanView)))
+```
+
+`Player.Me` has the `id` and the `slot` of the player, so a page can lay out the table from their side.
+
+### Practise at home with the same screen
+
+`Hands` above is given `dealt`, the projection, and not `DuelView`. With the projection, `Session.watch` also takes a match on this machine, as in `at: Session.here({ fill: 2 })`. The machine runs the game then, and the page still sees no more than the view of each player here. So one screen serves practice and a room.
+
+- Nothing is secret from whoever owns the machine at home. The rules and all cards are in its memory.
+- The projection holds the game, so whoever imports it has the rules in their bundle. Import only the view where that matters. The match is then always in a room.
 
 - Buttons and axes travel to the authority with each tick, as in a rollback session. The nodes of the game hear them as usual.
 - List the choices a view may make in `input`. This machine never sees the nodes of the game, so it cannot look up what they listen to. A choice you leave out stays here. Buttons and axes need no entry.
 - A replicated client does not predict. A player sees their own move after one round trip. The outcome arrives in a later view, and there is no receipt.
-- `frozen` in the third argument of `Session.add` asks for a [pause](/guides/multiplayer/#pause-a-match-together), as for any match of several machines. `paused` of the `link` tells about one.
+- `frozen` in the third argument of `Session.watch` asks for a [pause](/guides/multiplayer/#pause-a-match-together), as for any match of several machines. `paused` of the `link` tells about one.
 - `lead` is how many ticks ahead of the newest view the client numbers its frames, eight by default. Give a slower link more. At the limit the client folds its frames together, so a press or a turn of the wheel is late and not lost.
 
 ## Send rows and only the ones in reach
@@ -119,7 +157,8 @@ Give the definition an `entity` codec and the projection an `entities` source to
 
 ```ts
 class Boat extends Node.Service<Boat>()("Boat", {
-  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
+    const { id: player } = yield* Player.Me
     const x = yield* Node.state(0)
     yield* Node.process(x.update(x => x + 1))
     return { spot: Effect.map(x.get, x => ({ player, x, y: 0 })) }
@@ -127,8 +166,7 @@ class Boat extends Node.Service<Boat>()("Boat", {
 }) {}
 class Bay extends Node.Service<Bay>()("Bay", {
   make: Effect.gen(function*() {
-    const boats = yield* Node.group("Boats", Boat)
-    yield* Node.connect(Node.joined, player => boats.spawn({ player }))
+    const boats = yield* Player.each("Boats", Boat)
     return { spots: Effect.flatMap(boats.all, Effect.forEach(boat => boat.spot)) }
   })
 }) {}
@@ -169,6 +207,6 @@ Each connection starts with a full snapshot. Later packets are deltas against a 
 | `maxEntities` | 10,000 | Visible rows per snapshot |
 | `maxPacketBytes` | 1 MiB | Encoded view size on each side, in addition to transport limits |
 
-A projection that throws, or a view over a limit, ends that peer's link. The match goes on. The host counts acknowledgements and refresh requests in the peer's [`inputBudget`](/guides/server/#bound-network-work).
+A projection that throws, or a view over a limit, ends that peer's link. The match goes on. Acknowledgements and refresh requests count as [packets of the link](/guides/server/#bound-network-work).
 
 Run `pnpm run test:replication` for touch controls, two players and a spectator over WebSockets. `pnpm run bench:replication` compares acknowledged deltas with full snapshots for 256 visible entities and checks every reconstructed view.

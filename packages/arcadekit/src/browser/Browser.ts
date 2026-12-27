@@ -12,7 +12,7 @@ import type { ButtonSource } from "../input/actions.js"
 import { Devices } from "../input/Devices.js"
 import { above, BindingStore } from "../input/rebinding.js"
 import type { TickFailed, Unavailable } from "../internal/errors.js"
-import { sampled } from "../internal/input.js"
+import { inputOf, type Sampled, type SampledIds } from "../internal/input.js"
 import { type Args, type Closed, compiledOf, type Game, type InScope, type Placement, type Shape } from "../internal/kernel/game.js"
 import { keyDown, padPresses, type Options as SeatOptions, stations } from "../internal/kernel/station.js"
 import { placeOf } from "../internal/node/look.js"
@@ -132,8 +132,8 @@ export const screen: Node.Reading<Screen> = Effect.map(Current, node => {
 /** A class of nodes that follows whatever it is given. */
 type Viewer = Node.Class<any, unknown, any, Node.Making>
 
-/** How a page plays its one game. */
-export interface GameOptions extends Session.LocalOptions, Labelled {}
+/** How a page plays its one game, with every seat of the machine in it. */
+export interface GameOptions extends Omit<Session.Here, "_tag">, Labelled {}
 /** The same, with the surface for a class of nodes that follows the root of the game. */
 export interface FollowedOptions extends GameOptions, Omit<SurfaceOptions, "until"> {}
 
@@ -152,18 +152,18 @@ export interface FollowedOptions extends GameOptions, Omit<SurfaceOptions, "unti
  * class Box extends Node.Service<Box>()("Box", {
  *   make: Effect.gen(function*() {
  *     const x = yield* Node.state(0)
- *     yield* Node.connect(Node.pressed(Pad.Go), () => x.update(n => n + 10))
+ *     yield* Node.connect(Input.pressed(Pad.Go), () => x.update(n => n + 10))
  *     return { x: x.get }
  *   })
  * }) {}
- * const Game = Node.simulation(Box, { input: [Pad] })
+ * const Game = Node.simulation(Box, { input: [Pad], players: 1 })
  * class BoxView extends Node.Service<BoxView>()("BoxView", {
  *   make: (box: Node.Observed<typeof Box>) =>
  *     Draw2D.Rect.add("Box", { x: Node.between(box.x), y: 0, width: 20, height: 20, fill: "teal" })
  * }) {}
  *
  * export const play = (element: Element) =>
- *   Browser.run(Browser.game(Game, BoxView, { size: [320, 180] }), element, { actions: [Pad] }).pipe(
+ *   Browser.run(Browser.game(Game, BoxView, { size: [320, 180] }), element, { input: [Pad] }).pipe(
  *     Effect.provide(Canvas.layer), Effect.scoped, Effect.runFork
  *   )
  * ```
@@ -173,36 +173,44 @@ export interface FollowedOptions extends GameOptions, Omit<SurfaceOptions, "unti
  */
 export function game<S extends Shape, R, R2>(
   game: Game<S, R> & Closed<R>, view: HtmlView<R2>, ...options: Args<S, GameOptions>
-): Root<R | R2>
+): Root<R | R2 | Session.Samples<S["listens"]>>
 export function game<S extends Shape, R, Self, Offered, Made extends Offered, R2>(
   game: Game<S, R> & Closed<R>, view: Node.Class<Self, Offered, Node.Sights<S["root"]>, R2, string, Made>,
   options: Placement<S> & FollowedOptions
-): Root<R | Node.Paged<typeof view>> & Surfaced<unknown, R | Node.Paged<typeof view>>
+): Watching<R | Node.Paged<typeof view> | Node.Unsampled<typeof view> | Session.Samples<S["listens"]>>
 export function game(
-  game: Game<any, any>, view: HtmlView<any> | Viewer, options: GameOptions | FollowedOptions = {}
+  game: Game<any, any>, view: HtmlView<any> | Viewer, options: (GameOptions | FollowedOptions) & { readonly props?: unknown } = {}
 ): any {
+  const { label, props, seed, fill, resume } = options
+  const at = Session.here({ ...(seed !== undefined && { seed }), ...(fill !== undefined && { fill }), ...(resume !== undefined && { resume }) })
+  const match = Session.add("Game", game as Game<any, never>, { props, at } as never)
   if ("make" in view) {
-    const { size, label, crossfadeMs, ...rest } = options as FollowedOptions
+    const { size, crossfadeMs } = options as FollowedOptions
     class Page extends Node.Service<Page>()("Page", {
       make: Effect.fnUntraced(function*() {
-        const match = yield* Session.add("Game", Session.local(game as Game<any, never>, rest as never))
-        yield* Node.follow(compiledOf(game).kind as never, view as never, { in: match })
-        return { match }
+        const played = yield* match
+        yield* Node.follow(compiledOf(game).kind as never, view as never, { in: played })
+        return { match: played }
       })
     }) {}
     return drawn(Page, { size, label: label ?? game.name, ...(crossfadeMs !== undefined && { crossfadeMs }) })
   }
-  const { label, ...rest } = options
-  class Page extends Node.Service<Page>()("Page", {
-    make: () => Effect.map(Session.add("Game", Session.local(game as Game<any, never>, rest as never)), match => ({ match }))
-  }) {}
+  class Page extends Node.Service<Page>()("Page", { make: Effect.map(match, match => ({ match })) }) {}
   return node(Page, (h, { match }) => h.main(h.session(match, view, label === undefined ? {} : { label })))
 }
 
+interface Watching<out R> extends Root<R>, Surfaced<unknown, R> {}
 /** The view of a node that can be a whole page. */
 export interface Root<out R = never> extends HtmlView<R>, Showing<unknown> {}
-/** What the program provides for a page: the services its nodes and its views ask for. */
-export type Needs<V> = V extends Showing<infer T> & HtmlView<infer R> ? unknown extends T ? R : R | Node.Paged<T> : never
+/**
+ * What the program provides for a page: the services its nodes and its views ask for. `Ids` are the actions the page
+ * samples, and one that is missing is left over by name. Without them nothing is said about actions.
+ */
+export type Needs<V, Ids extends string = any> = V extends Showing<infer T> & HtmlView<infer R>
+  ? Node.Settled<Exclude<R, Node.Hears<Ids>>> | (unknown extends T ? never : Node.Paged<T, Ids>) : never
+/** The ids of what `input` lists, or any id for a page that does not say. */
+type Known<G extends readonly Sampled[] | undefined> = G extends readonly Sampled[]
+  ? string extends SampledIds<G> ? any : SampledIds<G> : any
 /** What the node of a page offers. */
 export type RootOf<V> = V extends Showing<infer T> ? Offered<T> : never
 /** The props of a page, optional when all of them are. */
@@ -212,9 +220,14 @@ export type PropsOf<V> = V extends Showing<infer T>
   : never
 type Given<V, O> = {} extends PropsOf<V> ? [options?: O & PropsOf<V>] : [options: O & PropsOf<V>]
 
-export interface Options<E = never, PR = never>
-  extends Omit<PageOptions<E, PR>, "dt">, SeatOptions, InputOptions
+export interface Options<E = never, PR = never, G extends readonly Sampled[] | undefined = readonly Sampled[]>
+  extends Omit<PageOptions<E, PR>, "dt">, Omit<SeatOptions, "input">, InputOptions
 {
+  /**
+   * What every seat samples: groups of actions, and games and views of matches, which stand for all the actions they list.
+   * A page with a node or a match that listens to an action which is not here does not compile.
+   */
+  readonly input?: G
   /** Simulation steps per second, whatever the display does. Defaults to 60. */
   readonly clock?: Tick.Fixed
 }
@@ -223,6 +236,7 @@ export interface Options<E = never, PR = never>
 export type Hosted = InScope<"Bindings"> | Painting | Scope.Scope
 
 type Shows = typeof Props.Type
+export type { Known, Sampled }
 
 const sixty = Tick.fixed(60)
 
@@ -304,9 +318,9 @@ export interface Handle<E = never, PR = never, out Shape = unknown> {
  * @category Hosts
  * @since 1.0.0-alpha.3
  */
-export function attach<V extends Root<unknown>, E = never, PR = never>(
-  view: V, element: Element, ...given: Given<V, Options<E, PR>>
-): Effect.Effect<Handle<E, PR, RootOf<V>>, never, Exclude<Needs<V>, Hosted> | Scope.Scope> {
+export function attach<V extends Root<unknown>, E = never, PR = never, const G extends readonly Sampled[] | undefined = undefined>(
+  view: V, element: Element, ...given: Given<V, Options<E, PR, G>>
+): Effect.Effect<Handle<E, PR, RootOf<V>>, never, Exclude<Needs<V, Known<G>>, Hosted> | Scope.Scope> {
   const options = (given[0] ?? {}) as Options<E, PR> & { readonly props?: unknown }
   return reported(Effect.gen(function*() {
     const store = yield* BindingStore
@@ -315,7 +329,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
     const shared = yield* Scope.fork(yield* Effect.scope)
     // The browser says nothing to a pointer that rests while the canvas under it changes its size.
     const surfaces = painting(() => keys.refresh(), shared, raised => page.raise(raised))
-    const actions = sampled(options.actions)
+    const actions = inputOf(options.input)
     const services = yield* Effect.context<never>()
     if (!("make" in (view.kind as object))) throw new TypeError(`${view.type} is a contract, which cannot be made`)
     const page = open<E, PR>(above(view.kind as Kind, options.props ?? {}, actions, saved), {}, services, {
@@ -452,7 +466,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
         return surfaces.failure
       }
     }
-  })) as Effect.Effect<Handle<E, PR, RootOf<V>>, never, Exclude<Needs<V>, Hosted> | Scope.Scope>
+  })) as Effect.Effect<Handle<E, PR, RootOf<V>>, never, Exclude<Needs<V, Known<G>>, Hosted> | Scope.Scope>
 }
 
 /**
@@ -462,13 +476,13 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
  * @category Hosts
  * @since 1.0.0-alpha.3
  */
-export function run<V extends Root<unknown>, E = never, PR = never>(
-  view: V, element: Element, ...given: Given<V, Options<E, PR>>
-): Effect.Effect<never, Asset.LoadError | Unavailable, Exclude<Needs<V>, Hosted> | Scope.Scope | PR> {
+export function run<V extends Root<unknown>, E = never, PR = never, const G extends readonly Sampled[] | undefined = undefined>(
+  view: V, element: Element, ...given: Given<V, Options<E, PR, G>>
+): Effect.Effect<never, Asset.LoadError | Unavailable, Exclude<Needs<V, Known<G>>, Hosted> | Scope.Scope | PR> {
   return Effect.gen(function*() {
-    const handle = yield* attach<V, E, PR>(view, element, ...given)
+    const handle = yield* attach<V, E, PR, G>(view, element, ...given)
     return yield* drive(handle, element, given[0] as Options<E, PR> | undefined)
-  }) as Effect.Effect<never, Asset.LoadError | Unavailable, Exclude<Needs<V>, Hosted> | Scope.Scope | PR>
+  }) as Effect.Effect<never, Asset.LoadError | Unavailable, Exclude<Needs<V, Known<G>>, Hosted> | Scope.Scope | PR>
 }
 
 /**

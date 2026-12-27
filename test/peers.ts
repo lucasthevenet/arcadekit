@@ -31,9 +31,10 @@ export function peer(
     if (mine) line.submit(tickOf(now), own, mine)
     const late = now - delay
     if (late >= 0) {
-      const { roster, frames } = truth[late]!
-      line.enroll(tickOf(late), roster)
-      for (const player of roster) line.submit(tickOf(late), player, frames[player] ?? neutral)
+      const { players, frames, told = [] } = truth[late]!
+      line.enroll(tickOf(late), players)
+      line.tell(tickOf(late), told)
+      for (const { id: player } of players) line.submit(tickOf(late), player, frames[player] ?? neutral)
       line.settle(tickOf(late))
     }
     if (now < truth.length && delay > 0) line.advance()

@@ -1,7 +1,7 @@
 import { Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Component, Mount } from "effect/ui"
-import { Input, Node } from "arcadekit"
+import { Input, Node, Seat } from "arcadekit"
 import { Accessibility, Captions, Focus, Haptics } from "arcadekit/accessibility"
 import { Browser } from "arcadekit/browser"
 import { notes, play, words } from "./accessibility.ts"
@@ -58,7 +58,7 @@ class Garden extends Node.Service<Garden>()("Garden", {
     const move = yield* Node.state<{ readonly turn: number; readonly to: typeof direction.Type }>({ turn: 0, to: "first" })
     const walk = (to: typeof direction.Type) => move.update(({ turn }) => ({ turn: turn + 1, to }))
 
-    yield* Node.connect(Node.pressed(Controls.Ring), Effect.fnUntraced(function*({ data: { note } }) {
+    yield* Node.connect(Seat.anyone.pressed(Controls.Ring), Effect.fnUntraced(function*({ data: { note } }) {
       const { text } = words(yield* locale.get)
       yield* score.update(at => play(at, note))
       const name = text("caption", { note: text(note) })
@@ -69,17 +69,17 @@ class Garden extends Node.Service<Garden>()("Garden", {
       void Haptics.pulse({ enabled: page.read().haptics, duration: 45 })
       page.announce(caption)
     }))
-    yield* Node.connect(Node.pressed(Controls.Reset), Effect.fnUntraced(function*() {
+    yield* Node.connect(Seat.anyone.pressed(Controls.Reset), Effect.fnUntraced(function*() {
       yield* score.set(0)
       yield* captions.set(Captions.track([]))
       yield* walk("first")
     }))
-    yield* Node.connect(Node.pressed(Controls.Speak), Effect.fnUntraced(function*({ data }) {
+    yield* Node.connect(Seat.anyone.pressed(Controls.Speak), Effect.fnUntraced(function*({ data }) {
       yield* locale.set(data.locale)
       yield* captions.set(Captions.track([]))
       page.update({ locale: words(data.locale).locale })
     }))
-    yield* Node.connect(Node.pressed(Controls.Prefer), Effect.fnUntraced(function*({ data: { option, on } }) {
+    yield* Node.connect(Seat.anyone.pressed(Controls.Prefer), Effect.fnUntraced(function*({ data: { option, on } }) {
       yield* prefer.update(was => ({ ...was, [option]: on }))
       switch (option) {
         case "captions": return page.update({ captions: on })
@@ -91,11 +91,11 @@ class Garden extends Node.Service<Garden>()("Garden", {
         default: return option satisfies never
       }
     }))
-    yield* Node.connect(Node.pressed(Controls.Left), () => walk("left"))
-    yield* Node.connect(Node.pressed(Controls.Right), () => walk("right"))
-    yield* Node.connect(Node.pressed(Controls.Up), () => walk("up"))
-    yield* Node.connect(Node.pressed(Controls.Down), () => walk("down"))
-    yield* Node.connect(Node.pressed(Controls.Activate), () => walk("activate"))
+    yield* Node.connect(Seat.anyone.pressed(Controls.Left), () => walk("left"))
+    yield* Node.connect(Seat.anyone.pressed(Controls.Right), () => walk("right"))
+    yield* Node.connect(Seat.anyone.pressed(Controls.Up), () => walk("up"))
+    yield* Node.connect(Seat.anyone.pressed(Controls.Down), () => walk("down"))
+    yield* Node.connect(Seat.anyone.pressed(Controls.Activate), () => walk("activate"))
     return {
       score: score.get, locale: locale.get, prefer: prefer.get, move: move.get,
       caption: Effect.flatMap(captions.get, track => Effect.map(time.get, now => track.at(now)[0]?.text))
@@ -156,7 +156,7 @@ const program = Effect.gen(function*() {
     osc.stop(ctx.currentTime + .6)
   }
   return yield* Browser.run(GardenView, document.getElementById("game")!, {
-    actions: [Controls], swallow: [], props: { page, tone }
+    input: [Controls], swallow: [], props: { page, tone }
   })
 }).pipe(Effect.provide(Layer.provide(Input.layerBindings({ key: "accessibility" }), KeyValueStore.layerMemory)))
 

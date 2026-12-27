@@ -321,8 +321,8 @@ it.effect("scoped solvers are independent and released frames cannot access nati
   assert.equal(b.story.checkpoint(), b.save)
   // The next program that is given the layer carries on from the save.
   yield* Effect.gen(function*() {
-    const resumed = yield* Session.run(Session.local(game, { resume: b.save }))
-    const steady = yield* Session.run(Session.local(game))
+    const resumed = yield* Session.run(game, { resume: b.save })
+    const steady = yield* Session.run(game)
     yield* resumed.tick()
     yield* steady.tick()
     yield* steady.tick()
@@ -349,7 +349,7 @@ it.effect("a session keeps the solver of the program that opened it, whichever p
   Effect.gen(function*() {
     const steps: string[] = []
     const play = (version: string) => Effect.gen(function*() {
-      const game = yield* Session.run(Session.local(Falling))
+      const game = yield* Session.run(Falling)
       for (let i = 0; i < 3; i++) {
         yield* game.tick()
         yield* Effect.yieldNow
@@ -363,7 +363,7 @@ it.effect("a session keeps the solver of the program that opened it, whichever p
     assert.notDeepEqual(steps, [...steps].sort(), "the two programs should have run side by side")
 
     yield* Effect.gen(function*() {
-      const game = yield* Session.run(Session.local(Falling))
+      const game = yield* Session.run(Falling)
       yield* game.tick().pipe(Effect.provide(counted("inner", steps)))
       assert.equal(solverOf(game.checkpoint()), "outer")
     }).pipe(Effect.provide(counted("outer", steps)))
@@ -377,7 +377,7 @@ it.effect("a solver of another version refuses a save and a frame it did not wri
     return { frame: story.read(view => view).resource(drop.frame), save: story.checkpoint() }
   }).pipe(Effect.provide(Rapier2D.layer))
   yield* Effect.gen(function*() {
-    const refused = yield* Effect.flip(Session.run(Session.local(Falling, { resume: save })))
+    const refused = yield* Effect.flip(Session.run(Falling, { resume: save }))
     assert.ok(refused instanceof Session.InvalidCheckpoint)
     assert.match(refused.message, refusal)
     const story = yield* Story.simulate(studio(World.define(drop), world => world.setResource(drop.frame, frame)))
@@ -455,7 +455,7 @@ it.effect("a world that has not ticked needs no solver, and an untyped program w
     assert.throws(() => story.restore(save), missing)
   }))
 
-it.effect("a page reads a resumed world before its first tick, and shows a damaged one as a rejected link", () =>
+it.effect("a page reads a resumed world before its first tick, and shows a damaged one as a refused link", () =>
   Effect.gen(function*() {
     const source = yield* Story.simulate(Falling)
     source.tick(20)
@@ -466,7 +466,7 @@ it.effect("a page reads a resumed world before its first tick, and shows a damag
     bytes[40]! ^= 1
     framesOf(json)[0] = { ...frame, bytes: bytes.toString("base64") }
     const damaged = JSON.stringify(json)
-    const refused = yield* Effect.flip(Session.run(Session.local(Falling, { resume: damaged })))
+    const refused = yield* Effect.flip(Session.run(Falling, { resume: damaged }))
     assert.equal(refused._tag, "InvalidCheckpoint")
     assert.match(refused.message, /Corrupt physics data/)
 
@@ -475,8 +475,8 @@ it.effect("a page reads a resumed world before its first tick, and shows a damag
       make: Effect.fnUntraced(function*() {
         return {
           // Its clock is stopped, so what the page reads is always the frame the save left behind.
-          good: yield* Session.add("Good", Session.local(Falling, { resume: save, frozen: true })),
-          bad: yield* Session.add("Bad", Session.local(Falling, { resume: damaged }))
+          good: yield* Session.add("Good", Falling, { at: Session.here({ resume: save }), frozen: Effect.succeed(true) }),
+          bad: yield* Session.add("Bad", Falling, { at: Session.here({ resume: damaged }) })
         }
       })
     })
@@ -485,8 +485,9 @@ it.effect("a page reads a resumed world before its first tick, and shows a damag
     const { good, bad } = yield* page.read(shown => shown)
     assert.equal((yield* good.link).status, "live")
     const lost = yield* bad.link
-    assert.equal(lost.status, "rejected")
-    assert.match(lost.reason!, /Corrupt physics data/)
+    assert.ok(lost.status === "refused")
+    assert.equal(lost.reason, "checkpoint")
+    assert.match(lost.detail!, /Corrupt physics data/)
     const there = Option.getOrThrow(yield* good.read(view => view)).resource(drop.frame)
     assert.equal(there.point({ x: 0, y }).length, 1)
     assert.equal(Option.getOrThrow(yield* good.checkpoint), save)
@@ -516,7 +517,7 @@ it.effect("invalid dimensions, collision groups, settings and undeclared contact
 
 it.effect("a physical contact routes a match after the sensor has updated the node", () =>
   Effect.scoped(Effect.gen(function*() {
-    const match = yield* Story.run(DropView, { actions: [Pad] })
+    const match = yield* Story.run(DropView, { input: [Pad] })
     yield* match.tick(45)
     assert.equal(yield* match.look(Landing, landing => landing.crossed), true)
     yield* match.tick(15)

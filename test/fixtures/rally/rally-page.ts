@@ -1,8 +1,7 @@
 /**
  * The page of Slipstream: the track, the HTML around it, and the queue for a match.
  *
- * It plays a practice match with `Session.local` while the queue searches, and opens `Session.online` for the room the
- * queue names. A search is a node, so ending it releases the reservation it held.
+ * It plays a practice match on this machine while the queue searches, and joins the room that the queue names. A search is a node, so ending it releases the reservation it held.
  */
 import { Context, Effect, type Scope, Stream } from "effect"
 import { Node, Session } from "arcadekit"
@@ -36,7 +35,7 @@ export class Matchmaking extends Context.Service<Matchmaking, {
 /** A match of this page alone, to play while the queue searches. */
 export class Practice extends Node.Service<Practice>()("Practice", {
   make: Effect.fnUntraced(function*({ frozen }: { readonly frozen: Effect.Effect<boolean> }) {
-    const match = yield* Session.add("Match", Session.local(ArenaGame, { props: { map: "training" } }), { frozen })
+    const match = yield* Session.add("Match", ArenaGame, { props: { map: "training" }, frozen })
     yield* Track.add("Track", { match })
     return { match }
   })
@@ -45,8 +44,7 @@ export class Practice extends Node.Service<Practice>()("Practice", {
 /** The match the queue found. */
 export class Race extends Node.Service<Race>()("Race", {
   make: Effect.fnUntraced(function*({ room }: { readonly room: string }) {
-    const race = Session.online(ArenaGame, { props: { map: "circuit" }, room, seats: 2 })
-    const match = yield* Session.add("Match", race)
+    const match = yield* Session.add("Match", ArenaGame, { at: Session.room(room), props: { map: "circuit" } })
     yield* Track.add("Track", { match })
     return { room, match }
   })

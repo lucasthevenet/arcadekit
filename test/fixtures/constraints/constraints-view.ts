@@ -1,6 +1,6 @@
 import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Node, Session } from "arcadekit"
+import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Bell, BellWalk, BellWalkGame, Hike, Hiker, pin } from "./constraints.ts"
@@ -8,7 +8,7 @@ import { Bell, BellWalk, BellWalkGame, Hike, Hiker, pin } from "./constraints.ts
 const Page = Input.actions("Trail", { Restart: Input.button([Input.key("KeyR")]) })
 
 class Walk extends Node.Service<Walk>()("Walk", {
-  make: () => Effect.map(Session.add("Match", Session.local(BellWalkGame)), match => ({ match }))
+  make: () => Effect.map(Session.add("Match", BellWalkGame), match => ({ match }))
 }) {}
 
 /** A new walk is a new session of the same mountain. */
@@ -16,7 +16,7 @@ class Trail extends Node.Service<Trail>()("Trail", {
   make: Effect.fnUntraced(function*() {
     const walks = yield* Node.group("Walks", Walk)
     yield* walks.spawn()
-    yield* Node.connect(Node.pressed(Page.Restart), () => Effect.andThen(walks.free(), walks.spawn()))
+    yield* Node.connect(Seat.anyone.pressed(Page.Restart), () => Effect.andThen(walks.free(), walks.spawn()))
   })
 }) {}
 
@@ -68,7 +68,7 @@ const TrailView = Browser.node(Trail, h => h.main(
 ))
 
 const play = Browser.run(TrailView, document.getElementById("game")!, {
-  actions: [Hike, Page], swallow: ["ArrowLeft", "ArrowRight"]
+  input: [Hike, Page], swallow: ["ArrowLeft", "ArrowRight"]
 }).pipe(Effect.provide([
   Rapier2D.layer,
   Layer.provide(Input.layerBindings({ key: "constraints" }), KeyValueStore.layerMemory)

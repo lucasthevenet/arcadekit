@@ -112,6 +112,8 @@ class Meadow extends Node.Service<Meadow>()("Meadow", {
 }) {}
 ```
 
+A tree can also play the game as a person does. Step it in `Input.drive`, and turn what it decides into the controls of a player. See [Let a bot play](/guides/input/#let-a-bot-play).
+
 In an ECS world, use the same schemas in `Component.value` or `Resource.make`. Checkpoints store active states, timers, the running leaf and the board. Keep callbacks pure and pass changing observations explicitly so rollback can repeat each decision. With the schema, a save that holds a state or a leaf the game does not have is refused. When you change what a state or a leaf means, give it another name.
 
 Run `pnpm run test:ai` to verify a 610-tick recording in Chromium, seek into two active tasks and exercise the controls. `pnpm run bench:ai` measures 1,000 independent statecharts and behavior trees over 300 ticks and checks a second run from a checkpoint. The timed loop includes steering and excludes rendering, ECS and serialization.
