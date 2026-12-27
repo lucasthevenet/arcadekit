@@ -52,3 +52,16 @@ test("distance thresholds are inclusive and ordered", () => {
   assert.throws(() => Three.lod(1, [[0, "a"], [0, "b"]]), RangeError)
   assert.throws(() => Three.lod(1, []), RangeError)
 })
+
+test("a level of detail stays until the distance is past its threshold by the margin", () => {
+  const bands = [[0, "Full"], [10, "Low"], [20, "Dot"]] as const
+  const seen = (distances: readonly number[]) => {
+    let from: "Full" | "Low" | "Dot" | undefined
+    return distances.map(distance => from = Three.lod(distance, bands, { from, margin: 0.5 }))
+  }
+  assert.deepEqual(seen([9.99, 10.01, 9.99, 10.01]), ["Full", "Full", "Full", "Full"])
+  assert.deepEqual(seen([10.01, 9.99, 10.01, 9.99]), ["Low", "Low", "Low", "Low"])
+  assert.deepEqual(seen([9, 10.49, 10.5, 9.5, 9.49]), ["Full", "Full", "Low", "Low", "Full"])
+  assert.deepEqual(seen([0, 30, 0]), ["Full", "Dot", "Full"])
+  for (const margin of [-1, NaN, Infinity]) assert.throws(() => Three.lod(1, bands, { from: "Full", margin }), RangeError)
+})
