@@ -82,15 +82,34 @@ describe("the edges of the world", () => {
   })))
 })
 
-describe("a target beside the node", () => {
-  it("is as far away as the offset says, whichever way the node is turned, and inside the bounds", () => run(Effect.gen(function*() {
+describe("an offset", () => {
+  it("moves the picture last, past the bounds and at once, whichever way the node is turned", () => run(Effect.gen(function*() {
     let side = 50
-    const { target, center } = yield* following({ offset: Effect.sync(() => ({ x: side, y: -20 })), bounds: park }, { x: 400, y: 200, angle: 2 })
+    const { target, center, camera } = yield* following(
+      { offset: Effect.sync(() => ({ x: side, y: -20 })), bounds: park, smoothing: 5 }, { x: 400, y: 200, angle: 2 }
+    )
     expect(center()).toEqual(near({ x: 450, y: 180 }))
     side = -50
     expect(center()).toEqual(near({ x: 350, y: 180 }))
-    target.x = 180
-    expect(center()).toEqual(near({ x: 160, y: 180 }))
+    target.x = 0
+    yield* camera.snap
+    // The bounds hold the camera at 160, and the picture is moved from there.
+    expect(center()).toEqual(near({ x: 110, y: 180 }))
+    expect(yield* camera.screenToWorld({ x: 0, y: 0 })).toEqual(near({ x: -50, y: 90 }))
+  })))
+
+  it("leaves nothing behind when it is over", () => run(Effect.gen(function*() {
+    let offset = Vec2.zero
+    const props = { deadZone: { x: 100, y: 40 }, smoothing: 5 }
+    const shaken = yield* following({ ...props, offset: Effect.sync(() => offset) }), calm = yield* following(props)
+    for (let i = 0; i < 12; i++) {
+      offset = i > 2 && i < 9 ? Vec2.make(i % 2 ? 70 : -70, 30) : Vec2.zero
+      for (const { target, story } of [shaken, calm]) {
+        target.x = i * 20
+        yield* story.tick()
+      }
+      expect(shaken.center()).toEqual(near(Vec2.add(calm.center(), offset)))
+    }
   })))
 })
 
@@ -374,8 +393,8 @@ describe("a control under a camera with bounds and an offset", () => {
       yield* tap
       return corner
     })
-    // The bounds hold the camera at 160, 90, and without them it would look at 150, 60.
-    expect(yield* agree).toEqual(near({ x: 200, y: 100 }))
+    // The bounds hold the camera at 160, 90, and the offset moves the picture from there.
+    expect(yield* agree).toEqual(near({ x: 110, y: 100 }))
     // It is on its way, and on the next frame it is somewhere else again.
     Object.assign(at, { x: 260, y: 160 })
     zoom = 1.5

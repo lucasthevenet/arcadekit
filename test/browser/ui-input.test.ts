@@ -43,24 +43,26 @@ it.live("a press on a button belongs to it until it is let go, and the game only
   expect(log).toEqual(["fire"])
 }))
 
-it.live("a click finds a button where a camera with an offset stops at the edge of the world", () => Effect.gen(function*() {
+it.live("a click finds a button where the offset of a camera shows it, past the edge of the world", () => Effect.gen(function*() {
   const { log, frame, named, element } = yield* opened(log => list(
     Node.box("World", Draw2D.Rect.add("Ground", { x: 0, y: 0, width: 300, height: 200, fill: "blue" }), Effect.void),
-    // It shows 100 by 50 units. The bounds hold it at 50, 25, and without them it would look at 40, 20.
+    // It shows 100 by 50 units. The bounds hold it at 50, 25, and the offset moves the picture to 40, 25.
     Node.box("Eye", Node2D.place({ x: 20, y: 20 }), Draw2D.Camera.add("Camera", {
-      zoom: 2, offset: { x: 20, y: 0 }, bounds: { min: { x: 0, y: 0 }, max: { x: 300, y: 200 } }, smoothing: 5
+      zoom: 2, offset: { x: -10, y: 0 }, bounds: { min: { x: 0, y: 0 }, max: { x: 300, y: 200 } }, smoothing: 5
     })),
     Node.box("Door", Node2D.place({ x: 40, y: 10 }), button(log, "Open", { ...corner, maxWidth: 40, minWidth: 40, maxHeight: 20, minHeight: 20 }))
   ))
   const { x, y, width, height } = named("Open").getBoundingClientRect()
-  expect([x, y, width, height].map(Math.round)).toEqual([160, 40, 160, 80])
-  // The canvas shows the button there, and the ground right beside it.
+  expect([x, y, width, height].map(Math.round)).toEqual([200, 40, 160, 80])
+  // The canvas shows the button there, the ground right beside it, and nothing past the edge of the world.
   const canvas = element.querySelector("canvas")!, ctx = canvas.getContext("2d")!, scale = canvas.width / 400
   const color = (x: number, y: number) => [...ctx.getImageData(x * scale, y * scale, 1, 1).data]
   yield* frame
-  expect(color(156, 80)).toEqual([0, 0, 255, 255])
-  expect(color(164, 80)).not.toEqual([0, 0, 255, 255])
-  for (const [x, says] of [[164, "Open"], [316, "Open"], [156, "fire"], [324, "fire"]] as const) {
+  expect(color(36, 80)).toEqual([0, 0, 0, 0])
+  expect(color(44, 80)).toEqual([0, 0, 255, 255])
+  expect(color(196, 80)).toEqual([0, 0, 255, 255])
+  expect(color(204, 80)).not.toEqual([0, 0, 255, 255])
+  for (const [x, says] of [[204, "Open"], [356, "Open"], [196, "fire"], [364, "fire"]] as const) {
     yield* mouse("mousePressed", x, 80, 1)
     yield* frame
     yield* mouse("mouseReleased", x, 80)

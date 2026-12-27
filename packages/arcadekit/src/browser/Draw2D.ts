@@ -245,23 +245,26 @@ export interface CameraProps {
   /** Units of the surface for each unit of the world. It is 1 unless this says otherwise. */
   readonly zoom?: Camera2D.Camera["zoom"]
   /**
-   * The part of the world that it never shows past, such as a `Bounds2`. A side that is left out is open. When the part is
-   * smaller than the view, it is in the middle.
+   * The part of the world that it stops at the edges of, such as a `Bounds2`. A side that is left out is open. When the part
+   * is smaller than the view, it is in the middle. Only an `offset` can show what is past it.
    */
   readonly bounds?: { readonly min?: Partial<Vec2.Vec2>; readonly max?: Partial<Vec2.Vec2> }
-  /** Its target is this far beside the node, whichever way that is turned. Without it, the node is the target. */
+  /**
+   * How far the picture is moved from where the camera would be otherwise, such as for a shake. It comes last, so nothing
+   * smooths it and it can go past the bounds. It is the same whichever way the node is turned.
+   */
   readonly offset?: Vec2.Vec2
-  /** The full size of the box around the middle in which the target can move before the camera follows. */
+  /** The full size of the box around the middle in which the node can move before the camera follows. */
   readonly deadZone?: Vec2.Vec2
   /**
-   * How fast it catches up with its target, as a rate per second. With 5 it goes 99% of the way in a second, on a slow
+   * How fast it catches up with its node, as a rate per second. With 5 it goes 99% of the way in a second, on a slow
    * display as on a fast one. Without a value it is never behind.
    */
   readonly smoothing?: number | undefined
 }
 /** What a camera offers. */
 export interface Looking {
-  /** Be on the target at once, such as after a teleport. Without this, a camera with `smoothing` glides there. */
+  /** Be on the node at once, such as after a teleport. Without this, a camera with `smoothing` glides there. */
   readonly snap: Effect.Effect<void>
   /**
    * The point of the world at a point of the surface, as the camera was last drawn. Give the point in units of the surface,
@@ -274,8 +277,8 @@ export interface Looking {
  * shows everything on it. `Node2D.place` on the node that adds it moves it away from there. It stays upright, whatever
  * turns the node.
  *
- * It starts on its target. What it has caught up with belongs to the surface, so it is in no checkpoint, and a rollback
- * only moves the target.
+ * It starts on its node. What it has caught up with belongs to the surface, so it is in no checkpoint, and a rollback
+ * only moves the node.
  *
  * @example
  * ```ts
@@ -297,7 +300,7 @@ export interface Looking {
  *     yield* Draw2D.Circle.add("Body", { x: 0, y: 0, radius: 14, fill: "tomato" })
  *     const camera = yield* Draw2D.Camera.add("Camera", {
  *       zoom: 1.5, bounds: { min: { x: 0, y: 0 }, max: { x: 1920, y: 960 } },
- *       offset: { x: 40, y: 0 }, deadZone: { x: 60, y: 90 }, smoothing: 5
+ *       deadZone: { x: 60, y: 90 }, smoothing: 5
  *     })
  *     yield* Node.connect(rover.warped, () => camera.snap)
  *   })

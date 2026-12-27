@@ -6,7 +6,7 @@ sidebar: { attrs: { data-interactive: "true", title: Includes an interactive exa
 
 import CameraView from "../../../components/examples/CameraView.astro"
 
-A camera belongs to what one player sees, not to the rules. `Draw2D.Camera` is a node that looks at its own place, so one in the view of a rover goes with the rover. This one also stops at the edges of the park, looks a little ahead and follows softly.
+A camera belongs to what one player sees, not to the rules. `Draw2D.Camera` is a node that looks at its own place, so one in the view of a rover goes with the rover. This one also stops at the edges of the park and follows softly.
 
 ```ts
 import { Effect } from "effect"
@@ -30,7 +30,7 @@ class RoverView extends Node.Service<RoverView>()("RoverView", {
   make: Effect.fn(function*(rover: Node.Observed<typeof Rover>) {
     yield* Draw2D.Circle.add("Body", { x: 0, y: 0, radius: 14, fill: "#ff6443" })
     const camera = yield* Draw2D.Camera.add("Camera", {
-      zoom: 1.5, bounds: park, offset: { x: 60, y: 0 }, deadZone: { x: 80, y: 60 }, smoothing: 5
+      zoom: 1.5, bounds: park, deadZone: { x: 80, y: 60 }, smoothing: 5
     })
     yield* Node.connect(rover.warped, () => camera.snap)
   })
@@ -50,15 +50,36 @@ Each value is plain or an Effect, and you can leave any of them out. Lengths are
 | Prop | What it does |
 | --- | --- |
 | `zoom` | The units of the surface for each unit of the world. |
-| `bounds` | The camera never shows past this part of the world. `{ min: { x: 0 } }` closes only the left side. A world that is smaller than the view is in the middle. |
-| `offset` | The camera looks this far beside the node, whichever way the node is turned. The bounds hold that point too. |
-| `deadZone` | The full size of a box around the middle. The camera stays where it is while its target moves in there. |
-| `smoothing` | How fast the camera catches up, as a rate per second. At 5 it is a fifth of a second behind a target that moves steadily. |
+| `bounds` | The camera stops at the edges of this part of the world. `{ min: { x: 0 } }` closes only the left side. A world that is smaller than the view is in the middle. |
+| `deadZone` | The full size of a box around the middle. The camera stays where it is while its node moves in there. |
+| `smoothing` | How fast the camera catches up, as a rate per second. At 5 it is a fifth of a second behind a node that moves steadily. |
+| `offset` | How far the picture is moved after all of that. Nothing smooths it, and it can show what is past the bounds. |
 
-- **Snap across teleports.** A camera starts on its target. After that, one with `smoothing` glides to wherever the target goes. Run `camera.snap` when it should be there at once.
+- **Snap across teleports.** A camera starts on its node. After that, one with `smoothing` glides to wherever the node goes. Run `camera.snap` when it should be there at once.
+- **Look ahead.** Add the camera in a [`Node.box`](/guides/nodes/) whose `Node2D.place` is in front of the node. The bounds, the dead zone and the smoothing then work from there.
 - **Any display.** The camera moves with the time that the page shows, not with the number of frames. It stands still while the page is paused.
 - **Not a part of the game.** What the camera has caught up with is in no checkpoint. When a rollback corrects the rover, the camera follows it to its new place like any other move.
 - **One camera each.** The first camera of a surface shows everything on it. A node with [`Draw2D.layer`](/guides/renderers/#put-a-hud-or-a-weapon-over-a-3d-world) can have its own.
+
+## Shake the camera
+
+A shake is an `offset` that dies away. This view goes to the rover at once when it warps, and shakes for 20 ticks:
+
+```ts
+class ShakenView extends Node.Service<ShakenView>()("ShakenView", {
+  make: Effect.fn(function*(rover: Node.Observed<typeof Rover>) {
+    const left = yield* Node.state(0)
+    yield* Node.process(left.update(ticks => Math.max(0, ticks - 1)))
+    const camera = yield* Draw2D.Camera.add("Camera", {
+      bounds: park, smoothing: 5,
+      offset: Effect.map(left.get, ticks => Vec2.make(Math.sin(ticks * 2.2) * ticks / 2, Math.sin(ticks * 1.6) * ticks / 2))
+    })
+    yield* Node.connect(rover.warped, () => Effect.andThen(camera.snap, left.set(20)))
+  })
+}) {}
+```
+
+The offset is on top of where the camera is, so it is there again when the shake is over. Near an edge, a shake shows a little of what is past it. Draw the ground wider than the bounds to cover that.
 
 ## Find what is under the pointer
 

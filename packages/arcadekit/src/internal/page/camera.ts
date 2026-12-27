@@ -19,7 +19,7 @@ import type * as Node2D from "../../Node2D.js"
 import { type Live, Making, pageOf, touch } from "../node/tree.js"
 import { type Aim, aiming, type Drawer } from "./drawing.js"
 
-/** The middle of what a camera showed on one surface, and when that was, in ticks. */
+/** The middle that a camera had on one surface before its offset, and when that was, in ticks. */
 interface Shown {
   readonly middle: Vec2.Vec2
   readonly at: number
@@ -51,8 +51,8 @@ export const camera = <I, S extends Pick<Drawer<any, any>, "stage">>(service: Co
       Camera2D.make({ viewport: Viewport.make(width, height), center, zoom, ...(bounds && { bounds: closed(bounds) }) })
     node.drawings.push({
       _tag: "Camera", by: { name: service.key, renderer },
-      look: aiming(props, ({ zoom = 1, bounds, offset, deadZone, smoothing }, { alpha, size }): Aim<Node2D.Pose> => (here, on) => {
-        const target = offset ? Vec2.add(here, offset) : here, now = tree.tick - 1 + alpha, last = shown.get(on)
+      look: aiming(props, ({ zoom = 1, bounds, offset, deadZone, smoothing }, { alpha, size }): Aim<Node2D.Pose> => (target, on) => {
+        const now = tree.tick - 1 + alpha, last = shown.get(on)
         const response = share(smoothing, last ? Math.max(0, now - last.at) * tree.dt : 0)
         let middle: Vec2.Vec2
         // What a development tool shows of an earlier tick is looked at as it is, and forgotten.
@@ -63,8 +63,10 @@ export const camera = <I, S extends Pick<Drawer<any, any>, "stage">>(service: Co
           middle = Camera2D.follow(from, goal, { response }).center
         } else middle = bounds ? seeing(size, target, zoom, bounds).center : target
         if (!tree.past) shown.set(on, { middle, at: Math.max(now, last?.at ?? now) })
-        latest = point => seeing(size, middle, zoom).screenToWorld(point)
-        return { pose: { x: middle.x, y: middle.y, angle: here.angle }, look: { zoom } }
+        // An offset moves only the picture. So a shake is not smoothed, and can go past the bounds.
+        const { x, y } = offset ? Vec2.add(middle, offset) : middle
+        latest = point => seeing(size, { x, y }, zoom).screenToWorld(point)
+        return { pose: { x, y, angle: target.angle }, look: { zoom } }
       })
     })
     return {

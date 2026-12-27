@@ -109,8 +109,8 @@ export const CampaignScreen = Browser.node(CampaignPage, h =>
 | `Node2D.pose`, `Node2D.poseOf(ref)` | Where this node or another one is drawn. `Node3D` has the same. |
 | `Node.confirmed(run.lit)` | The same question about the last tick every machine agrees on. See [Multiplayer](./multiplayer.md). |
 | `Draw2D.Camera.add("Camera", { zoom })` | Look at the place of the node that adds it. In the view of a car it goes with the car. |
-| `Draw2D.Camera.add("Camera", { bounds, offset, deadZone, smoothing })` | Stop at the edges of the world, look beside the node, let it move a little first and catch up at a rate per second. All are optional and can be bound. Do not write the follow code by hand. |
-| `camera.snap`, `camera.screenToWorld(point)` | Be on the target at once, such as after a teleport. Turn a point of the surface, in its units, into one of the world. |
+| `Draw2D.Camera.add("Camera", { bounds, deadZone, smoothing, offset })` | Stop at the edges of the world, let the node move a little first and catch up at a rate per second. `offset` comes last, so nothing smooths it and it can go past the bounds. Use it for a shake. To look ahead, put the camera in a `Node.box` with a place beside the node. All are optional and can be bound. Do not write the follow code by hand. |
+| `camera.snap`, `camera.screenToWorld(point)` | Be on the node at once, such as after a teleport. Turn a point of the surface, in its units, into one of the world. |
 | `Draw2D.item({ visible, opacity })` | Hide this node with all below it, or let what is behind them through. Opacities of nodes in each other multiply. |
 | `Draw2D.Rect.add("Card", { ..., radius, stroke: { color, width } })` | Round the corners, and draw a line inside the edge |
 | `Draw2D.layer`, `Draw3D.layer` | Make this node a picture of its own over all others, such as a HUD or a held weapon |
