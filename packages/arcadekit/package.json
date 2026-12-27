@@ -83,10 +83,6 @@
       "types": "./dist/timeline/index.d.ts",
       "import": "./dist/timeline/index.js"
     },
-    "./camera": {
-      "types": "./dist/camera/index.d.ts",
-      "import": "./dist/camera/index.js"
-    },
     "./particles": {
       "types": "./dist/particles/index.d.ts",
       "import": "./dist/particles/index.js"

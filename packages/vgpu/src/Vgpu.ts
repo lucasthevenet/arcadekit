@@ -3,7 +3,6 @@ import type * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import type * as V from "vgpu"
 import { type Node as Nodes, Node2D } from "arcadekit"
-import { Camera2D, Viewport } from "arcadekit/camera"
 import { Draw2D, Pictures, Renderer } from "arcadekit/browser"
 import { open } from "./device.js"
 import { type Box, draw, group, type Draw, type Node, type Sprite } from "./nodes.js"
@@ -91,11 +90,8 @@ export function configure(settings: Settings = {}): Configured {
   const stage: Renderer.Stage<Node, Node2D.Pose> = {
     space: Node2D.space,
     place: group,
-    // It stays upright, whatever carries it. The next camera to take over keeps what this one drew.
-    camera: (_, { zoom = 1 }: { readonly zoom?: number }, { x, y }, nodes, [width, height]) => {
-      const { matrix } = Camera2D.make({ center: { x, y }, viewport: Viewport.make(width, height), zoom })
-      return [group("camera", { x: matrix[6], y: matrix[7], scale: zoom }, nodes)]
-    },
+    // The next camera to take over keeps what this one drew.
+    camera: (_, { placed }: Renderer.View2D, __, nodes) => [group("camera", placed, nodes)],
     layer: (key, nodes) => group(key, {}, nodes)
   }
   const drawer: Renderer.Drawer<Node, Node2D.Pose> = {

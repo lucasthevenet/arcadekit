@@ -81,6 +81,28 @@ it.effect("chases the pilot, with the rivals ahead", () =>
   }).pipe(Effect.provide(graphics))
 )
 
+it.effect("shakes the picture when the pilot hits the rail, and only then", () =>
+  Effect.gen(function* () {
+    const { camera, flight, story } = yield* open
+    const shift = () => {
+      const [x, y] = (camera().shape as { readonly props: Three.Camera }).props.shift ?? [0, 0]
+      return Math.hypot(1440 * x, 810 * y)
+    }
+    while ((yield* flight()).hit === 0) {
+      expect(shift()).toBe(0)
+      yield* story.tick()
+    }
+    let most = 0
+    for (let i = 0; i < 12; i++) {
+      yield* story.tick()
+      most = Math.max(most, shift())
+    }
+    expect(most).toBeGreaterThan(3)
+    yield* story.tick(20)
+    expect(shift()).toBe(0)
+  }).pipe(Effect.provide(graphics))
+)
+
 it.effect("keeps a craft over the track between two ticks", () =>
   Effect.gen(function* () {
     const { flight, pilot, story } = yield* open

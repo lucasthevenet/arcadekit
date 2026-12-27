@@ -5,7 +5,6 @@ import * as P from "pixi.js"
 import { HTMLSource } from "pixi.js/html-source"
 import { type Node as Nodes, Node2D } from "arcadekit"
 import type { Asset } from "arcadekit/assets"
-import { Camera2D, Viewport } from "arcadekit/camera"
 import { Draw2D, Renderer, Retained, WebGL } from "arcadekit/browser"
 import type { Particles } from "arcadekit/particles"
 
@@ -541,11 +540,9 @@ export function configure(settings: Settings = {}): Configured {
   const stage: Renderer.Stage<Node, Node2D.Pose> = {
     space: Node2D.space,
     place: (key, { x, y, angle }, nodes) => draw.container(key, { x, y, rotation: angle }, ...nodes),
-    // It stays upright, whatever carries it. The next camera to take over keeps the objects of this one.
-    camera: (_, { zoom = 1 }: { readonly zoom?: number }, { x, y }, nodes, [width, height]) => {
-      const { matrix } = Camera2D.make({ center: { x, y }, viewport: Viewport.make(width, height), zoom })
-      return [draw.container("camera", { x: matrix[6], y: matrix[7], scale: zoom }, ...nodes)]
-    },
+    // The next camera to take over keeps the objects of this one.
+    camera: (_, { placed: { x, y, angle, scale } }: Renderer.View2D, __, nodes) =>
+      [draw.container("camera", { x, y, rotation: angle, scale }, ...nodes)],
     layer: (key, nodes) => draw.container(key, ...nodes)
   }
   const drawer = { stage, open, opaque }

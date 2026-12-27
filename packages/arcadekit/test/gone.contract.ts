@@ -4,10 +4,13 @@
  */
 import { Effect } from "effect"
 import { Input, Node, Session } from "arcadekit"
-import { Browser } from "arcadekit/browser"
+import { Browser, Canvas } from "arcadekit/browser"
+import * as Quality from "arcadekit/quality"
 import * as Server from "arcadekit/server"
 import { Property, Story, TestDevices } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
+// @ts-expect-error `Draw2D.Camera` and `Draw3D.Camera`, and `Mat4.perspective` with `Mat4.lookAt` for a renderer
+import type * as Cameras from "arcadekit/camera"
 
 declare const element: Element
 const Pad = Input.actions("Pad", { Go: Input.button() })
@@ -144,3 +147,10 @@ void Browser.run(View, element, { seats: 2 })
 void Story.run(View, { seats: 2 })
 // @ts-expect-error `pad` of a seat in `Input.layerSeats`
 void Browser.run(View, element, { pads: { 0: 0 } })
+
+// A camera is a node, which does all of this itself.
+// @ts-expect-error `camera.frustum`
+void Quality.Visibility
+declare const draw: Canvas.Draw
+// @ts-expect-error `Draw2D.Camera`
+void draw.camera

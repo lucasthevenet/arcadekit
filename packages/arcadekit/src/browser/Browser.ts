@@ -22,10 +22,12 @@ import { Keys } from "../internal/page/hands.js"
 import { type Options as PageOptions, page as open, type Page } from "../internal/page/page.js"
 import { type Failure, painting, Painting, type Timing } from "../internal/page/painting.js"
 import { type HtmlView, htmlViews, type Labelled, type Props, type Raised, type Showing } from "../internal/page/screen.js"
+import { layerOf } from "../internal/page/standing.js"
 import { surface as drawn, type Surfaced, type SurfaceOptions } from "../internal/page/surface.js"
 import type { Commits, Frame, Offered } from "../internal/page/views.js"
 import type { Asset } from "../assets/index.js"
 import * as Node from "../Node.js"
+import * as Node2D from "../Node2D.js"
 import * as Session from "../Session.js"
 import * as Tick from "../Tick.js"
 import { live } from "./devices.js"
@@ -128,6 +130,49 @@ export const screen: Node.Reading<Screen> = Effect.map(Current, node => {
   if (node.tree.screen) return node.tree.screen
   for (let at: Live | undefined = node; at; at = at.parent) if (at.screen) return at.screen
   return blank
+})
+
+/**
+ * Where the pointer is on the surface that this node is drawn on, in units of that. A camera turns it into a point of the
+ * world. It is where a finger is, or went down for a tap that has just ended, and else where the mouse is.
+ *
+ * It is nothing while the pointer is on another surface or on none, and for a node in a `Draw2D.viewport` while it is
+ * outside of that. So a tap is about one picture only.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Node, Seat } from "arcadekit"
+ * import { Browser, Draw2D } from "arcadekit/browser"
+ * import { Vec2 } from "arcadekit/math"
+ *
+ * const Pad = Input.actions("Meadow", { Tap: Input.button() })
+ *
+ * export class Meadow extends Node.Service<Meadow>()("Meadow", {
+ *   make: Effect.gen(function*() {
+ *     const goal = yield* Node.state(Vec2.zero), camera = yield* Draw2D.Camera.add("Camera", { zoom: 2 })
+ *     yield* Node.connect(Seat.anyone.pressed(Pad.Tap), Effect.fn(function*() {
+ *       const at = yield* Browser.pointer
+ *       if (at) yield* goal.set(yield* camera.screenToWorld(at))
+ *     }))
+ *     return { goal: goal.get }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Pages
+ * @since 1.0.0-alpha.3
+ */
+export const pointer: Node.Reading<{ readonly x: number; readonly y: number } | undefined> = Effect.flatMap(Current, node => {
+  const { pointing } = pageOf(node)
+  let root: Live | undefined = node
+  while (root && !root.screen) root = root.parent
+  const at = root && pointing.on(root)
+  let picture = node
+  while (picture.parent && !layerOf(Node2D.space, picture)) picture = picture.parent
+  const box = layerOf(Node2D.space, picture)?.box
+  if (!at || !box) return Effect.succeed(at)
+  return Effect.map(box, ({ x, y, width, height }) => at.x >= x && at.y >= y && at.x < x + width && at.y < y + height ? at : undefined)
 })
 
 /** A class of nodes that follows whatever it is given. */
@@ -358,7 +403,13 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
         // The game hears a mouse on a picture only, so without one its buttons would press nothing.
         return waiting !== null && name !== undefined && surfaces.shown && seats.tap(waiting.seat, pointerDown(name))
       },
-      point: (canvas, sample) => page.hands.point(canvas, sample), wheel: (canvas, at, by) => page.hands.wheel(canvas, at, by), keyed: () => actions.some(({ id }) => id === Keys.Accept.id),
+      point: (canvas, sample) => {
+        const used = page.hands.point(canvas, sample)
+        // A finger on a control is no tap on the picture behind it. A mouse is somewhere, whatever it is over.
+        if (!(used && sample.device === "touch")) page.pointing.hear(canvas, sample)
+        return used
+      },
+      wheel: (canvas, at, by) => page.hands.wheel(canvas, at, by), keyed: () => actions.some(({ id }) => id === Keys.Accept.id),
       menu: () => page.hands.scope !== undefined
     }, options)
     yield* Effect.addFinalizer(() => Effect.sync(() => keys.close()))

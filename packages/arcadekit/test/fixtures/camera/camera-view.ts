@@ -1,8 +1,9 @@
 import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Node } from "arcadekit"
-import { Browser, Canvas } from "arcadekit/browser"
-import { map, Pad, PadKeys, surface, type Trail, TwinTrails } from "./camera.ts"
+import { Input, Node, Seat } from "arcadekit"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
+import { Vec2 } from "arcadekit/math"
+import { colors, Eye, Pad, PadKeys, park, parts, Rover, size } from "./camera.ts"
 
 const forest = document.createElement("canvas")
 forest.width = 1920
@@ -45,64 +46,129 @@ for (let i = 0; i < 800; i++) {
   dot(g, x - r * .3, y - r * .58, r * .39, "#6dbd57")
 }
 
-function paint(ctx: CanvasRenderingContext2D, trails: readonly Trail[]) {
-  ctx.fillStyle = "#142f2d"
-  ctx.fillRect(0, 0, 960, 480)
-  for (const { camera } of trails) Canvas.withCamera(ctx, camera, () => {
-    ctx.drawImage(forest, 0, 0)
-    for (const { goal, color, at, heading } of trails) {
-      dot(ctx, goal.x, goal.y, 11, "#fff")
-      dot(ctx, goal.x, goal.y, 8, color)
-      ctx.save()
-      ctx.translate(at.x, at.y)
-      ctx.rotate(heading)
-      ctx.fillStyle = "#123333"
-      ctx.fillRect(-18, -18, 36, 36)
-      ctx.fillStyle = color
-      ctx.beginPath()
-      ctx.roundRect(-23, -14, 46, 28, 9)
-      ctx.fill()
-      ctx.fillStyle = "#245252"
-      ctx.fillRect(0, -11, 9, 22)
-      for (const y of [-8, 8]) dot(ctx, 19, y, 3, "#fffbc9")
-      ctx.restore()
-    }
-  })
-  ctx.fillStyle = "#142f2d"
-  ctx.fillRect(365, 345, 230, 120)
-  Canvas.withCamera(ctx, map, () => { ctx.drawImage(forest, 0, 0) })
-  for (const { camera, color, at } of trails) {
-    const p = map.worldToScreen(at)
-    const a = map.worldToScreen(camera.visible.min), b = map.worldToScreen(camera.visible.max)
-    ctx.strokeStyle = color
-    ctx.lineWidth = 3
-    ctx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y)
-    dot(ctx, p.x, p.y, 7, "#142f2d")
-    dot(ctx, p.x, p.y, 5, color)
-  }
-}
+/** The park with every rover in it. */
+const rovers = (all: Effect.Effect<readonly { readonly color: string; readonly rover: typeof Rover.Service }[]>) => Canvas.paint(h =>
+  Effect.gen(function*() {
+    const seen = yield* Effect.forEach(yield* all, ({ color, rover }) => Effect.map(
+      Effect.all([rover.shown, rover.goal, rover.heading]), ([at, goal, heading]) => ({ color, at, goal, heading })
+    ))
+    return h.paint("park", ctx => {
+      ctx.drawImage(forest, 0, 0)
+      for (const { goal, color, at, heading } of seen) {
+        dot(ctx, goal.x, goal.y, 11, "#fff")
+        dot(ctx, goal.x, goal.y, 8, color)
+        ctx.save()
+        ctx.translate(at.x, at.y)
+        ctx.rotate(heading)
+        ctx.fillStyle = "#123333"
+        ctx.fillRect(-18, -18, 36, 36)
+        ctx.fillStyle = color
+        ctx.beginPath()
+        ctx.roundRect(-23, -14, 46, 28, 9)
+        ctx.fill()
+        ctx.fillStyle = "#245252"
+        ctx.fillRect(0, -11, 9, 22)
+        for (const y of [-8, 8]) dot(ctx, 19, y, 3, "#fffbc9")
+        ctx.restore()
+      }
+    })
+  }))
 
-/** The page and its picture. Both cameras see both rovers, so one paint draws the park once for each camera. */
-class Park extends Node.Service<Park>()("Park", {
-  make: Effect.fnUntraced(function*() {
-    const page = yield* TwinTrails.add("Trails")
-    yield* Canvas.paint(h => Effect.map(page.trails, trails => h.paint("park", ctx => paint(ctx, trails))))
-    return page
+type Driven = Effect.Success<Parameters<typeof rovers>[0]>
+type Part = typeof parts.map
+interface SideProps {
+  readonly part: Part
+  readonly color: string
+  readonly start: Vec2.Vec2
+  readonly zoom: Node.Reading<number>
+  readonly all: Effect.Effect<Driven>
+}
+/** What is seen of the park beside one rover. */
+class Side extends Node.Service<Side>()("Side", {
+  make: Effect.fnUntraced(function*({ part, color, start, zoom, all }: SideProps) {
+    yield* Draw2D.viewport(part)
+    const rover = yield* Rover.add("Rover", { start })
+    yield* rovers(all)
+    return { part, color, rover, camera: yield* Eye.add("Eye", { rover, zoom }) }
   })
 }) {}
-const picture = Browser.surface(Park, { size: [surface.width, surface.height], label: "Park with two rovers and a shared map" })
+
+/** All of the park, with what each side shows of it. */
+class ParkMap extends Node.Service<ParkMap>()("ParkMap", {
+  make: Effect.fnUntraced(function*({ sides }: { readonly sides: Effect.Effect<readonly (typeof Side.Service)[]> }) {
+    yield* Draw2D.viewport(parts.map)
+    yield* Canvas.paint(h => Effect.map(Effect.flatMap(sides, Effect.forEach(({ color, rover, camera }) => Effect.map(
+      Effect.all([rover.shown, camera.visible]), ([at, visible]) => ({ color, at, visible })
+    ))), marks => h.paint("marks", ctx => {
+      ctx.drawImage(forest, 0, 0)
+      for (const { color, at, visible: { min, max } } of marks) {
+        ctx.strokeStyle = color
+        ctx.lineWidth = 26
+        ctx.strokeRect(min.x, min.y, max.x - min.x, max.y - min.y)
+        dot(ctx, at.x, at.y, 61, "#142f2d")
+        dot(ctx, at.x, at.y, 44, color)
+      }
+    })))
+    return { part: parts.map, camera: yield* Draw2D.Camera.add("Camera", { limits: park, zoom: "fit" }) }
+  })
+}) {}
+
+const inside = ({ x, y, width, height }: Part, at: Vec2.Vec2) => at.x >= x && at.y >= y && at.x < x + width && at.y < y + height
+
+/** The page and its picture. Nothing here is simulated or saved. */
+class Park extends Node.Service<Park>()("Park", {
+  make: Effect.fnUntraced(function*() {
+    const zoom = yield* Node.state(1), active = yield* Node.state(0)
+    yield* Draw2D.Rect.add("Ground", { x: 0, y: 0, width: size[0], height: size[1], fill: "#142f2d" })
+    const sides = yield* Node.group("Sides", Side)
+    // Every side is a picture of its own, so what lies over them is one too.
+    yield* Node.box("Frame", Draw2D.layer, Draw2D.Rect.add("Edge", { x: 365, y: 345, width: 230, height: 120, fill: "#142f2d" }))
+    const map = yield* ParkMap.add("Map", { sides: sides.all })
+    const open = Effect.fnUntraced(function*(split: boolean) {
+      yield* sides.free()
+      for (const [i, part] of (split ? parts.halves : parts.whole).entries()) {
+        yield* sides.spawn({ part, color: colors[i]!, start: Vec2.make(440 + 900 * i, 465), zoom: zoom.get, all: sides.all })
+      }
+      yield* active.set(0)
+    })
+    yield* open(true)
+    const selected = Effect.map(Effect.all([sides.all, active.get]), ([all, at]) => all[at]!)
+
+    yield* Node.connect(Seat.anyone.pressed(Pad.Tap), Effect.fnUntraced(function*() {
+      const at = yield* Browser.pointer
+      if (!at) return
+      // The map lies over the sides.
+      if (inside(map.part, at)) return yield* (yield* selected).rover.drive(yield* map.camera.screenToWorld(at))
+      for (const [index, { part, rover, camera }] of (yield* sides.all).entries()) {
+        if (!inside(part, at)) continue
+        yield* active.set(index)
+        return yield* rover.drive(yield* camera.screenToWorld(at))
+      }
+    }))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Split), Effect.fnUntraced(function*() {
+      yield* open((yield* sides.all).length === 1)
+    }))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Shake), Effect.fnUntraced(function*() {
+      yield* (yield* selected).camera.shake({ amplitude: 14, duration: "500 millis" })
+    }))
+    return {
+      zoom: zoom.get, zoomTo: zoom.set, active: active.get, split: Effect.map(sides.all, all => all.length > 1),
+      at: Effect.flatMap(selected, ({ rover }) => rover.at)
+    }
+  })
+}) {}
+const picture = Browser.surface(Park, { size, label: "Park with two rovers and a shared map" })
 
 const ParkView = Browser.node(Park, Effect.fnUntraced(function*(h, page) {
-  const trails = yield* page.trails, active = yield* page.active
-  const { at } = trails[active]!
+  const at = yield* page.at
   return h.main(
     h.header(
       h.h1("Twin Trails"),
-      h.output(`${active ? "Blue" : "Red"} · ${Math.round(at.x)}, ${Math.round(at.y)}`)
+      h.output(`${(yield* page.active) ? "Blue" : "Red"} · ${Math.round(at.x)}, ${Math.round(at.y)}`)
     ),
     h.viewport(picture),
     h.nav(
-      h.button.attr("id", "mode").on("click", Pad.Split).children(trails.length === 1 ? "Split view" : "Solo view"),
+      h.button.attr("id", "mode").on("click", Pad.Split).children((yield* page.split) ? "Solo view" : "Split view"),
       h.button.attr("id", "shake").on("click", Pad.Shake).children("Shake camera"),
       h.label("Zoom ", h.input.attrs({ type: "range", min: "0.6", max: "2", step: "0.1" }).value(String(yield* page.zoom))
         .on("input", ({ value }) => page.zoomTo(Number(value))))

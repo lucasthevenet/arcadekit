@@ -1,8 +1,7 @@
 import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Node, Tick } from "arcadekit"
-import { Browser, Canvas } from "arcadekit/browser"
-import { Camera2D, Viewport } from "arcadekit/camera"
+import { Input, Node, Node2D, Tick } from "arcadekit"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import type { Animation } from "arcadekit/animation"
 import { Vec2 } from "arcadekit/math"
 import { Cart, Pad, PadKeys, rails, sheet, stars, type start } from "./sprites.ts"
@@ -43,43 +42,68 @@ for (let x = 0; x < 320; x++) {
 const sun = new Path2D()
 sun.arc(234, 55, 39, 0, Math.PI * 2)
 
-function valley(h: Canvas.Draw, run: ReturnType<typeof start>) {
-  const x = run.distance
-  const camera = Camera2D.make({ viewport: Viewport.make(320, 160), center: Vec2.make(x + 160, 80) })
-  const image = atlas.canvas
-  return h.group("valley", { smoothing: false },
-    h.paint("sky", ctx => {
-      const sky = ctx.createLinearGradient(0, 0, 0, 160)
-      sky.addColorStop(0, "#7c539e")
-      sky.addColorStop(.65, "#ffad85")
-      sky.addColorStop(1, "#fdce87")
-      ctx.fillStyle = sky
-      ctx.fillRect(0, 0, 320, 160)
-    }),
-    h.group("sun", { mask: sun },
-      ...Array.from({ length: 11 }, (_, i) => h.rect(String(i), {
-        fill: "#ffda90", x: 190, y: 16 + i * 8, width: 80, height: i < 5 ? 8 : 6
-      }))),
-    h.parallax("mountains", { image: ridge.canvas, x: 0, y: 0, width: 320, height: 160, scroll: Vec2.make(x, 0), factor: Vec2.make(.25, 0) }),
-    h.camera("track", camera,
-      h.tilemap("rails", { image, grid: rails, region: id => sheet.frame(id - 1), visible: camera.visible }),
-      h.group("light", { filter: "brightness(1.1)" }, h.batch("stars", {
-        image, sprites: stars.filter(s => s.x >= x + 48 && s.x < x + 320).map(s => ({
-          ...s, region: sheet.frame(2), width: 16, height: 16
-        }))
-      })),
-      h.sprite("cart", { image, region: sheet.frame(1), x: x + 48, y: run.y, width: 16, height: 16 })),
-    h.nineSlice("score", { image, region: sheet.frame(3), insets: [5, 5, 5, 5], x: 8, y: 7, width: 46, height: 20 }),
-    h.sprite("symbol", { image, region: sheet.frame(2), x: 12, y: 9, width: 16, height: 16 }),
-    h.bitmapText("digits", { image: font.canvas, glyphs, value: String(run.score).padStart(2, "0"), lineHeight: 12, x: 30, y: 11 })
-  )
+const image = atlas.canvas
+interface Ridden {
+  readonly run: Effect.Effect<ReturnType<typeof start>>
 }
+
+/** The rails with what is on them, seen from beside the cart. */
+class Track extends Node.Service<Track>()("Track", {
+  make: Effect.fnUntraced(function*({ run }: Ridden) {
+    yield* Draw2D.layer
+    const camera = yield* Lookout.add("Lookout", { run })
+    yield* Canvas.paint(Effect.fnUntraced(function*(h) {
+      const { distance: x, y } = yield* run
+      return h.group("track", { smoothing: false },
+        h.tilemap("rails", { image, grid: rails, region: id => sheet.frame(id - 1), visible: yield* camera.visible }),
+        h.group("light", { filter: "brightness(1.1)" }, h.batch("stars", {
+          image, sprites: stars.filter(s => s.x >= x + 48 && s.x < x + 320).map(s => ({
+            ...s, region: sheet.frame(2), width: 16, height: 16
+          }))
+        })),
+        h.sprite("cart", { image, region: sheet.frame(1), x: x + 48, y, width: 16, height: 16 }))
+    }))
+  })
+}) {}
+class Lookout extends Node.Service<Lookout>()("Lookout", {
+  make: Effect.fnUntraced(function*({ run }: Ridden) {
+    yield* Node2D.bind(Effect.map(run, ({ distance }) => ({ x: distance + 160, y: 80 })))
+    return yield* Draw2D.Camera.add("Camera", {})
+  })
+}) {}
+
+class Score extends Node.Service<Score>()("Score", {
+  make: Effect.fnUntraced(function*({ run }: Ridden) {
+    yield* Draw2D.layer
+    yield* Canvas.paint(h => Effect.map(run, ({ score }) => h.group("score", { smoothing: false },
+      h.nineSlice("frame", { image, region: sheet.frame(3), insets: [5, 5, 5, 5], x: 8, y: 7, width: 46, height: 20 }),
+      h.sprite("symbol", { image, region: sheet.frame(2), x: 12, y: 9, width: 16, height: 16 }),
+      h.bitmapText("digits", { image: font.canvas, glyphs, value: String(score).padStart(2, "0"), lineHeight: 12, x: 30, y: 11 }))))
+  })
+}) {}
 
 /** The page: the cart, and the valley it rides through. */
 class Valley extends Node.Service<Valley>()("Valley", {
   make: Effect.fnUntraced(function*() {
     const cart = yield* Cart.add("Cart")
-    yield* Canvas.paint(h => Effect.map(cart.run, run => valley(h, run)))
+    yield* Canvas.paint(h => Effect.map(cart.run, ({ distance }) => h.group("valley", { smoothing: false },
+      h.paint("sky", ctx => {
+        const sky = ctx.createLinearGradient(0, 0, 0, 160)
+        sky.addColorStop(0, "#7c539e")
+        sky.addColorStop(.65, "#ffad85")
+        sky.addColorStop(1, "#fdce87")
+        ctx.fillStyle = sky
+        ctx.fillRect(0, 0, 320, 160)
+      }),
+      h.group("sun", { mask: sun },
+        ...Array.from({ length: 11 }, (_, i) => h.rect(String(i), {
+          fill: "#ffda90", x: 190, y: 16 + i * 8, width: 80, height: i < 5 ? 8 : 6
+        }))),
+      h.parallax("mountains", {
+        image: ridge.canvas, x: 0, y: 0, width: 320, height: 160, scroll: Vec2.make(distance, 0), factor: Vec2.make(.25, 0)
+      }))))
+    yield* Track.add("Track", cart)
+    yield* Score.add("Score", cart)
     return cart
   })
 }) {}

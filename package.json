@@ -31,7 +31,7 @@
     "bench:sprites": "pnpm run build:core && node bench/sprites.ts",
     "bench:lighting": "pnpm run build:core && pnpm --filter @arcadekit/three run build && node bench/lighting.ts",
     "bench:particles": "pnpm run build:core && node bench/particles.ts",
-    "bench:quality": "pnpm run build:core && node bench/quality.ts",
+    "bench:quality": "pnpm run build:core && pnpm --filter @arcadekit/three run build && node bench/quality.ts",
     "bench:accessibility": "pnpm run build:core && node bench/accessibility.ts",
     "bench:worker": "pnpm run build:core && node bench/worker.ts",
     "bench:outbox": "pnpm run build:core && node bench/outbox.ts",

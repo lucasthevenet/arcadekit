@@ -5,20 +5,27 @@
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Node2D from "../../Node2D.js"
-import type { Content, Props } from "../../browser/Renderer.js"
+import type { Box } from "../../browser/Canvas.js"
+import type { Bound, Content, Props } from "../../browser/Renderer.js"
 import type { Deferred, OnPage } from "../../Node.js"
 import { type By, type Drawing, type Live, Making, pageOf, type Screen, type Seen, type Tree } from "../node/tree.js"
+import { cameras, type Sight } from "./cameras.js"
 import { type Drawer, drawing, reading, type Stage } from "./drawing.js"
 import { lay, type Settled, settled } from "./layout.js"
 import { type Emitter, type Emitting, type Flow, type Now, particles } from "./particles.js"
 import { layerOf, outside, stand, standing, type Standing } from "./standing.js"
 
 /** A renderer. The shapes and poses are those that it alone knows. */
-type Painter = By<Drawer<unknown, unknown> & { readonly draw?: { readonly element?: unknown } }>
+type Painter = By<Drawer<unknown, unknown> & {
+  readonly draw?: { readonly element?: unknown; readonly clip?: (key: string, box: Box, shapes: readonly unknown[]) => unknown }
+}>
 interface Picture {
   readonly key: string
   readonly nodes: unknown[]
-  look?: (nodes: readonly unknown[]) => readonly unknown[]
+  /** The camera that it is seen through, and how late that one was made current. */
+  camera?: { readonly chosen: number; readonly look: (nodes: readonly unknown[]) => readonly unknown[] }
+  /** The part of the surface that it fills, when that is not all of it. */
+  readonly box: Box | undefined
 }
 
 /** How much is seen of a node, or nothing for one that is hidden, and what fades a shape. */
@@ -57,14 +64,14 @@ export const asking = (tree: Tree, at: Seen) => <A>(node: Live, what: (at: Seen)
 }
 
 /**
- * What one renderer draws of a node and all below it, back to front, and which node is at the back. The first camera of a
- * picture looks at all of that picture. What is drawn in another space is not its concern, and neither is where that is.
+ * What one renderer draws of a node and all below it, back to front, and which node is at the back. The current camera of
+ * a picture looks at all of that picture. What is drawn in another space is not its concern, and neither is where that is.
  */
-function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: boolean) {
+function contents({ renderer: { stage, draw } }: Painter, root: Live, at: Seen, over: boolean) {
   const { tree } = root, { space } = stage, pictures: Picture[] = []
   let behind: number | undefined
-  const open = (key: string) => {
-    const picture: Picture = { key, nodes: [] }
+  const open = (key: string, box?: Box) => {
+    const picture: Picture = { key, nodes: [], box }
     pictures.push(picture)
     return picture
   }
@@ -79,7 +86,7 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: 
     }
     return seen
   }
-  const said = (node: Live, drawing: Drawing, index: number, here: unknown, picture: Picture, into: unknown[], { opacity, fade }: Seeing) => {
+  const said = (node: Live, drawing: Drawing, index: number, picture: Picture, into: unknown[], { opacity, fade }: Seeing) => {
     if (drawing.by.renderer.stage !== stage) return
     switch (drawing._tag) {
       case "Shapes": {
@@ -98,9 +105,10 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: 
         return
       }
       case "Camera": {
-        if (picture.look) return
-        const look = ask(node, drawing.look), key = `${node.id}/camera`
-        picture.look = nodes => stage.camera(key, look, here, nodes, at.size)
+        // Each one is asked, so one that is not current knows what it would show.
+        const { view, look } = ask<Sight>(node, drawing.look), chosen = drawing.chosen()
+        if (picture.camera && chosen <= picture.camera.chosen) return
+        picture.camera = { chosen, look: nodes => stage.camera(`${node.id}/camera`, view, look, nodes, at.size) }
         return
       }
       case "Around":
@@ -117,9 +125,10 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: 
     if (node.freed || node.control?.space === space && node.control.at === undefined) return
     const own = stand(space, node, above, at.alpha, node === root)
     if (!own) return
-    const { here, moved } = own, picture = layerOf(space, node) ? open(String(node.id)) : outer
+    const { moved } = own, layer = layerOf(space, node)
+    const picture = layer ? open(String(node.id), layer.box && ask<Box>(node, () => layer.box)) : outer
     const base = picture === outer ? into : picture.nodes, inner = moved ? [] : base, seen = seeing(node, shown)
-    if (!node.control?.away) node.drawings.forEach((drawing, i) => said(node, drawing, i, here, picture, inner, seen))
+    if (!node.control?.away) node.drawings.forEach((drawing, i) => said(node, drawing, i, picture, inner, seen))
     const around = node.drawings.find(drawing => drawing._tag === "Around" && drawing.by.renderer.stage === stage)
     const below: unknown[] = around ? [] : inner
     for (const child of node.children) visit(child, own, picture, below, seen)
@@ -129,7 +138,12 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over: 
   const base = open("")
   visit(root, outside(space), base, base.nodes, whole)
   const nodes = pictures.flatMap(picture => {
-    const nodes = picture.look ? picture.look(picture.nodes) : picture.nodes
+    const { box, camera } = picture
+    let { nodes } = picture as { readonly nodes: readonly unknown[] }
+    if (camera) nodes = camera.look(nodes)
+    // Without a camera, it is drawn from the corner of its part.
+    else if (box) nodes = [stage.place(`${picture.key}/box`, { x: box.x, y: box.y, angle: 0 } satisfies Node2D.Pose, nodes)]
+    if (box) nodes = [draw!.clip!(`${picture.key}/clip`, box, nodes)]
     if (picture !== base) return [stage.layer(over ? `layer/plane/${picture.key}` : `layer/${picture.key}`, nodes)]
     // On one canvas with a space, the plane is a layer over that space.
     return over && nodes.length > 0 ? [stage.layer("layer/plane", nodes)] : nodes
@@ -201,7 +215,7 @@ const layOut = (root: Live, at: Seen): readonly Settled[] => {
 export const controls = (root: Live, at: Seen, screen: Screen): readonly Settled[] => looking(root, at, screen, () => layOut(root, at))
 
 /** Let a node draw by hand, with what `tools` takes from the renderer. Its keys are its own. */
-export const painting = <I, S extends Pick<Drawer<any, any>, "stage">>(service: Context.Service<I, S>): Nodes<I, S>["paint"] =>
+export const painting = <I, S extends Drawer<any, any>>(service: Context.Service<I, S>): Nodes<I, S>["paint"] =>
   tools => view => drawing(service)<ShapeOf<S>, any>((renderer, key, at) => {
     const { stage } = renderer
     const whole = (made: Content<ShapeOf<S>>) => {
@@ -213,7 +227,7 @@ export const painting = <I, S extends Pick<Drawer<any, any>, "stage">>(service: 
   }) as never
 
 /** What a module of nodes that draw themselves is made of. */
-export interface Nodes<I, S extends Pick<Drawer<any, any>, "stage">> {
+export interface Nodes<I, S extends Drawer<any, any>> {
   /** Draw something for the node that is being made, asked for before each displayed frame. */
   readonly draw: <R = never>(
     make: (renderer: S, key: string, at: Seen) => Content<ShapeOf<S>> | Effect.Effect<Content<ShapeOf<S>>, never, R>
@@ -237,8 +251,8 @@ export interface Nodes<I, S extends Pick<Drawer<any, any>, "stage">> {
     make: (config: Omit<C, "rate">) => E, whole: (at: At) => P,
     draw: (renderer: S, key: string, emitter: E, look: Now<Omit<C, "rate">>) => Content<ShapeOf<S>>
   ) => (props: C) => Effect.Effect<Emitting<At>, never, Making | OnPage | I>
-  /** The `make` of a camera, which looks from where the node is that adds it. The first one of a picture is used. */
-  readonly camera: <P extends object>() => (props: Props<P>) => Effect.Effect<void, never, Making | OnPage | I>
+  /** The `make` of a camera, which looks from where the node is that adds it. `optics` says how it moves and sees. */
+  readonly camera: ReturnType<typeof cameras<I, S>>
   /** Make what this node and those below it draw a picture of its own, over what is drawn before. */
   readonly layer: Effect.Effect<void, never, Making | OnPage | I>
   /** Say how much is seen of this node and those below it: a part of 1, or nothing to hide them. */
@@ -248,13 +262,18 @@ export interface Nodes<I, S extends Pick<Drawer<any, any>, "stage">> {
 }
 type ShapeOf<S> = S extends { readonly stage: Stage<infer N, any> } ? N : never
 
+const declaring = <I, S>(service: Context.Service<I, S>) => (drawing: (by: By) => Drawing) => Effect.gen(function*() {
+  const renderer = yield* service, node = yield* Making
+  pageOf(node)
+  node.drawings.push(drawing({ name: service.key, renderer }))
+}) as Effect.Effect<void, never, Making | OnPage | I>
+
+/** Make what a node and those below it draw a picture of its own in a part of the surface, with a renderer that can cut. */
+export const viewports = <I, S extends Drawer<any, Node2D.Pose> & { readonly draw: { readonly clip: unknown } }>(service: Context.Service<I, S>) =>
+  (box: Bound<Box>) => declaring(service)(by => ({ _tag: "Layer", by, box: Effect.isEffect(box) ? box : Effect.succeed(box) }))
+
 export function nodes<I, S extends Drawer<any, any>>(service: Context.Service<I, S>): Nodes<I, S> {
-  const declare = (drawing: (by: By) => Drawing) => Effect.gen(function*() {
-    const renderer = yield* service, node = yield* Making
-    pageOf(node)
-    node.drawings.push(drawing({ name: service.key, renderer }))
-  }) as Effect.Effect<void, never, any>
-  const draw = drawing(service)
+  const declare = declaring(service), draw = drawing(service)
   return {
     draw,
     paint: painting(service),
@@ -266,7 +285,7 @@ export function nodes<I, S extends Drawer<any, any>>(service: Context.Service<I,
       })
     },
     particles: particles(service) as Nodes<I, S>["particles"],
-    camera: () => props => declare(by => ({ _tag: "Camera", by, look: reading(props) })),
+    camera: cameras(service),
     layer: declare(by => ({ _tag: "Layer", by })),
     item: (opacity, fade) => props => declare(by => {
       const read = reading(props)
