@@ -421,7 +421,7 @@ Frames, checkpoints and rollback keep their form. A hold is `{ held, pressed }`,
 
 ## 8. Stages
 
-Each is a pull request with its changeset, its rows in the migration guide and its lines in `test/gone.contract.ts`.
+Each is a pull request with its changeset, its rows in the migration guide and its lines in `packages/arcadekit/test/gone.contract.ts`.
 
 1. **One owner. Done.** The rule for pointers, clicks and wheels in `surface.ts`, and the log line. No name changes, and `surface` and `zone` still work. The test in the appendix fails today. It gets rows for a finger, an icon, a clickable `div` around and beside the picture, a drag in each direction, a press that starts outside, a wheel over a list, and a page without a canvas. The paragraph in the input guide that explains the trap goes.
 2. **A bad saved binding costs only itself. Done.** The store decodes entry by entry.
@@ -462,7 +462,7 @@ Sources: Effect's [Toolkit](https://github.com/effect-ts/effect/blob/effect@4.1.
 
 ## Appendix: the reproduction
 
-This is the core of the test of stage 1. It ran against f911937: the first three cases fail with 2, 1 and 1, and the last one passes. The whole test is [`test/browser/owner.test.ts`](../../test/browser/owner.test.ts).
+This is the core of the test of stage 1. It ran against f911937: the first three cases fail with 2, 1 and 1, and the last one passes. The whole test is [`packages/arcadekit/test/browser/owner.test.ts`](../../packages/arcadekit/test/browser/owner.test.ts).
 
 ```ts
 /** A pointer has one owner, from the moment it goes down until it lifts. */

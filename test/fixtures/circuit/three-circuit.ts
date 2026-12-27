@@ -6,7 +6,7 @@ import { Node, Node3D, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser } from "arcadekit/browser"
 import { Draw3D, Three } from "@arcadekit/three"
-import { garageOf, type OnCourse, Pad, Sprint, SprintGame } from "../assets/assets.ts"
+import { garageOf, type OnCourse, Pad, Sprint, SprintGame } from "../../../packages/arcadekit/test/fixtures/assets/assets.ts"
 
 const Coral = Three.configure({ background: 0x246b7a, antialias: true, pixelRatio: 2 }).layer
 

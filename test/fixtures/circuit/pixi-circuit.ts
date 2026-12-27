@@ -8,7 +8,7 @@ import { Node, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
-import { Art, garageOf, type OnCourse, Pad, Sprint, SprintGame } from "../assets/assets.ts"
+import { Art, garageOf, type OnCourse, Pad, Sprint, SprintGame } from "../../../packages/arcadekit/test/fixtures/assets/assets.ts"
 
 const Coral = Pixi.configure({ background: 0x12243e, pixelRatio: 2, scaleMode: "nearest" }).layer
 

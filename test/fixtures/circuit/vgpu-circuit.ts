@@ -7,7 +7,7 @@ import { Node, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser } from "arcadekit/browser"
 import { Vgpu } from "@arcadekit/vgpu"
-import { Art, garageOf, type OnCourse, Pad, Sprint, SprintGame } from "../assets/assets.ts"
+import { Art, garageOf, type OnCourse, Pad, Sprint, SprintGame } from "../../../packages/arcadekit/test/fixtures/assets/assets.ts"
 
 // Prepare once outside the node. A production build can import a precompiled WGSL module.
 const coast = prepareShader(`

@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
-import { Drop, PegDrop, PegDropGame, Released, pegs, scale, scores } from "../fixtures/profiling/profiling.ts"
+import { Drop, PegDrop, PegDropGame, Released, pegs, scale, scores } from "../../packages/arcadekit/test/fixtures/profiling/profiling.ts"
 
 const accents = ["#74aaff", "#a699fc", "#63ddcd", "#ffd669", "#63ddcd", "#a699fc", "#74aaff"]
 const width = 560, height = 420

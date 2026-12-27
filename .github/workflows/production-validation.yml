@@ -21,9 +21,9 @@ concurrency:
 
 jobs:
   checks:
-    name: Workspace and recovery
+    name: Types and unit tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
         with:
@@ -37,18 +37,50 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build, type-check and run unit tests
         run: pnpm test
+
+  recovery:
+    name: Renderer and service recovery (${{ matrix.tests }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: [browser-pages, browser-gpu, browser-renderers, e2e --shard=1/2, e2e --shard=2/2]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v5
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
       - name: Install Chromium
         run: |
-          pnpm exec playwright install --with-deps --no-shell chromium
+          pnpm exec playwright install --no-shell chromium
           node -p '"CHROMIUM_PATH=" + require("playwright").chromium.executablePath()' >> "$GITHUB_ENV"
       - name: Exercise renderer and service recovery
-        run: pnpm run test:e2e
+        run: pnpm exec vitest run --project ${{ matrix.tests }}
 
   browsers:
-    name: Browser compatibility and sustained load
+    name: Browser compatibility and sustained load (${{ matrix.target }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: chromium, install: chromium }
+          - { target: firefox, install: firefox }
+          # The runner image has the system libraries of Chromium and Firefox, but not those of WebKit.
+          - { target: webkit, install: --with-deps webkit }
+          - { target: android-emulated, install: chromium }
+          - { target: ios-emulated, install: --with-deps webkit }
     env:
+      VALIDATION_TARGET: ${{ matrix.target }}
       VALIDATION_SECONDS: ${{ inputs.seconds || '60' }}
       # Firefox needs a display to test context loss on Linux.
       HEADED: firefox
@@ -66,24 +98,24 @@ jobs:
           cache: true
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build:physics
-      - name: Install Playwright browsers
+      - name: Install the browser
         id: install
         run: |
-          pnpm exec playwright install --with-deps --no-shell chromium firefox webkit
+          pnpm exec playwright install --no-shell ${{ matrix.install }}
           node -p '"CHROMIUM_PATH=" + require("playwright").chromium.executablePath()' >> "$GITHUB_ENV"
       - name: Compare replay, saves and physics against Node
         run: xvfb-run -a pnpm exec vitest run --project validation test/cross-browser.validation.mjs
       - name: Measure performance and test browser recovery
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: xvfb-run -a pnpm exec vitest run --project validation test/production.validation.mjs
-      - name: Summarize all five targets
+      - name: Summarize the target
         if: always()
         run: node test/production/summary.ts "$VALIDATION_SECONDS"
       - name: Upload measurements and failure details
         if: always()
         uses: actions/upload-artifact@v6
         with:
-          name: production-validation
+          name: production-validation-${{ matrix.target }}
           path: dist/validation/*.json
           if-no-files-found: warn
           retention-days: 14

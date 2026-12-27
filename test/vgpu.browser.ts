@@ -5,8 +5,8 @@ import { prepareShader } from "@vgpu/wgsl/prepare"
 import { Vgpu } from "@arcadekit/vgpu"
 import { Node } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import { Art } from "./fixtures/assets/assets.ts"
-import { present, presentUntil, services, stage } from "./surfaces.ts"
+import { Art } from "../packages/arcadekit/test/fixtures/assets/assets.ts"
+import { present, presentUntil, services, stage } from "../packages/arcadekit/test/surfaces.ts"
 
 function check(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message)

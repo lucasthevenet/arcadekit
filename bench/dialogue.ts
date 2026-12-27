@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert"
 import { Effect } from "effect"
 import { Input, Session } from "arcadekit"
-import { Answer, FerryGame, type Lamp, type Radio, Signal, Watch } from "../test/fixtures/dialogue/dialogue.ts"
+import { Answer, FerryGame, type Lamp, type Radio, Signal, Watch } from "../packages/arcadekit/test/fixtures/dialogue/dialogue.ts"
 
 const signal = (lamp: Lamp) => new Signal({ lamp })
 const say = (reply: typeof Radio.reply.Type) => new Answer({ reply })

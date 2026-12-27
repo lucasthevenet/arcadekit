@@ -21,7 +21,7 @@ function escape(text: string) {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("|", "&#124;")
 }
 
-export function summarize(compatibility: readonly Row[], performance: readonly Row[], seconds: number) {
+export function summarize(compatibility: readonly Row[], performance: readonly Row[], seconds: number, only?: string) {
   const failures: string[] = []
   function status(row: Row | undefined, target: string, suite: string, incomplete = false) {
     if (row?.passed === true && !incomplete) return "Passed"
@@ -35,7 +35,7 @@ export function summarize(compatibility: readonly Row[], performance: readonly R
     "| Browser | Compatibility | Load | Ticks | Dropped | FPS | Step p95 (ms) | Draw p95 (ms) | Frame p95 (ms) | WebGL |",
     "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |"
   ]
-  for (const { id, engine, device } of targets) {
+  for (const { id, engine, device } of targets.filter(target => !only || target.id === only)) {
     const match = compatibility.find(row => row.target === id)
     const load = performance.find(row => row.target === id)
     const result = load?.results
@@ -57,7 +57,7 @@ export function summarize(compatibility: readonly Row[], performance: readonly R
     `Limits are at least ${budgets.minTicksPerSecond} ticks/s, at most ${budgets.maxDroppedFraction * 100}% dropped steps, ` +
     `${budgets.p95StepMs.toFixed(2)} ms each for step and draw p95, ${budgets.p95IntervalMs} ms frame p95 and ${budgets.maxIntervalMs} ms maximum interval.`,
     "",
-    "The mobile profiles use emulation. Physical devices are unverified. See the **production-validation** artifact for per-second measurements."
+    "The mobile profiles use emulation. Physical devices are unverified. See the **production-validation** artifacts for per-second measurements."
   )
   if (failures.length) lines.push("", "#### Failed or missing checks", "", "<pre>" + failures.join("\n\n") + "</pre>")
   return { markdown: lines.join("\n") + "\n", passed: failures.length === 0 }
@@ -75,7 +75,8 @@ function readRows(name: string): Row[] {
 
 if (import.meta.main) {
   const seconds = Number(process.argv[2] ?? 60)
-  const report = summarize(readRows("compatibility"), readRows("performance-" + seconds), seconds)
+  const only = process.env.VALIDATION_TARGET, suffix = only ? "-" + only : ""
+  const report = summarize(readRows("compatibility" + suffix), readRows(`performance-${seconds}${suffix}`), seconds, only)
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, report.markdown)
   else process.stdout.write(report.markdown)
   if (!report.passed) process.exitCode = 1

@@ -7,7 +7,7 @@ import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
 import { Draw3D, Three } from "@arcadekit/three"
 import { Vgpu } from "@arcadekit/vgpu"
-import { presentUntil, stage } from "../surfaces.ts"
+import { presentUntil, stage } from "../../packages/arcadekit/test/surfaces.ts"
 
 const memory = Layer.provide(Input.layerBindings({ key: "nodes" }), KeyValueStore.layerMemory)
 const Key = Input.actions("Nodes", { Turn: Input.button([Input.key("KeyT")]) })

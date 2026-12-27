@@ -11,8 +11,8 @@ import { Quality } from "arcadekit/quality"
 import { Pixi } from "@arcadekit/pixi"
 import { Three } from "@arcadekit/three"
 import { Vgpu } from "@arcadekit/vgpu"
-import { present, presentUntil, services, stage } from "../surfaces.ts"
-import { guard } from "./guard.ts"
+import { present, presentUntil, services, stage } from "../../packages/arcadekit/test/surfaces.ts"
+import { guard } from "../../packages/arcadekit/test/browser/guard.ts"
 
 guard()
 

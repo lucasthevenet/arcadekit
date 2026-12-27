@@ -8,7 +8,7 @@ import { Gpu } from "@arcadekit/gpu"
 import { Pixi } from "@arcadekit/pixi"
 import { Draw3D, Three } from "@arcadekit/three"
 import { Vgpu } from "@arcadekit/vgpu"
-import { present, presentUntil, services } from "../surfaces.ts"
+import { present, presentUntil, services } from "../../packages/arcadekit/test/surfaces.ts"
 
 type Size = readonly [number, number]
 const renderers = ["Canvas", "Pixi", "Three", "Gpu", "Vgpu"] as const

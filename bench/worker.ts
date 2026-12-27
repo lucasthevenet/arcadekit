@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import { Effect } from "effect"
 import { Transport } from "arcadekit/transport"
-import { Pad, ShoalGame, project, room } from "../test/fixtures/worker/worker.ts"
-import { joinHost, many, openHost } from "../test/hosting.ts"
+import { Pad, ShoalGame, project, room } from "../packages/arcadekit/test/fixtures/worker/worker.ts"
+import { joinHost, many, openHost } from "../packages/arcadekit/test/hosting.ts"
 
 await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
   const { port1, port2 } = new MessageChannel()

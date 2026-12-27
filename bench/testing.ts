@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import { Effect } from "effect"
 import { Leaks, Property } from "arcadekit/testing"
-import { TrackGame } from "../test/fixtures/multiplayer/multiplayer.ts"
-import { finish, gates, openFlight } from "../test/fixtures/testing/testing.ts"
+import { TrackGame } from "../packages/arcadekit/test/fixtures/multiplayer/multiplayer.ts"
+import { finish, gates, openFlight } from "../packages/arcadekit/test/fixtures/testing/testing.ts"
 
 const properties = (runs: number) => Property.check(TrackGame, {
   seed: 121, minTicks: 60, maxTicks: 60, runs, checkpointEvery: 15,
