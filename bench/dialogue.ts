@@ -1,10 +1,10 @@
 import { strict as assert } from "node:assert"
 import { Effect } from "effect"
-import { Session } from "arcadekit"
-import { FerryGame, type Radio, Watch, type Lamp } from "../test/fixtures/dialogue/dialogue.ts"
+import { Input, Session } from "arcadekit"
+import { Answer, FerryGame, type Lamp, type Radio, Signal, Watch } from "../test/fixtures/dialogue/dialogue.ts"
 
-const signal = (lamp: Lamp) => Watch.Signal({ lamp })
-const say = (reply: typeof Radio.reply.Type) => Watch.Answer({ reply })
+const signal = (lamp: Lamp) => new Signal({ lamp })
+const say = (reply: typeof Radio.reply.Type) => new Answer({ reply })
 const begin = [
   say({ node: "welcome", turn: 0, choice: "help" }), signal("B"), signal("C"), signal("A"),
   say({ node: "lights", turn: 1, choice: "bell" })
@@ -24,8 +24,7 @@ function step(games: Ferries, turn: number) {
   let claimed = 0
   for (const [i, game] of games.entries()) {
     const route = routes[i % routes.length]!
-    game.press("0", route[(turn + i) % route.length]!)
-    Effect.runSync(game.tick())
+    Effect.runSync(game.tick({ "0": Input.raise(Input.neutral, route[(turn + i) % route.length]!) }))
     const facts = game.drain().map(fact => fact.tag)
     if (!facts.some(tag => tag === "Answered" || tag === "Flashed" || tag === "Restarted")) {
       throw new Error("Unexpected dialogue outcome")
@@ -39,8 +38,7 @@ const games: Ferries = Array.from({ length: 64 }, (_, i) => {
   const route = routes[i % routes.length]!
   const game = open()
   for (const input of route.slice(0, i % length)) {
-    game.press("0", input)
-    Effect.runSync(game.tick())
+    Effect.runSync(game.tick({ "0": Input.raise(Input.neutral, input) }))
   }
   return game
 })

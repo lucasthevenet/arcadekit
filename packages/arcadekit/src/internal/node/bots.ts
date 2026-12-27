@@ -2,12 +2,16 @@
 import type * as Schema from "effect/Schema"
 import type { Action, Group } from "../../input/actions.js"
 import { type Entry, type Frame, neutral } from "../../input/frame.js"
+import type { Sent } from "../../Message.js"
 import { freeze } from "../data.js"
 import { scalar } from "../input.js"
+import { said } from "../said.js"
 import type { State } from "./cell.js"
 import type { Run } from "./tree.js"
 
-/** What a bot does with each action of its group in one tick, by id: where an axis is, whether a button is down, the choices made. */
+/**
+ * What a bot does in one tick, by id or tag: where an axis is, whether a button is down, the data of the messages it sends.
+ */
 export type Doing = Readonly<Record<string, number | boolean | readonly Schema.Json[]>>
 
 /** A node that works the controls of a player. */
@@ -28,11 +32,21 @@ export function doing(group: Group, said: Readonly<Record<string, unknown>>): Do
     switch (control._tag) {
       case "Axis": return scalar(Number(value ?? 0), control.steps)
       case "Button": return value === true
-      case "Choice": return value === undefined ? [] : [control.encode(value as never)]
       default: return control satisfies never
     }
   }
   return Object.fromEntries(Object.entries(group).map(([name, action]) => [action.id, one(action, said[name])]))
+}
+
+/** The messages that a bot sends, in place of every message its player would send. A frame has them by tag. */
+export function sending(tags: Iterable<string>, messages: readonly Sent[]): Doing {
+  const all = new Map([...tags].map((tag): [string, Schema.Json[]] => [tag, []]))
+  for (const message of messages) {
+    const { id, data } = message[said], sent = all.get(id)
+    if (!sent) throw new TypeError(`The bot sends ${id}, which the game does not list in accepts`)
+    sent.push(data)
+  }
+  return Object.fromEntries(all)
 }
 
 const none: readonly string[] = freeze([])

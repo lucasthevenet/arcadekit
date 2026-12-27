@@ -15,9 +15,9 @@ export const cells = 12
 
 /** What a player does to the night itself. */
 export const Hand = Input.actions("Hand", {
-  Catch: Input.choice({ cell: Schema.Int }),
   Paint: Input.button()
 })
+export class Catch extends Message.player("Hand.Catch", { cell: Schema.Int }) {}
 
 export class Caught extends Message.make("Caught") {}
 export class Miss extends Message.make("Miss") {}
@@ -56,7 +56,7 @@ export class Starfall extends Node.Service<Starfall>()("Starfall", {
       yield* finished.set(true)
       yield* Node.announce(new Finished())
     }))
-    yield* Node.connect(Player.anyone.pressed(Hand.Catch), Effect.fnUntraced(function*({ data: { cell } }) {
+    yield* Node.connect(Player.anyone.told(Catch), Effect.fnUntraced(function*({ data: { cell } }) {
       if ((yield* star.get) !== cell) return yield* Node.announce(new Miss())
       yield* star.set(null)
       yield* score.update(n => n + 1)
@@ -71,7 +71,7 @@ export class Starfall extends Node.Service<Starfall>()("Starfall", {
 }) {}
 
 export const StarfallGame = Node.simulation(Starfall, {
-  input: [Hand], emits: [Caught, Miss, Finished],
+  input: [Hand], accepts: [Catch], emits: [Caught, Miss, Finished],
   shows: {
     model: Schema.Struct({
       round: Schema.Int, star: Schema.NullOr(Schema.Int), score: Schema.Int, sky: Schema.Int, finished: Schema.Boolean
@@ -133,7 +133,7 @@ export class Night extends Node.Service<Night>()("Night", {
     yield* Node.connect(Seat.anyone.pressed(Keys.Pause), () => running.set(false))
     for (const [cell, letter] of tiles.entries()) {
       yield* Node.connect(Seat.anyone.pressed(letter), Effect.fnUntraced(function*() {
-        if (yield* running.get) yield* Seat.of(Seat.first).press(Hand.Catch({ cell }))
+        if (yield* running.get) yield* Seat.of(Seat.first).tell(new Catch({ cell }))
       }))
     }
     return { running: running.get, played: played.get, seen }
@@ -165,7 +165,7 @@ const StarfallView = Browser.node(Starfall, Effect.fnUntraced(function*(h, starf
   const tile = (at: number) =>
     h.button.key(String(at))
       .attrs({ class: star === at ? "tile lit" : "tile", "aria-label": (star === at ? "Star " : "Sky ") + (at + 1) })
-      .on("click", Hand.Catch({ cell: at }))
+      .on("click", new Catch({ cell: at }))
       .children(picture(), h.kbd(letters[at]!.toUpperCase()))
   return h.div.attrs({ class: "panel" }).children(
     h.div.attrs({ class: "scores" }).children(

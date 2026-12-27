@@ -66,7 +66,6 @@ export const Bee = Behavior.tree({
  * flower is a click on the painting, and one on the buttons around it is not.
  */
 export const Controls = Input.actions("Meadow", {
-  Select: Input.choice({ flower }),
   X: Input.axis([Input.pointer("x", { surface: true })]),
   Y: Input.axis([Input.pointer("y", { surface: true })]),
   Tap: Input.button([Input.click({ surface: true })]),
@@ -78,6 +77,7 @@ export const Controls = Input.actions("Meadow", {
   Second: Input.button([Input.key("Digit2")]),
   Third: Input.button([Input.key("Digit3")])
 })
+export class Select extends Message.player("Meadow.Select", { flower }) {}
 
 /** The flower under a point of the meadow surface, from -1 to 1 on each axis, or `undefined` between them. */
 const picked = (x: number, y: number) => {
@@ -122,7 +122,7 @@ export class Meadow extends Node.Service<Meadow>()("Meadow", {
       yield* time.update(n => n + 1)
     })
 
-    yield* Node.connect(Input.pressed(Controls.Select), data => select(data.flower))
+    yield* Node.connect(Node.told(Select), data => select(data.flower))
     yield* Node.connect(Input.pressed(Controls.Tap), Effect.fnUntraced(function*() {
       const { X, Y } = yield* Input.read(Controls), flower = picked(X, Y)
       if (flower !== undefined) yield* select(flower)
@@ -141,4 +141,4 @@ export class Meadow extends Node.Service<Meadow>()("Meadow", {
   })
 }) {}
 
-export const MeadowGame = Node.simulation(Meadow, { input: [Controls], players: 1 })
+export const MeadowGame = Node.simulation(Meadow, { input: [Controls], accepts: [Select], players: 1 })

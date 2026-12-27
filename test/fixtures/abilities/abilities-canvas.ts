@@ -9,9 +9,7 @@ import { Effect, Fiber, Layer, Option } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Seat, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
-import {
-  asked, Controls, type Garden, type Island, islands, Keeper, Pulsed, SkybloomGame, Spells, spells, validTarget, type Spell
-} from "./abilities.ts"
+import { Cast, Controls, type Garden, type Island, Keeper, Pulsed, SkybloomGame, type Spell, Spells, asked, islands, spells, validTarget } from "./abilities.ts"
 import { garden, height, width } from "./skybloom-art.ts"
 
 const paint = garden()
@@ -28,14 +26,13 @@ class Visit extends Node.Service<Visit>()("Visit", {
       const now = Option.getOrUndefined(yield* garden)
       if (now && now.bloomedAt === null && now.spells.active?.request._tag !== "Bloom") yield* selected.set(at)
     })
-    yield* Node.connect(Seat.anyone.pressed(Controls.Aim), ({ data: { at } }) => aim(at))
     yield* Node.connect(Seat.anyone.pressed(Controls.Left), () =>
       Effect.flatMap(selected.get, at => aim(islands[(at + 2) % 3]!)))
     yield* Node.connect(Seat.anyone.pressed(Controls.Right), () =>
       Effect.flatMap(selected.get, at => aim(islands[(at + 1) % 3]!)))
     for (const id of spells) {
       yield* Node.connect(Seat.anyone.pressed(Controls[id]), () =>
-        Effect.flatMap(selected.get, at => Seat.of(Seat.first).press(Keeper.Cast({ request: asked(id, at) }))))
+        Effect.flatMap(selected.get, at => Seat.of(Seat.first).tell(new Cast({ request: asked(id, at) }))))
     }
     yield* Node.connect(Seat.anyone.pressed(Controls.Stop), Effect.fnUntraced(function*() {
       const active = Option.map(yield* garden, now => now.spells.active?.request._tag)
@@ -53,7 +50,7 @@ class Visit extends Node.Service<Visit>()("Visit", {
       const now = Option.getOrUndefined(yield* match.predicted(sky => sky.garden)), at = yield* selected.get
       return now ? h.paint("islands", ctx => paint(ctx, now, h.alpha, at, motion.matches)) : null
     }))
-    return { match, selected: selected.get }
+    return { match, selected: selected.get, aim }
   })
 }) {}
 
@@ -149,7 +146,7 @@ const VisitView = Browser.node(Visit, Effect.fnUntraced(function*(h, visit) {
         id: "island" + i,
         "aria-label": label,
         "aria-pressed": !done && !blooming && selected === i ? "true" : "false"
-      }).disabled(done || blooming).on("click", Controls.Aim({ at: i }))
+      }).disabled(done || blooming).on("click", visit.aim(i))
     })),
     h.div.class("message").children(
       h.span.attrs({ id: "hint", role: "status" }).children(hint),

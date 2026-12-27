@@ -162,7 +162,7 @@ export const play = (element: Element) => Effect.runFork(
 )
 ```
 
-`on("click", …)` takes a button, a choice or an Effect. The Effect runs in the node of the view, so `Node.free` in the view of the menu closes the menu. `h.session(match, View)` shows the root of a match in HTML. That view can only press a button or make a choice, because the rules decide what happens.
+`on("click", …)` takes a button, [a message](/guides/input/#send-what-carries-data) or an Effect. The Effect runs in the node of the view, so `Node.free` in the view of the menu closes the menu. `h.session(match, View)` shows the root of a match in HTML. That view can only press a button or send a message, because the rules decide what happens.
 
 A click counts only where a key would. While the menu captures everything, the buttons outside of it do nothing. `h.inert` is true in such a view, to draw it faded.
 
@@ -242,7 +242,7 @@ Every node in the branch has the controls of its seat. `Input.read`, `Input.pres
 | `Seat.follow(Car, CarHud, { in: match })` | A follower for the car of each person who sits here. [`Node.follow`](#show-the-page) has one for every car |
 | `Seat.group("Menus", Menu)` | Branches that you open, with `menus.spawn(seat)` |
 | `Seat.of(seat)` | The controls of a seat you name, for a node that is about several |
-| `Seat.anyone` | Everybody at this machine. A press brings `{ by, data }` |
+| `Seat.anyone` | Everybody at this machine. A press brings `{ by }` |
 
 `in` takes a match whose game runs on this machine, alone or online. The match of a [view the server sends](/guides/replication/) does not say yet who sits where.
 
@@ -319,8 +319,6 @@ class Forecast extends Context.Service<Forecast, {
   readonly of: (route: string) => Effect.Effect<string, "Offline">
 }>()("guide/Forecast") {}
 
-const Dial = Input.actions("Dial", { Tune: Input.choice({ route: Schema.String }) })
-
 /** One request. It ends with its answer, or when somebody frees it before. */
 class Lookup extends Node.Service<Lookup>()("Lookup", {
   make: Effect.fn(function*({ route }: { readonly route: string }) {
@@ -338,24 +336,26 @@ export class Radio extends Node.Service<Radio>()("Radio", {
   make: Effect.gen(function*() {
     const weather = yield* Node.state("")
     const lookups = yield* Node.group("Lookups", Lookup, ({ answered }) => Node.connect(answered, weather.set))
-    yield* Node.connect(Seat.anyone.pressed(Dial.Tune), Effect.fn(function*({ data: { route } }) {
-      yield* lookups.free()
-      yield* weather.set("Tuning…")
-      yield* lookups.spawn({ route })
-    }))
-    return { weather: weather.get }
+    return {
+      weather: weather.get,
+      tune: Effect.fn("Radio.tune")(function*(route: string) {
+        yield* lookups.free()
+        yield* weather.set("Tuning…")
+        yield* lookups.spawn({ route })
+      })
+    }
   })
 }) {}
 ```
 
-| Rule | What the handler does |
+| Rule | What `tune` does |
 | --- | --- |
 | The newest wins | `lookups.free()`, then `spawn`. A slow old answer can never overwrite a fast new one |
 | Ignore a new one while one runs | Look at `lookups.all` first, and `spawn` only when it is empty |
 | Let them all run | Only `spawn` |
 | One for each route | `lookups.free(it => it.route === route)`, then `spawn` |
 
-A request that never overlaps needs no node. Call `Node.fork` in the handler.
+A request that never overlaps needs no node. Call `Node.fork` in the method.
 
 A replay starts none of this, because a recording holds only the game. When the rules themselves need an answer, use [a policy](/guides/messages/#ask-a-service).
 

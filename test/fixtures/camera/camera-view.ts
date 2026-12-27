@@ -2,7 +2,7 @@ import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
-import { map, Pad, surface, type Trail, TwinTrails } from "./camera.ts"
+import { Pad, type Trail, TwinTrails, map, surface } from "./camera.ts"
 
 const forest = document.createElement("canvas")
 forest.width = 1920
@@ -105,7 +105,7 @@ const ParkView = Browser.node(Park, Effect.fnUntraced(function*(h, page) {
       h.button.attr("id", "mode").on("click", Pad.Split).children(trails.length === 1 ? "Split view" : "Solo view"),
       h.button.attr("id", "shake").on("click", Pad.Shake).children("Shake camera"),
       h.label("Zoom ", h.input.attrs({ type: "range", min: "0.6", max: "2", step: "0.1" }).value(String(yield* page.zoom))
-        .on("input", ({ value }) => Pad.Zoom({ zoom: Number(value) })))
+        .on("input", ({ value }) => page.zoomTo(Number(value))))
     ),
     h.p("Tap a trail to drive. Tap the map to send the selected rover farther away.")
   )

@@ -11,7 +11,7 @@ import { Input, Node, Session } from "arcadekit"
 import { Collisions, Profiler } from "arcadekit/inspector"
 import { track } from "../packages/arcadekit/dist/inspector/tracking.js"
 import { inspected } from "../packages/arcadekit/dist/internal/node/look.js"
-import { CouriersGame, Orders } from "./fixtures/couriers/couriers.ts"
+import { CouriersGame, Dispatch } from "./fixtures/couriers/couriers.ts"
 import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 import { many, shared } from "./hosting.ts"
 
@@ -24,7 +24,7 @@ const racing = (options: Session.RunOptions = {}) =>
 
 /** One tick in which a seat dispatches a courier, which is what puts entities in the world. */
 const dispatch = (game: Session.Running, parcel: string, speed: number) =>
-  run(game.tick({ "0": Input.raise(Input.neutral, Orders.Dispatch({ parcel, speed })) }))
+  run(game.tick({ "0": Input.raise(Input.neutral, new Dispatch({ parcel, speed })) }))
 
 describe("the inspector's tracker", () => {
   it.effect("keeps one entry per tick, with the commit of the session in it", () => Effect.gen(function*() {
@@ -135,7 +135,7 @@ describe("the inspector's tracker", () => {
     line.advance()
     for (let at = 1; at <= 5; at++) {
       line.enroll(at, present(["0", "1"]))
-      line.submit(at, "0", at === 1 ? Input.raise(Input.neutral, Orders.Dispatch({ parcel: "a", speed: 3 })) : Input.neutral)
+      line.submit(at, "0", at === 1 ? Input.raise(Input.neutral, new Dispatch({ parcel: "a", speed: 3 })) : Input.neutral)
       line.submit(at, "1", Input.neutral)
     }
     yield* game.confirm(5)
@@ -182,7 +182,7 @@ describe("the inspector's tracker", () => {
     const match = many(CouriersGame, { room: "route", seats: 2, props: { distance: 100 } })
     const game = yield* shared(match)
     const log = track(game, { log: true })
-    const { line } = game, send = (speed: number) => Input.raise(Input.neutral, Orders.Dispatch({ parcel: "a", speed }))
+    const { line } = game, send = (speed: number) => Input.raise(Input.neutral, new Dispatch({ parcel: "a", speed }))
     line.submit(1, "1", send(2))
     for (let at = 1; at <= 4; at++) line.advance()
     const names = () => log.entries().map(entry => entry.rows.map(row => row.name))

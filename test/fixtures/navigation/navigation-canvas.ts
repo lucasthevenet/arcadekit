@@ -4,7 +4,7 @@ import { Input, Node, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
 import { Nav } from "arcadekit/navigation"
-import { chart, Controls, Harbor, HarborGame, type Tool } from "./navigation.ts"
+import { Budget, Controls, Harbor, HarborGame, Pick, type Tool, chart } from "./navigation.ts"
 import { boat as hull, buoy, cell, flag, height, paint, terrain, width } from "./harbor-art.ts"
 
 // The sprites are offscreen canvases with two pixels to a unit, built once when the page loads this module.
@@ -107,7 +107,7 @@ const Panel = Browser.node(Harbor, Effect.fnUntraced(function*(h, harbor) {
     : (yield* harbor.boat.next) ? "Paused" : "Ready"
   const tool = (id: Tool, title: string, path: string) =>
     h.button.attrs({ id, type: "button", "aria-pressed": picked === id ? "true" : "false" })
-      .on("click", Controls.Pick({ tool: id })).children(
+      .on("click", new Pick({ tool: id })).children(
         h.svg.attrs({ viewBox: "0 0 24 24", "aria-hidden": "true" }).children(h.path.attrs({ d: path })), title
       )
   return h.section.children(
@@ -133,7 +133,7 @@ const Panel = Browser.node(Harbor, Effect.fnUntraced(function*(h, harbor) {
         h.input.attrs({
           id: "budget", type: "range", min: "1", max: "8", value: String(budget),
           "aria-labelledby": "budget-label"
-        }).on("input", ({ value }) => Controls.Budget({ budget: Number(value) })),
+        }).on("input", ({ value }) => new Budget({ budget: Number(value) })),
         h.output.attrs({ id: "value", for: "budget" }).children(String(budget))
       )
     )

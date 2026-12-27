@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option } from "effect"
 import { Input, Node, Seat, Session } from "arcadekit"
 import { Camera2D, Viewport } from "arcadekit/camera"
 import { Bounds2, Vec2 } from "arcadekit/math"
@@ -15,8 +15,6 @@ class Survey extends Node.Service<Survey>()("StarCensus", {
 const SurveyGame = Node.simulation(Survey)
 
 export const Controls = Input.actions("Display", {
-  Pan: Input.choice({ position: Schema.Int }),
-  Mode: Input.choice({ mode: Schema.String }),
   Load: Input.button()
 })
 
@@ -31,12 +29,11 @@ export class Display extends Node.Service<Display>()("Display", {
     const view = yield* Node.state(survey(640))
     const mode = yield* Node.state("auto")
     const heavy = yield* Node.state(false)
-    yield* Node.connect(Seat.anyone.pressed(Controls.Pan), ({ data }) => view.set(survey(data.position)))
-    yield* Node.connect(Seat.anyone.pressed(Controls.Mode), ({ data }) => mode.set(data.mode))
     // Drawing every star is a real cost, which is what the adaptive resolution answers to.
     yield* Node.connect(Seat.anyone.pressed(Controls.Load), () => Effect.andThen(mode.set("auto"), heavy.update(was => !was)))
     return {
       view: view.get, mode: mode.get, heavy: heavy.get,
+      pan: (position: number) => view.set(survey(position)), choose: mode.set,
       /** How far the sky has turned. A picture gets it between two ticks. */
       phase: Node.between(Effect.map(sky.predicted(({ phase }) => phase), Option.getOrElse(() => 0)))
     }

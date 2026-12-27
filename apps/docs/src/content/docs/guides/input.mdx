@@ -44,17 +44,18 @@ export const RinkGame = Node.simulation(Rink, { input: [Skate] })
 - **An axis** is a number in `[-1, 1]`. The source that is furthest from zero wins. `steps` rounds each side of zero to that many values, which keeps network frames small.
 - **A button** is a boolean. Any of its sources can hold it. Read it with `Input.read` while it is held. Use `Input.pressed` for something that happens once. A tap that starts and ends between two ticks still arrives there.
 - **A repeating button** presses again while it is held. `{ repeat: true }` waits 20 ticks and then presses every 6. Pass `{ delay, interval }` to choose.
-- **A choice** carries data, such as the card a player picked. [A view makes it](#put-a-button-on-the-page), and `Input.pressed` brings the data.
+
+What carries data, such as the card a player picked, is no action. It is [a message of the player](#send-what-carries-data).
 
 Every input belongs to a player. `Player.each` gives each player a skater of their own, and `Input` in a skater means the controls of its player. [Give each player a branch](/guides/nodes/#give-each-player-a-branch) has the details.
 
-| Whose controls | Held in this tick | Pressed or chosen |
+| Whose controls | Held in this tick | Pressed |
 | --- | --- | --- |
 | The player this node belongs to | `Input.read(Skate)` | `Input.pressed(Skate.Jump)` |
 | A player you name | `Player.of(id).read(Skate)` | `Player.of(id).pressed(Skate.Jump)` |
-| Everybody | `Player.anyone.read(Skate)`, the strongest of each | `Player.anyone.pressed(Skate.Jump)`, which brings `{ by, data }` |
+| Everybody | `Player.anyone.read(Skate)`, the strongest of each | `Player.anyone.pressed(Skate.Jump)`, which brings `{ by }` |
 
-The nodes of a page, such as a menu, are not in a match. They are about the [seats](#several-players-on-one-machine) of this machine. `Seat.anyone.pressed(Skate.Jump)` hears all of them, and its value is `{ by, data }`.
+The nodes of a page, such as a menu, are not in a match. They are about the [seats](#several-players-on-one-machine) of this machine. `Seat.anyone.pressed(Skate.Jump)` hears all of them, and its value is `{ by }`.
 
 A game lists the groups its nodes read in `input`. Leave one out and the program does not compile. The error names the action.
 
@@ -109,15 +110,14 @@ The host leaves keys to the browser while Ctrl, Alt, Meta or text composition is
 
 ## Put a button on the page
 
-What a player clicks is input as well. Give `on("click", …)` of an HTML view the action itself, or a choice with its data.
+What a player clicks is input as well. Give `on("click", …)` of an HTML view the action itself. What concerns only the page needs no action: a view calls a method of its node.
 
 ```ts
-import { Effect, Random, Schema } from "effect"
+import { Effect, Random } from "effect"
 import { Input, Node, Seat } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 
 const Draw = Input.actions("Draw", {
-  Play: Input.choice({ card: Schema.String }),
   Shuffle: Input.button([Input.key("KeyS")]),
   Undo: Input.button()
 })
@@ -127,11 +127,6 @@ class Hand extends Node.Service<Hand>()("Hand", {
     const cards = yield* Node.state<readonly string[]>(["Fox", "Hare", "Owl"])
     const played = yield* Node.state<readonly string[]>([])
 
-    yield* Node.connect(Seat.anyone.pressed(Draw.Play), Effect.fn(function*({ data }) {
-      if (!(yield* cards.get).includes(data.card)) return
-      yield* cards.update(all => all.filter(card => card !== data.card))
-      yield* played.update(all => [...all, data.card])
-    }))
     yield* Node.connect(Seat.anyone.pressed(Draw.Shuffle), Effect.fn(function*() {
       yield* cards.set(yield* Random.shuffle(yield* cards.get))
     }))
@@ -141,14 +136,20 @@ class Hand extends Node.Service<Hand>()("Hand", {
       yield* played.update(all => all.slice(0, -1))
       yield* cards.update(all => [...all, card])
     }))
-    return { cards: cards.get, played: played.get }
+    return {
+      cards: cards.get, played: played.get,
+      play: Effect.fn("Hand.play")(function*(card: string) {
+        yield* cards.update(all => all.filter(it => it !== card))
+        yield* played.update(all => [...all, card])
+      })
+    }
   })
 }) {}
 
 export const HandView = Browser.node(Hand, Effect.fn(function*(h, hand) {
   const cards = yield* hand.cards, played = yield* hand.played
   return h.div(
-    ...cards.map(card => h.button.on("click", Draw.Play({ card })).children(card)),
+    ...cards.map(card => h.button.on("click", hand.play(card)).children(card)),
     h.button.on("click", Draw.Shuffle).children("Shuffle"),
     h.button.disabled(played.length === 0).on("click", Draw.Undo).children("Undo")
   )
@@ -156,9 +157,9 @@ export const HandView = Browser.node(Hand, Effect.fn(function*(h, hand) {
 ```
 
 - `Shuffle` answers to its key and to the click. `Undo` has no source, so only the page presses it.
-- A choice checks its data against the schema where it is made. The node still decides whether the move is allowed, because a player may ask for a card they no longer have.
-- A handler can also be a function, such as `.on("input", ({ value }) => Menu.Volume({ level: Number(value) }))`.
-- From there a click takes the way of a key. Every node that listens to the action receives it, unless another one [captures](#decide-who-receives-input) it. When one node of several has to act, put into the data which one.
+- A card calls `hand.play`, an Effect that runs in the node of the view. That node is part of the page, so no match has to know.
+- A handler can also be a function, such as `.on("input", ({ value }) => options.volume(Number(value)))`.
+- The click on `Shuffle` takes the way of a key from there. Every node that listens to the action receives it, unless another one [captures](#decide-who-receives-input) it.
 
 A click is made by a player too. In the view of a node in [the branch of a seat](/guides/page/#give-each-person-a-part-of-the-page) it counts for that seat. Elsewhere it is the player this machine plays in that match, and the first one when several sit here.
 
@@ -172,6 +173,46 @@ A pointer belongs to what it goes down on, until it lifts. On the canvas it is t
 - `Input.click()` is the left button of a mouse, a finger or a pen. `Input.click("Right")` is the right button, and `"Middle"`, `"Back"` and `"Forward"` are the others. Options come after the name: `Input.click("Right", { surface: true })`.
 - An element around the canvas does not hear a click on the canvas while a button of the game listens to `Input.click()`.
 - A page without a canvas has nothing that `Input.click()` could hear. Put `.on("click", …)` on the element that a player may press, or on the whole view. The console says so the first time a click does nothing there.
+
+## Send what carries data
+
+A view cannot call a node of a match, because the match may run on several machines. It lets the player do something there. Without data that is a button. With data, such as which card, it is a `Message.player`.
+
+```ts
+import { Effect, Schema } from "effect"
+import { Message, Node, Player } from "arcadekit"
+import { Browser } from "arcadekit/browser"
+
+class Play extends Message.player("Table.Play", { card: Schema.String }) {}
+
+class Tray extends Node.Service<Tray>()("Tray", {
+  make: Effect.gen(function*() {
+    const cards = yield* Node.state<readonly string[]>(["Fox", "Hare", "Owl"])
+    yield* Node.connect(Node.told(Play), ({ card }) => cards.update(all => all.filter(it => it !== card)))
+    return { cards: cards.get }
+  })
+}) {}
+class Table extends Node.Service<Table>()("Table", { make: Player.each("Trays", Tray) }) {}
+export const TableGame = Node.simulation(Table, { accepts: [Play] })
+
+export const TrayView = Browser.node(Tray, Effect.fn(function*(h, tray) {
+  return h.div(...(yield* tray.cards).map(card => h.button.on("click", new Play({ card })).children(card)))
+}))
+```
+
+If a key could do it, it is an input. If it carries data, it is a message.
+
+- `accepts` lists what the game takes from a player. A game that listens to a message it does not list does not compile.
+- `new Play({ card })` checks the data against the schema. The host checks it again and ignores what does not fit. The node still decides whether the move is allowed, because a player may ask for a card they no longer have.
+- A message goes with the input of its tick. It is recorded, predicted and rolled back like a press, and it happens once. The tag, `Table.Play`, is its name in a recording, as the ID is for an action.
+
+| Whose messages | Write |
+| --- | --- |
+| Those of the player this node belongs to | `Node.told(Play)`, which brings the message |
+| Those of a player you name | `Player.of(id).told(Play)` |
+| Everybody's | `Player.anyone.told(Play)`, which brings `{ by, data }` |
+
+A node of the page can pass one on, for example after asking whether the player is sure. `Seat.tell(new Play({ card }))` sends it for the seat of its branch, and `Seat.of(seat).tell(…)` for one you name.
 
 ## Share the keyboard with the page
 
@@ -416,7 +457,7 @@ const race = Session.add("Race", KartGame, { at: Session.here({ fill: 4 }) })
 
 - **The answer takes the place of the whole group.** What it leaves out is let go, so `{}` keeps the hands off everything.
 - **`undefined` leaves the controls to the person.** This bot plays while nobody is there, and stops in the tick in which somebody is.
-- **A button that goes down is a press.** Say `true` for as long as the bot holds it. A choice such as `Buy: { item }` is made in every tick that names it.
+- **A button that goes down is a press.** Say `true` for as long as the bot holds it. A bot sends [messages](#send-what-carries-data) with `Player.drive`, whose Effect gives a list, such as `[new Play({ card })]`, in every tick. The list takes the place of all that the player says, and `undefined` leaves it to the person.
 - **`Input.read` in the bot gives what the person does.** So a bot can also help, by steering a little less than the person asks for.
 - **Whatever holds back the player holds back the bot.** During a countdown that [captures](#decide-who-receives-input) `Wheel`, the bot waits like everybody else.
 - **Of two bots on one action, the one that joined last has it.** Add a bot for a moment to take over, and free it to give the controls back.
@@ -487,13 +528,13 @@ export class Countdown extends Node.Service<Countdown>()("Countdown", {
 
 While this countdown is in the rink, nobody skates. When it ends, the controls come back by themselves. The skaters know nothing about it.
 
-- `[Skate.Jump]` takes one action, and `"all"` takes everything.
+- `[Skate.Jump]` takes one action, `[Play]` takes [a message](#send-what-carries-data), and `"all"` takes everything.
 - `Input.capture([Skate])` in the branch of a player takes the input of that player. The others play on. `Player.of(id).capture([Skate])` does it from outside.
 - On a page, a menu over a game takes everything with `Seat.anyone.capture("all")`, and `Input.capture("all")` in the branch of a seat takes what is of that seat. [Pause a match](/guides/page/#pause-a-match) shows one.
 - It starts with the next tick. A button that was pressed while something captured it stays with that node until it is let go, so the press that closes a menu does not also fire a cannon.
 - `Input.button(sources, { global: true })` makes a button that nothing can capture, such as a screenshot key.
 
-A capture in a page also holds input back from the matches of that page. A choice reaches a match only if its game lists it, so what a player types into a panel of the page stays on their machine.
+A capture in a page also holds input back from the matches of that page. A message reaches a match only if its game accepts it.
 
 ## Drive a page of your own
 

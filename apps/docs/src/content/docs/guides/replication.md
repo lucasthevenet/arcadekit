@@ -11,19 +11,19 @@ A definition has a `shared` value that everybody gets. It can add an `owner` val
 
 ```ts
 import { Effect, Option, Random, Schema } from "effect"
-import { Input, Node, Player, Seat, Session } from "arcadekit"
+import { Message, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Interest, Replica } from "arcadekit/replication"
 import { Room } from "arcadekit/server"
 import type { Transport } from "arcadekit/transport"
 
-const Cards = Input.actions("Cards", { Play: Input.choice({ card: Schema.String }) })
+class Play extends Message.player("Cards.Play", { card: Schema.String }) {}
 
 class Hand extends Node.Service<Hand>()("Hand", {
   make: Effect.gen(function*() {
     const deck = yield* Random.shuffle(["Fox", "Hare", "Owl"])
     const cards = yield* Node.state(deck.slice(0, 2)), played = yield* Node.state(0)
-    yield* Node.connect(Input.pressed(Cards.Play), Effect.fn(function*({ card }) {
+    yield* Node.connect(Node.told(Play), Effect.fn(function*({ card }) {
       if (!(yield* cards.get).includes(card)) return
       yield* cards.update(all => all.filter(it => it !== card))
       yield* played.update(n => n + 1)
@@ -37,10 +37,10 @@ class Duel extends Node.Service<Duel>()("Duel", {
     return { hands: hands.all, of: hands.of }
   })
 }) {}
-const DuelGame = Node.simulation(Duel, { input: [Cards], players: 2 })
+const DuelGame = Node.simulation(Duel, { accepts: [Play], players: 2 })
 
 const DuelView = Replica.define({
-  name: "Duel", version: 1, input: Cards,
+  name: "Duel", version: 1, accepts: [Play],
   shared: Schema.Int, owner: Schema.Array(Schema.String)
 })
 
@@ -146,7 +146,7 @@ export const HandsView = Browser.node(Hands, h => h.main(...h.nodes(FanView)))
 - The projection holds the game, so whoever imports it has the rules in their bundle. Import only the view where that matters. The match is then always in a room.
 
 - Buttons and axes travel to the authority with each tick, as in a rollback session. The nodes of the game hear them as usual.
-- List the choices a view may make in `input`. This machine never sees the nodes of the game, so it cannot look up what they listen to. A choice you leave out stays here. Buttons and axes need no entry.
+- List [the messages a player may send](/guides/input/#send-what-carries-data) in `accepts`. This machine never sees the nodes of the game, so it cannot look up what they listen to. A message you leave out stays here. Buttons and axes need no entry.
 - A replicated client does not predict. A player sees their own move after one round trip. The outcome arrives in a later view, and there is no receipt.
 - `frozen` in the third argument of `Session.watch` asks for a [pause](/guides/multiplayer/#pause-a-match-together), as for any match of several machines. `paused` of the `link` tells about one.
 - `lead` is how many ticks ahead of the newest view the client numbers its frames, eight by default. Give a slower link more. At the limit the client folds its frames together, so a press or a turn of the wheel is late and not lost.

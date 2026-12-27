@@ -10,7 +10,7 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Node2D, Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
-import { CouriersGame, Orders, Packages } from "../couriers/couriers.ts"
+import { CouriersGame, Dispatch, Packages } from "../couriers/couriers.ts"
 
 /** One key per route. The page lists them. */
 const Pad = Input.actions("Sorter", {
@@ -61,7 +61,7 @@ class Sorter extends Node.Service<Sorter>()("Sorter", {
   make: Effect.fnUntraced(function*() {
     const route = yield* Session.add("Route", CouriersGame, { props: { distance } })
     const sent = yield* Node.state(0), refused = yield* Node.state(0)
-    const dispatch = (parcel: string, speed: number) => Seat.of(Seat.first).press(Orders.Dispatch({ parcel, speed }))
+    const dispatch = (parcel: string, speed: number) => Seat.of(Seat.first).tell(new Dispatch({ parcel, speed }))
     yield* Node.connect(Seat.anyone.pressed(Pad.Local), () =>
       Effect.andThen(sent.update(n => n + 1), dispatch("local", 1)))
     yield* Node.connect(Seat.anyone.pressed(Pad.Express), () =>

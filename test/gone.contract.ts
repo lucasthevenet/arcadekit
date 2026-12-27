@@ -6,7 +6,7 @@ import { Effect } from "effect"
 import { Input, Node, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import * as Server from "arcadekit/server"
-import { Story } from "arcadekit/testing"
+import { Property, Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 
 declare const element: Element
@@ -68,6 +68,25 @@ void Input.click({ button: 2 })
 void Input.read(Input.neutral, Pad.Go)
 // @ts-expect-error
 void Input.pressed(Input.neutral, Pad.Go)
+
+// What a player does with data is a `Message.player`.
+// @ts-expect-error `Message.player`
+void Input.choice
+// @ts-expect-error the message itself is the type of its data
+export type Data = Input.DataOf<typeof Pad.Go>
+// @ts-expect-error `accepts` of a game, and `input` has axes and buttons only
+export type Choices = Input.Choices<typeof Pad>
+// @ts-expect-error `Input.Act`, or `Input.Pressable` for a button
+export type Chosen = Input.Chosen
+// @ts-expect-error `Input.Action`
+export type Declared = Input.Declared<"Pad.Go", Input.Button>
+// @ts-expect-error `maxMessages`
+Property.turns(Game, { maxChoices: 1 })
+// @ts-expect-error `message`
+Property.turns(Game, { choice: undefined as never })
+// @ts-expect-error `told`
+const turn: Property.Turn = { chosen: [] }
+void turn
 
 // `input` takes the groups and the games of a page.
 // @ts-expect-error

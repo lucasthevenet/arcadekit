@@ -37,7 +37,7 @@ export type { SurfaceOptions } from "../internal/page/surface.js"
 
 /**
  * Say how one class of nodes looks, in HTML. The view gets what the node offers and can ask for the nodes above it. A
- * click presses a button, makes a choice, or runs an Effect in the node, as any handler of it does.
+ * click presses a button, sends a `Message.player`, or runs an Effect in the node, as any handler of it does.
  *
  * An Effect that the node offers, or that a method of it gives, may need a service of the program, such as one that it
  * forks. The view then asks the program for that service as well. Any other Effect has to find its service in `make`.

@@ -120,7 +120,7 @@ export const CampaignScreen = Browser.node(CampaignPage, h =>
 | `...h.nodes(HarborView, VoyageView)` | Show the nearest nodes below this one that have a view in the list, in tree order |
 | `h.session(match, RunHud)` | Show the root of a game in HTML. Nothing, while there is no match. |
 
-A click does what the player could do with a key, so `.on("click", Helm.Lamp)` presses the lamp and `.on("click", Shop.Buy({ item }))` makes a choice. On the page it can also run an Effect the node offers, such as `.on("click", door.toggle)`. A function such as `({ value }) => Settings.Name({ name: value })` reads the element first.
+A click does what the player could do with a key, so `.on("click", Helm.Lamp)` presses the lamp and `.on("click", new Buy({ item }))` sends a message to the game. On the page it can also run an Effect the node offers, such as `.on("click", door.toggle)`. A function such as `({ value }) => settings.rename(value)` reads the element first.
 
 What draws cannot change the game, and an attempt fails the frame. A frame can be skipped or drawn twice. Handle `Renderer.Unavailable` when a GPU renderer may not start.
 

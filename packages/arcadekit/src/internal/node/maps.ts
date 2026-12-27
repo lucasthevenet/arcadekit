@@ -31,7 +31,7 @@ export const mapping = (group: Group, change: Change): Effect.Effect<void, never
 
 /** The frame of a seat once a node has changed it. `ask` runs what the node asks for. */
 export function steered(frame: Frame, { group, change }: Turn, ask: <A>(effect: Run<A>) => A): Frame {
-  const named = Object.entries(group).filter(([, { control }]) => control._tag !== "Choice")
+  const named = Object.entries(group)
   /** The axes the change gives a value, by action id. `at` says where each action stands. */
   function changed(at: (action: string) => number): Readonly<Record<string, number>> {
     const values = Object.fromEntries(named.map(([name, { id, control }]: [string, Action]) =>

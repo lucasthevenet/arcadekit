@@ -1,26 +1,26 @@
 /** What a game shows is held to its schema at every commit: in a tick, at the start, and in a checkpoint. */
 import { Effect, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Input, Message, Node, Player, Session } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
-const Till = Input.actions("Till", { Spend: Input.choice({ coins: Schema.Finite }) })
+class Spend extends Message.player("Till.Spend", { coins: Schema.Finite }) {}
 const coins = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
 
 class Purse extends Node.Service<Purse>()("Purse", {
   make: Effect.fnUntraced(function*({ start }: { readonly start: number }) {
     const coins = yield* Node.state(start)
-    yield* Node.connect(Player.anyone.pressed(Till.Spend), ({ data }) => coins.update(have => have - data.coins))
+    yield* Node.connect(Player.anyone.told(Spend), ({ data }) => coins.update(have => have - data.coins))
     return { coins: coins.get }
   })
 }) {}
 const Shop = Node.simulation(Purse, {
-  input: [Till], shows: { model: Schema.Struct({ coins }), read: purse => Effect.map(purse.coins, coins => ({ coins })) }
+  accepts: [Spend], shows: { model: Schema.Struct({ coins }), read: purse => Effect.map(purse.coins, coins => ({ coins })) }
 })
 
 const open = (start = 3, resume?: string) =>
   Session.run(Shop, { props: { start }, ...(resume !== undefined && { resume }) })
-const spend = (coins: number) => ({ "0": Input.raise(Input.neutral, Till.Spend({ coins })) })
+const spend = (coins: number) => ({ "0": Input.raise(Input.neutral, new Spend({ coins })) })
 
 describe("what a game shows", () => {
   it.effect("stops the tick that does not fit, names the game and keeps the commit before it", () => Effect.gen(function*() {

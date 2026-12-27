@@ -70,8 +70,7 @@ function shaped(n: number, { deadZone = 0, curve = 1 }: StickOptions) {
  * sampling knows which source moved it. On the tick a physical button goes down, the actions it
  * drives for this seat form one press group, so that routing can tell one button from two.
  *
- * Bindings for actions this sampler does not know, and sources of the wrong kind for their action, are ignored. A
- * choice has no source, so a sampler skips it.
+ * Bindings for actions this sampler does not know, and sources of the wrong kind for their action, are ignored.
  *
  * @example
  * ```ts

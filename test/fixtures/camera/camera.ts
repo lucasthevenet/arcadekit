@@ -1,4 +1,4 @@
-import { Duration, Effect, Schema } from "effect"
+import { Duration, Effect } from "effect"
 import { Input, Node, Seat } from "arcadekit"
 import { Viewport, Camera2D } from "arcadekit/camera"
 import { Bounds2, Vec2 } from "arcadekit/math"
@@ -30,8 +30,7 @@ export const Pad = Input.actions("Trails", {
   X: Input.axis([Input.pointer("x", { surface: true })]),
   Y: Input.axis([Input.pointer("y", { surface: true })]),
   Split: Input.button(),
-  Shake: Input.button(),
-  Zoom: Input.choice({ zoom: Schema.Finite })
+  Shake: Input.button()
 })
 
 const shaking = 30
@@ -85,12 +84,13 @@ export class TwinTrails extends Node.Service<TwinTrails>()("TwinTrails", {
     yield* Node.connect(Seat.anyone.pressed(Pad.Shake), Effect.fnUntraced(function*() {
       yield* (yield* selected).shake
     }))
-    yield* Node.connect(Seat.anyone.pressed(Pad.Zoom), Effect.fnUntraced(function*({ data }) {
-      yield* zoom.set(data.zoom)
-      for (const rover of yield* rovers.all) yield* rover.zoom(data.zoom)
-    }))
     return {
-      zoom: zoom.get, active: active.get,
+      zoom: zoom.get,
+      zoomTo: Effect.fnUntraced(function*(next: number) {
+        yield* zoom.set(next)
+        for (const rover of yield* rovers.all) yield* rover.zoom(next)
+      }),
+      active: active.get,
       trails: Effect.flatMap(rovers.all, Effect.forEach(rover => rover.shown))
     }
   })

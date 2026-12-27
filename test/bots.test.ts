@@ -1,7 +1,7 @@
 /** Bots: a node that works the controls of the player whose branch it is in, and players that nobody controls. */
 import { Cause, Context, Effect, Exit, Random, Schema } from "effect"
 import { assert, describe, it } from "@effect/vitest"
-import { Input, Node, Player, Seat, Session } from "arcadekit"
+import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
@@ -15,9 +15,9 @@ import { joinHost, many, openHost } from "./hosting.ts"
 
 const Pad = Input.actions("Pad", {
   Steer: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }),
-  Fire: Input.button([Input.key("KeyF")]),
-  Pick: Input.choice({ item: Schema.Int.check(Schema.isGreaterThan(0)) })
+  Fire: Input.button([Input.key("KeyF")])
 })
+class Pick extends Message.player("Pad.Pick", { item: Schema.Int.check(Schema.isGreaterThan(0)) }) {}
 const Horn = Input.actions("Horn", { Honk: Input.button([Input.key("KeyH")]) })
 
 const steer = (value: number): Input.Frame => ({ actions: { [Pad.Steer.id]: value }, groups: [] })
@@ -39,11 +39,14 @@ class Car extends Node.Contract<Car, {
   readonly log: Effect.Effect<readonly string[]>
 }>()("Car") {}
 type Think = Effect.Effect<Input.Driven<typeof Pad> | undefined, never, any>
+/** What a bot tells the game, where another one works the controls. */
+interface Tells { readonly tells: Effect.Effect<readonly Pick[] | undefined, never, any> }
+const tells = (tells: Tells["tells"]): Tells => ({ tells })
 
 /** A game of cars with these bots in the branch of each, in this order. */
-const cars = (...thinks: readonly Think[]) => {
+const cars = (...thinks: readonly (Think | Tells)[]) => {
   const bots = thinks.map((think, i) => class extends Node.Service<any>()(`Bot${i}`, {
-    make: Input.drive(Pad, think) as Effect.Effect<void, never, never>
+    make: ("tells" in think ? Player.drive(think.tells) : Input.drive(Pad, think)) as Effect.Effect<void, never, never>
   }) {})
   const Scene = Node.implement(Car, {
     make: Effect.gen(function*() {
@@ -52,7 +55,7 @@ const cars = (...thinks: readonly Think[]) => {
       const say = (what: string) => log.update(all => [...all, what])
       for (const [i, bot] of bots.entries()) yield* bot.add(`Bot${i}`)
       yield* Node.connect(Input.pressed(Pad.Fire), () => say("fire"))
-      yield* Node.connect(Input.pressed(Pad.Pick), ({ item }) => say(`pick ${item}`))
+      yield* Node.connect(Node.told(Pick), ({ item }) => say(`pick ${item}`))
       yield* Node.connect(Input.pressed(Horn.Honk), () => say("honk"))
       yield* Node.process(Effect.gen(function*() {
         const { Steer, Fire } = yield* Input.read(Pad)
@@ -68,12 +71,12 @@ const cars = (...thinks: readonly Think[]) => {
       return { cars: Effect.flatMap(cars.all, Effect.forEach(car => Effect.all({ id: Effect.succeed(car.id), x: car.x, log: car.log }))) }
     })
   }) {}
-  return Node.simulation(Track, { input: [Pad, Horn] })
+  return Node.simulation(Track, { input: [Pad, Horn], accepts: [Pick] })
 }
 const all = (track: any) => track.cars
 const unlessHere = (think: Think): Think => Effect.flatMap(Player.here, here => here ? Effect.succeed(undefined) : think)
 /** Nothing but the state of the game says what it does. */
-const byTick = (what: (tick: number) => Input.Driven<typeof Pad> | undefined): Think => Effect.map(Node.tick, what)
+const byTick = <A>(what: (tick: number) => A) => Effect.map(Node.tick, what)
 
 describe("a bot", () => {
   it("plays while nobody is at the controls, and lets go in the tick in which somebody is", () => {
@@ -100,22 +103,39 @@ describe("a bot", () => {
     assert.equal(save(other, at), save(run, state()))
   })
 
-  it("makes a choice in each tick that names it", () => {
-    const { go, read } = driven(cars(byTick(tick => tick < 4 ? { Pick: { item: tick } } : {})), present(["a"]))
-    for (let i = 0; i < 6; i++) go(["a"])
-    assert.deepEqual(read(all)[0].log, ["pick 2", "pick 3"])
+  it("tells the game what is in its list, in that order, and nothing with an empty one", () => {
+    const bot = tells(byTick(tick => tick < 4 ? [new Pick({ item: tick }), new Pick({ item: 1 })] : []))
+    const { go, read } = driven(cars(bot), present(["a"]))
+    for (let i = 0; i < 6; i++) go(["a"], { a: Input.raise(Input.neutral, new Pick({ item: 9 })) })
+    // The bot joined in the first tick, so what the player says there is the last that is theirs.
+    assert.deepEqual(read(all)[0].log, ["pick 9", "pick 2", "pick 1", "pick 3", "pick 1"])
   })
 
-  it("takes the whole group and nothing else from the player", () => {
+  it("leaves what the player tells to them with undefined, and takes no control with a message", () => {
+    const { go, read } = driven(cars(tells(byTick(tick => tick === 3 ? undefined : []))), present(["a"]))
+    const busy = Input.raise(steer(1), Pad.Fire, new Pick({ item: 7 }))
+    go(["a"])
+    go(["a"], { a: busy }), go(["a"], { a: busy })
+    assert.deepEqual(read(all)[0], { id: "a", x: 2, log: ["fire", "held", "fire", "pick 7", "held"] })
+  })
+
+  it("speaks for its player as the one that joined last, also with an empty list", () => {
+    const first = tells(Effect.sync(() => [new Pick({ item: 1 })])), last = tells(byTick(tick => tick === 2 ? [] : tick === 3 ? [new Pick({ item: 2 })] : undefined))
+    const { go, read } = driven(cars(first, last), present(["a"]))
+    for (let i = 0; i < 4; i++) go(["a"])
+    assert.deepEqual(read(all)[0].log, ["pick 2", "pick 1"])
+  })
+
+  it("takes the whole group and nothing else from the player, messages included", () => {
     const { go, read } = driven(cars(byTick(tick => tick === 3 ? undefined : {})), present(["a"]))
     const busy = Input.raise({
       actions: { [Pad.Steer.id]: 1 }, groups: [[Pad.Fire.id, Horn.Honk.id]]
-    }, Pad.Fire, Pad.Pick({ item: 7 }), Horn.Honk)
+    }, Pad.Fire, new Pick({ item: 7 }), Horn.Honk)
     go(["a"])
     go(["a"], { a: busy })
-    assert.deepEqual(read(all)[0], { id: "a", x: 0, log: ["honk"] })
+    assert.deepEqual(read(all)[0], { id: "a", x: 0, log: ["pick 7", "honk"] })
     go(["a"], { a: busy })
-    assert.deepEqual(read(all)[0], { id: "a", x: 1, log: ["honk", "fire", "pick 7", "honk", "held"] })
+    assert.deepEqual(read(all)[0], { id: "a", x: 1, log: ["pick 7", "honk", "fire", "pick 7", "honk", "held"] })
   })
 
   it("moves an axis as far as a device could", () => {
@@ -143,7 +163,7 @@ describe("a bot", () => {
   })
 
   it("is stopped with its name when it says what its controls cannot", () => {
-    const failure = (think: Think) => {
+    const failure = (think: Think | Tells) => {
       const { go } = driven(cars(think), present(["a"]))
       go(["a"])
       try {
@@ -156,7 +176,10 @@ describe("a bot", () => {
     const typo = failure(Effect.succeed({ Stear: 1 } as {}))
     assert.equal(typo.node, "Track/Cars/#/Bot0")
     assert.include(String(typo.cause), "Stear")
-    assert.equal(failure(Effect.succeed({ Pick: { item: 0 } })).node, "Track/Cars/#/Bot0")
+    class Stray extends Message.player("Pad.Stray") {}
+    const stray = failure(tells(Effect.sync(() => [new Stray() as never])))
+    assert.equal(stray.node, "Track/Cars/#/Bot0")
+    assert.match(String(stray.cause), /The bot sends Pad\.Stray, which the game does not list in accepts/)
   })
 
   it("is held back by what holds back its player", () => {
@@ -238,15 +261,15 @@ describe("a bot", () => {
   })
 
   it("shows a tool what it presses", () => {
-    const seen: unknown[] = [], { go } = driven(cars(Effect.succeed({ Fire: true, Pick: { item: 2 } })), present(["a"]))
+    const seen: unknown[] = [], { go } = driven(cars(tells(Effect.sync(() => [new Pick({ item: 2 })])), Effect.succeed({ Fire: true })), present(["a"]))
     go(["a"])
-    go(["a"], { a: Input.raise(Input.neutral, Pad.Pick({ item: 9 })) }, { input: (...one) => seen.push(one) })
-    assert.deepEqual(seen, [["a", Pad.Fire.id, undefined], ["a", Pad.Pick.id, { item: 2 }]])
+    go(["a"], { a: Input.raise(Input.neutral, new Pick({ item: 9 })) }, { input: (...one) => seen.push(one) })
+    assert.deepEqual(seen, [["a", Pad.Fire.id, undefined], ["a", Pick.tag, new Pick({ item: 2 })]])
   })
 
   it("presses in the order of its group, whatever the devices say of buttons that are up", () => {
-    const game = cars(Effect.succeed({ Pick: { item: 2 }, Fire: true }))
-    const [some, none] = [{ actions: { [Pad.Pick.id]: [], [Pad.Fire.id]: { held: false, pressed: false } }, groups: [] }, Input.neutral].map(frame => {
+    const game = cars(tells(Effect.sync(() => [new Pick({ item: 2 })])), Effect.succeed({ Fire: true }))
+    const [some, none] = [{ actions: { [Pick.tag]: [], [Pad.Fire.id]: { held: false, pressed: false } }, groups: [] }, Input.neutral].map(frame => {
       const { run, go, state, read } = driven(game, present(["a"]))
       go(["a"]), go(["a"], { a: frame })
       assert.deepEqual(read(all)[0].log, ["fire", "pick 2", "held"])
@@ -273,7 +296,11 @@ it("plays the same in any order of arrival and from any checkpoint", () => {
         if (yield* Player.here) return undefined
         const n = yield* turns.get, luck = yield* Random.next, x = yield* (yield* Car).x
         yield* turns.set(n + 1)
-        return { Steer: luck - x / 10, Fire: n % 4 < 2, ...(luck > 0.7 && { Pick: { item: n + 1 } }) }
+        return { Steer: luck - x / 10, Fire: n % 4 < 2 }
+      }))
+      yield* Player.drive(Effect.gen(function*() {
+        if (yield* Player.here) return undefined
+        return (yield* Random.next) > 0.7 ? [new Pick({ item: (yield* turns.get) + 1 })] : []
       }))
     })
   }) {}
@@ -283,13 +310,13 @@ it("plays the same in any order of arrival and from any checkpoint", () => {
       const x = yield* Node.state(0), log = yield* Node.state<readonly string[]>([])
       yield* Bot.add("Bot")
       yield* Node.connect(Input.pressed(Pad.Fire), () => log.update(all => [...all, "fire"]))
-      yield* Node.connect(Input.pressed(Pad.Pick), ({ item }) => log.update(all => [...all, `pick ${item}`]))
+      yield* Node.connect(Node.told(Pick), ({ item }) => log.update(all => [...all, `pick ${item}`]))
       yield* Node.process(Effect.flatMap(Input.read(Pad), ({ Steer }) => x.update(x => x + Steer)))
       return { id, x: x.get, log: log.get }
     })
   })
   class Track extends Node.Service<Track>()("Track", { make: Effect.asVoid(Player.each("Cars", Scene)) }) {}
-  const game = Node.simulation(Track, { input: [Pad] })
+  const game = Node.simulation(Track, { input: [Pad], accepts: [Pick] })
   const random = (seed: number) => {
     let state = seed >>> 0
     return () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 2 ** 32

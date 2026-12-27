@@ -40,22 +40,20 @@ The cast starts on tick 1. Its two-tick windup puts the first pulse on tick 3. T
 
 ## Give it to a node
 
-A button or a choice reaches a node before its `Node.process` runs. So a cast that a player asks for starts in the same tick.
+A press or a message reaches a node before its `Node.process` runs. So a cast that a player asks for starts in the same tick.
 
 ```ts
 import { Effect } from "effect"
-import { Input, Node } from "arcadekit"
+import { Input, Message, Node } from "arcadekit"
 
-const Controls = Input.actions("Controls", {
-  Cast: Input.choice({ request: Flight.request }),
-  Cancel: Input.button([Input.key("Escape")])
-})
+const Controls = Input.actions("Controls", { Cancel: Input.button([Input.key("Escape")]) })
+class Cast extends Message.player("Controls.Cast", { request: Flight.request }) {}
 
 class Pilot extends Node.Service<Pilot>()("Pilot", {
   make: Effect.gen(function*() {
     const flight = yield* Node.state(Flight.initial(), { schema: Flight.schema })
     const pulsed = yield* Node.signal<typeof Flight.pulse.Type>()
-    yield* Node.connect(Input.pressed(Controls.Cast), ({ request }) =>
+    yield* Node.connect(Node.told(Cast), ({ request }) =>
       flight.update(now => Result.getOrElse(Flight.cast(now, request), () => now)))
     yield* Node.connect(Input.pressed(Controls.Cancel), () =>
       flight.update(now => Result.getOrElse(Flight.cancel(now), () => now)))
@@ -69,11 +67,11 @@ class Pilot extends Node.Service<Pilot>()("Pilot", {
 }) {}
 ```
 
-Add it with [`Player.each`](/guides/nodes/#give-each-player-a-branch), so that each player has a pilot and casts for nobody else. The node above connects to `pulsed` and decides what a pulse does to the rest of the game.
+Add it with [`Player.each`](/guides/nodes/#give-each-player-a-branch), so that each player has a pilot and casts for nobody else. The game lists `Controls` in `input` and `Cast` in `accepts`. The node above connects to `pulsed` and decides what a pulse does to the rest of the game.
 
 ## Decide and apply a cast
 
-A cast is something a player does, so use `Flight.request` as a field of an [`Input.choice`](/guides/input/#put-a-button-on-the-page). The ability tag determines the target type. Here `Land` takes a numeric pad in memory and encodes it as a string. `Boost` takes no target. Check range, ownership and other rules of the game in the node before you cast. Each pulse carries the original request, a zero-based index and the total pulse count. Recheck the target when the pulse arrives if it can move or disappear.
+A cast is something a player does, so use `Flight.request` as a field of [a `Message.player`](/guides/input/#send-what-carries-data). The ability tag determines the target type. Here `Land` takes a numeric pad in memory and encodes it as a string. `Boost` takes no target. Check range, ownership and other rules of the game in the node before you cast. Each pulse carries the original request, a zero-based index and the total pulse count. Recheck the target when the pulse arrives if it can move or disappear.
 
 | Operation | Behavior |
 | --- | --- |

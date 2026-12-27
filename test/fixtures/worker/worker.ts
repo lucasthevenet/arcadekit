@@ -13,11 +13,11 @@ export const room = "little-current"
 
 export const Pad = Input.actions("Current", {
   Dive: Input.axis([Input.keys("ArrowUp", "ArrowDown"), Input.padAxis("LeftY")], { steps: 127 }),
-  /** The page's dive buttons: which way one of them steers while it is down, and 0 once it is let go. */
-  Steer: Input.choice({ by: Schema.Int }),
   Turn: Input.button(),
   Pause: Input.button()
 })
+/** The page's dive buttons: which way one of them steers while it is down, and 0 once it is let go. */
+export class Steer extends Message.player("Current.Steer", { by: Schema.Int }) {}
 
 export class Turned extends Message.make("Turned") {}
 
@@ -42,7 +42,7 @@ export class Shoal extends Node.Service<Shoal>()("Shoal", {
       yield* Node.announce(new Turned())
     }))
     yield* Node.connect(Input.pressed(Pad.Pause), () => running.update(on => !on))
-    yield* Node.connect(Input.pressed(Pad.Steer), ({ by }) => steering.set(Scalar.clamp(by, -1, 1)))
+    yield* Node.connect(Node.told(Steer), ({ by }) => steering.set(Scalar.clamp(by, -1, 1)))
     yield* Node.process(Effect.gen(function*() {
       if ((yield* Player.all).length === 0 || !(yield* running.get)) return
       const { Dive } = yield* Input.read(Pad), dive = (Dive + (yield* steering.get)) * 4
@@ -54,7 +54,7 @@ export class Shoal extends Node.Service<Shoal>()("Shoal", {
   })
 }) {}
 
-export const ShoalGame = Node.simulation(Shoal, { input: [Pad], emits: [Turned], players: 1, rate: 30 })
+export const ShoalGame = Node.simulation(Shoal, { input: [Pad], accepts: [Steer], emits: [Turned], players: 1, rate: 30 })
 
 const count = 96
 /** Where every fish is, from the head of the shoal. The page's view calls this; nothing sends it over the port. */

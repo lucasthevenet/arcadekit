@@ -117,8 +117,8 @@ export interface Driven<E = never, R = never> {
   readonly link: Link
   /** The simulation this machine runs. A replicated match has none, and neither has one whose room is silent. */
   readonly running: Running<E, R> | undefined
-  /** The actions the game listens to. */
-  readonly listens: ReadonlySet<string>
+  /** The tags of the messages that the match takes from a player. */
+  readonly accepts: ReadonlySet<string>
   /** The frame of each seat of this machine as it reaches the match. */
   given: readonly Frame[]
   /** The seats that play here, and whom. It is the same list until that changes. */
@@ -317,8 +317,7 @@ export function held<E, R>(
 
   const match: Driven<E, R> = {
     node, name,
-    listens: new Set(game ? compiledOf(game).actions.keys()
-      : Object.values(view!.input ?? {}).map(({ id }) => id)),
+    accepts: new Set(game ? compiledOf(game).plays.keys() : view!.accepts?.map(({ tag }) => tag)),
     given: [],
     get link() { return link },
     get running() { return driver?.running },

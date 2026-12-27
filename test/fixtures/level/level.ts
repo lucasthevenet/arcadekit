@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Input, Node, Player } from "arcadekit"
+import { Input, Message, Node, Player } from "arcadekit"
 import { Level, Partition, Region } from "arcadekit/level"
 import { Bounds2, Vec2 } from "arcadekit/math"
 
@@ -29,7 +29,7 @@ export const Controls = Input.actions("Alpine", {
 
 const chunks = Schema.Array(Schema.Struct({ id: Schema.String, value: Stops.schema }))
 /** The sections this machine has loaded. They come from outside the game, as every other input does. */
-export const Freight = Input.actions("Freight", { Ready: Input.choice({ chunks }) })
+export class Ready extends Message.player("Freight.Ready", { chunks }) {}
 /** What the train and the letters ask of the route they are on. */
 export class Route extends Node.Contract<Route, {
   readonly train: { readonly x: Effect.Effect<number> }
@@ -98,7 +98,7 @@ export const AlpineRoute = Node.implement(Route, {
       return Region.diff(yield* regions.get, Partition.interest(index, [area]))
     })
 
-    yield* Node.connect(Player.anyone.pressed(Freight.Ready), Effect.fnUntraced(function*({ data: { chunks } }) {
+    yield* Node.connect(Player.anyone.told(Ready), Effect.fnUntraced(function*({ data: { chunks } }) {
       const { enter, leave } = yield* wanted
       // Discard completions made obsolete by a change of direction.
       if (!enter.length && !leave.length) return
@@ -142,4 +142,4 @@ export const AlpineRoute = Node.implement(Route, {
   })
 })
 
-export const AlpineGame = Node.simulation(AlpineRoute, { input: [Controls, Freight] })
+export const AlpineGame = Node.simulation(AlpineRoute, { input: [Controls], accepts: [Ready] })

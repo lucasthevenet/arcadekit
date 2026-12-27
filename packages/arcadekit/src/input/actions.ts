@@ -1,5 +1,4 @@
 import * as Schema from "effect/Schema"
-import { freeze } from "../internal/data.js"
 import { type PointerButton, pointerButtons } from "./mouse.js"
 import { axisIndex, buttonIndex, type PadAxis, type PadButton } from "./pads.js"
 
@@ -260,28 +259,10 @@ export interface Button<out Global extends boolean = boolean> {
   readonly repeat?: Repeat
 }
 
-/**
- * Something a player picks that comes with data, such as the card they played. No device drives it: a view raises it,
- * or a node of the page does. A frame carries every choice of the tick, in the order they were made.
- */
-export interface Choice<out A = unknown, in In = never> {
-  readonly _tag: "Choice"
-  /** What a node that handles the choice receives, and how a frame carries it. */
-  readonly schema: Schema.Codec<A, Schema.Json>
-  /** The data as a frame carries it. Data that does not fit the schema throws here, where the choice is made. */
-  readonly encode: (data: In) => Schema.Json
-}
+export type Control = Axis | Button
 
-export type Control = Axis | Button | Choice
-
-/** A choice somebody made, with its data. Calling a declared choice gives one. */
-export interface Chosen {
-  readonly id: string
-  readonly data: Schema.Json
-}
-
-/** Input that no device made: a button as it is declared, or a choice with its data. */
-export type Pressable = Action<string, Button> | Chosen
+/** What a view can press: a button as it is declared. */
+export type Pressable = Action<string, Button>
 
 export interface AxisOptions extends Defaults<AxisSource> {
   readonly steps?: number
@@ -360,47 +341,11 @@ export function button(sources: readonly ButtonSource[] = [], options: ButtonOpt
   })
 }
 
-/**
- * Declare a choice: input that carries data, such as the slot of an item or the cell of a board. Call the declared
- * action with the data to raise it.
- *
- * @example
- * ```ts
- * import { Schema } from "effect"
- * import { Input } from "arcadekit"
- *
- * export const Bag = Input.actions("Bag", {
- *   Close: Input.button([Input.key("Escape")]),
- *   Use: Input.choice({ slot: Schema.Int })
- * })
- *
- * export const used = Bag.Use({ slot: 2 })
- * ```
- *
- * @category Controls
- * @since 1.0.0-alpha.3
- */
-export function choice<const F extends Schema.Struct.Fields>(
-  fields: F
-): Choice<Schema.Struct<F>["Type"], Schema.Struct<F>["~type.make.in"]> {
-  const struct = Schema.Struct(fields)
-  const schema = Schema.toCodecJson(struct) as unknown as Schema.Codec<Schema.Struct<F>["Type"], Schema.Json>
-  const encode = Schema.encodeSync(schema, { onExcessProperty: "error" })
-  return Object.freeze({
-    _tag: "Choice" as const, schema, encode: (data: Schema.Struct<F>["~type.make.in"]) => freeze(encode(struct.make(data)))
-  })
-}
-
 /** A named control. Its id is the wire, recording and persistence key. */
 export interface Action<out Id extends string = string, out C extends Control = Control> {
   readonly id: Id
   readonly control: C
 }
-
-/** An action as `actions` declares it. A choice can also be called with its data. */
-export type Declared<Id extends string, C extends Control> = Action<Id, C> & (
-  C extends Choice<unknown, infer In> ? (...data: {} extends In ? [data?: In] : [data: In]) => Chosen : unknown
-)
 
 /** Actions declared together. `Sail.Steer` is an action, `Sail` is a group. */
 export type Group = Readonly<Record<string, Action>>
@@ -426,44 +371,28 @@ export type IdsOf<G> = G extends unknown ? { readonly [K in keyof G]: G[K] exten
  */
 export function actions<const N extends string, const C extends Readonly<Record<string, Control>>>(
   name: N, controls: C
-): { readonly [K in keyof C & string]: Declared<`${N}.${K}`, C[K]> } {
+): { readonly [K in keyof C & string]: Action<`${N}.${K}`, C[K]> } {
   if (!name.trim() || name.includes(".")) throw new TypeError("Expected an action name without a dot")
   const entries = Object.entries(controls).map(([name_, control]) => {
     if (!kinds.includes(control?._tag)) throw new TypeError(`Invalid control ${name_}`)
     if (!name_.trim() || name_.includes(".")) throw new TypeError("Expected a control name without a dot")
-    const action = { id: `${name}.${name_}`, control }
-    return [name_, Object.freeze(control._tag === "Choice" ? made(action.id, control) : action)] as const
+    return [name_, Object.freeze({ id: `${name}.${name_}`, control })] as const
   })
   return Object.freeze(Object.fromEntries(entries)) as unknown as {
-    readonly [K in keyof C & string]: Declared<`${N}.${K}`, C[K]>
+    readonly [K in keyof C & string]: Action<`${N}.${K}`, C[K]>
   }
 }
 
-const kinds: readonly (string | undefined)[] = ["Axis", "Button", "Choice"] satisfies readonly Control["_tag"][]
+const kinds: readonly (string | undefined)[] = ["Axis", "Button"] satisfies readonly Control["_tag"][]
 
-/** A choice as an action that makes one when it is called. */
-const made = (id: string, control: Choice) =>
-  Object.assign((data: unknown = {}): Chosen => Object.freeze({ id, data: control.encode(data as never) }), { id, control })
-
-/** What an action reads as: a number for an axis, whether it is down for a button. A choice is handled, not read. */
+/** What an action reads as: a number for an axis, whether it is down for a button. */
 export type Value<A> = A extends Action<string, infer C> ? C extends Axis ? number : C extends Button ? boolean : never : never
 
 /** The names of a group that are buttons. */
 export type Buttons<G> = { [K in keyof G]: G[K] extends Action<string, Button> ? K : never }[keyof G]
 
-/** The names of a group that are choices. */
-export type Choices<G> = { [K in keyof G]: G[K] extends Action<string, Choice> ? K : never }[keyof G]
-
 /** The axes and buttons of a group under the names they are read by. */
-export type Values<G> = { readonly [K in Exclude<keyof G, Choices<G>>]: Value<G[K]> }
-
-/** The data a choice carries. */
-export type DataOf<A> = A extends Action<string, Choice<infer D>> ? D : never
-
-type Capturable = Action<string, Axis | Button<false> | Choice>
-
-/** What a node keeps for itself and the nodes below it. A global action is not capturable, and `"all"` does not include it. */
-export type Captures = "all" | readonly (Capturable | Readonly<Record<string, Capturable>>)[]
+export type Values<G> = { readonly [K in keyof G]: Value<G[K]> }
 
 type SourceOf<C> = C extends Axis ? AxisSource : C extends Button ? ButtonSource : never
 
@@ -522,12 +451,8 @@ export const Binding: Schema.Codec<Binding> = Schema.Struct({
   seat: Schema.optionalKey(index)
 })
 
-/**
- * The sources a seat drives an action with: its binding if it has one, else the declared default for that seat. No
- * device makes a choice, so it has none.
- */
+/** The sources a seat drives an action with: its binding if it has one, else the declared default for that seat. */
 export function sourcesOf(action: Action, seat: number, bindings: readonly Binding[] = []): readonly Source[] {
-  if (action.control._tag === "Choice") return []
   const binding = bindings.find(entry => entry.action === action.id && entry.seat === seat) ??
     bindings.find(entry => entry.action === action.id && entry.seat === undefined)
   const kind = action.control._tag === "Axis" ? isAxisSource : isButtonSource

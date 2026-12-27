@@ -19,12 +19,12 @@ const world = "ecs/internal/node.ts"
 
 /** Titles that several rules name. */
 const order = "runs who left, who joined, the authority, presses, timers and then every process"
-const frozen = "freezes a choice, a message and state before the next handler sees them"
+const frozen = "freezes what a player and the authority tell it, and state before the next handler sees them"
 const again = "makes a node again just as it was made first"
 const views = "refuses what a node could not repeat, and what a view must not do"
 const ends = "ends a node and everything below it at once"
 const member = "is heard by everybody who listens, and ignored from a player who is not in the match"
-const choices = "brings every choice of a tick, by slot and then in the order made, without data that does not fit"
+const messages = "brings every message of a tick, by slot and then in the order made, without data that does not fit"
 const joins = "gives a player who joins a boat, takes it away with all it has"
 const reborn = "makes a member again when another history made it at another tick"
 const turn = "processes from the next tick on, whoever adds it"
@@ -36,6 +36,7 @@ const renewed = "leaves a branch that ended away until it is renewed"
 const once = "gives nobody a second branch, and none to a stranger"
 const forged = "refuses a checkpoint in which a branch belongs to somebody who is not in the match"
 const bots = "internal/node/bots.ts"
+const said = "internal/said.ts"
 const shared = "are one press for a panel that waits for it, and stay with the panel until the button is let go"
 
 const rules: readonly Sabotage[] = [
@@ -95,8 +96,22 @@ const rules: readonly Sabotage[] = [
   // Commits
   { rule: "a handler can write into the state of its node", breaks: frozen, file: cell,
     edits: [["node.tree.page ? (value: A) => value : freezeState", "node.tree.page || freezeState.length > 0 ? (value: A) => value : freeze"]] },
-  { rule: "a handler can write into the data of a choice", breaks: frozen, file: "internal/kernel/game.ts",
-    edits: [["freeze(codec.decode(data))", "(void freeze, codec.decode(data))"]] },
+  { rule: "a handler can write into what a player sent", breaks: frozen, file: said,
+    edits: [["      return freeze(new this(", "      return (new this("]] },
+  { rule: "a node is given data that is no instance of the class", breaks: "gives a node an instance of the class", file: said,
+    edits: [["freeze(new this(jsonOf(codec).decode(data) as object, { disableChecks: true }))", "freeze(jsonOf(codec).decode(data) as object)"]] },
+  { rule: "a frame has a message under another name than it had", breaks: "plays a recording from before there were messages", file: said,
+    edits: [["Object.freeze({ id: tag, data", "Object.freeze({ id: `${tag}/`, data"]] },
+  { rule: "anything goes into a frame", breaks: "puts a message in a frame as its data", file: "input/frame.ts",
+    edits: [["const one = acting(act)", "const one = [act, acting][0] as typeof act"]] },
+  { rule: "an action and a message share an entry of a frame", breaks: "refuses a game in which an action and a message", file: "internal/kernel/game.ts",
+    edits: [["  if (taken) throw", "  if (taken?.tag === \"\") throw"]] },
+  { rule: "a player can be made to send what the game does not take", breaks: "refuses to send for a player what the game does not take", file: "internal/kernel/game.ts",
+    edits: [["if (!plays.has(tag)) throw", "if (!plays.has(tag) && tag === \"\") throw"]] },
+  { rule: "a capture leaves out the messages in its list", breaks: "a capture of one message holds back", file: asked,
+    edits: [["if (isFromPlayer(one)) return [one.tag]", "if (isFromPlayer(one)) return []"]] },
+  { rule: "a page speaks for its first seat, whatever the branch or the name", breaks: "a page passes a message on for the seat", file: asked,
+    edits: [["act(acting(act), whose(node, context)))", "act(acting(act), whose(node, context) && undefined))"]] },
   { rule: "a handler can write into what the authority sent", breaks: frozen, file: program,
     edits: [["attempt(() => freeze(jsonOf(message, \"ignore\").decode(body)))",
       "attempt(() => jsonOf(message, \"ignore\").decode(body))"]] },
@@ -189,10 +204,10 @@ const rules: readonly Sabotage[] = [
     edits: [["const gone = missing(before, players)", "const gone = missing(before, before)"]] },
   { rule: "whoever comes later joins without a word", breaks: each, file: tree,
     edits: [["came = missing(players, before)", "came = before.length > 0 ? [] : missing(players, before)"]] },
-  { rule: "choices come in another order than the slots", breaks: choices, file: program,
+  { rule: "messages come in another order than the slots", breaks: messages, file: program,
     edits: [["        for (const { id: player } of players) {\n          for (const [action",
       "        for (const { id: player } of players.toReversed()) {\n          for (const [action"]] },
-  { rule: "a tick hears one choice of each action", breaks: choices, file: program,
+  { rule: "a tick hears one message of each kind", breaks: messages, file: program,
     edits: [["for (const data of entry) {", "for (const data of entry.slice(0, 1)) {"]] },
   { rule: "every tick a button is held is a press", breaks: "is a press when a tap is shorter than a tick", file: program,
     edits: [["if (isPress(entry) && entry.pressed) events.push", "if (isPress(entry) && entry.held) events.push"]] },
@@ -275,9 +290,9 @@ const rules: readonly Sabotage[] = [
   // Devices and frames
   { rule: "a prediction repeats the press", breaks: "is a press when a tap is shorter than a tick", file: "input/frame.ts",
     edits: [["{ held: value.held, pressed: false }", "{ held: value.held, pressed: value.pressed }"]] },
-  { rule: "a prediction repeats a choice", breaks: "is a press when a tap is shorter than a tick", file: "input/frame.ts",
-    edits: [["if (!isChosen(value)) actions[action] = isPress(value)",
-      "actions[action] = isChosen(value) ? value : isPress(value)"]] },
+  { rule: "a prediction repeats a message", breaks: "is a press when a tap is shorter than a tick", file: "input/frame.ts",
+    edits: [["if (!isTold(value)) actions[action] = isPress(value)",
+      "actions[action] = isTold(value) ? value : isPress(value)"]] },
   { rule: "a wheel holds the axis it moves", breaks: "an axis that a wheel moved says so", file: "input/sampler.ts",
     edits: [["            if (wheel) turned", "            if (wheel && best === 0) turned"]] },
   { rule: "a turn lets go of what the later sample holds", breaks: "merging two samples adds what a wheel turned",
@@ -435,6 +450,10 @@ const rules: readonly Sabotage[] = [
       "      if (value === true) holds.push(action)\n      if (Object.hasOwn(has, action)) continue\n"]] },
   { rule: "a bot may name what is not in its group", breaks: "is stopped with its name", file: bots,
     edits: [["if (unknown !== undefined) throw", "if (unknown === \"\") throw"]] },
+  { rule: "a bot with an empty list lets its player speak", breaks: "tells the game what is in its list", file: bots,
+    edits: [["return Object.fromEntries(all)", "return Object.fromEntries([...all].filter(([, sent]) => sent.length > 0))"]] },
+  { rule: "a bot may send what the game does not take", breaks: "is stopped with its name", file: bots,
+    edits: [["if (!sent) throw new TypeError(`The bot sends ${id}, which the game does not list in accepts`)", "if (!sent) continue"]] },
   { rule: "nothing holds a bot back", breaks: "is held back by what holds back its player", file: tree,
     edits: [["          routing = this.routing = route(this, frames, this.spent, this.globals)\n",
       "          routing = this.routing = { ...route(this, frames, this.spent, this.globals), hears: () => true }\n"]] },
@@ -452,7 +471,7 @@ sabotage({
   name: "kernel",
   rules,
   suites: [
-    "test/node-kernel.test.ts", "test/node-box.test.ts", "test/node-rollback.test.ts", "test/nodes.test.ts", "test/player-branches.test.ts", "test/bots.test.ts", "test/node-shows.test.ts", "test/world-node.test.ts",
+    "test/node-kernel.test.ts", "test/node-box.test.ts", "test/node-rollback.test.ts", "test/nodes.test.ts", "test/player-branches.test.ts", "test/bots.test.ts", "test/told.test.ts", "test/node-shows.test.ts", "test/world-node.test.ts",
     "test/session-checkpoint.test.ts", "test/actions.test.ts"
   ]
 })

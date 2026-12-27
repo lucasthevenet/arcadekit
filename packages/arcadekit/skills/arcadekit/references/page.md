@@ -180,7 +180,7 @@ A seat is a place at this machine, with devices and bindings of its own. Every n
 | A HUD that follows a node of the game | `yield* Seat.follow(Boat, BoatHud, { in: match })`. It follows the boats of the people here only. |
 | Something for each seat without a match | `Seat.each("Places", Place)`. `Seat.Me` has the `id`. |
 | The menu of whoever opened it | `const menus = yield* Seat.group("Menus", Menu)`, then `menus.spawn(by)` |
-| Hear or read everybody | `Seat.anyone.pressed(Menu.Pause)`, which brings `{ by, data }`, and `Seat.anyone.read(Group)` |
+| Hear or read everybody | `Seat.anyone.pressed(Menu.Pause)`, which brings `{ by }`, and `Seat.anyone.read(Group)` |
 | A seat you name | `Seat.of(seat)`, with `read`, `pressed`, `press`, `capture` and `bindings` |
 
 `in` takes a match whose game runs here, local or online. A match of a replicated view does not compile there. In the view of a branch a click counts for its seat.

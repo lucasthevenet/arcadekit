@@ -3,9 +3,7 @@ import { KeyValueStore } from "effect/persistence"
 import { Component, Mount } from "effect/ui"
 import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import {
-  answers, context, Desk, Ferry, Keys, lamps, Log, type Night, Radio, ringable, route, signals, Watch
-} from "./dialogue.ts"
+import { Desk, Ferry, Keys, Log, type Night, Radio, Signal, Watch, answers, context, lamps, ringable, route, signals } from "./dialogue.ts"
 
 /** An answer leaves the page with its line. If it held the focus, the next one takes it, or else a buoy does. */
 const KeepFocus = Mount.make("KeepFocus", { args: { turn: Schema.Int } }, (node: HTMLElement, _args, changes) =>
@@ -58,7 +56,7 @@ const FerryView = Browser.node(Ferry, Effect.fnUntraced(function*(h, ferry) {
           ...lamps.map(id =>
             h.button.key(id).attrs({ id, "aria-label": "Buoy " + id + (lit.has(id) ? ", lit" : ", dark") })
               .class("lamp", lit.has(id) && "lit", path?.slice(0, count).includes(id) && "signalled")
-              .disabled(!ringable(m, id)).on("click", Watch.Signal({ lamp: id }))
+              .disabled(!ringable(m, id)).on("click", new Signal({ lamp: id }))
               .children(
                 h.svg.attrs({ viewBox: "0 0 108 112", "aria-hidden": "true" }).children(
                   h.use.attr("href", "#float"),

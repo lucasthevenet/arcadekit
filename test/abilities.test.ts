@@ -6,7 +6,7 @@ import { Ability } from "arcadekit/abilities"
 import { Component, Entity, Prefab, Query, World } from "arcadekit/ecs"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
-import { Blocked, Keeper, SkybloomGame } from "./fixtures/abilities/abilities.ts"
+import { Blocked, Cast, Keeper, SkybloomGame } from "./fixtures/abilities/abilities.ts"
 import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 import { many, shared } from "./hosting.ts"
 
@@ -250,11 +250,11 @@ const keeper = Player.Id.make("keeper")
 const wind = Player.Id.make("wind")
 
 it.effect("restarting a partly completed channel awards light only for new growth", () => Effect.gen(function*() {
-  const rain = Keeper.Cast({ request: { _tag: "Rain", target: 1 } })
-  const beam = Keeper.Cast({ request: { _tag: "Sunbeam", target: 1 } })
+  const rain = new Cast({ request: { _tag: "Rain", target: 1 } })
+  const beam = new Cast({ request: { _tag: "Sunbeam", target: 1 } })
   const story = yield* Story.simulate(SkybloomGame, { roster: [keeper] })
   let seen = 0
-  const step = (...input: readonly Input.Pressable[]) => {
+  const step = (...input: readonly (Input.Pressable | Cast)[]) => {
     for (const one of input) story.raise(keeper, one)
     story.tick()
     // Light tracks growth until Bloom spends it, and nobody casts Bloom here.
@@ -290,13 +290,12 @@ it.effect("a late cancellation rolls back predicted growth and light, and every 
     shared(many(SkybloomGame, { room: "garden", seats: 2 }))
 
   /** One member's frame of one press, as it looks once it has crossed a network. */
-  const framed = (player: Player.Id, input: Input.Pressable) => Effect.gen(function*() {
+  const framed = (player: Player.Id, input: Input.Act) => Effect.gen(function*() {
     const source = yield* open()
-    source.press(player, input)
-    return JSON.parse(JSON.stringify(source.outgoing(player, empty))) as Input.Frame
+    return JSON.parse(JSON.stringify(source.outgoing(player, Input.raise(empty, input)))) as Input.Frame
   })
-  const rain = yield* framed(keeper, Keeper.Cast({ request: { _tag: "Rain", target: 0 } }))
-  const beam = yield* framed(keeper, Keeper.Cast({ request: { _tag: "Sunbeam", target: 0 } }))
+  const rain = yield* framed(keeper, new Cast({ request: { _tag: "Rain", target: 0 } }))
+  const beam = yield* framed(keeper, new Cast({ request: { _tag: "Sunbeam", target: 0 } }))
   const cancel = yield* framed(wind, Keeper.Cancel)
 
   const mine = (tick: number) => tick === 1 ? rain : tick === 37 ? beam : empty

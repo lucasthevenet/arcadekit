@@ -67,6 +67,8 @@ import {
 } from "./internal/node/tree.js"
 import { acquire, type Store } from "./assets/Asset.js"
 import type { LoadError, Ref as AssetRef } from "./assets/reference.js"
+import { ownTold } from "./internal/node/controls.js"
+import { isFromPlayer } from "./internal/said.js"
 import { followedBy, isAbsent, type Shown } from "./internal/page/follow.js"
 import type { Match } from "./internal/page/match.js"
 import { following } from "./internal/page/seats.js"
@@ -511,10 +513,45 @@ export const group = <Self, Offered, Shape extends Offered, Props, R, R2 = never
 const from = <A>(name: string): Effect.Effect<Signal<A>, never, Current> =>
   Effect.map(Current, node => signalOf<A>(node.tree.channel(name)))
 
-/** The authority of the session sends this message, such as the answer of a policy. */
-export const told = <T extends string, A extends { readonly _tag: T }>(
-  message: Message.Any & { readonly tag: T; readonly Type: A }
-): Effect.Effect<Signal<A>, never, Current | Accepts<T>> => from(`told/${message.tag}`) as never
+/**
+ * Somebody outside tells the game this, which lists it in `accepts`.
+ *
+ * A `Message.player` comes from the player whose branch this node is in. `Player.of` and `Player.anyone` hear those of
+ * others. A `Message.authority` comes from the authority of the session, such as the answer of a policy, and any node can
+ * hear it.
+ *
+ * @example
+ * ```ts
+ * import { Effect, Schema } from "effect"
+ * import { Message, Node, Player } from "arcadekit"
+ *
+ * class Bid extends Message.player("Auction.Bid", { coins: Schema.Int }) {}
+ *
+ * class Purse extends Node.Service<Purse>()("Purse", {
+ *   make: Effect.gen(function*() {
+ *     const coins = yield* Node.state(100)
+ *     yield* Node.connect(Node.told(Bid), bid => coins.update(all => all - bid.coins))
+ *     return { coins: coins.get }
+ *   })
+ * }) {}
+ *
+ * class Auction extends Node.Service<Auction>()("Auction", { make: Player.each("Purses", Purse) }) {}
+ *
+ * export const Game = Node.simulation(Auction, { accepts: [Bid] })
+ * ```
+ *
+ * @category Players
+ * @since 1.0.0-alpha.3
+ */
+export function told<const T extends string, A extends { readonly _tag: T }>(
+  message: Message.FromPlayer & { readonly tag: T; readonly Type: A }
+): Effect.Effect<Heard<A>, never, Current | Owned | Accepts<T>>
+export function told<const T extends string, A extends { readonly _tag: T }>(
+  message: Message.FromAuthority & { readonly tag: T; readonly Type: A }
+): Effect.Effect<Signal<A>, never, Current | Accepts<T>>
+export function told(message: Message.FromPlayer | Message.FromAuthority): Effect.Effect<Heard<any>, never, any> {
+  return isFromPlayer(message) ? ownTold(message) : from(`told/${message.tag}`)
+}
 
 /**
  * Tell everything outside the game that something happened: the page that plays a sound for it, or a policy on the
@@ -904,25 +941,27 @@ export const confirmed = <A, R>(value: Effect.Effect<A, never, R>): Effect.Effec
 type TypeOf<M> = M extends readonly { readonly Type: infer A }[] ? A : never
 type Tagged<A> = A extends { readonly _tag: infer T extends string } ? T : never
 
-type Provided<Sent, Heard> =
+type Provided<Sent, Told> =
   | { readonly [T in Tagged<Sent>]: Later<Announces<T>> }[Tagged<Sent>]
-  | { readonly [T in Tagged<Heard>]: Later<Accepts<T>> }[Tagged<Heard>]
+  | { readonly [T in Tagged<Told>]: Later<Accepts<T>> }[Tagged<Told>]
 export type Asks<G extends readonly Actions[]> = {
   readonly [I in keyof G]: { readonly [K in keyof G[I]]: G[I][K] extends Action<infer Id> ? Later<Listens<Id>> : never }[keyof G[I]]
 }[number]
 
-/** What `Message.authority` declares. */
-type FromAuthority = Message.Any & { readonly source: "authority" }
+/** What somebody outside can tell a game. */
+type FromOutside = Message.FromAuthority | Message.FromPlayer
+/** Those of a list that this source sends. */
+type By<A extends readonly unknown[], S> = { readonly [K in keyof A]: A[K] extends infer M extends S & { readonly Type: unknown } ? M["Type"] : never }[number]
 
 export interface SimulationOptions<
-  Shape, Model, G extends readonly Actions[], E extends readonly Message.Any[], A extends readonly FromAuthority[],
+  Shape, Model, G extends readonly Actions[], E extends readonly Message.Any[], A extends readonly FromOutside[],
   N extends number = number
 > {
   /** Every group of actions a node of this game reads. */
   readonly input?: G
   /** Every message a node of this game announces. */
   readonly emits?: E
-  /** Every message of the authority that a node of this game hears. */
+  /** Every `Message.player` and `Message.authority` that a node of this game hears. */
   readonly accepts?: A
   /**
    * What the rest of the program sees of the game: a menu, a score in HTML, or the players of a replicated match. It is
@@ -952,12 +991,13 @@ export interface SimulationOptions<
 }
 
 /** The types of the game a class of nodes makes. */
-export interface Simulated<Shape, Props, Model, Sent, Heard, Listens extends string = string> {
+export interface Simulated<Shape, Props, Model, Sent, Heard, Plays, Listens extends string = string> {
   readonly root: Shape
   readonly props: Props
   readonly model: Model
   readonly sent: Sent & { readonly _tag: string }
   readonly heard: Heard & { readonly _tag: string }
+  readonly plays: Plays & { readonly _tag: string }
   readonly listens: Listens
 }
 
@@ -971,11 +1011,11 @@ export interface Simulated<Shape, Props, Model, Sent, Heard, Listens extends str
 export function simulation<
   Self, Offered, Shape extends Offered, Props, R, Id extends string, Model = undefined,
   const G extends readonly Actions[] = readonly [], const E extends readonly Message.Any[] = readonly [],
-  const A extends readonly FromAuthority[] = readonly [], const N extends number = number
+  const A extends readonly FromOutside[] = readonly [], const N extends number = number
 >(
   type: Class<Self, Offered, Props, R, Id, Shape>, options: SimulationOptions<Shape, Model, G, E, A, N> = {}
 ): Game<
-  Simulated<Shape, Props, Model, TypeOf<E>, TypeOf<A>, IdsOf<G[number]>>,
+  Simulated<Shape, Props, Model, TypeOf<E>, By<A, Message.FromAuthority>, By<A, Message.FromPlayer>, IdsOf<G[number]>>,
   Settled<Exclude<Open<Self, R>, Asks<G> | Provided<TypeOf<E>, TypeOf<A>> | Later<InMatch> | Later<InTick>
     | ([N] extends [1] ? Either<Owned> : never)>>
 > {

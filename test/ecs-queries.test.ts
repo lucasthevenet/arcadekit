@@ -5,9 +5,7 @@ import { Duration, Effect, Random, Schema } from "effect"
 import { Node, Player } from "arcadekit"
 import { Component, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
-import {
-  Balls, Collapse, Fly, Position, Snowball, SnowballsGame, Splat, Strength, Toppled, Velocity, Wall, Walls, Yard
-} from "./fixtures/snowballs/snowballs.ts"
+import { Balls, Collapse, Fly, Position, Snowball, SnowballsGame, Splat, Strength, Toppled, Toss, Velocity, Wall, Walls } from "./fixtures/snowballs/snowballs.ts"
 
 const [left, right] = [Player.Id.make("0"), Player.Id.make("1")]
 const Label = Component.value("Label", Schema.String)
@@ -38,9 +36,9 @@ const simulate = (
 it.effect("two balls wear down the same wall in one tick, and the ball behind them flies on", () => Effect.gen(function*() {
   const story = yield* Story.simulate(SnowballsGame, { roster: [left, right] })
   const world = () => story.read(({ battle }) => battle)
-  story.raise(left, Yard.Toss({ from: "left" }))
-  story.raise(right, Yard.Toss({ from: "right" }))
-  story.raise(right, Yard.Toss({ from: "right" }))
+  story.raise(left, new Toss({ from: "left" }))
+  story.raise(right, new Toss({ from: "right" }))
+  story.raise(right, new Toss({ from: "right" }))
   story.tick(3)
   const before = world()
   assert.deepEqual(before.rows(Balls).map(row => row.at.x), [9, 15, 15])

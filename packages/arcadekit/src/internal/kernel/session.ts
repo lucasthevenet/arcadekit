@@ -10,13 +10,14 @@ import * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import type { Pressable } from "../../input/actions.js"
-import { type Frame, neutral, raise } from "../../input/frame.js"
+import type { Sent } from "../../Message.js"
+import { type Act, type Frame, neutral, raise } from "../../input/frame.js"
 import type * as Policy from "../../Policy.js"
 import { recorder, type Recording } from "../../replay/recording.js"
 import { freeze } from "../data.js"
 import { jsonOf } from "../json.js"
 import { PolicyBusy, TickFailed } from "../errors.js"
-import { crowd, encodeProps, type Game, type Shape } from "./game.js"
+import { crowd, encodeProps, type Game, listed, type Shape } from "./game.js"
 import type { Echo } from "../node/tree.js"
 import { load, save } from "./checkpoint.js"
 import { seating } from "./players.js"
@@ -110,11 +111,13 @@ export interface Running<E = never, R = never, out S extends Shape = Shape> {
    * is kept before the first call, so a session nobody listens to holds none of it.
    */
   readonly echoes: () => { readonly sure: readonly Echo[]; readonly guessed: readonly Echo[] }
-  /** Press a button, or make a choice, for a player on the next tick, as a click in a view does. */
+  /** Press a button for a player on the next tick, as a click in a view does. */
   readonly press: (player: string, input: Pressable) => void
+  /** Send a `Message.player` for a player on the next tick, as a click in a view does. */
+  tell(player: string, message: S["plays"] & Sent): void
   /** Tell the game a `Message.authority` on the next tick, as a policy does. Only the session's authority may. */
   submit(message: S["heard"]): void
-  /** Take what was pressed for a player into a frame, for a host that sends its own frames instead of calling `tick`. */
+  /** Take what was pressed and told for a player into a frame, for a host that sends its own frames instead of calling `tick`. */
   readonly outgoing: (player: string, frame: Frame) => Frame
   /**
    * Say which seats play in a local session, or how many. One that is added admits a player, and the player of one that
@@ -187,8 +190,8 @@ export function open<E = never, R = never, S extends Shape = Shape>(
   let table = anchor === undefined || plan.mode !== "local" ? opened : opened.resume(start.players)
   const heard: Fact[] = []
   let sure: Echo[] | undefined
-  /** What was pressed for each member since the last tick. */
-  const pressed = new Map<string, Pressable[]>()
+  /** What was pressed and told for each member since the last tick. */
+  const acted = new Map<string, Act[]>()
   /** What the authority says in the next tick. */
   let notes: readonly Note[] = []
   const tape = keep
@@ -231,8 +234,10 @@ export function open<E = never, R = never, S extends Shape = Shape>(
     return Math.max(through, Math.min(predicted, predicted - grace + rested))
   }
 
-  /** One member's frame with what was pressed for it. */
-  const carried = (player: string, frame: Frame): Frame => raise(frame, ...pressed.get(player) ?? [])
+  const act = (player: string, one: Act) => void acted.set(player, [...acted.get(player) ?? [], one])
+
+  /** One member's frame with what was pressed and told for it. */
+  const carried = (player: string, frame: Frame): Frame => raise(frame, ...acted.get(player) ?? [])
 
   /** The message goes into a tick as JSON, so every machine reads the same and the recording holds it. */
   const post = (message: { readonly _tag: string }) => {
@@ -309,8 +314,10 @@ export function open<E = never, R = never, S extends Shape = Shape>(
       sure = []
       return { sure: settled, guessed: line.tail.flatMap(({ game }) => game.echoes) }
     },
-    press(player, input) {
-      pressed.set(player, [...pressed.get(player) ?? [], input])
+    press: act,
+    tell(player, message) {
+      listed(child.game, message)
+      act(player, message)
     },
     submit(message) {
       if (role !== "authority") throw new TypeError("Only the authority of a session sends it messages")
@@ -318,7 +325,7 @@ export function open<E = never, R = never, S extends Shape = Shape>(
     },
     outgoing(player, frame) {
       const full = carried(player, frame)
-      pressed.delete(player)
+      acted.delete(player)
       return full
     },
     seat(seats) {
@@ -357,10 +364,10 @@ export function open<E = never, R = never, S extends Shape = Shape>(
           // What was pressed for a member another machine plays happens in this tick too, beside whatever frame arrives
           // for it, and so does what the authority says. A client is told both, so it adds neither.
           if (role === "authority") {
-            for (const player of pressed.keys()) if (!mine.includes(player)) line.add(next, player, carried(player, neutral))
+            for (const player of acted.keys()) if (!mine.includes(player)) line.add(next, player, carried(player, neutral))
             if (notes.length > 0) line.tell(next, notes)
           }
-          pressed.clear()
+          acted.clear()
           notes = []
           if (local) line.settle(next)
           else {
@@ -377,7 +384,7 @@ export function open<E = never, R = never, S extends Shape = Shape>(
     },
     rest: home => Effect.suspend(() => {
       rested++
-      pressed.clear()
+      acted.clear()
       return confirm(complete(), home)
     }),
     confirm,

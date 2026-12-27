@@ -5,9 +5,7 @@ import { Input, Player, Policy } from "arcadekit"
 import { Progression } from "arcadekit/progression"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
-import {
-  air, canExtend, Diver, LeveledUp, pearls, ReefRunnerGame, Sub, Unlocked, won, xp
-} from "./fixtures/progression/progression.ts"
+import { Diver, LeveledUp, Move, ReefRunnerGame, Sub, Train, Unlocked, air, canExtend, pearls, won, xp } from "./fixtures/progression/progression.ts"
 import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 import { many, shared } from "./hosting.ts"
 
@@ -192,10 +190,10 @@ it.effect("durable saves rebuild the unspent balance, including after a partial 
   }).pipe(Effect.provide(Save.memory)))
 
 
-const move = (to: number) => Sub.Move({ to })
-const tank = Sub.Train({ skill: "Tank" })
-const fins = Sub.Train({ skill: "Fins" })
-const magnet = Sub.Train({ skill: "Magnet" })
+const move = (to: number) => new Move({ to })
+const tank = new Train({ skill: "Tank" })
+const fins = new Train({ skill: "Fins" })
+const magnet = new Train({ skill: "Magnet" })
 const diver = Player.Id.make("diver")
 const rival = Player.Id.make("rival")
 
@@ -206,7 +204,7 @@ const dive = () => Effect.gen(function*() {
   const reef = () => story.read(reef => reef.dive)
   return {
     story, reef,
-    play(...inputs: ReadonlyArray<Input.Pressable>) {
+    play(...inputs: ReadonlyArray<Input.Pressable | Move | Train>) {
       for (const input of inputs) {
         story.raise(diver, input)
         story.tick()
@@ -288,10 +286,9 @@ it.effect("a competing upgrade rolls back predicted movement and XP before confi
     const open = () =>
       shared(many(ReefRunnerGame, { room: "reef", seats: 2 }), { role: "authority", policies: [rewards] })
     /** One member's frame with one input in it, as it looks once it has crossed a network. */
-    const framed = (player: Player.Id, input: Input.Pressable) => Effect.gen(function*() {
+    const framed = (player: Player.Id, input: Input.Act) => Effect.gen(function*() {
       const source = yield* open()
-      source.press(player, input)
-      return JSON.parse(JSON.stringify(source.outgoing(player, empty))) as Input.Frame
+      return JSON.parse(JSON.stringify(source.outgoing(player, Input.raise(empty, input)))) as Input.Frame
     })
     const upgrade = yield* framed(diver, tank)
     const rush = yield* Effect.forEach([fins, move(9), move(16)], input => framed(rival, input))

@@ -98,7 +98,7 @@ The readers import gameplay data only. They never follow editor file references,
 
 Use `Region.changeSchema(Cave.schema)` for announcements and `Region.schema(Cave.schema)` for the state of a node. The plan schema validates the data at import and restore. Reuse the same definition for live plans. Checkpoints carry both active and pending payloads so playback works offline. Large grids increase checkpoint and recording size. For a shared, versioned atlas, you can schedule compact IDs as the region values instead.
 
-The [session test](../../../../../../test/level.test.ts) reserves a dispatcher seat for the authority. Only that seat's choices announce maps. A client that predicts past the activation tick rolls back when the announcement arrives. A reconnecting client picks up the same pending change from its snapshot. For large maps, agree on a content version outside the input stream and send the ID and tick within the packet size limit.
+The [session test](../../../../../../test/level.test.ts) reserves a dispatcher seat for the authority. Only the messages of that seat announce maps. A client that predicts past the activation tick rolls back when the announcement arrives. A reconnecting client picks up the same pending change from its snapshot. For large maps, agree on a content version outside the input stream and send the ID and tick within the packet size limit.
 
 ## Fill an ECS world
 

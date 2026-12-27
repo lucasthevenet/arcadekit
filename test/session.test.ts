@@ -14,24 +14,24 @@ import { many, shared } from "./hosting.ts"
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runSync(effect as Effect.Effect<A, never>)
 
-// A choice whose data has a schema of its own: it travels as JSON and must arrive as the class it was.
+// A message whose data has a schema of its own: it travels as JSON and must arrive as the class it was.
 class Crate extends Schema.Class<Crate>("Crate")({ id: Schema.String, weight: Schema.Int }) {
   get heavy() {
     return this.weight > 3
   }
 }
-const Dock = Input.actions("Dock", { Stow: Input.choice({ crates: Schema.Array(Crate) }) })
+class Stow extends Message.player("Dock.Stow", { crates: Schema.Array(Crate) }) {}
 class Hold extends Node.Service<Hold>()("Hold", {
   make: Effect.fnUntraced(function*() {
     const weight = yield* Node.state(0), heavy = yield* Node.state(0)
-    yield* Node.connect(Player.anyone.pressed(Dock.Stow), ({ data: { crates } }) => Effect.all([
+    yield* Node.connect(Player.anyone.told(Stow), ({ data: { crates } }) => Effect.all([
       weight.update(weight => weight + crates.reduce((total, crate) => total + crate.weight, 0)),
       heavy.update(count => count + crates.filter(crate => crate.heavy).length)
     ]))
     return { cargo: Effect.all({ weight: weight.get, heavy: heavy.get }) }
   })
 }) {}
-const Holds = Node.simulation(Hold, { input: [Dock] })
+const Holds = Node.simulation(Hold, { accepts: [Stow] })
 
 const sail = (session: Session.Running, ticks: number) => {
   for (let i = 0; i < ticks; i++) run(session.tick())
@@ -165,10 +165,10 @@ describe("sessions", () => {
     expect(sought.hash).toEqual(straight.hash)
   }))
 
-  it.effect("carries a choice whose data has a schema of its own through a recording", () => Effect.gen(function*() {
+  it.effect("carries a message whose data has a schema of its own through a recording", () => Effect.gen(function*() {
     const game = yield* Session.run(Holds, { record: true })
     const crates = [new Crate({ id: "a", weight: 3 }), new Crate({ id: "b", weight: 4 })]
-    game.press("0", Dock.Stow({ crates }))
+    game.tell("0", new Stow({ crates }))
     sail(game, 2)
     expect(game.read(hold => hold.cargo)).toEqual({ weight: 7, heavy: 1 })
 
@@ -188,13 +188,13 @@ describe("sessions", () => {
     expect((yield* Replay.run(RaceGame, tape)).checkpoint).toEqual(game.checkpoint())
   }))
 
-  it.effect("drops a choice whose data does not fit its schema and goes on with the tick", () => Effect.gen(function*() {
+  it.effect("drops a message whose data does not fit its schema and goes on with the tick", () => Effect.gen(function*() {
     const peer = Player.Id.make("1")
     const game = yield* shared(many(Holds, { room: "hold", seats: 2 }), { role: "authority", confirmationDelay: 2 })
     game.line.enroll(1, present([Player.Id.make("0"), peer]))
-    // A field missing, another choice's data, no data at all, and data that is not even an object.
-    const picks = [{ crates: [{ id: "a" }] }, { slot: 1 }, undefined, null, 7, "Stow", [[]]]
-    const broken = { actions: { [Dock.Stow.id]: picks }, groups: [] } as unknown as Input.Frame
+    // A field missing, another message's data, a field too many, no data at all, and data that is not even an object.
+    const picks = [{ crates: [{ id: "a" }] }, { slot: 1 }, { crates: [{ id: "a", weight: 3 }], slot: 1 }, undefined, null, 7, "Stow", [[]]]
+    const broken = { actions: { [Stow.tag]: picks }, groups: [] } as unknown as Input.Frame
     const frames = { "0": Input.neutral, "1": broken }
     for (let tick = 1; tick <= 3; tick++) {
       yield* game.tick(frames)
@@ -204,7 +204,7 @@ describe("sessions", () => {
     expect(game.read(hold => hold.cargo)).toEqual({ weight: 0, heavy: 0 })
 
     // Data the game can read is still heard, in the same frame as the picks it drops.
-    game.press(peer, Dock.Stow({ crates: [new Crate({ id: "a", weight: 2 })] }))
+    game.tell(peer, new Stow({ crates: [new Crate({ id: "a", weight: 2 })] }))
     yield* game.tick(frames)
     expect(game.read(hold => hold.cargo)).toEqual({ weight: 2, heavy: 0 })
   }))
@@ -419,9 +419,9 @@ describe("the timeline", () => {
     expect(game.read(taps => taps.count)).toEqual({ taps: 2, down: 2 })
   }))
 
-  it.effect("counts a late choice beside the same choice made in time", () => Effect.gen(function*() {
+  it.effect("counts a late message beside the same message told in time", () => Effect.gen(function*() {
     const game = yield* shared(many(Holds, { room: "hold", seats: 1 }))
-    const stow = Input.raise(Input.neutral, Dock.Stow({ crates: [new Crate({ id: "a", weight: 3 })] }))
+    const stow = Input.raise(Input.neutral, new Stow({ crates: [new Crate({ id: "a", weight: 3 })] }))
     // The first came too late for its own tick and happens in tick 1. The frame of tick 1 then brings the second.
     game.line.add(1, "0", stow)
     game.line.advance()

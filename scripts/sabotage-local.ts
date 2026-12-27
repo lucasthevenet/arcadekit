@@ -37,13 +37,13 @@ const surface = "a surface pointer reads the canvas under it and ignores the pag
 const rules: readonly Sabotage[] = [
   // What a session is left of a raw frame
   { rule: "a node of the page does not hold input back from a session", breaks: "blocks boats while the countdown", file: page,
-    edits: [["open(action) && (!isChosen(entry) ||",
-      "(isPress(entry) || !isChosen(entry) || open(action)) && (!isChosen(entry) ||"]] },
+    edits: [["open(action) && (!isTold(entry) ||",
+      "(isPress(entry) || !isTold(entry) || open(action)) && (!isTold(entry) ||"]] },
   { rule: "a click reaches a session past the captures of the nodes around it",
     breaks: "holds back a click while a node captures what it raises", file: page,
-    edits: [["open(action) && (!isChosen(entry) ||", "(isChosen(entry) || open(action)) && (!isChosen(entry) ||"]] },
-  { rule: "a session is sent the choices only the page hears", breaks: "sends the room the choices the game lists",
-    file: page, edits: [["(!isChosen(entry) || match.listens.has(action))", "(!isChosen(entry) || match.listens.size >= 0)"]] },
+    edits: [["open(action) && (!isTold(entry) ||", "(isTold(entry) || open(action)) && (!isTold(entry) ||"]] },
+  { rule: "a session is sent messages that it does not accept", breaks: "sends the room the messages that the game accepts",
+    file: page, edits: [["(!isTold(entry) || match.accepts.has(action))", "(!isTold(entry) || match.accepts.size >= 0)"]] },
   { rule: "a click in a match is one of the first station", breaks: station, file: page,
     edits: [["match ? String(match.speaker(id)) : whose(node)",
       "whose(node)"]] },
@@ -81,7 +81,7 @@ const rules: readonly Sabotage[] = [
       "[...Array.from(sampled(input.flatMap("]] },
   { rule: "a key two players share is heard twice", breaks: "hears a key that two seats share once",
     file: "internal/node/tree.ts",
-    edits: [["const shared = this.page && data === undefined", "const shared = !this.page && data === undefined"]] },
+    edits: [["const shared = this.page\n", "const shared = !this.page\n"]] },
 
   // What a page makes of a frame before a session has it
   { rule: "a session is sent the frame as it was sampled",

@@ -10,7 +10,7 @@ import { Input, Node, Node2D, Session, Tick } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Transport } from "arcadekit/transport"
 import { backdrop, ball, paddle } from "./server-court.ts"
-import { Ball, CourtGame, Pad, Paddle, RallyBay, room, type Side } from "./server.ts"
+import { Ball, CourtGame, Nudge, Pad, Paddle, RallyBay, type Side, room } from "./server.ts"
 
 /** The page. The picture of a paddle asks it who sits here. */
 class Bay extends Node.Contract<Bay, { readonly match: Session.MatchOf<typeof CourtGame> }>()("Bay") {}
@@ -45,9 +45,9 @@ const PaddleScreen = Browser.node(Paddle, (h, { player }) => Effect.map(player, 
   const arrow = (d: string) =>
     h.svg.attrs({ viewBox: "0 0 24 24", "aria-hidden": "true" }).children(h.path.attr("d", d))
   return h.span.class("pad").children(
-    h.button.attrs({ id: "up", "aria-label": "Move up" }).on("click", Pad.Nudge({ by: -46 }))
+    h.button.attrs({ id: "up", "aria-label": "Move up" }).on("click", new Nudge({ by: -46 }))
       .children(arrow("M5 11l7-7 7 7M12 5v15")),
-    h.button.attrs({ id: "down", "aria-label": "Move down" }).on("click", Pad.Nudge({ by: 46 }))
+    h.button.attrs({ id: "down", "aria-label": "Move down" }).on("click", new Nudge({ by: 46 }))
       .children(arrow("M5 13l7 7 7-7M12 19V4"))
   )
 }))

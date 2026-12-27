@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect"
+import { Effect } from "effect"
 import { Input, Node, Seat, Session } from "arcadekit"
 
 /** The mill turns on its own. */
@@ -12,8 +12,7 @@ class Mill extends Node.Service<Mill>()("LanternHill", {
 const MillGame = Node.simulation(Mill)
 
 export const Controls = Input.actions("Hillside", {
-  Sunset: Input.button(),
-  Zoom: Input.choice({ distance: Schema.Finite })
+  Sunset: Input.button()
 })
 
 /**
@@ -26,7 +25,6 @@ export class Hillside extends Node.Service<Hillside>()("Hillside", {
     const night = yield* Node.state(false)
     const distance = yield* Node.state(8)
     yield* Node.connect(Seat.anyone.pressed(Controls.Sunset), () => night.update(on => !on))
-    yield* Node.connect(Seat.anyone.pressed(Controls.Zoom), ({ data }) => distance.set(data.distance))
-    return { mill, night: night.get, distance: distance.get }
+    return { mill, night: night.get, distance: distance.get, zoom: distance.set }
   })
 }) {}

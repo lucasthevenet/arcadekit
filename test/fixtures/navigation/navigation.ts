@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Input, Node } from "arcadekit"
+import { Input, Message, Node } from "arcadekit"
 import { Vec2 } from "arcadekit/math"
 import { Nav, Steering } from "arcadekit/navigation"
 
@@ -36,15 +36,15 @@ export const Controls = Input.actions("Pilot", {
   Y: Input.axis([Input.pointer("y", { surface: true })]),
   Tap: Input.button([Input.click({ surface: true })]),
   Place: Input.button([Input.key("Enter")]),
-  Pick: Input.choice({ tool }),
   Sail: Input.button([Input.key("Space")]),
-  Budget: Input.choice({ budget }),
   Clear: Input.button([Input.key("KeyR")]),
   Left: Input.button([Input.key("ArrowLeft")], { repeat: true }),
   Right: Input.button([Input.key("ArrowRight")], { repeat: true }),
   Up: Input.button([Input.key("ArrowUp")], { repeat: true }),
   Down: Input.button([Input.key("ArrowDown")], { repeat: true })
 })
+export class Pick extends Message.player("Pilot.Pick", { tool }) {}
+export class Budget extends Message.player("Pilot.Budget", { budget }) {}
 
 /** Where a point of the chart surface, from -1 to 1 on each axis, falls on the grid. */
 const under = (x: number, y: number) => Vec2.make(
@@ -131,13 +131,13 @@ export const Harbor = Node.implement(Waters, {
       yield* edit(point)
     }))
     yield* Node.connect(Input.pressed(Controls.Place), () => Effect.flatMap(cursor.get, edit))
-    yield* Node.connect(Input.pressed(Controls.Pick), data => tool.set(data.tool))
+    yield* Node.connect(Node.told(Pick), data => tool.set(data.tool))
     yield* Node.connect(Input.pressed(Controls.Sail), Effect.fnUntraced(function*() {
       if ((yield* boat.route)._tag === "Unreachable") return
       if (yield* arrived) yield* boat.depart(yield* map.get, yield* goal.get, true)
       else yield* boat.toggle
     }))
-    yield* Node.connect(Input.pressed(Controls.Budget), data => budget.set(data.budget))
+    yield* Node.connect(Node.told(Budget), data => budget.set(data.budget))
     yield* Node.connect(Input.pressed(Controls.Clear), () => Effect.andThen(
       Effect.all([map.set(chart), goal.set(destination), budget.set(2), cursor.set(port), tool.set("buoy")]),
       boat.depart(chart, destination, false)
@@ -152,4 +152,4 @@ export const Harbor = Node.implement(Waters, {
   })
 })
 
-export const HarborGame = Node.simulation(Harbor, { input: [Controls], players: 1 })
+export const HarborGame = Node.simulation(Harbor, { input: [Controls], accepts: [Pick, Budget], players: 1 })

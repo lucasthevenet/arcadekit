@@ -3,7 +3,7 @@
  * a line under `@ts-expect-error` that starts to compile fails it.
  */
 import { Context, Effect, Schema, type Scope } from "effect"
-import { Input, Node, Player, Seat, Session } from "arcadekit"
+import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Replica } from "arcadekit/replication"
 import { Story } from "arcadekit/testing"
@@ -12,8 +12,9 @@ declare const element: Element
 const runs = <A, E>(_: Effect.Effect<A, E, Scope.Scope>) => {}
 
 const Pad = Input.actions("Pad", {
-  Steer: Input.axis([Input.keys("KeyA", "KeyD")]), Boost: Input.button([Input.key("Space")]), Pick: Input.choice({ slot: Schema.Int })
+  Steer: Input.axis([Input.keys("KeyA", "KeyD")]), Boost: Input.button([Input.key("Space")])
 })
+class Pick extends Message.player("Pad.Pick", { slot: Schema.Int }) {}
 const Keys = Input.actions("Keys", { Help: Input.button([Input.key("KeyH")]), Back: Input.button([Input.key("Escape")]) })
 
 class Car extends Node.Service<Car>()("Car", {
@@ -48,14 +49,14 @@ class Hud extends Node.Service<Hud>()("Hud", {
     void keys.change(Pad.Steer, Input.key("KeyA"), Input.pad("South"))
     // @ts-expect-error a button takes no stick
     void keys.change(Pad.Boost, Input.key("Space"), Input.padAxis("LeftX"))
-    // @ts-expect-error a choice has no key
-    void keys.change(Pad.Pick, Input.key("Space"), Input.key("KeyK"))
+    // @ts-expect-error a message has no key
+    void keys.change(Pick, Input.key("Space"), Input.key("KeyK"))
     const seat: Seat.Id = id, player: Player.Id = me.id
     // @ts-expect-error a seat is no player
     const wrong: Player.Id = id
     // @ts-expect-error an axis cannot be pressed
     void Input.press(Pad.Steer)
-    return { x: car.x, seat, player, wrong, boost: Input.press(Pad.Boost), pick: Input.press(Pad.Pick({ slot: 1 })) }
+    return { x: car.x, seat, player, wrong, boost: Input.press(Pad.Boost), pick: Seat.tell(new Pick({ slot: 1 })) }
   })
 }) {}
 class Result extends Node.Service<Result>()("Result", {
@@ -97,7 +98,7 @@ runs(Browser.run(Browser.game(Race, RaceView), element, { input: [Race] }))
 runs(Browser.run(Browser.game(Race, RaceView), element, { input: [Keys] }))
 
 // A match that is only shown.
-const Watch = Replica.define({ name: "watch", version: 1, shared: Schema.Struct({ x: Schema.Finite }), input: { Pick: Pad.Pick } })
+const Watch = Replica.define({ name: "watch", version: 1, shared: Schema.Struct({ x: Schema.Finite }), input: { Boost: Pad.Boost }, accepts: [Pick] })
 class Shown extends Node.Service<Shown>()("Shown", {
   make: Effect.gen(function*() {
     const match = yield* Session.watch("Race", Watch, { at: Session.room("harbor") })
@@ -109,7 +110,7 @@ declare const transport: Context.Service.Shape<typeof Session.Transport>
 const online = Effect.provideService(Session.Transport, transport)
 runs(Browser.run(ShownView, element, { input: [Watch] }).pipe(online))
 runs(Browser.run(ShownView, element, { input: [Pad] }).pipe(online))
-// @ts-expect-error the view lists a choice that the page does not sample
+// @ts-expect-error the view lists a button that the page does not sample
 runs(Browser.run(ShownView, element, { input: [Keys] }).pipe(online))
 // @ts-expect-error the program still has to provide the way to the room
 runs(Browser.run(ShownView, element, { input: [Watch] }))
@@ -127,8 +128,15 @@ class Pause extends Node.Service<Pause>()("Pause", {
   make: Effect.gen(function*() {
     const menus = yield* Seat.group("Menus", Menu)
     yield* Node.connect(Seat.anyone.pressed(Keys.Help), ({ by }) => menus.spawn(by))
-    yield* Node.connect(Seat.of(Seat.first).pressed(Pad.Pick), ({ slot }) => Effect.succeed(slot.toFixed()))
-    yield* Node.connect(Seat.anyone.pressed(Pad.Pick), ({ by, data }) => Effect.succeed([by, data.slot.toFixed()]))
+    yield* Seat.of(Seat.first).tell(new Pick({ slot: 2 }))
+    // @ts-expect-error a page passes a message on, and hears none: its view calls a method of the node
+    void Seat.anyone.told
+    // @ts-expect-error nor does one seat hear any
+    void Seat.of(Seat.first).told
+    // @ts-expect-error a button is pressed
+    void Seat.of(Seat.first).tell(Keys.Help)
+    // @ts-expect-error a message is told
+    void Seat.of(Seat.first).press(new Pick({ slot: 2 }))
     // @ts-expect-error a number that nobody checked is no seat
     void menus.spawn(1)
     // @ts-expect-error a player is no seat
@@ -137,6 +145,21 @@ class Pause extends Node.Service<Pause>()("Pause", {
     void Seat.of("0" as Player.Id)
   })
 }) {}
+class Told extends Node.Service<Told>()("Told", { make: Node.connect(Node.told(Pick), () => Effect.void) }) {}
+// @ts-expect-error a page hears no message, whatever its branch: a view calls a method of the node
+runs(Browser.run(Browser.node(Told, h => h.p("told")), element, { input: [Pad] }))
+class Award extends Message.authority("Award") {}
+class Said extends Message.make("Said") {}
+const views = [
+  Browser.node(Hud, h => h.button.on("click", new Pick({ slot: 1 })).children("Pick")),
+  // @ts-expect-error a view speaks for a player, and not for the authority
+  Browser.node(Hud, h => h.button.on("click", new Award()).children("Award")),
+  // @ts-expect-error nor does it announce anything
+  Browser.node(Hud, h => h.button.on("click", new Said()).children("Said")),
+  // @ts-expect-error a message is made with its data
+  Browser.node(Hud, h => h.button.on("click", Pick).children("Pick"))
+]
+void views
 const PauseView = Browser.node(Pause, h => h.p("pause"))
 runs(Browser.run(PauseView, element, { input: [Keys, Pad] }))
 const MenuView = Browser.node(Menu, h => h.p("menu"))

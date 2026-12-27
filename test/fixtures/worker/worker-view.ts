@@ -8,7 +8,7 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Session, Tick } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Transport } from "arcadekit/transport"
-import { draw, Pad, project, room, Shoal, ShoalGame } from "./worker.ts"
+import { Pad, Shoal, ShoalGame, Steer, draw, project, room } from "./worker.ts"
 
 declare const WORKER_SOURCE: string
 
@@ -34,11 +34,11 @@ const Controls = Browser.node(Shoal, Effect.fnUntraced(function*(h, shoal) {
     h.nav.attr("aria-label", "Shoal controls").children(
       h.button.attr("id", "turn").on("click", Pad.Turn).children("Turn"),
       h.button.attr("id", "up")
-        .on("pointerdown", Pad.Steer({ by: -1 })).on("pointerup", Pad.Steer({ by: 0 }))
-        .on("pointerleave", Pad.Steer({ by: 0 })).children("Rise \u2191"),
+        .on("pointerdown", new Steer({ by: -1 })).on("pointerup", new Steer({ by: 0 }))
+        .on("pointerleave", new Steer({ by: 0 })).children("Rise \u2191"),
       h.button.attr("id", "down")
-        .on("pointerdown", Pad.Steer({ by: 1 })).on("pointerup", Pad.Steer({ by: 0 }))
-        .on("pointerleave", Pad.Steer({ by: 0 })).children("Dive \u2193"),
+        .on("pointerdown", new Steer({ by: 1 })).on("pointerup", new Steer({ by: 0 }))
+        .on("pointerleave", new Steer({ by: 0 })).children("Dive \u2193"),
       h.button.attr("id", "pause").on("click", Pad.Pause).children((yield* shoal.running) ? "Pause" : "Resume")
     ),
     h.output(`Tick ${steps} \u00b7 ${turns} ${turns === 1 ? "turn" : "turns"}`)

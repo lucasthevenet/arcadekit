@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { Effect } from "effect"
 import { Player, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Keeper, SkybloomGame } from "./fixtures/abilities/abilities.ts"
+import { Cast, Keeper, SkybloomGame } from "./fixtures/abilities/abilities.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 const keeper = Player.Id.make("0")
@@ -11,12 +11,12 @@ const read = game => game.read(sky => sky.garden)
 /** A whole garden in Node: two trees grown, one beam cancelled, and Bloom refusing to be interrupted. */
 const record = Effect.gen(function*() {
   const game = yield* Session.run(SkybloomGame, { record: true })
-  const rain = target => Keeper.Cast({ request: { _tag: "Rain", target } })
-  const beam = target => Keeper.Cast({ request: { _tag: "Sunbeam", target } })
+  const rain = target => new Cast({ request: { _tag: "Rain", target } })
+  const beam = target => new Cast({ request: { _tag: "Sunbeam", target } })
   const timeline = {
     1: rain(0), 2: rain(1), 37: beam(0), 81: Keeper.Cancel, 84: beam(0),
     178: rain(1), 214: beam(1), 307: rain(2), 343: beam(2),
-    436: Keeper.Cast({ request: { _tag: "Bloom" } }), 450: Keeper.Cancel
+    436: new Cast({ request: { _tag: "Bloom" } }), 450: Keeper.Cancel
   }
   const rejected = []
   let seen = 0

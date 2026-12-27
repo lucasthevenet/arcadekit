@@ -12,7 +12,7 @@ import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Inspector, Profiler } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
-import { CouriersGame, Orders } from "../fixtures/couriers/couriers.ts"
+import { CouriersGame, Dispatch } from "../fixtures/couriers/couriers.ts"
 
 const Pad = Input.actions("Probe", { Send: Input.button([Input.key("KeyS")]) })
 
@@ -21,7 +21,7 @@ class Depot extends Node.Service<Depot>()("Depot", {
     const sent = yield* Node.state(0)
     yield* Session.add("Route", CouriersGame, { props: { distance: 12 } })
     yield* Node.connect(Seat.anyone.pressed(Pad.Send), () =>
-      Effect.andThen(sent.update(n => n + 1), Seat.of(Seat.first).press(Orders.Dispatch({ parcel: "p", speed: 2 }))))
+      Effect.andThen(sent.update(n => n + 1), Seat.of(Seat.first).tell(new Dispatch({ parcel: "p", speed: 2 }))))
     yield* Node.process(Effect.void)
     return { sent: sent.get }
   })
@@ -139,7 +139,7 @@ it.live("says whose a branch is, of the page and of the game", () =>
 it.live("opens a recording and shows any tick of it, and the game does not notice", () =>
   Effect.gen(function*() {
     const other = yield* Session.run(CouriersGame, { props: { distance: 12 }, record: true })
-    other.press("0", Orders.Dispatch({ parcel: "p", speed: 5 }))
+    other.tell("0", new Dispatch({ parcel: "p", speed: 5 }))
     for (let i = 0; i < 4; i++) yield* other.tick()
     const recording = Replay.encode(other.recording()!)
 

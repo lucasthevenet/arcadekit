@@ -5,7 +5,7 @@
  */
 import { type Context, Effect, Layer, Option, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Node, Player, Seat, Session } from "arcadekit"
+import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Replica } from "arcadekit/replication"
 import { Story } from "arcadekit/testing"
@@ -264,13 +264,15 @@ describe("a replicated peer", () => {
 
 /** A card table: a hand is private to its player, and only the page can play a card or clear the table. */
 const Cards = Input.actions("Cards", {
-  Play: Input.choice({ card: Schema.Int }), Clear: Input.button(), Whisper: Input.choice({ text: Schema.String }),
+  Clear: Input.button(),
   Fan: Input.axis([Input.wheel("y")])
 })
+class Play extends Message.player("Cards.Play", { card: Schema.Int }) {}
+class Whisper extends Message.player("Cards.Whisper", { text: Schema.String }) {}
 class Hand extends Node.Service<Hand>()("Hand", {
   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
     const cards = yield* Node.state<readonly number[]>([1, 2, 3]), fanned = yield* Node.state(0)
-    yield* Node.connect(Player.of(player).pressed(Cards.Play), ({ card }) => cards.update(all => all.filter(it => it !== card)))
+    yield* Node.connect(Player.of(player).told(Play), ({ card }) => cards.update(all => all.filter(it => it !== card)))
     yield* Node.process(Effect.gen(function*() {
       const { Fan } = yield* Player.of(player).read(Cards)
       yield* fanned.update(n => n + Fan)
@@ -287,14 +289,14 @@ class Table extends Node.Service<Table>()("Table", {
     return { cleared: cleared.get, hand: (player: string) => Effect.map(hands.all, all => all.find(it => it.player === player)) }
   })
 }) {}
-const TableGame = Node.simulation(Table, { input: [Cards] })
+const TableGame = Node.simulation(Table, { input: [Cards], accepts: [Play] })
 /** The cards of one player, and none for a player without a hand. */
 const cardsOf = (player: string) => Effect.fnUntraced(function*({ hand }: Context.Service.Shape<typeof Table>) {
   const mine = yield* hand(player)
   return mine ? yield* mine.cards : []
 })
 const Felt = Replica.define({
-  name: "Felt", version: 1, input: { Play: Cards.Play }, shared: Schema.Int, owner: Schema.Array(Schema.Int)
+  name: "Felt", version: 1, accepts: [Play], shared: Schema.Int, owner: Schema.Array(Schema.Int)
 })
 const dealt = Felt.project(TableGame, {
   shared: ({ read }) => read(table => table.cleared), owner: ({ read }, { member }) => read(cardsOf(member))
@@ -303,7 +305,7 @@ class Place extends Node.Service<Place>()("Place", {
   make: () => Effect.map(Session.watch("Table", Felt, { at: Session.room("table"), lead: 2 }), table => ({ table }))
 }) {}
 const PlaceView = Browser.node(Place, h => h.div(
-  h.button.attr("id", "play").on("click", Cards.Play({ card: 2 })).children("Play"),
+  h.button.attr("id", "play").on("click", new Play({ card: 2 })).children("Play"),
   h.button.attr("id", "clear").on("click", Cards.Clear).children("Clear")
 ))
 
@@ -338,20 +340,20 @@ describe("a click in the view of a replicated peer", () => {
   it("reaches the hand its player owns and nobody else's", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const { story, tick, hand } = yield* seated
-      yield* story.click(Place, Cards.Play({ card: 2 }))
+      yield* story.click(Place, new Play({ card: 2 }))
       for (let i = 0; i < 4; i++) yield* tick
       expect(hand("1")).toEqual([1, 3])
       expect(hand("0")).toEqual([1, 2, 3])
       expect((yield* story.read(place => place.table.model)).pipe(Option.map(felt => felt.owner))).toEqual(Option.some([1, 3]))
     }))))
 
-  it("sends the authority no choice its contract does not list", () =>
+  it("sends the authority no message its contract does not list", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const { story, tick, packets } = yield* seated
-      yield* story.click(Place, Cards.Whisper({ text: "a secret" }))
-      yield* story.click(Place, Cards.Play({ card: 2 }))
+      yield* story.click(Place, new Whisper({ text: "a secret" }))
+      yield* story.click(Place, new Play({ card: 2 }))
       for (let i = 0; i < 4; i++) yield* tick
-      expect(packets.join()).toContain(Cards.Play.id)
+      expect(packets.join()).toContain(Play.tag)
       expect(packets.join()).not.toMatch(/Whisper|a secret/)
     }))))
 

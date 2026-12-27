@@ -16,9 +16,9 @@ import { greeting, type Said } from "./fixtures/greeting.ts"
 import { joinHost, sessionProtocol } from "./hosting.ts"
 
 const Pad = Input.actions("Club", {
-  Push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }),
-  Sign: Input.choice({ by: Schema.String })
+  Push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 })
 })
+class Sign extends Message.player("Club.Sign", { by: Schema.String }) {}
 class Whistle extends Message.authority("Whistle", { by: Schema.String }) {}
 class Tenth extends Message.make("Tenth") {}
 
@@ -27,7 +27,7 @@ class Walker extends Node.Service<Walker>()("Walker", {
   make: Effect.gen(function*() {
     const { id } = yield* Player.Me
     const x = yield* Node.state(0), signed = yield* Node.state<readonly string[]>([])
-    yield* Node.connect(Input.pressed(Pad.Sign), ({ by }) => signed.update(all => all.includes(by) ? all : [...all, by]))
+    yield* Node.connect(Node.told(Sign), ({ by }) => signed.update(all => all.includes(by) ? all : [...all, by]))
     yield* Node.process(Effect.flatMap(Input.read(Pad), ({ Push }) => x.update(x => x + Push)))
     return { id, x: x.get, signed: signed.get }
   })
@@ -51,7 +51,7 @@ class Club extends Node.Service<Club>()("Club", {
     }
   })
 }) {}
-const ClubGame = Node.simulation(Club, { input: [Pad], players: 4, accepts: [Whistle], emits: [Tenth], version: 3 })
+const ClubGame = Node.simulation(Club, { input: [Pad], players: 4, accepts: [Sign, Whistle], emits: [Tenth], version: 3 })
 
 const push: Input.Frame = { actions: { [Pad.Push.id]: 1 }, groups: [] }
 const settle = Effect.gen(function*() { for (let i = 0; i < 8; i++) yield* Effect.yieldNow })
@@ -101,7 +101,7 @@ const club = (options: Settings = {}, enter?: { readonly key?: (name: string) =>
     })
   /** Every seat signs what it sends with the machine and the seat, in every tick. */
   const signed = ({ name }: Machine): readonly Input.Frame[] =>
-    [0, 1, 2, 3].map(seat => Input.raise(push, Pad.Sign({ by: `${name}${seat}` })))
+    [0, 1, 2, 3].map(seat => Input.raise(push, new Sign({ by: `${name}${seat}` })))
   const beat = (times = 1, before: Effect.Effect<void, unknown, Scope.Scope> = Effect.void) => Effect.gen(function*() {
     for (let i = 0; i < times; i++) {
       yield* Effect.orDie(before)

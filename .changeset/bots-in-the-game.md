@@ -17,5 +17,5 @@ Session.here({ fill: 4 })
 ```
 
 - The bot says what it does at the start of each tick. That takes the place of the whole group of actions, and `undefined` leaves them to the devices. In the bot, `Input.read` gives what the devices say.
-- Presses, choices and captures work as they do for a person. What a bot holds down is part of the match, so saves, replays and rollback repeat it. Nothing is sent for a bot.
+- Presses and captures work as they do for a person. What a bot holds down is part of the match, so saves, replays and rollback repeat it. Nothing is sent for a bot.
 - `fill` of `Session.here`, `Session.run`, `Room.open` and `Story.simulate` adds players with `Player.here` false. A seat that is added takes over one of them. With no seat that plays, the match plays itself.

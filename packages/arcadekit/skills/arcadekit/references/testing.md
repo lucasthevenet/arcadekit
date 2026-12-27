@@ -11,8 +11,9 @@ Import `it` and `expect` from `@effect/vitest` and write each test as `it.effect
 | Method | What it does |
 | --- | --- |
 | `hold(player, action, value)` | Holds a control from the next tick until it is set again |
-| `press(player, input)` | Holds a button for one tick and releases it for one tick, so time moves by two. A choice such as `Shop.Buy({ item })` takes one tick. |
-| `raise(player, input)` | Puts a press or a choice into the next tick without running it |
+| `press(player, input)` | Holds a button for one tick and releases it for one tick, so time moves by two. |
+| `tell(player, message)` | Sends a message for a player, such as `new Buy({ item })`, and takes one tick |
+| `raise(player, input)` | Puts a press or a message into the next tick without running it |
 | `submit(message)` | Puts a `Message.authority` into the next tick, as a policy would |
 | `drop(player)`, `back(player)` | Cuts the link of a player and gives it back, which the game sees in `here` of `Player.all` |
 | `tick(n)` | Advances |
@@ -102,11 +103,11 @@ Read [Test gameplay](https://arcadekit.dev/guides/testing/).
 - Specify a legal path from the initial state to the goal, then restart. Check which values reset and which persist.
 - Exercise each refusal and check that it leaves the protected values intact. Account for movement and other handlers that still run on that tick.
 - Test the tick before, on and after an expiry or crossing. Presses are heard first, then timers, then `Node.process`.
-- Raise two choices that compete for the same resource on one tick. Verify order and the final balance.
+- Raise two messages that compete for the same resource on one tick. Verify order and the final balance.
 
 ## Generate inputs and reproduce failures
 
-Use `Property.check(Game, options)` for generated play. It draws controls and choices from the `input` of the game, so every input is one a player could make. `invariant(now, before)` compares consecutive ticks. Return `false` or throw when a rule is broken. Limit `runs` and `maxTicks` to a useful budget.
+Use `Property.check(Game, options)` for generated play. It draws controls from the `input` of the game and messages from its `accepts`, so every input is one a player could make. `invariant(now, before)` compares consecutive ticks. Return `false` or throw when a rule is broken. Limit `runs` and `maxTicks` to a useful budget.
 
 `seed` controls generation and shrinking. `simulationSeed` fixes the game's own randomness. `checkpointEvery` compares restored play with uninterrupted play, which finds state kept outside `Node.state`. A failure prints a `replay` string. Pass it back as `replay` to run that case again.
 

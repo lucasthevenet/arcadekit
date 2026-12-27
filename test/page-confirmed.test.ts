@@ -377,13 +377,14 @@ describe("a panel of the page over a session that predicts", () => {
 })
 
 describe("a node that only the prediction has", () => {
-  it("takes a click and a choice", () => {
-    const Say = Input.actions("Say", { Say: Input.choice({ text: Schema.String }), Bow: Input.button() })
+  it("takes a click and a message", () => {
+    const Stage = Input.actions("Stage", { Bow: Input.button() })
+    class Say extends Message.player("Stage.Say", { text: Schema.String }) {}
     class Speaker extends Node.Service<Speaker>()("Speaker", {
       make: Effect.fnUntraced(function*() {
         const said = yield* Node.state<readonly string[]>([]), bows = yield* Node.state(0)
-        yield* Node.connect(Player.anyone.pressed(Say.Say), ({ data }) => said.update(all => [...all, data.text]))
-        yield* Node.connect(Player.anyone.pressed(Say.Bow), () => bows.update(n => n + 1))
+        yield* Node.connect(Player.anyone.told(Say), ({ data }) => said.update(all => [...all, data.text]))
+        yield* Node.connect(Player.anyone.pressed(Stage.Bow), () => bows.update(n => n + 1))
         return { done: Effect.all({ said: said.get, bows: bows.get }) }
       })
     }) {}
@@ -394,17 +395,17 @@ describe("a node that only the prediction has", () => {
         return { speakers: Effect.flatMap(speakers.all, Effect.forEach(speaker => speaker.done)) }
       })
     }) {}
-    const match = many(Node.simulation(Hall, { input: [Pad, Say] }), { room: "room", seats: 2 })
+    const match = many(Node.simulation(Hall, { input: [Pad, Stage], accepts: [Say] }), { room: "room", seats: 2 })
     class Town extends Node.Service<Town>()("Town", {
       make: () => Effect.map(Session.add("Hall", match.game, { at: Session.room("room") }), match => ({ match }))
     }) {}
-    const open = Story.run(Browser.node(Town, h => h.div.children("town")), { input: [Pad, Say] })
+    const open = Story.run(Browser.node(Town, h => h.div.children("town")), { input: [Pad, Stage] })
     return inRoom(match, open, ({ story, host, play }) => Effect.gen(function*() {
       yield* story.click(Hall, Pad.Grab)
       yield* play(1)
       expect(yield* story.read(town => town.match.read(hall => hall.speakers))).toEqual(Option.some([]))
-      yield* story.click(Speaker, Say.Bow)
-      yield* story.click(Speaker, Say.Say({ text: "Friends" }))
+      yield* story.click(Speaker, Stage.Bow)
+      yield* story.click(Speaker, new Say({ text: "Friends" }))
       yield* play(1)
       const done = { said: ["Friends"], bows: 1 }
       expect(yield* story.look(Speaker, speaker => speaker.done)).toEqual(done)

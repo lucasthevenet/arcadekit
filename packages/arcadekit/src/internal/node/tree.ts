@@ -23,8 +23,7 @@ import { NodeFailed } from "../errors.js"
 import { jsonOf, textOf } from "../json.js"
 import { type Placed, Players } from "../kernel/players.js"
 import { byText, draw } from "../kernel/records.js"
-import type { Pressable } from "../../input/actions.js"
-import type { Frame } from "../../input/frame.js"
+import type { Act, Frame } from "../../input/frame.js"
 import type { State, SystemClock } from "../kernel/records.js"
 import type { Hands } from "../page/hands.js"
 import { type Drive, driven } from "./bots.js"
@@ -421,9 +420,13 @@ export function contextOf(node: Live): Context.Context<never> {
   ) as Context.Context<never>
 }
 
+/** The channel of an action or a message, apart from those of the match and its authority. */
+const did = (action: string, player = "") => `did/${action}/${player}`
+
 interface Names {
   readonly has: (name: string) => boolean
 }
+type Tags = Names & { readonly keys: () => Iterable<string> }
 
 /** What a tree starts from. */
 export interface Start extends Born {
@@ -432,6 +435,8 @@ export interface Start extends Born {
   readonly globals?: ReadonlySet<string> | undefined
   /** The ids of the actions the game lists, for a part that can say early that one is missing. */
   readonly actions?: Names | undefined
+  /** The tags of the messages the game takes from a player. */
+  readonly plays?: Tags | undefined
   /** Whether the game is for one player, whose all of it then is. */
   readonly solo?: boolean | undefined
   /** Set for the tree of a page, which belongs to this machine alone. It is never saved, rolled back or replayed. */
@@ -440,7 +445,7 @@ export interface Start extends Born {
 
 /** What players did in one tick. */
 export interface Done {
-  /** Each press and each choice, by member and then in the order they were made. */
+  /** Each press, and each message with its data, by member and then in the order they were made. */
   readonly events: readonly { readonly player: string; readonly action: string; readonly data?: unknown }[]
   /** Where an action of a member stands, as a number. */
   readonly level: (player: string, action: string) => number
@@ -478,7 +483,8 @@ export interface Page {
   readonly fork: (node: Live, effect: Effect.Effect<unknown, unknown, any>) => () => void
   /** Keep the members of a group those nodes of a game that are of one class. */
   readonly follow: (follow: Follow) => Run
-  readonly press: (input: Pressable, player: string | undefined) => void
+  /** Press a button or send a message for a player in the next beat. */
+  readonly act: (act: Act, player: string | undefined) => void
   /** The seats of this machine, which never change. */
   readonly seats: readonly number[]
   /** The seats that play in the match a node holds, and whom. It is the same list until that changes. */
@@ -516,6 +522,7 @@ export class Tree {
   readonly page: Page | undefined
   readonly globals: ReadonlySet<string>
   readonly actions: Start["actions"]
+  readonly plays: Tags
   readonly solo: boolean
   /** What the random numbers of the game began with. */
   readonly seed: number
@@ -559,6 +566,7 @@ export class Tree {
     this.page = options.page
     this.globals = options.globals ?? new Set()
     this.actions = options.actions
+    this.plays = options.plays ?? new Set<string>()
     this.solo = options.solo ?? false
     this.seed = options.random
     this.dice = this.chance()
@@ -796,12 +804,17 @@ export class Tree {
   waits(node: Live, player: string, action: string) {
     const { focus } = this
     if (focus && (focus.node === node && focus.uses.has(action) || focus.scope === node && focus.moves.has(action))) return true
-    return [`${action}/${player}`, `${action}/`].some(name => this.channels.get(name)?.heardIn(node) === true)
+    return [player, undefined].some(whose => this.channels.get(did(action, whose))?.heardIn(node) === true)
   }
 
   /** Whether an action of a player reaches a node on this tick. */
   hears(node: Live, player: string, action: string) {
     return this.routing?.hears(node, player, action) !== false
+  }
+
+  /** What a player does with an action or tells with a message, for whoever listens to that player, or to everybody. */
+  did(action: string, player?: string): Channel {
+    return this.channel(did(action, player))
   }
 
   channel(name: string): Channel {
@@ -853,11 +866,11 @@ export class Tree {
         yield* mail
         for (const [at, { player, action, data }] of done.events.entries()) {
           const may = (node: Live) => routing.hears(node, player, action)
-          yield* this.channel(`${action}/${player}`).tell(data, may)
+          yield* this.did(action, player).tell(data, may)
           // Players at one machine may share a key. Whoever hears anybody on a page hears that press once.
-          const shared = this.page && data === undefined
+          const shared = this.page
             ? done.events.slice(0, at).filter(it => it.action === action).map(it => it.player) : []
-          yield* this.channel(`${action}/`).tell({ player, data }, node =>
+          yield* this.did(action).tell({ player, data }, node =>
             may(node) && !shared.some(other => routing.hears(node, other, action)))
         }
         for (const count of running) yield* count()
@@ -1071,7 +1084,7 @@ export class Tree {
   lease(view: View<unknown>): Tree {
     if (this.at === view || this.page) return this
     const other = this.other ??= opened(this.root.kind, this.root.props, this.given, {
-      dt: view.image.dt, globals: this.globals, actions: this.actions, solo: this.solo, ...view.image.root.born!
+      dt: view.image.dt, globals: this.globals, actions: this.actions, plays: this.plays, solo: this.solo, ...view.image.root.born!
     })
     if (other.at !== view) {
       other.at = undefined

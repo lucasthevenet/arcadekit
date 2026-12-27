@@ -202,7 +202,7 @@ class Cup extends Node.Service<Cup>()("Cup", {
 }) {}
 ```
 
-- What a player does is input, and a button on the page counts. `h.button.on("click", Menu.Again)` does what Enter does. `Input.choice` is input with data, such as the card to play.
+- What a player does is input, and a button on the page counts. `h.button.on("click", Menu.Again)` does what Enter does. What carries data, such as the card to play, is a `Message.player` for a game and a method of the node on a page.
 - `frozen` stops the clock of a session. `Seat.anyone.capture` makes a dialog modal: the nodes outside it stop hearing the actions it captures.
 - A page reads a game with `match.read` and hears what it announces with `match.heard`. It cannot change a game, only do what a player could.
 - A node of the page runs an Effect beside it with `Node.fork`. A `Policy` runs one for a confirmed message of a game, on the authority alone.

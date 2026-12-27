@@ -11,7 +11,7 @@ import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { Feed, PegDrop, PegDropGame, pegs, scale, Scored, scores } from "./profiling.ts"
+import { Drop, PegDrop, PegDropGame, Scored, pegs, scale, scores } from "./profiling.ts"
 
 const panel = document.getElementById("ui")!
 const size = [560, 420] as const
@@ -99,9 +99,9 @@ class Arcade extends Node.Service<Arcade>()("Arcade", {
     const score = yield* Node.state(0)
     yield* Node.connect(Seat.anyone.pressed(Pad.Drop), Effect.fnUntraced(function*({ by }) {
       const { Aim } = yield* Seat.of(by).read(Pad)
-      yield* Seat.of(by).press(Feed.Drop({ x: aimed(Aim), burst: false }))
+      yield* Seat.of(by).tell(new Drop({ x: aimed(Aim), burst: false }))
     }))
-    yield* Node.connect(Seat.anyone.pressed(Pad.Burst), ({ by }) => Seat.of(by).press(Feed.Drop({ x: 5.6, burst: true })))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Burst), ({ by }) => Seat.of(by).tell(new Drop({ x: 5.6, burst: true })))
     yield* Node.connect(match.heard(Scored), ({ points }) => score.update(n => n + points))
     return { score: score.get }
   })

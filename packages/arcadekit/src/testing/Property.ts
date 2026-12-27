@@ -1,7 +1,7 @@
 /**
  * Generate play for a game and check that a rule holds across many runs.
  *
- * A case is plain data: a seed, a roster, and per tick what each member holds and chooses. It is input and nothing
+ * A case is plain data: a seed, a roster, and per tick what each member holds and tells. It is input and nothing
  * else, so a case never does something a player could not do.
  */
 import * as Arbitrary from "effect/Arbitrary"
@@ -10,7 +10,7 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Equal from "effect/Equal"
 import * as Schema from "effect/Schema"
-import type { Axis, Button, Choice, Chosen, Declared } from "../input/actions.js"
+import type { Axis, Button } from "../input/actions.js"
 import { type Press, raise } from "../input/frame.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
 import {
@@ -19,13 +19,14 @@ import {
 import { present } from "../internal/kernel/players.js"
 import { program } from "../internal/kernel/program.js"
 import type { Fact, Input, State } from "../internal/kernel/records.js"
+import type { Sent } from "../Message.js"
 import * as Snapshot from "../replay/Snapshot.js"
 
 /** What one member does in one tick. `held` lists the controls in hand by action id: `true`, or where an axis is. */
 export interface Turn {
   readonly held?: Readonly<Record<string, number | true>>
-  /** The choices made in this tick, in order. */
-  readonly chosen?: readonly Chosen[]
+  /** The messages sent in this tick, in order. */
+  readonly told?: readonly Sent[]
 }
 
 export interface Scenario {
@@ -37,10 +38,10 @@ export interface Scenario {
 }
 
 export interface TurnOptions {
-  /** Replace the generated choices, such as when only some data is worth trying. */
-  readonly choice?: Arbitrary.Arbitrary<Chosen>
-  /** The most choices one member makes in a tick. Two by default. */
-  readonly maxChoices?: number
+  /** Replace the generated messages, such as when only some data is worth trying. */
+  readonly message?: Arbitrary.Arbitrary<Sent>
+  /** The most messages one member sends in a tick. Two by default. */
+  readonly maxMessages?: number
 }
 
 export interface Generation extends TurnOptions {
@@ -50,7 +51,7 @@ export interface Generation extends TurnOptions {
   readonly roster?: readonly string[]
   readonly minTicks?: number
   readonly maxTicks?: number
-  /** Replace what one member does in a tick, such as when controls and choices depend on each other. */
+  /** Replace what one member does in a tick, such as when controls and messages depend on each other. */
   readonly turn?: Arbitrary.Arbitrary<Turn>
 }
 
@@ -65,31 +66,25 @@ const holding = ({ _tag, ...control }: Axis | Button) => _tag === "Axis"
   ? axis((control as Axis).steps)
   : Arbitrary.map(Arbitrary.schema(Schema.Boolean), down => down ? true as const : 0)
 
-/** Every choice the data of one action allows. */
-const choosing = (action: Declared<string, Choice<unknown, unknown>>) =>
-  Arbitrary.map(Arbitrary.schema(action.control.schema), data => action(data))
-
 /**
- * Generate what one member does in a tick: any axis or button of the game at any value it can take, and any of its
- * choices. A message is never generated, because no player sends one.
+ * Generate what one member does in a tick: any axis or button of the game at any value it can take, and any
+ * `Message.player` that it accepts. A message of the authority is never generated, because no player sends one.
  *
  * @category Property tests
  * @since 1.0.0-alpha.3
  */
 export function turns(game: Game<Shape, unknown>, options: TurnOptions = {}): Arbitrary.Arbitrary<Turn> {
-  const { maxChoices = 2 } = options
-  if (!Number.isSafeInteger(maxChoices) || maxChoices < 0) throw new RangeError("Expected a nonnegative number of choices")
-  const actions = compiledOf(game).groups.flatMap(group => Object.values(group))
+  const { maxMessages = 2 } = options, { groups, plays } = compiledOf(game)
+  if (!Number.isSafeInteger(maxMessages) || maxMessages < 0) throw new RangeError("Expected a nonnegative number of messages")
+  const actions = groups.flatMap(group => Object.values(group))
   const held = Arbitrary.map(
-    Arbitrary.all(Object.fromEntries(actions.flatMap(({ id, control }) =>
-      control._tag === "Choice" ? [] : [[id, holding(control)] as const]))),
+    Arbitrary.all(Object.fromEntries(actions.map(({ id, control }) => [id, holding(control)] as const))),
     values => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== 0)) as Record<string, number | true>
   )
-  const choices = options.choice ? [options.choice] : actions.flatMap(action =>
-    action.control._tag === "Choice" ? [choosing(action as Declared<string, Choice<unknown, unknown>>)] : [])
-  if (maxChoices === 0 || choices.length === 0) return Arbitrary.map(held, held => ({ held }))
-  const chosen = Arbitrary.flatMap(upTo(choices.length - 1), which => choices[which]!)
-  return Arbitrary.all({ held, chosen: Arbitrary.array(chosen, { maxLength: maxChoices }) })
+  const messages = options.message ? [options.message] : [...plays.values()].map(message => Arbitrary.schema(message))
+  if (maxMessages === 0 || messages.length === 0) return Arbitrary.map(held, held => ({ held }))
+  const told = Arbitrary.flatMap(upTo(messages.length - 1), which => messages[which]!)
+  return Arbitrary.all({ held, told: Arbitrary.array(told, { maxLength: maxMessages }) })
 }
 
 /**
@@ -166,14 +161,14 @@ function evaluate(of: Game<Shape, unknown>, options: Assertion & { readonly prop
     const game = program(of, { services, props: options.props })
     let tick = 0, phase: Violation["phase"] = "initial"
 
-    /** Everything one tick receives: a press on the tick a control goes down, and the choices. */
+    /** Everything one tick receives: a press on the tick a control goes down, and the messages. */
     const inputOf = (now: Scenario["ticks"][number], last: Scenario["ticks"][number]): Input => ({
       players: present(scenario.roster),
       frames: Object.fromEntries(scenario.roster.map(player => {
-        const { held = {}, chosen = [] } = now[player] ?? {}
+        const { held = {}, told = [] } = now[player] ?? {}
         const actions = Object.fromEntries(Object.entries(held).map(([action, value]): [string, number | Press] =>
           [action, value === true ? { held: true, pressed: last[player]?.held?.[action] !== true } : value]))
-        return [player, raise({ actions, groups: [] }, ...chosen)]
+        return [player, raise({ actions, groups: [] }, ...told)]
       }))
     })
     const step = (state: State, input: Input) => {

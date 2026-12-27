@@ -4,7 +4,7 @@ import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { Controls, flowers, height, MeadowGame, width } from "./fixtures/ai/ai.ts"
+import { Controls, MeadowGame, Select, flowers, height, width } from "./fixtures/ai/ai.ts"
 
 test("the garden simulation matches Node for 610 ticks and reacts to pointer and touch", async ({ browser }) => {
   // The bee takes shelter with nectar, then finishes its delivery and changes destination.
@@ -13,7 +13,7 @@ test("the garden simulation matches Node for 610 ticks and reacts to pointer and
     const checkpoints = []
     for (let tick = 1; tick <= 610; tick++) {
       if (tick === 116) session.press("0", Controls.Weather)
-      if (tick === 220) session.press("0", Controls.Select({ flower: 2 }))
+      if (tick === 220) session.tell("0", new Select({ flower: 2 }))
       yield* session.tick()
       const model = session.read(Effect.all)
       if (tick === 388) {

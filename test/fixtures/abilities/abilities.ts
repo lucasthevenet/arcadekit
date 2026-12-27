@@ -47,7 +47,8 @@ class InvalidTarget extends Message.make("InvalidTarget") {}
  * What the keeper does in the garden. Aiming belongs to this machine, so a recorded cast names its island. What is
  * pressed in one tick is heard in that order, so a cast right after a cancel finds the old spell gone.
  */
-export const Keeper = Input.actions("Keeper", { Cancel: Input.button(), Cast: Input.choice(request) })
+export const Keeper = Input.actions("Keeper", { Cancel: Input.button() })
+export class Cast extends Message.player("Keeper.Cast", request) {}
 
 export function validTarget({ trees, bloomedAt }: Pick<Garden, "trees" | "bloomedAt">, r: typeof Spells.request.Type) {
   if (bloomedAt !== null) return false
@@ -86,7 +87,7 @@ export class Skybloom extends Node.Service<Skybloom>()("Skybloom", {
       yield* spells.set(result.success)
       yield* Node.announce(new Interrupted())
     }))
-    yield* Node.connect(Player.anyone.pressed(Keeper.Cast), Effect.fnUntraced(function*({ data: { request } }) {
+    yield* Node.connect(Player.anyone.told(Cast), Effect.fnUntraced(function*({ data: { request } }) {
       const now = yield* garden, { failure } = Spells.status(now.spells, request._tag)
       if (failure) return yield* Node.announce(new Blocked({ reason: failure }))
       if (!validTarget(now, request)) return yield* Node.announce(new InvalidTarget())
@@ -112,7 +113,7 @@ export class Skybloom extends Node.Service<Skybloom>()("Skybloom", {
 }) {}
 
 export const SkybloomGame = Node.simulation(Skybloom, {
-  input: [Keeper], emits: [Started, Blocked, InvalidTarget, Interrupted, Pulsed]
+  input: [Keeper], accepts: [Cast], emits: [Started, Blocked, InvalidTarget, Interrupted, Pulsed]
 })
 
 export const spells = ["Rain", "Sunbeam", "Bloom"] as const
@@ -122,7 +123,6 @@ export const asked = (id: Spell, at: Island): typeof Spells.request.Type =>
 
 /** What the keeper does on this machine. A spell is cast at the island the keeper aims at. */
 export const Controls = Input.actions("Skybloom", {
-  Aim: Input.choice({ at: target }),
   Left: Input.button([Input.key("ArrowLeft")]),
   Right: Input.button([Input.key("ArrowRight")]),
   Rain: Input.button([Input.key("Digit1")]),

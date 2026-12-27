@@ -4,7 +4,7 @@ import { Effect, Schema } from "effect"
 import { Input, Message, Node, Player } from "arcadekit"
 import { Component, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
-import { Controls, MeadowGame } from "./fixtures/ai/ai.ts"
+import { Controls, MeadowGame, Select } from "./fixtures/ai/ai.ts"
 import { Behavior, Statechart } from "arcadekit/ai"
 import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 import { many, shared } from "./hosting.ts"
@@ -267,13 +267,13 @@ it.effect("retargeting mid-gather cancels that wait and carrying keeps its load 
   const bee = () => story.read(meadow => meadow.bee)
   story.tick(95)
   assert.equal(bee().active, "Gather")
-  story.press(keeper, Controls.Select({ flower: 1 }))
+  story.tell(keeper, new Select({ flower: 1 }))
   assert.equal(bee().active, "Fly")
   assert.equal(bee().board.nectar, null)
   story.tick(120)
   assert.equal(bee().active, "Carry")
   assert.equal(bee().board.nectar, 1)
-  for (const input of [Controls.Weather, Controls.Select({ flower: 2 })]) story.raise(keeper, input)
+  for (const input of [Controls.Weather, new Select({ flower: 2 })]) story.raise(keeper, input)
   story.tick()
   assert.equal(bee().active, "Shelter")
   story.tick(239)

@@ -1,7 +1,7 @@
 /** Branches of the tree that belong to a player: who gets one, when it ends, and what a node in it hears. */
 import { Context, Effect, Option, Random, Schema } from "effect"
 import { assert, describe, it } from "@effect/vitest"
-import { Input, Node, Player, type Session } from "arcadekit"
+import { Input, Message, Node, Player, type Session } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { load, save } from "../packages/arcadekit/src/internal/kernel/checkpoint.js"
 import type { Game } from "../packages/arcadekit/src/internal/kernel/game.js"
@@ -12,13 +12,13 @@ import { sessionTimeline } from "../packages/arcadekit/src/internal/kernel/timel
 
 const Pad = Input.actions("Pad", {
   Steer: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }),
-  Fire: Input.button([Input.key("KeyF")]),
-  Pick: Input.choice({ item: Schema.Int })
+  Fire: Input.button([Input.key("KeyF")])
 })
+class Pick extends Message.player("Pad.Pick", { item: Schema.Int }) {}
 
 const steer = (value: number): Input.Frame => ({ actions: { [Pad.Steer.id]: value }, groups: [] })
 const fire = (frame: Input.Frame = Input.neutral) => Input.raise(frame, Pad.Fire)
-const pick = (item: number) => Input.raise(Input.neutral, Pad.Pick({ item }))
+const pick = (item: number) => Input.raise(Input.neutral, new Pick({ item }))
 
 /** What goes wrong in a node, and which node it is in. The kernel here is not the one of the package, so go by the tag. */
 function failure(run: () => unknown): Session.NodeFailed {
@@ -61,7 +61,7 @@ class Car extends Node.Service<Car>()("Car", {
       yield* x.update(n => n + Steer)
       yield* here.set(yield* Player.here)
     }))
-    yield* Node.connect(Input.pressed(Pad.Pick), ({ item }) => Effect.gen(function*() {
+    yield* Node.connect(Node.told(Pick), ({ item }) => Effect.gen(function*() {
       yield* picks.update(all => [...all, item])
       if (item === 9) yield* Node.free
       if (item === 5) yield* sights.spawn()
@@ -83,7 +83,7 @@ class Track extends Node.Service<Track>()("Track", {
     return { cars, heard: heard.get }
   })
 }) {}
-const TrackGame = Node.simulation(Track, { input: [Pad] })
+const TrackGame = Node.simulation(Track, { input: [Pad], accepts: [Pick] })
 const lanes = (track: Context.Service.Shape<typeof Track>) => Effect.map(track.cars.all, all => all.map(({ id, slot }) => `${id}${slot}`))
 
 describe("Player.each", () => {
@@ -215,7 +215,7 @@ describe("Player.group", () => {
     make: Effect.gen(function*() {
       const { id } = yield* Player.Me
       yield* Input.capture([Pad.Steer])
-      yield* Node.connect(Input.pressed(Pad.Pick), () => Node.free)
+      yield* Node.connect(Node.told(Pick), () => Node.free)
       return { of: id }
     })
   }) {}
@@ -228,7 +228,7 @@ describe("Player.group", () => {
       return { cars, menus: Effect.map(menus.all, all => all.map(menu => menu.of)) }
     })
   }) {}
-  const MatchGame = Node.simulation(Match, { input: [Pad] })
+  const MatchGame = Node.simulation(Match, { input: [Pad], accepts: [Pick] })
   const xs = (match: Context.Service.Shape<typeof Match>) => Effect.flatMap(match.cars.all, Effect.forEach(car => car.x))
 
   it("opens a branch for the player that is named, and holds back only what they do", () => {
@@ -263,19 +263,19 @@ describe("the controls of others", () => {
       yield* Node.process(Effect.gen(function*() {
         yield* seen.set({ first: yield* first.read(Pad), all: yield* Player.anyone.read(Pad) })
       }))
-      yield* Node.connect(first.pressed(Pad.Pick), ({ item }) => said.update(all => [...all, { first: item }]))
-      yield* Node.connect(Player.anyone.pressed(Pad.Pick), one => said.update(all => [...all, one]))
+      yield* Node.connect(first.told(Pick), ({ item }) => said.update(all => [...all, { first: item }]))
+      yield* Node.connect(Player.anyone.told(Pick), one => said.update(all => [...all, one]))
       return { seen: seen.get, said: said.get }
     })
   }) {}
 
   it("are those of one player, or the strongest of everybody", () => {
-    const { go, read } = driven(Node.simulation(Referee, { input: [Pad] }))
+    const { go, read } = driven(Node.simulation(Referee, { input: [Pad], accepts: [Pick] }))
     go(["a", "b"])
     go(["a", "b"], { a: steer(-1), b: fire(steer(0.25)) })
     assert.deepEqual(read(it => it.seen), { first: { Steer: -1, Fire: false }, all: { Steer: -1, Fire: true } })
     go(["a", "b"], { a: pick(1), b: pick(2) })
-    assert.deepEqual(read(it => it.said), [{ first: 1 }, { by: "a", data: { item: 1 } }, { by: "b", data: { item: 2 } }])
+    assert.deepEqual(read(it => it.said), [{ first: 1 }, { by: "a", data: new Pick({ item: 1 }) }, { by: "b", data: new Pick({ item: 2 }) }])
   })
 })
 
@@ -284,17 +284,17 @@ describe("a game for one player", () => {
     make: Effect.gen(function*() {
       const x = yield* Node.state(0), picks = yield* Node.state<readonly number[]>([])
       yield* Node.process(Effect.flatMap(Input.read(Pad), ({ Steer }) => x.update(n => n + Steer)))
-      yield* Node.connect(Input.pressed(Pad.Pick), ({ item }) => picks.update(all => [...all, item]))
+      yield* Node.connect(Node.told(Pick), ({ item }) => picks.update(all => [...all, item]))
       yield* Input.capture([Pad.Fire])
       return { x: x.get, picks: picks.get }
     })
   }) {}
-  const Solo = Node.simulation(Runner, { input: [Pad], players: 1 })
+  const Solo = Node.simulation(Runner, { input: [Pad], accepts: [Pick], players: 1 })
 
   it.effect("belongs to its player from the root on", () => Effect.gen(function*() {
     const story = yield* Story.simulate(Solo), [player] = story.state.roster as readonly [Player.Id]
     story.hold(player, Pad.Steer, 1)
-    story.press(player, Pad.Pick({ item: 4 }))
+    story.tell(player, new Pick({ item: 4 }))
     story.tick(2)
     assert.deepEqual(story.read(({ x, picks }) => Effect.all({ x, picks })), { x: 3, picks: [4] })
   }))
@@ -402,7 +402,7 @@ describe("after a rollback", () => {
         else if (chance < 0.2) { const one = some(players); players = players.map(it => it === one ? { ...it, here: !it.here } : it) }
         plan.push({ players, frames: Object.fromEntries(players.map(({ id }) => {
           const frame = steer(Math.round(next() * 8 - 4) / 4), what = next()
-          return [id, what < 0.15 ? fire(frame) : what < 0.3 ? Input.raise(frame, Pad.Pick({ item: some([1, 5, 9]) })) : frame]
+          return [id, what < 0.15 ? fire(frame) : what < 0.3 ? Input.raise(frame, new Pick({ item: some([1, 5, 9]) })) : frame]
         })) })
       }
       const clean = driven(FieldGame, ["p0", "p1"]).run

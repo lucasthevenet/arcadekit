@@ -1,5 +1,5 @@
 import { Schema } from "effect"
-import { Input } from "arcadekit"
+import { Input, Message } from "arcadekit"
 import { TestDevices } from "arcadekit/testing"
 
 const Sail = Input.actions("Sail", {
@@ -7,10 +7,8 @@ const Sail = Input.actions("Sail", {
   Boost: Input.button([Input.key("Space"), Input.pad("South")], { repeat: { delay: 20, interval: 6 } })
 })
 const System = Input.actions("System", { Pause: Input.button([Input.key("Escape")], { global: true }) })
-const Hold = Input.actions("Hold", {
-  Stow: Input.choice({ slot: Schema.Int, note: Schema.optionalKey(Schema.String) }),
-  Close: Input.button()
-})
+const Hold = Input.actions("Hold", { Close: Input.button() })
+class Stow extends Message.player("Hold.Stow", { slot: Schema.Int, note: Schema.optionalKey(Schema.String) }) {}
 
 const frame = TestDevices.seats({ actions: [Sail, System] }).sample()[0]!
 
@@ -19,11 +17,10 @@ const id: "Sail.Boost" = Sail.Boost.id
 const global: Input.Button<true> = System.Pause.control
 const names: Input.Buttons<typeof Sail> = "Boost"
 const binding: Input.Binding = Input.bind(Sail.Steer, Input.padAxis("RightX"))
-const choices: Input.Choices<typeof Hold> = "Stow"
-const stowed: Input.Pressable = Hold.Stow({ slot: 2 })
-const carried: { readonly slot: number; readonly note?: string } = {} as Input.DataOf<typeof Hold.Stow>
+const stowed: Input.Act = new Stow({ slot: 2 })
+const carried: { readonly slot: number; readonly note?: string } = new Stow({ slot: 2 })
 Input.raise(frame, stowed, Hold.Close, Sail.Boost)
-void [id, global, names, binding, choices, carried]
+void [id, global, names, binding, carried]
 
 // @ts-expect-error an axis is driven by axis sources
 Input.axis([Input.key("KeyA")])
@@ -49,25 +46,29 @@ Input.bind(Sail.Steer, Input.key("KeyA"))
 Input.sampler({ actions: [Input.key("Space")] })
 // @ts-expect-error an axis has no press
 Input.pressed(Sail.Steer)
-// @ts-expect-error a choice is handled, not read
+// @ts-expect-error a message is told, not pressed
+Input.pressed(Stow)
+// @ts-expect-error nor is one of these a button
+const pressable: Input.Pressable = stowed
+// @ts-expect-error a message is heard, not read
 const read: { readonly Stow: unknown } = {} as Input.Values<typeof Hold>
 // @ts-expect-error an axis is not a button of its group
 const wrongName: Input.Buttons<typeof Sail> = "Steer"
-// @ts-expect-error a choice comes with its data
-Hold.Stow()
+// @ts-expect-error a message comes with its data
+new Stow()
 // @ts-expect-error of the declared type
-Hold.Stow({ slot: "2" })
+new Stow({ slot: "2" })
 // @ts-expect-error and with no field nobody declared
-Hold.Stow({ slot: 2, weight: 9 })
+new Stow({ slot: 2, weight: 9 })
 // @ts-expect-error a button carries nothing
 Hold.Close({ slot: 2 })
-// @ts-expect-error a choice without its data is not input
-Input.raise(frame, Hold.Stow)
+// @ts-expect-error a message without its data is nothing to raise
+Input.raise(frame, Stow)
 // @ts-expect-error nor is an axis, which only a device moves
 Input.raise(frame, Sail.Steer)
-// @ts-expect-error no source drives a choice
-Input.bind(Hold.Stow, Input.key("KeyE"))
-// @ts-expect-error a choice is not a button of its group
+// @ts-expect-error no source drives a message
+Input.bind(Stow, Input.key("KeyE"))
+// @ts-expect-error a message is not a button of the group
 const wrongButton: Input.Buttons<typeof Hold> = "Stow"
 // @ts-expect-error a frame is read-only
 frame.actions["Sail.Boost"] = { held: true, pressed: true }

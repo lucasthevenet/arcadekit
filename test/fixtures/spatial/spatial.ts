@@ -26,10 +26,10 @@ class Moved extends Message.make("Moved") {}
 export const Scanner = Input.actions("Survey", {
   X: Input.axis([Input.pointer("x", { surface: true })]),
   Y: Input.axis([Input.pointer("y", { surface: true })]),
-  Drag: Input.button([Input.click({ surface: true })]),
-  /** The page's own controls: the index in use, the radius it searches and whether time runs. */
-  Configure: Input.choice(config)
+  Drag: Input.button([Input.click({ surface: true })])
 })
+/** The page's own controls: the index in use, the radius it searches and whether time runs. */
+export class Configure extends Message.player("Survey.Configure", config) {}
 
 const screenPoint = (x: number, y: number) => Vec2.make(size[0] * (1 + x) / 2, size[1] * (1 + y) / 2)
 function orbitAt(orbit: Component.Data<typeof Orbit>, time: number) {
@@ -90,10 +90,10 @@ export class Survey extends Node.Service<Survey>()("Survey", {
     }>({ hits: [], closest: -1, distance: 0 })
     const aim = Effect.map(Input.read(Scanner), ({ X, Y }) => screenPoint(X, Y))
 
-    yield* Node.connect(Input.pressed(Scanner.Configure), Effect.fnUntraced(function*(data) {
-      yield* space.change(world => { world.setResource(Clock, { ...world.resource(Clock), paused: data.paused }) })
-      yield* settings.set(data)
-      yield* Node.announce(new Changed(data))
+    yield* Node.connect(Node.told(Configure), Effect.fnUntraced(function*({ paused, radius, mode }) {
+      yield* space.change(world => { world.setResource(Clock, { ...world.resource(Clock), paused }) })
+      yield* settings.set({ paused, radius, mode })
+      yield* Node.announce(new Changed({ paused, radius, mode }))
     }))
     yield* Node.connect(Input.pressed(Scanner.Drag), Effect.fnUntraced(function*() {
       yield* Node.announce(new Selected({ point: yield* aim }))
@@ -117,4 +117,4 @@ export class Survey extends Node.Service<Survey>()("Survey", {
   })
 }) {}
 
-export const SurveyGame = Node.simulation(Survey, { input: [Scanner], emits: [Changed, Selected], players: 1 })
+export const SurveyGame = Node.simulation(Survey, { input: [Scanner], accepts: [Configure], emits: [Changed, Selected], players: 1 })

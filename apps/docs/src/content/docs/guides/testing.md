@@ -68,8 +68,9 @@ it.effect("boosts once, then waits until it is loaded", () => Effect.gen(functio
 | `tick(n)` | Advance. One tick by default. |
 | `read(root => …)` | Ask the root node something, as of the last tick. The answer may be a value or an Effect. |
 | `hold(player, action, value)` | Hold a control until it is set again. An axis takes a number and a button takes `true` or `false`. |
-| `press(player, input)` | Hold a button for one tick and release it for one, so time moves by two. A choice such as `Draw.Play({ card })` takes one tick. |
-| `raise(player, input)` | Put a press or a choice into the next tick without running it. Use it when several players act on the same tick. |
+| `press(player, input)` | Hold a button for one tick and release it for one, so time moves by two. |
+| `tell(player, message)` | Send [a message](/guides/input/#send-what-carries-data) for a player, such as `new Play({ card })`. It takes one tick. |
+| `raise(player, input)` | Put a press or a message into the next tick without running it. Use it when several players act on the same tick. |
 | `submit(message)` | Tell the game a [`Message.authority`](/guides/messages/#ask-a-service) on the next tick, as a policy would. |
 | `roster(members)` | Set who plays from the next tick on, to test somebody who joins or leaves. |
 | `drop(player)`, `back(player)` | Cut the link of a player and give it back. `here` of [`Player.all`](/guides/multiplayer/#know-who-is-in-the-match) says so to the game. |
@@ -121,9 +122,9 @@ Every method returns an Effect here, because a node of a page may start work tha
 | `tick(n)`, `now` | Advance the page, and how many ticks it has run. |
 | `read(page => …)` | Ask the root node of the page. |
 | `look(Class, node => …)` | Ask the first node of a class, on the page or in a match. The result is `undefined` when there is none. |
-| `hold(seat, action, value)`, `press(seat, input)` | Drive an action, whatever it is bound to. Seats count from zero. |
+| `hold(seat, action, value)`, `press(seat, input)` | Drive an action, whatever it is bound to. Seats count from zero. `tell(seat, message)` sends a message for one. |
 | `tap(seat, source)` | Press a physical key or pad button, so it goes through the player's bindings. |
-| `click(Class, input)` | Do what a click in the view of that node would. Give a button, a choice, or a function that takes the node and returns what to do, such as `hud => hud.close`. |
+| `click(Class, input)` | Do what a click in the view of that node would. Give a button, a message, or a function that takes the node and returns what to do, such as `hud => hud.close`. |
 | `paint(surface)` | What a surface draws now, as data. It needs its layer, such as `Canvas.layer`. |
 | `ui(surface)` | [Its controls](/guides/controls/#test-where-they-are), found by what they are and what they are called. |
 

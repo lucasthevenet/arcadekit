@@ -4,7 +4,7 @@ import { describe, expect, it } from "@effect/vitest"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { CourtGame, Pad, room } from "./fixtures/server/server.ts"
+import { CourtGame, Nudge, Pad, room } from "./fixtures/server/server.ts"
 import { joinHost, many, openHost } from "./hosting.ts"
 
 const one = Player.Id.make("0"), two = Player.Id.make("1")
@@ -85,7 +85,7 @@ describe("the court of Rally Bay", () => {
   it.effect("takes a nudge from a paddle's own view with no control held", () => Effect.gen(function*() {
     const story = yield* bay()
     story.tick()
-    story.raise(two, Pad.Nudge({ by: 46 }))
+    story.raise(two, new Nudge({ by: 46 }))
     story.tick(3)
     const { coral, blue } = story.court()
     expect(blue.goal).toBe(246)

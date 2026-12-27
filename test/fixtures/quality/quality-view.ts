@@ -104,8 +104,8 @@ const StarCensusView = Browser.node(StarCensus, Effect.fnUntraced(function*(h, {
     ...h.nodes(sky, overview),
     h.nav(
       h.label("Pan ", h.input.attrs({ type: "range", min: "400", max: "3200", value: String(position) })
-        .on("input", ({ value }) => Controls.Pan({ position: Number(value) }))),
-      h.select.attrs({ "aria-label": "Resolution" }).on("change", ({ value }) => Controls.Mode({ mode: value })).children(
+        .on("input", ({ value }) => display.pan(Number(value)))),
+      h.select.attrs({ "aria-label": "Resolution" }).on("change", ({ value }) => display.choose(value)).children(
         option("auto", "Adaptive"), option("1", "High"), option(".75", "Medium"), option(".5", "Low")
       ),
       h.button.attrs({ type: "button" }).on("click", Controls.Load)

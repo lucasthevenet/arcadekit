@@ -184,7 +184,7 @@ console.log(await Effect.runPromise(run)) // 13
 
 | Operation | What it does |
 | --- | --- |
-| `press(player, input)` | Press a button or make a choice on the next tick. |
+| `press(player, input)` | Press a button on the next tick. |
 | `tick(frames)` | Advance one tick. `frames` holds the controls of each player. |
 | `read(root => …)` | Ask the root node something, as of the newest tick. |
 | `drain()` | What the game announced and the session confirmed since the last call, as `{ tag, message }`. Each message is handed out once. |

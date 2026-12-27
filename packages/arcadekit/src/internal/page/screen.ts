@@ -1,13 +1,13 @@
 /**
  * HTML views of nodes. A view says how one class of nodes looks. It gets what the node offers, draws the nodes below it
- * with `h.nodes`, and answers a click with a button, a choice or an Effect that runs in the node like any handler.
+ * with `h.nodes`, and answers a click with a button, a message of the player or an Effect that runs in the node like any handler.
  */
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import { Component, type View as UiView } from "effect/ui"
 import type { Html } from "effect/ui/html"
-import type { Pressable } from "../../input/actions.js"
+import type { Act } from "../../input/frame.js"
 import type { Accepts, Announces, Later, Listens, OnPage } from "../../Node.js"
 import type { Current, Making, Wiring } from "../node/tree.js"
 import { placeOf } from "../node/look.js"
@@ -29,10 +29,10 @@ type Beside<R> = R extends Current | Above | OnPage | Refused ? never
 export type ServicesOf<R> = R extends Later<infer A> ? A extends Above ? never : A : R
 
 /**
- * What a click does: press a button, make a choice, or run something in the node of the view. An Effect of the node may
+ * What a click does: press a button, send a `Message.player`, or run something in the node of the view. An Effect of the node may
  * need a service of the program, which the view then asks for. An Effect from elsewhere has to find its service in `make`.
  */
-export type Doing<Shape = unknown> = Pressable | Effect.Effect<unknown, never, Current | Above | OnPage | Extra<Shape>>
+export type Doing<Shape = unknown> = Act | Effect.Effect<unknown, never, Current | Above | OnPage | Extra<Shape>>
 
 /** What a view asked for, on its way to its node. */
 export const Raised = Schema.TaggedStruct("@arcadekit/raised", {

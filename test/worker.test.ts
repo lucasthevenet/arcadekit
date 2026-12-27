@@ -8,7 +8,7 @@ import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 import { greeting } from "./fixtures/greeting.ts"
 import { RaceGame } from "./fixtures/harbor/index.ts"
-import { Pad, project, room, ShoalGame } from "./fixtures/worker/worker.ts"
+import { Pad, ShoalGame, Steer, project, room } from "./fixtures/worker/worker.ts"
 import { joinHost, many, openHost } from "./hosting.ts"
 
 // Little Current: the page's controls, and what the thread confirms.
@@ -51,11 +51,11 @@ describe("the shoal of Little Current", () => {
     const story = yield* shoal
     story.tick()
     const start = head(story).y
-    story.raise(skipper, Pad.Steer({ by: -1 }))
+    story.raise(skipper, new Steer({ by: -1 }))
     story.tick(3)
     const rising = head(story).y
     expect(rising).toBeLessThan(start)
-    story.raise(skipper, Pad.Steer({ by: 0 }))
+    story.raise(skipper, new Steer({ by: 0 }))
     story.tick(3)
     expect(head(story).y).toBe(rising)
   }))

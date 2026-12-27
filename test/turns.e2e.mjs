@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { Effect, Option } from "effect"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
-import { Draw, fruit, Keys, ParlorView, Table } from "./fixtures/turns/turns.ts"
+import { Choose, Keys, ParlorView, Table, fruit } from "./fixtures/turns/turns.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 /** The six choices the page makes, as the keys the page presses and the fruit each one stands for. */
@@ -13,7 +13,7 @@ const record = Effect.gen(function*() {
   const story = yield* Story.run(ParlorView, { input: [Keys] })
   yield* story.tick()
   for (const [at, digit] of [...win].entries()) {
-    yield* story.press(0, Draw.Choose({ decision: fruit[Number(digit) - 1] }))
+    yield* story.tell(0, new Choose({ decision: fruit[Number(digit) - 1] }))
     // The harvest screen that choice may have opened closes again.
     if (at < win.length - 1) yield* story.press(0, Keys.Next)
   }

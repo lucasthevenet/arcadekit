@@ -49,7 +49,7 @@ Read [A first node](https://arcadekit.dev/guides/first-node/) and [Build bigger 
 ## Name intent and outcomes
 
 - Everything a player does is input. Name an action for the intent, such as `Steer` or `Lamp`, so the same rule works with a keyboard, gamepad or touchscreen. Write the names in PascalCase.
-- Use a choice for a request that carries data. Name it with a verb. List every condition that could refuse it. Give a refusal enough data to explain it to the player.
+- Use a `Message.player` for a request that carries data. Name it with a verb. List every condition that could refuse it. Give a refusal enough data to explain it to the player.
 - Name a signal or a message in the past tense, such as `died` or `RunEnded`, and include what listeners need. Announce something significant, such as crossing a finish line, not the motion of every tick.
 - A missed jump or a refused move is ordinary play. Test that the player can recover from it.
 

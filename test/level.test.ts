@@ -9,7 +9,7 @@ import { Level, Partition, Region } from "arcadekit/level"
 import { Bounds2, Bounds3, Mat4, Vec2, Vec3 } from "arcadekit/math"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
-import { AlpineGame, Controls, Freight, length, Stops } from "./fixtures/level/level.ts"
+import { AlpineGame, Controls, Ready, Stops, length } from "./fixtures/level/level.ts"
 import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 import { many, shared } from "./hosting.ts"
 
@@ -174,13 +174,13 @@ const section = (id: string) => {
 }
 
 it.effect("Alpine Post waits at inactive boundaries, ignores stale loads and clears a scheduled change on reset", () => Effect.gen(function*() {
-  const ready = (id: string) => Freight.Ready({ chunks: [section(id)] })
+  const ready = (id: string) => new Ready({ chunks: [section(id)] })
   const { East: east, West: west } = Controls
   const driver = Player.Id.make("0")
   const story = yield* Story.simulate(AlpineGame, { roster: [driver] })
   const model = () => story.read(route =>
     Effect.all({ x: route.train.x, regions: route.regions, collected: route.collected, wanted: route.wanted }))
-  const advance = (n: number, ...inputs: Input.Pressable[]) => {
+  const advance = (n: number, ...inputs: (Input.Pressable | Ready)[]) => {
     for (const input of inputs) story.raise(driver, input)
     story.tick(n)
   }
@@ -226,7 +226,7 @@ it.effect("a late announcement rolls a predicted section back and replays to the
     assert.deepEqual(game.progress().missing, [dispatch, driver])
 
     // The section the dispatcher announced on the first of them arrives late, and it activates inside the re-run.
-    game.press(dispatch, Freight.Ready({ chunks: [section("1")] }))
+    game.tell(dispatch, new Ready({ chunks: [section("1")] }))
     game.line.submit(105, dispatch, game.outgoing(dispatch, Input.neutral))
     for (let tick = 106; tick <= 134; tick++) game.line.submit(tick, dispatch, Input.neutral)
     for (let tick = 105; tick <= 134; tick++) game.line.submit(tick, driver, Input.neutral)
@@ -244,11 +244,11 @@ it.effect("a late announcement rolls a predicted section back and replays to the
   }))
 
 it.effect("the authority drops a peer's unreadable announcement and keeps the match running", () => Effect.gen(function*() {
-  // A choice crosses the network as data, and a peer can send one that does not fit the schema it claims.
+  // A message crosses the network as data, and a peer can send one that does not fit the schema it claims.
   const dispatch = Player.Id.make("0"), driver = Player.Id.make("1")
   const game = yield* shared(many(AlpineGame, { room: "alpine", seats: 2 }), { role: "authority", checkpointInterval: 1, maxPrediction: 48, confirmationDelay: 2 })
   game.line.enroll(1, present([dispatch, driver]))
-  const broken = { actions: { [Freight.Ready.id]: [{ chunks: [{ id: "1" }] }] }, groups: [] }
+  const broken = { actions: { [Ready.tag]: [{ chunks: [{ id: "1" }] }] }, groups: [] }
   const both = { [dispatch]: Input.neutral, [driver]: broken }
   for (let tick = 1; tick <= 4; tick++) {
     yield* game.tick(both)
@@ -259,7 +259,7 @@ it.effect("the authority drops a peer's unreadable announcement and keeps the ma
   assert.deepEqual(game.read(route => route.wanted), { enter: ["1"], leave: [] })
 
   // An announcement the game can read is still heard, in the frame right after the one it dropped.
-  game.press(dispatch, Freight.Ready({ chunks: [section("1")] }))
+  game.tell(dispatch, new Ready({ chunks: [section("1")] }))
   yield* game.tick(both)
   assert.equal(game.read(route => route.regions).pending.length, 1)
 }))

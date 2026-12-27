@@ -25,10 +25,10 @@ export const Pad = Input.actions("Rally", {
     Input.click({ zone: field }), Input.key("ArrowUp"), Input.key("ArrowDown"),
     Input.key("KeyW"), Input.key("KeyS")
   ]),
-  /** One step of the page's own arrow buttons. */
-  Nudge: Input.choice({ by: Schema.Int }),
   Serve: Input.button([Input.key("Space"), Input.pad("South")])
 })
+/** One step of the page's own arrow buttons. */
+export class Nudge extends Message.player("Rally.Nudge", { by: Schema.Int }) {}
 
 export class Served extends Message.make("Served", { by: Player.Id }) {}
 
@@ -54,7 +54,7 @@ export class Paddle extends Node.Service<Paddle>()("Paddle", {
     const goal = yield* Node.state(middle.y)
     const player = Effect.map(Player.all, all => all.find(it => it.slot === slot)?.id)
 
-    yield* Node.connect(Player.anyone.pressed(Pad.Nudge), Effect.fnUntraced(function*({ data, by }) {
+    yield* Node.connect(Player.anyone.told(Nudge), Effect.fnUntraced(function*({ data, by }) {
       if (by === (yield* player)) yield* goal.update(y => reached(y + data.by))
     }))
     yield* Node.process(Effect.gen(function*() {
@@ -152,4 +152,4 @@ export const RallyBay = Node.implement(Court, {
   })
 })
 
-export const CourtGame = Node.simulation(RallyBay, { input: [Pad], emits: [Served], players: 2, rate: 30 })
+export const CourtGame = Node.simulation(RallyBay, { input: [Pad], accepts: [Nudge], emits: [Served], players: 2, rate: 30 })

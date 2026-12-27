@@ -3,13 +3,13 @@
  * under `@ts-expect-error` that starts to compile fails it.
  */
 import { Effect, type Option, Schema, type Scope } from "effect"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Input, Message, Node, Player, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 
 const Pad = Input.actions("Pad", {
-  Move: Input.axis([Input.keys("KeyA", "KeyD")]), Fire: Input.button([Input.key("Space")]),
-  Pick: Input.choice({ slot: Schema.Int })
+  Move: Input.axis([Input.keys("KeyA", "KeyD")]), Fire: Input.button([Input.key("Space")])
 })
+class Pick extends Message.player("Pad.Pick", { slot: Schema.Int }) {}
 
 /** It asks for an owner in every way there is, and names nobody. */
 class Car extends Node.Service<Car>()("Car", {
@@ -17,17 +17,17 @@ class Car extends Node.Service<Car>()("Car", {
     const { id, slot } = yield* Player.Me, x = yield* Node.state(slot)
     yield* Input.capture([Pad.Fire])
     yield* Node.connect(Input.pressed(Pad.Fire), () => x.set(0))
-    yield* Node.connect(Input.pressed(Pad.Pick), choice => {
-      const slot: number = choice.slot
-      // @ts-expect-error the choice has no such data
-      void choice.size
+    yield* Node.connect(Node.told(Pick), pick => {
+      const slot: number = pick.slot
+      // @ts-expect-error the message has no such data
+      void pick.size
       return x.set(slot)
     })
     // @ts-expect-error an axis has no press
     yield* Node.connect(Input.pressed(Pad.Move), () => Effect.void)
     yield* Node.process(Effect.gen(function*() {
       const values = yield* Input.read(Pad), move: number = values.Move, fire: boolean = values.Fire
-      // @ts-expect-error a choice is heard and not read
+      // @ts-expect-error a message is heard and not read
       void values.Pick
       if (yield* Player.here) yield* x.update(x => fire ? x : x + move)
     }))
@@ -45,9 +45,11 @@ class Track extends Node.Service<Track>()("Track", {
 }) {}
 
 // Nothing is left to ask for.
+Session.run(Node.simulation(Track, { input: [Pad], accepts: [Pick] }))
+// @ts-expect-error the game does not accept what its branches are told
 Session.run(Node.simulation(Track, { input: [Pad] }))
 // @ts-expect-error the game does not list the actions that its branches read
-Session.run(Node.simulation(Track))
+Session.run(Node.simulation(Track, { accepts: [Pick] }))
 // @ts-expect-error a car alone belongs to nobody
 Session.run(Node.simulation(Car, { input: [Pad] }))
 
@@ -114,12 +116,12 @@ class Arena extends Node.Service<Arena>()("Arena", {
     // @ts-expect-error a colour is text
     yield* Player.each("Wrong", Tank, { props: () => ({ colour: 3 }) })
     const picked = yield* Player.group("Picked", Tank)
-    yield* Node.connect(Player.anyone.pressed(Pad.Pick), ({ by, data }) => picked.spawn(by, { colour: String(data.slot) }))
+    yield* Node.connect(Player.anyone.told(Pick), ({ by, data }) => picked.spawn(by, { colour: String(data.slot) }))
     // @ts-expect-error a tank needs its colour here too
     yield* Node.connect(Player.joined, ({ id }) => picked.spawn(id))
     // @ts-expect-error a branch belongs to somebody
     yield* Node.connect(Player.joined, () => picked.spawn({ colour: "red" }))
-    yield* Node.connect(Player.of("a" as Player.Id).pressed(Pad.Pick), ({ slot }) => arena.set(slot))
+    yield* Node.connect(Player.of("a" as Player.Id).told(Pick), ({ slot }) => arena.set(slot))
     // @ts-expect-error nobody presses a button for a player
     yield* Node.connect(Player.joined, () => Effect.flatMap(Player.of("a" as Player.Id).pressed(Pad.Fire), it => it.emit()))
   })
@@ -132,25 +134,37 @@ class Bot extends Node.Service<Bot>()("Bot", {
     yield* Input.drive(Pad, Effect.gen(function*() {
       if (yield* Player.here) return undefined
       const { Move } = yield* Input.read(Pad)
-      return { Move: -Move, Fire: true, Pick: { slot: 1 } }
+      return { Move: -Move, Fire: true }
     }))
+    yield* Player.drive(Effect.map(Player.here, here => here ? undefined : [new Pick({ slot: 1 })]))
     yield* Input.drive(Pad, Effect.succeed({}))
     // @ts-expect-error a button is down or up
     yield* Input.drive(Pad, Effect.succeed({ Fire: 1 }))
-    // @ts-expect-error the choice has other data
-    yield* Input.drive(Pad, Effect.succeed({ Pick: { size: 1 } }))
+    // @ts-expect-error a message is no part of a group
+    yield* Input.drive(Pad, Effect.succeed({ Pick: { slot: 1 } }))
     // @ts-expect-error there is no such action
     yield* Input.drive(Pad, Effect.succeed({ Mvoe: 1 }))
     // @ts-expect-error a bot decides now, because a tick cannot wait or fail
     yield* Input.drive(Pad, Effect.fail("no idea"))
   })
 }) {}
+class Ruled extends Message.authority("Ruled") {}
+// @ts-expect-error a bot sends messages, and presses with `Input.drive`
+Player.drive(Effect.succeed([Pad.Fire]))
+// @ts-expect-error what the authority says comes from no player
+Player.drive(Effect.succeed([new Ruled()]))
 class Bots extends Node.Service<Bots>()("Bots", { make: Effect.asVoid(Player.each("Bots", Bot)) }) {}
+Session.run(Node.simulation(Bots, { input: [Pad], accepts: [Pick] }), { fill: 4 })
+// @ts-expect-error the game does not accept what the bot sends
 Session.run(Node.simulation(Bots, { input: [Pad] }), { fill: 4 })
 // @ts-expect-error the game does not list what the bot drives
-Session.run(Node.simulation(Bots), { fill: 4 })
+Session.run(Node.simulation(Bots, { accepts: [Pick] }), { fill: 4 })
 // @ts-expect-error a bot alone plays for nobody
-Session.run(Node.simulation(Bot, { input: [Pad] }))
+Session.run(Node.simulation(Bot, { input: [Pad], accepts: [Pick] }))
+class Told extends Node.Service<Told>()("Told", { make: Node.connect(Node.told(Pick), () => Effect.void) }) {}
+Session.run(Node.simulation(Told, { accepts: [Pick], players: 1 }))
+// @ts-expect-error a message of a player is heard in the branch of one, or with `Player.anyone`
+Session.run(Node.simulation(Told, { accepts: [Pick] }))
 class Demo extends Node.Service<Demo>()("Demo", { make: Input.drive(Pad, Effect.succeed({ Fire: true })) }) {}
 Session.run(Node.simulation(Demo, { input: [Pad], players: 1 }))
 // @ts-expect-error a room decides itself how many players it keeps

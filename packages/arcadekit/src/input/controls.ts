@@ -1,34 +1,34 @@
 import type * as Effect from "effect/Effect"
-import { captured, driving, own, ownPress, pressing, valuesOf } from "../internal/node/controls.js"
+import { acts, captured, didOf, driving, own, valuesOf } from "../internal/node/controls.js"
 import type { Heard } from "../internal/node/cell.js"
+import type { FromPlayer } from "../Message.js"
 import type { Current, Deferred, InMatch, InTick, Later, Listens, Making, OnPage, Owned } from "../Node.js"
-import type { Action, Axis, Button, Choice, DataOf, Group, Pressable, Values } from "./actions.js"
+import type { Action, Axis, Button, Group, Pressable, Values } from "./actions.js"
 
 /** Asks the game to list each action of a group in `input`. */
 export type ListensTo<G> = { readonly [K in keyof G]: G[K] extends Action<infer Id> ? Listens<Id> : never }[keyof G]
 /** A handler may choose between several actions, and then it asks for each one. */
 export type EachListens<Id extends string> = Id extends string ? Listens<Id> : never
-/** What a press brings: the data of a choice, and nothing for a button. */
-export type Pressed<Id extends string, C extends Button | Choice> = C extends Choice ? DataOf<Action<Id, C>> : void
 
 /**
  * What a node can ask of the controls of somebody. `Input` itself has them for the owner of the branch, `Player.of` and
  * `Seat.of` for one that the node names, and `Player.anyone` and `Seat.anyone` for everybody.
  */
 export interface Controls<Need, By> {
-  /** What the axes and buttons of a group read on this tick. A choice is heard with `pressed`. */
+  /** What the axes and buttons of a group read on this tick. */
   readonly read: <const G extends Group>(group: G) => Effect.Effect<Values<G>, never, Current | Need | InTick | ListensTo<G>>
-  /** A button goes down, or a choice is made. A choice brings its data. */
-  readonly pressed: <Id extends string, C extends Button | Choice>(action: Action<Id, C>) => Effect.Effect<
-    Heard<[By] extends [void] ? Pressed<Id, C> : { readonly by: By; readonly data: Pressed<Id, C> }>, never,
+  /** A button goes down. */
+  readonly pressed: <Id extends string>(action: Action<Id, Button>) => Effect.Effect<
+    Heard<[By] extends [void] ? void : { readonly by: By }>, never,
     Current | Need | EachListens<Id>
   >
   /**
    * Hold these back from every node that is neither this one nor below it, for as long as this node lives. It starts with
-   * the next tick. A button that was pressed under it stays with it until the button is let go.
+   * the next tick. A button that was pressed under it stays with it until the button is let go. `"all"` holds back what the
+   * player tells the game as well, and a list can name the class of such a message.
    */
   readonly capture: (
-    what: "all" | readonly (Action | Group)[]
+    what: "all" | readonly (Action | Group | FromPlayer)[]
   ) => Effect.Effect<void, never, Making | (Need extends InMatch ? Later<InMatch> : Need)>
 }
 
@@ -66,7 +66,8 @@ export interface Controls<Need, By> {
 export const read: Controls<Owned, void>["read"] = group => valuesOf(group, own) as never
 
 /**
- * The player or the seat whose branch this node is in presses this button, or makes this choice. A choice brings its data.
+ * The player or the seat whose branch this node is in presses this button. What they do with data is a `Message.player`,
+ * which `Node.told` hears.
  *
  * @example
  * ```ts
@@ -90,11 +91,12 @@ export const read: Controls<Owned, void>["read"] = group => valuesOf(group, own)
  * @category Players
  * @since 1.0.0-alpha.3
  */
-export const pressed: Controls<Owned, void>["pressed"] = action => ownPress(action) as never
+export const pressed: Controls<Owned, void>["pressed"] = action => didOf(action.id, own) as never
 
 /**
  * Hold input of the player or the seat whose branch this node is in back from every node that is neither this one nor below
- * it, for as long as this node lives. What others do goes on. `"all"` takes every action, and a list takes the ones in it.
+ * it, for as long as this node lives. What others do goes on. `"all"` takes every action and every `Message.player`, and a
+ * list takes what is in it: actions, groups and the classes of messages.
  *
  * It starts with the next tick. A button that was pressed under it stays with it until the button is let go.
  *
@@ -122,7 +124,7 @@ export const capture: Controls<Owned, void>["capture"] = what => captured(what, 
 /** What a bot does with a group in one tick. What it leaves out is let go. */
 export type Driven<G> = {
   readonly [K in keyof G]?: G[K] extends Action<string, infer C>
-    ? C extends Axis ? number : C extends Button ? boolean : C extends Choice<unknown, infer In> ? In : never
+    ? C extends Axis ? number : C extends Button ? boolean : never
     : never
 }
 
@@ -131,8 +133,8 @@ export type Driven<G> = {
  * The nodes that read those controls cannot tell the difference.
  *
  * `think` runs at the start of each tick, on what the last tick left. What it gives takes the place of the whole group,
- * and what it leaves out is let go. A button that was up and is down is a press. A choice is made in every tick that names
- * it. When `think` gives `undefined`, the devices of the player count.
+ * and what it leaves out is let go. A button that was up and is down is a press. When `think` gives `undefined`, the devices
+ * of the player count. `Player.drive` sends the messages of the player.
  *
  * Every machine runs the bot, so nothing is sent for it, and a replay plays it again. In `think`, `Input.read` gives what
  * the player does, for a bot that only helps. When two bots drive one action, the one that joined last has it.
@@ -178,8 +180,8 @@ export const drive = <const G extends Group, R>(
 ): Effect.Effect<void, never, Current | Making | Owned | Later<InMatch> | Deferred<ListensTo<G> | R>> => driving(group, think as never) as never
 
 /**
- * Press a button or make a choice for the seat whose branch this node is in, as its key does. A view gives it to `on`. The
- * next tick hears it, unless a node holds it back. A game cannot do this.
+ * Press a button for the seat whose branch this node is in, as its key does. A view gives it to `on`. The next tick hears it,
+ * unless a node holds it back. A game cannot do this. `Seat.tell` sends a `Message.player`.
  *
  * @example
  * ```ts
@@ -198,4 +200,4 @@ export const drive = <const G extends Group, R>(
  * @category Seats
  * @since 1.0.0-alpha.3
  */
-export const press = (input: Pressable): Effect.Effect<void, never, Current | Owned | OnPage> => pressing(input, own) as never
+export const press = (input: Pressable): Effect.Effect<void, never, Current | Owned | OnPage> => acts(input, own) as never

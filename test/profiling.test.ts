@@ -9,9 +9,9 @@ import { Rapier2D } from "@arcadekit/rapier/2d"
 import { Rapier3D } from "@arcadekit/rapier/3d"
 import { Replay } from "arcadekit/replay"
 import { Transport } from "arcadekit/transport"
-import { CouriersGame, Orders } from "./fixtures/couriers/couriers.ts"
+import { CouriersGame, Dispatch } from "./fixtures/couriers/couriers.ts"
 import { LandingGame } from "./fixtures/landing/landing.ts"
-import { Feed, PegDropGame } from "./fixtures/profiling/profiling.ts"
+import { Drop, PegDropGame } from "./fixtures/profiling/profiling.ts"
 
 it.live("Rapier 2D history exposes solver lines and contacts without changing future checkpoints", () =>
   Effect.gen(function*() {
@@ -72,7 +72,7 @@ it.live("transport wrappers count successful UTF-8 packets and pressure without 
     const profile = yield* Profiler.attach(session, {
       network: () => ({ ...traffic.read(), rttMs: 23, token: "secret" }) as Profiler.Network
     })
-    session.press("0", Orders.Dispatch({ parcel: "private address", speed: 1 }))
+    session.tell("0", new Dispatch({ parcel: "private address", speed: 1 }))
     yield* link.send("🟠")
     assert.equal(yield* two.receive, "🟠")
     yield* two.send("é")
@@ -100,7 +100,7 @@ it.live("Peg Drop records an identical score and checkpoint through replay after
   Effect.gen(function*() {
     const session = yield* Session.run(PegDropGame, { record: true })
     const profile = yield* Profiler.attach(session, { maxTicks: 12 })
-    session.press("0", Feed.Drop({ x: 4, burst: true }))
+    session.tell("0", new Drop({ x: 4, burst: true }))
     for (let i = 0; i < 165; i++) yield* session.tick()
     assert.equal((yield* profile.snapshot).ticks.length, 12)
     const end = yield* Replay.verify(PegDropGame, session.recording()!)

@@ -4,15 +4,15 @@ import { buildExample, soon, tabs, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { FerryGame, Watch } from "./fixtures/dialogue/dialogue.ts"
+import { Answer, FerryGame, Signal } from "./fixtures/dialogue/dialogue.ts"
 
 const blocked = ["RadioBlocked", "QuestBlocked", "WrongSignal", "WaitForOrders"]
 
 test("The Last Ferry preserves dialogue choices across replay and reload", async ({ browser }) => {
   const run = await Effect.runPromise(Effect.gen(function*() {
     const game = yield* Session.run(FerryGame, { record: true, checkpointInterval: 4 })
-    const say = (node, turn, choice) => Watch.Answer({ reply: { node, turn, choice } })
-    const flash = lamp => Watch.Signal({ lamp })
+    const say = (node, turn, choice) => new Answer({ reply: { node, turn, choice } })
+    const flash = lamp => new Signal({ lamp })
     const inputs = [
       say("welcome", 0, "ask"), say("passengers", 1, null), say("welcome", 0, "help"),
       say("welcome", 2, "help"), flash("A"), say("lights", 3, "bell"), flash("B"), flash("C"),

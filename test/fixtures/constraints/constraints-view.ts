@@ -3,7 +3,7 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { Bell, BellWalk, BellWalkGame, Hike, Hiker, pin } from "./constraints.ts"
+import { Bell, BellWalk, BellWalkGame, Hike, Hiker, Steer, pin } from "./constraints.ts"
 
 const Page = Input.actions("Trail", { Restart: Input.button([Input.key("KeyR")]) })
 
@@ -40,8 +40,8 @@ const arrow = { "-1": "←", "1": "→" }
 const BellWalkView = Browser.node(BellWalk, (h, walk) => Effect.map(walk.rings, rings => {
   const hold = (id: string, by: -1 | 1, label: string) =>
     h.button.attrs({ id, "aria-label": label })
-      .on("pointerdown", Hike.Steer({ by }), { capturePointer: true })
-      .on("pointerup", Hike.Steer({ by: 0 })).on("pointercancel", Hike.Steer({ by: 0 })).children(arrow[by])
+      .on("pointerdown", new Steer({ by }), { capturePointer: true })
+      .on("pointerup", new Steer({ by: 0 })).on("pointercancel", new Steer({ by: 0 })).children(arrow[by])
   return h.div(
     h.section(
       h.svg.attrs({

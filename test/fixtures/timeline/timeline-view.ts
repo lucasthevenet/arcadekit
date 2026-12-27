@@ -99,7 +99,7 @@ const LakeView = Browser.node(Lake, Effect.fnUntraced(function*(h, theater) {
     h.viewport(picture),
     h.div(
       h.input.attrs({ id: "seek", type: "range", "aria-label": "Timeline", min: "0", max: String(Crossing.duration) })
-        .value(String(tick)).on("input", ({ value }) => Controls.Seek({ tick: Number(value) })),
+        .value(String(tick)).on("input", ({ value }) => theater.seek(Number(value))),
       h.output.attr("id", "time").children(seconds(tick) + " / " + seconds(Crossing.duration) + " s")
     ),
     h.footer(

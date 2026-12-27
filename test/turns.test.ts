@@ -4,9 +4,7 @@ import { Effect, Option, Result, Schema } from "effect"
 import { Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Turns } from "arcadekit/turns"
-import {
-  Draft as Market, Draw, fruit, Keys, OrchardGame, ParlorView, Table
-} from "./fixtures/turns/turns.ts"
+import { Choose, Draft as Market, Keys, OrchardGame, ParlorView, Table, fruit } from "./fixtures/turns/turns.ts"
 
 const Draft = Turns.define({
   name: "Draft", players: ["A", "B", "C"], rounds: 2, decision: Schema.NumberFromString,
@@ -115,7 +113,7 @@ it.effect("every Orchard Draft path settles in three rounds, and each one resume
     for (const decision of fruit) {
       story.restore(save)
       assert.equal(story.checkpoint(), save)
-      story.press(fox, Draw.Choose({ decision }))
+      story.tell(fox, new Choose({ decision }))
       if (view.phase === "Pick" && m.picks.Hare === decision) {
         assert.equal(story.emitted.at(-1)?.tag, "Unavailable")
         assert.deepEqual(draft(), m)
@@ -141,7 +139,7 @@ it("the table opens its harvest screen on the confirmed round and deals a new dr
     assert.deepEqual(Market.view((yield* draft).turns).pending, ["Fox"])
 
     // A tap on a card is input of the draft itself, so the next tick plays it.
-    yield* story.click(Table, Draw.Choose({ decision: "Apple" }))
+    yield* story.click(Table, new Choose({ decision: "Apple" }))
     yield* story.tick()
     assert.equal(Market.view((yield* draft).turns).phase, "Pick")
     assert.equal(yield* summary, false)

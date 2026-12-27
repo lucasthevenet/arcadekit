@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect"
+import { Effect } from "effect"
 import { Input, Node, Seat } from "arcadekit"
 import { Timeline, Tween } from "arcadekit/timeline"
 
@@ -24,8 +24,7 @@ export const Crossing = Timeline.define({
 export const Controls = Input.actions("Theater", {
   Toggle: Input.button(),
   Replay: Input.button(),
-  Skip: Input.button(),
-  Seek: Input.choice({ tick: Schema.Int })
+  Skip: Input.button()
 })
 
 /** The cutscene is presentation, so it is a node of the page. `cue` is the caption in the header. */
@@ -45,12 +44,12 @@ export class Theater extends Node.Service<Theater>()("Moonrise", {
     }))
     yield* Node.connect(Seat.anyone.pressed(Controls.Replay), () => replay)
     yield* Node.connect(Seat.anyone.pressed(Controls.Skip), () => Effect.flatMap(playback.get, now => show(Crossing.skip(now))))
-    yield* Node.connect(Seat.anyone.pressed(Controls.Seek), Effect.fnUntraced(function*({ data }) {
-      yield* playback.update(now => Crossing.pause(Crossing.seek(now, data.tick)))
+    const seek = Effect.fnUntraced(function*(tick: number) {
+      yield* playback.update(now => Crossing.pause(Crossing.seek(now, tick)))
       yield* cue.set("Preview")
-    }))
+    })
     // A paused or finished timeline does not move, so the node asks it on every tick.
     yield* Node.process(Effect.flatMap(playback.get, now => show(Crossing.advance(now))))
-    return { playback: playback.get, cue: cue.get }
+    return { playback: playback.get, cue: cue.get, seek }
   })
 }) {}

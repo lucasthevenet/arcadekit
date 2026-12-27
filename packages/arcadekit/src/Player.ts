@@ -3,11 +3,12 @@ import * as Effect from "effect/Effect"
 import type * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import type { Controls } from "./input/controls.js"
+import type { FromPlayer, Sent } from "./Message.js"
 import { kept, picked } from "./internal/node/branches.js"
 import { type Heard, heardAs, signalOf } from "./internal/node/cell.js"
-import { captured, valuesOf } from "./internal/node/controls.js"
+import { captured, didAny, didOf, telling, valuesOf } from "./internal/node/controls.js"
 import { Current, type Kind, Me as Owner, rest } from "./internal/node/tree.js"
-import type { Class, Deferred, Either, InMatch, InTick, Later, Making, Open, Owned, Wiring } from "./Node.js"
+import type { Accepts, Class, Deferred, Either, InMatch, InTick, Later, Making, Open, Owned, Wiring } from "./Node.js"
 
 /**
  * Who somebody is in one match. It is theirs across reconnects. A room gives each newcomer an id that nobody had before
@@ -219,29 +220,89 @@ export const group = <Self, Offered, Shape extends Offered, Props, R>(
 ): Effect.Effect<Group<Shape, Props>, never, Current | Making | Later<InMatch> | Branch<Self, R>> =>
   picked(name, type as unknown as Kind) as never
 
+/** What a node can ask of a player that it names, or of everybody: their controls, and what they tell the game. */
+export interface Said<By> extends Controls<InMatch, By> {
+  /** They send this `Message.player`. In the branch of a player `Node.told` hears those of its owner. */
+  readonly told: <const T extends string, A extends { readonly _tag: T }>(
+    message: FromPlayer & { readonly tag: T; readonly Type: A }
+  ) => Effect.Effect<Heard<[By] extends [void] ? A : { readonly by: By; readonly data: A }>, never, Current | InMatch | Accepts<T>>
+}
+
 /**
- * The controls of one player, for a node that is about several of them, such as the referee of a fight. What is in the
- * branch of a player uses `Input.read` and `Input.pressed`.
+ * The controls and the messages of one player, for a node that is about several of them, such as the referee of a fight.
+ * What is in the branch of a player uses `Input.read`, `Input.pressed` and `Node.told`.
  *
  * @category Players
  * @since 1.0.0-alpha.3
  */
-export const of = (player: Id): Controls<InMatch, void> => ({
+export const of = (player: Id): Said<void> => ({
   read: group => valuesOf(group, () => player) as never,
-  pressed: action => told(`${action.id}/${player}`) as never,
+  pressed: action => didOf(action.id, () => player) as never,
+  told: message => didOf(message.tag, () => player) as never,
   capture: what => captured(what, () => player) as never
 })
 
 /**
- * The controls of everybody at once. An axis is the strongest one, a button is down while anybody holds it, and a press
- * says whose it was.
+ * The controls and the messages of everybody at once. An axis is the strongest one, a button is down while anybody holds
+ * it, and a press or a message says whose it was.
  *
  * @category Players
  * @since 1.0.0-alpha.3
  */
-export const anyone: Controls<InMatch, Id> = {
+export const anyone: Said<Id> = {
   read: group => valuesOf(group, () => undefined) as never,
-  pressed: action => Effect.map(told(`${action.id}/`) as Effect.Effect<Heard<any>, never, Current>, it =>
-    heardAs(it, ({ player, data }) => ({ by: player, data }))) as never,
+  pressed: action => Effect.map(didAny(action.id), it => heardAs(it, ({ player }) => ({ by: player }))) as never,
+  told: message => Effect.map(didAny(message.tag), it => heardAs(it, ({ player, data }) => ({ by: player, data }))) as never,
   capture: what => captured(what, () => undefined) as never
 }
+
+type EachAccepts<T extends string> = T extends string ? Accepts<T> : never
+
+/**
+ * Let the game send the messages of the player whose branch this node is in, for as long as the node lives. That is a bot
+ * for a game of cards or turns. `Input.drive` works the axes and the buttons.
+ *
+ * `think` runs at the start of each tick, on what the last tick left. The list it gives takes the place of everything the
+ * player tells the game in that tick. With an empty list the player says nothing, and with `undefined` it is up to them.
+ *
+ * Every machine runs the bot, so nothing is sent for it, and a replay plays it again. When two bots speak for one player,
+ * the one that joined last does.
+ *
+ * @example
+ * ```ts
+ * import { Effect, Schema } from "effect"
+ * import { Message, Node, Player } from "arcadekit"
+ *
+ * class Play extends Message.player("Table.Play", { card: Schema.String }) {}
+ *
+ * class Hand extends Node.Contract<Hand, { readonly cards: Effect.Effect<readonly string[]> }>()("Hand") {}
+ *
+ * // It plays the first card while nobody is there.
+ * class Bot extends Node.Service<Bot>()("Bot", {
+ *   make: Player.drive(Effect.gen(function*() {
+ *     if (yield* Player.here) return undefined
+ *     const [card] = yield* (yield* Hand).cards
+ *     return card === undefined ? [] : [new Play({ card })]
+ *   }))
+ * }) {}
+ *
+ * const HandScene = Node.implement(Hand, {
+ *   make: Effect.gen(function*() {
+ *     const cards = yield* Node.state<readonly string[]>(["Fox", "Hare"])
+ *     yield* Bot.add("Bot")
+ *     yield* Node.connect(Node.told(Play), ({ card }) => cards.update(all => all.filter(one => one !== card)))
+ *     return { cards: cards.get }
+ *   })
+ * })
+ *
+ * class Table extends Node.Service<Table>()("Table", { make: Player.each("Hands", HandScene) }) {}
+ *
+ * export const Game = Node.simulation(Table, { accepts: [Play] })
+ * ```
+ *
+ * @category Players
+ * @since 1.0.0-alpha.3
+ */
+export const drive = <M extends Sent, R>(
+  think: Effect.Effect<readonly M[] | undefined, never, R>
+): Effect.Effect<void, never, Current | Making | Owned | Later<InMatch> | Deferred<EachAccepts<M["_tag"]> | R>> => telling(think) as never

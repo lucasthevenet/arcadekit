@@ -1,12 +1,12 @@
 import { Effect, Option, Schema } from "effect"
-import { Input, Node, Player } from "arcadekit"
+import { Input, Message, Node, Player } from "arcadekit"
 import { Body, Body2D, Groups, Joint, Shape } from "arcadekit/physics/2d"
 
 export const Hike = Input.actions("Hike", {
-  Walk: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.keys("KeyA", "KeyD")]),
-  /** An on-screen button is held or let go, which the walk reads beside the keys. */
-  Steer: Input.choice({ by: Schema.Literals([-1, 0, 1]) })
+  Walk: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.keys("KeyA", "KeyD")])
 })
+/** An on-screen button is held or let go, which the walk reads beside the keys. */
+export class Steer extends Message.player("Hike.Steer", { by: Schema.Literals([-1, 0, 1]) }) {}
 export const platforms = [[0, 3, 0], [3, 5, .2], [5, 10, .4]] as const
 export const pin = { x: 8, y: 3.2 }
 
@@ -23,7 +23,7 @@ export class Hiker extends Node.Service<Hiker>()("Hiker", {
     /** The way the held on-screen button points, or 0. */
     const steer = yield* Node.state<-1 | 0 | 1>(0)
     const way = yield* Node.state(0)
-    yield* Node.connect(Input.pressed(Hike.Steer), ({ by }) => steer.set(by))
+    yield* Node.connect(Node.told(Steer), ({ by }) => steer.set(by))
     yield* Node.process(Effect.gen(function*() {
       const { Walk } = yield* Input.read(Hike)
       yield* way.set(Walk || (yield* steer.get))
@@ -71,4 +71,4 @@ export class BellWalk extends Node.Service<BellWalk>()("BellWalk", {
   })
 }) {}
 
-export const BellWalkGame = Node.simulation(BellWalk, { input: [Hike] })
+export const BellWalkGame = Node.simulation(BellWalk, { input: [Hike], accepts: [Steer] })

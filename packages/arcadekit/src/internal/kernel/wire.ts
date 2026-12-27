@@ -192,7 +192,7 @@ export function sessionProtocol(options: ProtocolOptions) {
   const { game, rules = 1, maxPlayers = 16, maxPrediction = 12, dt = 1 / 60 } = options
   /** Room for one frame of every member, and for what the authority says. */
   const maxFrames = maxPlayers + 1
-  // A member's frame of one tick can carry the presses and choices of one that came too late for its own.
+  // A member's frame of one tick can carry the presses and messages of one that came too late for its own.
   const maxCommit = 2 * maxFrame * maxFrames + 1024
 
   const guard = (data: { readonly match: string }, match: string) => {
@@ -209,8 +209,8 @@ export function sessionProtocol(options: ProtocolOptions) {
     version: wireFormat,
     game,
     maxPrediction,
-    // A frame holds JSON already, so it needs no codec to be written, as in a recording: a choice
-    // encodes its data when it is made.
+    // A frame holds JSON already, so it needs no codec to be written, as in a recording: a message
+    // is encoded when it goes into the frame.
     input: (match: string, at: number, frames: Readonly<Record<string, Frame>>) =>
       JSON.stringify({ _tag: "Input", version: wireFormat, match, tick: at, frames: measured(frames) }),
     /** Read the frames of a machine that speaks for so many players. */

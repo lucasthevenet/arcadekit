@@ -3,9 +3,7 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
-import {
-  type Bee, Controls, flowers, height, home, Meadow, MeadowGame, sites, Sky, width
-} from "./ai.ts"
+import { type Bee, Controls, Meadow, MeadowGame, Select, Sky, flowers, height, home, sites, width } from "./ai.ts"
 import { bee, meadow, paint } from "./meadow-art.ts"
 
 // The sprites are offscreen canvases with two pixels to a unit, built once when the page loads this module.
@@ -103,7 +101,7 @@ const Toolbar = Browser.node(Meadow, Effect.fnUntraced(function*(h, meadow) {
   )
 }))
 
-const choices = ([0, 1, 2] as const).map(flower => Controls.Select({ flower }))
+const picks = ([0, 1, 2] as const).map(flower => new Select({ flower }))
 /** What lies over the meadow: its weather, its honey and a button for each flower. */
 const Field = Browser.node(Meadow, Effect.fnUntraced(function*(h, meadow) {
   const sky = yield* meadow.sky, wet = Sky.matches(sky, "Wet")
@@ -121,7 +119,7 @@ const Field = Browser.node(Meadow, Effect.fnUntraced(function*(h, meadow) {
       h.button.class("bloom").attrs({
         id: "flower" + i, "aria-label": "Flower " + (i + 1) + ", " + title,
         "aria-pressed": flower === i ? "true" : "false"
-      }).style({ left: flowers[i]!.x * 100 / width + "%" }).on("click", choices[i]!)
+      }).style({ left: flowers[i]!.x * 100 / width + "%" }).on("click", picks[i]!)
         .children(h.i(String(i + 1)), h.span(title))
     )
   )

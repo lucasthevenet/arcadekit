@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { Effect, Option } from "effect"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
-import { Hand, Keys, NightView, period, rounds, Run, Sky } from "./fixtures/timers/timers.ts"
+import { Hand, Keys, NightView, Run, Sky, period, rounds } from "./fixtures/timers/timers.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 /** A whole night in Node, repainted now and then, as the frames one session recorded. */

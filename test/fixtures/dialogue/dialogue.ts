@@ -88,10 +88,10 @@ class WrongSignal extends Message.make("WrongSignal", { expected: lamp }) {}
 
 /** What a keeper does on the pier. The page's buttons raise it, and so do the number and letter keys of the desk. */
 export const Watch = Input.actions("Watch", {
-  Answer: Input.choice({ reply: Radio.reply }),
-  Signal: Input.choice({ lamp }),
   Restart: Input.button([Input.key("KeyR")])
 })
+export class Answer extends Message.player("Watch.Answer", { reply: Radio.reply }) {}
+export class Signal extends Message.player("Watch.Signal", { lamp }) {}
 
 export class Ferry extends Node.Service<Ferry>()("LastFerry", {
   make: Effect.fnUntraced(function*() {
@@ -100,7 +100,7 @@ export class Ferry extends Node.Service<Ferry>()("LastFerry", {
     const badges = yield* Node.state(0)
     const night = Effect.all({ radio: radio.get, log: log.get, badges: badges.get })
 
-    yield* Node.connect(Player.anyone.pressed(Watch.Answer), Effect.fnUntraced(function*({ data: { reply } }) {
+    yield* Node.connect(Player.anyone.told(Answer), Effect.fnUntraced(function*({ data: { reply } }) {
       const now = yield* night
       const response = Radio.respond(now.radio, reply, context(now))
       if (Result.isFailure(response)) return yield* Node.announce(new RadioBlocked({ reason: response.failure }))
@@ -129,7 +129,7 @@ export class Ferry extends Node.Service<Ferry>()("LastFerry", {
         default: return yield* answered
       }
     }))
-    yield* Node.connect(Player.anyone.pressed(Watch.Signal), Effect.fnUntraced(function*({ data: { lamp } }) {
+    yield* Node.connect(Player.anyone.told(Signal), Effect.fnUntraced(function*({ data: { lamp } }) {
       const now = yield* night
       const lighting = Log.status(now.log, "Beacons") === "Active"
       const path = route(now)
@@ -153,7 +153,7 @@ export class Ferry extends Node.Service<Ferry>()("LastFerry", {
 }) {}
 
 export const FerryGame = Node.simulation(Ferry, {
-  input: [Watch],
+  input: [Watch], accepts: [Answer, Signal],
   emits: [Answered, Accepted, Claimed, RadioBlocked, QuestBlocked, Flashed, WaitForOrders, WrongSignal, Restarted],
   shows: { model: night, read: ferry => ferry.night }
 })
@@ -170,8 +170,8 @@ export const Keys = Input.actions("Keeper", {
 export function answers(m: Night) {
   const { choices, next, ended } = Radio.view(m.radio, context(m))
   return [
-    ...choices.map(({ reply, text, enabled }) => ({ id: reply.choice!, text, enabled, input: Watch.Answer({ reply }) })),
-    ...(next ? [{ id: "next", text: "Back to the captain", enabled: true, input: Watch.Answer({ reply: next }) }] : []),
+    ...choices.map(({ reply, text, enabled }) => ({ id: reply.choice!, text, enabled, input: new Answer({ reply }) })),
+    ...(next ? [{ id: "next", text: "Back to the captain", enabled: true, input: new Answer({ reply: next }) }] : []),
     ...(ended ? [{ id: "again", text: "Play again", enabled: true, input: Watch.Restart }] : [])
   ]
 }
@@ -193,12 +193,14 @@ export class Desk extends Node.Service<Desk>()("Desk", {
     for (const [at, key] of [Keys.First, Keys.Second].entries()) {
       yield* Node.connect(Seat.anyone.pressed(key), Effect.fnUntraced(function*() {
         const answer = Option.map(yield* match.model, now => answers(now)[at])
-        if (Option.isSome(answer) && answer.value?.enabled) yield* Seat.of(Seat.first).press(answer.value.input)
+        if (Option.isNone(answer) || !answer.value?.enabled) return
+        const { input } = answer.value, seat = Seat.of(Seat.first)
+        yield* "_tag" in input ? seat.tell(input) : seat.press(input)
       }))
     }
     for (const lamp of lamps) {
       yield* Node.connect(Seat.anyone.pressed(Keys[lamp]), Effect.fnUntraced(function*() {
-        if (Option.exists(yield* match.model, now => ringable(now, lamp))) yield* Seat.of(Seat.first).press(Watch.Signal({ lamp }))
+        if (Option.exists(yield* match.model, now => ringable(now, lamp))) yield* Seat.of(Seat.first).tell(new Signal({ lamp }))
       }))
     }
     for (const taken of [Answered, Flashed, Restarted]) yield* Node.connect(match.heard(taken), () => refusal.set(""))

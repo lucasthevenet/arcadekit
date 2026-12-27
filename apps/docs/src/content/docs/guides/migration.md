@@ -120,7 +120,7 @@ export const play = (element: Element) =>
 | `init` | `make`, which declares the states, children and handlers |
 | `step`, `$.dt` | `Node.process(effect)`, `Node.delta` |
 | `$.tick` | `Node.tick` |
-| `on: { Boost: $ => … }`, `$.player` | `Node.connect(Input.pressed(Pad.Boost), …)` in [the branch of a player](/guides/nodes/#give-each-player-a-branch), or `Player.anyone.pressed(Pad.Boost)`, whose value is `{ by, data }` |
+| `on: { Boost: $ => … }`, `$.player` | `Node.connect(Input.pressed(Pad.Boost), …)` in [the branch of a player](/guides/nodes/#give-each-player-a-branch), or `Player.anyone.pressed(Pad.Boost)`, whose value is `{ by }` |
 | `$.input.Steer` | `yield* Input.read(Pad)` in `Node.process`, in the branch of a player |
 | `$.seats` | `Player.all`, and `Player.of(id).read(Pad)` for each of them |
 | `$.after(key, ticks, message)`, `$.every` | `Node.after`, `Node.every` and `Node.timer`, with a time such as `"250 millis"` |
@@ -177,7 +177,15 @@ export const play = (element: Element) =>
 | Before | Now |
 | --- | --- |
 | `Input.layout({ turn: Input.button() })` with `profiles` | `Input.actions("Court", { Turn: Input.button([Input.key("Space")]) })` |
-| `Action.make`, `Message.player("Play", { input: { card } })`, or `Message.make` for what a player asked | `Play: Input.choice({ card })` in `Input.actions` |
+| `Action.make`, `Message.player("Play", { input: { card } })`, or `Message.make` for what a player asked | `class Play extends Message.player("Cards.Play", { card: Schema.String }) {}`, listed in `accepts` |
+| `Play: Input.choice({ card })` in `Input.actions` | The same [`Message.player`](/guides/input/#send-what-carries-data). Keep the old ID as its tag, such as `"Cards.Play"`, and the recordings you have still play |
+| `Input.choice` for what only the page hears | A method of the node, as in `h.button.on("click", hand.play(card))` |
+| `Cards.Play({ card })` in a view | `new Play({ card })` |
+| `Input.pressed`, `Player.of(id).pressed` and `Player.anyone.pressed` of a choice | `Node.told(Play)`, `Player.of(id).told(Play)` and `Player.anyone.told(Play)` |
+| `Input.press` and `Seat.of(seat).press` of a choice | `Seat.tell(message)` and `Seat.of(seat).tell(message)` |
+| `{ by, data }` of `Player.anyone.pressed` and `Seat.anyone.pressed` | `{ by }`. A press has no data |
+| A choice in what `Input.drive` gives | `Player.drive`, which gives a list of messages |
+| `Input.Choices`, `Input.DataOf`, `Input.Chosen`, `Input.Declared`, `Input.Captures` | Removed. A message class is the type of its data, and `Input.Act` is a button or a message |
 | `Input.vector()` | Two axes. Clamp the pair in the node when diagonals must not be faster. |
 | `onPress`, `triggers` on a view | `Node.connect(Input.pressed(Pad.Turn), …)` in a game, `Seat.anyone.pressed` on a page |
 | `Input.mouse()`, `Input.touch()` | `Input.click({ device: "mouse" })`, `Input.click({ device: "touch" })` |
@@ -261,7 +269,8 @@ The canvas is now inside a `<span data-arcadekit-surface>`, so CSS that gave `ca
 | `Replay.record`, `Replay.branch` | `record: true` on `Session.run`, then `Replay.run` with `at` and `seek` |
 | `Scene.withPolicy`, `Game.withPolicy` | `policies` on `Browser.run`, `Session.run` or `Room.open` |
 | `Policy.onConfirmed(Race, Finished).make(({ message, key }) => …)` | `Policy.onConfirmed(RaceGame, Finished, ({ message }) => …)`. There is no `key` |
-| `post` and `maxMessages` of `Property` | `choice` and `maxChoices` |
+| `post` of `Property`, later `choice` and `maxChoices` | `message` and `maxMessages`. `told` of a `Property.Turn` holds messages |
+| `story.press` with a choice, on a game or a page | `story.tell(player, new Play({ card }))` |
 
 `Session.run` and `Story.simulate` are Effects, for every game and not only for one with physics. Write `yield*` before the call inside an `Effect.gen`. `story.tick()` is a plain call and `session.tick()` is an Effect.
 
@@ -342,10 +351,10 @@ The same steps apply to 3D. These names changed as well.
 | A `Node.group` that spawns on `Node.joined` and frees on `Node.left` | [`Player.each`](/guides/nodes/#give-each-player-a-branch) |
 | A `player` prop that goes from node to node | `yield* Player.Me` |
 | `Node.input(Pad, player)`, `Node.pressed(Pad.Fire, player)` and `Node.capture([Pad], player)` in a game | `Input.read(Pad)`, `Input.pressed(Pad.Fire)` and `Input.capture([Pad])` in the branch of the player |
-| `Node.pressed(Pad.Fire)` in a game, with `{ player, data }` | `Player.anyone.pressed(Pad.Fire)`, with `{ by, data }`, or `Input.pressed` in a game with `players: 1` |
+| `Node.pressed(Pad.Fire)` in a game, with `{ player, data }` | `Player.anyone.pressed(Pad.Fire)`, with `{ by }`, or `Input.pressed` in a game with `players: 1` |
 | `Node.joined` or `Node.players` on a page, to add a HUD for each player | `Seat.each("Huds", Hud, { in: match })`, or [`Seat.follow`](/guides/page/#give-each-person-a-part-of-the-page) |
 | `Node.input(Pad, player)`, `Node.pressed(Pad.Menu, player)` and `Node.press(Pad.Boost, player)` on a page | `Input.read(Pad)`, `Input.pressed(Pad.Menu)` and `Input.press(Pad.Boost)` in the branch of a seat, or `Seat.of(seat)` |
-| `Node.pressed(Pad.Menu)` on a page, with `{ player, data }` | `Seat.anyone.pressed(Pad.Menu)`, with `{ by, data }` |
+| `Node.pressed(Pad.Menu)` on a page, with `{ player, data }` | `Seat.anyone.pressed(Pad.Menu)`, with `{ by }` |
 | `Node.capture("all")` on a page | `Seat.anyone.capture("all")` |
 | `Input.press()` as the source of a button | `Input.click()`, with the same options. A binding that a player saved still works |
 | `Input.read(frame, Pad.Steer)` and `Input.pressed(frame, Pad.Boost)` | Removed. `frame.actions[Pad.Steer.id]` is a number, or `{ held, pressed }` for a button, and absent when neutral |
@@ -357,7 +366,7 @@ The same steps apply to 3D. These names changed as well.
 | `authority` on a host or a session | Removed. What the authority says belongs to no player |
 | `messages` in a frame | Removed. `room.tell(message)` in a room, and `session.submit(message)` in `Session.run` |
 | `roster` and `authority` of a recording | `players`, a list of `{ at, players: [{ id, here }] }`, and `told` of a tick |
-| `messages` on `Replica.define` | `input`, with the choices a view may make |
+| `messages` on `Replica.define`, and `input` for its choices | `accepts`, with each `Message.player` a player may send |
 | `Session.add("Match", Session.local(Race, { seed, fill, resume, props }))` | `Session.add("Match", Race, { at: Session.here({ seed, fill, resume }), props })` |
 | `Session.add("Match", Session.online(Race, { room, props }))` | `Session.add("Match", Race, { at: Session.room(room), props })` |
 | `Session.add("Match", Session.replica(View, { room, lead }))` | `Session.watch("Match", View, { at: Session.room(room), lead })` |
@@ -380,7 +389,7 @@ The imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and 
 
 - Chords, trigger thresholds and pointer deltas as sources. Read the sampled actions and combine them in a node.
 - Rebinding an axis by listening for a key. Give the axis its new sources with [`rebind`](/guides/input/#rebind-controls).
-- Deadlines on a request. A press or a choice that reaches the authority late happens in the next open tick.
+- Deadlines on a request. A press or a message that reaches the authority late happens in the next open tick.
 - Drawing from a worker onto an `OffscreenCanvas`. The worker runs the match and the page draws it.
 - Interpolation settings of a replica. Use `Node.between(table.model, mix)`.
 - One subtree that stops while its siblings go on. Freeze the whole match, or skip the work in `Node.process`.
