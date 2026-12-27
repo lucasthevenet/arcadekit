@@ -6,7 +6,7 @@ A node of the page draws itself. To draw a node of a game, write one that **foll
 
 | Form | What it makes |
 | --- | --- |
-| `Draw2D.Circle.add("Hull", { x, y, radius, fill })` | One shape, around the origin of the node that adds it. Each value is plain or an Effect. `Rect`, `Text`, `Image`, `Sprite`, `Particles` and `Camera` work the same way. `Draw3D` of `@arcadekit/three` has those in space. |
+| `Draw2D.Circle.add("Hull", { x, y, radius, fill })` | One shape, around the origin of the node that adds it. Each value is plain or an Effect. `Rect`, `Text`, `Image`, `Sprite`, `AnimatedSprite`, `Particles` and `Camera` work the same way. `Draw3D` of `@arcadekit/three` has those in space. |
 | `Canvas.paint(h => shapes)` | Many shapes from one list, asked for before each displayed frame. `Pixi`, `Three` and `Vgpu` from their own packages have a `paint` with the shapes of their library. |
 | `Node.follow(Boat, BoatView)` | A `BoatView` for every boat below the followed node. The page says which game: `Node.follow(Run, RunView, { in: run })`. |
 | `Browser.surface(Voyage, { size: [320, 180] })` | The canvas with everything that a voyage and the nodes below it draw. `size: "fill"` follows the element. |
@@ -160,7 +160,7 @@ export class RunStatus extends Node.Service<RunStatus>()("RunStatus", {
 | A text field | `const field = yield* UI.TextField.add("Name", { label, value: state })`, where `value` is a `Node.state("")`. `Node.connect(field.submitted, ...)` hears Enter. |
 | HTML on the canvas | `UI.Html.add("Article", { grow: 1 }, h => h.p("..."))`. Give it a size. Only for links, long text and pickers: controls work with screen readers without it. |
 | A list | `UI.Scroll.add("List", { label }, UI.Column.add("Rows", {}, Node.each("Row", Row, items, item => item.id)))`. `Row` gets a `Node.Reading` of its item as props. For some hundreds of rows. |
-| Gamepad and keys in a menu | `actions: [UI.Keys]` on the page, and `Node.capture("all")` in the menu. The focus stays in it. |
+| Gamepad and keys in a menu | `input: [UI.Keys]` on the page, and `Seat.anyone.capture("all")` in the menu. The focus stays in it. |
 | A control of your own | `const { size } = yield* UI.control({ role, label, size })`, then draw from 0, 0 to `size` |
 | Another look for a part of the page | `Effect.provideServiceEffect(UI.Theme, Effect.map(UI.Theme, theme => ({ ...theme, gap: 4 })))` around `add` |
 | Test it | `story.ui(view, { size }).find("progressbar", "Beacons lit")` gives its `rect` and `value`, and its `tap` presses it |
@@ -173,17 +173,17 @@ Bindings live on [the action](./nodes.md), so the rules and the view never name 
 | --- | --- |
 | `Input.keys(negative, positive)`, `Input.key(code)` | Physical key codes, such as `KeyW` |
 | `Input.padAxis(name)`, `Input.pad(name)` | A gamepad stick or button |
-| `Input.pointer(axis, { zone })`, `Input.press({ zone })` | Mouse and touch on the surface |
+| `Input.pointer(axis, { zone })`, `Input.click({ zone })` | Mouse and touch on the surface |
 | `Input.pointer(axis, { zone, hover: false })` | A stick on the screen. It stays at 0 until a press begins in the zone. |
 | `Input.wheel(axis)` | The notches the mouse wheel turned since the last tick, from −1 to 1 |
 
 The strongest source wins, so a keyboard and a pad can both be plugged in. Give a second local player their own keys with `{ seats: { 1: [...] } }`. Add `{ repeat: { delay, interval } }` to a button for menu movement. Pass `{ steps }` to an axis to round it, which keeps network frames small.
 
-A wheel says how far it turned, and every other axis source says where it is. Add up a wheel axis in `Node.process`. An online session counts every notch once. In a frame built by hand, name the axis in `turned` as well as in `actions`: `{ actions: { [Lens.Zoom.id]: 1 }, turned: { [Lens.Zoom.id]: 0 }, groups: [], messages: [] }`.
+A wheel says how far it turned, and every other axis source says where it is. Add up a wheel axis in `Node.process`. An online session counts every notch once. In a frame built by hand, name the axis in `turned` as well as in `actions`: `{ actions: { [Lens.Zoom.id]: 1 }, turned: { [Lens.Zoom.id]: 0 }, groups: [] }`.
 
-When the camera turns, turn the stick before the session gets it. `Input.map(group, change)` returns new values for the axes of a group, and `Session.add` takes an Effect of it as `input`. Rotate with `Vec2.rotate` from `arcadekit/math`. If the rules need to know where the player looks, map the angle onto an axis without sources, `Look: Input.axis([])`, and rotate in the node. Keep `Math.sin` and `Math.cos` of such input out of an online game, because browsers round them differently. Read [Turn a stick by the camera](https://arcadekit.dev/guides/input/#turn-a-stick-by-the-camera).
+When the camera turns, turn the stick before the session gets it. `yield* Input.map(group, change)` does that in the [branch of a seat](./page.md), such as a camera that `Seat.each` adds. `change` gets the values of the group and returns an Effect of the axes to change. Rotate with `Vec2.rotate` from `arcadekit/math`. If the rules need to know where the player looks, map the angle onto an axis without sources, `Look: Input.axis([])`, and rotate in the node. Keep `Math.sin` and `Math.cos` of such input out of an online game, because browsers round them differently. Read [Turn a stick by the camera](https://arcadekit.dev/guides/input/#turn-a-stick-by-the-camera).
 
-Pass every group to `Browser.run(view, element, { actions })`. Draw controls that show where to touch. Focus the game for keyboard input. Losing focus releases every control. `yield* Input.Bindings` in a node of the page lets players rebind actions, and `Input.layerBindings` keeps their choices.
+Pass every group and every game to `Browser.run(view, element, { input })`. What the page listens to and `input` lacks does not compile. Draw controls that show where to touch. Focus the game for keyboard input. Losing focus releases every control. `yield* Input.bindings` in the [branch of a seat](./page.md) lets a player rebind actions, and `Input.layerBindings` keeps their choices.
 
 Read [Input and local players](https://arcadekit.dev/guides/input/).
 
@@ -192,8 +192,9 @@ Read [Input and local players](https://arcadekit.dev/guides/input/).
 - Give every shape in a paint a key unique within it. For a changing list, use the identity of the entity so that reordering keeps the intended object.
 - Decide with the state and move with `Node.between`. Snap across teleports. Do not keep a previous value yourself: `Node.between` already starts from what the last tick showed, also after a rollback.
 - For picking, map the pointer through `Viewport.pointer` and the displayed `Camera2D` or `Camera3D` from `arcadekit/camera`. Use `arcadekit/quality` for resolution scaling and culling.
-- Step gameplay markers from `arcadekit/animation` once per tick in a node and sample poses for display. Use `arcadekit/timeline` for sequences and `arcadekit/particles` for bounded effects with their own randomness.
-- To animate a glTF model in Three, pass `clips` to `Draw3D.Model`, each with a `time` that comes from the state of the game. Do not run an `AnimationMixer` of your own. Read [Animate a model](https://arcadekit.dev/guides/renderers/#animate-a-model).
+- Play the clips of a sprite sheet with `Animation.add("Body", Bird)` from `arcadekit/animation`, where `Bird` comes from `Animation.sprites`. Put it in the game when the rules listen to `body.markers` or `body.ended`, or on the page when it is only seen. Draw `body.pose` with `Draw2D.AnimatedSprite`. Do not count frames yourself. Read [Clips and animation](https://arcadekit.dev/guides/animation/).
+- Use `Tween.make` and `Timeline.make` from `arcadekit/timeline` in a node for values that move over time. They are smooth between ticks without `Node.between`. Use `arcadekit/particles` for bounded effects with their own randomness.
+- To animate a glTF model in Three, play an `Animation.model` in the game and pass `clips: Node.between(hiker.legs, Animation.mix)` to `Draw3D.Model`. A list of your own works too, each clip with a `time` that comes from the state of the game. Do not run an `AnimationMixer` of your own. Read [Animate a model](https://arcadekit.dev/guides/renderers/#animate-a-model).
 - Show the goal, the available controls and the outcome of the last interaction. `arcadekit/accessibility` supports focus, preferences, localized messages and captions. Provide feedback beyond color and sound.
 
 Read [Sprites](https://arcadekit.dev/guides/sprites/), [Cameras](https://arcadekit.dev/guides/camera/) and [Accessibility](https://arcadekit.dev/guides/accessibility/).

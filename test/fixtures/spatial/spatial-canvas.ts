@@ -70,7 +70,7 @@ class ChartView extends Node.Service<ChartView>()("ChartView", {
 /** The page. It holds the survey, and the chart that follows it. */
 class Station extends Node.Service<Station>()("Station", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Survey", Session.local(SurveyGame))
+    const match = yield* Session.add("Survey", SurveyGame)
     yield* Node.follow(Survey, ChartView, { in: match })
     return { match }
   })
@@ -115,7 +115,7 @@ const StationView = Browser.node(Station, (h, { match }) => h.main(
   h.session(match, Findings)
 ))
 
-export const play = Browser.run(StationView, document.getElementById("ui")!, { actions: [Scanner] }).pipe(
+export const play = Browser.run(StationView, document.getElementById("ui")!, { input: [Scanner] }).pipe(
   Effect.scoped,
   Effect.provide([Canvas.layer, Layer.provide(Input.layerBindings({ key: "spatial" }), KeyValueStore.layerMemory)])
 )

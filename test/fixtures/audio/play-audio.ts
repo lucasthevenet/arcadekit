@@ -22,7 +22,7 @@ const device = Audio.silent({
 })
 
 const play = Effect.gen(function*() {
-  const story = yield* Story.run(PracticeView, { actions: [Pad] })
+  const story = yield* Story.run(PracticeView, { input: [Pad] })
   for (let tick = 1; tick <= 120; tick++) {
     if (tick === 1 || tick === 31) yield* story.click(Sprint, Pad.Boost)
     yield* story.tick()

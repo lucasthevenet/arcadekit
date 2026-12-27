@@ -13,7 +13,7 @@ class Tally extends Node.Service<Tally>()("Tally", {
   props: Schema.Struct({ player: Player.Id, cap: Schema.Int }),
   make: Effect.fnUntraced(function*({ player, cap }) {
     const n = yield* Node.state(0, { schema: Schema.Int })
-    yield* Node.connect(Node.pressed(Slate.Add, player), ({ by }) => n.update(n => Math.min(cap, n + by)))
+    yield* Node.connect(Player.of(player).pressed(Slate.Add), ({ by }) => n.update(n => Math.min(cap, n + by)))
     return { n: n.get }
   })
 }) {}
@@ -22,7 +22,7 @@ class Clerk extends Node.Service<Clerk>()("Clerk", {
   make: Effect.fnUntraced(function*() {
     const total = yield* Node.state(0, { schema: Schema.Int }), next = yield* Node.state(0, { schema: Schema.Int })
     const later = yield* Node.timer("0.1 seconds", Effect.flatMap(next.get, by => total.update(n => n + by)))
-    yield* Node.connect(Node.pressed(Slate.Later), ({ data: { by } }) =>
+    yield* Node.connect(Player.anyone.pressed(Slate.Later), ({ data: { by } }) =>
       Effect.all([next.set(by), later.start(), Node.announce(new Added({ by }))]))
     return { total: total.get }
   })
@@ -31,7 +31,7 @@ class Board extends Node.Service<Board>()("Board", {
   make: Effect.fnUntraced(function*() {
     const clerk = yield* Clerk.add("Clerk")
     const tallies = yield* Node.group("Tallies", Tally)
-    yield* Node.connect(Node.joined, player => tallies.spawn({ player, cap: 9 }))
+    yield* Node.connect(Player.joined, ({ id: player }) => tallies.spawn({ player, cap: 9 }))
     return { total: clerk.total, tallies: Effect.flatMap(tallies.all, all => Effect.forEach(all, tally => tally.n)) }
   })
 }) {}
@@ -55,7 +55,7 @@ interface Knot {
   born?: Record<string, unknown>
 }
 /** A checkpoint as a forger sees it. */
-type Loose = Record<string, unknown> & { roster: unknown, tree: Record<string, unknown> & { root: Knot } }
+type Loose = Record<string, unknown> & { players: unknown, tree: Record<string, unknown> & { root: Knot } }
 
 describe("a checkpoint", () => {
   it.effect("carries on exactly where it was saved, pending timers included", () => Effect.gen(function*() {
@@ -71,6 +71,7 @@ describe("a checkpoint", () => {
 
   const clerk = ({ tree }: Loose) => tree.root.children[0]!, group = ({ tree }: Loose) => tree.root.children[1]!
   const first = (state: Loose) => group(state).children[0]!, second = (state: Loose) => group(state).children[1]!
+  const seat = (id: string, slot: number) => ({ id, slot, here: true })
   const broken: Readonly<Record<string, (state: Loose) => void>> = {
     "another format": state => { state["format"] = 4 },
     "no format": state => { delete state["format"] },
@@ -84,9 +85,10 @@ describe("a checkpoint", () => {
     "a tick that lasts no time": state => { state.tree["dt"] = 0 },
     "a seed past 32 bits": state => { state["seed"] = 2 ** 32 },
     "a random state that is not one": state => { state.tree["random"] = 2 ** 32 },
-    "a roster that is not a list": state => { state.roster = "0" },
-    "a member twice": state => { state.roster = state.tree["roster"] = ["0", "0"] },
-    "members that are not the tree's": state => { state.roster = ["0"] },
+    "players that are not a list": state => { state.players = "0" },
+    "a player twice": state => { state.players = state.tree["players"] = [seat("0", 0), seat("0", 1)] },
+    "two players in one slot": state => { state.players = state.tree["players"] = [seat("0", 0), seat("1", 0)] },
+    "players that are not the tree's": state => { state.players = [seat("0", 0)] },
     "no nodes": state => { Object.assign(state.tree, { root: null }) },
     "another root": state => { state.tree.root.type = "Bored" },
     "a child of another class": state => { clerk(state).type = "Tally" },
@@ -144,7 +146,7 @@ describe("a checkpoint", () => {
       make: Effect.fnUntraced(function*() {
         const held = yield* Node.state(value, { schema })
         const coins = yield* Node.group("Coins", Coin)
-        yield* Node.connect(Node.joined, () => coins.spawn({ held: value }))
+        yield* Node.connect(Player.joined, () => coins.spawn({ held: value }))
         return { held: held.get, coins: Effect.map(coins.all, all => all.map(coin => coin.held)) }
       })
     }) {}

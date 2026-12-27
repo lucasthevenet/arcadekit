@@ -25,17 +25,14 @@ export const RaceScene = Node.implement(Race, {
       yield* phase.set("Over")
       yield* Node.announce(new RaceOver({ winner: player }))
     })
-    const boats = yield* Node.group("Boats", Boat, ({ lap, player }) =>
-      Node.connect(lap, Effect.fnUntraced(function*(count) {
-        yield* scoreboard.done(player, count)
-        if (count === laps) yield* finish(player)
-      })))
+    const boats = yield* Player.each("Boats", Boat, {
+      wire: ({ lap }, { id }) => Node.connect(lap, Effect.fnUntraced(function*(count) {
+        yield* scoreboard.done(id, count)
+        if (count === laps) yield* finish(id)
+      }))
+    })
 
     yield* Node.connect(countdown.go, () => phase.set("Racing"))
-    yield* Node.connect(Node.joined, Effect.fnUntraced(function*(player) {
-      yield* boats.spawn({ player, lane: (yield* Node.players).indexOf(player) })
-    }))
-    yield* Node.connect(Node.left, player => boats.free(boat => boat.player === player))
 
     return {
       phase: phase.get, finished: finished.get, laps, lapOf: course.lapOf,

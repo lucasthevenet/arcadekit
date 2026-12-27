@@ -19,7 +19,7 @@
  * }) {}
  *
  * export const program = Effect.gen(function*() {
- *   const session = yield* Session.run(Session.local(Node.simulation(Ball)))
+ *   const session = yield* Session.run(Node.simulation(Ball))
  *   yield* session.tick()
  * }).pipe(Effect.provide(Rapier2D.layer))
  * ```

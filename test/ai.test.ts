@@ -1,107 +1,14 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
-import { Effect, Schema } from "effect"
-import { Input, Message, Node, Player, Session } from "arcadekit"
-import { Component, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
+import { Effect } from "effect"
+import { Input, Mode, Node, Player, Session } from "arcadekit"
 import { Story } from "arcadekit/testing"
 import { Controls, MeadowGame } from "./fixtures/ai/ai.ts"
-import { Behavior, Statechart } from "arcadekit/ai"
+import { Behavior } from "arcadekit/ai"
 import { nodesOf } from "../packages/arcadekit/dist/inspector/source.js"
-
-class Alert extends Message.make("Alert", { level: Schema.Int }) {}
-class Leave extends Message.make("Leave") {}
-class Wake extends Message.make("Wake") {}
-const duty = Statechart.make({
-  name: "Duty", initial: "Working", accepts: [Alert, Leave, Wake],
-  states: {
-    Working: { initial: "Patrol", on: { Alert: "Asleep", Leave: "Asleep" }, after: { ticks: 6, target: "Asleep" } },
-    Patrol: { parent: "Working", initial: "Look", on: { Wake: "Patrol" } },
-    Look: { parent: "Patrol", on: { Alert: [
-      { target: "Look", when: e => e.level >= 5 },
-      { target: "Move", when: (e, s) => e.level > 0 && s.elapsed >= 1 }
-    ] } },
-    Move: { parent: "Patrol", after: { ticks: 2, target: "Look" } },
-    Asleep: { on: { Wake: "Working" } }
-  }
-})
-const decodeMode = Schema.decodeUnknownSync(duty.schema)
-
-it("statecharts descend to the initial leaf, try guards in order and bubble unmatched messages", () => {
-  const start = duty.initial()
-  assert.ok(duty.matches(start, "Working") && duty.matches(start, "Patrol") && duty.matches(start, "Look"))
-  assert.equal(duty.matches(start, "Move"), false)
-  assert.equal(duty.send(start, new Alert({ level: 2 })).state.value, "Asleep")
-  const one = duty.step(start).state
-  const reentry = duty.send(one, new Alert({ level: 5 }))
-  assert.deepEqual(reentry.entered, ["Look"])
-  assert.deepEqual(reentry.exited, ["Look"])
-  assert.equal(reentry.state.elapsed, 0)
-  const change = duty.send(one, new Alert({ level: 2 }))
-  assert.deepEqual(change.exited, ["Look"])
-  assert.deepEqual(change.entered, ["Move"])
-  const reset = duty.send(change.state, new Wake())
-  assert.deepEqual(reset.exited, ["Move", "Patrol"])
-  assert.deepEqual(reset.entered, ["Patrol", "Look"])
-  assert.deepEqual(reset.state.parents.map(p => p.elapsed), [1, 0])
-  const sleep = duty.send(one, new Alert({ level: 0 }))
-  assert.deepEqual(sleep.exited, ["Look", "Patrol", "Working"])
-  assert.deepEqual(sleep.entered, ["Asleep"])
-  assert.equal(duty.send(sleep.state, new Leave()).state, sleep.state)
-  assert.deepEqual(duty.send(sleep.state, new Wake()).state, start)
-  assert.ok(Object.isFrozen(start.parents[0]) && Object.isFrozen(change.entered))
-})
-
-it("parent timers survive sibling switches, checkpoints and independent branches", () => {
-  const one = duty.step(duty.initial()).state
-  const move = duty.send(one, new Alert({ level: 2 })).state
-  const two = duty.step(move).state
-  assert.equal(two.value, "Move")
-  assert.equal(two.elapsed, 1)
-  const restored = decodeMode(JSON.parse(JSON.stringify(Schema.encodeSync(duty.schema)(two))))
-  const three = duty.step(restored)
-  assert.deepEqual(three, duty.step(two))
-  assert.deepEqual(three.entered, ["Look"])
-  assert.deepEqual(three.state.parents.map(p => p.elapsed), [3, 3])
-  const five = duty.step(duty.step(three.state).state).state
-  assert.equal(five.elapsed, 2)
-  const six = duty.step(five)
-  assert.deepEqual(six.entered, ["Asleep"])
-  assert.deepEqual(six.exited, ["Look", "Patrol", "Working"])
-  assert.equal(duty.step(one).state.elapsed, 2)
-  assert.equal(one.elapsed, 1)
-  assert.throws(() => decodeMode({ ...two, parents: [] }))
-  assert.throws(() => decodeMode({ ...two, value: "Patrol" }))
-  assert.throws(() => decodeMode({ ...two, elapsed: 2 }))
-  assert.throws(() => decodeMode({ ...two, parents: [...two.parents].reverse() }))
-  assert.throws(() => duty.step({ ...two, elapsed: -1 }))
-  assert.throws(() => duty.send(one, { _tag: "Alert", level: NaN }))
-})
-
-it("a simultaneous child timeout wins, then the overdue parent fires on the next tick", () => {
-  const chart = Statechart.make({
-    name: "Shift", initial: "Day",
-    states: {
-      Day: { initial: "Morning", after: { ticks: 1, target: "Night" } },
-      Morning: { parent: "Day", after: { ticks: 1, target: "Evening" } },
-      Evening: { parent: "Day" }, Night: {}
-    }
-  })
-  const first = chart.step(chart.initial())
-  assert.equal(first.state.value, "Evening")
-  assert.equal(chart.step(first.state).state.value, "Night")
-})
-
-it("malformed statecharts and dynamic handler errors fail at the boundary", () => {
-  const compile = (states: object) => Statechart.make({ name: "X", initial: "A", accepts: [Wake], states: states as never })
-  for (const states of [
-    {}, { A: { parent: "Missing" } }, { A: { initial: "A" } }, { A: {}, B: { parent: "A" } },
-    { A: { parent: "B", initial: "B" }, B: { parent: "A", initial: "A" } },
-    { A: { on: { Other: "A" } } }, { A: { on: { Wake: "Z" } } }, { A: { on: { Wake: [] } } },
-    { A: { on: { Wake: ["A", "A"] } } }, { A: { after: { ticks: 0, target: "A" } } }
-  ]) assert.throws(() => compile(states))
-  const bad = compile({ A: { on: { Wake: { target: "A", when: () => Promise.resolve(true) } } } })
-  assert.throws(() => bad.send(bad.initial(), new Wake()), /boolean/)
-})
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { does, everywhere, quiet, through } from "./everywhere.ts"
+import { many, shared } from "./hosting.ts"
 
 /** A node with a tree of its own, and a log of what its tasks did. */
 const mindOf = <Name extends string, R>(
@@ -115,13 +22,13 @@ const mindOf = <Name extends string, R>(
       const on = yield* Node.state(false), lines = yield* Node.state<readonly string[]>([])
       const log = (line: string) => lines.update(all => [...all, line])
       const mind = yield* Behavior.make(build({ log, on: on.get }))
-      yield* Node.connect(Node.pressed(Pad.Toggle), () => on.update(now => !now))
-      yield* Node.connect(Node.pressed(Pad.Restart), () => mind.restart)
+      yield* Node.connect(Input.pressed(Pad.Toggle), () => on.update(now => !now))
+      yield* Node.connect(Input.pressed(Pad.Restart), () => mind.restart)
       yield* Node.process(mind.tick)
       return { active: mind.active, elapsed: mind.elapsed, lines: lines.get }
     })
   }) {}
-  return Node.simulation(Agent, { input: [Pad] })
+  return Node.simulation(Agent, { input: [Pad], players: 1 })
 }
 const Pad = Input.actions("Mind", { Toggle: Input.button(), Restart: Input.button() })
 const player = Player.Id.make("0")
@@ -253,10 +160,10 @@ const GuardScene = Node.implement(Guard, {
 const WatchScene = Node.implement(Watch, {
   make: Effect.gen(function*() {
     const alarm = yield* Node.state(false), guards = yield* Node.group("Guards", GuardScene)
-    yield* Node.connect(Node.pressed(Pad.Toggle), () => alarm.update(on => !on))
+    yield* Node.connect(Input.pressed(Pad.Toggle), () => alarm.update(on => !on))
     // The guard runs its own tasks, whoever starts it over.
-    yield* Node.connect(Node.pressed(Pad.Restart), () => Effect.flatMap(guards.all, all => all[0]!.restart))
-    yield* Node.connect(Node.joined, () => guards.spawn({ x: 0 }))
+    yield* Node.connect(Input.pressed(Pad.Restart), () => Effect.flatMap(guards.all, all => all[0]!.restart))
+    yield* Node.connect(Player.joined, () => guards.spawn({ x: 0 }))
     yield* Node.after("50 millis", guards.spawn({ x: 100 }))
     return {
       alarm: alarm.get,
@@ -264,7 +171,7 @@ const WatchScene = Node.implement(Watch, {
     }
   })
 })
-const WatchGame = Node.simulation(WatchScene, { input: [Pad] })
+const WatchGame = Node.simulation(WatchScene, { input: [Pad], players: 1 })
 
 it.effect("nodes that share a tree each stand where they are, also after a checkpoint", () => Effect.gen(function*() {
   const live = yield* Story.simulate(WatchGame, { roster: [player] })
@@ -292,8 +199,39 @@ it.effect("the tasks of a node run as that node, whoever starts its tree over", 
   assert.deepEqual(story.read(watch => watch.guards)[0], { x: 5.5, active: "Walk" })
 }))
 
+it("a tree in a mode begins anew with it, and a task may leave the mode", () => {
+  class Sentry extends Node.Service<Sentry>()("Sentry", {
+    make: Effect.gen(function*() {
+      const lines = yield* Node.state<readonly string[]>([])
+      const log = (line: string) => lines.update(all => [...all, line])
+      const duty = yield* Mode.make<{ Guard: void; Sleep: void }>()("Duty", "Guard", duty => ({
+        Guard: Effect.gen(function*() {
+          const mind = yield* Behavior.make(Behavior.sequence(
+            Behavior.action("Begin", log("begin")),
+            Behavior.ensuring(Behavior.wait("Watch", ticks(3)), log("watched")),
+            Behavior.action("Retire", duty.go("Sleep")),
+            Behavior.action("Late", log("late"))
+          ))
+          yield* Node.process(mind.tick)
+          yield* Node.connect(Input.pressed(Pad.Toggle), () => duty.go("Sleep"))
+        }),
+        Sleep: Node.after(ticks(2), duty.go("Guard"))
+      }))
+      return { duty: duty.now, lines: lines.get }
+    })
+  }) {}
+  const game = Node.simulation(Sentry, { input: [Pad], players: 1 })
+  const script = [...quiet(2), does(Pad.Toggle), ...quiet(12)]
+  const seen = through(game, Sentry, script, sentry => Effect.all(sentry))
+  // It was sent to sleep in its first watch, so that one was not over. The second one ended by itself.
+  // The tick in which a task leaves goes on to the end, as the rest of a handler does.
+  assert.deepEqual(seen.at(-1)!.lines.slice(0, 5), ["begin", "begin", "watched", "late", "begin"])
+  assert.deepEqual(seen.slice(8, 11).map(it => it.duty), ["Sleep", "Sleep", "Guard"])
+  everywhere(game, script)
+})
+
 it.effect("a tool shows the running task under the name that the node offers it as", () => Effect.gen(function*() {
-  const session = yield* Session.run(Session.local(mindOf(() => Behavior.wait("Idle", "1 second"))))
+  const session = yield* Session.run(mindOf(() => Behavior.wait("Idle", "1 second")))
   yield* session.tick()
   const [agent] = nodesOf(session.state)
   assert.deepEqual(agent!.state.at(-1), { name: "active", value: { active: "Idle", elapsed: 1 } })
@@ -309,37 +247,6 @@ it.effect("trees that cannot work are refused", () => Effect.gen(function*() {
   })
   yield* fails(() => Behavior.action("Late", Effect.promise(async () => {})), /cannot wait/)
   yield* fails(() => Behavior.action("Odd", Effect.succeed(1) as never), /Odd gave 1/)
-}))
-
-it.effect("statecharts keep independent modes in an ECS world after checkpoint and restore", () => Effect.gen(function*() {
-  const Mode = Component.value("Mode", duty.schema)
-  const Worker = Prefab.make("Worker", { mode: Mode })
-  const agents = Query.make({ write: { mode: Mode } })
-  const decide = System.define("Decide", { phase: Phase.intent, query: agents })
-    .make(({ rows }) => {
-      rows.forEach(row => { row.mode = duty.step(row.mode).state })
-    })
-  const Plant = World.define({ components: [Mode], systems: [decide] })
-  class Factory extends Node.Service<Factory>()("Factory", {
-    make: Effect.fnUntraced(function*() {
-      const floor = yield* World.add("Floor", Plant, world => {
-        for (let i = 0; i < 32; i++) world.spawn(Worker, { mode: duty.initial() })
-      })
-      return { agents: Effect.map(floor.view, world => world.rows(agents)) }
-    })
-  }) {}
-  const FactoryGame = Node.simulation(Factory)
-  const live = yield* Story.simulate(FactoryGame)
-  live.tick()
-  const saved = live.checkpoint()
-  const restored = yield* Story.simulate(FactoryGame)
-  restored.restore(saved)
-  for (let i = 0; i < 5; i++) {
-    live.tick()
-    restored.tick()
-    assert.equal(restored.checkpoint(), live.checkpoint())
-  }
-  for (const row of restored.read(factory => factory.agents)) assert.equal(row.mode.value, "Asleep")
 }))
 
 const keeper = Player.Id.make("0")
@@ -362,10 +269,10 @@ it.effect("retargeting mid-gather cancels that wait and carrying keeps its load 
   story.tick()
   assert.equal(bee().active, "Shelter")
   story.tick(239)
-  assert.equal(story.read(meadow => meadow.sky).value, "Drizzle")
+  assert.equal(story.read(meadow => meadow.sky), "Drizzle")
   assert.equal(bee().nectar, 1)
   story.tick(160)
-  assert.equal(story.read(meadow => meadow.sky).value, "Sunny")
+  assert.equal(story.read(meadow => meadow.sky), "Sunny")
   assert.equal(bee().honey, 1)
   assert.equal(bee().nectar, null)
   assert.equal(story.read(meadow => meadow.flower), 2)
@@ -376,10 +283,10 @@ it.effect("late rain rolls a predicted harvest back and matches an in-order game
     // The keeper's machine sends its frames to this one, which is the authority and predicts what has not arrived.
     // The window is wider than the stretch below, so the authority waits for the keeper instead of confirming a
     // prediction after the default grace of six ticks.
-    const game = yield* Session.run(Session.online(MeadowGame, { room: "pollination", seats: 1 }), {
-      role: "authority", authority: keeper, checkpointInterval: 1, maxPrediction: 24, confirmationDelay: 12
+    const game = yield* shared(many(MeadowGame, { room: "pollination", seats: 1 }), {
+      role: "authority", checkpointInterval: 1, maxPrediction: 24, confirmationDelay: 12
     })
-    game.line.enroll(1, [keeper])
+    game.line.enroll(1, present([keeper]))
     for (let tick = 1; tick <= 104; tick++) {
       yield* game.tick({ [keeper]: Input.neutral })
       yield* game.confirm(tick)

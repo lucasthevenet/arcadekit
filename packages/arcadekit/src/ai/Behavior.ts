@@ -38,7 +38,8 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { jsonOf } from "../internal/json.js"
 import { cellOf } from "../internal/node/cell.js"
-import { Making, ticksIn, within } from "../internal/node/tree.js"
+import { ticksIn } from "../internal/node/time.js"
+import { Making, within } from "../internal/node/tree.js"
 import type { Deferred } from "../Node.js"
 
 /** How a task stands after a tick. */

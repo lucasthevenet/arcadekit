@@ -78,15 +78,15 @@ function validate(element: HTMLElement, recording: string, seconds: number) {
     const assets = yield* recoverAssets
     const replay = yield* Replay.verify(PegDropGame, yield* Replay.decode(recording))
     const start = replay.state.tick
-    const open = (resume: string) => Browser.attach(Board, element, { actions: [Pad], props: { resume } })
+    const open = (resume: string) => Browser.attach(Board, element, { input: [Pad, PegDropGame], props: { resume } })
 
     // A damaged save is refused by its own session. The page around it keeps running, and says why.
     const { latest, prior } = yield* recoverSave(replay.checkpoint)
     const rejected = yield* Effect.scoped(Effect.map(open(latest.value), game => game.read(({ match }) => match.link)))
-    if (rejected.status !== "rejected") throw new Error("Expected the damaged checkpoint to fail")
+    if (rejected.status !== "refused") throw new Error("Expected the damaged checkpoint to fail")
     clean(element)
     // The page opens the board and runs its next tick in one go, so that tick is what a restore is held to.
-    const expected = yield* Session.run(Session.local(PegDropGame, { resume: replay.checkpoint }))
+    const expected = yield* Session.run(PegDropGame, { resume: replay.checkpoint })
     yield* expected.tick()
     for (let i = 0; i < 3; i++) {
       yield* Effect.scoped(Effect.gen(function*() {
@@ -130,7 +130,7 @@ function validate(element: HTMLElement, recording: string, seconds: number) {
     const { total, windows } = samples.finish(lastTick)
     return {
       assets, replay: { tick: start, hash: replay.hash },
-      save: { rejected: rejected.reason?.split(":")[0], revision: prior.revision },
+      save: { rejected: rejected.detail?.split(":")[0], revision: prior.revision },
       graphics, seconds, budgets, total, windows, score: score() - before, ...drops(), resumes: clock.resumes
     }
   })).pipe(Effect.provide([services, Rapier2D.layer, Canvas.configure({ pixelRatio: 2 }).layer]))

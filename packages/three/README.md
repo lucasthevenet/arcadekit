@@ -20,7 +20,7 @@ class RinkView extends Node.Service<RinkView>()("RinkView", {
 }) {}
 
 const page = Browser.game(RinkGame, RinkView, { size: [320, 180] })
-const run = Browser.run(page, element, { actions: [Pad] }).pipe(Effect.provide(Three.layer), Effect.scoped)
+const run = Browser.run(page, element, { input: [Pad] }).pipe(Effect.provide(Three.layer), Effect.scoped)
 ```
 
 Use `Rink`, `RinkGame` and `Pad` from [A first node](https://arcadekit.dev/guides/first-node/).
@@ -71,7 +71,7 @@ Transforms accept Euler angles in `rotation` or an XYZW unit quaternion in `quat
 
 ## Lighting and post-processing
 
-Provide `Three.configure({ shadows: true, graph }).layer`, set `castShadow` on a directional or point light and the casting meshes, and `receiveShadow` on lit surfaces. Lights accept `shadowSize` and `shadowBias`. `Draw3D.Fog.add("Haze", { color, density })` puts fog in the picture. With `{ color, near, far }` it goes evenly from one distance to the other. Lit primitives support `roughness`, `metalness` and `emissive`. Provide an environment texture through the renderer settings. A `Draw3D.Model` accepts named `morphs` weights and `clips`, the animations of a glTF model with a time and a weight each. See [Animate a model](https://arcadekit.dev/guides/renderers/#animate-a-model). `Three.lod(distance, [[0, near], [12, far]])` selects detail at inclusive distances.
+Provide `Three.configure({ shadows: true, graph }).layer`, set `castShadow` on a directional or point light and the casting meshes, and `receiveShadow` on lit surfaces. Lights accept `shadowSize` and `shadowBias`. `Draw3D.Fog.add("Haze", { color, density })` puts fog in the picture. With `{ color, near, far }` it goes evenly from one distance to the other. Lit primitives support `roughness`, `metalness` and `emissive`. Provide an environment texture through the renderer settings. A `Draw3D.Model` accepts named `morphs` weights and `clips`, the animations of a glTF model with a time and a weight each, such as the pose of a player from `arcadekit/animation`. See [Animate a model](https://arcadekit.dev/guides/renderers/#animate-a-model). `Three.lod(distance, [[0, near], [12, far]])` selects detail at inclusive distances.
 
 Build a graph once, outside of every node. `RenderGraph.surface()` reads the composed image, including every layer. A shader returns a color image that other shaders can reuse.
 

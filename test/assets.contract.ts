@@ -28,12 +28,12 @@ class Bare extends Node.Service<Bare>()("Bare", {
 }) {}
 /** Two sheds with a match in them. What draws the first one loads a picture, and what draws the other one loads nothing. */
 const course = { name: "Dry", start: 0, finish: 1, speed: 1 }
-const match = Session.local(SprintGame, { props: { course } })
+const match = Session.add("Sprint", SprintGame, { props: { course } })
 class Shed extends Node.Service<Shed>()("Shed", {
-  make: Effect.fnUntraced(function*() { yield* Node.follow(Sprint, CarView, { in: yield* Session.add("Sprint", match) }) })
+  make: Effect.fnUntraced(function*() { yield* Node.follow(Sprint, CarView, { in: yield* match }) })
 }) {}
 class Plain extends Node.Service<Plain>()("Plain", {
-  make: Effect.fnUntraced(function*() { yield* Node.follow(Sprint, Bare, { in: yield* Session.add("Sprint", match) }) })
+  make: Effect.fnUntraced(function*() { yield* Node.follow(Sprint, Bare, { in: yield* match }) })
 }) {}
 class Street extends Node.Service<Street>()("Street", { make: () => Effect.andThen(Shed.add("Shed"), Plain.add("Plain")) }) {}
 class Alley extends Node.Service<Alley>()("Alley", { make: () => Plain.add("Plain") }) {}
@@ -67,6 +67,6 @@ declare const assets: Effect.Success<typeof batch>
 // @ts-expect-error readonly data
 assets.course.speed++
 // @ts-expect-error a ref is not the loaded data, so a game that needs the course takes it from the store
-Session.local(SprintGame, { props: { course: Art.course } })
+Session.run(SprintGame, { props: { course: Art.course } })
 // @ts-expect-error a single asset requires a scope even with the service
 Effect.runPromise(acquire.pipe(Effect.provide(Asset.layer())))

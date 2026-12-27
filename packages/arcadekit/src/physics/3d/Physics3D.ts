@@ -113,7 +113,7 @@ export function settingsOf({ gravity = { x: 0, y: -9.81, z: 0 }, lengthUnit = 1,
  * }) {}
  *
  * const program = Effect.gen(function*() {
- *   const session = yield* Session.run(Session.local(Node.simulation(Storm)))
+ *   const session = yield* Session.run(Node.simulation(Storm))
  *   yield* session.tick()
  * })
  * export const run = program.pipe(Effect.provide(Rapier3D.layer))

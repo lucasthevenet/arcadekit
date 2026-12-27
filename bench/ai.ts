@@ -1,47 +1,28 @@
-import { strict as assert } from "node:assert"
-import { Context, Effect } from "effect"
-import { Node } from "arcadekit"
-import { Statechart } from "arcadekit/ai"
-import { load, save } from "../packages/arcadekit/dist/internal/kernel/checkpoint.js"
-import { program } from "../packages/arcadekit/dist/internal/kernel/program.js"
+import { Effect } from "effect"
+import { Mode, Node } from "arcadekit"
 import { Honeybee, Meadow } from "../test/fixtures/ai/ai.ts"
+import { measure } from "./measure.ts"
 
-// Every bee has a behavior tree of its own, and flies by it.
-const Shift = Statechart.make({
-  name: "Shift", initial: "Foraging",
-  states: {
-    Foraging: { after: { ticks: 260, target: "Rest" } },
-    Rest: { after: { ticks: 40, target: "Foraging" } }
-  }
-})
-const Colony = Node.implement(Meadow, {
-  make: Effect.fnUntraced(function*({ agents }: { readonly agents: number }) {
-    const shift = yield* Node.state(Shift.initial()), bees = yield* Node.group("Bees", Honeybee)
-    for (let i = 0; i < agents; i++) yield* bees.spawn()
-    yield* Node.process(Effect.gen(function*() {
-      yield* shift.update(now => Shift.step(now).state)
-      for (const bee of yield* bees.all) yield* bee.live
+const agents = 1000
+// Every bee has a tree of its own, and flies over a patch with shifts of its own.
+const Patch = Node.implement(Meadow, {
+  make: Effect.fnUntraced(function*({ index }: { readonly index: number }) {
+    const bee = yield* Honeybee.add("Bee"), flower = yield* Node.state(([0, 1, 2] as const)[index % 3]!)
+    const shift = yield* Mode.make<{ Late: void; Foraging: void; Rest: void }>()("Shift", "Late", shift => ({
+      Late: Node.after(`${(1 + index % 260) * 50 / 3} millis`, shift.go("Rest")),
+      Foraging: Node.after("4333 millis", shift.go("Rest")),
+      Rest: Node.after("667 millis", shift.go("Foraging"))
     }))
-    return { wet: Effect.map(shift.get, now => now.value === "Rest"), flower: Effect.succeed(1 as const) }
+    yield* Node.connect(bee.delivered, at => flower.set(([1, 2, 0] as const)[at]))
+    yield* Node.process(bee.live)
+    return { wet: Effect.map(shift.now, now => now === "Rest"), flower: flower.get }
   })
 })
+class Colony extends Node.Service<Colony>()("Colony", {
+  make: Effect.gen(function*() {
+    const patches = yield* Node.group("Patches", Patch)
+    for (let index = 0; index < agents; index++) yield* patches.spawn({ index })
+  })
+}) {}
 
-const quiet = { roster: [], frames: {} }, agents = 1000
-const game = program(Node.simulation(Colony), { services: Context.empty(), props: { agents } })
-let state = game.start([])
-for (let i = 0; i < 40; i++) state = game.tick(state, quiet)
-const saved = save(game, state), times: number[] = []
-for (let i = 0; i < 300; i++) {
-  const before = performance.now()
-  state = game.tick(state, quiet)
-  times.push(performance.now() - before)
-}
-let replay = load(game, saved)
-for (let i = 0; i < times.length; i++) replay = game.tick(replay, quiet)
-assert.equal(save(game, state), save(game, replay))
-times.sort((a, b) => a - b)
-const percentile = (p: number) => +times[Math.ceil(times.length * p) - 1]!.toFixed(3)
-console.table({
-  agents, ticks: times.length, p50ms: percentile(0.5), p95ms: percentile(0.95),
-  p99ms: percentile(0.99), checkpointBytes: Buffer.byteLength(saved)
-})
+await measure(Node.simulation(Colony), { warm: 40, ticks: 300 }, { agents })

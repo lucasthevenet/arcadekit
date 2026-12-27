@@ -5,7 +5,7 @@
  * thing the reef said.
  */
 import { Effect, Option, Result, Schema } from "effect"
-import { Input, Message, Node, Session } from "arcadekit"
+import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Progression } from "arcadekit/progression"
 
 export const Diver = Progression.define({
@@ -107,7 +107,7 @@ export class ReefRunner extends Node.Service<ReefRunner>()("ReefRunner", {
       diver: diver.get, position: position.get, moves: moves.get, remaining: remaining.get
     })
 
-    yield* Node.connect(Node.pressed(Sub.Move), Effect.fnUntraced(function*({ data: { to } }) {
+    yield* Node.connect(Player.anyone.pressed(Sub.Move), Effect.fnUntraced(function*({ data: { to } }) {
       const now = yield* dive, reason = blocked(now, to)
       if (reason) return yield* Node.announce(reason)
       yield* position.set(to)
@@ -122,14 +122,14 @@ export class ReefRunner extends Node.Service<ReefRunner>()("ReefRunner", {
       for (const level of gain.levels) yield* Node.announce(new LeveledUp({ level }))
       for (const reward of gain.unlocks) yield* Node.announce(new Unlocked({ reward }))
     }))
-    yield* Node.connect(Node.pressed(Sub.Train), Effect.fnUntraced(function*({ data: { skill } }) {
+    yield* Node.connect(Player.anyone.pressed(Sub.Train), Effect.fnUntraced(function*({ data: { skill } }) {
       if (won(yield* dive)) return yield* Node.announce(new Finished())
       const result = Diver.train(yield* diver.get, skill)
       if (Result.isFailure(result)) return yield* Node.announce(new Blocked({ reason: result.failure }))
       yield* diver.set(result.success)
       yield* Node.announce(new Trained({ skill }))
     }))
-    yield* Node.connect(Node.pressed(Sub.Respec), Effect.fnUntraced(function*() {
+    yield* Node.connect(Player.anyone.pressed(Sub.Respec), Effect.fnUntraced(function*() {
       if (won(yield* dive)) return yield* Node.announce(new Finished())
       yield* diver.update(Diver.respec)
       yield* Node.announce(new Reassigned())
@@ -171,7 +171,7 @@ const learned = {
 /** One dive as the page follows it: the reef, and the last thing it said. */
 export class Dive extends Node.Service<Dive>()("Dive", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Reef", Session.local(ReefRunnerGame))
+    const match = yield* Session.add("Reef", ReefRunnerGame)
     const note = yield* Node.state("")
 
     for (const [key, right, down] of [
@@ -179,13 +179,13 @@ export class Dive extends Node.Service<Dive>()("Dive", {
       [Keys.Northwest, -1, -1], [Keys.Northeast, 1, -1], [Keys.Southwest, -1, 1], [Keys.Southeast, 1, 1]
     ] as const) {
       // A step off the reef is no move at all.
-      yield* Node.connect(Node.pressed(key), Effect.fnUntraced(function*() {
+      yield* Node.connect(Seat.anyone.pressed(key), Effect.fnUntraced(function*() {
         const to = Option.map(yield* match.read(reef => reef.dive), ({ position }) => ahead(position, right, down))
-        if (Option.isSome(to) && to.value !== null) yield* Node.press(Sub.Move({ to: to.value }))
+        if (Option.isSome(to) && to.value !== null) yield* Seat.of(Seat.first).press(Sub.Move({ to: to.value }))
       }))
     }
     for (const skill of Diver.skills) {
-      yield* Node.connect(Node.pressed(Keys[skill]), () => Node.press(Sub.Train({ skill })))
+      yield* Node.connect(Seat.anyone.pressed(Keys[skill]), () => Seat.of(Seat.first).press(Sub.Train({ skill })))
     }
 
     yield* Node.connect(match.heard(NeedFins), () => note.set("Upgrade Fins to swim diagonally."))
@@ -207,6 +207,6 @@ export class Expedition extends Node.Service<Expedition>()("Expedition", {
   make: Effect.fnUntraced(function*() {
     const dives = yield* Node.group("Dives", Dive)
     yield* dives.spawn()
-    yield* Node.connect(Node.pressed(Keys.Restart), () => Effect.andThen(dives.free(), dives.spawn()))
+    yield* Node.connect(Seat.anyone.pressed(Keys.Restart), () => Effect.andThen(dives.free(), dives.spawn()))
   })
 }) {}

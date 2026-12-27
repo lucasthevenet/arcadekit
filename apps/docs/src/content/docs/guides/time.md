@@ -75,7 +75,7 @@ Use `Random` of Effect. Every draw is part of the match, so a replay rolls the s
 | `yield* Random.choice(["fox", "hare"])` | One of a list |
 | `yield* Random.shuffle(deck)` | The list in another order |
 
-The seed is an option of the match, as in `Session.local(Game, { seed: 7 })`. The same seed and the same input give the same game. Without one the seed is 1, so give every match its own if it should not repeat the last one.
+The seed is an option of the match, as in `at: Session.here({ seed: 7 })`. The same seed and the same input give the same game. Without one the seed is 1, so give every match its own if it should not repeat the last one.
 
 All nodes of a match draw from one row of numbers. One more draw somewhere changes every number after it. Nothing is wrong with that, but a test that expects certain numbers has to be adjusted when you add a draw.
 
@@ -93,7 +93,7 @@ const GardenGame = Node.simulation(Garden)
 export class Visit extends Node.Service<Visit>()("Visit", {
   make: Effect.gen(function*() {
     const seed = yield* Random.nextIntBetween(1, 1_000_000)
-    return { match: yield* Session.add("Match", Session.local(GardenGame, { seed })) }
+    return { match: yield* Session.add("Match", GardenGame, { at: Session.here({ seed }) }) }
   })
 }) {}
 ```

@@ -5,11 +5,11 @@ topics: [core, browser, server]
 
 In this release a game is a tree of **nodes**. Nodes replace scenes, and every game needs edits.
 
-Saves, recordings and network packets from earlier versions are refused, so finish running matches and drop old recordings before you deploy. Checkpoints use format 6, recordings use format 11 and peers speak wire version 11.
+Saves, recordings and network packets from earlier versions are refused, so finish running matches and drop old recordings before you deploy. Checkpoints use format 7, recordings use format 12 and peers speak wire version 14.
 
 The "before" columns hold names from `1.0.0-alpha.2` and from the snapshots of the main branch that came after it. Skip the rows you never used.
 
-The math, spatial, navigation, camera, animation, timeline, particle, inventory, dialogue, quest, progression and turn modules keep their data and functions. Only the place where you keep such a value changed, from the model of a scene to the state of a node. The same is true of `Statechart`, but [behavior trees](#behavior-trees) are new.
+The math, spatial, navigation, camera, particle, inventory, dialogue, quest, progression and turn modules keep their data and functions. Only the place where you keep such a value changed, from the model of a scene to the state of a node. Statecharts, timelines, tweens and abilities are [now part of a node](#modes-timelines-and-abilities), and so are [behavior trees](#behavior-trees). The animation module changed too, and has [a node that plays clips](#animation).
 
 ## From scenes to nodes
 
@@ -22,7 +22,7 @@ A node is one class for one thing, such as a car, a turret or a menu. It has its
 This paddle moves up and down and turns when the player presses a button. The page around it has a pause. Before, with scenes:
 
 ```ts title="before.ts"
-const Pad = Input.actions("Court", { Turn: Input.button([Input.key("Space"), Input.press()]) })
+const Pad = Input.actions("Court", { Turn: Input.button([Input.key("Space"), Input.click()]) })
 const Keys = Input.actions("Page", { Pause: Input.button([Input.key("KeyP")]) })
 
 const Court = Scene.simulation({
@@ -56,16 +56,16 @@ After, with nodes:
 
 ```ts title="after.ts"
 import { Effect } from "effect"
-import { Input, Node, Session } from "arcadekit"
+import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 
-const Pad = Input.actions("Court", { Turn: Input.button([Input.key("Space"), Input.press()]) })
+const Pad = Input.actions("Court", { Turn: Input.button([Input.key("Space"), Input.click()]) })
 const Keys = Input.actions("Page", { Pause: Input.button([Input.key("KeyP")]) })
 
 class Court extends Node.Service<Court>()("Court", {
   make: Effect.gen(function*() {
     const y = yield* Node.state(90), speed = yield* Node.state(2)
-    yield* Node.connect(Node.pressed(Pad.Turn), () => speed.update(speed => -speed))
+    yield* Node.connect(Input.pressed(Pad.Turn), () => speed.update(speed => -speed))
     yield* Node.process(Effect.gen(function*() {
       const step = yield* speed.get
       yield* y.update(y => Math.max(20, Math.min(160, y + step)))
@@ -73,7 +73,7 @@ class Court extends Node.Service<Court>()("Court", {
     return { y: y.get }
   })
 }) {}
-const CourtGame = Node.simulation(Court, { input: [Pad] })
+const CourtGame = Node.simulation(Court, { input: [Pad], players: 1 })
 class CourtView extends Node.Service<CourtView>()("CourtView", {
   make: ({ y }: Node.Observed<typeof Court>) => Draw2D.Rect.add("Paddle", {
     x: 12, y: Effect.map(Node.between(y), y => y - 20), width: 6, height: 40, fill: "teal"
@@ -83,8 +83,8 @@ class CourtView extends Node.Service<CourtView>()("CourtView", {
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.gen(function*() {
     const paused = yield* Node.state(false)
-    yield* Node.connect(Node.pressed(Keys.Pause), () => paused.update(paused => !paused))
-    const match = yield* Session.add("Court", Session.local(CourtGame), { frozen: paused.get })
+    yield* Node.connect(Seat.anyone.pressed(Keys.Pause), () => paused.update(paused => !paused))
+    const match = yield* Session.add("Court", CourtGame, { frozen: paused.get })
     yield* Node.follow(Court, CourtView, { in: match })
     return { paused: paused.get }
   })
@@ -98,7 +98,7 @@ const PageView = Browser.node(Page, Effect.fn(function*(h, page) {
 }))
 
 export const play = (element: Element) =>
-  Browser.run(PageView, element, { actions: [Pad, Keys] }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
+  Browser.run(PageView, element, { input: [Pad, Keys] }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
 ```
 
 ### Move one game
@@ -120,21 +120,21 @@ export const play = (element: Element) =>
 | `init` | `make`, which declares the states, children and handlers |
 | `step`, `$.dt` | `Node.process(effect)`, `Node.delta` |
 | `$.tick` | `Node.tick` |
-| `on: { Boost: $ => … }`, `$.player` | `Node.connect(Node.pressed(Pad.Boost), ({ player }) => …)`. Give `Node.pressed` a player to hear only that one |
-| `$.input.Steer` | `yield* Node.input(Pad, player)` in `Node.process` |
-| `$.seats` | `Node.players`, and `Node.input(Pad, player)` for each of them |
+| `on: { Boost: $ => … }`, `$.player` | `Node.connect(Input.pressed(Pad.Boost), …)` in [the branch of a player](/guides/nodes/#give-each-player-a-branch), or `Player.anyone.pressed(Pad.Boost)`, whose value is `{ by, data }` |
+| `$.input.Steer` | `yield* Input.read(Pad)` in `Node.process`, in the branch of a player |
+| `$.seats` | `Player.all`, and `Player.of(id).read(Pad)` for each of them |
 | `$.after(key, ticks, message)`, `$.every` | `Node.after`, `Node.every` and `Node.timer`, with a time such as `"250 millis"` |
 | `$.random()` | `Random` of Effect |
 | `children` that are always there, `Scene.child` | `yield* Turret.add("Turret", props)` in `make` |
 | `children` that depend on the model, or a list with keys | `Node.group`, with `spawn` and `free` |
-| `key: Player.Id` | A `Node.group` that spawns on `Node.joined` and frees on `Node.left` |
+| `key: Player.Id` | `Player.each("Cars", Car)` |
 | `uses`, `$.get(Track)`, `state.children.track` | `yield* Track` in a handler, for a node above. A child is what its `add` returned |
 | `shares` | What `make` returns |
 | `$.send(Track, new Hit())`, `accepts` | A method that the other node offers |
 | `$.emit(new Finished())` to a scene around it | A `Node.signal()` in the node, and `Node.connect(child.finished, …)` in the node above |
 | `$.emit(new Finished())` to the page or a policy, `emits`, `events` | `Node.announce(new Finished())`, listed in `emits` of `Node.simulation` |
 | `accepts` for a `Message.authority` | `Node.connect(Node.told(Answer), …)`, listed in `accepts` of `Node.simulation` |
-| `captures` | `yield* Node.capture("all")` or `Node.capture([Pad.Boost])` |
+| `captures` | `yield* Input.capture([Pad.Boost])` in the branch of a player, `Player.anyone.capture("all")` for all of them, and `Seat.anyone.capture("all")` on a page |
 | `world: World.define(…)` | `yield* World.add("Name", Plan, setup)`. A few things with names are better off as nodes |
 
 ### The page
@@ -142,15 +142,16 @@ export const play = (element: Element) =>
 | Scenes | Nodes |
 | --- | --- |
 | `Scene.local` | A node of the page. The root goes into `Browser.run(PageView, element, options)` |
-| `children: () => ({ race: Session.local(RaceLogic, { … }) })` | `const match = yield* Session.add("Match", Session.local(RaceGame, { … }))` |
-| `frozen` and `input` of a session | The third argument of `Session.add`, as Effects that are read before every tick |
+| `children: () => ({ race: Session.local(RaceLogic, { … }) })` | `const match = yield* Session.add("Match", RaceGame, { … })` |
+| `frozen` of a session | An option of `Session.add`, as an Effect that is read before every tick |
+| `input` of a session | [`Input.map`](/guides/input/#turn-a-stick-by-the-camera) in the branch of a seat |
 | A new `key`, to start a match over | Free the node that holds the match and spawn another. See [restart](/guides/page/#build-a-small-game) |
 | `uses: [Race]`, `$.get(Race)`, `h.get(Race)` | `match.read(race => …)`, which gives an `Option` |
 | `$.predicted.get(Race)`, `h.predicted.get(Race)`, and `$.get(Race)` in snapshots before those two | `match.predicted(race => …)` |
 | `on: { Race: { Finished: … } }` | `Node.connect(match.heard(Finished), …)` |
 | `$.checkpoint("race")` | `match.checkpoint` |
 | `h.links.race` | `match.link` |
-| `$.press(Pad.Boost)`, or `$.send(Race, new Boost())` to a match | `Node.press(Pad.Boost, player)` |
+| `$.press(Pad.Boost)`, or `$.send(Race, new Boost())` to a match | `Input.press(Pad.Boost)` in [the branch of a seat](/guides/page/#give-each-person-a-part-of-the-page), or `Seat.of(seat).press(Pad.Boost)` |
 | `$.run(effect)` | `Node.fork(effect)`. It is interrupted when its node ends |
 | `$.watch(key, stream)`, `$.unwatch(key)`, `subscriptions` | `Node.fork(Stream.runForEach(stream, …))` in a node that lives as long as the stream should |
 | `$.run(Command.latest(…)(request))` | [One node for each request](/guides/page/#decide-what-overlapping-requests-do) |
@@ -178,14 +179,14 @@ export const play = (element: Element) =>
 | `Input.layout({ turn: Input.button() })` with `profiles` | `Input.actions("Court", { Turn: Input.button([Input.key("Space")]) })` |
 | `Action.make`, `Message.player("Play", { input: { card } })`, or `Message.make` for what a player asked | `Play: Input.choice({ card })` in `Input.actions` |
 | `Input.vector()` | Two axes. Clamp the pair in the node when diagonals must not be faster. |
-| `onPress`, `triggers` on a view | `Node.connect(Node.pressed(Pad.Turn), …)` |
-| `Input.mouse()`, `Input.touch()` | `Input.press({ device: "mouse" })`, `Input.press({ device: "touch" })` |
+| `onPress`, `triggers` on a view | `Node.connect(Input.pressed(Pad.Turn), …)` in a game, `Seat.anyone.pressed` on a page |
+| `Input.mouse()`, `Input.touch()` | `Input.click({ device: "mouse" })`, `Input.click({ device: "touch" })` |
 | `Input.touchAxis(axis, zone)` for a stick on the screen | `Input.pointer(axis, { zone, hover: false })`, which a resting mouse does not move |
 | `Input.any(a, b)`, `Input.strongest(a, b)` | List both sources |
 | `Input.analog(source, options)` | `deadZone` and `curve` on `Input.padAxis` |
-| `Input.touch(zone)`, `Input.touchAxis(axis, zone)` | `zone` on `Input.press` and `Input.pointer`, in fractions of the mounted element |
-| `$.inputOf(id)`, `$.player.input` | `yield* Node.input(Pad, player)`. A system lists its controls in `actions` and reads each player's from `seats`. |
-| Profile selection and patches, `Input.Rebind` | `Input.Bindings`, a node above every page. See [rebinding](/guides/input/#rebind-controls). |
+| `Input.touch(zone)`, `Input.touchAxis(axis, zone)` | `zone` on `Input.click` and `Input.pointer`, in fractions of the mounted element |
+| `$.inputOf(id)`, `$.player.input` | `yield* Input.read(Pad)`, or `Player.of(id).read(Pad)`. A system lists its controls in `actions` and reads each player's from `seats`. |
+| Profile selection and patches, `Input.Rebind` | `Input.bindings` in the branch of a seat. See [rebinding](/guides/input/#rebind-controls). |
 
 Names of controls and their groups are written in PascalCase. Nothing enforces it. Stored bindings and recordings hold the old names, so they are lost when you rename a control.
 
@@ -193,7 +194,7 @@ Names of controls and their groups are written in PascalCase. Nothing enforces i
 
 | Before | Now |
 | --- | --- |
-| `BrowserHost.run(view, props, element)` | `Browser.run(view, element, { props, actions, seats })` |
+| `BrowserHost.run(view, props, element)` | `Browser.run(view, element, { props, input, seats })` |
 | `BrowserHost.attach` | `Browser.attach`, whose handle also pauses and steps the clock |
 | `Browser.scene(Logic).make({ view: (h, model) => … })` | `Browser.node(Car, (h, car) => …)`. A view that reads something is an Effect |
 | `Canvas.scene(Logic).make({ size, view })`, and the same for Pixi, Three and Vgpu | A node that draws and follows the game, shown by a `Browser.surface` with the `size` |
@@ -232,7 +233,7 @@ const CourtView = Canvas.node(Court, { size: [320, 180] }, h =>
 | `assets: { car: Art.car }` and `h.assets.car` | [`yield* Node.load(Art.car)`](/guides/assets/#load-what-a-node-draws) |
 | `h.confirmed(flag => flag.owner)` | `Node.confirmed(flag.owner)` |
 | `h.size`, `h.cost`, `h.gpuCost` | `Browser.screen`. A paint has `h.size` too |
-| `h.tick`, `h.seats` | `tick: Node.tick` in what the game node returns, `match.seats` |
+| `h.tick`, `h.seats` | `tick: Node.tick` in what the game node returns, `match.mine` |
 | `h.effect`, `h.draw` and `h.frame` of vgpu | The same in [`Vgpu.paint`](/guides/renderers/#run-compute-and-offscreen-passes-in-vgpu) |
 | `h.camera(…)`, `h.layer(…)` | `Draw2D.Camera`, `Draw3D.Camera` and `Draw3D.layer`. `Canvas.paint` has an `h.camera` too |
 | `size`, `label` and `crossfadeMs` of a view | Options of `Browser.surface` and `Browser.game` |
@@ -243,31 +244,32 @@ const CourtView = Canvas.node(Court, { size: [320, 180] }, h =>
 
 The canvas is now inside a `<span data-arcadekit-surface>`, so CSS that gave `canvas` a size or a border belongs to `[data-arcadekit-surface]`.
 
-## Behavior trees
+### Animation
 
-The tasks of a [behavior tree](/guides/ai/#choose-what-to-do-next) are Effects of the node that has it. So a tree needs no board and no input: it uses the state of the node, and asks the nodes above. `Statechart` is as it was.
+A node plays the clips now, so the state, the step and the signals for markers need no code of yours. [Clips and animation](/guides/animation/) shows how. `Animation.sheet` is the same.
 
-| Before | Now |
+| Before | After |
 | --- | --- |
-| `Behavior.tree({ name, board, input }, b => b.priority(…))` | `yield* Behavior.make(Behavior.priority(…))` in `make` |
-| `board` | One `Node.state` for each value, or what the node has already, such as its place |
-| `input` | `yield* Meadow` in a task, for a node above. A child is what its `add` returned |
-| `$.running()`, `$.success()`, `$.failure()` | An Effect that gives `"Running"`, `"Success"` or `"Failure"`. Without an answer it succeeded |
-| `$.elapsed`, in ticks | `Behavior.action(name, elapsed => …)`, in seconds |
-| `b.wait("Gather", 60)` | `Behavior.wait("Gather", "1 second")` |
-| `b.condition(name, test)` | `Behavior.condition(test)` |
-| `b.invert(task)` | `Effect.map` in the test or the action |
-| `Node.state(Bee.initial(board))` and `Bee.step(state, input)` | `Node.process(mind.tick)` |
-| `state.active`, `state.elapsed` | `mind.active`, `mind.elapsed` |
-| `interrupted` of a step | `Behavior.ensuring(task, effect)` |
-| `Component.value("Brain", Bee.schema)` in an ECS world | A `Statechart`, or a node for each agent |
+| `Animation.define({ name, sheet, initial, clips })` | `Animation.sprites({ sheet, initial, clips })`. The sheet is required, and there is no `name`. |
+| `clips` with `on: { Jump: { to: "Fly", blend: 3 } }` and `Bird.send(state, "Jump")` | `body.play("Fly")` in the handler, with `blend: 3` on `Fly`. Ask `body.clip` first where only some clips let it. |
+| `next: { to: "Idle", blend: 2 }` | `next: "Idle"`, with `blend: 2` on `Idle`. A blend belongs to the clip that comes in. |
+| `markers: [{ tick: 6, name: "Peak" }]` | `markers: { Peak: 6 }`, or `{ Step: [15, 45] }` |
+| The state in `Node.state`, `Bird.step` in `Node.process` and a signal for each marker | `const body = yield* Animation.add("Body", Bird)`, `body.markers.Peak` and `body.ended` |
+| `Bird.sample(state, alpha)` and an `h.sprite` for each layer | `Draw2D.AnimatedSprite` with `pose: body.pose` |
+| `Bird.initial()`, `state.clip` | `Bird.initial`, `state[0].clip` |
+| `Bird.sample(state)`, layers with `clip` | `Bird.pose(state)`, layers with `name`, the newest first |
+| `completed` of a step | `ended`. The last tick of a clip that starts over is a marker. |
+| `Bird.finished(state)` | The signal `body.ended` |
+| `Bird.signal`, `Bird.marker` | `Bird.clip`, `Bird.marker` |
+
+The clip that fades out moves on, where it stood still before.
 
 ## Sessions and tests
 
 | Before | Now |
 | --- | --- |
-| `Session.open(logic, props)`, `Game.open` | `yield* Session.run(Session.local(RaceGame, { props }))` |
-| `Session.restore(logic, checkpoint)`, `Game.restore` | `yield* Session.run(Session.local(RaceGame, { resume: checkpoint }))` |
+| `Session.open(logic, props)`, `Game.open` | `yield* Session.run(RaceGame, { props })` |
+| `Session.restore(logic, checkpoint)`, `Game.restore` | `yield* Session.run(RaceGame, { resume: checkpoint })` |
 | `session.step(frame)` | `session.tick({ [player]: frame })` |
 | `session.model(Race)` | `session.read(race => …)` |
 | `session.send(player, Race, new Boost())`, `session.player.send` | `session.press(player, Pad.Boost)`, and `session.submit(message)` for a `Message.authority`. There is no receipt |
@@ -276,7 +278,7 @@ The tasks of a [behavior tree](/guides/ai/#choose-what-to-do-next) are Effects o
 | `story.submit(player, …)`, `story.events` | `story.raise(player, Pad.Boost)`, `story.emitted` |
 | `body` of an entry in `story.emitted` | `message` |
 | `Replay.record`, `Replay.branch` | `record: true` on `Session.run`, then `Replay.run` with `at` and `seek` |
-| `Scene.withPolicy`, `Game.withPolicy` | `policies` on `Browser.run`, `Session.run` or `SessionHost.host` |
+| `Scene.withPolicy`, `Game.withPolicy` | `policies` on `Browser.run`, `Session.run` or `Room.open` |
 | `Policy.onConfirmed(Race, Finished).make(({ message, key }) => …)` | `Policy.onConfirmed(RaceGame, Finished, ({ message }) => …)`. There is no `key` |
 | `post` and `maxMessages` of `Property` | `choice` and `maxChoices` |
 
@@ -308,7 +310,7 @@ class Ball extends Node.Service<Ball>()("Ball", {
 }) {}
 
 export const fall = Effect.gen(function*() {
-  const session = yield* Session.run(Session.local(Node.simulation(Ball)))
+  const session = yield* Session.run(Node.simulation(Ball))
   yield* session.tick()
   return session.read(ball => ball.pose)
 }).pipe(Effect.provide(Rapier2D.layer))
@@ -328,29 +330,145 @@ The same steps apply to 3D. These names changed as well.
 | `Physics2D.Integration` | `Physics2D.Definition` |
 | `Physics.withContacts`, `Physics.withDiagnostics` | Removed. The core adds contacts and diagnostics to every solver. |
 | A solver of your own as a set of systems | A layer that provides [`Physics2D.Engine`](/guides/physics2d/#use-another-solver) |
-| `plan.capture(state)`, `plan.restore(json)`, `plan.digest(state)` | `session.checkpoint()`, and `resume` in `Session.local`. |
+| `plan.capture(state)`, `plan.restore(json)`, `plan.digest(state)` | `session.checkpoint()`, and `resume` of `Session.run` and `Session.here`. |
 | `Plugin.contract(plan, state)` | `story.checkpoint()` and `story.restore(checkpoint)` in a test. |
 | `messages` on an ECS system | `sends` |
 | `events` on an ECS system | `sends` too. The node passes them on with `Node.connect(world.heard(Finished), Node.announce)` |
+
+## Modes, timelines and abilities
+
+These three were values that you kept in a model and stepped on each tick. A node now makes them in `make`. It saves them, moves them on and rolls them back by itself, so the cursor in a `Node.state`, its `schema` and the call to `step` are gone.
+
+### Statecharts
+
+`Statechart` is gone from `arcadekit/ai`. Use [`Mode.make`](/guides/modes/) from `arcadekit`.
+
+| Before | Now |
+| --- | --- |
+| `Statechart.make({ states, initial })` | `Mode.make<{ Calm: void; Chase: { readonly speed: number } }>()("Mood", "Calm", mood => ({ Calm: …, Chase: … }))` |
+| `on: { Seen: "Chase" }`, `accepts` | `Node.connect(…, () => mood.go("Chase", { speed: 3 }))` in the mode that reacts to it |
+| `{ target, when }` | An `if` in the handler |
+| `after: { ticks: 60, target: "Calm" }` | `Node.after("1 second", mood.go("Calm"))` in the mode |
+| `parent` | `Mode.make` in the body of the outer mode |
+| `Chart.send`, `Chart.step`, `Chart.schema` | Nothing. The node does it |
+| `state.value`, `Chart.matches(state, "Calm")` | `mood.now` |
+| `exited`, `entered` | `mood.changed`, and `Mode.enter` in the mode |
+
+Each `Mode.make` has a `now` of its own. So ask the outer one whether the sky is wet and the inner one whether it is rain or drizzle.
+
+### Timelines and tweens
+
+See [tweens and timelines](/guides/timeline/). Times are durations such as `"400 millis"`, not ticks.
+
+| Before | Now |
+| --- | --- |
+| `Timeline.define({ initial, timeline })` | `yield* Timeline.make({ from, play })` |
+| `Tween.to("x", 0, 24, "outCubic")` | `Timeline.to("x", 0, "400 millis", "outCubic")` |
+| `Timeline.cue("Ready", { onSkip: true })` | `Timeline.call(ready.emit(), { onSkip: true })`, with what the cue was for |
+| `Entrance.advance(state)` | Nothing. Give `autoplay: true`, or call `entrance.play` |
+| `Entrance.sample(state, alpha).x` | `entrance.values.x`, which is smooth on a page by itself |
+| `pause`, `resume`, `seek`, `skip` | The same on what `make` returned, without a state |
+| `cancel` | `entrance.pause`, or let the node or its mode end |
+| `completed` | `entrance.finished` |
+| A timeline that is built again to send a value elsewhere | [`Tween.make`](/guides/timeline/#send-a-value-somewhere) |
+
+`Tween.sample` and `Tween.curves` are as they were.
+
+### Abilities
+
+See [abilities](/guides/abilities/).
+
+| Before | Now |
+| --- | --- |
+| `Ability.define({ resources, groups, abilities })` | `yield* Ability.make<{ Boost: void; Land: { readonly pad: number } }>()("Flight", { pools, groups }, flight => ({ Boost: …, Land: … }))` |
+| `resources: { energy: 8 }` | `pools: { energy: { max: 8 } }` |
+| `target: Schema.Struct({ pad })` | The data of the ability in the type |
+| `windup`, `channel`, `recovery` | `cast`, a timeline with `Timeline.wait` and `Timeline.repeat` |
+| A `pulse` that the node applies | `Timeline.call(…)` in the cast |
+| `charges: { max: 2, recharge: 90 }` | `charges: { max: 2, every: "1500 millis" }` |
+| `Flight.cast(state, request)`, a `Result` | `flight.cast("Land", { pad: 7 })`, an Effect that fails with an `Ability.Refusal` |
+| `Flight.step(state)` | Nothing. The node does it |
+| `Flight.cancel(state)`, with `Idle` or `Uninterruptible` | `flight.cancel`, which says whether it stopped a cast |
+| `Flight.status(state, "Boost")` | `flight.refusal("Boost")` and `flight.charges("Boost")` |
+| `Flight.gain`, `Flight.grant` | `flight.pools.energy.add(2)`, `flight.grant("Boost")` |
+| `Flight.request` in an `Input.choice` | An `Input.button` for each ability, or a choice with the target |
+| `Flight.failure` in a message | `Ability.Refusal` |
+
+## Behavior trees
+
+The tasks of a [behavior tree](/guides/ai/#choose-what-to-do-next) are Effects of the node that has it. So a tree needs no board and no input: it uses the state of the node, and asks the nodes above.
+
+| Before | Now |
+| --- | --- |
+| `Behavior.tree({ name, board, input }, b => b.priority(…))` | `yield* Behavior.make(Behavior.priority(…))` in `make` |
+| `board` | One `Node.state` for each value, or what the node has already, such as its place |
+| `input` | `yield* Meadow` in a task, for a node above. A child is what its `add` returned |
+| `$.running()`, `$.success()`, `$.failure()` | An Effect that gives `"Running"`, `"Success"` or `"Failure"`. Without an answer it succeeded |
+| `$.elapsed`, in ticks | `Behavior.action(name, elapsed => …)`, in seconds |
+| `b.wait("Gather", 60)` | `Behavior.wait("Gather", "1 second")` |
+| `b.condition(name, test)` | `Behavior.condition(test)` |
+| `b.invert(task)` | `Effect.map` in the test or the action |
+| `Node.state(Bee.initial(board))` and `Bee.step(state, input)` | `Node.process(mind.tick)` |
+| `state.active`, `state.elapsed` | `mind.active`, `mind.elapsed` |
+| `interrupted` of a step | `Behavior.ensuring(task, effect)` |
+| `Component.value("Brain", Bee.schema)` in an ECS world | A node for each agent, or a system that decides for all rows |
 
 ## Multiplayer
 
 | Before | Now |
 | --- | --- |
-| `Multiplayer.rollback`, `Multiplayer.define`, `ServerHost.open` | `SessionHost.host(Session.online(RaceGame, { room, seats }), { match, signature })` |
-| `ServerHost.start` | The same host with `SessionHost.pace(host)` |
-| `Seats.make`, `server.claim`, `member.serve` | `host.admit({ player })` and `seat.serve(connection)` |
-| `ClientHost` in a page, `arena.join(effect)` | `Session.add` with `Session.online`, and a `Session.Transport` layer |
-| `ClientHost` without a page | `SessionHost.join(RaceGame, connection, { match, signature, player })` |
-| `prediction` and `lead` on a client host | `match.link` on a page and `session.progress()` on a session |
-| `scene` in what `Session.Transport` passes to `join` | `game` |
-| `Player.RosterChanged`, `Roster` | `Node.joined`, `Node.left` and `Node.players` |
+| `Multiplayer.rollback`, `Multiplayer.define`, `ServerHost.open` | [`Room.open(RaceGame, { name, fill })`](/guides/server/) |
+| `ServerHost.start` | `Room.pace(room)` |
+| `Seats.make`, `server.claim`, `member.serve` | `Room.greet(link)`, then `room.admit(caller, { key })` |
+| `ClientHost` in a page, `arena.join(effect)` | `Session.add` with `at: Session.room(name)`, and a `Session.Transport` layer |
+| `ClientHost` without a page | [`Story.run`](/guides/multiplayer/#try-a-match-over-a-slow-link), which runs a page without a browser |
+| `prediction` and `lead` on a client host | [`match.progress`](/guides/multiplayer/#show-how-the-network-is-doing) on a page |
+| `join` of `Session.Transport`, with `connection`, `member` and `signature` | `connect`, which gives the link and nothing else. The library writes the first messages |
+| `scene` in what `Session.Transport` passes to `join` | `game` of the caller that `Room.greet` reads |
+| A message of your own that says who joins | `pass` of `Session.room`, which the server reads as `caller.pass` |
+| A seat that you keep for somebody who comes back | `grace` of `Room.open`, and the same `key` in `room.admit` |
+| `signature` | `version` of `Node.simulation` |
+| `Player.RosterChanged`, `Roster` | `Player.joined`, `Player.left` and `Player.all` |
+| `(yield* Node.players).indexOf(player)` for a lane or a side | `slot` of `Player.Me` or [`Player.all`](/guides/multiplayer/#know-who-is-in-the-match), which stays when somebody else leaves |
+| `SessionHost.host(Session.online(Race, { room, seats }), { match, signature, … })` | `Room.open(Race, { name, fill, … })` |
+| `host.admit()`, then `seat.serve(link)`, and `host.link` | `Room.greet(link)`, then `room.admit(caller, { key, players })` |
+| `host.advance(frames)`, with players that the host plays itself | `room.advance`, and [a bot of the game](/guides/multiplayer/#play-for-whoever-is-missing) |
+| `when` of `host.admit` | `room.read`, and `caller.refuse("closed")` |
+| `inputBudget` and `sendCapacity` of a host | Removed. A room has [limits](/guides/server/#bound-network-work) that no honest page reaches |
+| `maxPrediction` of a page | `maxPrediction` of `Room.open`. The page learns it from the room |
+| A `Node.group` that spawns on `Node.joined` and frees on `Node.left` | [`Player.each`](/guides/nodes/#give-each-player-a-branch) |
+| A `player` prop that goes from node to node | `yield* Player.Me` |
+| `Node.input(Pad, player)`, `Node.pressed(Pad.Fire, player)` and `Node.capture([Pad], player)` in a game | `Input.read(Pad)`, `Input.pressed(Pad.Fire)` and `Input.capture([Pad])` in the branch of the player |
+| `Node.pressed(Pad.Fire)` in a game, with `{ player, data }` | `Player.anyone.pressed(Pad.Fire)`, with `{ by, data }`, or `Input.pressed` in a game with `players: 1` |
+| `Node.joined` or `Node.players` on a page, to add a HUD for each player | `Seat.each("Huds", Hud, { in: match })`, or [`Seat.follow`](/guides/page/#give-each-person-a-part-of-the-page) |
+| `Node.input(Pad, player)`, `Node.pressed(Pad.Menu, player)` and `Node.press(Pad.Boost, player)` on a page | `Input.read(Pad)`, `Input.pressed(Pad.Menu)` and `Input.press(Pad.Boost)` in the branch of a seat, or `Seat.of(seat)` |
+| `Node.pressed(Pad.Menu)` on a page, with `{ player, data }` | `Seat.anyone.pressed(Pad.Menu)`, with `{ by, data }` |
+| `Node.capture("all")` on a page | `Seat.anyone.capture("all")` |
+| `Input.press()` as the source of a button | `Input.click()`, with the same options. A binding that a player saved still works |
+| `Input.read(frame, Pad.Steer)` and `Input.pressed(frame, Pad.Boost)` | Removed. `frame.actions[Pad.Steer.id]` is a number, or `{ held, pressed }` for a button, and absent when neutral |
+| `Input.Bindings`, with a seat in every call | `Input.bindings` in the branch of a seat, or `Seat.of(seat).bindings` |
+| `actions` of `Browser.run`, `Browser.attach` and `Story.run` | `input`, which also takes games. What the page listens to and `input` lacks does not compile |
+| `authority` on a host or a session | Removed. What the authority says belongs to no player |
+| `messages` in a frame | Removed. `room.tell(message)` in a room, and `session.submit(message)` in `Session.run` |
+| `roster` and `authority` of a recording | `players`, a list of `{ at, players: [{ id, here }] }`, and `told` of a tick |
 | `messages` on `Replica.define` | `input`, with the choices a view may make |
-| `WorkerHost` | A session host in the worker. See [worker simulation](/guides/worker/). |
+| `Session.add("Match", Session.local(Race, { seed, fill, resume, props }))` | `Session.add("Match", Race, { at: Session.here({ seed, fill, resume }), props })` |
+| `Session.add("Match", Session.online(Race, { room, props }))` | `Session.add("Match", Race, { at: Session.room(room), props })` |
+| `Session.add("Match", Session.replica(View, { room, lead }))` | `Session.watch("Match", View, { at: Session.room(room), lead })` |
+| `seats` in the third argument of `Session.add` | `playing`, which says which seats, at home and in a room |
+| `model` of a replicated match | `view` in the branch of a seat, or `views` for a node that draws the whole screen |
+| `match.seats` | `match.mine`, with the `id` and the `slot` of each player |
+| `match.players` as a list of ids | A list of `{ id, slot, here }` |
+| `input: Effect.map(yaw.get, yaw => Input.map(Pad, …))` in the options of `Session.add` | `yield* Input.map(Pad, …)` in the branch of a seat. Its function returns an Effect, so it can read the yaw itself |
+| `status: "rejected"` of `match.link` | `"refused"`, with a `reason` that is one of a few words and a `detail` in a sentence |
+| `status: "lost"` for a peer of another version | `"refused"`, with the reason `"version"` or `"game"` |
+| `player` of a `Replica.View` as an id | `{ id, slot }` |
+| `Session.run(Session.local(Race, { seats: 2 }), { policies, record })` | `Session.run(Race, { people: 2, policies, record })` |
+| `WorkerHost` | A room in the worker. See [worker simulation](/guides/worker/). |
 
 The imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and `arcadekit/ui` are gone.
 
-`SessionHost.join` leaves the clock to you. `advance` keeps the peer ahead of the room by the lead it measures, and a page does this for its own matches. The name of the match is the name of the room, so a random id per process no longer works.
+`SessionHost` is gone, and so is every other way to run a match that several machines share. A room is on one side and a page is on the other. For a test, [hold both in one program](/guides/multiplayer/#try-a-match-over-a-slow-link).
 
 ## What has no replacement
 
@@ -365,7 +483,7 @@ The imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and 
 
 | Alpha 2 | Now |
 | --- | --- |
-| `clock` on the scene | `clock` on `Browser.run`, or `dt` on `Session.run` and `SessionHost.host` |
+| `clock` on the scene | `clock` on `Browser.run`, or `dt` on `Session.run`. A room runs at the `rate` of its game |
 | `Event.make("Finished", { ticks })` | `Message.make("Finished", { ticks })` |
 | `Message.make("Slow", { input: { ticks } })` | `Message.make("Slow", { ticks })`, and `Message.authority` alike |
 | `update`, or `decide` and `evolve`, on the logic | One handler of `Node.connect` changes the state and announces what happened |
@@ -376,4 +494,3 @@ The imports `arcadekit/client`, `arcadekit/multiplayer`, `arcadekit/worker` and 
 | `Scene.withPreparation` | A node of the page that loads with `Node.fork` and passes the result as `props`. See [loading](/guides/page/#use-a-service-and-wait-for-it) |
 | `$.random.for(key)` | `Random` of Effect. Systems keep the keyed form |
 | `Game`, `Roster` | `Node.simulation`, and the options of a session |
-| `events` on a statechart | `accepts` |

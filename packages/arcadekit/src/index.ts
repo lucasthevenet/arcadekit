@@ -1,11 +1,15 @@
 /** Declare what a game tells the page around it, and what the authority of a match tells the game. */
 export * as Message from "./Message.js"
-/** Name the members of a match and the seats of one machine. */
+/** Give each player of a match a branch of the game, and ask who is there. */
 export * as Player from "./Player.js"
+/** Give each person at this machine a branch of the page, with their own keys, menus and view of a match. */
+export * as Seat from "./Seat.js"
 /** Declare what a player can do, with the default bindings, sample it into frames and rebind it. */
 export * as Input from "./Input.js"
 /** Build a game as a tree of nodes, each an Effect service with its own state, children and signals. */
 export * as Node from "./Node.js"
+/** Give a node modes, such as calm and chasing, and end what belongs to one when the node leaves it. */
+export * as Mode from "./Mode.js"
 /** Place nodes in the plane, each relative to the one above it. */
 export * as Node2D from "./Node2D.js"
 /** Place nodes in space, each relative to the one above it. */

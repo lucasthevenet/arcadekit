@@ -5,7 +5,7 @@
  * however late it arrives: repainting the sky takes the next random numbers of the match, and no star waits for one.
  */
 import { Duration, Effect, Option, Random, Schema } from "effect"
-import { Input, Message, Node, Session } from "arcadekit"
+import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 
 /** Ticks a star stays up. */
@@ -27,7 +27,7 @@ export class Finished extends Message.make("Finished") {}
 export class Sky extends Node.Service<Sky>()("Sky", {
   make: Effect.fnUntraced(function*() {
     const palette = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Hand.Paint), Effect.fnUntraced(function*() {
+    yield* Node.connect(Player.anyone.pressed(Hand.Paint), Effect.fnUntraced(function*() {
       const by = yield* Random.nextIntBetween(1, 3)
       yield* palette.update(now => (now + by) % 4)
     }))
@@ -56,7 +56,7 @@ export class Starfall extends Node.Service<Starfall>()("Starfall", {
       yield* finished.set(true)
       yield* Node.announce(new Finished())
     }))
-    yield* Node.connect(Node.pressed(Hand.Catch), Effect.fnUntraced(function*({ data: { cell } }) {
+    yield* Node.connect(Player.anyone.pressed(Hand.Catch), Effect.fnUntraced(function*({ data: { cell } }) {
       if ((yield* star.get) !== cell) return yield* Node.announce(new Miss())
       yield* star.set(null)
       yield* score.update(n => n + 1)
@@ -106,7 +106,7 @@ const tiles = [
 /** One night, as a session of its own. Playing again after dawn is a new one. */
 export class Run extends Node.Service<Run>()("Run", {
   make: Effect.fnUntraced(function*({ running }: { readonly running: Effect.Effect<boolean> }) {
-    const match = yield* Session.add("Match", Session.local(StarfallGame), { frozen: Effect.map(running, on => !on) })
+    const match = yield* Session.add("Match", StarfallGame, { frozen: Effect.map(running, on => !on) })
     return { match }
   })
 }) {}
@@ -122,7 +122,7 @@ export class Night extends Node.Service<Night>()("Night", {
     /** What the run that is on shows. */
     const seen = Effect.flatMap(runs.all, ([run]) => Effect.map(run!.match.model, Option.getOrNull))
 
-    yield* Node.connect(Node.pressed(Keys.Go), Effect.fnUntraced(function*() {
+    yield* Node.connect(Seat.anyone.pressed(Keys.Go), Effect.fnUntraced(function*() {
       if ((yield* seen)?.finished === true) {
         yield* runs.free()
         yield* runs.spawn({ running: running.get })
@@ -130,10 +130,10 @@ export class Night extends Node.Service<Night>()("Night", {
       yield* running.set(true)
       yield* played.set(true)
     }))
-    yield* Node.connect(Node.pressed(Keys.Pause), () => running.set(false))
+    yield* Node.connect(Seat.anyone.pressed(Keys.Pause), () => running.set(false))
     for (const [cell, letter] of tiles.entries()) {
-      yield* Node.connect(Node.pressed(letter), Effect.fnUntraced(function*() {
-        if (yield* running.get) yield* Node.press(Hand.Catch({ cell }))
+      yield* Node.connect(Seat.anyone.pressed(letter), Effect.fnUntraced(function*() {
+        if (yield* running.get) yield* Seat.of(Seat.first).press(Hand.Catch({ cell }))
       }))
     }
     return { running: running.get, played: played.get, seen }

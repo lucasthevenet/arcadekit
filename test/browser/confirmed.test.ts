@@ -3,10 +3,10 @@ import { expect, it, vi } from "@effect/vitest"
 import { Effect, Layer, Option } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { userEvent } from "vitest/browser"
-import { Input, Node, Session } from "arcadekit"
+import { Input, Node, Player, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
-import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
+import { many, openHost } from "../hosting.ts"
 
 const Pad = Input.actions("Arena", { Grab: Input.button(), Jump: Input.button([Input.key("KeyJ")]) })
 
@@ -14,12 +14,12 @@ const Pad = Input.actions("Arena", { Grab: Input.button(), Jump: Input.button([I
 class Arena extends Node.Service<Arena>()("Arena", {
   make: Effect.fnUntraced(function*() {
     const owner = yield* Node.state("nobody"), jumps = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Pad.Grab), ({ player }) => owner.update(owner => owner === "nobody" ? player : owner))
-    yield* Node.connect(Node.pressed(Pad.Jump), () => jumps.update(n => n + 1))
+    yield* Node.connect(Player.anyone.pressed(Pad.Grab), ({ by: player }) => owner.update(owner => owner === "nobody" ? player : owner))
+    yield* Node.connect(Player.anyone.pressed(Pad.Jump), () => jumps.update(n => n + 1))
     return { owner: owner.get, jumps: jumps.get }
   })
 }) {}
-const online = Session.online(Node.simulation(Arena, { input: [Pad] }), { room: "room", seats: 2 })
+const online = many(Node.simulation(Arena, { input: [Pad] }), { room: "room", seats: 2 })
 
 class Banner extends Node.Service<Banner>()("Banner", {
   make: ({ winner }: { readonly winner: string }) => Effect.succeed({ winner })
@@ -41,7 +41,7 @@ const Board = Browser.node(Arena, Effect.fnUntraced(function*(h, arena) {
 
 class Lobby extends Node.Service<Lobby>()("Lobby", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Match", online)
+    const match = yield* Session.add("Match", online.game, { at: Session.room("room") })
     yield* Node.follow(Arena, Coin, { in: match })
     const board = yield* Node.state(true), banners = yield* Node.group("Banner", Banner)
     const nobody = Option.getOrElse(() => "nobody")
@@ -70,10 +70,10 @@ const LobbyView = Browser.node(Lobby, Effect.fnUntraced(function*(h, lobby) {
 
 const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { timeout: 5000, interval: 10 }))
 
-const hosted = SessionHost.host(online, { match: "room", signature: "test", authority: "1" })
+const hosted = openHost(online)
 
 /**
- * The page as member "0" of a room whose authority, the rival, moves while `beat` is true. The room runs a tick once the
+ * The page as player "0" of a room whose authority, the rival, moves while `beat` is true. The room runs a tick once the
  * page has sent two later ones, so the page is ahead of it on a slow machine too. It stands still from the moment the
  * page grabs the coin, so a test can look at the guess before the room answers it.
  */
@@ -87,11 +87,11 @@ const open = Effect.gen(function*() {
     host?: Effect.Success<typeof hosted>; beat: boolean; rival: Input.Frame; joined: number; sent: number; grabbed: number
   } = { beat: true, rival: Input.neutral, joined: 0, sent: 0, grabbed: 0 }
   const joining = Layer.succeed(Session.Transport)(Session.Transport.of({
-    join: () => Effect.gen(function*() {
+    connect: () => Effect.gen(function*() {
       room.joined++
       const [here, there] = yield* Transport.pair({ capacity: 512 })
       const host = yield* hosted
-      yield* host.serve("0", there)
+      yield* host.meet("0", there)
       room.host = host
       const send: typeof here.send = packet => {
         room.sent = (JSON.parse(packet) as { readonly tick: number }).tick
@@ -101,10 +101,10 @@ const open = Effect.gen(function*() {
         }
         return here.send(packet)
       }
-      return { connection: { ...here, send }, member: "0", signature: "test" }
+      return { ...here, send }
     })
   }))
-  yield* Effect.forkScoped(Browser.run(LobbyView, element, { actions: [Pad] }).pipe(
+  yield* Effect.forkScoped(Browser.run(LobbyView, element, { input: [Pad] }).pipe(
     Effect.provide([Layer.provide(Input.layerBindings({ key: "confirmed" }), KeyValueStore.layerMemory), joining, Canvas.layer])
   ))
   yield* Effect.forkScoped(Effect.forever(Effect.gen(function*() {
@@ -148,7 +148,7 @@ it.live("paints a guess before the room answers and then its correction, and bes
     expect([text("#agreed"), text("#score"), text("#guess"), text(".banner")]).toEqual(["nobody", "nobody", "0", undefined])
     // The rival grabs it in the tick the room is about to run, which comes before the one the page grabbed it in.
     expect(room.host!.session.confirmed.tick + 1).toBeLessThan(room.grabbed)
-    room.rival = { actions: { [Pad.Grab.id]: { held: true, pressed: true } }, groups: [], messages: [] }
+    room.rival = { actions: { [Pad.Grab.id]: { held: true, pressed: true } }, groups: [] }
     room.beat = true
     yield* until(() => expect(text(".banner")).toBe("1 wins"))
 

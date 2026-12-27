@@ -7,7 +7,7 @@
  */
 import { Effect, Layer, Option } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Node, Node2D, Session } from "arcadekit"
+import { Input, Node, Node2D, Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 import { CouriersGame, Orders, Packages } from "../couriers/couriers.ts"
@@ -59,15 +59,15 @@ class Belt extends Node.Service<Belt>()("Belt", {
 
 class Sorter extends Node.Service<Sorter>()("Sorter", {
   make: Effect.fnUntraced(function*() {
-    const route = yield* Session.add("Route", Session.local(CouriersGame, { props: { distance } }))
+    const route = yield* Session.add("Route", CouriersGame, { props: { distance } })
     const sent = yield* Node.state(0), refused = yield* Node.state(0)
-    const dispatch = (parcel: string, speed: number) => Node.press(Orders.Dispatch({ parcel, speed }))
-    yield* Node.connect(Node.pressed(Pad.Local), () =>
+    const dispatch = (parcel: string, speed: number) => Seat.of(Seat.first).press(Orders.Dispatch({ parcel, speed }))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Local), () =>
       Effect.andThen(sent.update(n => n + 1), dispatch("local", 1)))
-    yield* Node.connect(Node.pressed(Pad.Express), () =>
+    yield* Node.connect(Seat.anyone.pressed(Pad.Express), () =>
       Effect.andThen(sent.update(n => n + 1), dispatch("express", 2)))
     // The session refuses this one, and the Activity tab shows the InvalidSpeed it announces.
-    yield* Node.connect(Node.pressed(Pad.Invalid), () =>
+    yield* Node.connect(Seat.anyone.pressed(Pad.Invalid), () =>
       Effect.andThen(refused.update(n => n + 1), dispatch("overspeed", 14)))
 
     yield* Draw2D.Rect.add("Floor", { x: 0, y: 0, width: size[0], height: size[1], fill: "#121a25" })
@@ -110,7 +110,7 @@ const SorterView = Browser.node(Sorter, Effect.fnUntraced(function*(h, sorter) {
 /** The page and the panel belong to one scope: interrupt the fiber and both go. */
 export function play(element: HTMLElement) {
   return Effect.scoped(Effect.gen(function*() {
-    const handle = yield* Browser.attach(SorterView, element, { actions: [Pad] })
+    const handle = yield* Browser.attach(SorterView, element, { input: [Pad] })
     yield* Inspector.mount(handle, { open: true, maxTicks: 600 })
     yield* Browser.drive(handle, element)
   })).pipe(Effect.provide([

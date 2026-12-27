@@ -17,7 +17,7 @@ import { graphics } from "./art.ts"
 // The world around a race, without a menu, a HUD or a graphics card.
 class Page extends Node.Service<Page>()("Page", {
   make: Effect.gen(function* () {
-    yield* World.add("World", { race: yield* Session.add("Race", Session.local(RaceGame)) })
+    yield* World.add("World", { race: yield* Session.add("Race", RaceGame) })
   })
 }) {}
 const view = Browser.surface(Page, { size: [1440, 810] })
@@ -44,7 +44,7 @@ const spot = ({ at }: Found) => new T.Vector3().setFromMatrixPosition(at)
 
 const open = Effect.gen(function* () {
   const { ships, sparks, air } = yield* Art
-  const story = yield* Story.run(view, { actions: [Pilot] })
+  const story = yield* Story.run(view, { input: [Pilot] })
   yield* story.tick()
   const drawn = (alpha = 1) => flat(story.paint(view, { alpha }) as readonly Three.Node[])
   const mesh = (geometry: T.BufferGeometry, alpha?: number) =>

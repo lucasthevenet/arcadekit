@@ -28,7 +28,7 @@
  *
  * class Page extends Node.Service<Page>()("Page", {
  *   make: Effect.gen(function*() {
- *     const match = yield* Session.add("Match", Session.local(Node.simulation(Buoy)))
+ *     const match = yield* Session.add("Match", Node.simulation(Buoy))
  *     yield* Node.follow(Buoy, BuoyView, { in: match })
  *   })
  * }) {}
@@ -39,6 +39,7 @@
  * ```
  */
 import * as Context from "effect/Context"
+import type { Pose as Playing, SpriteLayer } from "../animation/clips.js"
 import type * as Camera2D from "../camera/Camera2D.js"
 import * as Node from "../Node.js"
 import type * as Node2D from "../Node2D.js"
@@ -135,9 +136,51 @@ export class Text extends Node.Service<Text>()("Text", {
 export class Image extends Node.Service<Image>()("Image", {
   make: pictured<ImageShape>((draw, key, props) => draw.image(key, props))
 }) {}
-/** A part of a picture, such as one frame of an animation. */
+/** A part of a picture. For one that changes with time, use {@link AnimatedSprite}. */
 export class Sprite extends Node.Service<Sprite>()("Sprite", {
   make: pictured<SpriteShape>((draw, key, props) => draw.sprite(key, props))
+}) {}
+
+export interface AnimatedSpriteProps extends Omit<Pictured<SpriteShape>, "region"> {
+  /** What a player of `Animation.sprites` offers as its `pose`. */
+  readonly pose: Playing<SpriteLayer>
+}
+/**
+ * What an animation shows of its sheet now, with `image` as the picture of that sheet. While one clip fades into another it
+ * draws both.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Animation } from "arcadekit/animation"
+ * import { Asset } from "arcadekit/assets"
+ * import { Draw2D } from "arcadekit/browser"
+ *
+ * const Torch = Animation.sprites({
+ *   sheet: Animation.sheet({ width: 16, height: 16, columns: 4, rows: 1 }),
+ *   initial: "Burn", clips: { Burn: { frames: [0, 1, 2, 3], ticks: 6 } }
+ * })
+ *
+ * export class TorchView extends Node.Service<TorchView>()("TorchView", {
+ *   make: Effect.gen(function*() {
+ *     const image = yield* Node.load(Asset.texture("/torch.png"))
+ *     const { pose } = yield* Animation.add("Flame", Torch)
+ *     yield* Draw2D.AnimatedSprite.add("Torch", { image, pose, x: -8, y: -16, width: 16, height: 16 })
+ *   })
+ * }) {}
+ * ```
+ */
+export class AnimatedSprite extends Node.Service<AnimatedSprite>()("AnimatedSprite", {
+  make: nodes.shape<AnimatedSpriteProps & Seen>(({ draw }, key, props) => {
+    const { image, pose, visible: _, opacity: __, ...box } = props, opacity = opacityOf(props)
+    if (image === undefined || opacity === undefined) return null
+    // The newest clip is the first of a pose, and what is drawn last is in front.
+    return pose.toReversed().map(({ region, weight }, i) => {
+      const own = `${key}/${i}`, sprite = draw.sprite(own, { ...box, image, region }), seen = opacity * weight
+      return seen === 1 ? sprite : draw.fade(`${own}/fade`, seen, sprite)
+    })
+  })
 }) {}
 
 export interface ParticlesProps extends Omit<Emitter.Config, "rate"> {

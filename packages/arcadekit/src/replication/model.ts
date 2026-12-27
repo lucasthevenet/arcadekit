@@ -1,7 +1,7 @@
 import * as Data from "effect/Data"
 import type * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
-import type { Group } from "../input/actions.js"
+import type { Action } from "../input/actions.js"
 import type * as Player from "../Player.js"
 import type { Game, Shape } from "../internal/kernel/game.js"
 import type { Projector, SessionProjection } from "./session.js"
@@ -11,7 +11,7 @@ export class Failure extends Data.TaggedError("ReplicationFailure")<{
   readonly cause?: unknown
 }> {}
 
-export interface Contract<S, V = never, O = never> {
+export interface Contract<S, V = never, O = never, Id extends string = string> {
   /** Stable application protocol name. Bump version whenever the wire format changes. */
   readonly name: string
   readonly version: number
@@ -20,14 +20,15 @@ export interface Contract<S, V = never, O = never> {
    * What a member may do in the match. A peer does not have the game, so it sends the authority only the
    * choices listed here. Buttons and axes need no entry.
    */
-  readonly input?: Group
+  readonly input?: Readonly<Record<string, Action<Id>>>
   readonly entity?: Schema.ConstraintCodec<V, unknown>
   readonly owner?: Schema.ConstraintCodec<O, unknown>
 }
 
 export interface View<S, V, O = never> {
   readonly match: string
-  readonly player: string | null
+  /** Whose view this is, or null for that of a spectator. */
+  readonly player: Player.Info | null
   readonly tick: number
   readonly shared: S
   readonly owner: O | undefined
@@ -54,7 +55,7 @@ export type Projection<T, P extends string, X, S, V, O> = Limits & {
   & ([O] extends [never] ? { readonly owner?: never } :
     { readonly owner: (state: T, recipient: Recipient<P>) => O })
 
-/** A confirmed member identity and the label of the seat they currently hold. */
+/** A confirmed member identity and the slot that is theirs until they leave. */
 export interface Recipient<P extends string> {
   readonly player: P
   readonly slot: number
@@ -72,20 +73,20 @@ export interface EntityProjection<T, P extends string, X, V> {
 }
 
 /** Public view definition. Only server code needs to supply the projection. */
-export interface Definition<S, V, O> extends Contract<S, V, O> {
+export interface Definition<S, V, O, Id extends string = string> extends Contract<S, V, O, Id> {
   /**
-   * Project the commits of a session. `SessionHost.host(..., { replication })` installs the result, and from
-   * then on each peer of that host receives this view of its own member instead of the game.
+   * Project the commits of a match. Give the result to `Room.open` as `shows`, and every machine in that room receives
+   * this view of its own players instead of the game.
    */
   readonly project: <G extends Shape, R, X = never>(
     game: Game<G, R>, options: SessionProjection<G, X, S, V, O>
-  ) => Projector<Game<G, R>>
+  ) => Projector<Game<G, R>, S, V, O, Id>
 }
 
 /** One commit of a session, as a projection reads it. */
 export interface Commit<out G extends Shape = Shape> {
   readonly tick: number
-  /** Members of the match in slot order. */
+  /** The ids of everybody in the match, in slot order. */
   readonly roster: readonly Player.Id[]
   /** What the game `shows`. */
   readonly model: G["model"]
@@ -98,12 +99,13 @@ export interface Commit<out G extends Shape = Shape> {
 
 /** A single connection's encoder. Control packets can acknowledge a sent snapshot or request a full refresh. */
 export interface Publisher<T> {
+  /** Names the snapshots of this encoder. Each control packet for it says the same name. */
+  readonly stream: string
   readonly snapshot: (state: T) => string | undefined
   readonly control: (packet: string) => boolean
 }
 
 export interface Plan<T, P extends string> {
-  readonly signature: string
   /** `accepted` is the player's last command id the host accepted, so a reconnecting player numbers above it. */
   readonly open: (match: string, player: P | null, accepted?: number, generation?: number) => Publisher<T>
 }

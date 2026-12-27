@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect"
-import { Input, Message, Node, Node2D, Tick } from "arcadekit"
-import { Behavior, Statechart } from "arcadekit/ai"
+import { Input, Mode, Node, Node2D, Tick } from "arcadekit"
+import { Behavior } from "arcadekit/ai"
 import { Vec2 } from "arcadekit/math"
 import { Steering } from "arcadekit/navigation"
 
@@ -14,19 +14,6 @@ const nextFlower = [1, 2, 0] as const
 export const hz = 60
 const clock = Tick.fixed(hz)
 
-class Shower extends Message.make("Shower") {}
-class Sunshine extends Message.make("Sunshine") {}
-
-export const Sky = Statechart.make({
-  name: "Sky", initial: "Sunny", accepts: [Shower, Sunshine],
-  states: {
-    Sunny: { on: { Shower: "Wet" } },
-    Wet: { initial: "Rain", on: { Sunshine: "Sunny" } },
-    Rain: { parent: "Wet", after: { ticks: hz * 4, target: "Drizzle" } },
-    Drizzle: { parent: "Wet", after: { ticks: hz * 2, target: "Sunny" } }
-  }
-})
-
 /**
  * The keeper's controls. The meadow is a canvas inside the page, so the pointer reads that surface: a click on a
  * flower is a click on the painting, and one on the buttons around it is not.
@@ -35,7 +22,7 @@ export const Controls = Input.actions("Meadow", {
   Select: Input.choice({ flower }),
   X: Input.axis([Input.pointer("x", { surface: true })]),
   Y: Input.axis([Input.pointer("y", { surface: true })]),
-  Tap: Input.button([Input.press({ surface: true })]),
+  Tap: Input.button([Input.click({ surface: true })]),
   Pause: Input.button([Input.key("Space")]),
   Weather: Input.button([Input.key("KeyR")]),
   Advance: Input.button([Input.key("KeyN")]),
@@ -116,36 +103,52 @@ export class Honeybee extends Node.Service<Honeybee>()("Honeybee", {
 export const MeadowScene = Node.implement(Meadow, {
   make: Effect.fnUntraced(function*() {
     const bee = yield* Honeybee.add("Bee")
-    const sky = yield* Node.state(Sky.initial())
     const flower = yield* Node.state<Flower>(0)
     const time = yield* Node.state(0)
     const paused = yield* Node.state(false)
-    const wet = Effect.map(sky.get, now => Sky.matches(now, "Wet"))
+    // The meadow has a time of its own, which stands still while it is paused.
+    const passed = yield* Node.signal()
+    const sky = yield* Mode.make<{ Sunny: void; Rain: void; Drizzle: void }>()("Sky", "Sunny", sky => {
+      const wet = (ticks: number, next: "Drizzle" | "Sunny") => Effect.gen(function*() {
+        const left = yield* Node.state(ticks)
+        yield* Node.connect(passed, Effect.fnUntraced(function*() {
+          yield* left.update(n => n - 1)
+          if ((yield* left.get) === 0) yield* sky.go(next)
+        }))
+        yield* Node.connect(Input.pressed(Controls.Weather), () => sky.go("Sunny"))
+      })
+      return {
+        Sunny: Node.connect(Input.pressed(Controls.Weather), () => sky.go("Rain")),
+        Rain: wet(hz * 4, "Drizzle"),
+        Drizzle: wet(hz * 2, "Sunny")
+      }
+    })
 
     const pass = Effect.gen(function*() {
-      yield* sky.update(now => Sky.step(now).state)
+      yield* passed.emit()
       yield* bee.live
       yield* time.update(n => n + 1)
     })
 
     yield* Node.connect(bee.delivered, load => flower.update(now => now === load ? nextFlower[load] : now))
-    yield* Node.connect(Node.pressed(Controls.Select), ({ data }) => flower.set(data.flower))
-    yield* Node.connect(Node.pressed(Controls.Tap), Effect.fnUntraced(function*({ player }) {
-      const { X, Y } = yield* Node.input(Controls, player), at = picked(X, Y)
+    yield* Node.connect(Input.pressed(Controls.Select), data => flower.set(data.flower))
+    yield* Node.connect(Input.pressed(Controls.Tap), Effect.fnUntraced(function*() {
+      const { X, Y } = yield* Input.read(Controls), at = picked(X, Y)
       if (at !== undefined) yield* flower.set(at)
     }))
-    yield* Node.connect(Node.pressed(Controls.First), () => flower.set(0))
-    yield* Node.connect(Node.pressed(Controls.Second), () => flower.set(1))
-    yield* Node.connect(Node.pressed(Controls.Third), () => flower.set(2))
-    yield* Node.connect(Node.pressed(Controls.Weather), () =>
-      sky.update(now => Sky.send(now, Sky.matches(now, "Wet") ? new Sunshine() : new Shower()).state))
-    yield* Node.connect(Node.pressed(Controls.Pause), () => paused.update(on => !on))
-    yield* Node.connect(Node.pressed(Controls.Advance), () => Effect.when(pass, paused.get))
-    yield* Node.connect(Node.pressed(Controls.Reset), () =>
-      Effect.all([bee.restart, sky.set(Sky.initial()), flower.set(0), time.set(0), paused.set(false)]))
+    yield* Node.connect(Input.pressed(Controls.First), () => flower.set(0))
+    yield* Node.connect(Input.pressed(Controls.Second), () => flower.set(1))
+    yield* Node.connect(Input.pressed(Controls.Third), () => flower.set(2))
+    yield* Node.connect(Input.pressed(Controls.Pause), () => paused.update(on => !on))
+    yield* Node.connect(Input.pressed(Controls.Advance), () => Effect.when(pass, paused.get))
+    yield* Node.connect(Input.pressed(Controls.Reset), () =>
+      Effect.all([bee.restart, sky.go("Sunny"), flower.set(0), time.set(0), paused.set(false)]))
     yield* Node.process(Effect.when(pass, Effect.map(paused.get, on => !on)))
-    return { wet, flower: flower.get, bee: bee.now, sky: sky.get, time: time.get, paused: paused.get }
+    return {
+      wet: Effect.map(sky.now, sky => sky !== "Sunny"), flower: flower.get,
+      bee: bee.now, sky: sky.now, time: time.get, paused: paused.get
+    }
   })
 })
 
-export const MeadowGame = Node.simulation(MeadowScene, { input: [Controls] })
+export const MeadowGame = Node.simulation(MeadowScene, { input: [Controls], players: 1 })

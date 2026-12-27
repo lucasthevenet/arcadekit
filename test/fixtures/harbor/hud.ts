@@ -1,16 +1,14 @@
 import { Effect, Option } from "effect"
-import { Node, type Player, type Session } from "arcadekit"
+import { Input, Node, Player, type Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { LapCompleted } from "./boat.ts"
 import { Sail } from "./controls.ts"
 import type { RaceGame } from "./race.ts"
 
-/** One per seat. It watches the boat of its own player. */
+/** One for each person at this machine. It watches the boat of the player that they play. */
 export class Hud extends Node.Service<Hud>()("Hud", {
-  make: Effect.fnUntraced(function*({ match, player }: {
-    readonly match: Session.MatchOf<typeof RaceGame>
-    readonly player: Player.Id
-  }) {
+  make: Effect.fnUntraced(function*({ match }: { readonly match: Session.MatchOf<typeof RaceGame> }) {
+    const { id: player } = yield* Player.Me
     const banner = yield* Node.state<number | null>(null)
     const laps = yield* Node.state(0)
     const hide = yield* Node.timer("1.5 seconds", banner.set(null))
@@ -26,7 +24,7 @@ export class Hud extends Node.Service<Hud>()("Hud", {
       if (!boat || (yield* race.phase) === "Start") return null
       return { speed: boat.speed, lap: Math.min(race.lapOf(boat.rounded) + 1, race.laps), laps: race.laps }
     }))
-    return { player, banner: banner.get, laps: laps.get, sailing: Effect.map(sailing, Option.getOrNull), push: Node.press(Sail.Boost, player) }
+    return { player, banner: banner.get, laps: laps.get, sailing: Effect.map(sailing, Option.getOrNull), push: Input.press(Sail.Boost) }
   })
 }) {}
 

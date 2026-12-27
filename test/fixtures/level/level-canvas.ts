@@ -2,7 +2,7 @@ import { Effect, Layer, Option, Schema } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Input, Node, Session } from "arcadekit"
+import { Input, Node, Seat, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Region } from "arcadekit/level"
@@ -35,7 +35,7 @@ class RouteView extends Node.Service<RouteView>()("RouteView", {
  */
 class Dispatcher extends Node.Service<Dispatcher>()("Dispatcher", {
   make: Effect.fnUntraced(function*({ maps }: { readonly maps: ReturnType<typeof catalog> }) {
-    const match = yield* Session.add("Route", Session.local(AlpineGame))
+    const match = yield* Session.add("Route", AlpineGame)
     /** In percent. The slider starts there too. */
     const zoom = yield* Node.state(100)
     yield* RouteView.add("View", { match, zoom: zoom.get })
@@ -48,7 +48,7 @@ class Dispatcher extends Node.Service<Dispatcher>()("Dispatcher", {
       yield* asked.set(key)
       // A map that cannot be read is a broken build, not a state this game plays on.
       const load = Effect.scoped(Effect.orDie(Region.load(maps, enter)))
-      yield* Node.fork(Effect.flatMap(load, chunks => Node.press(Freight.Ready({ chunks }))))
+      yield* Node.fork(Effect.flatMap(load, chunks => Seat.of(Seat.first).press(Freight.Ready({ chunks }))))
     }))
     return { match, zoom: zoom.set }
   })
@@ -137,7 +137,7 @@ const Page = Browser.node(Dispatcher, (h, { match, zoom }) => h.div.class("hud")
 ))
 
 export const play = (element: HTMLElement, sources: readonly string[]) =>
-  Browser.run(Page, element, { props: { maps: catalog(sources) }, actions: [Controls] }).pipe(
+  Browser.run(Page, element, { props: { maps: catalog(sources) }, input: [Controls] }).pipe(
     Effect.scoped,
     Effect.provide([
       Asset.layer({ maxEntries: 2 }), Canvas.configure({ pixelRatio: 2 }).layer,

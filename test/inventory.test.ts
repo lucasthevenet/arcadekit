@@ -1,12 +1,14 @@
 import { strict as assert } from "node:assert"
 import { it } from "@effect/vitest"
 import { Effect, Option, Result, Schema } from "effect"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Input, Node, Player } from "arcadekit"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Crafting, Inventory } from "arcadekit/inventory"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
 import { coins, MoonbrewGame, Satchel, Shop } from "./fixtures/inventory/inventory.ts"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, shared } from "./hosting.ts"
 
 const items = { Clay: { stack: 4 }, Cup: { stack: 2 }, Mold: { stack: 1 }, Glass: { stack: 3 } }
 const Bag = Inventory.define({ name: "Bag", slots: 4, items })
@@ -235,10 +237,10 @@ it.effect("the same order cannot consume or pay twice, including twice in one ti
 }))
 
 it.effect("a late brew rolls back a competing one without spending the shared stock twice", () => Effect.gen(function*() {
-  const empty: Input.Frame = { actions: {}, groups: [], messages: [] }
+  const empty: Input.Frame = { actions: {}, groups: [] }
   const roster = [me, rival]
   const open = () =>
-    Session.run(Session.online(MoonbrewGame, { room: "shop", seats: 2 }), { role: "client", authority: me })
+    shared(many(MoonbrewGame, { room: "shop", seats: 2 }))
 
   /** The frame each apprentice sends on tick 1, as it looks once it has crossed a network. */
   const asked = (player: Player.Id, recipe: "Rose" | "Dew") => Effect.gen(function*() {
@@ -250,7 +252,7 @@ it.effect("a late brew rolls back a competing one without spending the shared st
   const theirs = yield* asked(rival, "Dew")
 
   const clean = yield* open()
-  clean.line.enroll(1, roster)
+  clean.line.enroll(1, present(roster))
   clean.line.submit(1, me, mine)
   clean.line.submit(1, rival, theirs)
   clean.line.advance()
@@ -260,7 +262,7 @@ it.effect("a late brew rolls back a competing one without spending the shared st
 
   // The rival's brew lands first and is predicted on its own, then the frame that beats it to the stock arrives.
   const late = yield* open()
-  late.line.enroll(1, roster)
+  late.line.enroll(1, present(roster))
   late.line.submit(1, rival, theirs)
   late.line.advance()
   assert.equal(Satchel.count(bag(late), "Dew"), 1)

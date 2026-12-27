@@ -3,7 +3,8 @@ import { Effect } from "effect"
 import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
-import { IonRush, Menu } from "../src/game/game.ts"
+import { IonRush } from "../src/game/game.ts"
+import { Menu } from "../src/game/menu.ts"
 import { Platform } from "../src/game/platform.ts"
 import { Pilot } from "../src/race/controls.ts"
 import { Race } from "../src/race/craft.ts"
@@ -13,7 +14,7 @@ import { graphics } from "./art.ts"
 // are replaced, so the test needs neither WebGL nor storage.
 const view = Browser.node(IonRush, h => h.main())
 function open(audio: string[]) {
-  return Story.run(view, { actions: [Menu, Pilot] }).pipe(
+  return Story.run(view, { input: [Menu, Pilot] }).pipe(
     Effect.provideService(Platform, {
       best: null,
       save: () => Effect.void,
@@ -30,7 +31,7 @@ function open(audio: string[]) {
 type Open = Effect.Success<ReturnType<typeof open>>
 const craft = (story: Open) => story.look(Race, race => race.pilot)
 const page = (story: Open) =>
-  story.read(({ screen, best, record }) => Effect.all({ screen, best, record }))
+  story.read(({ screen, controls, best, record }) => Effect.all({ screen, controls, best, record }))
 
 it.effect("pausing freezes the clock and restarting replaces the session", () =>
   Effect.gen(function* () {
@@ -55,6 +56,28 @@ it.effect("pausing freezes the clock and restarting replaces the session", () =>
     expect(yield* craft(story)).toBeUndefined()
     yield* Effect.yieldNow
     expect(audio).toEqual(["start", "pause", "resume", "start", "stop"])
+  })
+)
+
+it.effect("the controls take the buttons of the menu behind them", () =>
+  Effect.gen(function* () {
+    const story = yield* open([])
+    const press = (key: Parameters<typeof Input.key>[0]) => Effect.andThen(story.tap(0, Input.key(key)), page(story))
+    expect(yield* press("KeyC")).toMatchObject({ screen: "title", controls: true })
+    expect(yield* press("Enter")).toMatchObject({ screen: "title", controls: false })
+    expect(yield* press("Enter")).toMatchObject({ screen: "race" })
+    // A race has no menu to show them in front of.
+    expect(yield* press("KeyC")).toMatchObject({ screen: "race", controls: false })
+    yield* press("Escape")
+    expect(yield* press("KeyC")).toMatchObject({ screen: "pause", controls: true })
+    expect(yield* press("KeyR")).toMatchObject({ screen: "pause", controls: true })
+    expect(yield* press("Escape")).toMatchObject({ screen: "pause", controls: false })
+    expect(yield* press("Escape")).toMatchObject({ screen: "race" })
+    yield* press("Escape")
+    yield* press("KeyC")
+    yield* story.click(IonRush, Menu.Leave)
+    yield* story.tick()
+    expect(yield* page(story)).toMatchObject({ screen: "title", controls: false })
   })
 )
 

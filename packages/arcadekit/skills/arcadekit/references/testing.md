@@ -6,7 +6,7 @@ Import `it` and `expect` from `@effect/vitest` and write each test as `it.effect
 
 ## Specify behavior with a story
 
-`yield* Story.simulate(Game, { props, roster, seed })` starts a game at tick zero and moves only when told to.
+`yield* Story.simulate(Game, { props, roster, fill, seed })` starts a game at tick zero and moves only when told to. `fill: 4` adds players that nobody controls until there are four, for bots to play.
 
 | Method | What it does |
 | --- | --- |
@@ -14,6 +14,7 @@ Import `it` and `expect` from `@effect/vitest` and write each test as `it.effect
 | `press(player, input)` | Holds a button for one tick and releases it for one tick, so time moves by two. A choice such as `Shop.Buy({ item })` takes one tick. |
 | `raise(player, input)` | Puts a press or a choice into the next tick without running it |
 | `submit(message)` | Puts a `Message.authority` into the next tick, as a policy would |
+| `drop(player)`, `back(player)` | Cuts the link of a player and gives it back, which the game sees in `here` of `Player.all` |
 | `tick(n)` | Advances |
 | `read(root => ...)` | Asks the root node something, as of the last tick |
 | `state.model` | What the game `shows` |
@@ -133,7 +134,7 @@ For a bug from live play, [record and verify a replay](./persistence.md). Read [
 
 ## Check the real screens and controls
 
-`Story.run(view, { actions })` runs the whole page headless, with its menus, bindings and services. Pass the same action groups the entry uses.
+`Story.run(view, { input })` runs the whole page headless, with its menus, bindings and services. Pass the same `input` the entry uses.
 
 | Method | What it does |
 | --- | --- |
@@ -155,7 +156,7 @@ import { Boat } from "../src/run/boat.ts"
 import { Helm, Menu } from "../src/run/controls.ts"
 import { CampaignScreen } from "../src/web/views.ts"
 
-const open = Story.run(CampaignScreen, { actions: [Helm, Menu] })
+const open = Story.run(CampaignScreen, { input: [Helm, Menu] })
 
 it.effect("the real keys depart, steer, and pause without moving the boat", () =>
   Effect.gen(function*() {

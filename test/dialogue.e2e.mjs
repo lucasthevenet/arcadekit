@@ -10,7 +10,7 @@ const blocked = ["RadioBlocked", "QuestBlocked", "WrongSignal", "WaitForOrders"]
 
 test("The Last Ferry preserves dialogue choices across replay and reload", async ({ browser }) => {
   const run = await Effect.runPromise(Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(FerryGame), { record: true, checkpointInterval: 4 })
+    const game = yield* Session.run(FerryGame, { record: true, checkpointInterval: 4 })
     const say = (node, turn, choice) => Watch.Answer({ reply: { node, turn, choice } })
     const flash = lamp => Watch.Signal({ lamp })
     const inputs = [

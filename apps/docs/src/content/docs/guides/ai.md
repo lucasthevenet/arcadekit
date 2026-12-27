@@ -1,57 +1,11 @@
 ---
-title: "Statecharts and behavior trees"
+title: "Behavior trees"
 topics: [ai]
-sidebar: { attrs: { data-interactive: "true", title: Includes an interactive example } }
 ---
 
-import { Code } from "@astrojs/starlight/components"
-import Weather from "../../../components/examples/Weather.astro"
-import sky from "../../../components/examples/sky.ts?raw"
+A behavior tree decides what a node does next. It tries plans in the order you give them, so a more urgent one can interrupt another. The tree belongs to a node, and its tasks do what any handler of that node can do.
 
-Use a statechart to decide which mode is active and a behavior tree to decide what a node does next. Either works alone. A statechart is plain data that you step yourself, so it also fits an ECS world. A behavior tree belongs to a node, and its tasks do what any handler of that node can do.
-
-## React to messages and timers
-
-Choose **Heavy rain** and advance 120 ticks at a time. Rain changes to drizzle after 240 ticks. Both states belong to `Wet`, so `Clear` works in either one. Try **Light rain** to enter drizzle directly.
-
-<Weather />
-
-The chart lists the messages it reacts to in `accepts`. A shower with strength below 2 targets `Drizzle`. A stronger shower targets `Wet`, which starts in its default child, `Rain`.
-
-<Code code={sky} lang="ts" title="sky.ts" />
-
-```ts
-import { Sky, Shower } from "./sky"
-
-const start = Sky.send(Sky.initial(), new Shower({ strength: 3 }))
-const sky = Sky.step(start.state).state
-Sky.matches(sky, "Wet") // true
-sky.value // "Rain"
-sky.elapsed // 1
-```
-
-`send` consumes one message without advancing timers. It tries guards in order from the active leaf up through its parents. Guards receive the narrowed message and current state. A string target is unconditional. The first match wins. `step` advances all active timers once. If several expire together the deepest one wins, and an overdue parent still active on the next tick can fire then.
-
-Both calls return `{ state, exited, entered }`. Exits run from the leaf out and entries from the outside in. Read these lists to decide what follows from the change, such as a sound or a message to announce. A sibling switch preserves the parent's elapsed time. Explicitly targeting an active state re-enters it and resets its timer. Each chart has one active leaf. Use separate charts for independent modes.
-
-### Keep a chart in a node
-
-Hold the state of a chart in `Node.state` and step it once per tick. This weather rains every 20 seconds.
-
-```ts
-import { Effect } from "effect"
-import { Node } from "arcadekit"
-
-class Weather extends Node.Service<Weather>()("Weather", {
-  make: Effect.gen(function*() {
-    const now = yield* Node.state(Sky.initial(), { schema: Sky.schema })
-    const rain = (strength: number) => now.update(state => Sky.send(state, new Shower({ strength })).state)
-    yield* Node.process(now.update(state => Sky.step(state).state))
-    yield* Node.every("20 seconds", rain(3))
-    return { wet: Effect.map(now.get, state => Sky.matches(state, "Wet")) }
-  })
-}) {}
-```
+A node with a few clear ways to act, such as a guard that is calm or chases, needs no tree. Give it [modes](/guides/modes/). The two work together, because [a mode can have a tree](#give-a-mode-a-tree).
 
 ## Choose what to do next
 
@@ -60,7 +14,8 @@ A behavior tree is made of tasks. Each task is an Effect that says how it went: 
 This bee works in dry weather and hides from the rain. It asks the meadow above it whether it rains.
 
 ```ts
-import { Node2D } from "arcadekit"
+import { Effect } from "effect"
+import { Node, Node2D } from "arcadekit"
 import { Behavior } from "arcadekit/ai"
 
 class Meadow extends Node.Contract<Meadow, { readonly wet: Effect.Effect<boolean> }>()("Meadow") {}
@@ -92,9 +47,10 @@ class Bee extends Node.Service<Bee>()("Bee", {
 
 const MeadowScene = Node.implement(Meadow, {
   make: Effect.gen(function*() {
-    const weather = yield* Weather.add("Weather")
+    const wet = yield* Node.state(false)
+    yield* Node.every("20 seconds", wet.update(wet => !wet))
     const bee = yield* Bee.add("Bee")
-    return { wet: weather.wet, honey: bee.honey }
+    return { wet: wet.get, honey: bee.honey }
   })
 })
 ```
@@ -141,6 +97,34 @@ When a task of a `priority` takes over, its first tick comes before the cleanup 
 
 Often no cleanup is needed. What depends only on the running task can be read from `mind.active`, such as a picture that shows the shield while the knight blocks. `mind.elapsed` gives the seconds it has been running.
 
+### Give a mode a tree
+
+What a [mode](/guides/modes/) declares is there only while the mode is on, and so is its tree. This guard walks its rounds by day and sleeps at night. Every morning the tree begins at its root.
+
+```ts
+import { Mode } from "arcadekit"
+
+class Guard extends Node.Service<Guard>()("Guard", {
+  make: Effect.gen(function*() {
+    const rounds = yield* Node.state(0)
+    const duty = yield* Mode.make<{ Day: void; Night: void }>()("Duty", "Day", duty => ({
+      Day: Effect.gen(function*() {
+        const mind = yield* Behavior.make(Behavior.sequence(
+          Behavior.wait("Walk", "3 seconds"),
+          Behavior.action("Report", rounds.update(n => n + 1))
+        ))
+        yield* Node.process(mind.tick)
+        yield* Node.after("60 seconds", duty.go("Night"))
+      }),
+      Night: Node.after("30 seconds", duty.go("Day"))
+    }))
+    return { duty: duty.now, rounds: rounds.get }
+  })
+}) {}
+```
+
+A mode that ends does not run what its tree has in `Behavior.ensuring`. Keep a state that only matters in the mode in the mode itself, or set it in the `Mode.enter` of the next one. A task may call `duty.go` too. The tree then goes through the rest of that tick, so let it be the last task of its sequence.
+
 ### Know what a mind can do
 
 - **Two things at once.** Give the node two trees, or give a child a tree of its own.
@@ -150,10 +134,12 @@ Often no cleanup is needed. What depends only on the running task can be read fr
 - **A new start.** `mind.restart` interrupts what runs and begins at the root in the next tick. Any handler may ask for it, also another node that you offer it to.
 - **One tree for several classes.** A tree holds nothing of its node. Write it outside of `make` when its tasks find their node with `yield* Guard`.
 
+A tree can also play the game as a person does. Let its tasks set a state of the bot, run `mind.tick` in `Node.process`, and give that state to `Input.drive`. See [Let a bot play](/guides/input/#let-a-bot-play).
+
 ## Save, replay and crowds
 
-A checkpoint holds the running task of each tree and how long it has run. A save that names a task the tree does not have is refused, and so is a state that a chart does not have when you give `Node.state` its schema. When you change what a task or a state means, give it another name. The [inspector](/guides/inspector/) shows the running task under the name that the node offers `mind.active` as.
+A checkpoint holds the running task of each tree and how long it has run. A save that names a task the tree does not have is refused. When you change what a task means, give it another name. The [inspector](/guides/inspector/) shows the running task under the name that the node offers `mind.active` as.
 
-A thousand bees that each have a tree take about 8 milliseconds per tick on a desktop computer. For larger crowds use an [ECS world](/guides/ecs/), where a system decides for all rows at once. Keep the state of a chart in `Component.value("Mode", Sky.schema)` or `Resource.make`, and pass what its guards need in messages. Behavior trees do not run in systems, because a task needs a node.
+We measured about 5 milliseconds per tick for a thousand bees that each have a tree. For larger crowds use an [ECS world](/guides/ecs/), where a system decides for all rows at once. Behavior trees do not run in systems, because a task needs a node.
 
-Run `pnpm run test:ai` to verify a 610-tick recording in Chromium, seek into two active tasks and exercise the controls. `pnpm run bench:ai` measures 1,000 nodes with a tree each over 300 ticks and checks a second run from a checkpoint.
+Run `pnpm run test:ai` to verify a 610-tick recording in Chromium, seek into two active tasks and exercise the controls. `pnpm run bench:ai` measures 1,000 agents that each have modes and a behavior tree over 300 ticks and checks a second run from a checkpoint.

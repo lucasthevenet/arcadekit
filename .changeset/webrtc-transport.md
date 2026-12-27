@@ -2,12 +2,12 @@
 "arcadekit": minor
 ---
 
-Two browsers can play one `Session.online` match over WebRTC, without a server. One player's page runs `SessionHost` and opens the link with `Transport.invite`. The other page joins with `Transport.accept`:
+Two browsers can play one match over WebRTC, without a server. One player's page opens the room and the link to it, with `Transport.invite`. The other page joins with `Transport.accept`:
 
 ```ts
 // In the page that hosts
 const guest = yield* Transport.invite(invite => sendAndWaitForReply(invite), { iceServers })
-yield* host.serve("1", guest)
+yield* room.admit(yield* Room.greet(guest), { players: 1 })
 
 // In the page that joins
 const connection = yield* Transport.accept(invite, reply => send(reply), { iceServers })

@@ -16,7 +16,7 @@ import { Browser, Canvas } from "arcadekit/browser"
 const element = document.getElementById("game")!
 const page = Browser.game(RinkGame, RinkView, { size: [320, 180], seed: 7, label: "The rink" })
 const running = Effect.runFork(
-  Browser.run(page, element, { actions: [Pad] }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
+  Browser.run(page, element, { input: [Pad] }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
 )
 ```
 
@@ -24,13 +24,15 @@ const running = Effect.runFork(
 
 | Option | What it does |
 | --- | --- |
-| `actions` | The controls that the devices drive |
+| `input` | What the devices drive: groups of actions, and games, which stand for all the actions they list |
 | `props` | The props of the root node, when it has any |
 | `clock` | Ticks per second. `Tick.fixed(60)` when you leave it out |
-| `seats` | Players at this machine. One when you leave it out |
+| `seats` | How many people can play at this machine, each with [a seat](/guides/page/#give-each-person-a-part-of-the-page). One when you leave it out |
 | `pads` | Which gamepad each seat reads, such as `{ 0: 1 }`. Every seat reads all of them when you leave it out |
 | `policies` | [Effects for what a game announces](/guides/messages/#ask-a-service) |
 | `record` | Keep a [recording](/guides/replay/) of every match |
+
+A page that listens to an action which is not in `input` does not compile.
 
 A rule or a view that throws ends the run and empties the element. `Browser.run` logs the cause first, so the console names the node it happened in.
 
@@ -42,7 +44,7 @@ A page can hold two matches of the same game. This lobby starts a practice match
 
 ```ts
 import { Context, Effect, Schema } from "effect"
-import { Input, Node, Session } from "arcadekit"
+import { Input, Node, Seat, Session } from "arcadekit"
 
 const Course = Schema.Literals(["training", "circuit"])
 class Arena extends Node.Service<Arena>()("Arena", {
@@ -70,7 +72,9 @@ class Search extends Node.Service<Search>()("Search", {
 
 class Online extends Node.Service<Online>()("Online", {
   make: Effect.fn(function*({ room }: { readonly room: string }) {
-    const match = yield* Session.add("Match", Session.online(ArenaGame, { props: { map: "circuit" }, room }))
+    const match = yield* Session.add("Match", ArenaGame, {
+      at: Session.room(room), props: { map: "circuit" }
+    })
     return { match, link: match.link }
   })
 }) {}
@@ -80,11 +84,12 @@ class Lobby extends Node.Service<Lobby>()("Lobby", {
     const races = yield* Node.group("Races", Online)
     const searches = yield* Node.group("Searches", Search, ({ found }) =>
       Node.connect(found, room => races.spawn({ room })))
-    const practice = yield* Session.add("Practice", Session.local(ArenaGame, { props: { map: "training" } }), {
+    const practice = yield* Session.add("Practice", ArenaGame, {
+      props: { map: "training" },
       frozen: Effect.map(races.all, races => races.length > 0)
     })
-    yield* Node.connect(Node.pressed(Desk.Play), () => searches.spawn())
-    yield* Node.connect(Node.pressed(Desk.Leave), () =>
+    yield* Node.connect(Seat.anyone.pressed(Desk.Play), () => searches.spawn())
+    yield* Node.connect(Seat.anyone.pressed(Desk.Leave), () =>
       Effect.andThen(searches.free(), races.free()))
     return {
       practice,
@@ -146,7 +151,7 @@ const ShotView = Browser.node(Shot, (h, { label }) => h.viewport(picture, { labe
 
 class Tv extends Node.Service<Tv>()("Tv", {
   make: Effect.gen(function*() {
-    const match = yield* Session.add("Match", Session.local(RaceGame, { props: { runId: "tv" } }))
+    const match = yield* Session.add("Match", RaceGame, { props: { runId: "tv" } })
     yield* Shot.add("Near", { match, zoom: 4, label: "The race" })
     yield* Shot.add("Far", { match, zoom: 1.5, label: "Overview" })
   })
@@ -157,7 +162,7 @@ export const TvView = Browser.node(Tv, h => h.main(...h.nodes(ShotView)))
 - Both cameras draw the same tick. A canvas stays while its node does, also when the two trade places.
 - Replacing one camera with another replaces its canvas and leaves the match alone. A match that nothing shows runs on.
 - Keep what only one player sees, such as the angle of a camera, in a node of the page.
-- To know where a click landed on a canvas, declare `Input.press({ surface: true })` with `Input.pointer("x", { surface: true })`. Every canvas of the page counts. Give an overview that should not take clicks `pointer-events: none` in CSS. Do the same for text that lies over a canvas.
+- To know where a click landed on a canvas, declare `Input.click({ surface: true })` with `Input.pointer("x", { surface: true })`. Every canvas of the page counts. Give an overview that should not take clicks `pointer-events: none` in CSS. Do the same for text that lies over a canvas.
 
 ## Drive a match yourself
 
@@ -168,7 +173,7 @@ import { Effect } from "effect"
 import { Player, Session } from "arcadekit"
 
 const run = Effect.gen(function*() {
-  const race = yield* Session.run(Session.local(RaceGame, { props: { runId: "practice" } }))
+  const race = yield* Session.run(RaceGame, { props: { runId: "practice" } })
   race.press(Player.Id.make("0"), Pad.Boost)
   yield* race.tick()
   return race.read(race => race.distance)
@@ -186,4 +191,4 @@ console.log(await Effect.runPromise(run)) // 13
 | `checkpoint()` | The newest confirmed tick as a string, for [saving](/guides/save/). |
 | `recording()` | The recording so far, when the session was opened with `record: true`. |
 
-A rule that throws fails the tick with `Session.TickFailed`, and the last tick stays readable. Its `cause` is a `Session.NodeFailed` that names the node. Write a helper with `Effect.fn("name")` to find it in the stack of that error, with its file and line. Pass `policies` as the second argument of `Session.run` to act on what the game announces. A policy runs beside the ticks, and one that fails fails the next tick. The work it queued is in memory. For results that must survive a crash see [durable results and delivery](/guides/outbox/).
+A rule that throws fails the tick with `Session.TickFailed`, and the last tick stays readable. Its `cause` is a `Session.NodeFailed` that names the node. Write a helper with `Effect.fn("name")` to find it in the stack of that error, with its file and line. Pass `policies` to `Session.run` to act on what the game announces. A policy runs beside the ticks, and one that fails fails the next tick. The work it queued is in memory. For results that must survive a crash see [durable results and delivery](/guides/outbox/).

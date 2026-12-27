@@ -7,7 +7,7 @@ Import `Node`, `Input` and `Message` from `arcadekit` and `Effect` from `effect`
 ```ts
 // src/run/boat.ts
 import { Effect } from "effect"
-import { Node } from "arcadekit"
+import { Node, Player } from "arcadekit"
 import { Helm } from "./controls.ts"
 
 export class Boat extends Node.Service<Boat>()("Boat", {
@@ -16,9 +16,9 @@ export class Boat extends Node.Service<Boat>()("Boat", {
     const moored = yield* Node.state(false)
     yield* Node.process(Effect.gen(function*() {
       if (yield* moored.get) return
-      let steer = 0
-      for (const player of yield* Node.players) steer += (yield* Node.input(Helm, player)).Steer
-      const step = Math.max(-1, Math.min(1, steer)) * 120 * (yield* Node.delta)
+      // The whole crew is at the helm, and whoever steers hardest wins.
+      const { Steer } = yield* Player.anyone.read(Helm)
+      const step = Steer * 120 * (yield* Node.delta)
       yield* x.update(now => Math.max(40, Math.min(280, now + step)))
     }))
     return { x: x.get, moor: moored.set(true) }
@@ -66,7 +66,7 @@ export const Helm = Input.actions("Helm", {
   Steer: Input.axis([
     Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX"), Input.pointer("x", { zone: left })
   ]),
-  Lamp: Input.button([Input.key("Space"), Input.pad("South"), Input.press({ zone: right })])
+  Lamp: Input.button([Input.key("Space"), Input.pad("South"), Input.click({ zone: right })])
 })
 export const Menu = Input.actions("Menu", {
   Confirm: Input.button([Input.key("Enter"), Input.pad("South")]),
@@ -84,7 +84,7 @@ The run is the scene. It adds the boat and the beacons, hears the lamp and decid
 ```ts
 // src/run/run.ts
 import { Clock, Effect, Schema } from "effect"
-import { Message, Node } from "arcadekit"
+import { Message, Node, Player } from "arcadekit"
 import { Beacon } from "./beacon.ts"
 import { Boat } from "./boat.ts"
 import { Helm } from "./controls.ts"
@@ -120,7 +120,7 @@ export class Run extends Node.Service<Run>()("Run", {
     yield* Node.after(`${fog} seconds`, Effect.gen(function*() {
       if (!(yield* over.get)) yield* end(false)
     }))
-    yield* Node.connect(Node.pressed(Helm.Lamp), Effect.fn(function*() {
+    yield* Node.connect(Player.anyone.pressed(Helm.Lamp), Effect.fn(function*() {
       const next = yield* target
       if (!next) return
       if (!next.inReach) return yield* Node.announce(new OutOfReach({ targetX: next.x }))
@@ -135,10 +135,12 @@ export class Run extends Node.Service<Run>()("Run", {
   })
 }) {}
 
-export const RunGame = Node.simulation(Run, { input: [Helm], emits: [BeaconLit, OutOfReach, RunEnded] })
+export const RunGame = Node.simulation(Run, {
+  input: [Helm], emits: [BeaconLit, OutOfReach, RunEnded], players: 2
+})
 ```
 
-`Node.simulation` makes a class the root of a game. `input` lists every group its nodes read, `emits` every message they announce and `accepts` every `Message.authority` they hear. A game that forgets one, or lacks a node that another one asks for, does not compile. The error names it.
+`Node.simulation` makes a class the root of a game. `input` lists every group its nodes read, `emits` every message they announce and `accepts` every `Message.authority` they hear. A game that forgets one, or lacks a node that another one asks for, does not compile. The error names it. `players`, `rate` and `version` limit the players, set the ticks per second and name the rules. Every session of the game keeps to them.
 
 ## Choose the tool
 
@@ -147,6 +149,7 @@ export const RunGame = Node.simulation(Run, { input: [Helm], emits: [BeaconLit, 
 | A value that lasts | `Node.state(initial)`. Never a plain variable. Pass `{ schema }` for a value JSON does not hold, such as an `Option`. |
 | Something on every tick | `Node.process(effect)`, with `yield* Node.delta` for the seconds of a tick and `yield* Node.tick` for its number |
 | Something later, or again and again | `Node.after("2 seconds", effect)`, `Node.every`, or `Node.timer` for a cooldown with `start`, `stop` and `left` |
+| Doing different things at different times, such as calm and chasing | `Mode.make`. Each mode declares its own state, children, timers and handlers, which end with it |
 | A child that is always there | `yield* Turret.add("Turret", props)` in `make`. It returns what the child offers. |
 | Children that move, fade or hide together | `yield* Node.box("Turret", Node2D.place(at), inside)`. No class is needed. What `inside` declares is still of this node, `Node.free` too, and its result is what `box` gives. |
 | Things that come and go | `yield* Node.group("Shells", Shell)`, then `spawn`, `all`, `find` and `free`. A third argument connects to the signals of each member, and can do nothing else: it runs again after a rollback. |
@@ -157,10 +160,12 @@ export const RunGame = Node.simulation(Run, { input: [Helm], emits: [BeaconLit, 
 | Remember another node | Store its `Node.self`. `Node.part(ref, Health)` finds what it offers, if it is still there. Do not keep what `spawn` returned in a handler: reading it fails once the member is gone. A `make` may keep what it spawned itself. |
 | Every node of a class | `Node.all(Enemy)` |
 | A place | `Node2D.place({ x, y })` or `Node3D.place`. Children go where their parent goes. `Node2D.pose` is where the node is in the game. |
-| Held controls | `yield* Node.input(Group, player)` |
-| A press or a choice | `Node.connect(Node.pressed(Group.Fire, player), ...)`. Without a player it hears everybody and says who. |
-| Players that come and go | `Node.connect(Node.joined, player => cars.spawn({ player }))`, and `Node.left` |
-| Hold back controls | `Node.capture([Drive])`, for as long as the node lives |
+| Something for each player | `yield* Player.each("Cars", Car)`, then `all`, `of(id)` and `renew(id)`. `props` and `wire` go in its third argument. A node in there finds its player in `yield* Player.Me`. |
+| Held controls | `yield* Input.read(Group)` in the branch of a player, `Player.of(id).read(Group)` for one you name, `Player.anyone.read(Group)` for all |
+| A press or a choice | `Node.connect(Input.pressed(Group.Fire), ...)` in the branch of a player. `Player.anyone.pressed(Group.Fire)` hears everybody and brings `{ by, data }`. |
+| Hear who comes and goes | `Node.connect(Player.joined, ({ id, slot }) => ...)`, and `Player.left`. The branches of the player are there in both. |
+| Hold back controls | `Input.capture([Drive])` for the player of the branch, `Player.anyone.capture([Drive])` for all, for as long as the node lives. A node of the page uses `Seat.anyone.capture`. |
+| A bot | `make: Input.drive(Drive, think)` in a node of the branch of a player. `think` gives `{ Steer: 1 }` in place of what the devices say, or `undefined` to leave them the controls. |
 | Tell the page or a policy | `Node.announce(message)`, listed in `emits` |
 | Hear an answer of the authority | `Node.connect(Node.told(Message), ...)`, listed in `accepts` |
 | A physics body, or a trigger | [`Body2D.make` or `Body2D.area`](./worlds.md), with `entered` and `exited` |
@@ -169,7 +174,7 @@ Signals go up and calls go down. A child never imports its parent. It emits a si
 
 ## Follow a tick in order
 
-1. Players who left or joined are announced, and then what the authority sent.
+1. Bots say what they do with their controls. `Player.left` is told, the branches of whoever left end, the branches of whoever joined are made, and `Player.joined` is told. Then comes what the authority sent.
 2. Presses and choices, player by player in the order they were made.
 3. Timers that are due.
 4. `Node.process`, each node before its children, and children in the order they were added. A node that joined in this tick waits for the next one.
@@ -184,7 +189,7 @@ A timer counts from the tick after the one that started it, and waits at least o
 
 - `Effect.sleep`, Promises and fibers in a game. A tick cannot wait.
 - `Math.random`, `Date.now` and module variables. Use `Random` and `Clock` from Effect, and `Node.state`.
-- Looking around in `make`: `yield* Match`, `Node.players`, `Node.all`, `Node.part`, a pose or a raycast. They work in handlers. Pass what `make` needs as props.
+- Looking around in `make`: `yield* Match`, `Player.all`, `Player.here`, `Node.all`, `Node.part`, a pose or a raycast. They work in handlers. Pass what `make` needs as props.
 - One node with all the state of the game in it. Split it where the names are.
 - Keeping what another node offers in state. Store its `Node.self`.
 - Importing a renderer into the file of a game node. A [node of the page](./browser.md) draws it.

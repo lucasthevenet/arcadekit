@@ -3,7 +3,7 @@ import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser, WebAudio } from "arcadekit/browser"
-import { Menu } from "../game/game.ts"
+import { Menu } from "../game/menu.ts"
 import { Pilot } from "../race/controls.ts"
 import { graphics, quality } from "./graphics.ts"
 import { screen } from "./screen.ts"
@@ -16,7 +16,7 @@ const app = document.getElementById("app")!
 const play = Effect.gen(function* () {
   yield* WebAudio.unlockOn(document)
   yield* WebAudio.pauseWhileHidden(document)
-  const handle = yield* Browser.attach(screen, app, { actions: [Menu, Pilot] })
+  const handle = yield* Browser.attach(screen, app, { input: [Menu, Pilot] })
   handle.clock.watch({
     drawn: frame => {
       if (frame.intervalMs !== null) quality.sample(frame.intervalMs)

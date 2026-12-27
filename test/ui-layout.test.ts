@@ -96,7 +96,7 @@ describe("a control in no container", () => {
     class Money extends Node.Service<Money>()("Money", { make: (_: object) => block("money", 40, 20, { align: { x: "end", y: "end" } }) }) {}
     class Row extends Node.Service<Row>()("Row", { make: (_: object) => block("row", 40, 20) }) {}
     const view = pageOf(() => Effect.gen(function*() {
-      const match = yield* Session.add("Match", Session.local(Node.simulation(Game)))
+      const match = yield* Session.add("Match", Node.simulation(Game))
       yield* Node.follow(Tank, Tag, { in: match })
       yield* Node.follow(Bank, Money, { in: match })
       // In a container it goes where the container says, whatever it follows.

@@ -1,20 +1,16 @@
 import assert from "node:assert/strict"
 import { Effect } from "effect"
-import { Session } from "arcadekit"
-import { SessionHost } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
 import { CourtGame, Pad, room } from "../test/fixtures/server/server.ts"
-
-const wire = { match: room, signature: "bench", maxPlayers: 2, dt: 1 / 30 }
+import { joinHost, many, openHost } from "../test/hosting.ts"
 
 await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-  const host = yield* SessionHost.host(Session.online(CourtGame, { room, seats: 2 }), { ...wire, authority: "bench" })
+  const host = yield* openHost(many(CourtGame, { room, seats: 2 }), { dt: 1 / 30 })
   const clients = yield* Effect.forEach(["0", "1"], player =>
     Effect.gen(function*() {
       const [mine, theirs] = yield* Transport.pair()
-      const seat = yield* host.admit({ player })
-      yield* seat.serve(theirs)
-      return yield* SessionHost.join(CourtGame, mine, { ...wire, player })
+      yield* host.serve(player, theirs)
+      return yield* joinHost(CourtGame, mine, { match: room })
     }))
 
   const warmup = 100, ticks = 1000, samples: number[] = []
@@ -23,7 +19,7 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     for (const client of clients) {
       const aim = Math.sin(tick / (client.player === "1" ? 20 : 12))
       if (tick % 60 === 1) client.session.press(client.player!, Pad.Serve)
-      yield* client.tick({ actions: { [Pad.Hold.id]: { held: true, pressed: tick === 1 }, [Pad.Aim.id]: aim }, groups: [], messages: [] })
+      yield* client.tick({ actions: { [Pad.Hold.id]: { held: true, pressed: tick === 1 }, [Pad.Aim.id]: aim }, groups: [] })
     }
     while (host.peers.some(peer => peer.received < tick)) yield* Effect.yieldNow
     yield* host.advance()

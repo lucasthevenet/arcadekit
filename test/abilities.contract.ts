@@ -1,70 +1,64 @@
-import { Result, Schema } from "effect"
-import { Message } from "arcadekit"
+import { Effect, Schema } from "effect"
+import { Input, Message, Node, Session } from "arcadekit"
 import { Ability } from "arcadekit/abilities"
-import { Component } from "arcadekit/ecs"
+import { Timeline } from "arcadekit/timeline"
 
-const Flight = Ability.define({
-  name: "Flight",
-  resources: { energy: 8, focus: 4 },
-  groups: { wing: 3 },
-  abilities: {
-    Glide: { cooldown: 8, charges: { max: 2 }, group: "wing" },
-    Land: { target: Schema.Struct({ pad: Schema.FiniteFromString }), cost: { energy: 2, focus: 1 } },
-    Beacon: { target: Schema.String, channel: { pulses: 3, every: 6 } }
-  }
+const Pad = Input.actions("Pad", { Go: Input.button() })
+export class Blocked extends Message.make("Blocked", { reason: Ability.Refusal }) {}
+Schema.is(Ability.Refusal)({ _tag: "Busy", ability: "Glide", left: null })
+const beat = Timeline.wait("1 second")
+
+export const flight = Effect.gen(function*() {
+  const kit = yield* Ability.make<{ Glide: void; Land: { readonly pad: number } }>()("Flight", {
+    pools: { energy: { max: 8 } }, groups: { wing: "1 second" }
+  }, kit => ({
+    Glide: { cooldown: "8 seconds", charges: { max: 2 }, group: "wing", cost: { energy: 1 }, cast: Timeline.call(kit.pools.energy.add(1)) },
+    Land: { cast: ({ pad }) => Timeline.call(Effect.sync(() => pad.toFixed())) }
+  }))
+  yield* Node.connect(Input.pressed(Pad.Go), () => Effect.ignore(kit.cast("Land", { pad: 2 })))
+  yield* Node.connect(Input.pressed(Pad.Go), () => Effect.gen(function*() {
+    const now = yield* kit.casting
+    // The ability says what it was cast with.
+    if (now?.ability === "Land") return now.data.pad
+    const nothing: void | undefined = now?.data
+    return nothing
+  }))
+  // @ts-expect-error a refusal has to be handled
+  yield* Node.connect(Input.pressed(Pad.Go), () => kit.cast("Glide"))
+  // @ts-expect-error landing needs its data
+  void kit.cast("Land")
+  // @ts-expect-error gliding takes none
+  void kit.cast("Glide", { pad: 1 })
+  // @ts-expect-error the data depends on the ability
+  void kit.cast("Land", { pad: "north" })
+  // @ts-expect-error there is no such ability
+  void kit.cast("Swim")
+  // @ts-expect-error there is no such ability
+  void kit.refusal("Swim")
+  // @ts-expect-error there is no such pool
+  void kit.pools.speed
+  // @ts-expect-error costs are paid from the pools
+  yield* Ability.make<{ Dash: void }>()("Kit", { pools: { energy: { max: 8 } } }, () => ({ Dash: { cost: { mana: 1 }, cast: beat } }))
+  // @ts-expect-error there are no pools
+  yield* Ability.make<{ Dash: void }>()("Kit", {}, () => ({ Dash: { cost: { mana: 1 }, cast: beat } }))
+  // @ts-expect-error every cost is paid from a pool
+  yield* Ability.make<{ Dash: void }>()("Kit", { pools: { energy: { max: 8 } } }, () => ({ Dash: { cost: { energy: 1, mana: 1 }, cast: beat } }))
+  // @ts-expect-error a rule has a name that is known
+  yield* Ability.make<{ Dash: void }>()("Kit", {}, () => ({ Dash: { cooldwon: "1 second", cast: beat } }))
+  // @ts-expect-error groups are declared
+  yield* Ability.make<{ Dash: void }>()("Kit", { groups: { jump: "1 second" } }, () => ({ Dash: { group: "dash", cast: beat } }))
+  // @ts-expect-error an ability is missing
+  yield* Ability.make<{ Dash: void; Jump: void }>()("Kit", {}, () => ({ Dash: { cast: beat } }))
+  // @ts-expect-error a cast has no values to move
+  yield* Ability.make<{ Dash: void }>()("Kit", {}, () => ({ Dash: { cast: Timeline.to("x", 1, "1 second") } }))
 })
-const start = Flight.initial({ energy: 2 })
-const glide = Flight.cast(start, { _tag: "Glide" })
-const land = Flight.cast(start, { _tag: "Land", target: { pad: 2 } })
-const wire: typeof Flight.request.Encoded = { _tag: "Land", target: { pad: "2" } }
-const state: typeof Flight.schema.Type = Result.getOrThrow(land)
-const canceled = Flight.cancel(state)
-if (Result.isFailure(canceled)) {
-  const tag: "Idle" | "Uninterruptible" = canceled.failure._tag
-  void tag
-}
-const pending: typeof Flight.schema.Encoded = Schema.encodeSync(Flight.schema)(state)
-const frame = Flight.step(state)
-const pulse = frame.pulse
-if (pulse?.request._tag === "Land") {
-  const pad: number = pulse.request.target.pad
-  void pad
-}
-if (Result.isFailure(glide) && glide.failure._tag === "InsufficientResource") {
-  const pool: "energy" | "focus" = glide.failure.resource
-  void pool
-}
-const Cast = Message.make("Cast", { request: Flight.request })
-new Cast({ request: { _tag: "Beacon", target: "north" } })
-Component.value("Flight", Flight.schema)
-void [wire, pending]
-// @ts-expect-error an ability with a required target cannot omit it
-Flight.cast(start, { _tag: "Land" })
-// @ts-expect-error target-free ability cannot accept a target
-Flight.cast(start, { _tag: "Glide", target: "north" })
-// @ts-expect-error a request must supply the decoded target
-Flight.cast(start, wire)
-// @ts-expect-error the payload type depends on the selected ability
-new Cast({ request: { _tag: "Beacon", target: { pad: 1 } } })
-// @ts-expect-error only declared abilities can be inspected
-Flight.status(start, "Other")
-// @ts-expect-error only declared resource names are allowed
-Flight.gain(start, "speed", 1)
-// @ts-expect-error the resource cost keys come from resources
-Ability.define({ name: "A", resources: { energy: 8 }, abilities: { Dash: { cost: { energy: 1, mana: 1 } } } })
-// @ts-expect-error shared cooldown names come from groups
-Ability.define({ name: "B", groups: { jump: 3 }, abilities: { Run: { group: "dash" } } })
-// @ts-expect-error the definition has no resources
-Ability.define({ name: "C", abilities: { Swim: { cost: { energy: 3 } } } })
-// @ts-expect-error each state is tied to the named definition
-Flight.step(Ability.define({ name: "Other", abilities: { Go: {} } }).initial())
-// @ts-expect-error state is immutable
-start.timers.Glide.cooldown = 0
-const Solo = Ability.define({ name: "Dash", abilities: { Run: {} } })
-Solo.cast(Solo.initial(), { _tag: "Run" })
-// @ts-expect-error a definition without resources cannot accept initial pool values
-Solo.initial({ mana: 1 })
-// @ts-expect-error names are inferred even without resources or targets
-Solo.cast(Solo.initial(), { _tag: "Walk" })
 
-export const outcomes = [Message.make("Fired", { pulse: Flight.pulse }), Message.make("Blocked", { reason: Flight.failure })] as const
+class Referee extends Node.Service<Referee>()("Referee", { make: Effect.succeed({ score: Effect.void }) }) {}
+// What a cast asks for is asked of the node that has the ability.
+class Solo extends Node.Service<Solo>()("Solo", {
+  make: Effect.asVoid(Ability.make<{ Dash: void }>()("Kit", {}, () => ({
+    Dash: { cast: Timeline.call(Effect.flatMap(Referee, referee => referee.score)) }
+  })))
+}) {}
+// @ts-expect-error nothing above the soloist is a referee
+Session.run(Node.simulation(Solo))

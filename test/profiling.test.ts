@@ -15,7 +15,7 @@ import { Feed, PegDropGame } from "./fixtures/profiling/profiling.ts"
 
 it.live("Rapier 2D history exposes solver lines and contacts without changing future checkpoints", () =>
   Effect.gen(function*() {
-    const session = yield* Session.run(Session.local(LandingGame))
+    const session = yield* Session.run(LandingGame)
     const profile = yield* Profiler.attach(session)
     yield* session.tick()
     const start = session.confirmed
@@ -34,7 +34,7 @@ it.live("Rapier 2D history exposes solver lines and contacts without changing fu
     assert.ok(last.memory.physicsBytes > 0)
     assert.equal(last.memory.contacts, 1)
     yield* session.tick()
-    const plain = yield* Session.run(Session.local(LandingGame))
+    const plain = yield* Session.run(LandingGame)
     for (let i = 0; i < 43; i++) yield* plain.tick()
     assert.equal(session.checkpoint(), plain.checkpoint())
   }).pipe(Effect.provide(Rapier2D.layer)), 10_000)
@@ -51,7 +51,7 @@ class Row extends Node.Service<Row>()("Row", {
 
 it.live("Rapier 3D exposes line pairs from a live board without retaining a native world in the report", () =>
   Effect.gen(function*() {
-    const session = yield* Session.run(Session.local(Node.simulation(Row)))
+    const session = yield* Session.run(Node.simulation(Row))
     const profile = yield* Profiler.attach(session)
     yield* session.tick()
     const lines = Collisions.lines(session.confirmed.game)[0]!
@@ -68,7 +68,7 @@ it.live("transport wrappers count successful UTF-8 packets and pressure without 
     const [one, two] = yield* Transport.pair()
     const traffic = Profiler.traffic()
     const link = traffic.wrap(one)
-    const session = yield* Session.run(Session.local(CouriersGame, { props: { distance: 12 } }))
+    const session = yield* Session.run(CouriersGame, { props: { distance: 12 } })
     const profile = yield* Profiler.attach(session, {
       network: () => ({ ...traffic.read(), rttMs: 23, token: "secret" }) as Profiler.Network
     })
@@ -98,7 +98,7 @@ it.live("transport wrappers count successful UTF-8 packets and pressure without 
 
 it.live("Peg Drop records an identical score and checkpoint through replay after a burst", () =>
   Effect.gen(function*() {
-    const session = yield* Session.run(Session.local(PegDropGame), { record: true })
+    const session = yield* Session.run(PegDropGame, { record: true })
     const profile = yield* Profiler.attach(session, { maxTicks: 12 })
     session.press("0", Feed.Drop({ x: 4, burst: true }))
     for (let i = 0; i < 165; i++) yield* session.tick()

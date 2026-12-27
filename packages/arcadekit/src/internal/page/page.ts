@@ -18,13 +18,17 @@ import { Id as PlayerId } from "../../Player.js"
 import type * as Policy from "../../Policy.js"
 import { TickFailed } from "../errors.js"
 import { isChosen, isPress, level } from "../input.js"
+import type { Placed } from "../kernel/players.js"
 import type { Seat, SystemClock } from "../kernel/records.js"
+import { placeOf } from "../node/look.js"
+import { steered } from "../node/maps.js"
 import { inside, route } from "../node/routing.js"
 import { contextOf, type Kind, type Live, pathOf, type Page as Host, type Start, Tree, View, within } from "../node/tree.js"
 import { Followers } from "./follow.js"
 import { Hands } from "./hands.js"
-import { type Held, held, Matches, type MatchHost, type Opened, type Shown } from "./match.js"
+import { type Driven, held, Matches, type MatchHost, type Opened, type Shown } from "./match.js"
 import type { Raised } from "./screen.js"
+import { seatOf } from "./seats.js"
 import type { Commits, Frame as Drawn } from "./views.js"
 
 export interface Options<E = never, R = never> {
@@ -41,6 +45,10 @@ export interface Options<E = never, R = never> {
   readonly policies?: readonly Policy.Authority<E, R>[]
 }
 
+const nobody: readonly never[] = Object.freeze([])
+/** The player that a click on a node of the page is of: the seat whose branch it is in, or else the first one. */
+const whose = (node: Live) => seatOf(node)?.toString()
+
 interface Given<E, R> extends Options<E, R> {
   readonly globals: ReadonlySet<string>
 }
@@ -54,7 +62,7 @@ export interface Page<E = never, R = never> {
   readonly hands: Hands
   readonly tick: number
   readonly seats: readonly Seat<PlayerId>[]
-  readonly sessions: ReadonlyMap<string, Held<E, R>>
+  readonly sessions: ReadonlyMap<string, Driven<E, R>>
   /** Ask the root something, as of the last beat. */
   readonly read: <A>(what: (root: never) => A | Effect.Effect<A, never, any>) => A
   /** One beat from the raw frame of each station. */
@@ -77,6 +85,7 @@ export function page<E = never, R = never>(
   if (!Number.isSafeInteger(count) || count < 1) throw new RangeError("Expected at least one seat")
   const players = Array.from({ length: count }, (_, seat) => PlayerId.make(String(seat)))
   const stations: readonly Seat<PlayerId>[] = players.map((player, seat) => Object.freeze({ seat, player }))
+  const seated: readonly Placed[] = stations.map(({ seat, player }) => Object.freeze({ id: player, slot: seat, here: true }))
   const pressed = new Map<string, Pressable[]>()
   const waiting: (() => void)[] = []
   /** What has to be over before the next beat ends: the fibers and the links of nodes that are gone. */
@@ -139,7 +148,11 @@ export function page<E = never, R = never>(
   }
   const followers = new Followers(matches, fork)
   const hands = new Hands(() => tree, players[0]!)
-  const open: Host = { fork, press, hands, settled, follow: followers.add, hold: (node, session, live) => held(host, node, session as Opened, live as never) }
+  const open: Host = {
+    seats: stations.map(({ seat }) => seat), playing: node => matches.byPath.get(placeOf(node))?.mine ?? nobody,
+    fork, press, hands, settled, follow: followers.add,
+    hold: (node, session, live) => held(host, node, session as Opened, live as never)
+  }
   const start: Start = { dt, globals, page: open, tick: 0, random: 0 }
   const tree = new Tree(services, start)
   tree.root = tree.now(tree.mount(kind, "Page", props, undefined))
@@ -147,16 +160,17 @@ export function page<E = never, R = never>(
   const bindings = tree.root.shape!.of as Bound
 
   /** What a session is sent of one station's raw frame: what reaches its node, and no choice only the page listens to. */
-  function passed(match: Held<E, R>, player: string, frame: Frame): Frame {
+  function passed(match: Driven<E, R>, { seat, player }: Seat<PlayerId>, frame: Frame): Frame {
     const open = (action: string) => tree.hears(match.node, player, action)
     const { actions, turned, groups } = frame
-    return match.steer({
+    const sent: Frame = {
       actions: Object.fromEntries(Object.entries(actions).filter(([action, entry]) =>
         open(action) && (!isChosen(entry) || match.listens.has(action)))),
       ...(turned && { turned: Object.fromEntries(Object.entries(turned).filter(([action]) => open(action))) }),
-      groups: groups.map(group => group.filter(open)).filter(group => group.length > 1),
-      messages: []
-    }, players.indexOf(player as PlayerId))
+      groups: groups.map(group => group.filter(open)).filter(group => group.length > 1)
+    }
+    return tree.nodes().reduce((sent, node) => node.turns.reduce((sent, turn) => turn.match !== match.node || turn.seat !== seat
+      ? sent : steered(sent, turn, change => tree.read(node, () => change)), sent), sent)
   }
 
   const failed = (cause: unknown) => cause instanceof TickFailed ? cause : new TickFailed({ tick: tick + 1, cause })
@@ -174,7 +188,7 @@ export function page<E = never, R = never>(
       tree.routing = route(tree, raw, tree.spent, globals)
       for (const match of matches.all()) {
         match.follow()
-        match.given = Object.fromEntries(players.map(player => [player, passed(match, player, raw[player]!)]))
+        match.given = stations.map(station => passed(match, station, raw[station.player]!))
       }
     } catch (cause) {
       return yield* Effect.fail(failed(cause))
@@ -182,11 +196,13 @@ export function page<E = never, R = never>(
     for (const match of matches.all()) heard.push(...yield* match.advance)
     try {
       tree.run({
-        tick: tick + 1, roster: players, frames: raw, timer: timer?.(),
-        level: (player, action) => level(raw[player]?.actions[action]),
-        events: players.flatMap(player => Object.entries(raw[player]!.actions).flatMap(([action, entry]) =>
-          isChosen(entry) ? entry.map(data => ({ player, action, data }))
-            : isPress(entry) && entry.pressed ? [{ player, action }] : [])),
+        tick: tick + 1, players: seated, frames: raw, timer: timer?.(),
+        read: frames => ({
+          level: (player, action) => level(frames[player]?.actions[action]),
+          events: players.flatMap(player => Object.entries(frames[player]!.actions).flatMap(([action, entry]) =>
+            isChosen(entry) ? entry.map(data => ({ player, action, data }))
+              : isPress(entry) && entry.pressed ? [{ player, action }] : []))
+        }),
         announce(message) {
           throw new TypeError(`A page announces nothing, and ${message._tag} is for a game. Emit a signal`)
         }
@@ -211,7 +227,7 @@ export function page<E = never, R = never>(
       if (!node || node.freed) return
       const { modal } = route(tree, last, tree.spent, globals)
       if (modal && !inside(node, modal)) return
-      if (!Effect.isEffect(doing)) return press(doing as Pressable, match?.speaker())
+      if (!Effect.isEffect(doing)) return press(doing as Pressable, match ? String(match.speaker(id)) : whose(node))
       if (source !== "") throw new TypeError("A view inside a session can press a button or make a choice, and nothing else")
       try {
         tree.now(within(node, () => doing as Effect.Effect<void>))

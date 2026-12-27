@@ -23,7 +23,7 @@ class Race extends Node.Service<Race>()("Race", {
     const loading = yield* Node.timer("500 millis")
     const finished = Effect.map(distance.get, distance => distance === 100)
 
-    yield* Node.connect(Node.pressed(Pad.Boost), Effect.fn(function*() {
+    yield* Node.connect(Input.pressed(Pad.Boost), Effect.fn(function*() {
       if ((yield* finished) || (yield* charges.get) === 0) return
       if ((yield* loading.left) > 0) return yield* Node.announce(new CoolingDown())
       yield* distance.update(n => Math.min(99, n + 12))
@@ -40,7 +40,7 @@ class Race extends Node.Service<Race>()("Race", {
     return { distance: distance.get, charges: charges.get }
   })
 }) {}
-const RaceGame = Node.simulation(Race, { input: [Pad], emits: [Boosted, CoolingDown, Finished] })
+const RaceGame = Node.simulation(Race, { input: [Pad], emits: [Boosted, CoolingDown, Finished], players: 1 })
 ```
 
 Press Boost twice in quick succession. The second press should leave the last charge available and explain why the boost failed.
@@ -72,10 +72,11 @@ it.effect("boosts once, then waits until it is loaded", () => Effect.gen(functio
 | `raise(player, input)` | Put a press or a choice into the next tick without running it. Use it when several players act on the same tick. |
 | `submit(message)` | Tell the game a [`Message.authority`](/guides/messages/#ask-a-service) on the next tick, as a policy would. |
 | `roster(members)` | Set who plays from the next tick on, to test somebody who joins or leaves. |
+| `drop(player)`, `back(player)` | Cut the link of a player and give it back. `here` of [`Player.all`](/guides/multiplayer/#know-who-is-in-the-match) says so to the game. |
 | `emitted` | Every message the game announced so far, in order, as `{ tag, message }`. |
 | `checkpoint()`, `restore(json)` | Save the match and go back to it. |
 
-`props`, `roster` and `seed` start the game. There are two players, `"0"` and `"1"`, when you leave out `roster`. A game that asks for a service, such as the solver of [physics](/guides/physics2d/), needs it in the test too. End the test with `.pipe(Effect.provide(Rapier2D.layer))`.
+`props`, `roster`, `fill` and `seed` start the game. There are two players, `"0"` and `"1"`, when you leave out `roster`. `fill: 4` adds players that nobody controls until there are four, so [a bot](/guides/input/#let-a-bot-play) can play them. A game that asks for a service, such as the solver of [physics](/guides/physics2d/), needs it in the test too. End the test with `.pipe(Effect.provide(Rapier2D.layer))`.
 
 The test reads what the root returns from `make`. If a rule deep in the tree is hard to reach from there, [test that node by itself](/guides/nodes/#test-one-node-by-itself) instead of adding answers to the root that only a test uses.
 
@@ -84,7 +85,7 @@ The test reads what the root returns from `make`. If a rule deep in the tree is 
 `Story.run` takes the view of a page. Menus, bindings, matches and services all run. Nothing is painted.
 
 ```ts
-import { Session } from "arcadekit"
+import { Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 
 const Keys = Input.actions("Keys", { Pause: Input.button([Input.key("KeyP")]) })
@@ -92,15 +93,15 @@ const Keys = Input.actions("Keys", { Pause: Input.button([Input.key("KeyP")]) })
 class Screen extends Node.Service<Screen>()("Screen", {
   make: Effect.gen(function*() {
     const paused = yield* Node.state(false)
-    yield* Node.connect(Node.pressed(Keys.Pause), () => paused.update(now => !now))
-    const race = Session.local(RaceGame, { props: { runId: "today" } })
-    return { match: yield* Session.add("Match", race, { frozen: paused.get }), paused: paused.get }
+    yield* Node.connect(Seat.anyone.pressed(Keys.Pause), () => paused.update(now => !now))
+    const match = yield* Session.add("Match", RaceGame, { props: { runId: "today" }, frozen: paused.get })
+    return { match, paused: paused.get }
   })
 }) {}
 const ScreenView = Browser.node(Screen, h => h.main(h.button.on("click", Keys.Pause).children("Pause")))
 
 it.effect("stands still while it is paused", () => Effect.scoped(Effect.gen(function*() {
-  const story = yield* Story.run(ScreenView, { actions: [Pad, Keys] })
+  const story = yield* Story.run(ScreenView, { input: [Pad, Keys] })
   yield* story.tick(10)
   yield* story.tap(0, Input.key("KeyP"))
   const before = yield* story.look(Race, race => race.distance)

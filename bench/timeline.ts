@@ -1,24 +1,36 @@
-import { strict as assert } from "node:assert"
-import { Crossing } from "../test/fixtures/timeline/timeline.ts"
+import { Effect } from "effect"
+import { Node } from "arcadekit"
+import { Timeline } from "arcadekit/timeline"
+import { measure } from "./measure.ts"
 
-const times: number[] = []
-let total = 0
-for (let run = 0; run < 120; run++) {
-  let s = Crossing.initial()
-  const start = performance.now()
-  let sum = 0, cues = 0
-  for (let tick = 0; tick < Crossing.duration; tick++) {
-    const values = Crossing.sample(s, .5)
-    sum += values.x + values.moon
-    const next = Crossing.advance(s)
-    cues += next.cues.length
-    s = next.state
-  }
-  if (run >= 20) times.push(performance.now() - start)
-  if (!run) total = sum
-  assert.equal(total, sum)
-  assert.equal(cues, 4)
-  assert.equal(s.status, "Finished")
-}
-times.sort((a, b) => a - b)
-console.table({ ticks: Crossing.duration, runs: times.length, p50ms: times[49], p95ms: times[94], p99ms: times[98] })
+const { call, parallel, sequence, to, wait } = Timeline
+const actors = 1000
+// Somebody looks at every actor on every tick, which is when the values are worked out.
+class Actor extends Node.Service<Actor>()("Actor", {
+  make: Effect.gen(function*() {
+    const beats = yield* Node.state(0)
+    const { values } = yield* Timeline.make({
+      autoplay: true, loop: true, from: { x: 0, y: 0, glow: 0 },
+      play: sequence(
+        parallel(to("x", 240, "1 second", "outQuad"), to("glow", 1, "500 millis", "smooth")),
+        call(beats.update(n => n + 1)),
+        parallel(sequence(wait("200 millis"), to("y", 40, "1 second", [.3, .05, .1, 1])), to("x", 0, "1500 millis", "inOutCubic")),
+        parallel(to("y", 0, "300 millis"), to("glow", 0, "300 millis"))
+      )
+    })
+    return { look: Effect.all(values) }
+  })
+}) {}
+class Stage extends Node.Service<Stage>()("Stage", {
+  make: Effect.gen(function*() {
+    const cast = yield* Node.group("Cast", Actor), total = yield* Node.state(0)
+    for (let index = 0; index < actors; index++) yield* cast.spawn()
+    yield* Node.process(Effect.gen(function*() {
+      let sum = 0
+      for (const actor of yield* cast.all) sum += (yield* actor.look).x
+      yield* total.set(sum)
+    }))
+  })
+}) {}
+
+await measure(Node.simulation(Stage), { warm: 60, ticks: 300 }, { actors })

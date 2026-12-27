@@ -23,4 +23,4 @@ export const submitResult = Policy.onConfirmed(RaceGame, Finished, Effect.fnUntr
 
 /** A race whose result is submitted. An unranked one is the same session without the policy. */
 export const ranked = (runId: string) =>
-  Session.run(Session.local(RaceGame, { props: { runId } }), { policies: [submitResult] })
+  Session.run(RaceGame, { props: { runId }, policies: [submitResult] })

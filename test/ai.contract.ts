@@ -1,44 +1,6 @@
-import { Effect, Schema } from "effect"
-import { Message, Node, Session } from "arcadekit"
-import { Component } from "arcadekit/ecs"
-import { Behavior, Statechart } from "arcadekit/ai"
-
-class Signal extends Message.make("Signal", { strength: Schema.Int }) {}
-class Reset extends Message.make("Reset") {}
-const mode = Statechart.make({
-  name: "Beacon", initial: "Off", accepts: [Signal, Reset],
-  states: {
-    Off: { on: { Signal: { target: "On", when: e => e.strength > 0 } } },
-    On: { after: { ticks: 12, target: "Off" }, on: { Reset: "Off" } }
-  }
-})
-const frame = mode.send(mode.initial(), new Signal({ strength: 1 }))
-const key: "On" | "Off" = frame.state.value
-mode.matches(frame.state, key)
-Component.value("Mode", mode.schema)
-// @ts-expect-error another message type
-mode.send(frame.state, { _tag: "Tick" })
-// @ts-expect-error the strength field is required
-mode.send(frame.state, { _tag: "Signal" })
-// @ts-expect-error inactive and active states must be declared
-mode.matches(frame.state, "Dim")
-// @ts-expect-error immutable state
-frame.state.elapsed++
-Statechart.make({
-  name: "Lamp", initial: "Off", accepts: [Signal],
-  // @ts-expect-error missing target
-  states: { Off: { on: { Signal: "On" } } }
-})
-Statechart.make({
-  name: "Lamp", initial: "Off", accepts: [Signal],
-  // @ts-expect-error unregistered message
-  states: { Off: { on: { Reset: "Off" } } }
-})
-Statechart.make({
-  name: "Switch", initial: "Off", accepts: [Signal, Reset],
-  // @ts-expect-error guards narrow to their message
-  states: { Off: { on: { Reset: { target: "Off", when: e => e.strength > 0 } } } }
-})
+import { Effect } from "effect"
+import { Node, Session } from "arcadekit"
+import { Behavior } from "arcadekit/ai"
 
 class Dock extends Node.Contract<Dock, { readonly open: Effect.Effect<boolean> }>()("Dock") {}
 const open = Effect.flatMap(Dock, dock => dock.open)
@@ -79,14 +41,14 @@ class Robot extends Node.Service<Robot>()("Robot", {
   })
 }) {}
 // @ts-expect-error Dock is not in scope
-Session.local(Node.simulation(Robot))
+Session.run(Node.simulation(Robot))
 const Yard = Node.implement(Dock, {
   make: Effect.gen(function*() {
     yield* Robot.add("Robot")
     return { open: Effect.succeed(true) }
   })
 })
-Session.local(Node.simulation(Yard))
+Session.run(Node.simulation(Yard))
 
 // A page sees what the robot does, and cannot make it do anything.
 declare const seen: Node.Observed<typeof Robot>

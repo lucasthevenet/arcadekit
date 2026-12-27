@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Input, Message, Node } from "arcadekit"
+import { Input, Message, Node, Player } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 
 export const Position = Component.struct("Position", { x: Field.i32() })
@@ -58,7 +58,7 @@ export class Snowballs extends Node.Service<Snowballs>()("Snowballs", {
     const battle = yield* World.add("Battle", Battle, world => void world.spawn(Wall, {
       at: { x: width / 2 }, strength: { left: 2 }
     }))
-    yield* Node.connect(Node.pressed(Yard.Toss), ({ data: { from } }) => battle.change(world => void world.spawn(
+    yield* Node.connect(Player.anyone.pressed(Yard.Toss), ({ data: { from } }) => battle.change(world => void world.spawn(
       Snowball, from === "left" ? { at: { x: 0 }, velocity: { x: 3 } } : { at: { x: width }, velocity: { x: -3 } }
     )))
     yield* Node.connect(battle.heard(Toppled), Node.announce)

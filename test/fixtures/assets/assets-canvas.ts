@@ -22,7 +22,7 @@ class SprintView extends Node.Service<SprintView>()("SprintView", {
 
 class Run extends Node.Service<Run>()("Run", {
   make: Effect.fnUntraced(function*({ course }: OnCourse) {
-    const match = yield* Session.add("Match", Session.local(SprintGame, { props: { course } }))
+    const match = yield* Session.add("Match", SprintGame, { props: { course } })
     yield* Node.follow(Sprint, SprintView, { in: match })
     // It asks for the same car as the picture does, so both share one lease.
     const car = yield* Node.load(Art.car)
@@ -44,7 +44,7 @@ export const screen = Browser.node(Garage, Effect.fnUntraced(function*(h, { read
 
 /** Mount on localhost or HTTPS so Web Crypto can verify the course. */
 export const play = (element: HTMLElement) =>
-  Browser.run(screen, element, { actions: [Pad] }).pipe(Effect.provide([Asset.layer(), Canvas.layer]))
+  Browser.run(screen, element, { input: [Pad] }).pipe(Effect.provide([Asset.layer(), Canvas.layer]))
 
 /** Interrupting the host on `pagehide` ends every node, which gives every lease back. */
 export const mount = (element: HTMLElement) => {

@@ -1,7 +1,8 @@
 import { Effect, Schema, type Scope } from "effect"
 import type { Policy } from "arcadekit"
-import { Message, Node, Session } from "arcadekit"
+import { Message, Node } from "arcadekit"
 import { SessionAuth } from "arcadekit/rooms"
+import { Room } from "arcadekit/server"
 import * as Rooms from "./fixtures/rooms/directory.ts"
 
 export class Scored extends Message.make("Scored", { points: Schema.Int }) {}
@@ -17,8 +18,8 @@ interface Accounts { readonly accounts: unique symbol }
 declare const authenticate: SessionAuth.Verify<{ token: string }, "expired", Accounts>
 /** A policy of the match carries both what the host needs and how the match can end. */
 declare const ranking: Policy.Authority<Unavailable, Scores>
-const opening = Rooms.open(at => Session.online(RankedGame, { ...at, props: { runId: "a" } }), {
-  teams: ["red", "blue"], authenticate, server: { signature: "ranked/1", policies: [ranking] }
+const opening = Rooms.open(plan => Room.open(RankedGame, { ...plan, props: { runId: "a" }, policies: [ranking] }), {
+  teams: ["red", "blue"], authenticate
 })
 declare const directory: Effect.Success<typeof opening>
 const joining = directory.matchmake({ token: "demo" }, { pool: "ranked", team: "blue" })
@@ -35,13 +36,9 @@ export type Checks = [
   Check<Equal<Effect.Success<typeof member.read>["members"][number]["role"], "player" | "spectator">>
 ]
 // @ts-expect-error A room keeps the props its game needs
-Rooms.open(at => Session.online(RankedGame, at), { teams: ["red", "blue"], authenticate, server: { signature: "ranked/1" } })
-Rooms.open(at => Session.online(RankedGame, { ...at, props: { runId: "a" } }), {
-  teams: ["red"],
-  authenticate,
-  // @ts-expect-error The match is named after the room, never by its caller
-  server: { signature: "ranked/1", match: "fixed" }
-})
+Rooms.open(plan => Room.open(RankedGame, plan), { teams: ["red", "blue"], authenticate })
+// @ts-expect-error The match is a room that is open, and not a game
+Rooms.open(() => RankedGame, { teams: ["red"], authenticate })
 // @ts-expect-error The verifier requires an object with a token
 directory.create("raw")
 // @ts-expect-error Unknown team

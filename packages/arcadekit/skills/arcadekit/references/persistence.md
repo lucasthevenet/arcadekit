@@ -11,12 +11,12 @@ Choose the data by what should survive.
 
 ## Resume a committed tick
 
-A checkpoint is one session as a string. It holds the tick, seed and roster, and every node with its state, timers and children. The page around it is not in it. The props of the root are not in it either, so store what the page needs to open the session again.
+A checkpoint is one session as a string. It holds the tick, the seed, who is in the match, and every node with its state, timers and children. The page around it is not in it. The props of the root are not in it either, so store what the page needs to open the session again.
 
 - In a node of the page, `yield* match.checkpoint` returns the checkpoint as an `Option`.
-- Pass it back as `Session.local(RunGame, { props, resume })`. `resume` is read when the session opens. Spawn a new node that holds the session to load into a running page.
+- Pass it back as `Session.add("Run", RunGame, { props, at: Session.here({ resume }) })`. `resume` is read when the session opens. Spawn a new node that holds the session to load into a running page.
 - The game goes on as if nothing had happened. `make` runs again to connect the handlers, and then every state gets its saved value back.
-- A checkpoint this game cannot continue from is refused whole. `match.link` is then `rejected` and says why. Handle it and keep what progress you can.
+- A checkpoint this game cannot continue from is refused whole. `match.link` is then `refused` with the reason `checkpoint`. Handle it and keep what progress you can.
 - Treat checkpoints as trusted data of one build. Changing the states of a node, its name or its children makes older ones unreadable.
 
 A player suspends a run at the edge of lamp range. The restored run accepts the same press and keeps the same deadline.
@@ -93,7 +93,7 @@ Retry the whole read and comparison on `Save.Conflict`. Repeating the write alon
 
 ## Record and inspect a run
 
-Use `Replay` from `arcadekit/replay` to isolate a failure and reproduce it without live input. A recording holds the roster, the seed, the props and what each player did on each confirmed tick. The page and its services are outside it, so replaying needs neither. A game with physics still needs its solver layer.
+Use `Replay` from `arcadekit/replay` to isolate a failure and reproduce it without live input. A recording holds who was in the match, the seed, the props and what each player did on each confirmed tick. The page and its services are outside it, so replaying needs neither. A game with physics still needs its solver layer.
 
 1. Record with `yield* Session.run(session, { record: true })`, or pass `record: true` to `Browser.run` and take `yield* match.recording`. `Story.run` always records.
 2. `yield* Replay.verify(Game, recording)` runs every tick and compares each checkpoint. On divergence, `Replay.Diverged` names the tick and what differs.
@@ -117,7 +117,7 @@ import { Helm, Menu } from "../src/run/controls.ts"
 import { RunGame } from "../src/run/run.ts"
 import { CampaignScreen } from "../src/web/views.ts"
 
-const open = Story.run(CampaignScreen, { actions: [Helm, Menu] })
+const open = Story.run(CampaignScreen, { input: [Helm, Menu] })
 
 it.effect("a clear is saved, shown, and replays to the same end", () =>
   Effect.gen(function*() {

@@ -18,18 +18,19 @@ export const Pad = Input.actions("Relay", {
 export class Lap extends Message.make("Lap", { by: Player.Id }) {}
 
 export class Runner extends Node.Service<Runner>()("Runner", {
-  make: Effect.fnUntraced(function*({ player, length }: { readonly player: Player.Id; readonly length: number }) {
+  make: Effect.fnUntraced(function*({ length }: { readonly length: number }) {
+    const { id: player } = yield* Player.Me
     const distance = yield* Node.state(0)
     const cooldown = yield* Node.timer("0.2 seconds")
     const lap = yield* Node.signal()
 
-    yield* Node.connect(Node.pressed(Pad.Sprint, player), Effect.fnUntraced(function*() {
+    yield* Node.connect(Input.pressed(Pad.Sprint), Effect.fnUntraced(function*() {
       if ((yield* cooldown.left) > 0) return
       yield* cooldown.start()
       yield* distance.update(d => d + 5)
     }))
     yield* Node.process(Effect.gen(function*() {
-      const { Move } = yield* Node.input(Pad, player)
+      const { Move } = yield* Input.read(Pad)
       const next = Math.max(0, (yield* distance.get) + Move * 60 * (yield* Node.delta))
       yield* distance.set(next >= length ? 0 : next)
       if (next >= length) yield* lap.emit()
@@ -42,12 +43,13 @@ export class Arena extends Node.Service<Arena>()("Relay", {
   make: Effect.fnUntraced(function*({ length }: { readonly length: number }) {
     const laps = yield* Node.state(0)
     // The laps are banked here, so a runner that leaves does not take the laps it finished with it.
-    const runners = yield* Node.group("Runners", Runner, ({ player, lap }) =>
-      Node.connect(lap, () => Effect.andThen(laps.update(n => n + 1), Node.announce(new Lap({ by: player })))))
-    yield* Node.connect(Node.joined, player => runners.spawn({ player, length }))
-    yield* Node.connect(Node.left, player => runners.free(runner => runner.player === player))
+    const runners = yield* Player.each("Runners", Runner, {
+      props: () => ({ length }),
+      wire: ({ lap }, { id }) =>
+        Node.connect(lap, () => Effect.andThen(laps.update(n => n + 1), Node.announce(new Lap({ by: id }))))
+    })
     return { laps: laps.get, runners: runners.all }
   })
 }) {}
 
-export const ArenaGame = Node.simulation(Arena, { input: [Pad], emits: [Lap] })
+export const ArenaGame = Node.simulation(Arena, { input: [Pad], emits: [Lap], players: 64 })

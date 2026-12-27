@@ -2,7 +2,7 @@
 import { Effect, Layer } from "effect"
 import * as T from "three"
 import { describe, expect, it, vi } from "vitest"
-import { Input, Node, Node3D } from "arcadekit"
+import { Input, Node, Node3D, Seat } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser } from "arcadekit/browser"
 import { Quat, Vec3 } from "arcadekit/math"
@@ -32,7 +32,7 @@ describe("drones", () => {
   type Local = Story.Local<any>
   const inPage = (test: (story: Local, shapes: (tag: Three.Node["_tag"], alpha?: number) => readonly Found[]) => Effect.Effect<unknown, any, any>) =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(PageView, { actions: [Stick] })
+      const story = yield* Story.run(PageView, { input: [Stick] })
       yield* story.tick()
       yield* test(story as never, (tag, alpha = 1) =>
         flat(story.paint(PageView as never, { alpha }) as readonly Three.Node[]).filter(({ shape }) => shape._tag === tag))
@@ -114,15 +114,15 @@ class Word extends Node.Service<Word>()("Word", {
 class Words extends Node.Service<Words>()("Words", {
   make: Effect.fnUntraced(function*() {
     const all = yield* Node.group("All", Word)
-    yield* Node.connect(Node.pressed(Keys.Add), () => all.spawn({ url: "data:text/plain,hello" }))
-    yield* Node.connect(Node.pressed(Keys.Break), () => all.spawn({ url: "data:broken" }))
-    yield* Node.connect(Node.pressed(Keys.End), () => all.free(() => true))
+    yield* Node.connect(Seat.anyone.pressed(Keys.Add), () => all.spawn({ url: "data:text/plain,hello" }))
+    yield* Node.connect(Seat.anyone.pressed(Keys.Break), () => all.spawn({ url: "data:broken" }))
+    yield* Node.connect(Seat.anyone.pressed(Keys.End), () => all.free(() => true))
     return { texts: Effect.flatMap(all.all, all => Effect.forEach(all, one => one.text)) }
   })
 }) {}
 
 it("gives back what a node loaded when the node ends, and says why something could not be loaded", () => Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-  const story = yield* Story.run(Browser.node(Words, h => h.div()), { actions: [Keys] })
+  const story = yield* Story.run(Browser.node(Words, h => h.div()), { input: [Keys] })
   const leases = Effect.map(Asset.stats, ({ leases }) => leases), texts = story.read(words => words.texts)
   yield* story.press(0, Keys.Add)
   yield* Effect.promise(() => vi.waitFor(async () => expect(await Effect.runPromise(texts)).toEqual(["hello"])))

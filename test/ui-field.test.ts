@@ -1,7 +1,7 @@
 /** Fields that a player writes in, and HTML as a part of a surface, without a browser. */
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { Node } from "arcadekit"
+import { Node, Seat } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { UI } from "arcadekit/ui"
@@ -14,7 +14,7 @@ const form = (props: Partial<UI.TextFieldProps> = {}, kept = (text: string) => t
   class Page extends Node.Service<Page>()("Page", {
     make: Effect.fnUntraced(function*() {
       const name = yield* Node.state("")
-      yield* Node.capture([UI.Keys])
+      yield* Seat.anyone.capture([UI.Keys])
       yield* UI.column({ gap: 0 })
       const field = yield* UI.TextField.add("Name", {
         label: "Your name", placeholder: "Ada", value: { get: name.get, set: text => name.set(kept(text)) }, ...props
@@ -24,7 +24,7 @@ const form = (props: Partial<UI.TextFieldProps> = {}, kept = (text: string) => t
       return { name: name.get }
     })
   }) {}
-  const view = Browser.surface(Page, { size: [300, 120] }), story = yield* Story.run(view, { actions: [UI.Keys] }), ui = story.ui(view)
+  const view = Browser.surface(Page, { size: [300, 120] }), story = yield* Story.run(view, { input: [UI.Keys] }), ui = story.ui(view)
   const texts = () => all(story.paint(view) as readonly Canvas.Node[]).flatMap(node => node._tag === "Text" ? [node.value] : [])
   return { log, story, ui, texts, name: story.read(page => page.name), field: ui.find("textbox", "Your name") }
 })

@@ -50,7 +50,7 @@ In an [ECS world](/guides/ecs/), `parent` is the reference of an entity, includi
 A hero that walks and jumps is a kinematic body. Call `body.slide(velocity)` once per tick. It moves the body at up to this velocity and slides along what is in the way. It returns the velocity that is left, whether the body stands on the ground, and what it ran into. It ignores sensors and never pushes another body.
 
 ```ts
-import { Input, type Player } from "arcadekit"
+import { Input } from "arcadekit"
 
 const Walk = Input.actions("Walk", {
   Move: Input.axis([Input.keys("KeyA", "KeyD")]),
@@ -59,15 +59,15 @@ const Walk = Input.actions("Walk", {
 const outline = Body.kinematic({ shape: Shape.capsule(0.8, 0.3) })
 
 class Hero extends Node.Service<Hero>()("Hero", {
-  make: Effect.fn(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
     const body = yield* Body2D.make(outline, { x: 0, y: 1 })
     const rise = yield* Node.state(0)
     const standing = yield* Node.state(false)
-    yield* Node.connect(Node.pressed(Walk.Jump, player), Effect.fn(function*() {
+    yield* Node.connect(Input.pressed(Walk.Jump), Effect.fn(function*() {
       if (yield* standing.get) yield* rise.set(8)
     }))
     yield* Node.process(Effect.gen(function*() {
-      const { Move } = yield* Node.input(Walk, player)
+      const { Move } = yield* Input.read(Walk)
       const y = (yield* rise.get) - 20 * (yield* Node.delta)
       const { velocity, grounded } = yield* body.slide({ x: Move * 4, y }, { snap: 0.1 })
       yield* standing.set(grounded)
@@ -78,7 +78,7 @@ class Hero extends Node.Service<Hero>()("Hero", {
 }) {}
 ```
 
-A kinematic body feels no gravity, so the hero keeps its own speed of falling in `rise`. Options of `slide` include `offset`, `up`, `step`, `snap`, `slide`, slope limits, `groups` and a node to `exclude`.
+`Input` gives the controls of the player [whose branch](/guides/nodes/#give-each-player-a-branch) the hero is in. A kinematic body feels no gravity, so the hero keeps its own speed of falling in `rise`. Options of `slide` include `offset`, `up`, `step`, `snap`, `slide`, slope limits, `groups` and a node to `exclude`.
 
 In an ECS world, a motion system calls `frame.moveCharacter(entity, displacement, options)` on the last physics frame. It returns an Effect `Option` with the safe movement, grounded flag and collisions. Missing or stale references return `None`. Divide the movement by `dt` to write the next velocity of the body.
 
