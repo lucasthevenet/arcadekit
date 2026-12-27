@@ -33,6 +33,8 @@ export interface Stations {
   readonly tap: (seat: number, source: ButtonSource) => boolean
   /** Whether a seat drives an action with this key, by its own binding or the declared default. */
   readonly drives: (code: string) => boolean
+  /** The actions that a pointer presses on a picture, by the binding of any seat. */
+  readonly pointed: () => readonly string[]
   /** Which seat waits for a binding, if one does. */
   readonly listening: () => { readonly seat: number; readonly action: string } | null
 }
@@ -80,11 +82,16 @@ export function stations({ listening, changed, rebind }: Bound, options: Options
       ...(options.pads?.[seat] !== undefined && { pad: options.pads[seat]! })
     }))
 
+  const points = () => own.filter(action => seats.some((_, seat) =>
+    sourcesOf(action, seat, bindings).some(({ _tag }) => _tag === "PointerDown"))).map(({ id }) => id)
+  let pointed = points()
+
   return {
     seats,
     drives: code => seats.some((_, seat) => own.some(action => sourcesOf(action, seat, bindings).some(source =>
       source._tag === "Key" ? source.code === code
         : source._tag === "Keys" && (source.negative === code || source.positive === code)))),
+    pointed: () => pointed,
     listening,
     frames(pads) {
       const waiting = listening()
@@ -99,6 +106,7 @@ export function stations({ listening, changed, rebind }: Bound, options: Options
       const now = changed()
       if (now === bindings) return
       bindings = now
+      pointed = points()
       for (const seat of seats) seat.rebind(bindings)
     },
     tap(seat, source) {

@@ -162,7 +162,7 @@ export const TvView = Browser.node(Tv, h => h.main(...h.nodes(ShotView)))
 - Both cameras draw the same tick. A canvas stays while its node does, also when the two trade places.
 - Replacing one camera with another replaces its canvas and leaves the match alone. A match that nothing shows runs on.
 - Keep what only one player sees, such as the angle of a camera, in a node of the page.
-- To know where a click landed on a canvas, declare `Input.click({ surface: true })` with `Input.pointer("x", { surface: true })`. Every canvas of the page counts. Give an overview that should not take clicks `pointer-events: none` in CSS. Do the same for text that lies over a canvas.
+- To know where a click landed on a canvas, declare `Input.click({ surface: true })` with `Input.pointer("x", { surface: true })`. Every surface of the page counts. Give an overview that should not take clicks `pointer-events: none` in CSS. Do the same for text that lies over a canvas.
 
 ## Drive a match yourself
 

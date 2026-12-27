@@ -394,7 +394,7 @@ const rules: readonly Sabotage[] = [
     edits: [["!known?.has(index)", "known !== undefined && !known.has(index)"]] },
   { rule: "a drag is lost at the edge of the game", breaks: "a drag that leaves the game still steers", page: true,
     file: "browser/surface.ts",
-    edits: [["if (grabbed.has(event.pointerId) && !event.composedPath()", "if (grabbed.size < 0 && !event.composedPath()"]] },
+    edits: [["if (owners.has(event.pointerId) && !event.composedPath()", "if (owners.size < 0 && !event.composedPath()"]] },
   { rule: "a surface never fades, because its own node is always behind", breaks: "fades when another node draws the back",
     page: true, file: scene, edits: [["behind ??= node.id", "behind = root.id"]] },
   { rule: "a picture fades in from nothing", breaks: "opens its devices and shows nothing until", page: true,
@@ -415,8 +415,22 @@ const rules: readonly Sabotage[] = [
     file: "internal/canvas.ts", edits: [["box.style.overflow = \"clip\"", "box.style.overflow = \"\""]] },
   { rule: "a pointer over the plane is over no picture", breaks: "is one thing to a keyboard, a pointer", page: true,
     file: "browser/surface.ts",
-    edits: [["target.closest<HTMLElement>(\"[data-arcadekit-surface]\") ?? target.closest(\"canvas\")",
-      "target.closest(\"[data-arcadekit-surface]\") ? null : target.closest(\"canvas\")"]] },
+    edits: [["target.closest<HTMLElement>(\"[data-arcadekit-surface]\") : null",
+      "target.closest<HTMLElement>(\"[data-arcadekit-surface]:not(:has(canvas + canvas))\") : null"]] },
+  { rule: "the game hears a pointer that the page has", breaks: "a click on a button that boosts is heard once", page: true,
+    file: "browser/surface.ts", edits: [["if (owner === null) return void resting.delete(id)", ""]] },
+  { rule: "a press beside the page is the game's once it comes in", breaks: "a press that begins beside the page", page: true,
+    file: "browser/surface.ts", edits: [["type === \"up\" || event.buttons !== 0)", "type === \"up\")"]] },
+  { rule: "a mouse that lifted unheard stays with the page", breaks: "a mouse that lifts where nobody hears it", page: true,
+    file: "browser/surface.ts", edits: [["if (type === \"move\" && event.buttons === 0) owners.delete(id)", ""]] },
+  { rule: "a wheel over HTML turns the game", breaks: "a wheel over a list scrolls the list", page: true,
+    file: "browser/surface.ts", edits: [["if (!inside() || !over) return", "if (!inside()) return\n    if (!over) return each(reader => reader.wheel(deltaX, deltaY))"]] },
+  { rule: "the element around a picture hears its clicks too", breaks: "the element around a picture hears the clicks beside it", page: true,
+    file: "browser/Browser.ts", edits: [["if (keys.taken() && seats.pointed().length > 0) return", ""]] },
+  { rule: "a drag clicks what is around its picture", breaks: "a drag that ends beside its picture", page: true,
+    file: "browser/surface.ts", edits: [["detail > 0 && lifted)", "detail < 0 && lifted)"]] },
+  { rule: "a page without a picture keeps to itself that nothing hears its pointer", breaks: "a page without a picture says once", page: true,
+    file: "browser/Browser.ts", edits: [["if (lost.length === 0) return", "if (lost.length >= 0) return"]] },
   { rule: "a missing renderer is a bug of the game", breaks: "a renderer the machine does not have", page: true, file: painting,
     edits: [["reason instanceof Asset.LoadError || reason instanceof Unavailable", "reason instanceof Asset.LoadError"]] },
   { rule: "a view shows the first of its nodes only", breaks: "two nodes of one class hear only their own player", page: true,
@@ -472,7 +486,7 @@ const suites = [
 ]
 
 const pages = [
-  "test/browser/input.test.ts", "test/browser/page-renderers.test.ts", "test/browser/gpu-cost.test.ts",
+  "test/browser/input.test.ts", "test/browser/owner.test.ts", "test/browser/page-renderers.test.ts", "test/browser/gpu-cost.test.ts",
   "test/browser/surface.test.ts", "test/browser/page-assets.test.ts",
   "test/browser/confirmed.test.ts"
 ]

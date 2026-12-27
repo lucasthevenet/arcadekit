@@ -2,6 +2,9 @@
  * The DOM side of a host: keyboard, pointer and wheel observations from one element, for the samplers of the local
  * tier.
  *
+ * A pointer belongs to what it goes down on, until it lifts: to a picture, which is a surface that a view draws, or to
+ * the page. The game hears only the first kind. A click belongs to whoever had its pointer, so nothing is pressed by both.
+ *
  * Every seat reads the same surface. Which seat an action belongs to is a binding, not an event, so nothing here
  * knows about seats.
  */
@@ -26,15 +29,17 @@ export interface Seats {
   readonly drives: (code: string) => boolean
   /** Whether a seat waits for a binding, which the next key answers whatever holds the focus. */
   readonly waiting: () => boolean
-  /** Whether a pointer belongs to a control that is drawn on this canvas. Then nothing else hears of it. */
-  readonly point?: (canvas: HTMLElement | null, sample: Pointer) => boolean
+  /** Whether a pointer belongs to a control that is drawn on this picture. Then nothing else hears of it. */
+  readonly point?: (picture: HTMLElement | null, sample: Pointer) => boolean
   /** Whether the page has the keys of `UI.Keys`. Without them, the browser uses its own on the element of a control. */
   readonly keyed?: () => boolean
   /** Whether a menu has the keys of the controls. Those that do not write leave a field of it then. */
   readonly menu?: () => boolean
   readonly clear?: () => void
-  /** Whether a wheel is turned over a control. Where it is and how far it turns are parts of the size of the canvas. */
-  readonly wheel?: (canvas: HTMLElement, at: { readonly x: number; readonly y: number }, by: { readonly x: number; readonly y: number }) => boolean
+  /** Hears every click, and whether it was on a picture or on something that the browser itself uses. */
+  readonly clicked?: (used: boolean) => void
+  /** Whether a wheel is turned over a control. Where it is and how far it turns are parts of the size of the picture. */
+  readonly wheel?: (picture: HTMLElement, at: { readonly x: number; readonly y: number }, by: { readonly x: number; readonly y: number }) => boolean
 }
 
 /** Text typed into a field of the page belongs to the field. A release still arrives, so no key sticks. */
@@ -45,6 +50,9 @@ const control = (target: EventTarget | null) =>
   target instanceof Element ? target.closest("button, summary, a[href]") : null
 
 const turns: ReadonlySet<string> = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"])
+/** What the browser itself does something with when it is clicked. */
+const uses = (target: EventTarget | null) =>
+  target instanceof Element && target.closest("a[href], button, input, label, select, summary, textarea, [contenteditable]") !== null
 /** Whether the browser does something to this control with this key. */
 const presses = (target: Element, key: string) =>
   target.tagName === "INPUT" ? turns.has(key) : key === "Enter" || (key === " " && target.tagName !== "A")
@@ -86,7 +94,7 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
   }
   const inside = () => options.focused !== true || element.contains(doc.activeElement) || doc.activeElement === element
   const clear = () => {
-    grabbed.clear()
+    owners.clear()
     resting.clear()
     each(reader => reader.clear())
     seats.clear?.()
@@ -111,26 +119,27 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
     }
     if (!down || !event.repeat) each(reader => reader.key(event.code, down)) // The kernel owns repeats.
   }
-  /** The canvas an event landed on, inside this mounted element. A surface of several is one of them. */
-  const canvasAt = (target: EventTarget | null) => {
-    const canvas = target instanceof Element
-      ? target.closest<HTMLElement>("[data-arcadekit-surface]") ?? target.closest("canvas")
-      : null
-    return canvas !== null && element.contains(canvas) ? canvas : null
+  /** The picture an event landed on, inside this mounted element. */
+  const pictureAt = (target: EventTarget | null) => {
+    const found = target instanceof Element ? target.closest<HTMLElement>("[data-arcadekit-surface]") : null
+    return found !== null && element.contains(found) ? found : null
   }
   /**
-   * The pointers that went down here, with the canvas each one went down on. Until it lifts, a pointer keeps that
-   * canvas and is heard wherever it goes, so a drag that ends outside the game still ends.
+   * Who has each pointer that went down here: a picture, or `null` for the page. It stays so until the pointer lifts,
+   * wherever it goes, so a drag that ends outside the game still ends.
    */
-  const grabbed = new Map<number, HTMLElement | null>()
+  const owners = new Map<number, HTMLElement | null>()
+  /** Whether the last pointer that lifted belonged to a picture. A click comes right after it. */
+  let lifted = false
+  /** Whether the page hears a click right now that belongs to a picture, such as the element around it does. */
+  let taken = false
   /** The last event of each pointer that is down or rests here, which says where it is until it moves again. */
   const resting = new Map<number, PointerEvent>()
-  const painted = (event: PointerEvent, target: EventTarget | null) => {
-    const canvas = grabbed.has(event.pointerId) ? grabbed.get(event.pointerId)! : canvasAt(target)
-    if (canvas === null) return undefined
-    const rect = canvas.getBoundingClientRect()
+  const painted = (event: PointerEvent, on: HTMLElement | null) => {
+    if (on === null) return undefined
+    const rect = on.getBoundingClientRect()
     if (!rect.width || !rect.height) return undefined
-    const { left, top, size, outer } = picture(canvas)
+    const { left, top, size, outer } = picture(on)
     if (!(size[0] > 0 && size[1] > 0)) return undefined
     return {
       x: ((event.clientX - rect.left) / rect.width * outer[0] - left) / size[0],
@@ -139,10 +148,8 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
   }
   const deviceOf = ({ pointerType }: PointerEvent): Pointer["device"] =>
     pointerType === "mouse" ? "mouse" : pointerType === "pen" ? "pen" : "touch"
-  const send = (event: PointerEvent, type: Pointer["type"], target: EventTarget | null, dx: number, dy: number) => {
-    const rect = element.getBoundingClientRect()
-    const on = painted(event, target), canvas = grabbed.has(event.pointerId) ? grabbed.get(event.pointerId)! : canvasAt(target)
-    if (type === "up" || type === "cancel") grabbed.delete(event.pointerId)
+  const send = (event: PointerEvent, type: Pointer["type"], over: HTMLElement | null, dx: number, dy: number) => {
+    const rect = element.getBoundingClientRect(), on = painted(event, over)
     const sample: Pointer = {
       id: event.pointerId,
       type,
@@ -154,7 +161,7 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
       dy,
       ...(on && { on })
     }
-    if (seats.point?.(canvas, sample)) {
+    if (seats.point?.(over, sample)) {
       // A finger on a control is no finger to the game, and a mouse only moves over it.
       if (sample.device === "touch") return
       if (type !== "cancel") return each(reader => reader.pointer({ ...sample, type: "move", buttons: 0 }))
@@ -162,18 +169,25 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
     each(reader => reader.pointer(sample))
   }
   const pointer = (event: PointerEvent) => {
-    if (event.type === "pointerdown") {
-      if (!inside()) return
-      if (!grabbed.has(event.pointerId)) grabbed.set(event.pointerId, canvasAt(event.target))
-    } else if (!grabbed.has(event.pointerId) && !inside()) return
+    const { pointerId: id } = event
     const type = event.type === "pointerdown"
       ? "down"
       : event.type === "pointermove" ? "move" : event.type === "pointerup" ? "up" : "cancel"
+    if (type === "up") lifted = !!owners.get(id)
+    // A mouse can lift where nobody hears of it, such as over a menu of the browser. Then its next move says so.
+    if (type === "move" && event.buttons === 0) owners.delete(id)
+    if (type === "down") {
+      if (!inside()) return
+      owners.set(id, pictureAt(event.target))
+    } else if (!owners.has(id) && (!inside() || type === "up" || event.buttons !== 0)) return // It went down elsewhere.
+    const owner = owners.get(id)
+    if (type === "up" || type === "cancel") owners.delete(id)
+    if (owner === null) return void resting.delete(id)
     // Any number of pointers can be down, but only the last one that moved rests.
-    for (const [id, last] of resting) if (id === event.pointerId || last.buttons === 0) resting.delete(id)
+    for (const [other, last] of resting) if (other === id || last.buttons === 0) resting.delete(other)
     // A finger that lifts is nowhere, while a mouse stays where its button was let go.
-    if (type !== "cancel" && !(type === "up" && deviceOf(event) === "touch")) resting.set(event.pointerId, event)
-    send(event, type, event.target, event.movementX, event.movementY)
+    if (type !== "cancel" && !(type === "up" && deviceOf(event) === "touch")) resting.set(id, event)
+    send(event, type, owner ?? pictureAt(event.target), event.movementX, event.movementY)
   }
 
   doc.addEventListener("pointerdown", event => { clicked = control(event.target) }, { signal, capture: true })
@@ -184,28 +198,35 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
   }
   element.addEventListener("pointerleave", event => {
     const { pointerId } = event as PointerEvent
-    if (!grabbed.has(pointerId)) seats.point?.(null, { id: pointerId, type: "cancel", device: "mouse", buttons: 0, x: 0, y: 0 })
+    if (!owners.has(pointerId)) seats.point?.(null, { id: pointerId, type: "cancel", device: "mouse", buttons: 0, x: 0, y: 0 })
   }, { signal })
   for (const name of ["pointermove", "pointerup", "pointercancel"] as const) {
     win.addEventListener(name, event => {
-      if (grabbed.has(event.pointerId) && !event.composedPath().includes(element)) pointer(event)
+      if (owners.has(event.pointerId) && !event.composedPath().includes(element)) pointer(event)
     }, { signal })
   }
+  // The views hear a click at this element, and the window hears it before them.
+  win.addEventListener("click", ({ detail, target }) => {
+    if (!(target instanceof Element) || !element.contains(target)) return
+    // A drag that ends beside its picture clicks what is around both. A click without a pointer has no `detail`.
+    taken = !islandOf(target) && (pictureAt(target) !== null || detail > 0 && lifted)
+    // Everything has heard it by then, also where something stops it on its way.
+    if (taken) setTimeout(() => { taken = false })
+  }, { signal, capture: true })
+  element.addEventListener("click", ({ target }) => seats.clicked?.(pictureAt(target) !== null || uses(target)), { signal })
   element.addEventListener("wheel", event => {
-    if (!inside()) return
-    const { target, clientX, clientY, deltaX, deltaY, deltaMode } = event as WheelEvent, canvas = seats.wheel && canvasAt(target)
-    const island = islandOf(target)
+    const { target, clientX, clientY, deltaX, deltaY, deltaMode } = event as WheelEvent
+    const over = pictureAt(target), island = islandOf(target)
+    if (!inside() || !over) return
     // HTML of the page scrolls by itself for as long as it can.
     if (island && scrollsIn(target as Element, island, deltaX, deltaY)) return
-    if (canvas) {
-      const { left, top, width, height } = canvas.getBoundingClientRect()
-      // Some browsers count lines or pages.
-      const step = deltaMode === 1 ? 20 : deltaMode === 2 ? height : 1
-      const by = { x: deltaX * step / width, y: deltaY * step / height }
-      if (width > 0 && height > 0 && seats.wheel!(canvas, { x: (clientX - left) / width, y: (clientY - top) / height }, by)) {
-        // The page around the game stays where it is.
-        return event.preventDefault()
-      }
+    const { left, top, width, height } = over.getBoundingClientRect()
+    // Some browsers count lines or pages.
+    const step = deltaMode === 1 ? 20 : deltaMode === 2 ? height : 1
+    const by = { x: deltaX * step / width, y: deltaY * step / height }
+    if (width > 0 && height > 0 && seats.wheel?.(over, { x: (clientX - left) / width, y: (clientY - top) / height }, by)) {
+      // The page around the game stays where it is.
+      return event.preventDefault()
     }
     each(reader => reader.wheel(deltaX, deltaY))
   }, { signal, passive: false })
@@ -222,9 +243,10 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
     refresh() {
       const root = element.getRootNode() as Document | ShadowRoot
       for (const event of resting.values()) {
-        send(event, "move", root.elementFromPoint(event.clientX, event.clientY), 0, 0)
+        send(event, "move", owners.get(event.pointerId) ?? pictureAt(root.elementFromPoint(event.clientX, event.clientY)), 0, 0)
       }
     },
+    taken: () => taken,
     clear,
     close: () => listeners.abort()
   }

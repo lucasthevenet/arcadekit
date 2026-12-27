@@ -348,9 +348,20 @@ export function attach<V extends Root<unknown>, E = never, PR = never, const G e
       Effect.serviceOption(Devices),
       found => found._tag === "Some" ? found.value : live(win)
     )
+    /** Whether a view did something since the last click, and whether the page was told about a pointer that nothing hears. */
+    let answered = false, told = false
+    const clicked = (used: boolean) => {
+      const lost = used || answered || told || surfaces.shown ? [] : seats.pointed()
+      answered = false
+      if (lost.length === 0) return
+      told = true
+      Effect.runForkWith(services)(Effect.logWarning(
+        `Nothing heard a click. A pointer presses ${lost.join(", ")} on a picture, and this page has shown none. Use \`.on("click", …)\` in a view.`
+      ))
+    }
     // Gamepads come from the host's shared poll; keys and pointers from the element this tree is mounted on.
     const keys = inputs({ element, win }, {
-      drives: seats.drives, waiting: () => seats.listening() !== null, clear: () => page.hands.clear(),
+      drives: seats.drives, waiting: () => seats.listening() !== null, clear: () => page.hands.clear(), clicked,
       point: (canvas, sample) => page.hands.point(canvas, sample), wheel: (canvas, at, by) => page.hands.wheel(canvas, at, by), keyed: () => actions.some(({ id }) => id === Keys.Accept.id),
       menu: () => page.hands.scope !== undefined
     }, options)
@@ -386,7 +397,14 @@ export function attach<V extends Root<unknown>, E = never, PR = never, const G e
       view.component as Component.Component<string, Shows, {}, never, Raised, never, Html.Elements>,
       shows(latest),
       element,
-      { onEmit: page.raise, head: false }
+      {
+        onEmit: raised => {
+          // The game had this click already.
+          if (keys.taken() && seats.pointed().length > 0) return
+          answered = true
+          page.raise(raised)
+        }, head: false
+      }
     ), Painting, surfaces.service)
 
     // A development tool stops the clock. The host keeps asking for ticks, and each one is refused until it steps.

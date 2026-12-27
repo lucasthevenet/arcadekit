@@ -1,6 +1,6 @@
 # Input: one owner for a pointer, a contract apart from its keys
 
-Status: **second version, waiting for approval.** Nothing in it is implemented. It builds on [#964](https://github.com/lucasthevenet/arcadekit/pull/964), which gave controls to branches of the tree, and changes none of that.
+Status: **second version, approved.** Stage 1 is implemented, and the other stages are not. It builds on [#964](https://github.com/lucasthevenet/arcadekit/pull/964), which gave controls to branches of the tree, and changes none of that.
 
 The [first version](https://github.com/lucasthevenet/arcadekit/blob/faaa36b/design/input/DESIGN.md) recommended to keep the devices inside the declaration. The review chose the other shape and asked for two more things. This version works them out:
 
@@ -106,11 +106,11 @@ There is no list of tags or roles. A list cannot see a clickable `div`, because 
 | A wheel | Decided for each event: over HTML it is the page's; over a picture, a control that scrolls goes first, and then the game |
 | A key | Unchanged. The focus already decides it in the same way |
 
-**A page without a canvas.** It has no picture, so a pointer source hears nothing there. "Tap anywhere" is `on("click", action)` on the root of the view, and a button inside it keeps its own click, because effect/ui gives a click to the innermost handler. The `animation` fixture is written like this today. To keep this from failing in silence, the host logs once when a pointer goes down on a page that never showed a picture and that has a pointer source: *"Landing.Again listens to the pointer on a picture, and this page has none. Use `on("click", …)`."*
+**A page without a canvas.** It has no picture, so a pointer source hears nothing there. "Tap anywhere" is `on("click", action)` on the root of the view, and a button inside it keeps its own click, because effect/ui gives a click to the innermost handler. The `animation` fixture is written like this today. To keep this from failing in silence, the host logs once when a click does nothing on a page that never showed a picture and that has a pointer source: *"Nothing heard a click. A pointer presses Landing.Again on a picture, and this page has shown none. Use `.on("click", …)` in a view."* A menu that comes before the picture says nothing, because its buttons do something.
 
 **HTML over a canvas.** It has the pointer, also where it is transparent. A HUD that covers the picture needs `pointer-events: none`, and `auto` on its buttons. This is the browser's form of Godot's `mouse_filter`, the game guide asks for it already, and ion-rush does it already.
 
-**A click handler around a picture.** `h.div.on("click", Pad.Boost).children(h.viewport(field))` presses twice today, and the four steps do not change that, because the click comes from the element around. If a pointer source listens, the element of the picture therefore gets a click handler of its own that does nothing. I measured that this gives one press. If no pointer source listens, the outer handler works as now.
+**A click handler around a picture.** `h.div.on("click", Pad.Boost).children(h.viewport(field))` presses twice today, and the four steps do not change that, because the click comes from the element around. If a button listens to a pointer, the host therefore drops what a view does with a click whose pointer went down on a picture. That holds for a drag too: one from the picture to the text beside it is a click on the element around both. If no button listens to a pointer, the outer handler works as now.
 
 ## 3. The contract, and what drives it
 
@@ -420,7 +420,7 @@ Frames, checkpoints and rollback keep their form. A hold is `{ held, pressed }`,
 
 Each is a pull request with its changeset, its rows in the migration guide and its lines in `test/gone.contract.ts`.
 
-1. **One owner.** The rule for pointers and wheels in `surface.ts`, the handler on the element of a picture, and the log line. No name changes, and `surface` and `zone` still work. The test in the appendix fails today. It gets rows for a finger, an icon, a clickable `div` around and beside the picture, a drag in each direction, a press that starts outside, a wheel over a list, and a page without a canvas. The paragraph in the input guide that explains the trap goes.
+1. **One owner. Done.** The rule for pointers, clicks and wheels in `surface.ts`, and the log line. No name changes, and `surface` and `zone` still work. The test in the appendix fails today. It gets rows for a finger, an icon, a clickable `div` around and beside the picture, a drag in each direction, a press that starts outside, a wheel over a list, and a page without a canvas. The paragraph in the input guide that explains the trap goes.
 2. **A bad saved binding costs only itself.** The store decodes entry by entry.
 3. **Keys that can be exchanged.** `slots`, `change`, `listen` for one slot, `cancel` and `reset` for one action. It works on today's declarations, so players get it before the large change. `harbor` gets a settings screen with a row for each slot. Tests: the gamepad survives a new key, each end of an axis, an exchange inside a group, two groups that share a key, and a reload.
 4. **`Message.player`** replaces `Input.choice`, with `told`, `tell`, `Player.drive` and `capture`. A recording made before it plays the same after it, which is a test.
@@ -459,7 +459,7 @@ Sources: Effect's [Toolkit](https://github.com/effect-ts/effect/blob/effect@4.1.
 
 ## Appendix: the reproduction
 
-This is the core of the test of stage 1. It ran against f911937: the first three cases fail with 2, 1 and 1, and the last one passes. It is not in the repository yet, because it would fail there.
+This is the core of the test of stage 1. It ran against f911937: the first three cases fail with 2, 1 and 1, and the last one passes. The whole test is [`test/browser/owner.test.ts`](../../test/browser/owner.test.ts).
 
 ```ts
 /** A pointer has one owner, from the moment it goes down until it lifts. */

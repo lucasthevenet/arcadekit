@@ -93,7 +93,7 @@ export const play = (element: Element) =>
 | `pointer("x", { zone })` | The same inside one region, given as `{ x, y, width, height }` in fractions from the top left. A finger that is down in the region moves it too. |
 | `pointer("x", { zone, hover: false })` | The same, but 0 until a finger or a mouse or pen button goes down in the region. It follows that pointer until it lifts. Use it for [a stick on the screen](#put-a-stick-on-the-screen). |
 | `pointer("x", { surface: true })` | The position on the canvas under the pointer. It is 0 while the pointer is over the page around it. |
-| `wheel("y")` | The notches turned since the last tick, one at most. |
+| `wheel("y")` | The notches turned over the canvas since the last tick, one at most. |
 
 On the page, turn a position on the canvas into units with the size of `Browser.screen`, as in `(X + 1) / 2 * width`. That also holds for a surface that [fills its element](/guides/renderers/#fill-the-window).
 
@@ -103,7 +103,7 @@ A wheel says how far it turned. Every other source says where the axis is. Add u
 | --- | --- |
 | `key("Space")` | A physical key code. |
 | `pad("South")` | A gamepad button by its standard name or index. |
-| `click({ device, button, zone, surface })` | A click, a pen tap or a finger. It counts when the pointer goes down, and it is held until the pointer lifts. Every option narrows it. |
+| `click({ device, button, zone, surface })` | A click, a pen tap or a finger on the canvas. It counts when the pointer goes down, and it is held until the pointer lifts. Every option narrows it. |
 
 The host leaves keys to the browser while Ctrl, Alt, Meta or text composition is active, and while the player types in a field. [Share the keyboard with the page](#share-the-keyboard-with-the-page) covers the rest. It reads gamepads once per tick, so a pad tap that falls entirely between two reads can be missed. Losing the window's focus or hiding the page lets go of everything held.
 
@@ -162,7 +162,15 @@ export const HandView = Browser.node(Hand, Effect.fn(function*(h, hand) {
 
 A click is made by a player too. In the view of a node in [the branch of a seat](/guides/page/#give-each-person-a-part-of-the-page) it counts for that seat. Elsewhere it is the player this machine plays in that match, and the first one when several sit here.
 
-`Input.click()` hears every pointer that goes down on the mounted element, on the page's own buttons too. If one of them raises the same action, a click acts twice. Use `Input.click({ surface: true })`, which hears the canvas alone.
+### Which clicks the game hears
+
+A pointer belongs to what it goes down on, until it lifts. On the canvas it is the game's, and `Input.click()` hears it. On any HTML it is the page's, so a button and `Input.click()` can press the same action, and one click presses it once.
+
+- A drag stays with what it began on. One that starts on a button, or beside the game, presses nothing when it reaches the canvas.
+- A wheel over HTML scrolls the page. A wheel over the canvas turns the game.
+- HTML that lies over the canvas takes the pointer, also where nothing is drawn. Give a HUD that covers the game `pointer-events: none`, and its buttons `pointer-events: auto`.
+- An element around the canvas does not hear a click on the canvas while a button of the game listens to `Input.click()`.
+- A page without a canvas has nothing that `Input.click()` could hear. Put `.on("click", …)` on the element that a player may press, or on the whole view. The console says so the first time a click does nothing there.
 
 ## Share the keyboard with the page
 

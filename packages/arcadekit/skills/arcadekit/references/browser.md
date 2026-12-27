@@ -173,9 +173,11 @@ Bindings live on [the action](./nodes.md), so the rules and the view never name 
 | --- | --- |
 | `Input.keys(negative, positive)`, `Input.key(code)` | Physical key codes, such as `KeyW` |
 | `Input.padAxis(name)`, `Input.pad(name)` | A gamepad stick or button |
-| `Input.pointer(axis, { zone })`, `Input.click({ zone })` | Mouse and touch on the surface |
+| `Input.pointer(axis, { zone })`, `Input.click({ zone })` | Mouse and touch on the canvas |
 | `Input.pointer(axis, { zone, hover: false })` | A stick on the screen. It stays at 0 until a press begins in the zone. |
-| `Input.wheel(axis)` | The notches the mouse wheel turned since the last tick, from −1 to 1 |
+| `Input.wheel(axis)` | The notches the mouse wheel turned over the canvas since the last tick, from −1 to 1 |
+
+A pointer belongs to what it goes down on, until it lifts. HTML keeps its own clicks and wheel turns, so a HUD button with `.on("click", Pad.Boost)` and `Input.click()` on the same action press once. Give a HUD that covers the canvas `pointer-events: none` and its buttons `auto`. A page without a canvas uses `.on("click", …)`, because `Input.click()` hears nothing there.
 
 The strongest source wins, so a keyboard and a pad can both be plugged in. Give a second local player their own keys with `{ seats: { 1: [...] } }`. Add `{ repeat: { delay, interval } }` to a button for menu movement. Pass `{ steps }` to an axis to round it, which keeps network frames small.
 

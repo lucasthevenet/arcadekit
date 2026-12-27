@@ -162,8 +162,11 @@ export const pointer = (
 }
 
 /**
- * A click, a pen tap or a finger on the mounted element. It counts when the pointer goes down, and it is held until the
- * pointer lifts. Read `pointer("x")` and `pointer("y")` in the handler to learn where it landed.
+ * A click, a pen tap or a finger on a surface that a view draws. It counts when the pointer goes down, and it is held
+ * until the pointer lifts. Read `pointer("x")` and `pointer("y")` in the handler to learn where it landed.
+ *
+ * A pointer that goes down on HTML belongs to the page, so a button of the page that presses the same action is pressed
+ * once. A page that draws no surface uses `on("click", action)` in a view.
  *
  * @example
  * ```ts
@@ -197,8 +200,8 @@ export function click(
 }
 
 /**
- * One axis of the scroll wheel, as the notches turned since the previous tick, clamped to -1..1. One notch of a
- * typical wheel is a full step.
+ * One axis of the scroll wheel over a surface that a view draws, as the notches turned since the previous tick, clamped
+ * to -1..1. One notch of a typical wheel is a full step. Over HTML, a wheel belongs to the page.
  *
  * Every other source says where an axis is, and a wheel says how far it went. So a session counts a turn once, like a
  * press: a tick it skips hands the turn to the next one, and a tick it predicts does not repeat it.
