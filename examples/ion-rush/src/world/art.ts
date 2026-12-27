@@ -5,12 +5,9 @@ import { scenery } from "./canyon.ts"
 import { air, fragments, sparks } from "./effects.ts"
 import { flyover } from "./flyover.ts"
 import { canyonLight, groundLight } from "./lighting.ts"
-import { ship } from "./ship.ts"
+import { fleet } from "./ship.ts"
 import { sky } from "./sky.ts"
 import { track } from "./track.ts"
-
-// The first one is the pilot's.
-const palette = [0xd6ff12, 0xf83612, 0x09a6fc, 0xffad14, 0x9b57fa, 0xff375a]
 
 // The geometry, textures and materials of the canyon. The program makes them
 // once and disposes of them at its end, so races and restarts share them.
@@ -27,7 +24,7 @@ export class Art extends Context.Service<Art>()("ion-rush/Art", {
       sparks: sparks(),
       fragments: fragments(),
       air: air(),
-      ships: palette.map((color, i) => ship(color, i === 0))
+      ships: fleet()
     })),
     ({ ships, track, batches, environment, sky, flyover, ...single }) =>
       Effect.sync(() => {

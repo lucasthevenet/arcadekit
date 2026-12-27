@@ -2,7 +2,7 @@ import type { Browser } from "arcadekit/browser"
 import { center, laps, length } from "../race/course.ts"
 import { Pilot } from "../race/controls.ts"
 import type { Craft, Flight } from "../race/craft.ts"
-import { boostSpeed } from "../race/pilot.ts"
+import { boostSpeed } from "../race/boost.ts"
 
 const two = (n: number) => String(n).padStart(2, "0")
 export function time(ticks: number) {
@@ -74,13 +74,16 @@ export function hud(h: Browser.HtmlHelper, { pilot: m, clock: ticks, place, riva
       : showLap
         ? h.div.class("split").children("Lap " + m.splits.length + "   " + time(lastLap))
         : null,
+    racing && m.distance === 0
+      ? h.div.class("launch").children("Hold ", h.kbd("W"), " / ", h.kbd("↑"), " / ", h.kbd("RT"), " to accelerate")
+      : null,
     // Unmount on pause so an action held by a finger is released.
-    racing ? thumbs(h) : null
+    racing ? thumbs(h, m.distance === 0) : null
   )
 }
 
 // The key keeps each finger on its button when the countdown comes and goes.
-function thumbs(h: Browser.HtmlHelper) {
+function thumbs(h: Browser.HtmlHelper, onGrid: boolean) {
   return h.div
     .key("thumbs")
     .class("thumbs")
@@ -88,6 +91,9 @@ function thumbs(h: Browser.HtmlHelper) {
       h.button.attrs({ class: "left", "aria-label": "Left", ...h.hold(Pilot.Left) }),
       h.button.attrs({ class: "right", "aria-label": "Right", ...h.hold(Pilot.Right) }),
       h.button.attrs(h.hold(Pilot.Brake)).children("Brake"),
-      h.button.attrs(h.hold(Pilot.Boost)).children("Boost")
+      h.button.attrs({ class: "burst", ...h.hold(Pilot.Boost) }).children("Boost"),
+      h.button
+        .attrs({ class: "throttle", "aria-label": "Accelerate", ...h.hold(Pilot.Accelerate) })
+        .children(onGrid ? h.small("Hold to") : null, "Accelerate")
     )
 }

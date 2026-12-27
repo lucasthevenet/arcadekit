@@ -1,4 +1,5 @@
 import { Node } from "arcadekit"
+import { Audio } from "arcadekit/audio"
 import { Browser } from "arcadekit/browser"
 import { UI } from "arcadekit/ui"
 import { Effect, Option } from "effect"
@@ -20,7 +21,8 @@ class Screen extends Node.Service<Screen>()("Screen", {
 
 export const screen = Browser.surface(Screen, {
   size: "fill",
-  label: "Ion Rush · Solstice Canyon. Steer with A and D, Space to boost."
+  label:
+    "Ion Rush · Solstice Canyon. Hold W or Up Arrow to accelerate. Steer with A and D, brake with S and boost with Space."
 })
 
 function overlay(game: typeof IonRush.Service) {
@@ -37,6 +39,7 @@ function overlay(game: typeof IonRush.Service) {
         yield* run.race.predicted(({ pilot, clock, place, rivals }) => Effect.all({ pilot, clock, place, rivals }))
       )
     const results = now === "results"
+    const locked = now === "title" && !muted && (yield* Audio.stats).state === "locked"
     const icon = (name: string) =>
       h.svg.attrs({ class: "icon", "aria-hidden": "true" }).children(h.use.attr("href", "#" + name))
     const button = (action: (typeof Menu)[keyof typeof Menu], label: string, glyph = "", primary = false) =>
@@ -86,7 +89,13 @@ function overlay(game: typeof IonRush.Service) {
     }
 
     function toolbar() {
-      return h.nav.attrs({ inert: open || results || now === "pause" ? "" : undefined }).children(
+      return h.nav.attrs({ inert: open || now === "pause" ? "" : undefined }).children(
+        // WebAudio unlocks on the first gesture anywhere on the page.
+        locked
+          ? h.button
+              .attrs({ class: "listen", "aria-label": "Play music" })
+              .children(icon("play"), h.span("Play music"))
+          : null,
         now === "race"
           ? h.button
               .attrs({ "aria-label": "Pause", title: "Pause (Esc)" })
@@ -111,19 +120,25 @@ function overlay(game: typeof IonRush.Service) {
         .class("veil")
         .children(
           h.section
-            .attrs({ role: "dialog", "aria-label": "Controls" })
+            .attrs({ class: "help", role: "dialog", "aria-label": "Controls" })
             .children(
               h.h2("Controls"),
-              h.p(
-                "Throttle is automatic. Steer into bends and cross the blue pads to gain speed and recharge your boost."
-              ),
-              control("Steer", "A / D   ·   ← / →"),
-              control("Brake", "S   ·   ↓"),
-              control("Boost", "Space"),
-              control("Pause", "Esc   ·   P"),
-              control("Restart", "R"),
-              h.p(
-                "Gamepad · Left stick to steer, LT to brake, bottom face button to boost. On touchscreens, hold the controls along the bottom."
+              h.div
+                .class("bindings")
+                .children(
+                  control("Accelerate", "Hold W   ·   ↑"),
+                  control("Steer", "A / D   ·   ← / →"),
+                  control("Brake", "S   ·   ↓"),
+                  control("Boost", "Space"),
+                  control("Pause", "Esc   ·   P"),
+                  control("Restart", "R")
+                ),
+              h.div(
+                h.p("Hold the throttle to boost. Cross blue pads for a burst of speed and a quarter charge."),
+                h.p(
+                  "Gamepad · Hold RT to accelerate. Steer with the left stick, brake with LT and boost with the bottom face button."
+                ),
+                h.p("Touch · Hold Accelerate while you steer. Tap Boost for a burst of speed.")
               ),
               button(Menu.Controls, "Back", "close", true)
             )
@@ -132,24 +147,54 @@ function overlay(game: typeof IonRush.Service) {
 
     function raceMenu() {
       if (!race || now === "race") return null
+      if (results) {
+        const fastest = Math.min(...race.pilot.splits)
+        return h.div
+          .class("finish")
+          .children(
+            h.section
+              .attrs({ role: "dialog", "aria-label": "Race results" })
+              .children(
+                h.small.class("circuit").children("Solstice Canyon"),
+                h.h2(race.place === 1 ? "Victory" : "Race complete"),
+                h.div
+                  .class("result")
+                  .children(
+                    h.div(
+                      h.small("Position"),
+                      h.strong(String(race.place)),
+                      h.span(" / " + (race.rivals.length + 1))
+                    ),
+                    h.div(h.small(record ? "New best" : "Race time"), h.strong(time(race.clock)))
+                  ),
+                h.div
+                  .class("times")
+                  .children(
+                    ...race.pilot.splits.map((split, i) =>
+                      h.div
+                        .class("row")
+                        .children(
+                          h.span("Lap " + (i + 1)),
+                          split === fastest ? h.small("Fastest") : null,
+                          h.strong(time(split))
+                        )
+                    )
+                  ),
+                h.div
+                  .class("choices")
+                  .children(button(Menu.Confirm, "Race again", "go", true), button(Menu.Leave, "Main menu"))
+              )
+          )
+      }
       return h.div
         .class("veil")
         .children(
           h.section(
             h.small("Solstice Canyon"),
-            h.h2(results ? (race.place === 1 ? "Victory" : "Race complete") : "Paused"),
-            results
-              ? h.div
-                  .class("times")
-                  .children(
-                    control("Position", race.place + " / " + (race.rivals.length + 1)),
-                    ...race.pilot.splits.map((split, i) => control("Lap " + (i + 1), time(split))),
-                    control(record ? "New best" : "Race time", time(race.clock))
-                  )
-              : null,
-            button(Menu.Confirm, results ? "Race again" : "Resume", "go", true),
-            results ? null : button(Menu.Restart, "Restart race"),
-            results ? null : button(Menu.Controls, "Controls", "pad"),
+            h.h2("Paused"),
+            button(Menu.Confirm, "Resume", "go", true),
+            button(Menu.Restart, "Restart race"),
+            button(Menu.Controls, "Controls", "pad"),
             button(Menu.Leave, "Main menu")
           )
         )
@@ -158,7 +203,7 @@ function overlay(game: typeof IonRush.Service) {
     return h.main
       .attr("data-screen", now)
       .children(
-        race ? hud(h, race, now === "race") : null,
+        race && !results ? hud(h, race, now === "race") : null,
         now === "title" ? titleScreen() : null,
         toolbar(),
         open ? controls() : raceMenu()

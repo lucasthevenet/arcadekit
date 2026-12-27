@@ -4,10 +4,11 @@ import { Effect } from "effect"
 import * as T from "three"
 import { length } from "../race/course.ts"
 import { type Craft, Race } from "../race/craft.ts"
-import { cruiseSpeed, type Pilot } from "../race/pilot.ts"
+import { cruiseSpeed } from "../race/boost.ts"
 import type { Rival } from "../race/rival.ts"
 import { Art } from "./art.ts"
 import { Air, Fragments, Sparks } from "./effects.ts"
+import { paradeRival } from "./parade.ts"
 import { pose } from "./track.ts"
 
 // Interpolate track coordinates before projecting the craft onto a banked turn.
@@ -69,9 +70,10 @@ const addCraft = Effect.fn(function* (props: Flying) {
 })
 
 export class PilotView extends Node.Service<PilotView>()("PilotView", {
-  make: Effect.fn(function* (pilot: Node.Observed<typeof Pilot>) {
-    const flight = Node.between(pilot.flight, glide)
-    const lean = Node.between(Effect.map(pilot.flight, now => now.lean))
+  make: Effect.gen(function* () {
+    const race = yield* Race
+    const flight = Node.between(race.pilot, glide)
+    const lean = Node.between(Effect.map(race.pilot, now => now.lean))
 
     yield* Node3D.bind(Effect.map(flight, ({ distance, x }) => pose(distance, x)))
     yield* Sparks.add("Sparks", { flight })
@@ -83,13 +85,17 @@ export class PilotView extends Node.Service<PilotView>()("PilotView", {
 export class RivalView extends Node.Service<RivalView>()("RivalView", {
   make: Effect.fn(function* (rival: Node.Observed<typeof Rival>) {
     const race = yield* Race
-    const craft = Node.between(rival.craft, glide)
     const pilot = Node.between(race.pilot, glide)
+    const craft = Effect.zipWith(Node.between(rival.craft, glide), pilot, (ship, pilot) =>
+      pilot.finished ? paradeRival(ship, pilot) : ship
+    )
 
     // One that is behind the next bends is lost in the haze, and has no place.
     yield* Node3D.bind(
       Effect.zipWith(craft, pilot, ({ distance, x }, pilot) => {
         const ahead = (((distance - pilot.distance) % length) + length) % length
+        // Leave the hero and the sweeping camera a clear foreground.
+        if (pilot.finished && Math.min(ahead, length - ahead) < 12) return undefined
         return ahead > 440 && ahead < length - 8 ? undefined : pose(distance, x)
       })
     )

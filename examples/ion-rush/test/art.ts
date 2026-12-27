@@ -5,7 +5,7 @@ import { Art } from "../src/world/art.ts"
 import { air, fragments, sparks } from "../src/world/effects.ts"
 import { flyover } from "../src/world/flyover.ts"
 import { Lens, optics } from "../src/world/optics.ts"
-import { ship } from "../src/world/ship.ts"
+import { fleet } from "../src/world/ship.ts"
 
 // Only a browser can paint the textures, so what has one is blank here.
 const blank = <G extends BufferGeometry>(geometry: G) => ({ geometry, material: new MeshBasicMaterial() })
@@ -23,6 +23,6 @@ export const graphics = Layer.mergeAll(
     shadow: blank(new PlaneGeometry()),
     sparks: sparks(),
     air: air(),
-    ships: Array.from({ length: 6 }, (_, i) => ship(0xffffff, i === 0))
+    ships: fleet()
   })
 )

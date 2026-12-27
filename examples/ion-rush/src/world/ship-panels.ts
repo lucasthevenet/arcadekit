@@ -9,9 +9,9 @@ import {
   RepeatWrapping
 } from "three"
 
-type Point = Three.Vec3
+export type Point = Three.Vec3
 export type Vertex = readonly [x: number, y: number, z: number, alpha?: number]
-type Section = readonly [z: number, x: number, y: number, halfWidth: number, halfHeight: number]
+export type Section = readonly [z: number, x: number, y: number, halfWidth: number, halfHeight: number]
 
 export const carbon = 0x1b222e
 export const titanium = 0x96abc1

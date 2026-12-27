@@ -10,6 +10,7 @@ export const PilotKeys = Input.bind(Pilot, {
   ],
   Left: [Input.pad("Left")],
   Right: [Input.pad("Right")],
+  Accelerate: [Input.key("ArrowUp"), Input.key("KeyW"), Input.pad("RightTrigger")],
   Brake: [Input.key("ArrowDown"), Input.key("KeyS"), Input.pad("East"), Input.pad("LeftTrigger")],
   Boost: [Input.key("Space"), Input.pad("South")]
 })
