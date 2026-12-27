@@ -226,6 +226,35 @@ it.effect("a pose moves with the display, for a player of a game and for one of 
   close(own - ownBefore, 0.75)
 }).pipe(Effect.scoped, Effect.provide(Canvas.layer)))
 
+it.effect("a class of the game that is called Animation is not mistaken for a player", () => Effect.gen(function*() {
+  class Own extends Node.Service<Own>()("Animation", {
+    make: Effect.gen(function*() {
+      yield* Animation.add("Legs", Legs)
+      return { mine: Effect.succeed(true) }
+    })
+  }) {}
+  class Zoo extends Node.Service<Zoo>()("Zoo", {
+    make: Effect.gen(function*() {
+      yield* Own.add("Own")
+      yield* Animation.add("Loose", Legs)
+    })
+  }) {}
+  const followed: unknown[] = []
+  class OwnView extends Node.Service<OwnView>()("OwnView", {
+    make: ({ mine }: Node.Observed<typeof Own>) => Effect.sync(() => void followed.push(mine))
+  }) {}
+  class Page extends Node.Service<Page>()("Page", {
+    make: Effect.gen(function*() {
+      const match = yield* Session.add("Match", Session.local(Node.simulation(Zoo)))
+      yield* Node.follow(Own, OwnView, { in: match })
+    })
+  }) {}
+  const story = yield* Story.run(Browser.surface(Page, { size: [10, 10] }))
+  yield* story.tick(2)
+  assert.equal(followed.length, 1)
+  assert.ok(followed[0])
+}).pipe(Effect.scoped, Effect.provide(Canvas.layer)))
+
 it.effect("the catch marker awards each on-time letter once and rejects a second jump", () => Effect.gen(function*() {
   const story = yield* Story.simulate(PostGame)
   const keeper = Player.Id.make("0")

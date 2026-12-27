@@ -110,5 +110,6 @@ export const add = <K extends string, M extends string, L extends Layer<K>, R = 
       markers: Object.fromEntries(markers) as unknown as { readonly [P in M]: Heard<void> }, ended
     }
   })
-  return adopt({ key: "Animation", make }, name, {}) as never
+  // Nodes are found by this key, so it must not be a name that a game gives to a class of its own.
+  return adopt({ key: "Animation.player", make }, name, {}) as never
 }
