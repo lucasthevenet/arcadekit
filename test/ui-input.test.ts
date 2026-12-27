@@ -59,6 +59,34 @@ describe("a pointer", () => {
     expect(log).toEqual(["Ready 1 by 1", "Ready 0 by 0"])
   })))
 
+  it("on a button that holds an action holds it for the player who uses it", () => run(Effect.gen(function*() {
+    const { log, press, story, tap } = yield* opened(log => {
+      class Panel extends Node.Service<Panel>()("Panel", {
+        make: () => Effect.gen(function*() {
+          const { id } = yield* Seat.Me
+          yield* button(log, `Give ${id}`, { hold: Pad.Give })
+          yield* Node.connect(Input.pressed(Pad.Give), () => Effect.sync(() => void log.push(`given by ${id}`)))
+        }) as Effect.Effect<void, never, Seat.Me>
+      }) {}
+      return UI.Column.add("All", {}, list(button(log, "Both", { hold: Pad.Give }), Seat.each("Panels", Panel), Seat.anyone.capture([UI.Keys])))
+    }, { seats: 2 })
+    yield* tap("button", "Give 1")
+    yield* story.tick(1)
+    expect(log.toSorted()).toEqual(["Give 1 by 1", "given by 1"])
+    log.length = 0
+    yield* press("Accept")
+    yield* story.tick(1)
+    // It is the button of the second player, whoever uses it.
+    expect(log.toSorted()).toEqual(["Give 1 by 0", "given by 1"])
+    // One that belongs to nobody is held for the player of the key.
+    yield* tap("button", "Both")
+    yield* story.tick(1)
+    log.length = 0
+    yield* press("Accept", 1)
+    yield* story.tick(1)
+    expect(log.toSorted()).toEqual(["Both by 1", "given by 1"])
+  })))
+
   it("is on one that cannot be used, which is dimmed with what is in it", () => run(Effect.gen(function*() {
     const faded = (skins: Partial<UI.Skins> = {}) => Effect.gen(function*() {
       const { story, view } = yield* opened(log => UI.Column.add("All", {}, Effect.gen(function*() {

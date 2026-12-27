@@ -355,6 +355,63 @@ test("a gamepad button held through a lost focus has to be let go before it pres
   assert.deepEqual(seats.pad(0, null).sample()[0]!.actions, {})
 })
 
+test("what an element holds is like one more key", () => {
+  const seat = Input.sampler({ actions: [Sail, Ui] }), boost = () => seat.sample().actions["Sail.Boost"]
+  const first = seat.hold(Sail.Boost)
+  assert.deepEqual(boost(), { held: true, pressed: true })
+  // Nothing else that holds it is another press, and it is held for as long as one of them does.
+  seat.key("Space", true)
+  const second = seat.hold(Sail.Boost)
+  assert.deepEqual(boost(), { held: true, pressed: false })
+  first.end()
+  seat.key("Space", false)
+  assert.deepEqual(boost(), { held: true, pressed: false })
+  second.end()
+  assert.equal(boost(), undefined)
+  // A tap between two ticks is a press, and ending twice is ending once.
+  const tap = seat.hold(Sail.Boost)
+  tap.end()
+  tap.end()
+  assert.deepEqual(boost(), { held: false, pressed: true })
+  assert.equal(boost(), undefined)
+  // It repeats like a key, and it is let go when the window loses the focus.
+  const down = seat.hold(Ui.Down)
+  assert.deepEqual(Array.from({ length: 6 }, () => pressed(seat.sample(), Ui.Down)), [true, false, true, false, false, true])
+  seat.clear()
+  assert.deepEqual(seat.sample().actions, {})
+  down.end()
+  assert.deepEqual(seat.sample().actions, {})
+})
+
+test("an axis that an element holds stands where it was put, in the steps of the axis", () => {
+  const seat = Input.sampler({ actions: [Sail] }), steer = () => seat.sample().actions["Sail.Steer"] ?? 0
+  const wheel = seat.hold(Sail.Steer, 0.3)
+  assert.equal(steer(), 0.25)
+  wheel.move(-0.8)
+  assert.equal(steer(), -0.75)
+  // The strongest wins, as among devices.
+  seat.key("KeyD", true)
+  assert.equal(steer(), 1)
+  seat.key("KeyD", false)
+  wheel.end()
+  assert.equal(steer(), 0)
+  // A tap shorter than a tick is read where it was.
+  seat.hold(Sail.Steer, 0.5).end()
+  assert.equal(steer(), 0.5)
+  assert.equal(steer(), 0)
+})
+
+test("an action that the seat does not list can still be held", () => {
+  const seat = Input.sampler({ actions: [] })
+  const hold = seat.hold(Sail.Boost)
+  seat.rebind([])
+  assert.deepEqual(seat.sample().actions, { "Sail.Boost": { held: true, pressed: true } })
+  hold.end()
+  // Its keys are not those of this seat.
+  seat.key("Space", true)
+  assert.deepEqual(seat.sample().actions, {})
+})
+
 test("a rebind keeps what is held and presses nothing by itself", () => {
   const seat = Input.sampler({ actions: [Sail] })
   seat.key("Space", true)

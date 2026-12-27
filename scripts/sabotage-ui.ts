@@ -229,9 +229,9 @@ const rules: readonly Sabotage[] = [
   { rule: "HTML stays when its control is gone", breaks: "HTML goes with its control", file: elements, page: true,
     edits: [["        element.remove()\n", "        if (!island) element.remove()\n"]] },
   { rule: "the game hears a wheel over a list", breaks: wheels, file: devices, page: true,
-    edits: [["return event.preventDefault()", "event.preventDefault()"]] },
+    edits: [["stays where it is.\n      return event.preventDefault()", "stays where it is.\n      event.preventDefault()"]] },
   { rule: "the page scrolls with a list", breaks: wheels, file: devices, page: true,
-    edits: [["return event.preventDefault()", "return"]] },
+    edits: [["stays where it is.\n      return event.preventDefault()", "stays where it is.\n      return"]] },
   { rule: "a finger that scrolls presses", breaks: finger, file: hands, page: true,
     edits: [["this.gliding.set(was!.pan.by, was!.pan.speed)", "this.gliding.set(was!.pan.by, was!.pan.speed)\n        this.use(held)"]] },
   { rule: "a list stops where a finger lets go", breaks: finger, file: hands, page: true,
@@ -270,11 +270,23 @@ const rules: readonly Sabotage[] = [
     edits: [["nobody && hands.used", "nobody"]] },
   { rule: "a page takes the focus from a field", breaks: polite, file: elements, page: true,
     edits: [["now === null || now === doc.body", "now === null || now !== null"]] },
+  { rule: "a drawn button lets go where the pointer leaves it", breaks: "a drawn button holds its action until the pointer lifts", file: hands, page: true,
+    edits: [["if (one) was!.holds?.move(placeIn(one.rect, x, y))", "if (one && over?.node === held) was!.holds?.move(placeIn(one.rect, x, y))\n      else was!.holds?.end()"]] },
+  { rule: "a finger on a drawn button that holds scrolls", breaks: "a finger on a drawn button in a list holds it", file: hands, page: true,
+    edits: [["!over?.acts?.value && !over?.holds ?", "!over?.acts?.value ?"]] },
+  { rule: "a drawn wheel stays where it was pressed", breaks: "a drawn wheel holds an axis", file: hands, page: true,
+    edits: [["      if (one) was!.holds?.move(placeIn(one.rect, x, y))\n", ""]] },
+  { rule: "a drawn button holds while it is disabled", breaks: "a drawn button that is disabled lets go", file: hands, page: true,
+    edits: [["    for (const { on, holds } of this.hands.values()) if (holds && on && (this.record(on)?.disabled ?? !this.record(on))) holds.end()\n", ""]] },
+  { rule: "keys use a button that holds and do not hold it", breaks: "on a button that holds an action holds it for the player who uses it", file: hands,
+    edits: [["if (this.usable(one)) this.keyHolds = this.begin(one, undefined, player)", ""]] },
+  { rule: "the first player holds what another one presses with a key", breaks: "on a button that holds an action holds it for the player who uses it",
+    file: "internal/page/page.ts", edits: [["whose(node) ?? by }", "whose(node) ?? (by && players[0]!) }"]] },
   { rule: "a press goes on when the window has lost the focus", breaks: "lets go of what is held when the window loses the focus", file: devices,
     page: true, edits: [["    seats.clear?.()\n", ""]] }
 ]
 
 sabotage({
   name: "ui", rules, suites: ["test/ui-layout.test.ts", "test/ui-input.test.ts", "test/ui-scroll.test.ts", "test/ui-field.test.ts"],
-  pages: ["test/browser/ui-input.test.ts", "test/browser/ui-field.test.ts"]
+  pages: ["test/browser/ui-input.test.ts", "test/browser/hold.test.ts", "test/browser/ui-field.test.ts"]
 })

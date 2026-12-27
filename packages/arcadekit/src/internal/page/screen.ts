@@ -7,10 +7,12 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import { Component, type View as UiView } from "effect/ui"
 import type { Html } from "effect/ui/html"
+import type { Action, Axis, Pressable } from "../../input/actions.js"
 import type { Act } from "../../input/frame.js"
 import type { Accepts, Announces, Later, Listens, OnPage } from "../../Node.js"
 import type { Current, Making, Wiring } from "../node/tree.js"
 import { placeOf } from "../node/look.js"
+import { holdMark, type Holds } from "./holding.js"
 import {
   type AnyMatch, type Around, type Drawable, find, type Frame, nameOf, type NeedsOf, type Needing, type Offered, placed,
   rootOf, settledOf, type Spot
@@ -72,12 +74,25 @@ export interface Labelled {
   readonly label?: string
 }
 
+/** The attribute of an element that holds an action. */
+export type Holdable = { readonly [K in typeof holdMark]: string }
 type Child<R> = UiView.Child<never, R>
 
 /** What an HTML view is given: the elements of the page, and what is around its node. */
 export type HtmlHelper<Shape = unknown> = UiView.WithTags<Doing<Shape>, {}, Html.Elements> & Around<Shape> & {
   /** A node elsewhere captures everything, so what this view raises is dropped. */
   readonly inert: boolean
+  /**
+   * Hold an action with an element, from when a pointer goes down on it until that pointer lifts, wherever it goes. Write
+   * `h.button.attrs(h.hold(Pad.Brake))`. Space and Enter hold a button too while the element has the focus.
+   *
+   * An axis stands where the pointer is across the element: 0 in the middle, and -1 and 1 at the left and the right edge,
+   * or with `along: "y"` at the upper and the lower one.
+   */
+  readonly hold: {
+    (action: Pressable): Holdable
+    (action: Action<string, Axis>, options?: { readonly along?: "x" | "y" }): Holdable
+  }
   /** Show the nearest nodes below this one that have a view in this list, each where it stands in the tree. */
   readonly nodes: <const V extends readonly HtmlView<unknown>[]>(...views: V) => readonly Child<NeedsOf<V[number]>>[]
   /**
@@ -137,6 +152,8 @@ export function htmlViews(define: Component.Define<Html.Elements>) {
         const helper = Object.create(h, Object.getOwnPropertyDescriptors({
           tick: shown.now.tick, seats: shown.seats, props: {}, inert: frame.inert(source, node),
           confirmed: settledOf(shown, node),
+          hold: (action: Holds["action"], options?: { readonly along?: "x" | "y" }): Holdable =>
+            ({ [holdMark]: frame.holding.mark(spot, { action, along: options?.along }) }),
           nodes: (...views: HtmlView<unknown>[]) =>
             placed(found.live, views).map(({ live, view: one }) =>
               show(one, { source, node: live.id }, join(source, placeOf(live)))),

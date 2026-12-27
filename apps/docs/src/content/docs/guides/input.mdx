@@ -163,6 +163,51 @@ export const HandView = Browser.node(Hand, Effect.fn(function*(h, hand) {
 
 A click is made by a player too. In the view of a node in [the branch of a seat](/guides/page/#give-each-person-a-part-of-the-page) it counts for that seat. Elsewhere it is the player this machine plays in that match, and the first one when several sit here.
 
+### Hold an action with an element
+
+`on("click", …)` is for something that happens, and `hold` is for something that lasts, such as a brake or a wheel. Give `h.hold(action)` to the attributes of an element.
+
+```ts
+import { Effect } from "effect"
+import { Input, Node } from "arcadekit"
+import { Browser } from "arcadekit/browser"
+
+const Drive = Input.actions("Drive", {
+  Steer: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")]),
+  Brake: Input.button([Input.key("KeyS"), Input.pad("LeftTrigger")])
+})
+
+class Car extends Node.Service<Car>()("Car", {
+  make: Effect.gen(function*() {
+    const x = yield* Node.state(0), speed = yield* Node.state(0)
+    yield* Node.process(Effect.gen(function*() {
+      const { Steer, Brake } = yield* Input.read(Drive), dt = yield* Node.delta
+      yield* speed.update(speed => Brake ? Math.max(0, speed - 60 * dt) : Math.min(80, speed + 20 * dt))
+      const now = yield* speed.get
+      yield* x.update(x => x + Steer * now * dt)
+    }))
+    return { x: x.get, speed: speed.get }
+  })
+}) {}
+
+export const CarView = Browser.node(Car, h =>
+  h.div(
+    h.div.class("wheel").attrs(h.hold(Drive.Steer)),
+    h.button.attrs(h.hold(Drive.Brake)).children("Brake")
+  ))
+```
+
+It lasts from when a pointer goes down on the element until that pointer lifts, wherever it goes in between. Each finger holds its own, so one can steer while another brakes.
+
+- **A button** is down. The node reads it like a key, and `Input.pressed` hears it once. Space or Enter holds it too while the element has the focus, and an `on("click", …)` for something else hears it when the key is let go, as with a pointer.
+- **An axis** is where the pointer is across the box of the element: 0 in the middle, −1 at the left edge and 1 at the right one. `h.hold(action, { along: "y" })` runs from the upper edge to the lower one. No key holds an axis, so give it keys of its own.
+- **The game hears nothing else of that pointer**, so `Input.click()` does not count it.
+- **It ends early** when the element is disabled or gone, when a menu [captures everything](#decide-who-receives-input), and when the window loses the focus.
+- **What is inside keeps its own press**: a link, a button or a canvas in an element that holds an action.
+- Do not put `h.hold` and `on("click", …)` of the same action on one element. That presses twice.
+
+The style of the element is yours. While a finger is on it, the page does not scroll and selects no text. On a canvas, [`UI.Button` takes `hold`](/guides/controls/#hold-an-action-with-a-control).
+
 ### Which clicks the game hears
 
 A pointer belongs to what it goes down on, until it lifts. On the canvas it is the game's, and `Input.click()` hears it. On any HTML it is the page's, so a button and `Input.click()` can press the same action, and one click presses it once.
@@ -242,7 +287,7 @@ The value leaves the dead zone from zero, and full deflection stays full. The ho
 
 ## Put a stick on the screen
 
-An on-screen stick is two axes over one zone. Give both `hover: false`. The node keeps where the stick is, so that the page can draw the knob.
+For one axis or a button, [hold it with an element](#hold-an-action-with-an-element). An on-screen stick is two axes over one zone. Give both `hover: false`. The node keeps where the stick is, so that the page can draw the knob.
 
 ```ts
 import { Effect } from "effect"

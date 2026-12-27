@@ -191,6 +191,8 @@ export const play = (element: Element) =>
 | `Input.mouse()`, `Input.touch()` | `Input.click({ device: "mouse" })`, `Input.click({ device: "touch" })` |
 | `Input.touchAxis(axis, zone)` for a stick on the screen | `Input.pointer(axis, { zone, hover: false })`, which a resting mouse does not move |
 | `Input.click()` and `Input.wheel()` for the whole mounted element | They hear the canvas alone. On a page without one, use `.on("click", …)` in a view. See [which clicks the game hears](/guides/input/#which-clicks-the-game-hears) |
+| A `zone` over a button that the page draws | [`h.hold(action)`](/guides/input/#hold-an-action-with-an-element) on that element, or `hold` of `UI.Button` on a canvas |
+| `pointerdown` and `pointerup` in a view that keep what is held in a node | `h.hold(action)` on the element |
 | `Input.any(a, b)`, `Input.strongest(a, b)` | List both sources |
 | `Input.analog(source, options)` | `deadZone` and `curve` on `Input.padAxis` |
 | `Input.touch(zone)`, `Input.touchAxis(axis, zone)` | `zone` on `Input.click` and `Input.pointer`, in fractions of the mounted element |

@@ -150,6 +150,7 @@ class Told extends Node.Service<Told>()("Told", { make: Node.connect(Node.told(P
 runs(Browser.run(Browser.node(Told, h => h.p("told")), element, { input: [Pad] }))
 class Award extends Message.authority("Award") {}
 class Said extends Message.make("Said") {}
+const Held = Input.actions("Held", { Brake: Input.button([]), Steer: Input.axis([]) })
 const views = [
   Browser.node(Hud, h => h.button.on("click", new Pick({ slot: 1 })).children("Pick")),
   // @ts-expect-error a view speaks for a player, and not for the authority
@@ -157,7 +158,15 @@ const views = [
   // @ts-expect-error nor does it announce anything
   Browser.node(Hud, h => h.button.on("click", new Said()).children("Said")),
   // @ts-expect-error a message is made with its data
-  Browser.node(Hud, h => h.button.on("click", Pick).children("Pick"))
+  Browser.node(Hud, h => h.button.on("click", Pick).children("Pick")),
+  Browser.node(Hud, h => h.button.attrs(h.hold(Held.Brake)).children("Brake")),
+  Browser.node(Hud, h => h.div.attrs({ class: "lever", ...h.hold(Held.Steer, { along: "y" }) })),
+  // @ts-expect-error a button is only down or up, so it runs no way
+  Browser.node(Hud, h => h.button.attrs(h.hold(Held.Brake, { along: "y" }))),
+  // @ts-expect-error a message happens once, so there is nothing to hold
+  Browser.node(Hud, h => h.button.attrs(h.hold(Pick))),
+  // @ts-expect-error and an action is held by an element, and not by an event of it
+  Browser.node(Hud, h => h.button.on("pointerdown", h.hold(Held.Brake)))
 ]
 void views
 const PauseView = Browser.node(Pause, h => h.p("pause"))

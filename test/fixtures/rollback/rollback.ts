@@ -105,8 +105,8 @@ class Lab extends Node.Service<Lab>()("Lab", {
     const delay = yield* Node.state(9)
     /** A dash waits here for the next tick of the race, which may be a while away in a paused lab. */
     const dash = yield* Node.state(false)
-    /** The pedal that a finger is on, and the one that is down, by finger or by key. */
-    const held = yield* Node.state<Pedal | null>(null), pedal = yield* Node.state<Pedal | null>(null)
+    /** The pedal that is down. */
+    const pedal = yield* Node.state<Pedal | null>(null)
     // A tick waits for packets, so the next one queues behind it.
     const turns = yield* Semaphore.make(1)
 
@@ -114,9 +114,9 @@ class Lab extends Node.Service<Lab>()("Lab", {
       h.paint("track", ctx => draw(ctx, ahead, settled))))
     yield* Node.connect(Seat.anyone.pressed(Keys.Dash), () => dash.set(true))
     yield* Node.process(Effect.gen(function*() {
-      const [player] = yield* Seat.all, finger = yield* held.get
+      const [player] = yield* Seat.all
       const keys = player === undefined ? undefined : yield* Seat.of(player).read(Keys)
-      const down = keys?.Brake ? "brake" : keys?.Accelerate ? "accelerate" : finger
+      const down = keys?.Brake ? "brake" : keys?.Accelerate ? "accelerate" : null
       yield* pedal.set(down)
       if ((yield* paused.get) && !(yield* stepping.get)) return
       yield* stepping.set(false)
@@ -128,8 +128,8 @@ class Lab extends Node.Service<Lab>()("Lab", {
     }))
     return {
       reading: reading.get, paused: paused.get, delay: delay.get, pedal: pedal.get,
-      dash: dash.set(true), step: stepping.set(true), lag: delay.set, hold: held.set,
-      pause: Effect.all([paused.update(paused => !paused), dash.set(false), held.set(null)])
+      dash: dash.set(true), step: stepping.set(true), lag: delay.set,
+      pause: Effect.all([paused.update(paused => !paused), dash.set(false)])
     }
   })
 }) {}
@@ -142,10 +142,8 @@ const steer = Effect.sync(() => document.querySelector<HTMLElement>("[data-arcad
 const LabView = Browser.node(Lab, Effect.fnUntraced(function*(h, lab) {
   const { predicted, confirmed, rollbacks, mispredicted } = yield* lab.reading
   const paused = yield* lab.paused, delay = yield* lab.delay, down = yield* lab.pedal
-  const pedal = (id: Pedal, key: string, label: string) =>
-    h.button.attr("id", id).class(down === id && "down")
-      .on("pointerdown", lab.hold(id), { capturePointer: true })
-      .on("pointerup", lab.hold(null)).on("pointercancel", lab.hold(null))
+  const pedal = (id: Pedal, action: Input.Pressable, key: string, label: string) =>
+    h.button.attr("id", id).class(down === id && "down").attrs(h.hold(action))
       .children(h.kbd(key), " " + label)
   const figure = (term: string, id: string, value: string) => h.div(h.dt(term), h.dd.attr("id", id).children(value))
   return h.main(
@@ -172,8 +170,8 @@ const LabView = Browser.node(Lab, Effect.fnUntraced(function*(h, lab) {
         h.output.attrs({ id: "latency", for: "delay" }).children(Math.round(delay * 1000 / hz) + " ms")
       ),
       h.div.class("actions").children(
-        pedal("brake", "A", "Brake"),
-        pedal("accelerate", "D", "Accelerate"),
+        pedal("brake", Keys.Brake, "A", "Brake"),
+        pedal("accelerate", Keys.Accelerate, "D", "Accelerate"),
         h.button.attr("id", "dash").on("click", lab.dash).children(h.kbd("Space"), " Dash")
       )
     ),

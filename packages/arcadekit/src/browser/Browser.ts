@@ -334,7 +334,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never, const G e
     const services = yield* Effect.context<never>()
     if (!("make" in (view.kind as object))) throw new TypeError(`${view.type} is a contract, which cannot be made`)
     const page = open<E, PR>(above(view.kind as Kind, options.props ?? {}, actions, saved), {}, services, {
-      ...options, dt: (options.clock ?? sixty).dt,
+      ...options, dt: (options.clock ?? sixty).dt, hold: (player, action, value) => seats.seats[Number(player)]!.hold(action, value),
       globals: new Set(actions.filter(({ control }) => control._tag === "Button" && control.global).map(({ id }) => id))
     })
     yield* Effect.addFinalizer(() => page.close)
@@ -362,7 +362,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never, const G e
     }
     // Gamepads come from the host's shared poll; keys and pointers from the element this tree is mounted on.
     const keys = inputs({ element, win }, {
-      drives: seats.drives, waiting: () => seats.listening() !== null, clear: () => page.hands.clear(), clicked, clicks: seats.clicks,
+      drives: seats.drives, waiting: () => seats.listening() !== null, clear: () => page.hands.clear(), hold: (mark, at) => page.holding.read(mark, at), clicked, clicks: seats.clicks,
       pressed: button => {
         const waiting = seats.listening(), name = pointerButtons[button]
         // The game hears a mouse on a picture only, so without one its buttons would press nothing.
@@ -433,6 +433,7 @@ export function attach<V extends Root<unknown>, E = never, PR = never, const G e
         due--
       }
       const started = watching?.ticked === undefined ? 0 : performance.now()
+      keys.settle()
       yield* page.beat(seats.frames(devices.gamepads()))
       watching?.ticked?.(page.tick, performance.now() - started)
       steps++

@@ -156,6 +156,7 @@ export class RunStatus extends Node.Service<RunStatus>()("RunStatus", {
 | Something over a unit | A control below a node with a `Node2D` place, or one that follows it, is at that point |
 | A menu over the whole surface | `Draw2D.layer` and `UI.column({ align, skin: "panel" })` on the same node |
 | A button | `const { pressed } = yield* UI.Button.add("Resume", { label: "Go on" })`, then `Node.connect(pressed, () => …)`. An icon goes inside, as the third argument. |
+| A button that lasts, such as a brake | `UI.Button.add("Brake", { label: "Brake", hold: Pad.Brake })`. It is held until the pointer lifts. `UI.control({ role: "image", label, hold: Pad.Steer, size })` holds an axis. |
 | A setting | `UI.Slider.add("Volume", { label, value: state, min, max, step })`, where `value` is a `Node.state` or any `{ get, set }` |
 | A text field | `const field = yield* UI.TextField.add("Name", { label, value: state })`, where `value` is a `Node.state("")`. `Node.connect(field.submitted, ...)` hears Enter. |
 | HTML on the canvas | `UI.Html.add("Article", { grow: 1 }, h => h.p("..."))`. Give it a size. Only for links, long text and pickers: controls work with screen readers without it. |
@@ -178,6 +179,8 @@ Bindings live on [the action](./nodes.md), so the rules and the view never name 
 | `Input.wheel(axis)` | The notches the mouse wheel turned over the canvas since the last tick, from −1 to 1 |
 
 A pointer belongs to what it goes down on, until it lifts. HTML keeps its own clicks and wheel turns, so a HUD button with `.on("click", Pad.Boost)` and `Input.click()` on the same action press once. Give a HUD that covers the canvas `pointer-events: none` and its buttons `auto`. A page without a canvas uses `.on("click", …)`, because `Input.click()` hears nothing there.
+
+For a touch button or a wheel in HTML write `h.button.attrs(h.hold(Pad.Brake))` or `h.div.attrs(h.hold(Pad.Steer))`. It lasts from when a pointer goes down on the element until it lifts. An axis is 0 in the middle of the element and 1 at its right edge, or at the lower one with `h.hold(Pad.Lift, { along: "y" })`. Use it instead of a zone, and never keep `pointerdown` and `pointerup` in a state. `.on("click", …)` is for what happens once.
 
 The strongest source wins, so a keyboard and a pad can both be plugged in. Give a second local player their own keys with `{ seats: { 1: [...] } }`. Add `{ repeat: { delay, interval } }` to a button for menu movement. Pass `{ steps }` to an axis to round it, which keeps network frames small.
 

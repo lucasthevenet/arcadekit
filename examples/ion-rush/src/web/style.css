@@ -121,13 +121,15 @@ p { font-size:16px; text-transform:none; color:#edeff4; font-weight:480; line-he
 .thumbs { display:none }
 @media (pointer:coarse) {
   .thumbs { display:flex; bottom:3%; width:100%; justify-content:space-around }
-  .thumbs span { width:19%; padding:14px 0; text-align:center; border-radius:6px; border:1px solid #fffa; background:#06122177; font-size:14px }
+  .thumbs button { width:21%; height:64px; pointer-events:auto; border-radius:6px; border-color:#fffa; background:#06122177; font-size:14px }
+  .thumbs button:active { background:#0d2440cc }
   .thumbs .left::before, .thumbs .right::before {
     content:""; display:inline-block; width:12px; height:12px; border:solid white;
     border-width:0 3px 3px 0; transform:rotate(135deg)
   }
   .thumbs .right::before { transform:rotate(-45deg) }
-  .thumbs span:last-child { background:#dcff33ba; color:black; text-shadow:none }
+  .thumbs button:last-child { background:#dcff33ba; color:black; text-shadow:none }
+  .thumbs button:last-child:active { background:var(--lime) }
   .map { bottom:25% }
   .telemetry { bottom:23% }
 }
@@ -173,5 +175,5 @@ p { font-size:16px; text-transform:none; color:#edeff4; font-weight:480; line-he
   .count { top:20% }
 }
 @media (pointer:coarse) and (orientation:landscape) {
-  .map,.telemetry { bottom:calc(5% + 46px) }
+  .map,.telemetry { bottom:calc(5% + 64px) }
 }

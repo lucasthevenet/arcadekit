@@ -338,7 +338,7 @@ export function run<
     const options = (given[0] ?? {}) as StationOptions & PageOptions<E, PR> & { readonly props?: unknown }
     const actions = inputOf(options.input), saved = yield* (yield* BindingStore).load
     const page = open<E, PR>(above(view.kind as Kind, options.props ?? {}, actions, saved), {}, yield* Effect.context<never>(), {
-      ...options, record: options.record ?? true,
+      ...options, record: options.record ?? true, hold: (player, action, value) => seats.seats[Number(player)]!.hold(action, value),
       globals: new Set(actions.filter(({ control }) => control._tag === "Button" && control.global).map(({ id }) => id))
     })
     yield* Effect.addFinalizer(() => page.close)

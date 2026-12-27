@@ -12,6 +12,7 @@ import type { Live } from "../node/tree.js"
 import { inside } from "../node/routing.js"
 import type { Held } from "../canvas.js"
 import type { Hands } from "./hands.js"
+import { holdMark } from "./holding.js"
 import { type Island, meet, type Rect, type Settled } from "./layout.js"
 
 const mark = "data-arcadekit-control"
@@ -174,6 +175,7 @@ export function elements(over: HTMLElement, box: HTMLElement, hands: Hands, moun
     const usable = one.acts !== undefined || hands.scrolling.has(one.node)
     say("tabindex", !usable ? undefined : hands.scope && !inside(one.node, hands.scope) ? "-1" : "0")
     if (one.acts) say("disabled", one.disabled ? "" : undefined)
+    say(holdMark, hands.mark(one))
     // What the modal node is in cannot be left out with everything else that is not in it.
     say("inert", hands.inert(one.node) && !inside(hands.modal!, one.node) ? "" : undefined)
     if (island) return

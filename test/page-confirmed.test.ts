@@ -188,7 +188,9 @@ describe("reading a session that predicts", () => {
       class Page extends Node.Service<Page>()("Page", {
         make: () => Effect.asVoid(Session.add("Clock", Node.simulation(Clock)))
       }) {}
-      const open = page(above(Page as unknown as Kind, {}, [], []), {}, Context.empty(), { globals: new Set() })
+      const open = page(above(Page as unknown as Kind, {}, [], []), {}, Context.empty(), {
+        globals: new Set(), hold: () => ({ move: () => {}, end: () => {} })
+      })
       const [path, session] = [...open.sessions][0]!
       for (let i = 0; i < 4; i++) yield* open.beat({ "0": Input.neutral })
       const then = new Map([[path, session.running!.state]])

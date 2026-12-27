@@ -76,7 +76,7 @@ export const Menu = Input.actions("Menu", {
 })
 ```
 
-A pointer axis reads the position inside its zone. It follows a resting mouse too, so give an on-screen stick `hover: false`. Zones are fractions of the surface. Read [Input and local players](https://arcadekit.dev/guides/input/).
+A pointer axis reads the position inside its zone. It follows a resting mouse too, so give an on-screen stick `hover: false`. Zones are fractions of the surface. A button that a player sees holds its action with `h.hold`, which is better than a zone under it. Read [Input and local players](https://arcadekit.dev/guides/input/).
 
 ## Put nodes together
 

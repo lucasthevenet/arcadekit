@@ -2,8 +2,9 @@
  * The DOM side of a host: keyboard, pointer and wheel observations from one element, for the samplers of the local
  * tier.
  *
- * A pointer belongs to what it goes down on, until it lifts: to a picture, which is a surface that a view draws, or to
- * the page. The game hears only the first kind. A click belongs to whoever had its pointer, so nothing is pressed by both.
+ * A pointer belongs to what it goes down on, until it lifts: to an element that holds an action, to a picture, which is a
+ * surface that a view draws, or to the page. The sources of the game hear only a pointer on a picture. A click belongs to
+ * whoever had its pointer, so nothing is pressed by both.
  *
  * Every seat reads the same surface. Which seat an action belongs to is a binding, not an event, so nothing here
  * knows about seats.
@@ -11,6 +12,7 @@
 import type { Pointer, Receiver } from "../input/Devices.js"
 import { picture } from "../internal/canvas.js"
 import { elementOf, isField, islandOf } from "../internal/page/elements.js"
+import { type Held, holdMark, type Place } from "../internal/page/holding.js"
 
 export interface Options {
   /** Keys arrive wherever the focus is. Pass an element to take them only while it holds the focus. */
@@ -36,6 +38,8 @@ export interface Seats {
   /** Whether a menu has the keys of the controls. Those that do not write leave a field of it then. */
   readonly menu?: () => boolean
   readonly clear?: () => void
+  /** Hold the action of an element, which its mark says. It has a place in the element for a pointer, and none for a key. */
+  readonly hold?: (mark: string, at?: Place) => Held | undefined
   /** A button of a mouse that went down, on a picture or, except for the main one, anywhere. Says whether a seat waited for it. */
   readonly pressed?: (button: number) => boolean
   /** Whether a seat drives an action with this button of a mouse. */
@@ -55,8 +59,14 @@ const control = (target: EventTarget | null) =>
 
 const turns: ReadonlySet<string> = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"])
 /** What the browser itself does something with when it is clicked. */
+const natives = "a[href], button, input, label, select, summary, textarea, [contenteditable]"
 const uses = (target: EventTarget | null) =>
-  target instanceof Element && target.closest("a[href], button, input, label, select, summary, textarea, [contenteditable]") !== null
+  target instanceof Element && target.closest(`${natives}, [${holdMark}]`) !== null
+/** The element that holds an action for whatever is done here, unless a picture or another control in it is nearer. */
+const holderOf = (target: EventTarget | null) => {
+  const found = target instanceof Element ? target.closest<HTMLElement>(`${natives}, [data-arcadekit-surface], [${holdMark}]`) : null
+  return found?.hasAttribute(holdMark) ? found : null
+}
 /** Whether the browser does something to this control with this key. */
 const presses = (target: Element, key: string) =>
   target.tagName === "INPUT" ? turns.has(key) : key === "Enter" || (key === " " && target.tagName !== "A")
@@ -97,7 +107,23 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
     for (const reader of readers) run(reader)
   }
   const inside = () => options.focused !== true || element.contains(doc.activeElement) || doc.activeElement === element
+  /** What is held here, by the pointer or the code of the key that does it. */
+  const holds = new Map<number | string, { readonly element: HTMLElement; readonly mark: string; readonly held: Held }>()
+  const placeIn = (element: HTMLElement, { clientX, clientY }: PointerEvent): Place => {
+    const { left, top, width, height } = element.getBoundingClientRect()
+    return { x: width ? (clientX - left) / width : 0.5, y: height ? (clientY - top) / height : 0.5 }
+  }
+  const begin = (by: number | string, on: HTMLElement, event?: PointerEvent) => {
+    const mark = on.getAttribute(holdMark)!, held = on.matches(":disabled") ? undefined : seats.hold?.(mark, event && placeIn(on, event))
+    if (held) holds.set(by, { element: on, mark, held })
+    return held !== undefined
+  }
+  const end = (by: number | string) => {
+    holds.get(by)?.held.end()
+    holds.delete(by)
+  }
   const clear = () => {
+    for (const by of holds.keys()) end(by)
     owners.clear()
     resting.clear()
     each(reader => reader.clear())
@@ -105,6 +131,14 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
   }
 
   const key = (event: KeyboardEvent, down: boolean) => {
+    const hold = holds.get(event.code)
+    if (hold) {
+      event.preventDefault()
+      if (down) return
+      // As with a pointer, a click comes when it is let go. The browser would click with one key now and with another before.
+      hold.element.click()
+      end(event.code)
+    }
     const own = elementOf(event.target), writes = isField(own)
     // A menu is left with the keys that it has, also from a field in it. Enter in a field is told to its control.
     const out = writes && leaves.has(event.key) && !event.shiftKey && seats.keyed?.() === true && seats.menu?.() === true
@@ -116,7 +150,9 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
     if (!inside() || event.ctrlKey || event.metaKey || event.altKey) return
     if (down) {
       if (event.code === "Tab") clicked = null
-      const waiting = seats.waiting()
+      const waiting = seats.waiting(), on = holderOf(event.target)
+      const free = on !== clicked || !seats.drives(event.code)
+      if (!waiting && !keyed && !event.repeat && on && free && presses(on, event.key) && begin(event.code, on)) return event.preventDefault()
       const focused = own ?? control(event.target)
       if (!waiting && !keyed && focused !== null && focused !== clicked && presses(focused, event.key)) return
       if (waiting || (swallow ? swallow.has(event.code) : seats.drives(event.code))) event.preventDefault()
@@ -185,16 +221,26 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
       : event.type === "pointermove" ? "move" : event.type === "pointerup" ? "up" : "cancel"
     if (type === "up") lifted = !!owners.get(id)
     // A mouse can lift where nobody hears of it, such as over a menu of the browser. Then its next move says so.
-    if (type === "move" && event.buttons === 0) owners.delete(id)
+    if (type === "move" && event.buttons === 0) {
+      owners.delete(id)
+      end(id)
+    }
     if (type === "down") {
       if (!inside()) return
       answer = undefined
+      const on = holderOf(event.target)
       owners.set(id, pictureAt(event.target))
+      if (on && event.button === 0) begin(id, on, event)
       // The main button has to reach what cancels, and no other one does anything to HTML.
       if (owners.get(id) === null && event.button > 0) press(event.button)
     } else if (!owners.has(id) && (!inside() || type === "up" || event.buttons !== 0)) return // It went down elsewhere.
     const owner = owners.get(id)
-    if (type === "up" || type === "cancel") owners.delete(id)
+    if (type === "up" || type === "cancel") {
+      owners.delete(id)
+      end(id)
+    }
+    const hold = holds.get(id)
+    hold?.held.move(placeIn(hold.element, event))
     if (owner === null) return void resting.delete(id)
     // Any number of pointers can be down, but only the last one that moved rests.
     for (const [other, last] of resting) if (other === id || last.buttons === 0) resting.delete(other)
@@ -203,7 +249,7 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
     send(event, type, owner ?? pictureAt(event.target), event.movementX, event.movementY)
   }
 
-  doc.addEventListener("pointerdown", event => { clicked = control(event.target) }, { signal, capture: true })
+  doc.addEventListener("pointerdown", event => { clicked = holderOf(event.target) ?? control(event.target) }, { signal, capture: true })
   doc.addEventListener("keydown", event => key(event, true), { signal })
   doc.addEventListener("keyup", event => key(event, false), { signal })
   for (const name of ["pointerdown", "pointermove", "pointerup", "pointercancel"] as const) {
@@ -221,6 +267,9 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
   // The views hear a click at this element, and the window hears it before them.
   win.addEventListener("click", ({ detail, target }) => {
     if (!(target instanceof Element) || !element.contains(target)) return
+    // A screen reader clicks without a pointer or a key, and so for a moment.
+    const on = detail === 0 ? holderOf(target) : null
+    if (on && begin("click", on)) end("click")
     // A drag that ends beside its picture clicks what is around both. A click without a pointer has no `detail`.
     taken = !islandOf(target) && (pictureAt(target) !== null || detail > 0 && lifted)
     // Everything has heard it by then, also where something stops it on its way.
@@ -231,6 +280,8 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
   for (const name of ["mousedown", "mouseup", "auxclick", "contextmenu"] as const) {
     element.addEventListener(name, event => {
       const { button, target } = event as MouseEvent
+      // A finger that rests on an element would open a menu.
+      if (name === "contextmenu" && holds.size > 0 && holderOf(target)) event.preventDefault()
       if (button > 0 && (button === answer || pictureAt(target) && seats.clicks?.(button))) event.preventDefault()
     }, { signal })
   }
@@ -250,6 +301,13 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
     }
     each(reader => reader.wheel(deltaX, deltaY))
   }, { signal, passive: false })
+  element.addEventListener("dragstart", event => { if (holderOf(event.target)) event.preventDefault() }, { signal })
+  // A finger that slides on what it holds does not scroll the page, and selects nothing.
+  const root = element.getRootNode(), styled = "adoptedStyleSheets" in root ? root as Document | ShadowRoot : doc
+  const sheet = new (win as Window & typeof globalThis).CSSStyleSheet()
+  sheet.replaceSync(`[${holdMark}] { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none }`)
+  styled.adoptedStyleSheets = [...styled.adoptedStyleSheets, sheet]
+  signal.addEventListener("abort", () => { styled.adoptedStyleSheets = styled.adoptedStyleSheets.filter(one => one !== sheet) })
   win.addEventListener("blur", clear, { signal })
   doc.addEventListener("visibilitychange", clear, { signal })
 
@@ -264,6 +322,12 @@ export function surface({ element, win }: Target, seats: Seats, options: Options
       const root = element.getRootNode() as Document | ShadowRoot
       for (const event of resting.values()) {
         send(event, "move", owners.get(event.pointerId) ?? pictureAt(root.elementFromPoint(event.clientX, event.clientY)), 0, 0)
+      }
+    },
+    /** Let go of each element that is gone, disabled or for something else by now. */
+    settle() {
+      for (const [by, { element: on, mark }] of holds) {
+        if (!on.isConnected || on.getAttribute(holdMark) !== mark || on.matches(":disabled")) end(by)
       }
     },
     taken: () => taken,

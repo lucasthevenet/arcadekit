@@ -13,6 +13,7 @@ import * as Scheduler from "effect/Scheduler"
 import type * as Scope from "effect/Scope"
 import { type Act, type Frame, neutral, raise } from "../../input/frame.js"
 import type { Bound } from "../../input/rebinding.js"
+import type { Hold } from "../../input/sampler.js"
 import { Id as PlayerId } from "../../Player.js"
 import type * as Policy from "../../Policy.js"
 import { TickFailed } from "../errors.js"
@@ -26,10 +27,11 @@ import { acting } from "../said.js"
 import { contextOf, type Kind, type Live, pathOf, type Page as Host, type Start, Tree, View, within } from "../node/tree.js"
 import { Followers } from "./follow.js"
 import { Hands } from "./hands.js"
+import { Holding, type Holds } from "./holding.js"
 import { type Driven, held, Matches, type MatchHost, type Opened, type Shown } from "./match.js"
 import type { Raised } from "./screen.js"
 import { seatOf } from "./seats.js"
-import type { Commits, Frame as Drawn } from "./views.js"
+import type { Commits, Frame as Drawn, Spot } from "./views.js"
 
 export interface Options<E = never, R = never> {
   /** Stations on this machine. Station n plays slot n of a session. */
@@ -51,6 +53,8 @@ const whose = (node: Live) => seatOf(node)?.toString()
 
 interface Given<E, R> extends Options<E, R> {
   readonly globals: ReadonlySet<string>
+  /** Hold an action for a player, in the frames that the next beats get. */
+  readonly hold: (player: string, action: Holds["action"], value: number) => Hold
 }
 
 export interface Page<E = never, R = never> {
@@ -60,6 +64,8 @@ export interface Page<E = never, R = never> {
   readonly bindings: Bound
   /** What the players do with the controls. */
   readonly hands: Hands
+  /** What they hold with an element or a control. */
+  readonly holding: Holding
   readonly tick: number
   readonly seats: readonly Seat<PlayerId>[]
   readonly sessions: ReadonlyMap<string, Driven<E, R>>
@@ -148,10 +154,18 @@ export function page<E = never, R = never>(
     closing: effect => void closing.push(effect)
   }
   const followers = new Followers(matches, fork)
+  /** The node of a spot on the page, or the one that holds its session, unless something in front holds everything back. */
+  const usable = ({ source, node: id }: Spot, by: string = players[0]!): { readonly node: Live; readonly player: string } | undefined => {
+    const match = matches.byPath.get(source), node = source === "" ? tree.byId.get(id) : match?.node
+    if (!node || node.freed) return undefined
+    const { modal } = route(tree, last, tree.spent, globals)
+    return modal && !inside(node, modal) ? undefined : { node, player: match ? String(match.speaker(id)) : whose(node) ?? by }
+  }
+  const holding = new Holding((spot, by) => usable(spot, by)?.player, options.hold)
   const hands = new Hands(() => tree, players[0]!)
   const open: Host = {
     seats: stations.map(({ seat }) => seat), playing: node => matches.byPath.get(placeOf(node))?.mine ?? nobody,
-    fork, act, hands, settled, follow: followers.add,
+    fork, act, hands, holding, settled, follow: followers.add,
     hold: (node, session, live) => held(host, node, session as Opened, live as never)
   }
   const start: Start = { dt, globals, page: open, tick: 0, random: 0 }
@@ -186,6 +200,7 @@ export function page<E = never, R = never>(
     const heard: Effect.Effect<void>[] = []
     try {
       hands.settle()
+      holding.settle()
       tree.routing = route(tree, raw, tree.spent, globals)
       for (const match of matches.all()) {
         match.follow()
@@ -218,16 +233,15 @@ export function page<E = never, R = never>(
   const closed = Effect.suspend(() => Effect.forEach(closing.splice(0), one => one, { discard: true }))
 
   return {
-    tree, root, bindings, hands, seats: stations, sessions: matches.byPath,
+    tree, root, bindings, hands, holding, seats: stations, sessions: matches.byPath,
     get tick() { return tick },
     read: what => tree.read(root, what as never) as never,
     beat,
     raise({ source, node: id, doing }) {
-      const match = matches.byPath.get(source), node = source === "" ? tree.byId.get(id) : match?.node
-      if (!node || node.freed) return
-      const { modal } = route(tree, last, tree.spent, globals)
-      if (modal && !inside(node, modal)) return
-      if (!Effect.isEffect(doing)) return act(acting(doing), match ? String(match.speaker(id)) : whose(node))
+      const found = usable({ source, node: id })
+      if (!found) return
+      const { node, player } = found
+      if (!Effect.isEffect(doing)) return act(acting(doing), player)
       if (source !== "") throw new TypeError("A view inside a session can press a button or send a message of the player, and nothing else")
       try {
         tree.now(within(node, () => doing as Effect.Effect<void>))
@@ -246,7 +260,7 @@ export function page<E = never, R = never>(
         if (shown) sources.set(path, shown)
       }
       return {
-        sources, past,
+        sources, past, holding,
         inert(source, id) {
           const node = source === "" ? tree.byId.get(id) : matches.byPath.get(source)?.node
           return modal !== undefined && node !== undefined && !inside(node, modal)

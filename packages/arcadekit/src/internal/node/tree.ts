@@ -26,6 +26,7 @@ import { byText, draw } from "../kernel/records.js"
 import type { Act, Frame } from "../../input/frame.js"
 import type { State, SystemClock } from "../kernel/records.js"
 import type { Hands } from "../page/hands.js"
+import type { Holding } from "../page/holding.js"
 import { type Drive, driven } from "./bots.js"
 import type { Turn } from "./maps.js"
 import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
@@ -500,6 +501,8 @@ export interface Page {
   readonly playing: (match: Live) => readonly { readonly seat: number; readonly player: Owner }[]
   /** What the players do with the controls. */
   readonly hands: Hands
+  /** What they hold with an element or a control. */
+  readonly holding: Holding
   /** Open a session that lives as long as the node. */
   readonly hold: (node: Live, child: unknown, live: unknown) => unknown
   /** Told when a change to the tree is done. */

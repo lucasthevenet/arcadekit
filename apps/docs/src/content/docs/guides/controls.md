@@ -7,7 +7,7 @@ Controls are nodes of a page that have a size. `arcadekit/ui` has labels, bars, 
 
 ```ts
 import { Effect } from "effect"
-import { Node, Seat, Session } from "arcadekit"
+import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { UI } from "arcadekit/ui"
 
@@ -183,6 +183,25 @@ List `UI.Keys` in the `input` of the page. Its actions can be [rebound](/guides/
 - **Cancel is yours.** Connect `Seat.anyone.pressed(UI.Keys.Cancel)` in the menu to close it.
 
 For a control of your own, `UI.control({ role: "button", label })` gives `pressed`, `focus` and `now`, which says whether it is `hovered`, `held`, `focused` or `disabled`. Without `now` it still gets the line around it when it has the focus.
+
+### Hold an action with a control
+
+A button with `hold` keeps an action of the game down for as long as a player presses it, such as a brake for a thumb. With `pressed` it is only told afterwards that it was used.
+
+```ts
+const Drive = Input.actions("Drive", {
+  Steer: Input.axis([Input.keys("KeyA", "KeyD")]), Brake: Input.button([Input.key("KeyS")])
+})
+
+const pedals = Effect.gen(function*() {
+  yield* UI.Button.add("Brake", { label: "Brake", hold: Drive.Brake })
+  yield* Node.box("Wheel", UI.control({
+    role: "image", label: "Wheel", hold: Drive.Steer, size: { width: 160, height: 48 }
+  }), Draw2D.Rect.add("Rim", { width: 160, height: 48, fill: "gray" }))
+})
+```
+
+It lasts until the pointer lifts, wherever it goes, or for as long as `UI.Keys.Accept` is down. A control of your own can hold an axis, which is 0 in its middle and 1 at the right edge, or at the lower one with `along: "y"`. In HTML the same is [`h.hold`](/guides/input/#hold-an-action-with-an-element).
 
 ## Let a player write
 

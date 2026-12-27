@@ -6,10 +6,22 @@ import type { GamepadState, Pointer, Receiver } from "./Devices.js"
 
 type Pads = readonly (GamepadState | null)[]
 
+/** An action that is held without a device, such as by a button of the page under a finger. */
+export interface Hold {
+  /** Put an axis somewhere else. */
+  readonly move: (value: number) => void
+  readonly end: () => void
+}
+
 /** A receiver that turns one seat's device observations into one raw frame per host tick. */
 export interface Sampler extends Receiver {
   /** Everything observed since the previous call, as one frame. */
   readonly sample: (pads?: Pads) => Frame
+  /**
+   * Hold an action until `end`, whether or not a device drives it. A button is pressed by it unless something holds it
+   * already. An axis stands at `value`, from -1 to 1.
+   */
+  readonly hold: (action: Action, value?: number) => Hold
   /** Read other sources from now on. What is held stays held, and none of it counts as a new press. */
   readonly rebind: (bindings: readonly Binding[]) => void
 }
@@ -94,8 +106,7 @@ export function sampler(options: SamplerOptions): Sampler {
   const own = sampled(options.actions)
   const driven = new Map<string, string[]>()
   const pointerSources: (ButtonSource & { readonly _tag: "PointerDown" })[] = []
-  const track = (bindings: readonly Binding[] | undefined) => own.map((action): Tracked => {
-    const sources = sourcesOf(action, seat, bindings)
+  const tracking = (action: Action, sources: readonly (AxisSource | ButtonSource)[]): Tracked => {
     const axes: AxisSource[] = []
     const buttons: ButtonSource[] = []
     function drives(source: ButtonSource) {
@@ -129,8 +140,22 @@ export function sampler(options: SamplerOptions): Sampler {
       steps: control._tag === "Axis" ? control.steps : undefined,
       delay: repeat?.delay ?? 0, interval: repeat?.interval ?? 0, age: 0
     }
-  })
+  }
+  /** What was held here and is not among the actions of this seat. No device drives it. */
+  const others = new Map<string, Action>()
+  const track = (bindings: readonly Binding[] | undefined) => [
+    ...own.map(action => tracking(action, sourcesOf(action, seat, bindings))), ...[...others.values()].map(action => tracking(action, []))
+  ]
   let tracked = track(options.bindings)
+  interface Holding {
+    readonly id: string
+    value: number
+    /** Whether no tick has seen it yet. */
+    fresh: boolean
+  }
+  const holds = new Set<Holding>()
+  /** What was held and let go inside this tick, so an axis is still read where it was tapped. */
+  const tapped = new Set<Holding>()
 
   const held = new Set<string>()
   const down = new Set<number>()
@@ -152,7 +177,7 @@ export function sampler(options: SamplerOptions): Sampler {
     { x: 0.5, y: 0.5, seen: false, on: undefined }
   type At = { readonly x: number; readonly y: number; readonly on?: { readonly x: number; readonly y: number } }
   /** Where each pointer that went down since the last tick pressed, so a tap is read where it landed. */
-  const tapped = new Map<number, At>()
+  const landed = new Map<number, At>()
   /**
    * Where a tap that started and ended inside this tick pressed. A finger holds nothing once it lifts, so a drag
    * that ends recentres its axis, but a tap too short to span a tick is still read at the place it happened.
@@ -169,7 +194,7 @@ export function sampler(options: SamplerOptions): Sampler {
   /** A source goes down. Called before it counts as held, so an action that nothing else holds is pressed by it. */
   function edge(source: string) {
     for (const action of tracked) {
-      if (action.buttons.some(it => sourceKey(it) === source) && !action.buttons.some(isDown)) starts.add(action.id)
+      if (action.buttons.some(it => sourceKey(it) === source) && !holding(action)) starts.add(action.id)
     }
     if (edges.has(source)) return
     edges.add(source)
@@ -234,6 +259,8 @@ export function sampler(options: SamplerOptions): Sampler {
     }
   }
 
+  const holding = ({ id, buttons }: Tracked) => buttons.some(isDown) || [...holds].some(hold => hold.id === id)
+
   /** The pointer a zoned axis follows: one that went down in it, else a mouse or pen resting there if it `hovers`. */
   const pointing = (zone: Zone, hovers: boolean) => {
     for (const at of touching.values()) if (within(zone, at.from)) return at
@@ -293,8 +320,8 @@ export function sampler(options: SamplerOptions): Sampler {
       const was = touching.get(event.id)
       const from = was?.from ?? { x: event.x, y: event.y }
       const now = { device: event.device, buttons, from, x: event.x, y: event.y, ...(event.on && { on: event.on }) }
-      if (event.type === "down") tapped.set(event.id, { x: event.x, y: event.y, ...(event.on && { on: event.on }) })
-      if (buttons === 0 && event.type !== "move") released = tapped.get(event.id) ?? released
+      if (event.type === "down") landed.set(event.id, { x: event.x, y: event.y, ...(event.on && { on: event.on }) })
+      if (buttons === 0 && event.type !== "move") released = landed.get(event.id) ?? released
       for (const source of pointerSources) {
         const before = was !== undefined && matches(source, was)
         if (!before && matches(source, now)) edge(sourceKey(source))
@@ -307,6 +334,21 @@ export function sampler(options: SamplerOptions): Sampler {
       scroll.y += y
     },
     poll,
+    hold(action, value = 1) {
+      if (!tracked.some(({ id }) => id === action.id)) {
+        others.set(action.id, action)
+        tracked = [...tracked, tracking(action, [])]
+      }
+      const own = tracked.find(({ id }) => id === action.id)!, hold: Holding = { id: action.id, value, fresh: true }
+      if (!own.axis && !holding(own)) starts.add(action.id)
+      holds.add(hold)
+      return {
+        move(value) { hold.value = value },
+        end() {
+          if (holds.delete(hold) && hold.fresh) tapped.add(hold)
+        }
+      }
+    },
     rebind(bindings) {
       const ages = new Map(tracked.map(action => [action.id, action.age]))
       driven.clear()
@@ -326,9 +368,11 @@ export function sampler(options: SamplerOptions): Sampler {
       hover.seen = false
       hover.on = undefined
       released = undefined
-      tapped.clear()
+      landed.clear()
       scroll.x = scroll.y = 0
       touching.clear()
+      holds.clear()
+      tapped.clear()
       pads = []
       for (const action of tracked) action.age = 0
     },
@@ -351,6 +395,10 @@ export function sampler(options: SamplerOptions): Sampler {
             }
             if (!turns && Math.abs(next) > Math.abs(at)) at = next
           }
+          for (const { id, value } of [...holds, ...tapped]) if (id === action.id) {
+            if (Math.abs(value) > Math.abs(best)) [best, wheel] = [value, false]
+            if (Math.abs(value) > Math.abs(at)) at = value
+          }
           const quantized = scalar(best, action.steps)
           if (quantized !== 0) {
             actions[action.id] = quantized
@@ -359,17 +407,19 @@ export function sampler(options: SamplerOptions): Sampler {
           continue
         }
         // An action already held keeps that press: a second source going down is not a second press.
-        const holding = action.buttons.some(isDown)
+        const isHeld = holding(action)
         let pressed = starts.has(action.id)
         if (pressed) action.age = 0
-        else if (holding && action.interval > 0 && action.age >= action.delay &&
+        else if (isHeld && action.interval > 0 && action.age >= action.delay &&
           (action.age - action.delay) % action.interval === 0) pressed = true
-        action.age = holding ? action.age + 1 : 0
-        if (holding || pressed) actions[action.id] = { held: holding, pressed }
+        action.age = isHeld ? action.age + 1 : 0
+        if (isHeld || pressed) actions[action.id] = { held: isHeld, pressed }
       }
       const groups = went.map(source => driven.get(source) ?? []).filter(group => group.length > 1)
       released = undefined
+      landed.clear()
       tapped.clear()
+      for (const hold of holds) hold.fresh = false
       scroll.x = scroll.y = 0
       edges.clear()
       starts.clear()

@@ -1,6 +1,6 @@
 # Input: one owner for a pointer, a contract apart from its keys
 
-Status: **second version, approved.** Stages 1 to 4 are implemented, and the other stages are not. It builds on [#964](https://github.com/lucasthevenet/arcadekit/pull/964), which gave controls to branches of the tree, and changes none of that.
+Status: **second version, approved.** Stages 1 to 5 are implemented, and the other stages are not. It builds on [#964](https://github.com/lucasthevenet/arcadekit/pull/964), which gave controls to branches of the tree, and changes none of that.
 
 The [first version](https://github.com/lucasthevenet/arcadekit/blob/faaa36b/design/input/DESIGN.md) recommended to keep the devices inside the declaration. The review chose the other shape and asked for two more things. This version works them out:
 
@@ -427,7 +427,7 @@ Each is a pull request with its changeset, its rows in the migration guide and i
 2. **A bad saved binding costs only itself. Done.** The store decodes entry by entry.
 3. **Keys that can be exchanged. Done.** `slots`, `change`, `listen` for one slot, `cancel` and `reset` for one action. It works on today's declarations, so players get it before the large change. `harbor` gets a settings screen with a row for each slot. Tests: the gamepad survives a new key, each end of an axis, an exchange inside a group, two groups that share a key, and a reload.
 4. **`Message.player`. Done.** It replaces `Input.choice`, with `told`, `tell`, `Player.drive` and `capture`. A recording made before it plays the same after it, which is a test.
-5. **`hold`.** `h.hold`, and `hold` of `UI.Button` and `UI.control`. ion-rush and the fixtures `rollback`, `worker`, `constraints` and `testing` move to it.
+5. **`hold`. Done.** `h.hold`, and `hold` of `UI.Button` and `UI.control`. ion-rush and the fixtures `rollback`, `worker`, `constraints` and `testing` moved to it. Two things were settled on the way. One axis runs across its element, and `along: "y"` turns it. The innermost of an element that holds, a native control and a picture has the pointer, so a button in a held element keeps its press.
 6. **Contract and layer.** `Input.bind`, `Input.layer`, `Input.layerSeats`, `Input.layerStore` and `keys.use`. `click` becomes `pointerDown`, and `surface`, `zone` and `hover` go. Needs stages 1, 4 and 5. It is the large one, and so it comes when nothing else is mixed into it.
 7. **`Input.vector`**, with `bind`, `read`, `drive`, `map`, `capture` and `hold`.
 
