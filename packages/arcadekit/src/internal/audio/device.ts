@@ -90,9 +90,9 @@ export interface Driver {
   readonly state: () => State
   /** A tick of a page begins to say what is heard. */
   readonly beat: (tree: Tree) => void
-  /** Seconds that the device has played. They stand still while it is locked or hidden. */
+  /** Seconds that the device has played, as of this tick. They stand still while it is locked or hidden. */
   readonly clock: () => number
-  /** The next moment that a start or a new rate can have exactly. */
+  /** The next moment that a start or a new rate can have exactly. All of a tick get the same one, unless the tick takes too long. */
   readonly soon: () => number
   readonly load: (clip: Clip | Stream) => Effect.Effect<Track, Asset.LoadError | AudioError, Scope.Scope>
 }

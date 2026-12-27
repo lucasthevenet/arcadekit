@@ -216,10 +216,20 @@ const device = (context: AudioContext, store: Asset.Store["Service"], { unlockOn
     })
   )
 
+  // The device goes on while a tick runs, and all sounds of that tick go by one time, or they would not be in step.
+  let now = context.currentTime, next = 0
   const driver: Driver = {
-    state, beat: () => {}, clock: () => context.currentTime,
+    state, clock: () => now,
+    beat: () => {
+      now = context.currentTime
+      next = 0
+    },
     // The device renders `baseLatency` ahead at once. Stay beyond that, with time left for every start of a tick.
-    soon: () => Math.ceil((context.currentTime + context.baseLatency + 0.03) * context.sampleRate / block) * block / context.sampleRate,
+    soon: () => {
+      const { currentTime, baseLatency, sampleRate } = context, rendered = currentTime + baseLatency
+      if (next < rendered) next = Math.ceil((rendered + 0.03) * sampleRate / block) * block / sampleRate
+      return next
+    },
     load: ref => "kind" in ref ? Effect.succeed(stream(ref.url)) : Effect.flatMap(store.acquire(ref), sound => Effect.map(
       Effect.tryPromise({ try: () => decoded(sound), catch: cause => new AudioError({ reason: "decode", cause }) }), clip
     ))

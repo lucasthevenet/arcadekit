@@ -132,6 +132,36 @@ it.live("a sound that was silent is on the same sample as one that was not, also
   }))
 })
 
+it.live("all sounds of a tick go by one time, however long the tick takes", () => {
+  const playing = box(true)
+  // The device goes on for some blocks between the left one and the right one.
+  const slow = Effect.sync(() => {
+    const from = performance.now()
+    while (performance.now() - from < 12) { /* It takes its time. */ }
+    return 1
+  })
+  return Effect.gen(function*() {
+    const output = yield* recorded, { left, right } = output
+    yield* Effect.gen(function*() {
+      yield* click
+      yield* open(Effect.gen(function*() {
+        yield* Audio.Sound.add("Left", { clip, loop: true, pan: -1, playing: playing.get })
+        yield* Audio.Sound.add("Right", { clip, loop: true, pan: 1, playing: playing.get, gain: slow })
+      }))
+      yield* Effect.sleep(400)
+      playing.now = false
+      yield* Effect.sleep(300)
+      const held = left.length
+      playing.now = true
+      yield* Effect.sleep(400)
+      const start = first(left), again = first(left, held)
+      expect(Math.min(start, again)).toBeGreaterThan(-1)
+      // It comes in for 20 ms.
+      for (const from of [start, again + 1200]) expect(left.slice(from, from + 4800).filter((x, i) => Math.abs(x - right[from + i]!) > 1e-3)).toEqual([])
+    }).pipe(Effect.scoped, Effect.provide(layer(output)))
+  })
+})
+
 it.live("a sound that was held goes on where it was", () => {
   const playing = box(true)
   return beside({ playing: playing.get }, ({ right }) => Effect.gen(function*() {
