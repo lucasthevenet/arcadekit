@@ -1,0 +1,34 @@
+guess taken back: music at 0.25, Hum starts, Pick starts, Hum stops, music at 1, Fanfare 1 starts
+ ✓ rules.test.ts > a tick that is rolled back > makes no sound, and what took its place makes its own 78ms
+guess was right: music at 0.25, Hum starts, Pick starts, Hum stops, music at 1, Mine starts, Fanfare 0 starts, Bang starts
+coin came back: music at 0.25, Hum starts
+plays its end: music at 0.25, Hum starts, Hum stops, music at 1, Mine starts, Fanfare 0 starts, Cut starts, Bang starts, Cut stops
+a predicted signal: TypeError: Page/Home/Arena.Eager/#/Pick would play for a tick that a rollback can take back. Connect to the `confirmed` of the signal, or read with `Node.confirmed`
+a fork in one: TypeError: Page/Home/Arena.Eager/#/Pick would play for a tick that a rollback can take back. Connect to the `confirmed` of the signal, or read with `Node.confirmed`
+a signal of the page that one emits: TypeError: Page/Home/Arena.Eager/#/Pick would play for a tick that a rollback can take back. Connect to the `confirmed` of the signal, or read with `Node.confirmed`
+ ✓ rules.test.ts > a tick that is rolled back > sounds once when the guess was right 38ms
+ ✓ rules.test.ts > a tick that is rolled back > ends neither a sound nor a mix when the node comes back 36ms
+ ✓ rules.test.ts > a tick that is rolled back > lets a sound that plays its end finish at home 28ms
+ ✓ rules.test.ts > a tick that is rolled back > is refused, also at home, for a predicted signal 9ms
+ ✓ rules.test.ts > a tick that is rolled back > is refused, also at home, for a fork in one 10ms
+ ✓ rules.test.ts > a tick that is rolled back > is refused, also at home, for a signal of the page that one emits 3ms
+a process that reads what is shown: TypeError: Page/Home/Arena.Eager/#/Pick would play for a tick that a rollback can take back. Connect to the `confirmed` of the signal, or read with `Node.confirmed`
+source seen from the ear, -0.1: gain 0.999 pan -0.002 | 0.1: gain 0.999 pan 0.002 | 3: gain 0.970 pan 0.060 | -50: gain 0.500 pan -1.000 | -200: gain 0.000 pan -1.000
+title    bus master at gain 1
+ ✓ rules.test.ts > a tick that is rolled back > is refused, also at home, for a process that reads what is shown 2ms
+ ✓ rules.test.ts > a tick that is rolled back > does not see a guess that a state of the page or a fork has read 14ms
+ ✓ rules.test.ts > a tick that is rolled back > plays for what is confirmed, and may look where that is 2ms
+ ✓ rules.test.ts > a locked device > starts what is on, together, and forgets what was played 13ms
+ ✓ rules.test.ts > a sound in the plane > does not jump from one side to the other, and is heard from the listener 16ms
+ ✓ rules.test.ts > the ear > looks where the camera looks 4ms
+ ✓ rules.test.ts > the ear > is upright in the plane, whatever carries the camera 3ms
+ ✓ rules.test.ts > the ear > is everywhere on a page without one 4ms
+race     Signal starts, Turbine starts, Music starts, Rush starts
+pause    bus music at gain 0, Turbine stands still
+resume   bus music at gain 0.26, Turbine goes on
+restart  Turbine stops over 0.35 s, Signal stops over 0.00 s, Rush stops over 0.00 s, Music stops over 0.60 s, Turbine starts, Music starts
+mute     bus master at gain 0
+leave    Turbine stops over 0.35 s, Music stops over 0.60 s
+ ✓ rules.test.ts > ion-rush > pauses, resumes, starts over and leaves 138ms
+ Test Files  1 passed (1)
+      Tests  16 passed (16)

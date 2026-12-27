@@ -1,0 +1,12 @@
+{
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "composite": false,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "skipLibCheck": true,
+    "types": ["node", "vite/client"],
+    "rootDirs": ["../../../examples/ion-rush/src", "./nodes/ion-rush", "./bank/ion-rush"]
+  },
+  "include": ["**/*.ts"]
+}

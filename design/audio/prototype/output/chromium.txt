@@ -1,0 +1,85 @@
+Chromium 159.0.8154.112, --autoplay-policy=document-user-activation-required
+
+1. Before and after the first click
+  before the click: suspended, 0 samples played, activated: false, missed, missed, missed
+  ok   nothing sounds while locked, and all three shots are reported as missed
+  clicked: context running, left starts at sample 2881, right at 2881
+  the next 24000 samples differ from the start of the clip by 7.6e-6 at most
+  ok   both sounds that are on start on the same sample
+  ok   they start from their beginning, and no missed shot is in them
+  ok   a shot after the click is heard
+  without the rule: three shots 150 ms apart give one burst with peak 0.90, one shot has 0.30
+  ok   plain start() calls do burst, so the rule is needed
+
+2. Layers stay in step
+  calm alone                         -19.8 dB
+  calm and its inverse, half each    -116.2 dB
+  ok   two layers cancel, so no sample is between them
+  calm alone again                   -19.8 dB
+  paused: silent for 478 ms. 678 ms passed on the tape and 206 ms in the music
+  ok   the pause held the place in the music
+  half each after the pause          -116.2 dB
+  calm alone                         -19.8 dB
+  ok   the layers still cancel after a pause, and still play
+  half each after the device slept   -116.1 dB
+  calm alone                         -19.8 dB
+  ok   the layers still cancel after the device slept, and still play
+
+3. A siren that drives past a camera that flies the other way (nodes)
+  seconds   left      right     side
+  0.0       0.1161    0.0054    left
+  0.5       0.1751    0.0208    left
+  1.0       0.2667    0.1242    left
+  1.5       0.1681    0.2696    right
+  2.0       0.0297    0.1934    right
+  2.5       0.0069    0.1252    right
+  3.0       0.0025    0.0906    right
+  3.5       0.0011    0.0706    right
+  ok   it comes from the left and leaves to the right
+  ok   the side changes step by step
+  ok   it is loudest when it passes
+
+4. The pause menu muffles the music (nodes)
+  race         100 to 300 Hz 11.7 dB, 4 to 6 kHz 20.8 dB, Phase race
+  pause        100 to 300 Hz 6.7 dB, 4 to 6 kHz -21.7 dB, Phase pause
+  race again   100 to 300 Hz 11.7 dB, 4 to 6 kHz 20.7 dB, Phase race
+  ok   the highs go
+  ok   the lows only get quieter by the gain of the mix
+  ok   closing the menu brings all of it back
+
+3. A siren that drives past a camera that flies the other way (bank)
+  seconds   left      right     side
+  0.0       0.1168    0.0055    left
+  0.5       0.1764    0.0213    left
+  1.0       0.2672    0.1257    left
+  1.5       0.1650    0.2699    right
+  2.0       0.0293    0.1929    right
+  2.5       0.0068    0.1250    right
+  3.0       0.0025    0.0904    right
+  3.5       0.0011    0.0706    right
+  ok   it comes from the left and leaves to the right
+  ok   the side changes step by step
+  ok   it is loudest when it passes
+
+4. The pause menu muffles the music (bank)
+  race         100 to 300 Hz 11.7 dB, 4 to 6 kHz 20.7 dB, Phase race
+  pause        100 to 300 Hz 6.8 dB, 4 to 6 kHz -21.7 dB, Phase pause
+  race again   100 to 300 Hz 11.5 dB, 4 to 6 kHz 20.7 dB, Phase race
+  ok   the highs go
+  ok   the lows only get quieter by the gain of the mix
+  ok   closing the menu brings all of it back
+
+5. Ion Rush with the ported files
+  title, before any key       context suspended, 0 samples
+  race                       -26.2 dB
+  pause                      -99.9 dB
+  race again                 -26.5 dB
+  muted with M               silent
+  ok   the race sounds
+  ok   the pause and the mute are silent
+
+6. A boolean that turns a layer up over 700 ms
+  level every 100 ms, of the full one: 0.07 0.20 0.35 0.48 0.63 0.78 0.92 1.01 1.00 1.00 1.00
+  ok   it is half way after about 350 ms and there after about 700 ms
+
+Everything holds.
