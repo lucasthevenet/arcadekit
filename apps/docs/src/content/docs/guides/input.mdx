@@ -97,7 +97,7 @@ export const play = (element: Element) =>
 
 On the page, turn a position on the canvas into units with the size of `Browser.screen`, as in `(X + 1) / 2 * width`. That also holds for a surface that [fills its element](/guides/renderers/#fill-the-window).
 
-A wheel says how far it turned. Every other source says where the axis is. Add up a wheel axis on every tick, as in `zoom.update(zoom => zoom + Zoom)`. An online session counts every notch once, whether it skips a tick or [runs two for one sample](/guides/multiplayer/#drive-the-two-clocks).
+A wheel says how far it turned. Every other source says where the axis is. Add up a wheel axis on every tick, as in `zoom.update(zoom => zoom + Zoom)`. A match in a room counts every notch once, whether it skips a tick or [runs two for one sample](/guides/multiplayer/#hold-a-measured-lead).
 
 | Button source | Reads |
 | --- | --- |

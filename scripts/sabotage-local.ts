@@ -87,7 +87,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a session is sent the frame as it was sampled",
     breaks: "is sent the stick as the camera turned it", file: page,
     edits: [["turn.seat !== seat\n",
-      "turn.seat !== -1\n"]] },
+      "turn.seat !== seat || seat >= 0\n"]] },
   { rule: "a camera turns the stick of every seat",
     breaks: "is sent each seat's frame as the page maps it", file: page,
     edits: [["turn.seat !== seat\n",
