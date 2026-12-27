@@ -24,9 +24,11 @@ import { jsonOf, textOf } from "../json.js"
 import { type Placed, Players } from "../kernel/players.js"
 import { byText, draw } from "../kernel/records.js"
 import type { Act, Frame } from "../../input/frame.js"
+import type { Box } from "../../browser/Canvas.js"
 import type { State, SystemClock } from "../kernel/records.js"
 import type { Hands } from "../page/hands.js"
 import type { Holding } from "../page/holding.js"
+import type { Pointing } from "../page/pointing.js"
 import { type Drive, driven } from "./bots.js"
 import type { Turn } from "./maps.js"
 import { type Capture, inside, nobody, type Routing, route } from "./routing.js"
@@ -275,8 +277,13 @@ export type Drawing = { readonly by: By } & (
   | { readonly _tag: "Around"; readonly around: (key: string, shapes: readonly any[]) => readonly unknown[] }
   /** What `stays` is drawn from the origin of the picture, whatever carries the node. */
   | { readonly _tag: "Shapes"; readonly stays: boolean; readonly draw: (at: Seen) => unknown }
-  | { readonly _tag: "Camera"; readonly look: (at: Seen) => unknown }
-  | { readonly _tag: "Layer" }
+  /**
+   * Looks at the picture. `chosen` is 0 for one that was never made current, and higher for one that was so later. `look`
+   * gives a `Sight`, or an effect that gives one.
+   */
+  | { readonly _tag: "Camera"; readonly chosen: () => number; readonly look: (at: Seen) => unknown }
+  /** A picture of its own. It fills the surface, or `box` of it. */
+  | { readonly _tag: "Layer"; readonly box?: Run<Box> }
   /** For the node and all below it. `opacity` gives a number, nothing to hide them, or an effect that gives those. `fade` draws a shape with it. */
   | { readonly _tag: "Item"; readonly opacity: (at: Seen) => unknown; readonly fade: (key: string, opacity: number, shape: any) => unknown }
 )
@@ -503,6 +510,8 @@ export interface Page {
   readonly hands: Hands
   /** What they hold with an element or a control. */
   readonly holding: Holding
+  /** Where they point. */
+  readonly pointing: Pointing
   /** Open a session that lives as long as the node. */
   readonly hold: (node: Live, child: unknown, live: unknown) => unknown
   /** Told when a change to the tree is done. */
@@ -544,6 +553,8 @@ export class Tree {
   spent: Routing["spent"] = nobody
   routing: Routing | undefined
   readonly byId = new Map<number, Live>()
+  /** What runs at the end of a tick, after every process and server has moved something, such as the cameras of a page. */
+  readonly late = new Set<{ readonly node: Live; readonly step: Run }>()
   readonly servers = new Map<string, Server>()
   /** What a player does and what enters from outside, by name. */
   readonly channels = new Map<string, Channel>()
@@ -901,6 +912,7 @@ export class Tree {
           yield* step
           timer?.system(name, "after", started!, timer.now())
         }
+        for (const { node, step } of this.late) if (!node.freed) yield* within(node, () => step)
       }))
       this.bury()
     } finally {

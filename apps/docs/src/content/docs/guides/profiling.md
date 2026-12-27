@@ -37,7 +37,7 @@ export const debug = (element: HTMLElement) =>
   }))
 ```
 
-**Collisions** draws Rapier's debug lines over the tick the panel shows. For a 3D camera read `x`, `y` and `z` in `project` and return `undefined` for a point behind the camera. The callback also receives `size`, `dimension` and `tick`. `Collisions.lines(session.state.game)` gives the same geometry for a renderer of your own, while the solver's scope is open. Geometry is asked for on demand, and only while the overlay is on.
+**Collisions** draws Rapier's debug lines over the tick the panel shows. For a 3D camera give `camera.worldToScreen` of `x`, `y` and `z`, which is `undefined` for a point behind it. The callback also receives `size`, `dimension` and `tick`. `Collisions.lines(session.state.game)` gives the same geometry for a renderer of your own, while the solver's scope is open. Geometry is asked for on demand, and only while the overlay is on.
 
 ## Profile without a browser
 

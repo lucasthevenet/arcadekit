@@ -16,7 +16,8 @@ browserTest("camera", async open => {
     await page.locator("input").press("End")
     await page.click("#shake")
     await tap(590, 240)
-    // The shake moves the tap by a few pixels, so the rover stops near 519 rather than on it.
-    await page.waitForFunction(() => /^Red · 5[123]\d,/.test(document.querySelector("output").value))
+    // A rover may be 24 away from the middle before the camera goes along, and the shake moves the tap by up to 7. With a
+    // zoom of 1 the rover would stop at 590 or more.
+    await page.waitForFunction(() => /^Red · (4[89]|5[0-4])\d,/.test(document.querySelector("output").value))
   }
 }, { keyboard: true })

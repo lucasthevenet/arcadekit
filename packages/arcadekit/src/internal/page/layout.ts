@@ -5,6 +5,8 @@
 import type { Size } from "../../browser/Renderer.js"
 import * as Node2D from "../../Node2D.js"
 import type { Control, Live, Run, Seen } from "../node/tree.js"
+import type { View2D } from "./camera2d.js"
+import type { Sight } from "./cameras.js"
 import type { Holds } from "./holding.js"
 import { followedBy, followedOf } from "./follow.js"
 import { refresh } from "./letters.js"
@@ -152,7 +154,9 @@ interface Top {
   readonly item: Item
   /** It is at a point, and not in a cell. */
   readonly point: boolean
-  /** The control whose cell it has, in place of the whole surface. */
+  /** The part of the surface that its picture has. */
+  readonly room: Dimensions
+  /** The control whose cell it has, in place of all of that. */
   readonly on: Laid | undefined
 }
 
@@ -310,10 +314,12 @@ function reveal(node: Live): boolean {
 export function lay(root: Live, [width, height]: Size, ask: Ask, keep?: Live) {
   refresh()
   const tops: Top[] = []
-  const visit = (node: Live, above: { readonly item: Item; readonly node: Live } | undefined) => {
+  const visit = (node: Live, above: { readonly item: Item; readonly node: Live } | undefined, room: Dimensions) => {
     if (node.freed) return
-    const control = node.control as Laid | undefined
-    let around = layerOf(space, node) ? undefined : above
+    const control = node.control as Laid | undefined, layer = layerOf(space, node)
+    let around = layer ? undefined : above
+    // What is in a part of the surface has only that part.
+    if (layer) room = layer.box ? ask<Rect>(node, () => layer.box) : { width, height }
     if (control) {
       control.at = undefined
       const way = wayTo(node, around?.node, root, ask), asked = way && ask<Asked>(node, control.ask)
@@ -321,17 +327,17 @@ export function lay(root: Live, [width, height]: Size, ask: Ask, keep?: Live) {
       const item: Item = { control, asked, inside: [], need: { x: nothing, y: nothing } }
       control.at = space.identity
       if (around?.item.asked.flow) around.item.inside.push(item)
-      else tops.push({ item, point: way === "point", on: around?.item.control })
+      else tops.push({ item, point: way === "point", room, on: around?.item.control })
       around = { item, node }
     }
-    for (const child of node.children) visit(child, around)
+    for (const child of node.children) visit(child, around, room)
   }
-  visit(root, undefined)
+  visit(root, undefined, { width, height })
   // A control is before what lies in it, so its size is known by then.
   const place = (known: boolean) => {
-    for (const { item, point, on } of tops) for (const axis of ["x", "y"] as const) {
+    for (const { item, point, room, on } of tops) for (const axis of ["x", "y"] as const) {
       if (!known) measure(item, axis)
-      const cell = on?.size ?? { width, height }
+      const cell = on?.size ?? room
       put(item, axis, 0, point ? 0 : axis === "x" ? cell.width : cell.height, point)
     }
   }
@@ -347,9 +353,10 @@ export const meet = (a: Rect, b: Rect): Rect | undefined => {
 }
 
 /** Every control that the last layout shows, back to front, with where it is on the surface. */
-export function settled(root: Live, { alpha, size: [width, height] }: Seen, ask: Ask): readonly Settled[] {
+export function settled(root: Live, { alpha }: Seen, ask: Ask): readonly Settled[] {
   interface Picture {
-    camera?: { readonly pose: Node2D.Pose; readonly zoom: number }
+    camera?: { readonly chosen: number; readonly view: View2D }
+    readonly box?: Rect | undefined
     readonly found: (Pick<Settled, "node" | "within" | "order" | "scroller"> & { readonly control: Laid; readonly here: Node2D.Pose })[]
   }
   const pictures: Picture[] = [{ found: [] }]
@@ -359,11 +366,13 @@ export function settled(root: Live, { alpha, size: [width, height] }: Seen, ask:
     if (node.freed || control && control.at === undefined) return
     const own = stand(space, node, above, alpha, node === root)
     if (!own) return
-    const picture: Picture = layerOf(space, node) ? { found: [] } : outer, scroller = picture === outer ? around : undefined
+    const layer = layerOf(space, node), picture: Picture = layer ? { found: [], box: layer.box && ask<Rect>(node, () => layer.box) } : outer
+    const scroller = picture === outer ? around : undefined
     if (picture !== outer) pictures.push(picture)
     for (const drawing of node.drawings) {
       if (drawing._tag !== "Camera" || drawing.by.renderer.stage.space !== space) continue
-      picture.camera ??= { pose: own.here, zoom: ask<{ readonly zoom?: number }>(node, drawing.look).zoom ?? 1 }
+      const chosen = drawing.chosen()
+      if (!picture.camera || chosen > picture.camera.chosen) picture.camera = { chosen, view: ask<Sight<View2D>>(node, drawing.look).view }
     }
     const within = picture === outer ? holder : undefined
     if (control) picture.found.push({ node, control, here: own.here, within, scroller, order: order++ })
@@ -371,23 +380,22 @@ export function settled(root: Live, { alpha, size: [width, height] }: Seen, ask:
   }
   visit(root, outside(space), pictures[0]!, undefined, undefined)
   const sights = new Map<Live, Rect | undefined>()
-  return pictures.flatMap(({ camera, found }) => found.map(({ node, control, here, within, scroller, order }) => {
-    const { size } = control, flat = here.angle === 0
+  return pictures.flatMap(({ camera, box, found }) => found.map(({ node, control, here, within, scroller, order }) => {
+    const { size } = control, flat = here.angle === 0 && !camera?.view.pose.angle
     // One that is not turned is known by two of its corners, and nearly all of them are not.
     const corners = [[0, 0], [size.width, size.height], ...flat ? [] : [[size.width, 0], [0, size.height]]].map(([x, y]) => {
       const at = Node2D.compose(here, { x: x!, y: y! })
-      return camera
-        ? { x: (at.x - camera.pose.x) * camera.zoom + width / 2, y: (at.y - camera.pose.y) * camera.zoom + height / 2 } : at
+      return camera ? camera.view.worldToScreen(at) : box ? { x: at.x + box.x, y: at.y + box.y } : at
     })
     const x = Math.min(...corners.map(at => at.x)), y = Math.min(...corners.map(at => at.y))
     const rect = { x, y, width: Math.max(...corners.map(at => at.x)) - x, height: Math.max(...corners.map(at => at.y)) - y }
     // What scrolls is before all that it scrolls.
-    const cut = scroller && sights.get(scroller), left = scroller ? cut && meet(rect, cut) : rect
+    const cut = scroller && sights.get(scroller), left = scroller ? cut && meet(rect, cut) : box ? meet(rect, box) : rect
     // Something without a size of its own can still draw where it is.
     const seen = left && left.width > 0 && left.height > 0 ? left : undefined
     if (control.scrolled) sights.set(node, seen)
     control.away = left === undefined
     const about = control.about(), opacity = about.field || about.island ? opacityOf(node, root, ask) : 1
-    return { node, within, scroller, order, acts: control.acts, holds: control.holds, scrolled: control.scrolled, zoom: camera?.zoom ?? 1, opacity, ...about, rect, seen }
+    return { node, within, scroller, order, acts: control.acts, holds: control.holds, scrolled: control.scrolled, zoom: camera?.view.zoom ?? 1, opacity, ...about, rect, seen }
   }))
 }

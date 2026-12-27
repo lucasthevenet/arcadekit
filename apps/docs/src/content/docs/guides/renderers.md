@@ -76,7 +76,7 @@ A Three.js camera needs no zoom. It keeps its `height` and shows more of the wor
 - **Pixels.** The drawing buffer is that size times the display's pixel ratio times `resolution()`, rounded to whole pixels. Set `pixelRatio` in `configure` to use your own ratio in place of the display's, for example 1 for a slow GPU. Vgpu lowers the ratio for an element larger than the GPU's largest texture.
 - **Layout.** The surface takes the width and height of the element around it. A `width`, `height` or `aspect-ratio` in your CSS wins. In an element without a height, it is twice as wide as it is high.
 - **Resizing.** The host draws the newest frame again at the new size before the browser paints, so no blank or stretched frame shows. A surface that is hidden keeps the size it had, and one that starts hidden is drawn once it shows.
-- **Pointers.** `Input.pointer("x")` follows the same size, also when the surface changes under a pointer that rests. It is an axis from -1 to 1, so `(x + 1) / 2 * width` is its place on the surface.
+- **Pointers.** `Input.pointer("x")` follows the same size, also when the surface changes under a pointer that rests. It is an axis from -1 to 1. `Browser.pointer` is the same place in units of the surface, for [asking a camera](/guides/camera/#ask-the-camera).
 - **Tests.** `story.paint(full, { size: [800, 600] })` says how large it is.
 
 The size belongs to one machine. Keep it out of the rules of the game, which have to run the same everywhere.
@@ -202,7 +202,7 @@ export const cockpit = Browser.run(Browser.game(RinkGame, Cockpit, { size: [320,
 ```
 
 - **Order.** Layers lie over each other in the order of the tree, and over what is in no layer. `Draw2D.layer` does the same in the plane.
-- **One camera each.** A camera looks along -z from where its node is. The first one of a picture is used, and the next one when that is gone. Without a camera, a layer has the default one.
+- **One camera each.** A camera looks along -z from where its node is. The first one of a picture is current until [another one is chosen](/guides/camera/#choose-the-current-camera). Without a camera, a layer has the default one.
 - **Lights and fog.** A light reaches only its own layer, and so does `Draw3D.Fog`. The `environment` of `Three.configure` is in every layer.
 - **Place.** The node of a layer is at the origin of its picture, whatever carries it.
 
@@ -275,7 +275,7 @@ export class HikerView extends Node.Service<HikerView>()("HikerView", {
 - What `Node.load` gives has the `name` and the `duration` of every clip in its `animations`. A name the model lacks stops the game with an error that lists the names it has.
 - Clips can move morph targets too. A weight in `morphs` wins over them.
 - To turn a bone yourself, such as a head that follows something, do it in `beforeRender` for every frame. Once a model has played a clip, each frame starts from its own pose.
-- Once a model with a skeleton has played a clip, Three.js draws it even when the camera cannot see it, because its size changes with the pose. If there are many, leave out the ones out of view yourself with [`Visibility.frustum`](/guides/quality/).
+- Once a model with a skeleton has played a clip, Three.js draws it even when the camera cannot see it, because its size changes with the pose. If there are many, leave out the ones out of view yourself with [`camera.frustum`](/guides/camera/#look-into-space).
 
 ## Run compute and offscreen passes in vgpu
 

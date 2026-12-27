@@ -1,5 +1,5 @@
 /** Where a node of a page is drawn: what carries it, and where the game node is that it follows. */
-import type { Live, Space } from "../node/tree.js"
+import type { Drawing, Live, Space } from "../node/tree.js"
 import { type Followed, followedBy, followedOf } from "./follow.js"
 
 /** What a node hands to the ones below it. */
@@ -18,8 +18,8 @@ export interface Standing<P> {
 }
 
 /** What makes a picture of its own out of what a node draws in one space. */
-export const layerOf = (space: Space<any>, node: Live) =>
-  node.drawings.find(({ _tag, by }) => _tag === "Layer" && by.renderer.stage.space === space)
+export const layerOf = (space: Space<any>, node: Live) => node.drawings.find((drawing): drawing is Extract<Drawing, { readonly _tag: "Layer" }> =>
+  drawing._tag === "Layer" && drawing.by.renderer.stage.space === space)
 
 export const outside = <P>({ identity }: Space<P>): Standing<P> =>
   ({ here: identity, moved: undefined, stands: identity, origin: identity, followed: undefined, arranged: false })

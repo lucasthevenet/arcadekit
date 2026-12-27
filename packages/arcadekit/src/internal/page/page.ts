@@ -30,6 +30,7 @@ import { Followers } from "./follow.js"
 import { Hands } from "./hands.js"
 import { Holding, type Holds } from "./holding.js"
 import { type Driven, held, Matches, type MatchHost, type Opened, type Shown } from "./match.js"
+import { Pointing } from "./pointing.js"
 import type { Raised } from "./screen.js"
 import { seatOf } from "./seats.js"
 import type { Commits, Frame as Drawn, Spot } from "./views.js"
@@ -67,6 +68,8 @@ export interface Page<E = never, R = never> {
   readonly hands: Hands
   /** What they hold with an element or a control. */
   readonly holding: Holding
+  /** Where they point. */
+  readonly pointing: Pointing
   readonly tick: number
   readonly seats: readonly Seat<PlayerId>[]
   readonly sessions: ReadonlyMap<string, Driven<E, R>>
@@ -163,10 +166,10 @@ export function page<E = never, R = never>(
     return modal && !inside(node, modal) ? undefined : { node, player: match ? String(match.speaker(id)) : whose(node) ?? by }
   }
   const holding = new Holding((spot, by) => usable(spot, by)?.player, options.hold)
-  const hands = new Hands(() => tree, players[0]!)
+  const hands = new Hands(() => tree, players[0]!), pointing = new Pointing()
   const open: Host = {
     seats: stations.map(({ seat }) => seat), playing: node => matches.byPath.get(placeOf(node))?.mine ?? nobody,
-    fork, act, hands, holding, settled, follow: followers.add,
+    fork, act, hands, holding, pointing, settled, follow: followers.add,
     hold: (node, session, live) => held(host, node, session as Opened, live as never)
   }
   const start: Start = { dt, globals, page: open, tick: 0, random: 0 }
@@ -227,6 +230,7 @@ export function page<E = never, R = never>(
       return yield* Effect.fail(failed(cause))
     }
     tick++
+    pointing.heard()
     yield* closed
   })
 
@@ -234,7 +238,7 @@ export function page<E = never, R = never>(
   const closed = Effect.suspend(() => Effect.forEach(closing.splice(0), one => one, { discard: true }))
 
   return {
-    tree, root, bindings, hands, holding, seats: stations, sessions: matches.byPath,
+    tree, root, bindings, hands, holding, pointing, seats: stations, sessions: matches.byPath,
     get tick() { return tick },
     read: what => tree.read(root, what as never) as never,
     beat,
