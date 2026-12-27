@@ -1,0 +1,204 @@
+diff --git a/design/audio/prototype/audio/nodes.ts b/design/audio/prototype/audio/nodes.ts
+index 4e4e9b2..d08592b 100644
+--- a/design/audio/prototype/audio/nodes.ts
++++ b/design/audio/prototype/audio/nodes.ts
+@@ -18,6 +18,12 @@ export class Mixer extends Context.Service<Mixer, {
+ }>()("arcadekit/Audio/Mixer") {}
+ 
+ const secondsOf = (input: Duration.Input | undefined) => input === undefined ? 0 : Duration.toSeconds(Duration.fromInputUnsafe(input))
++/** What says how something sounds may be a prediction, and what is done after it has been asked is none because of it. */
++const shown = <A>(run: Run<A>) => Effect.flatMap(Current, ({ tree }) => {
++  const { guess } = tree
++  return Effect.ensuring(run, Effect.sync(() => { tree.guess = guess }))
++}) as Run<A>
++const guessed = (what: string) => new TypeError(`${what} follows from something that was only predicted, so it could be heard for a tick that never was. Use \`.confirmed\` or \`Node.confirmed\``)
+ const ask = <A>(value: A | Effect.Effect<A, never, any>): Run<A> => (Effect.isEffect(value) ? value : Effect.succeed(value)) as Run<A>
+ /** The answer of the confirmed tick. While the game node is not in it, the last answer holds. */
+ const surely = <A>(value: A | Effect.Effect<A, never, any>) => {
+@@ -191,6 +197,7 @@ function loaded(desk: Desk, owner: Live, clip: Clip | Stream) {
+ export const sounding = (props: SoundProps) => Effect.gen(function*() {
+   const { desk } = yield* Mixer, node = yield* Making, { tree } = node, { driver } = desk
+   pageOf(node)
++  if (node.guessed) throw guessed("This sound")
+   const { clip, loop = false, bus = { _tag: "Master", name: "master" } as Master, priority = 0, from } = props
+   const fade = secondsOf(props.fade), ended = yield* Node.signal(), track = loaded(desk, node, clip)
+   const shared = stepOf(node), followed = followedBy(node), path = followed ? pathIn(node) : ""
+@@ -214,7 +221,7 @@ export const sounding = (props: SoundProps) => Effect.gen(function*() {
+     // Whether it is heard.
+     const wants = there && (yield* playing) === true, now = (yield* level) ?? 0
+     me.wants = wants && loadedNow !== "failed"
+-    if (!shared) yield* step.beat(desk, node)
++    if (!shared) yield* shown(step.beat(desk, node))
+     // The last one that stops takes the time with it, and not one tick later.
+     if (!me.wants && step.cursor.runs && ![...step.members].some(it => it.wants)) step.cursor.hold(driver.clock(tree))
+     if (loadedNow === "failed") {
+@@ -222,8 +229,8 @@ export const sounding = (props: SoundProps) => Effect.gen(function*() {
+       return yield* ended.emit()
+     }
+     // How it sounds.
+-    const place = from ? placed(desk, node, from) : { near: 1, pan: yield* pan }
+-    const next: Look = { ...place ?? { near: 0, pan: 0 }, lowpass: yield* lowpass }
++    const place = from ? placed(desk, node, from) : { near: 1, pan: yield* shown(pan) }
++    const next: Look = { ...place ?? { near: 0, pan: 0 }, lowpass: yield* shown(lowpass) }
+     if (!loadedNow || !step.cursor.runs) return me.voice && !wants ? stop() : undefined
+     const time = driver.soon(tree), at = step.cursor.at(time), { seconds } = loadedNow
+     if (!loop && step.cursor.at(driver.clock(tree)) >= seconds) {
+@@ -270,7 +277,7 @@ export const cued = (signal: unknown, clip: Clip | readonly Clip[], shot: Tellin
+   const followed = followedBy(node)
+   let last = -1
+   /** `last` is where it was when it left. */
+-  const play = (value: unknown, was?: Pick<Look, "near" | "pan">): Run => Effect.map(
++  const play = (value: unknown, was?: Pick<Look, "near" | "pan">): Run => tree.guess ? Effect.die(guessed("This cue")) : Effect.map(
+     // Whether there is a shot is asked of the confirmed tick, as everything is that can turn silence into sound.
+     Node.confirmed(Effect.suspend(() => ask(typeof shot === "function" ? shot(value) as Shot | undefined : shot))) as Run<Shot | undefined>,
+     one => {
+@@ -285,7 +292,7 @@ export const cued = (signal: unknown, clip: Clip | readonly Clip[], shot: Tellin
+       })
+     }
+   )
+-  yield* Node.connect(signal as Node.Heard<unknown>, value => play(value))
++  yield* Node.connect(signal as Node.Heard<unknown>, value => Effect.suspend(() => play(value)))
+   owner.processes.push(beatOf(desk, tree))
+   // What a game node says at its end is confirmed when this node is gone already, so somebody has to stay and listen.
+   if (!followed || Effect.isEffect(signal)) return
+diff --git a/packages/arcadekit/src/internal/node/cell.ts b/packages/arcadekit/src/internal/node/cell.ts
+index cd92b05..69406fc 100644
+--- a/packages/arcadekit/src/internal/node/cell.ts
++++ b/packages/arcadekit/src/internal/node/cell.ts
+@@ -18,12 +18,20 @@ export function cellOf<A>(node: Live, initial: A, codec?: Codec): State<A> & { r
+   const at = node.cells.push(kept(initial)) - 1
+   node.codecs.push(codec && { encode: codec.encode, decode: (json, services) => freeze(codec.decode(json, services)) })
+   const put = (value: A) => {
+-    if (Object.is(value, node.cells[at])) return
++    const same = Object.is(value, node.cells[at])
++    if (!node.tree.guess) node.guesses?.delete(at)
++    else if (!same) (node.guesses ??= new Set()).add(at)
++    if (same) return
+     touch(node)
+     node.cells[at] = kept(value)
+   }
+   const now = () => {
+     reach(node)
++    const { tree } = node
++    if (tree.agreed && node.guesses?.has(at)) throw new TypeError(
++      `${pathOf(node)} keeps something that was only predicted, so it does not know what is confirmed. Set it from \`.confirmed\` or \`Node.confirmed\``
++    )
++    if (node.guesses?.has(at) && tree.busy) tree.guess = true
+     return node.cells[at] as A
+   }
+   const get = Effect.sync(now)
+diff --git a/packages/arcadekit/src/internal/node/tree.ts b/packages/arcadekit/src/internal/node/tree.ts
+index 7ff8b92..633d091 100644
+--- a/packages/arcadekit/src/internal/node/tree.ts
++++ b/packages/arcadekit/src/internal/node/tree.ts
+@@ -254,6 +254,10 @@ export class Live {
+   screen: Screen | undefined
+   /** What a server keeps for this node, such as its body. */
+   readonly parts = new Map<string, unknown>()
++  /** Which of its cells a page has set from a prediction. */
++  guesses: Set<number> | undefined
++  /** Whether a page made it because of a prediction. */
++  readonly guessed: boolean
+   /** Undone when the node ends. */
+   readonly undo: (() => void)[] = []
+   /** Set on a group: makes one member, which belongs to somebody if it is a branch. */
+@@ -266,7 +270,9 @@ export class Live {
+     readonly parent: Live | undefined, readonly id: number, readonly born: Born | undefined,
+     /** What was around it when it was added: the services of the program, and what a node above provides. */
+     readonly services: Context.Context<never>, readonly owner?: Owner | undefined
+-  ) {}
++  ) {
++    this.guessed = tree.guess || parent?.guessed === true
++  }
+ }
+ 
+ /** What one node of a page adds to a surface: shapes, the camera that looks at them, that they are a picture of their own, how much is seen of them, or what is around them. */
+@@ -372,7 +378,7 @@ const MaxDepth = 256
+ /** Run what a node does, with everything above the node in reach. A node that has been freed does nothing. */
+ export const within = <A>(node: Live, effect: () => Run<A>): Run<A | void> => Effect.suspend((): Run<A | void> => {
+   if (node.freed) return Effect.void
+-  const { tree } = node, before = tree.running
++  const { tree } = node, before = tree.running, { guess } = tree
+   // Something that waited changes a page between two ticks. What follows from it is one piece of work all the same.
+   if (!tree.busy) return Effect.sync(() => tree.now(within(node, effect)))
+   if (tree.depth >= MaxDepth) throw new Error(`${pathOf(node)}: signals still answer each other after ${MaxDepth} calls`)
+@@ -382,17 +388,26 @@ export const within = <A>(node: Live, effect: () => Run<A>): Run<A | void> => Ef
+   return Effect.updateContext(Effect.suspend(effect), () => contextOf(node) as Context.Context<any>).pipe(
+     Effect.map(value => {
+       tree.running = before
++      tree.guess = guess
+       tree.depth--
+       return value
+     }),
+     Effect.catchCause(cause => {
+       tree.running = before
++      tree.guess = guess
+       tree.depth--
+       return blame(node, cause)
+     })
+   )
+ })
+ 
++/** Run this as something that is only predicted, or as something that is not. */
++export const guessing = (tree: Tree, guess: boolean, run: Run): Run => Effect.suspend(() => {
++  const before = tree.guess
++  tree.guess = guess
++  return Effect.ensuring(run, Effect.sync(() => { tree.guess = before }))
++})
++
+ /** A node that is saved with its props says so when it is made, not when the match is first saved. */
+ function onlyData(kind: Kind, props: unknown) {
+   for (const [name, value] of Object.entries(Object(props))) {
+@@ -935,6 +950,8 @@ export class Tree {
+   earlier = false
+   /** Whether a page is asked for what every machine agrees on, and not for what it predicts. */
+   agreed = false
++  /** Whether what runs right now follows from a prediction. What it changes on the page is one as well. */
++  guess = false
+ 
+   /** The servers in use, in an order that does not depend on which one was needed first. */
+   private serving() {
+diff --git a/packages/arcadekit/src/internal/page/follow.ts b/packages/arcadekit/src/internal/page/follow.ts
+index 261353e..6a3a1f3 100644
+--- a/packages/arcadekit/src/internal/page/follow.ts
++++ b/packages/arcadekit/src/internal/page/follow.ts
+@@ -10,7 +10,7 @@ import { NodeFailed } from "../errors.js"
+ import type { Heard } from "../node/cell.js"
+ import { placeOf } from "../node/look.js"
+ import {
+-  bornOf, Channel, type Echo, type Follow, type Live, type Owner, type Page, pathOf, type Run, type Saved, type Space, type View
++  bornOf, Channel, type Echo, type Follow, guessing, type Live, type Owner, type Page, pathOf, type Run, type Saved, type Space, type View
+ } from "../node/tree.js"
+ import type { Driven, Matches, Playing } from "./match.js"
+ import { posesOf } from "./poses.js"
+@@ -196,6 +196,9 @@ function asked(followed: Followed, pick: (shape: never) => unknown) {
+       }
+       return sure!.value
+     }
++    // What is read while a page is made says what it is like, and what a handler or a process reads says what it does.
++    const page = followed.match.node.tree
++    if (page.busy && page.making === 0) page.guess = true
+     if (!earlier && known && known.at === followed.at()) return known.value
+     const found = followed.find(earlier)
+     if (!found) throw new TypeError(`${followed.saved.type} is not in the game`)
+@@ -302,7 +305,7 @@ export class Ears {
+     for (const [ear, those] of heard) {
+       const open = [...ear.open], take = (at: number) => at >= 0 && open.splice(at, 1).length > 0
+       const other = those.filter(i => !take(open.findIndex(it => it.tick === all[i]!.tick)))
+-      for (const i of other) if (!take(open.length - 1)) told.push({ at: i, tell: () => ear.said.tell(all[i]!.value) })
++      for (const i of other) if (!take(open.length - 1)) told.push({ at: i, tell: () => guessing(this.match.node.tree, true, ear.said.tell(all[i]!.value)) })
+       for (const i of those) if (i < sure.length) told.push({ at: i, tell: () => ear.sure.tell(all[i]!.value) })
+       // What a correction took back can come back with the next one, so it is known until its tick is settled.
+       ear.open = [...open.filter(it => it.tick > settled), ...those.filter(i => i >= sure.length).map(i => all[i]!)]
+diff --git a/packages/arcadekit/test/node-follow.test.ts b/packages/arcadekit/test/node-follow.test.ts
+--- a/packages/arcadekit/test/node-follow.test.ts
++++ b/packages/arcadekit/test/node-follow.test.ts
+@@ -270,7 +270,7 @@
+   /** A match in which the test says what each beat brings. */
+   const listening = () => {
+     let now: { sure: Said[]; guessed: Said[] } = { sure: [], guessed: [] }, settled = 0
+-    const ears = new Ears({ running: { echoes: () => now, get confirmed() { return { tick: settled } } } } as never)
++    const ears = new Ears({ running: { echoes: () => now, get confirmed() { return { tick: settled } } }, node: { tree: {} } } as never)
+     const listen = (at = 0) => {
+       const heard: string[] = [], sure: string[] = []
+       const followed = new Followed({} as never, ears, undefined, { id: 5, type: "Gun" } as never, {} as never, { at: undefined, id: undefined })

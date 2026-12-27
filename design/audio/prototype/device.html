@@ -1,0 +1,166 @@
+<!doctype html>
+<body>
+<script type="module">
+// What a browser does with sound before and after the first gesture, with nothing of arcadekit in it.
+// The page measures itself and reports through the console. `page.evaluate` of Playwright counts as a gesture.
+const say = (name, value) => console.log(JSON.stringify([name, value]))
+const wait = ms => new Promise(done => setTimeout(done, ms))
+const click = () => new Promise(done => { addEventListener("click", done, { once: true }); console.log("CLICK") })
+
+const recorder = `registerProcessor("recorder", class extends AudioWorkletProcessor {
+  process([input]) { if (input.length) this.port.postMessage([currentFrame, input.map(side => side.slice())]); return true }
+})`
+/** A context with the default settings, and every sample it plays, by frame. */
+async function open() {
+  const context = new AudioContext(), url = URL.createObjectURL(new Blob([recorder], { type: "text/javascript" }))
+  await context.audioWorklet.addModule(url)
+  const out = new AudioWorkletNode(context, "recorder", { channelCount: 2, channelCountMode: "explicit" }), left = [], right = []
+  out.port.onmessage = ({ data: [frame, [l, r]] }) => l.forEach((_, i) => { left[frame + i] = l[i]; right[frame + i] = r[i] })
+  out.connect(context.destination)
+  return { context, out, left, right }
+}
+const buffer = (context, length, write) => {
+  const made = context.createBuffer(1, length, context.sampleRate), data = made.getChannelData(0)
+  for (let i = 0; i < length; i++) data[i] = write(i)
+  return made
+}
+const noise = context => { let seed = 1; return buffer(context, 4410, () => { seed = Math.imul(seed, 48271) >>> 0; return ((seed >>> 16) - 32768) / 65536 }) }
+/** One layer on each side, so that comparing the sides compares the layers. */
+const layer = ({ context, out }, clip, pan) => {
+  const source = new AudioBufferSourceNode(context, { buffer: clip, loop: true }), side = new StereoPannerNode(context, { pan })
+  source.connect(side).connect(out)
+  return source
+}
+const first = side => side.findIndex(sample => sample !== undefined && Math.abs(sample) > 1e-5)
+const apart = ({ left, right }, from, to = left.length) => { let n = 0; for (let i = from; i < to; i++) if (Math.abs(left[i] - right[i]) > 1e-6) n++; return n }
+
+// 1. A locked device. Three contexts are made before the gesture: one starts its sounds at once, one waits, one moves things.
+const eager = await open(), patient = await open()
+const thud = buffer(eager.context, 2205, () => 0.1)
+for (let i = 0; i < 5; i++) {
+  const shot = new AudioBufferSourceNode(eager.context, { buffer: thud })
+  shot.connect(eager.out)
+  shot.start()
+  await wait(60)
+}
+const file = () => {
+  const n = 88200, view = new DataView(new ArrayBuffer(44 + n * 2)), text = (at, t) => [...t].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)))
+  text(0, "RIFF"); view.setUint32(4, 36 + n * 2, true); text(8, "WAVEfmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true)
+  view.setUint16(22, 1, true); view.setUint32(24, 44100, true); view.setUint32(28, 88200, true); view.setUint16(32, 2, true)
+  view.setUint16(34, 16, true); text(36, "data"); view.setUint32(40, n * 2, true)
+  for (let i = 0; i < n; i++) view.setInt16(44 + i * 2, 3000 * Math.sin(i / 20), true)
+  return URL.createObjectURL(new Blob([view.buffer], { type: "audio/wav" }))
+}
+const media = new Audio(file())
+const played = () => media.play().then(() => "plays", error => error.name)
+say("before the gesture", {
+  state: eager.context.state, clock: eager.context.currentTime, rendered: eager.left.length, "media.play()": await played(),
+  gestures: navigator.userActivation.hasBeenActive
+})
+await click()
+await Promise.all([eager.context.resume(), patient.context.resume()])
+await wait(300)
+say("five shots of 0.1 that were started on the locked device, 60 ms apart", { loudest: +Math.max(...eager.left.filter(x => x !== undefined)).toFixed(2) })
+say("media.play() after the gesture, outside of its handler", await played())
+media.pause()
+
+// 2. Layers. Started one by one, and then with one time.
+const clip = noise(patient.context)
+const one = layer(patient, clip, -1), two = layer(patient, clip, 1)
+one.start()
+await wait(30)
+two.start()
+await wait(200)
+say("two layers, each with its own start()", { "samples apart": Math.abs(first(patient.left) - first(patient.right)) })
+one.stop(); two.stop()
+const step = await open()
+await step.context.resume()
+const a = layer(step, clip, -1), b = layer(step, clip, 1), at = step.context.currentTime + 0.06
+a.start(at); await wait(20); b.start(at)
+await wait(300)
+const from = first(step.left)
+say("two layers, one start time, 20 ms between the calls", { "samples apart": Math.abs(from - first(step.right)), different: apart(step, from) })
+
+// 3. The device is suspended for a while, as a hidden page does it.
+await step.context.suspend()
+const frozen = step.context.currentTime
+await wait(300)
+say("suspended for 300 ms", { "the clock moved by": step.context.currentTime - frozen })
+await step.context.resume()
+await wait(300)
+say("after that", { different: apart(step, from) })
+
+// 4. A source cannot pause, so hold it with a rate of 0, as Godot does on the web.
+const rate = (value, when) => { for (const source of [a, b]) source.playbackRate.setValueAtTime(value, when) }
+const held = step.context.currentTime + 0.05
+rate(0, held)
+await wait(400)
+const back = step.context.currentTime + 0.05
+rate(1, back)
+await wait(400)
+const data = clip.getChannelData(0), heldAt = Math.ceil(held * step.context.sampleRate / 128) * 128, backAt = Math.ceil(back * step.context.sampleRate / 128) * 128
+const phase = (index) => { // Where in the clip the output is, found by looking for the next 64 samples.
+  for (let p = 0; p < data.length; p++) { let ok = true; for (let i = 0; i < 64 && ok; i++) ok = Math.abs(step.left[index + i] - data[(p + i) % data.length]) < 1e-3; if (ok) return p }
+}
+const middle = step.left.slice(heldAt + 256, backAt - 256)
+const before = phase(heldAt - 1024), later = phase(backAt + 1024)
+say("held for 400 ms with a rate of 0", {
+  "output while held": +middle[0].toFixed(3), constant: middle.every(x => x === middle[0]), different: apart(step, from),
+  "samples lost or repeated": later === undefined || before === undefined ? "?" : ((later - before - 2048) % 4410 + 4410) % 4410
+})
+a.stop(); b.stop()
+
+// 5. A loop that joins others that play already. Where they are follows from when they began and how fast they went.
+const quantum = 128, grid = (context, seconds) => Math.ceil((context.currentTime + seconds) * context.sampleRate / quantum) * quantum
+/** Where both sides are, sample for sample: how many differ after the join, and by how much at most. */
+const compare = ({ left, right }, from, to) => {
+  let most = 0, different = 0
+  for (let i = from; i < to; i++) { const by = Math.abs(left[i] - right[i]); most = Math.max(most, by); if (by > 1e-4) different++ }
+  return { compared: to - from, different, "largest difference": +most.toFixed(6) }
+}
+async function join(rates) {
+  const deck = await open(), { context } = deck, { sampleRate } = context
+  await context.resume()
+  const long = layer(deck, clip, -1), began = grid(context, 0.06)
+  long.start(began / sampleRate)
+  let frame = began, position = 0, rate = 1
+  for (const next of rates) {
+    await wait(130)
+    const at = grid(context, 0.03)
+    long.playbackRate.setValueAtTime(next, at / sampleRate)
+    position += (at - frame) * rate; frame = at; rate = next
+  }
+  await wait(100)
+  const late = layer(deck, clip, 1), at = grid(context, 0.05)
+  position += (at - frame) * rate
+  late.playbackRate.value = rate
+  late.start(at / sampleRate, position % clip.length / sampleRate)
+  await wait(400)
+  return compare(deck, at + quantum, deck.left.length - quantum)
+}
+say("a loop joins another that has played for a while", await join([]))
+say("the same after the rate went to 1.25 and back to 1", await join([1.25, 1]))
+say("the same while both play at 1.25", await join([1.25]))
+say("the same after a hold: rate 0 and back to 1", await join([0, 1]))
+
+// 6. A place, as today's driver sets it: the panner and the ears get positions, and the ears get no direction.
+const place = await open()
+await place.context.resume()
+const level = async ({ x, y = 0, z = 0 }, ears) => {
+  const { context, out } = place, { listener } = context
+  const source = new AudioBufferSourceNode(context, { buffer: buffer(context, 4410, () => 0.5), loop: true })
+  const panner = new PannerNode(context, { positionX: x, positionY: y, positionZ: z })
+  listener.forwardX.value = ears?.[0] ?? 0; listener.forwardZ.value = ears?.[1] ?? -1
+  source.connect(panner).connect(out); source.start()
+  await wait(120)
+  const [l, r] = [place.left.at(-200) / 0.5, place.right.at(-200) / 0.5]
+  source.stop(); source.disconnect(); await wait(40)
+  return { left: +l.toFixed(3), right: +r.toFixed(3) }
+}
+say("a picture in the plane: a source 1 px to the right of the ears", await level({ x: 1 }))
+say("a picture in the plane: 200 px to the right, on a picture of 1280 px", await level({ x: 200 }))
+say("in space: a source 5 m to the right, the camera looks along -z", await level({ x: 5 }))
+say("in space: the same, and the camera has turned around, but the ears have not", await level({ x: 5 }))
+say("in space: the same, and the ears turn with the camera", await level({ x: 5 }, [0, 1]))
+console.log("DONE")
+</script>
