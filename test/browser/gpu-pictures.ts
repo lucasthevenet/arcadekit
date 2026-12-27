@@ -211,3 +211,17 @@ export function devices() {
   return opened
 }
 
+/** A picture of cubes in the sun. */
+export const yard = Gpu.given({
+  camera: Gpu.eye(), sun: Gpu.eye({ size: [256, 256] }),
+  cubes: Gpu.list({ at: "vec3f", turn: "angle", size: "vec3f", color: "color" })
+})
+/** A picture of as many dots as a test likes. */
+export const field = Gpu.given({
+  camera: Gpu.eye({ edges: "hard" }), night: "f32", tint: "color", dots: Gpu.list({ at: "vec3f", color: "color" })
+})
+const dots = Gpu.thing({ each: field.dots, shape: Gpu.box(0.9), color: ({ each }) => Gpu.wgsl`${each.color} * (1. - ${field.night})` })
+export const fieldPicture = Gpu.picture({ given: field, sees: { camera: [dots] }, show: field.camera })
+export const crowd = (count: number, color = 0x00ff00) =>
+  Array.from({ length: count }, (_, i) => ({ id: i, at: [i % 200 - 100, 0, Math.floor(i / 200) - 50] as const, color }))
+export const calm = { camera: above(100), night: 0, tint: 0 }
