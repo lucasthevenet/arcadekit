@@ -5,6 +5,7 @@ import type { Group } from "../../input/actions.js"
 import type * as Message from "../../Message.js"
 import { jsonOf } from "../json.js"
 import type { Kind } from "../node/tree.js"
+import { partsOf } from "../parts.js"
 import { isFromPlayer } from "../said.js"
 
 /** The types of a game. */
@@ -109,8 +110,8 @@ export function gameOf(
   const own = accepts.find(message => message.source === undefined)
   if (own) throw new TypeError(`${own.tag} is neither a Message.player nor a Message.authority, and nodes tell each other things with signals`)
   byTag(accepts, "accepts")
-  const actions = input.flatMap(group => Object.values(group))
-  const plays = accepts.filter(isFromPlayer), taken = plays.find(({ tag }) => actions.some(({ id }) => id === tag))
+  const declared = input.flatMap(group => Object.values(group)), actions = declared.flatMap(partsOf)
+  const plays = accepts.filter(isFromPlayer), taken = plays.find(({ tag }) => [...declared, ...actions].some(({ id }) => id === tag))
   if (taken) throw new TypeError(`${taken.tag} is the name of an action and of a message. A frame has one entry for it`)
   return Object.freeze({
     name: kind.key,

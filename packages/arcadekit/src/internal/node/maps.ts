@@ -1,15 +1,16 @@
 /** What the branch of a seat makes of the axes that its match is sent, such as a stick turned by a camera. */
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
-import type { Action, Group } from "../../input/actions.js"
+import type { Action, Group, LevelOf } from "../../input/actions.js"
 import type { Frame } from "../../input/frame.js"
 import { freeze } from "../data.js"
 import { level, restOf, scalar } from "../input.js"
+import { levels, readOf } from "../parts.js"
 import { Current, type Live, Making, pathOf, type Run, Plays } from "./tree.js"
 
-type Values = Readonly<Record<string, number | boolean>>
-/** New values for the axes of a group, by name. An axis that is left out stays as it was. */
-export type Change = (values: Values) => Run<Readonly<Record<string, number | undefined>>>
+type Values = Readonly<Record<string, boolean | LevelOf<Action>>>
+/** New values for the axes and the vectors of a group, by name. One that is left out stays as it was. */
+export type Change = (values: Values) => Run<Readonly<Record<string, LevelOf<Action> | undefined>>>
 
 /** A node that changes what one seat sends to one match. */
 export interface Turn {
@@ -34,15 +35,15 @@ export function steered(frame: Frame, { group, change }: Turn, ask: <A>(effect: 
   const named = Object.entries(group)
   /** The axes the change gives a value, by action id. `at` says where each action stands. */
   function changed(at: (action: string) => number): Readonly<Record<string, number>> {
-    const values = Object.fromEntries(named.map(([name, { id, control }]: [string, Action]) =>
-      [name, control._tag === "Axis" ? at(id) : at(id) !== 0]))
+    const values = Object.fromEntries(named.map(([name, action]) => [name, readOf(action, at)]))
     return Object.fromEntries(Object.entries(ask(change(values))).flatMap(([name, value]) => {
       if (value === undefined) return []
       const action = group[name]
-      if (action?.control._tag !== "Axis") {
-        throw new TypeError(`${action?.id ?? name} is not an axis. Only an axis can be mapped`)
+      const control = action?.control
+      if (!action || !control || control._tag === "Button") {
+        throw new TypeError(`${action?.id ?? name} is not an axis. Only an axis or a vector can be mapped`)
       }
-      return [[action.id, scalar(value, action.control.steps)]]
+      return levels(action, value).map(([{ id }, level]) => [id, scalar(level, control.steps)])
     }))
   }
   const now = changed(action => level(frame.actions[action]))

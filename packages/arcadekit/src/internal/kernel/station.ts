@@ -9,6 +9,7 @@ import { key as keyOf, pad as padOf, padAxis, sourcesOf } from "../../input/acti
 import { type Frame, neutral } from "../../input/frame.js"
 import type { Waiting } from "../../input/rebinding.js"
 import { type Sampler, sampler } from "../../input/sampler.js"
+import { partsOf } from "../parts.js"
 import type { Exchangeable } from "../../input/slots.js"
 import type { GamepadState } from "../../input/Devices.js"
 import type { Given } from "../../input/layer.js"
@@ -73,7 +74,8 @@ export function padPresses() {
 
 export const keyDown = keyOf
 
-export function stations({ listening, changed, answer }: Bound, { actions: own, defaults, seats: places }: Given): Stations {
+export function stations({ listening, changed, answer }: Bound, { actions, defaults, seats: places }: Given): Stations {
+  const own = actions.flatMap(partsOf)
   let bindings = changed()
   /** Seats whose last press answered a rebind. It does nothing else, though its binding counts from now on. */
   const answered = new Set<number>()

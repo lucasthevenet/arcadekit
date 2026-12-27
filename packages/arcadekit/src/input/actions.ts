@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema"
+import type { Vec2 } from "../math/Vec2.js"
 import { type PointerButton, pointerButtons } from "./mouse.js"
 import { axisIndex, buttonIndex, type PadAxis, type PadButton } from "./pads.js"
 
@@ -18,6 +19,9 @@ export type AxisSource =
   | { readonly _tag: "PadAxis"; readonly axis: number; readonly deadZone?: number; readonly curve?: number }
   | { readonly _tag: "Pointer"; readonly axis: "x" | "y" }
   | { readonly _tag: "Wheel"; readonly axis: "x" | "y" }
+
+/** What can drive an axis of a vector. A wheel says how far it turned, which is no direction. */
+export type VectorSource = Exclude<AxisSource, { readonly _tag: "Wheel" }>
 
 export type Source = ButtonSource | AxisSource
 
@@ -63,7 +67,7 @@ export function pad(button: PadButton | number): ButtonSource {
  * @category Sources
  * @since 1.0.0-alpha.3
  */
-export const keys = (negative: string, positive: string): AxisSource =>
+export const keys = (negative: string, positive: string): VectorSource =>
   Object.freeze({ _tag: "Keys" as const, negative: code(negative), positive: code(positive) })
 
 /** How one stick answers. Shaping happens when the device is sampled, so a frame carries the shaped value. */
@@ -95,7 +99,7 @@ export interface StickOptions {
  */
 export function padAxis(axis: PadAxis | number, options: StickOptions = {}): StickSource {
   const { deadZone = 0, curve = 1 } = options
-  if (!Number.isFinite(deadZone) || deadZone < 0 || deadZone >= 1) throw new RangeError("Invalid dead zone")
+  deadZoneOf(deadZone)
   if (!Number.isFinite(curve) || curve <= 0) throw new RangeError("Invalid response curve")
   return Object.freeze({
     _tag: "PadAxis" as const, axis: axisIndex(axis), ...(deadZone !== 0 && { deadZone }), ...(curve !== 1 && { curve })
@@ -120,7 +124,7 @@ export function padAxis(axis: PadAxis | number, options: StickOptions = {}): Sti
  * @category Sources
  * @since 1.0.0-alpha.3
  */
-export const pointer = (axis: "x" | "y"): AxisSource => Object.freeze({ _tag: "Pointer" as const, axis })
+export const pointer = (axis: "x" | "y"): VectorSource => Object.freeze({ _tag: "Pointer" as const, axis })
 
 export interface PointerDownOptions {
   readonly device?: PointerDevice
@@ -197,7 +201,16 @@ export interface Button<out Global extends boolean = boolean> {
   readonly repeat?: Repeat
 }
 
-export type Control = Axis | Button
+/** A direction in two axes, never longer than 1. */
+export interface Vector {
+  readonly _tag: "Vector"
+  /** Steps between zero and full deflection of each axis. Without it the values are continuous. */
+  readonly steps?: number
+  /** How far a stick may rest from its center, in any direction, and still read 0. */
+  readonly deadZone?: number
+}
+
+export type Control = Axis | Button | Vector
 
 /** What a view can press: a button as it is declared. */
 export type Pressable = Action<string, Button>
@@ -205,6 +218,14 @@ export type Pressable = Action<string, Button>
 export interface AxisOptions {
   /** Steps between zero and full deflection, so that frames stay small and compare exactly. */
   readonly steps?: number
+}
+
+export interface VectorOptions extends AxisOptions {
+  /**
+   * How far a stick may rest from its center, in any direction, and still read 0, from 0 up to but not including 1. Outside
+   * it the value starts again from 0. A key is not affected.
+   */
+  readonly deadZone?: number
 }
 
 export interface ButtonOptions {
@@ -220,9 +241,16 @@ function steps(value: number | undefined) {
   return value
 }
 
+function deadZoneOf(value: number) {
+  if (!Number.isFinite(value) || value < 0 || value >= 1) throw new RangeError("Invalid dead zone")
+  return value
+}
+
 /** Whether an axis can read this. */
 export const isAxisSource = (source: Source): source is AxisSource =>
   source._tag === "Keys" || source._tag === "PadAxis" || source._tag === "Pointer" || source._tag === "Wheel"
+/** Whether an axis of a vector can read this. */
+export const isVectorSource = (source: Source): source is VectorSource => source._tag !== "Wheel" && isAxisSource(source)
 /** Whether this is down or up. */
 export const isButtonSource = (source: Source): source is ButtonSource =>
   source._tag === "Key" || source._tag === "Pad" || source._tag === "PointerDown"
@@ -237,6 +265,53 @@ export const isButtonSource = (source: Source): source is ButtonSource =>
 export function axis(options: AxisOptions = {}): Axis {
   const quantization = steps(options.steps)
   return Object.freeze({ _tag: "Axis" as const, ...(quantization !== undefined && { steps: quantization }) })
+}
+
+/**
+ * Declare a direction, such as where to walk. It reads as `{ x, y }`, which is never longer than 1, so two keys at once are
+ * no faster than one. Positive Y points down, as on the screen. `deadZone` is round, so a stick answers alike in every
+ * direction.
+ *
+ * In a frame, a recording and a saved binding it is two axes, `Walk.Move.x` and `Walk.Move.y`. `Walk.Move.x` is an action of
+ * its own as well, for a settings screen that exchanges one key.
+ *
+ * A pointer says where it is from the middle of the picture, and a vector keeps no more than 1 of that. That is a way to aim.
+ * For the place itself, up to the corners, use two axes.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Input, Node } from "arcadekit"
+ * import { Vec2 } from "arcadekit/math"
+ *
+ * const Walk = Input.actions("Walk", { Move: Input.vector({ steps: 127, deadZone: 0.15 }) })
+ * export const WalkKeys = Input.bind(Walk, {
+ *   Move: {
+ *     x: [Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")],
+ *     y: [Input.keys("KeyW", "KeyS"), Input.padAxis("LeftY")]
+ *   }
+ * })
+ *
+ * export class Hiker extends Node.Service<Hiker>()("Hiker", {
+ *   make: Effect.gen(function*() {
+ *     const at = yield* Node.state(Vec2.zero)
+ *     yield* Node.process(Effect.gen(function*() {
+ *       const { Move } = yield* Input.read(Walk), dt = yield* Node.delta
+ *       yield* at.update(at => Vec2.add(at, Vec2.scale(Move, 80 * dt)))
+ *     }))
+ *     return { at: at.get }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Controls
+ * @since 1.0.0-alpha.3
+ */
+export function vector(options: VectorOptions = {}): Vector {
+  const quantization = steps(options.steps), deadZone = deadZoneOf(options.deadZone ?? 0)
+  return Object.freeze({
+    _tag: "Vector" as const, ...(quantization !== undefined && { steps: quantization }), ...(deadZone !== 0 && { deadZone })
+  })
 }
 
 /**
@@ -268,6 +343,15 @@ export interface Action<out Id extends string = string, out C extends Control = 
   readonly control: C
 }
 
+/** A vector with the two axes that it is in a frame and in a table of keys. */
+export interface VectorAction<out Id extends string = string> extends Action<Id, Vector> {
+  readonly x: Action<`${Id}.x`, Axis>
+  readonly y: Action<`${Id}.y`, Axis>
+}
+
+/** The action that a control becomes under a name. */
+export type Declared<Id extends string, C extends Control> = C extends Vector ? VectorAction<Id> : Action<Id, C>
+
 /** Actions declared together. `Sail.Steer` is an action, `Sail` is a group. */
 export type Group = Readonly<Record<string, Action>>
 /** The ids of the actions in a group. */
@@ -292,27 +376,37 @@ export type IdsOf<G> = G extends unknown ? { readonly [K in keyof G]: G[K] exten
  */
 export function actions<const N extends string, const C extends Readonly<Record<string, Control>>>(
   name: N, controls: C
-): { readonly [K in keyof C & string]: Action<`${N}.${K}`, C[K]> } {
+): { readonly [K in keyof C & string]: Declared<`${N}.${K}`, C[K]> } {
   if (!name.trim() || name.includes(".")) throw new TypeError("Expected an action name without a dot")
   const entries = Object.entries(controls).map(([name_, control]) => {
     if (!kinds.includes(control?._tag)) throw new TypeError(`Invalid control ${name_}`)
     if (!name_.trim() || name_.includes(".")) throw new TypeError("Expected a control name without a dot")
-    return [name_, Object.freeze({ id: `${name}.${name_}`, control })] as const
+    const id = `${name}.${name_}`
+    return [name_, Object.freeze({ id, control, ...(control._tag === "Vector" && { x: half(id, "x", control), y: half(id, "y", control) }) })] as const
   })
   return Object.freeze(Object.fromEntries(entries)) as unknown as {
-    readonly [K in keyof C & string]: Action<`${N}.${K}`, C[K]>
+    readonly [K in keyof C & string]: Declared<`${N}.${K}`, C[K]>
   }
 }
 
-const kinds: readonly (string | undefined)[] = ["Axis", "Button"] satisfies readonly Control["_tag"][]
+/** One axis of a vector. No declared name has a dot in it, so nothing else can have this id. */
+const half = (id: string, end: "x" | "y", { steps }: Vector): Action<string, Axis> =>
+  Object.freeze({ id: `${id}.${end}`, control: axis(steps === undefined ? {} : { steps }) })
 
-/** What an action reads as: a number for an axis, whether it is down for a button. */
-export type Value<A> = A extends Action<string, infer C> ? C extends Axis ? number : C extends Button ? boolean : never : never
+const kinds: readonly (string | undefined)[] = ["Axis", "Button", "Vector"] satisfies readonly Control["_tag"][]
+
+/** What an action reads as: a number for an axis, whether it is down for a button, `{ x, y }` for a vector. */
+export type Value<A> = A extends Action<string, infer C>
+  ? C extends Axis ? number : C extends Button ? boolean : C extends Vector ? Vec2 : never
+  : never
+
+/** Where something that holds an action puts it. A button that is held is at 1. */
+export type LevelOf<A> = A extends Action<string, infer C> ? C extends Vector ? Vec2 : number : never
 
 /** The names of a group that are buttons. */
 export type Buttons<G> = { [K in keyof G]: G[K] extends Action<string, Button> ? K : never }[keyof G]
 
-/** The axes and buttons of a group under the names they are read by. */
+/** The axes, buttons and vectors of a group under the names they are read by. */
 export type Values<G> = { readonly [K in keyof G]: Value<G[K]> }
 
 /** What can drive a control of this kind. */
@@ -376,6 +470,7 @@ export const drives = (control: Control): (source: Source) => boolean => {
   switch (control._tag) {
     case "Axis": return isAxisSource
     case "Button": return isButtonSource
+    case "Vector": return isVectorSource
     default: {
       const never: never = control
       throw new TypeError(`Unknown control ${JSON.stringify(never)}`)

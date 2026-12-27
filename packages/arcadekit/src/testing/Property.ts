@@ -12,6 +12,7 @@ import * as Equal from "effect/Equal"
 import * as Schema from "effect/Schema"
 import type { Axis, Button } from "../input/actions.js"
 import { type Press, raise } from "../input/frame.js"
+import { partsOf } from "../internal/parts.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
 import {
   type Args, type Closed, compiledOf, type Game, type ServicesOf, type Shape
@@ -76,7 +77,7 @@ const holding = ({ _tag, ...control }: Axis | Button) => _tag === "Axis"
 export function turns(game: Game<Shape, unknown>, options: TurnOptions = {}): Arbitrary.Arbitrary<Turn> {
   const { maxMessages = 2 } = options, { groups, plays } = compiledOf(game)
   if (!Number.isSafeInteger(maxMessages) || maxMessages < 0) throw new RangeError("Expected a nonnegative number of messages")
-  const actions = groups.flatMap(group => Object.values(group))
+  const actions = groups.flatMap(group => Object.values(group)).flatMap(partsOf)
   const held = Arbitrary.map(
     Arbitrary.all(Object.fromEntries(actions.map(({ id, control }) => [id, holding(control)] as const))),
     values => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== 0)) as Record<string, number | true>

@@ -3,14 +3,15 @@ import { expect, it, vi } from "@effect/vitest"
 import { Effect } from "effect"
 import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
+import { Vec2 } from "arcadekit/math"
 import { UI } from "arcadekit/ui"
 import { button, keyboard, mouse, opened, touch } from "../controls.ts"
 
 const Pad = Input.actions("Hold", {
   Brake: Input.button(), Fire: Input.button(), Horn: Input.button(),
-  Steer: Input.axis({ steps: 4 }), Lift: Input.axis()
+  Steer: Input.axis({ steps: 4 }), Lift: Input.axis(), Move: Input.vector({ deadZone: 0.1 })
 })
-const PadKeys = Input.bind(Pad, { Brake: [Input.key("Space")], Fire: [Input.pointerDown()], Horn: [], Steer: [], Lift: [] })
+const PadKeys = Input.bind(Pad, { Brake: [Input.key("Space")], Fire: [Input.pointerDown()], Horn: [], Steer: [], Lift: [], Move: { x: [], y: [] } })
 interface Said {
   readonly brakes: number
   readonly fires: number
@@ -29,7 +30,7 @@ class Page extends Node.Service<Page>()("Page", {
     yield* Node.connect(Seat.anyone.pressed(Pad.Brake), () => add("brakes"))
     yield* Node.connect(Seat.anyone.pressed(Pad.Fire), () => add("fires"))
     yield* Node.connect(Seat.anyone.pressed(Pad.Horn), () => add("horns"))
-    const now = yield* Node.state({ Brake: false, Fire: false, Horn: false, Steer: 0, Lift: 0 })
+    const now = yield* Node.state({ Brake: false, Fire: false, Horn: false, Steer: 0, Lift: 0, Move: Vec2.zero })
     yield* Node.process(Effect.flatMap(Seat.of(Seat.first).read(Pad), now.set))
     const menus = yield* Node.group("Menus", Menu)
     return { heard: heard.get, now: now.get, off, gone, open: menus.spawn({ heard: add("horns") }), close: menus.free() }
@@ -46,6 +47,7 @@ const View = Browser.node(Page, Effect.fnUntraced(function*(h, page) {
       .children(h.b.attr("style", "display:block;height:30px").children("Brake")),
     h.div.attrs({ style: at(100, 100), id: "wheel", ...h.hold(Pad.Steer) }).children(h.i("Wheel")),
     h.div.attrs({ style: at(220), id: "lever", ...h.hold(Pad.Lift, { along: "y" }) }),
+    h.div.attrs({ style: at(320, 80) + ";top:120px;height:80px", id: "stick", ...h.hold(Pad.Move) }).children(h.i("Stick")),
     // What is in an element that holds something keeps its own click.
     h.div.attrs({ style: at(300, 100), id: "panel", tabindex: "0", ...h.hold(Pad.Brake) }).children(
       h.button.attr("style", "width:40px;height:30px").on("click", Pad.Horn).children("Horn")),
@@ -126,6 +128,25 @@ it.live("an axis stands where the pointer is across its element", () => Effect.g
   yield* down(240, 30)
   expect(now()).toMatchObject({ Steer: 0, Lift: 0.5 })
   yield* up(240, 30)
+}))
+
+it.live("a stick points from its middle to the pointer, and no further than its edge", () => Effect.gen(function*() {
+  const { down, drag, now, up } = yield* page, unit = Math.SQRT1_2
+  // Its middle is at 360, 160, and its edge 40 pixels away.
+  yield* down(360, 162)
+  expect(now()).toMatchObject({ Move: { x: 0, y: 0 }, Fire: false })
+  yield* drag(382, 160)
+  expect(now().Move.x).toBeCloseTo(0.5)
+  expect(now().Move.y).toBe(0)
+  yield* drag(400, 200)
+  expect(now().Move.x).toBeCloseTo(unit)
+  expect(now().Move.y).toBeCloseTo(unit)
+  // Far outside it still points the way to the pointer.
+  yield* drag(60, 60)
+  expect(now().Move.x).toBeCloseTo(-300 / Math.hypot(300, 100))
+  expect(now().Move.y).toBeCloseTo(-100 / Math.hypot(300, 100))
+  yield* up(60, 60)
+  expect(now()).toMatchObject({ Move: { x: 0, y: 0 }, Fire: false })
 }))
 
 it.live("Space and Enter hold a button that has the focus, and press it once", () => Effect.gen(function*() {
@@ -286,7 +307,7 @@ it.live("a button in the branch of a player holds the action for that player", (
 
 const corner = { align: { x: "start", y: "start" }, minWidth: 60, maxWidth: 60, minHeight: 30, maxHeight: 30, padding: 0 } as const
 const drawn = (input: readonly Input.Bound[] = [PadKeys, UI.DefaultKeys]) => Effect.gen(function*() {
-  let brake = false, steer = 0, brakes = 0
+  let brake = false, steer = 0, brakes = 0, move = Vec2.zero
   const set: { off?: Effect.Effect<void> } = {}
   const made = yield* opened(log => Effect.gen(function*() {
     const off = yield* Node.state(false), handle = { on: false }
@@ -295,14 +316,18 @@ const drawn = (input: readonly Input.Bound[] = [PadKeys, UI.DefaultKeys]) => Eff
     yield* Node.box("Wheel", UI.control({
       role: "image", label: "Wheel", hold: Pad.Steer, size: { width: 80, height: 30 }, align: { x: "end", y: "start" }
     }), Effect.void)
+    yield* Node.box("Stick", UI.control({
+      role: "image", label: "Stick", hold: Pad.Move, size: { width: 40, height: 40 }, align: { x: "end", y: "end" }
+    }), Effect.void)
     yield* Node.connect(Seat.anyone.pressed(Pad.Brake), () => Effect.sync(() => void brakes++))
     yield* Node.process(Effect.map(Seat.of(Seat.first).read(Pad), now => {
+      move = now.Move
       brake = now.Brake
       steer = now.Steer
     }))
     return handle
   }), input)
-  return { ...made, brake: () => brake, steer: () => steer, brakes: () => brakes, off: Effect.sync(() => made.handle.page.tree.now(set.off!)) }
+  return { ...made, brake: () => brake, steer: () => steer, move: () => move, brakes: () => brakes, off: Effect.sync(() => made.handle.page.tree.now(set.off!)) }
 })
 
 it.live("a drawn button holds its action until the pointer lifts, and then it was used", () => Effect.gen(function*() {
@@ -374,6 +399,22 @@ it.live("HTML on the canvas holds an action too, and the game does not hear its 
   yield* frame
   expect(brake).toBe(false)
   expect(log).toEqual([])
+}))
+
+it.live("a drawn stick holds a vector", () => Effect.gen(function*() {
+  const { frame, move } = yield* drawn(), unit = Math.SQRT1_2
+  // Its middle is at 360, 160.
+  yield* mouse("mousePressed", 360, 182, 1)
+  yield* frame
+  expect(move().x).toBe(0)
+  expect(move().y).toBeCloseTo(0.5)
+  yield* mouse("mouseMoved", 260, 60, 1)
+  yield* frame
+  expect(move().x).toBeCloseTo(-unit)
+  expect(move().y).toBeCloseTo(-unit)
+  yield* mouse("mouseReleased", 260, 60)
+  yield* frame
+  expect(move()).toEqual({ x: 0, y: 0 })
 }))
 
 it.live("a drawn wheel holds an axis", () => Effect.gen(function*() {

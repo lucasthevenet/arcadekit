@@ -2,13 +2,20 @@
 import * as Context from "effect/Context"
 import * as Layer from "effect/Layer"
 import type { InScope } from "../internal/kernel/game.js"
+import { partsOf } from "../internal/parts.js"
 import {
-  type Action, type Binding, type Defaults, drives, type Group, type IdsOf, type Source, type SourceOf
+  type Action, type Binding, type Defaults, drives, type Group, type IdsOf, type Source, type SourceOf, type Vector, type VectorSource
 } from "./actions.js"
 
-/** The sources of every action of a group. An empty list says that no device drives it. */
+/** The sources of every action of a group. An empty list says that no device drives it. A vector has a list for each axis. */
 export type Sources<G> = {
-  readonly [K in keyof G]: G[K] extends Action<string, infer C> ? readonly SourceOf<C>[] : never
+  readonly [K in keyof G]: G[K] extends Action<string, infer C>
+    ? C extends Vector ? { readonly x: readonly VectorSource[]; readonly y: readonly VectorSource[] } : readonly SourceOf<C>[]
+    : never
+}
+interface Pair {
+  readonly x?: readonly Source[]
+  readonly y?: readonly Source[]
 }
 
 /** The actions of a group with what drives them. */
@@ -38,13 +45,16 @@ export interface Bound<out Id extends string = string> {
  * @since 1.0.0-alpha.3
  */
 export function bind<const G extends Group>(group: G, sources: Sources<G>): Bound<IdsOf<G>> {
-  const given = sources as Readonly<Record<string, readonly Source[] | undefined>>
+  const given = sources as Readonly<Record<string, readonly Source[] | Pair | undefined>>
   for (const name of Object.keys(given)) if (!Object.hasOwn(group, name)) throw new TypeError(`There is no action ${name} to bind`)
-  const bindings = Object.entries(group).map(([name, { id, control }]) => {
-    const own = given[name]
-    if (!own) throw new TypeError(`${id} has no line. Give it an empty list if no device drives it`)
-    if (!own.every(drives(control))) throw new TypeError(`${id} cannot be driven by a source of another kind`)
-    return Object.freeze({ action: id, sources: Object.freeze([...own]) })
+  const bindings = Object.entries(group).flatMap(([name, action]) => {
+    const line = given[name], lists = action.control._tag === "Vector" ? [(line as Pair | undefined)?.x, (line as Pair | undefined)?.y] : [line]
+    return partsOf(action).map(({ id }, i) => {
+      const own = lists[i] as readonly Source[] | undefined
+      if (!own) throw new TypeError(`${id} has no line. Give it an empty list if no device drives it`)
+      if (!own.every(drives(action.control))) throw new TypeError(`${id} cannot be driven by a source of another kind`)
+      return Object.freeze({ action: id, sources: Object.freeze([...own]) })
+    })
   })
   return Object.freeze({ actions: Object.freeze(Object.values(group)), bindings: Object.freeze(bindings) }) as Bound<IdsOf<G>>
 }
@@ -66,20 +76,20 @@ type Shared<S extends readonly Station[]> =
 /** One action, with what drives it for each seat. A seat that no table says something about has no device for it. */
 interface Entry {
   readonly action: Action
-  readonly seats: readonly (readonly Source[] | undefined)[]
+  readonly seats: readonly (readonly Binding[] | undefined)[]
 }
 const prefix = "arcadekit/Input/Action/"
 /** Which gamepad is whose, and so how many seats a machine has. Only `layerSeats` says it. */
 const Pads = Context.Reference<readonly (number | undefined)[]>("arcadekit/Input/Pads", { defaultValue: () => [undefined] })
 
 function entries(seats: readonly (readonly Bound[])[]): Map<string, Entry> {
-  const found = new Map<string, { readonly action: Action; readonly seats: (readonly Source[] | undefined)[] }>()
-  for (const [seat, tables] of seats.entries()) for (const { actions, bindings } of tables) for (const [nth, action] of actions.entries()) {
+  const found = new Map<string, { readonly action: Action; readonly seats: (readonly Binding[] | undefined)[] }>()
+  for (const [seat, tables] of seats.entries()) for (const { actions, bindings } of tables) for (const action of actions) {
     const entry = found.get(prefix + action.id) ?? { action, seats: seats.map(() => undefined) }
     if (entry.action !== action) throw new TypeError(`Two groups declare ${action.id}`)
     // Nobody could say which one counts. Another table for the same group is a preset, which a page takes with `use`.
     if (entry.seats[seat]) throw new TypeError(`${action.id} is bound twice for one seat`)
-    entry.seats[seat] = bindings[nth]!.sources
+    entry.seats[seat] = partsOf(action).flatMap(({ id }) => bindings.filter(({ action }) => action === id))
     found.set(prefix + action.id, entry)
   }
   return found
@@ -158,7 +168,7 @@ export function given(services: Context.Context<never>): Given {
   const pads = Context.get(services, Pads), actions = found.map(({ action }) => action)
   const seats = pads.map((pad, seat): Station => ({
     ...(pad !== undefined && { pad }),
-    controls: [{ actions, bindings: found.map(({ action, seats }) => ({ action: action.id, sources: seats[seat] ?? [] })) }]
+    controls: [{ actions, bindings: found.flatMap(({ seats }) => seats[seat] ?? []) }]
   }))
   const short = found.filter(entry => entry.seats.length !== pads.length)
   return {

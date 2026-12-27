@@ -42,6 +42,7 @@ export const RinkGame = Node.simulation(Rink, { input: [Skate] })
 ```
 
 - **An axis** is a number in `[-1, 1]`. The device that is furthest from zero wins. `steps` rounds each side of zero to that many values, which keeps network frames small.
+- **A vector** is a direction, `{ x, y }`, that is never longer than 1. [Read a direction](#read-a-direction) has the details.
 - **A button** is a boolean. Any of its devices can hold it. Read it with `Input.read` while it is held. Use `Input.pressed` for something that happens once. A tap that starts and ends between two ticks still arrives there.
 - **A repeating button** presses again while it is held. `{ repeat: true }` waits 20 ticks and then presses every 6. Pass `{ delay, interval }` to choose.
 
@@ -214,6 +215,7 @@ It lasts from when a pointer goes down on the element until that pointer lifts, 
 
 - **A button** is down. The node reads it like a key, and `Input.pressed` hears it once. Space or Enter holds it too while the element has the focus, and an `on("click", …)` for something else hears it when the key is let go, as with a pointer.
 - **An axis** is where the pointer is across the box of the element: 0 in the middle, −1 at the left edge and 1 at the right one. `h.hold(action, { along: "y" })` runs from the upper edge to the lower one. No key holds an axis, so give it keys of its own.
+- **A vector** points from the middle of the element to the pointer, for [a stick](#put-a-stick-on-the-screen).
 - **The game hears nothing else of that pointer**, so `Input.pointerDown()` does not count it.
 - **It ends early** when the element is disabled or gone, when a menu [captures everything](#decide-who-receives-input), and when the window loses the focus. An element that follows something that comes and goes, such as a countdown, needs a key: `h.button.key("brake")`. Without one it is made anew, and the hold ends.
 - **What is inside keeps its own press**: a link, a button or a canvas in an element that holds an action.
@@ -291,7 +293,7 @@ export const playInPage = (element: Element) =>
 
 ## Shape a stick
 
-A worn stick seldom returns to its exact center. Give every stick that steers a dead zone.
+A worn stick seldom returns to its exact center. Give every stick that steers a dead zone. That of a single axis is an option of `padAxis`, and that of a direction [belongs to the vector](#read-a-direction).
 
 Move the stick toward the center. Inside the shaded dead zone, `Steer` stays at zero. Outside it, the curve softens small movements. The dashed line shows the raw input.
 
@@ -299,65 +301,66 @@ Move the stick toward the center. Inside the shaded dead zone, `Steer` stays at 
 
 The value leaves the dead zone from zero, and full deflection stays full. The host shapes the stick when it samples the device, before the strongest source is chosen. A drifting stick therefore never beats a key.
 
-## Put a stick on the screen
+## Read a direction
 
-For one axis or a button, [hold it with an element](#hold-an-action-with-an-element). A stick goes two ways at once. Read where the finger is on the canvas, and let the node decide whether that is on the stick. It keeps where the stick is, so that the page can draw the knob.
+`Input.vector()` is a direction, such as where to walk. It reads as `{ x, y }`, and in a table it has a list for each axis.
 
 ```ts
 import { Effect } from "effect"
-import { Input, Node, type Player } from "arcadekit"
-import { Draw2D } from "arcadekit/browser"
+import { Input, Node } from "arcadekit"
 import { Vec2 } from "arcadekit/math"
 
-/** On a canvas of 320 by 180. */
-const base = { x: 60, y: 130, radius: 36 }
-
-const Finger = Input.actions("Finger", {
-  X: Input.axis(),
-  Y: Input.axis(),
-  Down: Input.button()
+export const Walk = Input.actions("Walk", {
+  Move: Input.vector({ steps: 127, deadZone: 0.15 })
 })
-export const FingerKeys = Input.bind(Finger, {
-  X: [Input.pointer("x")],
-  Y: [Input.pointer("y")],
-  Down: [Input.pointerDown()]
+export const WalkKeys = Input.bind(Walk, {
+  Move: {
+    x: [Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")],
+    y: [Input.keys("KeyW", "KeyS"), Input.padAxis("LeftY")]
+  }
 })
-/** Where the finger is, from the middle of the stick to its rim. */
-const pushed = Effect.map(Input.read(Finger), ({ X, Y }) =>
-  Vec2.scale(Vec2.make((X + 1) * 160 - base.x, (Y + 1) * 90 - base.y), 1 / base.radius))
 
-class Walker extends Node.Service<Walker>()("Walker", {
+export class Hiker extends Node.Service<Hiker>()("Hiker", {
   make: Effect.gen(function*() {
-    const at = yield* Node.state(Vec2.make(160, 90)), stick = yield* Node.state(Vec2.zero)
-    const grabbed = yield* Node.state(false)
-    yield* Node.connect(Input.pressed(Finger.Down), () => Effect.flatMap(pushed, to => grabbed.set(Vec2.length(to) <= 1)))
+    const at = yield* Node.state(Vec2.zero), stick = yield* Node.state(Vec2.zero)
     yield* Node.process(Effect.gen(function*() {
-      const { Down } = yield* Input.read(Finger), dt = yield* Node.delta, to = yield* pushed
-      const tilt = Down && (yield* grabbed.get) ? Vec2.scale(to, 1 / Math.max(1, Vec2.length(to))) : Vec2.zero
-      yield* stick.set(tilt)
-      yield* at.update(at => Vec2.add(at, Vec2.scale(tilt, 60 * dt)))
+      const { Move } = yield* Input.read(Walk), dt = yield* Node.delta
+      yield* stick.set(Move)
+      yield* at.update(at => Vec2.add(at, Vec2.scale(Move, 60 * dt)))
     }))
     return { at: at.get, stick: stick.get }
   })
 }) {}
-
-export class WalkerView extends Node.Service<WalkerView>()("WalkerView", {
-  make: Effect.fn(function*({ at, stick }: Node.Observed<typeof Walker>) {
-    const knob = Effect.map(stick, tilt => Vec2.add(base, Vec2.scale(tilt, base.radius)))
-    yield* Draw2D.Circle.add("Body", {
-      x: Effect.map(at, at => at.x), y: Effect.map(at, at => at.y), radius: 8, fill: "teal"
-    })
-    yield* Draw2D.Circle.add("Base", { ...base, fill: "lightgray" })
-    yield* Draw2D.Circle.add("Knob", {
-      x: Effect.map(knob, at => at.x), y: Effect.map(knob, at => at.y), radius: 14, fill: "gray"
-    })
-  })
-}) {}
 ```
 
-- A press belongs to where it began. A thumb may slide off the stick and still steers. One that slides onto it does not.
+- **It is never longer than 1.** Two keys at once are no faster than one, and neither is a player who sends more than their keys could.
+- **`deadZone` is round**, so a stick answers alike in every direction. It leaves the dead zone from zero. A key does not have one, and a stick that rests beside its center does not bend the way of a key.
+- **Positive `y` points down**, as on the screen.
+- **A wheel does not fit**, because it says how far it turned. A table with one does not compile.
+- **A pointer is a way to aim.** A vector keeps no more than 1 of where it is, and the corners of the canvas are further away. For the place itself, use two axes.
+
+In a recording, on the network and in a saved binding it is two axes, `Walk.Move.x` and `Walk.Move.y`. Each is an action as well, so a settings screen can write `keys.change(Walk.Move.x, Input.key("KeyA"), Input.key("KeyQ"))`. `keys.slots(Walk.Move)`, `keys.label` and `keys.reset` are about both.
+
+## Put a stick on the screen
+
+An element can [hold](#hold-an-action-with-an-element) a vector. It points from the middle of the element to the finger, and is 1 long at the edge.
+
+```ts
+import { Browser } from "arcadekit/browser"
+
+export const StickView = Browser.node(Hiker, Effect.fn(function*(h, hiker) {
+  const { x, y } = yield* hiker.stick
+  return h.div.class("stick").attrs(h.hold(Walk.Move)).children(
+    h.i.class("knob").attr("style", `translate: ${100 * x}% ${100 * y}%`)
+  )
+}))
+```
+
+- A thumb may slide off the stick and still steers. The value keeps the way to the thumb and its length of 1. A thumb that slides onto the stick does not steer.
 - The knob returns to the center when the thumb lifts, and a mouse that only rests over it moves nothing.
-- The stick follows the first finger. Put the buttons for the other thumb [on the page](#hold-an-action-with-an-element) or [on the canvas](/guides/controls/#hold-an-action-with-a-control), where each finger holds its own.
+- The other thumb has its own finger, so it can press [a button beside the stick](#hold-an-action-with-an-element).
+
+On a canvas, [a control](/guides/controls/#hold-an-action-with-a-control) holds a vector in the same way.
 
 ## Turn a stick by the camera
 
@@ -369,8 +372,7 @@ import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Vec2 } from "arcadekit/math"
 
 const Walk = Input.actions("Walk", {
-  MoveX: Input.axis(),
-  MoveY: Input.axis()
+  Move: Input.vector()
 })
 const Orbit = Input.actions("Orbit", {
   Turn: Input.axis()
@@ -380,8 +382,8 @@ class Hiker extends Node.Service<Hiker>()("Hiker", {
   make: Effect.gen(function*() {
     const at = yield* Node.state(Vec2.zero)
     yield* Node.process(Effect.gen(function*() {
-      const { MoveX, MoveY } = yield* Input.read(Walk), dt = yield* Node.delta
-      yield* at.update(at => Vec2.add(at, Vec2.make(MoveX * dt, MoveY * dt)))
+      const { Move } = yield* Input.read(Walk), dt = yield* Node.delta
+      yield* at.update(at => Vec2.add(at, Vec2.scale(Move, dt)))
     }))
     return { at: at.get }
   })
@@ -399,12 +401,7 @@ class HikerCamera extends Node.Service<HikerCamera>()("HikerCamera", {
       const { Turn } = yield* Input.read(Orbit), dt = yield* Node.delta
       yield* yaw.update(yaw => yaw + 2 * Turn * dt)
     }))
-    yield* Input.map(Walk, Effect.fn(function*({ MoveX, MoveY }) {
-      const stick = Vec2.rotate(Vec2.make(MoveX, MoveY), yield* yaw.get)
-      // Two keys at once are no faster than one.
-      const length = Math.max(1, Vec2.length(stick))
-      return { MoveX: stick.x / length, MoveY: stick.y / length }
-    }))
+    yield* Input.map(Walk, ({ Move }) => Effect.map(yaw.get, yaw => ({ Move: Vec2.rotate(Move, yaw) })))
     return { at: hiker.at, yaw: yaw.get }
   })
 }) {}
@@ -420,9 +417,9 @@ export class Page extends Node.Service<Page>()("Page", {
 
 - The mapping runs before every tick, for as long as its node lives. The match, a replay and the other machines of an [online match](/guides/multiplayer/) get the turned stick, and a rollback never turns it again.
 - The function returns an Effect, so it can read what only this machine knows, like `yaw` here, and ask for the nodes above.
-- Return the axes to change. The others stay as they are. Buttons can be read but not changed.
+- Return the axes and vectors to change. The others stay as they are. Buttons can be read but not changed.
 - The branch comes with the first tick that has its player. Until then nothing is changed.
-- A new value is held to the range of its axis and rounded to its `steps`. Give an axis that you turn many of them, such as 127, or the stick snaps to a few directions.
+- A new value is held to the range of its axis and rounded to its `steps`. Give a stick that you turn many of them, such as 127, or the stick snaps to a few directions.
 - It works on what [captures](#decide-who-receives-input) have left. While a menu holds the stick, the mapping finds it centered.
 
 Turn the stick inside the game instead when the rules need to know where a player looks, for example to aim or to see who faces whom. Send the angle on an axis of its own. With `Look: []` in its table it moves only through the mapping.
@@ -436,10 +433,10 @@ export class Archer extends Node.Service<Archer>()("Archer", {
   make: Effect.gen(function*() {
     const at = yield* Node.state(Vec2.zero), yaw = yield* Node.state(0)
     yield* Node.process(Effect.gen(function*() {
-      const { MoveX, MoveY } = yield* Input.read(Walk), { Look } = yield* Input.read(Aim)
+      const { Move } = yield* Input.read(Walk), { Look } = yield* Input.read(Aim)
       const dt = yield* Node.delta, angle = Look * Math.PI
       yield* yaw.set(angle)
-      yield* at.update(at => Vec2.add(at, Vec2.scale(Vec2.rotate(Vec2.make(MoveX, MoveY), angle), dt)))
+      yield* at.update(at => Vec2.add(at, Vec2.scale(Vec2.rotate(Move, angle), dt)))
     }))
     return { at: at.get, yaw: yaw.get }
   })

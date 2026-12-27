@@ -6,6 +6,7 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { KeyValueStore } from "effect/persistence"
 import { Current, Here, type Kind, type Live, Making, type Tree } from "../internal/node/tree.js"
+import { partsOf } from "../internal/parts.js"
 import * as Node from "../Node.js"
 import type { Me } from "../Seat.js"
 import {
@@ -17,7 +18,7 @@ import { add, at, change, exchange, type Exchangeable, grouped, type Place, plac
 
 /**
  * One key, button or stick that drives an action, which a player can exchange for another. An axis of two keys has a slot
- * for each end. A press of a finger or a pen, the position of a pointer and a wheel have none.
+ * for each end. The slots of a vector are those of its two axes, so `action` is one of them. A press of a finger or a pen, the position of a pointer and a wheel have none.
  */
 export interface Slot {
   readonly action: Action
@@ -146,7 +147,7 @@ export interface Bindings {
    * that picture. A key or a gamepad button that does not fit ends the wait, so nobody needs a device that they do not have.
    */
   readonly listen: (on: Slot | Action<string, Button>) => Effect.Effect<void>
-  /** The action that waits for a key of this seat. */
+  /** The action that waits for a key of this seat. Of a vector it is one of the two axes. */
   readonly listening: Effect.Effect<Action | null>
   /** Wait for no key any longer. */
   readonly cancel: Effect.Effect<void>
@@ -185,7 +186,7 @@ export function seatBindings({ tree }: Live, seat: number): Bindings {
     label: action => bound.label(seat, action),
     listen: on => bound.listen(seat, on),
     listening: Effect.map(bound.listening, now =>
-      now?.seat === seat ? bound.actions.find(({ id }) => id === now.action) ?? null : null),
+      now?.seat === seat ? bound.actions.flatMap(partsOf).find(({ id }) => id === now.action) ?? null : null),
     use: preset => bound.use(seat, preset)
   }
 }
@@ -281,19 +282,23 @@ export const above = (
       yield* changed.set(bindings)
       self.tree.page!.fork(self, store.save(bindings))
     })
-    const table = (seat: number): Effect.Effect<Keys> => Effect.map(changed.get, changed => ({ actions, defaults, seat, changed }))
+    /** What has keys of its own: an axis, a button, and each axis of a vector. */
+    const parts = actions.flatMap(partsOf)
+    const table = (seat: number): Effect.Effect<Keys> => Effect.map(changed.get, changed => ({ actions: parts, defaults, seat, changed }))
     const bound: Every = {
       actions, changed: changed.get, listening: listening.get,
       label: (seat, action) => Effect.map(changed.get, now =>
-        sourcesOf(defaults, action, seat, now).map(sourceLabel).join(" ") || "none"),
+        partsOf(action).flatMap(part => sourcesOf(defaults, part, seat, now)).map(sourceLabel).join(" ") || "none"),
       slots: Effect.fnUntraced(function*(seat, action) {
         const { changed } = yield* table(seat), now = yield* listening.get
-        const waiting = now?.seat === seat && now.action === action.id ? now.slot : undefined
-        const others = grouped(actions, action).filter(({ id }) => id !== action.id)
-        return places(sourcesOf(defaults, action, seat, changed)).map(({ index: _, ...place }): Slot => ({
-          ...place, action, label: sourceLabel(place.source), listening: waiting !== undefined && at(waiting, place),
-          shared: others.filter(other => places(sourcesOf(defaults, other, seat, changed)).some(({ source }) => same(source, place.source)))
-        }))
+        return partsOf(action).flatMap(action => {
+          const waiting = now?.seat === seat && now.action === action.id ? now.slot : undefined
+          const others = grouped(parts, action).filter(({ id }) => id !== action.id)
+          return places(sourcesOf(defaults, action, seat, changed)).map(({ index: _, ...place }): Slot => ({
+            ...place, action, label: sourceLabel(place.source), listening: waiting !== undefined && at(waiting, place),
+            shared: others.filter(other => places(sourcesOf(defaults, other, seat, changed)).some(({ source }) => same(source, place.source)))
+          }))
+        })
       }),
       change: Effect.fnUntraced(function*(seat, action, source, to) {
         const next = exchange(yield* table(seat), action, { source }, to)
@@ -304,7 +309,7 @@ export const above = (
         seat, action: on.action.id, slot: { source: on.source, ...(on.end !== undefined && { end: on.end }) }
       }),
       answer: Effect.fnUntraced(function*(seat, source) {
-        const now = yield* listening.get, action = actions.find(({ id }) => id === now?.action)
+        const now = yield* listening.get, action = parts.find(({ id }) => id === now?.action)
         if (now?.seat !== seat) return false
         const keys = yield* table(seat)
         // Somebody changed the slot in the meantime.
@@ -320,11 +325,12 @@ export const above = (
       }),
       cancel,
       use: (seat, preset) => Effect.flatMap(table(seat), now => keep(seat, change(now, new Map(preset.bindings.flatMap(({ action, sources }) => {
-        const own = actions.find(({ id }) => id === action)
+        const own = parts.find(({ id }) => id === action)
         return own ? [[own, sources] as const] : []
       }))))),
-      reset: (seat, action) => Effect.flatMap(table(seat), now =>
-        keep(seat, action ? restore(now, action) : now.changed.filter(entry => entry.seat !== seat)))
+      reset: (seat, action) => Effect.flatMap(table(seat), now => keep(seat, action
+        ? partsOf(action).reduce((changed, part) => restore({ ...now, changed }, part), now.changed)
+        : now.changed.filter(entry => entry.seat !== seat)))
     }
     boundOf.set(self.tree, bound)
     yield* self.tree.mount(page, page.key, props, self)

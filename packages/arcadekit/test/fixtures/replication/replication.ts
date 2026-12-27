@@ -19,16 +19,17 @@ export type Treasure = typeof kinds[number]
 
 /** Steering. A drag on the sonar aims the submarine; the keys push it. */
 export const Dive = Input.actions("Reef", {
-  X: Input.axis(),
-  Y: Input.axis(),
+  Move: Input.vector(),
   AimX: Input.axis({ steps: 255 }),
   AimY: Input.axis({ steps: 255 }),
   /** Held while a finger or the mouse is on the sonar, which is when the submarine steers to it. */
   Point: Input.button()
 })
 export const DiveKeys = Input.bind(Dive, {
-  X: [Input.keys("ArrowLeft", "ArrowRight"), Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")],
-  Y: [Input.keys("ArrowUp", "ArrowDown"), Input.keys("KeyW", "KeyS"), Input.padAxis("LeftY")],
+  Move: {
+    x: [Input.keys("ArrowLeft", "ArrowRight"), Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX")],
+    y: [Input.keys("ArrowUp", "ArrowDown"), Input.keys("KeyW", "KeyS"), Input.padAxis("LeftY")]
+  },
   AimX: [Input.pointer("x")],
   AimY: [Input.pointer("y")],
   Point: [Input.pointerDown()]
@@ -64,10 +65,11 @@ export class Pilot extends Node.Service<Pilot>()("Pilot", {
     const count = yield* Node.state(0)
 
     yield* Node.process(Effect.gen(function*() {
-      const { X, Y, AimX, AimY, Point } = yield* Input.read(Dive)
+      const { Move, AimX, AimY, Point } = yield* Input.read(Dive)
       const at = yield* place.get, step = 180 * (yield* Node.delta)
-      const dx = Point ? ((AimX + 1) * width / 2 - at.x) / step : X
-      const dy = Point ? ((AimY + 1) * height / 2 - at.y) / step : Y
+      const dx = Point ? ((AimX + 1) * width / 2 - at.x) / step : Move.x
+      const dy = Point ? ((AimY + 1) * height / 2 - at.y) / step : Move.y
+      // It arrives where the finger is instead of passing it.
       const speed = step / Math.max(1, Math.hypot(dx, dy))
       const x = clamp(at.x + dx * speed, 36, width - 36), y = clamp(at.y + dy * speed, 40, height - 40)
       yield* place.set({ ...at, x, y })

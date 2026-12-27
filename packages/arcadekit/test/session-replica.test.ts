@@ -13,7 +13,7 @@ import { Transport } from "arcadekit/transport"
 import { type Chart, ChartView, Dive, DiveKeys, Pilot, ReefGame, room, survey } from "./fixtures/replication/replication.ts"
 import { type Hosted, many, openHost } from "./hosting.ts"
 
-const steering = (x: number): Input.Frame => ({ actions: { [Dive.X.id]: x }, groups: [] })
+const steering = (x: number): Input.Frame => ({ actions: { [Dive.Move.x.id]: x }, groups: [] })
 
 /** One connection, with every packet the host sent down it. */
 const tap = Effect.gen(function*() {
@@ -61,7 +61,7 @@ const wholeMatch = (replicated: boolean) =>
 const authorityOnly = ["LanternReef", "Specimen", "Pilots", "cells", "random", "checkpoint", "frames", "maxPrediction"]
 
 class Mirror extends Node.Service<Mirror>()("Mirror", {
-  make: () => Input.map(Dive, ({ X }) => Effect.succeed({ X: -X }))
+  make: () => Input.map(Dive, ({ Move }) => Effect.succeed({ Move: { ...Move, x: -Move.x } }))
 }) {}
 /** A page that shows the chart and sends its steering back, with the room on the other end of an in-process pair. */
 class Deck extends Node.Service<Deck>()("Deck", {
@@ -207,7 +207,7 @@ describe("a replicated peer", () => {
 
       // The frames of this machine travel to the authority, which is the only end that moves the submarine.
       const started = sub(first)
-      yield* story.hold(0, Dive.X, 1)
+      yield* story.hold(0, Dive.Move.x, 1)
       yield* reef.play(story, 24)
       expect(sub(yield* chart)).toBeGreaterThan(started)
       // This machine runs no game, so there is no pilot on it to ask.
@@ -223,7 +223,7 @@ describe("a replicated peer", () => {
       yield* story.tick()
       yield* reef.answer(story)
       const started = sub(yield* chart)
-      yield* story.hold(0, Dive.X, 1)
+      yield* story.hold(0, Dive.Move.x, 1)
       yield* reef.play(story, 24)
       expect(sub(yield* chart)).toBeLessThan(started)
     })).pipe(Effect.provide(reef.layer)))

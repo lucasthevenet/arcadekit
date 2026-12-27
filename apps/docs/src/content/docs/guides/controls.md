@@ -190,7 +190,7 @@ A button with `hold` keeps an action of the game down for as long as a player pr
 
 ```ts
 const Drive = Input.actions("Drive", {
-  Steer: Input.axis(), Brake: Input.button()
+  Steer: Input.axis(), Brake: Input.button(), Look: Input.vector()
 })
 
 const pedals = Effect.gen(function*() {
@@ -198,10 +198,13 @@ const pedals = Effect.gen(function*() {
   yield* Node.box("Wheel", UI.control({
     role: "image", label: "Wheel", hold: Drive.Steer, size: { width: 160, height: 48 }
   }), Draw2D.Rect.add("Rim", { width: 160, height: 48, fill: "gray" }))
+  yield* Node.box("Stick", UI.control({
+    role: "image", label: "Look around", hold: Drive.Look, size: { width: 72, height: 72 }
+  }), Draw2D.Circle.add("Base", { x: 36, y: 36, radius: 36, fill: "gray" }))
 })
 ```
 
-It lasts until the pointer lifts, wherever it goes, or for as long as `UI.Keys.Accept` is down. A control of your own can hold an axis, which is 0 in its middle and 1 at the right edge, or at the lower one with `along: "y"`. In HTML the same is [`h.hold`](/guides/input/#hold-an-action-with-an-element).
+It lasts until the pointer lifts, wherever it goes, or for as long as `UI.Keys.Accept` is down. A control of your own can hold an axis, which is 0 in its middle and 1 at the right edge, or at the lower one with `along: "y"`. It can also hold a vector, which points from its middle to the finger. In HTML the same is [`h.hold`](/guides/input/#hold-an-action-with-an-element).
 
 ## Let a player write
 

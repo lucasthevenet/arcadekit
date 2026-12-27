@@ -41,6 +41,7 @@ const renewed = "leaves a branch that ended away until it is renewed"
 const once = "gives nobody a second branch, and none to a stranger"
 const forged = "refuses a checkpoint in which a branch belongs to somebody who is not in the match"
 const bots = "internal/node/bots.ts"
+const parts = "internal/parts.ts"
 const said = "internal/said.ts"
 const shared = "are one press for a panel that waits for it, and stay with the panel until the button is let go"
 
@@ -251,8 +252,8 @@ const rules: readonly Sabotage[] = [
     edits: [["captures.push({ actions, player: whose(node, context) })", "captures.push({ actions, player: whose(node, context) && undefined })"]] },
   { rule: "a node in no branch hears everybody", breaks: "refuses the controls of nobody, and names the node", file: asked,
     edits: [["if (me === undefined && !node.tree.solo) {", "if (me === undefined && node.name === \"\") {"]] },
-  { rule: "everybody's axis is that of whoever has the last slot", breaks: strongest, file: asked,
-    edits: [["return Math.abs(next) > Math.abs(most) ? next : most", "return next || most"]] },
+  { rule: "everybody's axis is that of whoever has the last slot", breaks: strongest, file: parts,
+    edits: [["return size(next) > size(most) ? next : most", "return size(next) > size(most) || next ? next : most"]] },
   { rule: "a rollback takes the branch of one player for that of another", breaks: "does not take the branch of one player for that of another",
     file: tree, edits: [["    if (node.owner?.id !== saved.owner?.id || node.owner?.slot !== saved.owner?.slot) return false\n", ""]] },
   { rule: "a branch may belong to somebody who is not in the match", breaks: forged, file: tree,
@@ -317,7 +318,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a hold on the page lasts through a lost focus", breaks: "what an element holds is like one more key", file: "input/sampler.ts",
     edits: [["      holds.clear()\n", ""]] },
   { rule: "a tap on an axis is over before a tick reads it", breaks: "an axis that an element holds stands where it was put", file: "input/sampler.ts",
-    edits: [["for (const { id, value } of [...holds, ...tapped])", "for (const { id, value } of holds)"]] },
+    edits: [["[...holds, ...tapped].filter(hold", "[...holds].filter(hold"]] },
   { rule: "only what a seat lists can be held", breaks: "an action that the seat does not list can still be held", file: "input/sampler.ts",
     edits: [["        others.set(action.id, action)\n", ""]] },
   { rule: "the last finger that went down aims", breaks: "a finger that came first aims", file: "input/sampler.ts",
@@ -327,9 +328,29 @@ const rules: readonly Sabotage[] = [
   { rule: "a tap is over before an axis reads where it was", breaks: "a tap too short to span a tick", file: "input/sampler.ts",
     edits: [["?? released ?? rests", "?? rests"]] },
   { rule: "a table may leave out an action", breaks: "a table has a line for every action", file: "input/layer.ts",
-    edits: [["const own = given[name]\n", "const own = given[name] ?? []\n"]] },
+    edits: [["const own = lists[i] as readonly Source[] | undefined\n", "const own = (lists[i] ?? []) as readonly Source[] | undefined\n"]] },
   { rule: "a key may drive an axis", breaks: "a table has a line for every action", file: "input/layer.ts",
-    edits: [["if (!own.every(drives(control)))", "if (!own.every(drives(control)) && own.length < 0)"]] },
+    edits: [["if (!own.every(drives(action.control)))", "if (!own.every(drives(action.control)) && own.length < 0)"]] },
+  { rule: "two keys are faster than one", breaks: "is never longer than 1, whatever a player sends", file: parts,
+    edits: [["freeze(length > 1 ?", "freeze(length > 9 ?"]] },
+  { rule: "the vector of everybody mixes those of two players", breaks: "is never longer than 1, whatever a player sends", file: parts,
+    edits: [["const size = (value: Read) => typeof value === \"object\" ? magnitude(value.x, value.y)", "const size = (value: Read) => typeof value === \"object\" ? Math.abs(value.x)"]] },
+  { rule: "a stick at rest bends the way of a key", breaks: "does not let a stick that rests beside its center", file: "input/sampler.ts",
+    edits: [["filter(({ _tag }) => _tag !== \"Keys\")", "filter(({ _tag }) => _tag !== \"Wheel\")"]] },
+  { rule: "a vector leaves its dead zone with a jump", breaks: "has a round dead zone that a stick leaves from 0", file: "input/sampler.ts",
+    edits: [["(far - deadZone) / (1 - deadZone)", "far"]] },
+  { rule: "a wheel may drive a vector", breaks: "has a line for each axis in a table", file: "input/actions.ts",
+    edits: [["source._tag !== \"Wheel\" && isAxisSource(source)", "isAxisSource(source)"]] },
+  { rule: "an axis of a vector has no steps", breaks: "has two axes of its own, with the steps of the vector", file: "input/actions.ts",
+    edits: [["control: axis(steps === undefined ? {} : { steps }) })", "control: axis(steps === undefined ? {} : {}) })"]] },
+  { rule: "a held vector moves one of its axes", breaks: "is held at a place until it is let go", file: "input/sampler.ts",
+    edits: [["for (const [i, [, one]] of levels(action, value).entries()) all[i]!.move(one)", "for (const [i, [, one]] of levels(action, value).entries()) if (i === 0) all[i]!.move(one)"]] },
+  { rule: "a system does not ask for the axes of a vector", breaks: "is read by a system, for each player", file: "ecs/internal/schedule.ts",
+    edits: [["Object.values(spec.actions ?? {}).flatMap(partsOf)", "Object.values(spec.actions ?? {}).flatMap(action => partsOf(action).slice(0, 1))"]] },
+  { rule: "a vector goes through what holds it back", breaks: "is held back as a whole, or one axis of it", file: asked,
+    edits: [["Object.values(one as Group)).flatMap(partsOf)", "Object.values(one as Group)).flatMap(action => partsOf(action).slice(0, 1))"]] },
+  { rule: "an action may be called like a message when it is a vector", breaks: "does not share the name of a message", file: "internal/kernel/game.ts",
+    edits: [["[...declared, ...actions].some(", "actions.some("]] },
   { rule: "a pad button held through a lost focus presses again", breaks: "a gamepad button held through a lost focus",
     file: "input/sampler.ts", edits: [["      for (const index of down) stale.add(index)\n", ""]] },
   { rule: "a rebind starts a held button's repeat again", breaks: "a rebind keeps what is held", file: "input/sampler.ts",
@@ -491,11 +512,11 @@ const rules: readonly Sabotage[] = [
       ["        const was = node.cells[down.at] as readonly string[]\n",
         "        const was = ((node.drives[0] as any).was ?? node.cells[down.at]) as readonly string[]\n"]] },
   { rule: "a bot that says nothing of an action leaves it to the player", breaks: "takes the whole group", file: bots,
-    edits: [["Object.entries(group).map(([name", "Object.entries(group).filter(([name]) => Object.hasOwn(said, name)).map(([name"]] },
+    edits: [["Object.entries(group).flatMap(([name", "Object.entries(group).filter(([name]) => Object.hasOwn(said, name)).flatMap(([name"]] },
   { rule: "a button of the bot is still one press with another of the player", breaks: "is not held back by a key of its player", file: bots,
     edits: [["groups: groups.map(group => group.filter(free)).filter(({ length }) => length > 1)", "groups"]] },
   { rule: "a bot pushes an axis further than it goes", breaks: "moves an axis as far as a device could", file: bots,
-    edits: [["scalar(Number(value ?? 0), control.steps)", "control.steps ? Number(value ?? 0) : scalar(Number(value ?? 0), control.steps)"]] },
+    edits: [["scalar(Number(level), control.steps)", "control.steps ? Number(level) : scalar(Number(level), control.steps)"]] },
   { rule: "a bot reads what an earlier tick heard", breaks: "reads what the player does", file: tree,
     edits: [["    this.beat = { ...beat, ...done }\n    const there", "    this.beat = { ...beat, ...done, level: () => 0 }\n    const there"]] },
   { rule: "the bot that joined first has the controls", breaks: "gives way to one that joined later", file: tree,
@@ -527,6 +548,6 @@ sabotage({
   rules,
   suites: [
     "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
-    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts"
+    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/vector.test.ts"
   ]
 })

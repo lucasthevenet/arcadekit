@@ -192,10 +192,11 @@ export const play = (element: Element) =>
 | `{ by, data }` of `Player.anyone.pressed` and `Seat.anyone.pressed` | `{ by }`. A press has no data |
 | A choice in what `Input.drive` gives | `Player.drive`, which gives a list of messages |
 | `Input.Choices`, `Input.DataOf`, `Input.Chosen`, `Input.Declared`, `Input.Captures` | Removed. A message class is the type of its data, and `Input.Act` is a button or a message |
-| `Input.vector()` | Two axes. Clamp the pair in the node when diagonals must not be faster. |
+| `Input.vector()` | [`Input.vector()`](/guides/input/#read-a-direction), with a list of sources for each axis in `Input.bind`: `Move: { x: [Input.keys("KeyA", "KeyD")], y: [Input.keys("KeyW", "KeyS")] }` |
+| Two axes for a direction, and `Math.hypot` so that diagonals are no faster | The same `Input.vector()`. It is never longer than 1. A recording has other names then, `Walk.Move.x` for `Walk.MoveX`, so those you have need the game they were made with |
 | `onPress`, `triggers` on a view | `Node.connect(Input.pressed(Pad.Turn), …)` in a game, `Seat.anyone.pressed` on a page |
 | `Input.mouse()`, `Input.touch()` | `Input.pointerDown("Left", { device: "mouse" })`, `Input.pointerDown("Left", { device: "touch" })` |
-| `Input.touchAxis(axis, zone)` for a stick on the screen | A node that asks where the finger is, as in [a stick on the screen](/guides/input/#put-a-stick-on-the-screen) |
+| `Input.touchAxis(axis, zone)` for a stick on the screen | `h.hold` with a vector, as in [a stick on the screen](/guides/input/#put-a-stick-on-the-screen) |
 | A click or a wheel turn anywhere in the mounted element | `Input.pointerDown()` and `Input.wheel()` hear the canvas alone. On a page without one, use `.on("click", …)` in a view. See [which clicks the game hears](/guides/input/#which-clicks-the-game-hears) |
 | A zone over a button that the page draws | [`h.hold(action)`](/guides/input/#hold-an-action-with-an-element) on that element, or `hold` of `UI.Button` on a canvas |
 | `pointerdown` and `pointerup` in a view that keep what is held in a node | `h.hold(action)` on the element |

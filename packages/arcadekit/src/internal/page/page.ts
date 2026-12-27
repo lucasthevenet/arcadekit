@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
 import * as Scheduler from "effect/Scheduler"
 import type * as Scope from "effect/Scope"
+import type { Action, LevelOf } from "../../input/actions.js"
 import { type Act, type Frame, neutral, raise } from "../../input/frame.js"
 import type { Every } from "../../input/rebinding.js"
 import type { Hold } from "../../input/sampler.js"
@@ -54,7 +55,7 @@ const whose = (node: Live) => seatOf(node)?.toString()
 interface Given<E, R> extends Options<E, R> {
   readonly globals: ReadonlySet<string>
   /** Hold an action for a player, in the frames that the next beats get. */
-  readonly hold: (player: string, action: Holds["action"], value: number) => Hold
+  readonly hold: (player: string, action: Holds["action"], value: LevelOf<Action>) => Hold
 }
 
 export interface Page<E = never, R = never> {

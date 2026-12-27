@@ -52,7 +52,7 @@ import * as Draw2D from "../browser/Draw2D.js"
 import { sizeOf, type Image } from "../browser/pictures.js"
 import * as Renderer from "../browser/Renderer.js"
 import { pieces } from "../browser/sprites.js"
-import type { Action, Axis, Pressable } from "../input/actions.js"
+import type { Action, Axis, Pressable, Vector } from "../input/actions.js"
 import { refOf } from "../internal/node/cell.js"
 import { Channel, Making, pageOf, pathOf, type Run } from "../internal/node/tree.js"
 import { reading } from "../internal/page/drawing.js"
@@ -204,6 +204,13 @@ export type Role =
     readonly disabled?: Bound<boolean>
     /** The button of the game that it holds for as long as a player presses it. */
     readonly hold?: Pressable
+  }
+  | {
+    readonly role: "image"
+    readonly label: Bound<string>
+    /** The vector that it holds while a pointer is down on it, such as a stick: from its middle, and 1 at an edge. */
+    readonly hold: Action<string, Vector>
+    readonly along?: never
   }
   | {
     readonly role: "image"

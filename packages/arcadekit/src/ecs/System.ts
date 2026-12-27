@@ -31,8 +31,8 @@ export interface Spec<C extends Component.Any = Component.Any, R extends Resourc
   readonly relations?: readonly L[]
   /** What this system tells the node that holds the world, which hears it before the next system runs. */
   readonly sends?: readonly (Message.Any & { readonly source?: never })[]
-  /** The axes and buttons this system reads, under the names it reads them by. The game lists each one in `input`. */
-  readonly actions?: Readonly<Record<string, Input.Action<string, Input.Axis | Input.Button>>>
+  /** The axes, buttons and vectors this system reads, under the names it reads them by. The game lists each one in `input`. */
+  readonly actions?: Readonly<Record<string, Input.Action>>
   readonly after?: readonly string[]
   readonly before?: readonly string[]
   readonly every?: number

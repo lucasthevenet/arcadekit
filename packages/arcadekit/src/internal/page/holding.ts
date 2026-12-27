@@ -2,9 +2,10 @@
  * What the page holds for its players: an element of a view with `h.hold`, or a control that is drawn on a picture. The
  * sampler of the seat treats it like a key, so a frame does not tell them apart.
  */
-import type { Action, Axis, Button } from "../../input/actions.js"
+import type { Action, LevelOf } from "../../input/actions.js"
 import type { Hold } from "../../input/sampler.js"
 import { clamp } from "../input.js"
+import { short } from "../parts.js"
 import type { Spot } from "./views.js"
 
 /** The attribute of an element that holds an action, which says which one and for which node. */
@@ -12,7 +13,7 @@ export const holdMark = "data-arcadekit-hold"
 
 /** What is held, and for an axis the way that it runs across the box. */
 export interface Holds {
-  readonly action: Action<string, Axis | Button>
+  readonly action: Action
   readonly along?: "x" | "y" | undefined
 }
 /** A place in a box, in parts of its size from the upper left. */
@@ -29,7 +30,18 @@ interface Entry extends Held {
   readonly spot: Spot
 }
 
-const valueOf = ({ action, along = "x" }: Holds, at: Place) => action.control._tag === "Axis" ? clamp(2 * at[along] - 1) : 1
+/** What a pointer at this place holds. A vector keeps the way to a pointer that is beyond the edge. */
+function valueOf({ action: { control }, along = "x" }: Holds, at: Place): LevelOf<Action> {
+  switch (control._tag) {
+    case "Axis": return clamp(2 * at[along] - 1)
+    case "Button": return 1
+    case "Vector": return short(2 * at.x - 1, 2 * at.y - 1)
+    default: {
+      const never: never = control
+      throw new TypeError(`Unknown control ${JSON.stringify(never)}`)
+    }
+  }
+}
 
 export class Holding {
   /** The actions that marks name. There are no more of them than the page and its games declare. */
@@ -42,7 +54,7 @@ export class Holding {
      * That is the player of its branch, else the one who does it, else the first one.
      */
     private readonly whose: (spot: Spot, by?: string) => string | undefined,
-    private readonly hold: (player: string, action: Holds["action"], value: number) => Hold
+    private readonly hold: (player: string, action: Holds["action"], value: LevelOf<Action>) => Hold
   ) {}
 
   /** What an element says of itself to hold an action for a node. */
@@ -59,7 +71,7 @@ export class Holding {
   /** Without a place only a button is held, such as with a key of this player. */
   begin(spot: Spot, holds: Holds, at?: Place, by?: string): Held | undefined {
     const player = this.whose(spot, by)
-    if (player === undefined || !at && holds.action.control._tag === "Axis") return undefined
+    if (player === undefined || !at && holds.action.control._tag !== "Button") return undefined
     const hold = this.hold(player, holds.action, valueOf(holds, at ?? { x: 0.5, y: 0.5 }))
     const entry: Entry = {
       spot, move: at => hold.move(valueOf(holds, at)),

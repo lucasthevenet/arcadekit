@@ -1,10 +1,11 @@
 /** What bots do with the controls of a player, in place of the devices of that player. */
 import type * as Schema from "effect/Schema"
-import type { Action, Group } from "../../input/actions.js"
+import type { Action, Group, LevelOf } from "../../input/actions.js"
 import { type Entry, type Frame, neutral } from "../../input/frame.js"
 import type { Sent } from "../../Message.js"
 import { freeze } from "../data.js"
 import { scalar } from "../input.js"
+import { levels } from "../parts.js"
 import { said } from "../said.js"
 import type { State } from "./cell.js"
 import type { Run } from "./tree.js"
@@ -28,14 +29,17 @@ export interface Drive {
 export function doing(group: Group, said: Readonly<Record<string, unknown>>): Doing {
   const unknown = Object.keys(said).find(name => !Object.hasOwn(group, name))
   if (unknown !== undefined) throw new TypeError(`The bot drives ${unknown}, which is not in its group`)
-  const one = ({ control }: Action, value: unknown) => {
+  const each = (action: Action, value: unknown): readonly (readonly [string, number | boolean])[] => {
+    const { control } = action
     switch (control._tag) {
-      case "Axis": return scalar(Number(value ?? 0), control.steps)
-      case "Button": return value === true
+      case "Axis":
+      case "Vector":
+        return levels(action, (value ?? 0) as LevelOf<Action>).map(([{ id }, level]) => [id, scalar(Number(level), control.steps)])
+      case "Button": return [[action.id, value === true]]
       default: return control satisfies never
     }
   }
-  return Object.fromEntries(Object.entries(group).map(([name, action]) => [action.id, one(action, said[name])]))
+  return Object.fromEntries(Object.entries(group).flatMap(([name, action]) => each(action, said[name])))
 }
 
 /** The messages that a bot sends, in place of every message its player would send. A frame has them by tag. */

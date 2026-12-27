@@ -6,21 +6,22 @@ import { Effect, Option } from "effect"
 import { describe, expect, it } from "vitest"
 import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
+import { Vec2 } from "arcadekit/math"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
 import { changes, inRoom } from "./page-room.ts"
 import { many } from "./hosting.ts"
 
 const Pad = Input.actions("Field", {
-  MoveX: Input.axis({ steps: 127 }),
-  MoveY: Input.axis({ steps: 127 }),
+  Move: Input.vector({ steps: 127 }),
+  Lean: Input.axis(),
   PanX: Input.axis(),
   PanY: Input.axis(),
   Jump: Input.button()
 })
 const PadKeys = Input.bind(Pad, {
-  MoveX: [Input.keys("KeyA", "KeyD")],
-  MoveY: [Input.keys("KeyW", "KeyS")],
+  Move: { x: [Input.keys("KeyA", "KeyD")], y: [Input.keys("KeyW", "KeyS")] },
+  Lean: [],
   PanX: [Input.wheel("x")],
   PanY: [Input.wheel("y")],
   Jump: [Input.key("Space")]
@@ -35,15 +36,16 @@ const [me, rival] = ["0", "1"].map(id => Player.Id.make(id)) as [Player.Id, Play
 class Runner extends Node.Service<Runner>()("Runner", {
   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
     const path = yield* Node.state<readonly (readonly number[])[]>([])
-    const pan = yield* Node.state<readonly (readonly number[])[]>([])
+    const pan = yield* Node.state<readonly (readonly number[])[]>([]), lean = yield* Node.state(0)
     const jumps = yield* Node.state(0)
     yield* Node.connect(Player.of(player).pressed(Pad.Jump), () => jumps.update(n => n + 1))
     yield* Node.process(Effect.gen(function*() {
-      const { MoveX, MoveY, PanX, PanY } = yield* Player.of(player).read(Pad)
-      yield* path.update(path => [...path, [MoveX, MoveY]])
+      const { Move, Lean, PanX, PanY } = yield* Player.of(player).read(Pad)
+      yield* path.update(path => [...path, [Move.x, Move.y]])
+      yield* lean.set(Lean)
       yield* pan.update(pan => [...pan, [PanX, PanY]])
     }))
-    return { ran: Effect.all({ path: path.get, pan: pan.get, jumps: jumps.get }) }
+    return { ran: Effect.all({ path: path.get, pan: pan.get, jumps: jumps.get, lean: lean.get }) }
   })
 }) {}
 /** Two lanes, one for each of the members the match is made for. */
@@ -56,13 +58,13 @@ class Field extends Node.Service<Field>()("Field", {
 const FieldGame = Node.simulation(Field, { input: [Pad] })
 const online = many(FieldGame, { room: "room", seats: 2 })
 
-/** A stick no longer than one, turned by the camera. */
-const turned = (x: number, y: number, yaw: number) => {
-  const long = Math.max(1, Math.hypot(x, y)), sin = Math.sin(yaw), cos = Math.cos(yaw)
-  return { MoveX: (x * cos - y * sin) / long, MoveY: (x * sin + y * cos) / long }
-}
 /** Where an axis of 127 steps stands for this value. */
 const stepped = (n: number) => Math.round(n * 127) / 127 || 0
+/** What a match reads of the keys D and W when the camera stands like this. The steps may leave it a bit longer than 1. */
+const turned = (yaw: number) => {
+  const { x, y } = Vec2.rotate(Vec2.make(Math.SQRT1_2, -Math.SQRT1_2), yaw), way = Vec2.make(stepped(x), stepped(y))
+  return Vec2.toTuple(Vec2.scale(way, 1 / Math.max(1, Vec2.length(way))))
+}
 
 /** The camera of the page. No other machine learns of it. */
 const camera = Effect.gen(function*() {
@@ -77,7 +79,7 @@ const camera = Effect.gen(function*() {
 /** Turns the stick of one player by the camera of the page. */
 class Turner extends Node.Service<Turner>()("Turner", {
   make: ({ yaw }: { readonly yaw: Effect.Effect<number> }) =>
-    Input.map(Pad, ({ MoveX, MoveY }) => Effect.map(yaw, yaw => turned(MoveX, MoveY, yaw)))
+    Input.map(Pad, ({ Move }) => Effect.map(yaw, yaw => ({ Move: Vec2.rotate(Move, yaw) })))
 }) {}
 
 /** A map that covers the field, and takes the pad from it. */
@@ -99,15 +101,14 @@ const FieldView = Browser.node(Field, h => h.p.children("field"))
 const LobbyView = Browser.node(Lobby, (h, { match }) => h.div(h.session(match, FieldView)))
 const lobby = Story.run(LobbyView).pipe(Effect.provide(Input.layer(PadKeys, CameraKeys)))
 
-const running = (x: number): Input.Frame => ({ actions: { [Pad.MoveX.id]: x }, groups: [] })
+const running = (x: number): Input.Frame => ({ actions: { [Pad.Move.x.id]: x }, groups: [] })
 /** The newest tick the page predicts, which a runner has a place on its path for. */
 const tickOf = (story: Story.Local) => Effect.map(story.look(Field, field => field.mine), ran => ran!.path.length)
 
 describe("an online session", () => {
   it("is sent the stick as the camera turned it when it was sampled, and never turns it again", () =>
     inRoom(online, lobby, ({ story, host, beat, play }) => Effect.gen(function*() {
-      yield* story.hold(0, Pad.MoveX, 1)
-      yield* story.hold(0, Pad.MoveY, -1)
+      yield* story.hold(0, Pad.Move, { x: 1, y: -1 })
       yield* story.hold(0, Camera.Turn, 0.5)
       /** By tick: the vector it must have been sent with, and what this page thought its rival did in it. */
       const expected = new Map<number, readonly number[]>(), guessed = new Map<number, readonly number[]>()
@@ -120,8 +121,8 @@ describe("an online session", () => {
           jumps++
         }
         yield* story.tick()
-        const to = yield* tickOf(story), { MoveX, MoveY } = turned(1, -1, yaw)
-        for (let tick = from + 1; tick <= to; tick++) expected.set(tick, [MoveX, MoveY].map(stepped))
+        const to = yield* tickOf(story)
+        for (let tick = from + 1; tick <= to; tick++) expected.set(tick, turned(yaw))
         guessed.set(to, (yield* story.look(Field, field => field.theirs))!.path[to - 1]!)
         steps.add(to - from)
         // The clock of the room runs slow and then fast, and the rival keeps turning round.
@@ -135,7 +136,8 @@ describe("an online session", () => {
       expect([...guessed].filter(([tick, guess]) => String(chased.path[tick - 1]) !== String(guess)).length).toBeGreaterThan(5)
       expect(expected.size).toBeGreaterThan(150)
       expect(new Set([...expected.values()].map(String)).size).toBeGreaterThan(100)
-      expect([...expected].filter(([tick, vector]) => String(ran.path[tick - 1]) !== String(vector))).toEqual([])
+      expect([...expected].filter(([tick, way]) => !way.every((n, i) => Math.abs(n - ran.path[tick - 1]![i]!) < 1e-9))).toEqual([])
+      expect(Math.max(...ran.path.map(way => Vec2.length(Vec2.make(way[0]!, way[1]!))))).toBeLessThan(1 + 1e-9)
       expect(ran.jumps).toBe(jumps)
 
       // The recording holds what was sent, so a replay needs no camera.
@@ -149,7 +151,7 @@ describe("an online session", () => {
   it("shows the newest prediction after several ticks without a paint", () =>
     inRoom(online, lobby, ({ story }) => Effect.gen(function*() {
       const before = yield* tickOf(story)
-      yield* story.hold(0, Pad.MoveX, 1)
+      yield* story.hold(0, Pad.Move, Vec2.unitX)
       yield* story.tick(3)
       const now = Option.getOrThrow(yield* story.read(lobby => lobby.match.predicted(field => field.mine)))
       const agreed = Option.getOrThrow(yield* story.read(lobby => lobby.match.read(field => field.mine)))
@@ -161,7 +163,7 @@ describe("an online session", () => {
 
   it("keeps its connection and gets a centred stick while a map covers it", () =>
     inRoom(online, lobby, ({ story, host, play, links }) => Effect.gen(function*() {
-      yield* story.hold(0, Pad.MoveX, 1)
+      yield* story.hold(0, Pad.Move, Vec2.unitX)
       yield* play(10)
       for (let i = 0; i < 2; i++) {
         yield* story.click(Lobby, Camera.Map)
@@ -289,7 +291,7 @@ describe("an online session", () => {
 })
 
 describe("a session of this machine", () => {
-  const pages = (change: (values: Input.Values<typeof Pad>, seat: Seat.Id) => { readonly MoveX?: number; readonly MoveY?: number }) => {
+  const pages = (change: (values: Input.Values<typeof Pad>, seat: Seat.Id) => { readonly Move?: Vec2.Vec2; readonly Lean?: number }) => {
     class Mapper extends Node.Service<Mapper>()("Mapper", {
       make: Effect.gen(function*() {
         const { id } = yield* Seat.Me
@@ -309,20 +311,20 @@ describe("a session of this machine", () => {
 
   it("is sent each seat's frame as the page maps it, held to the range of its axes", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* pages(({ MoveX, Jump }, seat) =>
-        seat === 0 ? {} : { MoveY: MoveX * -9, ...(Jump && { MoveX: 0 }) })
-      yield* story.hold(0, Pad.MoveX, 1)
-      yield* story.hold(1, Pad.MoveX, 1)
+      const story = yield* pages(({ Move, Jump }, seat) =>
+        seat === 0 ? {} : { Lean: Move.x * -9, ...(Jump && { Move: Vec2.make(0, 9) }) })
+      yield* story.hold(0, Pad.Move, Vec2.unitX)
+      yield* story.hold(1, Pad.Move, Vec2.unitX)
       yield* story.tick(2)
       const last = (whose: "mine" | "theirs") => Effect.map(story.look(Field, field => field[whose]), ran =>
-        ({ at: ran!.path.at(-1), jumps: ran!.jumps }))
-      expect(yield* last("mine")).toEqual({ at: [1, 0], jumps: 0 })
-      // An axis it leaves out stays as it was, and one it sends too far stops at the end.
-      expect(yield* last("theirs")).toEqual({ at: [1, -1], jumps: 0 })
+        ({ at: ran!.path.at(-1), lean: ran!.lean, jumps: ran!.jumps }))
+      expect(yield* last("mine")).toEqual({ at: [1, 0], lean: 0, jumps: 0 })
+      // What it leaves out stays as it was, and an axis it sends too far stops at the end.
+      expect(yield* last("theirs")).toEqual({ at: [1, 0], lean: -1, jumps: 0 })
       // It may read a button. The press itself goes on as it came.
       yield* story.hold(1, Pad.Jump, true)
       yield* story.tick()
-      expect(yield* last("theirs")).toEqual({ at: [0, -1], jumps: 1 })
+      expect(yield* last("theirs")).toEqual({ at: [0, 1], lean: -1, jumps: 1 })
     }))))
 
   it("fails the tick when the mapping throws, and says why", () =>
@@ -342,6 +344,6 @@ describe("a session of this machine", () => {
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const story = yield* pages(() => ({ Jump: 1 }) as {})
       const failure = yield* Effect.flip(story.tick())
-      expect(String(failure.cause)).toContain("Field.Jump is not an axis. Only an axis can be mapped")
+      expect(String(failure.cause)).toContain("Field.Jump is not an axis. Only an axis or a vector can be mapped")
     }))))
 })

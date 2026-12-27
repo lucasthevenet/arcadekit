@@ -3,7 +3,7 @@ import { acts, captured, didOf, driving, own, valuesOf } from "../internal/node/
 import type { Heard } from "../internal/node/cell.js"
 import type { FromPlayer } from "../Message.js"
 import type { Current, Deferred, InMatch, InTick, Later, Listens, Making, OnPage, Owned } from "../Node.js"
-import type { Action, Axis, Button, Group, Pressable, Values } from "./actions.js"
+import type { Action, Button, Group, Pressable, Value, Values } from "./actions.js"
 
 /** Asks the game to list each action of a group in `input`. */
 export type ListensTo<G> = { readonly [K in keyof G]: G[K] extends Action<infer Id> ? Listens<Id> : never }[keyof G]
@@ -15,7 +15,7 @@ export type EachListens<Id extends string> = Id extends string ? Listens<Id> : n
  * `Seat.of` for one that the node names, and `Player.anyone` and `Seat.anyone` for everybody.
  */
 export interface Controls<Need, By> {
-  /** What the axes and buttons of a group read on this tick. */
+  /** What the axes, buttons and vectors of a group read on this tick. */
   readonly read: <const G extends Group>(group: G) => Effect.Effect<Values<G>, never, Current | Need | InTick | ListensTo<G>>
   /** A button goes down. */
   readonly pressed: <Id extends string>(action: Action<Id, Button>) => Effect.Effect<
@@ -33,7 +33,7 @@ export interface Controls<Need, By> {
 }
 
 /**
- * What the axes and buttons of a group read on this tick, for whoever the branch of this node belongs to. Below
+ * What the axes, buttons and vectors of a group read on this tick, for whoever the branch of this node belongs to. Below
  * `Player.each` that is a player, and on a page, below `Seat.each`, it is a seat. In a game with `players: 1` it is the
  * player, wherever the node is.
  *
@@ -123,9 +123,7 @@ export const capture: Controls<Owned, void>["capture"] = what => captured(what, 
 
 /** What a bot does with a group in one tick. What it leaves out is let go. */
 export type Driven<G> = {
-  readonly [K in keyof G]?: G[K] extends Action<string, infer C>
-    ? C extends Axis ? number : C extends Button ? boolean : never
-    : never
+  readonly [K in keyof G]?: Value<G[K]>
 }
 
 /**

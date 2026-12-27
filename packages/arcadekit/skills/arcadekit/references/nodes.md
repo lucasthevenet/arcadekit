@@ -52,6 +52,7 @@ export class Beacon extends Node.Service<Beacon>()("Beacon", {
 | Kind | Use |
 | --- | --- |
 | `Input.axis({ steps? })` | A value from -1 to 1, such as steering |
+| `Input.vector({ steps?, deadZone? })` | A direction, read as `{ x, y }` and never longer than 1, such as where to walk. In `Input.bind` it has `{ x: [...], y: [...] }`. Do not make it of two axes |
 | `Input.button({ repeat?, global? })` | Anything on or off |
 
 What carries data, such as the item to buy, is a message of the player: `class Buy extends Message.player("Shop.Buy", { item: Schema.String }) {}`. A view sends `new Buy({ item })`. If a key could do it, it is an input. If it carries data, it is a message.

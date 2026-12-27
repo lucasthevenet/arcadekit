@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Effect, Schema } from "effect"
 import { Input, Message } from "arcadekit"
 import { TestDevices } from "arcadekit/testing"
 
@@ -79,3 +79,35 @@ const wrongButton: Input.Buttons<typeof Hold> = "Stow"
 // @ts-expect-error a frame is read-only
 frame.actions["Sail.Boost"] = { held: true, pressed: true }
 void [notGlobal, wrongName, wrongButton, read]
+
+const Walk = Input.actions("Walk", { Move: Input.vector({ steps: 127, deadZone: 0.15 }), Jump: Input.button() })
+const stick = [Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX"), Input.pointer("x")]
+const WalkKeys: Input.Bound<"Walk.Move" | "Walk.Jump"> = Input.bind(Walk, { Move: { x: stick, y: [] }, Jump: [] })
+// It is two axes in a frame and in a saved binding, with ids of their own.
+const half: Input.Action<"Walk.Move.x", Input.Axis> = Walk.Move.x
+const whole: Input.VectorAction<"Walk.Move"> = Walk.Move
+const way: { readonly x: number; readonly y: number } = ({} as Input.Values<typeof Walk>).Move
+Input.sampler({ controls: [WalkKeys] }).hold(Walk.Move, { x: 1, y: 0 }).move({ x: 0, y: 1 })
+void [half, whole, way]
+
+// @ts-expect-error a vector has a line for each of its axes
+Input.bind(Walk, { Move: { x: stick }, Jump: [] })
+// @ts-expect-error and not one list for both
+Input.bind(Walk, { Move: stick, Jump: [] })
+// @ts-expect-error a wheel says how far it turned, which is no direction
+Input.bind(Walk, { Move: { x: [Input.wheel("x")], y: [] }, Jump: [] })
+// @ts-expect-error a key is down or up
+Input.bind(Walk, { Move: { x: [Input.key("KeyA")], y: [] }, Jump: [] })
+// @ts-expect-error a button has one list
+Input.bind(Walk, { Move: { x: [], y: [] }, Jump: { x: [], y: [] } })
+// @ts-expect-error a vector has no press
+Input.pressed(Walk.Move)
+// @ts-expect-error it is not a button of its group
+const stickButton: Input.Buttons<typeof Walk> = "Move"
+// @ts-expect-error an element that holds a vector has a place for it
+Input.sampler({ controls: [WalkKeys] }).hold(Walk.Move, 1)
+// @ts-expect-error a map gives a vector back whole
+Input.map(Walk, () => Effect.succeed({ Move: 1 }))
+// @ts-expect-error so does a bot
+Input.drive(Walk, Effect.succeed({ Move: { x: 1 } }))
+void stickButton

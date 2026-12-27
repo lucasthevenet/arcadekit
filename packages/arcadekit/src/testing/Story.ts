@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect"
 import * as Scope from "effect/Scope"
 import * as Browser from "../browser/Browser.js"
 import type { Size } from "../browser/Renderer.js"
-import type { Action, Axis, Button, ButtonSource, Pressable, StickSource, Value } from "../input/actions.js"
+import type { Action, ButtonSource, LevelOf, Pressable, StickSource, Value } from "../input/actions.js"
 import type { GamepadState, Receiver } from "../input/Devices.js"
 import { type Act, type Frame, type Press, neutral, raise } from "../input/frame.js"
 import { given as layers } from "../input/layer.js"
@@ -12,6 +12,7 @@ import { freeze } from "../internal/data.js"
 import type { TickFailed } from "../internal/errors.js"
 import { buttonBit } from "../internal/input.js"
 import { jsonOf } from "../internal/json.js"
+import { levels } from "../internal/parts.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
 import { type Args, type Closed, compiledOf, type Game, type InScope, listed, type ServicesOf, type Shape } from "../internal/kernel/game.js"
 import { filled } from "../internal/kernel/players.js"
@@ -75,7 +76,7 @@ export interface Story<out S extends Shape = Shape> {
   readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, never, any>) => A
   readonly tick: (ticks?: number) => void
   /** Hold a control until it is set again. A button is pressed on the first tick and held after it. */
-  readonly hold: <const A extends Action<string, Axis | Button>>(player: Player.Id, action: A, value: Value<A>) => void
+  readonly hold: <const A extends Action>(player: Player.Id, action: A, value: Value<A>) => void
   /** Hold a button for one tick and release it for one. */
   readonly press: (player: Player.Id, input: Pressable) => void
   /** Send a `Message.player` and run the tick that hears it. */
@@ -191,9 +192,11 @@ function telling(
     },
     hold(player, action, value) {
       const values = own(player)
-      if (action.control._tag === "Axis") {
-        if (value === 0) values.delete(action.id)
-        else values.set(action.id, value as number)
+      if (typeof value !== "boolean") {
+        for (const [{ id }, level] of levels(action, value as LevelOf<Action>)) {
+          if (level === 0) values.delete(id)
+          else values.set(id, level)
+        }
         return
       }
       if (value === false) values.set(action.id, { held: false, pressed: false })
@@ -248,7 +251,7 @@ export interface Local<out Root = unknown, E = never, R = never> {
    * Hold a control on a seat until it is set again. A button is pressed on the first tick and held after it. An axis
    * that only a wheel drives is turned this far in every tick. It goes through the same routing as hardware.
    */
-  readonly hold: <const A extends Action<string, Axis | Button>>(seat: number, action: A, value: Value<A>) => Effect.Effect<void>
+  readonly hold: <const A extends Action>(seat: number, action: A, value: Value<A>) => Effect.Effect<void>
   /** Hold a button for one tick and release it for one. */
   readonly press: (seat: number, input: Pressable) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
   /** Send a `Message.player` for a seat and run the tick that hears it. */
@@ -417,14 +420,12 @@ export function run<const V extends Browser.Root<unknown>, E = never, PR = never
       }),
       hold: (seat, action, value) =>
         Effect.sync(() => {
+          if (typeof value !== "boolean") {
+            for (const [{ id }, level] of levels(action, value as LevelOf<Action>)) own(seat).set(id, level)
+            return
+          }
           const was = own(seat).get(action.id)
-          const holding = typeof value === "boolean" ? value : value !== 0
-          own(seat).set(
-            action.id,
-            action.control._tag === "Axis"
-              ? Number(value)
-              : { held: holding, pressed: holding && !(typeof was === "object" && was.held && !was.pressed) }
-          )
+          own(seat).set(action.id, { held: value, pressed: value && !(typeof was === "object" && was.held && !was.pressed) })
         }),
       press: (seat, input) =>
         Effect.gen(function*() {

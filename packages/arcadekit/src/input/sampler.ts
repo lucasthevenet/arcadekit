@@ -1,6 +1,10 @@
 import { freeze } from "../internal/data.js"
 import { buttonBit, clamp, scalar } from "../internal/input.js"
-import { type Action, type AxisSource, type Binding, type ButtonSource, sourcesOf, type StickOptions } from "./actions.js"
+import { levels, type Part, partsOf } from "../internal/parts.js"
+import { magnitude } from "../math/internal.js"
+import {
+  type Action, type AxisSource, type Binding, type ButtonSource, type LevelOf, sourcesOf, type StickOptions, type VectorAction
+} from "./actions.js"
 import type { Entry, Frame } from "./frame.js"
 import type { GamepadState, Pointer, Receiver } from "./Devices.js"
 import { defaultsOf, type Station } from "./layer.js"
@@ -8,9 +12,9 @@ import { defaultsOf, type Station } from "./layer.js"
 type Pads = readonly (GamepadState | null)[]
 
 /** An action that is held without a device, such as by a button of the page under a finger. */
-export interface Hold {
-  /** Put an axis somewhere else. */
-  readonly move: (value: number) => void
+export interface Hold<V = LevelOf<Action>> {
+  /** Put an axis or a vector somewhere else. */
+  readonly move: (value: V) => void
   readonly end: () => void
 }
 
@@ -20,9 +24,9 @@ export interface Sampler extends Receiver {
   readonly sample: (pads?: Pads) => Frame
   /**
    * Hold an action until `end`, whether or not a device drives it. A button is pressed by it unless something holds it
-   * already. An axis stands at `value`, from -1 to 1.
+   * already. An axis stands at `value`, from -1 to 1, and a vector at `{ x, y }`.
    */
-  readonly hold: (action: Action, value?: number) => Hold
+  readonly hold: <const A extends Action>(action: A, value?: LevelOf<A>) => Hold<LevelOf<A>>
   /** Read other sources from now on. What is held stays held, and none of it counts as a new press. */
   readonly rebind: (bindings: readonly Binding[]) => void
 }
@@ -41,6 +45,8 @@ interface Tracked {
   readonly axes: readonly AxisSource[]
   readonly buttons: readonly ButtonSource[]
   readonly steps: number | undefined
+  /** The vector that this is an axis of, and which one. */
+  readonly of?: { readonly vector: VectorAction; readonly end: "x" | "y" }
   readonly delay: number
   readonly interval: number
   age: number
@@ -71,7 +77,9 @@ function shaped(n: number, { deadZone = 0, curve = 1 }: StickOptions) {
  * and a `repeat` button is pressed again on its repeat ticks. Axes are quantized to their `steps`, the strongest
  * source wins an axis and any source holds a button. An axis that a wheel wins is also in `turned`, because only
  * sampling knows which source moved it. On the tick a physical button goes down, the actions it
- * drives for this seat form one press group, so that routing can tell one button from two.
+ * drives for this seat form one press group, so that routing can tell one button from two. The two axes of a vector are
+ * two entries. Its dead zone is round, and it counts for sticks and for what an element holds, so that a stick that rests
+ * beside its center does not bend the way of a key.
  *
  * Bindings for actions this sampler does not know, and sources of the wrong kind for their action, are ignored.
  *
@@ -98,7 +106,7 @@ export function sampler(options: SamplerOptions): Sampler {
   const defaults = (action: Action) => table(action, 0)
   const driven = new Map<string, string[]>()
   const pointerSources: (ButtonSource & { readonly _tag: "PointerDown" })[] = []
-  const tracking = (action: Action, sources: readonly (AxisSource | ButtonSource)[]): Tracked => {
+  const tracking = (action: Part, sources: readonly (AxisSource | ButtonSource)[], of?: Tracked["of"]): Tracked => {
     const axes: AxisSource[] = []
     const buttons: ButtonSource[] = []
     function drives(source: ButtonSource) {
@@ -130,13 +138,16 @@ export function sampler(options: SamplerOptions): Sampler {
     return {
       id: action.id, axis: control._tag === "Axis", axes, buttons,
       steps: control._tag === "Axis" ? control.steps : undefined,
-      delay: repeat?.delay ?? 0, interval: repeat?.interval ?? 0, age: 0
+      ...(of && { of }), delay: repeat?.delay ?? 0, interval: repeat?.interval ?? 0, age: 0
     }
   }
+  const trackAll = (action: Action, from: (part: Part) => readonly (AxisSource | ButtonSource)[]) => partsOf(action).map((part, i) =>
+    tracking(part, from(part), action.control._tag === "Vector" ? { vector: action as VectorAction, end: i === 0 ? "x" : "y" } : undefined))
   /** What was held here and is not among the actions of this seat. No device drives it. */
   const others = new Map<string, Action>()
   const track = (bindings: readonly Binding[] | undefined) => [
-    ...own.map(action => tracking(action, sourcesOf(defaults, action, seat, bindings))), ...[...others.values()].map(action => tracking(action, []))
+    ...own.flatMap(action => trackAll(action, part => sourcesOf(defaults, part, seat, bindings))),
+    ...[...others.values()].flatMap(action => trackAll(action, () => []))
   ]
   let tracked = track(options.bindings)
   interface Holding {
@@ -248,6 +259,30 @@ export function sampler(options: SamplerOptions): Sampler {
     }
   }
 
+  const heldAt = (id: string) => [...holds, ...tapped].filter(hold => hold.id === id).map(({ value }) => value)
+  const most = (values: readonly number[]) => values.reduce((most, next) => Math.abs(next) > Math.abs(most) ? next : most, 0)
+
+  /** Where a vector stands without its keys, after its dead zone. It leaves the dead zone from 0 and keeps its direction. */
+  function tilted({ x, y, control: { deadZone = 0 } }: VectorAction) {
+    const [atX, atY] = [x, y].map(({ id }) =>
+      most([...tracked.find(action => action.id === id)!.axes.filter(({ _tag }) => _tag !== "Keys").map(value), ...heldAt(id)])) as [number, number]
+    const far = magnitude(atX, atY), by = far <= deadZone ? 0 : Math.min(1, (far - deadZone) / (1 - deadZone)) / far
+    return { x: atX * by, y: atY * by }
+  }
+
+  /** One thing that holds an entry. */
+  function holdPart(action: Part, value: number): Hold<number> {
+    const own = tracked.find(({ id }) => id === action.id)!, hold: Holding = { id: action.id, value, fresh: true }
+    if (!own.axis && !holding(own)) starts.add(action.id)
+    holds.add(hold)
+    return {
+      move(value) { hold.value = value },
+      end() {
+        if (holds.delete(hold) && hold.fresh) tapped.add(hold)
+      }
+    }
+  }
+
   return {
     key(code, pressed) {
       if (held.has(code) === pressed) return
@@ -279,19 +314,16 @@ export function sampler(options: SamplerOptions): Sampler {
       scroll.y += y
     },
     poll,
-    hold(action, value = 1) {
-      if (!tracked.some(({ id }) => id === action.id)) {
+    hold(action, value) {
+      const parts = partsOf(action)
+      if (!tracked.some(({ id }) => id === parts[0]!.id)) {
         others.set(action.id, action)
-        tracked = [...tracked, tracking(action, [])]
+        tracked = [...tracked, ...trackAll(action, () => [])]
       }
-      const own = tracked.find(({ id }) => id === action.id)!, hold: Holding = { id: action.id, value, fresh: true }
-      if (!own.axis && !holding(own)) starts.add(action.id)
-      holds.add(hold)
+      const all = levels(action, value ?? (parts.length > 1 ? { x: 0, y: 0 } : 1)).map(([part, value]) => holdPart(part, value))
       return {
-        move(value) { hold.value = value },
-        end() {
-          if (holds.delete(hold) && hold.fresh) tapped.add(hold)
-        }
+        move(value) { for (const [i, [, one]] of levels(action, value).entries()) all[i]!.move(one) },
+        end() { for (const one of all) one.end() }
       }
     },
     rebind(bindings) {
@@ -327,7 +359,8 @@ export function sampler(options: SamplerOptions): Sampler {
           let wheel = false
           /** Where the axis stands without a wheel. */
           let at = 0
-          for (const source of action.axes) {
+          if (action.of) best = at = most([...action.axes.filter(({ _tag }) => _tag === "Keys").map(value), tilted(action.of.vector)[action.of.end]])
+          else for (const source of action.axes) {
             const next = value(source)
             const turns = source._tag === "Wheel"
             if (Math.abs(next) > Math.abs(best)) {
@@ -336,7 +369,7 @@ export function sampler(options: SamplerOptions): Sampler {
             }
             if (!turns && Math.abs(next) > Math.abs(at)) at = next
           }
-          for (const { id, value } of [...holds, ...tapped]) if (id === action.id) {
+          if (!action.of) for (const value of heldAt(action.id)) {
             if (Math.abs(value) > Math.abs(best)) [best, wheel] = [value, false]
             if (Math.abs(value) > Math.abs(at)) at = value
           }

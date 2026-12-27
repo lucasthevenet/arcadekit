@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect"
 import type { Action, Group } from "../../input/actions.js"
 import type { Act } from "../../input/frame.js"
 import type { FromPlayer, Sent } from "../../Message.js"
+import { partsOf, strongest } from "../parts.js"
 import { acting, isFromPlayer } from "../said.js"
 import { type Doing, doing, sending } from "./bots.js"
 import { cellOf, type Heard, heardAs, signalOf } from "./cell.js"
@@ -31,19 +32,13 @@ export const own: Whose = (node, context) => {
 const asking = <A>(ask: (node: Live, context: Context.Context<never>) => A): Effect.Effect<A> =>
   Effect.map(Effect.context<never>(), context => ask(Context.getUnsafe(context as Context.Context<Current>, Current), context))
 
-/** The axes and buttons of a group on this tick. Of everybody it is the strongest axis, and any button that is down. */
+/** What the actions of a group read on this tick. Of everybody it is the strongest axis, the longest vector and any button that is down. */
 export const valuesOf = (group: Group, whose: Whose) => asking((node, context) => {
   const { tree } = node, { beat } = rest(node), player = whose(node, context)
   if (!beat) throw new TypeError("There is input only while the game ticks")
-  const of = (player: string, action: string) => tree.hears(node, player, action) ? beat.level(player, action) : 0
-  return Object.fromEntries(Object.entries(group).map(([name, { id, control }]) => {
-    const value = player !== undefined ? of(player, id)
-      : beat.players.reduce((most, { id: other }) => {
-        const next = of(other, id)
-        return Math.abs(next) > Math.abs(most) ? next : most
-      }, 0)
-    return [name, control._tag === "Axis" ? value : value !== 0]
-  }))
+  const all = (player === undefined ? beat.players.map(({ id }) => id) : [player]).map(player =>
+    (action: string) => tree.hears(node, player, action) ? beat.level(player, action) : 0)
+  return Object.fromEntries(Object.entries(group).map(([name, action]) => [name, strongest(action, all)]))
 })
 
 interface Did {
@@ -76,7 +71,7 @@ export const captured = (what: "all" | readonly (Action | Group | FromPlayer)[],
   asking((node, context) => {
     const actions = what === "all" ? what : new Set(what.flatMap(one => {
       if (isFromPlayer(one)) return [one.tag]
-      return ("id" in one && "control" in one ? [one as Action] : Object.values(one as Group)).map(({ id, control }) => {
+      return ("id" in one && "control" in one ? [one as Action] : Object.values(one as Group)).flatMap(partsOf).map(({ id, control }) => {
         if (control._tag === "Button" && control.global) throw new TypeError(`Nobody can hold back a global action: ${id}`)
         return id
       })

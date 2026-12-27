@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import { Component, type View as UiView } from "effect/ui"
 import type { Html } from "effect/ui/html"
-import type { Action, Axis, Pressable } from "../../input/actions.js"
+import type { Action, Axis, Pressable, Vector } from "../../input/actions.js"
 import type { Act } from "../../input/frame.js"
 import type { Accepts, Announces, Later, Listens, OnPage } from "../../Node.js"
 import type { Current, Making, Wiring } from "../node/tree.js"
@@ -87,10 +87,11 @@ export type HtmlHelper<Shape = unknown> = UiView.WithTags<Doing<Shape>, {}, Html
    * `h.button.attrs(h.hold(Pad.Brake))`. Space and Enter hold a button too while the element has the focus.
    *
    * An axis stands where the pointer is across the element: 0 in the middle, and -1 and 1 at the left and the right edge,
-   * or with `along: "y"` at the upper and the lower one.
+   * or with `along: "y"` at the upper and the lower one. A vector goes both ways: it points from the middle of the element to
+   * the pointer, and is 1 long at an edge and beyond it.
    */
   readonly hold: {
-    (action: Pressable): Holdable
+    (action: Pressable | Action<string, Vector>): Holdable
     (action: Action<string, Axis>, options?: { readonly along?: "x" | "y" }): Holdable
   }
   /** Show the nearest nodes below this one that have a view in this list, each where it stands in the tree. */

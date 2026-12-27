@@ -48,6 +48,7 @@ export function acting(value: unknown): Act {
     const { id, control } = value as { readonly id?: unknown; readonly control?: { readonly _tag?: unknown } }
     if (control?._tag === "Button") return value as Act
     if (control?._tag === "Axis") throw new TypeError(`${String(id)} is an axis, and only a button can be pressed`)
+    if (control?._tag === "Vector") throw new TypeError(`${String(id)} is a vector, and only a button can be pressed`)
     if ("_tag" in value) throw new TypeError(`${String(value._tag)} is no message of a player. Declare it with Message.player, and make it with new`)
   }
   if (isFromPlayer(value)) throw new TypeError(`Make a ${value.tag} with its data: new ${value.tag.split(".").at(-1)!}({ … })`)
