@@ -11,7 +11,7 @@ export const finish = 304
 const start = { x: 16, height: 0, vy: 0 }
 
 export const Pad = Input.actions("Pad", {
-  Jump: Input.button([Input.key("Space"), Input.press()])
+  Jump: Input.button([Input.key("Space"), Input.click()])
 })
 
 export class GemRun extends Node.Service<GemRun>()("GemRun", {

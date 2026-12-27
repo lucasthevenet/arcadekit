@@ -69,7 +69,7 @@ export const Controls = Input.actions("Meadow", {
   Select: Input.choice({ flower }),
   X: Input.axis([Input.pointer("x", { surface: true })]),
   Y: Input.axis([Input.pointer("y", { surface: true })]),
-  Tap: Input.button([Input.press({ surface: true })]),
+  Tap: Input.button([Input.click({ surface: true })]),
   Pause: Input.button([Input.key("Space")]),
   Weather: Input.button([Input.key("KeyR")]),
   Advance: Input.button([Input.key("KeyN")]),

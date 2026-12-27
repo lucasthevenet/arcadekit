@@ -22,7 +22,7 @@ export const Pad = Input.actions("Rally", {
   ], { steps: 127 }),
   /** A control is in hand. While none is, the paddle stays where it was sent. */
   Hold: Input.button([
-    Input.press({ zone: field }), Input.key("ArrowUp"), Input.key("ArrowDown"),
+    Input.click({ zone: field }), Input.key("ArrowUp"), Input.key("ArrowDown"),
     Input.key("KeyW"), Input.key("KeyS")
   ]),
   /** One step of the page's own arrow buttons. */

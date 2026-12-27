@@ -45,8 +45,10 @@ const Runner = Input.actions("Runner", {
 const seats = TestDevices.seats({ actions: [Runner] })
 seats.at(1, d => d.key("KeyD", true).tap("Space"))
   .at(3, d => d.key("KeyD", false).axis(0, "LeftX", -0.5))
-const moves = seats.advance(3).map(([frame]) => Input.read(frame!, Runner.Move)) // [1, 1, -0.5]
+const moves = seats.advance(3).map(([frame]) => frame!.actions[Runner.Move.id]) // [1, 1, -0.5]
 ```
+
+A frame leaves out an action that is neutral. An axis is a number, and a button is `{ held, pressed }`.
 
 `sample()` advances one tick and returns one frame per seat. Pass `count: 2` for two seats and `bindings` to replace the defaults of a seat. `pointer`, `touch` and `wheel` use the production coordinates. Set one gamepad axis or button by name or index, replace a whole pad with `pad(slot, state)`, or unplug it with `pad(slot, null)`. `blur()` releases everything.
 

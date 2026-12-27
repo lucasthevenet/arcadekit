@@ -22,7 +22,7 @@ A node is one class for one thing, such as a car, a turret or a menu. It has its
 This paddle moves up and down and turns when the player presses a button. The page around it has a pause. Before, with scenes:
 
 ```ts title="before.ts"
-const Pad = Input.actions("Court", { Turn: Input.button([Input.key("Space"), Input.press()]) })
+const Pad = Input.actions("Court", { Turn: Input.button([Input.key("Space"), Input.click()]) })
 const Keys = Input.actions("Page", { Pause: Input.button([Input.key("KeyP")]) })
 
 const Court = Scene.simulation({
@@ -59,7 +59,7 @@ import { Effect } from "effect"
 import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 
-const Pad = Input.actions("Court", { Turn: Input.button([Input.key("Space"), Input.press()]) })
+const Pad = Input.actions("Court", { Turn: Input.button([Input.key("Space"), Input.click()]) })
 const Keys = Input.actions("Page", { Pause: Input.button([Input.key("KeyP")]) })
 
 class Court extends Node.Service<Court>()("Court", {
@@ -180,11 +180,11 @@ export const play = (element: Element) =>
 | `Action.make`, `Message.player("Play", { input: { card } })`, or `Message.make` for what a player asked | `Play: Input.choice({ card })` in `Input.actions` |
 | `Input.vector()` | Two axes. Clamp the pair in the node when diagonals must not be faster. |
 | `onPress`, `triggers` on a view | `Node.connect(Input.pressed(Pad.Turn), …)` in a game, `Seat.anyone.pressed` on a page |
-| `Input.mouse()`, `Input.touch()` | `Input.press({ device: "mouse" })`, `Input.press({ device: "touch" })` |
+| `Input.mouse()`, `Input.touch()` | `Input.click({ device: "mouse" })`, `Input.click({ device: "touch" })` |
 | `Input.touchAxis(axis, zone)` for a stick on the screen | `Input.pointer(axis, { zone, hover: false })`, which a resting mouse does not move |
 | `Input.any(a, b)`, `Input.strongest(a, b)` | List both sources |
 | `Input.analog(source, options)` | `deadZone` and `curve` on `Input.padAxis` |
-| `Input.touch(zone)`, `Input.touchAxis(axis, zone)` | `zone` on `Input.press` and `Input.pointer`, in fractions of the mounted element |
+| `Input.touch(zone)`, `Input.touchAxis(axis, zone)` | `zone` on `Input.click` and `Input.pointer`, in fractions of the mounted element |
 | `$.inputOf(id)`, `$.player.input` | `yield* Input.read(Pad)`, or `Player.of(id).read(Pad)`. A system lists its controls in `actions` and reads each player's from `seats`. |
 | Profile selection and patches, `Input.Rebind` | `Input.bindings` in the branch of a seat. See [rebinding](/guides/input/#rebind-controls). |
 
@@ -346,6 +346,8 @@ The same steps apply to 3D. These names changed as well.
 | `Node.input(Pad, player)`, `Node.pressed(Pad.Menu, player)` and `Node.press(Pad.Boost, player)` on a page | `Input.read(Pad)`, `Input.pressed(Pad.Menu)` and `Input.press(Pad.Boost)` in the branch of a seat, or `Seat.of(seat)` |
 | `Node.pressed(Pad.Menu)` on a page, with `{ player, data }` | `Seat.anyone.pressed(Pad.Menu)`, with `{ by, data }` |
 | `Node.capture("all")` on a page | `Seat.anyone.capture("all")` |
+| `Input.press()` as the source of a button | `Input.click()`, with the same options. A binding that a player saved still works |
+| `Input.read(frame, Pad.Steer)` and `Input.pressed(frame, Pad.Boost)` | Removed. `frame.actions[Pad.Steer.id]` is a number, or `{ held, pressed }` for a button, and absent when neutral |
 | `Input.Bindings`, with a seat in every call | `Input.bindings` in the branch of a seat, or `Seat.of(seat).bindings` |
 | `actions` of `Browser.run`, `Browser.attach` and `Story.run` | `input`, which also takes games. What the page listens to and `input` lacks does not compile |
 | `authority` on a host or a session | Removed. What the authority says belongs to no player |

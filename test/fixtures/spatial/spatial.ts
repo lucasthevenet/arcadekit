@@ -26,7 +26,7 @@ class Moved extends Message.make("Moved") {}
 export const Scanner = Input.actions("Survey", {
   X: Input.axis([Input.pointer("x", { surface: true })]),
   Y: Input.axis([Input.pointer("y", { surface: true })]),
-  Drag: Input.button([Input.press({ surface: true })]),
+  Drag: Input.button([Input.click({ surface: true })]),
   /** The page's own controls: the index in use, the radius it searches and whether time runs. */
   Configure: Input.choice(config)
 })

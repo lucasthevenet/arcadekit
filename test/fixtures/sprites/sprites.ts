@@ -22,7 +22,7 @@ export function advance(run: ReturnType<typeof start>) {
 
 /** Tap the sky, or press up or down, to change rails. */
 export const Pad = Input.actions("Cart", {
-  Hop: Input.button([Input.key("ArrowUp"), Input.key("ArrowDown"), Input.press({ surface: true })]),
+  Hop: Input.button([Input.key("ArrowUp"), Input.key("ArrowDown"), Input.click({ surface: true })]),
   Play: Input.button()
 })
 

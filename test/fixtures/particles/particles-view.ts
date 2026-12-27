@@ -10,7 +10,7 @@ const width = 860, height = 430
 
 /** Drag across the sky to lead the ribbon. A tap scatters sparks where it lands. The page's buttons do the rest. */
 const Pad = Input.actions("Bloom", {
-  Touch: Input.button([Input.press({ surface: true })]),
+  Touch: Input.button([Input.click({ surface: true })]),
   X: Input.axis([Input.pointer("x", { surface: true })]),
   Y: Input.axis([Input.pointer("y", { surface: true })]),
   Burst: Input.button(),

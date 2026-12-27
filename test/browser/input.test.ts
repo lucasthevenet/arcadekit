@@ -10,7 +10,7 @@ const left = { x: 0, y: 0, width: 0.5, height: 1 }
 const Pad = Input.actions("Devices", {
   Steer: Input.axis([Input.keys("KeyA", "KeyD")]),
   X: Input.axis([Input.pointer("x", { surface: true })]),
-  Drag: Input.button([Input.press({ device: "mouse", surface: true })]),
+  Drag: Input.button([Input.click({ device: "mouse", surface: true })]),
   Zoom: Input.axis([Input.wheel("y")]),
   Near: Input.axis([Input.pointer("x", { zone: left })]),
   Far: Input.axis([Input.pointer("x", { zone: { ...left, x: 0.5 } })]),

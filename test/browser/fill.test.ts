@@ -17,7 +17,7 @@ type Name = typeof renderers[number]
 const Pad = Input.actions("Fill", {
   X: Input.axis([Input.pointer("x", { surface: true })]),
   Y: Input.axis([Input.pointer("y", { surface: true })]),
-  Hold: Input.button([Input.press({ surface: true })])
+  Hold: Input.button([Input.click({ surface: true })])
 })
 /** What the page hears of the pointer. */
 class Board extends Node.Service<Board>()("Board", {

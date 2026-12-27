@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema"
 import { freeze } from "../internal/data.js"
 import { isChosen, isPress, restOf, turnOf } from "../internal/input.js"
-import type { Action, Axis, Button, Pressable, Value } from "./actions.js"
+import type { Pressable } from "./actions.js"
 
 /** `pressed` is the edge found when the device was sampled. A tap shorter than a tick is pressed and not held. */
 export interface Press {
@@ -125,17 +125,4 @@ export function merge(first: Frame, second: Frame): Frame {
     ...(Object.keys(turned).length > 0 && { turned }),
     groups: [...first.groups, ...second.groups]
   })
-}
-
-/** What `Input.read` says of a frame. */
-export function read<const A extends Action<string, Axis | Button>>(frame: Frame, action: A): Value<A> {
-  const value = frame.actions[action.id]
-  if (action.control._tag === "Axis") return (typeof value === "number" ? value : 0) as Value<A>
-  return (isPress(value) && (value.held || value.pressed)) as Value<A>
-}
-
-/** What `Input.pressed` says of a frame. */
-export function pressed(frame: Frame, action: Action<string, Button>): boolean {
-  const value = frame.actions[action.id]
-  return isPress(value) && value.pressed
 }

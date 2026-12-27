@@ -91,7 +91,7 @@ export const openFlight = (mode: Mode) => Effect.gen(function*() {
     const aim = gates[passed] ?? 165
     const climb = held === "auto" ? y + velocity * 4 > aim : held
     const [frame] = devices.key("Space", climb).sample()
-    story.hold(pilot, Stick.Climb, Input.read(frame!, Stick.Climb))
+    story.hold(pilot, Stick.Climb, Stick.Climb.id in frame!.actions)
     story.tick()
     state = now()
     // Full poses make loss harmless. A delayed or duplicated sample must never move the echo backwards.

@@ -68,7 +68,7 @@ scores.forEach((value, i) => {
 /** A tap on the board drops one marble where it landed; space, or the button, drops twenty. */
 export const Pad = Input.actions("Pegdrop", {
   Aim: Input.axis([Input.pointer("x", { surface: true })]),
-  Drop: Input.button([Input.press({ surface: true })]),
+  Drop: Input.button([Input.click({ surface: true })]),
   Burst: Input.button([Input.key("Space")])
 })
 

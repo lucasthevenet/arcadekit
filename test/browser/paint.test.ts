@@ -10,7 +10,7 @@ import { Pad as CourtPad, WebCourt } from "../fixtures/pong/court.ts"
 import { present, presentUntil, services } from "../surfaces.ts"
 
 const Pad = Input.actions("Paint", {
-  Step: Input.button([Input.key("KeyS"), Input.press()]),
+  Step: Input.button([Input.key("KeyS"), Input.click()]),
   Slide: Input.axis([Input.wheel("y")]),
   Nudge: Input.button()
 })

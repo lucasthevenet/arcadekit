@@ -173,7 +173,7 @@ Bindings live on [the action](./nodes.md), so the rules and the view never name 
 | --- | --- |
 | `Input.keys(negative, positive)`, `Input.key(code)` | Physical key codes, such as `KeyW` |
 | `Input.padAxis(name)`, `Input.pad(name)` | A gamepad stick or button |
-| `Input.pointer(axis, { zone })`, `Input.press({ zone })` | Mouse and touch on the surface |
+| `Input.pointer(axis, { zone })`, `Input.click({ zone })` | Mouse and touch on the surface |
 | `Input.pointer(axis, { zone, hover: false })` | A stick on the screen. It stays at 0 until a press begins in the zone. |
 | `Input.wheel(axis)` | The notches the mouse wheel turned since the last tick, from −1 to 1 |
 

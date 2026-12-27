@@ -8,7 +8,7 @@ import { Landed, Landing, LandingGame } from "./landing.ts"
 
 /** Space drops a new ball, and so does the page's button. */
 export const Pad = Input.actions("Landing", {
-  Again: Input.button([Input.key("Space"), Input.press()])
+  Again: Input.button([Input.key("Space"), Input.click()])
 })
 
 class LandingView extends Node.Service<LandingView>()("LandingView", {

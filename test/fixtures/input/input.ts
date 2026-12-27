@@ -21,7 +21,7 @@ export const Pilot = Input.actions("Rush", {
   Reach: Input.axis([Input.pointer("x", { zone: half(0) })], {
     steps: 64, seats: { 1: [Input.pointer("x", { zone: half(1) })] }
   }),
-  Touching: Input.button([Input.press({ zone: half(0) })], { seats: { 1: [Input.press({ zone: half(1) })] } }),
+  Touching: Input.button([Input.click({ zone: half(0) })], { seats: { 1: [Input.click({ zone: half(1) })] } }),
   // One key starts the run for both lanes, so it reaches the race wherever a seat's attention is.
   Toggle: Input.button([Input.key("Space"), Input.pad("South")], {
     global: true, seats: { 1: [Input.pad("South")] }

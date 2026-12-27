@@ -45,7 +45,7 @@ class Reset extends Message.make("Reset") {}
 
 /** Space or a tap on the board tips the first tile, and R stands them all up again. */
 export const Tabletop = Input.actions("Dominoes", {
-  Push: Input.button([Input.key("Space"), Input.press({ surface: true })]),
+  Push: Input.button([Input.key("Space"), Input.click({ surface: true })]),
   Reset: Input.button([Input.key("KeyR")])
 })
 

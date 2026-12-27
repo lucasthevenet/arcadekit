@@ -50,6 +50,17 @@ void Node.capture
 // @ts-expect-error `Input.bindings`
 void Input.Bindings
 
+// One name for a click on the game, and another for a press from the page.
+// @ts-expect-error `Input.click`
+void Input.button([Input.press()])
+// @ts-expect-error a source has no press
+void Input.press({ device: "mouse" })
+// What a frame holds is in its `actions`.
+// @ts-expect-error
+void Input.read(Input.neutral, Pad.Go)
+// @ts-expect-error
+void Input.pressed(Input.neutral, Pad.Go)
+
 // `input` takes the groups and the games of a page.
 // @ts-expect-error
 void Browser.run(View, element, { actions: [Pad] })

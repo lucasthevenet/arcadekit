@@ -10,6 +10,7 @@ import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Transport } from "arcadekit/transport"
 import { Story, TestNetwork } from "arcadekit/testing"
+import { read } from "./frames.ts"
 import { joinHost, many, openHost, shared } from "./hosting.ts"
 
 class Bumped extends Message.make("Bumped", { at: Schema.Int }) {}
@@ -991,7 +992,7 @@ describe("the authority and a member it stops hearing", () => {
       expect(turned).toBeGreaterThan(50)
       expect(zoomed(host)).toBe(turned)
       expect(client.session.read(race => race.zoom)).toBe(turned)
-      const took = host.session.line.confirmedInputs.map(input => Input.read(input.frames["0"] ?? Input.neutral, Pad.Zoom))
+      const took = host.session.line.confirmedInputs.map(input => read(input.frames["0"] ?? Input.neutral, Pad.Zoom))
       expect(Math.max(...took.map(Math.abs))).toBe(1)
     }))))
 

@@ -35,7 +35,7 @@ const checking = Property.check(TrackGame, {
 Property.check(RunGame, { props: { runId: "one" } })
 const seats = TestDevices.seats({ actions: [Pad] })
 const [frame] = seats.at(1, d => d.key("KeyD", true)).sample()
-const move = Input.read(frame!, Pad.Move), go = Input.read(frame!, Pad.Go)
+const held = frame!.actions[Pad.Move.id]
 const story = Effect.runSync(Story.simulate(TrackGame))
 story.raise(you, Pad.Dash({ by: 1 }))
 story.submit(new Close())
@@ -51,8 +51,7 @@ type Check<A extends true> = A
 export type Checks = [
   Check<Equal<Effect.Error<typeof checking>, Property.Failure>>,
   Check<Equal<Effect.Services<typeof opening>, Scope.Scope>>,
-  Check<Equal<typeof move, number>>,
-  Check<Equal<typeof go, boolean>>,
+  Check<Equal<typeof held, Input.Entry | undefined>>,
   Check<Equal<typeof mint, number>>,
   Check<Equal<Effect.Services<typeof test>, Meters>>,
   Check<Equal<Effect.Error<typeof test>, Leaks.Failure | "timeout">>

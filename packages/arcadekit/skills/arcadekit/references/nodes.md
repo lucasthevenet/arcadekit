@@ -66,7 +66,7 @@ export const Helm = Input.actions("Helm", {
   Steer: Input.axis([
     Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX"), Input.pointer("x", { zone: left })
   ]),
-  Lamp: Input.button([Input.key("Space"), Input.pad("South"), Input.press({ zone: right })])
+  Lamp: Input.button([Input.key("Space"), Input.pad("South"), Input.click({ zone: right })])
 })
 export const Menu = Input.actions("Menu", {
   Confirm: Input.button([Input.key("Enter"), Input.pad("South")]),

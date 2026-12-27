@@ -65,7 +65,7 @@ function backdrop() {
 /** A tap drops one marble where it lands, and the space key drops one over the middle. */
 export const Pad = Input.actions("Trial", {
   Aim: Input.axis([Input.pointer("x", { surface: true })]),
-  Tap: Input.button([Input.press({ surface: true })]),
+  Tap: Input.button([Input.click({ surface: true })]),
   Middle: Input.button([Input.key("Space")])
 })
 

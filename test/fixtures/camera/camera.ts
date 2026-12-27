@@ -26,7 +26,7 @@ export function travel(trail: Trail): Trail {
 
 /** Tap a trail to drive there, or the map to send the selected rover farther away. */
 export const Pad = Input.actions("Trails", {
-  Tap: Input.button([Input.press({ surface: true })]),
+  Tap: Input.button([Input.click({ surface: true })]),
   X: Input.axis([Input.pointer("x", { surface: true })]),
   Y: Input.axis([Input.pointer("y", { surface: true })]),
   Split: Input.button(),

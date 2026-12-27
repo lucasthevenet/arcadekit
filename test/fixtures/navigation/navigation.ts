@@ -34,7 +34,7 @@ export type Tool = typeof tool.Type
 export const Controls = Input.actions("Pilot", {
   X: Input.axis([Input.pointer("x", { surface: true })]),
   Y: Input.axis([Input.pointer("y", { surface: true })]),
-  Tap: Input.button([Input.press({ surface: true })]),
+  Tap: Input.button([Input.click({ surface: true })]),
   Place: Input.button([Input.key("Enter")]),
   Pick: Input.choice({ tool }),
   Sail: Input.button([Input.key("Space")]),

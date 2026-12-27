@@ -162,25 +162,25 @@ export const pointer = (
 }
 
 /**
- * A press of a pointing device over the surface: a click, a pen tap or a finger. Read `pointer("x")` and
- * `pointer("y")` in the handler to learn where it landed.
+ * A click, a pen tap or a finger on the mounted element. It counts when the pointer goes down, and it is held until the
+ * pointer lifts. Read `pointer("x")` and `pointer("y")` in the handler to learn where it landed.
  *
  * @example
  * ```ts
  * import { Input } from "arcadekit"
  *
- * const Court = Input.actions("Court", { Turn: Input.button([Input.key("Space"), Input.press()]) })
+ * const Court = Input.actions("Court", { Turn: Input.button([Input.key("Space"), Input.click()]) })
  * ```
  *
  * @category Sources
  * @since 1.0.0-alpha.3
  */
-export function press(
+export function click(
   options: {
     readonly device?: PointerDevice
     readonly button?: number
     readonly zone?: Zone
-    /** Only a press that landed on a renderer surface, which is how a click on a map excludes one on the chrome. */
+    /** Only a click that landed on a renderer surface, so that a click on a map is not one on the chrome. */
     readonly surface?: boolean
   } = {}
 ): ButtonSource {

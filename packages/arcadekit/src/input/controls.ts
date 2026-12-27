@@ -2,11 +2,7 @@ import type * as Effect from "effect/Effect"
 import { captured, driving, own, ownPress, pressing, valuesOf } from "../internal/node/controls.js"
 import type { Heard } from "../internal/node/cell.js"
 import type { Current, Deferred, InMatch, InTick, Later, Listens, Making, OnPage, Owned } from "../Node.js"
-import {
-  type Action, type Axis, type Button, type ButtonSource, type Choice, type DataOf, type Group, press as pressSource, type Pressable,
-  type Value, type Values
-} from "./actions.js"
-import { type Frame, pressed as pressedIn, read as readOf } from "./frame.js"
+import type { Action, Axis, Button, Choice, DataOf, Group, Pressable, Values } from "./actions.js"
 
 /** Asks the game to list each action of a group in `input`. */
 export type ListensTo<G> = { readonly [K in keyof G]: G[K] extends Action<infer Id> ? Listens<Id> : never }[keyof G]
@@ -67,17 +63,7 @@ export interface Controls<Need, By> {
  * @category Players
  * @since 1.0.0-alpha.3
  */
-export function read<const G extends Group>(
-  group: G
-): Effect.Effect<Values<G>, never, Current | Owned | InTick | ListensTo<G>>
-/**
- * Read one action of a frame, as a sampler gives it: the axis value, or whether the button was down for any part of this
- * tick, so that a tap shorter than a tick still reads as down.
- */
-export function read<const A extends Action<string, Axis | Button>>(frame: Frame, action: A): Value<A>
-export function read(from: Group | Frame, action?: Action<string, Axis | Button>): unknown {
-  return action ? readOf(from as Frame, action) : valuesOf(from as Group, own)
-}
+export const read: Controls<Owned, void>["read"] = group => valuesOf(group, own) as never
 
 /**
  * The player or the seat whose branch this node is in presses this button, or makes this choice. A choice brings its data.
@@ -104,14 +90,7 @@ export function read(from: Group | Frame, action?: Action<string, Axis | Button>
  * @category Players
  * @since 1.0.0-alpha.3
  */
-export function pressed<Id extends string, C extends Button | Choice>(
-  action: Action<Id, C>
-): Effect.Effect<Heard<Pressed<Id, C>>, never, Current | Owned | EachListens<Id>>
-/** Whether a button was pressed in a frame, as a sampler gives it. There is at most one press of each action per tick. */
-export function pressed(frame: Frame, action: Action<string, Button>): boolean
-export function pressed(from: Action | Frame, action?: Action<string, Button>): unknown {
-  return action ? pressedIn(from as Frame, action) : ownPress(from as Action)
-}
+export const pressed: Controls<Owned, void>["pressed"] = action => ownPress(action) as never
 
 /**
  * Hold input of the player or the seat whose branch this node is in back from every node that is neither this one nor below
@@ -219,22 +198,4 @@ export const drive = <const G extends Group, R>(
  * @category Seats
  * @since 1.0.0-alpha.3
  */
-export function press(input: Pressable): Effect.Effect<void, never, Current | Owned | OnPage>
-/**
- * A press of a pointing device over the surface: a click, a pen tap or a finger. Read `pointer("x")` and
- * `pointer("y")` in the handler to learn where it landed.
- *
- * @example
- * ```ts
- * import { Input } from "arcadekit"
- *
- * const Court = Input.actions("Court", { Turn: Input.button([Input.key("Space"), Input.press()]) })
- * ```
- *
- * @category Sources
- * @since 1.0.0-alpha.3
- */
-export function press(options?: Parameters<typeof pressSource>[0]): ButtonSource
-export function press(from: Pressable | Parameters<typeof pressSource>[0]): unknown {
-  return typeof from === "function" || from && "id" in from ? pressing(from as Pressable, own) : pressSource(from)
-}
+export const press = (input: Pressable): Effect.Effect<void, never, Current | Owned | OnPage> => pressing(input, own) as never

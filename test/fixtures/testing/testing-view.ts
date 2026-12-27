@@ -6,7 +6,7 @@ import { finish, flightChecks, gates, ground, height, hz, openFlight, type Mode,
 import { course } from "./testing-art.ts"
 
 const Cockpit = Input.actions("Cockpit", {
-  Climb: Input.button([Input.key("Space"), Input.press({ surface: true })]),
+  Climb: Input.button([Input.key("Space"), Input.click({ surface: true })]),
   Restart: Input.button([Input.key("KeyR")])
 })
 

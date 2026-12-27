@@ -14,7 +14,7 @@ import { Input, Node, Player } from "arcadekit"
 
 export const Skate = Input.actions("Skate", {
   Steer: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX", { deadZone: 0.15 })], { steps: 64 }),
-  Jump: Input.button([Input.key("Space"), Input.pad("South"), Input.press()])
+  Jump: Input.button([Input.key("Space"), Input.pad("South"), Input.click()])
 })
 
 export class Skater extends Node.Service<Skater>()("Skater", {
@@ -103,7 +103,7 @@ A wheel says how far it turned. Every other source says where the axis is. Add u
 | --- | --- |
 | `key("Space")` | A physical key code. |
 | `pad("South")` | A gamepad button by its standard name or index. |
-| `press({ device, button, zone, surface })` | A click, a pen tap or a finger. Every option narrows it. |
+| `click({ device, button, zone, surface })` | A click, a pen tap or a finger. It counts when the pointer goes down, and it is held until the pointer lifts. Every option narrows it. |
 
 The host leaves keys to the browser while Ctrl, Alt, Meta or text composition is active, and while the player types in a field. [Share the keyboard with the page](#share-the-keyboard-with-the-page) covers the rest. It reads gamepads once per tick, so a pad tap that falls entirely between two reads can be missed. Losing the window's focus or hiding the page lets go of everything held.
 
@@ -162,7 +162,7 @@ export const HandView = Browser.node(Hand, Effect.fn(function*(h, hand) {
 
 A click is made by a player too. In the view of a node in [the branch of a seat](/guides/page/#give-each-person-a-part-of-the-page) it counts for that seat. Elsewhere it is the player this machine plays in that match, and the first one when several sit here.
 
-`Input.press()` hears every pointer that goes down on the mounted element, on the page's own buttons too. If one of them raises the same action, a click acts twice. Use `Input.press({ surface: true })`, which hears the canvas alone.
+`Input.click()` hears every pointer that goes down on the mounted element, on the page's own buttons too. If one of them raises the same action, a click acts twice. Use `Input.click({ surface: true })`, which hears the canvas alone.
 
 ## Share the keyboard with the page
 
@@ -353,7 +353,7 @@ const half = (seat: number) => ({ x: seat / 2, y: 0, width: 0.5, height: 1 })
 
 export const Pilot = Input.actions("Pilot", {
   Move: Input.axis([Input.keys("KeyA", "KeyD")], { seats: { 1: [Input.keys("ArrowLeft", "ArrowRight")] } }),
-  Fire: Input.button([Input.press({ zone: half(0) })], { seats: { 1: [Input.press({ zone: half(1) })] } })
+  Fire: Input.button([Input.click({ zone: half(0) })], { seats: { 1: [Input.click({ zone: half(1) })] } })
 })
 ```
 
@@ -492,6 +492,6 @@ const run = Effect.gen(function*() {
 })
 ```
 
-`Input.read(frame, Skate.Steer)` reads one action from a frame. In a test, [`Story`](/guides/testing/) holds and presses actions directly.
+`frame.actions[Skate.Steer.id]` is what a frame holds for one action, and nothing when the action is neutral. In a test, [`Story`](/guides/testing/) holds and presses actions directly.
 
 Run `pnpm run test:input` for the Chromium checks, including touch cancellation, simulated gamepads and cleanup.

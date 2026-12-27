@@ -7,7 +7,7 @@ import { UI } from "arcadekit/ui"
 import { present, presentUntil, services } from "./surfaces.ts"
 
 export const Pad = Input.actions("Ship", {
-  Zoom: Input.axis([Input.wheel("y")]), Fire: Input.button([Input.press(), Input.key("Space")]), Aim: Input.axis([Input.pointer("x", { surface: true })])
+  Zoom: Input.axis([Input.wheel("y")]), Fire: Input.button([Input.click(), Input.key("Space")]), Aim: Input.axis([Input.pointer("x", { surface: true })])
 })
 type Inside = Effect.Effect<unknown, never, any>
 export const list = (...all: readonly Inside[]) => Effect.all(all, { discard: true })

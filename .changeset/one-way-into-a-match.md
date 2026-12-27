@@ -12,6 +12,8 @@ There is one way to open a match on a page, one way to run it on a server, and o
 | `Node.input`, `Node.pressed`, `Node.press`, `Node.capture` | `Input.read`, `Input.pressed`, `Input.press` and `Input.capture` in the branch of a player or a seat, or the same of `Player.of`, `Player.anyone`, `Seat.of` and `Seat.anyone` |
 | `actions` of `Browser.run`, `Browser.attach` and `Story.run` | `input`, which also takes games |
 | `Input.Bindings` | `Input.bindings` |
+| `Input.press()` as the source of a button | `Input.click()`. `Input.press(Pad.Boost)` presses a button from the page |
+| `Input.read` and `Input.pressed` of a frame | `frame.actions[Pad.Boost.id]` |
 | `input` of `Session.add` | `Input.map` in the branch of a seat |
 | `match.seats` | `match.mine` |
 

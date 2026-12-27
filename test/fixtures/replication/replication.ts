@@ -27,7 +27,7 @@ export const Dive = Input.actions("Reef", {
   AimX: Input.axis([Input.pointer("x", { zone: sonar })], { steps: 255 }),
   AimY: Input.axis([Input.pointer("y", { zone: sonar })], { steps: 255 }),
   /** Held while a finger or the mouse is on the sonar, which is when the submarine steers to it. */
-  Point: Input.button([Input.press({ zone: sonar })])
+  Point: Input.button([Input.click({ zone: sonar })])
 })
 
 const places = [
