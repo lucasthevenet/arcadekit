@@ -12,7 +12,8 @@ export const links = {
   storm: { latency: 23, jitter: 7, loss: 0.38, duplicate: 0.08, reorder: true }
 } as const
 
-const Stick = Input.actions("Stick", { Climb: Input.button([Input.key("Space")]) })
+const Stick = Input.actions("Stick", { Climb: Input.button() })
+const StickKeys = Input.bind(Stick, { Climb: [Input.key("Space")] })
 
 const pilot = Player.Id.make("0")
 const start = { y: 183, velocity: 0 }
@@ -80,7 +81,7 @@ export const ground: State = { tick: 0, model: { ...start, passed: 0, score: 0 }
 
 export const openFlight = (mode: Mode) => Effect.gen(function*() {
   const network = yield* TestNetwork.pair({ seed: 21, downstream: links[mode] })
-  const devices = TestDevices.seats({ actions: [Stick] })
+  const devices = TestDevices.seats([{ controls: [StickKeys] }])
   const story = yield* Story.simulate(FlightGame, { roster: [pilot] })
   const now = (): State => ({ tick: story.state.tick, model: story.state.model })
   let state = now()

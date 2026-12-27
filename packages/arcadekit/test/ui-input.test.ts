@@ -9,15 +9,22 @@ import { UI } from "arcadekit/ui"
 type Inside = Effect.Effect<unknown, never, any>
 const size = [400, 300] as const
 const Pad = Input.actions("Pad", {
-  Fire: Input.button([Input.key("Space")]), Up: Input.button([Input.key("ArrowUp")]), Down: Input.button([Input.key("ArrowDown")]),
-  Give: Input.button([])
+  Fire: Input.button(), Up: Input.button(), Down: Input.button(),
+  Give: Input.button()
+})
+const PadKeys = Input.bind(Pad, {
+  Fire: [Input.key("Space")],
+  Up: [Input.key("ArrowUp")],
+  Down: [Input.key("ArrowDown")],
+  Give: []
 })
 
 /** A page whose node does this in its `make`, with what it wrote down. */
-const opened = (make: (log: string[]) => Inside, options: object = {}) => Effect.gen(function*() {
+const opened = (make: (log: string[]) => Inside, seats: 1 | 2 = 1) => Effect.gen(function*() {
   const log: string[] = []
   class Page extends Node.Service<Page>()("Page", { make: () => Effect.asVoid(make(log)) as Effect.Effect<void> }) {}
-  const view = Browser.surface(Page, { size }), story = yield* Story.run(view, { input: [Pad, UI.Keys], ...options })
+  const view = Browser.surface(Page, { size }), own = { controls: [PadKeys, UI.DefaultKeys] }
+  const story = yield* Story.run(view).pipe(Effect.provide(seats === 1 ? Input.layerSeats([own]) : Input.layerSeats([own, own])))
   const ui = story.ui(view)
   return {
     log, story, ui, view, press: (action: keyof typeof UI.Keys, player = 0) => story.press(player, UI.Keys[action]),
@@ -53,10 +60,38 @@ describe("a pointer", () => {
         make: () => Effect.flatMap(Seat.Me, ({ id }) => button(log, `Ready ${id}`)) as Effect.Effect<any, never, Seat.Me>
       }) {}
       return UI.Column.add("All", {}, Seat.each("Panels", Panel))
-    }, { seats: 2 })
+    }, 2)
     yield* tap("button", "Ready 1")
     yield* tap("button", "Ready 0")
     expect(log).toEqual(["Ready 1 by 1", "Ready 0 by 0"])
+  })))
+
+  it("on a button that holds an action holds it for the player who uses it", () => run(Effect.gen(function*() {
+    const { log, press, story, tap } = yield* opened(log => {
+      class Panel extends Node.Service<Panel>()("Panel", {
+        make: () => Effect.gen(function*() {
+          const { id } = yield* Seat.Me
+          yield* button(log, `Give ${id}`, { hold: Pad.Give })
+          yield* Node.connect(Input.pressed(Pad.Give), () => Effect.sync(() => void log.push(`given by ${id}`)))
+        }) as Effect.Effect<void, never, Seat.Me>
+      }) {}
+      return UI.Column.add("All", {}, list(button(log, "Both", { hold: Pad.Give }), Seat.each("Panels", Panel), Seat.anyone.capture([UI.Keys])))
+    }, 2)
+    yield* tap("button", "Give 1")
+    yield* story.tick(1)
+    expect(log.toSorted()).toEqual(["Give 1 by 1", "given by 1"])
+    log.length = 0
+    yield* press("Accept")
+    yield* story.tick(1)
+    // It is the button of the second player, whoever uses it.
+    expect(log.toSorted()).toEqual(["Give 1 by 0", "given by 1"])
+    // One that belongs to nobody is held for the player of the key.
+    yield* tap("button", "Both")
+    yield* story.tick(1)
+    log.length = 0
+    yield* press("Accept", 1)
+    yield* story.tick(1)
+    expect(log.toSorted()).toEqual(["Both by 1", "given by 1"])
   })))
 
   it("is on one that cannot be used, which is dimmed with what is in it", () => run(Effect.gen(function*() {
@@ -243,7 +278,7 @@ describe("the focus", () => {
 
   it("is moved by the player whose keys are held back, and by nobody else", () => run(Effect.gen(function*() {
     const { log, ui, press } = yield* opened(log => Effect.andThen(Player.of(Player.Id.make("1")).capture([UI.Keys]),
-      UI.Column.add("All", {}, list(button(log, "One"), button(log, "Two")))), { seats: 2 })
+      UI.Column.add("All", {}, list(button(log, "One"), button(log, "Two")))), 2)
     yield* press("Down", 0)
     yield* press("Accept", 0)
     expect([yield* ui.focused, ...log]).toEqual(["One"])

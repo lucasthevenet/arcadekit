@@ -13,16 +13,21 @@ const options = ["captions", "quiet", "large", "contrast", "vibration", "sound"]
 const reading = 96
 
 const Controls = Input.actions("Bells", {
-  Ring: Input.choice({ note: Schema.Literals(notes) }),
   Reset: Input.button(),
-  Speak: Input.choice({ locale: Schema.String }),
-  Prefer: Input.choice({ option: Schema.Literals(options), on: Schema.Boolean }),
   // The keyboard already moves between the bells. A controller does the same through these.
-  Left: Input.button([Input.pad("Left")]),
-  Right: Input.button([Input.pad("Right")]),
-  Up: Input.button([Input.pad("Up")]),
-  Down: Input.button([Input.pad("Down")]),
-  Activate: Input.button([Input.pad("South")])
+  Left: Input.button(),
+  Right: Input.button(),
+  Up: Input.button(),
+  Down: Input.button(),
+  Activate: Input.button()
+})
+const ControlsKeys = Input.bind(Controls, {
+  Reset: [],
+  Left: [Input.pad("Left")],
+  Right: [Input.pad("Right")],
+  Up: [Input.pad("Up")],
+  Down: [Input.pad("Down")],
+  Activate: [Input.pad("South")]
 })
 const direction = Schema.Literals(["left", "right", "up", "down", "first", "activate"])
 
@@ -58,7 +63,7 @@ class Garden extends Node.Service<Garden>()("Garden", {
     const move = yield* Node.state<{ readonly turn: number; readonly to: typeof direction.Type }>({ turn: 0, to: "first" })
     const walk = (to: typeof direction.Type) => move.update(({ turn }) => ({ turn: turn + 1, to }))
 
-    yield* Node.connect(Seat.anyone.pressed(Controls.Ring), Effect.fnUntraced(function*({ data: { note } }) {
+    const ring = Effect.fnUntraced(function*(note: typeof notes[number]) {
       const { text } = words(yield* locale.get)
       yield* score.update(at => play(at, note))
       const name = text("caption", { note: text(note) })
@@ -68,18 +73,18 @@ class Garden extends Node.Service<Garden>()("Garden", {
       if ((yield* prefer.get).sound) tone(note)
       void Haptics.pulse({ enabled: page.read().haptics, duration: 45 })
       page.announce(caption)
-    }))
+    })
     yield* Node.connect(Seat.anyone.pressed(Controls.Reset), Effect.fnUntraced(function*() {
       yield* score.set(0)
       yield* captions.set(Captions.track([]))
       yield* walk("first")
     }))
-    yield* Node.connect(Seat.anyone.pressed(Controls.Speak), Effect.fnUntraced(function*({ data }) {
-      yield* locale.set(data.locale)
+    const speak = Effect.fnUntraced(function*(next: string) {
+      yield* locale.set(next)
       yield* captions.set(Captions.track([]))
-      page.update({ locale: words(data.locale).locale })
-    }))
-    yield* Node.connect(Seat.anyone.pressed(Controls.Prefer), Effect.fnUntraced(function*({ data: { option, on } }) {
+      page.update({ locale: words(next).locale })
+    })
+    const choose = Effect.fnUntraced(function*(option: typeof options[number], on: boolean) {
       yield* prefer.update(was => ({ ...was, [option]: on }))
       switch (option) {
         case "captions": return page.update({ captions: on })
@@ -90,14 +95,14 @@ class Garden extends Node.Service<Garden>()("Garden", {
         case "sound": return
         default: return option satisfies never
       }
-    }))
+    })
     yield* Node.connect(Seat.anyone.pressed(Controls.Left), () => walk("left"))
     yield* Node.connect(Seat.anyone.pressed(Controls.Right), () => walk("right"))
     yield* Node.connect(Seat.anyone.pressed(Controls.Up), () => walk("up"))
     yield* Node.connect(Seat.anyone.pressed(Controls.Down), () => walk("down"))
     yield* Node.connect(Seat.anyone.pressed(Controls.Activate), () => walk("activate"))
     return {
-      score: score.get, locale: locale.get, prefer: prefer.get, move: move.get,
+      ring, speak, choose, score: score.get, locale: locale.get, prefer: prefer.get, move: move.get,
       caption: Effect.flatMap(captions.get, track => Effect.map(time.get, now => track.at(now)[0]?.text))
     }
   })
@@ -109,7 +114,7 @@ const GardenView = Browser.node(Garden, Effect.fnUntraced(function*(h, garden) {
   return h.div(
     h.header(h.h1(text("title")), h.output(score === 3 ? text("win") : text("score", { n: score }))),
     h.section.attrs({ role: "group", "aria-label": text("notes") }).onMount(Bells(yield* garden.move)).children(
-      ...notes.map(note => h.button.on("click", Controls.Ring({ note })).children(
+      ...notes.map(note => h.button.on("click", garden.ring(note)).children(
         h.svg.attrs({ viewBox: "0 0 100 100", "aria-hidden": "true" }).children(
           h.circle.attrs({ cx: "50", cy: "18", r: "12", fill: "none", stroke: colors[note], "stroke-width": "6" }),
           h.circle.attrs({ cx: "50", cy: "77", r: "13", fill: "#ffa25c" }),
@@ -125,14 +130,14 @@ const GardenView = Browser.node(Garden, Effect.fnUntraced(function*(h, garden) {
     h.div.attrs({ id: "caption", "aria-hidden": "true" }).children(prefer.captions && (yield* garden.caption)),
     h.nav(
       h.button.attr("id", "reset").on("click", Controls.Reset).children(text("reset")),
-      h.select.attr("aria-label", "Language / اللغة").on("change", ({ value }) => Controls.Speak({ locale: value })).children(
+      h.select.attr("aria-label", "Language / اللغة").on("change", ({ value }) => garden.speak(value)).children(
         h.option.attr("value", "en").selected(locale === "en").children("English"),
         h.option.attr("value", "ar").selected(locale === "ar").children("العربية")
       )
     ),
     h.footer(...options.map(option => h.label(
       h.input.attrs({ id: option, type: "checkbox" }).checked(prefer[option])
-        .on("change", ({ checked }) => Controls.Prefer({ option, on: checked })),
+        .on("change", ({ checked }) => garden.choose(option, checked)),
       h.span(text(option))
     ))),
     h.p(text("hint"))
@@ -155,10 +160,8 @@ const program = Effect.gen(function*() {
     osc.start()
     osc.stop(ctx.currentTime + .6)
   }
-  return yield* Browser.run(GardenView, document.getElementById("game")!, {
-    input: [Controls], swallow: [], props: { page, tone }
-  })
-}).pipe(Effect.provide(Layer.provide(Input.layerBindings({ key: "accessibility" }), KeyValueStore.layerMemory)))
+  return yield* Browser.run(GardenView, document.getElementById("game")!, { swallow: [], props: { page, tone } }).pipe(Effect.provide(Input.layer(ControlsKeys)))
+}).pipe(Effect.provide(Layer.provide(Input.layerStore({ key: "accessibility" }), KeyValueStore.layerMemory)))
 
 const fiber = Effect.runFork(Effect.scoped(program))
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

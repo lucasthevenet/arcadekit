@@ -82,10 +82,11 @@ class Blocked extends Message.make("Blocked", { reason: Diver.failure }) {}
 
 /** What the submarine is told. A tile of the page is a place to go, and so is an arrow key. */
 export const Sub = Input.actions("Sub", {
-  Move: Input.choice({ to: cell }),
-  Train: Input.choice({ skill: Diver.skill }),
   Respec: Input.button()
 })
+export const SubKeys = Input.bind(Sub, { Respec: [] })
+export class Move extends Message.player("Sub.Move", { to: cell }) {}
+export class Train extends Message.player("Sub.Train", { skill: Diver.skill }) {}
 
 export function blocked(m: Model, to: number) {
   if (won(m)) return new Finished()
@@ -107,7 +108,7 @@ export class ReefRunner extends Node.Service<ReefRunner>()("ReefRunner", {
       diver: diver.get, position: position.get, moves: moves.get, remaining: remaining.get
     })
 
-    yield* Node.connect(Player.anyone.pressed(Sub.Move), Effect.fnUntraced(function*({ data: { to } }) {
+    yield* Node.connect(Player.anyone.told(Move), Effect.fnUntraced(function*({ data: { to } }) {
       const now = yield* dive, reason = blocked(now, to)
       if (reason) return yield* Node.announce(reason)
       yield* position.set(to)
@@ -122,7 +123,7 @@ export class ReefRunner extends Node.Service<ReefRunner>()("ReefRunner", {
       for (const level of gain.levels) yield* Node.announce(new LeveledUp({ level }))
       for (const reward of gain.unlocks) yield* Node.announce(new Unlocked({ reward }))
     }))
-    yield* Node.connect(Player.anyone.pressed(Sub.Train), Effect.fnUntraced(function*({ data: { skill } }) {
+    yield* Node.connect(Player.anyone.told(Train), Effect.fnUntraced(function*({ data: { skill } }) {
       if (won(yield* dive)) return yield* Node.announce(new Finished())
       const result = Diver.train(yield* diver.get, skill)
       if (Result.isFailure(result)) return yield* Node.announce(new Blocked({ reason: result.failure }))
@@ -139,7 +140,7 @@ export class ReefRunner extends Node.Service<ReefRunner>()("ReefRunner", {
 }) {}
 
 export const ReefRunnerGame = Node.simulation(ReefRunner, {
-  input: [Sub],
+  input: [Sub], accepts: [Move, Train],
   emits: [
     Moved, Collected, LeveledUp, Unlocked, Finished, OutOfAir, Unreachable,
     NeedFins, Locked, Trained, Blocked, Reassigned
@@ -148,18 +149,32 @@ export const ReefRunnerGame = Node.simulation(ReefRunner, {
 
 /** One button for every way to swim, because a direction a handler reads off an axis is gone by the next tick. */
 export const Keys = Input.actions("Reef", {
-  West: Input.button([Input.key("ArrowLeft"), Input.key("KeyA")]),
-  East: Input.button([Input.key("ArrowRight"), Input.key("KeyD")]),
-  North: Input.button([Input.key("ArrowUp"), Input.key("KeyW")]),
-  South: Input.button([Input.key("ArrowDown"), Input.key("KeyS")]),
-  Northwest: Input.button([Input.key("KeyQ")]),
-  Northeast: Input.button([Input.key("KeyE")]),
-  Southwest: Input.button([Input.key("KeyZ")]),
-  Southeast: Input.button([Input.key("KeyC")]),
-  Fins: Input.button([Input.key("Digit1")]),
-  Tank: Input.button([Input.key("Digit2")]),
-  Magnet: Input.button([Input.key("Digit3")]),
-  Restart: Input.button([Input.key("KeyR")])
+  West: Input.button(),
+  East: Input.button(),
+  North: Input.button(),
+  South: Input.button(),
+  Northwest: Input.button(),
+  Northeast: Input.button(),
+  Southwest: Input.button(),
+  Southeast: Input.button(),
+  Fins: Input.button(),
+  Tank: Input.button(),
+  Magnet: Input.button(),
+  Restart: Input.button()
+})
+export const DefaultKeys = Input.bind(Keys, {
+  West: [Input.key("ArrowLeft"), Input.key("KeyA")],
+  East: [Input.key("ArrowRight"), Input.key("KeyD")],
+  North: [Input.key("ArrowUp"), Input.key("KeyW")],
+  South: [Input.key("ArrowDown"), Input.key("KeyS")],
+  Northwest: [Input.key("KeyQ")],
+  Northeast: [Input.key("KeyE")],
+  Southwest: [Input.key("KeyZ")],
+  Southeast: [Input.key("KeyC")],
+  Fins: [Input.key("Digit1")],
+  Tank: [Input.key("Digit2")],
+  Magnet: [Input.key("Digit3")],
+  Restart: [Input.key("KeyR")]
 })
 
 const learned = {
@@ -181,11 +196,11 @@ export class Dive extends Node.Service<Dive>()("Dive", {
       // A step off the reef is no move at all.
       yield* Node.connect(Seat.anyone.pressed(key), Effect.fnUntraced(function*() {
         const to = Option.map(yield* match.read(reef => reef.dive), ({ position }) => ahead(position, right, down))
-        if (Option.isSome(to) && to.value !== null) yield* Seat.of(Seat.first).press(Sub.Move({ to: to.value }))
+        if (Option.isSome(to) && to.value !== null) yield* Seat.of(Seat.first).tell(new Move({ to: to.value }))
       }))
     }
     for (const skill of Diver.skills) {
-      yield* Node.connect(Seat.anyone.pressed(Keys[skill]), () => Seat.of(Seat.first).press(Sub.Train({ skill })))
+      yield* Node.connect(Seat.anyone.pressed(Keys[skill]), () => Seat.of(Seat.first).tell(new Train({ skill })))
     }
 
     yield* Node.connect(match.heard(NeedFins), () => note.set("Upgrade Fins to swim diagonally."))

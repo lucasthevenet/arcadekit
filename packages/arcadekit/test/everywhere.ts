@@ -13,10 +13,10 @@ const here = present([player])
 /** As long as this many ticks. */
 export const ticks = (count: number) => `${count * 50 / 3} millis` as const
 /** A tick in which the one player does this, or nothing. */
-export const does = (...what: readonly Input.Pressable[]): Frames =>
+export const does = (...what: readonly Input.Act[]): Frames =>
   ({ players: here, frames: { [player]: what.reduce<Input.Frame>((frame, one) => Input.raise(frame, one), Input.neutral) } })
 /** A tick with these players, by id, and what each of them does. */
-export const they = (doing: Readonly<Record<string, readonly Input.Pressable[]>>): Frames => ({
+export const they = (doing: Readonly<Record<string, readonly Input.Act[]>>): Frames => ({
   players: present(Object.keys(doing).map(id => Player.Id.make(id))),
   frames: Object.fromEntries(Object.entries(doing).map(([id, what]) =>
     [id, what.reduce<Input.Frame>((frame, one) => Input.raise(frame, one), Input.neutral)]))

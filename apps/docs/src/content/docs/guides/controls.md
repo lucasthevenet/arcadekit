@@ -7,7 +7,7 @@ Controls are nodes of a page that have a size. `arcadekit/ui` has labels, bars, 
 
 ```ts
 import { Effect } from "effect"
-import { Node, Seat, Session } from "arcadekit"
+import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { UI } from "arcadekit/ui"
 
@@ -164,7 +164,7 @@ class PauseMenu extends Node.Service<PauseMenu>()("PauseMenu", {
 }) {}
 
 const playWithKeys = (element: Element) =>
-  Effect.runFork(Browser.run(PageView, element, { input: [UI.Keys] }).pipe(Effect.provide(Canvas.layer), Effect.scoped))
+  Effect.runFork(Browser.run(PageView, element).pipe(Effect.provide([Canvas.layer, Input.layer(UI.DefaultKeys)]), Effect.scoped))
 ```
 
 | A player has | What it does |
@@ -173,7 +173,7 @@ const playWithKeys = (element: Element) =>
 | A gamepad, or arrows and Enter | Moves the focus to the next control that way and uses it, with the actions of `UI.Keys` |
 | Tab, or a screen reader | Goes through elements that lie where the controls are drawn, which nobody sees |
 
-List `UI.Keys` in the `input` of the page. Its actions can be [rebound](/guides/input/#rebind-controls) like all others.
+`UI.DefaultKeys` is the table for `UI.Keys`. Give it to `Input.layer`, or [write your own](/guides/input/#say-which-keys-do-it). Its actions can be [rebound](/guides/input/#rebind-controls) like all others.
 
 - **A menu holds the focus while it holds back the keys.** Use `Seat.anyone.capture("all")`, which also stops every press outside of it, or `Seat.anyone.capture([UI.Keys])`. The first control gets the focus, or the one whose `focus` you yield in `make`. It is where it was before when the menu is gone.
 - **Without such a node, arrows belong to the game.** Only Tab, a screen reader or `focus` gives a control of a HUD the focus, and then `Enter` and `Space` use it and do not fire.
@@ -183,6 +183,28 @@ List `UI.Keys` in the `input` of the page. Its actions can be [rebound](/guides/
 - **Cancel is yours.** Connect `Seat.anyone.pressed(UI.Keys.Cancel)` in the menu to close it.
 
 For a control of your own, `UI.control({ role: "button", label })` gives `pressed`, `focus` and `now`, which says whether it is `hovered`, `held`, `focused` or `disabled`. Without `now` it still gets the line around it when it has the focus.
+
+### Hold an action with a control
+
+A button with `hold` keeps an action of the game down for as long as a player presses it, such as a brake for a thumb. With `pressed` it is only told afterwards that it was used.
+
+```ts
+const Drive = Input.actions("Drive", {
+  Steer: Input.axis(), Brake: Input.button(), Look: Input.vector()
+})
+
+const pedals = Effect.gen(function*() {
+  yield* UI.Button.add("Brake", { label: "Brake", hold: Drive.Brake })
+  yield* Node.box("Wheel", UI.control({
+    role: "image", label: "Wheel", hold: Drive.Steer, size: { width: 160, height: 48 }
+  }), Draw2D.Rect.add("Rim", { width: 160, height: 48, fill: "gray" }))
+  yield* Node.box("Stick", UI.control({
+    role: "image", label: "Look around", hold: Drive.Look, size: { width: 72, height: 72 }
+  }), Draw2D.Circle.add("Base", { x: 36, y: 36, radius: 36, fill: "gray" }))
+})
+```
+
+It lasts until the pointer lifts, wherever it goes, or for as long as `UI.Keys.Accept` is down. A control of your own can hold an axis, which is 0 in its middle and 1 at the right edge, or at the lower one with `along: "y"`. It can also hold a vector, which points from its middle to the finger. In HTML the same is [`h.hold`](/guides/input/#hold-an-action-with-an-element).
 
 ## Let a player write
 

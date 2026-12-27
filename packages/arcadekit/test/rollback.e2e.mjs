@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { browserTest } from "./example-browser.mjs"
+import { browserTest, soon } from "./example-browser.mjs"
 
 browserTest("rollback", async open => {
   const page = await open(1060)
@@ -10,6 +10,16 @@ browserTest("rollback", async open => {
     Number(document.getElementById("predicted").textContent) >
       Number(document.getElementById("confirmed").textContent)))
   // Mint's frames always arrive a tick late, so Coral keeps running its own prediction again.
+  // A pedal is down for as long as the button is held, wherever the mouse goes, and as with its key.
+  const down = () => page.evaluate(() => document.querySelector("#accelerate").classList.contains("down"))
+  await page.hover("#accelerate")
+  await page.mouse.down()
+  await soon(async () => assert.equal(await down(), true))
+  await page.mouse.move(5, 5)
+  await page.waitForTimeout(100)
+  assert.equal(await down(), true)
+  await page.mouse.up()
+  await soon(async () => assert.equal(await down(), false))
   await page.click("#dash")
   await page.waitForFunction(() => Number(document.getElementById("count").textContent) > 0)
 

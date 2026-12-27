@@ -26,18 +26,18 @@ console.log(hare.resolved?.answers, Draft.view(hare.state).pending) // Hare answ
 - Call `step` once per elapsed simulation tick for timed play. The final tick resolves the window with the answers already in and the `missed` players. Apply defaults in the node that calls `step`. To give every window its full duration, skip the countdown on the tick that opened it.
 - Higher initiative goes first. Ties follow declaration order. `initiative(state, scores)` replaces scores for the next round and later rounds. Unspecified players receive zero.
 - Give the state `Draft.schema`, so that a decision that is not plain JSON is saved too. A saved state contains partial answers, so keep secret decisions on the authority.
-- Take a decision as an [`Input.choice`](/guides/input/#put-a-button-on-the-page) and the player from the signal, so nobody can answer for somebody else. `Draft.submission` and `Draft.failure` are fields for the messages a game announces.
+- Take a decision as [a `Message.player`](/guides/input/#send-what-carries-data) and the player from the signal, so nobody can answer for somebody else. `Draft.submission` and `Draft.failure` are fields for the messages a game announces.
 
 This table maps the first two players of the match to Fox and Hare. A window closes when the last answer arrives or when its time is up, and both end in `settle`.
 
 ```ts
 import { Effect } from "effect"
-import { Input, Node, Player } from "arcadekit"
+import { Message, Node, Player } from "arcadekit"
 
 const names = ["Fox", "Hare"] as const
-const Cards = Input.actions("Cards", {
-  Decide: Input.choice({ turn: Schema.Int, decision: Schema.Literals(["Apple", "Pear", "Plum"]) })
-})
+class Decide extends Message.player("Cards.Decide", {
+  turn: Schema.Int, decision: Schema.Literals(["Apple", "Pear", "Plum"])
+}) {}
 
 class Table extends Node.Service<Table>()("Table", {
   make: Effect.gen(function*() {
@@ -48,10 +48,10 @@ class Table extends Node.Service<Table>()("Table", {
       if (resolved?.phase !== "Pick") return
       yield* picks.update(all => [...all, ...resolved.answers.map(a => `${a.player}: ${a.decision}`)])
     })
-    yield* Node.connect(Player.anyone.pressed(Cards.Decide), Effect.fn(function*({ by, data }) {
+    yield* Node.connect(Player.anyone.told(Decide), Effect.fn(function*({ by, data: { turn, decision } }) {
       const name = names[(yield* Player.all).find(({ id }) => id === by)!.slot]
       if (name === undefined) return
-      const change = Draft.submit(yield* draft.get, { ...data, player: name })
+      const change = Draft.submit(yield* draft.get, { turn, decision, player: name })
       if (Result.isSuccess(change)) yield* settle(change.success)
     }))
     yield* Node.process(Effect.flatMap(draft.get, state => settle(Draft.step(state))))

@@ -10,14 +10,15 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Node2D, Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
-import { CouriersGame, Orders, Packages } from "../couriers/couriers.ts"
+import { CouriersGame, Dispatch, Packages } from "../couriers/couriers.ts"
 
 /** One key per route. The page lists them. */
 const Pad = Input.actions("Sorter", {
-  Local: Input.button([Input.key("Space")]),
-  Express: Input.button([Input.key("Enter")]),
-  Invalid: Input.button([Input.key("KeyX")])
+  Local: Input.button(),
+  Express: Input.button(),
+  Invalid: Input.button()
 })
+const PadKeys = Input.bind(Pad, { Local: [Input.key("Space")], Express: [Input.key("Enter")], Invalid: [Input.key("KeyX")] })
 
 /** A longer course gives eight seconds to inspect a parcel on the local route. */
 const distance = 480
@@ -61,7 +62,7 @@ class Sorter extends Node.Service<Sorter>()("Sorter", {
   make: Effect.fnUntraced(function*() {
     const route = yield* Session.add("Route", CouriersGame, { props: { distance } })
     const sent = yield* Node.state(0), refused = yield* Node.state(0)
-    const dispatch = (parcel: string, speed: number) => Seat.of(Seat.first).press(Orders.Dispatch({ parcel, speed }))
+    const dispatch = (parcel: string, speed: number) => Seat.of(Seat.first).tell(new Dispatch({ parcel, speed }))
     yield* Node.connect(Seat.anyone.pressed(Pad.Local), () =>
       Effect.andThen(sent.update(n => n + 1), dispatch("local", 1)))
     yield* Node.connect(Seat.anyone.pressed(Pad.Express), () =>
@@ -110,10 +111,10 @@ const SorterView = Browser.node(Sorter, Effect.fnUntraced(function*(h, sorter) {
 /** The page and the panel belong to one scope: interrupt the fiber and both go. */
 export function play(element: HTMLElement) {
   return Effect.scoped(Effect.gen(function*() {
-    const handle = yield* Browser.attach(SorterView, element, { input: [Pad] })
+    const handle = yield* Browser.attach(SorterView, element).pipe(Effect.provide(Input.layer(PadKeys)))
     yield* Inspector.mount(handle, { open: true, maxTicks: 600 })
     yield* Browser.drive(handle, element)
   })).pipe(Effect.provide([
-    Canvas.layer, Layer.provide(Input.layerBindings({ key: "sorter" }), KeyValueStore.layerMemory)
+    Canvas.layer, Layer.provide(Input.layerStore({ key: "sorter" }), KeyValueStore.layerMemory)
   ]))
 }

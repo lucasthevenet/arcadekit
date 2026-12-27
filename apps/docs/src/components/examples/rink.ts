@@ -2,7 +2,7 @@ import { Effect } from "effect"
 import { Input, Node, Player } from "arcadekit"
 
 export const Pad = Input.actions("Rink", {
-  Steer: Input.axis([Input.keys("ArrowLeft", "ArrowRight")])
+  Steer: Input.axis()
 })
 /** Whoever plays, for a test that holds the keys. */
 export const you = Player.Id.make("0")

@@ -6,22 +6,30 @@
 import * as Effect from "effect/Effect"
 import { actions, button, key, pad } from "../../input/actions.js"
 import type { Pointer } from "../../input/Devices.js"
+import { bind } from "../../input/layer.js"
 import { holderOf, inside, modalOf } from "../node/routing.js"
 import { type Live, type Run, type Tree, within } from "../node/tree.js"
+import type { Held, Place } from "./holding.js"
 import { meet, type Rect, type Settled } from "./layout.js"
 import { seatOf } from "./seats.js"
 
 /**
- * What moves the focus between controls and uses the one that has it. List it in the `actions` of the page, so that a
- * gamepad works and a player can bind other keys.
+ * What moves the focus between controls and uses the one that has it. Give a page `UI.DefaultKeys` in its layer, or a table
+ * of your own, so that a gamepad works and a player can bind other keys.
  */
 export const Keys = actions("UI", {
-  Up: button([key("ArrowUp"), pad("Up")], { repeat: true }),
-  Down: button([key("ArrowDown"), pad("Down")], { repeat: true }),
-  Left: button([key("ArrowLeft"), pad("Left")], { repeat: true }),
-  Right: button([key("ArrowRight"), pad("Right")], { repeat: true }),
-  Accept: button([key("Enter"), key("Space"), pad("South")]),
-  Cancel: button([key("Escape"), pad("East")])
+  Up: button({ repeat: true }), Down: button({ repeat: true }), Left: button({ repeat: true }), Right: button({ repeat: true }),
+  Accept: button(), Cancel: button()
+})
+
+/** The arrows and Enter, Space and Escape, with the same on a gamepad: `Input.layer(PadKeys, UI.DefaultKeys)`. */
+export const DefaultKeys = bind(Keys, {
+  Up: [key("ArrowUp"), pad("Up")],
+  Down: [key("ArrowDown"), pad("Down")],
+  Left: [key("ArrowLeft"), pad("Left")],
+  Right: [key("ArrowRight"), pad("Right")],
+  Accept: [key("Enter"), key("Space"), pad("South")],
+  Cancel: [key("Escape"), pad("East")]
 })
 
 interface Way {
@@ -64,6 +72,8 @@ interface Hand {
   readonly first: boolean
   /** What a finger scrolls, from where, and where it was when that was last measured. */
   pan?: Pan | undefined
+  /** What it holds until it lifts. */
+  holds?: Held | undefined
 }
 interface Pan {
   readonly from: Spot
@@ -87,6 +97,9 @@ interface Kept {
 const middle = ({ x, y, width, height }: Settled["rect"]) => ({ x: x + width / 2, y: y + height / 2 })
 const holds = ({ x, y, width, height }: Settled["rect"], at: Spot) =>
   at.x >= x && at.x < x + width && at.y >= y && at.y < y + height
+
+const placeIn = ({ x, y, width, height }: Settled["rect"], left: number, top: number): Place =>
+  ({ x: width > 0 ? (left - x) / width : 0.5, y: height > 0 ? (top - y) / height : 0.5 })
 
 /** The nearest one of a list that is this way, or nothing. One beside the way counts as farther than it is. */
 function next(from: Settled["rect"], all: readonly Settled[], { axis, by }: Way): Settled | undefined {
@@ -121,6 +134,8 @@ export class Hands {
   private fresh: Live | undefined
   /** The control that `Keys.Accept` holds. */
   private keyed: Live | undefined
+  /** What that control holds. */
+  private keyHolds: Held | undefined
   /** Whether the focus shows. */
   private shows = true
   /** The field that a player writes in, which is always to be seen. */
@@ -161,12 +176,25 @@ export class Hands {
   }
   private usable = (one: Settled) => one.acts !== undefined && !one.disabled && !one.node.freed && !this.inert(one.node)
 
+  /** What the element of a control says to hold what the control does. */
+  mark({ node, holds }: Settled): string | undefined {
+    return holds && this.tree().page!.holding.mark({ source: "", node: node.id }, holds)
+  }
+  /** Start to hold what a control holds, for a pointer at this place on it or for a key of this player. */
+  private begin({ node, holds, disabled }: Settled, at?: Place, by?: string): Held | undefined {
+    return holds && !disabled ? this.tree().page!.holding.begin({ source: "", node: node.id }, holds, at, by) : undefined
+  }
+  private drop(id: number) {
+    this.hands.get(id)?.holds?.end()
+    this.hands.delete(id)
+  }
+
   now(node: Live, disabled: boolean): Now {
     const hands = [...this.hands.values()].filter(({ over, pan }) => over?.node === node && !pan?.by)
     return {
       focused: this.focused === node && (this.shows || this.writing === node),
       hovered: hands.some(({ device, on }) => device !== "touch" && (on === undefined || on === node)) && !this.inert(node),
-      held: !disabled && (this.keyed === node || hands.some(({ on, first }) => first && on === node)) && !this.inert(node),
+      held: !disabled && (this.keyed === node || this.tree().page!.holding.has(node.id) || hands.some(({ on, first }) => first && on === node)) && !this.inert(node),
       disabled
     }
   }
@@ -185,7 +213,7 @@ export class Hands {
   }
   hide(picture: object) {
     this.pictures.delete(picture)
-    for (const [id, hand] of this.hands) if (hand.picture === picture) this.hands.delete(id)
+    for (const [id, hand] of this.hands) if (hand.picture === picture) this.drop(id)
   }
 
   /** What takes a pointer there: the control on top that can be used or has something behind it. */
@@ -241,6 +269,7 @@ export class Hands {
     if (!tree.controls || !tree.root) return
     const holder = holderOf(tree, accept)
     this.modal = modalOf(tree)
+    for (const { on, holds } of this.hands.values()) if (holds && on && (this.record(on)?.disabled ?? !this.record(on))) holds.end()
     this.scope = holder?.node
     for (const scope of this.kept.keys()) if (scope.freed) this.kept.delete(scope)
     const place = this.scope ?? tree.root, before = this.kept.get(place), all = this.reachable()
@@ -318,20 +347,20 @@ export class Hands {
   }
 
   /** Say where a pointer is on a surface, in parts of its size. It is true for one that belongs to a control. */
-  point(picture: object | null, { id, type, device, buttons, on: at }: Pointer): boolean {
+  point(picture: object | null, { id, type, device, buttons, x, y }: Pointer): boolean {
     const was = this.hands.get(id), held = was?.on
     if (type === "cancel") {
-      this.hands.delete(id)
+      this.drop(id)
       return held !== undefined && held !== null
     }
     const size = picture && this.pictures.get(picture)?.size
-    if (!picture || !size || !at) {
+    if (!picture || !size) {
       if (held === undefined) this.hands.delete(id)
       else if (was) was.over = undefined
-      if (type === "up") this.hands.delete(id)
+      if (type === "up") this.drop(id)
       return held !== undefined && held !== null
     }
-    return this.move(picture, { id, type, device, buttons, x: at.x * size[0], y: at.y * size[1] })
+    return this.move(picture, { id, type, device, buttons, x: x * size[0], y: y * size[1] })
   }
 
   /** The same for a pointer that is on a surface, in its units. */
@@ -341,11 +370,12 @@ export class Hands {
       this.used = true
       this.shows = false
       const first = device === "touch" || (buttons & 1) !== 0
-      const from = { x, y }, pan = device === "touch" && !over?.acts?.value ? { from, by: undefined, last: from, speed: { x: 0, y: 0 } } : undefined
+      const from = { x, y }, pan = device === "touch" && !over?.acts?.value && !over?.holds ? { from, by: undefined, last: from, speed: { x: 0, y: 0 } } : undefined
       this.hands.set(id, { device, picture, x, y, over, on: over?.node ?? null, first, pan })
       // A finger stops what still moves.
       this.gliding.clear()
       if (!over) return false
+      if (first) this.hands.get(id)!.holds = this.begin(over, placeIn(over.rect, x, y))
       if (first && this.usable(over)) {
         // A finger can be about to scroll, and the focus on a field opens the keyboard of a phone.
         const waits = device === "touch" && over.acts!.write
@@ -367,13 +397,15 @@ export class Hands {
     if (held && type === "move" && was!.first) {
       const one = this.record(held)
       if (one) this.drag(one, x)
+      if (one) was!.holds?.move(placeIn(one.rect, x, y))
     }
+    if (type === "up") was?.holds?.end()
     if (held && type === "up" && was!.first && over?.node === held) this.use(held)
     if (type === "up" && device === "touch") this.hands.delete(id)
     // A mouse that is already down when it comes here belongs to where it went down.
     else this.hands.set(id, {
       device, picture, x, y, over, on: type === "up" ? undefined : was ? held : buttons === 0 ? undefined : null, first: was?.first ?? false,
-      pan: was?.pan
+      pan: was?.pan, holds: type === "up" ? undefined : was?.holds
     })
     return held !== undefined && held !== null
   }
@@ -441,10 +473,15 @@ export class Hands {
     if (value) this.later(node, () => value.at(rect.width > 0 ? (x - rect.x) / rect.width : 0))
   }
 
+  private release() {
+    this.keyHolds?.end()
+    this.keyed = this.keyHolds = undefined
+  }
+
   /** The window lost the focus, so nothing is held any more. */
   clear() {
-    this.hands.clear()
-    this.keyed = undefined
+    for (const id of this.hands.keys()) this.drop(id)
+    this.release()
   }
 
   /** Do what the players did since the last beat, and then what their keys say in this one. */
@@ -458,7 +495,7 @@ export class Hands {
     const clicked = Effect.forEach(this.waiting.splice(0), one => run(one.node, one.run), { discard: true })
     const { events, players, level } = tree.beat!, { focus } = tree
     this.glide(tree.dt)
-    if (!players.some(({ id }) => level(id, accept) > 0)) this.keyed = undefined
+    if (!players.some(({ id }) => level(id, accept) > 0)) this.release()
     return Effect.andThen(clicked, Effect.forEach(events, ({ player, action }) => {
       if (!focus || focus.player !== undefined && focus.player !== player) return Effect.void
       if (action !== accept && !ways.has(action) || !tree.hears(focus.node, player, action)) return Effect.void
@@ -478,7 +515,9 @@ export class Hands {
       if (!acts) return Effect.void
       this.shows = this.used = true
       if (way) return run(node, () => acts.value!.step(way.by))
+      this.release()
       this.keyed = node
+      if (this.usable(one)) this.keyHolds = this.begin(one, undefined, player)
       return run(node, () => acts.press(player))
     }, { discard: true }))
   })

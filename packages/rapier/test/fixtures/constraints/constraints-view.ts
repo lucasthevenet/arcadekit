@@ -3,9 +3,10 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { Bell, BellWalk, BellWalkGame, Hike, Hiker, pin } from "./constraints.ts"
+import { Bell, BellWalk, BellWalkGame, Hike, HikeKeys, Hiker, pin } from "./constraints.ts"
 
-const Page = Input.actions("Trail", { Restart: Input.button([Input.key("KeyR")]) })
+const Page = Input.actions("Trail", { Restart: Input.button() })
+const PageKeys = Input.bind(Page, { Restart: [Input.key("KeyR")] })
 
 class Walk extends Node.Service<Walk>()("Walk", {
   make: () => Effect.map(Session.add("Match", BellWalkGame), match => ({ match }))
@@ -36,12 +37,7 @@ const HikerView = Browser.node(Hiker, Effect.fnUntraced(function*(h, hiker) {
   )
 }))
 
-const arrow = { "-1": "←", "1": "→" }
 const BellWalkView = Browser.node(BellWalk, (h, walk) => Effect.map(walk.rings, rings => {
-  const hold = (id: string, by: -1 | 1, label: string) =>
-    h.button.attrs({ id, "aria-label": label })
-      .on("pointerdown", Hike.Steer({ by }), { capturePointer: true })
-      .on("pointerup", Hike.Steer({ by: 0 })).on("pointercancel", Hike.Steer({ by: 0 })).children(arrow[by])
   return h.div(
     h.section(
       h.svg.attrs({
@@ -56,7 +52,9 @@ const BellWalkView = Browser.node(BellWalk, (h, walk) => Effect.map(walk.rings, 
         h.b("Rings ", h.span.attr("id", "rings").children(String(rings)))
       )
     ),
-    h.footer(h.p("Hold ← or → to walk"), hold("left", -1, "Walk left"), hold("right", 1, "Walk right"))
+    h.footer(h.p("Hold ← or → to walk"), 
+      h.button.attrs({ id: "left", "aria-label": "Walk left", ...h.hold(Hike.Left) }).children("←"),
+      h.button.attrs({ id: "right", "aria-label": "Walk right", ...h.hold(Hike.Right) }).children("→"))
   )
 }))
 
@@ -67,11 +65,9 @@ const TrailView = Browser.node(Trail, h => h.main(
   ...h.nodes(WalkView)
 ))
 
-const play = Browser.run(TrailView, document.getElementById("game")!, {
-  input: [Hike, Page], swallow: ["ArrowLeft", "ArrowRight"]
-}).pipe(Effect.provide([
+const play = Browser.run(TrailView, document.getElementById("game")!, { swallow: ["ArrowLeft", "ArrowRight"] }).pipe(Effect.provide([
   Rapier2D.layer,
-  Layer.provide(Input.layerBindings({ key: "constraints" }), KeyValueStore.layerMemory)
+  Layer.provide(Input.layerStore({ key: "constraints" }), KeyValueStore.layerMemory), Input.layer(HikeKeys, PageKeys)
 ]))
 
 const fiber = Effect.runFork(Effect.scoped(play))

@@ -4,6 +4,7 @@ import type * as Effect from "effect/Effect"
 import type { Id as PlayerId } from "../../Player.js"
 import type { Seat, State } from "../kernel/records.js"
 import type { Current, Live, Tree, View } from "../node/tree.js"
+import type { Holding } from "./holding.js"
 import type { Match, Shown, Watched } from "./match.js"
 
 /** A class of nodes, or a contract that several of them have. */
@@ -54,6 +55,8 @@ export interface Frame {
   readonly sources: ReadonlyMap<string, Shown>
   /** Those of the sessions that a development tool shows as they were at an earlier commit. */
   readonly past?: Commits | undefined
+  /** What an element says of itself to hold an action. */
+  readonly holding: Pick<Holding, "mark">
   /** Whether something elsewhere holds back all input, so a node only looks as if it could be used. */
   readonly inert: (source: string, node: number) => boolean
 }

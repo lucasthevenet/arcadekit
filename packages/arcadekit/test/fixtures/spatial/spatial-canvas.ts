@@ -2,7 +2,7 @@ import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
-import { Scanner, size, Survey, SurveyGame, systems } from "./spatial.ts"
+import { Configure, ScannerKeys, size, Survey, SurveyGame, systems } from "./spatial.ts"
 
 const stars = Array.from({ length: 235 }, (_, i) => ({
   x: (i * 131 + i * i * 19) % 960, y: (i * 179 + Math.floor(i / 3) * 71) % 480
@@ -84,11 +84,11 @@ const Controls = Browser.node(Survey, Effect.fnUntraced(function*(h, survey) {
     h.nav.attr("aria-label", "Survey controls").children(
       h.div(
         h.button.attrs({ id: "grid", "aria-pressed": now.mode === "grid" ? "true" : "false" })
-          .on("click", Scanner.Configure({ ...now, mode: "grid" })).children("Grid"),
+          .on("click", new Configure({ ...now, mode: "grid" })).children("Grid"),
         h.button.attrs({ id: "bvh", "aria-pressed": now.mode === "bvh" ? "true" : "false", title: "Bounding volume hierarchy" })
-          .on("click", Scanner.Configure({ ...now, mode: "bvh" })).children("BVH")
+          .on("click", new Configure({ ...now, mode: "bvh" })).children("BVH")
       ),
-      h.button.attr("id", "pause").on("click", Scanner.Configure({ ...now, paused: !now.paused }))
+      h.button.attr("id", "pause").on("click", new Configure({ ...now, paused: !now.paused }))
         .children(now.paused ? "Resume" : "Pause")
     )
   )
@@ -103,7 +103,7 @@ const Findings = Browser.node(Survey, Effect.fnUntraced(function*(h, survey) {
     )),
     h.label(h.small("Radius"),
       h.input.attrs({ id: "radius", type: "range", min: "25", max: "300" }).value(String(now.radius))
-        .on("input", ({ value }) => Scanner.Configure({ ...now, radius: Number(value) })),
+        .on("input", ({ value }) => new Configure({ ...now, radius: Number(value) })),
       h.output.attrs({ for: "radius", id: "range" }).children(String(now.radius))
     )
   )
@@ -115,7 +115,7 @@ const StationView = Browser.node(Station, (h, { match }) => h.main(
   h.session(match, Findings)
 ))
 
-export const play = Browser.run(StationView, document.getElementById("ui")!, { input: [Scanner] }).pipe(
+export const play = Browser.run(StationView, document.getElementById("ui")!).pipe(
   Effect.scoped,
-  Effect.provide([Canvas.layer, Layer.provide(Input.layerBindings({ key: "spatial" }), KeyValueStore.layerMemory)])
+  Effect.provide([Canvas.layer, Layer.provide(Input.layerStore({ key: "spatial" }), KeyValueStore.layerMemory), Input.layer(ScannerKeys)])
 )

@@ -52,10 +52,12 @@ import * as Draw2D from "../browser/Draw2D.js"
 import { sizeOf, type Image } from "../browser/pictures.js"
 import * as Renderer from "../browser/Renderer.js"
 import { pieces } from "../browser/sprites.js"
+import type { Action, Axis, Pressable, Vector } from "../input/actions.js"
 import { refOf } from "../internal/node/cell.js"
 import { Channel, Making, pageOf, pathOf, type Run } from "../internal/node/tree.js"
 import { reading } from "../internal/page/drawing.js"
 import type { Now as Used } from "../internal/page/hands.js"
+import type { Holds } from "../internal/page/holding.js"
 import type * as Layout from "../internal/page/layout.js"
 import { cut, linesOf, metrics, widthOf } from "../internal/page/letters.js"
 import { type Drawn as Content, type HtmlHelper, type HtmlNeeds, htmlViews } from "../internal/page/screen.js"
@@ -63,7 +65,7 @@ import * as Node from "../Node.js"
 import * as Node2D from "../Node2D.js"
 import type * as Player from "../Player.js"
 
-export { Keys } from "../internal/page/hands.js"
+export { DefaultKeys, Keys } from "../internal/page/hands.js"
 
 /** In logical units of the surface, like everything that `Draw2D` draws. */
 export interface Size {
@@ -196,8 +198,28 @@ type Drawn = Node.Making | Node.OnPage | Draw2D.Renderer2D
 
 /** What it is to a player who does not see it. What can be used needs a name, and decoration cannot have one. */
 export type Role =
-  | { readonly role: "button"; readonly label: Bound<string>; readonly disabled?: Bound<boolean> }
-  | { readonly role: "image"; readonly label: Bound<string> }
+  | {
+    readonly role: "button"
+    readonly label: Bound<string>
+    readonly disabled?: Bound<boolean>
+    /** The button of the game that it holds for as long as a player presses it. */
+    readonly hold?: Pressable
+  }
+  | {
+    readonly role: "image"
+    readonly label: Bound<string>
+    /** The vector that it holds while a pointer is down on it, such as a stick: from its middle, and 1 at an edge. */
+    readonly hold: Action<string, Vector>
+    readonly along?: never
+  }
+  | {
+    readonly role: "image"
+    readonly label: Bound<string>
+    /** The axis that it holds while a pointer is down on it, such as a wheel or a lever. */
+    readonly hold?: Action<string, Axis>
+    /** Which way the axis runs: 0 is in the middle, and 1 at the right edge or, with `"y"`, at the lower one. */
+    readonly along?: "x" | "y"
+  }
   | { readonly role: "group"; readonly label?: Bound<string> }
   | { readonly role: "none"; readonly label?: never }
 
@@ -249,6 +271,8 @@ interface Kind<P extends Cell> {
   readonly draw?: (draw: Draw, key: string, now: Said<P>, size: Size, used: Now) => Renderer.Content<unknown>
   /** What a player can do with it, when it is one that can be used. `press` tells whoever listens. */
   readonly scrolled?: Layout.Scrolled
+  /** What a pointer on it holds until it lifts. */
+  readonly holds?: Holds | undefined
   /** What becomes of all that is drawn below it. */
   readonly around?: (draw: Draw, key: string, shapes: readonly unknown[], size: Size) => readonly unknown[]
   /** Whether the browser shows something in it. That is drawn over the rest where a canvas can do so. */
@@ -291,7 +315,7 @@ const become = <P extends Cell>(props: P, kind: Kind<P>): Effect.Effect<Handle, 
   }
   const control: Layout.Laid = {
     space: Node2D.space, arranges: kind.flow !== undefined, at: undefined, size: { width: 0, height: 0 },
-    about: () => kind.about(now), acts: kind.acts?.(() => now, player => pressed.tell(player), () => control.size), scrolled: kind.scrolled,
+    about: () => kind.about(now), acts: kind.acts?.(() => now, player => pressed.tell(player), () => control.size), scrolled: kind.scrolled, holds: kind.holds,
     ask() {
       if (fixed) return fixed
       const made = read()
@@ -386,15 +410,17 @@ const skinOf = ({ normal, ...skins }: Skins, { disabled, held, hovered }: Now) =
  * @since 1.0.0-alpha.3
  */
 export const control = (options: Cell & Role & { readonly size?: Bound<Size> }): Effect.Effect<Handle, never, Drawn> => {
+  const { hold: action, along, ...rest } = options as Cell & { readonly hold?: Holds["action"]; readonly along?: "x" | "y" }
   interface All extends Cell {
     readonly role: Role["role"]
     readonly label?: Bound<string>
     readonly disabled?: Bound<boolean>
     readonly size?: Bound<Size>
   }
-  return become<All>(options, {
+  return become<All>(rest as All, {
+    holds: action && { action, along },
     ...(options.role === "button" && { acts: (_, press) => ({ press }) }),
-    about: ({ role, label = "", disabled = false }) => ({ role, name: label, disabled }),
+    about: ({ role, label = "", disabled = false }) => ({ role, name: label, disabled, solid: action !== undefined }),
     content: ({ size = { width: 0, height: 0 } }, axis) => {
       const needs = amount(axis === "x" ? "width" : "height", axis === "x" ? size.width : size.height)
       return [needs, needs]
@@ -895,6 +921,11 @@ export interface ButtonProps extends Cell {
   /** What it is called. It is written on the button, unless there is something inside. */
   readonly label: Bound<string>
   readonly disabled?: Bound<boolean>
+  /**
+   * The button of the game that it holds, such as a brake: from when a pointer goes down on it until that pointer lifts,
+   * wherever it goes, or for as long as `Keys.Accept` is down. Use `pressed` for something that happens once.
+   */
+  readonly hold?: Pressable
   /** What is painted behind it, for as far as that differs from the theme. */
   readonly skins?: Bound<Partial<Skins>>
   /** The room between its edge and what is in it. That of the theme by default. */
@@ -931,13 +962,13 @@ export const Button: {
   readonly add: <R = never>(name: string, props: ButtonProps, inside?: Effect.Effect<unknown, never, R>) =>
     Effect.Effect<Pick<Handle, "now" | "pressed" | "focus">, never, R | Node.Current | Drawn>
 } = {
-  add: (name, props, inside) => Effect.gen(function*() {
+  add: (name, { hold: action, ...props }, inside) => Effect.gen(function*() {
     const theme = yield* Theme, skins = ({ skins }: Said<ButtonProps>): Skins => ({ ...theme.button, ...skins })
     let handle: Handle | undefined
     const own = Effect.andThen(dimmed(theme, props.disabled, props.skins), Effect.map(become<ButtonProps>(props, {
       about: ({ label, disabled = false }) => ({ role: "button", name: label, disabled }),
       flow: () => ({ _tag: "Stack" }), padding: ({ padding }) => padding ?? theme.padding,
-      acts: (_, press) => ({ press }),
+      acts: (_, press) => ({ press }), holds: action && { action },
       draw(draw, key, now, size, used) {
         return painted(draw, key, skinOf(skins(now), used), size)
       }

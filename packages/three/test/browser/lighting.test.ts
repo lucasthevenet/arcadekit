@@ -9,11 +9,12 @@ import { Draw3D, RenderGraph, Three } from "@arcadekit/three"
 import { present, presentUntil, services, stage } from "../../../arcadekit/test/surfaces.ts"
 import { model } from "../triangle.ts"
 
-const memory = Layer.provide(Input.layerBindings({ key: "lighting" }), KeyValueStore.layerMemory)
+const memory = Layer.provide(Input.layerStore({ key: "lighting" }), KeyValueStore.layerMemory)
 const size = [64, 64] as const
 const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { timeout: 8000, interval: 16 }))
 
-const Pad = Input.actions("Room", { Only: Input.button([Input.key("KeyO")]), Swap: Input.button([Input.key("KeyS")]) })
+const Pad = Input.actions("Room", { Only: Input.button(), Swap: Input.button() })
+const PadKeys = Input.bind(Pad, { Only: [Input.key("KeyO")], Swap: [Input.key("KeyS")] })
 
 class Tile extends Node.Service<Tile>()("Tile", { make: () => Effect.succeed({}) }) {}
 const TileGame = Node.simulation(Tile)
@@ -64,7 +65,7 @@ const painted = (settings: Three.Settings, view: Browser.Root<Draw3D.Renderer3D>
     ...settings, preserveDrawingBuffer: true, beforeRender: scene => { scenes.push(scene) }
   })
   const element = yield* stage
-  const handle = yield* Effect.provide(Browser.attach(view, element, { input: [Pad] }), layer)
+  const handle = yield* Effect.provide(Browser.attach(view, element).pipe(Effect.provide(Input.layer(PadKeys))), layer)
   yield* presentUntil(handle, () => scenes.length > 0)
   return {
     press: (code: string) => Effect.gen(function*() {

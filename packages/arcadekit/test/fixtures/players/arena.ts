@@ -9,9 +9,9 @@ import { Effect } from "effect"
 import { Input, Message, Node, Player } from "arcadekit"
 
 export const Pad = Input.actions("Relay", {
-  Move: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX")], { steps: 127 }),
+  Move: Input.axis({ steps: 127 }),
   /** A burst of speed, on a cooldown. A member's runner is the only one that hears it. */
-  Sprint: Input.button([Input.key("Space"), Input.pad("South")])
+  Sprint: Input.button()
 })
 
 /** A runner crossed the line. */

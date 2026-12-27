@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Input, Mode, Node, Node2D, Tick } from "arcadekit"
+import { Input, Message, Mode, Node, Node2D, Tick } from "arcadekit"
 import { Behavior } from "arcadekit/ai"
 import { Vec2 } from "arcadekit/math"
 import { Steering } from "arcadekit/navigation"
@@ -19,18 +19,30 @@ const clock = Tick.fixed(hz)
  * flower is a click on the painting, and one on the buttons around it is not.
  */
 export const Controls = Input.actions("Meadow", {
-  Select: Input.choice({ flower }),
-  X: Input.axis([Input.pointer("x", { surface: true })]),
-  Y: Input.axis([Input.pointer("y", { surface: true })]),
-  Tap: Input.button([Input.click({ surface: true })]),
-  Pause: Input.button([Input.key("Space")]),
-  Weather: Input.button([Input.key("KeyR")]),
-  Advance: Input.button([Input.key("KeyN")]),
+  X: Input.axis(),
+  Y: Input.axis(),
+  Tap: Input.button(),
+  Pause: Input.button(),
+  Weather: Input.button(),
+  Advance: Input.button(),
   Reset: Input.button(),
-  First: Input.button([Input.key("Digit1")]),
-  Second: Input.button([Input.key("Digit2")]),
-  Third: Input.button([Input.key("Digit3")])
+  First: Input.button(),
+  Second: Input.button(),
+  Third: Input.button()
 })
+export const ControlsKeys = Input.bind(Controls, {
+  X: [Input.pointer("x")],
+  Y: [Input.pointer("y")],
+  Tap: [Input.pointerDown()],
+  Pause: [Input.key("Space")],
+  Weather: [Input.key("KeyR")],
+  Advance: [Input.key("KeyN")],
+  Reset: [],
+  First: [Input.key("Digit1")],
+  Second: [Input.key("Digit2")],
+  Third: [Input.key("Digit3")]
+})
+export class Select extends Message.player("Meadow.Select", { flower }) {}
 
 /** The flower under a point of the meadow surface, from -1 to 1 on each axis, or `undefined` between them. */
 const picked = (x: number, y: number) => {
@@ -129,7 +141,7 @@ export const MeadowScene = Node.implement(Meadow, {
     })
 
     yield* Node.connect(bee.delivered, load => flower.update(now => now === load ? nextFlower[load] : now))
-    yield* Node.connect(Input.pressed(Controls.Select), data => flower.set(data.flower))
+    yield* Node.connect(Node.told(Select), data => flower.set(data.flower))
     yield* Node.connect(Input.pressed(Controls.Tap), Effect.fnUntraced(function*() {
       const { X, Y } = yield* Input.read(Controls), at = picked(X, Y)
       if (at !== undefined) yield* flower.set(at)
@@ -157,4 +169,4 @@ export const MeadowScene = Node.implement(Meadow, {
   })
 })
 
-export const MeadowGame = Node.simulation(MeadowScene, { input: [Controls], players: 1 })
+export const MeadowGame = Node.simulation(MeadowScene, { input: [Controls], accepts: [Select], players: 1 })

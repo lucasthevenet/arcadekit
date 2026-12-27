@@ -1,6 +1,7 @@
 import { Browser } from "arcadekit/browser"
 import { Effect } from "effect"
 import { center, laps, length } from "../race/course.ts"
+import { Pilot } from "../race/controls.ts"
 import { Race } from "../race/craft.ts"
 
 const two = (n: number) => String(n).padStart(2, "0")
@@ -65,13 +66,16 @@ export const hud = Browser.node(
         : showLap
           ? h.div.class("split").children("Lap " + m.splits.length + "   " + time(lastLap))
           : null,
+      // Each finger holds its own, so a tap on the boost does not interrupt a turn. The key keeps the buttons when the count
+      // before them comes or goes. New ones would let go of what a finger holds.
       h.div
+        .key("thumbs")
         .class("thumbs")
         .children(
-          h.span.class("left").attr("aria-label", "Left"),
-          h.span.class("right").attr("aria-label", "Right"),
-          h.span("Brake"),
-          h.span("Boost")
+          h.button.attrs({ class: "left", "aria-label": "Left", ...h.hold(Pilot.Left) }),
+          h.button.attrs({ class: "right", "aria-label": "Right", ...h.hold(Pilot.Right) }),
+          h.button.attrs(h.hold(Pilot.Brake)).children("Brake"),
+          h.button.attrs(h.hold(Pilot.Boost)).children("Boost")
         )
     )
   })

@@ -10,9 +10,10 @@ import { Body, Body2D, type Physics2D, Shape } from "arcadekit/physics/2d"
 import { Story } from "arcadekit/testing"
 
 const Pad = Input.actions("Pad", {
-  Move: Input.axis([Input.keys("KeyA", "KeyD")]), Fire: Input.button([Input.key("Space")]),
-  Pick: Input.choice({ slot: Schema.Int })
+  Move: Input.axis(), Fire: Input.button()
 })
+const PadKeys = Input.bind(Pad, { Move: [Input.keys("KeyA", "KeyD")], Fire: [Input.key("Space")] })
+class Pick extends Message.player("Pad.Pick", { slot: Schema.Int }) {}
 class Boom extends Message.make("Boom", { size: Schema.Int }) {}
 class Award extends Message.authority("Award", { points: Schema.Int }) {}
 
@@ -21,10 +22,10 @@ class Arena extends Node.Contract<Arena, { readonly shake: (by: number) => Effec
 class Gun extends Node.Service<Gun>()("Gun", {
   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
     yield* Node.connect(Player.of(player).pressed(Pad.Fire), () => Effect.flatMap(Arena, arena => arena.shake(1)))
-    yield* Node.connect(Player.of(player).pressed(Pad.Pick), choice => {
-      const slot: number = choice.slot
-      // @ts-expect-error the choice has no such data
-      void choice.size
+    yield* Node.connect(Player.of(player).told(Pick), pick => {
+      const slot: number = pick.slot
+      // @ts-expect-error the message has no such data
+      void pick.size
       return Effect.succeed(slot)
     })
     // @ts-expect-error an axis has no press
@@ -34,7 +35,7 @@ class Gun extends Node.Service<Gun>()("Gun", {
       const move: number = values.Move, fire: boolean = values.Fire
       // @ts-expect-error the group has no such action
       void values.Horn
-      // @ts-expect-error a choice is heard and not read
+      // @ts-expect-error a message is heard and not read
       void values.Pick
       return [move, fire]
     }))
@@ -52,14 +53,16 @@ const arena = Node.implement(Arena, {
   })
 })
 
-// A game lists the input, and then nothing is left to ask for.
-export const game = Session.run(Node.simulation(arena, { input: [Pad] }), { props: { size: 3 } })
+// A game lists the input and the messages of players, and then nothing is left to ask for.
+export const game = Session.run(Node.simulation(arena, { input: [Pad], accepts: [Pick] }), { props: { size: 3 } })
 // @ts-expect-error the root needs its props
-Session.run(Node.simulation(arena, { input: [Pad] }))
+Session.run(Node.simulation(arena, { input: [Pad], accepts: [Pick] }))
 // @ts-expect-error the game does not list the actions its nodes read
-Session.run(Node.simulation(arena), { props: { size: 3 } })
+Session.run(Node.simulation(arena, { accepts: [Pick] }), { props: { size: 3 } })
+// @ts-expect-error nor the message that its nodes are told
+Session.run(Node.simulation(arena, { input: [Pad] }), { props: { size: 3 } })
 // @ts-expect-error a gun alone has no arena above it
-Session.run(Node.simulation(Gun, { input: [Pad] }), { props: { player: "0" as Player.Id } })
+Session.run(Node.simulation(Gun, { input: [Pad], accepts: [Pick] }), { props: { player: "0" as Player.Id } })
 
 const Stray = Node.implement(Node.Contract<{ readonly Stray: true }, void>()("Stray"), {
   make: Node.process(Effect.flatMap(Arena, arena => arena.shake(1)))
@@ -140,7 +143,8 @@ const Bomb = Node.implement(Node.Contract<{ readonly Bomb: true }, void>()("Bomb
     yield* Node.connect(Player.anyone.pressed(Boots[by]), () => Node.announce(wet ? new Fizz() : new Boom({ size: 2 })))
   })
 })
-const Boots = Input.actions("Boots", { Fire: Input.button([Input.key("KeyF")]), Kick: Input.button([Input.key("KeyK")]) })
+const Boots = Input.actions("Boots", { Fire: Input.button(), Kick: Input.button() })
+const BootsKeys = Input.bind(Boots, { Fire: [Input.key("KeyF")], Kick: [Input.key("KeyK")] })
 const Bombs = Node.simulation(Bomb, { input: [Boots], emits: [Boom, Fizz] })
 const bomb = { props: { wet: true, by: "Kick" } } as const
 Session.run(Bombs, bomb)
@@ -186,7 +190,7 @@ Session.run(Node.simulation(Page))
 
 const at = document.createElement("div")
 type Runs = Effect.Effect<unknown, unknown, Scope.Scope>
-export const page = Browser.run(Browser.node(Page, h => h.main()), at, { input: [Pad, Bombs] }) satisfies Runs
+export const page = Browser.run(Browser.node(Page, h => h.main()), at).pipe(Effect.provide(Input.layer(PadKeys, BootsKeys))) satisfies Runs
 // @ts-expect-error a page that is one gun has no arena
 export const lost = Browser.run(Browser.node(Gun, h => h.main()), at, { props: { player: "0" as Player.Id } }) satisfies Runs
 

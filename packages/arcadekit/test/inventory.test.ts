@@ -6,7 +6,7 @@ import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Crafting, Inventory } from "arcadekit/inventory"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
-import { coins, MoonbrewGame, Satchel, Shop } from "./fixtures/inventory/inventory.ts"
+import { Brew, Deliver, MoonbrewGame, Satchel, coins } from "./fixtures/inventory/inventory.ts"
 import { present } from "../src/internal/kernel/players.js"
 import { many, shared } from "./hosting.ts"
 
@@ -223,7 +223,7 @@ const rival = Player.Id.make("second")
 
 it.effect("the same order cannot consume or pay twice, including twice in one tick", () => Effect.gen(function*() {
   const story = yield* Story.simulate(MoonbrewGame, { roster: [me] })
-  const brew = Shop.Brew({ recipe: "Rose" }), deliver = Shop.Deliver({ recipe: "Rose" })
+  const brew = new Brew({ recipe: "Rose" }), deliver = new Deliver({ recipe: "Rose" })
   for (const inputs of [[brew, brew], [deliver, deliver], [brew]]) {
     for (const input of inputs) story.raise(me, input)
     story.tick()
@@ -245,7 +245,7 @@ it.effect("a late brew rolls back a competing one without spending the shared st
   /** The frame each apprentice sends on tick 1, as it looks once it has crossed a network. */
   const asked = (player: Player.Id, recipe: "Rose" | "Dew") => Effect.gen(function*() {
     const source = yield* open()
-    source.press(player, Shop.Brew({ recipe }))
+    source.tell(player, new Brew({ recipe }))
     return JSON.parse(JSON.stringify(source.outgoing(player, empty))) as Input.Frame
   })
   const mine = yield* asked(me, "Rose")

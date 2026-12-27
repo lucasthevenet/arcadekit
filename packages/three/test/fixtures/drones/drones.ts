@@ -4,8 +4,9 @@ import { Input, Node, Node3D } from "arcadekit"
 import { Quat, Scalar, Vec3 } from "arcadekit/math"
 
 export const Stick = Input.actions("Drones", {
-  Fire: Input.button([Input.key("KeyF")]), Drop: Input.button([Input.key("KeyX")])
+  Fire: Input.button(), Drop: Input.button()
 })
+export const StickKeys = Input.bind(Stick, { Fire: [Input.key("KeyF")], Drop: [Input.key("KeyX")] })
 
 export class Rotor extends Node.Service<Rotor>()("Rotor", {
   make: Effect.fnUntraced(function*({ x }: { readonly x: number }) {

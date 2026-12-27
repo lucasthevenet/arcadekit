@@ -76,7 +76,7 @@ class ParkView extends Node.Service<ParkView>()("ParkView", {
 export const page = Browser.game(Node.simulation(Park), ParkView, { size: [960, 480] })
 ```
 
-`Camera2D.follow` needs the camera of the last tick. Keep it in the state of a node of the page, and follow the pose once per tick. When a tap has to become a point in the world, let that node turn it into one with `screenToWorld`, and [make a choice](/guides/input/) with the point.
+`Camera2D.follow` needs the camera of the last tick. Keep it in the state of a node of the page, and follow the pose once per tick. When a tap has to become a point in the world, let that node turn it into one with `screenToWorld`, and [send a message](/guides/input/#send-what-carries-data) with the point.
 
 `Camera3D.make` takes a viewport, eye, target, optional up, positive near and far distances and either a perspective vertical field of view in radians or an orthographic height. It uses right-handed coordinates looking down local −Z. `worldToScreen` includes depth from zero to one inside the frustum. Pass that depth to `screenToWorld` or call `ray(point)` for a normalized picking ray starting at the near plane.
 

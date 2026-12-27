@@ -3,26 +3,30 @@ import * as Effect from "effect/Effect"
 import * as Scope from "effect/Scope"
 import * as Browser from "../browser/Browser.js"
 import type { Size } from "../browser/Renderer.js"
-import type { Action, Axis, Button, ButtonSource, Pressable, Value } from "../input/actions.js"
-import type { GamepadState } from "../input/Devices.js"
-import { type Frame, type Press, neutral, raise } from "../input/frame.js"
+import type { Action, ButtonSource, LevelOf, Pressable, StickSource, Value } from "../input/actions.js"
+import type { GamepadState, Receiver } from "../input/Devices.js"
+import { type Act, type Frame, type Press, neutral, raise } from "../input/frame.js"
+import { given as layers } from "../input/layer.js"
 import { above, BindingStore } from "../input/rebinding.js"
 import { freeze } from "../internal/data.js"
 import type { TickFailed } from "../internal/errors.js"
-import { inputOf, isWheel } from "../internal/input.js"
+import { buttonBit } from "../internal/input.js"
 import { jsonOf } from "../internal/json.js"
+import { levels } from "../internal/parts.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
-import { type Args, type Closed, compiledOf, type Game, type InScope, type ServicesOf, type Shape } from "../internal/kernel/game.js"
+import { type Args, type Closed, compiledOf, type Game, type InScope, listed, type ServicesOf, type Shape } from "../internal/kernel/game.js"
 import { filled } from "../internal/kernel/players.js"
 import { program } from "../internal/kernel/program.js"
 import type { Fact, Input, Note, State } from "../internal/kernel/records.js"
-import { type Options as StationOptions, stations } from "../internal/kernel/station.js"
+import { stations } from "../internal/kernel/station.js"
 import { inside } from "../internal/node/routing.js"
 import type { Kind, Live } from "../internal/node/tree.js"
 import { type Options as PageOptions, page as open } from "../internal/page/page.js"
 import type { Painting, Timing } from "../internal/page/painting.js"
 import type { Surfaced } from "../internal/page/surface.js"
 import { type Drawable, nameOf, type Offered } from "../internal/page/views.js"
+import { said } from "../internal/said.js"
+import type { Sent } from "../Message.js"
 import type * as Player from "../Player.js"
 import { Id as PlayerId } from "../Player.js"
 import { settledOf } from "../ui/UI.js"
@@ -72,11 +76,13 @@ export interface Story<out S extends Shape = Shape> {
   readonly read: <A>(what: (root: S["root"]) => A | Effect.Effect<A, never, any>) => A
   readonly tick: (ticks?: number) => void
   /** Hold a control until it is set again. A button is pressed on the first tick and held after it. */
-  readonly hold: <const A extends Action<string, Axis | Button>>(player: Player.Id, action: A, value: Value<A>) => void
-  /** Hold a button for one tick and release it for one, or make a choice and run the tick that hears it. */
+  readonly hold: <const A extends Action>(player: Player.Id, action: A, value: Value<A>) => void
+  /** Hold a button for one tick and release it for one. */
   readonly press: (player: Player.Id, input: Pressable) => void
-  /** Press a button or make a choice in the next tick, without running it, so that several players act at once. */
-  readonly raise: (player: Player.Id, input: Pressable) => void
+  /** Send a `Message.player` and run the tick that hears it. */
+  tell(player: Player.Id, message: S["plays"] & Sent): void
+  /** Press a button or send a message in the next tick, without running it, so that several players act at once. */
+  raise(player: Player.Id, act: Pressable | (S["plays"] & Sent)): void
   /** Tell the game a `Message.authority` in the next tick, as a policy does. */
   submit(message: S["heard"]): void
   /** The members of every later tick. One who joins gets the lowest slot that is free. */
@@ -147,7 +153,7 @@ function telling(
   const players = () => filled(members.map(id => ({ id, here: !away.has(id) })), fill)
   let state = game.start(players(), seed)
   const actions = new Map<string, Map<string, number | Press>>()
-  const pressed = new Map<string, Pressable[]>()
+  const acted = new Map<string, Act[]>()
   let notes: readonly Note[] = []
   const emitted: Fact[] = []
   const recording: Input[] = []
@@ -155,7 +161,7 @@ function telling(
   const own = (player: string) => actions.get(player) ?? actions.set(player, new Map()).get(player)!
   /** Nobody is at the controls of a player whose link dropped. */
   const frameOf = (player: string): Frame => away.has(player) ? neutral
-    : raise({ actions: Object.fromEntries(own(player)), groups: [] }, ...pressed.get(player) ?? [])
+    : raise({ actions: Object.fromEntries(own(player)), groups: [] }, ...acted.get(player) ?? [])
 
   return {
     get state() { return state },
@@ -172,7 +178,7 @@ function telling(
         }
         recording.push(input)
         // Taken before the tick runs, so one that throws leaves nothing behind for the next, as in a session.
-        pressed.clear()
+        acted.clear()
         notes = []
         const next = game.tick(state, input, { emitted: fact => emitted.push(fact) })
         state = next
@@ -186,22 +192,25 @@ function telling(
     },
     hold(player, action, value) {
       const values = own(player)
-      if (action.control._tag === "Axis") {
-        if (value === 0) values.delete(action.id)
-        else values.set(action.id, value as number)
+      if (typeof value !== "boolean") {
+        for (const [{ id }, level] of levels(action, value as LevelOf<Action>)) {
+          if (level === 0) values.delete(id)
+          else values.set(id, level)
+        }
         return
       }
       if (value === false) values.set(action.id, { held: false, pressed: false })
       else values.set(action.id, { held: true, pressed: true })
     },
-    raise(player, input) {
-      pressed.set(player, [...pressed.get(player) ?? [], input])
+    raise(player, act) {
+      if (said in act) listed(of, act)
+      acted.set(player, [...acted.get(player) ?? [], act])
+    },
+    tell(player, message) {
+      this.raise(player, message)
+      this.tick()
     },
     press(player, input) {
-      if ("data" in input) {
-        this.raise(player, input)
-        return this.tick()
-      }
       this.hold(player, input, true)
       this.tick()
       this.hold(player, input, false)
@@ -242,18 +251,23 @@ export interface Local<out Root = unknown, E = never, R = never> {
    * Hold a control on a seat until it is set again. A button is pressed on the first tick and held after it. An axis
    * that only a wheel drives is turned this far in every tick. It goes through the same routing as hardware.
    */
-  readonly hold: <const A extends Action<string, Axis | Button>>(seat: number, action: A, value: Value<A>) => Effect.Effect<void>
-  /** Hold a button for one tick and release it for one, or make a choice and run the tick that hears it. */
+  readonly hold: <const A extends Action>(seat: number, action: A, value: Value<A>) => Effect.Effect<void>
+  /** Hold a button for one tick and release it for one. */
   readonly press: (seat: number, input: Pressable) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
+  /** Send a `Message.player` for a seat and run the tick that hears it. */
+  readonly tell: (seat: number, message: Sent) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
   /**
-   * Do what a click in the view of the first node of a class would: press a button, make a choice, or run something in
+   * Do what a click in the view of the first node of a class would: press a button, send a `Message.player`, or run something in
    * the node. Nothing happens while a node elsewhere captures everything. It dies when there is no such node.
    */
   readonly click: <const T extends Drawable>(
-    type: T, what: Pressable | ((node: Offered<T>) => Pressable | Effect.Effect<unknown, never, any>)
+    type: T, what: Act | ((node: Offered<T>) => Act | Effect.Effect<unknown, never, any>)
   ) => Effect.Effect<void>
-  /** Press a physical button through the seat's bindings, for rebinding screens and buttons bound to two actions. */
-  readonly tap: (seat: number, source: ButtonSource) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
+  /**
+   * Press a physical button through the seat's bindings, or push a stick, for rebinding screens and buttons bound to two
+   * actions. A seat that waits for a key takes it as the answer.
+   */
+  readonly tap: (seat: number, source: ButtonSource | StickSource) => Effect.Effect<void, TickFailed | E, Scope.Scope | R>
   /** Do what the nodes do before a displayed frame, this many seconds after the last one. */
   readonly display: (seconds: number) => Effect.Effect<void>
   readonly paint: Paint
@@ -284,47 +298,69 @@ export interface Local<out Root = unknown, E = never, R = never> {
   readonly ui: (view: Surfaced<unknown, unknown>, options?: PaintOptions) => Ui<E, R>
 }
 
-const padState = (button: number): GamepadState => ({
+const padState = ({ button = -1, axis = -1 }: { readonly button?: number; readonly axis?: number }): GamepadState => ({
   connected: true,
-  axes: [],
+  axes: Array.from({ length: axis + 1 }, (_, at) => at === axis ? 1 : 0),
   buttons: Array.from({ length: button + 1 }, (_, at) => ({ pressed: at === button, value: at === button ? 1 : 0 }))
 })
 
-type Running<V, E, PR, G extends readonly Browser.Sampled[] | undefined> = Omit<StationOptions, "input"> & Pick<Browser.Options<E, PR, G>, "input">
-  & Pick<PageOptions<E, PR>, "policies" | "record"> & Browser.PropsOf<V>
+/** Use a source, or let go of it. A pointer is in the middle of the picture. */
+function use(seat: Receiver, source: ButtonSource | StickSource, down: boolean) {
+  switch (source._tag) {
+    case "Key": return seat.key(source.code, down)
+    case "Pad": return seat.poll(down ? [padState(source)] : [])
+    case "PadAxis": return seat.poll(down ? [padState(source)] : [])
+    case "PointerDown": {
+      return seat.pointer({
+        type: down ? "down" : "up", device: source.device === "any" ? "mouse" : source.device, id: 1, x: 0.5, y: 0.5,
+        buttons: down ? buttonBit(source.button) : 0
+      })
+    }
+    default: {
+      const never: never = source
+      throw new TypeError(`Unknown source ${JSON.stringify(never)}`)
+    }
+  }
+}
+
+type Running<V, E, PR> = Pick<PageOptions<E, PR>, "policies" | "record"> & Browser.PropsOf<V>
 
 /**
- * Run a whole page headless, with every session it holds. Its views are not drawn. `paint` draws one of them on request.
+ * Run a whole page headless, with every session it holds. Its views are not drawn. `paint` draws one of them on request. The
+ * page needs an `Input.layer` for the actions that something on it listens to, as in a browser.
  *
  * @category Constructors
  * @since 1.0.0-alpha.3
  */
-export function run<
-  const V extends Browser.Root<unknown>, E = never, PR = never, const G extends readonly Browser.Sampled[] | undefined = undefined
->(
-  view: V, ...given: {} extends Browser.PropsOf<V> ? [options?: Running<V, E, PR, G>] : [options: Running<V, E, PR, G>]
-): Effect.Effect<Local<Browser.RootOf<V>, E, PR>, never, Exclude<Browser.Needs<V, Browser.Known<G>>, InScope<"Bindings"> | Painting | Scope.Scope> | Scope.Scope> {
+export function run<const V extends Browser.Root<unknown>, E = never, PR = never>(
+  view: V, ...given: {} extends Browser.PropsOf<V> ? [options?: Running<V, E, PR>] : [options: Running<V, E, PR>]
+): Effect.Effect<Local<Browser.RootOf<V>, E, PR>, never, Exclude<Browser.Needs<V>, InScope<"Bindings"> | Painting | Scope.Scope> | Scope.Scope> {
   return Effect.gen(function*() {
-    const options = (given[0] ?? {}) as StationOptions & PageOptions<E, PR> & { readonly props?: unknown }
-    const actions = inputOf(options.input), saved = yield* (yield* BindingStore).load
-    const page = open<E, PR>(above(view.kind as Kind, options.props ?? {}, actions, saved), {}, yield* Effect.context<never>(), {
-      ...options, record: options.record ?? true,
+    const options = (given[0] ?? {}) as PageOptions<E, PR> & { readonly props?: unknown }
+    const services = yield* Effect.context<never>(), input = layers(services), { actions } = input
+    if (input.odd) yield* Effect.logWarning(input.odd)
+    const saved = yield* (yield* BindingStore).load
+    const page = open<E, PR>(above(view.kind as Kind, options.props ?? {}, input, saved), {}, services, {
+      ...options, seats: input.seats.length, record: options.record ?? true, hold: (player, action, value) => seats.seats[Number(player)]!.hold(action, value),
       globals: new Set(actions.filter(({ control }) => control._tag === "Button" && control.global).map(({ id }) => id))
     })
     yield* Effect.addFinalizer(() => page.close)
     const { tree, bindings } = page
     const seats = stations({
       listening: () => tree.now(bindings.listening), changed: () => tree.now(bindings.changed),
-      rebind: (seat, binding) => tree.now(bindings.rebind(seat, binding))
-    }, options)
+      answer: (seat, source) => tree.now(bindings.answer(seat, source))
+    }, input)
     const held = new Map<number, Map<string, number | Press>>()
     const own = (seat: number) => held.get(seat) ?? held.set(seat, new Map()).get(seat)!
-    /** The axes held that only a wheel drives. */
-    const wheels = new Set<string>()
-    /** What each seat chose, for one tick. */
-    const chosen = new Map<number, Pressable>()
-    /** Physical buttons a tap put down for one tick. */
-    let down: readonly ButtonSource[] = []
+    /** The axes that only a wheel drives, so that a number given for one can only be how far it was turned. */
+    const wheels = new Set(actions.filter(action => {
+      const sources = input.seats.flatMap((_, seat) => input.defaults(action, seat))
+      return sources.length > 0 && sources.every(({ _tag }) => _tag === "Wheel")
+    }).map(({ id }) => id))
+    /** What each seat tells, for one tick. */
+    const told = new Map<number, Sent>()
+    /** What a tap uses for one tick. */
+    let down: readonly (ButtonSource | StickSource)[] = []
 
     /** The first node of a class, and the tree that is at the tick the player is shown. */
     const first = (type: Drawable) => {
@@ -345,8 +381,7 @@ export function run<
     const step = Effect.gen(function*() {
       if (tree.controls) for (const view of looked.keys()) layOut(view)
       for (const source of down) {
-        if (source._tag === "Key") seats.seats.forEach(seat => seat.key(source.code, true))
-        else seats.seats.forEach(seat => seat.poll([padState(source.button)]))
+        seats.seats.forEach(seat => use(seat, source, true))
       }
       const frames = seats.frames(down.some(source => source._tag === "Pad") ? [] : undefined)
       for (const [seat, actions] of held) {
@@ -355,19 +390,18 @@ export function run<
         const turned = Object.fromEntries([...actions.keys()].filter(id => wheels.has(id)).map(id => [id, 0]))
         frames[String(seat)] = {
           ...frame, actions: { ...frame.actions, ...Object.fromEntries(actions) },
-          ...(wheels.size > 0 && { turned: { ...frame.turned, ...turned } })
+          ...(Object.keys(turned).length > 0 && { turned: { ...frame.turned, ...turned } })
         }
         // A press is heard once. The button stays held, as a key does.
         for (const [action, value] of actions) {
           if (typeof value === "object" && value.pressed) actions.set(action, { held: value.held, pressed: false })
         }
       }
-      for (const [seat, input] of chosen) frames[String(seat)] = raise(frames[String(seat)]!, input)
-      chosen.clear()
+      for (const [seat, message] of told) frames[String(seat)] = raise(frames[String(seat)]!, message)
+      told.clear()
       yield* page.beat(frames)
       for (const source of down) {
-        if (source._tag === "Key") seats.seats.forEach(seat => seat.key(source.code, false))
-        else seats.seats.forEach(seat => seat.poll([]))
+        seats.seats.forEach(seat => use(seat, source, false))
       }
       down = []
       seats.refresh()
@@ -386,33 +420,30 @@ export function run<
       }),
       hold: (seat, action, value) =>
         Effect.sync(() => {
+          if (typeof value !== "boolean") {
+            for (const [{ id }, level] of levels(action, value as LevelOf<Action>)) own(seat).set(id, level)
+            return
+          }
           const was = own(seat).get(action.id)
-          const holding = typeof value === "boolean" ? value : value !== 0
-          if (isWheel(action)) wheels.add(action.id)
-          own(seat).set(
-            action.id,
-            action.control._tag === "Axis"
-              ? Number(value)
-              : { held: holding, pressed: holding && !(typeof was === "object" && was.held && !was.pressed) }
-          )
+          own(seat).set(action.id, { held: value, pressed: value && !(typeof was === "object" && was.held && !was.pressed) })
         }),
       press: (seat, input) =>
         Effect.gen(function*() {
-          if ("data" in input) {
-            chosen.set(seat, input)
-            return yield* step
-          }
           own(seat).set(input.id, { held: true, pressed: true })
           yield* step
           own(seat).delete(input.id)
           yield* step
         }),
+      tell: (seat, message) => Effect.suspend(() => {
+        told.set(seat, message)
+        return step
+      }),
       click: (type, what) => Effect.sync(() => {
         const found = first(type)
         // A test that reaches for a node that is not there is wrong, and would otherwise pass for nothing.
         if (!found) throw new Error(`There is no ${type.key} to click in`)
         const { source, live } = found, spot = { source, node: live.id }
-        const made = "control" in what || typeof what !== "function" ? what : (what as (shape: never) => unknown)(live.shape!.of as never)
+        const made = typeof what !== "function" ? what : (what as (shape: never) => unknown)(live.shape!.of as never)
         if (page.frame().sources.has(source)) page.raise({ _tag: "@arcadekit/raised", ...spot, doing: made })
         else throw new Error(`${nameOf(spot)} is gone`)
       }),

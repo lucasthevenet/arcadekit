@@ -4,7 +4,7 @@ import { Input, Node, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
 import {
-  Controls, flowers, height, home, hz, MeadowGame, MeadowScene, sites, width
+  Controls, flowers, height, home, hz, MeadowGame, MeadowScene, Select, sites, width, ControlsKeys
 } from "./ai.ts"
 import { bee, meadow, paint } from "./meadow-art.ts"
 
@@ -103,7 +103,7 @@ const Toolbar = Browser.node(MeadowScene, Effect.fnUntraced(function*(h, meadow)
   )
 }))
 
-const choices = ([0, 1, 2] as const).map(flower => Controls.Select({ flower }))
+const picks = ([0, 1, 2] as const).map(flower => new Select({ flower }))
 /** What lies over the meadow: its weather, its honey and a button for each flower. */
 const Field = Browser.node(MeadowScene, Effect.fnUntraced(function*(h, meadow) {
   const sky = yield* meadow.sky, wet = sky !== "Sunny"
@@ -121,7 +121,7 @@ const Field = Browser.node(MeadowScene, Effect.fnUntraced(function*(h, meadow) {
       h.button.class("bloom").attrs({
         id: "flower" + i, "aria-label": "Flower " + (i + 1) + ", " + title,
         "aria-pressed": flower === i ? "true" : "false"
-      }).style({ left: flowers[i]!.x * 100 / width + "%" }).on("click", choices[i]!)
+      }).style({ left: flowers[i]!.x * 100 / width + "%" }).on("click", picks[i]!)
         .children(h.i(String(i + 1)), h.span(title))
     )
   )
@@ -158,10 +158,10 @@ const Patrol = Browser.node(PatrolPage, (h, { match }) => h.div.class("hud").chi
   h.session(match, Priorities)
 ))
 
-export const play = (element: HTMLElement) => Browser.run(Patrol, element, { input: [Controls] }).pipe(
+export const play = (element: HTMLElement) => Browser.run(Patrol, element).pipe(
   Effect.scoped,
   Effect.provide([
     Canvas.configure({ pixelRatio: 2 }).layer,
-    Layer.provide(Input.layerBindings({ key: "ai" }), KeyValueStore.layerMemory)
+    Layer.provide(Input.layerStore({ key: "ai" }), KeyValueStore.layerMemory), Input.layer(ControlsKeys)
   ])
 )

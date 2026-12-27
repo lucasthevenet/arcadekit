@@ -165,7 +165,7 @@ it.effect("bad network settings are rejected before endpoints are exposed", () =
 }))
 
 const room = "reef"
-const Dive = Input.actions("Dive", { X: Input.axis([Input.keys("KeyA", "KeyD")]) })
+const Dive = Input.actions("Dive", { X: Input.axis() })
 
 class Pilot extends Node.Service<Pilot>()("Pilot", {
   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {

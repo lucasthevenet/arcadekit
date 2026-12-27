@@ -10,7 +10,7 @@ import { Input, Node, Seat, Session, Tick } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Vec2 } from "arcadekit/math"
 import { Transport } from "arcadekit/transport"
-import { type Chart, ChartView, Dive as Controls, height, hz, room, survey, width } from "./replication.ts"
+import { type Chart, ChartView, DiveKeys, height, hz, room, survey, width } from "./replication.ts"
 import { ocean, type Point, specimen } from "./replication-art.ts"
 
 /** This peer's own submarine, which is the one entity it may interpolate between two charts. */
@@ -148,9 +148,9 @@ const served = Layer.succeed(Session.Transport, {
   }
 })
 
-const bindings = Layer.provide(Input.layerBindings({ key: "reef" }), KeyValueStore.layerMemory)
+const bindings = Layer.provide(Input.layerStore({ key: "reef" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Browser.run(DeckView, document.getElementById("reef")!, { input: [Controls], clock: Tick.fixed(hz) }))
+  Effect.scoped(Browser.run(DeckView, document.getElementById("reef")!, { clock: Tick.fixed(hz) }).pipe(Effect.provide(Input.layer(DiveKeys))))
     .pipe(Effect.provide([bindings, served, Canvas.layer]))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

@@ -11,12 +11,14 @@ Start with `RinkView`, `RinkGame` and `Pad` from [A first node](/guides/first-no
 
 ```ts
 import { Effect } from "effect"
+import { Input } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 
+const PadKeys = Input.bind(Pad, { Steer: [Input.keys("ArrowLeft", "ArrowRight")] })
 const element = document.getElementById("game")!
 const page = Browser.game(RinkGame, RinkView, { size: [320, 180], seed: 7, label: "The rink" })
 const running = Effect.runFork(
-  Browser.run(page, element, { input: [Pad] }).pipe(Effect.provide(Canvas.layer), Effect.scoped)
+  Browser.run(page, element).pipe(Effect.provide([Canvas.layer, Input.layer(PadKeys)]), Effect.scoped)
 )
 ```
 
@@ -24,15 +26,12 @@ const running = Effect.runFork(
 
 | Option | What it does |
 | --- | --- |
-| `input` | What the devices drive: groups of actions, and games, which stand for all the actions they list |
 | `props` | The props of the root node, when it has any |
 | `clock` | Ticks per second. `Tick.fixed(60)` when you leave it out |
-| `seats` | How many people can play at this machine, each with [a seat](/guides/page/#give-each-person-a-part-of-the-page). One when you leave it out |
-| `pads` | Which gamepad each seat reads, such as `{ 0: 1 }`. Every seat reads all of them when you leave it out |
 | `policies` | [Effects for what a game announces](/guides/messages/#ask-a-service) |
 | `record` | Keep a [recording](/guides/replay/) of every match |
 
-A page that listens to an action which is not in `input` does not compile.
+`Input.layer` says [which keys do what](/guides/input/#say-which-keys-do-it). A page that listens to an action without a table does not compile. For several people at this machine, `Input.layerSeats` has [a table for each](/guides/input/#several-players-on-one-machine).
 
 A rule or a view that throws ends the run and empties the element. `Browser.run` logs the cause first, so the console names the node it happened in.
 
@@ -162,7 +161,7 @@ export const TvView = Browser.node(Tv, h => h.main(...h.nodes(ShotView)))
 - Both cameras draw the same tick. A canvas stays while its node does, also when the two trade places.
 - Replacing one camera with another replaces its canvas and leaves the match alone. A match that nothing shows runs on.
 - Keep what only one player sees, such as the angle of a camera, in a node of the page.
-- To know where a click landed on a canvas, declare `Input.click({ surface: true })` with `Input.pointer("x", { surface: true })`. Every canvas of the page counts. Give an overview that should not take clicks `pointer-events: none` in CSS. Do the same for text that lies over a canvas.
+- To know where a click landed on a canvas, give `Input.pointerDown()` to a button, and `Input.pointer("x")` and `Input.pointer("y")` to two axes. Every surface of the page counts. Give an overview that should not take clicks `pointer-events: none` in CSS. Do the same for text that lies over a canvas.
 
 ## Drive a match yourself
 
@@ -184,7 +183,7 @@ console.log(await Effect.runPromise(run)) // 13
 
 | Operation | What it does |
 | --- | --- |
-| `press(player, input)` | Press a button or make a choice on the next tick. |
+| `press(player, input)` | Press a button on the next tick. |
 | `tick(frames)` | Advance one tick. `frames` holds the controls of each player. |
 | `read(root => …)` | Ask the root node something, as of the newest tick. |
 | `drain()` | What the game announced and the session confirmed since the last call, as `{ tag, message }`. Each message is handed out once. |

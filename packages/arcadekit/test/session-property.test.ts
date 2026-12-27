@@ -6,17 +6,17 @@ import { Input, Message, Node, Player, Session } from "arcadekit"
 import { Property } from "arcadekit/testing"
 
 const Pad = Input.actions("Run", {
-  Go: Input.button([Input.key("KeyG")]),
-  Steer: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }),
-  Dash: Input.choice({ by: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 9 })) })
+  Go: Input.button(),
+  Steer: Input.axis({ steps: 4 })
 })
+class Dash extends Message.player("Run.Dash", { by: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 9 })) }) {}
 class Close extends Message.authority("Close") {}
 class Dashed extends Message.make("Dashed", { by: Player.Id }) {}
 
 class Runner extends Node.Service<Runner>()("Runner", {
   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
     const dashes = yield* Node.state(0), presses = yield* Node.state(0), held = yield* Node.state(0)
-    yield* Node.connect(Player.of(player).pressed(Pad.Dash), ({ by }) =>
+    yield* Node.connect(Player.of(player).told(Dash), ({ by }) =>
       Effect.andThen(dashes.update(n => n + by), Node.announce(new Dashed({ by: player }))))
     yield* Node.connect(Player.of(player).pressed(Pad.Go), () => presses.update(n => n + 1))
     yield* Node.process(Effect.flatMap(Player.of(player).read(Pad), ({ Go }) => held.update(n => n + Number(Go))))
@@ -35,10 +35,10 @@ class Track extends Node.Service<Track>()("Track", {
     }
   })
 }) {}
-const Tracks = Node.simulation(Track, { input: [Pad], accepts: [Close], emits: [Dashed] })
+const Tracks = Node.simulation(Track, { input: [Pad], accepts: [Dash, Close], emits: [Dashed] })
 const props = { laps: 1 }
 
-it.effect("generates only declared choices, legal controls and the seed it is given", () => Effect.gen(function*() {
+it.effect("generates only declared messages, legal controls and the seed it is given", () => Effect.gen(function*() {
   const cases = Property.scenarios(Tracks, { minTicks: 16, maxTicks: 16, simulationSeed: 0xffff_ffff })
   const sample = Arbitrary.sampleEffect(cases, { seed: 29, count: 12, size: 25 })
   const scenarios = yield* sample
@@ -50,13 +50,13 @@ it.effect("generates only declared choices, legal controls and the seed it is gi
     assert.equal(scenario.ticks.length, 16)
     for (const tick of scenario.ticks) {
       assert.deepEqual(Object.keys(tick), ["0", "1"])
-      for (const { held = {}, chosen = [] } of Object.values(tick)) {
-        counts.add(chosen.length)
+      for (const { held = {}, told = [] } of Object.values(tick)) {
+        counts.add(told.length)
         for (const [action, value] of Object.entries(held)) {
           if (action === Pad.Go.id) assert.equal(value, true)
           else bends.add(Number(value))
         }
-        for (const { id, data } of chosen) assert.deepEqual([id, Object.keys(data as object)], [Pad.Dash.id, ["by"]])
+        for (const one of told) assert.deepEqual([one._tag, Object.keys(one)], [Dash.tag, ["_tag", "by"]])
       }
     }
     const end = yield* Property.run(Tracks, scenario, { props, checkpointEvery: 4 })
@@ -65,12 +65,12 @@ it.effect("generates only declared choices, legal controls and the seed it is gi
       const turns = scenario.ticks.map(tick => tick[player]!)
       const down = turns.map(turn => turn.held?.[Pad.Go.id] === true)
       const score = end.read(track => track.score(player))
-      // A press is the tick a control goes down, and every choice reaches the one runner of its player.
+      // A press is the tick a control goes down, and every message reaches the one runner of its player.
       // A runner joins in the first tick, where it hears every press, and processes from the second one on.
       assert.equal(score.held, down.slice(1).filter(Boolean).length)
       assert.equal(score.presses, down.filter((now, i) => now && !down[i - 1]).length)
-      const chosen = turns.flatMap(turn => turn.chosen ?? [])
-      assert.equal(score.dashes, chosen.reduce((sum, { data }) => sum + (data as { readonly by: number }).by, 0))
+      const told = turns.flatMap(turn => (turn.told ?? []) as readonly Dash[])
+      assert.equal(score.dashes, told.reduce((sum, { by }) => sum + by, 0))
       presses += score.presses
       dashes += score.dashes
     }
@@ -80,7 +80,7 @@ it.effect("generates only declared choices, legal controls and the seed it is gi
   assert.ok(bends.size > 3 && [...bends].every(bend => Number.isInteger(bend * 4) && Math.abs(bend) <= 1))
 }))
 
-it.effect("shrinks a failure to a single choice and replays it with the original tick and cause", () => Effect.gen(function*() {
+it.effect("shrinks a failure to a single message and replays it with the original tick and cause", () => Effect.gen(function*() {
   const check = (replay?: string) => Effect.flip(Property.check(Tracks, {
     props, seed: 19, runs: 60, maxTicks: 45, ...(replay && { replay }),
     invariant: now => assert.equal(now.read(track => track.score("1")).dashes, 0)
@@ -94,7 +94,7 @@ it.effect("shrinks a failure to a single choice and replays it with the original
   assert.ok(error.message.includes(result.replay))
   assert.equal(result.shrunkInput.ticks.length, 1)
   assert.deepEqual(result.shrunkInput.ticks[0], {
-    "0": { held: {}, chosen: [] }, "1": { held: {}, chosen: [Pad.Dash({ by: 1 })] }
+    "0": { held: {}, told: [] }, "1": { held: {}, told: [new Dash({ by: 1 })] }
   })
   const replay = (yield* check(result.replay)).result
   assert.equal(replay._tag, "Falsified")
@@ -111,12 +111,12 @@ it.effect("shrinks a failure to a single choice and replays it with the original
   assert.equal(fixed.result._tag, "ReplayMismatch")
 }))
 
-it.effect("takes generated choices of the caller's own and shows a rule the commit before", () => Effect.gen(function*() {
-  const choice = Arbitrary.map(Arbitrary.schema(Schema.Boolean), () => Pad.Dash({ by: 2 }))
+it.effect("takes generated messages of the caller's own and shows a rule the commit before", () => Effect.gen(function*() {
+  const message = Arbitrary.map(Arbitrary.schema(Schema.Boolean), () => new Dash({ by: 2 }))
   let emitted = 0
   const checked = yield* Property.check(Tracks, {
     props, seed: "dawn", runs: 8, minTicks: 30, maxTicks: 40, checkpointEvery: 7, roster: ["0"],
-    turn: Property.turns(Tracks, { choice, maxChoices: 1 }),
+    turn: Property.turns(Tracks, { message, maxMessages: 1 }),
     invariant(now, before) {
       assert.equal(now.tick, before.tick + 1)
       assert.ok(now.emitted.length <= 1)
@@ -177,7 +177,7 @@ it.effect("finds a restored copy that diverges after loading", () => Effect.gen(
 it.effect("fails early on bad settings, and a case of no ticks only makes the game", () => Effect.gen(function*() {
   assert.throws(() => Property.scenarios(Tracks, { minTicks: 3, maxTicks: 1 }), RangeError)
   assert.throws(() => Property.scenarios(Tracks, { simulationSeed: -1 }), RangeError)
-  assert.throws(() => Property.turns(Tracks, { maxChoices: -1 }), RangeError)
+  assert.throws(() => Property.turns(Tracks, { maxMessages: -1 }), RangeError)
   assert.throws(() => Property.check(Tracks, { props, checkpointEvery: 0 }), RangeError)
   const checked = yield* Property.check(Tracks, {
     props, runs: 4, seed: 9, minTicks: 0, maxTicks: 0, invariant: () => false

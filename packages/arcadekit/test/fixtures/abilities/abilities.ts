@@ -30,8 +30,11 @@ class InvalidTarget extends Message.make("InvalidTarget") {}
  * pressed in one tick is heard in that order, so a cast right after a cancel finds the old spell gone.
  */
 export const Keeper = Input.actions("Keeper", {
-  Cancel: Input.button(), Rain: Input.choice({ target }), Sunbeam: Input.choice({ target }), Bloom: Input.button()
+  Cancel: Input.button(), Bloom: Input.button()
 })
+export const KeeperKeys = Input.bind(Keeper, { Cancel: [], Bloom: [] })
+export class Rain extends Message.player("Keeper.Rain", { target }) {}
+export class Sunbeam extends Message.player("Keeper.Sunbeam", { target }) {}
 
 const thirsty = (tree: Tree) => tree.wateredAt === null
 const growing = (tree: Tree) => tree.wateredAt !== null && tree.growth < 3
@@ -102,8 +105,8 @@ export class Skybloom extends Node.Service<Skybloom>()("Skybloom", {
     })
     yield* Node.connect(Player.anyone.pressed(Keeper.Cancel), () =>
       Effect.flatMap(spells.cancel, done => done ? Node.announce(new Interrupted()) : Effect.void))
-    yield* Node.connect(Player.anyone.pressed(Keeper.Rain), ({ data }) => cast("Rain", data.target, spells.cast("Rain", data.target)))
-    yield* Node.connect(Player.anyone.pressed(Keeper.Sunbeam), ({ data }) => cast("Sunbeam", data.target, spells.cast("Sunbeam", data.target)))
+    yield* Node.connect(Player.anyone.told(Rain), ({ data }) => cast("Rain", data.target, spells.cast("Rain", data.target)))
+    yield* Node.connect(Player.anyone.told(Sunbeam), ({ data }) => cast("Sunbeam", data.target, spells.cast("Sunbeam", data.target)))
     yield* Node.connect(Player.anyone.pressed(Keeper.Bloom), () => cast("Bloom", 0, spells.cast("Bloom")))
     return { garden }
   })
@@ -111,21 +114,30 @@ export class Skybloom extends Node.Service<Skybloom>()("Skybloom", {
 export type Garden = Effect.Success<(typeof Skybloom)["Service"]["garden"]>
 
 export const SkybloomGame = Node.simulation(Skybloom, {
-  input: [Keeper], emits: [Watered, Grown, Blocked, InvalidTarget, Interrupted]
+  input: [Keeper], accepts: [Rain, Sunbeam], emits: [Watered, Grown, Blocked, InvalidTarget, Interrupted]
 })
 
 export const spells = ["Rain", "Sunbeam", "Bloom"] as const
 export type Spell = typeof spells[number]
-export const asked = (id: Spell, at: Island) => id === "Bloom" ? Keeper.Bloom : Keeper[id]({ target: at })
+/** A spell that is cast at one island. Bloom is for the whole garden, so a button is enough. */
+export const aimed = (id: Exclude<Spell, "Bloom">, target: Island) => id === "Rain" ? new Rain({ target }) : new Sunbeam({ target })
 
 /** What the keeper does on this machine. A spell is cast at the island the keeper aims at. */
 export const Controls = Input.actions("Skybloom", {
-  Aim: Input.choice({ at: target }),
-  Left: Input.button([Input.key("ArrowLeft")]),
-  Right: Input.button([Input.key("ArrowRight")]),
-  Rain: Input.button([Input.key("Digit1")]),
-  Sunbeam: Input.button([Input.key("Digit2")]),
-  Bloom: Input.button([Input.key("Digit3")]),
-  Stop: Input.button([Input.key("Escape")]),
-  Restart: Input.button([Input.key("KeyR")])
+  Left: Input.button(),
+  Right: Input.button(),
+  Rain: Input.button(),
+  Sunbeam: Input.button(),
+  Bloom: Input.button(),
+  Stop: Input.button(),
+  Restart: Input.button()
+})
+export const ControlsKeys = Input.bind(Controls, {
+  Left: [Input.key("ArrowLeft")],
+  Right: [Input.key("ArrowRight")],
+  Rain: [Input.key("Digit1")],
+  Sunbeam: [Input.key("Digit2")],
+  Bloom: [Input.key("Digit3")],
+  Stop: [Input.key("Escape")],
+  Restart: [Input.key("KeyR")]
 })

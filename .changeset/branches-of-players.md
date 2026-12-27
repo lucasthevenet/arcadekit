@@ -26,7 +26,7 @@ class Track extends Node.Service<Track>()("Track", {
 - `Player.each` keeps a branch for each player, from when they join until they leave. `Player.group` opens branches for the players you name.
 - `Player.Me` is the `id` and the `slot` of the player, and `Player.here` says whether they are at the controls.
 - `Input.read`, `Input.pressed` and `Input.capture` are about the player of the branch. With `players: 1` the whole game is one branch. A node that asks for the controls of nobody does not compile.
-- `Player.of(id)` and `Player.anyone` read, hear and hold back the controls of a player you name, and of everybody. A press of `Player.anyone` brings `{ by, data }`.
+- `Player.of(id)` and `Player.anyone` read, hear and hold back the controls of a player you name, and of everybody. A press of `Player.anyone` brings `{ by }`.
 - `Player.joined` and `Player.left` bring the `id` and the `slot`. The branches of the player are there when either is told.
 - A checkpoint holds whose a branch is, and the inspector shows it.
 

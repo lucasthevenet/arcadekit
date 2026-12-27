@@ -14,8 +14,9 @@ export type Side = typeof sides[number]
 
 /** Trimming the sail, by key, by gamepad or by the button of a skipper's own view. */
 export const Pad = Input.actions("Cup", {
-  Trim: Input.button([Input.key("Space"), Input.pad("South")])
+  Trim: Input.button()
 })
+export const PadKeys = Input.bind(Pad, { Trim: [Input.key("Space"), Input.pad("South")] })
 
 const start = 68, finish = 809
 /** Seconds of a race before the boats may leave. */

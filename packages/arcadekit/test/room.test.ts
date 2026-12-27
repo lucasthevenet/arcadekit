@@ -16,9 +16,10 @@ import { greeting, type Said } from "./fixtures/greeting.ts"
 import { joinHost, sessionProtocol } from "./hosting.ts"
 
 const Pad = Input.actions("Club", {
-  Push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }),
-  Sign: Input.choice({ by: Schema.String })
+  Push: Input.axis({ steps: 4 })
 })
+const PadKeys = Input.bind(Pad, { Push: [Input.keys("KeyA", "KeyD")] })
+class Sign extends Message.player("Club.Sign", { by: Schema.String }) {}
 class Whistle extends Message.authority("Whistle", { by: Schema.String }) {}
 class Tenth extends Message.make("Tenth") {}
 
@@ -27,7 +28,7 @@ class Walker extends Node.Service<Walker>()("Walker", {
   make: Effect.gen(function*() {
     const { id } = yield* Player.Me
     const x = yield* Node.state(0), signed = yield* Node.state<readonly string[]>([])
-    yield* Node.connect(Input.pressed(Pad.Sign), ({ by }) => signed.update(all => all.includes(by) ? all : [...all, by]))
+    yield* Node.connect(Node.told(Sign), ({ by }) => signed.update(all => all.includes(by) ? all : [...all, by]))
     yield* Node.process(Effect.flatMap(Input.read(Pad), ({ Push }) => x.update(x => x + Push)))
     return { id, x: x.get, signed: signed.get }
   })
@@ -51,7 +52,7 @@ class Club extends Node.Service<Club>()("Club", {
     }
   })
 }) {}
-const ClubGame = Node.simulation(Club, { input: [Pad], players: 4, accepts: [Whistle], emits: [Tenth], version: 3 })
+const ClubGame = Node.simulation(Club, { input: [Pad], players: 4, accepts: [Sign, Whistle], emits: [Tenth], version: 3 })
 
 const push: Input.Frame = { actions: { [Pad.Push.id]: 1 }, groups: [] }
 const settle = Effect.gen(function*() { for (let i = 0; i < 8; i++) yield* Effect.yieldNow })
@@ -101,7 +102,7 @@ const club = (options: Settings = {}, enter?: { readonly key?: (name: string) =>
     })
   /** Every seat signs what it sends with the machine and the seat, in every tick. */
   const signed = ({ name }: Machine): readonly Input.Frame[] =>
-    [0, 1, 2, 3].map(seat => Input.raise(push, Pad.Sign({ by: `${name}${seat}` })))
+    [0, 1, 2, 3].map(seat => Input.raise(push, new Sign({ by: `${name}${seat}` })))
   const beat = (times = 1, before: Effect.Effect<void, unknown, Scope.Scope> = Effect.void) => Effect.gen(function*() {
     for (let i = 0; i < times; i++) {
       yield* Effect.orDie(before)
@@ -593,7 +594,7 @@ class Stand extends Node.Service<Stand>()("Stand", {
   })
 }) {}
 const screen = Browser.node(Screen, h => h.main()), stand = Browser.node(Stand, h => h.main())
-const devices = { input: [Pad], seats: 2 } as const
+const devices = Effect.provide(Input.layerSeats([{ controls: [PadKeys] }, { controls: [PadKeys] }]))
 
 /** A server with one room, to which a page has a link. */
 const server = <E, R>(room: Room.Room<E, R>, answer: (caller: Room.Caller) => Effect.Effect<void, Session.Refused>) => {
@@ -625,7 +626,7 @@ describe("a page in a room", () => {
     const room = yield* Room.open(ClubGame, { name: "club", props: { song: "reef" }, maxPrediction: 20 })
     const { callers, layer, beat } = server(room, caller => room.admit(caller, { key: "ada" }))
     yield* Effect.gen(function*() {
-      const story = yield* Story.run(screen, devices)
+      const story = yield* Story.run(screen).pipe(devices)
       yield* beat(story.tick())
       expect(callers).toMatchObject([{ room: "club", game: "Club", props: { song: "tide" }, pass: { token: "t" }, seats: 2 }])
       const { link, song, players } = yield* story.read(({ match }) =>
@@ -641,13 +642,13 @@ describe("a page in a room", () => {
     const room = yield* Room.open(ClubGame, { name: "club" })
     const denied = server(room, caller => caller.refuse("denied", "Not on Mondays"))
     yield* Effect.gen(function*() {
-      const story = yield* Story.run(screen, devices)
+      const story = yield* Story.run(screen).pipe(devices)
       yield* denied.beat(story.tick())
       expect(yield* story.read(({ match }) => match.link)).toMatchObject({ status: "refused", reason: "denied", detail: "Not on Mondays" })
     }).pipe(Effect.provide(denied.layer))
     const kind = server(room, caller => room.admit(caller, { key: "ada" }))
     yield* Effect.gen(function*() {
-      const story = yield* Story.run(screen, devices)
+      const story = yield* Story.run(screen).pipe(devices)
       yield* kind.beat(story.tick())
       yield* room.drop("ada")
       yield* kind.beat(story.tick())
@@ -660,7 +661,7 @@ describe("a page in a room", () => {
     const { layer, beat, callers } = server(room, caller => room.admit(caller, { key: "ada" }))
     yield* Effect.gen(function*() {
       const views = yield* Effect.scoped(Effect.gen(function*() {
-        const story = yield* Story.run(stand, devices)
+        const story = yield* Story.run(stand).pipe(devices)
         yield* beat(story.tick())
         return yield* story.read(({ match }) => match.views)
       }))
@@ -671,14 +672,14 @@ describe("a page in a room", () => {
       yield* room.advance
       expect((yield* room.members).map(({ here }) => here)).toEqual([false, false])
       // The same key sees the same players again.
-      const story = yield* Story.run(stand, devices)
+      const story = yield* Story.run(stand).pipe(devices)
       yield* beat(story.tick())
       expect((yield* story.read(({ match }) => match.views)).map(({ player }) => player?.id)).toEqual(["0", "1"])
       yield* room.drop("ada")
       yield* beat(story.tick())
       expect(yield* story.read(({ match }) => match.link)).toMatchObject({ status: "refused", reason: "denied" })
       // A page that wants to run the game itself does not get it from this room.
-      const nosy = yield* Story.run(screen, devices)
+      const nosy = yield* Story.run(screen).pipe(devices)
       yield* beat(nosy.tick())
       expect(yield* nosy.read(({ match }) => match.link)).toMatchObject({ status: "refused", reason: "game", detail: "Expected the view ClubView, not Club" })
     }).pipe(Effect.provide(layer))

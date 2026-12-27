@@ -2,7 +2,7 @@ import { Effect, Fiber, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input, Node } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
-import { map, Pad, surface, type Trail, TwinTrails } from "./camera.ts"
+import { map, Pad, PadKeys, surface, type Trail, TwinTrails } from "./camera.ts"
 
 const forest = document.createElement("canvas")
 forest.width = 1920
@@ -105,15 +105,15 @@ const ParkView = Browser.node(Park, Effect.fnUntraced(function*(h, page) {
       h.button.attr("id", "mode").on("click", Pad.Split).children(trails.length === 1 ? "Split view" : "Solo view"),
       h.button.attr("id", "shake").on("click", Pad.Shake).children("Shake camera"),
       h.label("Zoom ", h.input.attrs({ type: "range", min: "0.6", max: "2", step: "0.1" }).value(String(yield* page.zoom))
-        .on("input", ({ value }) => Pad.Zoom({ zoom: Number(value) })))
+        .on("input", ({ value }) => page.zoomTo(Number(value))))
     ),
     h.p("Tap a trail to drive. Tap the map to send the selected rover farther away.")
   )
 }))
 
-const bindings = Layer.provide(Input.layerBindings({ key: "camera" }), KeyValueStore.layerMemory)
+const bindings = Layer.provide(Input.layerStore({ key: "camera" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Browser.run(ParkView, document.getElementById("game")!, { input: [Pad], swallow: [] }))
+  Effect.scoped(Browser.run(ParkView, document.getElementById("game")!, { swallow: [] }).pipe(Effect.provide(Input.layer(PadKeys))))
     .pipe(Effect.provide([bindings, Canvas.layer]))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

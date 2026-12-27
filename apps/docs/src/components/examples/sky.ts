@@ -1,10 +1,9 @@
 import { Effect, Schema } from "effect"
-import { Input, Mode, Node, Player } from "arcadekit"
+import { Input, Message, Mode, Node, Player } from "arcadekit"
 
 export const you = Player.Id.make("You")
-export const Clouds = Input.actions("Clouds", {
-  Shower: Input.choice({ heavy: Schema.Boolean }), Clear: Input.button()
-})
+export const Clouds = Input.actions("Clouds", { Clear: Input.button() })
+export class Shower extends Message.player("Clouds.Shower", { heavy: Schema.Boolean }) {}
 
 export class Sky extends Node.Service<Sky>()("Sky", {
   make: Effect.gen(function*() {
@@ -14,7 +13,7 @@ export class Sky extends Node.Service<Sky>()("Sky", {
     const sky = yield* Mode.make<{ Sunny: void; Wet: { readonly heavy: boolean } }>()("Sky", "Sunny", sky => ({
       Sunny: Effect.gen(function*() {
         yield* Mode.enter(falling.set(0))
-        yield* Node.connect(Input.pressed(Clouds.Shower), data => sky.go("Wet", data))
+        yield* Node.connect(Node.told(Shower), ({ heavy }) => sky.go("Wet", { heavy }))
       }),
       Wet: Effect.fn(function*({ heavy }) {
         yield* Node.connect(Input.pressed(Clouds.Clear), () => sky.go("Sunny"))
@@ -34,4 +33,4 @@ export class Sky extends Node.Service<Sky>()("Sky", {
   })
 }) {}
 
-export const SkyGame = Node.simulation(Sky, { input: [Clouds], players: 1 })
+export const SkyGame = Node.simulation(Sky, { input: [Clouds], accepts: [Shower], players: 1 })

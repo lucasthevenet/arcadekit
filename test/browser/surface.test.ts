@@ -27,8 +27,14 @@ const seen = (element: Element) => {
 }
 
 const Pad = Input.actions("Pad", {
-  Next: Input.button([Input.key("KeyN")]), Toast: Input.button([Input.key("KeyT")]),
-  X: Input.axis([Input.pointer("x", { surface: true })]), Y: Input.axis([Input.pointer("y", { surface: true })])
+  Next: Input.button(), Toast: Input.button(),
+  X: Input.axis(), Y: Input.axis()
+})
+const PadKeys = Input.bind(Pad, {
+  Next: [Input.key("KeyN")],
+  Toast: [Input.key("KeyT")],
+  X: [Input.pointer("x")],
+  Y: [Input.pointer("y")]
 })
 /** A red wall that fills the picture, with an eye that looks at it. */
 class World extends Node.Service<World>()("World", {
@@ -62,7 +68,7 @@ class Page extends Node.Service<Page>()("Page", {
 }) {}
 const opened = (view: unknown, layer: Layer.Layer<any>) => Effect.gen(function*() {
   const element = yield* stage
-  const handle = (yield* Effect.provide(Browser.attach(view as any, element, { input: [Pad] } as any) as any, layer)) as Browser.Handle<any, never>
+  const handle = (yield* Effect.provide(Browser.attach(view as any, element as any).pipe(Effect.provide(Input.layer(PadKeys))) as any, layer)) as Browser.Handle<any, never>
   return { element, handle }
 })
 const next = (handle: Browser.Handle<any, never>, code = "KeyN") => Effect.gen(function*() {

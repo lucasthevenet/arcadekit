@@ -8,7 +8,7 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Session, Tick } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Transport } from "arcadekit/transport"
-import { draw, Pad, project, room, Shoal, ShoalGame } from "./worker.ts"
+import { Pad, Shoal, ShoalGame, draw, project, room, PadKeys } from "./worker.ts"
 
 declare const WORKER_SOURCE: string
 
@@ -33,12 +33,8 @@ const Controls = Browser.node(Shoal, Effect.fnUntraced(function*(h, shoal) {
   return h.div.children(
     h.nav.attr("aria-label", "Shoal controls").children(
       h.button.attr("id", "turn").on("click", Pad.Turn).children("Turn"),
-      h.button.attr("id", "up")
-        .on("pointerdown", Pad.Steer({ by: -1 })).on("pointerup", Pad.Steer({ by: 0 }))
-        .on("pointerleave", Pad.Steer({ by: 0 })).children("Rise \u2191"),
-      h.button.attr("id", "down")
-        .on("pointerdown", Pad.Steer({ by: 1 })).on("pointerup", Pad.Steer({ by: 0 }))
-        .on("pointerleave", Pad.Steer({ by: 0 })).children("Dive \u2193"),
+      h.button.attr("id", "up").attrs(h.hold(Pad.Up)).children("Rise \u2191"),
+      h.button.attr("id", "down").attrs(h.hold(Pad.Down)).children("Dive \u2193"),
       h.button.attr("id", "pause").on("click", Pad.Pause).children((yield* shoal.running) ? "Pause" : "Resume")
     ),
     h.output(`Tick ${steps} \u00b7 ${turns} ${turns === 1 ? "turn" : "turns"}`)
@@ -69,10 +65,8 @@ const threaded = Layer.succeed(Session.Transport, {
     })
 })
 
-const bindings = Layer.provide(Input.layerBindings({ key: "current" }), KeyValueStore.layerMemory)
+const bindings = Layer.provide(Input.layerStore({ key: "current" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Browser.run(PageView, document.getElementById("game")!, {
-    input: [Pad], clock: Tick.fixed(30)
-  })).pipe(Effect.provide([bindings, threaded, Canvas.layer]))
+  Effect.scoped(Browser.run(PageView, document.getElementById("game")!, { clock: Tick.fixed(30) }).pipe(Effect.provide(Input.layer(PadKeys)))).pipe(Effect.provide([bindings, threaded, Canvas.layer]))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

@@ -6,9 +6,7 @@ import { Dialogue } from "arcadekit/dialogue"
 import { Quest } from "arcadekit/quests"
 import { Replay } from "arcadekit/replay"
 import { Save } from "arcadekit/save"
-import {
-  Claimed, context, FerryGame, lamps, Log, night, Radio, Watch
-} from "./fixtures/dialogue/dialogue.ts"
+import { Answer, Claimed, FerryGame, Log, Radio, Signal, context, lamps, night } from "./fixtures/dialogue/dialogue.ts"
 import { present } from "../src/internal/kernel/players.js"
 import { many, shared } from "./hosting.ts"
 
@@ -178,7 +176,7 @@ it("a journal rejects cycles, missing prerequisites, impossible counts and misma
 
 const help = { node: "welcome", turn: 0, choice: "help" } as const
 const bell = { node: "lights", turn: 1, choice: "bell" } as const
-const answer = (reply: typeof Radio.reply.Type) => Watch.Answer({ reply })
+const answer = (reply: typeof Radio.reply.Type) => new Answer({ reply })
 
 /** The keepers earn one badge per claimed quest, whatever they do. */
 const honest = ({ log, badges }: typeof night.Type) =>
@@ -186,20 +184,19 @@ const honest = ({ log, badges }: typeof night.Type) =>
 
 /** Hand one keeper's turns to a session, one a tick as the page does, and take the facts those ticks confirmed. */
 const turn = (
-  game: Pick<Session.Running, "press" | "tick" | "drain"> & { readonly state: { readonly model: typeof night.Type } },
-  ...inputs: readonly Input.Pressable[]
+  game: Pick<Session.Running, "tick" | "drain"> & { readonly state: { readonly model: typeof night.Type } },
+  ...inputs: readonly Input.Act[]
 ) =>
   Effect.gen(function*() {
     for (const input of inputs) {
-      game.press("0", input)
-      yield* game.tick()
+      yield* game.tick({ "0": Input.raise(Input.neutral, input) })
       honest(game.state.model)
     }
     return game.drain().map(fact => fact.tag)
   })
 
 it.effect("a mid-quest save resumes at the same prompt, including rejected and repeated answers", () => Effect.gen(function*() {
-  const [a, b, c] = lamps.map(lamp => Watch.Signal({ lamp }))
+  const [a, b, c] = lamps.map(lamp => new Signal({ lamp }))
   const game = yield* Session.run(FerryGame)
   assert.deepEqual(yield* turn(game, answer(help), a!, a!, answer(bell)),
     ["Answered", "Accepted", "Flashed", "QuestBlocked", "RadioBlocked"])
@@ -237,10 +234,9 @@ it.effect("a late question retracts a predicted quest reward before the confirme
     const game = yield* shared(many(FerryGame, { room: "pier", seats: 2 }), { role: "authority", policies: [reward], record: true, checkpointInterval: 1 })
     game.line.enroll(1, present(["0", "1"]))
     /** Three ticks of the second keeper: what they say, every buoy at once, and the bell. */
-    const second = (says: readonly Input.Pressable[], bell: Input.Pressable) => Effect.gen(function*() {
-      for (const inputs of [says, lamps.map(lamp => Watch.Signal({ lamp })), [bell]]) {
-        for (const input of inputs) game.press("1", input)
-        yield* game.tick({ "1": Input.neutral })
+    const second = (says: readonly Input.Act[], bell: Input.Act) => Effect.gen(function*() {
+      for (const inputs of [says, lamps.map(lamp => new Signal({ lamp })), [bell]]) {
+        yield* game.tick({ "1": Input.raise(Input.neutral, ...inputs) })
       }
     })
 
@@ -251,7 +247,7 @@ it.effect("a late question retracts a predicted quest reward before the confirme
 
     // The first keeper's question for tick 1 arrives late. Confirming those ticks runs them again with the real
     // frame, which retracts the reward before the policy ever sees it.
-    game.press("0", answer({ node: "welcome", turn: 0, choice: "ask" }))
+    game.tell("0", answer({ node: "welcome", turn: 0, choice: "ask" }))
     game.line.submit(1, "0", game.outgoing("0", Input.neutral))
     for (const tick of [2, 3]) game.line.submit(tick, "0", Input.neutral)
     yield* game.confirm(3)

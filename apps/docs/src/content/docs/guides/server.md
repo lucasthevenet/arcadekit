@@ -155,7 +155,7 @@ To measure the traffic of a link, wrap the connection with `Profiler.traffic()` 
 | packets of one link | 32 between two ticks, or twice `maxPrediction` when that is more | The sender loses its link. Duplicates and late frames count. |
 | packets waiting for one link | 64 | The slow machine loses its link. One that is only [shown](/guides/replication/) the match skips views instead and gets the newest one next. |
 | input packet | 65,536 characters, as sent and as the room writes it again | The sender loses its link. `1e20` counts as the 21 digits it stands for. |
-| late frames | one prediction window per player | The presses and choices in later ones are dropped until the room has caught up, which takes in one frame per player each tick. |
+| late frames | one prediction window per player | The presses and messages in later ones are dropped until the room has caught up, which takes in one frame per player each tick. |
 | `maxPacketBytes` | 1 MiB, or 256 KiB over WebRTC | Reject an oversized UTF-8 packet. Size this for the initial snapshot too. |
 | `capacity` and `maxQueuedBytes` | 64 inbound packets and 2 MiB | The connection fails on either limit. |
 | `maxBufferedBytes` and `drainTimeoutMs` | 2 MiB and 2 seconds | The WebSocket writer waits for buffer space, then fails if still full. |

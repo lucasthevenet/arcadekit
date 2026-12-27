@@ -4,9 +4,14 @@ import { Input, Message, Node, Node2D, Player } from "arcadekit"
 import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 
 export const Drive = Input.actions("Drive", {
-  Steer: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 100 }),
-  Gas: Input.axis([Input.keys("KeyS", "KeyW")], { steps: 100 }),
-  Fire: Input.button([Input.key("Space")])
+  Steer: Input.axis({ steps: 100 }),
+  Gas: Input.axis({ steps: 100 }),
+  Fire: Input.button()
+})
+export const DriveKeys = Input.bind(Drive, {
+  Steer: [Input.keys("KeyA", "KeyD")],
+  Gas: [Input.keys("KeyS", "KeyW")],
+  Fire: [Input.key("Space")]
 })
 
 export class Wrecked extends Message.make("Wrecked", { player: Schema.String }) {}

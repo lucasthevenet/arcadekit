@@ -10,7 +10,7 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Seat, Session } from "arcadekit"
 import { Canvas, Browser } from "arcadekit/browser"
 import {
-  asked, Controls, type Garden, Grown, type Island, islands, Keeper, SkybloomGame, type Spell, spells, useful
+  aimed, Controls, type Garden, Grown, type Island, islands, Keeper, SkybloomGame, type Spell, spells, useful, ControlsKeys, KeeperKeys
 } from "./abilities.ts"
 import { garden, height, width } from "./skybloom-art.ts"
 
@@ -28,18 +28,19 @@ class Visit extends Node.Service<Visit>()("Visit", {
       const now = Option.getOrUndefined(yield* garden)
       if (now && now.bloomedAt === null && now.casting?.ability !== "Bloom") yield* selected.set(at)
     })
-    yield* Node.connect(Seat.anyone.pressed(Controls.Aim), ({ data: { at } }) => aim(at))
     yield* Node.connect(Seat.anyone.pressed(Controls.Left), () =>
       Effect.flatMap(selected.get, at => aim(islands[(at + 2) % 3]!)))
     yield* Node.connect(Seat.anyone.pressed(Controls.Right), () =>
       Effect.flatMap(selected.get, at => aim(islands[(at + 1) % 3]!)))
+    const { press, tell } = Seat.of(Seat.first)
+    const cast = (id: Spell, at: Island) => id === "Bloom" ? press(Keeper.Bloom) : tell(aimed(id, at))
     for (const id of spells) {
       yield* Node.connect(Seat.anyone.pressed(Controls[id]), () =>
-        Effect.flatMap(selected.get, at => Seat.of(Seat.first).press(asked(id, at))))
+        Effect.flatMap(selected.get, at => cast(id, at)))
     }
     yield* Node.connect(Seat.anyone.pressed(Controls.Stop), Effect.fnUntraced(function*() {
       const now = Option.getOrUndefined(yield* garden)
-      if (now?.casting?.ability === "Sunbeam") yield* Seat.of(Seat.first).press(Keeper.Cancel)
+      if (now?.casting?.ability === "Sunbeam") yield* press(Keeper.Cancel)
     }))
     // A sunbeam that finished its tree moves the aim to the next sapling that still needs one.
     yield* Node.connect(match.heard(Grown), Effect.fnUntraced(function*({ target, growth }) {
@@ -52,7 +53,7 @@ class Visit extends Node.Service<Visit>()("Visit", {
       const now = Option.getOrUndefined(yield* match.predicted(sky => sky.garden)), at = yield* selected.get
       return now ? h.paint("islands", ctx => paint(ctx, now, h.alpha, at, motion.matches)) : null
     }))
-    return { match, selected: selected.get }
+    return { match, selected: selected.get, aim }
   })
 }) {}
 
@@ -132,7 +133,7 @@ const VisitView = Browser.node(Visit, Effect.fnUntraced(function*(h, visit) {
         id: "island" + i,
         "aria-label": label,
         "aria-pressed": !done && !blooming && selected === i ? "true" : "false"
-      }).disabled(done || blooming).on("click", Controls.Aim({ at: i }))
+      }).disabled(done || blooming).on("click", visit.aim(i))
     })),
     h.div.class("message").children(
       h.span.attrs({ id: "hint", role: "status" }).children(hint),
@@ -159,10 +160,10 @@ const SkykeeperView = Browser.node(Skykeeper, h => h.div.class("visits").childre
 
 /** Mount the page and run it until the tab goes away. */
 export const start = () => {
-  const screen = Browser.run(SkykeeperView, document.getElementById("ui")!, { input: [Controls, SkybloomGame] })
+  const screen = Browser.run(SkykeeperView, document.getElementById("ui")!).pipe(Effect.provide(Input.layer(ControlsKeys, KeeperKeys)))
   const fiber = Effect.runFork(Effect.scoped(Effect.provide(screen, [
     Canvas.configure({ pixelRatio: 2 }).layer,
-    Layer.provide(Input.layerBindings({ key: "abilities" }), KeyValueStore.layerMemory)
+    Layer.provide(Input.layerStore({ key: "abilities" }), KeyValueStore.layerMemory)
   ])))
   window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })
 }

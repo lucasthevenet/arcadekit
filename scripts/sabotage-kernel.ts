@@ -22,12 +22,12 @@ const world = "ecs/internal/node.ts"
 
 /** Titles that several rules name. */
 const order = "runs who left, who joined, the authority, presses, timers and then every process"
-const frozen = "freezes a choice, a message and state before the next handler sees them"
+const frozen = "freezes what a player and the authority tell it, and state before the next handler sees them"
 const again = "makes a node again just as it was made first"
 const views = "refuses what a node could not repeat, and what a view must not do"
 const ends = "ends a node and everything below it at once"
 const member = "is heard by everybody who listens, and ignored from a player who is not in the match"
-const choices = "brings every choice of a tick, by slot and then in the order made, without data that does not fit"
+const messages = "brings every message of a tick, by slot and then in the order made, without data that does not fit"
 const joins = "gives a player who joins a boat, takes it away with all it has"
 const reborn = "makes a member again when another history made it at another tick"
 const turn = "processes from the next tick on, whoever adds it"
@@ -41,6 +41,8 @@ const renewed = "leaves a branch that ended away until it is renewed"
 const once = "gives nobody a second branch, and none to a stranger"
 const forged = "refuses a checkpoint in which a branch belongs to somebody who is not in the match"
 const bots = "internal/node/bots.ts"
+const parts = "internal/parts.ts"
+const said = "internal/said.ts"
 const shared = "are one press for a panel that waits for it, and stay with the panel until the button is let go"
 
 const rules: readonly Sabotage[] = [
@@ -100,8 +102,22 @@ const rules: readonly Sabotage[] = [
   // Commits
   { rule: "a handler can write into the state of its node", breaks: frozen, file: cell,
     edits: [["node.tree.page ? (value: A) => value : freezeState", "node.tree.page || freezeState.length > 0 ? (value: A) => value : freeze"]] },
-  { rule: "a handler can write into the data of a choice", breaks: frozen, file: "internal/kernel/game.ts",
-    edits: [["freeze(codec.decode(data))", "(void freeze, codec.decode(data))"]] },
+  { rule: "a handler can write into what a player sent", breaks: frozen, file: said,
+    edits: [["      return freeze(new this(", "      return (new this("]] },
+  { rule: "a node is given data that is no instance of the class", breaks: "gives a node an instance of the class", file: said,
+    edits: [["freeze(new this(jsonOf(codec).decode(data) as object, { disableChecks: true }))", "freeze(jsonOf(codec).decode(data) as object)"]] },
+  { rule: "a frame has a message under another name than it had", breaks: "plays a recording from before there were messages", file: said,
+    edits: [["Object.freeze({ id: tag, data", "Object.freeze({ id: `${tag}/`, data"]] },
+  { rule: "anything goes into a frame", breaks: "puts a message in a frame as its data", file: "input/frame.ts",
+    edits: [["const one = acting(act)", "const one = [act, acting][0] as typeof act"]] },
+  { rule: "an action and a message share an entry of a frame", breaks: "refuses a game in which an action and a message", file: "internal/kernel/game.ts",
+    edits: [["  if (taken) throw", "  if (taken?.tag === \"\") throw"]] },
+  { rule: "a player can be made to send what the game does not take", breaks: "refuses to send for a player what the game does not take", file: "internal/kernel/game.ts",
+    edits: [["if (!plays.has(tag)) throw", "if (!plays.has(tag) && tag === \"\") throw"]] },
+  { rule: "a capture leaves out the messages in its list", breaks: "a capture of one message holds back", file: asked,
+    edits: [["if (isFromPlayer(one)) return [one.tag]", "if (isFromPlayer(one)) return []"]] },
+  { rule: "a page speaks for its first seat, whatever the branch or the name", breaks: "a page passes a message on for the seat", file: asked,
+    edits: [["act(acting(act), whose(node, context)))", "act(acting(act), whose(node, context) && undefined))"]] },
   { rule: "a handler can write into what the authority sent", breaks: frozen, file: program,
     edits: [["attempt(() => freeze(jsonOf(message, \"ignore\").decode(body)))",
       "attempt(() => jsonOf(message, \"ignore\").decode(body))"]] },
@@ -194,10 +210,10 @@ const rules: readonly Sabotage[] = [
     edits: [["const gone = missing(before, players)", "const gone = missing(before, before)"]] },
   { rule: "whoever comes later joins without a word", breaks: each, file: tree,
     edits: [["came = missing(players, before)", "came = before.length > 0 ? [] : missing(players, before)"]] },
-  { rule: "choices come in another order than the slots", breaks: choices, file: program,
+  { rule: "messages come in another order than the slots", breaks: messages, file: program,
     edits: [["        for (const { id: player } of players) {\n          for (const [action",
       "        for (const { id: player } of players.toReversed()) {\n          for (const [action"]] },
-  { rule: "a tick hears one choice of each action", breaks: choices, file: program,
+  { rule: "a tick hears one message of each kind", breaks: messages, file: program,
     edits: [["for (const data of entry) {", "for (const data of entry.slice(0, 1)) {"]] },
   { rule: "every tick a button is held is a press", breaks: "is a press when a tap is shorter than a tick", file: program,
     edits: [["if (isPress(entry) && entry.pressed) events.push", "if (isPress(entry) && entry.held) events.push"]] },
@@ -236,8 +252,8 @@ const rules: readonly Sabotage[] = [
     edits: [["captures.push({ actions, player: whose(node, context) })", "captures.push({ actions, player: whose(node, context) && undefined })"]] },
   { rule: "a node in no branch hears everybody", breaks: "refuses the controls of nobody, and names the node", file: asked,
     edits: [["if (me === undefined && !node.tree.solo) {", "if (me === undefined && node.name === \"\") {"]] },
-  { rule: "everybody's axis is that of whoever has the last slot", breaks: strongest, file: asked,
-    edits: [["return Math.abs(next) > Math.abs(most) ? next : most", "return next || most"]] },
+  { rule: "everybody's axis is that of whoever has the last slot", breaks: strongest, file: parts,
+    edits: [["return size(next) > size(most) ? next : most", "return size(next) > size(most) || next ? next : most"]] },
   { rule: "a rollback takes the branch of one player for that of another", breaks: "does not take the branch of one player for that of another",
     file: tree, edits: [["    if (node.owner?.id !== saved.owner?.id || node.owner?.slot !== saved.owner?.slot) return false\n", ""]] },
   { rule: "a branch may belong to somebody who is not in the match", breaks: forged, file: tree,
@@ -280,29 +296,61 @@ const rules: readonly Sabotage[] = [
   // Devices and frames
   { rule: "a prediction repeats the press", breaks: "is a press when a tap is shorter than a tick", file: "input/frame.ts",
     edits: [["{ held: value.held, pressed: false }", "{ held: value.held, pressed: value.pressed }"]] },
-  { rule: "a prediction repeats a choice", breaks: "is a press when a tap is shorter than a tick", file: "input/frame.ts",
-    edits: [["if (!isChosen(value)) actions[action] = isPress(value)",
-      "actions[action] = isChosen(value) ? value : isPress(value)"]] },
+  { rule: "a prediction repeats a message", breaks: "is a press when a tap is shorter than a tick", file: "input/frame.ts",
+    edits: [["if (!isTold(value)) actions[action] = isPress(value)",
+      "actions[action] = isTold(value) ? value : isPress(value)"]] },
   { rule: "a wheel holds the axis it moves", breaks: "an axis that a wheel moved says so", file: "input/sampler.ts",
     edits: [["            if (wheel) turned", "            if (wheel && best === 0) turned"]] },
   { rule: "a turn lets go of what the later sample holds", breaks: "merging two samples adds what a wheel turned",
     file: "input/frame.ts", edits: [["const at = restOf(second, action)", "const at = 0 * restOf(second, action)"]] },
   { rule: "sampling misses short taps", breaks: "is a press when a tap is shorter than a tick", file: "input/sampler.ts",
     edits: [[
-      "        if (holding || pressed) actions[action.id] = { held: holding, pressed }",
-      "        if (holding) actions[action.id] = { held: holding, pressed }"
+      "        if (isHeld || pressed) actions[action.id] = { held: isHeld, pressed }",
+      "        if (isHeld) actions[action.id] = { held: isHeld, pressed }"
     ]] },
   { rule: "a button pressed again between two ticks counts as still held", breaks: "a button let go and pressed again",
     file: "input/sampler.ts",
     edits: [["let pressed = starts.has(action.id)", "let pressed = action.age === 0 && starts.has(action.id)"]] },
   { rule: "a second source of a held button presses it again", breaks: "a button let go and pressed again",
-    file: "input/sampler.ts", edits: [[" && !action.buttons.some(isDown)) starts", ") starts"]] },
-  { rule: "a zoned pointer is read where it is and not where it went down",
-    breaks: "a zoned axis follows a finger dragged across its own half", file: "input/sampler.ts",
-    edits: [["for (const at of touching.values()) if (within(zone, at.from)) return at",
-      "for (const at of touching.values()) if (within(zone, at)) return at"]] },
-  { rule: "an axis that ignores hovering follows a resting mouse", breaks: "a zoned axis without hover waits for a press",
-    file: "input/sampler.ts", edits: [["source.hover !== false", "true"]] },
+    file: "input/sampler.ts", edits: [[" && !holding(action)) starts", ") starts"]] },
+  { rule: "a hold on the page presses again what a key holds", breaks: "what an element holds is like one more key", file: "input/sampler.ts",
+    edits: [["if (!own.axis && !holding(own)) starts", "if (!own.axis) starts"]] },
+  { rule: "a hold on the page lasts through a lost focus", breaks: "what an element holds is like one more key", file: "input/sampler.ts",
+    edits: [["      holds.clear()\n", ""]] },
+  { rule: "a tap on an axis is over before a tick reads it", breaks: "an axis that an element holds stands where it was put", file: "input/sampler.ts",
+    edits: [["[...holds, ...tapped].filter(hold", "[...holds].filter(hold"]] },
+  { rule: "only what a seat lists can be held", breaks: "an action that the seat does not list can still be held", file: "input/sampler.ts",
+    edits: [["        others.set(action.id, action)\n", ""]] },
+  { rule: "the last finger that went down aims", breaks: "a finger that came first aims", file: "input/sampler.ts",
+    edits: [["[...touching.values()].find(", "[...touching.values()].findLast("]] },
+  { rule: "a finger that has lifted aims on", breaks: "a mouse aims from where it was last on the picture", file: "input/sampler.ts",
+    edits: [["if (device !== \"touch\") rests =", "rests ="]] },
+  { rule: "a tap is over before an axis reads where it was", breaks: "a tap too short to span a tick", file: "input/sampler.ts",
+    edits: [["?? released ?? rests", "?? rests"]] },
+  { rule: "a table may leave out an action", breaks: "a table has a line for every action", file: "input/layer.ts",
+    edits: [["const own = lists[i] as readonly Source[] | undefined\n", "const own = (lists[i] ?? []) as readonly Source[] | undefined\n"]] },
+  { rule: "a key may drive an axis", breaks: "a table has a line for every action", file: "input/layer.ts",
+    edits: [["if (!own.every(drives(action.control)))", "if (!own.every(drives(action.control)) && own.length < 0)"]] },
+  { rule: "two keys are faster than one", breaks: "is never longer than 1, whatever a player sends", file: parts,
+    edits: [["freeze(length > 1 ?", "freeze(length > 9 ?"]] },
+  { rule: "the vector of everybody mixes those of two players", breaks: "is never longer than 1, whatever a player sends", file: parts,
+    edits: [["const size = (value: Read) => typeof value === \"object\" ? magnitude(value.x, value.y)", "const size = (value: Read) => typeof value === \"object\" ? Math.abs(value.x)"]] },
+  { rule: "a stick at rest bends the way of a key", breaks: "does not let a stick that rests beside its center", file: "input/sampler.ts",
+    edits: [["filter(({ _tag }) => _tag !== \"Keys\")", "filter(({ _tag }) => _tag !== \"Wheel\")"]] },
+  { rule: "a vector leaves its dead zone with a jump", breaks: "has a round dead zone that a stick leaves from 0", file: "input/sampler.ts",
+    edits: [["(far - deadZone) / (1 - deadZone)", "far"]] },
+  { rule: "a wheel may drive a vector", breaks: "has a line for each axis in a table", file: "input/actions.ts",
+    edits: [["source._tag !== \"Wheel\" && isAxisSource(source)", "isAxisSource(source)"]] },
+  { rule: "an axis of a vector has no steps", breaks: "has two axes of its own, with the steps of the vector", file: "input/actions.ts",
+    edits: [["control: axis(steps === undefined ? {} : { steps }) })", "control: axis(steps === undefined ? {} : {}) })"]] },
+  { rule: "a held vector moves one of its axes", breaks: "is held at a place until it is let go", file: "input/sampler.ts",
+    edits: [["for (const [i, [, one]] of levels(action, value).entries()) all[i]!.move(one)", "for (const [i, [, one]] of levels(action, value).entries()) if (i === 0) all[i]!.move(one)"]] },
+  { rule: "a system does not ask for the axes of a vector", breaks: "is read by a system, for each player", file: "ecs/internal/schedule.ts",
+    edits: [["Object.values(spec.actions ?? {}).flatMap(partsOf)", "Object.values(spec.actions ?? {}).flatMap(action => partsOf(action).slice(0, 1))"]] },
+  { rule: "a vector goes through what holds it back", breaks: "is held back as a whole, or one axis of it", file: asked,
+    edits: [["Object.values(one as Group)).flatMap(partsOf)", "Object.values(one as Group)).flatMap(action => partsOf(action).slice(0, 1))"]] },
+  { rule: "an action may be called like a message when it is a vector", breaks: "does not share the name of a message", file: "internal/kernel/game.ts",
+    edits: [["[...declared, ...actions].some(", "actions.some("]] },
   { rule: "a pad button held through a lost focus presses again", breaks: "a gamepad button held through a lost focus",
     file: "input/sampler.ts", edits: [["      for (const index of down) stale.add(index)\n", ""]] },
   { rule: "a rebind starts a held button's repeat again", breaks: "a rebind keeps what is held", file: "input/sampler.ts",
@@ -464,11 +512,11 @@ const rules: readonly Sabotage[] = [
       ["        const was = node.cells[down.at] as readonly string[]\n",
         "        const was = ((node.drives[0] as any).was ?? node.cells[down.at]) as readonly string[]\n"]] },
   { rule: "a bot that says nothing of an action leaves it to the player", breaks: "takes the whole group", file: bots,
-    edits: [["Object.entries(group).map(([name", "Object.entries(group).filter(([name]) => Object.hasOwn(said, name)).map(([name"]] },
+    edits: [["Object.entries(group).flatMap(([name", "Object.entries(group).filter(([name]) => Object.hasOwn(said, name)).flatMap(([name"]] },
   { rule: "a button of the bot is still one press with another of the player", breaks: "is not held back by a key of its player", file: bots,
     edits: [["groups: groups.map(group => group.filter(free)).filter(({ length }) => length > 1)", "groups"]] },
   { rule: "a bot pushes an axis further than it goes", breaks: "moves an axis as far as a device could", file: bots,
-    edits: [["scalar(Number(value ?? 0), control.steps)", "control.steps ? Number(value ?? 0) : scalar(Number(value ?? 0), control.steps)"]] },
+    edits: [["scalar(Number(level), control.steps)", "control.steps ? Number(level) : scalar(Number(level), control.steps)"]] },
   { rule: "a bot reads what an earlier tick heard", breaks: "reads what the player does", file: tree,
     edits: [["    this.beat = { ...beat, ...done }\n    const there", "    this.beat = { ...beat, ...done, level: () => 0 }\n    const there"]] },
   { rule: "the bot that joined first has the controls", breaks: "gives way to one that joined later", file: tree,
@@ -478,6 +526,10 @@ const rules: readonly Sabotage[] = [
       "      if (value === true) holds.push(action)\n      if (Object.hasOwn(has, action)) continue\n"]] },
   { rule: "a bot may name what is not in its group", breaks: "is stopped with its name", file: bots,
     edits: [["if (unknown !== undefined) throw", "if (unknown === \"\") throw"]] },
+  { rule: "a bot with an empty list lets its player speak", breaks: "tells the game what is in its list", file: bots,
+    edits: [["return Object.fromEntries(all)", "return Object.fromEntries([...all].filter(([, sent]) => sent.length > 0))"]] },
+  { rule: "a bot may send what the game does not take", breaks: "is stopped with its name", file: bots,
+    edits: [["if (!sent) throw new TypeError(`The bot sends ${id}, which the game does not list in accepts`)", "if (!sent) continue"]] },
   { rule: "nothing holds a bot back", breaks: "is held back by what holds back its player", file: tree,
     edits: [["          routing = this.routing = route(this, frames, this.spent, this.globals)\n",
       "          routing = this.routing = { ...route(this, frames, this.spent, this.globals), hears: () => true }\n"]] },
@@ -495,7 +547,7 @@ sabotage({
   name: "kernel",
   rules,
   suites: [
-    "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
-    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts"
+    "packages/arcadekit/test/node-kernel.test.ts", "packages/arcadekit/test/node-box.test.ts", "packages/arcadekit/test/node-rollback.test.ts", "packages/arcadekit/test/nodes.test.ts", "packages/arcadekit/test/player-branches.test.ts", "packages/arcadekit/test/bots.test.ts", "packages/arcadekit/test/told.test.ts", "packages/arcadekit/test/node-shows.test.ts", "packages/arcadekit/test/world-node.test.ts",
+    "packages/arcadekit/test/session-checkpoint.test.ts", "packages/arcadekit/test/actions.test.ts", "packages/arcadekit/test/mode.test.ts", "packages/arcadekit/test/timeline.test.ts", "packages/arcadekit/test/abilities.test.ts", "packages/arcadekit/test/vector.test.ts"
   ]
 })

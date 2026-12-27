@@ -4,7 +4,7 @@
  * The node holds the head of the shoal. Every fish behind it is a pure function of that head, so the page draws 96
  * of them from the match it already runs and nothing but input and confirmed commits crosses the port.
  */
-import { Effect, Schema } from "effect"
+import { Effect } from "effect"
 import { Input, Message, Node, Player } from "arcadekit"
 import { Scalar } from "arcadekit/math"
 
@@ -12,11 +12,18 @@ import { Scalar } from "arcadekit/math"
 export const room = "little-current"
 
 export const Pad = Input.actions("Current", {
-  Dive: Input.axis([Input.keys("ArrowUp", "ArrowDown"), Input.padAxis("LeftY")], { steps: 127 }),
-  /** The page's dive buttons: which way one of them steers while it is down, and 0 once it is let go. */
-  Steer: Input.choice({ by: Schema.Int }),
+  Dive: Input.axis({ steps: 127 }),
+  /** The buttons of the page, which dive for as long as one is down. */
+  Up: Input.button(), Down: Input.button(),
   Turn: Input.button(),
   Pause: Input.button()
+})
+export const PadKeys = Input.bind(Pad, {
+  Dive: [Input.keys("ArrowUp", "ArrowDown"), Input.padAxis("LeftY")],
+  Up: [],
+  Down: [],
+  Turn: [],
+  Pause: []
 })
 
 export class Turned extends Message.make("Turned") {}
@@ -33,8 +40,6 @@ export interface Head {
 export class Shoal extends Node.Service<Shoal>()("Shoal", {
   make: Effect.fnUntraced(function*() {
     const head = yield* Node.state<Head>({ x: 330, y: 208, direction: 1, turns: 0, steps: 0 })
-    /** Which way the on-screen buttons are steering, between their press and their release. */
-    const steering = yield* Node.state(0)
     const running = yield* Node.state(true)
 
     yield* Node.connect(Input.pressed(Pad.Turn), Effect.fnUntraced(function*() {
@@ -42,10 +47,9 @@ export class Shoal extends Node.Service<Shoal>()("Shoal", {
       yield* Node.announce(new Turned())
     }))
     yield* Node.connect(Input.pressed(Pad.Pause), () => running.update(on => !on))
-    yield* Node.connect(Input.pressed(Pad.Steer), ({ by }) => steering.set(Scalar.clamp(by, -1, 1)))
     yield* Node.process(Effect.gen(function*() {
       if ((yield* Player.all).length === 0 || !(yield* running.get)) return
-      const { Dive } = yield* Input.read(Pad), dive = (Dive + (yield* steering.get)) * 4
+      const { Dive, Up, Down } = yield* Input.read(Pad), dive = Scalar.clamp(Dive + Number(Down) - Number(Up), -1, 1) * 4
       yield* head.update(({ x, y, direction, turns, steps }) => ({
         x: Scalar.wrap(x + direction * 2, 0, 800), y: Scalar.clamp(y + dive, 60, 334), direction, turns, steps: steps + 1
       }))

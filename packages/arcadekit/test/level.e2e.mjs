@@ -6,7 +6,7 @@ import { Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Region } from "arcadekit/level"
 import { Replay } from "arcadekit/replay"
-import { AlpineGame, catalog, Controls, Freight, sections } from "./fixtures/level/level.ts"
+import { AlpineGame, Controls, Ready, catalog, sections } from "./fixtures/level/level.ts"
 import { sources } from "./fixtures/level/level-sources.mjs"
 
 test("Alpine Post restores streamed maps and matches 1840 ticks", async ({ browser }) => {
@@ -22,7 +22,7 @@ test("Alpine Post restores streamed maps and matches 1840 ticks", async ({ brows
       const { enter, leave } = route.wanted
       if (enter.length || leave.length) {
         const chunks = yield* Effect.scoped(Region.load(maps, enter))
-        game.press("0", Freight.Ready({ chunks }))
+        game.tell("0", new Ready({ chunks }))
       }
       if (tick === 1 || tick === 930) game.press("0", tick === 1 ? Controls.East : Controls.West)
       yield* game.tick()

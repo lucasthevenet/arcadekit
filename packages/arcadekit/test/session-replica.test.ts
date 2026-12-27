@@ -5,15 +5,15 @@
  */
 import { type Context, Effect, Layer, Option, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Node, Player, Seat, Session } from "arcadekit"
+import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Replica } from "arcadekit/replication"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
-import { type Chart, ChartView, Dive, Pilot, ReefGame, room, survey } from "./fixtures/replication/replication.ts"
+import { type Chart, ChartView, Dive, DiveKeys, Pilot, ReefGame, room, survey } from "./fixtures/replication/replication.ts"
 import { type Hosted, many, openHost } from "./hosting.ts"
 
-const steering = (x: number): Input.Frame => ({ actions: { [Dive.X.id]: x }, groups: [] })
+const steering = (x: number): Input.Frame => ({ actions: { [Dive.Move.x.id]: x }, groups: [] })
 
 /** One connection, with every packet the host sent down it. */
 const tap = Effect.gen(function*() {
@@ -61,7 +61,7 @@ const wholeMatch = (replicated: boolean) =>
 const authorityOnly = ["LanternReef", "Specimen", "Pilots", "cells", "random", "checkpoint", "frames", "maxPrediction"]
 
 class Mirror extends Node.Service<Mirror>()("Mirror", {
-  make: () => Input.map(Dive, ({ X }) => Effect.succeed({ X: -X }))
+  make: () => Input.map(Dive, ({ Move }) => Effect.succeed({ Move: { ...Move, x: -Move.x } }))
 }) {}
 /** A page that shows the chart and sends its steering back, with the room on the other end of an in-process pair. */
 class Deck extends Node.Service<Deck>()("Deck", {
@@ -186,7 +186,7 @@ describe("a replicated peer", () => {
   it("shows the chart its member was sent, and its steering reaches the authority", () => {
     const reef = reefRoom()
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(DeckView, { input: [Dive], seats: 1 })
+      const story = yield* Story.run(DeckView).pipe(Effect.provide(Input.layer(DiveKeys)))
       const status = Effect.map(story.read(deck => deck.reef.link), link => link.status), chart = story.read(deck => deck.chart)
       yield* story.tick()
       // The room has not answered inside the first tick, so there is no chart yet.
@@ -207,7 +207,7 @@ describe("a replicated peer", () => {
 
       // The frames of this machine travel to the authority, which is the only end that moves the submarine.
       const started = sub(first)
-      yield* story.hold(0, Dive.X, 1)
+      yield* story.hold(0, Dive.Move.x, 1)
       yield* reef.play(story, 24)
       expect(sub(yield* chart)).toBeGreaterThan(started)
       // This machine runs no game, so there is no pilot on it to ask.
@@ -218,12 +218,12 @@ describe("a replicated peer", () => {
   it("sends its steering as the page maps it", () => {
     const reef = reefRoom()
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(DeckView, { input: [Dive], seats: 1, props: { mirrored: true } })
+      const story = yield* Story.run(DeckView, { props: { mirrored: true } }).pipe(Effect.provide(Input.layer(DiveKeys)))
       const chart = story.read(deck => deck.chart)
       yield* story.tick()
       yield* reef.answer(story)
       const started = sub(yield* chart)
-      yield* story.hold(0, Dive.X, 1)
+      yield* story.hold(0, Dive.Move.x, 1)
       yield* reef.play(story, 24)
       expect(sub(yield* chart)).toBeLessThan(started)
     })).pipe(Effect.provide(reef.layer)))
@@ -232,7 +232,7 @@ describe("a replicated peer", () => {
   it("sends a frame for every tick after its first view, because the authority waits for each of them", () => {
     const reef = reefRoom()
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(DeckView, { input: [Dive], seats: 1 })
+      const story = yield* Story.run(DeckView).pipe(Effect.provide(Input.layer(DiveKeys)))
       yield* story.tick()
       yield* reef.answer(story)
       yield* story.tick()
@@ -248,7 +248,7 @@ describe("a replicated peer", () => {
   it("asks the room for no station when it only wants to watch", () => {
     const reef = reefRoom()
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(WatchView, { input: [Dive], seats: 1 })
+      const story = yield* Story.run(WatchView).pipe(Effect.provide(Input.layer(DiveKeys)))
       yield* story.tick()
       yield* reef.answer(story)
       expect(reef.served.asked).toBe(0)
@@ -264,13 +264,16 @@ describe("a replicated peer", () => {
 
 /** A card table: a hand is private to its player, and only the page can play a card or clear the table. */
 const Cards = Input.actions("Cards", {
-  Play: Input.choice({ card: Schema.Int }), Clear: Input.button(), Whisper: Input.choice({ text: Schema.String }),
-  Fan: Input.axis([Input.wheel("y")])
+  Clear: Input.button(),
+  Fan: Input.axis()
 })
+const CardsKeys = Input.bind(Cards, { Clear: [], Fan: [Input.wheel("y")] })
+class Play extends Message.player("Cards.Play", { card: Schema.Int }) {}
+class Whisper extends Message.player("Cards.Whisper", { text: Schema.String }) {}
 class Hand extends Node.Service<Hand>()("Hand", {
   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
     const cards = yield* Node.state<readonly number[]>([1, 2, 3]), fanned = yield* Node.state(0)
-    yield* Node.connect(Player.of(player).pressed(Cards.Play), ({ card }) => cards.update(all => all.filter(it => it !== card)))
+    yield* Node.connect(Player.of(player).told(Play), ({ card }) => cards.update(all => all.filter(it => it !== card)))
     yield* Node.process(Effect.gen(function*() {
       const { Fan } = yield* Player.of(player).read(Cards)
       yield* fanned.update(n => n + Fan)
@@ -287,14 +290,14 @@ class Table extends Node.Service<Table>()("Table", {
     return { cleared: cleared.get, hand: (player: string) => Effect.map(hands.all, all => all.find(it => it.player === player)) }
   })
 }) {}
-const TableGame = Node.simulation(Table, { input: [Cards] })
+const TableGame = Node.simulation(Table, { input: [Cards], accepts: [Play] })
 /** The cards of one player, and none for a player without a hand. */
 const cardsOf = (player: string) => Effect.fnUntraced(function*({ hand }: Context.Service.Shape<typeof Table>) {
   const mine = yield* hand(player)
   return mine ? yield* mine.cards : []
 })
 const Felt = Replica.define({
-  name: "Felt", version: 1, input: { Play: Cards.Play }, shared: Schema.Int, owner: Schema.Array(Schema.Int)
+  name: "Felt", version: 1, accepts: [Play], shared: Schema.Int, owner: Schema.Array(Schema.Int)
 })
 const dealt = Felt.project(TableGame, {
   shared: ({ read }) => read(table => table.cleared), owner: ({ read }, { member }) => read(cardsOf(member))
@@ -303,7 +306,7 @@ class Place extends Node.Service<Place>()("Place", {
   make: () => Effect.map(Session.watch("Table", Felt, { at: Session.room("table"), lead: 2 }), table => ({ table }))
 }) {}
 const PlaceView = Browser.node(Place, h => h.div(
-  h.button.attr("id", "play").on("click", Cards.Play({ card: 2 })).children("Play"),
+  h.button.attr("id", "play").on("click", new Play({ card: 2 })).children("Play"),
   h.button.attr("id", "clear").on("click", Cards.Clear).children("Clear")
 ))
 
@@ -323,7 +326,7 @@ const seated = Effect.gen(function*() {
       return { ...here, send }
     })
   }))
-  const story = yield* Effect.provide(Story.run(PlaceView, { seats: 1 }), layer)
+  const story = yield* Effect.provide(Story.run(PlaceView), [layer, Input.layer(CardsKeys)])
   const tick = Effect.orDie(Effect.provide(Effect.gen(function*() {
     yield* story.tick()
     yield* Effect.orDie(host.advance())
@@ -338,20 +341,20 @@ describe("a click in the view of a replicated peer", () => {
   it("reaches the hand its player owns and nobody else's", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const { story, tick, hand } = yield* seated
-      yield* story.click(Place, Cards.Play({ card: 2 }))
+      yield* story.click(Place, new Play({ card: 2 }))
       for (let i = 0; i < 4; i++) yield* tick
       expect(hand("1")).toEqual([1, 3])
       expect(hand("0")).toEqual([1, 2, 3])
       expect((yield* story.read(place => place.table.model)).pipe(Option.map(felt => felt.owner))).toEqual(Option.some([1, 3]))
     }))))
 
-  it("sends the authority no choice its contract does not list", () =>
+  it("sends the authority no message its contract does not list", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const { story, tick, packets } = yield* seated
-      yield* story.click(Place, Cards.Whisper({ text: "a secret" }))
-      yield* story.click(Place, Cards.Play({ card: 2 }))
+      yield* story.click(Place, new Whisper({ text: "a secret" }))
+      yield* story.click(Place, new Play({ card: 2 }))
       for (let i = 0; i < 4; i++) yield* tick
-      expect(packets.join()).toContain(Cards.Play.id)
+      expect(packets.join()).toContain(Play.tag)
       expect(packets.join()).not.toMatch(/Whisper|a secret/)
     }))))
 
@@ -391,7 +394,7 @@ it("holds still on a tick that brought no news instead of moving again", () => {
       })
     }) {}
     const Chart = Browser.surface(Plot, { size: [10, 10] })
-    const story = yield* Story.run(Chart, { input: [Dive], seats: 1 })
+    const story = yield* Story.run(Chart).pipe(Effect.provide(Input.layer(DiveKeys)))
     const at = story.read(plot => plot.tick)
     /** The tick of the chart as it is drawn, this far from the last tick of the page to the newest. */
     const seen = (alpha: number) => {

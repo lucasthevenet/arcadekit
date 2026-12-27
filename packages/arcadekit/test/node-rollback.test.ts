@@ -14,9 +14,9 @@ import type { Input as Frames, State } from "../src/internal/kernel/records.js"
 import { present } from "../src/internal/kernel/players.js"
 
 const Pad = Input.actions("Pad", {
-  Add: Input.button([Input.key("KeyA")]),
-  End: Input.button([Input.key("KeyE")]),
-  Look: Input.button([Input.key("KeyL")])
+  Add: Input.button(),
+  End: Input.button(),
+  Look: Input.button()
 })
 type Press = keyof typeof Pad
 const open = (game: AnyGame<any>, services: Context.Context<never> = Context.empty()) => program(game, { services })

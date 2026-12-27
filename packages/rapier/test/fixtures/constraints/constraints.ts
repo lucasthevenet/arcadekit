@@ -1,11 +1,16 @@
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option } from "effect"
 import { Input, Node, Player } from "arcadekit"
 import { Body, Body2D, Groups, Joint, Shape } from "arcadekit/physics/2d"
 
 export const Hike = Input.actions("Hike", {
-  Walk: Input.axis([Input.keys("ArrowLeft", "ArrowRight"), Input.keys("KeyA", "KeyD")]),
-  /** An on-screen button is held or let go, which the walk reads beside the keys. */
-  Steer: Input.choice({ by: Schema.Literals([-1, 0, 1]) })
+  Walk: Input.axis(),
+  /** The buttons of the page, which the walk reads beside the keys. */
+  Left: Input.button(), Right: Input.button()
+})
+export const HikeKeys = Input.bind(Hike, {
+  Walk: [Input.keys("ArrowLeft", "ArrowRight"), Input.keys("KeyA", "KeyD")],
+  Left: [],
+  Right: []
 })
 export const platforms = [[0, 3, 0], [3, 5, .2], [5, 10, .4]] as const
 export const pin = { x: 8, y: 3.2 }
@@ -20,13 +25,10 @@ class Platform extends Node.Service<Platform>()("Platform", {
 export class Hiker extends Node.Service<Hiker>()("Hiker", {
   make: Effect.gen(function*() {
     const body = yield* Body2D.make(Body.kinematic({ shape: Shape.box(.58, .9) }), { x: 1, y: .46 })
-    /** The way the held on-screen button points, or 0. */
-    const steer = yield* Node.state<-1 | 0 | 1>(0)
     const way = yield* Node.state(0)
-    yield* Node.connect(Input.pressed(Hike.Steer), ({ by }) => steer.set(by))
     yield* Node.process(Effect.gen(function*() {
-      const { Walk } = yield* Input.read(Hike)
-      yield* way.set(Walk || (yield* steer.get))
+      const { Walk, Left, Right } = yield* Input.read(Hike)
+      yield* way.set(Walk || Number(Right) - Number(Left))
       const dt = yield* Node.delta, { x } = yield* body.pose.get
       const step = Math.min(9.6 - x, Math.max(.4 - x, (yield* way.get) * 3.5 * dt))
       // Sliding follows the steps. The velocity-driven body can still push the bell.

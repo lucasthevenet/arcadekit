@@ -5,6 +5,7 @@
 import type { Size } from "../../browser/Renderer.js"
 import * as Node2D from "../../Node2D.js"
 import type { Control, Live, Run, Seen } from "../node/tree.js"
+import type { Holds } from "./holding.js"
 import { followedBy, followedOf } from "./follow.js"
 import { refresh } from "./letters.js"
 import type { HtmlView } from "./screen.js"
@@ -104,6 +105,8 @@ export interface Laid extends Control<Node2D.Pose> {
   readonly about: () => About
   /** Nothing, for one that only shows something. */
   readonly acts?: Acts | undefined
+  /** What a pointer on it holds until it lifts, and `Keys.Accept` too if it is a button. */
+  readonly holds?: Holds | undefined
   readonly scrolled?: Scrolled | undefined
   size: Dimensions
 }
@@ -116,6 +119,7 @@ export interface Dimensions {
 export interface Settled extends About {
   readonly node: Live
   readonly acts: Acts | undefined
+  readonly holds: Holds | undefined
   /** The control around it in the same picture, and its place in the order of the tree. */
   readonly within: Live | undefined
   readonly order: number
@@ -384,6 +388,6 @@ export function settled(root: Live, { alpha, size: [width, height] }: Seen, ask:
     if (control.scrolled) sights.set(node, seen)
     control.away = left === undefined
     const about = control.about(), opacity = about.field || about.island ? opacityOf(node, root, ask) : 1
-    return { node, within, scroller, order, acts: control.acts, scrolled: control.scrolled, zoom: camera?.zoom ?? 1, opacity, ...about, rect, seen }
+    return { node, within, scroller, order, acts: control.acts, holds: control.holds, scrolled: control.scrolled, zoom: camera?.zoom ?? 1, opacity, ...about, rect, seen }
   }))
 }

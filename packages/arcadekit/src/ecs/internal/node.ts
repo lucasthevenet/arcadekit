@@ -76,18 +76,14 @@ export function hold<V, W>(
     node.cells.push(within(tx => { if (setup) edit(tx, setup) }, world.begin()))
     node.codecs.push({ encode: world.encode, decode: world.decode })
     node.processes.push(Effect.sync(() => {
-      const beat = rest(node).beat!, input: Record<string, number> = {}
+      const beat = rest(node).beat!
       const seats = tree.players.map(({ id: player, slot }) => {
         const own = Object.fromEntries(actions.map(action =>
           [action, tree.hears(node, player, action) ? beat.level(player, action) : 0]))
-        // Several members may hold one axis. The strongest of them counts.
-        for (const [action, value] of Object.entries(own)) {
-          if (Math.abs(value) > Math.abs(input[action] ?? 0)) input[action] = value
-        }
         return { slot, player: player as Id, input: own }
       })
       const dice = tree.dice, frame: Frame = {
-        services, tick: tree.tick, dt: tree.dt, input, seats, timer: beat.timer,
+        services, tick: tree.tick, dt: tree.dt, seats, timer: beat.timer,
         random: Object.assign(() => dice.nextDoubleUnsafe(), {
           for: streams(`${tree.seed}/${node.id}/${tree.tick}`)
         }),

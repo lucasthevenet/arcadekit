@@ -8,25 +8,25 @@ export const period = 90
 export const finish = gates.length * period
 export const halfGap = 0.24
 
-const half = (seat: number) => ({ x: seat / 2, y: 0, width: 0.5, height: 1 })
+/** The controls, declared beside the game they steer. */
+export const Pilot = Input.actions("Rush", {
+  Move: Input.axis({ steps: 64 })
+})
+/** One key starts the run for both lanes, so it reaches the race wherever a seat's attention is. */
+export const Run = Input.actions("Run", { Toggle: Input.button({ global: true }) })
 
 /**
- * The controls, declared beside the game they steer. Two players share this machine, so seat 1 takes the other
- * half of the keyboard, of the screen and the second gamepad. Anything here can be rebound through the `bindings` of a seat.
+ * What each seat steers with. Two players share this machine, so the second one takes the other half of the keyboard and the
+ * second gamepad. Both can change anything here through the `bindings` of their seat.
  */
-export const Pilot = Input.actions("Rush", {
-  Move: Input.axis([Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX", { deadZone: 0.15 })], {
-    steps: 64, seats: { 1: [Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX", { deadZone: 0.15 })] }
-  }),
-  Reach: Input.axis([Input.pointer("x", { zone: half(0) })], {
-    steps: 64, seats: { 1: [Input.pointer("x", { zone: half(1) })] }
-  }),
-  Touching: Input.button([Input.click({ zone: half(0) })], { seats: { 1: [Input.click({ zone: half(1) })] } }),
-  // One key starts the run for both lanes, so it reaches the race wherever a seat's attention is.
-  Toggle: Input.button([Input.key("Space"), Input.pad("South")], {
-    global: true, seats: { 1: [Input.pad("South")] }
-  })
+export const Letters = Input.bind(Pilot, {
+  Move: [Input.keys("KeyA", "KeyD"), Input.padAxis("LeftX", { deadZone: 0.15 })]
 })
+export const Arrows = Input.bind(Pilot, {
+  Move: [Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX", { deadZone: 0.15 })]
+})
+export const RunKeys = Input.bind(Run, { Toggle: [Input.key("Space"), Input.pad("South")] })
+export const RunPad = Input.bind(Run, { Toggle: [Input.pad("South")] })
 
 /** What a lane has to know about the run. The race makes the lanes, so this half of it comes before them. */
 export class Rush extends Node.Contract<Rush, {
@@ -45,9 +45,8 @@ export class Vehicle extends Node.Service<Vehicle>()("Vehicle", {
     yield* Node.process(Effect.gen(function*() {
       const race = yield* Rush
       if (!(yield* race.running)) return
-      const { Move, Reach, Touching } = yield* Input.read(Pilot)
-      const target = Touching ? Reach : (yield* x.get) + Move * 1.8 * (yield* Node.delta)
-      yield* x.set(Math.min(0.9, Math.max(-0.9, target)))
+      const { Move } = yield* Input.read(Pilot), step = Move * 1.8 * (yield* Node.delta)
+      yield* x.update(x => Math.min(0.9, Math.max(-0.9, x + step)))
     }))
     return {
       lane, x: x.get, score: score.get,
@@ -66,7 +65,7 @@ const RushNode = Node.implement(Rush, {
   make: Effect.fnUntraced(function*() {
     const time = yield* Node.state(0), running = yield* Node.state(false)
     const cars = yield* Player.each("Cars", Vehicle)
-    yield* Node.connect(Player.anyone.pressed(Pilot.Toggle), Effect.fnUntraced(function*() {
+    yield* Node.connect(Player.anyone.pressed(Run.Toggle), Effect.fnUntraced(function*() {
       if ((yield* time.get) < finish) return yield* running.update(on => !on)
       // A new run starts every lane over, wherever it had got to.
       for (const car of yield* cars.all) yield* car.restart
@@ -86,4 +85,4 @@ const RushNode = Node.implement(Rush, {
   })
 })
 
-export const GateRush = Node.simulation(RushNode, { input: [Pilot], players: lanes.length })
+export const GateRush = Node.simulation(RushNode, { input: [Pilot, Run], players: lanes.length })

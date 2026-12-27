@@ -2,12 +2,12 @@ import { Input, Mode, Node, Seat } from "arcadekit"
 import { Effect } from "effect"
 
 export const Menu = Input.actions("Menu", {
-  Confirm: Input.button([Input.key("Enter"), Input.pad("South")]),
-  Pause: Input.button([Input.key("Escape"), Input.key("KeyP"), Input.pad("Start")]),
-  Controls: Input.button([Input.key("KeyC"), Input.pad("West")]),
-  Restart: Input.button([Input.key("KeyR"), Input.pad("North")]),
-  Leave: Input.button([Input.pad("Select")]),
-  Sound: Input.button([Input.key("KeyM")]),
+  Confirm: Input.button(),
+  Pause: Input.button(),
+  Controls: Input.button(),
+  Restart: Input.button(),
+  Leave: Input.button(),
+  Sound: Input.button(),
   Fullscreen: Input.button()
 })
 

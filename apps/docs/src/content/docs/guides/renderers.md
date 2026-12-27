@@ -17,11 +17,13 @@ Nodes of the page say what there is to see, and a **layer** that you provide to 
 
 ```ts
 import { Effect } from "effect"
-import { Node } from "arcadekit"
+import { Input, Node } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
 import { Draw3D, Three } from "@arcadekit/three"
 import { Pad, Rink, RinkGame } from "./rink"
+
+const PadKeys = Input.bind(Pad, { Steer: [Input.keys("ArrowLeft", "ArrowRight")] })
 
 class Side extends Node.Service<Side>()("Side", {
   make: (rink: Node.Observed<typeof Rink>) =>
@@ -38,10 +40,10 @@ class Front extends Node.Service<Front>()("Front", {
   })
 }) {}
 
-export const side = Browser.run(Browser.game(RinkGame, Side, { size: [320, 180] }), document.body, { input: [Pad] })
-  .pipe(Effect.provide(Pixi.layer), Effect.scoped)
-export const front = Browser.run(Browser.game(RinkGame, Front, { size: [320, 180] }), document.body, { input: [Pad] })
-  .pipe(Effect.provide(Three.layer), Effect.scoped)
+export const side = Browser.run(Browser.game(RinkGame, Side, { size: [320, 180] }), document.body)
+  .pipe(Effect.provide([Pixi.layer, Input.layer(PadKeys)]), Effect.scoped)
+export const front = Browser.run(Browser.game(RinkGame, Front, { size: [320, 180] }), document.body)
+  .pipe(Effect.provide([Three.layer, Input.layer(PadKeys)]), Effect.scoped)
 ```
 
 The shapes of `Draw2D` look the same with `Canvas.layer`, `Pixi.layer`, `Vgpu.layer` and `Gpu.layer`, so you can swap one for another and change no node. `Three.layer` draws those of `Draw3D`. A program without the layer its nodes need does not compile. WebGPU requires a secure context such as localhost or HTTPS.
@@ -74,7 +76,7 @@ A Three.js camera needs no zoom. It keeps its `height` and shows more of the wor
 - **Pixels.** The drawing buffer is that size times the display's pixel ratio times `resolution()`, rounded to whole pixels. Set `pixelRatio` in `configure` to use your own ratio in place of the display's, for example 1 for a slow GPU. Vgpu lowers the ratio for an element larger than the GPU's largest texture.
 - **Layout.** The surface takes the width and height of the element around it. A `width`, `height` or `aspect-ratio` in your CSS wins. In an element without a height, it is twice as wide as it is high.
 - **Resizing.** The host draws the newest frame again at the new size before the browser paints, so no blank or stretched frame shows. A surface that is hidden keeps the size it had, and one that starts hidden is drawn once it shows.
-- **Pointers.** `Input.pointer("x", { surface: true })` follows the same size, also when the surface changes under a pointer that rests. It is an axis from -1 to 1, so `(x + 1) / 2 * width` is its place on the surface.
+- **Pointers.** `Input.pointer("x")` follows the same size, also when the surface changes under a pointer that rests. It is an axis from -1 to 1, so `(x + 1) / 2 * width` is its place on the surface.
 - **Tests.** `story.paint(full, { size: [800, 600] })` says how large it is.
 
 The size belongs to one machine. Keep it out of the rules of the game, which have to run the same everywhere.
@@ -195,8 +197,8 @@ class Cockpit extends Node.Service<Cockpit>()("Cockpit", {
   })
 }) {}
 
-export const cockpit = Browser.run(Browser.game(RinkGame, Cockpit, { size: [320, 180] }), document.body, { input: [Pad] })
-  .pipe(Effect.provide([Three.layer, Canvas.layer]), Effect.scoped)
+export const cockpit = Browser.run(Browser.game(RinkGame, Cockpit, { size: [320, 180] }), document.body)
+  .pipe(Effect.provide([Three.layer, Canvas.layer, Input.layer(PadKeys)]), Effect.scoped)
 ```
 
 - **Order.** Layers lie over each other in the order of the tree, and over what is in no layer. `Draw2D.layer` does the same in the plane.
@@ -219,8 +221,8 @@ import { Input } from "arcadekit"
 import { Animation } from "arcadekit/animation"
 
 const Trail = Input.actions("Hike", {
-  Walk: Input.axis([Input.keys("KeyA", "KeyD")]),
-  Jump: Input.button([Input.key("Space")])
+  Walk: Input.axis(),
+  Jump: Input.button()
 })
 /** Meters the feet cover in one second of the walk. */
 const pace = 1.4

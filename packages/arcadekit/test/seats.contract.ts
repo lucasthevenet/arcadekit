@@ -3,7 +3,7 @@
  * a line under `@ts-expect-error` that starts to compile fails it.
  */
 import { Context, Effect, Schema, type Scope } from "effect"
-import { Input, Node, Player, Seat, Session } from "arcadekit"
+import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Replica } from "arcadekit/replication"
 import { Story } from "arcadekit/testing"
@@ -12,9 +12,12 @@ declare const element: Element
 const runs = <A, E>(_: Effect.Effect<A, E, Scope.Scope>) => {}
 
 const Pad = Input.actions("Pad", {
-  Steer: Input.axis([Input.keys("KeyA", "KeyD")]), Boost: Input.button([Input.key("Space")]), Pick: Input.choice({ slot: Schema.Int })
+  Steer: Input.axis(), Boost: Input.button()
 })
-const Keys = Input.actions("Keys", { Help: Input.button([Input.key("KeyH")]), Back: Input.button([Input.key("Escape")]) })
+const PadKeys = Input.bind(Pad, { Steer: [Input.keys("KeyA", "KeyD")], Boost: [Input.key("Space")] })
+class Pick extends Message.player("Pad.Pick", { slot: Schema.Int }) {}
+const Keys = Input.actions("Keys", { Help: Input.button(), Back: Input.button() })
+const DefaultKeys = Input.bind(Keys, { Help: [Input.key("KeyH")], Back: [Input.key("Escape")] })
 
 class Car extends Node.Service<Car>()("Car", {
   make: Effect.gen(function*() {
@@ -32,12 +35,30 @@ class Hud extends Node.Service<Hud>()("Hud", {
     const { id } = yield* Seat.Me, me = yield* Player.Me, keys = yield* Input.bindings
     yield* Input.capture([Keys.Help])
     yield* Node.connect(Input.pressed(Keys.Help), () => keys.listen(Pad.Boost))
+    yield* keys.change(Pad.Boost, Input.key("Space"), Input.pad("South"))
+    yield* keys.change(Pad.Steer, Input.key("KeyA"), Input.key("KeyQ"))
+    yield* keys.change(Pad.Steer, Input.padAxis("LeftX"), Input.padAxis("RightX"))
+    // A screen with a row for each slot knows no more than that it is an action.
+    for (const slot of (yield* Effect.forEach(keys.actions, keys.slots)).flat()) {
+      yield* keys.listen(slot)
+      yield* keys.change(slot.action, slot.source, Input.pointerDown())
+    }
+    // @ts-expect-error a stick is no key
+    void keys.change(Pad.Steer, Input.key("KeyA"), Input.padAxis("LeftX"))
+    // @ts-expect-error a key is no stick
+    void keys.change(Pad.Steer, Input.padAxis("LeftX"), Input.key("KeyA"))
+    // @ts-expect-error the end of an axis takes a key only
+    void keys.change(Pad.Steer, Input.key("KeyA"), Input.pad("South"))
+    // @ts-expect-error a button takes no stick
+    void keys.change(Pad.Boost, Input.key("Space"), Input.padAxis("LeftX"))
+    // @ts-expect-error a message has no key
+    void keys.change(Pick, Input.key("Space"), Input.key("KeyK"))
     const seat: Seat.Id = id, player: Player.Id = me.id
     // @ts-expect-error a seat is no player
     const wrong: Player.Id = id
     // @ts-expect-error an axis cannot be pressed
     void Input.press(Pad.Steer)
-    return { x: car.x, seat, player, wrong, boost: Input.press(Pad.Boost), pick: Input.press(Pad.Pick({ slot: 1 })) }
+    return { x: car.x, seat, player, wrong, boost: Input.press(Pad.Boost), pick: Seat.tell(new Pick({ slot: 1 })) }
   })
 }) {}
 class Result extends Node.Service<Result>()("Result", {
@@ -58,28 +79,32 @@ class Screen extends Node.Service<Screen>()("Screen", {
 }) {}
 const ScreenView = Browser.node(Screen, h => h.main("race"))
 
-// The game stands for its own actions, and nothing is left to ask for.
-runs(Browser.run(ScreenView, element, { input: [Keys, Race], seats: 2 }))
-runs(Browser.run(ScreenView, element, { input: [Keys, Pad] }))
-runs(Story.run(ScreenView, { input: [Keys, Race], seats: 2 }))
-runs(Browser.attach(ScreenView, element, { input: [Keys, Race] }))
-// @ts-expect-error the match hears nothing, because the page does not sample its actions
-runs(Browser.run(ScreenView, element, { input: [Keys] }))
-// @ts-expect-error the HUD waits for a key that the page does not sample
-runs(Browser.run(ScreenView, element, { input: [Race] }))
-// @ts-expect-error nothing is sampled
-runs(Browser.run(ScreenView, element, { input: [] }))
+// The layers have every action of the match and of the page, and nothing is left to ask for.
+runs(Browser.run(ScreenView, element).pipe(Effect.provide(Input.layerSeats([{ controls: [DefaultKeys, PadKeys] }, { controls: [DefaultKeys, PadKeys] }]))))
+runs(Browser.run(ScreenView, element).pipe(Effect.provide(Input.layer(DefaultKeys, PadKeys))))
+runs(Story.run(ScreenView).pipe(Effect.provide(Input.layerSeats([{ controls: [DefaultKeys, PadKeys] }, { controls: [DefaultKeys, PadKeys] }]))))
+runs(Browser.attach(ScreenView, element).pipe(Effect.provide(Input.layer(DefaultKeys, PadKeys))))
+// @ts-expect-error the match hears nothing, because no layer has its actions
+runs(Browser.run(ScreenView, element).pipe(Effect.provide(Input.layer(DefaultKeys))))
+// @ts-expect-error the HUD waits for a key that no layer has
+runs(Browser.run(ScreenView, element).pipe(Effect.provide(Input.layer(PadKeys))))
+// @ts-expect-error no layer at all
+runs(Browser.run(ScreenView, element))
 // @ts-expect-error a story of a page says it too
-runs(Story.run(ScreenView, { input: [Keys] }))
+runs(Story.run(ScreenView).pipe(Effect.provide(Input.layer(DefaultKeys))))
+// @ts-expect-error every seat needs the controls of the match
+runs(Browser.run(ScreenView, element).pipe(Effect.provide(Input.layerSeats([{ controls: [DefaultKeys, PadKeys] }, { controls: [DefaultKeys] }]))))
+// Two layers add up, so a feature brings its own.
+runs(Browser.run(ScreenView, element).pipe(Effect.provide([Input.layer(DefaultKeys), Input.layer(PadKeys)])))
 
 // A whole game as a page.
 const RaceView = Browser.node(Track, h => h.p("race"))
-runs(Browser.run(Browser.game(Race, RaceView), element, { input: [Race] }))
-// @ts-expect-error the game listens to actions that the page does not sample
-runs(Browser.run(Browser.game(Race, RaceView), element, { input: [Keys] }))
+runs(Browser.run(Browser.game(Race, RaceView), element).pipe(Effect.provide(Input.layer(PadKeys))))
+// @ts-expect-error the game listens to actions that no layer has
+runs(Browser.run(Browser.game(Race, RaceView), element).pipe(Effect.provide(Input.layer(DefaultKeys))))
 
 // A match that is only shown.
-const Watch = Replica.define({ name: "watch", version: 1, shared: Schema.Struct({ x: Schema.Finite }), input: { Pick: Pad.Pick } })
+const Watch = Replica.define({ name: "watch", version: 1, shared: Schema.Struct({ x: Schema.Finite }), input: { Boost: Pad.Boost }, accepts: [Pick] })
 class Shown extends Node.Service<Shown>()("Shown", {
   make: Effect.gen(function*() {
     const match = yield* Session.watch("Race", Watch, { at: Session.room("harbor") })
@@ -89,12 +114,11 @@ class Shown extends Node.Service<Shown>()("Shown", {
 const ShownView = Browser.node(Shown, h => h.p("race"))
 declare const transport: Context.Service.Shape<typeof Session.Transport>
 const online = Effect.provideService(Session.Transport, transport)
-runs(Browser.run(ShownView, element, { input: [Watch] }).pipe(online))
-runs(Browser.run(ShownView, element, { input: [Pad] }).pipe(online))
-// @ts-expect-error the view lists a choice that the page does not sample
-runs(Browser.run(ShownView, element, { input: [Keys] }).pipe(online))
+runs(Browser.run(ShownView, element).pipe(Effect.provide(Input.layer(PadKeys)), online))
+// @ts-expect-error the view lists a button that no layer has
+runs(Browser.run(ShownView, element).pipe(Effect.provide(Input.layer(DefaultKeys)), online))
 // @ts-expect-error the program still has to provide the way to the room
-runs(Browser.run(ShownView, element, { input: [Watch] }))
+runs(Browser.run(ShownView, element).pipe(Effect.provide(Input.layer(PadKeys))))
 
 /** A menu for one person. */
 class Menu extends Node.Service<Menu>()("Menu", {
@@ -109,8 +133,15 @@ class Pause extends Node.Service<Pause>()("Pause", {
   make: Effect.gen(function*() {
     const menus = yield* Seat.group("Menus", Menu)
     yield* Node.connect(Seat.anyone.pressed(Keys.Help), ({ by }) => menus.spawn(by))
-    yield* Node.connect(Seat.of(Seat.first).pressed(Pad.Pick), ({ slot }) => Effect.succeed(slot.toFixed()))
-    yield* Node.connect(Seat.anyone.pressed(Pad.Pick), ({ by, data }) => Effect.succeed([by, data.slot.toFixed()]))
+    yield* Seat.of(Seat.first).tell(new Pick({ slot: 2 }))
+    // @ts-expect-error a page passes a message on, and hears none: its view calls a method of the node
+    void Seat.anyone.told
+    // @ts-expect-error nor does one seat hear any
+    void Seat.of(Seat.first).told
+    // @ts-expect-error a button is pressed
+    void Seat.of(Seat.first).tell(Keys.Help)
+    // @ts-expect-error a message is told
+    void Seat.of(Seat.first).press(new Pick({ slot: 2 }))
     // @ts-expect-error a number that nobody checked is no seat
     void menus.spawn(1)
     // @ts-expect-error a player is no seat
@@ -119,11 +150,35 @@ class Pause extends Node.Service<Pause>()("Pause", {
     void Seat.of("0" as Player.Id)
   })
 }) {}
+class Told extends Node.Service<Told>()("Told", { make: Node.connect(Node.told(Pick), () => Effect.void) }) {}
+// @ts-expect-error a page hears no message, whatever its branch: a view calls a method of the node
+runs(Browser.run(Browser.node(Told, h => h.p("told")), element).pipe(Effect.provide(Input.layer(PadKeys))))
+class Award extends Message.authority("Award") {}
+class Said extends Message.make("Said") {}
+const Held = Input.actions("Held", { Brake: Input.button(), Steer: Input.axis() })
+const views = [
+  Browser.node(Hud, h => h.button.on("click", new Pick({ slot: 1 })).children("Pick")),
+  // @ts-expect-error a view speaks for a player, and not for the authority
+  Browser.node(Hud, h => h.button.on("click", new Award()).children("Award")),
+  // @ts-expect-error nor does it announce anything
+  Browser.node(Hud, h => h.button.on("click", new Said()).children("Said")),
+  // @ts-expect-error a message is made with its data
+  Browser.node(Hud, h => h.button.on("click", Pick).children("Pick")),
+  Browser.node(Hud, h => h.button.attrs(h.hold(Held.Brake)).children("Brake")),
+  Browser.node(Hud, h => h.div.attrs({ class: "lever", ...h.hold(Held.Steer, { along: "y" }) })),
+  // @ts-expect-error a button is only down or up, so it runs no way
+  Browser.node(Hud, h => h.button.attrs(h.hold(Held.Brake, { along: "y" }))),
+  // @ts-expect-error a message happens once, so there is nothing to hold
+  Browser.node(Hud, h => h.button.attrs(h.hold(Pick))),
+  // @ts-expect-error and an action is held by an element, and not by an event of it
+  Browser.node(Hud, h => h.button.on("pointerdown", h.hold(Held.Brake)))
+]
+void views
 const PauseView = Browser.node(Pause, h => h.p("pause"))
-runs(Browser.run(PauseView, element, { input: [Keys, Pad] }))
+runs(Browser.run(PauseView, element).pipe(Effect.provide(Input.layer(DefaultKeys, PadKeys))))
 const MenuView = Browser.node(Menu, h => h.p("menu"))
 // @ts-expect-error a menu alone belongs to nobody
-runs(Browser.run(MenuView, element, { input: [Keys] }))
+runs(Browser.run(MenuView, element).pipe(Effect.provide(Input.layer(DefaultKeys))))
 
 /** Without a match nobody plays anybody. */
 class Who extends Node.Service<Who>()("Who", { make: Player.Me }) {}
@@ -137,7 +192,7 @@ class Asks extends Node.Service<Asks>()("Asks", {
   make: Effect.flatMap(Session.add("Race", Race), match => Seat.each("There", There, { in: match }))
 }) {}
 // @ts-expect-error a page is no match
-runs(Browser.run(Browser.node(Asks, h => h.p("there")), element, { input: [Race] }))
+runs(Browser.run(Browser.node(Asks, h => h.p("there")), element).pipe(Effect.provide(Input.layer(PadKeys))))
 
 /** A page is no match. */
 class Crowd extends Node.Service<Crowd>()("Crowd", {
@@ -161,4 +216,4 @@ Session.run(Node.simulation(Couch, { input: [Keys] }))
 class Demo extends Node.Service<Demo>()("Demo", { make: Input.drive(Pad, Effect.succeed({ Boost: true })) }) {}
 class Stage extends Node.Service<Stage>()("Stage", { make: Effect.asVoid(Seat.each("Demos", Demo)) }) {}
 // @ts-expect-error a bot plays in a match, and a page is none
-runs(Browser.run(Browser.node(Stage, h => h.p("demo")), element, { input: [Pad] }))
+runs(Browser.run(Browser.node(Stage, h => h.p("demo")), element).pipe(Effect.provide(Input.layer(PadKeys))))

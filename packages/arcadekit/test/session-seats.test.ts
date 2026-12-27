@@ -7,7 +7,8 @@ import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 import { joinHost, many, openHost } from "./hosting.ts"
 
-const Pad = Input.actions("Seats", { Go: Input.button([Input.key("KeyG")]) })
+const Pad = Input.actions("Seats", { Go: Input.button() })
+const PadKeys = Input.bind(Pad, { Go: [Input.key("KeyG")] })
 
 class Runner extends Node.Service<Runner>()("Runner", {
   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
@@ -132,7 +133,7 @@ describe("the players of a session", () => {
 
   it("are named to a page, with the one it plays", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(Browser.node(Lobby, h => h.div()), { input: [Pad], seats: 1 })
+      const story = yield* Story.run(Browser.node(Lobby, h => h.div())).pipe(Effect.provide(Input.layer(PadKeys)))
       yield* story.tick()
       yield* Effect.sleep("30 millis")
       yield* story.tick()

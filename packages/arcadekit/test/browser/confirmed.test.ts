@@ -8,7 +8,8 @@ import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Transport } from "arcadekit/transport"
 import { many, openHost } from "../hosting.ts"
 
-const Pad = Input.actions("Arena", { Grab: Input.button(), Jump: Input.button([Input.key("KeyJ")]) })
+const Pad = Input.actions("Arena", { Grab: Input.button(), Jump: Input.button() })
+const PadKeys = Input.bind(Pad, { Grab: [], Jump: [Input.key("KeyJ")] })
 
 /** One coin, which belongs to the first member who grabs it. */
 class Arena extends Node.Service<Arena>()("Arena", {
@@ -104,8 +105,8 @@ const open = Effect.gen(function*() {
       return { ...here, send }
     })
   }))
-  yield* Effect.forkScoped(Browser.run(LobbyView, element, { input: [Pad] }).pipe(
-    Effect.provide([Layer.provide(Input.layerBindings({ key: "confirmed" }), KeyValueStore.layerMemory), joining, Canvas.layer])
+  yield* Effect.forkScoped(Browser.run(LobbyView, element).pipe(
+    Effect.provide([Layer.provide(Input.layerStore({ key: "confirmed" }), KeyValueStore.layerMemory), joining, Canvas.layer, Input.layer(PadKeys)])
   ))
   yield* Effect.forkScoped(Effect.forever(Effect.gen(function*() {
     if (room.host && room.beat && room.sent > room.host.session.confirmed.tick + 2) {

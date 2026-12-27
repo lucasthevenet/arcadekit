@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Input, Message, Node, Player } from "arcadekit"
+import { Message, Node, Player } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 
 export const Position = Component.struct("Position", { x: Field.i32(), y: Field.i32() })
@@ -13,9 +13,7 @@ export class Dispatched extends Message.make("Dispatched", { parcel: Schema.Stri
 export class Delivered extends Message.make("Delivered", { parcel: Schema.String, tick: Schema.Int }) {}
 export class InvalidSpeed extends Message.make("InvalidSpeed") {}
 
-export const Orders = Input.actions("Orders", {
-  Dispatch: Input.choice({ parcel: Schema.String, speed: Schema.Int })
-})
+export class Dispatch extends Message.player("Orders.Dispatch", { parcel: Schema.String, speed: Schema.Int }) {}
 
 export const Movers = Query.make({ read: { v: Velocity }, write: { p: Position }, without: [Frozen] })
 export const Drift = System.define("Drift", { phase: Phase.motion, query: Movers }).make(({ rows }) => {
@@ -51,7 +49,7 @@ export class Couriers extends Node.Service<Couriers>()("Couriers", {
     const delivered = yield* Node.state(0)
     const arrived = course.heard(Delivered)
     yield* Node.connect(arrived, message => Effect.andThen(delivered.update(n => n + 1), Node.announce(message)))
-    yield* Node.connect(Player.anyone.pressed(Orders.Dispatch), Effect.fnUntraced(function*({ data: { parcel, speed } }) {
+    yield* Node.connect(Player.anyone.told(Dispatch), Effect.fnUntraced(function*({ data: { parcel, speed } }) {
       if (speed <= 0 || speed > 12) return yield* Node.announce(new InvalidSpeed())
       yield* course.change(world => void world.spawn(Courier, {
         position: { x: 0, y: 0 }, velocity: { x: speed, y: 0 }, cargo: { parcel }
@@ -62,4 +60,4 @@ export class Couriers extends Node.Service<Couriers>()("Couriers", {
   })
 }) {}
 
-export const CouriersGame = Node.simulation(Couriers, { input: [Orders], emits: [Dispatched, InvalidSpeed, Delivered] })
+export const CouriersGame = Node.simulation(Couriers, { accepts: [Dispatch], emits: [Dispatched, InvalidSpeed, Delivered] })

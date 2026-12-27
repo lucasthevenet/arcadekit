@@ -6,8 +6,12 @@ import { finish, flightChecks, gates, ground, height, hz, openFlight, type Mode,
 import { course } from "./testing-art.ts"
 
 const Cockpit = Input.actions("Cockpit", {
-  Climb: Input.button([Input.key("Space"), Input.click({ surface: true })]),
-  Restart: Input.button([Input.key("KeyR")])
+  Climb: Input.button(),
+  Restart: Input.button()
+})
+const CockpitKeys = Input.bind(Cockpit, {
+  Climb: [Input.key("Space"), Input.pointerDown()],
+  Restart: [Input.key("KeyR")]
 })
 
 /**
@@ -81,9 +85,8 @@ class Airfield extends Node.Service<Airfield>()("Airfield", {
     const stage = yield* Node.state(shape())
     yield* Node.fork(Stream.runForEach(reshaped, () => stage.set(shape())))
 
-    /** The stick is up by key or on the canvas, and by the button of the page. */
-    const key = yield* Node.state(false), finger = yield* Node.state(false)
-    const climb = Effect.map(Effect.all([key.get, finger.get]), ([key, finger]) => key || finger)
+    /** Whether the stick is up: by a key, on the canvas or with the button of the page. */
+    const stick = yield* Node.state(false), climb = stick.get
 
     const attempts = yield* Node.group("Attempts", Attempt)
     const attempt = Effect.map(attempts.all, ([now]) => now!)
@@ -103,7 +106,7 @@ class Airfield extends Node.Service<Airfield>()("Airfield", {
     yield* Node.connect(Seat.anyone.pressed(Cockpit.Restart), () => launch(true))
     yield* Node.process(Effect.gen(function*() {
       const [player] = yield* Seat.all
-      if (player !== undefined) yield* key.set((yield* Seat.of(player).read(Cockpit)).Climb)
+      if (player !== undefined) yield* stick.set((yield* Seat.of(player).read(Cockpit)).Climb)
       const { auto, over } = yield* attempt
       if (auto && (yield* over)) yield* launch(true)
     }))
@@ -114,8 +117,7 @@ class Airfield extends Node.Service<Airfield>()("Airfield", {
     return {
       stage: stage.get, climb, attempt, demo: launch(true),
       testing: Effect.map(checks.report, ({ result }) => result === "running"),
-      connect: (next: Mode) => Effect.andThen(mode.set(next), launch(true)),
-      hold: (down: boolean) => Effect.andThen(finger.set(down), down ? take : Effect.void)
+      connect: (next: Mode) => Effect.andThen(mode.set(next), launch(true))
     }
   })
 }) {}
@@ -187,9 +189,7 @@ const AirfieldView = Browser.node(Airfield, Effect.fnUntraced(function*(h, airfi
           h.h2.attr("id", "result").children(`${flight.model.score} of ${gates.length} hoops`), "Hold to fly again")
       ),
       h.div.class("controls").children(
-        h.button.attrs({ id: "fly", "aria-pressed": (yield* airfield.climb) ? "true" : "false" })
-          .on("pointerdown", airfield.hold(true), { capturePointer: true })
-          .on("pointerup", airfield.hold(false)).on("pointercancel", airfield.hold(false))
+        h.button.attrs({ id: "fly", "aria-pressed": (yield* airfield.climb) ? "true" : "false", ...h.hold(Cockpit.Climb) })
           .children(icon(paths.climb), "Hold to climb"),
         h.p("Hold Space or tap to fly.", h.br, "Release to dive."),
         h.div.class("signal").children(
@@ -209,10 +209,8 @@ const AirfieldView = Browser.node(Airfield, Effect.fnUntraced(function*(h, airfi
   )
 }))
 
-const program = Browser.run(AirfieldView, document.getElementById("game")!, {
-  input: [Cockpit], clock: Tick.fixed(hz)
-}).pipe(Effect.provide([
-  Canvas.configure({ pixelRatio: 2 }).layer, Layer.provide(Input.layerBindings({ key: "testing" }), KeyValueStore.layerMemory)
+const program = Browser.run(AirfieldView, document.getElementById("game")!, { clock: Tick.fixed(hz) }).pipe(Effect.provide([
+  Canvas.configure({ pixelRatio: 2 }).layer, Layer.provide(Input.layerStore({ key: "testing" }), KeyValueStore.layerMemory), Input.layer(CockpitKeys)
 ]))
 
 const fiber = Effect.runFork(Effect.scoped(program))

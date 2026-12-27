@@ -5,7 +5,7 @@ import { Browser, Canvas } from "arcadekit/browser"
 import { Camera2D, Viewport } from "arcadekit/camera"
 import type { Animation } from "arcadekit/animation"
 import { Vec2 } from "arcadekit/math"
-import { Cart, Pad, rails, sheet, stars, type start } from "./sprites.ts"
+import { Cart, Pad, PadKeys, rails, sheet, stars, type start } from "./sprites.ts"
 
 function surface(width: number, height: number) {
   const image = document.createElement("canvas")
@@ -103,11 +103,9 @@ const ValleyView = Browser.node(Valley, Effect.fnUntraced(function*(h, cart) {
   )
 }))
 
-const bindings = Layer.provide(Input.layerBindings({ key: "sprites" }), KeyValueStore.layerMemory)
+const bindings = Layer.provide(Input.layerStore({ key: "sprites" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Browser.run(ValleyView, document.getElementById("game")!, {
-    input: [Pad], clock: Tick.fixed(100), swallow: ["ArrowUp", "ArrowDown"]
-  }))
+  Effect.scoped(Browser.run(ValleyView, document.getElementById("game")!, { clock: Tick.fixed(100), swallow: ["ArrowUp", "ArrowDown"] }).pipe(Effect.provide(Input.layer(PadKeys))))
     .pipe(Effect.provide([bindings, Canvas.layer]))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

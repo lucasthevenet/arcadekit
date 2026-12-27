@@ -11,7 +11,8 @@ import { Room } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 
-const Pad = Input.actions("Cards", { Draw: Input.button([Input.key("Space")]), Fold: Input.button([Input.key("KeyF")]) })
+const Pad = Input.actions("Cards", { Draw: Input.button(), Fold: Input.button() })
+const PadKeys = Input.bind(Pad, { Draw: [Input.key("Space")], Fold: [Input.key("KeyF")] })
 
 /** A hand that only its player may see. */
 class Hand extends Node.Service<Hand>()("Hand", {
@@ -121,7 +122,7 @@ const run = <A>(
 const nowhere = Layer.succeed(Session.Transport)(Session.Transport.of({ connect: () => Effect.die("no room was asked for") }))
 
 const parlor = Browser.node(Parlor, h => h.main()), secret = Browser.node(Secret, h => h.main())
-const devices = { input: [Pad], seats: 2 } as const
+const devices = Effect.provide(Input.layerSeats([{ controls: [PadKeys] }, { controls: [PadKeys] }]))
 type Props = Parameters<typeof Parlor["make"]>[0]
 
 /** Beat the page and its room together. */
@@ -135,12 +136,12 @@ const beating = (tick: Effect.Effect<void, unknown, Scope.Scope>, there: ReturnT
     }
   })
 const open = (props: Props, there?: ReturnType<typeof room>) => Effect.gen(function*() {
-  const story = yield* Story.run(parlor, { ...devices, props }), beat = beating(story.tick(), there)
+  const story = yield* Story.run(parlor, { props }).pipe(devices), beat = beating(story.tick(), there)
   yield* beat(there ? 12 : 2)
   return { story, beat }
 })
 const watch = (props: Props, there?: ReturnType<typeof room>) => Effect.gen(function*() {
-  const story = yield* Story.run(secret, { ...devices, props }), beat = beating(story.tick(), there)
+  const story = yield* Story.run(secret, { props }).pipe(devices), beat = beating(story.tick(), there)
   yield* beat(there ? 12 : 2)
   return { story, beat }
 })
@@ -270,7 +271,8 @@ describe("a place", () => {
 
 describe("a match at home", () => {
   /** A game with a node that only the second player has. */
-  const Bell = Input.actions("Bells", { Ring: Input.button([Input.key("KeyR")]) })
+  const Bell = Input.actions("Bells", { Ring: Input.button() })
+  const BellKeys = Input.bind(Bell, { Ring: [Input.key("KeyR")] })
   class Clapper extends Node.Service<Clapper>()("Clapper", {
     make: Effect.gen(function*() {
       const rung = yield* Node.state(0)
@@ -309,7 +311,7 @@ describe("a match at home", () => {
     })
   }) {}
   const square = Browser.node(Square, h => h.main())
-  const town = (props: Parameters<typeof Square["make"]>[0]) => Story.run(square, { input: [Bell], seats: 2, props })
+  const town = (props: Parameters<typeof Square["make"]>[0]) => Story.run(square, { props }).pipe(Effect.provide(Input.layerSeats([{ controls: [BellKeys] }, { controls: [BellKeys] }])))
   const towers = (story: Effect.Success<ReturnType<typeof town>>) =>
     Effect.map(story.read(({ match }) => match.read(town => town.towers)), Option.getOrThrow)
 

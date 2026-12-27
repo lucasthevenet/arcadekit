@@ -1,16 +1,18 @@
 /**
  * HTML views of nodes. A view says how one class of nodes looks. It gets what the node offers, draws the nodes below it
- * with `h.nodes`, and answers a click with a button, a choice or an Effect that runs in the node like any handler.
+ * with `h.nodes`, and answers a click with a button, a message of the player or an Effect that runs in the node like any handler.
  */
 import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import type * as Scope from "effect/Scope"
 import { Component, type View as UiView } from "effect/ui"
 import type { Html } from "effect/ui/html"
-import type { Pressable } from "../../input/actions.js"
+import type { Action, Axis, Pressable, Vector } from "../../input/actions.js"
+import type { Act } from "../../input/frame.js"
 import type { Accepts, Announces, Later, Listens, OnPage } from "../../Node.js"
 import type { Current, Making, Wiring } from "../node/tree.js"
 import { placeOf } from "../node/look.js"
+import { holdMark, type Holds } from "./holding.js"
 import {
   type AnyMatch, type Around, type Drawable, find, type Frame, nameOf, type NeedsOf, type Needing, type Offered, placed,
   rootOf, settledOf, type Spot
@@ -29,10 +31,10 @@ type Beside<R> = R extends Current | Above | OnPage | Refused ? never
 export type ServicesOf<R> = R extends Later<infer A> ? A extends Above ? never : A : R
 
 /**
- * What a click does: press a button, make a choice, or run something in the node of the view. An Effect of the node may
+ * What a click does: press a button, send a `Message.player`, or run something in the node of the view. An Effect of the node may
  * need a service of the program, which the view then asks for. An Effect from elsewhere has to find its service in `make`.
  */
-export type Doing<Shape = unknown> = Pressable | Effect.Effect<unknown, never, Current | Above | OnPage | Extra<Shape>>
+export type Doing<Shape = unknown> = Act | Effect.Effect<unknown, never, Current | Above | OnPage | Extra<Shape>>
 
 /** What a view asked for, on its way to its node. */
 export const Raised = Schema.TaggedStruct("@arcadekit/raised", {
@@ -72,12 +74,26 @@ export interface Labelled {
   readonly label?: string
 }
 
+/** The attribute of an element that holds an action. */
+export type Holdable = { readonly [K in typeof holdMark]: string }
 type Child<R> = UiView.Child<never, R>
 
 /** What an HTML view is given: the elements of the page, and what is around its node. */
 export type HtmlHelper<Shape = unknown> = UiView.WithTags<Doing<Shape>, {}, Html.Elements> & Around<Shape> & {
   /** A node elsewhere captures everything, so what this view raises is dropped. */
   readonly inert: boolean
+  /**
+   * Hold an action with an element, from when a pointer goes down on it until that pointer lifts, wherever it goes. Write
+   * `h.button.attrs(h.hold(Pad.Brake))`. Space and Enter hold a button too while the element has the focus.
+   *
+   * An axis stands where the pointer is across the element: 0 in the middle, and -1 and 1 at the left and the right edge,
+   * or with `along: "y"` at the upper and the lower one. A vector goes both ways: it points from the middle of the element to
+   * the pointer, and is 1 long at an edge and beyond it.
+   */
+  readonly hold: {
+    (action: Pressable | Action<string, Vector>): Holdable
+    (action: Action<string, Axis>, options?: { readonly along?: "x" | "y" }): Holdable
+  }
   /** Show the nearest nodes below this one that have a view in this list, each where it stands in the tree. */
   readonly nodes: <const V extends readonly HtmlView<unknown>[]>(...views: V) => readonly Child<NeedsOf<V[number]>>[]
   /**
@@ -137,6 +153,8 @@ export function htmlViews(define: Component.Define<Html.Elements>) {
         const helper = Object.create(h, Object.getOwnPropertyDescriptors({
           tick: shown.now.tick, seats: shown.seats, props: {}, inert: frame.inert(source, node),
           confirmed: settledOf(shown, node),
+          hold: (action: Holds["action"], options?: { readonly along?: "x" | "y" }): Holdable =>
+            ({ [holdMark]: frame.holding.mark(spot, { action, along: options?.along }) }),
           nodes: (...views: HtmlView<unknown>[]) =>
             placed(found.live, views).map(({ live, view: one }) =>
               show(one, { source, node: live.id }, join(source, placeOf(live)))),

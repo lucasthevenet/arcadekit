@@ -2,11 +2,11 @@
  * Coral Loop on Three.js. The same game and course as the other two, drawn in three dimensions.
  */
 import { Effect, Fiber } from "effect"
-import { Node, Node3D, Session } from "arcadekit"
+import { Input, Node, Node3D, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser } from "arcadekit/browser"
 import { Draw3D, Three } from "@arcadekit/three"
-import { garageOf, type OnCourse, Pad, Sprint, SprintGame } from "../../../packages/arcadekit/test/fixtures/assets/assets.ts"
+import { garageOf, type OnCourse, PadKeys, Sprint, SprintGame } from "../../../packages/arcadekit/test/fixtures/assets/assets.ts"
 
 const Coral = Three.configure({ background: 0x246b7a, antialias: true, pixelRatio: 2 }).layer
 
@@ -74,7 +74,7 @@ const RunView = Browser.node(Run, h =>
 export const screen = Browser.node(garageOf(Run), h => h.main(...h.nodes(RunView)))
 
 export const play = (element: HTMLElement) =>
-  Browser.run(screen, element, { input: [Pad] }).pipe(Effect.provide([Asset.layer(), Coral]))
+  Browser.run(screen, element).pipe(Effect.provide([Asset.layer(), Coral, Input.layer(PadKeys)]))
 
 export const mount = (element: HTMLElement) => {
   const fiber = Effect.runFork(Effect.scoped(play(element)))

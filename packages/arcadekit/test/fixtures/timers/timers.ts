@@ -15,9 +15,10 @@ export const cells = 12
 
 /** What a player does to the night itself. */
 export const Hand = Input.actions("Hand", {
-  Catch: Input.choice({ cell: Schema.Int }),
   Paint: Input.button()
 })
+export const HandKeys = Input.bind(Hand, { Paint: [] })
+export class Catch extends Message.player("Hand.Catch", { cell: Schema.Int }) {}
 
 export class Caught extends Message.make("Caught") {}
 export class Miss extends Message.make("Miss") {}
@@ -56,7 +57,7 @@ export class Starfall extends Node.Service<Starfall>()("Starfall", {
       yield* finished.set(true)
       yield* Node.announce(new Finished())
     }))
-    yield* Node.connect(Player.anyone.pressed(Hand.Catch), Effect.fnUntraced(function*({ data: { cell } }) {
+    yield* Node.connect(Player.anyone.told(Catch), Effect.fnUntraced(function*({ data: { cell } }) {
       if ((yield* star.get) !== cell) return yield* Node.announce(new Miss())
       yield* star.set(null)
       yield* score.update(n => n + 1)
@@ -71,7 +72,7 @@ export class Starfall extends Node.Service<Starfall>()("Starfall", {
 }) {}
 
 export const StarfallGame = Node.simulation(Starfall, {
-  input: [Hand], emits: [Caught, Miss, Finished],
+  input: [Hand], accepts: [Catch], emits: [Caught, Miss, Finished],
   shows: {
     model: Schema.Struct({
       round: Schema.Int, star: Schema.NullOr(Schema.Int), score: Schema.Int, sky: Schema.Int, finished: Schema.Boolean
@@ -84,20 +85,36 @@ export const StarfallGame = Node.simulation(Starfall, {
 export const letters = "qwerasdfzxcv"
 
 export const Keys = Input.actions("Starfall", {
-  Q: Input.button([Input.key("KeyQ")]),
-  W: Input.button([Input.key("KeyW")]),
-  E: Input.button([Input.key("KeyE")]),
-  R: Input.button([Input.key("KeyR")]),
-  A: Input.button([Input.key("KeyA")]),
-  S: Input.button([Input.key("KeyS")]),
-  D: Input.button([Input.key("KeyD")]),
-  F: Input.button([Input.key("KeyF")]),
-  Z: Input.button([Input.key("KeyZ")]),
-  X: Input.button([Input.key("KeyX")]),
-  C: Input.button([Input.key("KeyC")]),
-  V: Input.button([Input.key("KeyV")]),
+  Q: Input.button(),
+  W: Input.button(),
+  E: Input.button(),
+  R: Input.button(),
+  A: Input.button(),
+  S: Input.button(),
+  D: Input.button(),
+  F: Input.button(),
+  Z: Input.button(),
+  X: Input.button(),
+  C: Input.button(),
+  V: Input.button(),
   Go: Input.button(),
-  Pause: Input.button([Input.key("Escape")])
+  Pause: Input.button()
+})
+export const DefaultKeys = Input.bind(Keys, {
+  Q: [Input.key("KeyQ")],
+  W: [Input.key("KeyW")],
+  E: [Input.key("KeyE")],
+  R: [Input.key("KeyR")],
+  A: [Input.key("KeyA")],
+  S: [Input.key("KeyS")],
+  D: [Input.key("KeyD")],
+  F: [Input.key("KeyF")],
+  Z: [Input.key("KeyZ")],
+  X: [Input.key("KeyX")],
+  C: [Input.key("KeyC")],
+  V: [Input.key("KeyV")],
+  Go: [],
+  Pause: [Input.key("Escape")]
 })
 const tiles = [
   Keys.Q, Keys.W, Keys.E, Keys.R, Keys.A, Keys.S, Keys.D, Keys.F, Keys.Z, Keys.X, Keys.C, Keys.V
@@ -133,7 +150,7 @@ export class Night extends Node.Service<Night>()("Night", {
     yield* Node.connect(Seat.anyone.pressed(Keys.Pause), () => running.set(false))
     for (const [cell, letter] of tiles.entries()) {
       yield* Node.connect(Seat.anyone.pressed(letter), Effect.fnUntraced(function*() {
-        if (yield* running.get) yield* Seat.of(Seat.first).press(Hand.Catch({ cell }))
+        if (yield* running.get) yield* Seat.of(Seat.first).tell(new Catch({ cell }))
       }))
     }
     return { running: running.get, played: played.get, seen }
@@ -165,7 +182,7 @@ const StarfallView = Browser.node(Starfall, Effect.fnUntraced(function*(h, starf
   const tile = (at: number) =>
     h.button.key(String(at))
       .attrs({ class: star === at ? "tile lit" : "tile", "aria-label": (star === at ? "Star " : "Sky ") + (at + 1) })
-      .on("click", Hand.Catch({ cell: at }))
+      .on("click", new Catch({ cell: at }))
       .children(picture(), h.kbd(letters[at]!.toUpperCase()))
   return h.div.attrs({ class: "panel" }).children(
     h.div.attrs({ class: "scores" }).children(

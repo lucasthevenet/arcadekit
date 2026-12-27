@@ -12,7 +12,8 @@ browserTest("harbor", async open => {
   await page.locator(".menu li[data-item='Settings'][data-at='on']").waitFor()
   await page.keyboard.press("Enter")
   await page.locator(".settings").waitFor()
-  assert.equal(await page.locator(".settings[data-seat='0'] tr[data-action='Ui.Up'] td").textContent(), "ArrowUp Pad 12")
+  const up = page.locator(".settings[data-seat='0'] tr[data-action='Ui.Up'] td")
+  assert.deepEqual(await up.allTextContents(), ["ArrowUp", "Pad 12"])
   await page.keyboard.press("Backspace") // Done
   await page.locator(".settings").waitFor({ state: "detached" })
 
@@ -32,14 +33,14 @@ browserTest("harbor", async open => {
   await page.locator(".pause .menu li[data-item='Settings'][data-at='on']").waitFor()
   await page.keyboard.press("Enter")
   await page.locator(".pause .settings").waitFor()
-  await page.keyboard.press("Enter") // listen for Ui.Up on the seat that paused
+  await page.keyboard.press("Enter") // listen for the key of Ui.Up on the seat that paused
   await page.locator(".settings[data-seat='0'] tr[data-action='Ui.Up'] td:text('Press a key...')").waitFor()
   await page.keyboard.press("KeyQ")
-  const bound = page.locator(".settings[data-seat='0'] tr[data-action='Ui.Up'] td")
-  await bound.filter({ hasText: /^Q$/ }).waitFor()
-  assert.equal(await bound.textContent(), "Q")
+  await up.filter({ hasText: /^Q$/ }).waitFor()
+  // The gamepad keeps its button.
+  assert.deepEqual(await up.allTextContents(), ["Q", "Pad 12"])
   // It is the screen of one seat, and says nothing of the other one.
-  assert.equal(await page.locator(".settings tr[data-action='Ui.Up'] td").count(), 1)
+  assert.equal(await page.locator(".settings").count(), 1)
 
   await page.keyboard.press("Backspace") // leave settings
   await page.locator(".pause .settings").waitFor({ state: "detached" })

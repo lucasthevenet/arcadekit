@@ -12,10 +12,11 @@ topics: [inspector]
 | **Memory** | Nodes, live entities, allocated entity slots, typed columns and presence maps, Rapier snapshot bytes, bodies and active contacts, summed over the page and its matches. JS heap use appears when available. |
 | **Network** | UTF-8 bytes, packets and backpressure, plus the prediction lead and rollback totals the session's own timeline keeps. |
 
-For a Rapier game, set `collisions` on the panel. The overlay needs two things from the page: which canvas it draws over, and where a point in world space lands on it. This example uses 50 pixels per metre with positive Y pointing down. Supply your root view as `GameView` and its input group as `Pad`.
+For a Rapier game, set `collisions` on the panel. The overlay needs two things from the page: which canvas it draws over, and where a point in world space lands on it. This example uses 50 pixels per metre with positive Y pointing down. Supply your root view as `GameView` and its [table of keys](/guides/input/#say-which-keys-do-it) as `PadKeys`.
 
 ```ts
 import { Effect } from "effect"
+import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 
@@ -30,7 +31,7 @@ const collisions: NonNullable<Inspector.Options["collisions"]> = {
 
 export const debug = (element: HTMLElement) =>
   Effect.scoped(Effect.gen(function*() {
-    const handle = yield* Browser.attach(GameView, element, { input: [Pad] })
+    const handle = yield* Browser.attach(GameView, element).pipe(Effect.provide(Input.layer(PadKeys)))
     yield* Inspector.mount(handle, { open: true, tab: "profile", maxTicks: 240, collisions })
     yield* Browser.drive(handle, element)
   }))

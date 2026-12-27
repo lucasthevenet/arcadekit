@@ -23,7 +23,7 @@ import type * as Scope from "effect/Scope"
 import { type Entry, type Frame, neutral } from "../input/frame.js"
 import { drive } from "../internal/drive.js"
 import { Refused, TickFailed } from "../internal/errors.js"
-import { fit, isChosen, isPress, turnedIn } from "../internal/input.js"
+import { fit, isPress, isTold, turnedIn } from "../internal/input.js"
 import { compiledOf, encodeProps, type Game, type ServicesOf, type Shape, stepOf } from "../internal/kernel/game.js"
 import { alike, type Member as Present, members } from "../internal/kernel/players.js"
 import type { Paused, State } from "../internal/kernel/records.js"
@@ -169,14 +169,14 @@ interface Attached {
   live: boolean
 }
 
-/** What a frame does once: its presses, their groups and its choices, without anything it holds. */
+/** What a frame does once: its presses, their groups and its messages, without anything it holds. */
 function once({ actions, groups }: Frame): Frame | undefined {
   const done = Object.entries(actions).flatMap(([action, value]): readonly (readonly [string, Entry])[] =>
-    isPress(value) && value.pressed ? [[action, { held: false, pressed: true }]] : isChosen(value) ? [[action, value]] : [])
+    isPress(value) && value.pressed ? [[action, { held: false, pressed: true }]] : isTold(value) ? [[action, value]] : [])
   return done.length === 0 ? undefined : { actions: Object.fromEntries(done), groups }
 }
 
-/** How many ticks late a player's press or choice may arrive and still count. */
+/** How many ticks late a player's press or message may arrive and still count. */
 const lateness = 600
 /** Packets that may wait for one peer before the host gives its link up. */
 const sendCapacity = 64
@@ -194,7 +194,7 @@ export function authority<E = never, R = never, S extends Shape = Shape, R2 = ne
     const session = open<E, R, S>(child, yield* Effect.context<never>(), {
       ...rest, role: "authority", ...(maxPrediction !== undefined && { maxPrediction })
     })
-    const listed = new Set(session.program.compiled.actions.keys())
+    const listed = session.program.compiled.actions
     const wire = sessionProtocol({
       game: session.program.name, rules: compiled.version, dt, maxPlayers: places,
       ...(maxPrediction !== undefined && { maxPrediction })

@@ -9,7 +9,7 @@ import { Draw3D, Three } from "@arcadekit/three"
 import { Vgpu } from "@arcadekit/vgpu"
 import { presentUntil, services } from "../../packages/arcadekit/test/surfaces.ts"
 
-const memory = Layer.provide(Input.layerBindings({ key: "page-renderers" }), KeyValueStore.layerMemory)
+const memory = Layer.provide(Input.layerStore({ key: "page-renderers" }), KeyValueStore.layerMemory)
 const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { timeout: 8000, interval: 16 }))
 
 const mount = Effect.acquireRelease(Effect.sync(() => {

@@ -3,9 +3,10 @@ import type * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import type { Group } from "../../input/actions.js"
 import type * as Message from "../../Message.js"
-import { freeze } from "../data.js"
 import { jsonOf } from "../json.js"
 import type { Kind } from "../node/tree.js"
+import { partsOf } from "../parts.js"
+import { isFromPlayer } from "../said.js"
 
 /** The types of a game. */
 export interface Shape {
@@ -18,6 +19,8 @@ export interface Shape {
   readonly sent: { readonly _tag: string }
   /** What the authority of a session may tell it. */
   readonly heard: { readonly _tag: string }
+  /** What a player may tell it. */
+  readonly plays: { readonly _tag: string }
   /** The ids of the actions it lists. */
   readonly listens?: string
 }
@@ -56,11 +59,14 @@ type Codec = Schema.ConstraintCodec<unknown, unknown>
 export interface Compiled {
   readonly kind: Kind
   readonly groups: readonly Group[]
-  /** The actions its nodes listen to, by id. The decoder of a choice reads its data. */
-  readonly actions: ReadonlyMap<string, ((data: unknown) => unknown) | undefined>
+  /** The ids of the actions its nodes listen to. */
+  readonly actions: ReadonlySet<string>
+  /** The messages it takes from a player, by tag. */
+  readonly plays: ReadonlyMap<string, Message.FromPlayer>
   /** Buttons that no node may hold back. */
   readonly globals: ReadonlySet<string>
   readonly emits: ReadonlyMap<string, Message.Any>
+  /** The messages it takes from the authority of the session. */
   readonly accepts: ReadonlyMap<string, Message.Any>
   readonly shows: { readonly model: Codec; readonly read: (root: never) => Effect.Effect<unknown> } | undefined
   /** How many players fit, when the game says so. */
@@ -81,7 +87,7 @@ export interface Options {
   readonly version?: number
 }
 
-const byTag = (messages: readonly Message.Any[], list: string) => {
+const byTag = <M extends Message.Any>(messages: readonly M[], list: string): ReadonlyMap<string, M> => {
   const found = new Map(messages.map(message => [message.tag, message]))
   if (found.size !== messages.length) throw new TypeError(`Two messages in ${list} have the same tag`)
   return found
@@ -101,18 +107,19 @@ export function gameOf(
   if (players !== undefined) whole("players", players)
   if (rate !== undefined) whole("rate", rate, 1_000_000)
   whole("version", version)
-  const heard = accepts.find(message => message.source !== "authority")
-  if (heard) throw new TypeError(`${heard.tag} is not a Message.authority, and nodes tell each other things with signals`)
-  const actions = input.flatMap(group => Object.values(group))
+  const own = accepts.find(message => message.source === undefined)
+  if (own) throw new TypeError(`${own.tag} is neither a Message.player nor a Message.authority, and nodes tell each other things with signals`)
+  byTag(accepts, "accepts")
+  const declared = input.flatMap(group => Object.values(group)), actions = declared.flatMap(partsOf)
+  const plays = accepts.filter(isFromPlayer), taken = plays.find(({ tag }) => [...declared, ...actions].some(({ id }) => id === tag))
+  if (taken) throw new TypeError(`${taken.tag} is the name of an action and of a message. A frame has one entry for it`)
   return Object.freeze({
     name: kind.key,
     "~arcadekit/Game": Object.freeze({
-      kind, groups: Object.freeze([...input]), shows, players, rate, version, emits: byTag(emits, "emits"), accepts: byTag(accepts, "accepts"),
-      actions: new Map(actions.map(({ id, control }) => {
-        if (control._tag !== "Choice") return [id, undefined] as const
-        const codec = jsonOf(control.schema)
-        return [id, (data: unknown) => freeze(codec.decode(data))] as const
-      })),
+      kind, groups: Object.freeze([...input]), shows, players, rate, version, emits: byTag(emits, "emits"),
+      accepts: byTag(accepts.filter(message => !isFromPlayer(message)), "accepts"),
+      plays: byTag(plays, "accepts"),
+      actions: new Set(actions.map(({ id }) => id)),
       globals: new Set(actions.flatMap(({ id, control }) => control._tag === "Button" && control.global ? [id] : []))
     })
   })
@@ -122,6 +129,11 @@ export function compiledOf(game: Game<Shape, unknown>): Compiled {
   const found = (game as Partial<Game> | undefined)?.["~arcadekit/Game"]
   if (!found) throw new TypeError("Expected a game of Node.simulation")
   return found
+}
+
+/** Refuse a message that the game does not take from a player, for a host that has one in hand. */
+export function listed({ name, "~arcadekit/Game": { plays } }: Game<Shape, unknown>, { _tag: tag }: { readonly _tag: string }) {
+  if (!plays.has(tag)) throw new TypeError(`${name} does not list ${tag} in accepts as a message of a player`)
 }
 
 /** Refuse more players than the game has places for. */

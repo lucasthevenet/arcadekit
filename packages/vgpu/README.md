@@ -4,7 +4,7 @@ Draw the nodes of an [Arcadekit](https://github.com/lucasthevenet/arcadekit) pag
 
 ```ts
 import { Effect } from "effect"
-import { Node } from "arcadekit"
+import { Input, Node } from "arcadekit"
 import { Browser, Draw2D } from "arcadekit/browser"
 import { Vgpu } from "@arcadekit/vgpu"
 
@@ -13,8 +13,9 @@ class RinkView extends Node.Service<RinkView>()("RinkView", {
     Draw2D.Circle.add("Skater", { x: Node.between(x), y: 90, radius: 8, fill: "#52dfc4" })
 }) {}
 
-const run = Browser.run(Browser.game(RinkGame, RinkView, { size: [320, 180] }), element, { input: [Pad] }).pipe(
-  Effect.provide(Vgpu.configure({ background: 0x20233f }).layer), Effect.scoped)
+const PadKeys = Input.bind(Pad, { Steer: [Input.keys("ArrowLeft", "ArrowRight")] })
+const run = Browser.run(Browser.game(RinkGame, RinkView, { size: [320, 180] }), element).pipe(
+  Effect.provide([Vgpu.configure({ background: 0x20233f }).layer, Input.layer(PadKeys)]), Effect.scoped)
 ```
 
 Use `Rink`, `RinkGame` and `Pad` from [A first node](https://arcadekit.dev/guides/first-node/). For menus and HTML controls, [put HTML around the canvas](https://arcadekit.dev/guides/first-node/#put-html-around-the-canvas). See [Draw a game of many nodes](https://arcadekit.dev/guides/renderers/#draw-a-game-of-many-nodes) for a page that follows them.

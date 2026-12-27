@@ -15,7 +15,7 @@
  * import { Asset } from "arcadekit/assets"
  * import { Draw2D } from "arcadekit/browser"
  *
- * const Pad = Input.actions("Arena", { Strike: Input.button([Input.key("Space")]) })
+ * const Pad = Input.actions("Arena", { Strike: Input.button() })
  * const Knight = Animation.sprites({
  *   sheet: Animation.sheet({ width: 32, height: 32, columns: 4, rows: 2 }),
  *   initial: "Idle",

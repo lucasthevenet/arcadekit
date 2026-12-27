@@ -4,7 +4,7 @@
  */
 import { Context, Effect, Layer, Option, Random, Schema } from "effect"
 import { expect, it } from "vitest"
-import { Input, Message, Node, Node2D, Player, Session } from "arcadekit"
+import { Message, Node, Node2D, Player, Session } from "arcadekit"
 import { Property, Story, TestNetwork } from "arcadekit/testing"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { load, save } from "../src/internal/kernel/checkpoint.js"
@@ -328,14 +328,14 @@ it("ends a node and everything below it at once", () => Effect.runPromise(Effect
 
 // ---------------------------------------------------------------------------------------------------------------------
 
-const Talk = Input.actions("Talk", { Say: Input.choice({ word: Schema.String }) })
+class Say extends Message.player("Talk.Say", { word: Schema.String }) {}
 class Verdict extends Message.authority("Verdict", { word: Schema.String }) {}
 
-it("hears choices with their data, and the authority", () => Effect.runPromise(Effect.gen(function*() {
+it("hears what players tell it, and the authority", () => Effect.runPromise(Effect.gen(function*() {
   const Voice = Node.Service<{ readonly Voice: true }>()("Voice", {
     make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
       const words = yield* Node.state<readonly string[]>([])
-      yield* Node.connect(Player.of(player).pressed(Talk.Say), ({ word }) => words.update(all => [...all, word]))
+      yield* Node.connect(Player.of(player).told(Say), ({ word }) => words.update(all => [...all, word]))
       yield* Node.connect(Node.told(Verdict), ({ word }) => words.update(all => [...all, `judge: ${word}`]))
       return Effect.map(words.get, words => `${player}: ${words.join(", ")}`)
     })
@@ -345,10 +345,10 @@ it("hears choices with their data, and the authority", () => Effect.runPromise(E
     yield* Node.connect(Player.joined, ({ id: player }) => voices.spawn({ player }))
     return Effect.flatMap(voices.all, Effect.all)
   }))
-  const Game = Node.simulation(Court, { input: [Talk], accepts: [Verdict] })
+  const Game = Node.simulation(Court, { accepts: [Say, Verdict] })
   const story = yield* Story.simulate(Game, { roster: [one, two] })
-  story.raise(two, Talk.Say({ word: "aye" }))
-  story.raise(one, Talk.Say({ word: "nay" }))
+  story.raise(two, new Say({ word: "aye" }))
+  story.raise(one, new Say({ word: "nay" }))
   story.tick()
   story.submit(new Verdict({ word: "hung" }))
   story.tick()

@@ -4,21 +4,21 @@
  */
 import { Effect, Exit, Scope, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Node, Player } from "arcadekit"
+import { Input, Message, Node, Player } from "arcadekit"
 import { TestNetwork } from "arcadekit/testing"
 import { joinHost, many, openHost } from "./hosting.ts"
 
 const Pad = Input.actions("Machines", {
-  Push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }),
-  Sign: Input.choice({ by: Schema.String })
+  Push: Input.axis({ steps: 4 })
 })
+class Sign extends Message.player("Machines.Sign", { by: Schema.String }) {}
 
 /** A walker that remembers who has steered it, so nobody can be steered from two places without the test seeing it. */
 class Walker extends Node.Service<Walker>()("Walker", {
   make: Effect.gen(function*() {
     const { id } = yield* Player.Me
     const x = yield* Node.state(0), signed = yield* Node.state<readonly string[]>([])
-    yield* Node.connect(Input.pressed(Pad.Sign), ({ by }) => signed.update(all => all.includes(by) ? all : [...all, by]))
+    yield* Node.connect(Node.told(Sign), ({ by }) => signed.update(all => all.includes(by) ? all : [...all, by]))
     yield* Node.process(Effect.flatMap(Input.read(Pad), ({ Push }) => x.update(x => x + Push)))
     return { id, x: x.get, signed: signed.get }
   })
@@ -35,7 +35,7 @@ class Yard extends Node.Service<Yard>()("Yard", {
     }
   })
 }) {}
-const YardGame = Node.simulation(Yard, { input: [Pad] })
+const YardGame = Node.simulation(Yard, { input: [Pad], accepts: [Sign] })
 
 const push: Input.Frame = { actions: { [Pad.Push.id]: 1 }, groups: [] }
 const settle = Effect.gen(function*() { for (let i = 0; i < 5; i++) yield* Effect.yieldNow })
@@ -72,7 +72,7 @@ const yard = (maxPlayers = 4, options: { readonly pause?: { readonly seconds: nu
     })
   /** Every seat signs what it sends with the machine and the seat, in every tick. */
   const signed = ({ name }: Machine): readonly Input.Frame[] =>
-    [0, 1, 2, 3].map(seat => Input.raise(push, Pad.Sign({ by: `${name}${seat}` })))
+    [0, 1, 2, 3].map(seat => Input.raise(push, new Sign({ by: `${name}${seat}` })))
   const beat = (times = 1, before: (at: number) => Effect.Effect<void, unknown, Scope.Scope> = () => Effect.void) =>
     Effect.gen(function*() {
       for (let i = 0; i < times; i++) {

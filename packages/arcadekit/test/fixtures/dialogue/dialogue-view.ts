@@ -3,9 +3,7 @@ import { KeyValueStore } from "effect/persistence"
 import { Component, Mount } from "effect/ui"
 import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import {
-  answers, context, Desk, Ferry, Keys, lamps, Log, type Night, Radio, ringable, route, signals, Watch
-} from "./dialogue.ts"
+import { Desk, Ferry, Log, type Night, Radio, Signal, Watch, answers, context, lamps, ringable, route, signals, DefaultKeys, WatchKeys } from "./dialogue.ts"
 
 /** An answer leaves the page with its line. If it held the focus, the next one takes it, or else a buoy does. */
 const KeepFocus = Mount.make("KeepFocus", { args: { turn: Schema.Int } }, (node: HTMLElement, _args, changes) =>
@@ -58,7 +56,7 @@ const FerryView = Browser.node(Ferry, Effect.fnUntraced(function*(h, ferry) {
           ...lamps.map(id =>
             h.button.key(id).attrs({ id, "aria-label": "Buoy " + id + (lit.has(id) ? ", lit" : ", dark") })
               .class("lamp", lit.has(id) && "lit", path?.slice(0, count).includes(id) && "signalled")
-              .disabled(!ringable(m, id)).on("click", Watch.Signal({ lamp: id }))
+              .disabled(!ringable(m, id)).on("click", new Signal({ lamp: id }))
               .children(
                 h.svg.attrs({ viewBox: "0 0 108 112", "aria-hidden": "true" }).children(
                   h.use.attr("href", "#float"),
@@ -126,9 +124,9 @@ const DeskView = Browser.node(Desk, Effect.fnUntraced(function*(h, { match, refu
   )
 }))
 
-const bindings = Layer.provide(Input.layerBindings({ key: "dialogue" }), KeyValueStore.layerMemory)
+const bindings = Layer.provide(Input.layerStore({ key: "dialogue" }), KeyValueStore.layerMemory)
 const fiber = Effect.runFork(
-  Effect.scoped(Browser.run(DeskView, document.getElementById("game")!, { input: [Keys, Watch], swallow: [] }))
+  Effect.scoped(Browser.run(DeskView, document.getElementById("game")!, { swallow: [] }).pipe(Effect.provide(Input.layer(DefaultKeys, WatchKeys))))
     .pipe(Effect.provide(bindings))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

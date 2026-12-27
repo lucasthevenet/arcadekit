@@ -1,6 +1,7 @@
 /** Branches of a page that belong to a seat: whose keys a node hears, whom the seat plays, and which bindings are its own. */
 import { Effect, Layer, Option } from "effect"
 import { assert, describe, it } from "@effect/vitest"
+import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
@@ -8,13 +9,23 @@ import { Transport } from "arcadekit/transport"
 import { many, openHost } from "./hosting.ts"
 
 const Pad = Input.actions("Pad", {
-  Steer: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }), Boost: Input.button([Input.key("Space")]),
-  Crash: Input.button([Input.key("KeyC")]), Again: Input.button([Input.key("KeyR")])
+  Steer: Input.axis({ steps: 4 }), Boost: Input.button(),
+  Crash: Input.button(), Again: Input.button()
+})
+const PadKeys = Input.bind(Pad, {
+  Steer: [Input.keys("KeyA", "KeyD")],
+  Boost: [Input.key("Space")],
+  Crash: [Input.key("KeyC")],
+  Again: [Input.key("KeyR")]
 })
 const Ui = Input.actions("Ui", {
-  Up: Input.button([Input.key("ArrowUp")], { seats: { 1: [Input.key("KeyI")] } }),
-  Menu: Input.button([Input.key("Escape")]), Back: Input.button([Input.key("Backspace")])
+  Up: Input.button(),
+  Menu: Input.button(), Back: Input.button()
 })
+const UiKeys = Input.bind(Ui, { Up: [Input.key("ArrowUp")], Menu: [Input.key("Escape")], Back: [Input.key("Backspace")] })
+const UiKeys2 = Input.bind(Ui, { Up: [Input.key("KeyI")], Menu: [Input.key("Escape")], Back: [Input.key("Backspace")] })
+/** What a player may choose. */
+const Lefty = Input.bind(Ui, { Up: [Input.key("KeyU")], Menu: [Input.key("Escape")], Back: [Input.key("Backspace")] })
 const one = Seat.Id.make(1), two = Seat.Id.make(2)
 
 /** Whoever is there says something on every tick, in the order of the tree. */
@@ -91,7 +102,7 @@ describe("a branch for each seat", () => {
       return { presses: presses.get, wired: wired.get, strongest: strongest.get, seats: Seat.all, panels: panels.all, of: panels.of, boost: Seat.of(one).press(Ui.Up) }
     })
   }) {}
-  const open = Story.run(page(Panels), { seats: 2, input: [Pad, Ui] })
+  const open = Story.run(page(Panels)).pipe(Effect.provide(Input.layerSeats([{ controls: [PadKeys, UiKeys] }, { controls: [PadKeys, UiKeys2] }])))
 
   it.effect("hears the keys of its own seat, and the node above can tell them apart", Effect.fnUntraced(function*() {
     const story = yield* open
@@ -131,8 +142,8 @@ describe("a branch for each seat", () => {
   }))
 
   it.effect("cannot name a seat that the machine does not have", Effect.fnUntraced(function*() {
-    const story = yield* Story.run(page(Panels), { input: [Pad, Ui] })
-      .pipe(Effect.catchDefect(cause => Effect.succeed(String(cause))))
+    const story = yield* Story.run(page(Panels))
+      .pipe(Effect.provide(Input.layer(PadKeys, UiKeys)), Effect.catchDefect(cause => Effect.succeed(String(cause))))
     // The page names a second seat, which is a mistake that says what to do.
     assert.match(String(story), /There is no seat 1 at this machine, which has 1/)
   }))
@@ -148,7 +159,7 @@ describe("a branch for each seat that plays", () => {
       return { mine: match.mine, playing }
     })
   }) {}
-  const open = Story.run(page(Couch), { seats: 3, input: [Race, Ui] })
+  const open = Story.run(page(Couch)).pipe(Effect.provide(Input.layerSeats([{ controls: [PadKeys, UiKeys] }, { controls: [PadKeys, UiKeys2] }, { controls: [PadKeys, UiKeys] }])))
 
   it.effect("follows the car of its player and hears the keys of its seat", Effect.fnUntraced(function*() {
     const story = yield* open
@@ -203,7 +214,7 @@ describe("a branch for each seat that plays", () => {
         return { playing }
       })
     }) {}
-    const story = yield* Story.run(page(Room), { seats: 3, input: [Race, Ui] })
+    const story = yield* Story.run(page(Room)).pipe(Effect.provide(Input.layerSeats([{ controls: [PadKeys, UiKeys] }, { controls: [PadKeys, UiKeys2] }, { controls: [PadKeys, UiKeys] }])))
     yield* story.press(0, Ui.Back)
     assert.deepEqual(yield* heard(story, 3), [1])
     yield* story.click(Room, room => room.playing.set(3))
@@ -228,7 +239,7 @@ describe("a branch for each seat that plays", () => {
       make: Effect.flatMap(Session.add("Ship", Node.simulation(Ship, { input: [Pad], players: 1 })), match =>
         Seat.follow(Ship, Gauge, { in: match }))
     }) {}
-    const story = yield* Story.run(page(Solo), { input: [Pad] })
+    const story = yield* Story.run(page(Solo)).pipe(Effect.provide(Input.layer(PadKeys)))
     yield* story.hold(0, Pad.Steer, 1)
     assert.deepEqual(yield* heard(story, 3), [{ seat: 0, slot: 0, x: 3 }])
   }))
@@ -254,7 +265,7 @@ describe("a branch for each seat that plays", () => {
       })
     }))
     yield* Effect.gen(function*() {
-      const story = yield* Story.run(page(Remote), { seats: 2, input: [Race, Ui] })
+      const story = yield* Story.run(page(Remote)).pipe(Effect.provide(Input.layerSeats([{ controls: [PadKeys, UiKeys] }, { controls: [PadKeys, UiKeys2] }])))
       assert.deepEqual(yield* story.read(remote => remote.mine), [])
       assert.deepEqual(yield* heard(story), [])
       for (let i = 0; (yield* story.read(remote => remote.mine)).length === 0; i++) {
@@ -285,7 +296,7 @@ describe("the only seat of a machine", () => {
         yield* Node.after("1 second", own.spawn(Seat.first))
       })
     }) {}
-    const story = yield* Story.run(page(Desk), { input: [Ui] })
+    const story = yield* Story.run(page(Desk)).pipe(Effect.provide(Input.layer(UiKeys)))
     said = []
     yield* story.press(0, Ui.Up)
     yield* story.tick(60)
@@ -312,7 +323,7 @@ describe("branches that a page opens itself", () => {
       return { open: Effect.map(menus.all, all => all.map(({ id }) => id)), close: menus.free(({ id }) => id === one), wrong: menus.spawn(two) }
     })
   }) {}
-  const open = Story.run(page(Pause), { seats: 2, input: [Race, Ui] })
+  const open = Story.run(page(Pause)).pipe(Effect.provide(Input.layerSeats([{ controls: [PadKeys, UiKeys] }, { controls: [PadKeys, UiKeys2] }])))
   const boosts = (all: readonly unknown[]) => all.map(it => (it as { boosts: number }).boosts)
 
   it.effect("hold back what their own seat does and nobody else's", Effect.fnUntraced(function*() {
@@ -350,11 +361,11 @@ describe("bindings of a seat", () => {
     make: Effect.gen(function*() {
       const { id } = yield* Seat.Me, keys = yield* Input.bindings
       const first = yield* keys.label(Ui.Up)
-      yield* Node.connect(Input.pressed(Ui.Menu), () => keys.listen(Ui.Up))
-      yield* Node.connect(Input.pressed(Pad.Again), () => keys.reset)
-      yield* Node.connect(Input.pressed(Pad.Boost), () => keys.rebind(Ui.Up, [Input.key("KeyU")]))
-      yield* say(Effect.map(Effect.all([keys.label(Ui.Up), keys.listening, keys.sources(Ui.Up)]), ([label, waits, sources]) =>
-        ({ id, first, label, waits: waits?.id ?? null, sources: sources.length })))
+      yield* Node.connect(Input.pressed(Ui.Menu), () => Effect.flatMap(keys.slots(Ui.Up), ([slot]) => keys.listen(slot!)))
+      yield* Node.connect(Input.pressed(Pad.Again), () => keys.reset())
+      yield* Node.connect(Input.pressed(Pad.Boost), () => keys.use(Lefty))
+      yield* say(Effect.map(Effect.all([keys.label(Ui.Up), keys.listening, keys.slots(Ui.Up)]), ([label, waits, slots]) =>
+        ({ id, first, label, waits: waits?.id ?? null, slots: slots.length })))
       return { actions: keys.actions.map(({ id }) => id) }
     })
   }) {}
@@ -364,8 +375,8 @@ describe("bindings of a seat", () => {
       return { other: Effect.flatMap(Seat.of(one).bindings, keys => keys.label(Ui.Up)) }
     })
   }) {}
-  const open = Story.run(page(Screen), { seats: 2, input: [Ui, Pad, Race] })
-  const told = (id: number, label: string, waits: string | null = null) => ({ id, first: id ? "I" : "ArrowUp", label, waits, sources: 1 })
+  const open = Story.run(page(Screen)).pipe(Effect.provide(Input.layerSeats([{ controls: [UiKeys, PadKeys] }, { controls: [UiKeys2, PadKeys] }])))
+  const told = (id: number, label: string, waits: string | null = null) => ({ id, first: id ? "I" : "ArrowUp", label, waits, slots: 1 })
 
   it.effect("are read, changed and reset without saying which seat it is", Effect.fnUntraced(function*() {
     const story = yield* open
@@ -386,4 +397,40 @@ describe("bindings of a seat", () => {
     yield* story.tick()
     assert.deepEqual(yield* story.look(Settings, settings => settings.actions), [...Object.values(Ui), ...Object.values(Pad)].map(({ id }) => id))
   }))
+
+  const kept = Layer.provideMerge(Input.layerStore({ key: "keys" }), KeyValueStore.layerMemory)
+  const up = (seat: number, ...sources: readonly unknown[]) => ({ action: "Ui.Up", sources, seat })
+
+  it.effect("lose only what cannot be read of what was saved", () => Effect.gen(function*() {
+    const store = yield* KeyValueStore.KeyValueStore
+    const labels = Effect.scoped(Effect.gen(function*() {
+      const story = yield* open
+      return (yield* heard(story)).map(it => (it as { label: string }).label)
+    }))
+    const good = up(1, { _tag: "Key", code: "KeyP" })
+    // One source of another release takes its whole entry with it, or the seat would have half of its keys.
+    for (const bad of [
+      up(0, { _tag: "Key", code: "KeyO" }, { _tag: "Voice", word: "up" }), up(0, { _tag: "Pad", button: -1 }), up(-1), { action: "Ui.Up" }, null, "Ui.Up", 7
+    ]) {
+      yield* store.set("keys", JSON.stringify([bad, good]))
+      assert.deepEqual(yield* labels, ["ArrowUp", "P"], JSON.stringify(bad))
+      yield* store.set("keys", JSON.stringify([good, bad]))
+      assert.deepEqual(yield* labels, ["ArrowUp", "P"], JSON.stringify(bad))
+    }
+    for (const broken of ["", "[", "null", "{}", JSON.stringify(good)]) {
+      yield* store.set("keys", broken)
+      assert.deepEqual(yield* labels, ["ArrowUp", "I"], broken)
+    }
+  }).pipe(Effect.provide(kept)))
+
+  it.effect("are saved as they were before, without what could not be read", () => Effect.gen(function*() {
+    const store = yield* KeyValueStore.KeyValueStore, good = up(1, { _tag: "Key", code: "KeyP" })
+    yield* store.set("keys", JSON.stringify([{ action: "Ui.Up" }, good]))
+    yield* Effect.scoped(Effect.gen(function*() {
+      const story = yield* open
+      yield* story.press(0, Pad.Boost)
+      yield* story.tick(2)
+    }))
+    assert.deepEqual(JSON.parse((yield* store.get("keys"))!), [good, up(0, { _tag: "Key", code: "KeyU" })])
+  }).pipe(Effect.provide(kept)))
 })

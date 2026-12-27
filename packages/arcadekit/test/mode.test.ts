@@ -7,7 +7,7 @@ import { Story } from "arcadekit/testing"
 import { does, everywhere, quiet, they, through, ticks } from "./everywhere.ts"
 
 const Pad = Input.actions("Pad", {
-  Seen: Input.button([Input.key("KeyA")]), Hit: Input.button([Input.key("KeyB")])
+  Seen: Input.button(), Hit: Input.button()
 })
 
 class Shield extends Node.Service<Shield>()("Shield", {
@@ -231,6 +231,7 @@ describe("the clips of an animation", () => {
 })
 
 const Menu = Input.actions("Menu", { Open: Input.button(), Close: Input.button() })
+const MenuKeys = Input.bind(Menu, { Open: [], Close: [] })
 
 it.effect("a page has screens as modes, and what one forks or captures ends with it", () => Effect.gen(function*() {
   const heard: string[] = []
@@ -253,7 +254,7 @@ it.effect("a page has screens as modes, and what one forks or captures ends with
       return { screen: screen.now }
     })
   }) {}
-  const story = yield* Story.run(Browser.surface(Page, { size: [10, 10] }), { input: [Menu] })
+  const story = yield* Story.run(Browser.surface(Page, { size: [10, 10] })).pipe(Effect.provide(Input.layer(MenuKeys)))
   /** What was forked stops beside the tick. */
   const press = (action: Input.Pressable) => Effect.gen(function*() {
     heard.length = 0

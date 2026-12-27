@@ -147,7 +147,7 @@ const Wall = Prefab.make("Wall", { at: Position, strength: Strength })
 const Battle = World.define({
   components: [Position, Velocity, Frozen, Strength], systems: [Drift, Splat]
 })
-const Arm = Input.actions("Arm", { Throw: Input.button([Input.key("Space")]) })
+const Arm = Input.actions("Arm", { Throw: Input.button() })
 
 class Yard extends Node.Service<Yard>()("Yard", {
   make: Effect.gen(function*() {

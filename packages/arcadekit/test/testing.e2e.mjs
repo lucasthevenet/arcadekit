@@ -17,6 +17,13 @@ browserTest("testing", async open => {
   await soon(async () => assert.equal(await page.getAttribute("#fly", "aria-pressed"), "false"))
   await page.click("#reset")
   await soon(async () => assert.equal(await page.textContent("#status"), "Autopilot"))
+  // The button of the page is the stick as well, and whoever takes it is the pilot.
+  await page.hover("#fly")
+  await page.mouse.down()
+  await page.waitForSelector('#status[data-mode="pilot"]')
+  await soon(async () => assert.equal(await page.getAttribute("#fly", "aria-pressed"), "true"))
+  await page.mouse.up()
+  await soon(async () => assert.equal(await page.getAttribute("#fly", "aria-pressed"), "false"))
   await page.click("#check")
   await page.waitForSelector('aside[data-result="passed"]')
   assert.match(await page.textContent("#summary"), /64 runs passed.*No leaks/)

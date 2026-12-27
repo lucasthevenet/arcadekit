@@ -11,7 +11,7 @@ import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 import { Rapier2D } from "@arcadekit/rapier/2d"
-import { Feed, PegDrop, PegDropGame, pegs, scale, Scored, scores } from "./profiling.ts"
+import { Drop, PegDrop, PegDropGame, Scored, pegs, scale, scores } from "./profiling.ts"
 
 const panel = document.getElementById("ui")!
 const size = [560, 420] as const
@@ -67,9 +67,14 @@ scores.forEach((value, i) => {
 
 /** A tap on the board drops one marble where it landed; space, or the button, drops twenty. */
 export const Pad = Input.actions("Pegdrop", {
-  Aim: Input.axis([Input.pointer("x", { surface: true })]),
-  Drop: Input.button([Input.click({ surface: true })]),
-  Burst: Input.button([Input.key("Space")])
+  Aim: Input.axis(),
+  Drop: Input.button(),
+  Burst: Input.button()
+})
+export const PadKeys = Input.bind(Pad, {
+  Aim: [Input.pointer("x")],
+  Drop: [Input.pointerDown()],
+  Burst: [Input.key("Space")]
 })
 
 /** A marble is an entity and no node, so the board draws all of them. */
@@ -99,9 +104,9 @@ class Arcade extends Node.Service<Arcade>()("Arcade", {
     const score = yield* Node.state(0)
     yield* Node.connect(Seat.anyone.pressed(Pad.Drop), Effect.fnUntraced(function*({ by }) {
       const { Aim } = yield* Seat.of(by).read(Pad)
-      yield* Seat.of(by).press(Feed.Drop({ x: aimed(Aim), burst: false }))
+      yield* Seat.of(by).tell(new Drop({ x: aimed(Aim), burst: false }))
     }))
-    yield* Node.connect(Seat.anyone.pressed(Pad.Burst), ({ by }) => Seat.of(by).press(Feed.Drop({ x: 5.6, burst: true })))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Burst), ({ by }) => Seat.of(by).tell(new Drop({ x: 5.6, burst: true })))
     yield* Node.connect(match.heard(Scored), ({ points }) => score.update(n => n + points))
     return { score: score.get }
   })
@@ -142,7 +147,7 @@ const ArcadeView = Browser.node(Arcade, (h, { score }) =>
     )))
 
 export const play = Effect.gen(function*() {
-  const handle = yield* Browser.attach(ArcadeView, panel, { input: [Pad, PegDropGame] })
+  const handle = yield* Browser.attach(ArcadeView, panel).pipe(Effect.provide(Input.layer(PadKeys)))
   yield* Inspector.mount(handle, {
     open: innerWidth >= 940,
     tab: "profile",
@@ -158,7 +163,7 @@ export const play = Effect.gen(function*() {
   yield* Browser.drive(handle, panel)
 }).pipe(Effect.provide([
   Rapier2D.layer, Canvas.configure({ pixelRatio: 2 }).layer,
-  Layer.provide(Input.layerBindings({ key: "pegdrop" }), KeyValueStore.layerMemory)
+  Layer.provide(Input.layerStore({ key: "pegdrop" }), KeyValueStore.layerMemory)
 ]))
 
 const run = Effect.runFork(Effect.scoped(play).pipe(Effect.catchCause(cause =>

@@ -5,7 +5,7 @@
 import { strict as assert } from "node:assert"
 import { Effect, Option, Schema } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Input, Message, Node, Player, Session } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
@@ -18,9 +18,10 @@ const movers = Query.make({ write: { position: Position } })
 const seen = Query.make({ read: { position: Position } })
 
 const Pad = Input.actions("WorldRollback", {
-  Push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }),
-  Plant: Input.choice({ plot: Schema.String })
+  Push: Input.axis({ steps: 4 })
 })
+const PadKeys = Input.bind(Pad, { Push: [Input.keys("KeyA", "KeyD")] })
+class Plant extends Message.player("WorldRollback.Plant", { plot: Schema.String }) {}
 const you = Player.Id.make("0")
 const push = (value: number): Input.Frame => ({ actions: { [Pad.Push.id]: value }, groups: [] })
 
@@ -110,8 +111,8 @@ describe("a world in each member of a group", () => {
   class Plot extends Node.Service<Plot>()("Plot", {
     make: Effect.fnUntraced(function*({ name }: { readonly name: string }) {
       const ground = yield* World.add("Ground", Ground, world => void world.spawn(Mover, { position: { x: 0 } }))
-      // Every plot hears the choice, so the plot it is about is in its data.
-      yield* Node.connect(Player.anyone.pressed(Pad.Plant), ({ data: { plot } }) => plot !== name ? Effect.void
+      // Every plot hears the message, so the plot it is about is in its data.
+      yield* Node.connect(Player.anyone.told(Plant), ({ data: { plot } }) => plot !== name ? Effect.void
         : ground.change(world => void world.spawn(Mover, { position: { x: 7 } })))
       return { movers: Effect.map(ground.view, world => world.rows(seen).length) }
     })
@@ -124,20 +125,20 @@ describe("a world in each member of a group", () => {
       return { movers: Effect.flatMap(plots.all, all => Effect.forEach(all, plot => plot.movers)) }
     })
   }) {}
-  const Farms = Node.simulation(Farm, { input: [Pad] })
+  const Farms = Node.simulation(Farm, { input: [Pad], accepts: [Plant] })
 
   it.effect("gives each member its own world", () => Effect.gen(function*() {
     const story = yield* Story.simulate(Farms)
     story.tick()
     expect(story.read(farm => farm.movers)).toEqual([1, 1])
     // The edit belongs to the member that made it. The world of the other one never saw it.
-    story.press(you, Pad.Plant({ plot: "north" }))
+    story.tell(you, new Plant({ plot: "north" }))
     expect(story.read(farm => farm.movers)).toEqual([2, 1])
   }))
 
   it.effect("saves and restores one world per member", () => Effect.gen(function*() {
     const story = yield* Story.simulate(Farms)
-    story.raise(you, Pad.Plant({ plot: "south" }))
+    story.raise(you, new Plant({ plot: "south" }))
     story.tick(2)
     const resumed = yield* Story.simulate(Farms)
     resumed.restore(story.checkpoint())
@@ -165,7 +166,7 @@ describe("restoring a world", () => {
       class Dock extends Node.Service<Dock>()("Dock", {
         make: () => Effect.map(Session.add("Sea", Later, { at: Session.here({ resume }) }), sea => ({ sea }))
       }) {}
-      const story = yield* Story.run(Browser.node(Dock, h => h.p.children("dock")))
+      const story = yield* Story.run(Browser.node(Dock, h => h.p.children("dock"))).pipe(Effect.provide(Input.layer(PadKeys)))
       yield* story.tick(2)
       expect(yield* story.read(dock => dock.sea.read(patch => patch.far))).toEqual(Option.none())
       const link = yield* story.read(dock => dock.sea.link)

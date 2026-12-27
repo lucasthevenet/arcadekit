@@ -12,8 +12,8 @@ import { Effect, Layer, Option, Schema } from "effect"
 import { Input, Node, Player, Seat, Session } from "arcadekit"
 
 const Pad = Input.actions("Race", {
-  Move: Input.axis([Input.keys("KeyA", "KeyD")]),
-  Dash: Input.button([Input.key("Space")])
+  Move: Input.axis(),
+  Dash: Input.button()
 })
 
 class Car extends Node.Service<Car>()("Car", {
@@ -46,7 +46,7 @@ The page opens the match in a room, and a layer supplies the link to the server.
 ```ts
 import { Transport } from "arcadekit/transport"
 
-const Door = Input.actions("Door", { Enter: Input.button([Input.key("Enter")]) })
+const Door = Input.actions("Door", { Enter: Input.button() })
 
 class Online extends Node.Service<Online>()("Online", {
   make: Effect.fn(function*({ at }: { readonly at: Session.Place }) {
@@ -94,7 +94,7 @@ A [room](/guides/server/#let-a-machine-in) says all but the last, and your serve
 Two people on a couch can join a room together. The page says which of its [seats](/guides/page/#give-each-person-a-part-of-the-page) play, and the room has a player for each of them.
 
 ```ts
-const Chair = Input.actions("Chair", { Swap: Input.button([Input.key("KeyP"), Input.pad("Start")]) })
+const Chair = Input.actions("Chair", { Swap: Input.button() })
 
 class Couch extends Node.Service<Couch>()("Couch", {
   make: Effect.gen(function*() {
@@ -323,8 +323,8 @@ Some rules need all players at the same moment. In a fighting game, two punches 
 
 ```ts
 const Fists = Input.actions("Fists", {
-  Punch: Input.button([Input.key("KeyF")]),
-  Guard: Input.button([Input.key("KeyG")])
+  Punch: Input.button(),
+  Guard: Input.button()
 })
 
 class Duel extends Node.Service<Duel>()("Duel", {
@@ -350,7 +350,7 @@ const DuelGame = Node.simulation(Duel, { input: [Fists] })
 
 - **`Player.all`** lists the players of the match in slot order.
 - **`Player.of(id).read(Fists)`** gives what one player holds in this tick. It is 0 for an axis and `false` for a button when that player sends nothing, has dropped out, or has the control [captured](/guides/input/#decide-who-receives-input) by another node.
-- **`Player.anyone.pressed(Fists.Punch)`** runs for the press of each player, and says who it was in `by`. It runs for a choice in the same way, with its data in `data`.
+- **`Player.anyone.pressed(Fists.Punch)`** runs for the press of each player, and says who it was in `by`. `Player.anyone.told` does the same for [a message](/guides/input/#send-what-carries-data), and brings it in `data`.
 - **Presses run one player after the other.** So let a press change something, and decide who has won in `Node.process`, which runs after all of them.
 
 Keep [a branch for each player](/guides/nodes/#give-each-player-a-branch) when each has rules and state of their own, such as a car in a race. It comes and goes with its player, and it cannot read the controls of another player by mistake.
@@ -392,26 +392,26 @@ A bot decides from what the game holds, and every machine holds all of it. So it
 
 - `players`, `rate` and `version` of `Node.simulation` say how many can play, how many ticks a second has and which rules these are. Every session of the game keeps to them. A peer with another `rate` or `version` is `refused`, and `detail` of its link says which.
 
-- Declare what a player can do as [input](/guides/input/), with an `Input.choice` for what carries data. That is all a client can send. It cannot call a method, emit a signal or send a message.
+- Declare what a player can do as [input](/guides/input/), and [what carries data](/guides/input/#send-what-carries-data) as a `Message.player`. That is all a client can send. It cannot call a method, emit a signal or speak for the authority.
 - Raise the `version` whenever the rules change, also when only a table of numbers did. Two builds that disagree about the rules would drift apart otherwise.
 - Only the authority runs [policies](/guides/messages/#ask-a-service). Their answers are a `Message.authority` in the next tick and belong to no player, so every machine and every replay sees the same answer.
 - Every peer of a rollback match can run the whole game, so it holds the whole state. Use [replication](/guides/replication/) when a player must not know something.
 
 ## How input travels
 
-Every player has one frame for each tick. A frame holds the buttons that are down, the value of each axis, the buttons pressed since the last tick, and the choices made since then with their data.
+Every player has one frame for each tick. A frame holds the buttons that are down, the value of each axis, the buttons pressed since the last tick, and the messages sent since then with their data.
 
 A key, a stick or a pointer says where an axis is. A mouse wheel says how far it turned, and that counts once, like a press. So the frame names the axis in `turned` too, with where it stands without the wheel. `Input.sampler` fills this in. Do the same in a frame you build by hand, as in `{ actions: { [Lens.Zoom.id]: 1 }, turned: { [Lens.Zoom.id]: 0 }, groups: [] }`.
 
-The room waits for the frames of all players and then confirms the tick. After `confirmationDelay` ticks it stops waiting and confirms with a prediction. The prediction repeats what the player held. It never repeats a press, a choice or a turn of the wheel. The delay is half the prediction window unless you set it. A player with no live link gets a neutral frame at once, so nobody sails on after dropping out.
+The room waits for the frames of all players and then confirms the tick. After `confirmationDelay` ticks it stops waiting and confirms with a prediction. The prediction repeats what the player held. It never repeats a press, a message or a turn of the wheel. The delay is half the prediction window unless you set it. A player with no live link gets a neutral frame at once, so nobody sails on after dropping out.
 
 A frame that arrives before its tick is confirmed corrects the prediction. Every machine rolls back to that tick and runs forward again.
 
-A frame that arrives after its tick was confirmed cannot change the past. The newest late frame still says what the player holds now, so the room uses it from the next open tick on. A stick let go on a slow link comes to rest late instead of never. Its presses and choices happen in the next open tick, one late frame per tick, so a jump that was late is a late jump and not a lost one. Late turns of a wheel add up in that tick. An axis moves one step a tick at most, so the ticks after it take the rest. A repeated packet does nothing twice.
+A frame that arrives after its tick was confirmed cannot change the past. The newest late frame still says what the player holds now, so the room uses it from the next open tick on. A stick let go on a slow link comes to rest late instead of never. Its presses and messages happen in the next open tick, one late frame per tick, so a jump that was late is a late jump and not a lost one. Late turns of a wheel add up in that tick. An axis moves one step a tick at most, so the ticks after it take the rest. A repeated packet does nothing twice.
 
 What leaves this machine is the sampled frame, unless the page changes it first. A game with a turning camera [turns the stick](/guides/input/#turn-a-stick-by-the-camera) that way, so no other machine has to know where the camera points.
 
-There is no receipt for a choice. The game shows the outcome in its state, or announces it. Give a choice data that lets the rules reject it when it no longer applies. A `round` number does that for a card played as a round ends.
+There is no receipt for a message. The game shows the outcome in its state, or announces it. Give it data that lets the rules reject it when it no longer applies. A `round` number does that for a card played as a round ends.
 
 ## Try a match over a slow link
 
@@ -428,6 +428,8 @@ class Race extends Node.Service<Race>()("Race", {
 }) {}
 const RaceView = Browser.node(Race, h => h.main())
 
+const PadKeys = Input.bind(Pad, { Move: [Input.keys("KeyA", "KeyD")], Dash: [Input.key("Space")] })
+
 const practice = Effect.scoped(Effect.gen(function*() {
   const room = yield* Room.open(TrackGame, { name: "practice" })
   const links: TestNetwork.Link[] = []
@@ -438,7 +440,7 @@ const practice = Effect.scoped(Effect.gen(function*() {
     yield* Effect.forkScoped(Effect.flatMap(Room.greet(link.server), caller => room.admit(caller)))
     return link.client
   })
-  const open = Story.run(RaceView, { input: [Pad] }).pipe(Effect.provideService(Session.Transport, { connect }))
+  const open = Story.run(RaceView).pipe(Effect.provide(Input.layer(PadKeys)), Effect.provideService(Session.Transport, { connect }))
   const coral = yield* open
   const mint = yield* open
 
@@ -484,7 +486,7 @@ Each confirmed tick reports the newest tick the room has heard from each player.
 
 The lead is `min(maxPrediction, worst + 2)`. `worst` is the longest round trip sampled in the last two seconds of play. The two extra ticks are margin.
 
-- **At the start** there is no sample, so the lead is two. The first frames can be late. Their presses and choices still happen, a few ticks later.
+- **At the start** there is no sample, so the lead is two. The first frames can be late. Their presses and messages still happen, a few ticks later.
 - **During a stall** the page sends nothing and takes no sample, so the lead keeps its last value. An old sample expires only when a newer one arrives.
 - **When the link improves**, the long round trips leave the window and the lead falls.
 - **In a hidden page** the browser stops the clock. After half a second the page follows the match by itself with nothing held down, so the match is current when the player returns.
@@ -494,7 +496,7 @@ The lead is `min(maxPrediction, worst + 2)`. `worst` is the longest round trip s
 The lead never exceeds `maxPrediction`, 12 ticks by default. When a round trip takes longer than that, the player's frames arrive late.
 
 - The room predicts the player from the newest frame it had, late or not, and what the page shows snaps to that prediction.
-- Presses, choices and turns of the wheel still happen, later than the player made them.
+- Presses, messages and turns of the wheel still happen, later than the player made them.
 - When confirmations stop arriving, the page predicts to the end of its window and waits there.
 
 Raise `maxPrediction` of the room to give the player more time. A larger window also lets one correction re-run more ticks. The room tells the pages, so there is nothing to set in them:
@@ -512,7 +514,7 @@ const far = Room.open(TrackGame, { name: "far-away", maxPrediction: 24 })
 const pausable = Room.open(TrackGame, { name: "practice", pause: { seconds: 30 } })
 
 // In the page
-const Menu = Input.actions("Menu", { Pause: Input.button([Input.key("Escape")]) })
+const Menu = Input.actions("Menu", { Pause: Input.button() })
 
 class Table extends Node.Service<Table>()("Table", {
   make: Effect.gen(function*() {
@@ -548,7 +550,7 @@ Write the pause into the rules instead when the rules decide about it, such as a
 
 ## Transport and recovery
 
-- Authenticate the caller before you call `room.admit`. The room drops a frame that names somebody else. It ignores a choice that the game does not list or whose data does not fit.
+- Authenticate the caller before you call `room.admit`. The room drops a frame that names somebody else. It ignores a message that the game does not accept or whose data does not fit.
 - Commits from room to page need an ordered, reliable transport. Frames from page to room may arrive out of order or more than once. A frame that never arrives is gone, with the presses in it. A WebSocket satisfies both directions. So does a [direct link between two browsers](#connect-two-browsers-without-a-server), which has a channel for each.
 - A frame can take 65,536 characters. A room gives up a peer that sends too many packets between two ticks or whose link falls too far behind. The [limits](/guides/server/#bound-network-work) are listed with the server.
 - The room fingerprints the state every `checkpointInterval` ticks, 60 by default, and the page compares. A difference stops the page, and its link reports `desynced`. Join again to recover. A fingerprint detects drift. It does not authenticate anybody.

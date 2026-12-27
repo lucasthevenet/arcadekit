@@ -5,16 +5,17 @@ import { Room } from "arcadekit/server"
 
 class Reset extends Message.make("Reset") {}
 const Pad = Input.actions("Track", {
-  Move: Input.axis([Input.keys("KeyA", "KeyD")]), Dash: Input.button(), Aim: Input.choice({ at: Schema.Finite })
+  Move: Input.axis(), Dash: Input.button()
 })
+class Aim extends Message.player("Track.Aim", { at: Schema.Finite }) {}
 const Cars = Schema.Struct({ mint: Schema.Finite, ready: Schema.Int })
 class Track extends Node.Service<Track>()("Track", {
   make: () => Effect.map(Node.state<typeof Cars.Type>({ mint: 0, ready: 0 }), cars => cars.get)
 }) {}
-const TrackGame = Node.simulation(Track, { input: [Pad], shows: { model: Cars, read: cars => cars } })
+const TrackGame = Node.simulation(Track, { input: [Pad], accepts: [Aim], shows: { model: Cars, read: cars => cars } })
 
 const contract = Replica.define({
-  name: "race", version: 1, input: Pad, entity: Schema.Finite, shared: Schema.Int, owner: Schema.String
+  name: "race", version: 1, input: Pad, accepts: [Aim], entity: Schema.Finite, shared: Schema.Int, owner: Schema.String
 })
 const plan = contract.project(TrackGame, {
   shared: commit => commit.tick, owner: (commit, { member }) => `${member} ${commit.model.ready}`,
@@ -41,5 +42,5 @@ contract.project(TrackGame, {
   // @ts-expect-error The entity projection must match the declared wire type
   entity: id => id
 })
-// @ts-expect-error What a peer tells the authority is input, so a replica names no messages
+// @ts-expect-error A peer sends messages of players, and no other
 Replica.define({ name: "bad", version: 1, accepts: [Reset], shared: Schema.Int })

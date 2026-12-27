@@ -17,7 +17,7 @@ const LanternHill = Browser.node(Island, Effect.fnUntraced(function*(h, hillside
     h.nav(
       h.button.attrs({ type: "button" }).on("click", Controls.Sunset).children(night ? "Sunrise" : "Sunset"),
       h.label("Distance ", h.input.attrs({ type: "range", min: "7", max: "14", step: ".1", value: String(distance) })
-        .on("input", ({ value }) => Controls.Zoom({ distance: Number(value) }))),
+        .on("input", ({ value }) => hillside.zoom(Number(value)))),
       h.output((night ? "Night" : "Day") + " · " + detail(distance) + " detail")
     )
   )
@@ -25,7 +25,7 @@ const LanternHill = Browser.node(Island, Effect.fnUntraced(function*(h, hillside
 
 const play = Browser.run(LanternHill, panel).pipe(
   Effect.scoped,
-  Effect.provide(Layer.provide(Input.layerBindings({ key: "lighting" }), KeyValueStore.layerMemory))
+  Effect.provide([Input.layer(Input.bind(Controls, { Sunset: [] })), Layer.provide(Input.layerStore({ key: "lighting" }), KeyValueStore.layerMemory)])
 )
 
 const run = Effect.runFork(play.pipe(Effect.catchCause(cause => Effect.sync(() => {

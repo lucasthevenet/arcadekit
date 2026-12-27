@@ -5,11 +5,12 @@ import * as Schema from "effect/Schema"
 import type { Pressable } from "./input/actions.js"
 import type { Controls } from "./input/controls.js"
 import { type Bindings, seatBindings } from "./input/rebinding.js"
-import { type Heard, heardAs, signalOf } from "./internal/node/cell.js"
-import { captured, pressing, valuesOf } from "./internal/node/controls.js"
+import { heardAs } from "./internal/node/cell.js"
+import { acts, captured, didAny, didOf, own, valuesOf } from "./internal/node/controls.js"
 import { Current, Here, type Kind, pageOf } from "./internal/node/tree.js"
 import type { Match } from "./internal/page/match.js"
 import { chosen, following, named, sat } from "./internal/page/seats.js"
+import type { Sent } from "./Message.js"
 import type { Class, Either, Making, Observed, OnPage, Open, Owned } from "./Node.js"
 import type * as Player from "./Player.js"
 
@@ -42,7 +43,7 @@ export interface Me {
 export const Me: Context.Service<Me, { readonly id: Id }> = Here as never
 
 /**
- * Every seat of this machine. `seats` of `Browser.run` says how many there are, and that does not change.
+ * Every seat of this machine. `Input.layerSeats` says how many there are, and that does not change.
  *
  * @category Seats
  * @since 1.0.0-alpha.3
@@ -83,7 +84,7 @@ export interface Branches<out Shape> {
  * import { Effect } from "effect"
  * import { Input, Node, Seat } from "arcadekit"
  *
- * const Ui = Input.actions("Ui", { Ready: Input.button([Input.key("Enter"), Input.pad("Start")]) })
+ * const Ui = Input.actions("Ui", { Ready: Input.button() })
  *
  * class Place extends Node.Service<Place>()("Place", {
  *   make: Effect.gen(function*() {
@@ -128,8 +129,8 @@ type Alone = { readonly in?: never }
  * import { Effect } from "effect"
  * import { Input, Node, Player, Seat, Session } from "arcadekit"
  *
- * const Pad = Input.actions("Pad", { Boost: Input.button([Input.key("Space")]) })
- * const Keys = Input.actions("Hud", { Help: Input.button([Input.key("KeyH")]) })
+ * const Pad = Input.actions("Pad", { Boost: Input.button() })
+ * const Keys = Input.actions("Hud", { Help: Input.button() })
  *
  * class Car extends Node.Service<Car>()("Car", {
  *   make: Effect.gen(function*() {
@@ -185,7 +186,7 @@ export interface Group<out Shape, Props> {
  * import { Input, Node, Seat } from "arcadekit"
  *
  * const Ui = Input.actions("Ui", {
- *   Pause: Input.button([Input.key("Escape"), Input.pad("Start")]), Back: Input.button([Input.key("Backspace")])
+ *   Pause: Input.button(), Back: Input.button()
  * })
  *
  * class Menu extends Node.Service<Menu>()("Menu", {
@@ -211,32 +212,29 @@ export const group = <Self, Offered, Shape extends Offered, Props, R>(
 ): Effect.Effect<Group<Shape, Props>, never, Current | Making | OnPage | Branch<Self, R>> =>
   chosen(name, type as unknown as Kind) as never
 
-const told = (name: string): Effect.Effect<Heard<any>, never, Current> =>
-  Effect.map(Current, node => {
-    pageOf(node)
-    return signalOf<any>(node.tree.channel(name))
-  })
-
-/** What a node can ask of the controls of a seat that it names. */
+/** What a node can do with a seat that it names: ask for its controls, and act for it. */
 export interface Station extends Controls<OnPage, void> {
-  /** Press a button or make a choice for this seat, as a click does. */
+  /** Press a button for this seat, as its key does. */
   readonly press: (input: Pressable) => Effect.Effect<void, never, Current | OnPage>
+  /** Send a `Message.player` for this seat to the matches of the page that accept it, as a click in a view does. */
+  readonly tell: (message: Sent) => Effect.Effect<void, never, Current | OnPage>
   /** Which key does what for this seat. */
   readonly bindings: Effect.Effect<Bindings, never, Current | OnPage>
 }
 
 /**
  * The controls of one seat, for a node that is about several of them. What is in the branch of a seat uses `Input.read`,
- * `Input.pressed`, `Input.press` and `Input.bindings`.
+ * `Input.pressed`, `Input.press` and `Input.bindings`, and {@link tell}.
  *
  * @category Seats
  * @since 1.0.0-alpha.3
  */
 export const of = (seat: Id): Station => ({
   read: group => valuesOf(group, named(seat)) as never,
-  pressed: action => Effect.tap(told(`${action.id}/${seat}`), () => Effect.map(Current, named(seat))) as never,
+  pressed: action => didOf(action.id, named(seat)) as never,
   capture: what => captured(what, named(seat)) as never,
-  press: input => pressing(input, named(seat)) as never,
+  press: input => acts(input, named(seat)) as never,
+  tell: message => acts(message, named(seat)) as never,
   bindings: Effect.map(Current, node => {
     named(seat)(node)
     return seatBindings(node, seat)
@@ -252,7 +250,44 @@ export const of = (seat: Id): Station => ({
  */
 export const anyone: Controls<OnPage, Id> = {
   read: group => valuesOf(group, () => undefined) as never,
-  pressed: action => Effect.map(told(`${action.id}/`), it =>
-    heardAs(it, ({ player, data }) => ({ by: Number(player), data }))) as never,
+  pressed: action => Effect.andThen(Effect.map(Current, pageOf), Effect.map(didAny(action.id), it =>
+    heardAs(it, ({ player }) => ({ by: Number(player) })))) as never,
   capture: what => captured(what, () => undefined) as never
 }
+
+/**
+ * Send a `Message.player` for the seat whose branch this node is in, to the matches of the page that accept it. The next
+ * tick hears it, unless a node of the page holds it back.
+ *
+ * A view does the same when it gives the message to `on`. What concerns only the page needs no message: a view can call a
+ * method of its node.
+ *
+ * @example
+ * ```ts
+ * import { Effect, Schema } from "effect"
+ * import { Message, Node, Seat } from "arcadekit"
+ *
+ * class Play extends Message.player("Table.Play", { card: Schema.String }) {}
+ *
+ * // The page asks once more before a card is played.
+ * export class Ask extends Node.Service<Ask>()("Ask", {
+ *   make: Effect.gen(function*() {
+ *     const picked = yield* Node.state<string | undefined>(undefined)
+ *     return {
+ *       picked: picked.get,
+ *       pick: picked.set,
+ *       sure: Effect.gen(function*() {
+ *         const card = yield* picked.get
+ *         if (card === undefined) return
+ *         yield* picked.set(undefined)
+ *         yield* Seat.tell(new Play({ card }))
+ *       })
+ *     }
+ *   })
+ * }) {}
+ * ```
+ *
+ * @category Seats
+ * @since 1.0.0-alpha.3
+ */
+export const tell = (message: Sent): Effect.Effect<void, never, Current | Owned | OnPage> => acts(message, own) as never

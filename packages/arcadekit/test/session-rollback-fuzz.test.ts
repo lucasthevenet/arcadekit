@@ -3,8 +3,8 @@
  *
  * A client keeps a prediction that ran with the frames its tick is confirmed with, instead of running the tick again.
  * That is only sound if every other case is marked stale. So each seed plays one match twice: once with every frame
- * in order, and once with late, repeated and out of order frames, players who come, go and lose their link, choices, and
- * messages of the authority. Each confirmed checkpoint, world and nodes of the members included, and each confirmed message must be the same.
+ * in order, and once with late, repeated and out of order frames, players who come, go and lose their link, and messages of
+ * the players and of the authority. Each confirmed checkpoint, world and nodes of the members included, and each confirmed message must be the same.
  */
 import { Clock, Effect, Random, Schema } from "effect"
 import { expect, it } from "@effect/vitest"
@@ -17,9 +17,9 @@ const Position = Component.struct("Position", { x: Field.f32() })
 const Mover = Prefab.make("Mover", { position: Position })
 const movers = Query.make({ write: { position: Position } })
 const Pad = Input.actions("RollbackFuzz", {
-  Push: Input.axis([Input.keys("KeyA", "KeyD")], { steps: 4 }),
-  Spawn: Input.choice({ n: Schema.Int })
+  Push: Input.axis({ steps: 4 })
 })
+class Spawn extends Message.player("RollbackFuzz.Spawn", { n: Schema.Int }) {}
 
 class Spawned extends Message.make("Spawned", { n: Schema.Int }) {}
 class Ruled extends Message.authority("Ruled", { n: Schema.Int }) {}
@@ -36,7 +36,7 @@ const Ground = World.define({ components: [Position], systems: [Drift] })
 class Digger extends Node.Service<Digger>()("Digger", {
   make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
     const dug = yield* Node.state(0)
-    yield* Node.connect(Player.of(player).pressed(Pad.Spawn), ({ n }) => dug.update(all => all + n))
+    yield* Node.connect(Player.of(player).told(Spawn), ({ n }) => dug.update(all => all + n))
   })
 }) {}
 
@@ -84,7 +84,7 @@ class Patch extends Node.Service<Patch>()("Patch", {
     const spawned = yield* Node.state(0), roll = yield* Node.state(0)
     yield* Node.connect(Player.joined, ({ id: player }) => diggers.spawn({ player }))
     yield* Node.connect(Player.left, ({ id: player }) => diggers.free(digger => digger.player === player))
-    yield* Node.connect(Player.anyone.pressed(Pad.Spawn), Effect.fnUntraced(function*({ data: { n } }) {
+    yield* Node.connect(Player.anyone.told(Spawn), Effect.fnUntraced(function*({ data: { n } }) {
       yield* field.change(world => void world.spawn(Mover, { position: { x: n } }))
       yield* spawned.update(count => count + 1)
       yield* charges.spawn(small)
@@ -97,7 +97,7 @@ class Patch extends Node.Service<Patch>()("Patch", {
       people.update(log => `${log.slice(-60)}|${all.map(({ id, slot, here }) => `${id}${slot}${here ? "+" : "-"}`)}`)))
   })
 }) {}
-const Patches = Node.simulation(Patch, { input: [Pad], accepts: [Ruled], emits: [Spawned] })
+const Patches = Node.simulation(Patch, { input: [Pad], accepts: [Spawn, Ruled], emits: [Spawned] })
 
 const length = 40
 const everyone = ["0", "1", "2"] as const
@@ -132,7 +132,7 @@ function match(random: ReturnType<typeof generator>) {
     const frame = (player: typeof everyone[number]): Input.Frame => {
       if (random.next() < 0.25) held[player] = [0, 1, -1, 0.5][random.below(4)]!
       const pushing = { ...Input.neutral, actions: { [Pad.Push.id]: held[player] } }
-      return random.next() < 0.15 ? Input.raise(pushing, Pad.Spawn({ n: tick * 10 + Number(player) })) : pushing
+      return random.next() < 0.15 ? Input.raise(pushing, new Spawn({ n: tick * 10 + Number(player) })) : pushing
     }
     return { players, told, frames: { "0": frame("0"), "1": frame("1"), "2": frame("2") } }
   })

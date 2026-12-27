@@ -1,4 +1,4 @@
-import { Duration, Effect, Schema } from "effect"
+import { Duration, Effect } from "effect"
 import { Input, Node, Seat } from "arcadekit"
 import { Timeline } from "arcadekit/timeline"
 
@@ -8,8 +8,7 @@ export const hz = 60
 export const Controls = Input.actions("Theater", {
   Toggle: Input.button(),
   Replay: Input.button(),
-  Skip: Input.button(),
-  Seek: Input.choice({ tick: Schema.Int })
+  Skip: Input.button()
 })
 
 /** The cutscene is presentation, so it is a node of the page. `cue` is the caption in the header. */
@@ -39,8 +38,8 @@ export class Theater extends Node.Service<Theater>()("Moonrise", {
     }))
     yield* Node.connect(Seat.anyone.pressed(Controls.Replay), () => replay)
     yield* Node.connect(Seat.anyone.pressed(Controls.Skip), () => crossing.skip)
-    yield* Node.connect(Seat.anyone.pressed(Controls.Seek), ({ data }) =>
-      Effect.all([crossing.pause, crossing.seek(Duration.seconds(data.tick / hz)), cue.set("Preview")]))
-    return { crossing, cue: cue.get }
+    const seek = (tick: number) =>
+      Effect.all([crossing.pause, crossing.seek(Duration.seconds(tick / hz)), cue.set("Preview")], { discard: true })
+    return { crossing, cue: cue.get, seek }
   })
 }) {}

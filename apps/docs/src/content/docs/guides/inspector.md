@@ -3,16 +3,17 @@ title: "Inspect a running game"
 topics: [inspector]
 ---
 
-Mount the inspector in the same Effect scope as your page during development. It works with any handle `Browser.attach` returns, whatever the view draws. The panel runs in a local iframe and has no server, network connection or dependency on Effect UI. Use your root view for `GameView` and your input group for `Pad`.
+Mount the inspector in the same Effect scope as your page during development. It works with any handle `Browser.attach` returns, whatever the view draws. The panel runs in a local iframe and has no server, network connection or dependency on Effect UI. Use your root view for `GameView` and your [table of keys](/guides/input/#say-which-keys-do-it) for `PadKeys`.
 
 ```ts
 import { Effect } from "effect"
+import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 
 export function debug(element: HTMLElement) {
   return Effect.scoped(Effect.gen(function*() {
-    const handle = yield* Browser.attach(GameView, element, { input: [Pad] })
+    const handle = yield* Browser.attach(GameView, element).pipe(Effect.provide(Input.layer(PadKeys)))
     yield* Inspector.mount(handle, { open: true, maxTicks: 600 })
     yield* Browser.drive(handle, element)
   }))
@@ -26,7 +27,7 @@ A page is a tree of nodes, and some of them hold a match. The picker beside the 
 | Tab | What to look for |
 | --- | --- |
 | **Nodes** | Select a node to see its states, its pose, its props and the link of a match it holds. A state goes by the name `make` returns it under. One that a node keeps to itself goes by its place, such as `State 2`. Changed scalar fields show the preceding value. The root of a match also shows what the game `shows`, the seed, the roster and the random state. |
-| **Activity** | Filter by kind, or by a name or node. **Input** is a press or a choice, with the player that made it. **Emitted** is a message the game announced. A **Transition** is a node that came or went. Select a row to read its data. |
+| **Activity** | Filter by kind, or by a name or node. **Input** is a press or a message of a player, with the player that made it. **Emitted** is a message the game announced. A **Transition** is a node that came or went. Select a row to read its data. |
 | **World** | Select a node that holds an [ECS world](/guides/ecs/). Enter an entity index or step between live entities. Inspect its generation, components and relations, and the resources and systems of the world. |
 | **Profile** | Select a slow tick, see which nodes and systems took the time and compare display frames, memory and network samples. |
 

@@ -6,10 +6,7 @@ import { Effect, Fiber, Layer, Option } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
-import {
-  air, blocked, canExtend, capacity, Dive, Diver, Expedition, Keys, ReefRunnerGame, start as untouched, Sub, tiles, vault, width,
-  won
-} from "./progression.ts"
+import { Dive, Diver, Expedition, Keys, Move, Sub, Train, air, blocked, canExtend, capacity, start as untouched, tiles, vault, width, won, DefaultKeys, SubKeys } from "./progression.ts"
 
 const labels = { Fins: "Move diagonally", Tank: "+4 air per rank", Magnet: "Pull in nearby pearls" }
 
@@ -89,7 +86,7 @@ export const DiveView = Browser.node(Dive, Effect.fnUntraced(function*(h, { matc
               })
                 .class("cell", here && "here", !pearl && tile !== "V" && tile !== "#" && "empty", i === vault && unlocked && "unlocked")
                 .disabled(!!blocked(m, i))
-                .on("click", Sub.Move({ to: i }))
+                .on("click", new Move({ to: i }))
                 .children(
                   tile === "P" ? icon("pearl")
                     : tile === "G" ? icon("gold")
@@ -135,7 +132,7 @@ export const DiveView = Browser.node(Dive, Effect.fnUntraced(function*(h, { matc
                 (failure?._tag === "LevelRequired" || failure?._tag === "Prerequisite") && "needs"
               )
               .disabled(!ready || done)
-              .on("click", Sub.Train({ skill }))
+              .on("click", new Train({ skill }))
               .children(
                 icon(skill),
                 h.span.class("details").children(
@@ -183,11 +180,11 @@ export const DiveView = Browser.node(Dive, Effect.fnUntraced(function*(h, { matc
 
 export const ExpeditionView = Browser.node(Expedition, h => h.div(...h.nodes(DiveView)))
 
-const bindings = Layer.provide(Input.layerBindings({ key: "progression" }), KeyValueStore.layerMemory)
+const bindings = Layer.provide(Input.layerStore({ key: "progression" }), KeyValueStore.layerMemory)
 
 /** Mount the page and run it until the tab goes away. */
 export const start = () => {
-  const screen = Browser.run(ExpeditionView, document.getElementById("game")!, { input: [Keys, ReefRunnerGame] })
+  const screen = Browser.run(ExpeditionView, document.getElementById("game")!).pipe(Effect.provide(Input.layer(DefaultKeys, SubKeys)))
   const fiber = Effect.runFork(Effect.scoped(Effect.provide(screen, bindings)))
   window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })
 }

@@ -39,7 +39,7 @@ import Controls from "./Controls.astro"
 <script>
   import { Effect } from "effect"
   import { Story } from "arcadekit/testing"
-  import { Clouds, SkyGame, you } from "./sky.ts"
+  import { Clouds, Shower, SkyGame, you } from "./sky.ts"
   import { sound } from "./sounds.ts"
 
   const root = document.querySelector("#weather")!
@@ -61,7 +61,7 @@ import Controls from "./Controls.astro"
 
   showers.forEach(button => button.addEventListener("click", () => {
     const heavy = button.dataset.heavy === "true"
-    story.press(you, Clouds.Shower({ heavy }))
+    story.tell(you, new Shower({ heavy }))
     render()
     sound("off", heavy ? -5 : 5)
   }))

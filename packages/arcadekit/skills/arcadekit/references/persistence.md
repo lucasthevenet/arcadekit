@@ -106,6 +106,7 @@ This test plays a clear with the page around it, checks the saved record and rep
 // test/campaign.test.ts
 import { expect, it } from "@effect/vitest"
 import { Effect, Option } from "effect"
+import { Input } from "arcadekit"
 import { Canvas } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
 import { Save } from "arcadekit/save"
@@ -115,9 +116,10 @@ import { Voyage } from "../src/game/voyage.ts"
 import { BestTimes } from "../src/profile/best-times.ts"
 import { Helm, Menu } from "../src/run/controls.ts"
 import { RunGame } from "../src/run/run.ts"
+import { HelmKeys, MenuKeys } from "../src/web/keys.ts"
 import { CampaignScreen } from "../src/web/views.ts"
 
-const open = Story.run(CampaignScreen, { input: [Helm, Menu] })
+const open = Story.run(CampaignScreen).pipe(Effect.provide(Input.layer(HelmKeys, MenuKeys)))
 
 it.effect("a clear is saved, shown, and replays to the same end", () =>
   Effect.gen(function*() {

@@ -1,19 +1,20 @@
 /** A checkpoint as untrusted text: what is refused, and what a refusal leaves behind. */
 import { Effect, Option, Schema, SchemaGetter } from "effect"
 import { describe, expect, it } from "@effect/vitest"
-import { Input, Message, Node, Player } from "arcadekit"
+import { Message, Node, Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
 
 const you = Player.Id.make("0"), other = Player.Id.make("1")
 
-const Slate = Input.actions("Slate", { Add: Input.choice({ by: Schema.Int }), Later: Input.choice({ by: Schema.Int }) })
+class Add extends Message.player("Slate.Add", { by: Schema.Int }) {}
+class Later extends Message.player("Slate.Later", { by: Schema.Int }) {}
 class Added extends Message.make("Added", { by: Schema.Int }) {}
 
 class Tally extends Node.Service<Tally>()("Tally", {
   props: Schema.Struct({ player: Player.Id, cap: Schema.Int }),
   make: Effect.fnUntraced(function*({ player, cap }) {
     const n = yield* Node.state(0, { schema: Schema.Int })
-    yield* Node.connect(Player.of(player).pressed(Slate.Add), ({ by }) => n.update(n => Math.min(cap, n + by)))
+    yield* Node.connect(Player.of(player).told(Add), ({ by }) => n.update(n => Math.min(cap, n + by)))
     return { n: n.get }
   })
 }) {}
@@ -22,7 +23,7 @@ class Clerk extends Node.Service<Clerk>()("Clerk", {
   make: Effect.fnUntraced(function*() {
     const total = yield* Node.state(0, { schema: Schema.Int }), next = yield* Node.state(0, { schema: Schema.Int })
     const later = yield* Node.timer("0.1 seconds", Effect.flatMap(next.get, by => total.update(n => n + by)))
-    yield* Node.connect(Player.anyone.pressed(Slate.Later), ({ data: { by } }) =>
+    yield* Node.connect(Player.anyone.told(Later), ({ data: { by } }) =>
       Effect.all([next.set(by), later.start(), Node.announce(new Added({ by }))]))
     return { total: total.get }
   })
@@ -35,12 +36,12 @@ class Board extends Node.Service<Board>()("Board", {
     return { total: clerk.total, tallies: Effect.flatMap(tallies.all, all => Effect.forEach(all, tally => tally.n)) }
   })
 }) {}
-const Boards = Node.simulation(Board, { input: [Slate], emits: [Added] })
+const Boards = Node.simulation(Board, { accepts: [Add, Later], emits: [Added] })
 
 const saved = Effect.gen(function*() {
   const story = yield* Story.simulate(Boards, { seed: 3, roster: [you, other] })
-  story.raise(you, Slate.Later({ by: 2 }))
-  story.raise(you, Slate.Add({ by: 4 }))
+  story.raise(you, new Later({ by: 2 }))
+  story.raise(you, new Add({ by: 4 }))
   story.tick(2)
   return story
 })

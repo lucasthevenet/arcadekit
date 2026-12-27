@@ -6,14 +6,15 @@ import { userEvent } from "vitest/browser"
 import { Input, Node, Player, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Quality } from "arcadekit/quality"
-import { Pad as CourtPad, WebCourt } from "../fixtures/pong/court.ts"
+import { PadKeys as CourtKeys, WebCourt } from "../fixtures/pong/court.ts"
 import { present, presentUntil, services } from "../surfaces.ts"
 
 const Pad = Input.actions("Paint", {
-  Step: Input.button([Input.key("KeyS"), Input.click()]),
-  Slide: Input.axis([Input.wheel("y")]),
+  Step: Input.button(),
+  Slide: Input.axis(),
   Nudge: Input.button()
 })
+const PadKeys = Input.bind(Pad, { Step: [Input.key("KeyS"), Input.pointerDown()], Slide: [Input.wheel("y")], Nudge: [] })
 
 const mount = Effect.acquireRelease(Effect.sync(() => {
   const element = document.createElement("div")
@@ -21,7 +22,7 @@ const mount = Effect.acquireRelease(Effect.sync(() => {
   return element
 }), element => Effect.sync(() => element.remove()))
 
-const memory = Layer.provide(Input.layerBindings({ key: "paint" }), KeyValueStore.layerMemory)
+const memory = Layer.provide(Input.layerStore({ key: "paint" }), KeyValueStore.layerMemory)
 const until = (check: () => void) => Effect.promise(() => vi.waitFor(check, { timeout: 5000, interval: 10 }))
 
 class Badge extends Node.Service<Badge>()("Badge", {
@@ -82,8 +83,8 @@ it.live("draws a match on a real canvas, between commits, under a 30 Hz clock", 
   Effect.gen(function*() {
     const element = yield* mount
     yield* Effect.forkScoped(
-      Browser.run(ShellView, element, { input: [Pad], seats: 2, clock: { hz: 30, dt: 1 / 30 } })
-        .pipe(Effect.provide([memory, Canvas.layer]))
+      Browser.run(ShellView, element, { clock: { hz: 30, dt: 1 / 30 } })
+        .pipe(Effect.provide([memory, Canvas.layer, Input.layerSeats([{ controls: [PadKeys] }, { controls: [PadKeys] }])]))
     )
     const canvas = () => element.querySelector("canvas")
     yield* until(() => expect(canvas()).not.toBeNull())
@@ -128,7 +129,7 @@ it.live("unmounts and remounts its surface with the page", () =>
     const element = yield* mount
     const once = Effect.scoped(Effect.gen(function*() {
       yield* Effect.forkScoped(
-        Browser.run(ShellView, element, { input: [Pad], seats: 1 }).pipe(Effect.provide([memory, Canvas.layer]))
+        Browser.run(ShellView, element).pipe(Effect.provide([memory, Canvas.layer, Input.layer(PadKeys)]))
       )
       yield* until(() => expect(element.querySelector("canvas")).not.toBeNull())
       yield* until(() => expect(Number(element.querySelector("canvas")!.dataset["tick"])).toBeGreaterThan(2))
@@ -144,7 +145,7 @@ it.live("runs the court: the canvas moves and a tap reverses the paddle", () =>
   Effect.gen(function*() {
     const element = yield* mount
     yield* Effect.forkScoped(
-      Browser.run(WebCourt, element, { input: [CourtPad] }).pipe(Effect.provide([memory, Canvas.layer]))
+      Browser.run(WebCourt, element).pipe(Effect.provide([memory, Canvas.layer, Input.layer(CourtKeys)]))
     )
     const canvas = () => element.querySelector("canvas")
     yield* until(() => expect(canvas()).not.toBeNull())

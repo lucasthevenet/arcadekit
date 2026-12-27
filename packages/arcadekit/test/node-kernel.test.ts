@@ -12,7 +12,7 @@ import { load, save } from "../src/internal/kernel/checkpoint.js"
 import type { Game as AnyGame } from "../src/internal/kernel/game.js"
 import { type Program, program } from "../src/internal/kernel/program.js"
 import type { Fact, Input as Frames, State } from "../src/internal/kernel/records.js"
-import { LapCompleted, Race as RaceRoot, RaceGame, RaceOver, Sail, Ui } from "./fixtures/harbor/index.ts"
+import { LapCompleted, LeftSail, Race as RaceRoot, RaceGame, RaceOver, Sail, UiKeys } from "./fixtures/harbor/index.ts"
 import { peer } from "./peers.ts"
 import { present } from "../src/internal/kernel/players.js"
 
@@ -35,10 +35,10 @@ const message = (run: () => unknown) => {
 // ---------------------------------------------------------------------------------------------------------------------
 
 const Pad = Input.actions("Pad", {
-  Left: Input.button([Input.key("KeyA")]),
-  Right: Input.button([Input.key("KeyD")]),
-  Pay: Input.choice({ coins: Schema.Array(Schema.Int) })
+  Left: Input.button(),
+  Right: Input.button()
 })
+class Pay extends Message.player("Pad.Pay", { coins: Schema.Array(Schema.Int) }) {}
 class Ruled extends Message.authority("Ruled", { word: Schema.String }) {}
 class Unlisted extends Message.authority("Unlisted") {}
 class Said extends Message.make("Said", { words: Schema.Array(Schema.String) }) {}
@@ -97,16 +97,16 @@ describe("a tick", () => {
           Effect.andThen(hits.update(n => n + 1), left > 1 ? to.emit(left - 1) : Effect.void)
         yield* Node.connect(ping, answer(pong))
         yield* Node.connect(pong, answer(ping))
-        yield* Node.connect(Player.anyone.pressed(Pad.Pay), ({ data }) => ping.emit(data.coins[0]!))
+        yield* Node.connect(Player.anyone.told(Pay), ({ data }) => ping.emit(data.coins[0]!))
         return { hits: hits.get }
       })
     }) {}
-    const story = yield* Story.simulate(Node.simulation(Court, { input: [Pad] }), { roster: [one] })
+    const story = yield* Story.simulate(Node.simulation(Court, { accepts: [Pay] }), { roster: [one] })
     // The handler of the press is the first of 256 calls inside each other.
-    story.press(one, Pad.Pay({ coins: [255] }))
+    story.tell(one, new Pay({ coins: [255] }))
     expect(story.read(court => court.hits)).toBe(255)
     const before = story.checkpoint()
-    expect(message(() => story.press(one, Pad.Pay({ coins: [256] })))).toMatch(/Court: signals still answer each other/)
+    expect(message(() => story.tell(one, new Pay({ coins: [256] })))).toMatch(/Court: signals still answer each other/)
     expect(story.checkpoint()).toBe(before)
     story.tick()
     expect(story.read(court => court.hits)).toBe(255)
@@ -178,12 +178,12 @@ describe("a tick", () => {
     expect(story.read(watch => watch.now)).toBe(500)
   }))
 
-  it.effect("freezes a choice, a message and state before the next handler sees them", () => Effect.gen(function*() {
+  it.effect("freezes what a player and the authority tell it, and state before the next handler sees them", () => Effect.gen(function*() {
     const seen: unknown[] = []
     class Till extends Node.Service<Till>()("Till", {
       make: Effect.fnUntraced(function*() {
         const paid = yield* Node.state<{ readonly coins: readonly number[] }>({ coins: [] })
-        yield* Node.connect(Player.anyone.pressed(Pad.Pay), ({ data }) => {
+        yield* Node.connect(Player.anyone.told(Pay), ({ data }) => {
           seen.push(data, data.coins)
           return paid.set({ coins: [...data.coins] })
         })
@@ -195,9 +195,9 @@ describe("a tick", () => {
         }))
       })
     }) {}
-    const story = yield* Story.simulate(Node.simulation(Till, { input: [Pad], accepts: [Ruled], emits: [Said] }), { roster: [one] })
+    const story = yield* Story.simulate(Node.simulation(Till, { accepts: [Pay, Ruled], emits: [Said] }), { roster: [one] })
     story.submit(new Ruled({ word: "pay" }))
-    story.press(one, Pad.Pay({ coins: [1, 2] }))
+    story.tell(one, new Pay({ coins: [1, 2] }))
     const [said] = story.emitted
     seen.push(said!.message, (said!.message as Said).words)
     expect(seen).toHaveLength(7)
@@ -341,18 +341,24 @@ describe("a timer", () => {
 
 // `Ok` and `Go` share a button of the pad.
 const Desk = Input.actions("Desk", {
-  Ok: Input.button([Input.key("Enter"), Input.pad("South")]),
-  Go: Input.button([Input.key("Space"), Input.pad("South")]),
-  Push: Input.axis([Input.keys("KeyA", "KeyD")]),
-  Help: Input.button([Input.key("F1"), Input.pad("South")], { global: true }),
-  /** Opens a panel for one player or for everybody. */
-  Open: Input.choice({ by: Schema.NullOr(Player.Id) }),
-  /** Opens a dialog of everybody, with a panel inside for each of these. */
-  Ask: Input.choice({ each: Schema.Array(Player.Id) }),
-  Lock: Input.choice({}),
-  /** Closes every panel. */
-  Close: Input.choice({})
+  Ok: Input.button(),
+  Go: Input.button(),
+  Push: Input.axis(),
+  Help: Input.button({ global: true })
 })
+const DeskKeys = Input.bind(Desk, {
+  Ok: [Input.key("Enter"), Input.pad("South")],
+  Go: [Input.key("Space"), Input.pad("South")],
+  Push: [Input.keys("KeyA", "KeyD")],
+  Help: [Input.key("F1"), Input.pad("South")]
+})
+/** Opens a panel for one player or for everybody. */
+class Open extends Message.player("Desk.Open", { by: Schema.NullOr(Player.Id) }) {}
+/** Opens a dialog of everybody, with a panel inside for each of these. */
+class Ask extends Message.player("Desk.Ask", { each: Schema.Array(Player.Id) }) {}
+class Shut extends Message.player("Desk.Shut") {}
+/** Closes every panel. */
+class Close extends Message.player("Desk.Close") {}
 
 /** Holds back `Ok` and `Push`, of one player or of everybody, and says whose presses it heard. */
 class Panel extends Node.Service<Panel>()("Panel", {
@@ -404,13 +410,13 @@ class Office extends Node.Service<Office>()("Office", {
     const ear = yield* Ear.add("Ear"), sibling = yield* Ear.add("Sibling")
     const panels = yield* Node.group("Panels", Panel), dialogs = yield* Node.group("Dialogs", Dialog)
     const locks = yield* Node.group("Locks", Lock)
-    yield* Node.connect(Player.anyone.pressed(Desk.Open), ({ data }) => panels.spawn(data))
-    yield* Node.connect(Player.anyone.pressed(Desk.Ask), Effect.fnUntraced(function*({ data: { each } }) {
+    yield* Node.connect(Player.anyone.told(Open), ({ data }) => panels.spawn({ by: data.by }))
+    yield* Node.connect(Player.anyone.told(Ask), Effect.fnUntraced(function*({ data: { each } }) {
       const dialog = yield* dialogs.spawn()
       for (const by of each) yield* dialog.add({ by })
     }))
-    yield* Node.connect(Player.anyone.pressed(Desk.Lock), () => locks.spawn())
-    yield* Node.connect(Player.anyone.pressed(Desk.Close), () => panels.free())
+    yield* Node.connect(Player.anyone.told(Shut), () => locks.spawn())
+    yield* Node.connect(Player.anyone.told(Close), () => panels.free())
     return {
       ear: ear.heard, sibling: sibling.heard,
       panels: Effect.flatMap(panels.all, Effect.forEach(panel => panel.ok)),
@@ -418,20 +424,20 @@ class Office extends Node.Service<Office>()("Office", {
     }
   })
 }) {}
-const Offices = Node.simulation(Office, { input: [Desk] })
+const Offices = Node.simulation(Office, { input: [Desk], accepts: [Open, Ask, Shut, Close] })
 
 const seen = (state: State) => at(Office, state, ({ ear, sibling, panels, dialogs }) =>
   Effect.all({ ear, sibling, panels, dialogs }))
 const office = open(Offices)
-const does = (...input: readonly Input.Pressable[]) => Input.raise(Input.neutral, ...input)
+const does = (...input: readonly Input.Act[]) => Input.raise(Input.neutral, ...input)
 /** Run frames of a fixed roster. */
 const drive = (state: State, ...frames: readonly Frames["frames"][]) =>
   frames.reduce((state, frames) => office.tick(state, { players: state.players, frames }), state)
-const panel = (by: Player.Id | null) => ({ [one]: does(Desk.Open({ by })) })
+const panel = (by: Player.Id | null) => ({ [one]: does(new Open({ by })) })
 const ok = does(Desk.Ok)
 /** What a pad sends when South goes down, and while it is held. */
 const south = () => {
-  const pad = TestDevices.seats({ actions: [Desk] }).button(0, "South", true)
+  const pad = TestDevices.seats([{ controls: [DeskKeys] }]).button(0, "South", true)
   return { down: pad.sample()[0]!, held: pad.sample()[0]! }
 }
 
@@ -468,17 +474,17 @@ describe("input", () => {
     expect(save(office, drive(open, { [one]: ok, [two]: down }, { [two]: held }))).toBe(save(office, drive(open, { [one]: ok }, {})))
   })
 
-  it.effect("brings every choice of a tick, by slot and then in the order made, without data that does not fit", () =>
+  it.effect("brings every message of a tick, by slot and then in the order made, without data that does not fit", () =>
     Effect.gen(function*() {
       class Till extends Node.Service<Till>()("Till", {
         make: Effect.fnUntraced(function*() {
           const log = yield* Node.state<readonly string[]>([])
-          yield* Node.connect(Player.anyone.pressed(Pad.Pay), ({ by: player, data }) => log.update(all => [...all, `${player}: ${data.coins}`]))
+          yield* Node.connect(Player.anyone.told(Pay), ({ by: player, data }) => log.update(all => [...all, `${player}: ${data.coins}`]))
           return { log: log.get }
         })
       }) {}
-      const game = open(Node.simulation(Till, { input: [Pad] })), players = present([one, two])
-      const pays = (...data: readonly Schema.Json[]) => ({ ...Input.neutral, actions: { [Pad.Pay.id]: data } })
+      const game = open(Node.simulation(Till, { accepts: [Pay] })), players = present([one, two])
+      const pays = (...data: readonly Schema.Json[]) => ({ ...Input.neutral, actions: { [Pay.tag]: data } })
       const after = game.tick(game.start(players), {
         players, frames: { [two]: pays({ coins: [3] }), [one]: pays({ coins: [1] }, { coins: "two" }, { coins: [2, 2] }) }
       })
@@ -486,14 +492,14 @@ describe("input", () => {
     }))
 
   it("is a press when a tap is shorter than a tick, and one press however long a button is held", () => {
-    const keys = TestDevices.seats({ actions: [Desk] })
+    const keys = TestDevices.seats([{ controls: [DeskKeys] }])
     const tapped = drive(office.start(present([one])), { [one]: keys.tap("Space").sample()[0]! })
     expect(seen(tapped).ear).toMatchObject({ go: "0", held: 1 })
 
     const first = keys.key("Space", true).key("KeyD", true).sample()[0]!, second = keys.sample()[0]!
-    const guess = Input.predict(Input.raise(first, Desk.Open({ by: null })))
+    const guess = Input.predict(Input.raise(first, new Open({ by: null })))
     const held = seen(drive(office.start(present([one])), { [one]: first }, { [one]: second }, { [one]: guess }, { [one]: guess }))
-    // A prediction goes on holding. It neither presses nor chooses again.
+    // A prediction goes on holding. It neither presses nor tells again.
     expect(held).toMatchObject({ ear: { go: "0", held: 4, pushed: 4 }, panels: [] })
   })
 })
@@ -501,9 +507,9 @@ describe("input", () => {
 describe("a capture", () => {
   it("holds back from the tick after it was made, for as long as its node lives", () => {
     const pushing = { ...ok, actions: { ...ok.actions, [Desk.Push.id]: 1 } }, start = office.start(present([one]))
-    const opening = drive(start, { [one]: Input.raise(pushing, Desk.Open({ by: null })) })
+    const opening = drive(start, { [one]: Input.raise(pushing, new Open({ by: null })) })
     expect(seen(opening)).toMatchObject({ ear: { ok: "0", pushed: 1 }, panels: [""] })
-    const during = drive(opening, { [one]: pushing }, { [one]: Input.raise(pushing, Desk.Close({})) })
+    const during = drive(opening, { [one]: pushing }, { [one]: Input.raise(pushing, new Close()) })
     expect(seen(during)).toMatchObject({ ear: { ok: "0", pushed: 1 }, panels: [] })
     // What is held comes back once the panel is gone. A press that was made meanwhile does not.
     const after = drive(during, { [one]: { ...Input.neutral, actions: { [Desk.Push.id]: 1 } } })
@@ -524,7 +530,7 @@ describe("a capture", () => {
   it("made last is in front, and of two in one tick the later one", () => {
     const start = office.start(present([one]))
     expect(seen(drive(start, panel(null), panel(null), { [one]: ok })).panels).toEqual(["", "0"])
-    const both = { [one]: does(Desk.Open({ by: null }), Desk.Open({ by: null })) }
+    const both = { [one]: does(new Open({ by: null }), new Open({ by: null })) }
     expect(seen(drive(start, both, { [one]: ok })).panels).toEqual(["", "0"])
   })
 
@@ -534,7 +540,7 @@ describe("a capture", () => {
   })
 
   it("of a player inside one of everybody keeps the input of that player", () => {
-    const asked = drive(office.start(present([one, two, three])), { [one]: does(Desk.Ask({ each: [two, three] })) })
+    const asked = drive(office.start(present([one, two, three])), { [one]: does(new Ask({ each: [two, three] })) })
     const inside = seen(drive(asked, { [one]: ok, [two]: ok, [three]: ok }))
     // The dialog and what is below it hear whoever has no panel in it, and nobody outside hears anything.
     expect(inside).toMatchObject({ ear: { ok: "" }, dialogs: [{ ok: "0", ear: "0", inner: ["1", "2"] }] })
@@ -553,7 +559,7 @@ describe("two actions on one button", () => {
 
   it("are one press for a panel that waits for it, and stay with the panel until the button is let go", () => {
     const { down, held } = south(), open = drive(office.start(present([one])), panel(null))
-    const pressed = drive(open, { [one]: down }, { [one]: Input.raise(held, Desk.Close({})) })
+    const pressed = drive(open, { [one]: down }, { [one]: Input.raise(held, new Close()) })
     expect(seen(pressed)).toMatchObject({ ear: { ok: "", go: "", held: 0 }, panels: [] })
     // The panel is gone, and the button is still down.
     const still = drive(pressed, { [one]: held }, { [one]: held })
@@ -566,7 +572,7 @@ describe("two actions on one button", () => {
   })
 
   it("are not taken by a node that holds one back and waits for neither", () => {
-    const state = drive(office.start(present([one])), { [one]: does(Desk.Lock({})) }, { [one]: south().down })
+    const state = drive(office.start(present([one])), { [one]: does(new Shut()) }, { [one]: south().down })
     expect(seen(state).ear).toMatchObject({ ok: "0", go: "", held: 0 })
   })
 
@@ -638,7 +644,7 @@ describe("the nodes of a game", () => {
 describe("a long race", () => {
   const Join = 100, Leave = 420, Return = 500, Length = 900, laps = { laps: 1 }
   const race = open(RaceGame, laps)
-  const pad = () => TestDevices.seats({ actions: [Sail, Ui] })
+  const pad = () => TestDevices.seats([{ controls: [LeftSail, UiKeys] }])
   const pads = new Map([
     // Opens the bag, looks at both items and takes the first with the button that also boosts, which stays down.
     [one, pad().at(200, it => it.tap("Tab")).at(205, it => it.tap("ArrowDown")).at(208, it => it.tap("ArrowUp"))

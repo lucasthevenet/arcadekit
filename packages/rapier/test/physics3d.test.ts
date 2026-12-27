@@ -268,9 +268,9 @@ it.effect("bad rotations, illegal impulses and a later system failure leave the 
   Effect.gen(function*() {
     const physics = Physics3D.define()
     const Keys = Input.actions("Physics3d", {
-      Spin: Input.button([Input.key("KeyS")]),
-      Broken: Input.button([Input.key("KeyB")]),
-      Fail: Input.button([Input.key("KeyF")])
+      Spin: Input.button(),
+      Broken: Input.button(),
+      Fail: Input.button()
     })
     const edit = System.define("Edit", {
       phase: Phase.intent, actions: { Spin: Keys.Spin, Broken: Keys.Broken },

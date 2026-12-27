@@ -9,8 +9,9 @@ import { Draw3D, Three } from "@arcadekit/three"
 import { Vgpu } from "@arcadekit/vgpu"
 import { presentUntil, stage } from "../../packages/arcadekit/test/surfaces.ts"
 
-const memory = Layer.provide(Input.layerBindings({ key: "nodes" }), KeyValueStore.layerMemory)
-const Key = Input.actions("Nodes", { Turn: Input.button([Input.key("KeyT")]) })
+const memory = Layer.provide(Input.layerStore({ key: "nodes" }), KeyValueStore.layerMemory)
+const Key = Input.actions("Nodes", { Turn: Input.button() })
+const KeyKeys = Input.bind(Key, { Turn: [Input.key("KeyT")] })
 
 /** A lamp on an arm. The arm turns when somebody presses the key, and the lamp goes with it. */
 class Lamp extends Node.Service<Lamp>()("Lamp", {
@@ -72,12 +73,12 @@ class Space extends Node.Service<Space>()("Space", {
 }) {}
 
 const flat = Browser.game(Flat, ArmView, { size })
-const options = { input: [Key] }
+const input = Input.layer(KeyKeys)
 const games = {
-  Canvas: (at: Element) => Effect.provide(Browser.attach(flat, at, options), Canvas.layer),
-  Pixi: (at: Element) => Effect.provide(Browser.attach(flat, at, options), Pixi.layer),
-  Three: (at: Element) => Effect.provide(Browser.attach(Browser.surface(Space, { size }), at, options), Three.layer),
-  Vgpu: (at: Element) => Effect.provide(Browser.attach(flat, at, options), Vgpu.layer)
+  Canvas: (at: Element) => Effect.provide(Browser.attach(flat, at), [Canvas.layer, input]),
+  Pixi: (at: Element) => Effect.provide(Browser.attach(flat, at), [Pixi.layer, input]),
+  Three: (at: Element) => Effect.provide(Browser.attach(Browser.surface(Space, { size }), at), [Three.layer, input]),
+  Vgpu: (at: Element) => Effect.provide(Browser.attach(flat, at), [Vgpu.layer, input])
 }
 
 /** The middle of whatever is green. */

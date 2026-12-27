@@ -5,7 +5,7 @@
  * it. The page that shows it is in `profiling-view.ts`. The clock lives on the host, not in the game.
  */
 import { Effect, Random, Schema } from "effect"
-import { Input, Message, Node } from "arcadekit"
+import { Message, Node } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 import { Body, Physics2D, Shape } from "arcadekit/physics/2d"
 
@@ -29,7 +29,7 @@ export class Scored extends Message.make("Scored", { points: Schema.Int }) {}
 export class Released extends Message.make("Released", { x: Schema.Number, burst: Schema.Boolean }) {}
 
 /** A marble dropped at `x`, or a burst of twenty across the board. */
-export const Feed = Input.actions("Feed", { Drop: Input.choice({ x: Schema.Number, burst: Schema.Boolean }) })
+export class Drop extends Message.player("Feed.Drop", { x: Schema.Number, burst: Schema.Boolean }) {}
 
 const collect = System.define("Collect", {
   query: marbles, phase: Phase.contacts, sends: [AddScore], commands: true
@@ -61,7 +61,7 @@ export class PegDrop extends Node.Service<PegDrop>()("PegDrop", {
       for (let i = 1; i < 7; i++) world.spawn(Body.prefab, Body.at(divider, { x: i * 1.6, y: 7.8 }))
     })
     const score = yield* Node.state(0)
-    yield* Node.connect(Input.pressed(Feed.Drop), Effect.fnUntraced(function*({ x, burst }) {
+    yield* Node.connect(Node.told(Drop), Effect.fnUntraced(function*({ x, burst }) {
       const count = Math.min(burst ? 20 : 1, 80 - (yield* board.view).count(marbles))
       if (count <= 0) return
       const falling = yield* Effect.forEach(Array.from({ length: count }, (_, i) => i), Effect.fnUntraced(function*(i) {
@@ -81,4 +81,4 @@ export class PegDrop extends Node.Service<PegDrop>()("PegDrop", {
   })
 }) {}
 
-export const PegDropGame = Node.simulation(PegDrop, { input: [Feed], players: 1, emits: [Released, Scored] })
+export const PegDropGame = Node.simulation(PegDrop, { accepts: [Drop], players: 1, emits: [Released, Scored] })

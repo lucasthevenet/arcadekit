@@ -3,7 +3,7 @@
  * types is the test: a line under `@ts-expect-error` that starts to compile fails it.
  */
 import { type Context, Effect, type Option, Schema, type Scope } from "effect"
-import { Input, Node, Player, Seat, Session } from "arcadekit"
+import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Replica } from "arcadekit/replication"
 
@@ -12,11 +12,13 @@ declare const transport: Context.Service.Shape<typeof Session.Transport>
 const online = Effect.provideService(Session.Transport, transport)
 const runs = <A, E>(_: Effect.Effect<A, E, Scope.Scope>) => {}
 
-const Pad = Input.actions("Pad", { Play: Input.choice({ card: Schema.Int }) })
+const Pad = Input.actions("Pad", { Fan: Input.button() })
+const PadKeys = Input.bind(Pad, { Fan: [Input.key("Space")] })
+class Play extends Message.player("Pad.Play", { card: Schema.Int }) {}
 class Hand extends Node.Service<Hand>()("Hand", {
   make: Effect.gen(function*() {
     const cards = yield* Node.state<readonly number[]>([])
-    yield* Node.connect(Input.pressed(Pad.Play), ({ card }) => cards.update(all => all.filter(it => it !== card)))
+    yield* Node.connect(Node.told(Play), ({ card }) => cards.update(all => all.filter(it => it !== card)))
     return { cards: cards.get }
   })
 }) {}
@@ -26,8 +28,8 @@ class Table extends Node.Service<Table>()("Table", {
     return { stake }
   })
 }) {}
-const Cards = Node.simulation(Table, { input: [Pad] })
-const View = Replica.define({ name: "View", version: 1, input: Pad, shared: Schema.Int, owner: Schema.Array(Schema.Int) })
+const Cards = Node.simulation(Table, { accepts: [Play] })
+const View = Replica.define({ name: "View", version: 1, input: Pad, accepts: [Play], shared: Schema.Int, owner: Schema.Array(Schema.Int) })
 const table = View.project(Cards, { shared: commit => commit.tick, owner: () => [] })
 const props = { stake: 5 }
 
@@ -90,11 +92,11 @@ class Held extends Node.Service<Held>()("Held", {
   })
 }) {}
 const ScreenView = Browser.node(Screen, h => h.p("cards"))
-runs(Browser.run(ScreenView, element, { input: [View], props: { at: Session.here() } }).pipe(online))
+runs(Browser.run(ScreenView, element, { props: { at: Session.here() } }).pipe(Effect.provide(Input.layer(PadKeys)), online))
 // @ts-expect-error the place may be a room, so the program provides the way there
-runs(Browser.run(ScreenView, element, { input: [View], props: { at: Session.here() } }))
+runs(Browser.run(ScreenView, element, { props: { at: Session.here() } }).pipe(Effect.provide(Input.layer(PadKeys))))
 // @ts-expect-error the page samples nothing that the view lists
-runs(Browser.run(ScreenView, element, { input: [], props: { at: Session.here() } }).pipe(online))
+runs(Browser.run(ScreenView, element, { props: { at: Session.here() } }).pipe(online))
 
 const match = Session.run(Cards, { props, people: 2, fill: 3, record: true })
 runs(match)

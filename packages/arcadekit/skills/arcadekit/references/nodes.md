@@ -51,31 +51,46 @@ export class Beacon extends Node.Service<Beacon>()("Beacon", {
 
 | Kind | Use |
 | --- | --- |
-| `Input.axis([...sources])` | A value from -1 to 1, such as steering |
-| `Input.button([...sources])` | Anything on or off. Leave out the sources for a button that is only on the page. |
-| `Input.choice({ fields })` | Something with data, such as the item to buy. Only the page makes one, as `Shop.Buy({ item })`. |
+| `Input.axis({ steps? })` | A value from -1 to 1, such as steering |
+| `Input.vector({ steps?, deadZone? })` | A direction, read as `{ x, y }` and never longer than 1, such as where to walk. In `Input.bind` it has `{ x: [...], y: [...] }`. Do not make it of two axes |
+| `Input.button({ repeat?, global? })` | Anything on or off |
+
+What carries data, such as the item to buy, is a message of the player: `class Buy extends Message.player("Shop.Buy", { item: Schema.String }) {}`. A view sends `new Buy({ item })`. If a key could do it, it is an input. If it carries data, it is a message.
 
 ```ts
 // src/run/controls.ts
 import { Input } from "arcadekit"
 
-const left = { x: 0, y: 0, width: 0.5, height: 1 }
-const right = { ...left, x: 0.5 }
-
 export const Helm = Input.actions("Helm", {
-  Steer: Input.axis([
-    Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX"), Input.pointer("x", { zone: left })
-  ]),
-  Lamp: Input.button([Input.key("Space"), Input.pad("South"), Input.click({ zone: right })])
+  Steer: Input.axis(),
+  Lamp: Input.button()
 })
 export const Menu = Input.actions("Menu", {
-  Confirm: Input.button([Input.key("Enter"), Input.pad("South")]),
-  Switch: Input.button([Input.key("Tab"), Input.pad("Right")]),
-  Pause: Input.button([Input.key("Escape"), Input.pad("Start")])
+  Confirm: Input.button(),
+  Switch: Input.button(),
+  Pause: Input.button()
 })
 ```
 
-A pointer axis reads the position inside its zone. It follows a resting mouse too, so give an on-screen stick `hover: false`. Zones are fractions of the surface. Read [Input and local players](https://arcadekit.dev/guides/input/).
+The rules name no device. Say beside the page which keys drive each action, and import that file only from the entry and the tests of the page.
+
+```ts
+// src/web/keys.ts
+import { Input } from "arcadekit"
+import { Helm, Menu } from "../run/controls.ts"
+
+export const HelmKeys = Input.bind(Helm, {
+  Steer: [Input.keys("ArrowLeft", "ArrowRight"), Input.padAxis("LeftX", { deadZone: 0.15 })],
+  Lamp: [Input.key("Space"), Input.pad("South"), Input.pointerDown()]
+})
+export const MenuKeys = Input.bind(Menu, {
+  Confirm: [Input.key("Enter"), Input.pad("South")],
+  Switch: [Input.key("Tab"), Input.pad("Right")],
+  Pause: [Input.key("Escape"), Input.pad("Start")]
+})
+```
+
+Every action needs a line. `[]` is for a button that only the page has. The [entry](./layout.md) gives the tables to `Input.layer`, and a page that lacks one does not compile. For touch, a button or a wheel that a player sees [holds its action](./browser.md). Read [Input and local players](https://arcadekit.dev/guides/input/).
 
 ## Put nodes together
 
@@ -140,7 +155,7 @@ export const RunGame = Node.simulation(Run, {
 })
 ```
 
-`Node.simulation` makes a class the root of a game. `input` lists every group its nodes read, `emits` every message they announce and `accepts` every `Message.authority` they hear. A game that forgets one, or lacks a node that another one asks for, does not compile. The error names it. `players`, `rate` and `version` limit the players, set the ticks per second and name the rules. Every session of the game keeps to them.
+`Node.simulation` makes a class the root of a game. `input` lists every group its nodes read, `emits` every message they announce and `accepts` every `Message.player` and `Message.authority` they hear. A game that forgets one, or lacks a node that another one asks for, does not compile. The error names it. `players`, `rate` and `version` limit the players, set the ticks per second and name the rules. Every session of the game keeps to them.
 
 ## Choose the tool
 
@@ -162,10 +177,11 @@ export const RunGame = Node.simulation(Run, {
 | A place | `Node2D.place({ x, y })` or `Node3D.place`. Children go where their parent goes. `Node2D.pose` is where the node is in the game. |
 | Something for each player | `yield* Player.each("Cars", Car)`, then `all`, `of(id)` and `renew(id)`. `props` and `wire` go in its third argument. A node in there finds its player in `yield* Player.Me`. |
 | Held controls | `yield* Input.read(Group)` in the branch of a player, `Player.of(id).read(Group)` for one you name, `Player.anyone.read(Group)` for all |
-| A press or a choice | `Node.connect(Input.pressed(Group.Fire), ...)` in the branch of a player. `Player.anyone.pressed(Group.Fire)` hears everybody and brings `{ by, data }`. |
+| A press | `Node.connect(Input.pressed(Group.Fire), ...)` in the branch of a player. `Player.anyone.pressed(Group.Fire)` hears everybody and brings `{ by }`. |
+| A message of a player | `Node.connect(Node.told(Buy), ...)` in the branch of a player. `Player.anyone.told(Buy)` hears everybody and brings `{ by, data }`. List it in `accepts`. |
 | Hear who comes and goes | `Node.connect(Player.joined, ({ id, slot }) => ...)`, and `Player.left`. The branches of the player are there in both. |
 | Hold back controls | `Input.capture([Drive])` for the player of the branch, `Player.anyone.capture([Drive])` for all, for as long as the node lives. A node of the page uses `Seat.anyone.capture`. |
-| A bot | `make: Input.drive(Drive, think)` in a node of the branch of a player. `think` gives `{ Steer: 1 }` in place of what the devices say, or `undefined` to leave them the controls. |
+| A bot | `make: Input.drive(Drive, think)` in a node of the branch of a player. `think` gives `{ Steer: 1 }` in place of what the devices say, or `undefined` to leave them the controls. `Player.drive(think)` does the same with a list of messages. |
 | Tell the page or a policy | `Node.announce(message)`, listed in `emits` |
 | Hear an answer of the authority | `Node.connect(Node.told(Message), ...)`, listed in `accepts` |
 | A physics body, or a trigger | [`Body2D.make` or `Body2D.area`](./worlds.md), with `entered` and `exited` |
@@ -175,7 +191,7 @@ Signals go up and calls go down. A child never imports its parent. It emits a si
 ## Follow a tick in order
 
 1. Bots say what they do with their controls. `Player.left` is told, the branches of whoever left end, the branches of whoever joined are made, and `Player.joined` is told. Then comes what the authority sent.
-2. Presses and choices, player by player in the order they were made.
+2. Presses and messages, player by player in the order they were made.
 3. Timers that are due.
 4. `Node.process`, each node before its children, and children in the order they were added. A node that joined in this tick waits for the next one.
 5. The physics step, and the contacts it found.

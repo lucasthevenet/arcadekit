@@ -1,8 +1,8 @@
 import { Effect, Fiber } from "effect"
-import { Node, Session } from "arcadekit"
+import { Input, Node, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
-import { Art, garageOf, type OnCourse, Pad, Sprint, SprintGame } from "./assets.ts"
+import { Art, garageOf, type OnCourse, PadKeys, Sprint, SprintGame } from "./assets.ts"
 
 /** The track. `Node.load` holds the lease of the car for as long as this node lives, and gives nothing until it is there. */
 class SprintView extends Node.Service<SprintView>()("SprintView", {
@@ -44,7 +44,7 @@ export const screen = Browser.node(Garage, Effect.fnUntraced(function*(h, { read
 
 /** Mount on localhost or HTTPS so Web Crypto can verify the course. */
 export const play = (element: HTMLElement) =>
-  Browser.run(screen, element, { input: [Pad] }).pipe(Effect.provide([Asset.layer(), Canvas.layer]))
+  Browser.run(screen, element).pipe(Effect.provide([Asset.layer(), Canvas.layer, Input.layer(PadKeys)]))
 
 /** Interrupting the host on `pagehide` ends every node, which gives every lease back. */
 export const mount = (element: HTMLElement) => {

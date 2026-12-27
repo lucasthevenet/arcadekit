@@ -64,15 +64,16 @@ The entry supplies storage and a renderer. The same nodes run in a test without 
 ```ts
 // src/web/main.ts
 import { Effect, Fiber } from "effect"
+import { Input } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { IndexedDB } from "arcadekit/save"
-import { Helm, Menu } from "../run/controls.ts"
+import { HelmKeys, MenuKeys } from "./keys.ts"
 import { CampaignScreen } from "./views.ts"
 
 export function mount(element: HTMLElement) {
-  const play = Browser.run(CampaignScreen, element, { input: [Helm, Menu] }).pipe(
+  const play = Browser.run(CampaignScreen, element).pipe(
     Effect.scoped,
-    Effect.provide([IndexedDB.layer("beacon-run"), Canvas.layer]),
+    Effect.provide([IndexedDB.layer("beacon-run"), Canvas.layer, Input.layer(HelmKeys, MenuKeys)]),
     Effect.tapError(error => Effect.logError(error))
   )
   const fiber = Effect.runFork(play)
@@ -80,6 +81,6 @@ export function mount(element: HTMLElement) {
 }
 ```
 
-`input` lists every group the page binds, and its games, which stand for the groups they list. A group left out has no devices.
+`Input.layer` takes the [table of keys](./nodes.md) of every group that the page or its games listen to. Without one of them the entry does not compile, and the error names the action.
 
 See [nodes](./nodes.md), [the page](./page.md), [browser integration](./browser.md) and [testing](./testing.md).

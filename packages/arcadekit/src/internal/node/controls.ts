@@ -1,8 +1,12 @@
 /** What players do, as a node asks for it: for one that it names, for the owner of its branch, or for everybody. */
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
-import type { Action, Group, Pressable } from "../../input/actions.js"
-import { doing } from "./bots.js"
+import type { Action, Group } from "../../input/actions.js"
+import type { Act } from "../../input/frame.js"
+import type { FromPlayer, Sent } from "../../Message.js"
+import { partsOf, strongest } from "../parts.js"
+import { acting, isFromPlayer } from "../said.js"
+import { type Doing, doing, sending } from "./bots.js"
 import { cellOf, type Heard, heardAs, signalOf } from "./cell.js"
 import { Current, Here, type Live, Making, Me, pageOf, pathOf, rest, type Run } from "./tree.js"
 
@@ -28,56 +32,66 @@ export const own: Whose = (node, context) => {
 const asking = <A>(ask: (node: Live, context: Context.Context<never>) => A): Effect.Effect<A> =>
   Effect.map(Effect.context<never>(), context => ask(Context.getUnsafe(context as Context.Context<Current>, Current), context))
 
-/** The axes and buttons of a group on this tick. Of everybody it is the strongest axis, and any button that is down. */
+/** What the actions of a group read on this tick. Of everybody it is the strongest axis, the longest vector and any button that is down. */
 export const valuesOf = (group: Group, whose: Whose) => asking((node, context) => {
   const { tree } = node, { beat } = rest(node), player = whose(node, context)
   if (!beat) throw new TypeError("There is input only while the game ticks")
-  const of = (player: string, action: string) => tree.hears(node, player, action) ? beat.level(player, action) : 0
-  return Object.fromEntries(Object.entries(group).flatMap(([name, { id, control }]) => {
-    if (control._tag === "Choice") return []
-    const value = player !== undefined ? of(player, id)
-      : beat.players.reduce((most, { id: other }) => {
-        const next = of(other, id)
-        return Math.abs(next) > Math.abs(most) ? next : most
-      }, 0)
-    return [[name, control._tag === "Axis" ? value : value !== 0]]
-  }))
+  const all = (player === undefined ? beat.players.map(({ id }) => id) : [player]).map(player =>
+    (action: string) => tree.hears(node, player, action) ? beat.level(player, action) : 0)
+  return Object.fromEntries(Object.entries(group).map(([name, action]) => [name, strongest(action, all)]))
 })
 
-interface Press {
+interface Did {
   readonly player: string
   readonly data: unknown
 }
 
-/** A press or a choice of the owner of the branch, with the data of the choice. */
-export const ownPress = (action: Action): Effect.Effect<Heard<unknown>> => asking((node, context) => {
-  const player = own(node, context)
-  return player === undefined ? heardAs(signalOf<Press>(node.tree.channel(`${action.id}/`)), ({ data }) => data)
-    : signalOf(node.tree.channel(`${action.id}/${player}`))
+/** One player presses this button or sends this message, by its id or tag. It is heard with the data of the message. */
+export const didOf = (name: string, whose: Whose): Effect.Effect<Heard<unknown>> => asking((node, context) => {
+  const player = whose(node, context)
+  return player === undefined ? heardAs(signalOf<Did>(node.tree.did(name)), ({ data }) => data)
+    : signalOf(node.tree.did(name, player))
 })
 
-/** Press a button for a seat, as its key does. */
-export const pressing = (input: Pressable, whose: Whose): Effect.Effect<void> =>
-  asking((node, context) => pageOf(node).press(input, whose(node, context)))
+/** The same of everybody, with who it was. */
+export const didAny = (name: string): Effect.Effect<Heard<Did>> => asking(node => signalOf(node.tree.did(name)))
 
-/** Hold actions back from every node that is neither the one that is made nor below it. */
-export const captured = (what: "all" | readonly (Action | Group)[], whose: Whose): Effect.Effect<void, never, Making> =>
+/** What the owner of the branch tells the game. */
+export const ownTold = ({ tag }: FromPlayer): Effect.Effect<Heard<unknown>> => didOf(tag, (node, context) => {
+  if (node.tree.page) throw new TypeError(`${pathOf(node)} is part of a page, and ${tag} is for a game. A view can call a method of the node`)
+  return own(node, context)
+})
+
+/** Press a button or send a message for a seat, as a click does. */
+export const acts = (act: Act, whose: Whose): Effect.Effect<void> =>
+  asking((node, context) => pageOf(node).act(acting(act), whose(node, context)))
+
+/** Hold actions and messages back from every node that is neither the one that is made nor below it. */
+export const captured = (what: "all" | readonly (Action | Group | FromPlayer)[], whose: Whose): Effect.Effect<void, never, Making> =>
   asking((node, context) => {
-    const actions = what === "all" ? what : new Set(what.flatMap(one =>
-      "id" in one && "control" in one ? [one as Action] : Object.values(one as Group)).map(({ id, control }) => {
+    const actions = what === "all" ? what : new Set(what.flatMap(one => {
+      if (isFromPlayer(one)) return [one.tag]
+      return ("id" in one && "control" in one ? [one as Action] : Object.values(one as Group)).flatMap(partsOf).map(({ id, control }) => {
         if (control._tag === "Button" && control.global) throw new TypeError(`Nobody can hold back a global action: ${id}`)
         return id
-      }))
+      })
+    }))
     Context.getUnsafe(context as Context.Context<Making>, Making).captures.push({ actions, player: whose(node, context) })
   })
 
 /** Work the controls of the owner of the branch for as long as the node that is made lives. */
-export const driving = (group: Group, think: Run<Readonly<Record<string, unknown>> | undefined>): Effect.Effect<void, never, Making> =>
+export const driving = (group: Group, think: Run<Readonly<Record<string, unknown>> | undefined>) =>
+  bot(think, said => doing(group, said))
+
+/** Send the messages of the owner of the branch for as long as the node that is made lives. */
+export const telling = (think: Run<readonly Sent[] | undefined>) => bot(think, (sent, node) => sending(node.tree.plays.keys(), sent))
+
+const bot = <A>(think: Run<A | undefined>, does: (said: A, node: Live) => Doing): Effect.Effect<void, never, Making> =>
   asking((node, context) => {
     if (node.tree.page) throw new TypeError(`${pathOf(node)} is part of a page, and a bot plays in a game`)
     const { drives } = Context.getUnsafe(context as Context.Context<Making>, Making)
     drives.push({
       player: own(node, context), down: cellOf<readonly string[]>(node, []),
-      think: Effect.map(think, said => said && doing(group, said))
+      think: Effect.map(think, said => said === undefined ? undefined : does(said, node))
     })
   })

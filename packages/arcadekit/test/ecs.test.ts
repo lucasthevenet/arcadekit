@@ -4,14 +4,11 @@ import { type Context, Effect, Option, Schema } from "effect"
 import { Input, Node, Player } from "arcadekit"
 import { Entity, Phase, Query, Resource, System, World } from "arcadekit/ecs"
 import { Story } from "arcadekit/testing"
-import {
-  Cargo, Courier, Couriers, CouriersGame, Course, Delivered, Dispatched, Drift, FinishLine,
-  Frozen, InvalidSpeed, Movers, Orders, Packages, Position, Velocity
-} from "./fixtures/couriers/couriers.ts"
+import { Cargo, Courier, Couriers, CouriersGame, Course, Delivered, Dispatch, Dispatched, Drift, FinishLine, Frozen, InvalidSpeed, Movers, Packages, Position, Velocity } from "./fixtures/couriers/couriers.ts"
 
 const you = Player.Id.make("0")
 const payload = (x = 0) => ({ position: { x, y: 8 }, velocity: { x: 1, y: -1 }, cargo: { parcel: "box" } })
-const order = Orders.Dispatch({ parcel: "a", speed: 3 })
+const order = new Dispatch({ parcel: "a", speed: 3 })
 const course = (couriers: Context.Service.Shape<typeof Couriers>) => couriers.course
 
 it.effect("a node spawns before motion, and what a system sends drives its state", () => Effect.gen(function*() {
@@ -21,7 +18,7 @@ it.effect("a node spawns before motion, and what a system sends drives its state
     story.tick(ticks)
     return story.emitted.slice(before).map(fact => fact.message)
   }
-  story.raise(you, Orders.Dispatch({ parcel: "a", speed: 0 }))
+  story.raise(you, new Dispatch({ parcel: "a", speed: 0 }))
   assert.deepEqual(run(), [new InvalidSpeed()])
   assert.equal(story.read(course).size, 0)
   story.raise(you, order)
@@ -54,10 +51,10 @@ it.effect("what a system sends can end the node of its world, and the next one o
     })
   }) {}
   const story = yield* Story.simulate(
-    Node.simulation(Delivery, { input: [Pad, Orders], emits: [Dispatched, InvalidSpeed, Delivered] }), { roster: [you] }
+    Node.simulation(Delivery, { input: [Pad], accepts: [Dispatch], emits: [Dispatched, InvalidSpeed, Delivered] }), { roster: [you] }
   )
   const courses = () => story.read(delivery => delivery.courses)
-  story.press(you, order)
+  story.tell(you, order)
   const id = courses()[0]!.rows(Movers)[0]!.entity
   story.tick(3)
   assert.deepEqual(story.read(delivery => delivery.done), [{ parcel: "a" }])
@@ -65,7 +62,7 @@ it.effect("what a system sends can end the node of its world, and the next one o
   story.press(you, Pad.Again)
   assert.deepEqual(story.read(delivery => delivery.done), [])
   assert.deepEqual(courses().map(world => world.size), [0])
-  story.press(you, order)
+  story.tell(you, order)
   assert.deepEqual(courses().map(world => world.size), [1])
   assert.equal(courses()[0]!.has(id), false)
 }))
@@ -132,7 +129,7 @@ it.effect("same-phase structural changes wait for the barrier and later phases s
 
 it.effect("resource access, sparse values, actions, frequency and system order are explicit", () => Effect.gen(function*() {
   const Total = Resource.make("Total", Schema.Int, () => 0)
-  const Pad = Input.actions("Ecs", { Boost: Input.button([Input.key("Space")]) })
+  const Pad = Input.actions("Ecs", { Boost: Input.button() })
   const Multiply = System.define("Multiply", {
     phase: Phase.motion, write: { total: Total }, query: Query.make({ write: { package: Cargo } })
   }).make(({ resources, rows }) => {

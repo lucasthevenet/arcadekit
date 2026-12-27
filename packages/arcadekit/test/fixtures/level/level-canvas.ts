@@ -7,7 +7,7 @@ import { Asset } from "arcadekit/assets"
 import { Canvas, Browser } from "arcadekit/browser"
 import { Region } from "arcadekit/level"
 import { Scalar } from "arcadekit/math"
-import { AlpineGame, AlpineRoute, catalog, Controls, Freight, length, sections } from "./level.ts"
+import { AlpineGame, AlpineRoute, Controls, Ready, catalog, length, sections, ControlsKeys } from "./level.ts"
 import { height, painter, width } from "./alpine-art.ts"
 
 const paint = painter()
@@ -30,7 +30,7 @@ class RouteView extends Node.Service<RouteView>()("RouteView", {
 
 /**
  * The dispatcher of this machine. Loading maps is work outside simulation time, so a node of the page holds the session
- * and fetches what the train asks for, then hands the plans over as `Freight.Ready`. That is input, which a session
+ * and fetches what the train asks for, then hands the plans over as `Ready`. That is input, which a session
  * records, so replays and restores never need the editor files again.
  */
 class Dispatcher extends Node.Service<Dispatcher>()("Dispatcher", {
@@ -48,7 +48,7 @@ class Dispatcher extends Node.Service<Dispatcher>()("Dispatcher", {
       yield* asked.set(key)
       // A map that cannot be read is a broken build, not a state this game plays on.
       const load = Effect.scoped(Effect.orDie(Region.load(maps, enter)))
-      yield* Node.fork(Effect.flatMap(load, chunks => Seat.of(Seat.first).press(Freight.Ready({ chunks }))))
+      yield* Node.fork(Effect.flatMap(load, chunks => Seat.of(Seat.first).tell(new Ready({ chunks }))))
     }))
     return { match, zoom: zoom.set }
   })
@@ -137,10 +137,10 @@ const Page = Browser.node(Dispatcher, (h, { match, zoom }) => h.div.class("hud")
 ))
 
 export const play = (element: HTMLElement, sources: readonly string[]) =>
-  Browser.run(Page, element, { props: { maps: catalog(sources) }, input: [Controls] }).pipe(
+  Browser.run(Page, element, { props: { maps: catalog(sources) } }).pipe(
     Effect.scoped,
     Effect.provide([
       Asset.layer({ maxEntries: 2 }), Canvas.configure({ pixelRatio: 2 }).layer,
-      Layer.provide(Input.layerBindings({ key: "level" }), KeyValueStore.layerMemory)
+      Layer.provide(Input.layerStore({ key: "level" }), KeyValueStore.layerMemory), Input.layer(ControlsKeys)
     ])
   )

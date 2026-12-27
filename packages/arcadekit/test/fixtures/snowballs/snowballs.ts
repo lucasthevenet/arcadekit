@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect"
-import { Input, Message, Node, Player } from "arcadekit"
+import { Message, Node, Player } from "arcadekit"
 import { Component, Field, Phase, Prefab, Query, System, World } from "arcadekit/ecs"
 
 export const Position = Component.struct("Position", { x: Field.i32() })
@@ -12,9 +12,7 @@ export class Toppled extends Message.make("Toppled", { tick: Schema.Int }) {}
 
 /** The players stand at the two ends of the yard, and the wall halfway between them. */
 const width = 24
-export const Yard = Input.actions("Yard", {
-  Toss: Input.choice({ from: Schema.Literals(["left", "right"]) })
-})
+export class Toss extends Message.player("Yard.Toss", { from: Schema.Literals(["left", "right"]) }) {}
 
 export const Fly = System.define("Fly", {
   phase: Phase.motion, query: Query.make({ read: { velocity: Velocity }, write: { at: Position } })
@@ -58,7 +56,7 @@ export class Snowballs extends Node.Service<Snowballs>()("Snowballs", {
     const battle = yield* World.add("Battle", Battle, world => void world.spawn(Wall, {
       at: { x: width / 2 }, strength: { left: 2 }
     }))
-    yield* Node.connect(Player.anyone.pressed(Yard.Toss), ({ data: { from } }) => battle.change(world => void world.spawn(
+    yield* Node.connect(Player.anyone.told(Toss), ({ data: { from } }) => battle.change(world => void world.spawn(
       Snowball, from === "left" ? { at: { x: 0 }, velocity: { x: 3 } } : { at: { x: width }, velocity: { x: -3 } }
     )))
     yield* Node.connect(battle.heard(Toppled), Node.announce)
@@ -66,4 +64,4 @@ export class Snowballs extends Node.Service<Snowballs>()("Snowballs", {
   })
 }) {}
 
-export const SnowballsGame = Node.simulation(Snowballs, { input: [Yard], emits: [Toppled] })
+export const SnowballsGame = Node.simulation(Snowballs, { accepts: [Toss], emits: [Toppled] })

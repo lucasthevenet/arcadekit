@@ -8,8 +8,9 @@ import { Landed, Landing, LandingGame } from "./landing.ts"
 
 /** Space drops a new ball, and so does the page's button. */
 export const Pad = Input.actions("Landing", {
-  Again: Input.button([Input.key("Space"), Input.click()])
+  Again: Input.button()
 })
+export const PadKeys = Input.bind(Pad, { Again: [Input.key("Space"), Input.pointerDown()] })
 
 class LandingView extends Node.Service<LandingView>()("LandingView", {
   make: (landing: Node.Observed<typeof Landing>) => Canvas.paint(Effect.fnUntraced(function*(h) {
@@ -78,7 +79,7 @@ export const DropView = Browser.node(Drop, Effect.fnUntraced(function*(h, drop) 
 
 /** The browser entry. Interrupt the fiber to release the host and the solver. */
 export const play = (element: HTMLElement) =>
-  Effect.scoped(Browser.run(DropView, element, { input: [Pad] })).pipe(Effect.provide([
+  Effect.scoped(Browser.run(DropView, element).pipe(Effect.provide(Input.layer(PadKeys)))).pipe(Effect.provide([
     Rapier2D.layer, Canvas.layer,
-    Layer.provide(Input.layerBindings({ key: "landing" }), KeyValueStore.layerMemory)
+    Layer.provide(Input.layerStore({ key: "landing" }), KeyValueStore.layerMemory)
   ]))

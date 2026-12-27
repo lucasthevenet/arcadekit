@@ -1,13 +1,14 @@
 import { strict as assert } from "node:assert"
 import { Effect, Option } from "effect"
+import { Input } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
-import { Hand, Keys, NightView, period, rounds, Run, Sky } from "./fixtures/timers/timers.ts"
+import { DefaultKeys, Hand, HandKeys, Keys, NightView, period, rounds, Run, Sky } from "./fixtures/timers/timers.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 /** A whole night in Node, repainted now and then, as the frames one session recorded. */
 const record = Effect.gen(function*() {
-  const story = yield* Story.run(NightView, { input: [Keys] })
+  const story = yield* Story.run(NightView).pipe(Effect.provide(Input.layer(DefaultKeys, HandKeys)))
   yield* story.press(0, Keys.Go)
   for (let i = 0; i < rounds * period; i++) {
     if (i % 8 === 0) yield* story.click(Sky, Hand.Paint)

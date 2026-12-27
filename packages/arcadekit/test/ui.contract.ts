@@ -1,9 +1,11 @@
 /** What the types of controls refuse. A line under `@ts-expect-error` that starts to compile fails this. */
 import { Context, Effect } from "effect"
-import { Node, Session } from "arcadekit"
+import { Input, Message, Node, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { UI } from "arcadekit/ui"
 
+const Drive = Input.actions("Drive", { Brake: Input.button(), Steer: Input.axis() })
+class Honk extends Message.player("Honk") {}
 class Row extends Node.Service<Row>()("Row", {
   make: (room: Node.Reading<{ readonly id: string }>) => UI.Label.add("Text", { text: Effect.map(room, ({ id }) => id) })
 }) {}
@@ -35,6 +37,16 @@ export const mistakes = Effect.gen(function*() {
   yield* UI.Slider.add("Volume", { label: "Volume", value: text })
   // @ts-expect-error A value that nothing can set belongs in a bar.
   yield* UI.Slider.add("Volume", { label: "Volume", value: loud.get })
+  // A button of the game is held by one on the canvas, and an axis by whatever has a width.
+  yield* UI.Button.add("Brake", { label: "Brake", hold: Drive.Brake })
+  yield* UI.control({ role: "image", label: "Wheel", hold: Drive.Steer })
+  yield* UI.control({ role: "image", label: "Lever", hold: Drive.Steer, along: "y" })
+  // @ts-expect-error A button is only down or up.
+  yield* UI.Button.add("Wheel", { label: "Wheel", hold: Drive.Steer })
+  // @ts-expect-error The same for one of your own.
+  yield* UI.control({ role: "button", label: "Wheel", hold: Drive.Steer })
+  // @ts-expect-error A message happens once, so there is nothing to hold.
+  yield* UI.Button.add("Honk", { label: "Honk", hold: Honk })
   // @ts-expect-error What can be used has a name.
   yield* UI.Button.add("Close", {})
   // @ts-expect-error The same for one of your own.

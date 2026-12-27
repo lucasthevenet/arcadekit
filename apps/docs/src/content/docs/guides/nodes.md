@@ -45,9 +45,9 @@ import { Body, Body2D, Shape } from "arcadekit/physics/2d"
 import { Schema } from "effect"
 
 const Drive = Input.actions("Drive", {
-  Steer: Input.axis([Input.keys("KeyA", "KeyD")]),
-  Gas: Input.axis([Input.keys("KeyS", "KeyW")]),
-  Fire: Input.button([Input.key("Space")])
+  Steer: Input.axis(),
+  Gas: Input.axis(),
+  Fire: Input.button()
 })
 class Wrecked extends Message.make("Wrecked", { player: Schema.String }) {}
 
@@ -187,7 +187,8 @@ A node in a branch does not have to be told whose it is.
 | `yield* Player.Me` | The `id` and the [`slot`](/guides/multiplayer/#know-who-is-in-the-match) of the player. They never change, so `make` can ask |
 | `yield* Player.here` | Whether somebody is at the controls right now, in a handler |
 | `yield* Input.read(Drive)` | What the player holds in this tick |
-| `Input.pressed(Drive.Fire)` | The signal of a press, or of a choice with its data |
+| `Input.pressed(Drive.Fire)` | The signal of a press |
+| `Node.told(Play)` | The signal of [a message](/guides/input/#send-what-carries-data) from the player |
 | `Input.capture([Drive])` | Holds the controls of this player [back](/guides/input/#decide-who-receives-input) from the rest of the game |
 | `Input.drive(Drive, think)` | Works the controls of this player, as [a bot](/guides/input/#let-a-bot-play) does |
 
@@ -254,7 +255,7 @@ It is read after each tick. A page finds it as [the `model` of the match](/guide
 1. [Bots](/guides/input/#let-a-bot-play) say what they do with their controls.
 2. `Player.left` tells who left. Then their branches end, new players get theirs, and `Player.joined` tells who came.
 3. Nodes hear what the [authority of the match](/guides/messages/#ask-a-service) told them.
-4. Buttons that were pressed and choices that were made reach the nodes that listen, player by player.
+4. Buttons that were pressed and messages that were sent reach the nodes that listen, player by player.
 5. Timers that are due run.
 6. `Node.process` runs. A node runs before its children, and children run in the order they were added. Nodes that joined in this tick wait for the next one.
 7. The physics moves the bodies, and nodes hear what touched.
@@ -294,9 +295,13 @@ class MatchView extends Node.Service<MatchView>()("MatchView", {
   })
 }) {}
 
+const DriveKeys = Input.bind(Drive, {
+  Steer: [Input.keys("KeyA", "KeyD")], Gas: [Input.keys("KeyS", "KeyW")], Fire: [Input.key("Space")]
+})
+
 export const play = (element: Element) => Effect.runFork(
-  Browser.run(Browser.game(Game, MatchView, { size: [640, 360] }), element, { input: [Drive] }).pipe(
-    Effect.provide([Rapier2D.layer, Canvas.layer]), Effect.scoped
+  Browser.run(Browser.game(Game, MatchView, { size: [640, 360] }), element).pipe(
+    Effect.provide([Rapier2D.layer, Canvas.layer, Input.layer(DriveKeys)]), Effect.scoped
   )
 )
 ```

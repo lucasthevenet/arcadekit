@@ -7,7 +7,8 @@ import { Replay, Snapshot } from "arcadekit/replay"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
-const Pad = Input.actions("ReplayPad", { Step: Input.button([Input.key("Space")]), Bump: Input.button() })
+const Pad = Input.actions("ReplayPad", { Step: Input.button(), Bump: Input.button() })
+const PadKeys = Input.bind(Pad, { Step: [Input.key("Space")], Bump: [] })
 const me = Player.Id.make("0")
 
 class Tally extends Node.Service<Tally>()("Tally", {
@@ -26,7 +27,7 @@ const Tallies = Node.simulation(Tally, { input: [Pad] })
 class Desk extends Node.Service<Desk>()("Desk", {
   make: () => Effect.map(Session.add("Game", Tallies), game => ({ game }))
 }) {}
-const open = Story.run(Browser.node(Desk, h => h.div.children("desk")), { input: [Pad] })
+const open = Story.run(Browser.node(Desk, h => h.div.children("desk"))).pipe(Effect.provide(Input.layer(PadKeys)))
 const taken = (story: Effect.Success<typeof open>) =>
   Effect.map(story.read(desk => desk.game.recording), tape => Replay.encode(Option.getOrThrow(tape)))
 

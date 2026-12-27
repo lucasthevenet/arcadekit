@@ -4,11 +4,12 @@
  * `Story.run` is the host that needs no document, so it is also how a game checks its own sound in a script.
  */
 import { Deferred, Effect, Layer } from "effect"
+import { Input } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { Canvas } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
-import { Cues, Pad, Sprint } from "./cues.ts"
+import { Cues, Pad, PadKeys, Sprint } from "./cues.ts"
 import { PracticeView } from "./feedback-canvas.ts"
 
 const finished = Deferred.makeUnsafe<void>()
@@ -22,7 +23,7 @@ const device = Audio.silent({
 })
 
 const play = Effect.gen(function*() {
-  const story = yield* Story.run(PracticeView, { input: [Pad] })
+  const story = yield* Story.run(PracticeView).pipe(Effect.provide(Input.layer(PadKeys)))
   for (let tick = 1; tick <= 120; tick++) {
     if (tick === 1 || tick === 31) yield* story.click(Sprint, Pad.Boost)
     yield* story.tick()

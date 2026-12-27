@@ -53,13 +53,11 @@ class AlreadyBrewed extends Message.make("AlreadyBrewed") {}
 class KeepPotion extends Message.make("KeepPotion") {}
 
 /** What the apprentice does in the shop. */
-export const Shop = Input.actions("Shop", {
-  Gather: Input.choice({ item: ingredient }),
-  Move: Input.choice({ from: Satchel.slot, to: Satchel.slot, one: Schema.Boolean }),
-  Return: Input.choice({ slot: Satchel.slot }),
-  Brew: Input.choice({ recipe: Book.recipe }),
-  Deliver: Input.choice({ recipe: Book.recipe })
-})
+export class Gather extends Message.player("Shop.Gather", { item: ingredient }) {}
+export class Move extends Message.player("Shop.Move", { from: Satchel.slot, to: Satchel.slot, one: Schema.Boolean }) {}
+export class Return extends Message.player("Shop.Return", { slot: Satchel.slot }) {}
+export class Brew extends Message.player("Shop.Brew", { recipe: Book.recipe }) {}
+export class Deliver extends Message.player("Shop.Deliver", { recipe: Book.recipe }) {}
 
 export class Moonbrew extends Node.Service<Moonbrew>()("Moonbrew", {
   make: Effect.fnUntraced(function*() {
@@ -75,21 +73,21 @@ export class Moonbrew extends Node.Service<Moonbrew>()("Moonbrew", {
       yield* done
     })
 
-    yield* Node.connect(Player.anyone.pressed(Shop.Gather), ({ data: { item } }) =>
+    yield* Node.connect(Player.anyone.told(Gather), ({ data: { item } }) =>
       Effect.flatMap(bag.get, now => settle(Satchel.add(now, { [item]: 1 }), Node.announce(new Gathered({ item })))))
-    yield* Node.connect(Player.anyone.pressed(Shop.Move), ({ data: { from, to, one } }) =>
+    yield* Node.connect(Player.anyone.told(Move), ({ data: { from, to, one } }) =>
       Effect.flatMap(bag.get, now => settle(Satchel.move(now, from, to, one ? 1 : undefined), Node.announce(new Moved()))))
-    yield* Node.connect(Player.anyone.pressed(Shop.Return), Effect.fnUntraced(function*({ data: { slot } }) {
+    yield* Node.connect(Player.anyone.told(Return), Effect.fnUntraced(function*({ data: { slot } }) {
       const now = yield* bag.get, stack = now.slots[slot]
       if (stack && isPotion(stack.item)) return yield* Node.announce(new KeepPotion())
       yield* settle(Satchel.discard(now, slot, 1), Node.announce(new Returned()))
     }))
-    yield* Node.connect(Player.anyone.pressed(Shop.Brew), Effect.fnUntraced(function*({ data: { recipe } }) {
+    yield* Node.connect(Player.anyone.told(Brew), Effect.fnUntraced(function*({ data: { recipe } }) {
       const now = yield* stock
       if (complete(now, recipe) || ready(now, recipe)) return yield* Node.announce(new AlreadyBrewed())
       yield* settle(Book.craft(now.bag, recipe, orders[recipe].batches), Node.announce(new Brewed({ recipe })))
     }))
-    yield* Node.connect(Player.anyone.pressed(Shop.Deliver), Effect.fnUntraced(function*({ data: { recipe } }) {
+    yield* Node.connect(Player.anyone.told(Deliver), Effect.fnUntraced(function*({ data: { recipe } }) {
       const now = yield* stock
       const sent = Satchel.transfer(now.bag, now.delivered, { [recipe]: orders[recipe].batches })
       if (Result.isFailure(sent)) return yield* Node.announce(new Blocked({ reason: sent.failure }))
@@ -102,7 +100,7 @@ export class Moonbrew extends Node.Service<Moonbrew>()("Moonbrew", {
 }) {}
 
 export const MoonbrewGame = Node.simulation(Moonbrew, {
-  input: [Shop], emits: [Gathered, Moved, Returned, Brewed, Delivered, Blocked, AlreadyBrewed, KeepPotion]
+  accepts: [Gather, Move, Return, Brew, Deliver], emits: [Gathered, Moved, Returned, Brewed, Delivered, Blocked, AlreadyBrewed, KeepPotion]
 })
 
 export function explain(problem: typeof Satchel.failure.Type) {
@@ -121,8 +119,6 @@ export function explain(problem: typeof Satchel.failure.Type) {
 
 /** What the apprentice does at the bench, which the bench turns into what the shop is asked for. */
 export const Hands = Input.actions("Hands", {
-  Choose: Input.choice({ recipe: Book.recipe }),
-  Touch: Input.choice({ slot: Satchel.slot }),
   Split: Input.button(),
   Return: Input.button(),
   Act: Input.button(),
@@ -141,25 +137,25 @@ export class Bench extends Node.Service<Bench>()("Bench", {
     /** Empty the hands. An attempt holds its selection until the shop agrees, so a refusal leaves the stack in hand. */
     const done = (text: string | null) => Effect.all([selected.set(null), split.set(false), note.set(text)])
 
-    yield* Node.connect(Seat.anyone.pressed(Hands.Choose), ({ data }) => Effect.andThen(recipe.set(data.recipe), note.set(null)))
-    yield* Node.connect(Seat.anyone.pressed(Hands.Touch), Effect.fnUntraced(function*({ data: { slot } }) {
+    const choose = (id: Potion) => Effect.andThen(recipe.set(id), note.set(null))
+    const touch = Effect.fnUntraced(function*(slot: number) {
       const held = yield* selected.get
       if (held !== null && held !== slot) {
-        return yield* Seat.of(Seat.first).press(Shop.Move({ from: held, to: slot, one: yield* split.get }))
+        return yield* Seat.of(Seat.first).tell(new Move({ from: held, to: slot, one: yield* split.get }))
       }
       const stack = Option.getOrNull(yield* match.read(shop => Effect.map(shop.stock, ({ bag }) => bag.slots[slot] ?? null)))
       yield* done(null)
       if (held === null && stack !== null) yield* selected.set(slot)
-    }))
+    })
     yield* Node.connect(Seat.anyone.pressed(Hands.Split), () => Effect.andThen(split.update(on => !on), note.set(null)))
     yield* Node.connect(Seat.anyone.pressed(Hands.Return), Effect.fnUntraced(function*() {
       const slot = yield* selected.get
-      if (slot !== null) yield* Seat.of(Seat.first).press(Shop.Return({ slot }))
+      if (slot !== null) yield* Seat.of(Seat.first).tell(new Return({ slot }))
     }))
     yield* Node.connect(Seat.anyone.pressed(Hands.Act), Effect.fnUntraced(function*() {
       const id = yield* recipe.get, stock = yield* match.read(shop => shop.stock)
       const brewed = Option.exists(stock, now => ready(now, id))
-      yield* Seat.of(Seat.first).press(brewed ? Shop.Deliver({ recipe: id }) : Shop.Brew({ recipe: id }))
+      yield* Seat.of(Seat.first).tell(brewed ? new Deliver({ recipe: id }) : new Brew({ recipe: id }))
     }))
 
     yield* Node.connect(match.heard(Gathered), ({ item }) => done(`Added 1 ${item} to your satchel.`))
@@ -175,7 +171,7 @@ export class Bench extends Node.Service<Bench>()("Bench", {
     yield* Node.connect(match.heard(Blocked), ({ reason }) => note.set(explain(reason)))
     yield* Node.connect(match.heard(AlreadyBrewed), () => note.set("You already brewed that order."))
     yield* Node.connect(match.heard(KeepPotion), () => note.set("Deliver potions from the order book."))
-    return { match, hands }
+    return { match, hands, choose, touch }
   })
 }) {}
 
@@ -192,7 +188,7 @@ const empty: Stock = { bag: Satchel.initial(), delivered: Satchel.initial() }
 const reload = "M4 5V11H10M4 11A8 8 0 1 1 6 18"
 const spark = "M12 1Q13 11 21 12Q13 13 12 23Q11 13 3 12Q11 11 12 1Z"
 
-export const BenchView = Browser.node(Bench, Effect.fnUntraced(function*(h, { match, hands }) {
+export const BenchView = Browser.node(Bench, Effect.fnUntraced(function*(h, { match, hands, choose, touch }) {
   /** One sprite the page defined once, drawn by reference. */
   const item = (name: string) =>
     h.svg.attrs({ class: "item", "aria-hidden": "true" }).children(h.use.attrs({ href: "#" + name }))
@@ -238,7 +234,7 @@ export const BenchView = Browser.node(Bench, Effect.fnUntraced(function*(h, { ma
     h.button.key(of)
       .attrs({ id: "gather-" + of, "aria-label": "Gather " + of })
       .disabled(finished || Satchel.space(shop.bag, of) === 0)
-      .on("click", Shop.Gather({ item: of }))
+      .on("click", new Gather({ item: of }))
       .children(item(of), h.span(of), line("M5 12H19M12 5V19"))
 
   const order = (id: Potion) => {
@@ -254,7 +250,7 @@ export const BenchView = Browser.node(Bench, Effect.fnUntraced(function*(h, { ma
     return h.button.key(id)
       .attrs({ class: "order", id: "order-" + id, "aria-pressed": seen.recipe === id && !done ? "true" : "false" })
       .disabled(done)
-      .on("click", Hands.Choose({ recipe: id }))
+      .on("click", choose(id))
       .children(
         item(id),
         h.span.attrs({ class: "info" }).children(
@@ -292,7 +288,7 @@ export const BenchView = Browser.node(Bench, Effect.fnUntraced(function*(h, { ma
         "aria-pressed": seen.selected === at ? "true" : "false"
       })
       .disabled(finished)
-      .on("click", Hands.Touch({ slot: at }))
+      .on("click", touch(at))
       .children(
         ...stack ? [item(stack.item), h.span(String(stack.quantity))] : [line(spark)]
       )

@@ -16,7 +16,7 @@ A game advances one tick at a time. Choose **Right** and step once. At 60 ticks 
 
 A **node** is one part of a game, with state of its own and things it does. The rink is a game with a single node.
 
-- `Input.actions` names the controls.
+- `Input.actions` names the controls. Which keys they are is said [where the page runs](#draw-the-rink).
 - `make` runs once, when the node joins the game. It sets up the node.
 - `Node.state(160)` keeps a value. Read it with `x.get`, and change it with `x.set` or `x.update`.
 - `Node.process` runs an Effect on every tick. `Input.read` is what the player holds in that tick, and `Node.delta` is the length of a tick in seconds. An axis is a number from -1 to 1. A button is true while it is held.
@@ -66,10 +66,12 @@ console.log(Effect.runSync(glide)) // 162
 Nodes of the page draw the game. The rules never import them, so a test or a server does not load a renderer.
 
 ```ts
-import { Fiber } from "effect"
-import { Node } from "arcadekit"
+import { Effect, Fiber } from "effect"
+import { Input, Node } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
-import { Rink } from "./rink"
+import { Pad, Rink, RinkGame } from "./rink"
+
+const PadKeys = Input.bind(Pad, { Steer: [Input.keys("ArrowLeft", "ArrowRight")] })
 
 class RinkView extends Node.Service<RinkView>()("RinkView", {
   make: (rink: Node.Observed<typeof Rink>) =>
@@ -78,8 +80,8 @@ class RinkView extends Node.Service<RinkView>()("RinkView", {
 
 export function mount(element: HTMLElement) {
   const page = Browser.game(RinkGame, RinkView, { size: [320, 180] })
-  const fiber = Effect.runFork(Browser.run(page, element, { input: [Pad] }).pipe(
-    Effect.provide(Canvas.layer), Effect.scoped
+  const fiber = Effect.runFork(Browser.run(page, element).pipe(
+    Effect.provide([Canvas.layer, Input.layer(PadKeys)]), Effect.scoped
   ))
   return () => Effect.runPromise(Fiber.interrupt(fiber))
 }
@@ -87,7 +89,7 @@ export function mount(element: HTMLElement) {
 
 `RinkView` **follows** the rink: it gets what `make` returned and ends when the rink does. `Draw2D` has a node for each kind of shape. Each prop is a value or an Effect. `Node.between` gives a number between the last two ticks, so movement looks smooth on a display that is faster than the game.
 
-`Browser.game` makes a page that is one game, on a canvas of that size. `Canvas.layer` says what draws it. `Browser.run` runs it in an element. List the controls the page uses in `input` so that it knows what to listen to. Interrupting the fiber stops the clock and releases the canvas and its listeners.
+`Browser.game` makes a page that is one game, on a canvas of that size. `Canvas.layer` says what draws it. `Browser.run` runs it in an element. `Input.bind` says which keys steer, and `Input.layer` gives them to the page. Interrupting the fiber stops the clock and releases the canvas and its listeners.
 
 ### A follower only reads
 

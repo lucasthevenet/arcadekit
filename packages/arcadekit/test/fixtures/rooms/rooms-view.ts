@@ -10,7 +10,7 @@ import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Session, Tick } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Transport } from "arcadekit/transport"
-import { Boat, countdown, CupGame, needle, Pad, type Side, sides, WindwardCup } from "./rooms.ts"
+import { Boat, countdown, CupGame, needle, Pad, PadKeys, type Side, sides, WindwardCup } from "./rooms.ts"
 import { boat, harbour } from "./rooms-paint.ts"
 import { club, Greeting, Lobby, Update, Welcome, type Request } from "./rooms-service.ts"
 
@@ -356,12 +356,12 @@ const served = Layer.effect(Session.Transport)(Effect.map(Pier, ({ berths }) => 
 
 if (endpoint && invitation) history.replaceState(null, "", location.pathname)
 const app = Effect.runFork(Effect.scoped(
-  Browser.run(HarborView, document.getElementById("game")!, { input: [Pad], clock: Tick.fixed(30) }).pipe(
-    Effect.provide(Layer.mergeAll(
+  Browser.run(HarborView, document.getElementById("game")!, { clock: Tick.fixed(30) }).pipe(
+    Effect.provide([Layer.mergeAll(
       Layer.provideMerge(served, pier),
-      Layer.provide(Input.layerBindings({ key: "windward" }), KeyValueStore.layerMemory),
+      Layer.provide(Input.layerStore({ key: "windward" }), KeyValueStore.layerMemory),
       Canvas.layer
-    ))
+    ), Input.layer(PadKeys)])
   )
 ))
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(app)), { once: true })

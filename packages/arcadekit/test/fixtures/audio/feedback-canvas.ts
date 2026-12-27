@@ -1,10 +1,10 @@
 /** The page of Wind Sprint: the track on a canvas, the HTML around it that reads the same nodes, and what it sounds like. */
 import { Effect, Layer } from "effect"
-import { Node, Seat, Session } from "arcadekit"
+import { Input, Node, Seat, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { Browser, Canvas, Draw2D, WebAudio } from "arcadekit/browser"
-import { Boosted, Cues, Finished, Pad, Sprint, SprintGame } from "./cues.ts"
+import { Boosted, Cues, Finished, Pad, PadKeys, Sprint, SprintGame } from "./cues.ts"
 
 class SprintView extends Node.Service<SprintView>()("SprintView", {
   make: Effect.fnUntraced(function*({ distance }: Node.Observed<typeof Sprint>) {
@@ -81,7 +81,7 @@ export function play(element: HTMLElement) {
   return Effect.scoped(Effect.gen(function*() {
     yield* WebAudio.unlockOn(element.ownerDocument)
     yield* WebAudio.pauseWhileHidden(element.ownerDocument)
-    yield* Browser.run(PracticeView, element, { input: [Pad] })
+    yield* Browser.run(PracticeView, element).pipe(Effect.provide(Input.layer(PadKeys)))
   })).pipe(Effect.provide(Layer.mergeAll(
     Asset.layer(),
     Canvas.layer,

@@ -97,7 +97,7 @@ const LakeView = Browser.node(Lake, Effect.fnUntraced(function*(h, theater) {
     h.viewport(picture),
     h.div(
       h.input.attrs({ id: "seek", type: "range", "aria-label": "Timeline", min: "0", max: String(Math.round(duration * hz)) })
-        .value(String(Math.round(at * hz))).on("input", ({ value }) => Controls.Seek({ tick: Number(value) })),
+        .value(String(Math.round(at * hz))).on("input", ({ value }) => theater.seek(Number(value))),
       h.output.attr("id", "time").children(at.toFixed(1) + " / " + duration.toFixed(1) + " s")
     ),
     h.footer(
@@ -109,9 +109,12 @@ const LakeView = Browser.node(Lake, Effect.fnUntraced(function*(h, theater) {
   )
 }))
 
-const bindings = Layer.provide(Input.layerBindings({ key: "timeline" }), KeyValueStore.layerMemory)
+const input = Layer.merge(
+  Input.layer(Input.bind(Controls, { Toggle: [], Replay: [], Skip: [] })),
+  Layer.provide(Input.layerStore({ key: "timeline" }), KeyValueStore.layerMemory)
+)
 const fiber = Effect.runFork(
   Effect.scoped(Browser.run(LakeView, document.getElementById("game")!, { swallow: [] }))
-    .pipe(Effect.provide([bindings, Canvas.configure({ pixelRatio: 2 }).layer]))
+    .pipe(Effect.provide([input, Canvas.configure({ pixelRatio: 2 }).layer]))
 )
 window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })

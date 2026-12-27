@@ -39,9 +39,10 @@ class Game extends Node.Service<Game>()("Game", {
 
 `match.checkpoint` is the last confirmed tick, or nothing while the match is not open. `Node.fork` writes beside the page, so a slow disk never holds up the game.
 
-Read the save before the page starts, and give it to the root node as a prop. `Scoreboard` is your HTML of the race.
+Read the save before the page starts, and give it to the root node as a prop. `Scoreboard` is your HTML of the race, and `PadKeys` your [table of keys](/guides/input/#say-which-keys-do-it).
 
 ```ts
+import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { IndexedDB } from "arcadekit/save"
 
@@ -49,7 +50,7 @@ const GameView = Browser.node(Game, (h, { match }) => h.main(h.session(match, Sc
 
 export const start = (element: Element) => Effect.gen(function*() {
   const saved = Option.getOrUndefined(yield* Run.read("one"))
-  return yield* Browser.run(GameView, element, { input: [Pad], props: { saved } })
+  return yield* Browser.run(GameView, element, { props: { saved } }).pipe(Effect.provide(Input.layer(PadKeys)))
 }).pipe(Effect.scoped, Effect.provide(IndexedDB.layer("race-run")))
 ```
 

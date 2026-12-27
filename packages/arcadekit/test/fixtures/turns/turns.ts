@@ -43,15 +43,22 @@ class Harvested extends Message.make("Harvested", { left: Fruit }) {}
  * Keep this fruit, or predict the one nobody will. The draft fills in the turn, because input already belongs to one
  * tick and a client that had to echo the turn would only be guessing at it.
  */
-export const Draw = Input.actions("Draw", { Choose: Input.choice({ decision: Fruit }) })
+export class Choose extends Message.player("Draw.Choose", { decision: Fruit }) {}
 
 /** Keys for the three cards, the harvest screen and a fresh draft. The view's buttons raise the last two themselves. */
 export const Keys = Input.actions("Orchard", {
-  Apple: Input.button([Input.key("Digit1")]),
-  Pear: Input.button([Input.key("Digit2")]),
-  Plum: Input.button([Input.key("Digit3")]),
-  Next: Input.button([Input.key("Enter")]),
-  Restart: Input.button([Input.key("KeyR")])
+  Apple: Input.button(),
+  Pear: Input.button(),
+  Plum: Input.button(),
+  Next: Input.button(),
+  Restart: Input.button()
+})
+export const DefaultKeys = Input.bind(Keys, {
+  Apple: [Input.key("Digit1")],
+  Pear: [Input.key("Digit2")],
+  Plum: [Input.key("Digit3")],
+  Next: [Input.key("Enter")],
+  Restart: [Input.key("KeyR")]
 })
 
 /** The bot uses only its own prediction, the visible picks and this round's prices. */
@@ -127,7 +134,7 @@ export const OrchardDraft = Node.implement(Orchard, {
 
     yield* Hare.add("Hare")
     yield* Node.connect(harvested, rest => Node.announce(new Harvested({ left: rest })))
-    yield* Node.connect(Input.pressed(Draw.Choose), Effect.fnUntraced(function*({ decision }) {
+    yield* Node.connect(Node.told(Choose), Effect.fnUntraced(function*({ decision }) {
       const now = yield* draft, { phase, turn } = Draft.view(now.turns)
       if (phase === "Pick" && Object.values(now.picks).includes(decision)) return yield* Node.announce(new Unavailable())
       const refused = yield* play("Fox", decision)
@@ -139,7 +146,7 @@ export const OrchardDraft = Node.implement(Orchard, {
 })
 
 export const OrchardGame = Node.simulation(OrchardDraft, {
-  input: [Draw], players: 1, emits: [Submitted, Denied, Unavailable, Harvested]
+  accepts: [Choose], players: 1, emits: [Submitted, Denied, Unavailable, Harvested]
 })
 
 export class Table extends Node.Service<Table>()("Table", {
@@ -150,7 +157,7 @@ export class Table extends Node.Service<Table>()("Table", {
     // The draft refuses a fruit that is taken or a turn that is not the Fox's. The table only covers the cards.
     for (const decision of fruit) {
       yield* Node.connect(Seat.anyone.pressed(Keys[decision]), Effect.fnUntraced(function*() {
-        if (!(yield* summary.get)) yield* Seat.of(Seat.first).press(Draw.Choose({ decision }))
+        if (!(yield* summary.get)) yield* Seat.of(Seat.first).tell(new Choose({ decision }))
       }))
     }
     // Leaving the harvest screen deals a new draft once this one is over.
@@ -263,7 +270,7 @@ export const TableView = Browser.node(Table, Effect.fnUntraced(function*(h, tabl
     return h.button.key(f)
       .attrs({ id: f, class: owner === null ? "card" : "card taken" })
       .disabled(summary || owner !== null)
-      .on("click", Draw.Choose({ decision: f }))
+      .on("click", new Choose({ decision: f }))
       .children(
         h.b.attrs({ id: f + "Price" }).children("+" + prices[shown - 1]![f]),
         fruitArt(at),

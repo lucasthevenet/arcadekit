@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { Effect } from "effect"
 import { Player, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { ReefRunnerGame, Sub } from "./fixtures/progression/progression.ts"
+import { Move, ReefRunnerGame, Sub, Train } from "./fixtures/progression/progression.ts"
 import { browserTest, checkSessionReplay } from "./example-browser.mjs"
 
 const diver = Player.Id.make("0")
@@ -10,10 +10,10 @@ const diver = Player.Id.make("0")
 /** A whole dive in Node, one input a tick: two respecs, every upgrade and the vault at the end. */
 const record = Effect.gen(function*() {
   const game = yield* Session.run(ReefRunnerGame, { record: true })
-  const move = to => Sub.Move({ to })
-  const tank = Sub.Train({ skill: "Tank" })
+  const move = to => new Move({ to })
+  const tank = new Train({ skill: "Tank" })
   const inputs = [
-    move(1), tank, Sub.Train({ skill: "Fins" }), move(9), Sub.Respec, tank,
+    move(1), tank, new Train({ skill: "Fins" }), move(9), Sub.Respec, tank,
     ...[2, 9, 10, 9, 16].map(move), tank, ...[23, 22, 23, 24, 31, 32, 33, 34, 33].map(move)
   ]
   const refusals = [], levels = [], unlocks = []

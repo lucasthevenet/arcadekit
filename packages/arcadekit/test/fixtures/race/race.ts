@@ -2,7 +2,8 @@
 import { Effect, Schema } from "effect"
 import { Input, Message, Node, Player } from "arcadekit"
 
-export const Pad = Input.actions("Race", { Boost: Input.button([Input.key("Space")]) })
+export const Pad = Input.actions("Race", { Boost: Input.button() })
+export const PadKeys = Input.bind(Pad, { Boost: [Input.key("Space")] })
 
 export class Boosted extends Message.make("Boosted", {
   readyAt: Schema.Int

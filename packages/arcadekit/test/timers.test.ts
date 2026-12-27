@@ -3,7 +3,7 @@ import { it } from "@effect/vitest"
 import { Effect } from "effect"
 import { Input, Player } from "arcadekit"
 import { Story } from "arcadekit/testing"
-import { Hand, Keys, letters, NightView, period, rounds, StarfallGame } from "./fixtures/timers/timers.ts"
+import { Catch, Hand, Keys, NightView, StarfallGame, letters, period, rounds, DefaultKeys, HandKeys } from "./fixtures/timers/timers.ts"
 import { present } from "../src/internal/kernel/players.js"
 import { many, shared } from "./hosting.ts"
 
@@ -22,8 +22,8 @@ it.effect("every star is catchable once across different skies and the last time
       assert.ok(cell !== null)
       // Twice, because only the first of them may score.
       for (const story of [plain, colored]) {
-        story.raise(me, Hand.Catch({ cell }))
-        story.raise(me, Hand.Catch({ cell }))
+        story.raise(me, new Catch({ cell }))
+        story.raise(me, new Catch({ cell }))
       }
     }
     colored.raise(me, Hand.Paint)
@@ -98,7 +98,7 @@ it.effect("a repaint that arrives late replays the same stars and the same timer
 
 it.effect("pausing stops the night's clock, resuming keeps the run, and dawn offers a new one", () =>
   Effect.gen(function*() {
-    const story = yield* Story.run(NightView, { input: [Keys, StarfallGame] })
+    const story = yield* Story.run(NightView).pipe(Effect.provide(Input.layer(DefaultKeys, HandKeys)))
     const seen = story.read(night => night.seen)
     const running = story.read(night => night.running), played = story.read(night => night.played)
     const round = Effect.map(seen, game => game?.round)

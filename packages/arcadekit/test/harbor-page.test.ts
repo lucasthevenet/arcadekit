@@ -4,7 +4,7 @@ import { Input, Player, Seat } from "arcadekit"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
 import {
-  AppView, Countdown, Desktop, Hud, Inventory, Menu, PauseMenu, Race, RaceGame, RaceScreen, Sail, Settings, System, Title, Ui
+  AppView, Countdown, Desktop, Hud, Inventory, LeftSail, Menu, PauseMenu, Race, RaceGame, RaceScreen, RightSail, Sail, Settings, System, SystemKeys, Title, Ui, UiKeys
 } from "./fixtures/harbor/index.ts"
 
 const one = Player.Id.make("0")
@@ -16,7 +16,9 @@ const run = <A, E>(body: Effect.Effect<A, E, Desktop | Scope.Scope>) =>
     quit: Effect.void
   })))
 
-const open = Story.run(AppView, { seats: 2, input: [Ui, System, RaceGame] })
+const open = Story.run(AppView).pipe(Effect.provide(Input.layerSeats([
+  { controls: [UiKeys, SystemKeys, LeftSail] }, { controls: [UiKeys, SystemKeys, RightSail] }
+])))
 type Open = Effect.Success<typeof open>
 
 const boats = (story: Open) => story.look(Race, race => race.fleet)
@@ -164,10 +166,16 @@ describe("harbor rush, the page", () => {
       ]))
       expect(yield* labels).toEqual(["ArrowUp Pad 12", "ArrowUp Pad 12", null])
 
-      yield* story.press(0, Ui.Confirm) // listen for Ui.Up on seat 0
+      yield* story.press(0, Ui.Confirm) // listen for the key of Ui.Up on seat 0
       expect((yield* labels)![2]).toBe("Ui.Up")
       yield* story.tap(0, Input.key("KeyQ"))
-      expect(yield* labels).toEqual(["Q", "ArrowUp Pad 12", null]) // the other seat keeps its default
+      expect(yield* labels).toEqual(["Q Pad 12", "ArrowUp Pad 12", null]) // the other seat keeps its default
+
+      // The last row restores the defaults.
+      const last = (yield* story.look(Settings, settings => settings.slots))!.length
+      for (let row = 0; row < last; row++) yield* story.press(0, Ui.Down)
+      yield* story.press(0, Ui.Confirm)
+      expect(yield* labels).toEqual(["ArrowUp Pad 12", "ArrowUp Pad 12", null])
     })))
 
   it("hears a key that two seats share once", () =>

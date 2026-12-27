@@ -86,7 +86,7 @@ export class Painting extends Context.Service<Painting, {
  */
 export function painting(resized: () => void, host: Scope.Scope, raise: (raised: Raised) => void) {
   const surfaces = new Set<Surface>()
-  let failure: Failure | undefined
+  let failure: Failure | undefined, shown = false
   let newest: Parameters<Surface["draw"]> | undefined
   const service = Painting.of({
     fail: error => { failure ??= error },
@@ -104,14 +104,18 @@ export function painting(resized: () => void, host: Scope.Scope, raise: (raised:
       ),
     add: surface =>
       Effect.acquireRelease(
-        Effect.sync(() => void surfaces.add(surface)),
+        Effect.sync(() => {
+          shown = true
+          surfaces.add(surface)
+        }),
         () => Effect.sync(() => void surfaces.delete(surface))
       )
   })
   return {
     service,
     get failure() { return failure },
-    get mounted() { return surfaces.size },
+    /** Whether the page has had a surface yet. */
+    get shown() { return shown },
     draw(...frame: Parameters<Surface["draw"]>) {
       newest = frame
       for (const surface of surfaces) surface.draw(...frame)

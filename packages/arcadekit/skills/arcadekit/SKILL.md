@@ -44,7 +44,7 @@ For more specific requirements, see the following references.
 | Something for each player, such as a car | `Player.each("Cars", Car)`. Every node in it belongs to that player, and `yield* Player.Me` gives their `id` and `slot`. |
 | Steering, braking or anything held | `yield* Input.read(Group)` in `Node.process`, in the branch of a player or anywhere in a game with `players: 1`. |
 | One press that does something once | `Node.connect(Input.pressed(Group.Jump), ...)`. |
-| A request with data, such as buying an item | An `Input.choice`, heard with `Input.pressed`, which brings the data. The view raises it, as `.on("click", Shop.Buy({ item }))`. |
+| A request with data, such as buying an item | A `Message.player`, heard with `Node.told` in the branch of a player and listed in `accepts`. The view sends it, as `.on("click", new Buy({ item }))`. On a page, call a method of the node instead. |
 | Motion or progress over time | `Node.process`. |
 | Something that happens later | `Node.after`, `Node.every`, or `Node.timer` for a cooldown. |
 | One node that wants something of another | Call what the other one offers. A child asks for a node above with `yield* Match`. |

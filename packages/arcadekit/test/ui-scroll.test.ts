@@ -7,11 +7,12 @@ import { Story } from "arcadekit/testing"
 import { UI } from "arcadekit/ui"
 
 type Inside = Effect.Effect<unknown, never, any>
-const Pad = Input.actions("Pad", { One: Input.button([]), Two: Input.button([]) })
+const Pad = Input.actions("Pad", { One: Input.button(), Two: Input.button() })
+const PadKeys = Input.bind(Pad, { One: [], Two: [] })
 const opened = (make: (log: string[]) => Inside, size: readonly [number, number] = [200, 100]) => Effect.gen(function*() {
   const log: string[] = []
   class Page extends Node.Service<Page>()("Page", { make: () => Effect.asVoid(make(log)) as Effect.Effect<void> }) {}
-  const view = Browser.surface(Page, { size }), story = yield* Story.run(view, { input: [Pad, UI.Keys] }), ui = story.ui(view)
+  const view = Browser.surface(Page, { size }), story = yield* Story.run(view).pipe(Effect.provide(Input.layer(PadKeys, UI.DefaultKeys))), ui = story.ui(view)
   const seen = Effect.map(ui.all, all => [...new Set(all.filter(({ role, seen }) => (role === "button" || role === "text") && seen).map(({ name }) => name))])
   return { log, story, ui, view, seen, press: (action: keyof typeof UI.Keys) => story.press(0, UI.Keys[action]) }
 })

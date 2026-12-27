@@ -10,8 +10,11 @@ The parts of a game have to tell each other things. A storm slows a boat down, a
 | "Do this", to a node you know | A method the node offers | That node |
 | "This happened", and you do not care who listens | `Node.signal` | Every node that connects to it |
 | "A player pressed this" | `Input.pressed`, which is a signal | Every node that [listens to the control](/guides/input/#decide-who-receives-input) |
+| "The player wants this", with data such as a card | A `Message.player` | The match, in every node that connects to [`Node.told`](/guides/input/#send-what-carries-data) |
 | "This happened", to the world outside the game | `Node.announce` with a message | The page, a policy, a server |
 | "Here is the answer", from outside to the game | A `Message.authority` | Every node that connects to `Node.told` |
+
+`Message.make`, `Message.player` and `Message.authority` differ in who speaks: the game, a player, or whoever runs the match. A game lists what it says in `emits`, and what it hears in `accepts`.
 
 Ask who should know whom. A regatta knows its boats, so it calls their methods. A boat does not know what a finished lap means to the regatta, so it only says that it happened.
 
@@ -23,7 +26,7 @@ A node offers what `make` returns. A method is an Effect in there, or a function
 import { Effect, Schema } from "effect"
 import { Input, Message, Node, Player } from "arcadekit"
 
-const Sail = Input.actions("Sail", { Boost: Input.button([Input.key("Space")]) })
+const Sail = Input.actions("Sail", { Boost: Input.button() })
 
 class Boat extends Node.Service<Boat>()("Boat", {
   make: Effect.gen(function*() {

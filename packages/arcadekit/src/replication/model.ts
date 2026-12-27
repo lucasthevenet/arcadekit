@@ -2,6 +2,7 @@ import * as Data from "effect/Data"
 import type * as Effect from "effect/Effect"
 import type * as Schema from "effect/Schema"
 import type { Action } from "../input/actions.js"
+import type { FromPlayer } from "../Message.js"
 import type * as Player from "../Player.js"
 import type { Game, Shape } from "../internal/kernel/game.js"
 import type { Projector, SessionProjection } from "./session.js"
@@ -16,11 +17,10 @@ export interface Contract<S, V = never, O = never, Id extends string = string> {
   readonly name: string
   readonly version: number
   readonly shared: Schema.ConstraintCodec<S, unknown>
-  /**
-   * What a member may do in the match. A peer does not have the game, so it sends the authority only the
-   * choices listed here. Buttons and axes need no entry.
-   */
+  /** The axes, buttons and vectors of the match. A page that shows it needs them in its layer. */
   readonly input?: Readonly<Record<string, Action<Id>>>
+  /** The messages a member may send. A peer does not have the game, so it sends the authority none but these. */
+  readonly accepts?: readonly FromPlayer[]
   readonly entity?: Schema.ConstraintCodec<V, unknown>
   readonly owner?: Schema.ConstraintCodec<O, unknown>
 }

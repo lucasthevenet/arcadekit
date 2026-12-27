@@ -1,7 +1,7 @@
 import { Effect } from "effect"
 import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
-import { Feed, PegDrop, PegDropGame, pegs, Released, scale, scores } from "../../packages/arcadekit/test/fixtures/profiling/profiling.ts"
+import { Drop, PegDrop, PegDropGame, Released, pegs, scale, scores } from "../../packages/arcadekit/test/fixtures/profiling/profiling.ts"
 
 const accents = ["#74aaff", "#a699fc", "#63ddcd", "#ffd669", "#63ddcd", "#a699fc", "#74aaff"]
 const width = 560, height = 420
@@ -64,9 +64,14 @@ function backdrop() {
 
 /** A tap drops one marble where it lands, and the space key drops one over the middle. */
 export const Pad = Input.actions("Trial", {
-  Aim: Input.axis([Input.pointer("x", { surface: true })]),
-  Tap: Input.button([Input.click({ surface: true })]),
-  Middle: Input.button([Input.key("Space")])
+  Aim: Input.axis(),
+  Tap: Input.button(),
+  Middle: Input.button()
+})
+export const PadKeys = Input.bind(Pad, {
+  Aim: [Input.pointer("x")],
+  Tap: [Input.pointerDown()],
+  Middle: [Input.key("Space")]
 })
 
 /** A marble is an entity and no node, so the board draws all of them. */
@@ -94,11 +99,11 @@ class Trial extends Node.Service<Trial>()("Trial", {
     const inputs = yield* Node.state(0), bursts = yield* Node.state(0)
     yield* Node.connect(Seat.anyone.pressed(Pad.Tap), Effect.fnUntraced(function*({ by }) {
       const { Aim } = yield* Seat.of(by).read(Pad)
-      yield* Seat.of(Seat.first).press(Feed.Drop({ x: (Aim + 1) * 5.6, burst: false }))
+      yield* Seat.of(Seat.first).tell(new Drop({ x: (Aim + 1) * 5.6, burst: false }))
     }))
-    yield* Node.connect(Seat.anyone.pressed(Pad.Middle), () => Seat.of(Seat.first).press(Feed.Drop({ x: 5.6, burst: false })))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Middle), () => Seat.of(Seat.first).tell(new Drop({ x: 5.6, burst: false })))
     // The trial keeps the board full by itself, whatever the player does. The first burst comes soon after the start.
-    const burst = Seat.of(Seat.first).press(Feed.Drop({ x: 5.6, burst: true }))
+    const burst = Seat.of(Seat.first).tell(new Drop({ x: 5.6, burst: true }))
     yield* Node.after("50 millis", burst)
     yield* Node.every("1.5 seconds", burst)
     yield* Node.connect(match.heard(Released), ({ burst }) => (burst ? bursts : inputs).update(n => n + 1))

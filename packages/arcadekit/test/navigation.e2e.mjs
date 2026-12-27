@@ -4,7 +4,7 @@ import { buildExample, test } from "./example-browser.mjs"
 import { Effect } from "effect"
 import { Input, Session } from "arcadekit"
 import { Replay } from "arcadekit/replay"
-import { chart, Controls, HarborGame } from "./fixtures/navigation/navigation.ts"
+import { Budget, Controls, HarborGame, chart } from "./fixtures/navigation/navigation.ts"
 
 /** The frame of a tap in the middle of a cell, which drops a buoy there or takes one away. */
 const tap = (x, y) => Input.raise({
@@ -19,7 +19,7 @@ test("route changes during a search survive checkpoint restore and replay", asyn
     let midway
     for (let i = 0; i < 450; i++) {
       if (i === 0) session.press("0", Controls.Sail)
-      if (i === 60) session.press("0", Controls.Budget({ budget: 1 }))
+      if (i === 60) session.tell("0", new Budget({ budget: 1 }))
       yield* session.tick({ 0: i === 60 ? tap(8, 4) : Input.neutral })
       if (i === 74) midway = session.checkpoint()
       if (i === 69) {

@@ -1,9 +1,10 @@
 import { Console, Effect, Layer, Option, Schema } from "effect"
+import { Input } from "arcadekit"
 import { Canvas } from "arcadekit/browser"
 import { Save } from "arcadekit/save"
 import { Story } from "arcadekit/testing"
-import { Pad, Race } from "../race/race.ts"
-import { Keys, Racing, RelayScreen, Results, WindRelay } from "./relay.ts"
+import { Pad, PadKeys, Race } from "../race/race.ts"
+import { DefaultKeys, Keys, Racing, RelayScreen, Results, WindRelay } from "./relay.ts"
 
 // The race is the only part worth keeping. The menus around it are made again.
 const Run = Save.define("run", {
@@ -12,7 +13,7 @@ const Run = Save.define("run", {
 const slot = "practice"
 
 const pause = Effect.gen(function*() {
-  const story = yield* Story.run(RelayScreen, { input: [Keys, Pad] })
+  const story = yield* Story.run(RelayScreen).pipe(Effect.provide(Input.layer(DefaultKeys, PadKeys)))
   yield* story.press(0, Keys.Confirm)
   yield* story.press(0, Pad.Boost)
   yield* story.press(0, Keys.Pause)
@@ -23,7 +24,7 @@ const pause = Effect.gen(function*() {
 
 const resume = Effect.gen(function*() {
   const saved = Option.getOrThrow(yield* Run.read(slot))
-  const story = yield* Story.run(RelayScreen, { input: [Keys, Pad] })
+  const story = yield* Story.run(RelayScreen).pipe(Effect.provide(Input.layer(DefaultKeys, PadKeys)))
   yield* story.click(WindRelay, relay => relay.resume(saved.value))
   yield* story.tick(3)
   const race = story.look(Race, race => race.now)
