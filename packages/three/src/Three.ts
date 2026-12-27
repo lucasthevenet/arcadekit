@@ -86,14 +86,25 @@ export interface ModelProps extends Transform {
   readonly morphs?: Readonly<Record<string, number>>
 }
 
-/** Select one distance band. Thresholds are inclusive and must start at zero. */
-export function lod<A>(distance: number, bands: readonly (readonly [number, A])[]): A {
+/**
+ * Select one distance band. Thresholds are inclusive and must start at zero. Pass an `overlap`, or a distance that moves
+ * around a threshold changes the result every time.
+ */
+export function lod<A>(distance: number, bands: readonly (readonly [number, A])[], overlap?: {
+  /** What is shown now. It is undefined at first. */
+  readonly from: A | undefined
+  /** How far past a threshold the distance has to go before what is shown changes. */
+  readonly margin: number
+}): A {
   if (!Number.isFinite(distance) || distance < 0 || bands[0]?.[0] !== 0) throw new RangeError("Invalid LOD distance")
+  if (overlap && !(overlap.margin >= 0 && overlap.margin < Infinity)) throw new RangeError("Invalid LOD margin")
+  const shown = overlap ? bands.findIndex(([, value]) => value === overlap.from) : -1
+  const margin = shown < 0 ? 0 : overlap!.margin
   let value = bands[0][1]
   let last = -1
-  for (const [threshold, next] of bands) {
+  for (const [index, [threshold, next]] of bands.entries()) {
     if (!Number.isFinite(threshold) || threshold <= last) throw new RangeError("Unordered LOD bands")
-    if (distance >= threshold) value = next
+    if (distance >= threshold + (index > shown ? margin : -margin)) value = next
     last = threshold
   }
   return value

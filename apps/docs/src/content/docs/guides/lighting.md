@@ -134,6 +134,6 @@ The host scopes targets, textures and materials to the mounted renderer. Every s
 
 ## Lights and shadows
 
-Enable `shadows` when configuring Three.js. Set `castShadow` on lights and meshes, `receiveShadow` on surfaces, and `lit: true` on primitives. `Three.lod(distance, [[0, near], [10, far]])` selects detail at inclusive distances. Environment maps remain caller-owned.
+Enable `shadows` when configuring Three.js. Set `castShadow` on lights and meshes, `receiveShadow` on surfaces, and `lit: true` on primitives. `Three.lod(distance, [[0, near], [10, far]])` selects detail at inclusive distances. Keep the result in a state and hand it back: `detail.update(from => Three.lod(distance, bands, { from, margin: 0.5 }))`. It then changes to `far` at 10.5 and back to `near` below 9.5, so a camera that rests near 10 does not make the model flicker. Environment maps remain caller-owned.
 
 Run `pnpm run test:lighting` to check the WebGL output, `pnpm run test:renderers` for renderer lifetimes and graph recovery, and `pnpm run bench:lighting` for graph planning.
