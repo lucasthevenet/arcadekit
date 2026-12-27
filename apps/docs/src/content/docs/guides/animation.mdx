@@ -1,5 +1,5 @@
 ---
-title: "Clips and animation state"
+title: "Clips and animation"
 topics: [animation]
 sidebar: { attrs: { data-interactive: "true", title: Includes an interactive example } }
 ---
@@ -12,59 +12,93 @@ Press **Jump** or drag through the 12 ticks of the `Fly` clip. Watch the idle po
 
 <BirdClip />
 
-Use `Animation.sheet` for a grid of sprites. Its `frame(index)` returns a zero-based pixel region as `[x, y, width, height]` for `Draw2D.Sprite`, PixiJS or vgpu. The sheet accepts optional pixel spacing and margins.
+`Animation.sprites` says which clips a sheet has. All times are in ticks.
 
 <Code code={bird} lang="ts" title="bird.ts" />
 
-```ts
-import { Bird, sheet } from "./bird"
+A clip starts over at its end. With `next` another clip follows it, and with `loop: false` it holds its last pose. `blend` is how many ticks it takes to fade in. A marker names one tick or a list of them, from 1 up to the length of the clip.
 
-const flying = Bird.send(Bird.initial(), "Jump")
-const { state, markers } = Bird.step(flying)
-const poses = Bird.sample(state).map(p => ({ region: sheet.frame(p.frame), weight: p.weight }))
-```
+## Play it in a node
 
-A node keeps the state in `Node.state` and steps it once per tick. The node that follows it asks which frames to draw.
+`Animation.add` adds a child that plays the clips. It steps on every tick by itself.
 
 ```ts
 import { Effect } from "effect"
 import { Input, Node } from "arcadekit"
+import { Animation } from "arcadekit/animation"
 import { Asset } from "arcadekit/assets"
-import { Canvas } from "arcadekit/browser"
+import { Draw2D } from "arcadekit/browser"
+import { Bird } from "./bird"
 
 const Wings = Input.actions("Wings", { Flap: Input.button([Input.key("Space")]) })
 
 class Flyer extends Node.Service<Flyer>()("Flyer", {
   make: Effect.gen(function*() {
-    const pose = yield* Node.state(Bird.initial())
-    const peaked = yield* Node.signal()
-    yield* Node.connect(Input.pressed(Wings.Flap), () => pose.update(now => Bird.send(now, "Jump")))
-    yield* Node.process(Effect.gen(function*() {
-      const { state, markers } = Bird.step(yield* pose.get)
-      yield* pose.set(state)
-      if (markers.includes("Peak")) yield* peaked.emit()
-    }))
-    return { pose: pose.get, peaked }
+    const peaks = yield* Node.state(0)
+    const body = yield* Animation.add("Body", Bird)
+    yield* Node.connect(Input.pressed(Wings.Flap), () => body.play("Fly"))
+    yield* Node.connect(body.markers.Peak, () => peaks.update(n => n + 1))
+    return { pose: body.pose, peaks: peaks.get }
   })
 }) {}
 
 class FlyerView extends Node.Service<FlyerView>()("FlyerView", {
   make: Effect.fn(function*(flyer: Node.Observed<typeof Flyer>) {
-    const atlas = yield* Node.load(Asset.texture("/bird.png"))
-    yield* Canvas.paint(Effect.fn(function*(h) {
-      const image = yield* atlas
-      return image ? Bird.sample(yield* flyer.pose, h.alpha).map((p, i) =>
-        h.group("pose" + i, { opacity: p.weight },
-          h.sprite("bird", { image, region: sheet.frame(p.frame), x: -16, y: -48, width: 32, height: 48 }))) : null
-    }))
+    const image = yield* Node.load(Asset.texture("/bird.png"))
+    yield* Draw2D.AnimatedSprite.add("Bird", { image, pose: flyer.pose, x: -16, y: -48, width: 32, height: 48 })
   })
 }) {}
 ```
 
-The state is plain data. Use `Bird.schema` where a schema is asked for, such as an ECS value component or the props of a node. Clips loop by default. Set `loop: false` to hold the final frame or specify `next` to transition automatically. `send` follows a named transition on the current clip. `play` selects a clip directly and accepts `blend` in ticks and `restart` to replay the same clip.
+| The player has | What it is |
+| --- | --- |
+| `play(clip, { blend, restart })` | Play another clip. Nothing happens when it plays already, so you can say on every tick which one it should be. `restart` begins again, and `blend` replaces that of the clip. |
+| `clip` | The clip that plays. |
+| `pose` | What to draw: the clips that are seen, the newest first, with their weights. |
+| `markers.Peak` | A signal for each marker. |
+| `ended` | A signal with the clip that came to its end. A clip that starts over never ends. |
 
-Call `step` once per tick. Markers run from tick 1 through the duration, including the final tick before a loop or transition. `completed` names the clip on its last tick. `finished` reports a held final pose. Use `Bird.signal` and `Bird.marker` as fields of messages and choices.
+- **In the game or on the page.** Add it to a node of the game when the rules depend on it, such as the moment a sword hits. It is saved, rolled back and replayed with the rest. Add it to a node of the page when it is only seen, such as a torch on a wall. It costs the game nothing there.
+- **Your node decides.** A clip does not know what may follow it. Ask `body.clip` in a handler, or say it in the [mode](/guides/modes/) it belongs to, with `Mode.enter(body.play("Fly"))`.
+- **After its parent.** The player goes on after the node that adds it has processed, so `play` in `Node.process` counts from the same tick. When you hear a marker or the end, `clip` and `pose` are already those after it.
+- **A fade** keeps the clip before it moving. Only the newest clip passes markers. When a fade is interrupted, all of the clips go on together.
+- **Two sprites in a fade** are both drawn, each with a part of the opacity. What is behind them shines through a little. Leave out `blend` for pixel art.
 
-`sample(state, alpha)` is read-only. It interpolates blend weights between simulation ticks. Interrupting a blend captures the current mixture and fades from those poses. Use the weights for sprite layers or to mix corresponding pose values. A 3D character with clips of its own from a glTF file plays them with [`Draw3D.Model`](/guides/renderers/#animate-a-model).
+## Change the speed
 
-Run `pnpm run test:animation` for cross-runtime replay and `pnpm run bench:animation` to step and sample 512 birds.
+`speed` is asked for on each tick and for each clip. This bird breathes faster when it is tired, and flies as fast as ever:
+
+```ts
+class Tired extends Node.Service<Tired>()("Tired", {
+  make: Effect.gen(function*() {
+    const breath = yield* Node.state(1)
+    const body = yield* Animation.add("Body", Bird, { speed: clip => clip === "Idle" ? breath.get : 1 })
+    yield* Node.connect(body.ended, () => breath.update(speed => Math.min(3, speed + 0.25)))
+    return { pose: body.pose }
+  })
+}) {}
+```
+
+Give a walk the speed of what walks, and its feet do not slide. At 0 a clip stands still. It cannot play backwards. A fade takes as many ticks at any speed.
+
+## Models
+
+`Animation.model` has the clips of a glTF model by the names they have in it. Each says its length, because the game never loads the model. `Draw3D.Model` takes the pose as its `clips`. Read [Animate a model](/guides/renderers/#animate-a-model).
+
+A pose changes once a tick. `Node.between(player.pose, Animation.mix)` moves it smoothly on a display that is faster. A sprite has nothing between two frames, so only its fades gain from it.
+
+## Many things without a node each
+
+Hundreds of [entities](/guides/ecs/) do not need a node each. `Bird.play`, `Bird.step` and `Bird.pose` are functions of plain data, and `Bird.schema` is the schema of a component that holds it:
+
+```ts
+const flying = Bird.play(Bird.initial, "Fly")
+const { state, markers, ended } = Bird.step(flying)
+const layers = Bird.pose(state)
+```
+
+Call `step` once per tick. Use `Bird.clip` and `Bird.marker` as fields of messages.
+
+`Animation.sheet` also works alone. Its `frame(index)` returns a zero-based pixel region as `[x, y, width, height]` for `Draw2D.Sprite`, PixiJS or vgpu. The sheet accepts optional pixel spacing and margins.
+
+Run `pnpm run test:animation` for cross-runtime replay and `pnpm run bench:animation` to play 512 birds with nodes and with functions.

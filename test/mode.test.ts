@@ -1,6 +1,7 @@
 import { Effect } from "effect"
 import { describe, expect, it } from "@effect/vitest"
 import { Input, Mode, Node, Node2D, Player, Seat } from "arcadekit"
+import { Animation } from "arcadekit/animation"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { does, everywhere, quiet, they, through, ticks } from "./everywhere.ts"
@@ -187,6 +188,46 @@ describe("a mode in the branch of a player", () => {
   })
 
   it("goes on the same from every checkpoint and after every rollback", () => everywhere(Game, script))
+})
+
+describe("the clips of an animation", () => {
+  const Cat = Animation.sprites({
+    sheet: Animation.sheet({ width: 8, height: 8, columns: 4, rows: 1 }), initial: "Sit",
+    clips: { Sit: { frames: [0], ticks: 4 }, Pounce: { frames: [1, 2], ticks: 2, blend: 2, markers: { Land: 2 }, loop: false } }
+  })
+  class Hunter extends Node.Service<Hunter>()("Hunter", {
+    make: Effect.gen(function*() {
+      const body = yield* Animation.add("Body", Cat), { log, say } = yield* journal
+      const mood = yield* Mode.make<{ Sit: void; Pounce: void }>()("Mood", "Sit", mood => ({
+        Sit: Effect.gen(function*() {
+          yield* Mode.enter(body.play("Sit"))
+          yield* Node.connect(Input.pressed(Pad.Seen), () => mood.go("Pounce"))
+        }),
+        Pounce: Effect.gen(function*() {
+          yield* Mode.enter(body.play("Pounce"))
+          const dust = yield* Animation.add("Dust", Cat)
+          yield* Mode.enter(dust.play("Pounce"))
+          yield* Node.connect(body.markers.Land, () => say("land"))
+          yield* Node.connect(dust.markers.Land, () => say("dust"))
+          yield* Node.connect(body.ended, () => mood.go("Sit"))
+        })
+      }))
+      return { mood: mood.now, clip: body.clip, log }
+    })
+  }) {}
+  const Game = Node.simulation(Hunter, { input: [Pad], players: 1 })
+  const script = [...quiet(2), does(Pad.Seen), ...quiet(7), does(Pad.Seen), ...quiet(3)]
+
+  it("follow the mode of their node, or play in it and end with it", () => {
+    const seen = through(Game, Hunter, script, cat => Effect.all(cat))
+    expect(seen.map(it => it.clip)).toEqual(seen.map(it => it.mood))
+    expect(seen.map(it => it.mood)).toContain("Pounce")
+    expect(seen[9]).toMatchObject({ mood: "Sit" })
+    // The dust is a node that the mode added, so it starts a tick after the cat.
+    expect(seen.map(it => it.log.length).slice(2, 7)).toEqual([0, 1, 2, 2, 2])
+    expect(seen[9]!.log).toEqual(["land", "dust"])
+    everywhere(Game, script)
+  })
 })
 
 const Menu = Input.actions("Menu", { Open: Input.button(), Close: Input.button() })

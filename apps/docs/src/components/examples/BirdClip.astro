@@ -9,7 +9,7 @@ const wings = [
 ]
 ---
 <Example id="bird-clip" label="Step through a bird's jump animation">
-  <Fragment slot="call"><b>Bird.sample</b>(state)</Fragment>
+  <Fragment slot="call"><b>Bird.pose</b>(state)</Fragment>
   <svg width="0" height="0" aria-hidden="true" style="position:absolute">
     <defs>
       {wings.map((wing, i) => (
@@ -60,13 +60,13 @@ const wings = [
   let timer: number | undefined
 
   // Retain every tick so that scrubbing backwards also restores the exact marker list.
-  const jump = [Bird.step(Bird.send(Bird.initial(), "Jump"))]
+  const jump = [Bird.step(Bird.play(Bird.initial, "Fly"))]
   while (jump.length < Bird.duration("Fly")) jump.push(Bird.step(jump[jump.length - 1].state))
 
   function draw(tick: number) {
     const frame = jump[tick - 1]
-    const state = frame?.state ?? Bird.initial()
-    const poses = Bird.sample(state)
+    const state = frame?.state ?? Bird.initial
+    const poses = Bird.pose(state)
     cells.forEach((cell, i) => {
       const weight = poses.find(p => p.frame === i)?.weight ?? 0
       cell.toggleAttribute("data-active", weight > 0)
@@ -74,7 +74,7 @@ const wings = [
     })
     const numbers = poses.map(p => p.frame).join(" + ")
     const marker = frame?.markers.length ? " · " + frame.markers.join(", ") : ""
-    output.textContent = `${state.clip} · frame ${numbers}${marker}`
+    output.textContent = `${state[0].clip} · frame ${numbers}${marker}`
     slider.valueAsNumber = tick
     root.querySelector(".tick b")!.textContent = String(tick)
   }
