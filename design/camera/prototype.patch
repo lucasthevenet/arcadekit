@@ -1,0 +1,1174 @@
+diff --git a/packages/arcadekit/src/browser/Browser.ts b/packages/arcadekit/src/browser/Browser.ts
+index 9053cb2..489a34a 100644
+--- a/packages/arcadekit/src/browser/Browser.ts
++++ b/packages/arcadekit/src/browser/Browser.ts
+@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect"
+ import * as Scope from "effect/Scope"
+ import type { Component } from "effect/ui"
+ import { BrowserHost as HtmlHost, Html } from "effect/ui/html"
++import type { Area } from "../internal/page/cameras.js"
+ import { type ButtonSource, pointerDown, type StickSource } from "../input/actions.js"
+ import { pointerButtons } from "../input/mouse.js"
+ import { Devices } from "../input/Devices.js"
+@@ -130,6 +131,23 @@ export const screen: Node.Reading<Screen> = Effect.map(Current, node => {
+   return blank
+ })
+ 
++/**
++ * Where the pointer is on the picture that this node is in, in units of its surface. Nothing while it is on another
++ * surface, beside the viewport of the node, or nowhere. After a tap it is where the finger went down.
++ */
++export const pointer: Node.Reading<{ readonly x: number; readonly y: number } | undefined> = Effect.flatMap(Current, node => {
++  const page = pageOf(node)
++  let root: Live | undefined = node
++  while (root && !root.screen) root = root.parent
++  const at = root && page.hands.aimed(root)
++  if (!at) return Effect.void as Effect.Effect<undefined>
++  for (let one: Live | undefined = node; one; one = one.parent) for (const drawing of one.drawings) {
++    if (drawing._tag === "Layer" && drawing.box) return Effect.map(drawing.box as Effect.Effect<Area>, box =>
++      at.x >= box.x && at.y >= box.y && at.x <= box.x + box.width && at.y <= box.y + box.height ? at : undefined)
++  }
++  return Effect.succeed(at)
++})
++
+ /** A class of nodes that follows whatever it is given. */
+ type Viewer = Node.Class<any, unknown, any, Node.Making>
+ 
+@@ -358,7 +376,11 @@ export function attach<V extends Root<unknown>, E = never, PR = never>(
+         // The game hears a mouse on a picture only, so without one its buttons would press nothing.
+         return waiting !== null && name !== undefined && surfaces.shown && seats.tap(waiting.seat, pointerDown(name))
+       },
+-      point: (canvas, sample) => page.hands.point(canvas, sample), wheel: (canvas, at, by) => page.hands.wheel(canvas, at, by), keyed: () => actions.some(({ id }) => id === Keys.Accept.id),
++      point: (canvas, sample) => {
++        const own = page.hands.point(canvas, sample)
++        if (!(own && sample.device === "touch")) page.hands.hear(canvas, sample)
++        return own
++      }, wheel: (canvas, at, by) => page.hands.wheel(canvas, at, by), keyed: () => actions.some(({ id }) => id === Keys.Accept.id),
+       menu: () => page.hands.scope !== undefined
+     }, options)
+     yield* Effect.addFinalizer(() => Effect.sync(() => keys.close()))
+diff --git a/packages/arcadekit/src/browser/Canvas.ts b/packages/arcadekit/src/browser/Canvas.ts
+index 93fb315..2e4a98e 100644
+--- a/packages/arcadekit/src/browser/Canvas.ts
++++ b/packages/arcadekit/src/browser/Canvas.ts
+@@ -2,7 +2,7 @@ import * as Context from "effect/Context"
+ import * as Effect from "effect/Effect"
+ import * as Layer from "effect/Layer"
+ import * as Camera2D from "../camera/Camera2D.js"
+-import * as Viewport from "../camera/Viewport.js"
++import type { View2D } from "../internal/page/camera2d.js"
+ import { drawsElements } from "../internal/canvas.js"
+ import type { Making } from "../internal/node/tree.js"
+ import type { Stage } from "../internal/page/drawing.js"
+@@ -166,9 +166,9 @@ export function configure(options: Renderer.Resolution = {}) {
+     space: Node2D.space,
+     place: (key, { x, y, angle }, nodes) => draw.group(key, { transform: Mat3.compose(Vec2.make(x, y), angle) }, ...nodes),
+     // It stays upright, whatever carries it.
+-    camera: (key, { zoom = 1 }: Pick<Partial<Camera2D.Camera>, "zoom">, { x, y }, nodes, [width, height]) => [draw.camera(key, Camera2D.make({
+-      center: Vec2.make(x, y), viewport: Viewport.make(width, height), zoom
+-    }), ...nodes)],
++    camera(key, { placed: { x, y, angle, scale, clip } }: View2D, nodes) {
++      return [draw.group(key, clip ? { clip } : { transform: Mat3.compose(Vec2.make(x, y), angle, Vec2.make(scale, scale)) }, ...nodes)]
++    },
+     layer: (key, nodes) => draw.group(key, {}, ...nodes)
+   }
+   return {
+diff --git a/packages/arcadekit/src/browser/Draw2D.ts b/packages/arcadekit/src/browser/Draw2D.ts
+index eab2d1f..7d7704a 100644
+--- a/packages/arcadekit/src/browser/Draw2D.ts
++++ b/packages/arcadekit/src/browser/Draw2D.ts
+@@ -40,7 +40,7 @@
+  */
+ import * as Context from "effect/Context"
+ import type { Pose as Playing, SpriteLayer } from "../animation/clips.js"
+-import type * as Camera2D from "../camera/Camera2D.js"
++import { asked2d, rig2d } from "../internal/page/camera2d.js"
+ import * as Node from "../Node.js"
+ import type * as Node2D from "../Node2D.js"
+ import * as Emitter from "../particles/Particles.js"
+@@ -242,7 +242,7 @@ export class Particles extends Node.Service<Particles>()("Particles", {
+  * shows everything on it. `Node2D.place` on the node that adds it moves it away from there.
+  */
+ export class Camera extends Node.Service<Camera>()("Camera", {
+-  make: nodes.camera<{ readonly zoom?: Camera2D.Camera["zoom"] }>()
++  make: nodes.camera(rig2d, asked2d)
+ }) {}
+ 
+ /**
+@@ -257,6 +257,9 @@ export class Camera extends Node.Service<Camera>()("Camera", {
+  */
+ export const layer = nodes.layer
+ 
++/** A {@link layer} that fills only this part of the surface, for a split screen or a map. */
++export const viewport = nodes.viewport
++
+ /**
+  * Hide this node with everything below it, or let what is behind them through. What `opacity` says multiplies with that of
+  * what is around the node. Each shape is faded by itself, so two of them that lie over each other show both.
+diff --git a/packages/arcadekit/src/browser/Renderer.ts b/packages/arcadekit/src/browser/Renderer.ts
+index 592375b..42dcc07 100644
+--- a/packages/arcadekit/src/browser/Renderer.ts
++++ b/packages/arcadekit/src/browser/Renderer.ts
+@@ -3,6 +3,9 @@ import type { Reading } from "../Node.js"
+ 
+ export { Unavailable } from "../internal/errors.js"
+ 
++export { asked3d, type Asked3D, type Look3D, rig3d, type View3D } from "../internal/page/camera3d.js"
++export type { View2D } from "../internal/page/camera2d.js"
++export { cameras, chase, ease, type Looking, type Rig } from "../internal/page/cameras.js"
+ export type { Drawer, Stage } from "../internal/page/drawing.js"
+ export type { Emitting } from "../internal/page/particles.js"
+ export { nodes, type Nodes } from "../internal/page/scene.js"
+diff --git a/packages/arcadekit/src/camera/Camera3D.ts b/packages/arcadekit/src/camera/Camera3D.ts
+index 56d1ecb..2bf9caa 100644
+--- a/packages/arcadekit/src/camera/Camera3D.ts
++++ b/packages/arcadekit/src/camera/Camera3D.ts
+@@ -18,7 +18,7 @@ export interface Options {
+ /** Right-handed view. The lens looks along local -Z, screen Y points down, depth is in [0, 1]. */
+ export function make(options: Options) {
+   const { eye, target, up = Vec3.unitY, near, far, projection, viewport: v } = options
+-  if (!(near > 0 && near < far && Number.isFinite(far))) throw new RangeError("Invalid camera depth range")
++  if (!((near > 0 || projection.kind === "orthographic" && Number.isFinite(near)) && near < far && Number.isFinite(far))) throw new RangeError("Invalid camera depth range")
+   const viewport = Viewport.make(v.width, v.height, v.x, v.y)
+   const z = Vec3.normalize(Vec3.subtract(eye, target))
+   const x = Vec3.normalize(Vec3.cross(up, z))
+diff --git a/packages/arcadekit/src/internal/node/tree.ts b/packages/arcadekit/src/internal/node/tree.ts
+index 7ff8b92..ddb4eca 100644
+--- a/packages/arcadekit/src/internal/node/tree.ts
++++ b/packages/arcadekit/src/internal/node/tree.ts
+@@ -275,8 +275,8 @@ export type Drawing = { readonly by: By } & (
+   | { readonly _tag: "Around"; readonly around: (key: string, shapes: readonly any[]) => readonly unknown[] }
+   /** What `stays` is drawn from the origin of the picture, whatever carries the node. */
+   | { readonly _tag: "Shapes"; readonly stays: boolean; readonly draw: (at: Seen) => unknown }
+-  | { readonly _tag: "Camera"; readonly look: (at: Seen) => unknown }
+-  | { readonly _tag: "Layer" }
++  | { readonly _tag: "Camera"; readonly rank: () => number; readonly step: Run; readonly look: (at: Seen) => unknown }
++  | { readonly _tag: "Layer"; readonly box?: unknown }
+   /** For the node and all below it. `opacity` gives a number, nothing to hide them, or an effect that gives those. `fade` draws a shape with it. */
+   | { readonly _tag: "Item"; readonly opacity: (at: Seen) => unknown; readonly fade: (key: string, opacity: number, shape: any) => unknown }
+ )
+@@ -901,6 +901,10 @@ export class Tree {
+           yield* step
+           timer?.system(name, "after", started!, timer.now())
+         }
++        // A camera goes after what every process and server of this tick has moved.
++        if (this.page) for (const node of this.nodes()) for (const drawing of node.drawings) {
++          if (drawing._tag === "Camera") yield* within(node, () => drawing.step)
++        }
+       }))
+       this.bury()
+     } finally {
+diff --git a/packages/arcadekit/src/internal/page/camera2d.ts b/packages/arcadekit/src/internal/page/camera2d.ts
+new file mode 100644
+index 0000000..b7d71e1
+--- /dev/null
++++ b/packages/arcadekit/src/internal/page/camera2d.ts
+@@ -0,0 +1,94 @@
++import type * as Node2D from "../../Node2D.js"
++import * as Bounds2 from "../../math/Bounds2.js"
++import * as Mat3 from "../../math/Mat3.js"
++import * as Option from "effect/Option"
++import * as Scalar from "../../math/Scalar.js"
++import * as Vec2 from "../../math/Vec2.js"
++import type * as Duration from "effect/Duration"
++import * as Effect from "effect/Effect"
++import type { Reading } from "../../Node.js"
++import { type Area, chase, ease, eases, type Rig } from "./cameras.js"
++
++export interface Look2D {
++  /** Units of the surface for one of the world. `"fit"` shows all of `limits`, as large as it fits. */
++  readonly zoom?: number | "fit"
++  readonly limits?: Bounds2.Bounds2
++  /** After this time about a third of the way is left. 0 is there at once. */
++  readonly smoothing?: Duration.Input
++  /** Parts of the way from the middle to the edge. */
++  readonly drag?: number | { readonly left?: number; readonly right?: number; readonly top?: number; readonly bottom?: number }
++  readonly offset?: Vec2.Vec2
++  readonly turns?: boolean
++}
++/** Where a picture is put on the surface: `scale` times as large, and turned. */
++export interface Placed { readonly x: number; readonly y: number; readonly angle: number; readonly scale: number; readonly clip?: Area }
++export interface View2D {
++  readonly pose: Node2D.Pose
++  readonly zoom: number
++  readonly visible: Bounds2.Bounds2
++  readonly worldToScreen: (point: Vec2.Vec2) => Vec2.Vec2
++  readonly screenToWorld: (point: Vec2.Vec2) => Vec2.Vec2
++  readonly placed: Placed
++}
++interface State { readonly goal: Vec2.Vec2; readonly center: Vec2.Vec2 }
++
++function zoomOf({ zoom = 1, limits }: Look2D, { width, height }: Area) {
++  if (zoom !== "fit") return zoom
++  if (!limits) throw new TypeError("A camera that fits its limits needs some")
++  return Math.min(width / (limits.max.x - limits.min.x), height / (limits.max.y - limits.min.y)) || 1
++}
++const inside = (n: number, min: number, max: number, half: number) =>
++  max - min <= 2 * half ? (min + max) / 2 : Math.max(min + half, Math.min(max - half, n))
++function limited(at: Vec2.Vec2, look: Look2D, area: Area, angle: number) {
++  if (!look.limits) return at
++  const { min, max } = look.limits, { width, height } = area, zoom = zoomOf(look, area)
++  const c = Math.abs(Scalar.cos(angle)), s = Math.abs(Scalar.sin(angle))
++  return Vec2.make(inside(at.x, min.x, max.x, (width * c + height * s) / (2 * zoom)), inside(at.y, min.y, max.y, (width * s + height * c) / (2 * zoom)))
++}
++const turned = (look: Look2D, { angle }: Node2D.Pose) => look.turns ? angle : 0
++
++export const rig2d: Rig<Node2D.Pose, Look2D, State, View2D> = {
++  begin(goal, look, area) {
++    const center = limited(Vec2.make(goal.x, goal.y), look, area, turned(look, goal))
++    return { goal: center, center }
++  },
++  step(was, pose, look, area, dt) {
++    const angle = turned(look, pose), zoom = zoomOf(look, area), { drag = 0 } = look
++    const { left = 0, right = 0, top = 0, bottom = 0 } = typeof drag === "number" ? { left: drag, right: drag, top: drag, bottom: drag } : drag
++    const gap = Vec2.rotate(Vec2.make(pose.x - was.goal.x, pose.y - was.goal.y), -angle)
++    const w = area.width / (2 * zoom), h = area.height / (2 * zoom)
++    const past = Vec2.rotate(Vec2.make(
++      gap.x - Math.max(-left * w, Math.min(right * w, gap.x)), gap.y - Math.max(-top * h, Math.min(bottom * h, gap.y))), angle)
++    const goal = limited(Vec2.add(was.goal, past), look, area, angle)
++    if (!eases(look.smoothing)) return { goal, center: goal }
++    const by = ease(look.smoothing, dt)
++    return { goal, center: Vec2.make(chase(was.center.x, was.goal.x, goal.x, by), chase(was.center.y, was.goal.y, goal.y, by)) }
++  },
++  view(was, now, alpha, here, look, area, shift) {
++    const zoom = zoomOf(look, area), angle = turned(look, here), { x, y, width, height } = area
++    // Without a way of its own it is exactly where its node is drawn.
++    const at = eases(look.smoothing) || look.drag ? Vec2.lerp(was.center, now.center, alpha) : Vec2.make(here.x, here.y)
++    const center = Vec2.add(limited(at, look, area, angle), Vec2.rotate(look.offset ?? Vec2.zero, angle))
++    const middle = Vec2.make(x + width / 2 + shift.x, y + height / 2 + shift.y)
++    const matrix = Mat3.multiply(Mat3.compose(middle, -angle, Vec2.make(zoom, zoom)), Mat3.translation(Vec2.scale(center, -1)))
++    const inverse = Option.getOrThrow(Mat3.inverse(matrix))
++    return {
++      pose: { x: center.x, y: center.y, angle }, zoom,
++      visible: Bounds2.transform(Bounds2.make(Vec2.make(x, y), Vec2.make(x + width, y + height)), inverse),
++      worldToScreen: p => Mat3.transformPoint(matrix, p), screenToWorld: p => Mat3.transformPoint(inverse, p),
++      placed: { x: matrix[6], y: matrix[7], angle: 0 - angle, scale: zoom }
++    }
++  }
++}
++/** What a camera of the plane answers. */
++export interface Asked2D {
++  readonly worldToScreen: (point: Vec2.Vec2) => Reading<Vec2.Vec2>
++  readonly screenToWorld: (point: Vec2.Vec2) => Reading<Vec2.Vec2>
++  /** The box around what is in sight, for leaving out the rest. */
++  readonly visible: Reading<Bounds2.Bounds2>
++}
++export const asked2d = (view: Reading<View2D>): Asked2D => ({
++  worldToScreen: point => Effect.map(view, view => view.worldToScreen(point)),
++  screenToWorld: point => Effect.map(view, view => view.screenToWorld(point)),
++  visible: Effect.map(view, ({ visible }) => visible)
++})
+diff --git a/packages/arcadekit/src/internal/page/camera3d.ts b/packages/arcadekit/src/internal/page/camera3d.ts
+new file mode 100644
+index 0000000..686db50
+--- /dev/null
++++ b/packages/arcadekit/src/internal/page/camera3d.ts
+@@ -0,0 +1,97 @@
++import * as Node3D from "../../Node3D.js"
++import type * as Duration from "effect/Duration"
++import * as Effect from "effect/Effect"
++import type { Reading } from "../../Node.js"
++import * as Camera3D from "../../camera/Camera3D.js"
++import * as Mat4 from "../../math/Mat4.js"
++import * as Quat from "../../math/Quat.js"
++import * as Vec2 from "../../math/Vec2.js"
++import * as Vec3 from "../../math/Vec3.js"
++import { chase, ease, eases, type Rig } from "./cameras.js"
++
++export interface Look3D {
++  readonly projection?: "perspective" | "orthographic"
++  /** Vertical, in degrees. */
++  readonly fov?: number
++  readonly height?: number
++  readonly near?: number
++  readonly far?: number
++  readonly lookAt?: readonly [number, number, number]
++  readonly smoothing?: Duration.Input
++  /** Across and up, as the camera sees it. */
++  readonly offset?: Vec2.Vec2
++}
++export interface View3D {
++  readonly look: Look3D
++  readonly pose: Node3D.Pose
++  /** How far the picture is moved on the surface, in its units. */
++  readonly shift: Vec2.Vec2
++  readonly matrix: Mat4.Mat4
++  readonly worldToScreen: (point: Vec3.Vec3) => Vec2.Vec2 | undefined
++  readonly screenToWorld: (point: Vec2.Vec2, distance: number) => Vec3.Vec3
++  readonly ray: (point: Vec2.Vec2) => { readonly origin: Vec3.Vec3; readonly direction: Vec3.Vec3 }
++}
++interface State { readonly goal: Node3D.Pose; readonly at: Node3D.Pose }
++
++/** Turned to a point, with up being up, or to the back for one that looks straight up or down. */
++function towards(from: Vec3.Vec3, to: Vec3.Vec3) {
++  const z = Vec3.normalize(Vec3.subtract(from, to)), side = Vec3.cross(Vec3.unitY, z)
++  const x = Vec3.normalize(Vec3.length(side) < 1e-6 ? Vec3.unitX : side), y = Vec3.cross(z, x)
++  const w = 1 + x.x + y.y + z.z
++  if (w > 1e-6) return Quat.make(y.z - z.y, z.x - x.z, x.y - y.x, w)
++  return x.x > y.y && x.x > z.z ? Quat.make(1 + x.x - y.y - z.z, y.x + x.y, z.x + x.z, y.z - z.y)
++    : y.y > z.z ? Quat.make(y.x + x.y, 1 + y.y - x.x - z.z, z.y + y.z, z.x - x.z)
++    : Quat.make(z.x + x.z, z.y + y.z, 1 + z.z - x.x - y.y, x.y - y.x)
++}
++
++export const rig3d: Rig<Node3D.Pose, Look3D, State, View3D> = {
++  begin: goal => ({ goal, at: goal }),
++  step(was, goal, look, _, dt) {
++    if (!eases(look.smoothing)) return { goal, at: goal }
++    const by = ease(look.smoothing, dt)
++    return { goal, at: {
++      x: chase(was.at.x, was.goal.x, goal.x, by), y: chase(was.at.y, was.goal.y, goal.y, by), z: chase(was.at.z, was.goal.z, goal.z, by),
++      rotation: Quat.slerp(was.at.rotation, goal.rotation, 1 - by.q)
++    } }
++  },
++  view(was, now, alpha, here, look, { width, height }, shift) {
++    const at = eases(look.smoothing) ? Node3D.lerp(was.at, now.at, alpha) : here, from = Vec3.make(at.x, at.y, at.z)
++    const rotation = look.lookAt ? towards(from, Vec3.make(...look.lookAt)) : at.rotation, { x = 0, y = 0 } = look.offset ?? {}
++    const position = Vec3.add(from, Quat.rotate(rotation, Vec3.make(x, y, 0)))
++    const viewport = { x: 0, y: 0, width: width || 1, height: height || 1 }
++    const lens = Camera3D.make({
++      viewport, eye: position, target: Vec3.add(position, Quat.rotate(rotation, Vec3.make(0, 0, -1))), up: Quat.rotate(rotation, Vec3.unitY),
++      near: look.near ?? 0.1, far: look.far ?? 2000,
++      projection: look.projection === "orthographic" ? { kind: "orthographic", height: look.height ?? 2 } : { kind: "perspective", fov: (look.fov ?? 50) * Math.PI / 180 }
++    })
++    const ahead = Quat.rotate(rotation, Vec3.make(0, 0, -1)), back = (p: Vec2.Vec2) => Vec2.subtract(p, shift)
++    return {
++      look, pose: { ...position, rotation }, shift,
++      matrix: Mat4.multiply(Mat4.translation(Vec3.make(2 * shift.x / viewport.width, -2 * shift.y / viewport.height, 0)), lens.matrix),
++      worldToScreen(p) {
++        if (Vec3.dot(Vec3.subtract(p, position), ahead) <= 0) return undefined
++        const at = lens.worldToScreen(p)
++        return Vec2.make(at.x + shift.x, at.y + shift.y)
++      },
++      ray: p => lens.ray(back(p)),
++      screenToWorld(p, distance) {
++        const { origin, direction } = lens.ray(back(p)), far = distance - Vec3.dot(Vec3.subtract(origin, position), ahead)
++        return Vec3.add(origin, Vec3.scale(direction, far / Vec3.dot(direction, ahead)))
++      }
++    }
++  }
++}
++/** What a camera in space answers. */
++export interface Asked3D {
++  /** Nothing, for a point behind the camera. */
++  readonly worldToScreen: (point: Vec3.Vec3) => Reading<Vec2.Vec2 | undefined>
++  /** The point that is seen there, this far in front of the camera. */
++  readonly screenToWorld: (point: Vec2.Vec2, distance: number) => Reading<Vec3.Vec3>
++  /** What lies under a point of the surface. It starts at `near`, and `direction` is 1 long. */
++  readonly ray: (point: Vec2.Vec2) => Reading<{ readonly origin: Vec3.Vec3; readonly direction: Vec3.Vec3 }>
++}
++export const asked3d = (view: Reading<View3D>): Asked3D => ({
++  worldToScreen: point => Effect.map(view, view => view.worldToScreen(point)),
++  screenToWorld: (point, distance) => Effect.map(view, view => view.screenToWorld(point, distance)),
++  ray: point => Effect.map(view, view => view.ray(point))
++})
+diff --git a/packages/arcadekit/src/internal/page/cameras.ts b/packages/arcadekit/src/internal/page/cameras.ts
+new file mode 100644
+index 0000000..dc204e0
+--- /dev/null
++++ b/packages/arcadekit/src/internal/page/cameras.ts
+@@ -0,0 +1,114 @@
++/** Nodes that look at a picture. Such a node owns what it does on its way, and takes one step on each tick. */
++import * as Context from "effect/Context"
++import * as Duration from "effect/Duration"
++import * as Effect from "effect/Effect"
++import type { Props } from "../../browser/Renderer.js"
++import type { OnPage, Reading } from "../../Node.js"
++import * as Vec2 from "../../math/Vec2.js"
++import * as Scalar from "../../math/Scalar.js"
++import { type Live, Making, pageOf, type Run, type Seen, type Space, touch } from "../node/tree.js"
++import { type Drawer, reading } from "./drawing.js"
++import { layerOf, standing } from "./standing.js"
++
++/** A part of a surface, in its units. */
++export interface Area { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
++export interface Shake {
++  /** How far the picture goes at most, in units of the surface. */
++  readonly amplitude: number
++  /** How long it takes to die away. */
++  readonly duration: Duration.Input
++}
++/** What a camera node offers, whatever it looks at. */
++export interface Looking<P> {
++  readonly makeCurrent: Effect.Effect<void>
++  readonly current: Reading<boolean>
++  readonly shake: (shake: Shake) => Effect.Effect<void>
++  readonly snap: Effect.Effect<void>
++  readonly pose: Reading<P>
++}
++/** How the cameras of one dimension move and see. `S` is where one is between two ticks. */
++export interface Rig<P, Look, S, View> {
++  readonly begin: (goal: P, look: Look, area: Area) => S
++  readonly step: (was: S, goal: P, look: Look, area: Area, dt: number) => S
++  readonly view: (was: S, now: S, alpha: number, here: P, look: Look, area: Area, shift: Vec2.Vec2) => View
++}
++
++/** The part of the surface that the picture of a node fills. */
++export function areaOf(space: Space<any>, node: Live | undefined, [width, height]: Seen["size"]): Effect.Effect<Area> {
++  for (let at = node; at; at = at.parent) {
++    const layer = layerOf(space, at)
++    if (layer?._tag === "Layer") return layer.box ? layer.box as Effect.Effect<Area> : Effect.succeed({ x: 0, y: 0, width, height })
++  }
++  return Effect.succeed({ x: 0, y: 0, width, height })
++}
++
++/** The node whose picture this one is in: the nearest layer, or the root of a surface. */
++function pictureOf(space: Space<any>, node: Live): Live {
++  let at = node
++  while (at.parent && !at.screen && !layerOf(space, at)) at = at.parent
++  return at
++}
++
++let choices = 0
++export const cameras = <I, S extends Drawer<any, any>>(service: Context.Service<I, S>) =>
++  <P, Look extends object, State, View extends { readonly pose: P }, Offers extends object>(
++    rig: Rig<P, Look, State, View>, offers: (view: Reading<View>) => Offers
++  ) => (props: Props<Look>): Effect.Effect<Looking<P> & Offers, never, Making | OnPage | I> => Effect.gen(function*() {
++    const renderer = yield* service, node: Live = yield* Making, { tree } = node, { space } = renderer.stage
++    pageOf(node)
++    const look = reading(props) as () => Look | Effect.Effect<Look>
++    const looked = Effect.suspend(() => { const now = look(); return Effect.isEffect(now) ? now : Effect.succeed(now) })
++    let was: State | undefined, now: State | undefined, size: Seen["size"] = [0, 0], seen: View | undefined, rank = 0
++    let shakes: { readonly amplitude: number; readonly seconds: number; readonly from: number }[] = []
++    const shift = (alpha: number) => {
++      const moment = tree.tick - 1 + alpha
++      let amount = 0
++      for (const { amplitude, seconds, from } of shakes) {
++        const past = (moment - from) * tree.dt / seconds
++        if (past >= 0 && past < 1) amount = Math.max(amount, amplitude * (1 - past) ** 2)
++      }
++      const t = moment * tree.dt
++      return amount === 0 ? Vec2.zero : Vec2.make(Scalar.sin(130 * t) * amount, Scalar.cos(98 * t) * amount)
++    }
++    // One that was never drawn has no size to work with, and its props are not asked for.
++    const step: Run = Effect.suspend(() => size[0] === 0 ? Effect.void : Effect.flatMap(Effect.all([looked, areaOf(space, node, size)]), ([look]) => Effect.map(areaOf(space, node, size), area => {
++      const goal = standing(space, node, 1) as P | undefined
++      shakes = shakes.filter(({ from, seconds }) => (tree.tick - from) * tree.dt < seconds)
++      if (goal === undefined || size[0] === 0) return void (was = now = undefined)
++      was = now
++      now = now === undefined ? rig.begin(goal, look, area) : rig.step(now, goal, look, area, tree.dt)
++      was ??= now
++    })))
++    const at = ({ alpha, size: on }: Seen) => Effect.flatMap(looked, look => Effect.map(areaOf(space, node, on), area => {
++      const here = (standing(space, node, alpha) ?? space.identity) as P
++      const still = now ?? rig.begin(standing(space, node, 1) as P ?? here, look, area)
++      return rig.view(was ?? still, still, alpha, here, look, area, shift(alpha))
++    }))
++    node.drawings.push({
++      _tag: "Camera", by: { name: service.key, renderer }, rank: () => rank, step,
++      look: moment => Effect.map(at(moment), view => { size = moment.size; return seen = view })
++    })
++    const view = Effect.suspend(() => tree.screen ? at({ alpha: tree.alpha, size: tree.screen.size })
++      : seen ? Effect.succeed(seen) : at({ alpha: 1, size: [0, 0] })) as Reading<View>
++    return {
++      makeCurrent: Effect.sync(() => { rank = ++choices }),
++      current: Effect.sync(() => tree.nodes().filter(other => pictureOf(space, other) === pictureOf(space, node)).every(other => other.drawings.every(drawing =>
++        drawing._tag !== "Camera" || drawing.by.renderer.stage.space !== space || other === node || drawing.rank() < rank || (drawing.rank() === rank && other.id > node.id)))),
++      shake: ({ amplitude, duration }: Shake) => Effect.sync(() => {
++        touch(node)
++        shakes.push({ amplitude, seconds: Duration.toSeconds(duration), from: tree.tick })
++      }),
++      snap: Effect.sync(() => { was = now = undefined }),
++      pose: Effect.map(view, ({ pose }) => pose),
++      ...offers(view)
++    }
++  }) as never
++
++/** The part of a gap that is left, and how much of the way of a goal that moved in this time is still ahead. */
++export function ease(smoothing: Duration.Input | undefined, dt: number) {
++  const h = dt / Duration.toSeconds(smoothing ?? 0), q = Math.exp(-h)
++  return { q, k: -Math.expm1(-h) / h }
++}
++export const eases = (smoothing: Duration.Input | undefined) => smoothing !== undefined && Duration.toSeconds(smoothing) > 0
++/** Go after a goal that went from `a` to `b` in this time. The result does not depend on how the time is cut. */
++export const chase = (c: number, a: number, b: number, { q, k }: ReturnType<typeof ease>) => c * q + b * (1 - k) + a * (k - q)
+diff --git a/packages/arcadekit/src/internal/page/drawing.ts b/packages/arcadekit/src/internal/page/drawing.ts
+index 0ec3025..2db6d13 100644
+--- a/packages/arcadekit/src/internal/page/drawing.ts
++++ b/packages/arcadekit/src/internal/page/drawing.ts
+@@ -13,7 +13,7 @@ export interface Stage<N, P> {
+   readonly space: Space<P>
+   readonly place: (key: string, pose: P, nodes: readonly N[]) => N
+   /** The shapes of one picture, looked at by a camera that is at `pose`. `look` has the other props of that camera. */
+-  readonly camera: (key: string, look: any, pose: P, nodes: readonly N[], size: Size) => readonly N[]
++  readonly camera: (key: string, view: any, nodes: readonly N[], size: Size) => readonly N[]
+   /** A picture over what comes before it, which shares neither camera nor depth with that. */
+   readonly layer: (key: string, nodes: readonly N[]) => N
+ }
+diff --git a/packages/arcadekit/src/internal/page/hands.ts b/packages/arcadekit/src/internal/page/hands.ts
+index 846bfe5..e3aa187 100644
+--- a/packages/arcadekit/src/internal/page/hands.ts
++++ b/packages/arcadekit/src/internal/page/hands.ts
+@@ -60,6 +60,7 @@ interface Picture {
+   readonly records: readonly Settled[]
+   readonly byNode: ReadonlyMap<Live, Settled>
+ }
++interface Aimed { readonly picture: object; readonly x: number; readonly y: number }
+ interface Hand {
+   readonly device: Pointer["device"]
+   readonly picture: object
+@@ -127,6 +128,32 @@ function* scrollers(one: Settled, find: (node: Live) => Settled | undefined): Ge
+ export class Hands {
+   private readonly pictures = new Map<object, Picture>()
+   private readonly hands = new Map<number, Hand>()
++  private readonly shown = new Map<object, { readonly root: Live; readonly size: Picture["size"] }>()
++  /** Fingers that are down, where one landed, where one that lifted did, and where a mouse rests, as the axes have it. */
++  private readonly down = new Map<number, Aimed>()
++  private readonly landed = new Map<number, Aimed>()
++  private lifted: Aimed | undefined
++  private rests: Aimed | undefined
++
++  /** Hear what the game hears of a pointer. */
++  hear(picture: object | null, { id, type, device, x, y }: Pointer) {
++    if (device !== "touch") return void (this.rests = type === "cancel" || !picture ? undefined : { picture, x, y })
++    if (type === "down" && picture) this.landed.set(id, { picture, x, y })
++    if (type === "up" || type === "cancel") {
++      this.lifted = this.landed.get(id) ?? this.lifted
++      this.down.delete(id)
++      this.landed.delete(id)
++    } else if (picture && (type === "down" || this.down.has(id))) this.down.set(id, { picture, x, y })
++  }
++  /** Where the pointer is on the surface of this node, in units of it. */
++  aimed(root: Live): { readonly x: number; readonly y: number } | undefined {
++    const spot = this.down.values().next().value ?? this.lifted ?? this.rests, on = spot && this.shown.get(spot.picture)
++    return spot && on?.root === root ? { x: spot.x * on.size[0], y: spot.y * on.size[1] } : undefined
++  }
++  /** This surface shows this node now. */
++  drawn(picture: object, root: Live, size: Picture["size"]) { this.shown.set(picture, { root, size }) }
++  /** The tick has heard of every finger that lifted. */
++  heard() { this.lifted = undefined }
+   /** The control that has the focus, for the root and for each node that holds back `Keys`. */
+   private readonly kept = new Map<Live, Kept>()
+   private readonly waiting: { readonly node: Live; readonly run: () => Run }[] = []
+diff --git a/packages/arcadekit/src/internal/page/layout.ts b/packages/arcadekit/src/internal/page/layout.ts
+index bd2b6fd..e27f6e2 100644
+--- a/packages/arcadekit/src/internal/page/layout.ts
++++ b/packages/arcadekit/src/internal/page/layout.ts
+@@ -2,6 +2,7 @@
+  * Where the controls of a page go. It is worked out before each drawing from what they say then, one axis after the other:
+  * how high a text is depends on how wide it is. What is drawn, a test and a tool all read what comes out.
+  */
++import type { View2D } from "./camera2d.js"
+ import type { Size } from "../../browser/Renderer.js"
+ import * as Node2D from "../../Node2D.js"
+ import type { Control, Live, Run, Seen } from "../node/tree.js"
+@@ -347,9 +348,9 @@ export const meet = (a: Rect, b: Rect): Rect | undefined => {
+ }
+ 
+ /** Every control that the last layout shows, back to front, with where it is on the surface. */
+-export function settled(root: Live, { alpha, size: [width, height] }: Seen, ask: Ask): readonly Settled[] {
++export function settled(root: Live, { alpha }: Seen, ask: Ask): readonly Settled[] {
+   interface Picture {
+-    camera?: { readonly pose: Node2D.Pose; readonly zoom: number }
++    camera?: { readonly rank: number; readonly view: View2D }
+     readonly found: (Pick<Settled, "node" | "within" | "order" | "scroller"> & { readonly control: Laid; readonly here: Node2D.Pose })[]
+   }
+   const pictures: Picture[] = [{ found: [] }]
+@@ -363,7 +364,8 @@ export function settled(root: Live, { alpha, size: [width, height] }: Seen, ask:
+     if (picture !== outer) pictures.push(picture)
+     for (const drawing of node.drawings) {
+       if (drawing._tag !== "Camera" || drawing.by.renderer.stage.space !== space) continue
+-      picture.camera ??= { pose: own.here, zoom: ask<{ readonly zoom?: number }>(node, drawing.look).zoom ?? 1 }
++      const rank = drawing.rank()
++      if (!picture.camera || rank > picture.camera.rank) picture.camera = { rank, view: ask<View2D>(node, drawing.look) }
+     }
+     const within = picture === outer ? holder : undefined
+     if (control) picture.found.push({ node, control, here: own.here, within, scroller, order: order++ })
+@@ -372,12 +374,11 @@ export function settled(root: Live, { alpha, size: [width, height] }: Seen, ask:
+   visit(root, outside(space), pictures[0]!, undefined, undefined)
+   const sights = new Map<Live, Rect | undefined>()
+   return pictures.flatMap(({ camera, found }) => found.map(({ node, control, here, within, scroller, order }) => {
+-    const { size } = control, flat = here.angle === 0
++    const { size } = control, flat = here.angle === 0 && !camera?.view.pose.angle
+     // One that is not turned is known by two of its corners, and nearly all of them are not.
+     const corners = [[0, 0], [size.width, size.height], ...flat ? [] : [[size.width, 0], [0, size.height]]].map(([x, y]) => {
+       const at = Node2D.compose(here, { x: x!, y: y! })
+-      return camera
+-        ? { x: (at.x - camera.pose.x) * camera.zoom + width / 2, y: (at.y - camera.pose.y) * camera.zoom + height / 2 } : at
++      return camera ? camera.view.worldToScreen(at) : at
+     })
+     const x = Math.min(...corners.map(at => at.x)), y = Math.min(...corners.map(at => at.y))
+     const rect = { x, y, width: Math.max(...corners.map(at => at.x)) - x, height: Math.max(...corners.map(at => at.y)) - y }
+@@ -388,6 +389,6 @@ export function settled(root: Live, { alpha, size: [width, height] }: Seen, ask:
+     if (control.scrolled) sights.set(node, seen)
+     control.away = left === undefined
+     const about = control.about(), opacity = about.field || about.island ? opacityOf(node, root, ask) : 1
+-    return { node, within, scroller, order, acts: control.acts, holds: control.holds, scrolled: control.scrolled, zoom: camera?.zoom ?? 1, opacity, ...about, rect, seen }
++    return { node, within, scroller, order, acts: control.acts, holds: control.holds, scrolled: control.scrolled, zoom: camera?.view.zoom ?? 1, opacity, ...about, rect, seen }
+   }))
+ }
+diff --git a/packages/arcadekit/src/internal/page/page.ts b/packages/arcadekit/src/internal/page/page.ts
+index 317ea43..eb27ba4 100644
+--- a/packages/arcadekit/src/internal/page/page.ts
++++ b/packages/arcadekit/src/internal/page/page.ts
+@@ -227,6 +227,7 @@ export function page<E = never, R = never>(
+       return yield* Effect.fail(failed(cause))
+     }
+     tick++
++    hands.heard()
+     yield* closed
+   })
+ 
+diff --git a/packages/arcadekit/src/internal/page/scene.ts b/packages/arcadekit/src/internal/page/scene.ts
+index ddc617f..e10ad97 100644
+--- a/packages/arcadekit/src/internal/page/scene.ts
++++ b/packages/arcadekit/src/internal/page/scene.ts
+@@ -5,11 +5,12 @@
+ import * as Context from "effect/Context"
+ import * as Effect from "effect/Effect"
+ import * as Node2D from "../../Node2D.js"
+-import type { Content, Props } from "../../browser/Renderer.js"
++import type { Bound, Content, Props } from "../../browser/Renderer.js"
+ import type { Deferred, OnPage } from "../../Node.js"
+ import { type By, type Drawing, type Live, Making, pageOf, type Screen, type Seen, type Tree } from "../node/tree.js"
+ import { type Drawer, drawing, reading, type Stage } from "./drawing.js"
+ import { lay, type Settled, settled } from "./layout.js"
++import { type Area, cameras } from "./cameras.js"
+ import { type Emitter, type Emitting, type Flow, type Now, particles } from "./particles.js"
+ import { layerOf, outside, stand, standing, type Standing } from "./standing.js"
+ 
+@@ -19,6 +20,8 @@ interface Picture {
+   readonly key: string
+   readonly nodes: unknown[]
+   look?: (nodes: readonly unknown[]) => readonly unknown[]
++  rank?: number
++  box?: Area
+ }
+ 
+ /** How much is seen of a node, or nothing for one that is hidden, and what fades a shape. */
+@@ -79,7 +82,7 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over:
+     }
+     return seen
+   }
+-  const said = (node: Live, drawing: Drawing, index: number, here: unknown, picture: Picture, into: unknown[], { opacity, fade }: Seeing) => {
++  const said = (node: Live, drawing: Drawing, index: number, picture: Picture, into: unknown[], { opacity, fade }: Seeing) => {
+     if (drawing.by.renderer.stage !== stage) return
+     switch (drawing._tag) {
+       case "Shapes": {
+@@ -98,9 +101,11 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over:
+         return
+       }
+       case "Camera": {
+-        if (picture.look) return
+-        const look = ask(node, drawing.look), key = `${node.id}/camera`
+-        picture.look = nodes => stage.camera(key, look, here, nodes, at.size)
++        // Each one is asked, so that one that is not current knows what it would show.
++        const view = ask(node, drawing.look), key = `${node.id}/camera`, rank = drawing.rank()
++        if (picture.look && rank <= picture.rank!) return
++        picture.rank = rank
++        picture.look = nodes => stage.camera(key, view, nodes, at.size)
+         return
+       }
+       case "Around":
+@@ -117,9 +122,10 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over:
+     if (node.freed || node.control?.space === space && node.control.at === undefined) return
+     const own = stand(space, node, above, at.alpha, node === root)
+     if (!own) return
+-    const { here, moved } = own, picture = layerOf(space, node) ? open(String(node.id)) : outer
++    const { moved } = own, layer = layerOf(space, node), picture = layer ? open(String(node.id)) : outer
++    if (layer?._tag === "Layer" && layer.box) picture.box = ask<Area>(node, () => layer.box)
+     const base = picture === outer ? into : picture.nodes, inner = moved ? [] : base, seen = seeing(node, shown)
+-    if (!node.control?.away) node.drawings.forEach((drawing, i) => said(node, drawing, i, here, picture, inner, seen))
++    if (!node.control?.away) node.drawings.forEach((drawing, i) => said(node, drawing, i, picture, inner, seen))
+     const around = node.drawings.find(drawing => drawing._tag === "Around" && drawing.by.renderer.stage === stage)
+     const below: unknown[] = around ? [] : inner
+     for (const child of node.children) visit(child, own, picture, below, seen)
+@@ -129,7 +135,10 @@ function contents({ renderer: { stage } }: Painter, root: Live, at: Seen, over:
+   const base = open("")
+   visit(root, outside(space), base, base.nodes, whole)
+   const nodes = pictures.flatMap(picture => {
+-    const nodes = picture.look ? picture.look(picture.nodes) : picture.nodes
++    const { box } = picture, key = `${picture.key}/box`
++    const seen = picture.look ? picture.look(picture.nodes) : box
++      ? stage.camera(key, { placed: { x: box.x, y: box.y, angle: 0, scale: 1 } }, picture.nodes, at.size) : picture.nodes
++    const nodes = box ? stage.camera(`${key}/cut`, { placed: { x: 0, y: 0, angle: 0, scale: 1, clip: box } }, seen, at.size) : seen
+     if (picture !== base) return [stage.layer(over ? `layer/plane/${picture.key}` : `layer/${picture.key}`, nodes)]
+     // On one canvas with a space, the plane is a layer over that space.
+     return over && nodes.length > 0 ? [stage.layer("layer/plane", nodes)] : nodes
+@@ -201,7 +210,7 @@ const layOut = (root: Live, at: Seen): readonly Settled[] => {
+ export const controls = (root: Live, at: Seen, screen: Screen): readonly Settled[] => looking(root, at, screen, () => layOut(root, at))
+ 
+ /** Let a node draw by hand, with what `tools` takes from the renderer. Its keys are its own. */
+-export const painting = <I, S extends Pick<Drawer<any, any>, "stage">>(service: Context.Service<I, S>): Nodes<I, S>["paint"] =>
++export const painting = <I, S extends Drawer<any, any>>(service: Context.Service<I, S>): Nodes<I, S>["paint"] =>
+   tools => view => drawing(service)<ShapeOf<S>, any>((renderer, key, at) => {
+     const { stage } = renderer
+     const whole = (made: Content<ShapeOf<S>>) => {
+@@ -213,7 +222,7 @@ export const painting = <I, S extends Pick<Drawer<any, any>, "stage">>(service:
+   }) as never
+ 
+ /** What a module of nodes that draw themselves is made of. */
+-export interface Nodes<I, S extends Pick<Drawer<any, any>, "stage">> {
++export interface Nodes<I, S extends Drawer<any, any>> {
+   /** Draw something for the node that is being made, asked for before each displayed frame. */
+   readonly draw: <R = never>(
+     make: (renderer: S, key: string, at: Seen) => Content<ShapeOf<S>> | Effect.Effect<Content<ShapeOf<S>>, never, R>
+@@ -238,9 +247,11 @@ export interface Nodes<I, S extends Pick<Drawer<any, any>, "stage">> {
+     draw: (renderer: S, key: string, emitter: E, look: Now<Omit<C, "rate">>) => Content<ShapeOf<S>>
+   ) => (props: C) => Effect.Effect<Emitting<At>, never, Making | OnPage | I>
+   /** The `make` of a camera, which looks from where the node is that adds it. The first one of a picture is used. */
+-  readonly camera: <P extends object>() => (props: Props<P>) => Effect.Effect<void, never, Making | OnPage | I>
++  readonly camera: ReturnType<typeof cameras<I, S>>
+   /** Make what this node and those below it draw a picture of its own, over what is drawn before. */
+   readonly layer: Effect.Effect<void, never, Making | OnPage | I>
++  /** The same, in a part of the surface. */
++  readonly viewport: (box: Bound<Area>) => Effect.Effect<void, never, Making | OnPage | I>
+   /** Say how much is seen of this node and those below it: a part of 1, or nothing to hide them. */
+   readonly item: <P extends object>(
+     opacity: (props: P) => number | undefined, fade: (renderer: S) => (key: string, opacity: number, shape: ShapeOf<S>) => ShapeOf<S>
+@@ -266,8 +277,9 @@ export function nodes<I, S extends Drawer<any, any>>(service: Context.Service<I,
+       })
+     },
+     particles: particles(service) as Nodes<I, S>["particles"],
+-    camera: () => props => declare(by => ({ _tag: "Camera", by, look: reading(props) })),
++    camera: cameras(service),
+     layer: declare(by => ({ _tag: "Layer", by })),
++    viewport: box => declare(by => ({ _tag: "Layer", by, box: Effect.isEffect(box) ? box : Effect.succeed(box) })),
+     item: (opacity, fade) => props => declare(by => {
+       const read = reading(props)
+       return {
+diff --git a/packages/arcadekit/src/internal/page/surface.ts b/packages/arcadekit/src/internal/page/surface.ts
+index 6255173..2a78045 100644
+--- a/packages/arcadekit/src/internal/page/surface.ts
++++ b/packages/arcadekit/src/internal/page/surface.ts
+@@ -68,6 +68,7 @@ function looked<A>(
+ const shown = (frame: Frame, spot: Spot, at: Partial<Timing>, size: Size, starts: (live: Live) => boolean, on?: object, inside?: Tree["elements"]) =>
+   looked(frame, spot, at, size, (live, at, screen) => {
+     const ready = starts(live), hands = live.tree.page?.hands
++    if (on) hands?.drawn(on, live, size)
+     let controls: readonly Settled[] = []
+     const placed = (all: readonly Settled[]) => {
+       controls = all
+diff --git a/packages/gpu/src/flat.ts b/packages/gpu/src/flat.ts
+index 6b56cb3..f7ac2f6 100644
+--- a/packages/gpu/src/flat.ts
++++ b/packages/gpu/src/flat.ts
+@@ -1,5 +1,4 @@
+ import { Node2D } from "arcadekit"
+-import { Camera2D, Viewport } from "arcadekit/camera"
+ import type { Draw2D, Renderer } from "arcadekit/browser"
+ import { cast } from "./declare.js"
+ 
+@@ -39,9 +38,8 @@ const stage: Renderer.Stage<Flat, Node2D.Pose> = {
+   space: Node2D.space,
+   place: (_, pose, shapes) => group(pose, shapes),
+   // It stays upright, whatever carries it.
+-  camera: (_, { zoom = 1 }: { readonly zoom?: number }, { x, y }, shapes, [width, height]) => {
+-    const { matrix } = Camera2D.make({ center: { x, y }, viewport: Viewport.make(width, height), zoom })
+-    return [group({ x: matrix[6], y: matrix[7], scale: zoom }, shapes)]
++  camera(_, { placed: { clip, ...at } }: Renderer.View2D, shapes) {
++    return [clip ? draw.clip("", clip, shapes) : group(at, shapes)]
+   },
+   layer: (_, shapes) => group({}, shapes)
+ }
+diff --git a/packages/gpu/src/panel.ts b/packages/gpu/src/panel.ts
+index 5d160e8..a45d8e8 100644
+--- a/packages/gpu/src/panel.ts
++++ b/packages/gpu/src/panel.ts
+@@ -226,7 +226,7 @@ export function builder(settings: Settings): Configured {
+     stage: {
+       space: Node3D.space, place,
+       // `Gpu.look` names its eye and the picture says what that eye sees, so no node of this package is a camera or a layer.
+-      camera: (_, __, ___, nodes) => nodes,
++      camera: (_, __, nodes) => nodes,
+       layer: (key, nodes) => place(key, Node3D.space.identity, nodes)
+     }
+   })
+diff --git a/packages/pixi/src/Pixi.ts b/packages/pixi/src/Pixi.ts
+index 5826b47..8c5a5bf 100644
+--- a/packages/pixi/src/Pixi.ts
++++ b/packages/pixi/src/Pixi.ts
+@@ -5,7 +5,6 @@ import * as P from "pixi.js"
+ import { HTMLSource } from "pixi.js/html-source"
+ import { type Node as Nodes, Node2D } from "arcadekit"
+ import type { Asset } from "arcadekit/assets"
+-import { Camera2D, Viewport } from "arcadekit/camera"
+ import { Draw2D, Renderer, Retained, WebGL } from "arcadekit/browser"
+ import type { Particles } from "arcadekit/particles"
+ 
+@@ -542,9 +541,8 @@ export function configure(settings: Settings = {}): Configured {
+     space: Node2D.space,
+     place: (key, { x, y, angle }, nodes) => draw.container(key, { x, y, rotation: angle }, ...nodes),
+     // It stays upright, whatever carries it. The next camera to take over keeps the objects of this one.
+-    camera: (_, { zoom = 1 }: { readonly zoom?: number }, { x, y }, nodes, [width, height]) => {
+-      const { matrix } = Camera2D.make({ center: { x, y }, viewport: Viewport.make(width, height), zoom })
+-      return [draw.container("camera", { x: matrix[6], y: matrix[7], scale: zoom }, ...nodes)]
++    camera(_, { placed: { x, y, angle, scale, clip } }: Renderer.View2D, nodes) {
++      return [clip ? plane.clip("cut", clip, nodes) as Node : draw.container("camera", { x, y, rotation: angle, scale }, ...nodes)]
+     },
+     layer: (key, nodes) => draw.container(key, ...nodes)
+   }
+diff --git a/packages/three/src/Draw3D.ts b/packages/three/src/Draw3D.ts
+index 275af17..9052809 100644
+--- a/packages/three/src/Draw3D.ts
++++ b/packages/three/src/Draw3D.ts
+@@ -189,7 +189,7 @@ export interface CameraProps extends Omit<Three.Camera, keyof Three.Transform> {
+  * used, and the next one when that is gone.
+  */
+ export class Camera extends Node.Service<Camera>()("Camera", {
+-  make: nodes.camera<CameraProps>()
++  make: nodes.camera<Node3D.Pose, CameraProps & Renderer.Look3D, any, Renderer.View3D, Renderer.Asked3D>(Renderer.rig3d as never, Renderer.asked3d)
+ }) {}
+ 
+ /**
+diff --git a/packages/three/src/Three.ts b/packages/three/src/Three.ts
+index 044add9..d528204 100644
+--- a/packages/three/src/Three.ts
++++ b/packages/three/src/Three.ts
+@@ -52,6 +52,8 @@ export interface Camera extends Transform {
+   readonly near?: number
+   readonly far?: number
+   readonly lookAt?: Vec3
++  /** Part of the surface by which the whole picture is moved. */
++  readonly shift?: readonly [number, number]
+ }
+ 
+ export interface Light extends Transform {
+@@ -224,6 +226,8 @@ function project(camera: T.PerspectiveCamera | T.OrthographicCamera, props: Came
+     camera.fov = props.fov ?? 50
+     camera.aspect = aspect
+   }
++  camera.clearViewOffset()
++  if (props.shift?.some(n => n !== 0)) camera.setViewOffset(aspect, 1, -props.shift[0] * aspect, -props.shift[1], aspect, 1)
+   camera.updateProjectionMatrix()
+   if (!props.position) camera.position.z = 5
+   if (props.lookAt) camera.lookAt(...props.lookAt)
+@@ -612,7 +616,10 @@ export function configure(settings: Settings = {}): Configured {
+       draw, open,
+       stage: {
+         space: Node3D.space, place: (key, pose, nodes) => draw.group(key, at(pose), ...nodes),
+-        camera: (key, look: Camera, pose, nodes) => [draw.camera(key, { ...look, ...at(pose) }), ...nodes],
++        camera(key, view: Renderer.View3D & { readonly look: object }, nodes, [width, height]) {
++          const { lookAt: _, ...look } = view.look, { x, y, z, rotation: { x: qx, y: qy, z: qz, w } } = view.pose
++          return [draw.camera(key, { ...look, position: [x, y, z], quaternion: [qx, qy, qz, w], shift: [view.shift.x / width, view.shift.y / height] }), ...nodes]
++        },
+         layer: (key, nodes) => draw.layer(key, ...nodes)
+       }
+     })
+diff --git a/packages/vgpu/src/Vgpu.ts b/packages/vgpu/src/Vgpu.ts
+index c354c6f..264d2cf 100644
+--- a/packages/vgpu/src/Vgpu.ts
++++ b/packages/vgpu/src/Vgpu.ts
+@@ -3,7 +3,6 @@ import type * as Effect from "effect/Effect"
+ import * as Layer from "effect/Layer"
+ import type * as V from "vgpu"
+ import { type Node as Nodes, Node2D } from "arcadekit"
+-import { Camera2D, Viewport } from "arcadekit/camera"
+ import { Draw2D, Pictures, Renderer } from "arcadekit/browser"
+ import { open } from "./device.js"
+ import { type Box, draw, group, type Draw, type Node, type Sprite } from "./nodes.js"
+@@ -92,9 +91,8 @@ export function configure(settings: Settings = {}): Configured {
+     space: Node2D.space,
+     place: group,
+     // It stays upright, whatever carries it. The next camera to take over keeps what this one drew.
+-    camera: (_, { zoom = 1 }: { readonly zoom?: number }, { x, y }, nodes, [width, height]) => {
+-      const { matrix } = Camera2D.make({ center: { x, y }, viewport: Viewport.make(width, height), zoom })
+-      return [group("camera", { x: matrix[6], y: matrix[7], scale: zoom }, nodes)]
++    camera(_, { placed: { clip, ...at } }: Renderer.View2D, nodes) {
++      return [clip ? group("cut", {}, nodes, { clip }) : group("camera", at, nodes)]
+     },
+     layer: (key, nodes) => group(key, {}, nodes)
+   }
+diff --git a/test/browser/proto-camera.test.ts b/test/browser/proto-camera.test.ts
+new file mode 100644
+index 0000000..3a8f779
+--- /dev/null
++++ b/test/browser/proto-camera.test.ts
+@@ -0,0 +1,115 @@
++/** The prototype of the camera node, on every renderer: the same pixels, and a pick that hits what is seen there. */
++import { expect, it } from "@effect/vitest"
++import { Effect, Layer } from "effect"
++import { Node, Node2D, Node3D } from "arcadekit"
++import { Browser, Canvas, Draw2D } from "arcadekit/browser"
++import { Bounds2, Quat, Vec2, Vec3 } from "arcadekit/math"
++import { Gpu } from "@arcadekit/gpu"
++import { Pixi } from "@arcadekit/pixi"
++import { Draw3D, Three } from "@arcadekit/three"
++import { Vgpu } from "@arcadekit/vgpu"
++import { apart, type Pixels, pixels, size } from "../../packages/arcadekit/test/draw2d-scenes.ts"
++import { presentUntil, services, stage } from "../../packages/arcadekit/test/surfaces.ts"
++
++const [width, height] = size, alpha = 0.37
++const limits = Bounds2.make(Vec2.zero, Vec2.make(400, 300))
++const cases: Record<string, { props: any; from: Node2D.At; go: Vec2.Vec2; shake?: boolean; box?: any }> = {
++  zoomed: { props: { zoom: 2.5 }, from: { x: 200, y: 150 }, go: { x: 1.7, y: 0.6 } },
++  "at a limit": { props: { zoom: 1.5, limits }, from: { x: 360, y: 280 }, go: { x: 1, y: 0.4 } },
++  shaking: { props: { zoom: 2 }, from: { x: 200, y: 150 }, go: { x: 0, y: 0 }, shake: true },
++  "smooth with a drag margin and an offset": { props: { zoom: 1.5, limits, smoothing: "200 millis", drag: 0.2, offset: { x: 12, y: -9 } }, from: { x: 150, y: 150 }, go: { x: 3, y: 1 } },
++  turned: { props: { zoom: 2, limits, turns: true }, from: { x: 200, y: 150, angle: 0.5 }, go: { x: 1, y: 1 } },
++  "in a viewport, with all at once": {
++    props: { zoom: 1.7, limits, smoothing: "125 millis", drag: 0.1, offset: { x: 5, y: 5 }, turns: true }, box: { x: 20, y: 30, width: 120, height: 90 },
++    from: { x: 370, y: 260, angle: -0.3 }, go: { x: 2, y: 1 }, shake: true
++  }
++}
++
++/** The middle of what is magenta. */
++function middle({ data }: Pixels) {
++  let x = 0, y = 0, all = 0
++  for (let i = 0; i < width * height; i++) {
++    const on = Math.max(0, Math.min(data[4 * i]!, data[4 * i + 2]!) - data[4 * i + 1]!)
++    if (on < 100) continue
++    x += on * (i % width + 0.5); y += on * (Math.floor(i / width) + 0.5); all += on
++  }
++  return all ? Vec2.make(x / all, y / all) : undefined
++}
++
++const run = (name: string, renderer: Layer.Layer<any>) => Effect.scoped(Effect.gen(function*() {
++  const { props, from, go, shake, box } = cases[name]!
++  let camera!: any
++  const mark = Vec2.make(from.x + 8 * go.x + (box ? -6 : 14), from.y + 8 * go.y - 8)
++  class Eye extends Node.Service<Eye>()("Eye", { make: Effect.gen(function*() {
++    const at = yield* Node2D.place(from)
++    yield* Node.process(at.update(p => ({ ...p, x: p.x + go.x, y: p.y + go.y })))
++    camera = yield* Draw2D.Camera.add("Camera", props) as any
++    if (shake) yield* Node.after("100 millis", camera.shake({ amplitude: 14, duration: "500 millis" }))
++  }) }) {}
++  class World extends Node.Service<World>()("World", { make: Effect.gen(function*() {
++    if (box) yield* Draw2D.viewport(box)
++    yield* Draw2D.Rect.add("Ground", { x: 0, y: 0, width: 400, height: 300, fill: "#264" })
++    for (let i = 0; i < 80; i++) if ((i + (i / 10 | 0)) % 2) yield* Draw2D.Rect.add(`T${i}`, { x: 40 * (i % 10), y: 40 * (i / 10 | 0), width: 40, height: 40, fill: "#385" })
++    yield* Draw2D.Circle.add("Mark", { x: mark.x, y: mark.y, radius: 6, fill: "#f0f" })
++    yield* Eye.add("Eye")
++  }) }) {}
++  const element = yield* stage
++  const handle = yield* Browser.attach(Browser.surface(World, { size }), element) as any
++  const draw = () => { const failed = handle.draw({ alpha, dropped: 0, backlog: 0 }, 0); if (failed) throw failed }
++  yield* presentUntil(handle, () => pixels(element).data.some((n, i) => i % 4 < 3 && n > 0))
++  for (let i = 0; i < 9; i++) yield* handle.tick
++  draw()
++  const picture = pixels(element), seen = middle(picture)!
++  return { picture, seen, says: yield* camera.worldToScreen(mark), hit: yield* camera.screenToWorld(seen), mark }
++})).pipe(Effect.provide(Layer.merge(services, renderer))) as Effect.Effect<any>
++
++const renderers = {
++  pixi: Pixi.configure({ antialias: true }).layer, vgpu: Vgpu.configure({ antialias: true }).layer, gpu: Gpu.layer
++}
++it.live.each(Object.keys(cases))("%s", name => Effect.gen(function*() {
++  const canvas = yield* run(name, Canvas.layer), lines = [["canvas", canvas, 0] as const]
++  for (const [by, layer] of Object.entries(renderers)) {
++    const one = yield* run(name, layer as any)
++    lines.push([by, one, apart(canvas.picture, one.picture).other] as never)
++  }
++  const round = (v: any) => v ? `${v.x.toFixed(2)},${v.y.toFixed(2)}` : "-"
++  console.log(name + "\n" + lines.map(([by, r, other]) => `  ${by.padEnd(7)} seen ${round(r.seen)} | camera says ${round(r.says)} | pick ${round(r.hit)} of ${round(r.mark)} | other pixels ${(100 * other).toFixed(3)}%`).join("\n"))
++  for (const [, r, other] of lines) {
++    expect(Vec2.distance(r.seen, r.says)).toBeLessThan(0.35)
++    expect(Vec2.distance(r.hit, r.mark)).toBeLessThan(0.35)
++    expect(other).toBeLessThan(0.0005)
++  }
++}))
++
++it.live.each([
++  ["perspective", {}, false], ["shaking with an offset", { offset: { x: 0.5, y: -0.3 } }, true],
++  ["orthographic, smooth", { projection: "orthographic", height: 8, smoothing: "160 millis" }, true],
++  ["lookAt", { lookAt: [1, 0.5, 0], fov: 35 }, true]
++] as const)("three: %s", ([name, props, shake]) => Effect.scoped(Effect.gen(function*() {
++  let camera!: any
++  const mark = Vec3.make(1.2, 0.8, -0.5)
++  class Eye extends Node.Service<Eye>()("Eye", { make: Effect.gen(function*() {
++    const at = yield* Node3D.place({ x: 0, y: 0.5, z: 7, rotation: Quat.fromEuler(Vec3.make(-0.05, 0.1, 0.2)) })
++    yield* Node.process(at.update(p => ({ ...p, x: p.x + 0.05 })))
++    camera = yield* Draw3D.Camera.add("Camera", props as any)
++    if (shake) yield* Node.after("100 millis", camera.shake({ amplitude: 14, duration: "500 millis" }))
++  }) }) {}
++  class World extends Node.Service<World>()("World", { make: Effect.gen(function*() {
++    yield* Draw3D.AmbientLight.add("Light", { intensity: 3 })
++    yield* Draw3D.Sphere.add("Mark", { position: [mark.x, mark.y, mark.z], scale: 0.15, color: 0xff00ff } as any)
++    yield* Eye.add("Eye")
++  }) }) {}
++  const element = yield* stage
++  const handle = yield* Browser.attach(Browser.surface(World, { size }), element) as any
++  yield* presentUntil(handle, () => pixels(element).data.some((n, i) => i % 4 < 3 && n > 0))
++  for (let i = 0; i < 9; i++) yield* handle.tick
++  const failed = handle.draw({ alpha, dropped: 0, backlog: 0 }, 0); if (failed) throw failed
++  const seen = middle(pixels(element))!, says = yield* camera.worldToScreen(mark), { origin, direction } = yield* camera.ray(seen)
++  const along = Vec3.dot(Vec3.subtract(mark, origin), direction), miss = Vec3.distance(Vec3.add(origin, Vec3.scale(direction, along)), mark)
++  const pose = yield* camera.pose, ahead = Quat.rotate(pose.rotation, Vec3.make(0, 0, -1)), distance = Vec3.dot(Vec3.subtract(mark, pose), ahead)
++  expect(Vec3.distance(yield* camera.screenToWorld(says, distance), mark)).toBeLessThan(1e-9)
++  expect(yield* camera.worldToScreen(Vec3.add(pose, Vec3.scale(ahead, -3)))).toBeUndefined()
++  console.log(`three ${name}: seen ${seen.x.toFixed(2)},${seen.y.toFixed(2)} | camera says ${says.x.toFixed(2)},${says.y.toFixed(2)} | ray misses the middle by ${miss.toFixed(4)} (radius of about 0.1)`)
++  expect(Vec2.distance(seen, says)).toBeLessThan(0.6)
++  expect(miss).toBeLessThan(0.03)
++})).pipe(Effect.provide(Layer.merge(services, Three.configure({ antialias: true, preserveDrawingBuffer: true }).layer))) as any)
+diff --git a/test/browser/proto-order.test.ts b/test/browser/proto-order.test.ts
+new file mode 100644
+index 0000000..47f1ef5
+--- /dev/null
++++ b/test/browser/proto-order.test.ts
+@@ -0,0 +1,30 @@
++import { it } from "@effect/vitest"
++import { Effect, Layer } from "effect"
++import { Node, Node2D } from "arcadekit"
++import { Browser, Canvas, Draw2D } from "arcadekit/browser"
++import { size } from "../../packages/arcadekit/test/draw2d-scenes.ts"
++import { services, stage } from "../../packages/arcadekit/test/surfaces.ts"
++const lag = (first: "camera" | "target") => Effect.scoped(Effect.gen(function*() {
++  let camera: any, target: any
++  class Target extends Node.Service<Target>()("Target", { make: Effect.gen(function*() {
++    const place = yield* Node2D.place({ x: 0, y: 0 })
++    yield* Node.process(place.update(p => ({ ...p, x: p.x + 5 })))
++    target = place
++    return { at: place.get }
++  }) }) {}
++  class Eye extends Node.Service<Eye>()("Eye", { make: Effect.gen(function*() {
++    yield* Node2D.bind(Effect.suspend(() => target ? target.get as Effect.Effect<Node2D.Pose> : Effect.succeed({ x: 0, y: 0 })))
++    camera = yield* Draw2D.Camera.add("Camera", { smoothing: "200 millis" })
++  }) }) {}
++  class World extends Node.Service<World>()("World", { make: Effect.gen(function*() {
++    yield* Draw2D.Rect.add("R", { x: 0, y: 0, width: 9, height: 9, fill: "red" })
++    if (first === "camera") { yield* Eye.add("Eye"); yield* Target.add("Target") } else { yield* Target.add("Target"); yield* Eye.add("Eye") }
++  }) }) {}
++  const handle = yield* Browser.attach(Browser.surface(World, { size }), yield* stage) as any
++  handle.draw({ alpha: 1, dropped: 0, backlog: 0 }, 0)
++  for (let i = 0; i < 60; i++) { yield* handle.tick; handle.draw({ alpha: 1, dropped: 0, backlog: 0 }, 0) }
++  return (yield* target.get).x - (yield* camera.pose).x
++})).pipe(Effect.provide(Layer.merge(services, Canvas.layer))) as Effect.Effect<number>
++it.live("order", () => Effect.gen(function*() {
++  console.log(`units behind the target: camera after it in the tree ${(yield* lag("target")).toFixed(3)}, before it ${(yield* lag("camera")).toFixed(3)}`)
++}))
+diff --git a/test/browser/proto-pointer.test.ts b/test/browser/proto-pointer.test.ts
+new file mode 100644
+index 0000000..80c134c
+--- /dev/null
++++ b/test/browser/proto-pointer.test.ts
+@@ -0,0 +1,54 @@
++import { expect, it } from "@effect/vitest"
++import { Effect, Layer } from "effect"
++import { Input, Node, Node2D, Seat } from "arcadekit"
++import { Browser, Canvas, Draw2D } from "arcadekit/browser"
++import { mouse, touch } from "../../packages/arcadekit/test/controls.ts"
++import { present, services } from "../../packages/arcadekit/test/surfaces.ts"
++
++const Pad = Input.actions("Two", { Tap: Input.button() })
++const Keys = Input.bind(Pad, { Tap: [Input.pointerDown()] })
++const heard: string[] = []
++class Eye extends Node.Service<Eye>()("Eye", {
++  make: Effect.fn(function*({ name, x, zoom }: { readonly name: string; readonly x: number; readonly zoom: number }) {
++    yield* Node2D.place({ x, y: 50 })
++    const camera = yield* Draw2D.Camera.add("Camera", { zoom })
++    yield* Node.connect(Seat.anyone.pressed(Pad.Tap), Effect.fn(function*() {
++      const at = yield* Browser.pointer
++      if (!at) return
++      const point = yield* camera.screenToWorld(at)
++      heard.push(`${name} ${point.x.toFixed(1)},${point.y.toFixed(1)}`)
++    }))
++  })
++}) {}
++class Left extends Node.Service<Left>()("Left", { make: Effect.gen(function*() {
++  yield* Draw2D.Rect.add("R", { x: 0, y: 0, width: 999, height: 100, fill: "teal" })
++  yield* Eye.add("Eye", { name: "left", x: 100, zoom: 1 })
++}) }) {}
++class Halves extends Node.Service<Halves>()("Halves", { make: Effect.gen(function*() {
++  for (const [name, x] of [["top half", 0], ["other half", 100]] as const) yield* Node.box(name, Draw2D.viewport({ x, y: 0, width: 100, height: 100 }), Effect.all([
++    Draw2D.Rect.add("R", { x: 0, y: 0, width: 999, height: 100, fill: "tomato" }), Eye.add("Eye", { name, x: 500, zoom: 2 })]))
++}) }) {}
++class Page extends Node.Service<Page>()("Page", { make: Effect.gen(function*() { yield* Left.add("Left"); yield* Halves.add("Halves") }) }) {}
++const A = Browser.surface(Left, { size: [200, 100] }), B = Browser.surface(Halves, { size: [200, 100] })
++const View = Browser.node(Page, h => h.div.attr("style", "display:flex;width:400px").children(...h.nodes(A, B)))
++
++it.live("a tap counts on the picture that it is on", () => Effect.gen(function*() {
++  const element = yield* Effect.acquireRelease(Effect.sync(() => {
++    const element = document.createElement("div"); element.style.cssText = "position:fixed;left:0;top:0;width:400px;height:100px"
++    document.body.append(element); return element
++  }), one => Effect.sync(() => one.remove()))
++  const handle = yield* Browser.attach(View as any, element) as any
++  for (let i = 0; i < 20; i++) { present(handle); yield* Effect.sleep("10 millis") }
++  yield* handle.tick; present(handle)
++  const all: string[] = []
++  const said = (what: string) => { all.push(`${what}: ${heard.join(" and ") || "nobody"}`); heard.length = 0 }
++  const click = (x: number, y: number) => Effect.gen(function*() { yield* mouse("mousePressed", x, y, 1); yield* handle.tick; yield* mouse("mouseReleased", x, y); yield* handle.tick; yield* handle.tick })
++  yield* click(150, 40); said("click on the left surface")
++  yield* click(220, 40); said("click on the first half of the right one")
++  yield* click(380, 40); said("click on its other half")
++  yield* touch("touchStart", { id: 1, x: 220, y: 60 }); yield* touch("touchEnd"); yield* handle.tick; said("a tap shorter than a tick")
++  yield* handle.tick
++  yield* touch("touchStart", { id: 1, x: 120, y: 60 }); yield* handle.tick; said("a finger, while the mouse rests on the right")
++  console.log(all.join("\n"))
++  expect(all.map(one => one.split(": ")[1])).toEqual(["left 150.0,40.0", "top half 485.0,45.0", "other half 515.0,45.0", "top half 485.0,55.0", "left 120.0,60.0"])
++}).pipe(Effect.provide(Layer.mergeAll(services, Canvas.layer, Input.layer(Keys))) as never))
+diff --git a/test/browser/proto-rates.test.ts b/test/browser/proto-rates.test.ts
+new file mode 100644
+index 0000000..f16daa5
+--- /dev/null
++++ b/test/browser/proto-rates.test.ts
+@@ -0,0 +1,81 @@
++import { expect, it } from "@effect/vitest"
++import { Effect, Layer } from "effect"
++import { Node, Node2D } from "arcadekit"
++import { Browser, Canvas, Draw2D } from "arcadekit/browser"
++import { Bounds2, Vec2 } from "arcadekit/math"
++import { size } from "../../packages/arcadekit/test/draw2d-scenes.ts"
++import { services, stage } from "../../packages/arcadekit/test/surfaces.ts"
++
++const provided = Effect.provide(Layer.merge(services, Canvas.layer))
++const attach = (type: any, options = {}) => Effect.gen(function*() {
++  const handle = yield* Browser.attach(Browser.surface(type, { size }), yield* stage, options as any) as any
++  const draw = (alpha: number) => { const failed = handle.draw({ alpha, dropped: 0, backlog: 0 }, 0); if (failed) throw failed }
++  return { handle, draw }
++})
++
++it.live("is in the same place at any display rate", () => Effect.gen(function*() {
++  const at = new Map<string, string[]>()
++  for (const [name, gaps] of Object.entries({ "30 Hz": [1 / 30], "60 Hz": [1 / 60], "144 Hz": [1 / 144], uneven: [1 / 144, 1 / 30, 1 / 90, 1 / 20] })) {
++    yield* Effect.scoped(Effect.gen(function*() {
++      let camera: any, tick = 0, time = 0, n = 0
++      class Eye extends Node.Service<Eye>()("Eye", { make: Effect.gen(function*() {
++        const place = yield* Node2D.place({ x: 100, y: 200 })
++        yield* Node.process(place.update(p => { tick++; return { ...p, x: p.x + (tick < 60 ? 5 : tick < 84 ? -5 : 0) } }))
++        camera = yield* Draw2D.Camera.add("Camera", { zoom: 1.5, smoothing: "200 millis", drag: 0.2, limits: Bounds2.make(Vec2.zero, Vec2.make(420, 400)) })
++        yield* Node.after("500 millis", camera.shake({ amplitude: 10, duration: "700 millis" }))
++      }) }) {}
++      const { handle, draw } = yield* attach(Eye)
++      draw(1)
++      const told: string[] = [], ask = [0.5, 1, 1.4, 1.6, 3]
++      while (ask.length) {
++        const next = time + gaps[n++ % gaps.length]!
++        while (ask.length && ask[0]! <= next + 1e-9) {
++          const T = ask.shift()!, need = Math.floor(T * 60 + 1e-6) + 1
++          while (tick < need) yield* handle.tick
++          draw(T * 60 + 1 - need)
++          const v = yield* camera.pose, p = yield* camera.worldToScreen(Vec2.make(300, 200))
++          told.push(`${v.x.toFixed(4)} (screen ${p.x.toFixed(3)},${p.y.toFixed(3)})`)
++        }
++        time = next
++        const need = Math.floor(time * 60 + 1e-6) + 1
++        while (tick < need) yield* handle.tick
++        draw(Math.max(0, time * 60 + 1 - need))
++      }
++      at.set(name, told)
++    })).pipe(provided) as any
++  }
++  console.log("camera.pose.x at 0.5 / 1 / 1.4 / 1.6 / 3 s, shaking from 0.5 to 1.2 s\n" + [...at].map(([name, told]) => `  ${name.padEnd(7)} ${told.join(" | ")}`).join("\n"))
++  for (const told of at.values()) expect(told).toEqual(at.get("60 Hz"))
++}))
++
++it.live("uses the one chosen last, and the one before it when that is gone", () => Effect.scoped(Effect.gen(function*() {
++  const cams: Record<string, any> = {}, log: string[] = []
++  let act: Record<string, Effect.Effect<any>> = {}
++  class Spot extends Node.Service<Spot>()("Spot", { make: Effect.fnUntraced(function*({ name, x }: { name: string; x: number }) {
++    yield* Node2D.place({ x, y: 0 })
++    cams[name] = yield* Draw2D.Camera.add("Camera", {})
++    return { free: Node.free }
++  }) }) {}
++  class World extends Node.Service<World>()("World", { make: Effect.gen(function*() {
++    yield* Draw2D.Rect.add("R", { x: 0, y: 0, width: 9, height: 9, fill: "red" })
++    yield* Spot.add("A", { name: "a", x: 100 })
++    yield* Spot.add("B", { name: "b", x: 200 })
++    const shots = yield* Node.group("Shots", Spot)
++    act = { shot: Effect.andThen(shots.spawn({ name: "c", x: 300 }), Effect.suspend(() => cams.c.makeCurrent)), end: shots.free() }
++  }) }) {}
++  const { handle, draw } = yield* attach(World)
++  const says = Effect.gen(function*() {
++    yield* handle.tick
++    draw(1)
++    const now: string[] = []
++    for (const [name, one] of Object.entries(cams)) if (yield* one.current) now.push(name)
++    return now.join()
++  })
++  log.push(`start: ${yield* says}`)
++  yield* cams.b.makeCurrent; log.push(`b.makeCurrent: ${yield* says}`)
++  yield* act.shot!; log.push(`a shot joins and takes over: ${yield* says}`)
++  yield* act.end!; delete cams.c; log.push(`the shot is freed: ${yield* says}`)
++  yield* cams.a.makeCurrent; log.push(`a.makeCurrent: ${yield* says}`)
++  console.log("current camera\n  " + log.join("\n  "))
++  expect(log.map(line => line.split(": ")[1])).toEqual(["a", "b", "c", "b", "a"])
++})).pipe(provided) as any)
