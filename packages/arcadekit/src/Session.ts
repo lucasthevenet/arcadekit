@@ -153,6 +153,9 @@ const hold = (name: string, opened: (node: Live) => Opened, following: unknown) 
  * `playing` and `frozen` are what the page can change while the match runs. Each is read before every tick, and it can ask
  * for the nodes above. The props are a wish when the match is in a room: those of the room win.
  *
+ * The game gets the services that are around this call, such as a solver from `Effect.provideService`, and no node of the
+ * page. In a room every machine provides its own, so they have to give the same answers.
+ *
  * @example
  * ```ts
  * import { Effect } from "effect"

@@ -211,6 +211,7 @@ What `Player.each` returns reaches the branches from outside:
 | A node above | `yield* Match` in a handler |
 | What a body touched | `Node.part(other, Health)`, which is the `Health` of that node or of a child of it, also of one in a box, as an `Option` |
 | Every node of a class | `yield* Node.all(Car)`, in tree order |
+| The nearest node of a class | `yield* Spatial2D.nearest(Car)`, for [nodes that are members](/guides/math/#find-the-nearest-node) |
 | A node you want to remember | Keep its `Node.self` in a state, and ask `Node.part` for it later. It gives `Option.none()` once the node is gone |
 
 The shell uses `Node.part` to find out what it hit. It does not care whether that is a car or a crate, only whether it has a `Health`.

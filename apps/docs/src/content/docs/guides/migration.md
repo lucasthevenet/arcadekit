@@ -9,7 +9,7 @@ Saves, recordings and network packets from earlier versions are refused, so fini
 
 The "before" columns hold names from `1.0.0-alpha.2` and from the snapshots of the main branch that came after it. Skip the rows you never used.
 
-The math, spatial, navigation, particle, inventory, dialogue, quest, progression and turn modules keep their data and functions. Only the place where you keep such a value changed, from the model of a scene to the state of a node. Statecharts, timelines, tweens and abilities are [now part of a node](#modes-timelines-and-abilities), and so are [behavior trees](#behavior-trees). The animation module changed too, and has [a node that plays clips](#animation). A camera is [a node that does everything](#cameras).
+The math, navigation, particle, inventory, dialogue, quest, progression and turn modules keep their data and functions. Only the place where you keep such a value changed, from the model of a scene to the state of a node. Statecharts, timelines, tweens and abilities are [now part of a node](#modes-timelines-and-abilities), and so are [behavior trees](#behavior-trees). A spatial index [takes any list](#spatial-indexes), and `Transform2D` and `Transform3D` are [in `arcadekit/ecs`](#transforms-of-entities). The animation module changed too, and has [a node that plays clips](#animation). A camera is [a node that does everything](#cameras).
 
 ## From scenes to nodes
 
@@ -462,6 +462,54 @@ See [abilities](/guides/abilities/).
 | `Flight.gain`, `Flight.grant` | `flight.pools.energy.add(2)`, `flight.grant("Boost")` |
 | `Flight.request` in an `Input.choice` | An `Input.button` for each ability, or a `Message.player` with the target |
 | `Flight.failure` in a message | `Ability.Refusal` |
+
+## Spatial indexes
+
+`Spatial2D` and `Spatial3D` index any list and give back its items. Nothing needs an entity reference any more.
+
+| Before | Now |
+| --- | --- |
+| `Spatial2D.grid(entries, { cellSize })` | `Spatial2D.grid(items, item => item.bounds, { cellSize })` |
+| `Spatial2D.bvh(entries)` | `Spatial2D.bvh(items, item => item.bounds)` |
+| `{ entity: { index, generation: 1 }, bounds }` around a thing that is no entity | The thing itself |
+| References from `overlap` | The items, in the order of the list |
+| `hit.entity` | `hit.item`. For a list of `{ entity, bounds }`, `hit.item.entity` |
+| `world.resolve(hit.entity)` | Put the live entity into the item. To keep it for later, store `Entity.ref(entity)` |
+| `exclude: entity` | `where: item => item.entity !== entity` |
+| Equal distances in the order of the entity index | In the order of the list. Rows of a world come in the order of the entity index |
+| `Spatial2D.Entry` | Your own type |
+| `Spatial2D.Hit`, `Spatial2D.Index`, `Spatial2D.Filter` | `Spatial2D.Hit<A>`, `Spatial2D.Index<A>`, `Spatial2D.Filter<A>`, for a list of `A` |
+
+`Spatial3D` changed in the same way. An index no longer refuses a list with the same entity twice.
+
+## Transforms of entities
+
+`Transform2D` and `Transform3D` are components of an ECS world, so they are in `arcadekit/ecs`. Nothing else about them changed, and saves and recordings load as before.
+
+| Before | Now |
+| --- | --- |
+| `import { Transform2D, Transform3D } from "arcadekit/spatial"` | `import { Transform2D, Transform3D } from "arcadekit/ecs"` |
+
+## Levels
+
+What a map has and its definition does not is an error of the import. `Level.add` turns the objects of a map into nodes, and `Level.world` streams a world in sections. `Partition` and `Region` are gone.
+
+| Before | Now |
+| --- | --- |
+| `Level.define(objects)` for a map with tiles | `Level.define(objects, { tiles: ["Room/Walls"] })`, with every tile layer of the map |
+| `Level.tileAt(plan, name, point)` with any string | A name from `tiles` |
+| A loop over `plan.spawns` that adds nodes | `Level.add(plan, { Coin: (item, at) => Coin.add(item.id, { at }) })`, in `make` |
+| `{ at: Level.position(item) }`, which has no rotation | The `at` that a handler of `Level.add` gets |
+| An ID with a slash or a leading `#` | Another ID. Such a map no longer loads |
+| `Level.Plan<T, "Encoded">` | `Level.Plan<T, string, "Encoded">` |
+| `Partition.make([{ id, bounds, value }])`, `Partition.make3D` | `Level.world("Land", Cave, { mine: { bounds, map } })`, flat or with volumes |
+| `Partition.interest(catalog, areas)` | `around` of `Land.stream`. For anything else, `Spatial2D.bvh(entries, entry => entry.bounds)` and its `overlap` |
+| A state with `Region.schema`, and a `process` that calls `Region.activate`, adds and frees | `Land.stream("Sections", Section, { around })` |
+| A message with `Region.changeSchema`, sent for a later tick | `emits: [Land.Wanted]` and `accepts: [Land.Arrived]` of the game. Nobody names a tick |
+| `Region.diff` and `Region.load` in a policy or a page | `policies: [Land.load(Game)]` |
+| `Region.UnknownRegion` | None. An ID that the world does not have does not compile |
+
+Checkpoints and recordings of a game that used `Region` do not load any more, because its state and its messages have another form.
 
 ## Behavior trees
 

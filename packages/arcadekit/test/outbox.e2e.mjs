@@ -10,7 +10,7 @@ test("IndexedDB recovers a lost reply after reload", async ({ browser }) => {
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()) })
   await page.route("http://localhost/**", route => route.fulfill({ contentType: "text/html", body: html }))
   await page.goto("http://localhost/")
-  const wait = status => page.waitForFunction(s => document.querySelector("#local").textContent.startsWith(s), status)
+  const wait = status => page.waitForFunction(s => document.querySelector("#local")?.textContent.startsWith(s), status)
   await wait("Ready")
   await soon(async () => assert.equal(await page.textContent("output"), "IndexedDB"))
   assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth))

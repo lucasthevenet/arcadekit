@@ -5,8 +5,12 @@
 import { Effect } from "effect"
 import { Input, Node, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
+import * as Levels from "arcadekit/level"
 import * as Quality from "arcadekit/quality"
 import * as Server from "arcadekit/server"
+import { Bounds2, Vec2 } from "arcadekit/math"
+import * as Space from "arcadekit/spatial"
+import { Spatial2D } from "arcadekit/spatial"
 import { Property, Story, TestDevices } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 // @ts-expect-error `Draw2D.Camera` and `Draw3D.Camera`, and `Mat4.perspective` with `Mat4.lookAt` for a renderer
@@ -154,3 +158,29 @@ void Quality.Visibility
 declare const draw: Canvas.Draw
 // @ts-expect-error `Draw2D.Camera`
 void draw.camera
+
+// A spatial index holds the items of a list, and not references to entities.
+const things = [{ entity: { index: 0, generation: 1 }, bounds: Bounds2.point(Vec2.zero) }]
+// @ts-expect-error `Spatial2D.bvh(things, thing => thing.bounds)`
+Spatial2D.bvh(things)
+// @ts-expect-error `Spatial2D.grid(things, thing => thing.bounds, { cellSize: 8 })`
+Spatial2D.grid(things, { cellSize: 8 })
+const index = Spatial2D.bvh(things, thing => thing.bounds)
+// @ts-expect-error `where: thing => thing !== mine`
+index.nearest(Vec2.zero, { exclude: things[0]!.entity })
+// @ts-expect-error `hit.item`
+void index.within(Vec2.zero, 1)[0]!.entity
+// @ts-expect-error the type of your own items
+export type Indexed = Spatial2D.Entry
+
+// A world in sections is one thing, and nobody names the tick in which a section comes in.
+// @ts-expect-error `Level.world`
+void Levels.Partition
+// @ts-expect-error `stream` and `load` of a `Level.world`
+void Levels.Region
+
+// Transforms are components of an ECS world.
+// @ts-expect-error `Transform2D` from `arcadekit/ecs`
+void Space.Transform2D
+// @ts-expect-error `Transform3D` from `arcadekit/ecs`
+void Space.Transform3D

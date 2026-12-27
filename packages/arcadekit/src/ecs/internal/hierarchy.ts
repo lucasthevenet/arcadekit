@@ -1,9 +1,9 @@
 import * as Option from "effect/Option"
-import type * as Component from "../ecs/Component.js"
-import type { Entity } from "../ecs/Entity.js"
-import * as Query from "../ecs/Query.js"
-import type * as Relation from "../ecs/Relation.js"
-import type * as World from "../ecs/World.js"
+import type * as Component from "../Component.js"
+import type { Entity } from "../Entity.js"
+import * as Query from "../Query.js"
+import type * as Relation from "../Relation.js"
+import type * as World from "../World.js"
 
 type Parent = Relation.Any & { readonly kind: "parent" }
 export type Reader<C extends Component.Struct, P extends Parent> = Pick<World.View<C, never, P>, "get" | "targets">
@@ -24,7 +24,7 @@ export type Source<C extends Component.Struct, P extends Parent> = Pick<Relation
 export interface Hierarchy<M, B> {
   readonly entries: readonly { readonly entity: Entity; readonly matrix: M }[]
   readonly world: (entity: Entity) => M
-  /** Transform local boxes into entries for a grid or BVH. Return undefined to omit an entity. */
+  /** Transform local boxes into entries, which an index takes with `entry => entry.bounds`. Return undefined to omit an entity. */
   readonly bounds: (box: B | ((entity: Entity) => B | undefined)) => readonly { readonly entity: Entity; readonly bounds: B }[]
 }
 

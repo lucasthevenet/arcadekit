@@ -201,6 +201,62 @@ describe("a policy of a hosted match", () => {
       expect(host.session.read(harbor => harbor.log)).toEqual({ lap: 1, stamp: "lap 1" })
     }))))
 
+  // A packet has to hold what it says in one tick, which is 139,264 characters.
+  class Line extends Node.Service<Line>()("Line", {
+    make: Effect.gen(function*() {
+      const heard = yield* Node.state<readonly string[]>([])
+      yield* Node.connect(Node.told(Stamp), ({ note }) => Effect.flatMap(Node.tick, tick => heard.update(all => [...all, `${note[0]}${note.length} at ${tick}`])))
+      yield* Node.after(onTickTwo, Node.announce(new Crossed({ lap: 1 })))
+      return { heard: heard.get }
+    })
+  }) {}
+  const LineGame = Node.simulation(Line, { accepts: [Stamp], emits: [Crossed] })
+  const saying = (...notes: readonly (readonly [string, number])[]) => Policy.onConfirmed(LineGame, Crossed, () =>
+    Effect.succeed(notes.map(([letter, size]) => new Stamp({ note: letter.repeat(size) }))))
+
+  it("says as much in a tick as a packet holds, in the order of its answers", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const policies = [saying(["a", 60_000], ["b", 60_000], ["c", 60_000], ["d", 100_000], ["e", 10])]
+      const host = yield* openHost(many(LineGame, { room: "sea", seats: 1 }), { policies })
+      const [mine, theirs] = yield* Transport.pair()
+      yield* host.serve("0", theirs)
+      const client = yield* joinHost(LineGame, mine, { match: "sea" })
+      for (let at = 0; at < 20; at++) {
+        yield* client.advance()
+        yield* host.advance()
+      }
+      while (client.session.confirmed.tick < host.session.confirmed.tick) {
+        yield* Effect.yieldNow
+        yield* client.settle
+      }
+      const heard = client.session.read(line => line.heard), [first] = heard, at = Number(first!.split(" at ")[1])
+      expect(heard).toEqual([`a60000 at ${at}`, `b60000 at ${at}`, `c60000 at ${at + 1}`, `d100000 at ${at + 2}`, `e10 at ${at + 2}`])
+      expect(client.session.checkpoint()).toBe(host.session.checkpoint())
+      // No packet leaves a game on one machine.
+      const local = yield* Session.run(LineGame, { policies })
+      yield* Effect.repeat(local.tick(), { times: 5 })
+      expect(new Set(local.read(line => line.heard).map(all => all.split(" at ")[1])).size).toBe(1)
+    }))))
+
+  it("hears of an answer that no packet holds, and the match ends when it does not listen", () =>
+    Effect.runPromise(Effect.scoped(Effect.gen(function*() {
+      const large: unknown[] = [], { run, ...rest } = saying(["a", 139_300], ["b", 1])
+      const listening = { ...rest, run, oversized: (message: { readonly _tag: string }, size: number, limit: number) =>
+        Effect.sync(() => { large.push([message._tag, size > limit, limit]) }) }
+      const match = many(LineGame, { room: "sea", seats: 1 })
+      const host = yield* openHost(match, { policies: [listening] })
+      yield* Effect.repeat(host.advance(), { times: 9 })
+      expect(large).toEqual([["Stamp", true, 139_264]])
+      expect(host.session.read(line => line.heard)).toEqual([expect.stringMatching(/^b1 at/)])
+
+      const deaf = yield* openHost(match, { maxPlayers: 1, policies: [saying(["a", 300_000])] })
+      const [mine, theirs] = yield* Transport.pair()
+      yield* deaf.serve("0", theirs)
+      const client = yield* joinHost(LineGame, mine, { match: "sea" })
+      const turns = Effect.forEach(Array.from({ length: 20 }), () => Effect.andThen(client.advance(), deaf.advance()), { discard: true })
+      expect(String(yield* Effect.exit(turns))).toContain("Packet too large")
+    }))))
+
   it("tells every node that listens", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       class Passed extends Message.make("Passed", { boat: Player.Id }) {}

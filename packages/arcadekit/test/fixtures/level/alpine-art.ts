@@ -217,13 +217,13 @@ export function painter() {
     for (let x = left; x < center + width / zoom; x += 160) bridge(c, x)
     for (const station of depots) {
       c.save()
-      c.translate(station.x, station.y)
+      c.translate(station.at.x, station.at.y)
       depot(c, station.name, station.roof)
       c.restore()
     }
     for (const mail of letters) {
       c.save()
-      c.translate(mail.x, mail.y + Math.sin(tick / 11) * 6)
+      c.translate(mail.at.x, mail.at.y + Math.sin(tick / 11) * 6)
       envelope(c, tick)
       c.restore()
     }

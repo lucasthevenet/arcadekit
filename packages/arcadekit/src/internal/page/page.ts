@@ -154,7 +154,7 @@ export function page<E = never, R = never>(
 
   const matches = new Matches<E, R>()
   const host: MatchHost<E, R> = {
-    services, dt, policies: options.policies ?? [], record: options.record === true, stations, fork, matches,
+    dt, policies: options.policies ?? [], record: options.record === true, stations, fork, matches,
     closing: effect => void closing.push(effect)
   }
   const followers = new Followers(matches, fork)
