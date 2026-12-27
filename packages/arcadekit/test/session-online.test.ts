@@ -1,5 +1,5 @@
 /** A page joining a room: connecting, predicting, hearing what was confirmed, and losing the link. */
-import { Effect, Layer, Schema } from "effect"
+import { type Context, Effect, Layer, Schema } from "effect"
 import { describe, expect, it } from "vitest"
 import { Input, Message, Node, Player, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
@@ -62,6 +62,17 @@ function room(member: string | null) {
   }
 }
 
+/** Wait until the page is in the room. How long that takes is up to the machine. */
+const joined = (story: Story.Local<Context.Service.Shape<typeof Lobby>>) => Effect.gen(function*() {
+  for (let i = 0; (yield* story.read(lobby => lobby.race.link)).status !== "live"; i++) {
+    if (i === 1000) throw new Error("The page never joined the room")
+    yield* Effect.sleep("1 millis")
+  }
+})
+
+/** Let what was sent arrive. It takes turns of this machine and no time, so these are turns, however long one is. */
+const arrives = Effect.replicateEffect(Effect.sleep("1 millis"), 5)
+
 describe("a page on an online session", () => {
   it("reports connecting, then runs the match and hears what it confirmed once", () => {
     const harbor = room("0")
@@ -73,7 +84,7 @@ describe("a page on an online session", () => {
       expect(yield* link).toMatchObject({ status: "connecting", member: null })
       expect(yield* story.look(Race, race => race.ticks)).toBeUndefined()
 
-      yield* Effect.sleep("30 millis")
+      yield* joined(story)
       yield* story.tick()
       expect(yield* link).toMatchObject({ status: "live", member: "0" })
       expect(yield* story.look(Race, race => race.ticks)).toBeDefined()
@@ -95,7 +106,7 @@ describe("a page on an online session", () => {
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const story = yield* Story.run(LobbyView).pipe(Effect.provide(Input.layer(PadKeys)))
       yield* story.tick()
-      yield* Effect.sleep("30 millis")
+      yield* joined(story)
       yield* story.click(Race, Pad.Push)
       yield* story.tick(10)
       // Nothing is confirmed, because the other member never submitted, yet the prediction kept the game moving.
@@ -113,10 +124,11 @@ describe("a page on an online session", () => {
       const story = yield* Story.run(LobbyView).pipe(Effect.provide(Input.layerSeats([{ controls: [PadKeys] }, { controls: [PadKeys] }])))
       const link = story.read(lobby => lobby.race.link)
       yield* story.tick()
-      yield* Effect.sleep("30 millis")
+      yield* joined(story)
       yield* story.tick()
       expect((yield* link).status).toBe("live")
       yield* harbor.cut
+      yield* arrives
       yield* story.tick(2)
       expect(yield* link).toMatchObject({ status: "lost", reason: expect.stringMatching(/closed|Failure/i) })
       expect(yield* story.look(Race, race => race.ticks)).toBeUndefined()
@@ -128,13 +140,14 @@ describe("a page on an online session", () => {
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       const story = yield* Story.run(LobbyView).pipe(Effect.provide(Input.layerSeats([{ controls: [PadKeys] }, { controls: [PadKeys] }])))
       yield* story.tick()
-      yield* Effect.sleep("30 millis")
+      yield* joined(story)
       yield* story.tick()
       yield* story.click(Race, Pad.Push)
       yield* story.tick()
       // The confirmed tick and the end of the link reach the page in one tick.
       yield* Effect.replicateEffect(harbor.advance, 4)
       yield* harbor.cut
+      yield* arrives
       expect(yield* story.read(lobby => lobby.said)).toEqual([])
       yield* story.tick()
       expect(yield* story.read(lobby => lobby.race.link)).toMatchObject({ status: "lost" })
