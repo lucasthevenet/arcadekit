@@ -2,7 +2,7 @@
  * The inside of a room, for tests of what only its host knows: the timeline, the peers and the packets. A test of what a
  * room does for a game opens a `Room` instead.
  */
-import { Effect, Scope } from "effect"
+import { type Context, Effect, Scope } from "effect"
 import { Input, type Session } from "arcadekit"
 import { Room } from "arcadekit/server"
 import { Transport } from "arcadekit/transport"
@@ -153,7 +153,8 @@ export interface Client<E = never, R = never, S extends Shape = Shape> extends O
 export const joinHost = <S extends Shape, GR, E = never, R = never>(
   game: Game<S, GR>, link: Transport.Connection, options: JoinOptions<E, R>
 ): Effect.Effect<Client<E, R, S>, Transport.Failure | Refused, ServicesOf<Game<S, GR>> | Scope.Scope> =>
-  Effect.map(joinRoom<E, R, S, GR>(game, link, options), client => ({
+  Effect.map(Effect.contextWith((services: Context.Context<ServicesOf<Game<S, GR>>>) =>
+    joinRoom<E, R, S, GR>(game, link, services, options)), client => ({
     session: client.session, wire: client.wire, freeze: client.freeze, play: client.play, settle: client.settle, lead: client.lead,
     get mine() { return client.mine },
     get player() { return client.mine[0]?.player ?? null },

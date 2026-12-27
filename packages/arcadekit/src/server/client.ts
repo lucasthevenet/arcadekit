@@ -5,6 +5,7 @@
  * reports hearing it up to, and never runs further ahead than the room lets it.
  */
 import * as Cause from "effect/Cause"
+import type * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type * as Scope from "effect/Scope"
 import * as Semaphore from "effect/Semaphore"
@@ -62,10 +63,13 @@ const hear = (connection: Transport.Connection): Effect.Effect<string, Transport
     return no === undefined ? Effect.succeed(packet) : Effect.fail(no)
   }))
 
-/** Join a match on a link that has greeted its room. The first packet is the start, with the checkpoint to go on from. */
+/**
+ * Join a match on a link that has greeted its room. The first packet is the start, with the checkpoint to go on from. The
+ * nodes of the game get `services`.
+ */
 export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
-  game: Game<S, R2>, connection: Transport.Connection, options: JoinOptions<E, R>
-): Effect.Effect<Client<E, R, S>, Transport.Failure | Refused, ServicesOf<Game<S, R2>> | Scope.Scope> {
+  game: Game<S, R2>, connection: Transport.Connection, services: Context.Context<ServicesOf<Game<S, R2>>>, options: JoinOptions<E, R>
+): Effect.Effect<Client<E, R, S>, Transport.Failure | Refused, Scope.Scope> {
   return Effect.gen(function*() {
     const { match, ...rest } = options
     const first = yield* hear(connection)
@@ -82,7 +86,7 @@ export function join<E = never, R = never, S extends Shape = Shape, R2 = never>(
       declare(game, "online", {
         room: match, props: decodeProps(compiled, start.props)
       }),
-      yield* Effect.context<never>(),
+      services as Context.Context<never>,
       {
         ...rest, role: "client", checkpoint: start.checkpoint, maxPrediction: window
       }

@@ -1,6 +1,6 @@
 # Level and Spatial: the library owns how a map gets into a game
 
-Status: **second version. Shape A was chosen in review, and stages 1 to 3 are built.** It covers `arcadekit/level` (`Level`, `Partition`, `Region`) and `arcadekit/spatial` (`Spatial2D`, `Spatial3D`, `Transform2D`, `Transform3D`). Both are older than nodes, and [#944](https://github.com/lucasthevenet/arcadekit/pull/944) barely touched them.
+Status: **second version. Shape A was chosen in review, and stages 1 to 4 are built.** It covers `arcadekit/level` (`Level`, `Partition`, `Region`) and `arcadekit/spatial` (`Spatial2D`, `Spatial3D`, `Transform2D`, `Transform3D`). Both are older than nodes, and [#944](https://github.com/lucasthevenet/arcadekit/pull/944) barely touched them.
 
 - The aim that decided it is a world too large for the machine of a player, as in an MMORPG.
 - The [first version](https://github.com/lucasthevenet/arcadekit/blob/bf0218700b41cf0ba1ec1e5a49fbafb24de9c759/design/level/DESIGN.md) recommended shape B and has the games in both shapes. Section 6 says why B lost.
@@ -545,7 +545,7 @@ Each stage after the first is a pull request with its changeset, its rows in the
 1. **A benchmark that sees the problem. Built, in this pull request.** `bench:level` runs the game of today's guide: nodes, messages and a checkpoint of the match. No API changes. *Check:* it asserts the active sections and their trees on every timed tick, and that a match restored from the checkpoint ends in the same bytes. I broke the game in four ways, and each one failed the run. *`bench:level`:* see the table below.
 2. **An index over any list. Built, in this pull request.** `Spatial2D`, `Spatial3D`, `mesh.ts`, `Partition.ts`, the fixture, the example and the math guide. *Check:* `test:spatial`, the navigation tests, and a test that compares each query with a scan of the list, with many ties and with a filter. I broke the index in six ways, and each one failed a test. *`bench:spatial`:* builds are faster, and a query of the BVH takes 0.1 µs more, see the table below.
 3. **`member` and `nearest`. Built, in this pull request.** `src/internal/node/near.ts` is new, and the tree did not change. *Check:* order, ties, modes, bodies, new and freed nodes, and two histories that go on from one commit. A crowd of 260 nodes compares each answer with a plain reading of the tick before, and gives the same bytes after each rollback and from each checkpoint. I broke it in nine ways, and each one failed a test. *`bench:spatial`:* plays a game with 100, 300 and 1,000 members, see the table below. *`bench:level`:* did not move.
-4. **`Session.add` gives its match the services around it.** *Check:* the four lines of the appendix, which fail today, for `add` and for `watch`. A patched copy of the build passes them (measured). *Benchmarks:* none move.
+4. **`Session.add` gives its match the services around it. Built, in this pull request.** `Session.watch` does it too, at home and in a room. No name changes, so there is no row in the migration guide. A match in a room had the seat, the player and the nodes of its page in reach, and it no longer has. *Check:* a service, a nearer one, a view, a solver for one match, and a match that keeps its own time and chance. I broke it in six ways, and each one failed a test. *Benchmarks:* neither of them opens a page, so none move (inferred).
 5. **`Level.add`, and layers and ids checked at the import.** `Region` still works. *Check:* `test:level`, with each trap 5 to 7 as a test. *`bench:level`:* no slower than after stage 1.
 6. **`Level.world`.** `Partition` and `Region` go, with the fixture, the second half of the guide and `bench:level`. Needs 5. *Check:* `test:level` with its round trip in Node and in Chromium. In a real `Room`: a late joiner, a section left before its map arrives, a load that fails twice, a map that is too large, a server that stops between question and answer, and a room that shows a view. *`bench:level`:* p95 from 4.2 to about 3.5 ms, and the checkpoint from 912,092 to about 369,665 bytes.
 7. **`Transform2D` and `Transform3D` in `arcadekit/ecs`.** Only imports change, and a saved world loads as before. *Check:* `transforms.test.ts`, with a checkpoint from before. *Benchmarks:* `bench:spatial` does not move. Refuse it if a change of imports is not worth it to you.
@@ -585,7 +585,7 @@ The highest number of 1,000 members, and that of 300, are from one run. When 1,0
 
 ## Appendix: the reproductions
 
-Problem 9 compiles today and prints `Root: Service not found: Name`:
+Problem 9 compiled before stage 4 and printed `Root: Service not found: Name`. It runs now:
 
 ```ts
 class Name extends Context.Service<Name, string>()("Name") {}
