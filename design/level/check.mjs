@@ -1,5 +1,5 @@
 // Type checks the examples of DESIGN.md, and holds its table of names to what the modules export.
-// `Level` is a stub until it is built, and all else is the package. Run `pnpm run build:core` before it. Nothing of this is part of the library.
+// `Level.world` is a stub until it is built, and all else is the package. Run `pnpm run build:core` before it. Nothing of this is part of the library.
 import { strict as assert } from "node:assert"
 import { spawnSync } from "node:child_process"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"

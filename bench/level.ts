@@ -10,7 +10,7 @@ import { Level, Partition, Region } from "arcadekit/level"
 import { Bounds2, Vec2 } from "arcadekit/math"
 import { Story } from "arcadekit/testing"
 
-const Terrain = Level.define({ Tree: Schema.Struct({}) })
+const Terrain = Level.define({ Tree: Schema.Struct({}) }, { tiles: ["Floor"] })
 // 16 maps with 4,096 cells and four trees each. Importing them is not part of a tick.
 const maps = Array.from({ length: 16 }, (_, i) => Effect.runSync(Level.decode(Terrain, "tiled", {
   orientation: "orthogonal", tilewidth: 1, tileheight: 1,
@@ -38,7 +38,7 @@ class Tree extends Node.Service<Tree>()("Tree", {
 class Section extends Node.Service<Section>()("Section", {
   props: Schema.Struct({ id: Schema.String, plan: Terrain.schema }),
   make: Effect.fnUntraced(function*({ id, plan }) {
-    for (const item of plan.spawns) yield* Tree.add(item.id, { at: Level.position(item) })
+    yield* Level.add(plan, { Tree: (item, at) => Tree.add(item.id, { at }) })
     return { id }
   })
 }) {}

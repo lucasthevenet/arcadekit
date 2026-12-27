@@ -3,7 +3,7 @@ title: "Authored worlds and region streaming"
 topics: [level]
 ---
 
-Give each object type in your editor an Effect Schema for its properties. `Level.decode` accepts JSON text or a parsed object and returns an Effect that produces an immutable spawn plan or fails with `Level.InvalidLevel`. The error includes the format, path and reason. Use `Level.asset` for files managed by the asset store.
+Give each object type in your editor an Effect Schema for its properties, and list the tile layers in `tiles`. An object type or a tile layer that the file has and the definition does not is an error of the import. `Level.decode` accepts JSON text or a parsed object and returns an Effect that produces an immutable spawn plan or fails with `Level.InvalidLevel`. The error includes the format, path and reason. Use `Level.asset` for files managed by the asset store.
 
 ```ts
 import { Effect, Schema } from "effect"
@@ -14,7 +14,7 @@ import { Bounds2, Vec2 } from "arcadekit/math"
 const Cave = Level.define({
   Coin: Schema.Struct({ points: Schema.Int }),
   Start: Schema.Struct({})
-})
+}, { tiles: ["Room/Walls"] })
 type MapData = typeof Cave.schema.Type
 const catalog = Partition.make([{
   id: "mine",
@@ -30,7 +30,7 @@ const load = Effect.scoped(Region.load(catalog, enter)).pipe(Effect.provide(Asse
 
 For this first batch, `yield* load` prepares the map outside simulation time. A running game can share one asset layer across batches. A server can choose tick 30 after peers have the data. It tells the game with a message, so every peer applies the same change on the same tick.
 
-A loaded section is a node, and so is each thing in it. When the section leaves, everything it added goes with it.
+A loaded section is a node, and so is each thing in it. `Level.add` adds a node for each object of the map. When the section leaves, everything it added goes with it.
 
 ```ts
 import { Message, Node, Node2D } from "arcadekit"
@@ -47,11 +47,10 @@ class Coin extends Node.Service<Coin>()("Coin", {
 class Section extends Node.Service<Section>()("Section", {
   props: Schema.Struct({ id: Schema.String, plan: Cave.schema }),
   make: Effect.fn(function*({ plan }) {
-    for (const item of plan.spawns) {
-      if (item._tag === "Coin") {
-        yield* Coin.add(item.id, { at: Level.position(item), points: item.props.points })
-      }
-    }
+    yield* Level.add(plan, {
+      Coin: (item, at) => Coin.add(item.id, { at, points: item.props.points }),
+      Start: "marker"
+    })
   })
 }) {}
 
@@ -77,6 +76,8 @@ const Game = Node.simulation(Caves, { accepts: [Announced] })
 
 The authority sends the change with `session.submit(new Announced({ change: { tick: 30, enter: loaded, leave } }))`, where `loaded` is what `load` returned. The names of the nodes come from the IDs of the spawns, so they stay the same when you add a coin to the map.
 
+`Level.add` goes into `make` and needs a handler for each object type, or the code does not compile. Write `"marker"` for a type that stands for no node. A handler gets the object and its place, with the rotation from the editor. Return `Effect.void` to leave one object out, such as a coin that is already collected. In a map from glTF the place is `x`, `y` and the turn around `z`. Use `item.transform` for the rest.
+
 ## Choose an editor format
 
 | Format | What the plan contains |
@@ -85,9 +86,9 @@ The authority sends the change with `session.submit(new Announced({ change: { ti
 | `"ldtk"` | Entities with their identifiers, fields, pivots and layer offsets, plus IntGrid CSV values. Pass one world with embedded levels or the contents of a separate `.ldtkl` file. Linear layouts use level order. Free and grid layouts use world coordinates. |
 | `"gltf"` | glTF 2.0 JSON metadata in the default glTF scene, falling back to scene zero. Mark a glTF node with `extras.arcadekit` set to `{ "type": "Coin", "id": "gold", "props": { "points": 5 } }`. The ID defaults to the node index. Parent transforms compose with each local matrix or translation, rotation and scale. |
 
-The readers import gameplay data only. They never follow editor file references, load meshes or parse binary GLB. Keep visual assets in the renderer. A spawn has a stable string ID within its plan, a name, layer, affine transform, size, pivot and typed properties. `Level.position(item)` extracts the translation. For 2D maps the coordinates are pixels with positive Y down. When the editor uses local coordinates, place the node of the section at the origin of its region. What it adds is placed relative to it.
+The readers import gameplay data only. They never follow editor file references, load meshes or parse binary GLB. Keep visual assets in the renderer. A spawn has a stable string ID within its plan. The ID names a node, so it holds no slash and does not start with `#`. A spawn also has a name, layer, affine transform, size, pivot and typed properties. `Level.position(item)` extracts the translation without the rotation. For 2D maps the coordinates are pixels with positive Y down. When the editor uses local coordinates, place the node of the section at the origin of its region. What it adds is placed relative to it.
 
-`Level.tileAt(plan, "Room/Walls", point)` looks up a cell in map coordinates. It returns zero for empty space and gaps. Tiled global tile IDs have their four transform flags removed for lookup. The raw values remain in `plan.grids`. Keep grid layer names unique where they overlap. The first matching grid containing the point wins.
+`Level.tileAt(plan, "Room/Walls", point)` looks up a cell in map coordinates. A layer that the definition does not name does not compile. The name of a layer in a group starts with the group. The lookup returns zero for empty space, gaps and a layer that this map does not have. Tiled global tile IDs have their four transform flags removed for lookup. The raw values remain in `plan.grids`. Keep grid layer names unique where they overlap. The first matching grid containing the point wins.
 
 ## Stream around players
 

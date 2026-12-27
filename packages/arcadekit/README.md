@@ -85,7 +85,7 @@ Import `Nav` and `Steering` from `arcadekit/navigation` for weighted grids and c
 
 Use `Behavior.make` from `arcadekit/ai` for a node that chooses between many plans. Its tasks are Effects that move the node, read its state and ask the nodes above, and the node runs them on every tick. For a few clear ways to act, use `Mode.make`.
 
-Import `Level`, `Partition` and `Region` from `arcadekit/level` to turn Tiled, LDtk or glTF JSON metadata into typed spawn plans. Query nearby sections with `Partition.interest`, load them in an Effect scope and apply `Region.schedule` and `Region.activate` on simulation ticks.
+Import `Level`, `Partition` and `Region` from `arcadekit/level` to turn Tiled, LDtk or glTF JSON metadata into typed spawn plans. `Level.add` makes a node of each object. Query nearby sections with `Partition.interest`, load them in an Effect scope and apply `Region.schedule` and `Region.activate` on simulation ticks.
 
 Use `Inventory.define` and `Crafting.define` from `arcadekit/inventory` for stack limits, slot moves, transfers and recipe batches. Share the definitions and store separate inventories in your nodes, ECS or save profile. Inventory edits return a synchronous Effect `Result`.
 

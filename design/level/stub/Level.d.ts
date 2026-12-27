@@ -1,55 +1,17 @@
-/** `Level` of the design. What is re-exported does not change. */
+/** `Level` of the design. All but `world` is built, and passed on. */
 import type { Effect, Option, Schema } from "effect"
-import type { Node, Node2D, Policy } from "arcadekit"
+import type { Node, Policy } from "arcadekit"
 import type { Asset } from "arcadekit/assets"
-import type { Entity } from "arcadekit/ecs"
-import type { Bounds2, Bounds3, Vec2 } from "arcadekit/math"
+import type { Bounds2, Bounds3 } from "arcadekit/math"
 import type { Game, Shape } from "../../../packages/arcadekit/dist/internal/kernel/game.js"
 import type { Current, Making, Wiring } from "../../../packages/arcadekit/dist/internal/node/tree.js"
 import type { Declaration } from "../../../packages/arcadekit/dist/internal/protocol.js"
-import type { Format, Grid, InvalidLevel, Links, Objects, Spawn } from "../../../packages/arcadekit/dist/level/Level.js"
+import type { Definition, Objects, Plan } from "../../../packages/arcadekit/dist/level/Level.js"
 
 export {
-  despawn, InvalidLevel, type Format, type Grid, type Links, linksSchema, type Objects, type Placement, position, type Spawn
+  add, asset, decode, define, type Definition, despawn, InvalidLevel, type Format, type Grid, type Links, linksSchema, type Objects,
+  type Placement, type Plan, position, spawn, type Spawn, tileAt
 } from "../../../packages/arcadekit/dist/level/Level.js"
-
-/** What one editor file holds. `L` are the names of its tile layers. */
-export interface Plan<T extends Objects, L extends string = string, Side extends "Type" | "Encoded" = "Type"> {
-  readonly format: Format
-  readonly spawns: readonly { readonly [K in keyof T & string]: Omit<Spawn<T>, "_tag" | "props"> & { readonly _tag: K; readonly props: T[K][Side] } }[keyof T & string][]
-  readonly grids: readonly (Grid & { readonly layer: L })[]
-}
-export interface Definition<T extends Objects, L extends string = string> {
-  readonly schema: Schema.Codec<Plan<T, L>, Plan<T, L, "Encoded">>
-}
-/** The object types of a map and its tile layers. What a file has besides them is an error of the import. */
-export declare function define<const T extends Objects, const L extends string = never>(
-  objects: T, options?: { readonly tiles?: readonly L[] }
-): Definition<T, L>
-export declare function decode<T extends Objects, L extends string>(
-  definition: Definition<T, L>, format: Format, data: unknown
-): Effect.Effect<Plan<T, L>, InvalidLevel>
-export declare function asset<T extends Objects, L extends string>(
-  definition: Definition<T, L>, format: Format, url: string, options?: Asset.Options
-): Asset.Ref<Plan<T, L>>
-/** The tile at a point of the map, without its flip flags. Zero where there is none. */
-export declare function tileAt<L extends string>(
-  map: { readonly grids: readonly (Grid & { readonly layer: L })[] }, layer: NoInfer<L>, point: Vec2.Vec2
-): number
-
-type Item<T extends Objects, K extends keyof T & string> = Extract<Plan<T>["spawns"][number], { readonly _tag: K }>
-/** Fill an ECS world, as today. */
-export declare function spawn<T extends Objects>(
-  map: Plan<T>, handlers: { readonly [K in keyof T & string]: (item: Item<T, K>) => Entity.Entity | undefined }
-): Links
-
-type Handler<Item, R> = ((item: Item, at: Node2D.At) => Effect.Effect<unknown, never, R>) | "marker"
-type Handlers<T extends Objects> = { readonly [K in keyof T & string]: Handler<Item<T, K>, any> }
-type NeedsOf<H> = { [K in keyof H]: H[K] extends (...args: never) => Effect.Effect<unknown, never, infer R> ? R : never }[keyof H]
-/** Add a node for each object of a map. Every object type needs a handler, or the word that it is only a marker. */
-export declare function add<T extends Objects, H extends Handlers<T>>(
-  map: Plan<T>, handlers: H & { readonly [K in Exclude<keyof H, keyof T>]: never }
-): Effect.Effect<void, never, NeedsOf<H>>
 
 /** The sections that `stream` keeps. */
 export interface Sections<in Id extends string, out Shape> {

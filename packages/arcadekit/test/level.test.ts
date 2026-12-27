@@ -2,7 +2,7 @@ import { strict as assert } from "node:assert"
 import { readFileSync } from "node:fs"
 import { it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
-import { Input, Node, Player } from "arcadekit"
+import { Input, Node, Node2D, Player } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Component, Prefab, Query, World } from "arcadekit/ecs"
 import { Level, Partition, Region } from "arcadekit/level"
@@ -13,7 +13,7 @@ import { AlpineGame, Controls, Ready, Stops, length } from "./fixtures/level/lev
 import { present } from "../src/internal/kernel/players.js"
 import { many, shared } from "./hosting.ts"
 
-const things = Level.define({ Gem: Schema.Struct({ points: Schema.FiniteFromString }), Start: Schema.Struct({}) })
+const things = Level.define({ Gem: Schema.Struct({ points: Schema.FiniteFromString }), Start: Schema.Struct({}) }, { tiles: ["Room/Wall", "Solid"] })
 const markers = [
   { id: 1, type: "Start", x: 1, y: 2 },
   { id: 2, class: "Gem", x: 9, y: 10, rotation: 90, properties: [{ name: "points", value: "7" }] }
@@ -61,10 +61,10 @@ it("Tiled imports nested groups, rotations, properties and negative chunks with 
 })
 
 it("finite Tiled arrays support tile-only maps and reject missing cells, compressed and malformed objects", () => {
-  const layer = { type: "tilelayer", name: "Road", width: 1, height: 2, data: [0, 7] }
+  const layer = { type: "tilelayer", name: "Solid", width: 1, height: 2, data: [0, 7] }
   const source = { ...tiled(), layers: [layer] }
-  const onlyTiles = Effect.runSync(Level.decode(Level.define({}), "tiled", JSON.stringify(source)))
-  assert.equal(Level.tileAt(onlyTiles, "Road", Vec2.make(4, 10)), 7)
+  const onlyTiles = Effect.runSync(Level.decode(Level.define({}, { tiles: ["Solid"] }), "tiled", JSON.stringify(source)))
+  assert.equal(Level.tileAt(onlyTiles, "Solid", Vec2.make(4, 10)), 7)
   assert.deepEqual(onlyTiles.spawns, [])
   for (const bad of [{ width: 2 }, { data: [0, -1] }, { encoding: "base64" }, { data: [0, 0x1_0000_0000] }]) {
     assert.match(invalid("tiled", { ...source, layers: [{ ...layer, ...bad }] }), /layers\[0\]/)
@@ -125,6 +125,98 @@ it("glTF walks only the selected scene in source order and composes column-major
     assert.match(invalid("gltf", { ...source, nodes: [bad, marker] }), /nodes\[/)
   }
 })
+
+it("a tile layer that the definition does not name is an error of the import, and of a restore", () => {
+  const layers = (...names: readonly string[]) => ({
+    ...tiled(), layers: names.map(name => ({ type: "tilelayer", name, width: 1, height: 1, data: [1] }))
+  })
+  assert.match(invalid("tiled", layers("Solid", "Sold")), /no tile layer "Sold"\. Its tiles are \["Room\/Wall","Solid"\]/)
+  const instance = { __identifier: "Sold", __type: "IntGrid", __cWid: 1, __cHei: 1, __gridSize: 16, intGridCsv: [1] }
+  assert.match(invalid("ldtk", { layerInstances: [instance] }), /no tile layer "Sold"/)
+  const bare = Effect.runSync(Effect.flip(Level.decode(Level.define({}), "tiled", layers("Solid"))))
+  assert.match(bare.message, /no tile layer "Solid"\. Its tiles are \[\]/)
+
+  const encoded = Schema.encodeSync(things.schema)(plan)
+  const grids = encoded.grids.map(grid => ({ ...grid, layer: "Sold" }))
+  assert.throws(() => Schema.decodeUnknownSync(things.schema)({ ...encoded, grids }), /no tile layer "Sold"/)
+  // A section may have no wall at all.
+  const empty = Effect.runSync(Level.decode(things, "tiled", layers("Solid")))
+  assert.equal(Level.tileAt(empty, "Room/Wall", Vec2.zero), 0)
+  assert.throws(() => Level.define({}, { tiles: [" "] }), /nonempty/)
+})
+
+it("an id that cannot name a node is an error of the import, with its path", () => {
+  const marked = (id: string) => ({
+    asset: { version: "2.0" }, scenes: [{ nodes: [0, 1] }],
+    nodes: [{}, { extras: { arcadekit: { type: "Start", id } } }]
+  })
+  for (const id of ["room/gold", "#gold", " "]) {
+    assert.match(invalid("gltf", marked(id)), /^Invalid gltf level at nodes\[1\]: id/)
+    const entity = { __identifier: "Start", iid: id, width: 1, height: 1, px: [0, 0] }
+    const items = { __identifier: "Items", __type: "Entities", entityInstances: [entity] }
+    assert.match(invalid("ldtk", { layerInstances: [items] }), /levels\[0\]\.Items\.entityInstances\[0\]: iid/)
+    const encoded = Schema.encodeSync(things.schema)(plan)
+    assert.throws(() => Schema.decodeUnknownSync(things.schema)({ ...encoded, spawns: [{ ...encoded.spawns[0]!, id }] }), /id of an object/)
+  }
+  assert.equal(Effect.runSync(Level.decode(things, "gltf", marked("room gold #1"))).spawns[0]!.id, "room gold #1")
+})
+
+class Gem extends Node.Service<Gem>()("Gem", {
+  make: Effect.fnUntraced(function*({ at, points }: { readonly at: Node2D.At; readonly points: number }) {
+    yield* Node2D.place(at)
+    return { points, self: yield* Node.self }
+  })
+}) {}
+class Cellar extends Node.Service<Cellar>()("Cellar", {
+  props: Schema.Struct({ map: things.schema, picked: Schema.Array(Schema.String) }),
+  make: Effect.fnUntraced(function*({ map, picked }) {
+    yield* Node2D.place({ x: 100, y: 0 })
+    yield* Level.add(map, {
+      Gem: (item, at) => picked.includes(item.id) ? Effect.void : Gem.add(item.id, { at, points: item.props.points }),
+      Start: "marker"
+    })
+    return {
+      poses: Effect.flatMap(Node.all(Gem), Effect.forEach(({ self }) => Effect.map(Node2D.poseOf(self), pose => pose!))),
+      points: Effect.map(Node.all(Gem), gems => gems.map(({ points }) => points))
+    }
+  })
+}) {}
+const Digging = Node.simulation(Cellar)
+
+it.effect("a map adds a node for each object, in the order of the file and where it is, with its rotation", () => Effect.gen(function*() {
+  const gem = markers[1]!, more = [...markers, { ...gem, id: 9, x: 0, rotation: -45 }, { ...gem, id: 3, x: 1, rotation: undefined }]
+  const map = Effect.runSync(Level.decode(things, "tiled", tiled(more)))
+  const first = yield* Story.simulate(Digging, { props: { map, picked: [] } })
+  const all = first.read(cellar => cellar.poses)
+  assert.deepEqual(first.read(cellar => cellar.points), [7, 7, 7])
+  assert.deepEqual(all.map(({ x, y }) => [x, y]), [[121, 6], [112, 6], [113, 6]])
+  for (const [i, angle] of [Math.PI / 2, -Math.PI / 4, 0].entries()) assert.ok(Math.abs(all[i]!.angle - angle) < 1e-12)
+  // The nodes are made again from the map, so another machine has the same ones.
+  const second = yield* Story.simulate(Digging, { props: { map: plan, picked: [] } })
+  second.restore(first.checkpoint())
+  assert.deepEqual(second.read(cellar => cellar.poses), all)
+  assert.equal(second.checkpoint(), first.checkpoint())
+
+  const picked = yield* Story.simulate(Digging, { props: { map, picked: ["2", "3"] } })
+  assert.deepEqual(picked.read(cellar => cellar.poses).map(({ x }) => x), [112])
+}))
+
+it.effect("a turned and scaled object of a scene keeps its angle, and a type without a handler ends the match", () => Effect.gen(function*() {
+  const half = Math.SQRT1_2, extras = { arcadekit: { type: "Gem", props: { points: "5" } } }
+  const map = Effect.runSync(Level.decode(things, "gltf", {
+    asset: { version: "2.0" }, scenes: [{ nodes: [0] }],
+    nodes: [{ rotation: [0, 0, half, half], scale: [3, 3, 3], children: [1] }, { translation: [2, 0, 0], extras }]
+  }))
+  const [stone] = (yield* Story.simulate(Digging, { props: { map, picked: [] } })).read(cellar => cellar.poses)
+  assert.ok(Math.abs(stone!.angle - Math.PI / 2) < 1e-7 && Math.abs(stone!.x - 100) < 1e-7 && Math.abs(stone!.y - 6) < 1e-7)
+
+  class Careless extends Node.Service<Careless>()("Careless", {
+    // JavaScript can leave a handler out.
+    make: () => Level.add(map, { Start: "marker" } as unknown as { readonly Gem: "marker"; readonly Start: "marker" })
+  }) {}
+  const exit = yield* Effect.exit(Effect.suspend(() => Story.simulate(Node.simulation(Careless))))
+  assert.match(String(exit), /Missing handler for Gem/)
+}))
 
 it.effect("spawn bindings survive ECS restore and unloading never removes a recycled slot", () => Effect.gen(function*() {
   const points = Component.value("Points", Schema.Int)

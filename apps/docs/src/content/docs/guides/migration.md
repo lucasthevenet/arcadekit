@@ -482,6 +482,19 @@ See [abilities](/guides/abilities/).
 
 `Spatial3D` changed in the same way. An index no longer refuses a list with the same entity twice.
 
+## Levels
+
+What a map has and its definition does not is an error of the import. `Level.add` turns the objects of a map into nodes.
+
+| Before | Now |
+| --- | --- |
+| `Level.define(objects)` for a map with tiles | `Level.define(objects, { tiles: ["Room/Walls"] })`, with every tile layer of the map |
+| `Level.tileAt(plan, name, point)` with any string | A name from `tiles` |
+| A loop over `plan.spawns` that adds nodes | `Level.add(plan, { Coin: (item, at) => Coin.add(item.id, { at }) })`, in `make` |
+| `{ at: Level.position(item) }`, which has no rotation | The `at` that a handler of `Level.add` gets |
+| An ID with a slash or a leading `#` | Another ID. Such a map no longer loads |
+| `Level.Plan<T, "Encoded">` | `Level.Plan<T, string, "Encoded">` |
+
 ## Behavior trees
 
 The tasks of a [behavior tree](/guides/ai/#choose-what-to-do-next) are Effects of the node that has it. So a tree needs no board and no input: it uses the state of the node, and asks the nodes above.

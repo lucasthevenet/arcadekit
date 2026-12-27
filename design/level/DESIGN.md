@@ -1,11 +1,11 @@
 # Level and Spatial: the library owns how a map gets into a game
 
-Status: **second version. Shape A was chosen in review, and stages 1 to 4 are built.** It covers `arcadekit/level` (`Level`, `Partition`, `Region`) and `arcadekit/spatial` (`Spatial2D`, `Spatial3D`, `Transform2D`, `Transform3D`). Both are older than nodes, and [#944](https://github.com/lucasthevenet/arcadekit/pull/944) barely touched them.
+Status: **second version. Shape A was chosen in review, and stages 1 to 5 are built.** It covers `arcadekit/level` (`Level`, `Partition`, `Region`) and `arcadekit/spatial` (`Spatial2D`, `Spatial3D`, `Transform2D`, `Transform3D`). Both are older than nodes, and [#944](https://github.com/lucasthevenet/arcadekit/pull/944) barely touched them.
 
 - The aim that decided it is a world too large for the machine of a player, as in an MMORPG.
 - The [first version](https://github.com/lucasthevenet/arcadekit/blob/bf0218700b41cf0ba1ec1e5a49fbafb24de9c759/design/level/DESIGN.md) recommended shape B and has the games in both shapes. Section 6 says why B lost.
 - The research on Godot is in [GODOT.md](GODOT.md). Section 2 sums it up.
-- `node design/level/check.mjs` type checks the games of section 5 against the package, and `Level` against its stub in `stub/`. It also checks that the table of names covers every export.
+- `node design/level/check.mjs` type checks the games of section 5 against the package, and `Level.world` against its stub in `stub/`. It also checks that the table of names covers every export.
 - "Measured" means that I ran it, with Node 22.24. "Inferred" means that I read the code and drew the conclusion.
 
 ## In short
@@ -104,8 +104,8 @@ Three things follow.
 
 - `Level.define(objects, { tiles })` names the object types with their properties, as today, and now also the tile layers.
 - **What the definition does not name is an error of the import.** That is so for object types today, and now also for layers.
-- An id that cannot name a node is an error of the import, with its path.
-- `Level.add(map, handlers)` adds a node for each object. Every type needs a handler, or the word `"marker"` when it stands for no node. A handler gets the item and its place with the rotation.
+- An id that cannot name a node is an error of the import, with its path. A map for an ECS world follows the same rule.
+- `Level.add(map, handlers)` adds a node for each object. Every type needs a handler, or the word `"marker"` when it stands for no node. A handler gets the item and its place with the rotation. The place is flat, so a map in space is read from `item.transform`.
 - `Level.tileAt(map, "Walls", point)` stays. A layer that the definition does not name does not compile.
 - `Level.spawn`, `Level.despawn` and the links stay as they are, for ECS worlds.
 
@@ -439,7 +439,7 @@ const TreasuryGame = Node.simulation(Treasury)
 $ node design/level/check.mjs
 games: tsc passes on cave.ts, land.ts, turret.ts, hoard.ts
 refused.ts: 15 mistakes, and tsc reports each one
-names: 66 old and 37 new ones in the table, for 70 exports of the build and 37 planned
+names: 66 old and 37 new ones in the table, for 71 exports of the build and 37 planned
 ```
 
 ## 6. The shapes that lost
@@ -546,7 +546,7 @@ Each stage after the first is a pull request with its changeset, its rows in the
 2. **An index over any list. Built, in this pull request.** `Spatial2D`, `Spatial3D`, `mesh.ts`, `Partition.ts`, the fixture, the example and the math guide. *Check:* `test:spatial`, the navigation tests, and a test that compares each query with a scan of the list, with many ties and with a filter. I broke the index in six ways, and each one failed a test. *`bench:spatial`:* builds are faster, and a query of the BVH takes 0.1 µs more, see the table below.
 3. **`member` and `nearest`. Built, in this pull request.** `src/internal/node/near.ts` is new, and the tree did not change. *Check:* order, ties, modes, bodies, new and freed nodes, and two histories that go on from one commit. A crowd of 260 nodes compares each answer with a plain reading of the tick before, and gives the same bytes after each rollback and from each checkpoint. I broke it in nine ways, and each one failed a test. *`bench:spatial`:* plays a game with 100, 300 and 1,000 members, see the table below. *`bench:level`:* did not move.
 4. **`Session.add` gives its match the services around it. Built, in this pull request.** `Session.watch` does it too, at home and in a room. No name changes, so there is no row in the migration guide. A match in a room had the seat, the player and the nodes of its page in reach, and it no longer has. *Check:* a service, a nearer one, a view, a solver for one match, and a match that keeps its own time and chance. I broke it in six ways, and each one failed a test. *Benchmarks:* neither of them opens a page, so none move (inferred).
-5. **`Level.add`, and layers and ids checked at the import.** `Region` still works. *Check:* `test:level`, with each trap 5 to 7 as a test. *`bench:level`:* no slower than after stage 1.
+5. **`Level.add`, and layers and ids checked at the import. Built, in this pull request.** `Region` still works. The tree and the import share one rule for names, in `src/internal/node/name.ts`. Alpine Post adds its things from a handler, so it keeps its loop until stage 6. *Check:* `test:level`, with each trap 5 to 7 as a test. I broke it in eleven ways, and each one failed a test. *`bench:level`:* uses `Level.add` and did not move, see the table below.
 6. **`Level.world`.** `Partition` and `Region` go, with the fixture, the second half of the guide and `bench:level`. Needs 5. *Check:* `test:level` with its round trip in Node and in Chromium. In a real `Room`: a late joiner, a section left before its map arrives, a load that fails twice, a map that is too large, a server that stops between question and answer, and a room that shows a view. *`bench:level`:* p95 from 4.2 to about 3.5 ms, and the checkpoint from 912,092 to about 369,665 bytes.
 7. **`Transform2D` and `Transform3D` in `arcadekit/ecs`.** Only imports change, and a saved world loads as before. *Check:* `transforms.test.ts`, with a checkpoint from before. *Benchmarks:* `bench:spatial` does not move. Refuse it if a change of imports is not worth it to you.
 
@@ -554,6 +554,8 @@ Each stage after the first is a pull request with its changeset, its rows in the
 | --- | --- | --- | --- | --- |
 | Before stage 1, `Region` in a loop | 0.050 ms (0.044 to 0.059) | 0.107 ms (0.081 to 0.158) | 0.184 ms (0.135 to 0.313) | 426,373 bytes |
 | After stage 1, the game | 0.165 ms (0.157 to 0.187) | 4.208 ms (4.103 to 4.848) | 6.664 ms (6.378 to 8.252) | 912,092 bytes |
+| Before stage 5, the same day | 0.149 ms (0.140 to 0.155) | 4.087 ms (4.061 to 4.126) | 5.803 ms (5.449 to 6.100) | 912,092 bytes |
+| After stage 5 | 0.149 ms (0.147 to 0.153) | 4.081 ms (4.039 to 4.140) | 5.773 ms (5.762 to 6.134) | 912,092 bytes |
 
 Stage 1 made nothing slower. The new benchmark includes the message with the maps, the nodes and the state of a match, which the old one left out. The checkpoint doubles because each map is in it twice (problem 4). A tick at p95 is one on which maps are announced. A profile of the same game has 57% of the run in the schema parser of Effect, which reads and writes the maps.
 
