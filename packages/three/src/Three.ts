@@ -75,6 +75,10 @@ export interface Shape extends Transform {
   readonly roughness?: number
   readonly metalness?: number
   readonly emissive?: number
+  /**
+   * Below 1, what is behind the shape shows through. three.js draws such shapes in the order of their centers, so the
+   * colors of two that overlap may mix in the wrong order.
+   */
   readonly opacity?: number
   readonly wireframe?: boolean
 }
@@ -331,6 +335,7 @@ function item(node: Node, view: Viewport): Retained.Item<Node, T.Object3D> {
         material.opacity = next.props.opacity ?? 1
         if (material.transparent !== (material.opacity < 1)) {
           material.transparent = material.opacity < 1
+          material.depthWrite = !material.transparent
           material.needsUpdate = true
         }
         if (material instanceof T.MeshStandardMaterial) {
