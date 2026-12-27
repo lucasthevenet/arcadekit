@@ -24,7 +24,7 @@ export type Source<C extends Component.Struct, P extends Parent> = Pick<Relation
 export interface Hierarchy<M, B> {
   readonly entries: readonly { readonly entity: Entity; readonly matrix: M }[]
   readonly world: (entity: Entity) => M
-  /** Transform local boxes into entries for a grid or BVH. Return undefined to omit an entity. */
+  /** Transform local boxes into entries, which an index takes with `entry => entry.bounds`. Return undefined to omit an entity. */
   readonly bounds: (box: B | ((entity: Entity) => B | undefined)) => readonly { readonly entity: Entity; readonly bounds: B }[]
 }
 

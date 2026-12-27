@@ -6,7 +6,7 @@
 | --- | --- |
 | A single range test or a handful of static shapes | Pure math in the node. `arcadekit/math` provides vectors, matrices, bounds and quaternions. |
 | Things that fall, push, hit or notice each other | `Body2D` or `Body3D`, which make a node a body |
-| Nearby objects, picking or visibility | `Spatial2D` or `Spatial3D` from `arcadekit/spatial` for overlap, nearest, radius and ray queries |
+| Nearby objects, picking or visibility | `Spatial2D` or `Spatial3D` from `arcadekit/spatial` for overlap, nearest, radius and ray queries over any list, such as `Spatial2D.grid(items, item => box, { cellSize })` |
 | Hundreds of equal things with one rule | An ECS world in one node, with `World.add` from `arcadekit/ecs` |
 
 ## Make a node a body

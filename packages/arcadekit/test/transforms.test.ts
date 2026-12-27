@@ -37,9 +37,9 @@ it("child-first views resolve ancestors once and provide independent spatial sna
   assert.deepEqual(Transform2D.world(view, end), expected)
   assert.deepEqual(hierarchy.entries.map(n => n.entity), [end, mid, root])
   const box = Bounds2.fromCenter(Vec2.zero, Vec2.one)
-  const index = Spatial2D.grid(hierarchy.bounds(id => view.has(id, Leaf) ? box : undefined), { cellSize: 4 })
+  const index = Spatial2D.grid(hierarchy.bounds(id => view.has(id, Leaf) ? box : undefined), it => it.bounds, { cellSize: 4 })
   const point = Mat3.position(expected)
-  assert.deepEqual(index.overlap(Bounds2.point(point)), [Entity.ref(end)])
+  assert.deepEqual(index.overlap(Bounds2.point(point)).map(it => it.entity), [end])
   const removed = tree.commands(view, w => w.despawn(end))
   const next = tree.commands(removed, w => { w.spawn(Joint, { local: local() }) })
   const replacement = next.rows(Transform2D.query)[0]!.entity
@@ -47,8 +47,8 @@ it("child-first views resolve ancestors once and provide independent spatial sna
   assert.throws(() => hierarchy.world(replacement), /Missing/)
   assert.throws(() => Transform2D.world(next, end), /Missing/)
   const hit = Option.getOrThrow(index.nearest(point))
-  assert.ok(Option.isNone(next.resolve(hit.entity)))
-  assert.equal(Option.getOrThrow(view.resolve(hit.entity)), end)
+  assert.ok(Option.isNone(next.resolve(Entity.ref(hit.item.entity))))
+  assert.equal(hit.item.entity, end)
 })
 
 it("keepWorld reparenting preserves shear and queues the matrix with the link", () => {
@@ -125,7 +125,7 @@ it.effect("a system reads typed borrowed rows after motion and restores a graph 
     phase: Phase.contacts, query: Transform2D.query, relations: [Parent]
   }).make($ => {
     const entries = Transform2D.hierarchy($).bounds(Bounds2.point(Vec2.zero))
-    const hit = Option.getOrThrow(Spatial2D.bvh(entries).nearest(Vec2.make(100, 0)))
+    const hit = Option.getOrThrow(Spatial2D.bvh(entries, it => it.bounds).nearest(Vec2.make(100, 0)))
     seen.push(hit.point.x)
   })
   const world = World.define({ components: [Local, Leaf], systems: [scan, move], relations: [Parent] })

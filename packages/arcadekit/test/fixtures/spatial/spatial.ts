@@ -109,11 +109,11 @@ export class Survey extends Node.Service<Survey>()("Survey", {
     yield* Node.connect(space.heard(Moved), Effect.fnUntraced(function*() {
       const world = yield* space.view, { mode, radius } = yield* settings.get
       const entries = Transform2D.hierarchy(world).bounds(entity => world.has(entity, Orbit) ? point : undefined)
-      const index = mode === "grid" ? Spatial2D.grid(entries, { cellSize: 64 }) : Spatial2D.bvh(entries)
+      const index = mode === "grid" ? Spatial2D.grid(entries, it => it.bounds, { cellSize: 64 }) : Spatial2D.bvh(entries, it => it.bounds)
       const matches = index.within(yield* cursor.get, radius)
       yield* found.set({
-        hits: matches.map(hit => hit.entity.index),
-        closest: matches[0]?.entity.index ?? -1, distance: matches[0]?.distance ?? 0
+        hits: matches.map(hit => hit.item.entity.index),
+        closest: matches[0]?.item.entity.index ?? -1, distance: matches[0]?.distance ?? 0
       })
     }))
     return {

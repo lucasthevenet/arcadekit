@@ -16,22 +16,22 @@ export interface Index<A, B = Bounds2> {
 }
 
 function build<A, B>(entries: readonly Entry<A, B>[], bvh: (
-  items: readonly { readonly entity: { index: number; generation: number }; readonly bounds: B }[]
-) => { readonly overlap: (box: B) => readonly { readonly index: number }[] }): Index<A, B> {
-  const values = new Map<string, A>()
-  for (const { id, value } of entries) {
-    if (!id.trim() || values.has(id)) throw new TypeError(`Invalid or duplicate region id ${id}`)
-    values.set(id, value)
+  ids: readonly string[], bounds: (id: string) => B
+) => { readonly overlap: (box: B) => readonly string[] }): Index<A, B> {
+  const known = new Map<string, Entry<A, B>>()
+  for (const entry of entries) {
+    const { id } = entry
+    if (!id.trim() || known.has(id)) throw new TypeError(`Invalid or duplicate region id ${id}`)
+    known.set(id, entry)
   }
-  const names = entries.map(e => e.id)
-  const index = bvh(entries.map(({ bounds }, index) => ({ entity: { index, generation: 1 }, bounds })))
+  const ids = Object.freeze([...known.keys()].sort()), index = bvh(ids, id => known.get(id)!.bounds)
   return Object.freeze({
-    ids: Object.freeze([...names].sort()),
+    ids,
     get(id: string) {
-      if (!values.has(id)) throw new RangeError(`Unknown region ${id}`)
-      return values.get(id)!
+      if (!known.has(id)) throw new RangeError(`Unknown region ${id}`)
+      return known.get(id)!.value
     },
-    overlap: (box: B) => Object.freeze(index.overlap(box).map(hit => names[hit.index]!).sort())
+    overlap: index.overlap
   })
 }
 

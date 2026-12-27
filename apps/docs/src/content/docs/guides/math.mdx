@@ -59,20 +59,29 @@ Drag the crosshair or use the arrow keys to move the search center. Each dot is 
 <Nearby />
 
 ```ts
-const entries = tree.bounds(Bounds2.fromCenter(Vec2.zero, Vec2.make(2, 2)))
-const index = Spatial2D.grid(entries, { cellSize: 8 })
-const nearby = index.within(Vec2.make(9, 2), 5)
-const closest = index.nearest(Vec2.zero, { maxDistance: 32, exclude: light })
+const rocks = [{ name: "big", at: Vec2.make(4, 0) }, { name: "small", at: Vec2.make(9, 3) }]
+const index = Spatial2D.grid(rocks, rock => Bounds2.fromCenter(rock.at, Vec2.make(2, 2)), { cellSize: 8 })
+const nearby = index.within(Vec2.make(9, 2), 5).map(hit => hit.item.name) // ["small", "big"]
+const closest = index.nearest(Vec2.zero, { maxDistance: 32, where: rock => rock.name !== "big" })
 const contact = index.raycast(Vec2.zero, Vec2.unitX, 20)
 ```
 
-Use `tree.bounds(entity => localBox)` for per-entity boxes and return `undefined` to skip an entity. Or supply `{ entity, bounds }` records directly, one per slot. `Bounds2.fromCenter` and `Bounds3.fromCenter` take full dimensions. A point is a zero-size box. The index copies bounds and portable references. Rebuild after a world change or restore and resolve hits with `world.resolve(hit.entity)`. No derived index is stored in checkpoints.
+An index takes any list and a function that gives the box of an item. What it finds are the items themselves. `Bounds2.fromCenter` and `Bounds3.fromCenter` take full dimensions. `Bounds2.point` gives a point, which is a box without a size.
 
-Both `Spatial2D` and `Spatial3D` offer `grid(entries, { cellSize })` and `bvh(entries)`. A uniform grid is useful for short-range queries over similarly sized objects. Oversized queries and unbounded nearest searches fall back to a scan. A BVH splits boxes by center and prunes distant branches during searches.
+The index copies the boxes when you build it, so build it again after something moved. Do not keep one in a node: it follows from the state, and a checkpoint does not need it.
 
-- `overlap(box)` includes touching edges and returns references in entity order.
-- `within(point, radius)` measures distance to the nearest point on each box. Hits include the reference, point and distance, sorted by distance and then entity index.
-- `nearest(point, options)` and `raycast(origin, direction, maxDistance)` return an optional hit. Ray directions are normalized. A ray starting inside returns distance zero. All queries accept an optional `exclude` reference.
+For entities, `bounds` of a hierarchy gives a list of `{ entity, bounds }` in world space. Pass one local box for all of them, or `entity => localBox`, which skips an entity when it returns `undefined`.
+
+```ts
+const parts = tree.bounds(Bounds2.fromCenter(Vec2.zero, Vec2.make(2, 2)))
+const hit = Spatial2D.bvh(parts, part => part.bounds).nearest(Vec2.zero, { where: part => part.entity !== light })
+```
+
+Both `Spatial2D` and `Spatial3D` offer `grid(items, bounds, { cellSize })` and `bvh(items, bounds)`. A uniform grid is useful for short-range queries over similarly sized objects. Oversized queries and unbounded nearest searches fall back to a scan. A BVH splits boxes by center and prunes distant branches during searches.
+
+- `overlap(box)` includes touching edges and returns items in the order of the list.
+- `within(point, radius)` measures distance to the nearest point on each box. A hit has the `item`, the `point` and the `distance`. The nearest comes first, and of two at one distance the earlier one of the list.
+- `nearest(point, options)` and `raycast(origin, direction, maxDistance)` return an optional hit. Ray directions are normalized. A ray starting inside returns distance zero. All queries accept `where`, a function that says which items count. To leave one out, compare with it: `where: other => other !== me`.
 
 These queries test world-space axis-aligned boxes. Use Rapier for shape-accurate physics contacts. Run `pnpm run test:spatial` for a cross-runtime replay and interactive Chromium checks.
 

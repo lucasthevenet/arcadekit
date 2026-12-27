@@ -22,17 +22,23 @@ const plan = World.define({ components: [Tag, Transform2D.Local], relations: [Tr
 const view = plan.initial()
 const transforms: Transform2D.Hierarchy = Transform2D.hierarchy(view)
 const items = transforms.bounds(Bounds2.point(point))
-const index = Spatial2D.grid(items, { cellSize: 16 })
-// @ts-expect-error 2D entries have no Z coordinate
-Spatial3D.bvh(items)
+const index = Spatial2D.grid(items, item => item.bounds, { cellSize: 16 })
+// @ts-expect-error an index of volumes needs volumes
+Spatial3D.bvh(items, item => item.bounds)
+// @ts-expect-error a filter gets what the list holds
+Spatial2D.bvh([1, 2], () => Bounds2.point(point)).nearest(point, { where: (item: string) => item === "" })
+// @ts-expect-error a grid needs the size of a cell
+Spatial2D.grid([1, 2], () => Bounds2.point(point))
+const names: readonly string[] = Spatial2D.bvh(["a", "b"], () => Bounds2.point(point)).overlap(Bounds2.point(point))
+void names
 // @ts-expect-error a snapshot has no write access
 Transform2D.reparent(view, id, undefined)
 // @ts-expect-error no 3D transforms in this world
 Transform3D.world(view, id)
 const hit = Option.getOrThrow(index.nearest(point))
+transforms.world(hit.item.entity)
 // @ts-expect-error a portable reference must be resolved before use
-transforms.world(hit.entity)
-transforms.world(Option.getOrThrow(view.resolve(hit.entity)))
+transforms.world(Entity.ref(hit.item.entity))
 plan.commands(view, writer => {
   Transform2D.reparent(writer, id, undefined)
   // @ts-expect-error the queued value must match its component

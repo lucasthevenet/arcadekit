@@ -9,7 +9,7 @@ Saves, recordings and network packets from earlier versions are refused, so fini
 
 The "before" columns hold names from `1.0.0-alpha.2` and from the snapshots of the main branch that came after it. Skip the rows you never used.
 
-The math, spatial, navigation, particle, inventory, dialogue, quest, progression and turn modules keep their data and functions. Only the place where you keep such a value changed, from the model of a scene to the state of a node. Statecharts, timelines, tweens and abilities are [now part of a node](#modes-timelines-and-abilities), and so are [behavior trees](#behavior-trees). The animation module changed too, and has [a node that plays clips](#animation). A camera is [a node that does everything](#cameras).
+The math, navigation, particle, inventory, dialogue, quest, progression and turn modules keep their data and functions. Only the place where you keep such a value changed, from the model of a scene to the state of a node. Statecharts, timelines, tweens and abilities are [now part of a node](#modes-timelines-and-abilities), and so are [behavior trees](#behavior-trees). A spatial index [takes any list](#spatial-indexes). The animation module changed too, and has [a node that plays clips](#animation). A camera is [a node that does everything](#cameras).
 
 ## From scenes to nodes
 
@@ -462,6 +462,25 @@ See [abilities](/guides/abilities/).
 | `Flight.gain`, `Flight.grant` | `flight.pools.energy.add(2)`, `flight.grant("Boost")` |
 | `Flight.request` in an `Input.choice` | An `Input.button` for each ability, or a `Message.player` with the target |
 | `Flight.failure` in a message | `Ability.Refusal` |
+
+## Spatial indexes
+
+`Spatial2D` and `Spatial3D` index any list and give back its items. Nothing needs an entity reference any more.
+
+| Before | Now |
+| --- | --- |
+| `Spatial2D.grid(entries, { cellSize })` | `Spatial2D.grid(items, item => item.bounds, { cellSize })` |
+| `Spatial2D.bvh(entries)` | `Spatial2D.bvh(items, item => item.bounds)` |
+| `{ entity: { index, generation: 1 }, bounds }` around a thing that is no entity | The thing itself |
+| References from `overlap` | The items, in the order of the list |
+| `hit.entity` | `hit.item`. For a list of `{ entity, bounds }`, `hit.item.entity` |
+| `world.resolve(hit.entity)` | Put the live entity into the item. To keep it for later, store `Entity.ref(entity)` |
+| `exclude: entity` | `where: item => item.entity !== entity` |
+| Equal distances in the order of the entity index | In the order of the list. Rows of a world come in the order of the entity index |
+| `Spatial2D.Entry` | Your own type |
+| `Spatial2D.Hit`, `Spatial2D.Index`, `Spatial2D.Filter` | `Spatial2D.Hit<A>`, `Spatial2D.Index<A>`, `Spatial2D.Filter<A>`, for a list of `A` |
+
+`Spatial3D` changed in the same way. An index no longer refuses a list with the same entity twice.
 
 ## Behavior trees
 

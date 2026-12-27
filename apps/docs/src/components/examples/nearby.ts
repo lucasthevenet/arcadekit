@@ -9,10 +9,8 @@ export const points = [
   [246, 84], [267, 53], [291, 19], [302, 81]
 ].map(([x, y]) => Vec2.make(x, y))
 
-const index = Spatial2D.grid(points.map((p, index) => ({
-  entity: { index, generation: 1 }, bounds: Bounds2.fromCenter(p, Vec2.zero)
-})), { cellSize: 20 })
+const index = Spatial2D.grid(points, Bounds2.point, { cellSize: 20 })
 
 export function nearby(point: Vec2.Vec2, distance: number) {
-  return new Set(index.within(point, distance).map(hit => hit.entity.index))
+  return new Set(index.within(point, distance).map(hit => hit.item))
 }

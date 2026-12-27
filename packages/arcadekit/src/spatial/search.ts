@@ -1,5 +1,3 @@
-import type { Ref } from "../ecs/Entity.js"
-
 // The 2D implementation occupies the z=0 plane, so both dimensions share one traversal.
 export type Point = readonly [number, number, number]
 export interface Box {
@@ -7,7 +5,8 @@ export interface Box {
   readonly max: Point
 }
 export interface Leaf extends Box {
-  readonly entity: Ref
+  /** The place of its item in the list. */
+  readonly at: number
 }
 
 /** A visit may tighten the distance bound for the remaining nodes. */
@@ -17,8 +16,6 @@ export type Search = (
   limit: number,
   visit: (leaf: Leaf, distance: number) => number
 ) => void
-
-export const compare = (a: Ref, b: Ref) => a.index - b.index || a.generation - b.generation
 
 function cells(box: Box, size: number, limit: number, visit: (key: string) => void) {
   const [x, y, z] = box.min.map(v => Math.floor(v / size)) as [number, number, number]
@@ -87,7 +84,7 @@ function split(entries: Leaf[]): Node {
   let axis = 0
   for (let i = 1; i < 3; i++) if (max[i]! - min[i]! > max[axis]! - min[axis]!) axis = i
   const center = (box: Box) => box.min[axis]! * 0.5 + box.max[axis]! * 0.5
-  entries.sort((a, b) => center(a) - center(b) || compare(a.entity, b.entity))
+  entries.sort((a, b) => center(a) - center(b) || a.at - b.at)
   const middle = Math.floor(entries.length / 2)
   return { min, max, left: split(entries.slice(0, middle)), right: split(entries.slice(middle)) }
 }
@@ -97,7 +94,7 @@ export function bvh(leaves: Leaf[]): Search {
   return (_, distance, limit, visit) => {
     function walk(node: Node, d: number) {
       if (d > limit || d === Infinity) return
-      if ("entity" in node) {
+      if ("at" in node) {
         limit = visit(node, d)
         return
       }
