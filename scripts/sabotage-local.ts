@@ -227,6 +227,9 @@ const rules: readonly Sabotage[] = [
     edits: [["        closing.push(Fiber.await(fiber))\n", "        void Fiber\n"]] },
   { rule: "a rebind changes every seat", breaks: "rebinds one seat", file: "input/rebinding.ts",
     edits: [["{ ...binding, seat }", "{ action: binding.action, sources: binding.sources }"]] },
+  { rule: "one saved binding that cannot be read takes the others with it", breaks: "lose only what cannot be read",
+    file: "input/rebinding.ts", edits: [["flatMap(one => Option.toArray(decoded(one)))",
+      "flatMap((one, _, all) => all.every(it => Option.isSome(decoded(it))) ? Option.toArray(decoded(one)) : [])"]] },
 
   // Saving and resuming a whole session from a page
   { rule: "a session ignores the checkpoint its plan told it to resume from", breaks: "autosaves and resumes after a reload",

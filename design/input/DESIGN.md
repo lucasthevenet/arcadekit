@@ -1,6 +1,6 @@
 # Input: one owner for a pointer, a contract apart from its keys
 
-Status: **second version, approved.** Stage 1 is implemented, and the other stages are not. It builds on [#964](https://github.com/lucasthevenet/arcadekit/pull/964), which gave controls to branches of the tree, and changes none of that.
+Status: **second version, approved.** Stages 1 and 2 are implemented, and the other stages are not. It builds on [#964](https://github.com/lucasthevenet/arcadekit/pull/964), which gave controls to branches of the tree, and changes none of that.
 
 The [first version](https://github.com/lucasthevenet/arcadekit/blob/faaa36b/design/input/DESIGN.md) recommended to keep the devices inside the declaration. The review chose the other shape and asked for two more things. This version works them out:
 
@@ -421,7 +421,7 @@ Frames, checkpoints and rollback keep their form. A hold is `{ held, pressed }`,
 Each is a pull request with its changeset, its rows in the migration guide and its lines in `test/gone.contract.ts`.
 
 1. **One owner. Done.** The rule for pointers, clicks and wheels in `surface.ts`, and the log line. No name changes, and `surface` and `zone` still work. The test in the appendix fails today. It gets rows for a finger, an icon, a clickable `div` around and beside the picture, a drag in each direction, a press that starts outside, a wheel over a list, and a page without a canvas. The paragraph in the input guide that explains the trap goes.
-2. **A bad saved binding costs only itself.** The store decodes entry by entry.
+2. **A bad saved binding costs only itself. Done.** The store decodes entry by entry.
 3. **Keys that can be exchanged.** `slots`, `change`, `listen` for one slot, `cancel` and `reset` for one action. It works on today's declarations, so players get it before the large change. `harbor` gets a settings screen with a row for each slot. Tests: the gamepad survives a new key, each end of an axis, an exchange inside a group, two groups that share a key, and a reload.
 4. **`Message.player`** replaces `Input.choice`, with `told`, `tell`, `Player.drive` and `capture`. A recording made before it plays the same after it, which is a test.
 5. **`hold`.** `h.hold`, and `hold` of `UI.Button` and `UI.control`. ion-rush and the fixtures `rollback`, `worker`, `constraints` and `testing` move to it.

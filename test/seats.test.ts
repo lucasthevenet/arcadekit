@@ -1,6 +1,7 @@
 /** Branches of a page that belong to a seat: whose keys a node hears, whom the seat plays, and which bindings are its own. */
 import { Effect, Layer, Option } from "effect"
 import { assert, describe, it } from "@effect/vitest"
+import { KeyValueStore } from "effect/persistence"
 import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
@@ -386,4 +387,40 @@ describe("bindings of a seat", () => {
     yield* story.tick()
     assert.deepEqual(yield* story.look(Settings, settings => settings.actions), [...Object.values(Ui), ...Object.values(Pad)].map(({ id }) => id))
   }))
+
+  const kept = Layer.provideMerge(Input.layerBindings({ key: "keys" }), KeyValueStore.layerMemory)
+  const up = (seat: number, ...sources: readonly unknown[]) => ({ action: "Ui.Up", sources, seat })
+
+  it.effect("lose only what cannot be read of what was saved", () => Effect.gen(function*() {
+    const store = yield* KeyValueStore.KeyValueStore
+    const labels = Effect.scoped(Effect.gen(function*() {
+      const story = yield* open
+      return (yield* heard(story)).map(it => (it as { label: string }).label)
+    }))
+    const good = up(1, { _tag: "Key", code: "KeyP" })
+    // One source of another release takes its whole entry with it, or the seat would have half of its keys.
+    for (const bad of [
+      up(0, { _tag: "Key", code: "KeyO" }, { _tag: "Voice", word: "up" }), up(0, { _tag: "Pad", button: -1 }), up(-1), { action: "Ui.Up" }, null, "Ui.Up", 7
+    ]) {
+      yield* store.set("keys", JSON.stringify([bad, good]))
+      assert.deepEqual(yield* labels, ["ArrowUp", "P"], JSON.stringify(bad))
+      yield* store.set("keys", JSON.stringify([good, bad]))
+      assert.deepEqual(yield* labels, ["ArrowUp", "P"], JSON.stringify(bad))
+    }
+    for (const broken of ["", "[", "null", "{}", JSON.stringify(good)]) {
+      yield* store.set("keys", broken)
+      assert.deepEqual(yield* labels, ["ArrowUp", "I"], broken)
+    }
+  }).pipe(Effect.provide(kept)))
+
+  it.effect("are saved as they were before, without what could not be read", () => Effect.gen(function*() {
+    const store = yield* KeyValueStore.KeyValueStore, good = up(1, { _tag: "Key", code: "KeyP" })
+    yield* store.set("keys", JSON.stringify([{ action: "Ui.Up" }, good]))
+    yield* Effect.scoped(Effect.gen(function*() {
+      const story = yield* open
+      yield* story.press(0, Pad.Boost)
+      yield* story.tick(2)
+    }))
+    assert.deepEqual(JSON.parse((yield* store.get("keys"))!), [good, up(0, { _tag: "Key", code: "KeyU" })])
+  }).pipe(Effect.provide(kept)))
 })

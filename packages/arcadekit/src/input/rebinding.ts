@@ -145,10 +145,14 @@ export const BindingStore: Context.Reference<BindingStore> = Context.Reference<B
 )
 
 const Stored = Schema.Array(BindingSchema)
+/** What is there before anybody knows whether it still fits. */
+const Found = Schema.Array(Schema.Json)
+const decoded = Schema.decodeUnknownOption(Schema.toCodecJson(BindingSchema))
 
 /**
  * Keep every seat's bindings in Effect's key-value store, so a browser remembers them in `localStorage` and a test
- * remembers them in memory.
+ * remembers them in memory. A stored binding that cannot be read, such as one of another release, is left out. Its action
+ * goes back to the declared default, and the others stay.
  *
  * @category Rebinding
  * @since 1.0.0-alpha.3
@@ -157,10 +161,14 @@ export const layerBindings = (
   options: { readonly key: string }
 ): Layer.Layer<never, never, KeyValueStore.KeyValueStore> =>
   Layer.effect(BindingStore)(Effect.gen(function*() {
-    const store = KeyValueStore.toSchemaStore(yield* KeyValueStore.KeyValueStore, Stored)
+    const values = yield* KeyValueStore.KeyValueStore
+    const found = KeyValueStore.toSchemaStore(values, Found), store = KeyValueStore.toSchemaStore(values, Stored)
     return {
-      // Bindings that no longer decode are not worth an error: the seat falls back to its declared defaults.
-      load: Effect.map(Effect.orElseSucceed(store.get(options.key), () => Option.none()), Option.getOrElse(() => [])),
+      // What no longer decodes is not worth an error.
+      load: found.get(options.key).pipe(
+        Effect.orElseSucceed(() => Option.none()),
+        Effect.map(all => Option.getOrElse(all, () => []).flatMap(one => Option.toArray(decoded(one))))
+      ),
       save: (bindings: readonly Binding[]) => Effect.ignore(store.set(options.key, bindings))
     }
   }))

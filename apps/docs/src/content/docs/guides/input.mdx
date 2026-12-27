@@ -457,7 +457,7 @@ Listening works for buttons. Set an axis with `rebind`. `keys.actions` lists eve
 
 A node that is about several seats takes `yield* Seat.of(seat).bindings`.
 
-Bindings last as long as the page unless you store them. `Input.layerBindings({ key: "controls" })` keeps them in Effect's `KeyValueStore`. A stored binding that no longer decodes is ignored, and the seat falls back to its defaults.
+Bindings last as long as the page unless you store them. `Input.layerBindings({ key: "controls" })` keeps them in Effect's `KeyValueStore`. A stored binding that no longer decodes is left out, and its action falls back to the default keys. The other bindings stay.
 
 ## Decide who receives input
 
