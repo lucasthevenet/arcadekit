@@ -51,7 +51,7 @@ export default defineConfig({
               }
             }),
             instances: [
-              { browser: "chromium", name: "browser", exclude: files(Object.values(drawing).flat()) },
+              { browser: "chromium", name: "browser-pages", exclude: files(Object.values(drawing).flat()) },
               ...Object.entries(drawing).map(([name, names]) => ({ browser: "chromium" as const, name, include: files(names) }))
             ]
           }
