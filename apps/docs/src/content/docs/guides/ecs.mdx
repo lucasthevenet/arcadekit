@@ -83,7 +83,7 @@ export const drift = Effect.gen(function*() {
 | `Resource.make("FinishLine", Schema.Int, () => 12)` | One value per world. Register it in `resources` and declare system access with `read` or `write`. |
 | `Relation.one`, `Relation.many`, `Relation.parent` | One outgoing target, any number of targets, or a cycle-checked child-to-parent link. Register links in `relations` on the world and each system that uses them. |
 
-Use `world.relate(child, Parent, owner)` and `world.unrelate(child, Parent, owner)` to edit links. Read either direction with `targets` or `sources`. When a target disappears, `onDelete` defaults to `"detach"`. Choose `"cascade"` to delete the sources too, or `"restrict"` to block deletion while surviving sources reference the target.
+Use `world.relate(child, Parent, owner)` and `world.unrelate(child, Parent, owner)` to edit links. Read either direction with `targets` or `sources`. When an entity should also move with the one that carries it, use [`Transform2D` or `Transform3D`](/guides/math/#parent-transforms). When a target disappears, `onDelete` defaults to `"detach"`. Choose `"cascade"` to delete the sources too, or `"restrict"` to block deletion while surviving sources reference the target.
 
 ## How a tick runs
 

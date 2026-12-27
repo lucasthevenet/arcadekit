@@ -1,8 +1,8 @@
 import { Effect, Schema } from "effect"
 import { Input, Message, Node } from "arcadekit"
-import { Component, Field, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
+import { Component, Field, Phase, Prefab, Query, Resource, System, Transform2D, World } from "arcadekit/ecs"
 import { Bounds2, Mat3, Vec2 } from "arcadekit/math"
-import { Spatial2D, Transform2D } from "arcadekit/spatial"
+import { Spatial2D } from "arcadekit/spatial"
 
 export const size = [960, 480] as const
 export const systems = [

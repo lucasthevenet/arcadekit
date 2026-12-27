@@ -9,7 +9,7 @@ Saves, recordings and network packets from earlier versions are refused, so fini
 
 The "before" columns hold names from `1.0.0-alpha.2` and from the snapshots of the main branch that came after it. Skip the rows you never used.
 
-The math, navigation, particle, inventory, dialogue, quest, progression and turn modules keep their data and functions. Only the place where you keep such a value changed, from the model of a scene to the state of a node. Statecharts, timelines, tweens and abilities are [now part of a node](#modes-timelines-and-abilities), and so are [behavior trees](#behavior-trees). A spatial index [takes any list](#spatial-indexes). The animation module changed too, and has [a node that plays clips](#animation). A camera is [a node that does everything](#cameras).
+The math, navigation, particle, inventory, dialogue, quest, progression and turn modules keep their data and functions. Only the place where you keep such a value changed, from the model of a scene to the state of a node. Statecharts, timelines, tweens and abilities are [now part of a node](#modes-timelines-and-abilities), and so are [behavior trees](#behavior-trees). A spatial index [takes any list](#spatial-indexes), and `Transform2D` and `Transform3D` are [in `arcadekit/ecs`](#transforms-of-entities). The animation module changed too, and has [a node that plays clips](#animation). A camera is [a node that does everything](#cameras).
 
 ## From scenes to nodes
 
@@ -481,6 +481,14 @@ See [abilities](/guides/abilities/).
 | `Spatial2D.Hit`, `Spatial2D.Index`, `Spatial2D.Filter` | `Spatial2D.Hit<A>`, `Spatial2D.Index<A>`, `Spatial2D.Filter<A>`, for a list of `A` |
 
 `Spatial3D` changed in the same way. An index no longer refuses a list with the same entity twice.
+
+## Transforms of entities
+
+`Transform2D` and `Transform3D` are components of an ECS world, so they are in `arcadekit/ecs`. Nothing else about them changed, and saves and recordings load as before.
+
+| Before | Now |
+| --- | --- |
+| `import { Transform2D, Transform3D } from "arcadekit/spatial"` | `import { Transform2D, Transform3D } from "arcadekit/ecs"` |
 
 ## Levels
 

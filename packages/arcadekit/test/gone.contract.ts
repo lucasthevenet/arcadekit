@@ -9,6 +9,7 @@ import * as Levels from "arcadekit/level"
 import * as Quality from "arcadekit/quality"
 import * as Server from "arcadekit/server"
 import { Bounds2, Vec2 } from "arcadekit/math"
+import * as Space from "arcadekit/spatial"
 import { Spatial2D } from "arcadekit/spatial"
 import { Property, Story, TestDevices } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
@@ -177,3 +178,9 @@ export type Indexed = Spatial2D.Entry
 void Levels.Partition
 // @ts-expect-error `stream` and `load` of a `Level.world`
 void Levels.Region
+
+// Transforms are components of an ECS world.
+// @ts-expect-error `Transform2D` from `arcadekit/ecs`
+void Space.Transform2D
+// @ts-expect-error `Transform3D` from `arcadekit/ecs`
+void Space.Transform3D

@@ -1,6 +1,6 @@
 # Level and Spatial: the library owns how a map gets into a game
 
-Status: **second version. Shape A was chosen in review, and stages 1 to 6 are built.** It covers `arcadekit/level` (`Level`, `Partition`, `Region`) and `arcadekit/spatial` (`Spatial2D`, `Spatial3D`, `Transform2D`, `Transform3D`). Both are older than nodes, and [#944](https://github.com/lucasthevenet/arcadekit/pull/944) barely touched them.
+Status: **second version. Shape A was chosen in review, and all seven stages are built.** It covers `arcadekit/level` (`Level`, `Partition`, `Region`) and `arcadekit/spatial` (`Spatial2D`, `Spatial3D`, `Transform2D`, `Transform3D`). Both are older than nodes, and [#944](https://github.com/lucasthevenet/arcadekit/pull/944) barely touched them.
 
 - The aim that decided it is a world too large for the machine of a player, as in an MMORPG.
 - The [first version](https://github.com/lucasthevenet/arcadekit/blob/bf0218700b41cf0ba1ec1e5a49fbafb24de9c759/design/level/DESIGN.md) recommended shape B and has the games in both shapes. Section 6 says why B lost.
@@ -31,7 +31,7 @@ const index = Spatial2D.grid(boids, boid => Bounds2.point(boid.at), { cellSize: 
 - **No machine of a player needs the maps before the match.** The authority sends a map when a section comes near.
 - **For many players, show the match and do not share it.** `Room.open` has the option `shows` for that. A client then gets 13 KB per second in place of 444 KB, and no map (measured with 16 players).
 - **`Spatial2D` and `Spatial3D` index any list**, and they answer "nearest enemy" for nodes that ask to be found.
-- **`Transform2D` and `Transform3D` are another story.** They are components of an ECS world. Only their import path changes, and you can refuse that alone.
+- **`Transform2D` and `Transform3D` are another story.** They are components of an ECS world. Only their import path changes, to `arcadekit/ecs`.
 
 ## 1. The problems
 
@@ -164,7 +164,7 @@ Three limits remain, and this design does not lift them.
 
 ### `Transform2D` and `Transform3D`
 
-They do not belong in this story. They are components and a relation of an ECS world, and nodes have `Node2D.place` and `Node2D.pose`. The names, the functions and the saved form stay. I would move them to `arcadekit/ecs`, because `arcadekit/spatial` then says what it is for. That is a stage of its own at the end.
+They do not belong in this story. They are components and a relation of an ECS world, and nodes have `Node2D.place` and `Node2D.pose`. The names, the functions and the saved form stay. They are in `arcadekit/ecs` now, so `arcadekit/spatial` says what it is for, and it no longer needs the ECS. That is a stage of its own at the end.
 
 ### `Session.add` and `Session.watch`
 
@@ -550,7 +550,7 @@ Each stage after the first is a pull request with its changeset, its rows in the
 4. **`Session.add` gives its match the services around it. Built, in this pull request.** `Session.watch` does it too, at home and in a room. No name changes, so there is no row in the migration guide. A match in a room had the seat, the player and the nodes of its page in reach, and it no longer has. *Check:* a service, a nearer one, a view, a solver for one match, and a match that keeps its own time and chance. I broke it in six ways, and each one failed a test. *Benchmarks:* neither of them opens a page, so none move (inferred).
 5. **`Level.add`, and layers and ids checked at the import. Built, in this pull request.** `Region` still works. The tree and the import share one rule for names, in `src/internal/node/name.ts`. Alpine Post adds its things from a handler, so it keeps its loop until stage 6. *Check:* `test:level`, with each trap 5 to 7 as a test. I broke it in eleven ways, and each one failed a test. *`bench:level`:* uses `Level.add` and did not move, see the table below.
 6. **`Level.world`. Built, in this pull request.** `Partition` and `Region` are gone, with the fixture, the second half of the guide and `bench:level`. The session spreads what an authority says over several ticks when a packet cannot hold it. *Check:* `test:level` with its round trip in Node and in Chromium. In a real `Room`: a late joiner, a section left before its map arrives, a load that fails twice, a map that is too large, a server that stops between question and answer, and a room that shows a view. I broke it in 19 ways, and each one fails a test. *`bench:level`:* p95 from 4.2 to 3.0 ms, and the checkpoint from 912,092 to 369,618 bytes, see the table below.
-7. **`Transform2D` and `Transform3D` in `arcadekit/ecs`.** Only imports change, and a saved world loads as before. *Check:* `transforms.test.ts`, with a checkpoint from before. *Benchmarks:* `bench:spatial` does not move. Refuse it if a change of imports is not worth it to you.
+7. **`Transform2D` and `Transform3D` in `arcadekit/ecs`. Built, in this pull request.** Only imports change, and a saved world loads as before. *Check:* `transforms.test.ts` loads a checkpoint that the build before this stage wrote. It gives the same places and goes on to the same bytes. I broke the saved form in two ways, and each one failed that test. *Benchmarks:* `bench:spatial` did not move. In 5 runs of each in turn, all ranges overlap.
 
 | `bench:level`, 5 runs of each in turn | p50 | p95 | p99 | Checkpoint |
 | --- | --- | --- | --- | --- |

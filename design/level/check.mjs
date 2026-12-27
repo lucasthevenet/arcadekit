@@ -51,7 +51,8 @@ const exportsOf = (folder, index) => [...read(`${folder}/${index}`).matchAll(/ex
     return [...new Set([...own, ...passed])].filter(Boolean).map(name => `${module}.${name}`)
   })
 const dist = "../../packages/arcadekit/dist"
-const today = ["level", "spatial"].flatMap(name => exportsOf(`${dist}/${name}`, "index.d.ts"))
+const today = ["level", "spatial", "ecs"].flatMap(name => exportsOf(`${dist}/${name}`, "index.d.ts"))
+  .filter(name => /^(Level|Spatial|Transform)/.test(name))
 const rows = doc.split("### Old name to new name")[1].split("\n### ")[0].split("\n").filter(line => /^\| (`|None \|)/.test(line))
 const names = column => new Set(rows.flatMap(row =>
   [...row.split(" | ")[column].matchAll(/`((?:Level|Partition|Region|Spatial[23]D|Transform[23]D)\.\w+)/g)].map(([, name]) => name)))

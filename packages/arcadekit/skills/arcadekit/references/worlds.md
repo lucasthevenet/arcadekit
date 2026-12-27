@@ -131,7 +131,7 @@ Read [ECS](https://arcadekit.dev/guides/ecs/).
 ## Load maps and move agents
 
 1. Decode authored map data with `Level` from `arcadekit/level`. Validate it before the game starts and pass it as a prop. List its tile layers in `tiles` of `Level.define`, and add its objects with `Level.add` in `make`. When the whole level cannot stay active, describe its sections with `const Land = Level.world("Land", Map, { mine: { bounds, map: Level.asset(...) } })`. Give the section node `Land.props`, add `Land.stream("Sections", Section, { around })` in `make`, list `Land.Wanted` in `emits` and `Land.Arrived` in `accepts`, and pass `Land.load(Game)` in `policies`. A section that comes back starts anew, so hand it what should last with `props`.
-2. Resolve parent transforms of entities with `Transform2D` or `Transform3D` before building a spatial index. Keep gameplay coordinates independent of screen pixels.
+2. Resolve parent transforms of entities with `Transform2D` or `Transform3D` from `arcadekit/ecs` before building a spatial index. Keep gameplay coordinates independent of screen pixels.
 3. Use `Nav.findPath` from `arcadekit/navigation` for an immediate route. For large searches, keep the search in a `Node.state` and call `Nav.advance` with a fixed budget per tick. Restart an affected search after a map edit. Use `Steering` for movement along a path.
 4. Give an agent `Mode.make` for a few ways to act, and `Behavior.make` from `arcadekit/ai` to choose between many plans. The node goes through the tree on every tick by itself. Its tasks are Effects that use the state of the node and ask the nodes above. A behavior tree does not run in an ECS system.
 

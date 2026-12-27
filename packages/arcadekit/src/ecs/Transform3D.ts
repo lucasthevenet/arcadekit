@@ -1,12 +1,12 @@
-import * as Component from "../ecs/Component.js"
-import type { Entity } from "../ecs/Entity.js"
-import * as Field from "../ecs/Field.js"
-import * as Relation from "../ecs/Relation.js"
+import * as Component from "./Component.js"
+import type { Entity } from "./Entity.js"
+import * as Field from "./Field.js"
+import * as Relation from "./Relation.js"
 import * as Bounds3 from "../math/Bounds3.js"
 import * as Mat4 from "../math/Mat4.js"
 import type * as Quat from "../math/Quat.js"
 import * as Vec3 from "../math/Vec3.js"
-import * as Tree from "./hierarchy.js"
+import * as Tree from "./internal/hierarchy.js"
 
 /** Translation followed by the columns of the linear part. Retains shear from a change of parent. */
 export const Local = Component.struct("Transform3D.Local", {

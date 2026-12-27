@@ -29,8 +29,8 @@ Matrix values are immutable column-major tuples. `Mat3` acts on 2D points and `M
 A node already goes where the node above it goes. Put it there with `Node2D.place` or `Node3D.place`, and read where it is in the game with `Node2D.pose` or `Node3D.pose`. Entities of an [ECS world](/guides/ecs/) have no such place. When one entity carries another, give them transforms and link them.
 
 ```ts
-import { Prefab, World } from "arcadekit/ecs"
-import { Spatial2D, Transform2D } from "arcadekit/spatial"
+import { Prefab, Transform2D, World } from "arcadekit/ecs"
+import { Spatial2D } from "arcadekit/spatial"
 
 const { Local, Parent, local } = Transform2D
 const Part = Prefab.make("Part", { local: Local })

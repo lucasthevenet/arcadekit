@@ -1,9 +1,9 @@
 import * as Option from "effect/Option"
-import type * as Component from "../ecs/Component.js"
-import type { Entity } from "../ecs/Entity.js"
-import * as Query from "../ecs/Query.js"
-import type * as Relation from "../ecs/Relation.js"
-import type * as World from "../ecs/World.js"
+import type * as Component from "../Component.js"
+import type { Entity } from "../Entity.js"
+import * as Query from "../Query.js"
+import type * as Relation from "../Relation.js"
+import type * as World from "../World.js"
 
 type Parent = Relation.Any & { readonly kind: "parent" }
 export type Reader<C extends Component.Struct, P extends Parent> = Pick<World.View<C, never, P>, "get" | "targets">

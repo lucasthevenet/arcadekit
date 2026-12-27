@@ -1,8 +1,8 @@
 import { Effect, Option, pipe } from "effect"
 import { Node, Node2D, Session } from "arcadekit"
-import { Component, Entity, Phase, System, World } from "arcadekit/ecs"
+import { Component, Entity, Phase, System, Transform2D, Transform3D, World } from "arcadekit/ecs"
 import { Bounds2, Mat3, Mat4, Quat, Vec2, Vec3 } from "arcadekit/math"
-import { Spatial2D, Spatial3D, Transform2D, Transform3D } from "arcadekit/spatial"
+import { Spatial2D, Spatial3D } from "arcadekit/spatial"
 
 declare const id: Entity.Entity
 const point = pipe(Vec2.unitX, Vec2.rotate(1), Vec2.add(Vec2.one))
