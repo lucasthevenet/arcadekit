@@ -42,16 +42,19 @@ export function raceCamera(f: ReturnType<typeof frame>, shot: Shot) {
 
 // The camera sweeps behind the pilot, staying inside the gate supports and
 // dipping under the tunnel lights. Its path follows the same bank as the road.
-export function paradeCamera(distance: number, x: number, width: number, height: number) {
+export function paradeCamera(distance: number, x: number, width: number, height: number, reducedMotion = false) {
   // Match the results card, which grows wider on small landscape screens.
   const aspect = width / height
   const narrow = aspect <= 4 / 5
   const compact = !narrow && width <= 880
   const road = frame(distance)
-  const phase = (distance - laps * length) / 150
-  const angle = -0.83 * Math.cos(phase)
-  const radius = (compact ? 8.2 : 6.7) + 0.42 * Math.sin(phase * 1.3)
-  const altitude = 6.7 + 0.65 * Math.sin(phase * 1.7) - 1.4 * tunnelLight(distance % length)
+  // Pull back to reveal the road, then close in from the other side.
+  // Reduced motion keeps a steady trailing view while the ship flies on.
+  const phase = (distance - laps * length) / 135
+  const pullback = reducedMotion ? 0.6 : (1 - Math.cos(phase * 1.7)) / 2
+  const angle = reducedMotion ? -0.35 : -0.83 * Math.cos(phase + 0.4)
+  const radius = (compact ? 8.2 : 6.7) + 4.6 * pullback
+  const altitude = 6.7 + 1.3 * pullback - 1.4 * tunnelLight(distance % length)
   const offset = T.MathUtils.clamp(x + radius * Math.sin(angle), -8.5, 8.5)
   // Keep the same orbit radius when the pilot finishes against a rail.
   const behind = Math.sqrt(radius ** 2 - (offset - x) ** 2)

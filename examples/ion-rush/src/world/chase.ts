@@ -48,7 +48,8 @@ export class Chase extends Node.Service<Chase>()("Chase", {
     const inside = Effect.map(lap, tunnelLight)
     const view = Effect.gen(function* () {
       const { distance, x, speed, finished } = yield* flight
-      if (finished) return paradeCamera(distance, x, window.innerWidth, window.innerHeight)
+      const reducedMotion = motion?.matches ?? false
+      if (finished) return paradeCamera(distance, x, window.innerWidth, window.innerHeight, reducedMotion)
       return raceCamera(frame(distance), {
         d: distance,
         x,
@@ -57,7 +58,7 @@ export class Chase extends Node.Service<Chase>()("Chase", {
         time: (yield* clock) / 60,
         boost: surge(speed),
         narrow: window.innerWidth < window.innerHeight,
-        reducedMotion: motion?.matches ?? false
+        reducedMotion
       })
     })
 

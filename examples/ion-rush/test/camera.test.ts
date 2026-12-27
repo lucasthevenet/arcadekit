@@ -81,6 +81,21 @@ it("coasts beyond the finish and keeps the field moving with the pilot", () => {
   expect(paradeRival(rival, lap).distance - lap.distance).toBeCloseTo(90)
 })
 
+it("pulls back during the flyover and keeps a steady follow distance with reduced motion", () => {
+  function offset(metres: number, reduced: boolean) {
+    const distance = finished.distance + metres
+    const road = frame(distance)
+    const { eye } = paradeCamera(distance, 0, 1280, 720, reduced)
+    return eye.sub(road.origin).applyQuaternion(road.rotation.invert())
+  }
+  const near = offset(0, false)
+  const wide = offset(250, false)
+  expect(wide.length() - near.length()).toBeGreaterThan(3)
+  expect(near.x).toBeLessThan(0)
+  expect(wide.x).toBeGreaterThan(0)
+  expect(offset(0, true).distanceTo(offset(250, true))).toBeLessThan(0.001)
+})
+
 it("holds the pilot clear of the results panel and the eye below the gates for a lap", () => {
   const hull = [new Vector3(0, 0, -2.77)]
   for (const side of [-1, 1]) {

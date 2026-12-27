@@ -42,7 +42,7 @@ At the finish, the camera follows your ship from above until you choose **Race a
 
 The [camera](src/world/camera.ts) arcs around the player during the countdown. It settles into chase position before the race begins. A wall strike or hull contact triggers `Camera.shake` once, even if the player pauses on that tick. Reduced motion skips the arc, steering roll and impact shake. The [flyover](src/world/flyover.ts) samples a closed flight path by distance. Each contrail follows earlier wingtip positions, so the formation stays in sync through pauses.
 
-The [finish sequence](src/world/parade.ts) uses elapsed display time to move the ships while the simulation stays frozen. The camera rises above the road and swings around the pilot, leaving space for the results. With reduced motion enabled the aerial view holds still.
+The [finish sequence](src/world/parade.ts) uses elapsed display time to move the ships while the simulation stays frozen. The camera pulls back above the road and sweeps around the pilot, leaving space for the results. With reduced motion enabled it follows the ship from a steady angle.
 
 The [six hull designs](src/world/ship-models.ts) range from the player’s twin-turbine Peregrine to a ring wing and an asymmetric outrigger. Each [ship](src/world/ship.ts) takes three draws for the hull, lights and exhaust. [Panel geometry](src/world/ship-panels.ts) packs the polished glass, carbon, alloy and painted surfaces into one hull with a shared roughness and metalness map. Rivals use fewer triangles. The [tunnel](src/world/tunnel.ts) follows the same banked frames as the deck. As the pilot enters, the environment light fades and a blue light pulses in time with the overhead ribs.
 

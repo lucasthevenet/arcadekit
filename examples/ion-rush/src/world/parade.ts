@@ -28,10 +28,9 @@ export function paradeRival(rival: Craft, pilot: Flight): Craft {
 // stop at the finish. Only the 3D descendants see these animated readings.
 export const presentRace = Effect.fn(function* (race: Node.Observed<typeof Race>) {
   const elapsed = yield* Node.state(0)
-  const motion = typeof window === "undefined" ? undefined : window.matchMedia("(prefers-reduced-motion: reduce)")
   yield* Node.frame(seconds =>
     Effect.gen(function* () {
-      if (!motion?.matches && (yield* race.pilot).finished) yield* elapsed.update(t => t + seconds)
+      if ((yield* race.pilot).finished) yield* elapsed.update(t => t + seconds)
     })
   )
   return {

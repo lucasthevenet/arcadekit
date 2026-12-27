@@ -240,22 +240,22 @@ it.effect("keeps the camera and ship moving after the race clock stops", () =>
     for (let i = 0; i < 120 && !(yield* flight()).finished; i++) yield* story.tick(60)
     const result = yield* flight()
     expect(result.finished).toBe(true)
+    // Match Run's results phase. The session is frozen, but display frames continue.
+    yield* story.click(Page, page => page.pause)
     const clock = yield* story.look(Race, race => race.clock)
-    const eye = spot(camera())
-    const hull = spot(pilot()[0]!)
-    for (let i = 0; i < 60; i++) {
-      yield* story.tick()
-      yield* story.display(1 / 60)
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)")
+    for (const reduced of [false, true]) {
+      Object.assign(motion, { matches: reduced })
+      const eye = spot(camera())
+      const hull = spot(pilot()[0]!)
+      for (let i = 0; i < 60; i++) {
+        yield* story.tick()
+        yield* story.display(1 / 60)
+      }
+      expect(spot(camera()).distanceTo(eye)).toBeGreaterThan(30)
+      expect(spot(pilot()[0]!).distanceTo(hull)).toBeGreaterThan(30)
+      expect(yield* flight()).toEqual(result)
+      expect(yield* story.look(Race, race => race.clock)).toBe(clock)
     }
-    expect(spot(camera()).distanceTo(eye)).toBeGreaterThan(30)
-    expect(spot(pilot()[0]!).distanceTo(hull)).toBeGreaterThan(30)
-    // Toggling reduced motion holds the current aerial shot.
-    Object.assign(window.matchMedia("(prefers-reduced-motion: reduce)"), { matches: true })
-    const still = camera().at
-    yield* story.display(1)
-    yield* story.tick(2)
-    expect(camera().at).toEqual(still)
-    expect(yield* flight()).toEqual(result)
-    expect(yield* story.look(Race, race => race.clock)).toBe(clock)
   }).pipe(Effect.provide(graphics))
 )
