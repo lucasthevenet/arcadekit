@@ -2,7 +2,7 @@
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type { Bus, Driver, Master, Stats } from "./device.js"
-import type { Live, Tree } from "../node/tree.js"
+import type { Live, Space, Tree } from "../node/tree.js"
 import type { Followed } from "../page/follow.js"
 
 /** Whoever has a voice, or wants one. */
@@ -37,6 +37,10 @@ export class Desk {
   /** The sessions that look after what is kept for them. */
   private readonly keepers = new WeakSet<Live>()
   private readonly most: number
+  /** The nodes that say they hear a space. */
+  readonly ears = new Map<Live, Space<any>>()
+  /** Where the ears of each picture are at this tick, for as far as a sound has asked. */
+  readonly heard = new Map<Live, Map<Space<any>, unknown>>()
   private last: { readonly tree: Tree; readonly tick: number } | undefined
   constructor(readonly driver: Driver, maxVoices = 32) {
     this.most = limitOf(maxVoices)
@@ -46,6 +50,7 @@ export class Desk {
   beat(tree: Tree) {
     if (this.last?.tree === tree && this.last.tick === tree.tick) return
     this.last = { tree, tick: tree.tick }
+    this.heard.clear()
     this.driver.beat(tree)
   }
 

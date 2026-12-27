@@ -21,6 +21,7 @@ const seats = "internal/page/seats.ts"
 const sound = "internal/audio/sound.ts"
 const desk = "internal/audio/desk.ts"
 const web = "internal/audio/WebAudio.ts"
+const places = "internal/audio/places.ts"
 
 /** Titles that several rules name. */
 const seated = "stays away when it frees itself, and a click in another one is of its own seat"
@@ -613,7 +614,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a sound that is held goes on in silence", breaks: "holds its place while it does not play", file: sound,
     edits: [["    if (!wants) return cursor.hold(driver.clock())", "    if (!wants) return"]] },
   { rule: "a silent sound keeps its voice", breaks: "holds its place while it does not play", file: sound,
-    edits: [["if (!wants || loud === 0) {", "if (!wants) {"], ["    if (loud === 0) return\n", ""]] },
+    edits: [["const silent = loud === 0 || next.near === 0", "const silent = !tree.page"]] },
   { rule: "a sound that lost its voice takes it back from its equals", breaks: "go to the newest of equals", file: sound,
     edits: [["    this.waits = true\n", ""]] },
   { rule: "a sound that has a new rate is where the old one had taken it", breaks: "says when it came to its end", file: "internal/audio/cursor.ts",
@@ -628,6 +629,28 @@ const rules: readonly Sabotage[] = [
     edits: [["      this.silent.add(url)\n", ""]] },
   { rule: "time goes on for a silent device that is locked", breaks: "lets time stand still for a sound", file: "internal/audio/silent.ts",
     edits: [["if (state() === \"running\") time +=", "if (state() !== undefined) time +="]] },
+  { rule: "a sound at its ears is louder than it is", breaks: "leaves all of a sound up to `near`", file: places,
+    edits: [["{ near: near / least * left", "{ near: near / away * left"]] },
+  { rule: "a sound is never too far away", breaks: "ends at `far`", file: places,
+    edits: [["far === Infinity ? 1", "far > 0 ? 1"]] },
+  { rule: "a sound that is nowhere is heard", breaks: "ends at `far`", file: places,
+    edits: [["Effect.succeed({ near: 0, pan: 0 })", "Effect.succeed({ near: 1, pan: 0 })"]] },
+  { rule: "a sound does not hear that only its distance changed", breaks: "move and turn with the camera", file: sound,
+    edits: [["if (next.near !== own.look.near || next.pan", "if (next.pan"]] },
+  { rule: "the ears of the plane turn with a hero", breaks: "are upright with the picture", file: places,
+    edits: [["angle: seen?.angle ?? 0 }", "angle: pose?.angle ?? seen?.angle ?? 0 }"]] },
+  { rule: "the ears are at the node of a camera and not where it looks from", breaks: "move and turn with the camera", file: places,
+    edits: [["within(camera.node, () => camera.pose)", "within(camera.node, () => Effect.sync(() => standing(space, camera.node, 1)))"]] },
+  { rule: "the ears are where the camera was drawn last", breaks: "ask the camera, and leave what it answers", file: "internal/page/cameras.ts",
+    edits: [["sight({ alpha: 1, size }), ({ view }) => view.pose)", "seen ? Effect.succeed({ view: seen }) : sight({ alpha: 1, size }), ({ view }) => view.pose)"]] },
+  { rule: "the ears of one picture hear another one", breaks: "belong to one picture", file: places,
+    edits: [["at.parent && !layerOf(space, at)) at", "at.parent && (at || !layerOf(space, at))) at"]] },
+  { rule: "ears stay when their node is gone", breaks: "are back at the picture", file: places,
+    edits: [["  node.undo.push(() => ears.delete(node))\n", ""]] },
+  { rule: "the ears stay where they were at first", breaks: "move and turn with the camera", file: desk,
+    edits: [["    this.heard.clear()\n", ""]] },
+  { rule: "a sound jumps to its new distance", breaks: "a sound is at the side and as loud as its place says", file: web, page: true,
+    edits: [["way.fade(next.near, seconds * 1000)", "way.fade(next.near, 0)"]] },
   { rule: "a sound that went while the device stood still fades out after it", breaks: "a sound that goes while a call has the device", file: web, page: true,
     edits: [["          if (!running()) {", "          if (context.state === \"closed\") {"]] },
   { rule: "a new rate comes in the middle of a block", breaks: "a sound that was silent is on the same sample", file: web, page: true,
@@ -655,6 +678,7 @@ const rules: readonly Sabotage[] = [
 const suites = [
   "packages/arcadekit/test/audio-rollback.test.ts",
   "packages/arcadekit/test/audio-sound.test.ts",
+  "test/audio-places.test.ts",
   "packages/arcadekit/test/session-places.test.ts", "packages/arcadekit/test/match-progress.test.ts",
   "packages/arcadekit/test/harbor-page.test.ts", "packages/arcadekit/test/seats.test.ts", "packages/arcadekit/test/ui-input.test.ts", "packages/arcadekit/test/page-nodes.test.ts", "packages/arcadekit/test/page-confirmed.test.ts", "packages/arcadekit/test/page-steering.test.ts",
   "packages/arcadekit/test/page-feeds.test.ts", "packages/arcadekit/test/camera.test.ts", "packages/arcadekit/test/node-between.test.ts", "packages/arcadekit/test/page-pause.test.ts", "packages/arcadekit/test/node-drawing.test.ts",

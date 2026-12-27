@@ -8,6 +8,7 @@ import { reading } from "../page/drawing.js"
 import { followedBy, followedOf } from "../page/follow.js"
 import { Cursor } from "./cursor.js"
 import { type Desk, type Holder, Mixer } from "./desk.js"
+import { type Point, placed } from "./places.js"
 import { type Bus, type Clip, type Look, type Master, master, type Stream, type Track, type Voice } from "./device.js"
 
 /** What takes the click out of a sound that starts in its middle, or stops there. In seconds. */
@@ -56,7 +57,7 @@ class Playback implements Holder {
   waits = false
   over = false
   gain = 0
-  look: Look = { pan: 0, lowpass: undefined }
+  look: Look = { near: 1, pan: 0, lowpass: undefined }
   constructor(
     private readonly desk: Desk, readonly clip: Clip | Stream, readonly loop: boolean, readonly bus: Bus | Master, readonly priority: number
   ) {}
@@ -91,6 +92,7 @@ export interface Playing {
   readonly playing?: Bound<boolean>
   readonly gain?: Bound<number>
   readonly rate?: Bound<number>
+  readonly from?: Point
   readonly pan?: Bound<number>
   readonly lowpass?: Bound<number>
   readonly fade?: Duration.Input
@@ -103,14 +105,14 @@ export const sounding = (props: Playing): Effect.Effect<{ readonly ended: Heard<
     throw new TypeError(`${pathOf(node)} is there because of something that was only predicted, so it could be heard for a tick that never was. ` +
       "Add it from `.confirmed` or `Node.confirmed`")
   }
-  const { clip, loop = false, bus = master, priority = 0 } = props, fade = secondsOf(props.fade ?? 0)
+  const { clip, loop = false, bus = master, priority = 0, from } = props, fade = secondsOf(props.fade ?? 0)
   const answer = loaded(node, driver.load(clip)), ended = yield* signal()
   const playing = surely(props.playing ?? true, false), level = surely(props.gain ?? 1, 0)
   const how = reading({ rate: props.rate ?? 1, pan: props.pan ?? 0, lowpass: props.lowpass })
   const asked = Effect.suspend(() => {
     const now = how()
     return Effect.isEffect(now) ? now : Effect.succeed(now)
-  }) as Run<Look & { readonly rate: number }>
+  }) as Run<Omit<Look, "near"> & { readonly rate: number }>
 
   const followed = followedBy(node), path = followed ? pathIn(node) : "", fresh = new Playback(desk, clip, loop, bus, priority)
   const own = (followed && desk.resume(followed, path, (held): held is Playback => held instanceof Playback && held.is(fresh))) ?? fresh
@@ -144,7 +146,7 @@ export const sounding = (props: Playing): Effect.Effect<{ readonly ended: Heard<
     }
 
     // How it sounds.
-    const { rate, ...next } = yield* asked
+    const { rate, ...said } = yield* asked, next: Look = { near: 1, ...said, ...from && (yield* placed(desk, node, from)) }
     checked("rate", rate, 1e-6)
     checked("pan", next.pan, -1, 1)
     if (next.lowpass !== undefined) checked("lowpass", next.lowpass, 10)
@@ -155,17 +157,18 @@ export const sounding = (props: Playing): Effect.Effect<{ readonly ended: Heard<
       voice?.rate(rate, at)
     }
     // What is held or silent takes no voice, and asks for one as a new sound does.
-    if (!wants || loud === 0) {
+    const silent = loud === 0 || next.near === 0
+    if (!wants || silent) {
       own.waits = false
       own.quiet(fade)
     }
     if (!wants) return cursor.hold(driver.clock())
     // The place of one that is silent moves on, so it comes back where it would be.
     cursor.go(at)
-    if (loud === 0) return
+    if (silent) return
     if (own.voice) {
       if (loud !== own.gain) own.voice.gain(loud, Math.max(fade, tree.dt))
-      if (next.pan !== own.look.pan || next.lowpass !== own.look.lowpass) own.voice.look(next)
+      if (next.near !== own.look.near || next.pan !== own.look.pan || next.lowpass !== own.look.lowpass) own.voice.look(next)
     } else if (desk.take(own, own.waits)) {
       const place = cursor.at(at), offset = loop && track.seconds < Infinity ? place % track.seconds : place
       own.waits = false

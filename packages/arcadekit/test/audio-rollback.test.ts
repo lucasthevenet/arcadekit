@@ -4,7 +4,7 @@
  */
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Mode, Node, Player, Session } from "arcadekit"
+import { Input, Mode, Node, Node2D, Player, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
@@ -177,7 +177,23 @@ describe("a guess that was wrong", () => {
       barrel: () => Audio.Sound.add("Hum", { clip: hum, loop: true, pan: views++, gain: views })
     }, missed)
     expect(told).toEqual(["a prize for 0", "a barrel"])
-    expect(traces.slice(1)).toEqual([{ _tag: "Gain", id: 0, to: 2 }, { _tag: "Look", id: 0, look: { pan: 1, lowpass: undefined } }])
+    expect(traces.slice(1)).toEqual([{ _tag: "Gain", id: 0, to: 2 }, { _tag: "Look", id: 0, look: { near: 1, pan: 1, lowpass: undefined } }])
+  })
+
+  it("does not interrupt what has a place either, and does not move it", async () => {
+    const humAt = Audio.Sound.add("Hum", { clip: hum, loop: true, from: Audio.point2D({ near: 10 }) })
+    for (const barrel of [() => humAt, () => Effect.andThen(Node.ending(Effect.never), humAt)]) {
+      const { told, traces } = await hit({ barrel }, missed, {
+        page: (follow, match) => Effect.gen(function*() {
+          yield* follow(yield* match)
+          yield* Node.box("Ears", Effect.andThen(Node2D.place({ x: 20, y: 0 }), Audio.ears2D), Effect.void)
+        })
+      })
+      expect(told).toContain("a prize for 0")
+      expect(told).not.toContain("hum Stop")
+      expect(traces.filter(it => it._tag === "Look")).toEqual([])
+      expect(traces.filter(it => it._tag === "Start")).toMatchObject([{ look: { near: 0.5, pan: -1 } }])
+    }
   })
 
   it("does not interrupt a part of a node that is followed by itself", async () => {

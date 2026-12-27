@@ -49,7 +49,7 @@ describe("a sound", () => {
       yield* tick(100)
       expect(heard).toHaveLength(1)
       expect(heard[0]).toMatchObject({
-        _tag: "Start", url: "/hum.ogg", offset: 0, gain: 0.5, rate: 2, loop: true, bus: "master", look: { pan: -1, lowpass: 900 }
+        _tag: "Start", url: "/hum.ogg", offset: 0, gain: 0.5, rate: 2, loop: true, bus: "master", look: { near: 1, pan: -1, lowpass: 900 }
       })
       on.now = false
       yield* tick(100)
@@ -123,7 +123,7 @@ describe("a sound", () => {
       yield* tick(3)
       expect(heard.slice(1)).toEqual([
         { _tag: "Gain", id: 0, to: 0.5 }, { _tag: "Rate", id: 0, to: 1.5 },
-        { _tag: "Look", id: 0, look: { pan: 1, lowpass: 20_000 } }, { _tag: "Look", id: 0, look: { pan: 1, lowpass: 500 } }
+        { _tag: "Look", id: 0, look: { near: 1, pan: 1, lowpass: 20_000 } }, { _tag: "Look", id: 0, look: { near: 1, pan: 1, lowpass: 500 } }
       ])
     }))
   })

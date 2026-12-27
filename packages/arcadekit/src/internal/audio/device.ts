@@ -46,6 +46,8 @@ export interface Stats {
 
 /** How a voice sounds at the moment. */
 export interface Look {
+  /** What the way to the ears leaves of it: 1 is all, and at 0 it has no voice. */
+  readonly near: number
   readonly pan: number
   readonly lowpass: number | undefined
 }

@@ -2,7 +2,7 @@
 import { afterEach, expect, it, vi } from "@effect/vitest"
 import { Effect, Layer, type Scope } from "effect"
 import { userEvent } from "vitest/browser"
-import { Mode, Node } from "arcadekit"
+import { Mode, Node, Node2D, Node3D } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Browser } from "arcadekit/browser"
 import * as Audio from "../../dist/internal/audio/Audio.js"
@@ -97,7 +97,7 @@ it.live("before the first gesture time stands still, and with it a sound plays f
 }))
 
 /** A loop on the left that plays all the time, and one on the right that a test changes. */
-const beside = (props: Partial<Audio.SoundProps>, change: (output: Output) => Effect.Effect<void>) => Effect.gen(function*() {
+const beside = (props: Partial<Omit<Audio.SoundProps, "from">>, change: (output: Output) => Effect.Effect<void>) => Effect.gen(function*() {
   const output = yield* recorded
   yield* Effect.gen(function*() {
     yield* click
@@ -325,4 +325,53 @@ it.live("a device that is not there is a failure", () => Effect.gen(function*() 
   yield* Effect.promise(() => context.close())
   const error = yield* Effect.flip(Effect.scoped(Layer.build(Layer.provide(WebAudio.layer({ context }), Asset.layer()))))
   expect(error).toMatchObject({ _tag: "AudioError", reason: "unavailable" })
+}))
+
+it.live("a sound is at the side and as loud as its place says, and moves there without a click", () => Effect.gen(function*() {
+  const output = yield* recorded, { left, right } = output, at = box({ x: 0, y: 0, z: -2 }), marks: number[] = []
+  const settle = (next: typeof at.now) => Effect.gen(function*() {
+    at.now = next
+    yield* Effect.sleep(200)
+    marks.push(left.length - 4800)
+    yield* Effect.sleep(100)
+  })
+  yield* Effect.gen(function*() {
+    yield* click
+    // Without a camera the ears are at the origin, and look along -z.
+    yield* open(Node.box("Source", Node3D.bind(at.get), Audio.Sound.add("One", { clip: one, loop: true, from: Audio.point3D({ near: 2, far: 42 }) })))
+    for (const next of [{ x: 0, y: 0, z: -2 }, { x: 4, y: 0, z: 0 }, { x: -4, y: 0, z: 0 }]) yield* settle(next)
+    expect((yield* Audio.stats).voices).toBe(1)
+    yield* settle({ x: 42, y: 0, z: 0 })
+    expect((yield* Audio.stats).voices).toBe(0)
+  }).pipe(Effect.scoped, Effect.provide(layer(output)))
+  // The panner gives each side of a middle sound the same power, and all of it to one side at the end.
+  const half = 0.5 * 38 / 40, middle = Math.SQRT1_2, sides = marks.map(at => [left[at]!, right[at]!])
+  for (const [i, [l, r]] of [[middle, middle], [0, half], [half, 0]].entries()) {
+    expect(sides[i]![0]).toBeCloseTo(l!, 2)
+    expect(sides[i]![1]).toBeCloseTo(r!, 2)
+  }
+  // Nothing is recorded while nothing plays, so the end of it is the end of the way out.
+  expect(Math.max(loudest(left.slice(-8)), loudest(right.slice(-8)))).toBeLessThan(0.01)
+  // The clip has the same value all along, so every step in the output is one that a move made.
+  const from = first(left) + 100
+  expect(Math.max(jump(left.slice(from)), jump(right.slice(from)))).toBeLessThan(0.01)
+}))
+
+it.live("a hidden source that comes near is on the same sample as one that was near all along", () => Effect.gen(function*() {
+  const output = yield* recorded, x = box(-900)
+  yield* Effect.gen(function*() {
+    yield* click
+    yield* open(Effect.gen(function*() {
+      yield* Audio.ears2D
+      yield* Audio.Sound.add("Left", { clip, loop: true, pan: -1 })
+      yield* Node.box("Source", Node2D.bind(Effect.map(x.get, x => ({ x, y: 0 }))), Audio.Sound.add("Right", { clip, loop: true, from: Audio.point2D({ near: 100, far: 800 }) }))
+    }))
+    yield* Effect.sleep(300)
+    expect(loudest(output.right)).toBe(0)
+    x.now = 100
+    yield* Effect.sleep(400)
+  }).pipe(Effect.scoped, Effect.provide(layer(output)))
+  const start = first(output.right)
+  expect(start).toBeGreaterThan(0)
+  expect(apart(output, start + 4800)).toBe(0)
 }))

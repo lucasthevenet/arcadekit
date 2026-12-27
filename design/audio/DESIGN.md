@@ -1,6 +1,6 @@
 # Audio: a sound belongs to a node, and its place in the clip belongs to it too
 
-Status: **stages 1 to 3 are built, the rest is for review.** Stages 2 and 3 are in [`src/internal/audio`](../../packages/arcadekit/src/internal/audio), where only its tests import it, so `arcadekit/audio` is as it was. Everything below runs in [`prototype/`](prototype). What is measured of today's module was measured at b9c975b.
+Status: **stages 1 to 4 are built, the rest is for review.** Stages 2 to 4 are in [`src/internal/audio`](../../packages/arcadekit/src/internal/audio), where only its tests import it, so `arcadekit/audio` is as it was. Everything below runs in [`prototype/`](prototype). What is measured of today's module was measured at b9c975b.
 
 The audio module is older than nodes. This version makes a sound a part of a page, as `Draw2D` and `Draw3D` make a picture a part of it. The reference is Godot 4.8, read in its source.
 
@@ -131,7 +131,7 @@ declare const inStep: (options?: { rate?: Bound<number> }) => Effect<void>
 - **It plays once, from its start.** A new node is how it starts over, so there is no `seek` and no `play`. `playing: false` holds it.
 - **It fades out after its node is gone.** Two modes with a track each crossfade, without a word about it.
 - **`from` or `pan`, not both.** A sound with a place is loud up to `near`, half as loud at twice that, and at `far` it is silent and takes no voice.
-- **The camera hears.** `ears2D` and `ears3D` move the ears to a node, such as the hero that a camera looks down on. A plane without a camera is heard from the middle of its picture.
+- **The camera hears.** `ears2D` and `ears3D` move the ears to a node, such as the hero that a camera looks down on. A plane without a camera is heard from the middle of its picture, and a space without one from its origin.
 - **`inStep` is about the sounds below its node.** They share one clock. One that comes later, or comes back, joins on the sample.
 
 ## 4. A sound that happens
@@ -326,7 +326,7 @@ Three of its ideas are in the recommended shape: buses as constants, several cli
 - **It replaces the whole module.** That is 761 lines in `src/audio` and 415 in `WebAudio.ts`. The prototype has 1065 lines, without compressor, reverb and the workaround for fades that `WebAudio.ts` has today. I expect about 1300.
 - **1406 lines of tests** are about names that go. Most say something that stays true and have to be written again.
 - **Each `Sound` asks what is bound on each tick**, like a drawing does. With the silent device that is 0.07 ms a tick for 30 sounds with two bound props, and 2.7 ms for 1000 (medians). In views that follow a game and ask it for their `gain`, 30 sounds add 0.09 ms and 1000 add 4.1 ms.
-- **The module reaches into the page**: poses, cameras, and the ears of a followed node. `Three` has to say where its camera looks, because `lookAt` is a prop that only it understands.
+- **The module reaches into the page**: poses, cameras, and the ears of a followed node. A camera has to say where it is at a tick, also between two frames, so what draws and what is heard cannot drift apart.
 - **Five changesets that are not released yet** describe names that go. They are replaced and never published.
 
 ### The weakest points
@@ -360,7 +360,12 @@ Each is a pull request with its changeset and its tests. Stages 2 to 6 add files
    - A sound that was silent, or whose voice was lost, began again from its start in the new view. So did one that had come to its end. Now they are where they were, and `ended` is told to the new view.
    - A view that asked for another clip than the one before got the old one.
    - A clip that could not be loaded told `ended` for a node that was only a guess.
-4. **Places.** `point2D`, `point3D`, `ears2D`, `ears3D`, and what `Three` has to say about its camera. Tests: the moving source and the turning camera.
+4. **Places. Done.** `point2D`, `point3D`, `ears2D` and `ears3D`. Its tests are [`audio-places.test.ts`](../../test/audio-places.test.ts), and two more in the browser. `Three` has nothing to say: since [arcadekit#978](https://github.com/lucasthevenet/arcadekit/pull/978) the core knows what `lookAt` means, so each camera tells its own pose to whoever asks at a tick. No changeset, for the same reason. What the prototype had wrong:
+   - The first camera in the tree was heard. Now it is the current one, after `makeCurrent` too.
+   - The ears were at the node of the camera. Now they are where the camera is, with its `smoothing`, `drag`, `limits`, `offset` and `lookAt`.
+   - The ears of the plane turned with the node that says `ears2D`, so a hero who faces left heard the right side of the screen at the left. Now left and right are those of the picture.
+
+   Whether something is within `far` is asked of what is shown, unlike `playing` and `gain`. A wrong guess about a place can so take the voice of a sound for a moment, and it goes on where it would be. A place costs 0.03 ms a tick for 30 sounds, and 0.9 ms for 1000, on top of what a sound costs without one.
 5. **`Audio.cue`.** With the shot that waits, several clips, and the last word of a node. Tests: the dying barrel, and the press that unlocks.
 6. **`Audio.mix` and `Audio.inStep`.** With compressor, reverb and sends, which move over from today's `WebAudio.ts`, and point 6 above. Tests: every line about steps in the appendix, and the existing tests of effects.
 7. **The exchange.** The old module goes. ion-rush, the fixtures, the guide, the skill and the README move. The tables of section 7 go to the migration guide, and every name in them gets its line in `packages/arcadekit/test/gone.contract.ts`. `design/audio/prototype` goes too.

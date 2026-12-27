@@ -10,7 +10,7 @@ import type { Props } from "../../browser/Renderer.js"
 import type { OnPage, Reading } from "../../Node.js"
 import * as Scalar from "../../math/Scalar.js"
 import * as Vec2 from "../../math/Vec2.js"
-import { type Live, Making, pageOf, type Run, type Seen, type Space, touch } from "../node/tree.js"
+import { type Drawing, type Live, Making, pageOf, type Run, type Seen, type Space, touch } from "../node/tree.js"
 import { type Drawer, reading } from "./drawing.js"
 import { layerOf, standing } from "./standing.js"
 
@@ -63,22 +63,30 @@ function areaOf(space: Space<any>, node: Live, [width, height]: Seen["size"]): R
 }
 
 /** The node whose picture this one is in: the nearest layer, or the root of a surface. */
-function pictureOf(space: Space<any>, node: Live): Live {
+export function pictureOf(space: Space<any>, node: Live): Live {
   let at = node
   while (at.parent && !at.screen && !layerOf(space, at)) at = at.parent
   return at
 }
 
+/** The part of its surface that a picture fills. Before the surface was drawn it has no size. */
+export const partOf = (space: Space<any>, picture: Live): Run<Box> => {
+  let at = picture
+  while (at.parent && !at.screen) at = at.parent
+  return areaOf(space, picture, at.screen?.size ?? [0, 0])
+}
+
+type Eye = Extract<Drawing, { readonly _tag: "Camera" }>
 /** The camera of a picture that was made current last, or the first one when none was. */
-function currentIn(space: Space<any>, picture: Live): Live | undefined {
-  let found: Live | undefined, last = -1
+export function cameraIn(space: Space<any>, picture: Live): { readonly node: Live; readonly pose: Run<unknown> } | undefined {
+  let found: { readonly node: Live; readonly pose: Eye["pose"] } | undefined, last = -1
   const visit = (node: Live) => {
     if (node.freed || node !== picture && layerOf(space, node)) return
     for (const drawing of node.drawings) {
       if (drawing._tag !== "Camera" || drawing.by.renderer.stage.space !== space || drawing.chosen() <= last) continue
       if (!standing(space, node, node.tree.alpha)) continue
       last = drawing.chosen()
-      found = node
+      found = { node, pose: drawing.pose }
     }
     node.children.forEach(visit)
   }
@@ -142,7 +150,8 @@ export const cameras = <I, S extends Drawer<any, any>>(service: Context.Service<
         size = moment.size
         seen = sight.view
         return sight
-      })
+      }),
+      pose: Effect.suspend(() => Effect.map(sight({ alpha: 1, size }), ({ view }) => view.pose))
     })
     const late = { node, step }
     tree.late.add(late)
@@ -160,7 +169,7 @@ export const cameras = <I, S extends Drawer<any, any>>(service: Context.Service<
     })
     return {
       makeCurrent: change(() => { chosen = ++choices }),
-      current: Effect.sync(() => currentIn(space, pictureOf(space, node)) === node),
+      current: Effect.sync(() => cameraIn(space, pictureOf(space, node))?.node === node),
       shake: ({ amplitude, duration }: Shake) => change(() => {
         const seconds = Duration.toSeconds(duration)
         if (!(amplitude >= 0 && Number.isFinite(amplitude))) throw new RangeError("A shake has an amplitude of 0 or more")

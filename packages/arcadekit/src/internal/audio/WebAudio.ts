@@ -27,14 +27,23 @@ const gestures = ["pointerdown", "pointerup", "touchend", "click", "keydown"]
 /** Seconds in which a voice follows what is bound, so that no step of it is a click. */
 const glide = 0.02
 
-/** The nodes that a voice of any kind has: source, low-pass once it asks for one, gain, pan, and then the bus. */
+/** The nodes that a voice of any kind has: source, low-pass and distance once it asks for them, gain, pan, and then the bus. */
 function output(context: AudioContext, source: AudioNode, { gain, fade, at, look }: Start, bus: AudioNode) {
   const level = new GainNode(context, { gain: fade > 0 ? 0 : gain }), side = new StereoPannerNode(context, { pan: look.pan })
   const rise = fader(context, level.gain), turn = fader(context, side.pan)
-  let filter: Faded<BiquadFilterNode> | undefined, now: Look = { pan: look.pan, lowpass: undefined }
+  let filter: Faded<BiquadFilterNode> | undefined, way: Faded<GainNode> | undefined
+  let now: Look = { near: 1, pan: look.pan, lowpass: undefined }
   source.connect(level).connect(side).connect(bus)
   if (fade > 0) rise(gain, fade * 1000, at)
   const show = (next: Look, seconds: number) => {
+    if (next.near !== now.near) {
+      if (!way) {
+        const node = new GainNode(context)
+        way = { node, fade: fader(context, node.gain) }
+        insert(level, node, side)
+      }
+      way.fade(next.near, seconds * 1000)
+    }
     if (next.pan !== now.pan) turn(next.pan, seconds * 1000)
     if (next.lowpass !== undefined && !filter) insert(source, (filter = lowpass(context)).node, level)
     if (next.lowpass !== now.lowpass) filter?.fade(next.lowpass ?? Infinity, seconds * 1000)

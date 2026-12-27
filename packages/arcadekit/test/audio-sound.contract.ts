@@ -11,11 +11,22 @@ const clip = Asset.sound("/hum.ogg"), hum = { clip, loop: true } as const
 class Loud extends Node.Service<Loud>()("Loud", { make: Audio.Sound.add("Hum", hum) }) {}
 // @ts-expect-error A game makes no sound, so a server needs no device.
 export const loud = Session.run(Node.simulation(Loud))
+class Listening extends Node.Service<Listening>()("Listening", { make: Audio.ears2D }) {}
+// @ts-expect-error A game does not hear either.
+export const listening = Session.run(Node.simulation(Listening))
 
 export class Page extends Node.Service<Page>()("Page", {
   make: Effect.gen(function*() {
     const on = yield* Node.state(true), { ended } = yield* Audio.Sound.add("Hum", { ...hum, playing: on.get, rate: Effect.succeed(2) })
     yield* Audio.Sound.add("Radio", { clip: Audio.stream("/radio.mp3"), bus: Audio.bus("music", { gain: 0.5 }), fade: "1 second" })
+    yield* Audio.Sound.add("Engine", { ...hum, from: Audio.point2D({ near: 100, far: 900, at: { x: 0, y: -4 } }) })
+    yield* Audio.Sound.add("Drone", { ...hum, from: Audio.point3D({ at: { x: 0, y: 1, z: 0 } }) })
+    // @ts-expect-error A sound with a place is at a side already.
+    yield* Audio.Sound.add("Both", { ...hum, from: Audio.point2D(), pan: -1 })
+    // @ts-expect-error Only a place can be far away.
+    yield* Audio.Sound.add("Far", { ...hum, far: 900 })
+    // @ts-expect-error A place in space has three numbers.
+    Audio.point3D({ at: { x: 0, y: 1 } })
     // @ts-expect-error A bus is a constant, so its name cannot be misspelt.
     yield* Audio.Sound.add("Named", { clip, bus: "musik" })
     // @ts-expect-error An address does not say how it is loaded.

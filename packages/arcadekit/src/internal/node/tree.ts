@@ -285,9 +285,9 @@ export type Drawing = { readonly by: By } & (
   | { readonly _tag: "Shapes"; readonly stays: boolean; readonly draw: (at: Seen) => unknown }
   /**
    * Looks at the picture. `chosen` is 0 for one that was never made current, and higher for one that was so later. `look`
-   * gives a `Sight`, or an effect that gives one.
+   * gives a `Sight`, or an effect that gives one. `pose` is where it is at a tick, for what is not drawn.
    */
-  | { readonly _tag: "Camera"; readonly chosen: () => number; readonly look: (at: Seen) => unknown }
+  | { readonly _tag: "Camera"; readonly chosen: () => number; readonly look: (at: Seen) => unknown; readonly pose: Run<unknown> }
   /** A picture of its own. It fills the surface, or `box` of it. */
   | { readonly _tag: "Layer"; readonly box?: Run<Box> }
   /** For the node and all below it. `opacity` gives a number, nothing to hide them, or an effect that gives those. `fade` draws a shape with it. */
