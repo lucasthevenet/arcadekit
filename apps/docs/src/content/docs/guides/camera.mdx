@@ -20,7 +20,7 @@ const surface = Viewport.make(960, 480)
 const left = Viewport.split(surface, 2, 1, 6)[0]!
 const camera = Camera2D.make({ viewport: left, center: Vec2.zero, zoom: 2 })
 const next = Camera2D.follow(camera, Vec2.make(40, 90), {
-  deadZone: Vec2.make(24, 24), response: 0.2
+  deadZone: Vec2.make(24, 24), speed: 5, dt: 1 / 60
 })
 const point = next.screenToWorld(Viewport.center(left))
 ```
@@ -76,7 +76,7 @@ class ParkView extends Node.Service<ParkView>()("ParkView", {
 export const page = Browser.game(Node.simulation(Park), ParkView, { size: [960, 480] })
 ```
 
-`Camera2D.follow` needs the camera of the last tick. Keep it in the state of a node of the page, and follow the pose once per tick. When a tap has to become a point in the world, let that node turn it into one with `screenToWorld`, and [send a message](/guides/input/#send-what-carries-data) with the point.
+`Camera2D.follow` needs the camera of the last tick. Keep it in the state of a node of the page, and follow the pose once per tick, with `Node.delta` as `dt`. `speed` says how fast the gap closes. At 5 per second, about a third of it is left after 0.2 seconds, at any tick rate. When a tap has to become a point in the world, let that node turn it into one with `screenToWorld`, and [send a message](/guides/input/#send-what-carries-data) with the point.
 
 `Camera3D.make` takes a viewport, eye, target, optional up, positive near and far distances and either a perspective vertical field of view in radians or an orthographic height. It uses right-handed coordinates looking down local −Z. `worldToScreen` includes depth from zero to one inside the frustum. Pass that depth to `screenToWorld` or call `ray(point)` for a normalized picking ray starting at the near plane.
 
