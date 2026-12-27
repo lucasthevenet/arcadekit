@@ -1,9 +1,10 @@
 /** A session that runs for hours must hold no more than one that just started. */
 import { Effect, Schema, SchemaGetter } from "effect"
 import { describe, expect, it } from "vitest"
-import { Message, Node, Session } from "arcadekit"
+import { Input, Message, Node, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
+import { many, shared } from "./hosting.ts"
 
 class Ticked extends Message.make("Ticked", {}) {}
 
@@ -19,8 +20,8 @@ const Game = Node.simulation(Counter, { emits: [Ticked] })
 describe("bounded memory", () => {
   it("keeps only the retained window of confirmed input and fingerprints", () =>
     Effect.runPromise(Effect.gen(function*() {
-      const session = yield* Session.run(Session.local(Game), { role: "authority", retain: 4, checkpointInterval: 1 })
-      for (let i = 0; i < 40; i++) yield* session.tick({})
+      const session = yield* shared(many(Game, { room: "counter" }), { role: "authority", retain: 4, checkpointInterval: 1 })
+      for (let i = 0; i < 40; i++) yield* session.tick({ "0": Input.neutral })
       const { line } = session
       expect(line.confirmed.tick).toBe(40)
       expect(line.confirmedInputs.length).toBe(4)
@@ -46,20 +47,20 @@ describe("bounded memory", () => {
       class Weighty extends Node.Service<Weighty>()("Weighty", {
         make: () => Effect.asVoid(Node.state(0, { schema: weighed }))
       }) {}
-      const child = Session.local(Node.simulation(Weighty))
-      const count = (options: { readonly role?: "authority" }) => Effect.gen(function*() {
-        const session = yield* Session.run(child, options)
+      const Scale = Node.simulation(Weighty)
+      const count = (opened: Effect.Effect<Session.Running, Session.InvalidCheckpoint>) => Effect.gen(function*() {
+        const session = yield* opened
         const before = saved
-        for (let i = 0; i < 120; i++) yield* session.tick({})
+        for (let i = 0; i < 120; i++) yield* session.tick({ "0": Input.neutral })
         return saved - before
       })
-      expect(yield* count({})).toBe(0)
-      expect(yield* count({ role: "authority" })).toBeGreaterThan(0)
+      expect(yield* count(Session.run(Scale))).toBe(0)
+      expect(yield* count(shared(many(Scale, { room: "scale" }), { role: "authority" }))).toBeGreaterThan(0)
     })))
 
   it("hands each confirmed fact to the page exactly once and keeps none after", () =>
     Effect.runPromise(Effect.gen(function*() {
-      const session = yield* Session.run(Session.local(Game), {})
+      const session = yield* Session.run(Game)
       yield* session.tick({})
       yield* session.tick({})
       expect(session.heard.length).toBe(2)
@@ -74,7 +75,7 @@ describe("bounded memory", () => {
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       class Shell extends Node.Service<Shell>()("Shell", {
         make: Effect.fnUntraced(function*() {
-          const match = yield* Session.add("Match", Session.local(Game))
+          const match = yield* Session.add("Match", Game)
           const heard = yield* Node.state(0)
           yield* Node.connect(match.heard(Ticked), () => heard.update(n => n + 1))
           return { heard: heard.get }

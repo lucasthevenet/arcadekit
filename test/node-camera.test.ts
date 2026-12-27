@@ -1,12 +1,13 @@
 /** Where `Draw2D.Camera` looks: how it follows its node, where it stops, and that controls are where it shows them. */
 import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Node, Node2D, Session } from "arcadekit"
+import { Input, Node, Node2D, Player, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Camera2D, Viewport } from "arcadekit/camera"
 import { Bounds2, Vec2 } from "arcadekit/math"
 import { Story } from "arcadekit/testing"
 import { UI } from "arcadekit/ui"
+import { many } from "./hosting.ts"
 import { inRoom, pressing } from "./page-room.ts"
 
 type Inside = Effect.Effect<unknown, never, any>
@@ -201,7 +202,7 @@ class Rover extends Node.Service<Rover>()("Rover", {
   make: Effect.gen(function*() {
     const place = yield* Node2D.place({ x: 0, y: 0 }), warped = yield* Node.signal()
     yield* Node.process(place.update(at => ({ ...at, x: at.x + 1 })))
-    yield* Node.connect(Node.pressed(Pad.Go), () => Effect.andThen(place.update(at => ({ ...at, x: at.x + 1000 })), warped.emit()))
+    yield* Node.connect(Player.anyone.pressed(Pad.Go), () => Effect.andThen(place.update(at => ({ ...at, x: at.x + 1000 })), warped.emit()))
     return { warped }
   })
 }) {}
@@ -216,9 +217,9 @@ const viewOf = (snaps: boolean) => class RoverView extends Node.Service<RoverVie
 describe("a target that is suddenly somewhere else", () => {
   const drawn = (snaps: boolean) => run(Effect.gen(function*() {
     const page = pageOf(() => Effect.gen(function*() {
-      yield* Node.follow(Rover, viewOf(snaps), { in: yield* Session.add("Match", Session.local(Drive)) })
+      yield* Node.follow(Rover, viewOf(snaps), { in: yield* Session.add("Match", Drive) })
     }))
-    const story = yield* Story.run(page, { actions: [Pad] }), seen: number[] = []
+    const story = yield* Story.run(page, { input: [Pad] }), seen: number[] = []
     const frames = () => [0, 0.4, 0.8].forEach(alpha => seen.push(camerasOf(story.paint(page, { alpha }))[0]!.center.x))
     yield* story.tick(3)
     frames()
@@ -258,7 +259,7 @@ describe("a target that is suddenly somewhere else", () => {
     class Ball extends Node.Service<Ball>()("Ball", {
       make: Effect.gen(function*() {
         const place = yield* Node2D.place({ x: 0, y: 0 }), stopped = yield* Node.state(false)
-        yield* Node.connect(Node.pressed(Pad.Stop), () => stopped.set(true))
+        yield* Node.connect(Player.anyone.pressed(Pad.Stop), () => stopped.set(true))
         yield* Node.process(Effect.gen(function*() {
           if (!(yield* stopped.get)) yield* place.update(at => ({ ...at, x: at.x + 20 }))
         }))
@@ -272,11 +273,11 @@ describe("a target that is suddenly somewhere else", () => {
         yield* Canvas.paint(() => Effect.as(Effect.tap(Node2D.pose, ({ x }) => Effect.sync(() => { there = x })), null))
       })
     }) {}
-    const match = Session.online(Node.simulation(Ball, { input: [Pad] }), { room: "room", seats: 2 })
+    const match = many(Node.simulation(Ball, { input: [Pad] }), { room: "room", seats: 2 })
     const page = pageOf(() => Effect.gen(function*() {
-      yield* Node.follow(Ball, BallView, { in: yield* Session.add("Match", match) })
+      yield* Node.follow(Ball, BallView, { in: yield* Session.add("Match", match.game, { at: Session.room("room") }) })
     }))
-    return inRoom(match, Effect.provide(Story.run(page, { actions: [Pad] }), Canvas.layer) as never, ({ story, beat }) => Effect.gen(function*() {
+    return inRoom(match, Story.run(page, { input: [Pad] }).pipe(Effect.provide(Canvas.layer)), ({ story, beat }) => Effect.gen(function*() {
       const targets: number[] = [], centers: number[] = []
       for (let i = 0; i < 40; i++) {
         yield* story.tick()
@@ -297,10 +298,10 @@ describe("a target that is suddenly somewhere else", () => {
   it("is reached while a session that it is in stands still", () => run(Effect.gen(function*() {
     let frozen = false
     const page = pageOf(() => Effect.gen(function*() {
-      const match = yield* Session.add("Match", Session.local(Drive), { frozen: Effect.sync(() => frozen) })
+      const match = yield* Session.add("Match", Drive, { frozen: Effect.sync(() => frozen) })
       yield* Node.follow(Rover, viewOf(false), { in: match })
     }))
-    const story = yield* Story.run(page, { actions: [Pad] }), center = () => camerasOf(story.paint(page))[0]!.center.x
+    const story = yield* Story.run(page, { input: [Pad] }), center = () => camerasOf(story.paint(page))[0]!.center.x
     center()
     yield* story.hold(0, Pad.Go, true)
     yield* story.tick(2)

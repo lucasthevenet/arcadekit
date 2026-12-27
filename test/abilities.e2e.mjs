@@ -10,7 +10,7 @@ const read = game => game.read(sky => sky.garden)
 
 /** A whole garden in Node: two trees grown, one beam cancelled, and Bloom refusing to be interrupted. */
 const record = Effect.gen(function*() {
-  const game = yield* Session.run(Session.local(SkybloomGame, { seats: 1 }), { record: true })
+  const game = yield* Session.run(SkybloomGame, { record: true })
   const rain = target => Keeper.Cast({ request: { _tag: "Rain", target } })
   const beam = target => Keeper.Cast({ request: { _tag: "Sunbeam", target } })
   const timeline = {

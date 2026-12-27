@@ -1,6 +1,6 @@
 /** A short race: one metre a tick, a hundred to go, and two boosts to save time with. */
 import { Effect, Schema } from "effect"
-import { Input, Message, Node } from "arcadekit"
+import { Input, Message, Node, Player } from "arcadekit"
 
 export const Pad = Input.actions("Race", { Boost: Input.button([Input.key("Space")]) })
 
@@ -25,7 +25,7 @@ export class Race extends Node.Service<Race>()("Race", {
   make: Effect.fnUntraced(function*({ runId }: { readonly runId: string }) {
     const race = yield* Node.state({ ticks: 0, distance: 0, charges: 2, readyAt: 0, finished: false })
 
-    yield* Node.connect(Node.pressed(Pad.Boost), Effect.fnUntraced(function*() {
+    yield* Node.connect(Player.anyone.pressed(Pad.Boost), Effect.fnUntraced(function*() {
       const { ticks, distance, charges, finished, readyAt } = yield* race.get
       // Input is heard before the race moves on, so this is the tick that is about to run.
       const tick = ticks + 1

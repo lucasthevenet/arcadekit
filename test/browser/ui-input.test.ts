@@ -2,7 +2,7 @@
 import { expect, it, vi } from "@effect/vitest"
 import { Effect } from "effect"
 import { cdp } from "vitest/browser"
-import { Input, Node, Node2D } from "arcadekit"
+import { Input, Node, Node2D, Player, Seat } from "arcadekit"
 import { Draw2D } from "arcadekit/browser"
 import { UI } from "arcadekit/ui"
 import { button, keyboard, list, mouse, opened, Pad, touch } from "../controls.ts"
@@ -195,7 +195,7 @@ it.live("a menu is a dialog, holds the focus of the browser, and leaves it to wh
   const { frame, find, named, log, box } = yield* opened(log => Effect.gen(function*() {
     class Menu extends Node.Service<Menu>()("Menu", {
       make: Effect.fnUntraced(function*() {
-        yield* Node.capture("all")
+        yield* Seat.anyone.capture("all")
         yield* UI.column({ align: { x: "center", y: "center" }, skin: "panel", label: "Paused", gap: 2, padding: 2 })
         const on = yield* UI.Button.add("On", { label: "Go on", padding: 0 })
         yield* UI.Button.add("Leave", { label: "Leave", padding: 0 })
@@ -240,7 +240,7 @@ it.live("a menu is a dialog, holds the focus of the browser, and leaves it to wh
 it.live("takes the focus of the browser from nothing else on the page", () => Effect.gen(function*() {
   const field = yield* Effect.acquireRelease(Effect.sync(() => document.body.appendChild(document.createElement("input"))),
     field => Effect.sync(() => field.remove()))
-  const { frame, named } = yield* opened(log => Effect.andThen(Node.capture([UI.Keys]), list(button(log, "One", corner))))
+  const { frame, named } = yield* opened(log => Effect.andThen(Player.anyone.capture([UI.Keys]), list(button(log, "One", corner))))
   yield* frame
   // Nobody did anything here yet, so a page that holds a game can be read from its start.
   expect(document.activeElement).toBe(document.body)

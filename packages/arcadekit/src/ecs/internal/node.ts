@@ -77,7 +77,7 @@ export function hold<V, W>(
     node.codecs.push({ encode: world.encode, decode: world.decode })
     node.processes.push(Effect.sync(() => {
       const beat = rest(node).beat!, input: Record<string, number> = {}
-      const seats = tree.roster.map((player, slot) => {
+      const seats = tree.players.map(({ id: player, slot }) => {
         const own = Object.fromEntries(actions.map(action =>
           [action, tree.hears(node, player, action) ? beat.level(player, action) : 0]))
         // Several members may hold one axis. The strongest of them counts.

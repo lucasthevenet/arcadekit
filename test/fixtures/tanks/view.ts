@@ -1,6 +1,6 @@
 /** How the tanks look: nodes of the page that follow the nodes of the match. Nothing here is saved or rolled back. */
 import { Effect } from "effect"
-import { Node, Node2D, Session } from "arcadekit"
+import { Node, Node2D, Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { MatchScene, Shell, Tank, Tanks, Turret } from "./tanks.js"
 
@@ -60,7 +60,7 @@ class CameraSpot extends Node.Service<CameraSpot>()("CameraSpot", {
 
 export class Page extends Node.Service<Page>()("Page", {
   make: Effect.fnUntraced(function*({ seats }: { readonly seats: Effect.Effect<number> }) {
-    const match = yield* Session.add("Match", Session.local(Tanks, { props: { crates: 0 }, seats: 2 }), { seats })
+    const match = yield* Session.add("Match", Tanks, { props: { crates: 0 }, playing: Effect.map(seats, count => Array.from({ length: count }, (_, seat) => Seat.Id.make(seat))) })
     yield* Node.follow(MatchScene, MatchView, { in: match })
     return { match }
   })

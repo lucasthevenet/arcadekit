@@ -1,13 +1,14 @@
 /** Nodes that emit particles: where these are born, how they stay behind, and how their node ends. */
 import { Effect, Layer } from "effect"
 import { describe, expect, it, vi } from "vitest"
-import { Input, Node, Node2D, Node3D, Session } from "arcadekit"
+import { Input, Node, Node2D, Node3D, Player, Session } from "arcadekit"
 import { Browser, Draw2D, type Renderer } from "arcadekit/browser"
 import { Quat, Vec3 } from "arcadekit/math"
 import type { Particles, Particles3D } from "arcadekit/particles"
 import { Draw3D, Three } from "@arcadekit/three"
 import { Story } from "arcadekit/testing"
 import { inRoom, pressing } from "./page-room.ts"
+import { many } from "./hosting.ts"
 
 interface Spot { readonly x: number; readonly y: number; readonly size: number; readonly alpha: number }
 type Shape = { readonly key: string } & (
@@ -72,7 +73,7 @@ class Track extends Node.Service<Track>()("Track", {
 /** A page with that kart in it, whose view is given. */
 const following = (view: any) => class Page extends Node.Service<Page>()("Page", {
   make: Effect.fnUntraced(function*() {
-    yield* Node.follow(Kart, view, { in: yield* Session.add("Match", Session.local(Node.simulation(Track))) })
+    yield* Node.follow(Kart, view, { in: yield* Session.add("Match", Node.simulation(Track)) })
   }) as () => Effect.Effect<void, never, never>
 }) {}
 
@@ -309,13 +310,13 @@ it("goes on emitting when a rollback brings back the node of the game", () => {
     make: Effect.fnUntraced(function*() {
       const fuses = yield* Node.group("Fuses", Fuse), safe = yield* Node.state(false)
       yield* fuses.spawn()
-      yield* Node.connect(Node.pressed(Pad.Save), () => safe.set(true))
-      yield* Node.connect(Node.pressed(Pad.Fire), Effect.fnUntraced(function*() {
+      yield* Node.connect(Player.anyone.pressed(Pad.Save), () => safe.set(true))
+      yield* Node.connect(Player.anyone.pressed(Pad.Fire), Effect.fnUntraced(function*() {
         if (!(yield* safe.get)) yield* fuses.free()
       }))
     })
   }) {}
-  const match = Session.online(Node.simulation(Range, { input: [Pad] }), { room: "room", seats: 2 })
+  const match = many(Node.simulation(Range, { input: [Pad] }), { room: "room", seats: 2 })
   class FuseView extends Node.Service<FuseView>()("FuseView", {
     make: Effect.fnUntraced(function*(_: Node.Observed<typeof Fuse>) {
       const smoke = yield* Draw2D.Particles.add("Smoke", { ...still, capacity: 500, lifetime: [400, 400], rate: 1 })
@@ -325,10 +326,10 @@ it("goes on emitting when a rollback brings back the node of the game", () => {
   }) {}
   class Lobby extends Node.Service<Lobby>()("Lobby", {
     make: Effect.fnUntraced(function*() {
-      yield* Node.follow(Fuse, FuseView, { in: yield* Session.add("Arena", match) })
+      yield* Node.follow(Fuse, FuseView, { in: yield* Session.add("Arena", match.game, { at: Session.room("room") }) })
     })
   }) {}
-  const page = Effect.provide(Story.run(Browser.surface(Lobby, { size }), { actions: [Pad] }), paper)
+  const page = Effect.provide(Story.run(Browser.surface(Lobby, { size }), { input: [Pad] }), paper)
   return inRoom(match as any, page as any, ({ story, beat }) => Effect.gen(function*() {
     const seen: { readonly count: number; readonly leaving: boolean }[] = []
     yield* story.hold(0, Pad.Fire, true)

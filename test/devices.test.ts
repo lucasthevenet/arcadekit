@@ -34,7 +34,7 @@ test("a finger keeps the zone it went down in, a cancel lets go and the wheel nu
   const right = { ...left, x: 0.5 }
   const Board = Input.actions("Board", {
     Move: Input.axis([Input.pointer("x", { zone: left })]),
-    Held: Input.button([Input.press({ zone: right })]),
+    Held: Input.button([Input.click({ zone: right })]),
     Zoom: Input.axis([Input.wheel("y")])
   })
   const devices = TestDevices.seats({ actions: [Board] })

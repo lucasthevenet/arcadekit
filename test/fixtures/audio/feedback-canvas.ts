@@ -1,6 +1,6 @@
 /** The page of Wind Sprint: the track on a canvas, the HTML around it that reads the same nodes, and what it sounds like. */
 import { Effect, Layer } from "effect"
-import { Node, Session } from "arcadekit"
+import { Node, Seat, Session } from "arcadekit"
 import { Asset } from "arcadekit/assets"
 import { Audio } from "arcadekit/audio"
 import { Browser, Canvas, Draw2D, WebAudio } from "arcadekit/browser"
@@ -20,7 +20,7 @@ class SprintView extends Node.Service<SprintView>()("SprintView", {
 /** One run, from the start to the line. */
 class Run extends Node.Service<Run>()("Run", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Sprint", Session.local(SprintGame))
+    const match = yield* Session.add("Sprint", SprintGame)
     yield* Node.follow(Sprint, SprintView, { in: match })
     return { match }
   })
@@ -40,7 +40,7 @@ class Practice extends Node.Service<Practice>()("Practice", {
       Node.connect(match.heard(Finished), () => Node.fork(Audio.cue(Cues.finish, { bus: "effects", priority: 5 })))
     ))
     yield* runs.spawn()
-    yield* Node.connect(Node.pressed(Pad.Restart), () => Effect.andThen(runs.free(), runs.spawn()))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Restart), () => Effect.andThen(runs.free(), runs.spawn()))
   })
 }) {}
 
@@ -81,7 +81,7 @@ export function play(element: HTMLElement) {
   return Effect.scoped(Effect.gen(function*() {
     yield* WebAudio.unlockOn(element.ownerDocument)
     yield* WebAudio.pauseWhileHidden(element.ownerDocument)
-    yield* Browser.run(PracticeView, element, { actions: [Pad] })
+    yield* Browser.run(PracticeView, element, { input: [Pad] })
   })).pipe(Effect.provide(Layer.mergeAll(
     Asset.layer(),
     Canvas.layer,

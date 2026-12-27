@@ -102,7 +102,7 @@ export async function checkSessionReplay(page, name, logic, drive, seek) {
 
 /** The recording of a session played from what its player pressed, one batch a tick, for `checkSessionReplay`. */
 export const played = (logic, batches, options = {}) => Effect.gen(function*() {
-  const game = yield* Session.run(Session.local(logic), { ...options, record: true, checkpointInterval: 4 })
+  const game = yield* Session.run(logic, { ...options, record: true, checkpointInterval: 4 })
   for (const presses of batches) {
     for (const input of presses) game.press("0", input)
     yield* game.tick()

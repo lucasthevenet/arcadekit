@@ -45,7 +45,7 @@ class Track extends Node.Service<Track>()("Track", {
 
 export class Page extends Node.Service<Page>()("Page", {
   make: Effect.gen(function*() {
-    const match = yield* Session.add("Match", Session.local(Node.simulation(Track)))
+    const match = yield* Session.add("Match", Node.simulation(Track))
     yield* Node.follow(Kart, KartView, { in: match })
   })
 }) {}

@@ -114,12 +114,10 @@ describe("harbor rush, headless", () => {
 describe("harbor rush, on a session", () => {
   /** A real race on a local session, recorded. */
   const sailed = (ticks: number) => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(RaceGame, { seats: 2, seed: 7, props: { laps: 1 } }), {
-      record: true, checkpointInterval: 25
-    })
+    const game = yield* Session.run(RaceGame, { people: 2, seed: 7, props: { laps: 1 }, record: true, checkpointInterval: 25 })
     for (let at = 0; at < ticks; at++) {
       yield* game.tick(Object.fromEntries(game.read(afloat).map(({ player, steer }) => [player, {
-        actions: { [Sail.Steer.id]: steer, [Sail.Throttle.id]: 1 }, groups: [], messages: []
+        actions: { [Sail.Steer.id]: steer, [Sail.Throttle.id]: 1 }, groups: []
       } satisfies Input.Frame])))
     }
     return game

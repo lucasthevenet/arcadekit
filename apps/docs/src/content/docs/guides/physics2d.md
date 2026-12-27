@@ -46,7 +46,7 @@ class Drop extends Node.Service<Drop>()("Drop", {
 const Game = Node.simulation(Drop)
 
 const run = Effect.gen(function*() {
-  const session = yield* Session.run(Session.local(Game, { seats: 1 }))
+  const session = yield* Session.run(Game)
   for (let i = 0; i < 300; i++) yield* session.tick()
   console.log(session.read(ball => ball.bounces)) // 2
   console.log(session.read(ball => ball.pose).y.toFixed(2)) // 0.25
@@ -194,7 +194,7 @@ const level = World.define({
 
 ## Checkpoints and lifetime
 
-Each tick with bodies leaves an immutable binary snapshot of the solver. The adapter keeps the 32 Rapier worlds it used last, so games and matches that tick in turn each have their own. It restores a world from its snapshot to step a rollback or query an earlier tick. `session.checkpoint()` includes the solver bytes, the bodies and the contacts. Pass it as `resume` to `Session.local` to continue from it. The game must have the same nodes, settings and solver version. If they differ or the bytes are damaged, `Session.run` fails with `InvalidCheckpoint`. Use only trusted local saves. The checksum detects accidental damage.
+Each tick with bodies leaves an immutable binary snapshot of the solver. The adapter keeps the 32 Rapier worlds it used last, so games and matches that tick in turn each have their own. It restores a world from its snapshot to step a rollback or query an earlier tick. `session.checkpoint()` includes the solver bytes, the bodies and the contacts. Pass it as `resume` to `Session.here` or `Session.run` to continue from it. The game must have the same nodes, settings and solver version. If they differ or the bytes are damaged, `Session.run` fails with `InvalidCheckpoint`. Use only trusted local saves. The checksum detects accidental damage.
 
 Before the first tick, a checkpoint holds only the settings of the physics.
 

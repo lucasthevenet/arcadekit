@@ -12,7 +12,7 @@ const Run = Save.define("run", {
 const slot = "practice"
 
 const pause = Effect.gen(function*() {
-  const story = yield* Story.run(RelayScreen, { actions: [Keys, Pad] })
+  const story = yield* Story.run(RelayScreen, { input: [Keys, Pad] })
   yield* story.press(0, Keys.Confirm)
   yield* story.press(0, Pad.Boost)
   yield* story.press(0, Keys.Pause)
@@ -23,7 +23,7 @@ const pause = Effect.gen(function*() {
 
 const resume = Effect.gen(function*() {
   const saved = Option.getOrThrow(yield* Run.read(slot))
-  const story = yield* Story.run(RelayScreen, { actions: [Keys, Pad] })
+  const story = yield* Story.run(RelayScreen, { input: [Keys, Pad] })
   yield* story.click(WindRelay, relay => relay.resume(saved.value))
   yield* story.tick(3)
   const race = story.look(Race, race => race.now)

@@ -33,7 +33,7 @@ class Blocked extends Message.make("Blocked", { reason: Pack.failure }) {}
 class Workshop extends Node.Service<Workshop>()("Workshop", {
   make: Effect.gen(function*() {
     const pack = yield* Node.state(Pack.initial({ Clay: 4, Mold: 1 }))
-    yield* Node.connect(Node.pressed(Kiln.Craft), Effect.fn(function*({ data: { recipe, batches } }) {
+    yield* Node.connect(Input.pressed(Kiln.Craft), Effect.fn(function*({ recipe, batches }) {
       const made = Pottery.craft(yield* pack.get, recipe, batches)
       if (Result.isFailure(made)) return yield* Node.announce(new Blocked({ reason: made.failure }))
       yield* pack.set(made.success)
@@ -42,7 +42,7 @@ class Workshop extends Node.Service<Workshop>()("Workshop", {
     return { pack: pack.get }
   })
 }) {}
-const WorkshopGame = Node.simulation(Workshop, { input: [Kiln], emits: [Crafted, Blocked] })
+const WorkshopGame = Node.simulation(Workshop, { input: [Kiln], emits: [Crafted, Blocked], players: 1 })
 
 const player = Player.Id.make("potter")
 const pack = Effect.runSync(Effect.gen(function*() {

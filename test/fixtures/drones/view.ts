@@ -102,7 +102,7 @@ class Dot extends Node.Service<Dot>()("Dot", {
 
 export class Page extends Node.Service<Page>()("Page", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Match", Session.local(Drones, { props: { size: 3 } }))
+    const match = yield* Session.add("Match", Drones, { props: { size: 3 } })
     yield* SmallMap.add("Map", { match })
     yield* Node.follow(Swarm, SwarmView, { in: match })
     return { match }

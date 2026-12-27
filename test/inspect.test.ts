@@ -12,13 +12,15 @@ import { Collisions, Profiler } from "arcadekit/inspector"
 import { track } from "../packages/arcadekit/dist/inspector/tracking.js"
 import { inspected } from "../packages/arcadekit/dist/internal/node/look.js"
 import { CouriersGame, Orders } from "./fixtures/couriers/couriers.ts"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, shared } from "./hosting.ts"
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runSync(effect as Effect.Effect<A, never>)
 const sail = (session: Session.Running, ticks: number) => {
   for (let i = 0; i < ticks; i++) run(session.tick())
 }
-const racing = (options: Session.OpenOptions = {}) =>
-  Session.run(Session.local(CouriersGame, { seats: 2, seed: 7, props: { distance: 12 } }), options)
+const racing = (options: Session.RunOptions = {}) =>
+  Session.run(CouriersGame, { people: 2, seed: 7, props: { distance: 12 }, ...options })
 
 /** One tick in which a seat dispatches a courier, which is what puts entities in the world. */
 const dispatch = (game: Session.Running, parcel: string, speed: number) =>
@@ -125,14 +127,14 @@ describe("the inspector's tracker", () => {
   }))
 
   it.effect("keeps the newest ticks when a rollback runs older ones than it has seen", () => Effect.gen(function*() {
-    const match = Session.online(CouriersGame, { room: "route", seats: 2, props: { distance: 100 } })
-    const game = yield* Session.run(match, { role: "client", authority: "0" })
+    const match = many(CouriersGame, { room: "route", seats: 2, props: { distance: 100 } })
+    const game = yield* shared(match)
     const { line } = game
     for (let at = 1; at <= 4; at++) line.advance()
     const log = track(game, { maxTicks: 3 })
     line.advance()
     for (let at = 1; at <= 5; at++) {
-      line.enroll(at, ["0", "1"])
+      line.enroll(at, present(["0", "1"]))
       line.submit(at, "0", at === 1 ? Input.raise(Input.neutral, Orders.Dispatch({ parcel: "a", speed: 3 })) : Input.neutral)
       line.submit(at, "1", Input.neutral)
     }
@@ -177,8 +179,8 @@ describe("the inspector's tracker", () => {
   }))
 
   it.effect("writes a tick anew when a rollback runs it again", () => Effect.gen(function*() {
-    const match = Session.online(CouriersGame, { room: "route", seats: 2, props: { distance: 100 } })
-    const game = yield* Session.run(match, { role: "client", authority: "0" })
+    const match = many(CouriersGame, { room: "route", seats: 2, props: { distance: 100 } })
+    const game = yield* shared(match)
     const log = track(game, { log: true })
     const { line } = game, send = (speed: number) => Input.raise(Input.neutral, Orders.Dispatch({ parcel: "a", speed }))
     line.submit(1, "1", send(2))
@@ -187,7 +189,7 @@ describe("the inspector's tracker", () => {
     expect(names()).toEqual([["Orders.Dispatch", "Dispatched"], [], [], []])
     // The authority sent a parcel on tick 2, which this machine did not know of when it ran the tick.
     for (let at = 1; at <= 4; at++) {
-      line.enroll(at, ["0", "1"])
+      line.enroll(at, present(["0", "1"]))
       line.submit(at, "0", at === 2 ? send(3) : Input.neutral)
       line.submit(at, "1", at === 1 ? send(2) : Input.neutral)
     }
@@ -263,7 +265,7 @@ describe("Collisions.lines", () => {
     dispatch(game, "a", 2)
     // The courier world has no physics solver, so there is nothing to draw and nothing to throw.
     expect(Collisions.lines(game.state.game)).toEqual([])
-    const tower = yield* Session.run(Session.local(TowerGame))
+    const tower = yield* Session.run(TowerGame)
     expect(Collisions.lines(tower.state.game)).toEqual([])
   }))
 })
@@ -316,7 +318,7 @@ describe("the activity log", () => {
   }))
 
   it.effect("marks the ticks a node came and went in", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(TowerGame))
+    const game = yield* Session.run(TowerGame)
     const log = track(game, { log: true })
     sail(game, 5)
     const rows = log.entries().flatMap(entry => entry.rows)
@@ -343,7 +345,7 @@ describe("the activity log", () => {
 
 describe("a game without a world", () => {
   it.effect("counts nothing for it and still times the tick", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(TowerGame))
+    const game = yield* Session.run(TowerGame)
     const log = track(game)
     sail(game, 3)
     const entry = log.entries().at(-1)!
@@ -354,7 +356,7 @@ describe("a game without a world", () => {
   }))
 
   it.effect("has no time to show when no node of it processes", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(Node.simulation(Bell)))
+    const game = yield* Session.run(Node.simulation(Bell))
     const log = track(game)
     sail(game, 3)
     const entry = log.entries().at(-1)!
@@ -375,7 +377,7 @@ describe("what a node holds", () => {
     })
   }) {}
   it.effect("goes by the name the node offers it under", () => Effect.gen(function*() {
-    const game = yield* Session.run(Session.local(Node.simulation(Turret)))
+    const game = yield* Session.run(Node.simulation(Turret))
     sail(game, 1)
     expect(inspected(game.state.game.tree)[0]!.state).toEqual([
       { name: "heading", value: 30 }, { name: "ammo", value: 5 }, { name: "State 2", value: "y" }, { name: "Timer", value: null }

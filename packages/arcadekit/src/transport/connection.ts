@@ -1,5 +1,5 @@
 import * as Data from "effect/Data"
-import type * as Effect from "effect/Effect"
+import * as Effect from "effect/Effect"
 
 /**
  * One reader and one writer, in parallel. Each successful send accepts one text packet. Packets arrive in order, except
@@ -28,6 +28,12 @@ export interface Limits {
 
 const encoder = new TextEncoder()
 export const closed = () => new Failure({ reason: "closed" })
+/**
+ * Send a packet to the host of a match. A link that has closed is no failure here, because the packets that are still to
+ * be read may say why it did, and whoever reads them fails behind the last one.
+ */
+export const say = (connection: Connection, packet: string): Effect.Effect<void, Failure> =>
+  Effect.catchIf(connection.send(packet), ({ reason }) => reason === "closed", () => Effect.void)
 export const pressure = (direction: "inbound" | "outbound") => new Failure({ reason: "backpressure", direction })
 
 export function size(packet: unknown, limit: number, direction: "inbound" | "outbound") {

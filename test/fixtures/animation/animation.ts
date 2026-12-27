@@ -1,5 +1,5 @@
 import { Effect, Option } from "effect"
-import { Input, Message, Node, Session, Tick } from "arcadekit"
+import { Input, Message, Node, Seat, Session, Tick } from "arcadekit"
 import { Animation } from "arcadekit/animation"
 
 export const sheet = Animation.sheet({ width: 160, height: 240, columns: 4, rows: 2 })
@@ -58,7 +58,7 @@ export class Post extends Node.Service<Post>()("PuffinPost", {
       yield* last.set(now)
       yield* Node.announce(new Delivered({ marker }))
     }))
-    yield* Node.connect(Node.pressed(Wings.Flap), Effect.fnUntraced(function*() {
+    yield* Node.connect(Input.pressed(Wings.Flap), Effect.fnUntraced(function*() {
       if ((yield* puffin.leaping) || (yield* tick.get) >= end) return yield* Node.announce(new Busy())
       yield* puffin.flap
       yield* Node.announce(new Jumped({ signal: "Flap" }))
@@ -66,12 +66,12 @@ export class Post extends Node.Service<Post>()("PuffinPost", {
     return { score: score.get, last: last.get, pose: puffin.pose }
   })
 }) {}
-export const PostGame = Node.simulation(Post, { input: [Wings], emits: [Jumped, Busy, Delivered, Landed] })
+export const PostGame = Node.simulation(Post, { input: [Wings], players: 1, emits: [Jumped, Busy, Delivered, Landed] })
 
 /** One bag of letters, as a session of its own. Playing again opens a new one. */
 export class Run extends Node.Service<Run>()("Run", {
   make: Effect.fnUntraced(function*({ flying }: { readonly flying: Effect.Effect<boolean> }) {
-    return { match: yield* Session.add("Post", Session.local(PostGame), { frozen: Effect.map(flying, on => !on) }) }
+    return { match: yield* Session.add("Post", PostGame, { frozen: Effect.map(flying, on => !on) }) }
   })
 }) {}
 
@@ -83,7 +83,7 @@ export class Ledge extends Node.Service<Ledge>()("Ledge", {
     const open = Effect.andThen(runs.free(), runs.spawn({ flying: flying.get }))
     yield* open
     // During a run the post hears the flap itself. Between runs its session is frozen, and a flap starts the next one.
-    yield* Node.connect(Node.pressed(Wings.Flap), Effect.fnUntraced(function*() {
+    yield* Node.connect(Seat.anyone.pressed(Wings.Flap), Effect.fnUntraced(function*() {
       if (yield* flying.get) return
       yield* open
       yield* flying.set(true)

@@ -89,9 +89,9 @@ class InGame extends Node.Service<InGame>()("InGame", {
   make: Effect.fnUntraced(function*() { yield* Draw3D.Box.add("Box", {}) })
 }) {}
 // @ts-expect-error a game draws nothing
-export const drawn = Session.run(Session.local(Node.simulation(InGame))).pipe(Effect.provide(Three.layer), Effect.runPromise)
+export const drawn = Session.run(Session.run(Node.simulation(InGame))).pipe(Effect.provide(Three.layer), Effect.runPromise)
 class Waits extends Node.Service<Waits>()("Waits", {
   make: Effect.fnUntraced(function*() { yield* Node.load(Asset.text("a.txt")) })
 }) {}
 // @ts-expect-error a game loads nothing, because machines would get it at different ticks
-export const waits = Session.run(Session.local(Node.simulation(Waits))).pipe(Effect.provide(Asset.layer()), Effect.runPromise)
+export const waits = Session.run(Session.run(Node.simulation(Waits))).pipe(Effect.provide(Asset.layer()), Effect.runPromise)

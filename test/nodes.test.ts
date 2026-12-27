@@ -5,7 +5,6 @@
 import { Context, Effect, Layer, Option, Random, Schema } from "effect"
 import { expect, it } from "vitest"
 import { Input, Message, Node, Node2D, Player, Session } from "arcadekit"
-import { SessionHost } from "arcadekit/server"
 import { Property, Story, TestNetwork } from "arcadekit/testing"
 import { Rapier2D } from "@arcadekit/rapier/2d"
 import { load, save } from "../packages/arcadekit/src/internal/kernel/checkpoint.js"
@@ -14,6 +13,8 @@ import { type Program, program } from "../packages/arcadekit/src/internal/kernel
 import type { Input as Frames, State } from "../packages/arcadekit/src/internal/kernel/records.js"
 import { Drive, Health, Match, Tanks, Wrecked } from "./fixtures/tanks/tanks.ts"
 import { peer } from "./peers.ts"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
+import { many, sessionProtocol, shared } from "./hosting.ts"
 
 const physics = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof Rapier2D.layer>>) =>
   Effect.runPromise(Effect.provide(effect, Rapier2D.layer) as Effect.Effect<A>)
@@ -23,14 +24,14 @@ const one = Player.Id.make("0"), two = Player.Id.make("1")
 /** Two tanks that shoot at each other until somebody is out, with steering that keeps the solver busy. */
 const duel = (ticks: number, roster = (_tick: number): readonly string[] => ["0", "1"]): readonly Frames[] =>
   Array.from({ length: ticks }, (_, tick) => ({
-    roster: roster(tick),
+    players: present(roster(tick)),
     frames: Object.fromEntries(roster(tick).map((player, slot) => [player, {
       actions: {
         [Drive.Gas.id]: tick % 50 < 20 ? 0.6 : 0,
         [Drive.Steer.id]: Math.sin(tick / 9 + slot) > 0.8 ? 0.2 : 0,
         ...(tick % 17 === slot * 3 && { [Drive.Fire.id]: { held: true, pressed: true } })
       },
-      groups: [], messages: []
+      groups: []
     }]))
   }))
 
@@ -100,33 +101,33 @@ it("corrects a peer that guessed what the others do", () => physics(Effect.gen(f
 })), 60_000)
 
 it("plays online: a client predicts, and ends where the authority is", () => physics(Effect.scoped(Effect.gen(function*() {
-  const match = "tanks-1", wire = SessionHost.sessionProtocol({ game: "Match", signature: "tanks/1" })
+  const match = "tanks-1", wire = sessionProtocol({ game: "Match" })
   const link = yield* TestNetwork.pair({ latency: 3 })
-  const plan = Session.online(Tanks, { room: match, seats: 2, props })
-  const host = yield* Session.run(plan, { role: "authority", authority: "0", checkpointInterval: 10 })
-  const guest = yield* Session.run(plan, { role: "client", authority: "0" })
+  const plan = many(Tanks, { room: match, seats: 2, props })
+  const host = yield* shared(plan, { role: "authority", checkpointInterval: 10 })
+  const guest = yield* shared(plan)
   const truth = duel(200)
   let sent = 0, checked = 0
   for (let at = 1; at <= 200; at++) {
     const { "0": first, "1": second } = truth[at - 1]!.frames
-    yield* link.client.send(wire.input(match, "1", at, second!))
+    yield* link.client.send(wire.input(match, at, { "1": second! }))
     guest.line.submit(at, "1", second!)
     guest.line.advance()
     link.advance()
     for (const packet of yield* link.server.drain) {
-      const { tick, player, frame } = wire.receiveInput(match, packet)
-      host.line.submit(tick, player, frame)
+      const { tick, frames } = wire.receiveInput(match, packet)
+      for (const [player, frame] of Object.entries(frames)) host.line.submit(tick, player, frame)
     }
-    host.line.enroll(at, ["0", "1"])
+    host.line.enroll(at, present(["0", "1"]))
     yield* host.tick({ "0": first! })
     while (sent < host.confirmed.tick) {
-      const { frames, roster } = host.line.inputAt(++sent)!, hash = host.line.fingerprint(sent)
-      yield* link.server.send(wire.commit(match, sent, { frames, roster, ...(hash !== undefined && { hash }) }))
+      const { frames, players } = host.line.inputAt(++sent)!, hash = host.line.fingerprint(sent)
+      yield* link.server.send(wire.commit(match, sent, { frames, players, ...(hash !== undefined && { hash }) }))
     }
     link.advance()
     for (const packet of yield* link.client.drain) {
       const commit = wire.receiveCommit(match, packet)
-      if (commit.roster) guest.line.enroll(commit.tick, commit.roster)
+      if (commit.players) guest.line.enroll(commit.tick, commit.players)
       for (const [player, frame] of Object.entries(commit.frames)) guest.line.submit(commit.tick, player, frame)
       yield* guest.confirm(commit.tick)
       if (commit.hash === undefined) continue
@@ -228,7 +229,7 @@ it("makes a node again just as it was made first", () => Effect.runPromise(Effec
     return Effect.flatMap(dice.all, Effect.all)
   }))
   const Game = Node.simulation(Table), game = open(Game, Context.empty())
-  const truth = Array.from({ length: 60 }, () => ({ roster: [], frames: {} }))
+  const truth = Array.from({ length: 60 }, () => ({ players: present([]), frames: {} }))
   const commits = play(game, game.start([], 3), truth)
   const seen = (commit: State) => (commit.game as unknown as Node.View<Effect.Effect<unknown>>).read(all => all)
   const all = commits.map(seen)
@@ -242,7 +243,7 @@ it("makes a node again just as it was made first", () => Effect.runPromise(Effec
 it("forgets who listened once they are gone, however often the game goes back", () => {
   const Guest = Node.Service<{ readonly Guest: true }>()("Guest", {
     make: Effect.fnUntraced(function*() {
-      yield* Node.connect(Node.left, () => Effect.void)
+      yield* Node.connect(Player.left, () => Effect.void)
       yield* Node.after("50 millis", Node.free)
     })
   })
@@ -250,7 +251,7 @@ it("forgets who listened once they are gone, however often the game goes back", 
     const guests = yield* Node.group("Guests", Guest)
     yield* Node.process(guests.spawn())
   })))
-  const game = open(Game, Context.empty()), quiet = { roster: [], frames: {} }
+  const game = open(Game, Context.empty()), quiet = { players: present([]), frames: {} }
   const commits = play(game, game.start([]), Array.from({ length: 60 }, () => quiet))
   for (let i = 0; i < 40; i++) game.tick(commits[i % 2 ? 10 : 50]!, quiet)
   const { tree } = commits.at(-1)!.game as unknown as { tree: { channel: (name: string) => { listeners: unknown[] } } }
@@ -276,7 +277,7 @@ it("tells listeners in the order in which nodes joined, also after going back", 
       return { bell }
     })
   }))
-  const game = open(Game, Context.empty()), quiet = { roster: [], frames: {} }
+  const game = open(Game, Context.empty()), quiet = { players: present([]), frames: {} }
   const commits = play(game, game.start([]), Array.from({ length: 24 }, () => quiet))
   const [first, second, ...later] = log.splice(0)
   expect(first).toBeLessThan(second!)
@@ -334,14 +335,14 @@ it("hears choices with their data, and the authority", () => Effect.runPromise(E
   const Voice = Node.Service<{ readonly Voice: true }>()("Voice", {
     make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
       const words = yield* Node.state<readonly string[]>([])
-      yield* Node.connect(Node.pressed(Talk.Say, player), ({ word }) => words.update(all => [...all, word]))
+      yield* Node.connect(Player.of(player).pressed(Talk.Say), ({ word }) => words.update(all => [...all, word]))
       yield* Node.connect(Node.told(Verdict), ({ word }) => words.update(all => [...all, `judge: ${word}`]))
       return Effect.map(words.get, words => `${player}: ${words.join(", ")}`)
     })
   })
   const Court = only("Court", Effect.fnUntraced(function*() {
     const voices = yield* Node.group("Voices", Voice)
-    yield* Node.connect(Node.joined, player => voices.spawn({ player }))
+    yield* Node.connect(Player.joined, ({ id: player }) => voices.spawn({ player }))
     return Effect.flatMap(voices.all, Effect.all)
   }))
   const Game = Node.simulation(Court, { input: [Talk], accepts: [Verdict] })
@@ -449,7 +450,7 @@ it("says which functions a node had called when it fails", async () => {
 })
 
 it("refuses what a node could not repeat, and what a view must not do", () => Effect.runPromise(Effect.gen(function*() {
-  const Nosy = only("Nosy", () => Effect.asVoid(Node.players as Effect.Effect<unknown, never, never>))
+  const Nosy = only("Nosy", () => Effect.asVoid(Player.all as Effect.Effect<unknown, never, never>))
   const nosy = yield* Effect.exit(Effect.suspend(() => Story.simulate(Node.simulation(Nosy))))
   expect(String(nosy)).toContain("While a node is made, it cannot look at the rest of the game")
 

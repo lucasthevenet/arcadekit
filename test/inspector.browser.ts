@@ -5,6 +5,7 @@ import { Browser, Canvas } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 import { Replay } from "arcadekit/replay"
 import { CouriersGame, Orders } from "./fixtures/couriers/couriers.ts"
+import { TrackGame } from "./fixtures/multiplayer/multiplayer.ts"
 import { Pad, RinkGame, RinkView } from "./fixtures/rink/rink.ts"
 import { services } from "./surfaces.ts"
 
@@ -45,7 +46,7 @@ export async function rink() {
   const element = document.body.appendChild(document.createElement("div"))
   const inside = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) => Effect.runPromise(Scope.provide(effect, scope))
   const game = await inside(
-    Browser.attach(RinkView, element, { actions: [Pad], record: true }).pipe(Effect.provide([services, Canvas.layer])))
+    Browser.attach(RinkView, element, { input: [Pad], record: true }).pipe(Effect.provide([services, Canvas.layer])))
   const match = () => [...game.page.sessions.values()][0]!.running!
   const tool = await inside(Inspector.mount(game, { maxTicks: 6 }))
   await inside(Effect.forkScoped(Browser.drive(game, element)))
@@ -67,7 +68,7 @@ export async function rink() {
 
 export async function couriers() {
   const scope = Scope.makeUnsafe()
-  const session = await Effect.runPromise(Session.run(Session.local(CouriersGame, { props: { distance: 12 } })))
+  const session = await Effect.runPromise(Session.run(CouriersGame, { props: { distance: 12 } }))
   const tool = await Effect.runPromise(
     Scope.provide(Inspector.mount(session, { open: true, tab: "world", maxTicks: 3 }), scope))
   const step = Effect.asVoid(session.tick())
@@ -79,10 +80,19 @@ export async function couriers() {
   return { ...controls(scope, tool), step: () => Effect.runPromise(step) }
 }
 
+/** A game with a branch for each of its two players. */
+export async function track() {
+  const scope = Scope.makeUnsafe()
+  const session = await Effect.runPromise(Session.run(TrackGame, { people: 2 }))
+  const tool = await Effect.runPromise(Scope.provide(Inspector.mount(session, { open: true, maxTicks: 3 }), scope))
+  await Effect.runPromise(session.tick())
+  return controls(scope, tool)
+}
+
 /** What a tool refuses, and what a stopped one answers. */
 export function refusals() {
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const session = yield* Session.run(Session.local(CouriersGame, { props: { distance: 12 } }))
+    const session = yield* Session.run(CouriersGame, { props: { distance: 12 } })
     const window_ = yield* Effect.flip(Inspector.mount(session, { maxTicks: 0 }))
     const inspector = yield* Inspector.mount(session, { maxTicks: 1 })
     const second = yield* Effect.flip(Inspector.mount(session))

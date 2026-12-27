@@ -1,5 +1,5 @@
 import { Duration, Effect, Schema } from "effect"
-import { Input, Node } from "arcadekit"
+import { Input, Node, Seat } from "arcadekit"
 import { Viewport, Camera2D } from "arcadekit/camera"
 import { Bounds2, Vec2 } from "arcadekit/math"
 
@@ -26,7 +26,7 @@ export function travel(trail: Trail): Trail {
 
 /** Tap a trail to drive there, or the map to send the selected rover farther away. */
 export const Pad = Input.actions("Trails", {
-  Tap: Input.button([Input.press({ surface: true })]),
+  Tap: Input.button([Input.click({ surface: true })]),
   X: Input.axis([Input.pointer("x", { surface: true })]),
   Y: Input.axis([Input.pointer("y", { surface: true })]),
   Split: Input.button(),
@@ -68,8 +68,8 @@ export class TwinTrails extends Node.Service<TwinTrails>()("TwinTrails", {
     yield* open(true)
     const selected = Effect.map(Effect.all([rovers.all, active.get]), ([all, at]) => all[at]!)
 
-    yield* Node.connect(Node.pressed(Pad.Tap), Effect.fnUntraced(function*({ player }) {
-      const { X, Y } = yield* Node.input(Pad, player)
+    yield* Node.connect(Seat.anyone.pressed(Pad.Tap), Effect.fnUntraced(function*({ by }) {
+      const { X, Y } = yield* Seat.of(by).read(Pad)
       const tapped = Vec2.make((X + 1) / 2 * surface.width, (Y + 1) / 2 * surface.height)
       if (Viewport.contains(map.viewport, tapped)) return yield* (yield* selected).drive(map.screenToWorld(tapped))
       for (const [index, rover] of (yield* rovers.all).entries()) {
@@ -79,13 +79,13 @@ export class TwinTrails extends Node.Service<TwinTrails>()("TwinTrails", {
         return yield* rover.drive(camera.screenToWorld(tapped))
       }
     }))
-    yield* Node.connect(Node.pressed(Pad.Split), Effect.fnUntraced(function*() {
+    yield* Node.connect(Seat.anyone.pressed(Pad.Split), Effect.fnUntraced(function*() {
       yield* open((yield* rovers.all).length === 1)
     }))
-    yield* Node.connect(Node.pressed(Pad.Shake), Effect.fnUntraced(function*() {
+    yield* Node.connect(Seat.anyone.pressed(Pad.Shake), Effect.fnUntraced(function*() {
       yield* (yield* selected).shake
     }))
-    yield* Node.connect(Node.pressed(Pad.Zoom), Effect.fnUntraced(function*({ data }) {
+    yield* Node.connect(Seat.anyone.pressed(Pad.Zoom), Effect.fnUntraced(function*({ data }) {
       yield* zoom.set(data.zoom)
       for (const rover of yield* rovers.all) yield* rover.zoom(data.zoom)
     }))

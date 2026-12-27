@@ -5,12 +5,11 @@
  * of them from the match it already runs and nothing but input and confirmed commits crosses the port.
  */
 import { Effect, Schema } from "effect"
-import { Input, Message, Node } from "arcadekit"
+import { Input, Message, Node, Player } from "arcadekit"
 import { Scalar } from "arcadekit/math"
 
-/** The thread is the room. Both ends name the same match and sign with the same build. */
+/** The room that the thread opens and the page asks for. */
 export const room = "little-current"
-export const signature = "little-current/1"
 
 export const Pad = Input.actions("Current", {
   Dive: Input.axis([Input.keys("ArrowUp", "ArrowDown"), Input.padAxis("LeftY")], { steps: 127 }),
@@ -38,16 +37,15 @@ export class Shoal extends Node.Service<Shoal>()("Shoal", {
     const steering = yield* Node.state(0)
     const running = yield* Node.state(true)
 
-    yield* Node.connect(Node.pressed(Pad.Turn), Effect.fnUntraced(function*() {
+    yield* Node.connect(Input.pressed(Pad.Turn), Effect.fnUntraced(function*() {
       yield* head.update(at => ({ ...at, direction: -at.direction, turns: at.turns + 1 }))
       yield* Node.announce(new Turned())
     }))
-    yield* Node.connect(Node.pressed(Pad.Pause), () => running.update(on => !on))
-    yield* Node.connect(Node.pressed(Pad.Steer), ({ data }) => steering.set(Scalar.clamp(data.by, -1, 1)))
+    yield* Node.connect(Input.pressed(Pad.Pause), () => running.update(on => !on))
+    yield* Node.connect(Input.pressed(Pad.Steer), ({ by }) => steering.set(Scalar.clamp(by, -1, 1)))
     yield* Node.process(Effect.gen(function*() {
-      const [skipper] = yield* Node.players
-      if (skipper === undefined || !(yield* running.get)) return
-      const { Dive } = yield* Node.input(Pad, skipper), dive = (Dive + (yield* steering.get)) * 4
+      if ((yield* Player.all).length === 0 || !(yield* running.get)) return
+      const { Dive } = yield* Input.read(Pad), dive = (Dive + (yield* steering.get)) * 4
       yield* head.update(({ x, y, direction, turns, steps }) => ({
         x: Scalar.wrap(x + direction * 2, 0, 800), y: Scalar.clamp(y + dive, 60, 334), direction, turns, steps: steps + 1
       }))
@@ -56,7 +54,7 @@ export class Shoal extends Node.Service<Shoal>()("Shoal", {
   })
 }) {}
 
-export const ShoalGame = Node.simulation(Shoal, { input: [Pad], emits: [Turned] })
+export const ShoalGame = Node.simulation(Shoal, { input: [Pad], emits: [Turned], players: 1, rate: 30 })
 
 const count = 96
 /** Where every fish is, from the head of the shoal. The page's view calls this; nothing sends it over the port. */

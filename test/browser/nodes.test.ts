@@ -2,7 +2,7 @@
 import { expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Node, Node2D, Node3D, Session } from "arcadekit"
+import { Input, Node, Node2D, Node3D, Player, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
 import { Draw3D, Three } from "@arcadekit/three"
@@ -22,7 +22,7 @@ class Arm extends Node.Service<Arm>()("Arm", {
   make: Effect.fnUntraced(function*() {
     const arm = yield* Node2D.place({ x: 32, y: 32 })
     yield* Lamp.add("Lamp")
-    yield* Node.connect(Node.joined, () => arm.update(pose => ({ ...pose, angle: Math.PI / 2 })))
+    yield* Node.connect(Player.joined, () => arm.update(pose => ({ ...pose, angle: Math.PI / 2 })))
   })
 }) {}
 const Flat = Node.simulation(Arm, { input: [Key] })
@@ -67,12 +67,12 @@ class Eye extends Node.Service<Eye>()("Eye", {
 class Space extends Node.Service<Space>()("Space", {
   make: Effect.fnUntraced(function*() {
     yield* Eye.add("Eye")
-    yield* Node.follow(Arm3, ArmView3, { in: yield* Session.add("Match", Session.local(Deep)) })
+    yield* Node.follow(Arm3, ArmView3, { in: yield* Session.add("Match", Deep) })
   })
 }) {}
 
 const flat = Browser.game(Flat, ArmView, { size })
-const options = { actions: [Key] }
+const options = { input: [Key] }
 const games = {
   Canvas: (at: Element) => Effect.provide(Browser.attach(flat, at, options), Canvas.layer),
   Pixi: (at: Element) => Effect.provide(Browser.attach(flat, at, options), Pixi.layer),

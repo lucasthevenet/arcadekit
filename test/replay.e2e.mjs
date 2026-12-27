@@ -10,7 +10,7 @@ import { RinkGame } from "./fixtures/rink/rink.ts"
 
 test("Node and Chromium exchange Rapier and keyboard recordings", async ({ browser }) => {
   const recorded = await Effect.runPromise(Effect.gen(function*() {
-    const session = yield* Session.run(Session.local(LandingGame), { record: true, checkpointInterval: 15 })
+    const session = yield* Session.run(LandingGame, { record: true, checkpointInterval: 15 })
     for (let i = 1; i <= 75; i++) yield* session.tick()
     const json = Replay.encode(session.recording())
     const { hash } = yield* Replay.verify(LandingGame, yield* Replay.decode(json))

@@ -4,7 +4,7 @@
  */
 import { Context, Effect, Option, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Message, Node, Session } from "arcadekit"
+import { Input, Message, Node, Player, Seat, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Replay } from "arcadekit/replay"
 import { Story } from "arcadekit/testing"
@@ -12,6 +12,7 @@ import { above } from "../packages/arcadekit/src/input/rebinding.js"
 import type { Kind } from "../packages/arcadekit/src/internal/node/tree.js"
 import { page } from "../packages/arcadekit/src/internal/page/page.js"
 import { changes, inRoom, pressing, type Room } from "./page-room.ts"
+import { many } from "./hosting.ts"
 
 class Taken extends Message.make("Taken", { by: Schema.String }) {}
 
@@ -27,7 +28,7 @@ class Arena extends Node.Service<Arena>()("Arena", {
     const owner = yield* Node.state<string | null>(null)
     const floor = yield* Node.group("Floor", Coin), podium = yield* Node.group("Podium", Podium)
     yield* floor.spawn()
-    yield* Node.connect(Node.pressed(Pad.Grab), Effect.fnUntraced(function*({ player }) {
+    yield* Node.connect(Player.anyone.pressed(Pad.Grab), Effect.fnUntraced(function*({ by: player }) {
       if ((yield* owner.get) !== null) return
       yield* owner.set(player)
       yield* floor.free()
@@ -38,12 +39,12 @@ class Arena extends Node.Service<Arena>()("Arena", {
   })
 }) {}
 const ArenaGame = Node.simulation(Arena, { input: [Pad], emits: [Taken] })
-const arena = Session.online(ArenaGame, { room: "room", seats: 2 })
+const arena = many(ArenaGame, { room: "room", seats: 2 })
 
 /** A page that keeps every owner it read, predicted and heard. */
 class Lobby extends Node.Service<Lobby>()("Lobby", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Arena", arena)
+    const match = yield* Session.add("Arena", arena.game, { at: Session.room("room") })
     const read = yield* Node.state<readonly (string | null)[]>([])
     const predicted = yield* Node.state<readonly (string | null)[]>([])
     const heard = yield* Node.state<readonly string[]>([])
@@ -57,7 +58,7 @@ class Lobby extends Node.Service<Lobby>()("Lobby", {
     return { match, seen: Effect.all({ read: read.get, predicted: predicted.get, heard: heard.get }) }
   })
 }) {}
-const inLobby = Story.run(Browser.node(Lobby, h => h.div()), { actions: [Pad] })
+const inLobby = Story.run(Browser.node(Lobby, h => h.div()), { input: [Pad] })
 
 /**
  * Both members grab the coin. The rival was first and the page has not heard of it, so the page predicts that the coin
@@ -87,10 +88,10 @@ describe("reading a session that predicts", () => {
       }))
     }) {}
     class Page extends Node.Service<Page>()("Page", {
-      make: Effect.fnUntraced(function*() { yield* Node.follow(Arena, ArenaView, { in: yield* Session.add("Arena", arena) }) })
+      make: Effect.fnUntraced(function*() { yield* Node.follow(Arena, ArenaView, { in: yield* Session.add("Arena", arena.game, { at: Session.room("room") }) }) })
     }) {}
     const view = Browser.surface(Page, { size: [10, 10] })
-    return inRoom(arena, Story.run(view, { actions: [Pad] }).pipe(Effect.provide(Canvas.layer)), room => Effect.gen(function*() {
+    return inRoom(arena, Story.run(view, { input: [Pad] }).pipe(Effect.provide(Canvas.layer)), room => Effect.gen(function*() {
       yield* race(room, Effect.sync(() => void room.story.paint(view)))
       expect(changes(drawn)).toEqual(["0/null", "1/1"])
     }))
@@ -138,7 +139,7 @@ describe("reading a session that predicts", () => {
     class Leaf extends Node.Service<Leaf>()("Leaf", { make: () => counted }) {}
     class Mid extends Node.Service<Mid>()("Mid", { make: () => Effect.asVoid(Leaf.add("Leaf")) }) {}
     class Root extends Node.Service<Root>()("Root", { make: () => Effect.tap(counted, Mid.add("Mid")) }) {}
-    const match = Session.online(Node.simulation(Root), { room: "room", seats: 2 })
+    const match = many(Node.simulation(Root), { room: "room", seats: 2 })
     const seen: { readonly now: number; readonly agreed: number | undefined }[] = []
     class LeafView extends Node.Service<LeafView>()("LeafView", {
       make: ({ n }: Node.Observed<typeof Leaf>) => Canvas.paint(() =>
@@ -146,7 +147,7 @@ describe("reading a session that predicts", () => {
     }) {}
     class Page extends Node.Service<Page>()("Page", {
       make: Effect.fnUntraced(function*() {
-        const here = yield* Session.add("Match", match)
+        const here = yield* Session.add("Match", match.game, { at: Session.room("room") })
         yield* Node.follow(Leaf, LeafView, { in: here })
         return { match: here }
       })
@@ -166,9 +167,9 @@ describe("reading a session that predicts", () => {
   it("has one state in a session of this machine alone", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       class Page extends Node.Service<Page>()("Page", {
-        make: () => Effect.map(Session.add("Arena", Session.local(ArenaGame)), match => ({ match }))
+        make: () => Effect.map(Session.add("Arena", ArenaGame), match => ({ match }))
       }) {}
-      const story = yield* Story.run(Browser.node(Page, h => h.div.children("page")), { actions: [Pad] })
+      const story = yield* Story.run(Browser.node(Page, h => h.div.children("page")), { input: [Pad] })
       yield* story.press(0, Pad.Grab)
       expect(yield* story.look(Arena, arena => arena.owner)).toBe("0")
       expect(yield* story.read(page => page.match.read(arena => arena.owner))).toEqual(Option.some("0"))
@@ -185,7 +186,7 @@ describe("reading a session that predicts", () => {
         })
       }) {}
       class Page extends Node.Service<Page>()("Page", {
-        make: () => Effect.asVoid(Session.add("Clock", Session.local(Node.simulation(Clock))))
+        make: () => Effect.asVoid(Session.add("Clock", Node.simulation(Clock)))
       }) {}
       const open = page(above(Page as unknown as Kind, {}, [], []), {}, Context.empty(), { globals: new Set() })
       const [path, session] = [...open.sessions][0]!
@@ -213,7 +214,7 @@ describe("a page around a session that predicts", () => {
     started.length = 0
     class Watching extends Node.Service<Watching>()("Watching", {
       make: Effect.fnUntraced(function*() {
-        const match = yield* Session.add("Arena", arena)
+        const match = yield* Session.add("Arena", arena.game, { at: Session.room("room") })
         const heard = yield* Node.group("Heard", Fanfare), seen = yield* Node.group("Seen", Fanfare)
         yield* Node.connect(match.heard(Taken), ({ by }) => heard.spawn({ owner: `heard ${by}` }))
         yield* Node.process(Effect.gen(function*() {
@@ -222,7 +223,7 @@ describe("a page around a session that predicts", () => {
         }))
       })
     }) {}
-    return inRoom(arena, Story.run(Browser.node(Watching, h => h.div()), { actions: [Pad] }), room => Effect.gen(function*() {
+    return inRoom(arena, Story.run(Browser.node(Watching, h => h.div()), { input: [Pad] }), room => Effect.gen(function*() {
       const stood: (string | undefined)[] = []
       yield* race(room, Effect.gen(function*() { stood.push(yield* room.story.look(Podium, podium => podium.player)) }))
       expect(changes(stood)).toEqual(["0", "1"])
@@ -233,7 +234,7 @@ describe("a page around a session that predicts", () => {
   it("leaves the room on the result the room agreed on", () => {
     // The page shows the result on its own once it reads one, which ends the session.
     class Table extends Node.Service<Table>()("Table", {
-      make: () => Effect.map(Session.add("Arena", arena), match => ({ match }))
+      make: () => Effect.map(Session.add("Arena", arena.game, { at: Session.room("room") }), match => ({ match }))
     }) {}
     class Result extends Node.Service<Result>()("Result", {
       make: Effect.fnUntraced(function*() {
@@ -251,7 +252,7 @@ describe("a page around a session that predicts", () => {
         return { winner: winner.get }
       })
     }) {}
-    return inRoom(arena, Story.run(Browser.node(Result, h => h.div()), { actions: [Pad] }), room => Effect.gen(function*() {
+    return inRoom(arena, Story.run(Browser.node(Result, h => h.div()), { input: [Pad] }), room => Effect.gen(function*() {
       yield* race(room)
       expect(yield* room.story.read(result => result.winner)).toBe("1")
       expect(room.links()).toEqual({ joined: 1, left: 1 })
@@ -272,32 +273,32 @@ describe("a panel of the page over a session that predicts", () => {
   class Street extends Node.Service<Street>()("Street", {
     make: Effect.fnUntraced(function*() {
       const walked = yield* Node.state(0), claps = yield* Node.state(0)
-      yield* Node.connect(Node.pressed(Way.Leave), () => claps.update(n => n + 1))
+      yield* Node.connect(Player.anyone.pressed(Way.Leave), () => claps.update(n => n + 1))
       yield* Node.process(Effect.gen(function*() {
-        for (const player of yield* Node.players) {
-          const { Walk } = yield* Node.input(Way, player)
+        for (const { id: player } of yield* Player.all) {
+          const { Walk } = yield* Player.of(player).read(Way)
           yield* walked.update(n => n + Walk)
         }
       }))
       return { walked: walked.get, claps: claps.get }
     })
   }) {}
-  const street = Session.online(Node.simulation(Street, { input: [Way] }), { room: "room", seats: 2 })
+  const street = many(Node.simulation(Street, { input: [Way] }), { room: "room", seats: 2 })
   const walked = (story: Story.Local) => story.look(Street, street => street.walked)
 
   it("holds the stick from the tick after it opened, and gives it back when it closes", () => {
-    class Panel extends Node.Service<Panel>()("Panel", { make: () => Node.capture([Way.Walk]) }) {}
+    class Panel extends Node.Service<Panel>()("Panel", { make: () => Seat.anyone.capture([Way.Walk]) }) {}
     class Town extends Node.Service<Town>()("Town", {
       make: Effect.fnUntraced(function*() {
-        yield* Session.add("Street", street)
+        yield* Session.add("Street", street.game, { at: Session.room("room") })
         const panels = yield* Node.group("Panels", Panel)
-        yield* Node.connect(Node.pressed(Way.Ring), Effect.fnUntraced(function*() {
+        yield* Node.connect(Seat.anyone.pressed(Way.Ring), Effect.fnUntraced(function*() {
           if ((yield* panels.all).length > 0) yield* panels.free()
           else yield* panels.spawn()
         }))
       })
     }) {}
-    return inRoom(street, Story.run(Browser.node(Town, h => h.div()), { actions: [Way] }), ({ story, play }) =>
+    return inRoom(street, Story.run(Browser.node(Town, h => h.div()), { input: [Way] }), ({ story, play }) =>
       Effect.gen(function*() {
         yield* story.hold(0, Way.Walk, 1)
         yield* play(3)
@@ -319,12 +320,12 @@ describe("a panel of the page over a session that predicts", () => {
     // Both answer to Enter. The square takes the deal for the panel, so while the panel is open nobody jumps.
     class Panel extends Node.Service<Panel>()("Panel", {
       make: Effect.fnUntraced(function*({ deal }: { readonly deal: Effect.Effect<void> }) {
-        yield* Node.connect(Node.pressed(Way.Deal), () => deal)
+        yield* Node.connect(Seat.anyone.pressed(Way.Deal), () => deal)
       })
     }) {}
     class Square extends Node.Service<Square>()("Square", {
       make: Effect.fnUntraced(function*() {
-        yield* Node.capture([Way.Deal])
+        yield* Seat.anyone.capture([Way.Deal])
         const deals = yield* Node.state(0)
         const panels = yield* Node.group("Panels", Panel)
         yield* panels.spawn({ deal: deals.update(n => n + 1) })
@@ -334,12 +335,12 @@ describe("a panel of the page over a session that predicts", () => {
     class Place extends Node.Service<Place>()("Place", {
       make: Effect.fnUntraced(function*() {
         const square = yield* Square.add("Square"), jumps = yield* Node.state(0)
-        yield* Node.connect(Node.pressed(Way.Jump), () => jumps.update(n => n + 1))
+        yield* Node.connect(Seat.anyone.pressed(Way.Jump), () => jumps.update(n => n + 1))
         return { done: Effect.all([square.deals, jumps.get]), close: square.close }
       })
     }) {}
     return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(Browser.node(Place, h => h.div()), { actions: [Way] })
+      const story = yield* Story.run(Browser.node(Place, h => h.div()), { input: [Way] })
       yield* story.tap(0, Input.key("Enter"))
       expect(yield* story.read(place => place.done)).toEqual([1, 0])
       yield* story.click(Place, place => place.close)
@@ -350,16 +351,16 @@ describe("a panel of the page over a session that predicts", () => {
 
   it("lets no click through to the match while it holds everything back", () => {
     class Show extends Node.Service<Show>()("Show", {
-      make: () => Effect.andThen(Node.capture("all"), Node.after("0.25 seconds", Node.free))
+      make: () => Effect.andThen(Seat.anyone.capture("all"), Node.after("0.25 seconds", Node.free))
     }) {}
     class Fair extends Node.Service<Fair>()("Fair", {
       make: Effect.fnUntraced(function*() {
-        yield* Session.add("Street", street)
+        yield* Session.add("Street", street.game, { at: Session.room("room") })
         const shows = yield* Node.group("Shows", Show)
         return { start: Effect.asVoid(shows.spawn()) }
       })
     }) {}
-    return inRoom(street, Story.run(Browser.node(Fair, h => h.div()), { actions: [Way] }), ({ story, play }) =>
+    return inRoom(street, Story.run(Browser.node(Fair, h => h.div()), { input: [Way] }), ({ story, play }) =>
       Effect.gen(function*() {
         yield* story.click(Fair, fair => fair.start)
         const clap = Effect.gen(function*() {
@@ -381,23 +382,23 @@ describe("a node that only the prediction has", () => {
     class Speaker extends Node.Service<Speaker>()("Speaker", {
       make: Effect.fnUntraced(function*() {
         const said = yield* Node.state<readonly string[]>([]), bows = yield* Node.state(0)
-        yield* Node.connect(Node.pressed(Say.Say), ({ data }) => said.update(all => [...all, data.text]))
-        yield* Node.connect(Node.pressed(Say.Bow), () => bows.update(n => n + 1))
+        yield* Node.connect(Player.anyone.pressed(Say.Say), ({ data }) => said.update(all => [...all, data.text]))
+        yield* Node.connect(Player.anyone.pressed(Say.Bow), () => bows.update(n => n + 1))
         return { done: Effect.all({ said: said.get, bows: bows.get }) }
       })
     }) {}
     class Hall extends Node.Service<Hall>()("Hall", {
       make: Effect.fnUntraced(function*() {
         const speakers = yield* Node.group("Speakers", Speaker)
-        yield* Node.connect(Node.pressed(Pad.Grab), () => speakers.spawn())
+        yield* Node.connect(Player.anyone.pressed(Pad.Grab), () => speakers.spawn())
         return { speakers: Effect.flatMap(speakers.all, Effect.forEach(speaker => speaker.done)) }
       })
     }) {}
-    const match = Session.online(Node.simulation(Hall, { input: [Pad, Say] }), { room: "room", seats: 2 })
+    const match = many(Node.simulation(Hall, { input: [Pad, Say] }), { room: "room", seats: 2 })
     class Town extends Node.Service<Town>()("Town", {
-      make: () => Effect.map(Session.add("Hall", match), match => ({ match }))
+      make: () => Effect.map(Session.add("Hall", match.game, { at: Session.room("room") }), match => ({ match }))
     }) {}
-    const open = Story.run(Browser.node(Town, h => h.div.children("town")), { actions: [Pad, Say] })
+    const open = Story.run(Browser.node(Town, h => h.div.children("town")), { input: [Pad, Say] })
     return inRoom(match, open, ({ story, host, play }) => Effect.gen(function*() {
       yield* story.click(Hall, Pad.Grab)
       yield* play(1)

@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "@effect/vitest"
 import { Effect } from "effect"
 import { cdp, userEvent } from "vitest/browser"
-import { Node, Node2D } from "arcadekit"
+import { Node, Node2D, Player, Seat } from "arcadekit"
 import { Canvas, Draw2D } from "arcadekit/browser"
 import { Pixi } from "@arcadekit/pixi"
 import { UI } from "arcadekit/ui"
@@ -17,7 +17,7 @@ const field = (log: string[], props: Partial<UI.TextFieldProps> = {}, kept = (te
     label: "Name", value: { get: name.get, set: text => name.set(kept(text)) }, ...half, ...props
   })
   yield* Node.connect(made.submitted, () => Effect.map(name.get, name => void log.push(`sent ${name}`)))
-  yield* Node.connect(Node.pressed(UI.Keys.Cancel), () => Effect.sync(() => void log.push("cancel")))
+  yield* Node.connect(Player.anyone.pressed(UI.Keys.Cancel), () => Effect.sync(() => void log.push("cancel")))
   return made
 }) as Effect.Effect<unknown, never, any>
 const input = (element: HTMLElement) => element as HTMLInputElement
@@ -122,7 +122,7 @@ describe.each([["in the canvas", true, Canvas.layer], ["over the canvas", false,
   }))
 
   it.live("a menu is left with its keys from a field in it", () => Effect.gen(function*() {
-    const { log, frame, named } = yield* opened(log => Effect.andThen(Node.capture([UI.Keys]), UI.Column.add("Menu", { gap: 0 }, list(
+    const { log, frame, named } = yield* opened(log => Effect.andThen(Player.anyone.capture([UI.Keys]), UI.Column.add("Menu", { gap: 0 }, list(
       field(log), button(log, "Save", { minHeight: 30, padding: 0 })
     ))))
     yield* mouse("mousePressed", 100, 40, 1)
@@ -152,7 +152,7 @@ describe.each([["in the canvas", true, Canvas.layer], ["over the canvas", false,
       open = over.set(true) as Effect.Effect<unknown>
       yield* field(log)
       yield* button(log, "Over", { align: { x: "start", y: "start" }, minWidth: 50, maxWidth: 50, minHeight: 20, maxHeight: 20, padding: 0 })
-      class Menu extends Node.Service<Menu>()("Menu", { make: () => Effect.andThen(Node.capture("all"), UI.column({ label: "Menu", skin: "panel", align: { x: "end" } })) }) {}
+      class Menu extends Node.Service<Menu>()("Menu", { make: () => Effect.andThen(Seat.anyone.capture("all"), UI.column({ label: "Menu", skin: "panel", align: { x: "end" } })) }) {}
       const menus = yield* Node.group("Menus", Menu)
       yield* Node.process(Effect.flatMap(over.get, now => now ? Effect.andThen(over.set(false), menus.spawn()) : Effect.void))
     }))
@@ -171,7 +171,7 @@ describe.each([["in the canvas", true, Canvas.layer], ["over the canvas", false,
   }))
 
   it.live("a field in a list is cut with it, and a finger that scrolls does not open the keyboard", () => Effect.gen(function*() {
-    const { frame, named } = yield* opened(() => Effect.andThen(Node.capture([UI.Keys]), UI.Scroll.add("List", { label: "List", padding: 0, margin: { top: 20, bottom: 20 } },
+    const { frame, named } = yield* opened(() => Effect.andThen(Player.anyone.capture([UI.Keys]), UI.Scroll.add("List", { label: "List", padding: 0, margin: { top: 20, bottom: 20 } },
       UI.Column.add("Rows", { gap: 0 }, list(...[0, 1, 2, 3].map(i => UI.TextField.add(`${i}`, {
         label: `${i}`, value: { get: Effect.succeed(""), set: () => Effect.void }, minHeight: 40, maxHeight: 40
       })))))))
@@ -240,7 +240,7 @@ describe.each([["in the canvas", true, Canvas.layer], ["over the canvas", false,
   }))
 
   it.live("the focus goes through HTML in the order of the page, and stays there until the player leaves", () => Effect.gen(function*() {
-    const { frame, find, named, log } = yield* opened(log => Effect.andThen(Node.capture([UI.Keys]), UI.Column.add("Menu", { gap: 0 }, list(
+    const { frame, find, named, log } = yield* opened(log => Effect.andThen(Player.anyone.capture([UI.Keys]), UI.Column.add("Menu", { gap: 0 }, list(
       button(log, "First", { minHeight: 15, maxHeight: 15, padding: 0 }), news, button(log, "Last", { minHeight: 15, maxHeight: 15, padding: 0 })
     ))))
     yield* Effect.promise(() => vi.waitFor(() => expect(find("#like")).not.toBe(null)))

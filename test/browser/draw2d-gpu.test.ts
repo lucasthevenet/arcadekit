@@ -88,7 +88,7 @@ it.live("draws a layer of the plane below what follows a game in space", () => i
     })
   }) {}
   const { at, handle } = yield* opened(Browser.surface(page(Effect.gen(function*() {
-    const match = yield* Session.add("Match", Session.local(Node.simulation(Ship)))
+    const match = yield* Session.add("Match", Node.simulation(Ship))
     yield* Node.follow(Ship, Fuel, { in: match })
   })), { size }))
   for (let i = 0; i < 3; i++) yield* handle.tick

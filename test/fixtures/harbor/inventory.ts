@@ -1,23 +1,23 @@
 import { Effect } from "effect"
-import { Node, type Player } from "arcadekit"
+import { Input, Node } from "arcadekit"
 import { Sail, Ui } from "./controls.ts"
 
 export const items = ["Turbo", "Anchor"] as const
 export type Item = typeof items[number]
 
-/** A child of one boat. It holds back the actions of that boat's player and of nobody else. */
+/** A child of one boat. It belongs to the player of that boat, so it holds back theirs and nobody else's. */
 export class Inventory extends Node.Service<Inventory>()("Inventory", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
-    yield* Node.capture([Ui, Sail.Steer], player)
+  make: Effect.gen(function*() {
+    yield* Input.capture([Ui, Sail.Steer])
     const index = yield* Node.state(0)
     const used = yield* Node.signal<Item>()
-    yield* Node.connect(Node.pressed(Ui.Up, player), () => index.update(i => (i + items.length - 1) % items.length))
-    yield* Node.connect(Node.pressed(Ui.Down, player), () => index.update(i => (i + 1) % items.length))
-    yield* Node.connect(Node.pressed(Ui.Confirm, player), Effect.fnUntraced(function*() {
+    yield* Node.connect(Input.pressed(Ui.Up), () => index.update(i => (i + items.length - 1) % items.length))
+    yield* Node.connect(Input.pressed(Ui.Down), () => index.update(i => (i + 1) % items.length))
+    yield* Node.connect(Input.pressed(Ui.Confirm), Effect.fnUntraced(function*() {
       yield* used.emit(items[yield* index.get] ?? "Anchor")
       yield* Node.free
     }))
-    yield* Node.connect(Node.pressed(Ui.Back, player), () => Node.free)
+    yield* Node.connect(Input.pressed(Ui.Back), () => Node.free)
     return { index: index.get, used }
   })
 }) {}

@@ -47,7 +47,7 @@ it.live("keeps the Pixi objects of a node for as long as it follows the game", (
   }) {}
   class Page extends Node.Service<Page>()("Page", {
     make: Effect.fnUntraced(function*() {
-      const match = yield* Session.add("Match", Session.local(Water))
+      const match = yield* Session.add("Match", Water)
       yield* Node.follow(Buoy, BuoyView, { in: match })
       yield* Draw2D.Camera.add("Camera", { zoom: Effect.sync(() => zoom) })
     })

@@ -278,6 +278,16 @@ test("scrub and export a recorded game", async ({ browser }) => {
   await dispose()
 })
 
+test("show whose branch a node is in", async ({ browser }) => {
+  const { ui, tick, dispose } = await setup(browser, "track")
+  await tick(1)
+  const content = ui.locator("#content")
+  assert.doesNotMatch(await content.locator(".held").innerText(), /Player/, "the track belongs to nobody")
+  await content.getByRole("button", { name: /^Car/ }).nth(1).click()
+  assert.match((await content.locator(".held").innerText()).replaceAll(/\s+/g, " "), /Player \{2\} id "?1"? slot 1/)
+  await dispose()
+})
+
 test("step the ECS world of a bare session", async ({ browser }) => {
   const { page, ui, click, tick, dispose } = await setup(browser, "couriers")
   await tick(1)

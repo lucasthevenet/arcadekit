@@ -65,10 +65,10 @@ Each value is plain or an Effect, and you can leave any of them out. Lengths are
 `camera.screenToWorld` turns a point of the surface into the point of the world that the camera last showed there. [Read the pointer](/guides/input/#sources) on the surface, and turn it into units with the size of `Browser.screen`.
 
 ```ts
-import { Input } from "arcadekit"
+import { Input, Seat } from "arcadekit"
 
 const Pick = Input.actions("Pick", {
-  Tap: Input.button([Input.press({ surface: true })]),
+  Tap: Input.button([Input.click({ surface: true })]),
   X: Input.axis([Input.pointer("x", { surface: true })]),
   Y: Input.axis([Input.pointer("y", { surface: true })])
 })
@@ -76,8 +76,8 @@ const Pick = Input.actions("Pick", {
 class Flag extends Node.Service<Flag>()("Flag", {
   make: Effect.gen(function*() {
     const at = yield* Node.state(Vec2.zero), camera = yield* Draw2D.Camera.add("Camera", { zoom: 2, bounds: park })
-    yield* Node.connect(Node.pressed(Pick.Tap), Effect.fn(function*({ player }) {
-      const { X, Y } = yield* Node.input(Pick, player), { size: [width, height] } = yield* Browser.screen
+    yield* Node.connect(Seat.anyone.pressed(Pick.Tap), Effect.fn(function*({ by }) {
+      const { X, Y } = yield* Seat.of(by).read(Pick), { size: [width, height] } = yield* Browser.screen
       const point = yield* camera.screenToWorld({ x: (X + 1) / 2 * width, y: (Y + 1) / 2 * height })
       if (point) yield* at.set(point)
     }))

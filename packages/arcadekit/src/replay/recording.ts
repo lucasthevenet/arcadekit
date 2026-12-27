@@ -1,10 +1,10 @@
 /**
  * What a session needs to run again, and nothing else.
  *
- * A recording holds the seed, the root props, the roster changes and one frame per member per tick, taken after the
- * local pass. Playback is a plain loop over the kernel's tick, so there is no second copy of it. A simulation starts no
- * effects, so playback needs only the solver of its physics. A policy result travels as a `Message.authority` inside the
- * authority's frame, so it is replayed like any other input and the policy never runs again.
+ * A recording holds the seed, the root props, who came and went, and for each tick one frame per member and what the
+ * authority said, taken after the local pass. Playback is a plain loop over the kernel's tick, so there is no second copy
+ * of it. A simulation starts no effects, so playback needs only the solver of its physics. A policy result is a
+ * `Message.authority`, so it is replayed like any other input and the policy never runs again.
  */
 import type * as Context from "effect/Context"
 import * as Data from "effect/Data"
@@ -13,8 +13,9 @@ import * as Schema from "effect/Schema"
 import { Frame as FrameCodec } from "../input/frame.js"
 import { compiledOf, decodeProps, type Game, type ServicesOf, type Shape } from "../internal/kernel/game.js"
 import { load, save } from "../internal/kernel/checkpoint.js"
+import { alike, type Member, Members, members } from "../internal/kernel/players.js"
 import { program, type Program } from "../internal/kernel/program.js"
-import type { Fact, Input, State } from "../internal/kernel/records.js"
+import { type Fact, type Input, Notes, type State } from "../internal/kernel/records.js"
 import type { Confirmed } from "../internal/kernel/timeline.js"
 import { replay as replayFormat } from "../internal/formats.js"
 import { freeze } from "../internal/data.js"
@@ -47,10 +48,12 @@ const counter = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.
 const digest = Schema.String.check(Schema.isPattern(/^[0-9a-f]{16}$/))
 const text = Schema.String.check(Schema.isNonEmpty())
 
-/** A roster change. A member holds one slot, so a list that names somebody twice is damaged. */
-const change = Schema.Struct({ at: counter, members: Schema.Array(Schema.String).check(Schema.isUnique()) })
+/** Everybody in the match from one tick on. A list that names somebody twice is damaged. */
+const change = Schema.Struct({ at: counter, players: Members })
 const entry = Schema.Struct({
   frames: Schema.Record(Schema.String, FrameCodec),
+  /** What the authority said. */
+  told: Schema.optionalKey(Notes),
   /** The fingerprint of this tick's checkpoint, on the ticks the recorder fingerprints. */
   hash: Schema.optionalKey(digest),
   /** A checkpoint, so a replay can start here instead of at the beginning. */
@@ -68,10 +71,8 @@ const format = Schema.Struct({
   start: counter,
   /** The checkpoint of `start`. */
   checkpoint: Schema.String,
-  /** Whose frames may carry a `Message.authority`. It need not be a member. */
-  authority: Schema.optionalKey(Schema.String),
-  /** Roster changes in tick order. The first one is the roster of the first recorded tick. */
-  roster: Schema.NonEmptyArray(change),
+  /** Who came, went, dropped and returned, in tick order. The first one is of the first recorded tick. */
+  players: Schema.NonEmptyArray(change),
   ticks: Schema.Array(entry)
 })
 
@@ -89,7 +90,6 @@ export const fingerprint = (program: Program, state: State): string =>
 export interface RecorderOptions {
   /** The root's props as JSON. Asked for with each snapshot, so props that have no JSON form stop no session. */
   readonly props?: () => Schema.Json
-  readonly authority?: string
   /** Fingerprint and anchor every nth tick. Zero records neither. */
   readonly checkpointInterval?: number
 }
@@ -107,36 +107,32 @@ export interface Recorder {
  * @since 1.0.0-alpha.3
  */
 export function recorder(program: Program, start: State, options: RecorderOptions = {}): Recorder {
-  const { props = () => ({}), authority, checkpointInterval = 60 } = options
+  const { props = () => ({}), checkpointInterval = 60 } = options
   if (!Number.isSafeInteger(checkpointInterval) || checkpointInterval < 0) {
     throw new RangeError("Expected a nonnegative checkpoint interval")
   }
   const anchor = save(program, start)
-  const roster: { readonly at: number; readonly members: readonly string[] }[] = []
+  const changes: (typeof change.Type)[] = []
   const ticks: (typeof entry.Type)[] = []
-  let last: readonly string[] | undefined
+  let last: readonly Member[] | undefined
   return {
     add({ tick, state, input }) {
       if (tick !== start.tick + ticks.length + 1) throw new RangeError(`Expected tick ${start.tick + ticks.length + 1}`)
-      if (last === undefined || last.join() !== input.roster.join()) {
-        roster.push({ at: tick, members: [...input.roster] })
-        last = input.roster
-      }
+      if (last === undefined || !alike(last, input.players)) changes.push({ at: tick, players: input.players })
+      last = input.players
       const marked = checkpointInterval > 0 && (tick - start.tick) % checkpointInterval === 0
       ticks.push({
         frames: input.frames,
+        ...(input.told && { told: input.told }),
         ...(marked && { hash: fingerprint(program, state), checkpoint: save(program, state) })
       })
     },
     snapshot(): Recording {
-      const changes: Recording["roster"] = roster.length > 0
-        ? [roster[0]!, ...roster.slice(1)]
-        : [{ at: start.tick + 1, members: [...start.roster] }]
+      const [first = { at: start.tick + 1, players: members(start.players) }, ...rest] = changes
       return freeze({
         format: replayFormat, game: program.name, seed: start.seed, props: props(),
         start: start.tick, checkpoint: anchor,
-        ...(authority !== undefined && { authority }),
-        roster: changes,
+        players: [first, ...rest],
         ticks: ticks.slice()
       })
     }
@@ -154,7 +150,7 @@ export const encode = (recording: Recording): string => JSON.stringify(recording
 const parse = Schema.decodeUnknownSync(format, strict)
 
 /**
- * Read a recording. A recording whose ticks, rosters or anchors do not line up is rejected.
+ * Read a recording. A recording whose ticks, players or anchors do not line up is rejected.
  *
  * @category Replay
  * @since 1.0.0-alpha.3
@@ -163,13 +159,13 @@ export function decode(json: string): Effect.Effect<Recording, InvalidReplay> {
   return Effect.try({
     try() {
       const tape = parse(JSON.parse(json))
-      const first = tape.roster[0]
-      if (first.at !== tape.start + 1) throw new TypeError("The first roster change must open the recording")
-      tape.roster.reduce((previous, next) => {
-        if (next.at <= previous) throw new TypeError("Roster changes must be in tick order")
+      const first = tape.players[0]
+      if (first.at !== tape.start + 1) throw new TypeError("The first players must open the recording")
+      tape.players.reduce((previous, next) => {
+        if (next.at <= previous) throw new TypeError("Players must come and go in tick order")
         return next.at
       }, tape.start)
-      if (tape.roster.at(-1)!.at > tape.start + tape.ticks.length) throw new TypeError("A roster change has no tick")
+      if (tape.players.at(-1)!.at > tape.start + tape.ticks.length) throw new TypeError("Players came or went after the last tick")
       for (const [index, item] of tape.ticks.entries()) {
         const tick = tape.start + index + 1
         if (item.checkpoint !== undefined && (JSON.parse(item.checkpoint) as State).tick !== tick) {
@@ -185,16 +181,15 @@ export function decode(json: string): Effect.Effect<Recording, InvalidReplay> {
   })
 }
 
-/** The roster of one tick: the newest change at or before it. */
-const rosterAt = (recording: Recording, tick: number): readonly string[] =>
-  recording.roster.findLast(item => item.at <= tick)?.members ?? recording.roster[0].members
+/** Who is in the match on one tick: the newest change at or before it. */
+const playersAt = (recording: Recording, tick: number): readonly Member[] =>
+  recording.players.findLast(item => item.at <= tick)?.players ?? recording.players[0].players
 
 /** What entered one tick, rebuilt from the recording. Frames are already post-routing, so nothing is routed again. */
-const inputAt = (recording: Recording, tick: number): Input => ({
-  roster: rosterAt(recording, tick),
-  frames: recording.ticks[tick - recording.start - 1]!.frames,
-  ...(recording.authority !== undefined && { authority: recording.authority })
-})
+const inputAt = (recording: Recording, tick: number): Input => {
+  const { frames, told } = recording.ticks[tick - recording.start - 1]!
+  return { players: playersAt(recording, tick), frames, ...(told && { told }) }
+}
 
 /** Why this game cannot replay the recording, when another one made it. */
 const foreign = (name: string, { game }: Recording) =>
@@ -344,7 +339,7 @@ export function verify<S extends Shape, R>(
 }
 
 /**
- * Compare two recordings in tick order: where they start, then who was in the match and what each player did. Anchors
+ * Compare two recordings in tick order: where they start, then who was in the match, what each player did and what the authority said. Anchors
  * both carry are compared too, so two runs of a changed game under the same input also part.
  *
  * @category Replay
@@ -358,9 +353,8 @@ export function diff(expected: Recording, actual: Recording): Diverged | undefin
   for (let i = 0; i < count; i++) {
     const tick = start + i + 1, a = expected.ticks[i], b = actual.ticks[i]
     if (!a || !b) return new Diverged({ tick, path: ["tick"], expected: a && tick, actual: b && tick })
-    const entered = (tape: Recording, frames: unknown) =>
-      JSON.parse(JSON.stringify({ roster: rosterAt(tape, tick), frames })) as Values.Json
-    const input = Values.diff(entered(expected, a.frames), entered(actual, b.frames))
+    const entered = (tape: Recording) => JSON.parse(JSON.stringify(inputAt(tape, tick))) as Values.Json
+    const input = Values.diff(entered(expected), entered(actual))
     if (input) return new Diverged({ tick, ...input })
     if (a.checkpoint === undefined || b.checkpoint === undefined) continue
     const state = parted(tick, a.checkpoint, b.checkpoint)

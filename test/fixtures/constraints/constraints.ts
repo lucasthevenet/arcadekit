@@ -1,5 +1,5 @@
 import { Effect, Option, Schema } from "effect"
-import { Input, Node, type Player } from "arcadekit"
+import { Input, Node, Player } from "arcadekit"
 import { Body, Body2D, Groups, Joint, Shape } from "arcadekit/physics/2d"
 
 export const Hike = Input.actions("Hike", {
@@ -18,14 +18,14 @@ class Platform extends Node.Service<Platform>()("Platform", {
 }) {}
 
 export class Hiker extends Node.Service<Hiker>()("Hiker", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
+  make: Effect.gen(function*() {
     const body = yield* Body2D.make(Body.kinematic({ shape: Shape.box(.58, .9) }), { x: 1, y: .46 })
     /** The way the held on-screen button points, or 0. */
     const steer = yield* Node.state<-1 | 0 | 1>(0)
     const way = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Hike.Steer, player), ({ by }) => steer.set(by))
+    yield* Node.connect(Input.pressed(Hike.Steer), ({ by }) => steer.set(by))
     yield* Node.process(Effect.gen(function*() {
-      const { Walk } = yield* Node.input(Hike, player)
+      const { Walk } = yield* Input.read(Hike)
       yield* way.set(Walk || (yield* steer.get))
       const dt = yield* Node.delta, { x } = yield* body.pose.get
       const step = Math.min(9.6 - x, Math.max(.4 - x, (yield* way.get) * 3.5 * dt))
@@ -66,8 +66,7 @@ export class BellWalk extends Node.Service<BellWalk>()("BellWalk", {
     const ledges = yield* Node.group("Platforms", Platform)
     for (const [from, to, top] of platforms) yield* ledges.spawn({ from, to, top })
     const bell = yield* Bell.add("Bell")
-    const hikers = yield* Node.group("Hikers", Hiker)
-    yield* Node.connect(Node.joined, player => hikers.spawn({ player }))
+    yield* Player.each("Hikers", Hiker)
     return { rings: bell.rings }
   })
 }) {}

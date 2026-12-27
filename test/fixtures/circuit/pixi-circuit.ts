@@ -47,7 +47,7 @@ class SprintView extends Node.Service<SprintView>()("SprintView", {
 
 class Run extends Node.Service<Run>()("Run", {
   make: Effect.fnUntraced(function*({ course }: OnCourse) {
-    const match = yield* Session.add("Match", Session.local(SprintGame, { props: { course } }))
+    const match = yield* Session.add("Match", SprintGame, { props: { course } })
     yield* Node.follow(Sprint, SprintView, { in: match })
     return { match }
   })
@@ -62,7 +62,7 @@ const RunView = Browser.node(Run, h =>
 export const screen = Browser.node(garageOf(Run), h => h.main(...h.nodes(RunView)))
 
 export const play = (element: HTMLElement) =>
-  Browser.run(screen, element, { actions: [Pad] }).pipe(Effect.provide([Asset.layer(), Coral]))
+  Browser.run(screen, element, { input: [Pad] }).pipe(Effect.provide([Asset.layer(), Coral]))
 
 export const mount = (element: HTMLElement) => {
   const fiber = Effect.runFork(Effect.scoped(play(element)))

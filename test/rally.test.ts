@@ -6,16 +6,14 @@ import { Deferred, Effect, Layer, Option, Stream } from "effect"
 import { expect, it } from "vitest"
 import { Session } from "arcadekit"
 import { Canvas } from "arcadekit/browser"
-import { SessionHost } from "arcadekit/server"
 import { Story } from "arcadekit/testing"
 import { Transport } from "arcadekit/transport"
 import { ArenaGame, Pad } from "./fixtures/rally/rally.ts"
 import { Matchmaking, type News, Party, Rally, WebRally } from "./fixtures/rally/rally-page.ts"
+import { type Hosted, many, openHost } from "./hosting.ts"
 
 /** The page of the game, running without a display. */
 type Page = Story.Local<typeof Rally.Service>
-
-const signature = "slipstream/1"
 
 /**
  * A queue that answers only when the case says so, and a room on an in-process pair. The search holds its
@@ -25,11 +23,10 @@ function queueing() {
   const counts = { searches: 0, released: 0, parties: 0 }
   const rooms = new Map<string, {
     readonly connection: Transport.Connection
-    readonly member: string | null
     readonly over: Deferred.Deferred<void>
   }>()
   let asked: Deferred.Deferred<{ readonly bad: boolean }> | undefined
-  let served: SessionHost.Host | undefined
+  let served: Hosted | undefined
   let theirs: Transport.Connection | undefined
   /** A refused room is reported once the case has looked at the link, because the page lets go of the race then. */
   const refused = Deferred.makeUnsafe<void>()
@@ -57,16 +54,12 @@ function queueing() {
           const over = yield* Deferred.make<void>()
           theirs = other
           if (bad) {
-            rooms.set(room, { connection: mine, member: "0", over })
+            rooms.set(room, { connection: mine, over })
             yield* Effect.orDie(other.send("not a start packet"))
           } else {
-            const host = yield* SessionHost.host(
-              Session.online(ArenaGame, { props: { map: "circuit" }, room, seats: 2 }),
-              { match: room, signature, maxPlayers: 2, confirmationDelay: 2 }
-            )
-            const seat = yield* Effect.orDie(host.admit())
-            rooms.set(room, { connection: mine, member: seat.player, over })
-            yield* Effect.orDie(seat.serve(other))
+            const host = yield* openHost(many(ArenaGame, { props: { map: "circuit" }, room, seats: 2 }), { maxPlayers: 2, confirmationDelay: 2 })
+            rooms.set(room, { connection: mine, over })
+            yield* host.meet("0", other)
             served = host
           }
           // The search is also how the page hears that its match is over, and whether there was one.
@@ -80,12 +73,12 @@ function queueing() {
         }))
     }),
     Layer.succeed(Session.Transport)(Session.Transport.of({
-      join: room =>
+      connect: room =>
         Effect.gen(function*() {
           const held = rooms.get(room)
           if (held === undefined) return yield* Effect.fail(new Transport.Failure({ reason: "closed" }))
           yield* Effect.addFinalizer(() => Effect.asVoid(Deferred.succeed(held.over, undefined)))
-          return { connection: held.connection, member: held.member, signature, maxPlayers: 2 }
+          return held.connection
         })
     }))
   )
@@ -174,10 +167,10 @@ const seen = (story: Page, slot: "practice" | "race") =>
   story.read(Effect.fnUntraced(function*(rally) {
     const match = yield* matchOf(rally, slot)
     if (!match) return undefined
-    const [me] = yield* match.seats
+    const [me] = yield* match.mine
     const track = yield* match.predicted(({ map, lanes }) => Effect.map(lanes, lanes => ({ map, lanes })))
     return Option.getOrUndefined(Option.map(track, track => ({
-      ...track, boosts: track.lanes.find(({ player }) => player === me?.player)?.boosts
+      ...track, boosts: track.lanes.find(({ player }) => player === me?.player.id)?.boosts
     })))
   }))
 
@@ -187,7 +180,7 @@ const boosts = (story: Page, slot: "practice" | "race") => Effect.map(seen(story
 it("keeps practice playable through a search, and a cancel hands the reservation back", () => {
   const queue = queueing()
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const story = yield* Story.run(WebRally, { actions: [Pad], seats: 1 })
+    const story = yield* Story.run(WebRally, { input: [Pad], seats: 1 })
     yield* beat(story, queue)
     expect(yield* status(story, "practice")).toBe("live")
 
@@ -211,7 +204,7 @@ it("keeps practice playable through a search, and a cancel hands the reservation
 it("plays the match once its link is live and brings a fresh practice back when the link breaks", () => {
   const queue = queueing()
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const story = yield* Story.run(WebRally, { actions: [Pad], seats: 1 })
+    const story = yield* Story.run(WebRally, { input: [Pad], seats: 1 })
     yield* beat(story, queue)
     yield* story.press(0, Pad.Boost)
     yield* settle(story, queue, 2)
@@ -221,16 +214,16 @@ it("plays the match once its link is live and brings a fresh practice back when 
     yield* until(story, queue, () => true)
 
     expect(yield* reaches(story, queue, new Set(["live"]))).toBe("live")
-    // A racer joins in the first tick that its member plays.
+    // A racer joins in the first tick that its player is in.
     const race = yield* awaits(story, queue, seen(story, "race"), track => track?.lanes.length === 2)
     expect((yield* state(story)).room).toBe("race-1")
-    // The match is the circuit, with two members on it; practice holds its last frame beside it.
+    // The match is the circuit, with two racers on it; practice holds its last frame beside it.
     expect(race?.map).toBe("circuit")
     expect(race?.lanes.length).toBe(2)
     const held = yield* boosts(story, "practice")
     expect(held).toBe(1)
 
-    // A boost now goes to this page's member of the match, and to nobody else's.
+    // A boost now goes to this page's racer in the match, and to nobody else's.
     yield* story.press(0, Pad.Boost)
     yield* settle(story, queue, 12)
     expect(yield* boosts(story, "race")).toBe(1)
@@ -250,7 +243,7 @@ it("plays the match once its link is live and brings a fresh practice back when 
 it("stays in practice when a room arrives after the search was called off", () => {
   const queue = queueing()
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const story = yield* Story.run(WebRally, { actions: [Pad], seats: 1 })
+    const story = yield* Story.run(WebRally, { input: [Pad], seats: 1 })
     yield* beat(story, queue)
     yield* play(story, queue)
     yield* story.click(Rally, rally => rally.cancel)
@@ -268,7 +261,7 @@ it("stays in practice when a room arrives after the search was called off", () =
 it("keeps practice when the room refuses the page, and reports the break on the link", () => {
   const queue = queueing()
   return Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-    const story = yield* Story.run(WebRally, { actions: [Pad], seats: 1 })
+    const story = yield* Story.run(WebRally, { input: [Pad], seats: 1 })
     yield* beat(story, queue)
     yield* story.press(0, Pad.Boost)
     yield* settle(story, queue, 2)
@@ -298,7 +291,7 @@ it("gives the room and the party back when the page leaves and then goes away", 
   const queue = queueing()
   return Effect.runPromise(Effect.gen(function*() {
     yield* Effect.scoped(Effect.gen(function*() {
-      const story = yield* Story.run(WebRally, { actions: [Pad], seats: 1 })
+      const story = yield* Story.run(WebRally, { input: [Pad], seats: 1 })
       yield* beat(story, queue)
       expect(queue.parties()).toBe(1)
       yield* play(story, queue)

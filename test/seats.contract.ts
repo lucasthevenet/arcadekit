@@ -1,0 +1,164 @@
+/**
+ * What the types of seats and of a page's `input` refuse. Every case is a compile error, so checking the types is the test:
+ * a line under `@ts-expect-error` that starts to compile fails it.
+ */
+import { Context, Effect, Schema, type Scope } from "effect"
+import { Input, Node, Player, Seat, Session } from "arcadekit"
+import { Browser } from "arcadekit/browser"
+import { Replica } from "arcadekit/replication"
+import { Story } from "arcadekit/testing"
+
+declare const element: Element
+const runs = <A, E>(_: Effect.Effect<A, E, Scope.Scope>) => {}
+
+const Pad = Input.actions("Pad", {
+  Steer: Input.axis([Input.keys("KeyA", "KeyD")]), Boost: Input.button([Input.key("Space")]), Pick: Input.choice({ slot: Schema.Int })
+})
+const Keys = Input.actions("Keys", { Help: Input.button([Input.key("KeyH")]), Back: Input.button([Input.key("Escape")]) })
+
+class Car extends Node.Service<Car>()("Car", {
+  make: Effect.gen(function*() {
+    const x = yield* Node.state(0)
+    yield* Node.process(Effect.flatMap(Input.read(Pad), ({ Steer }) => x.update(x => x + Steer)))
+    return { x: x.get }
+  })
+}) {}
+class Track extends Node.Service<Track>()("Track", { make: Effect.asVoid(Player.each("Cars", Car)) }) {}
+const Race = Node.simulation(Track, { input: [Pad] })
+
+/** It asks for a seat in every way there is, and names none. */
+class Hud extends Node.Service<Hud>()("Hud", {
+  make: Effect.fnUntraced(function*(car: Node.Observed<typeof Car>) {
+    const { id } = yield* Seat.Me, me = yield* Player.Me, keys = yield* Input.bindings
+    yield* Input.capture([Keys.Help])
+    yield* Node.connect(Input.pressed(Keys.Help), () => keys.listen(Pad.Boost))
+    const seat: Seat.Id = id, player: Player.Id = me.id
+    // @ts-expect-error a seat is no player
+    const wrong: Player.Id = id
+    // @ts-expect-error an axis cannot be pressed
+    void Input.press(Pad.Steer)
+    return { x: car.x, seat, player, wrong, boost: Input.press(Pad.Boost), pick: Input.press(Pad.Pick({ slot: 1 })) }
+  })
+}) {}
+class Result extends Node.Service<Result>()("Result", {
+  make: Effect.fnUntraced(function*(_: { readonly match: Session.MatchOf<typeof Race> }) {
+    return { slot: (yield* Player.Me).slot }
+  })
+}) {}
+class Screen extends Node.Service<Screen>()("Screen", {
+  make: Effect.gen(function*() {
+    const match = yield* Session.add("Race", Race)
+    yield* Seat.follow(Car, Hud, { in: match })
+    yield* Seat.each("Results", Result, { in: match, props: () => ({ match }) })
+    // @ts-expect-error the class needs its props
+    yield* Seat.each("Bare", Result, { in: match })
+    // @ts-expect-error a HUD for this class is given what a car offers, and a track has none of it
+    yield* Seat.follow(Track, Hud, { in: match })
+  })
+}) {}
+const ScreenView = Browser.node(Screen, h => h.main("race"))
+
+// The game stands for its own actions, and nothing is left to ask for.
+runs(Browser.run(ScreenView, element, { input: [Keys, Race], seats: 2 }))
+runs(Browser.run(ScreenView, element, { input: [Keys, Pad] }))
+runs(Story.run(ScreenView, { input: [Keys, Race], seats: 2 }))
+runs(Browser.attach(ScreenView, element, { input: [Keys, Race] }))
+// @ts-expect-error the match hears nothing, because the page does not sample its actions
+runs(Browser.run(ScreenView, element, { input: [Keys] }))
+// @ts-expect-error the HUD waits for a key that the page does not sample
+runs(Browser.run(ScreenView, element, { input: [Race] }))
+// @ts-expect-error nothing is sampled
+runs(Browser.run(ScreenView, element, { input: [] }))
+// @ts-expect-error a story of a page says it too
+runs(Story.run(ScreenView, { input: [Keys] }))
+
+// A whole game as a page.
+const RaceView = Browser.node(Track, h => h.p("race"))
+runs(Browser.run(Browser.game(Race, RaceView), element, { input: [Race] }))
+// @ts-expect-error the game listens to actions that the page does not sample
+runs(Browser.run(Browser.game(Race, RaceView), element, { input: [Keys] }))
+
+// A match that is only shown.
+const Watch = Replica.define({ name: "watch", version: 1, shared: Schema.Struct({ x: Schema.Finite }), input: { Pick: Pad.Pick } })
+class Shown extends Node.Service<Shown>()("Shown", {
+  make: Effect.gen(function*() {
+    const match = yield* Session.watch("Race", Watch, { at: Session.room("harbor") })
+    return { model: match.model }
+  })
+}) {}
+const ShownView = Browser.node(Shown, h => h.p("race"))
+declare const transport: Context.Service.Shape<typeof Session.Transport>
+const online = Effect.provideService(Session.Transport, transport)
+runs(Browser.run(ShownView, element, { input: [Watch] }).pipe(online))
+runs(Browser.run(ShownView, element, { input: [Pad] }).pipe(online))
+// @ts-expect-error the view lists a choice that the page does not sample
+runs(Browser.run(ShownView, element, { input: [Keys] }).pipe(online))
+// @ts-expect-error the program still has to provide the way to the room
+runs(Browser.run(ShownView, element, { input: [Watch] }))
+
+/** A menu for one person. */
+class Menu extends Node.Service<Menu>()("Menu", {
+  make: Effect.gen(function*() {
+    yield* Input.capture("all")
+    yield* Node.connect(Input.pressed(Keys.Back), () => Node.free)
+    yield* Node.process(Input.read(Keys))
+    return { id: (yield* Seat.Me).id }
+  })
+}) {}
+class Pause extends Node.Service<Pause>()("Pause", {
+  make: Effect.gen(function*() {
+    const menus = yield* Seat.group("Menus", Menu)
+    yield* Node.connect(Seat.anyone.pressed(Keys.Help), ({ by }) => menus.spawn(by))
+    yield* Node.connect(Seat.of(Seat.first).pressed(Pad.Pick), ({ slot }) => Effect.succeed(slot.toFixed()))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Pick), ({ by, data }) => Effect.succeed([by, data.slot.toFixed()]))
+    // @ts-expect-error a number that nobody checked is no seat
+    void menus.spawn(1)
+    // @ts-expect-error a player is no seat
+    void menus.spawn("0" as Player.Id)
+    // @ts-expect-error a page has seats, and only a match has players
+    void Seat.of("0" as Player.Id)
+  })
+}) {}
+const PauseView = Browser.node(Pause, h => h.p("pause"))
+runs(Browser.run(PauseView, element, { input: [Keys, Pad] }))
+const MenuView = Browser.node(Menu, h => h.p("menu"))
+// @ts-expect-error a menu alone belongs to nobody
+runs(Browser.run(MenuView, element, { input: [Keys] }))
+
+/** Without a match nobody plays anybody. */
+class Who extends Node.Service<Who>()("Who", { make: Player.Me }) {}
+class Lost extends Node.Service<Lost>()("Lost", { make: Seat.each("Who", Who) }) {}
+// @ts-expect-error only `Seat.each` with a match, and `Seat.follow`, say whom a seat plays
+runs(Browser.run(Browser.node(Lost, h => h.p("lost")), element))
+
+/** Whether somebody is there is known to the match, and a page asks the match. */
+class There extends Node.Service<There>()("There", { make: Effect.asVoid(Node.every("1 second", Player.here)) }) {}
+class Asks extends Node.Service<Asks>()("Asks", {
+  make: Effect.flatMap(Session.add("Race", Race), match => Seat.each("There", There, { in: match }))
+}) {}
+// @ts-expect-error a page is no match
+runs(Browser.run(Browser.node(Asks, h => h.p("there")), element, { input: [Race] }))
+
+/** A page is no match. */
+class Crowd extends Node.Service<Crowd>()("Crowd", {
+  make: Node.connect(Player.joined, () => Effect.void)
+}) {}
+// @ts-expect-error nobody joins a page
+runs(Browser.run(Browser.node(Crowd, h => h.p("crowd")), element))
+
+/** A game knows nothing of machines. */
+class Seated extends Node.Service<Seated>()("Seated", { make: Seat.Me }) {}
+// @ts-expect-error a seat belongs to a page
+Session.run(Node.simulation(Seated))
+class Presses extends Node.Service<Presses>()("Presses", {
+  make: Effect.asVoid(Node.every("1 second", Input.press(Pad.Boost)))
+}) {}
+// @ts-expect-error a game cannot press a button
+Session.run(Node.simulation(Presses, { input: [Pad], players: 1 }))
+class Couch extends Node.Service<Couch>()("Couch", { make: Seat.each("Menus", Menu) }) {}
+// @ts-expect-error a game has no seats
+Session.run(Node.simulation(Couch, { input: [Keys] }))
+class Demo extends Node.Service<Demo>()("Demo", { make: Input.drive(Pad, Effect.succeed({ Boost: true })) }) {}
+class Stage extends Node.Service<Stage>()("Stage", { make: Effect.asVoid(Seat.each("Demos", Demo)) }) {}
+// @ts-expect-error a bot plays in a match, and a page is none
+runs(Browser.run(Browser.node(Stage, h => h.p("demo")), element, { input: [Pad] }))

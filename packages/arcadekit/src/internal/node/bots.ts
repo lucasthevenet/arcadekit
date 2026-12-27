@@ -1,0 +1,70 @@
+/** What bots do with the controls of a player, in place of the devices of that player. */
+import type * as Schema from "effect/Schema"
+import type { Action, Group } from "../../input/actions.js"
+import { type Entry, type Frame, neutral } from "../../input/frame.js"
+import { freeze } from "../data.js"
+import { scalar } from "../input.js"
+import type { State } from "./cell.js"
+import type { Run } from "./tree.js"
+
+/** What a bot does with each action of its group in one tick, by id: where an axis is, whether a button is down, the choices made. */
+export type Doing = Readonly<Record<string, number | boolean | readonly Schema.Json[]>>
+
+/** A node that works the controls of a player. */
+export interface Drive {
+  /** The owner of its branch. Without one it is the only player of the game. */
+  readonly player: string | undefined
+  /** Nothing leaves the controls to the devices of the player. */
+  readonly think: Run<Doing | undefined>
+  /** The buttons it held down in the last tick. */
+  readonly down: State<readonly string[]> & { readonly at: number }
+}
+
+/** What a bot said, by the name of each action, held to what a device could do. What it left out is let go. */
+export function doing(group: Group, said: Readonly<Record<string, unknown>>): Doing {
+  const unknown = Object.keys(said).find(name => !Object.hasOwn(group, name))
+  if (unknown !== undefined) throw new TypeError(`The bot drives ${unknown}, which is not in its group`)
+  const one = ({ control }: Action, value: unknown) => {
+    switch (control._tag) {
+      case "Axis": return scalar(Number(value ?? 0), control.steps)
+      case "Button": return value === true
+      case "Choice": return value === undefined ? [] : [control.encode(value as never)]
+      default: return control satisfies never
+    }
+  }
+  return Object.fromEntries(Object.entries(group).map(([name, action]) => [action.id, one(action, said[name])]))
+}
+
+const none: readonly string[] = freeze([])
+
+/**
+ * The frames of a tick once the bots have their hands on the controls, and what each bot holds down now. They come in the
+ * order in which they joined. The last one that wants an action has it, and for the others it stays up.
+ */
+export function driven(sent: Readonly<Record<string, Frame>>, bots: readonly {
+  readonly player: string
+  readonly was: readonly string[]
+  readonly doing: Doing | undefined
+}[]): { readonly frames: Readonly<Record<string, Frame>>; readonly down: readonly (readonly string[])[] } {
+  const taken = new Map<string, Record<string, Entry>>()
+  const down = bots.toReversed().map(({ player, was, doing }) => {
+    if (doing === undefined) return none
+    const has = taken.get(player) ?? {}, holds: string[] = []
+    taken.set(player, has)
+    for (const [action, value] of Object.entries(doing)) {
+      if (Object.hasOwn(has, action)) continue
+      if (value === true) holds.push(action)
+      has[action] = typeof value === "boolean" ? { held: value, pressed: value && !was.includes(action) } : value
+    }
+    return holds
+  }).reverse()
+  const frames = Object.fromEntries([...taken].map(([player, has]) => {
+    const { actions, groups } = sent[player] ?? neutral, free = (action: string) => !Object.hasOwn(has, action)
+    return [player, {
+      // Events come in the order of the entries. A device may name a button that is up, and that must not change the order.
+      actions: { ...Object.fromEntries(Object.entries(actions).filter(([action]) => free(action))), ...has },
+      groups: groups.map(group => group.filter(free)).filter(({ length }) => length > 1)
+    }]
+  }))
+  return { frames: { ...sent, ...frames }, down }
+}

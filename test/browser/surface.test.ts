@@ -3,7 +3,7 @@ import { expect, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Layer, Option } from "effect"
 import { vi } from "vitest"
 import { cdp } from "vitest/browser"
-import { Input, Node, Node2D, Node3D, Player, Session } from "arcadekit"
+import { Input, Node, Node2D, Node3D, Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D, Renderer } from "arcadekit/browser"
 import { Draw3D, Three } from "@arcadekit/three"
 import { Pixi } from "@arcadekit/pixi"
@@ -52,9 +52,9 @@ class Page extends Node.Service<Page>()("Page", {
     const menu = yield* Node.group("Menu", Menu), race = yield* Node.group("Race", Race)
     const at = yield* Node.state({ x: 0, y: 0 })
     yield* menu.spawn()
-    yield* Node.connect(Node.pressed(Pad.Next), () => Effect.andThen(menu.free(), race.spawn()))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Next), () => Effect.andThen(menu.free(), race.spawn()))
     yield* Node.process(Effect.gen(function*() {
-      const { X, Y } = yield* Node.input(Pad, Player.Id.make("0"))
+      const { X, Y } = yield* Seat.of(Seat.first).read(Pad)
       yield* at.set({ x: X, y: Y })
     }))
     return { at: at.get }
@@ -62,7 +62,7 @@ class Page extends Node.Service<Page>()("Page", {
 }) {}
 const opened = (view: unknown, layer: Layer.Layer<any>) => Effect.gen(function*() {
   const element = yield* stage
-  const handle = (yield* Effect.provide(Browser.attach(view as any, element, { actions: [Pad] } as any) as any, layer)) as Browser.Handle<any, never>
+  const handle = (yield* Effect.provide(Browser.attach(view as any, element, { input: [Pad] } as any) as any, layer)) as Browser.Handle<any, never>
   return { element, handle }
 })
 const next = (handle: Browser.Handle<any, never>, code = "KeyN") => Effect.gen(function*() {
@@ -111,7 +111,7 @@ it.live("takes its canvases with it, and says why a renderer cannot open", () =>
     make: Effect.fnUntraced(function*() {
       const race = yield* Node.group("Race", Race)
       yield* race.spawn()
-      yield* Node.connect(Node.pressed(Pad.Next), () => race.free())
+      yield* Node.connect(Seat.anyone.pressed(Pad.Next), () => race.free())
     })
   }) {}
   const shown = Browser.surface(Race, { size }), view = Browser.node(Screens, h => h.main(...h.nodes(shown)))
@@ -137,8 +137,8 @@ class Fading extends Node.Service<Fading>()("Fading", {
   make: Effect.fnUntraced(function*() {
     const tints = yield* Node.group("Tint", Tint), toasts = yield* Node.group("Toast", Menu)
     yield* tints.spawn({ fill: "red" })
-    yield* Node.connect(Node.pressed(Pad.Next), () => Effect.andThen(tints.free(), tints.spawn({ fill: "blue" })))
-    yield* Node.connect(Node.pressed(Pad.Toast), () => toasts.spawn())
+    yield* Node.connect(Seat.anyone.pressed(Pad.Next), () => Effect.andThen(tints.free(), tints.spawn({ fill: "blue" })))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Toast), () => toasts.spawn())
   })
 }) {}
 
@@ -230,7 +230,7 @@ class Track extends Node.Service<Track>()("Track", {
 }) {}
 class Chase extends Node.Service<Chase>()("Chase", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Match", Session.local(Node.simulation(Track)))
+    const match = yield* Session.add("Match", Node.simulation(Track))
     yield* Node.follow(Runner, RunnerView, { in: match })
     yield* Node.follow(Mark, MarkView, { in: match })
     const tick = Effect.map(match.predicted(() => Node.tick), Option.getOrElse(() => 0))

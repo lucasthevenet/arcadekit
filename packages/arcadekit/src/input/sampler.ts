@@ -375,7 +375,7 @@ export function sampler(options: SamplerOptions): Sampler {
       edges.clear()
       starts.clear()
       went.length = 0
-      return freeze({ actions, ...(Object.keys(turned).length > 0 && { turned }), groups, messages: [] })
+      return freeze({ actions, ...(Object.keys(turned).length > 0 && { turned }), groups })
     }
   }
 }

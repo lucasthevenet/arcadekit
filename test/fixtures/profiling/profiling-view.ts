@@ -7,7 +7,7 @@
  */
 import { Cause, Effect, Layer } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Node, Session } from "arcadekit"
+import { Input, Node, Seat, Session } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { Inspector } from "arcadekit/inspector"
 import { Rapier2D } from "@arcadekit/rapier/2d"
@@ -68,7 +68,7 @@ scores.forEach((value, i) => {
 /** A tap on the board drops one marble where it landed; space, or the button, drops twenty. */
 export const Pad = Input.actions("Pegdrop", {
   Aim: Input.axis([Input.pointer("x", { surface: true })]),
-  Drop: Input.button([Input.press({ surface: true })]),
+  Drop: Input.button([Input.click({ surface: true })]),
   Burst: Input.button([Input.key("Space")])
 })
 
@@ -94,14 +94,14 @@ const aimed = (aim: number) => Math.max(.4, Math.min(10.8, (aim + 1) / 2 * 11.2)
 
 class Arcade extends Node.Service<Arcade>()("Arcade", {
   make: Effect.fnUntraced(function*() {
-    const match = yield* Session.add("Board", Session.local(PegDropGame))
+    const match = yield* Session.add("Board", PegDropGame)
     yield* Node.follow(PegDrop, BoardView, { in: match })
     const score = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Pad.Drop), Effect.fnUntraced(function*({ player }) {
-      const { Aim } = yield* Node.input(Pad, player)
-      yield* Node.press(Feed.Drop({ x: aimed(Aim), burst: false }), player)
+    yield* Node.connect(Seat.anyone.pressed(Pad.Drop), Effect.fnUntraced(function*({ by }) {
+      const { Aim } = yield* Seat.of(by).read(Pad)
+      yield* Seat.of(by).press(Feed.Drop({ x: aimed(Aim), burst: false }))
     }))
-    yield* Node.connect(Node.pressed(Pad.Burst), ({ player }) => Node.press(Feed.Drop({ x: 5.6, burst: true }), player))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Burst), ({ by }) => Seat.of(by).press(Feed.Drop({ x: 5.6, burst: true })))
     yield* Node.connect(match.heard(Scored), ({ points }) => score.update(n => n + points))
     return { score: score.get }
   })
@@ -142,7 +142,7 @@ const ArcadeView = Browser.node(Arcade, (h, { score }) =>
     )))
 
 export const play = Effect.gen(function*() {
-  const handle = yield* Browser.attach(ArcadeView, panel, { actions: [Pad] })
+  const handle = yield* Browser.attach(ArcadeView, panel, { input: [Pad, PegDropGame] })
   yield* Inspector.mount(handle, {
     open: innerWidth >= 940,
     tab: "profile",

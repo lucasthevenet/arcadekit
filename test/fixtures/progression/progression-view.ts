@@ -7,7 +7,8 @@ import { KeyValueStore } from "effect/persistence"
 import { Input } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import {
-  air, blocked, canExtend, capacity, Dive, Diver, Expedition, Keys, start as untouched, Sub, tiles, vault, width, won
+  air, blocked, canExtend, capacity, Dive, Diver, Expedition, Keys, ReefRunnerGame, start as untouched, Sub, tiles, vault, width,
+  won
 } from "./progression.ts"
 
 const labels = { Fins: "Move diagonally", Tank: "+4 air per rank", Magnet: "Pull in nearby pearls" }
@@ -186,7 +187,7 @@ const bindings = Layer.provide(Input.layerBindings({ key: "progression" }), KeyV
 
 /** Mount the page and run it until the tab goes away. */
 export const start = () => {
-  const screen = Browser.run(ExpeditionView, document.getElementById("game")!, { actions: [Keys] })
+  const screen = Browser.run(ExpeditionView, document.getElementById("game")!, { input: [Keys, ReefRunnerGame] })
   const fiber = Effect.runFork(Effect.scoped(Effect.provide(screen, bindings)))
   window.addEventListener("pagehide", () => Effect.runFork(Fiber.interrupt(fiber)), { once: true })
 }

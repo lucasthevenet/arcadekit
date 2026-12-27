@@ -1,7 +1,7 @@
 /** What a page does with its own nodes: what may outlive one, who hears a click, and what a test may ask for. */
 import { Deferred, Effect, Layer, Option, Random, Schema } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 
@@ -22,7 +22,7 @@ describe("a page", () => {
       class Table extends Node.Service<Table>()("Table", {
         make: Effect.fnUntraced(function*() {
           const cards = yield* Node.group("Cards", Card)
-          yield* Node.connect(Node.joined, () => cards.spawn())
+          yield* cards.spawn()
           return { swap: Effect.andThen(cards.free(), cards.spawn()) }
         })
       }) {}
@@ -57,22 +57,22 @@ describe("a page", () => {
       class Boat extends Node.Service<Boat>()("Boat", {
         make: Effect.fnUntraced(function*() {
           const boosts = yield* Node.state(0), trim = yield* Node.state(0)
-          yield* Node.connect(Node.pressed(Pad.Boost), () => boosts.update(n => n + 1))
-          yield* Node.connect(Node.pressed(Pad.Trim), ({ data }) => trim.update(n => n + data.by))
+          yield* Node.connect(Player.anyone.pressed(Pad.Boost), () => boosts.update(n => n + 1))
+          yield* Node.connect(Player.anyone.pressed(Pad.Trim), ({ data }) => trim.update(n => n + data.by))
           return { boosts: boosts.get, trim: trim.get }
         })
       }) {}
       class Notice extends Node.Service<Notice>()("Notice", {
         make: Effect.fnUntraced(function*() {
-          yield* Node.capture([Pad.Boost, Pad.Trim])
-          yield* Node.connect(Node.pressed(Pad.Dismiss), () => Node.free)
+          yield* Seat.anyone.capture([Pad.Boost, Pad.Trim])
+          yield* Node.connect(Seat.anyone.pressed(Pad.Dismiss), () => Node.free)
         })
       }) {}
       class Desk extends Node.Service<Desk>()("Desk", {
         make: Effect.fnUntraced(function*() {
-          yield* Session.add("Boat", Session.local(Node.simulation(Boat, { input: [Pad] })))
+          yield* Session.add("Boat", Node.simulation(Boat, { input: [Pad] }))
           const notices = yield* Node.group("Notices", Notice)
-          yield* Node.connect(Node.joined, () => notices.spawn())
+          yield* notices.spawn()
         })
       }) {}
       const story = yield* Story.run(Browser.node(Desk, h => h.div.children("harbor")))
@@ -91,19 +91,18 @@ describe("a page", () => {
 
   it("raises one press for a button that is held, as a key does", () =>
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
-      const player = Player.Id.make("0")
       class Counter extends Node.Service<Counter>()("Counter", {
         make: Effect.fnUntraced(function*() {
           const presses = yield* Node.state(0), held = yield* Node.state(0)
-          yield* Node.connect(Node.pressed(Pad.Go, player), () => presses.update(n => n + 1))
+          yield* Node.connect(Seat.of(Seat.first).pressed(Pad.Go), () => presses.update(n => n + 1))
           yield* Node.process(Effect.gen(function*() {
-            const { Go } = yield* Node.input(Pad, player)
+            const { Go } = yield* Seat.of(Seat.first).read(Pad)
             if (Go) yield* held.update(n => n + 1)
           }))
           return { count: Effect.all({ presses: presses.get, held: held.get }) }
         })
       }) {}
-      const story = yield* Story.run(Browser.node(Counter, h => h.div.children("counter")), { actions: [Pad], seats: 1 })
+      const story = yield* Story.run(Browser.node(Counter, h => h.div.children("counter")), { input: [Pad], seats: 1 })
       yield* story.hold(0, Pad.Go, true)
       yield* story.tick(5)
       expect(yield* story.read(counter => counter.count)).toEqual({ presses: 1, held: 5 })
@@ -124,11 +123,11 @@ describe("a page", () => {
     Effect.runPromise(Effect.scoped(Effect.gen(function*() {
       class Sim extends Node.Service<Sim>()("Sim", { make: () => Effect.succeed({ n: 0 }) }) {}
       class Top extends Node.Service<Top>()("Top", {
-        make: () => Effect.map(Session.add("Sim", Session.online(Node.simulation(Sim), { room: "harbor" })), match => ({ match }))
+        make: () => Effect.map(Session.add("Sim", Node.simulation(Sim), { at: Session.room("harbor") }), match => ({ match }))
       }) {}
       const SimView = Browser.node(Sim, h => h.p.children("sim"))
       // A room that never answers. The page keeps running and says so, instead of refusing to start.
-      const waiting = Layer.succeed(Session.Transport)(Session.Transport.of({ join: () => Effect.never }))
+      const waiting = Layer.succeed(Session.Transport)(Session.Transport.of({ connect: () => Effect.never }))
       const story = yield* Effect.provide(
         Story.run(Browser.node(Top, (h, { match }) => h.div(h.session(match, SimView)))), waiting
       )
@@ -181,13 +180,13 @@ describe("a page", () => {
         make: Effect.fnUntraced(function*() {
           const heard = yield* Node.state(0)
           const doors = yield* Node.group("Doors", Door, () =>
-            Node.connect(Node.pressed(Pad.Go), () => heard.update(n => n + 1)))
-          yield* Node.connect(Node.pressed(Pad.Boost), () => doors.spawn())
-          yield* Node.connect(Node.pressed(Pad.Dismiss), () => doors.free())
+            Node.connect(Seat.anyone.pressed(Pad.Go), () => heard.update(n => n + 1)))
+          yield* Node.connect(Seat.anyone.pressed(Pad.Boost), () => doors.spawn())
+          yield* Node.connect(Seat.anyone.pressed(Pad.Dismiss), () => doors.free())
           return { heard: heard.get }
         })
       }) {}
-      const story = yield* Story.run(Browser.node(Hall, h => h.div()), { actions: [Pad] })
+      const story = yield* Story.run(Browser.node(Hall, h => h.div()), { input: [Pad] })
       const heard = story.read(hall => hall.heard)
       yield* story.press(0, Pad.Go)
       expect(yield* heard).toBe(0)
@@ -207,9 +206,9 @@ describe("a page", () => {
         const n = yield* Node.state(0), held = yield* Node.state(false), trim = yield* Node.state(0)
         yield* Node.process(Effect.gen(function*() {
           yield* n.update(n => n + 1)
-          yield* held.set((yield* Node.input(Pad, player)).Go)
+          yield* held.set((yield* Player.of(player).read(Pad)).Go)
         }))
-        yield* Node.connect(Node.pressed(Pad.Trim, player), ({ by }) => trim.update(n => n + by))
+        yield* Node.connect(Player.of(player).pressed(Pad.Trim), ({ by }) => trim.update(n => n + by))
         return { n: n.get, held: held.get, trim: trim.get }
       })
       class Leaf extends Node.Service<Leaf>()("Leaf", { make: () => counted }) {}
@@ -217,7 +216,7 @@ describe("a page", () => {
       class Root extends Node.Service<Root>()("Root", { make: () => Effect.tap(counted, Mid.add("Mid")) }) {}
       const Game = Node.simulation(Root, { input: [Pad] })
       class Table extends Node.Service<Table>()("Table", {
-        make: () => Effect.map(Session.add("Game", Session.local(Game)), match => ({ match }))
+        make: () => Effect.map(Session.add("Game", Game), match => ({ match }))
       }) {}
       // The session opens five ticks after the page, so the two clocks can be told apart.
       class Page extends Node.Service<Page>()("Page", {
@@ -226,7 +225,7 @@ describe("a page", () => {
           yield* Node.after(`${5 / 60} seconds`, tables.spawn())
         })
       }) {}
-      const story = yield* Story.run(Browser.node(Page, h => h.div()), { actions: [Pad] })
+      const story = yield* Story.run(Browser.node(Page, h => h.div()), { input: [Pad] })
       yield* story.hold(0, Pad.Go, true)
       yield* story.tick(12)
       expect(story.now).toBe(12)

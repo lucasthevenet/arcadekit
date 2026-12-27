@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "@effect/vitest"
 import { Cause, Context, Effect, Fiber, Layer, Logger, Option, Random } from "effect"
 import { KeyValueStore } from "effect/persistence"
 import { userEvent } from "vitest/browser"
-import { Input, Node, Player, Session } from "arcadekit"
+import { Input, Node, Player, Seat, Session } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 
 const Pad = Input.actions("Probe", { Load: Input.button([Input.key("KeyL")]) })
@@ -28,7 +28,7 @@ class Root extends Node.Service<Root>()("Root", {
   make: Effect.fnUntraced(function*() {
     const name = yield* Node.state("none"), ticks = yield* Node.state(0)
     const load = Node.fork(Effect.flatMap(Profile.use(profile => profile.name), name.set))
-    yield* Node.connect(Node.pressed(Pad.Load), () => load)
+    yield* Node.connect(Seat.anyone.pressed(Pad.Load), () => load)
     yield* Node.process(ticks.update(n => n + 1))
     return { name: name.get, ticks: ticks.get, load }
   })
@@ -40,7 +40,7 @@ const RootView = Browser.node(Root, Effect.fnUntraced(function*(h, root) {
 it.live.each(["a key", "a click"])("an effect that %s starts outlives its tick and meets the app's services", by =>
   Effect.gen(function*() {
     const element = yield* mount
-    yield* Effect.forkScoped(Browser.run(RootView, element, { actions: [Pad] }).pipe(
+    yield* Effect.forkScoped(Browser.run(RootView, element, { input: [Pad] }).pipe(
       Effect.provideService(Profile, { name: Effect.andThen(Effect.sleep("60 millis"), Effect.succeed("Ada")) }),
       Effect.provide(memory)
     ))
@@ -58,7 +58,7 @@ it.live("the clock runs at the fixed rate whatever the display does", () => Effe
   let id = 0
   vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => (queue.set(++id, callback), id))
   vi.spyOn(window, "cancelAnimationFrame").mockImplementation(at => void queue.delete(at))
-  yield* Effect.forkScoped(Browser.run(RootView, element, { actions: [Pad] }).pipe(
+  yield* Effect.forkScoped(Browser.run(RootView, element, { input: [Pad] }).pipe(
     Effect.provideService(Profile, { name: Effect.succeed("Ada") }), Effect.provide(memory)
   ))
   yield* wait(20)
@@ -78,7 +78,7 @@ it.live("the clock runs at the fixed rate whatever the display does", () => Effe
 class Board extends Node.Service<Board>()("Board", {
   make: Effect.fnUntraced(function*() {
     const loads = yield* Node.state<Readonly<Record<string, number>>>({})
-    yield* Node.connect(Node.pressed(Pad.Load), ({ player }) =>
+    yield* Node.connect(Player.anyone.pressed(Pad.Load), ({ by: player }) =>
       loads.update(now => ({ ...now, [player]: (now[player] ?? 0) + 1 })))
     return { loadsOf: (player: Player.Id) => Effect.map(loads.get, now => now[player] ?? 0) }
   })
@@ -86,9 +86,12 @@ class Board extends Node.Service<Board>()("Board", {
 const BoardGame = Node.simulation(Board, { input: [Pad] })
 /** What one player at this machine sees of the board. */
 class Mine extends Node.Service<Mine>()("Mine", {
-  make: ({ player, board }: { readonly player: Player.Id; readonly board: Session.MatchOf<typeof BoardGame> }) => Effect.succeed({
-    player, load: Node.press(Pad.Load, player),
-    loads: Effect.map(board.read(board => board.loadsOf(player)), Option.getOrElse(() => 0))
+  make: Effect.fnUntraced(function*({ board }: { readonly board: Session.MatchOf<typeof BoardGame> }) {
+    const { id: player } = yield* Player.Me
+    return {
+      player, load: Input.press(Pad.Load),
+      loads: Effect.map(board.read(board => board.loadsOf(player)), Option.getOrElse(() => 0))
+    }
   })
 }) {}
 const MineView = Browser.node(Mine, Effect.fnUntraced(function*(h, mine) {
@@ -96,8 +99,8 @@ const MineView = Browser.node(Mine, Effect.fnUntraced(function*(h, mine) {
 }))
 class Shell extends Node.Service<Shell>()("Shell", {
   make: Effect.fnUntraced(function*() {
-    const board = yield* Session.add("Board", Session.local(BoardGame, { seats: 2 }))
-    for (const player of ["0", "1"].map(id => Player.Id.make(id))) yield* Mine.add(`Mine ${player}`, { player, board })
+    const board = yield* Session.add("Board", BoardGame)
+    yield* Seat.each("Mine", Mine, { in: board, props: () => ({ board }) })
   })
 }) {}
 const ShellView = Browser.node(Shell, h => h.div(...h.nodes(MineView)))
@@ -116,14 +119,14 @@ it.live("a rebind is saved, and the next run starts from it", () => Effect.gen(f
   const saved: unknown[] = []
   const store = { load: Effect.succeed([]), save: (bindings: unknown) => Effect.sync(() => void saved.push(bindings)) }
   class Setup extends Node.Service<Setup>()("Setup", {
-    make: () => Node.connect(Node.pressed(Pad.Load), () =>
-      Effect.flatMap(Input.Bindings, bindings => bindings.listen(0, Pad.Load)))
+    make: Seat.of(Seat.first).bindings.pipe(
+      Effect.tap(keys => Node.connect(Seat.anyone.pressed(Pad.Load), () => keys.listen(Pad.Load)))
+    )
   }) {}
-  const SetupView = Browser.node(Setup, Effect.fnUntraced(function*(h) {
-    const { listening } = yield* Input.Bindings
+  const SetupView = Browser.node(Setup, Effect.fnUntraced(function*(h, { listening }) {
     return h.p.attrs({ class: "setup" }).children((yield* listening) ? "listening" : "idle")
   }))
-  yield* Effect.forkScoped(Browser.run(SetupView, element, { actions: [Pad] }).pipe(
+  yield* Effect.forkScoped(Browser.run(SetupView, element, { input: [Pad] }).pipe(
     Effect.provideService(Input.BindingStore, store)
   ))
   const shown = () => element.querySelector(".setup")?.textContent
@@ -139,7 +142,7 @@ it.live("text typed into a field stays in the field", () => Effect.gen(function*
   const field = document.createElement("input")
   element.before(field)
   yield* Effect.addFinalizer(() => Effect.sync(() => field.remove()))
-  yield* Effect.forkScoped(Browser.run(RootView, element, { actions: [Pad] }).pipe(
+  yield* Effect.forkScoped(Browser.run(RootView, element, { input: [Pad] }).pipe(
     Effect.provideService(Profile, { name: Effect.succeed("Ada") }), Effect.provide(memory)
   ))
   const ticks = () => Number(element.querySelector<HTMLElement>(".root")?.dataset["ticks"])
@@ -156,8 +159,8 @@ it.live("text typed into a field stays in the field", () => Effect.gen(function*
 class Slider extends Node.Service<Slider>()("Slider", {
   make: Effect.fnUntraced(function*() {
     const taps = yield* Node.state(0), held = yield* Node.state(false)
-    yield* Node.connect(Node.pressed(Pad.Load), () => taps.update(n => n + 1))
-    yield* Node.process(Effect.flatMap(Node.input(Pad, Player.Id.make("0")), ({ Load }) => held.set(Load)))
+    yield* Node.connect(Seat.anyone.pressed(Pad.Load), () => taps.update(n => n + 1))
+    yield* Node.process(Effect.flatMap(Seat.of(Seat.first).read(Pad), ({ Load }) => held.set(Load)))
     return { taps: taps.get, held: held.get }
   })
 }) {}
@@ -172,7 +175,7 @@ const SliderView = Browser.node(Slider, Effect.fnUntraced(function*(h, slider) {
 it.live("an HTML view has the input element and what its node hears beside it", () =>
   Effect.gen(function*() {
     const element = yield* mount
-    yield* Effect.forkScoped(Browser.run(SliderView, element, { actions: [Pad] }).pipe(Effect.provide(memory)))
+    yield* Effect.forkScoped(Browser.run(SliderView, element, { input: [Pad] }).pipe(Effect.provide(memory)))
     const dial = () => element.querySelector<HTMLInputElement>("#dial")
     yield* until(() => expect(dial()).not.toBeNull())
     expect(dial()!.type).toBe("range")
@@ -187,15 +190,13 @@ it.live("an HTML view has the input element and what its node hears beside it", 
 it.live("a page that provides no store keeps its bindings while it is open", () => Effect.gen(function*() {
   const element = yield* mount
   class Setup extends Node.Service<Setup>()("Setup", {
-    make: () => Effect.succeed({
-      remap: Effect.flatMap(Input.Bindings, bindings => bindings.rebind(0, Input.bind(Pad.Load, Input.key("KeyQ"))))
-    })
+    make: Effect.map(Seat.of(Seat.first).bindings, keys =>
+      ({ remap: keys.rebind(Pad.Load, [Input.key("KeyQ")]), key: keys.label(Pad.Load) }))
   }) {}
-  const SetupView = Browser.node(Setup, Effect.fnUntraced(function*(h, { remap }) {
-    const { label } = yield* Input.Bindings
-    return h.button.attrs({ class: "setup" }).on("click", remap).children(yield* label(0, Pad.Load))
+  const SetupView = Browser.node(Setup, Effect.fnUntraced(function*(h, { remap, key }) {
+    return h.button.attrs({ class: "setup" }).on("click", remap).children(yield* key)
   }))
-  yield* Effect.forkScoped(Browser.run(SetupView, element, { actions: [Pad] }))
+  yield* Effect.forkScoped(Browser.run(SetupView, element, { input: [Pad] }))
   const button = () => element.querySelector<HTMLElement>(".setup")!
   yield* until(() => expect(button()?.textContent).toContain("L"))
   button().click()
@@ -208,7 +209,7 @@ it.live("a page that is one game shows a node that follows it or a screen of it,
       make: Effect.fnUntraced(function*({ rope }: { readonly rope: number }) {
         const pull = yield* Node.state(rope), luck = yield* Random.next
         // Both seats have the same key, and only the first player pulls.
-        yield* Node.connect(Node.pressed(Pad.Load, Player.Id.make("0")), () => pull.update(n => n + 1))
+        yield* Node.connect(Player.of(Player.Id.make("0")).pressed(Pad.Load), () => pull.update(n => n + 1))
         return { pull: pull.get, luck }
       })
     }) {}
@@ -221,16 +222,16 @@ it.live("a page that is one game shows a node that follows it or a screen of it,
         Draw2D.Rect.add("Rope", { x: 0, y: 0, width: tug.pull, height: 20, fill: "red" })
     }) {}
     const html = yield* mount, painted = yield* mount
-    const options = { props: { rope: 5 }, seats: 2, seed: 9 }
-    yield* Effect.forkScoped(Browser.run(Browser.game(TugGame, TugScreen, options), html, { actions: [Pad], seats: 2 }))
+    const options = { props: { rope: 5 }, seed: 9 }
+    yield* Effect.forkScoped(Browser.run(Browser.game(TugGame, TugScreen, options), html, { input: [Pad], seats: 2 }))
     yield* Effect.forkScoped(Browser.run(
-      Browser.game(TugGame, Rope, { ...options, size: [40, 20], label: "A rope" }), painted, { actions: [Pad] }
+      Browser.game(TugGame, Rope, { ...options, size: [40, 20], label: "A rope" }), painted, { input: [Pad] }
     ).pipe(Effect.provide(Canvas.layer)))
     const shown = () => html.querySelector<HTMLElement>("main > .tug")
     yield* until(() => expect(shown()?.textContent).toBe("5 for 2"))
     yield* Effect.promise(() => userEvent.keyboard("l"))
     yield* until(() => expect(shown()?.textContent).toBe("6 for 2"))
-    const seeded = (yield* Session.run(Session.local(TugGame, options))).read(tug => tug.luck)
+    const seeded = (yield* Session.run(TugGame, options)).read(tug => tug.luck)
     expect(Number(shown()?.dataset["luck"])).toBe(seeded)
     yield* until(() => expect(painted.querySelector("[data-arcadekit-surface]:has(canvas)")?.getAttribute("aria-label")).toBe("A rope"))
   }))

@@ -1,12 +1,12 @@
 import { Cause, Effect, Fiber, Layer, Queue, Stream } from "effect"
 import { KeyValueStore } from "effect/persistence"
-import { Input, Node, Tick } from "arcadekit"
+import { Input, Node, Seat, Tick } from "arcadekit"
 import { Browser, Canvas } from "arcadekit/browser"
 import { finish, flightChecks, gates, ground, height, hz, openFlight, type Mode, type Pose } from "./testing.ts"
 import { course } from "./testing-art.ts"
 
 const Cockpit = Input.actions("Cockpit", {
-  Climb: Input.button([Input.key("Space"), Input.press({ surface: true })]),
+  Climb: Input.button([Input.key("Space"), Input.click({ surface: true })]),
   Restart: Input.button([Input.key("KeyR")])
 })
 
@@ -99,11 +99,11 @@ class Airfield extends Node.Service<Airfield>()("Airfield", {
     yield* launch(true)
     const checks = yield* Checks.add("Checks", { mode: mode.get })
 
-    yield* Node.connect(Node.pressed(Cockpit.Climb), () => take)
-    yield* Node.connect(Node.pressed(Cockpit.Restart), () => launch(true))
+    yield* Node.connect(Seat.anyone.pressed(Cockpit.Climb), () => take)
+    yield* Node.connect(Seat.anyone.pressed(Cockpit.Restart), () => launch(true))
     yield* Node.process(Effect.gen(function*() {
-      const [player] = yield* Node.players
-      if (player !== undefined) yield* key.set((yield* Node.input(Cockpit, player)).Climb)
+      const [player] = yield* Seat.all
+      if (player !== undefined) yield* key.set((yield* Seat.of(player).read(Cockpit)).Climb)
       const { auto, over } = yield* attempt
       if (auto && (yield* over)) yield* launch(true)
     }))
@@ -210,7 +210,7 @@ const AirfieldView = Browser.node(Airfield, Effect.fnUntraced(function*(h, airfi
 }))
 
 const program = Browser.run(AirfieldView, document.getElementById("game")!, {
-  actions: [Cockpit], clock: Tick.fixed(hz)
+  input: [Cockpit], clock: Tick.fixed(hz)
 }).pipe(Effect.provide([
   Canvas.configure({ pixelRatio: 2 }).layer, Layer.provide(Input.layerBindings({ key: "testing" }), KeyValueStore.layerMemory)
 ]))

@@ -4,10 +4,10 @@ import { Browser, Canvas } from "arcadekit/browser"
 import { Entity, Phase, Prefab, Query, Resource, System, World } from "arcadekit/ecs"
 import { Body, Groups, Physics2D, Shape } from "arcadekit/physics/2d"
 import { Replay } from "arcadekit/replay"
-import { SessionHost } from "arcadekit/server"
 import { Property, Story } from "arcadekit/testing"
 import type { Transport } from "arcadekit/transport"
 import { Rapier2D } from "@arcadekit/rapier/2d"
+import { joinHost, many, openHost, shared } from "./hosting.ts"
 
 declare const ref: Entity.Ref
 const physics: Physics2D.Definition = Physics2D.define({ gravity: { x: 0, y: -10 } })
@@ -104,7 +104,7 @@ void (Browser.attach(DropView, document.body) satisfies Runs<Canvas.Canvas2D | S
 void (Story.run(DropView) satisfies Runs<Canvas.Canvas2D | Scope.Scope>)
 void (Story.run(DropView) satisfies Runs<Canvas.Canvas2D | Physics2D.Engine | Scope.Scope>)
 
-const session = Session.run(Session.local(DropGame))
+const session = Session.run(DropGame)
 void (session satisfies Runs<Physics2D.Engine>)
 // @ts-expect-error a session ticks its physics
 Effect.runSync(session)
@@ -113,19 +113,18 @@ declare const open: Effect.Success<typeof session>
 void (open.tick() satisfies Runs<never>)
 void (open.confirm(1) satisfies Runs<never>)
 // A headless run opens no room, so it needs no transport.
-void (Session.run(Session.online(DropGame, { room: "drop" })) satisfies Runs<Physics2D.Engine>)
-void (Session.run(Session.online(PlainGame, { room: "plain" })) satisfies Runs<never>)
-void (Session.run(Session.local(PlainGame)) satisfies Runs<never>)
+void (shared(many(DropGame, { room: "drop" })) satisfies Runs<Physics2D.Engine>)
+void (shared(many(PlainGame, { room: "plain" })) satisfies Runs<never>)
+void (Session.run(PlainGame) satisfies Runs<never>)
 
 declare const link: Transport.Connection
 declare const tape: Replay.Recording
-const wire = { match: "drop", signature: "drop/1" }
 // @ts-expect-error a host runs the match
-void (SessionHost.host(Session.online(DropGame, { room: "drop" }), wire) satisfies Runs<Canvas.Canvas2D | Scope.Scope>)
-void (SessionHost.host(Session.online(PlainGame, { room: "plain" }), wire) satisfies Runs<Canvas.Canvas2D | Scope.Scope>)
+void (openHost(many(DropGame, { room: "drop" })) satisfies Runs<Canvas.Canvas2D | Scope.Scope>)
+void (openHost(many(PlainGame, { room: "plain" })) satisfies Runs<Canvas.Canvas2D | Scope.Scope>)
 // @ts-expect-error and a client predicts it
-void (SessionHost.join(DropGame, link, { ...wire, player: "0" }) satisfies Runs<Canvas.Canvas2D | Scope.Scope>)
-void (SessionHost.join(PlainGame, link, { ...wire, player: "0" }) satisfies Runs<Canvas.Canvas2D | Scope.Scope>)
+void (joinHost(DropGame, link, { match: "drop" }) satisfies Runs<Canvas.Canvas2D | Scope.Scope>)
+void (joinHost(PlainGame, link, { match: "plain" }) satisfies Runs<Canvas.Canvas2D | Scope.Scope>)
 // @ts-expect-error a replay steps the solver again
 Effect.runSync(Replay.run(DropGame, tape))
 // @ts-expect-error and so does a check of one

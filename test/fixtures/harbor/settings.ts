@@ -1,38 +1,33 @@
 import { Effect } from "effect"
-import { Input, Node, type Player } from "arcadekit"
+import { Input, Node, Seat } from "arcadekit"
 import { Browser } from "arcadekit/browser"
 import { Ui } from "./controls.ts"
 
-/** The rebinding screen, on top of whatever opened it. It rebinds the seat of the player who did. */
+/** The rebinding screen of one person, on top of whatever they opened it from. */
 export class Settings extends Node.Service<Settings>()("Settings", {
-  make: Effect.fnUntraced(function*({ player }: { readonly player: Player.Id }) {
-    yield* Node.capture("all")
-    const row = yield* Node.state(0)
-    yield* Node.connect(Node.pressed(Ui.Up, player), () => row.update(i => Math.max(0, i - 1)))
-    yield* Node.connect(Node.pressed(Ui.Down, player), Effect.fnUntraced(function*() {
-      const { actions } = yield* Input.Bindings
-      yield* row.update(i => Math.min(actions.length - 1, i + 1))
+  make: Effect.gen(function*() {
+    const { id: seat } = yield* Seat.Me, keys = yield* Input.bindings, row = yield* Node.state(0)
+    // Two people share the keys of the menus, so what the other one does must not reach the screen behind either.
+    yield* Seat.anyone.capture("all")
+    yield* Node.connect(Input.pressed(Ui.Up), () => row.update(i => Math.max(0, i - 1)))
+    yield* Node.connect(Input.pressed(Ui.Down), () => row.update(i => Math.min(keys.actions.length - 1, i + 1)))
+    yield* Node.connect(Input.pressed(Ui.Confirm), Effect.fnUntraced(function*() {
+      const action = keys.actions[yield* row.get]
+      if (action) yield* keys.listen(action)
     }))
-    yield* Node.connect(Node.pressed(Ui.Confirm, player), Effect.fnUntraced(function*() {
-      const { actions, listen } = yield* Input.Bindings, action = actions[yield* row.get]
-      if (action) yield* listen((yield* Node.players).indexOf(player), action)
-    }))
-    yield* Node.connect(Node.pressed(Ui.Back, player), () => Node.free)
-    return { row: row.get }
+    yield* Node.connect(Input.pressed(Ui.Back), () => Node.free)
+    return { seat, row: row.get, keys }
   })
 }) {}
 
-export const SettingsView = Browser.node(Settings, Effect.fnUntraced(function*(h, settings) {
-  const { actions, label, listening } = yield* Input.Bindings
-  const row = yield* settings.row, waiting = yield* listening
-  const cells = yield* Effect.forEach(actions, action =>
-    Effect.forEach(h.seats, ({ seat }) =>
-      waiting?.action === action.id && waiting.seat === seat ? Effect.succeed("Press a key...") : label(seat, action)))
-  return h.table.attrs({ class: "settings" }).children(
-    h.tbody(...actions.map((action, i) =>
-      h.tr.key(action.id).attrs({ "data-action": action.id, "data-at": i === row ? "on" : "off" }).children(
-        h.th(i === row ? `> ${action.id}` : action.id),
-        ...cells[i]!.map((text, seat) => h.td.key(String(seat)).attrs({ "data-seat": String(seat) }).children(text))
+export const SettingsView = Browser.node(Settings, Effect.fnUntraced(function*(h, { seat, keys, row }) {
+  const at = yield* row, waiting = yield* keys.listening
+  const labels = yield* Effect.forEach(keys.actions, action =>
+    waiting === action ? Effect.succeed("Press a key...") : keys.label(action))
+  return h.table.attrs({ class: "settings", "data-seat": String(seat) }).children(
+    h.tbody(...keys.actions.map((action, i) =>
+      h.tr.key(action.id).attrs({ "data-action": action.id, "data-at": i === at ? "on" : "off" }).children(
+        h.th(i === at ? `> ${action.id}` : action.id), h.td(labels[i]!)
       )))
   )
 }))

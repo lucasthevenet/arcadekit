@@ -1,12 +1,13 @@
 /** A box holds what a node puts in it. What is declared in there is of the node that writes it. */
 import { Context, Effect, Option } from "effect"
 import { describe, expect, it } from "vitest"
-import { Input, Node, Node2D } from "arcadekit"
+import { Input, Node, Node2D, Player, Seat } from "arcadekit"
 import { Browser, Canvas, Draw2D } from "arcadekit/browser"
 import { Story } from "arcadekit/testing"
 import { load, save } from "../packages/arcadekit/src/internal/kernel/checkpoint.js"
 import { program } from "../packages/arcadekit/src/internal/kernel/program.js"
 import type { Input as Frames } from "../packages/arcadekit/src/internal/kernel/records.js"
+import { present } from "../packages/arcadekit/src/internal/kernel/players.js"
 
 const Pad = Input.actions("Pad", { Add: Input.button([Input.key("KeyA")]), End: Input.button([Input.key("KeyE")]) })
 const size = [100, 100] as const
@@ -40,7 +41,7 @@ it("belongs to the node that fills it, with its state, its handlers and its end"
   class Page extends Node.Service<Page>()("Page", {
     make: Effect.fnUntraced(function*() {
       const desks = yield* Node.group("Desks", Desk), knobs = yield* Node.state(0)
-      yield* Node.connect(Node.pressed(Pad.Add), Effect.fnUntraced(function*() {
+      yield* Node.connect(Seat.anyone.pressed(Pad.Add), Effect.fnUntraced(function*() {
         const [desk] = yield* desks.all
         if (!desk) return yield* Effect.asVoid(desks.spawn())
         // What is in a box is a part of the node that filled it.
@@ -50,7 +51,7 @@ it("belongs to the node that fills it, with its state, its handlers and its end"
       return { heard: Effect.flatMap(desks.all, all => Effect.forEach(all, desk => desk.heard)), knobs: knobs.get }
     })
   }) {}
-  const story = yield* Story.run(Browser.surface(Page, { size }), { actions: [Pad] })
+  const story = yield* Story.run(Browser.surface(Page, { size }), { input: [Pad] })
   const press = Effect.andThen(story.press(0, Pad.Add), Effect.all([story.read(page => page.heard), story.read(page => page.knobs)]))
   expect(yield* press).toEqual([[0], 0])
   expect(yield* press).toEqual([[1], 1])
@@ -114,26 +115,26 @@ describe("in a game", () => {
         yield* Knob.add("Knob")
         return bolts
       }))
-      yield* Node.connect(Node.pressed(Pad.End), () => gun.free())
+      yield* Node.connect(Player.anyone.pressed(Pad.End), () => gun.free())
     })
   }) {}
   class Field extends Node.Service<Field>()("Field", {
     make: Effect.fnUntraced(function*() {
       const tanks = yield* Node.group("Tanks", Tank)
-      yield* Node.connect(Node.pressed(Pad.Add), () => tanks.spawn())
+      yield* Node.connect(Player.anyone.pressed(Pad.Add), () => tanks.spawn())
     })
   }) {}
 
   it("is saved, loaded and rolled back with the node that filled it", () => {
     const open = () => program(Node.simulation(Field, { input: [Pad] }), { services: Context.empty() })
-    const quiet: Frames = { roster: ["0"], frames: {} }
-    const press = (name: keyof typeof Pad): Frames => ({ roster: ["0"], frames: { "0": Input.raise(Input.neutral, Pad[name]) } })
+    const quiet: Frames = { players: present(["0"]), frames: {} }
+    const press = (name: keyof typeof Pad): Frames => ({ players: present(["0"]), frames: { "0": Input.raise(Input.neutral, Pad[name]) } })
     const inputs = [quiet, press("Add"), quiet, quiet, quiet, quiet, press("Add"), quiet, press("End"), quiet, quiet, quiet, quiet]
     const play = (game: ReturnType<typeof open>, from: ReturnType<typeof game.start>, list = inputs) =>
       list.reduce((state, input) => game.tick(state, input), from)
-    const game = open(), end = save(game, play(game, game.start(["0"], 1)))
+    const game = open(), end = save(game, play(game, game.start(present(["0"]), 1)))
     expect(end).toContain('"Turret"')
-    let state = game.start(["0"], 1)
+    let state = game.start(present(["0"]), 1)
     inputs.forEach((input, i) => {
       const other = open()
       expect(save(other, play(other, load(other, save(game, state)), inputs.slice(i)))).toBe(end)

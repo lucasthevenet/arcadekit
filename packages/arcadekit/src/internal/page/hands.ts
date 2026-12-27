@@ -9,6 +9,7 @@ import type { Pointer } from "../../input/Devices.js"
 import { holderOf, inside, modalOf } from "../node/routing.js"
 import { type Live, type Run, type Tree, within } from "../node/tree.js"
 import { meet, type Rect, type Settled } from "./layout.js"
+import { seatOf } from "./seats.js"
 
 /**
  * What moves the focus between controls and uses the one that has it. List it in the `actions` of the page, so that a
@@ -296,7 +297,7 @@ export class Hands {
     else this.press(node)
   }
   /** The same for a field, where it is done with Enter. */
-  press(node: Live, player = this.player) {
+  press(node: Live, player = seatOf(node)?.toString() ?? this.player) {
     const acts = this.record(node)?.acts
     if (acts) this.later(node, () => acts.press(player))
   }
@@ -455,9 +456,9 @@ export class Hands {
       return one && this.usable(one) ? within(node, what) : Effect.void
     })
     const clicked = Effect.forEach(this.waiting.splice(0), one => run(one.node, one.run), { discard: true })
-    const { events, roster, level } = tree.beat!, { focus } = tree
+    const { events, players, level } = tree.beat!, { focus } = tree
     this.glide(tree.dt)
-    if (!roster.some(player => level(player, accept) > 0)) this.keyed = undefined
+    if (!players.some(({ id }) => level(id, accept) > 0)) this.keyed = undefined
     return Effect.andThen(clicked, Effect.forEach(events, ({ player, action }) => {
       if (!focus || focus.player !== undefined && focus.player !== player) return Effect.void
       if (action !== accept && !ways.has(action) || !tree.hears(focus.node, player, action)) return Effect.void

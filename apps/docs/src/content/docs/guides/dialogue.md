@@ -64,7 +64,7 @@ Each change returns an Effect `Result`. Use `Watch.objective` for a typed quest 
 
 ```ts
 import { Effect } from "effect"
-import { Input, Message, Node } from "arcadekit"
+import { Input, Message, Node, Player } from "arcadekit"
 
 const Talk = Input.actions("Talk", { Reply: Input.choice({ reply: Captain.reply }) })
 class Rewarded extends Message.make("Rewarded", { quest: Watch.id }) {}
@@ -75,7 +75,7 @@ class Moss extends Node.Service<Moss>()("Moss", {
     const journal = yield* Node.state(started)
     const context = Effect.map(journal.get, log => ({ ready: Watch.status(log, "Lights") === "Ready" }))
 
-    yield* Node.connect(Node.pressed(Talk.Reply), Effect.fn(function*({ data: { reply } }) {
+    yield* Node.connect(Player.anyone.pressed(Talk.Reply), Effect.fn(function*({ data: { reply } }) {
       const next = Captain.respond(yield* talk.get, reply, yield* context)
       if (Result.isFailure(next)) return
       if (next.success.node === "sail") {
