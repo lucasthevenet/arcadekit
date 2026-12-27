@@ -46,4 +46,4 @@ await standalone("dominoes", "Domino Run", `<main>
     small { font-size: 10px }
     .bar { display: none }
   }
-`)
+`, "packages/rapier/test/fixtures/dominoes/dominoes-view.ts")

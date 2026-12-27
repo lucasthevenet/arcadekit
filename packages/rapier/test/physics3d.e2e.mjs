@@ -46,7 +46,7 @@ test("the domino chain matches 300 Rapier ticks and renders in Three", async ({ 
   await page.addScriptTag({ content: bundle.outputFiles[0].text })
   const checkpoint = await page.evaluate(json => checks.verify(json), run.json)
   assert.ok(checkpoint === run.checkpoint, "final physics checkpoint differs from Node")
-  await page.setContent(await buildExample("dominoes"))
+  await page.setContent(await buildExample("dominoes", import.meta.url))
   page.setDefaultTimeout(10000)
   const button = name => page.getByRole("button", { name })
   const checkLayout = async () => {

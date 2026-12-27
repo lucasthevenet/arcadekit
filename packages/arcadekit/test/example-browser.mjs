@@ -28,8 +28,9 @@ export const test = base.extend({
   }
 })
 
-export async function buildExample(name) {
-  await import(`./fixtures/${name}/play-${name}.mjs`)
+/** Build the page of a fixture. A test of another package passes its own `import.meta.url` to use its own fixtures. */
+export async function buildExample(name, from = import.meta.url) {
+  await import(new URL(`./fixtures/${name}/play-${name}.mjs`, from).href)
   return readFile("dist/" + name + ".html", "utf8")
 }
 
@@ -49,9 +50,9 @@ export async function tabs(page) {
 /**
  * `keyboard` also checks that Tab still reaches the page's buttons, so only the examples that have buttons ask for it.
  */
-export function browserTest(name, check, { keyboard = false } = {}) {
+export function browserTest(name, check, { keyboard = false, from } = {}) {
   let html
-  beforeAll(async () => { html = await buildExample(name) })
+  beforeAll(async () => { html = await buildExample(name, from) })
   test(name + " standalone game", async ({ browser }) => {
     const errors = []
     const open = async (width = 1060, hasTouch = false) => {

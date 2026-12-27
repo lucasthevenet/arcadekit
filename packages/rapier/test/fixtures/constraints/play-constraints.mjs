@@ -60,4 +60,4 @@ p{flex:1;color:#c9cbe5}button{border:1px solid #626489;border-radius:14px;paddin
 footer button{font-size:27px;flex-basis:94px;touch-action:none;user-select:none;padding:8px}
 button:hover,button:active{background:#4b4d73}
 @media(max-width:580px){body{font-size:14px}section div{padding:12px}footer button{flex-basis:64px}footer{gap:8px}}
-`)
+`, "packages/rapier/test/fixtures/constraints/constraints-view.ts")

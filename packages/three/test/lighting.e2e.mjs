@@ -28,4 +28,4 @@ browserTest("lighting", async open => {
   await page.evaluate(() => window.dispatchEvent(new Event("pagehide")))
   await page.locator("canvas").waitFor({ state: "detached" })
   assert.deepEqual(errors, [])
-})
+}, { from: import.meta.url })

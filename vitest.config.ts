@@ -1,16 +1,20 @@
 import { playwright } from "@vitest/browser-playwright"
 import { defineConfig } from "vitest/config"
-import { chromiumPath } from "./test/chromium.ts"
+import { chromiumPath } from "./packages/arcadekit/test/chromium.ts"
 
 /**
  * All pages of one Chromium draw with the same graphics process, and with SwiftShader they mostly wait for it. So the
  * tests that draw the most have two browsers of their own, and any other test runs in a third.
  */
 const drawing = {
-  "browser-gpu": ["gpu", "gpu-images", "gpu-errors", "gpu-effects", "gpu-rows"],
-  "browser-renderers": ["renderers", "fill", "draw2d-gpu", "lighting", "vgpu", "gpu-cost"]
+  "browser-gpu": ["packages/gpu/test/browser/gpu*.test.ts"],
+  "browser-renderers": [
+    "test/browser/{renderers,fill,gpu-cost}.test.ts", "packages/gpu/test/browser/draw2d-gpu.test.ts",
+    "packages/three/test/browser/lighting.test.ts", "packages/vgpu/test/browser/vgpu.test.ts"
+  ]
 }
-const files = (names: readonly string[]) => names.map(name => `test/browser/${name}.test.ts`)
+/** The packages and the examples hold their own tests. The root holds those that compare or combine packages. */
+const tests = (name: string) => [`{packages,examples}/*/test/${name}`, `test/${name}`]
 
 export default defineConfig({
   test: {
@@ -20,7 +24,7 @@ export default defineConfig({
         // Files of a worker share its modules, because importing them again took longer than most tests. A test undoes
         // what it changes outside its own file.
         test: {
-          name: "unit", include: ["test/*.test.ts", "examples/*/test/*.test.ts"], testTimeout: 10_000,
+          name: "unit", include: tests("*.test.ts"), testTimeout: 10_000,
           isolate: false, maxWorkers: "100%"
         }
       },
@@ -28,7 +32,7 @@ export default defineConfig({
         optimizeDeps: { include: ["@effect/vitest", "effect/Equal", "effect/SchemaGetter", "effect/ui", "effect/ui/html", "effect/Duration", "effect/Random", "effect/Arbitrary", "@arcadekit/pixi > pixi.js", "@arcadekit/pixi > pixi.js/html-source"] },
         test: {
           name: "browser",
-          include: ["test/browser/*.test.ts"],
+          include: tests("browser/*.test.ts"),
           testTimeout: 30_000,
           sequence: { groupOrder: 1 },
           browser: {
@@ -51,15 +55,15 @@ export default defineConfig({
               }
             }),
             instances: [
-              { browser: "chromium", name: "browser-pages", exclude: files(Object.values(drawing).flat()) },
-              ...Object.entries(drawing).map(([name, names]) => ({ browser: "chromium" as const, name, include: files(names) }))
+              { browser: "chromium", name: "browser-pages", exclude: Object.values(drawing).flat() },
+              ...Object.entries(drawing).map(([name, include]) => ({ browser: "chromium" as const, name, include }))
             ]
           }
         }
       },
       {
         test: {
-          name: "e2e", include: ["test/*.e2e.mjs"], testTimeout: 60_000,
+          name: "e2e", include: tests("*.e2e.mjs"), testTimeout: 60_000,
           isolate: false, sequence: { groupOrder: 2 },
           // Games draw in software here. Four at once on a CI runner take no less time in total, and the slowest test
           // comes close to its timeout.
