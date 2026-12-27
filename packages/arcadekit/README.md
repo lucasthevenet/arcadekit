@@ -66,6 +66,7 @@ console.log(Effect.runSync(glide)) // 162
 - `Player.each` keeps a node for each player. In it, and in every node below it, `Input` means the controls of that player.
 - Signals go up and calls go down, so a node never imports its parent.
 - `Node.state` holds what a node remembers. Saves, replays, rollback and online play need no code for it.
+- `Mode.make` gives a node modes, such as calm and chasing. Each has state, children, timers and handlers that end with it.
 - `Node.after`, `Node.every` and `Node.timer` count ticks. `Random` and `Clock` from Effect are those of the match.
 
 See [Build bigger games with nodes](https://arcadekit.dev/guides/nodes/).
@@ -82,13 +83,13 @@ Import `Vec2`, `Vec3`, `Quat`, `Mat3`, `Mat4`, `Bounds2`, `Bounds3` and `Scalar`
 
 Import `Nav` and `Steering` from `arcadekit/navigation` for weighted grids and convex 2D navigation meshes. Call `Nav.findPath(map, from, to)` for an immediate route, or keep `Nav.start(map, from, to)` in a `Node.state` with `Nav.searchSchema` and call `Nav.advance(search, budget)` each tick. Once the route is found, `Steering.follow(position, route.path, next, speed * dt)` moves along the waypoints.
 
-Use `Statechart.make` and `Behavior.tree` from `arcadekit/ai` for modes that react to messages and for agent decisions. Share one definition across agents, keep the state of each in its node or in an ECS value component, and step it each tick.
+Use `Behavior.make` from `arcadekit/ai` for a node that chooses between many plans. Its tasks are Effects that move the node, read its state and ask the nodes above, and the node runs them on every tick. For a few clear ways to act, use `Mode.make`.
 
 Import `Level`, `Partition` and `Region` from `arcadekit/level` to turn Tiled, LDtk or glTF JSON metadata into typed spawn plans. Query nearby sections with `Partition.interest`, load them in an Effect scope and apply `Region.schedule` and `Region.activate` on simulation ticks.
 
 Use `Inventory.define` and `Crafting.define` from `arcadekit/inventory` for stack limits, slot moves, transfers and recipe batches. Share the definitions and store separate inventories in your nodes, ECS or save profile. Inventory edits return a synchronous Effect `Result`.
 
-Use `Ability.define` from `arcadekit/abilities` for typed targets, resource costs, charges and shared cooldowns. Process casts and interruptions, then step each actor once per tick. The node applies each pulse.
+Give a node abilities with `Ability.make` from `arcadekit/abilities`. Each has a price of costs, charges and cooldowns, and a timeline that plays while it is cast.
 
 Use `Dialogue.define` from `arcadekit/dialogue` for branching conversations with guarded replies. Use `Quest.define` from `arcadekit/quests` for prerequisites, objective counts and one-time claims. Keep their state in a node or a save profile, with the `schema` of the definition.
 
@@ -100,7 +101,7 @@ Both dimensions support constrained bodies through `Joint` and kinematic movemen
 
 [`Animation.add`](https://arcadekit.dev/guides/animation/) from `arcadekit/animation` is a node that plays the clips of a sprite sheet or a glTF model, with fades and a signal for each marker. `Draw2D.AnimatedSprite` and `Draw3D.Model` draw its pose.
 
-Use `Timeline.define` and `Tween.to` from `arcadekit/timeline` to compose sequences and parallel tracks.
+Use `Tween.make` from `arcadekit/timeline` for a value that glides to where it is sent, and `Timeline.make` for a sequence that moves values and runs effects.
 
 Import `Camera2D`, `Camera3D` and `Viewport` from `arcadekit/camera` for bounded follow, split screens, minimaps and picking.
 

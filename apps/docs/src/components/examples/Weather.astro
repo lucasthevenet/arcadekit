@@ -1,10 +1,9 @@
 ---
 import Example from "./Example.astro"
 import Controls from "./Controls.astro"
-import { Sky } from "./sky.ts"
 ---
-<Example id="weather" label="Weather statechart">
-  <Fragment slot="call"><b>Sky.matches</b>(state, "Wet") → <span data-wet>{String(Sky.matches(Sky.initial(), "Wet"))}</span></Fragment>
+<Example id="weather" label="Weather with modes">
+  <Fragment slot="call"><b>sky.now</b> → <span data-now>Sunny</span></Fragment>
   <div class="chart">
     <div class="node" data-mode="Sunny" data-active>
       <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -28,53 +27,57 @@ import { Sky } from "./sky.ts"
       ))}
     </div>
   </div>
-  <output>Sunny · waiting for a shower</output>
+  <output>The pond holds <b data-pond>0</b></output>
   <Controls>
-    <button type="button" data-strength="1">Light rain</button>
-    <button type="button" data-strength="3">Heavy rain</button>
+    <button type="button" data-heavy="false">Light rain</button>
+    <button type="button" data-heavy="true">Heavy rain</button>
     <button type="button" data-clear disabled>Clear</button>
-    <button type="button" data-step disabled class="primary">+120 ticks</button>
+    <button type="button" data-step class="primary">+1 second</button>
   </Controls>
 </Example>
 
 <script>
-  import { Sky, Clear, Shower, duration } from "./sky.ts"
+  import { Effect } from "effect"
+  import { Story } from "arcadekit/testing"
+  import { Clouds, SkyGame, you } from "./sky.ts"
   import { sound } from "./sounds.ts"
 
   const root = document.querySelector("#weather")!
-  const rain = root.querySelectorAll<HTMLButtonElement>("[data-strength]")
+  const showers = root.querySelectorAll<HTMLButtonElement>("[data-heavy]")
   const clear = root.querySelector<HTMLButtonElement>("[data-clear]")!
-  const advance = root.querySelector<HTMLButtonElement>("[data-step]")!
-  let state = Sky.initial()
+  const open = () => Effect.runSync(Story.simulate(SkyGame, { roster: [you] }))
+  let story = open()
 
-  function show(next: typeof state) {
-    state = next
-    const wet = Sky.matches(state, "Wet")
-    for (const mode of ["Sunny", "Wet", "Rain", "Drizzle"] as const) {
-      root.querySelector(`[data-mode="${mode}"]`)!.toggleAttribute("data-active", Sky.matches(state, mode))
-    }
-    root.querySelector("[data-wet]")!.textContent = String(wet)
-    root.querySelector("output")!.textContent = state.value === "Rain" || state.value === "Drizzle"
-      ? `${state.value} · ${state.elapsed} / ${duration[state.value]} ticks`
-      : "Sunny · waiting for a shower"
-    rain.forEach(button => button.disabled = wet)
-    clear.disabled = advance.disabled = !wet
+  function render() {
+    const { mode, falling, pond } = story.read(({ mode, falling, pond }) => Effect.all({ mode, falling, pond }))
+    const wet = mode === "Wet", on = [mode, wet && (falling === 3 ? "Rain" : "Drizzle")]
+    root.querySelectorAll<HTMLElement>("[data-mode]").forEach(it => it.toggleAttribute("data-active", on.includes(it.dataset.mode!)))
+    root.querySelector("[data-now]")!.textContent = mode
+    root.querySelector("[data-pond]")!.textContent = String(pond)
+    showers.forEach(button => button.disabled = wet)
+    clear.disabled = !wet
+    return mode
   }
 
-  rain.forEach(button => button.addEventListener("click", () => {
-    show(Sky.send(state, new Shower({ strength: Number(button.dataset.strength) })).state)
-    sound("off", state.value === "Rain" ? -5 : 5)
+  showers.forEach(button => button.addEventListener("click", () => {
+    const heavy = button.dataset.heavy === "true"
+    story.press(you, Clouds.Shower({ heavy }))
+    render()
+    sound("off", heavy ? -5 : 5)
   }))
   clear.addEventListener("click", () => {
-    show(Sky.send(state, new Clear()).state)
+    story.press(you, Clouds.Clear)
+    render()
     sound("on")
   })
-  advance.addEventListener("click", () => {
-    for (let i = 0; i < 120; i++) state = Sky.step(state).state
-    show(state)
-    sound(state.value === "Sunny" ? "finish" : "step")
+  root.querySelector("[data-step]")!.addEventListener("click", () => {
+    story.tick(60)
+    sound(render() === "Sunny" ? "finish" : "step")
   })
-  root.querySelector("[data-reset]")!.addEventListener("click", () => show(Sky.initial()))
+  root.querySelector("[data-reset]")!.addEventListener("click", () => {
+    story = open()
+    render()
+  })
 </script>
 
 <style>
@@ -88,7 +91,7 @@ import { Sky } from "./sky.ts"
   svg { width:2.35rem; shape-rendering:crispEdges; }
   [data-active] { border-color:var(--accent); color:var(--accent); font-weight:650; }
   .node[data-active] { background:var(--tint); box-shadow:0 0 0 1px var(--accent); }
-  [data-wet] { color:var(--accent); }
+  [data-now], [data-pond] { color:var(--accent); }
   output { display:block; text-align:center; font:var(--mono); color:var(--ink); padding-bottom:1.15rem; }
   @container (max-width: 27rem) {
     .chart, .wet { gap:.5rem; font-size:.77rem; }

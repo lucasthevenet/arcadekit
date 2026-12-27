@@ -1,165 +1,168 @@
-import * as Schema from "effect/Schema"
-import type { ValueCodec } from "../internal/protocol.js"
-import * as Scalar from "../math/Scalar.js"
-import * as Tween from "./Tween.js"
+/**
+ * Play a sequence that is known when you write it, such as the entrance of a boss or a cutscene. A timeline moves values
+ * and runs effects at set times. It belongs to the node that makes it: it is saved and rolled back with the node, and
+ * ends with it.
+ *
+ * For a value that is told where to go while the game runs, use a `Tween`.
+ *
+ * @example
+ * ```ts
+ * import { Effect } from "effect"
+ * import { Node } from "arcadekit"
+ * import { Timeline } from "arcadekit/timeline"
+ *
+ * export class Door extends Node.Service<Door>()("Door", {
+ *   make: Effect.gen(function*() {
+ *     const solid = yield* Node.state(true)
+ *     const opening = yield* Timeline.make({
+ *       from: { lift: 0, light: 0 },
+ *       play: Timeline.sequence(
+ *         Timeline.to("light", 1, "200 millis"),
+ *         Timeline.parallel(
+ *           Timeline.to("lift", 90, "1 second", "outCubic"),
+ *           Timeline.to("light", 0, "1 second")
+ *         ),
+ *         Timeline.call(solid.set(false), { onSkip: true })
+ *       )
+ *     })
+ *     return { open: opening.play, lift: opening.values.lift, solid: solid.get }
+ *   })
+ * }) {}
+ * ```
+ */
+import type * as Duration from "effect/Duration"
+import * as Effect from "effect/Effect"
+import { type Heard, signalOf } from "../internal/node/cell.js"
+import { playbackOf, type Step } from "../internal/node/playback.js"
+import { Channel, Making, type Run } from "../internal/node/tree.js"
+import type { Deferred } from "../Node.js"
+import { curve, type Ease } from "./Tween.js"
 
-interface Wait { readonly _tag: "Wait"; readonly ticks: number }
-interface Cue<C extends string> { readonly _tag: "Cue"; readonly name: C; readonly onSkip: boolean }
-interface Group<K extends string, C extends string> {
-  readonly _tag: "Sequence" | "Parallel"
-  readonly steps: readonly Part<K, C>[]
+/** One part of a timeline, or a whole one. `K` is the values it moves, and `R` is what its effects ask for. */
+export interface Part<out K extends string = never, out R = never> {
+  readonly "~arcadekit/Timeline/Part": { readonly moves: K; readonly needs: R }
 }
-export type Part<K extends string, C extends string> = Tween.To<K> | Wait | Cue<C> | Group<K, C>
+type Moves<P> = P extends Part<infer K, any> ? K : never
+type Needs<P> = P extends Part<any, infer R> ? R : never
+type Parts = readonly Part<any, any>[]
 
-export const wait = (ticks: number): Wait => Object.freeze({ _tag: "Wait", ticks: Tween.duration(ticks) })
-export function cue<const C extends string>(name: C, options: { readonly onSkip?: boolean } = {}): Cue<C> {
-  if (!name.trim()) throw new TypeError("Expected a cue name")
-  return Object.freeze({ _tag: "Cue", name, onSkip: options.onSkip ?? false })
-}
-function group(kind: Group<string, string>["_tag"]) {
-  return <const K extends string = never, const C extends string = never>(...steps: Part<K, C>[]): Group<K, C> =>
-    Object.freeze({ _tag: kind, steps: Object.freeze(steps) })
-}
-export const sequence = group("Sequence")
-export const parallel = group("Parallel")
+const part = (step: Step) => Object.freeze(step) as never
+const steps = (parts: Parts) => Object.freeze([...parts]) as unknown as readonly Step[]
 
-export type Status = "Running" | "Paused" | "Finished" | "Cancelled"
-export interface State<N extends string> {
-  readonly timeline: N
-  readonly tick: number
-  readonly status: Status
+/**
+ * Let time pass. `"Infinity"` waits for good, so the timeline stays there until it is skipped, sought or ends with its
+ * node. Nothing can come after that.
+ *
+ * @category Parts
+ * @since 1.0.0-alpha.3
+ */
+export const wait = (duration: Duration.Input): Part => part({ _tag: "Wait", duration })
+
+/**
+ * Move a value of `from` to another one, from where the timeline has it by then.
+ *
+ * @category Parts
+ * @since 1.0.0-alpha.3
+ */
+export function to<const K extends string>(track: K, value: number, duration: Duration.Input, ease: Ease = "linear"): Part<K> {
+  if (!Number.isFinite(value)) throw new TypeError(`The timeline cannot move ${JSON.stringify(track)} to ${value}`)
+  return part({ _tag: "To", track, value, duration, ease: curve(ease) })
 }
-export interface Change<N extends string, C extends string> {
-  readonly state: State<N>
-  readonly cues: readonly C[]
-  readonly completed: boolean
+
+/**
+ * Run an effect when the timeline gets here, such as an announcement or a hit. What stands at the start runs as soon as
+ * the timeline plays. Skipping leaves it out, unless it is marked `onSkip`. Seeking never runs it.
+ *
+ * @category Parts
+ * @since 1.0.0-alpha.3
+ */
+export const call = <R>(effect: Effect.Effect<unknown, never, R>, options: { readonly onSkip?: boolean } = {}): Part<never, R> =>
+  part({ _tag: "Call", effect: effect as Run<unknown>, onSkip: options.onSkip ?? false })
+
+/**
+ * Run an effect on every tick of a stretch of time, with how much of it has passed. That is more than 0 at the first tick
+ * and 1 at the last.
+ *
+ * @category Parts
+ * @since 1.0.0-alpha.3
+ */
+export const during = <R>(
+  duration: Duration.Input, effect: (progress: number) => Effect.Effect<unknown, never, R>
+): Part<never, R> => part({ _tag: "During", duration, effect: effect as (progress: number) => Run<unknown> })
+
+/**
+ * One part after another.
+ *
+ * @category Parts
+ * @since 1.0.0-alpha.3
+ */
+export const sequence = <const P extends Parts>(...parts: P): Part<Moves<P[number]>, Needs<P[number]>> =>
+  part({ _tag: "Sequence", steps: steps(parts) })
+
+/**
+ * All parts at once. It takes as long as the longest of them. Two of them cannot move the same value at the same time.
+ *
+ * @category Parts
+ * @since 1.0.0-alpha.3
+ */
+export const parallel = <const P extends Parts>(...parts: P): Part<Moves<P[number]>, Needs<P[number]>> =>
+  part({ _tag: "Parallel", steps: steps(parts) })
+
+/**
+ * A part several times in a row.
+ *
+ * @category Parts
+ * @since 1.0.0-alpha.3
+ */
+export function repeat<K extends string, R>(times: number, body: Part<K, R>): Part<K, R> {
+  if (!Number.isSafeInteger(times) || times < 1) throw new RangeError("A part repeats a whole number of times")
+  return part({ _tag: "Sequence", steps: steps(Array.from({ length: times }, () => body)) })
 }
-export interface Definition<N extends string, K extends string, C extends string> {
-  readonly name: N
+
+/** A timeline in a node. Times are in seconds. */
+export interface Timeline<K extends string = never> {
+  /** The values it moves. While a page is drawn they are on their way between two ticks. */
+  readonly values: { readonly [P in K]: Effect.Effect<number> }
+  readonly playing: Effect.Effect<boolean>
+  /** How far it is from its start. */
+  readonly at: Effect.Effect<number>
+  /** How far it is from its end. */
+  readonly left: Effect.Effect<number>
+  /** How long all of it takes. */
   readonly duration: number
-  readonly schema: ValueCodec<State<N>>
-  readonly cue: Schema.Literals<readonly C[]>
-  readonly initial: () => State<N>
-  readonly pause: (s: State<N>) => State<N>
-  readonly resume: (s: State<N>) => State<N>
-  readonly cancel: (s: State<N>) => State<N>
-  readonly seek: (s: State<N>, tick: number) => State<N>
-  readonly skip: (s: State<N>) => Change<N, C>
-  readonly advance: (s: State<N>, ticks?: number) => Change<N, C>
-  readonly sample: (s: State<N>, alpha?: number) => Readonly<Record<K, number>>
-  readonly at: (time: number) => Readonly<Record<K, number>>
+  /** Play it from the start, also when it plays already. */
+  readonly play: Effect.Effect<void>
+  readonly pause: Effect.Effect<void>
+  /** Go on after a pause. It does nothing at the end. */
+  readonly resume: Effect.Effect<void>
+  /** Go somewhere without running what stands on the way or there. It goes on from there if it plays. */
+  readonly seek: (to: Duration.Input) => Effect.Effect<void>
+  /** Go to the end, and run the calls marked `onSkip` that were still to come. */
+  readonly skip: Effect.Effect<void>
+  /** It came to its end, or was skipped to it. */
+  readonly finished: Heard<void>
 }
 
-interface Segment {
-  readonly start: number
-  readonly end: number
-  readonly value: number
-  readonly ease: (t: number) => number
+export interface Options<K extends string, R> {
+  /** What the timeline moves, and where each value starts. */
+  readonly from?: Readonly<Record<K, number>>
+  readonly play: Part<NoInfer<K>, R>
+  /** Start as soon as the node is ready. Otherwise it waits for `play`. */
+  readonly autoplay?: boolean
+  /** Start over at the end, until it is paused, skipped or ends with its node. */
+  readonly loop?: boolean
 }
 
-/** Compile nested parallel and sequential steps into numeric tracks and ordered cues. */
-export function define<const N extends string, const K extends string, const C extends string = never>(spec: {
-  readonly name: N
-  readonly initial: Readonly<Record<K, number>>
-  readonly timeline: Part<NoInfer<K>, C>
-}): Definition<N, K, C> {
-  const { name } = spec
-  if (!name.trim()) throw new TypeError("Expected a timeline name")
-  const tracks = new Map<K, { initial: number; segments: Segment[] }>()
-  for (const k of Object.keys(spec.initial) as K[]) {
-    const initial = spec.initial[k]
-    if (!k.trim() || !Number.isFinite(initial)) throw new TypeError("Invalid initial value")
-    tracks.set(k, { initial, segments: [] })
-  }
-  const cues: { name: C; tick: number; onSkip: boolean }[] = []
-  function compile(node: Part<K, C>, start: number): number {
-    switch (node._tag) {
-      case "Wait": return Tween.duration(start + Tween.duration(node.ticks))
-      case "Cue": {
-        if (!node.name.trim()) throw new TypeError("Expected a cue name")
-        cues.push({ name: node.name, tick: start, onSkip: node.onSkip })
-        return start
-      }
-      case "To": {
-        const track = tracks.get(node.channel)
-        if (!track || !Number.isFinite(node.value)) throw new TypeError("Invalid channel " + node.channel)
-        const end = Tween.duration(start + Tween.duration(node.ticks))
-        track.segments.push({ start, end, value: node.value, ease: Tween.curve(node.ease) })
-        return end
-      }
-      case "Sequence": return node.steps.reduce((time, step) => compile(step, time), start)
-      case "Parallel": return node.steps.reduce((time, step) => Math.max(time, compile(step, start)), start)
-      default: throw new TypeError("Unknown timeline instruction")
-    }
-  }
-  const duration = Tween.duration(compile(spec.timeline, 0))
-  for (const [key, { segments }] of tracks) {
-    segments.sort((a, b) => a.start - b.start)
-    for (let i = 1; i < segments.length; i++) {
-      if (segments[i - 1]!.end > segments[i]!.start) throw new Error("Overlapping tweens for " + key)
-    }
-  }
-  cues.sort((a, b) => a.tick - b.tick)
-  function at(time: number) {
-    if (!(time >= 0 && time <= duration)) throw new RangeError("Time outside the timeline")
-    const values: [K, number][] = []
-    for (const [k, { initial, segments }] of tracks) {
-      let lo = 0, hi = segments.length
-      while (lo < hi) {
-        const mid = Math.floor((lo + hi) * .5)
-        if (segments[mid]!.end <= time) lo = mid + 1
-        else hi = mid
-      }
-      const from = segments[lo - 1]?.value ?? initial
-      const next = segments[lo]
-      const value = !next || time <= next.start ? from :
-        Scalar.lerp(from, next.value, next.ease((time - next.start) / (next.end - next.start)))
-      values.push([k, value])
-    }
-    return Object.freeze(Object.fromEntries(values)) as Readonly<Record<K, number>>
-  }
-  const schema = Schema.Struct({
-    timeline: Schema.Literal(name), tick: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: duration })),
-    status: Schema.Literals(["Running", "Paused", "Finished", "Cancelled"])
-  }).check(Schema.makeFilter(s => (s.tick === duration) === (s.status === "Finished")))
-  const read = Schema.decodeUnknownSync(schema, { onExcessProperty: "error" })
-  const make = (tick: number, status: Status) => Object.freeze({ timeline: name, tick, status })
-  const start = make(0, "Running")
-  function active(s: State<N>) {
-    read(s)
-    return s.status === "Paused" || s.status === "Running"
-  }
-  function advance(s: State<N>, ticks: number, skip: boolean): Change<N, C> {
-    if (!Number.isSafeInteger(ticks) || ticks < 0) throw new RangeError("Expected whole ticks")
-    if (!active(s) || (!skip && s.status === "Paused") || !ticks) {
-      return Object.freeze({ state: s, completed: false, cues: Object.freeze([]) })
-    }
-    const tick = Math.min(duration, s.tick + ticks)
-    const completed = tick === duration
-    const fired = []
-    for (const c of cues) {
-      if (c.tick > tick) break
-      if ((c.tick > s.tick || s.tick === 0) && (!skip || c.onSkip)) fired.push(c.name)
-    }
-    return Object.freeze({ state: make(tick, completed ? "Finished" : "Running"), completed, cues: Object.freeze(fired) })
-  }
-  return Object.freeze<Definition<N, K, C>>({
-    name, duration, schema, at, initial: () => start,
-    cue: Schema.Literals([...new Set(cues.map(c => c.name))]),
-    pause(s) { return active(s) && s.status === "Running" ? make(s.tick, "Paused") : s },
-    resume(s) { return active(s) && s.status === "Paused" ? make(s.tick, "Running") : s },
-    cancel(s) { return active(s) ? make(s.tick, "Cancelled") : s },
-    seek(s, tick) {
-      if (!Number.isSafeInteger(tick) || tick < 0 || tick > duration) throw new RangeError("Invalid seek")
-      active(s)
-      return make(tick, tick === duration ? "Finished" : s.status === "Paused" ? "Paused" : "Running")
-    },
-    skip: s => advance(s, duration, true),
-    advance: (s, ticks = 1) => advance(s, ticks, false),
-    sample(s, alpha = 0) {
-      if (!(alpha >= 0 && alpha <= 1)) throw new RangeError("Expected interpolation in [0, 1]")
-      active(s)
-      return at(s.tick + (s.status === "Running" ? alpha : 0))
-    }
-  })
-}
+/**
+ * Give this node a timeline. It goes on by one tick in each tick, from the one after it was started.
+ *
+ * @category Constructors
+ * @since 1.0.0-alpha.3
+ */
+export const make = <const K extends string = never, R = never>(
+  options: Options<K, R>
+): Effect.Effect<Timeline<K>, never, Making | Deferred<R>> => Effect.flatMap(Making, node => {
+  const finished = signalOf<void>(new Channel({ node, at: node.signals++ }))
+  const { playback, started } = playbackOf(node, options as never, finished.emit())
+  return Effect.as(started, { ...playback, finished: finished as Heard<void> })
+}) as never

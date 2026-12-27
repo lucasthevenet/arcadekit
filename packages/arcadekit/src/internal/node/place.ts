@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect"
 import { poseFrom, poseOn } from "../page/standing.js"
 import { cellOf, type Ref, type State } from "./cell.js"
 import type { Deferred, OnPage } from "../../Node.js"
-import { Current, type Live, Making, pageOf, pathOf, rest, type Space } from "./tree.js"
+import { actor, Current, type Live, Making, pageOf, pathOf, rest, type Space } from "./tree.js"
 
 export interface Placed<P> {
   /** Put this node somewhere, relative to the nearest node above that is somewhere. */
@@ -17,6 +17,10 @@ export interface Placed<P> {
 }
 
 function open(node: Live) {
+  if (node.kind.mode) {
+    throw new TypeError(`${pathOf(node)} is a mode, which is where its node is. ` +
+      "Place the node itself, or give what the mode adds a node of its own")
+  }
   if (node.place) throw new TypeError(`${pathOf(node)} has a place already. A body has one, so give a part of it a node of its own`)
 }
 
@@ -45,7 +49,7 @@ export const placed = <P>(space: Space<P>): Placed<P> => ({
     open(node)
     node.place = { space, own: () => node.tree.read(node, () => pose as Effect.Effect<P | undefined>), cell: undefined, free: false }
   }) as never,
-  pose: Effect.map(Current, node => rest(node).page ? poseOn(space, node) : poseOf(node, space)),
+  pose: Effect.map(Current, node => rest(node).page ? poseOn(space, actor(node)) : poseOf(actor(node), space)),
   poseOf: ref => Effect.map(Current, asker => {
     const tree = rest(asker)
     if (tree.page) return poseFrom(space, asker, ref.node)

@@ -311,7 +311,7 @@ const rules: readonly Sabotage[] = [
   { rule: "what a match is asked jumps from tick to tick", breaks: "is on its way between two ticks, both when it is predicted", file: match,
     edits: [["(earlier && before ? before : latest)", "(earlier && !before ? before : latest)"]] },
   { rule: "a node does not know where it is drawn", breaks: "is where it is drawn, with what it follows", file: place,
-    edits: [["rest(node).page ? poseOn(space, node) : poseOf(node, space)", "rest(node).page && !node.shape ? poseOn(space, node) : poseOf(node, space)"]] },
+    edits: [["rest(node).page ? poseOn(space, actor(node)) : poseOf(actor(node), space)", "rest(node).page && !node.shape ? poseOn(space, actor(node)) : poseOf(actor(node), space)"]] },
   { rule: "another node of the game is where the game has it, wherever the page draws that game",
     breaks: "gives the place of another node of the game where", file: standing,
     edits: [["origin: inside ? origin : here", "origin: inside ? origin : here && space.identity"]] },
