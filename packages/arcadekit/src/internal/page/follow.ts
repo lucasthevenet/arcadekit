@@ -33,7 +33,7 @@ const same = (a: Origin | undefined, b: Origin | undefined): boolean => {
  * Whether two commits have the same game node here. Its number is no part of that: when a correction adds a node before
  * this one, all later ones get another number. Within what was made together the numbers always have the same distance.
  */
-const alike = (a: Pick<Found, "saved" | "origin">, b: Found) =>
+const alike = (a: Pick<Found, "saved" | "origin">, b: Pick<Found, "saved" | "origin">) =>
   a.saved.type === b.saved.type && a.saved.id - a.origin.saved.id === b.saved.id - b.origin.saved.id && same(a.origin, b.origin)
 
 interface Found {
@@ -111,6 +111,24 @@ export class Followed {
     const at = this.match.asked("confirmed")?.game
     if (!at || !this.isIn(at)) throw absent
     return at
+  }
+  /** Whether the tick that every machine agrees on has it. */
+  isThere(): boolean {
+    const at = this.match.shown()?.confirmed.game
+    return at !== undefined && this.isIn(at)
+  }
+  /** Whether it is gone from what is shown because of a guess, and somebody would follow it again if that is wrong. */
+  mayReturn(): boolean {
+    const { match } = this
+    // What was held by a node that is gone comes back with that one.
+    let top: Followed = this
+    while (top.above?.last()) top = top.above
+    if (match.node.freed || top.live?.parent?.freed !== false || !this.isThere()) return false
+    return !this.isIn(match.shown()!.now.game!)
+  }
+  /** Whether both follow the same game node, although a correction made the page follow it once more. */
+  isAlso(other: Followed): boolean {
+    return this.match === other.match && alike(this, other)
   }
   /** Where another node of its game is between the last tick and this one, or nothing when it is not there. */
   other<P>(space: Space<P>, alpha: number, id: number): P | undefined {

@@ -2,7 +2,8 @@
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import type { Bus, Driver, Master, Stats } from "./device.js"
-import type { Tree } from "../node/tree.js"
+import type { Live, Tree } from "../node/tree.js"
+import type { Followed } from "../page/follow.js"
 
 /** Whoever has a voice, or wants one. */
 export interface Holder {
@@ -10,6 +11,16 @@ export interface Holder {
   readonly priority: number
   /** Something else has the voice now. */
   readonly lose: () => void
+}
+
+/** What goes on although its node is gone, because the end of the game node may be a wrong guess. */
+export interface Kept<A> {
+  readonly followed: Followed
+  /** Which node had it, as seen from the one that follows. */
+  readonly path: string
+  readonly held: A
+  /** That end was right, or nothing has taken it up. */
+  readonly end: () => void
 }
 
 export function limitOf(voices: number) {
@@ -22,6 +33,9 @@ export class Desk {
   private readonly holders = new Set<Holder>()
   private readonly buses = new Set<Bus | Master>()
   private readonly silent = new Set<string>()
+  private readonly kept = new Set<Kept<unknown>>()
+  /** The sessions that look after what is kept for them. */
+  private readonly keepers = new WeakSet<Live>()
   private readonly most: number
   private last: { readonly tree: Tree; readonly tick: number } | undefined
   constructor(readonly driver: Driver, maxVoices = 32) {
@@ -60,6 +74,33 @@ export class Desk {
   }
   give(holder: Holder) {
     this.holders.delete(holder)
+  }
+
+  keep(kept: Kept<unknown>) {
+    this.kept.add(kept)
+    const { node } = kept.followed.match
+    if (this.keepers.has(node)) return
+    this.keepers.add(node)
+    const check = () => {
+      for (const one of this.kept) if (one.followed.match.node === node && !one.followed.mayReturn()) {
+        this.kept.delete(one)
+        one.end()
+      }
+    }
+    // The nodes that follow a game are made before any process runs, so what is still here then is wanted by none of them.
+    node.processes.push(Effect.sync(() => {
+      this.beat(node.tree)
+      check()
+    }))
+    node.undo.push(check)
+  }
+  /** Take up what this node had before a correction made it once more. */
+  resume<A>(followed: Followed, path: string, is: (held: unknown) => held is A): A | undefined {
+    for (const one of this.kept) if (one.path === path && one.followed.isAlso(followed) && is(one.held)) {
+      this.kept.delete(one)
+      return one.held
+    }
+    return undefined
   }
 
   /** Say why something is not heard, once for each address. */

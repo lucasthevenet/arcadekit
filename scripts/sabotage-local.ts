@@ -615,7 +615,7 @@ const rules: readonly Sabotage[] = [
   { rule: "a silent sound keeps its voice", breaks: "holds its place while it does not play", file: sound,
     edits: [["if (!wants || loud === 0) {", "if (!wants) {"], ["    if (loud === 0) return\n", ""]] },
   { rule: "a sound that lost its voice takes it back from its equals", breaks: "go to the newest of equals", file: sound,
-    edits: [["      waits = true\n      quiet(soft)", "      quiet(soft)"]] },
+    edits: [["    this.waits = true\n", ""]] },
   { rule: "a sound that has a new rate is where the old one had taken it", breaks: "says when it came to its end", file: "internal/audio/cursor.ts",
     edits: [["this.put(this.at(time), time)", "this.put(this.position, time)"]] },
   { rule: "the newest sound gives way", breaks: "go to the newest of equals", file: desk,
@@ -633,10 +633,27 @@ const rules: readonly Sabotage[] = [
   { rule: "a new rate comes in the middle of a block", breaks: "a sound that was silent is on the same sample", file: web, page: true,
     edits: [["Math.ceil((context.currentTime + context.baseLatency + 0.03) * context.sampleRate / block) * block", "(Math.ceil((context.currentTime + context.baseLatency + 0.03) * context.sampleRate / block) * block + 50)"]] },
   { rule: "a page that is hidden plays on", breaks: "a hidden page stands still", file: web, page: true,
-    edits: [["if (document.hidden) context.suspend().catch(() => {})", "if (document.hidden) return"]] }
+    edits: [["if (document.hidden) context.suspend().catch(() => {})", "if (document.hidden) return"]] },
+  { rule: "a sound plays before its game node is confirmed", breaks: "makes no sound for a node that never came", file: sound,
+    edits: [["if (followed && !followed.isThere()) {", "if (followed && !tree.page) {"]] },
+  { rule: "a sound goes with a view whose game node may return", breaks: "does not interrupt what goes on, and the new view has it", file: sound,
+    edits: [["if (followed?.mayReturn()) desk.keep", "if (followed?.mayReturn() && !node.tree.page) desk.keep"]] },
+  { rule: "a new view takes up another sound than its own", breaks: "ends what the new view does not ask for", file: sound,
+    edits: [["held instanceof Playback && held.is(fresh)", "held instanceof Playback"]] },
+  { rule: "a sound that is over begins again in the new view", breaks: "does not repeat what had come to its end", file: sound,
+    edits: [["    if (followed?.mayReturn()) desk.keep", "    if (!own.over && followed?.mayReturn()) desk.keep"]] },
+  { rule: "a sound that no view took up plays on", breaks: "ends what the new view does not ask for", file: follow,
+    edits: [["return !this.isIn(match.shown()!.now.game!)", "return true"]] },
+  { rule: "a sound of a match that the page has left plays on", breaks: "does not hear", file: follow,
+    edits: [["if (match.node.freed || top.live?.parent?.freed !== false || !this.isThere()) return false", "if (!this.isThere()) return false"]] },
+  { rule: "a part of a node that is gone is taken for one whose page has gone", breaks: "does not interrupt a part of a node", file: follow,
+    edits: [["    while (top.above?.last()) top = top.above\n", ""]] },
+  { rule: "a sound of a game node that is gone for good plays on", breaks: "is heard when every machine agrees on it", file: follow,
+    edits: [["|| !this.isThere()) return false", "|| match.shown() === undefined) return false"]] }
 ]
 
 const suites = [
+  "packages/arcadekit/test/audio-rollback.test.ts",
   "packages/arcadekit/test/audio-sound.test.ts",
   "packages/arcadekit/test/session-places.test.ts", "packages/arcadekit/test/match-progress.test.ts",
   "packages/arcadekit/test/harbor-page.test.ts", "packages/arcadekit/test/seats.test.ts", "packages/arcadekit/test/ui-input.test.ts", "packages/arcadekit/test/page-nodes.test.ts", "packages/arcadekit/test/page-confirmed.test.ts", "packages/arcadekit/test/page-steering.test.ts",

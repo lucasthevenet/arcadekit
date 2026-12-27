@@ -5,9 +5,10 @@ import type { Bound } from "../../browser/Renderer.js"
 import { confirmed, type Heard, type OnPage, signal } from "../../Node.js"
 import { type Live, Making, pageOf, pathOf, type Run } from "../node/tree.js"
 import { reading } from "../page/drawing.js"
+import { followedBy, followedOf } from "../page/follow.js"
 import { Cursor } from "./cursor.js"
-import { type Holder, Mixer } from "./desk.js"
-import { type Bus, type Clip, type Look, master, type Stream, type Track, type Voice } from "./device.js"
+import { type Desk, type Holder, Mixer } from "./desk.js"
+import { type Bus, type Clip, type Look, type Master, master, type Stream, type Track, type Voice } from "./device.js"
 
 /** What takes the click out of a sound that starts in its middle, or stops there. In seconds. */
 const soft = 0.02
@@ -46,6 +47,42 @@ function loaded(node: Live, load: Effect.Effect<Track, unknown, any>) {
   return () => answer
 }
 
+/** A sound that has begun. The next node takes it up when the end of the one before was a wrong guess. */
+class Playback implements Holder {
+  readonly cursor = new Cursor()
+  track: Track | undefined
+  voice: Voice | undefined
+  /** Something else has the voice that it had. */
+  waits = false
+  over = false
+  gain = 0
+  look: Look = { pan: 0, lowpass: undefined }
+  constructor(
+    private readonly desk: Desk, readonly clip: Clip | Stream, readonly loop: boolean, readonly bus: Bus | Master, readonly priority: number
+  ) {}
+  /** Whether it is what another node asks for. */
+  is(other: Playback) {
+    return urlOf(this.clip) === urlOf(other.clip) && "kind" in this.clip === "kind" in other.clip
+      && this.loop === other.loop && this.bus === other.bus && this.priority === other.priority
+  }
+  lose() {
+    this.waits = true
+    this.quiet(soft)
+  }
+  /** Go on without a voice. */
+  quiet(seconds: number) {
+    const { voice, cursor, desk } = this
+    if (!voice) return
+    if (voice.stream) cursor.put(voice.stream.place(), desk.driver.clock())
+    voice.stop(Math.max(seconds, soft))
+    this.voice = undefined
+    desk.give(this)
+  }
+}
+const urlOf = (clip: Clip | Stream) => "kind" in clip ? clip.url : clip.source.url
+/** Which node it is, as seen from the one that follows a game node. */
+const pathIn = (node: Live): string => followedOf(node) ? "" : `${pathIn(node.parent!)}/${node.name}`
+
 export interface Playing {
   readonly clip: Clip | Stream
   readonly bus?: Bus
@@ -67,7 +104,7 @@ export const sounding = (props: Playing): Effect.Effect<{ readonly ended: Heard<
       "Add it from `.confirmed` or `Node.confirmed`")
   }
   const { clip, loop = false, bus = master, priority = 0 } = props, fade = secondsOf(props.fade ?? 0)
-  const url = "kind" in clip ? clip.url : clip.source.url, answer = loaded(node, driver.load(clip)), ended = yield* signal()
+  const answer = loaded(node, driver.load(clip)), ended = yield* signal()
   const playing = surely(props.playing ?? true, false), level = surely(props.gain ?? 1, 0)
   const how = reading({ rate: props.rate ?? 1, pan: props.pan ?? 0, lowpass: props.lowpass })
   const asked = Effect.suspend(() => {
@@ -75,37 +112,34 @@ export const sounding = (props: Playing): Effect.Effect<{ readonly ended: Heard<
     return Effect.isEffect(now) ? now : Effect.succeed(now)
   }) as Run<Look & { readonly rate: number }>
 
-  const cursor = new Cursor()
-  let voice: Voice | undefined, waits = false, over = false, gain = 0, look: Look = { pan: 0, lowpass: undefined }
-  const holder: Holder = {
-    bus, priority, lose: () => {
-      waits = true
-      quiet(soft)
-    }
-  }
-  /** Go on without a voice. */
-  function quiet(seconds: number) {
-    if (!voice) return
-    if (voice.stream) cursor.put(voice.stream.place(), driver.clock())
-    voice.stop(Math.max(seconds, soft))
-    voice = undefined
-    desk.give(holder)
-  }
+  const followed = followedBy(node), path = followed ? pathIn(node) : "", fresh = new Playback(desk, clip, loop, bus, priority)
+  const own = (followed && desk.resume(followed, path, (held): held is Playback => held instanceof Playback && held.is(fresh))) ?? fresh
+  const { cursor } = own
+  let told = false
 
   node.processes.push(Effect.gen(function*() {
-    if (over) return
+    if (told) return
     desk.beat(tree)
+    // While its game node is only a guess it has not begun, and once every machine agrees on the end it is over.
+    if (followed && !followed.isThere()) {
+      own.waits = false
+      own.quiet(fade)
+      return cursor.hold(driver.clock())
+    }
     // Whether it is heard. What is told from here on follows from nothing that is predicted, so that comes first.
-    const wants = yield* playing, loud = gainOf(yield* level), now = answer(), track = now && "track" in now ? now.track : undefined
-    const end = now && "error" in now ? now.error
+    const wants = yield* playing, loud = gainOf(yield* level), got = answer()
+    if (got && "track" in got) own.track ??= got.track
+    const { track, voice } = own
+    const end = own.over ? "ended"
       : voice?.stream ? voice.stream.end()
-      : track && !loop && cursor.at(driver.clock()) >= track.seconds ? "ended" : undefined
+      : track ? !loop && cursor.at(driver.clock()) >= track.seconds ? "ended" : undefined
+      : got && "error" in got ? got.error : undefined
     if (end !== undefined) {
-      over = true
+      told = own.over = true
       voice?.done()
-      voice = undefined
-      desk.give(holder)
-      if (end !== "ended") yield* desk.report(url, end)
+      own.voice = undefined
+      desk.give(own)
+      if (end !== "ended") yield* desk.report(urlOf(clip), end)
       return yield* ended.emit()
     }
 
@@ -122,24 +156,28 @@ export const sounding = (props: Playing): Effect.Effect<{ readonly ended: Heard<
     }
     // What is held or silent takes no voice, and asks for one as a new sound does.
     if (!wants || loud === 0) {
-      waits = false
-      quiet(fade)
+      own.waits = false
+      own.quiet(fade)
     }
     if (!wants) return cursor.hold(driver.clock())
     // The place of one that is silent moves on, so it comes back where it would be.
     cursor.go(at)
     if (loud === 0) return
-    if (voice) {
-      if (loud !== gain) voice.gain(loud, Math.max(fade, tree.dt))
-      if (next.pan !== look.pan || next.lowpass !== look.lowpass) voice.look(next)
-    } else if (desk.take(holder, waits)) {
+    if (own.voice) {
+      if (loud !== own.gain) own.voice.gain(loud, Math.max(fade, tree.dt))
+      if (next.pan !== own.look.pan || next.lowpass !== own.look.lowpass) own.voice.look(next)
+    } else if (desk.take(own, own.waits)) {
       const place = cursor.at(at), offset = loop && track.seconds < Infinity ? place % track.seconds : place
-      waits = false
-      voice = track.play({ bus, loop, offset, at, gain: loud, rate, look: next, fade: Math.max(fade, offset > 0 ? soft : 0) })
-    } else waits = true
-    gain = loud
-    look = next
+      own.waits = false
+      own.voice = track.play({ bus, loop, offset, at, gain: loud, rate, look: next, fade: Math.max(fade, offset > 0 ? soft : 0) })
+    } else own.waits = true
+    own.gain = loud
+    own.look = next
   }))
-  node.undo.push(() => quiet(fade))
+  node.undo.push(() => {
+    const end = () => own.quiet(fade)
+    if (followed?.mayReturn()) desk.keep({ followed, path, held: own, end })
+    else end()
+  })
   return { ended }
 })

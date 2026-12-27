@@ -1,6 +1,6 @@
 # Audio: a sound belongs to a node, and its place in the clip belongs to it too
 
-Status: **stages 1 and 2 are built, the rest is for review.** Stage 2 is in [`src/internal/audio`](../../packages/arcadekit/src/internal/audio), where only its tests import it, so `arcadekit/audio` is as it was. Everything below runs in [`prototype/`](prototype). What is measured of today's module was measured at b9c975b.
+Status: **stages 1 to 3 are built, the rest is for review.** Stages 2 and 3 are in [`src/internal/audio`](../../packages/arcadekit/src/internal/audio), where only its tests import it, so `arcadekit/audio` is as it was. Everything below runs in [`prototype/`](prototype). What is measured of today's module was measured at b9c975b.
 
 The audio module is older than nodes. This version makes a sound a part of a page, as `Draw2D` and `Draw3D` make a picture a part of it. The reference is Godot 4.8, read in its source.
 
@@ -84,11 +84,11 @@ A `Sound` that is freed before the gesture is never heard, and does not fade out
 | What the page saw | What is heard |
 | --- | --- |
 | A node of the game that never came | Nothing. A `Sound` in its view waits until the node is in the confirmed tick |
-| The end of a node that goes on | The sound plays on. The new view takes it up, with its voice |
-| The right end | The sound stops when the end is confirmed |
+| The end of a node that goes on | The sound plays on as it was. The new view takes it up, with its voice and its place |
+| The right end | The sound stops when the end is confirmed, also when the view goes on with its `Node.ending` |
 | A signal in the last tick of a node | It is heard once, when it is confirmed. The cue keeps listening after its view is gone, and remembers where the view was |
 
-All four are tests in [`rollback.test.ts`](prototype/rollback.test.ts), with two machines and a room that disagrees.
+All four are tests in [`rollback.test.ts`](prototype/rollback.test.ts), with two machines and a room that disagrees. The first three are in [`audio-rollback.test.ts`](../../packages/arcadekit/test/audio-rollback.test.ts) too, for what is built.
 
 ### What a page keeps of a guess
 
@@ -325,7 +325,7 @@ Three of its ideas are in the recommended shape: buses as constants, several cli
 
 - **It replaces the whole module.** That is 761 lines in `src/audio` and 415 in `WebAudio.ts`. The prototype has 1065 lines, without compressor, reverb and the workaround for fades that `WebAudio.ts` has today. I expect about 1300.
 - **1406 lines of tests** are about names that go. Most say something that stays true and have to be written again.
-- **Each `Sound` asks what is bound on each tick**, like a drawing does. With the silent device that is 0.07 ms a tick for 30 sounds with two bound props, and 2.7 ms for 1000 (medians).
+- **Each `Sound` asks what is bound on each tick**, like a drawing does. With the silent device that is 0.07 ms a tick for 30 sounds with two bound props, and 2.7 ms for 1000 (medians). In views that follow a game and ask it for their `gain`, 30 sounds add 0.09 ms and 1000 add 4.1 ms.
 - **The module reaches into the page**: poses, cameras, and the ears of a followed node. `Three` has to say where its camera looks, because `lookAt` is a prop that only it understands.
 - **Five changesets that are not released yet** describe names that go. They are replaced and never published.
 
@@ -339,6 +339,7 @@ Three of its ideas are in the recommended shape: buses as constants, several cli
 6. **In step and followed, a wrong guess starts over.** A sound of a followed node goes on when its view is made again, but not yet when it is in step with others. The cases have their music in nodes that stay. Stage 6 has to solve it or refuse it.
 7. **A sound behind you is like one in front.** We compute the distance and the side ourselves, so a headless test hears the same as a browser. A device for headphones could do more, and could come later as an option of the layer.
 8. **Only Chromium.** The proof ran in Chromium 159 on Linux, without a real speaker. Safari and Firefox did not run. iOS has its own rules for the lock. The prototype uses `cancelAndHoldAtTime`, which Firefox does not have, and stage 2 does not.
+9. **What lives shorter than the round trip is silent.** Its view is gone before the tick that has the node is confirmed, so its `Sound` never begins. On one machine it is heard. A `cue` is for that, because a signal is confirmed also when its view is gone.
 
 ### What does not change
 
@@ -349,12 +350,16 @@ A game still announces and never plays. Checkpoints, recordings and the wire hav
 Each is a pull request with its changeset and its tests. Stages 2 to 6 add files that only their tests import, so nothing is half moved. Stage 7 exchanges the module.
 
 1. **The page knows what it only guesses. Done.** The marks, their tests and rules, a paragraph in the guide, and a measurement of the tick. It repairs `Node.confirmed` for pictures too, and is worth having if the rest is refused.
-2. **`Audio.Sound` and the devices. Done.** The clock of a sound, voices and priorities, buses as constants with their gain, `WebAudio.layer` with the lock and the hidden page, `Audio.silent`, `Audio.stream`, `prepare` and `stats`. `playing` and `gain` are asked of the confirmed tick, and a sound that a guess added is refused. What a sound does when its game node is a guess is stage 3. Its tests are [`audio-sound.test.ts`](../../packages/arcadekit/test/audio-sound.test.ts), the one [in the browser](../../packages/arcadekit/test/browser/audio-sound.test.ts) and [what does not compile](../../packages/arcadekit/test/audio-sound.contract.ts). No changeset, because nobody can import it yet. What the prototype had wrong:
+2. **`Audio.Sound` and the devices. Done.** The clock of a sound, voices and priorities, buses as constants with their gain, `WebAudio.layer` with the lock and the hidden page, `Audio.silent`, `Audio.stream`, `prepare` and `stats`. `playing` and `gain` are asked of the confirmed tick, and a sound that a guess added is refused. Its tests are [`audio-sound.test.ts`](../../packages/arcadekit/test/audio-sound.test.ts), the one [in the browser](../../packages/arcadekit/test/browser/audio-sound.test.ts) and [what does not compile](../../packages/arcadekit/test/audio-sound.contract.ts). No changeset, because nobody can import it yet. What the prototype had wrong:
    - Two sounds of the same priority took the last voice from each other on each tick. Now the one that lost it waits for room.
    - A stream never told its end, and one that was held went on from where the clock was and not from where the stream was. A stream that cannot load now ends too, and is reported.
    - A clip was decoded once for each sound that plays it. Now once.
    - A browser that lets a stream play only from a gesture refused it for good. Now each gesture tries again.
-3. **Sounds and rollback.** A sound waits for its node, outlives a wrong end, and is taken up again. Tests: `rollback.test.ts`, without its cue.
+3. **Sounds and rollback. Done.** A sound waits for its node, outlives a wrong end, and is taken up again. Its tests are [`audio-rollback.test.ts`](../../packages/arcadekit/test/audio-rollback.test.ts). No changeset, for the same reason. What the prototype had wrong:
+   - A sound whose view was gone played on for as long as the game node was there, whoever wanted it. It did so when the new view opened in another mode, when the view had gone because of who sits there, when the page had left what follows the match, and when the link was lost. Now it is kept only while the end is a guess and somebody would follow the node again.
+   - A sound that was silent, or whose voice was lost, began again from its start in the new view. So did one that had come to its end. Now they are where they were, and `ended` is told to the new view.
+   - A view that asked for another clip than the one before got the old one.
+   - A clip that could not be loaded told `ended` for a node that was only a guess.
 4. **Places.** `point2D`, `point3D`, `ears2D`, `ears3D`, and what `Three` has to say about its camera. Tests: the moving source and the turning camera.
 5. **`Audio.cue`.** With the shot that waits, several clips, and the last word of a node. Tests: the dying barrel, and the press that unlocks.
 6. **`Audio.mix` and `Audio.inStep`.** With compressor, reverb and sends, which move over from today's `WebAudio.ts`, and point 6 above. Tests: every line about steps in the appendix, and the existing tests of effects.

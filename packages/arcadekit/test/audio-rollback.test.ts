@@ -1,0 +1,301 @@
+/**
+ * What is heard on a page that predicts, in a room that disagrees. Player "0" of the page hits a barrel, and what the
+ * rival did a moment before arrives some ticks later. A shield that came first makes the hit miss.
+ */
+import { Effect } from "effect"
+import { describe, expect, it } from "vitest"
+import { Input, Mode, Node, Player, Session } from "arcadekit"
+import { Asset } from "arcadekit/assets"
+import { Browser } from "arcadekit/browser"
+import { Story } from "arcadekit/testing"
+import * as Audio from "../dist/internal/audio/Audio.js"
+import { many } from "./hosting.ts"
+import { inRoom, pressing } from "./page-room.ts"
+
+const Pad = Input.actions("Arena", { Hit: Input.button(), Shield: Input.button() })
+const PadKeys = Input.bind(Pad, { Hit: [Input.key("KeyE")], Shield: [] })
+
+/** It goes with its barrel. */
+class Fuse extends Node.Service<Fuse>()("Fuse", { make: Effect.succeed({ length: 3 }) }) {}
+class Barrel extends Node.Service<Barrel>()("Barrel", { make: Effect.as(Fuse.add("Fuse"), { size: 1 }) }) {}
+/** What is left for the player who hit first. */
+class Prize extends Node.Service<Prize>()("Prize", { make: ({ for: player }: { readonly for: string }) => Effect.succeed({ player }) }) {}
+/** It is there for two ticks, which is less than the round trip. */
+class Spark extends Node.Service<Spark>()("Spark", { make: Effect.as(Node.after("33 millis", Node.free), { size: 1 }) }) {}
+class Arena extends Node.Service<Arena>()("Arena", {
+  make: Effect.gen(function*() {
+    const barrels = yield* Node.group("Barrels", Barrel), prizes = yield* Node.group("Prizes", Prize)
+    const first = yield* Node.state<string | null>(null), sparks = yield* Node.group("Sparks", Spark)
+    yield* barrels.spawn()
+    yield* Node.connect(Player.anyone.pressed(Pad.Hit), Effect.fnUntraced(function*({ by }) {
+      if ((yield* first.get) !== null) return
+      yield* first.set(by)
+      yield* barrels.free()
+      yield* prizes.spawn({ for: by })
+      yield* sparks.spawn()
+    }))
+    yield* Node.connect(Player.anyone.pressed(Pad.Shield), ({ by }) => first.update(who => who ?? by))
+    return { first: first.get }
+  })
+}) {}
+
+const sound = (name: string) => Asset.sound(`/${name}.ogg`), nameOf = (url: string) => url.replace(/^\/|\.ogg$/g, "")
+type Make<A> = (node: A) => Effect.Effect<unknown, never, any>
+interface Views {
+  readonly barrel?: Make<Node.Observed<typeof Barrel>>
+  readonly prize?: Make<Node.Observed<typeof Prize>>
+  readonly spark?: Make<Node.Observed<typeof Spark>>
+}
+interface Told {
+  /** The tick of the page, counted from the hit. */
+  readonly at: number
+  readonly what: string
+}
+/** Make the hit, and say what the device was told from then on. `each` runs before every tick. */
+const hit = async (
+  { barrel = () => Effect.void, prize = () => Effect.void, spark }: Views, rival: Input.Frame = Input.neutral,
+  { each = () => {}, page, drops, ...settings }: Audio.SilentSettings & {
+    readonly each?: (tick: number) => void
+    /** The room drops the page before this tick, counted from the hit. */
+    readonly drops?: number
+    /** What the page adds, around what follows the match. */
+    readonly page?: (follow: (match: Session.Match<any>) => Effect.Effect<void, never, any>, match: Effect.Effect<Session.Match<any>, never, any>) =>
+      Effect.Effect<unknown, never, any>
+  } = {}
+) => {
+  const arena = many(Node.simulation(Arena, { input: [Pad] }), { room: "room", seats: 2 })
+  const before: string[] = [], after: Told[] = [], traces: Audio.Trace[] = []
+  let at = -1, open = true
+  const say = (what: string) => { if (at < 0) before.push(what); else after.push({ at, what }) }
+  class BarrelView extends Node.Service<BarrelView>()("BarrelView", {
+    make: (it: Node.Observed<typeof Barrel>) => {
+      say("a barrel")
+      return Effect.asVoid(barrel(it)) as Effect.Effect<void, never, Audio.Mixer>
+    }
+  }) {}
+  class PrizeView extends Node.Service<PrizeView>()("PrizeView", {
+    make: (it: Node.Observed<typeof Prize>) => {
+      say(`a prize for ${it.player}`)
+      return Effect.asVoid(prize(it)) as Effect.Effect<void, never, Audio.Mixer>
+    }
+  }) {}
+  class SparkView extends Node.Service<SparkView>()("SparkView", {
+    make: (it: Node.Observed<typeof Spark>) => {
+      say("a spark")
+      return Effect.asVoid(spark!(it)) as Effect.Effect<void, never, Audio.Mixer>
+    }
+  }) {}
+  const follow = (match: Session.Match<any>) => Effect.andThen(
+    Effect.andThen(Node.follow(Barrel, BarrelView, { in: match }), Node.follow(Prize, PrizeView, { in: match })),
+    spark ? Node.follow(Spark, SparkView, { in: match }) : Effect.void)
+  const match = Session.add("Arena", arena.game, { at: Session.room("room") })
+  class Page extends Node.Service<Page>()("Page", {
+    make: Effect.asVoid(page ? page(follow as never, match as never) : Effect.flatMap(match, follow as never)) as Effect.Effect<void, never, Audio.Mixer>
+  }) {}
+  const device = Audio.silent({
+    ...settings, trace: event => {
+      if (!open) return
+      traces.push(event)
+      if ("url" in event) say(`${nameOf(event.url)} ${event._tag}`)
+    }
+  })
+  await inRoom(arena, Story.run(Browser.node(Page, h => h.div())).pipe(Effect.provide(Input.layer(PadKeys)), Effect.provide(device)) as never,
+    ({ story, beat, host }) => Effect.gen(function*() {
+      yield* story.hold(0, Pad.Hit, true)
+      for (at = 0; at < 30; at++) {
+        each(at)
+        if (at === drops) yield* host.leave("0")
+        yield* story.tick()
+        yield* beat(1, at === 0 ? rival : Input.neutral)
+      }
+      // Whatever still plays stops when the page is closed.
+      open = false
+    }) as never)
+  return { before, after, told: after.map(({ what }) => what), traces }
+}
+const missed = pressing(Pad.Shield)
+const hum = sound("hum"), jingle = sound("jingle")
+const humming = () => Audio.Sound.add("Hum", { clip: hum, loop: true })
+
+describe("a guess that was right", () => {
+  it("is heard when every machine agrees on it, and not when it is seen", async () => {
+    const { before, after, told } = await hit({ barrel: humming, prize: () => Audio.Sound.add("Jingle", { clip: jingle, loop: true }) })
+    expect(before).toEqual(["a barrel", "hum Start"])
+    expect(told).toHaveLength(3)
+    expect(told).toEqual(expect.arrayContaining(["a prize for 0", "hum Stop", "jingle Start"]))
+    const [seen, ...heard] = after
+    expect(seen!.what).toBe("a prize for 0")
+    // The round trip takes four ticks. One more or less is how the two loops of this test interlock.
+    for (const { at } of heard) expect(at - seen!.at).toBeGreaterThanOrEqual(3)
+    expect(heard[0]!.at).toBe(heard[1]!.at)
+  })
+
+  it("ends what its view still plays, although that view goes on with its ending", async () => {
+    const { told } = await hit({
+      barrel: () => Effect.andThen(Node.ending(Effect.never), humming())
+    })
+    expect(told).toEqual(["a prize for 0", "hum Stop"])
+  })
+})
+
+it("does not begin for a node that is gone before every machine agrees that it came", async () => {
+  let ticks = 0
+  const { told } = await hit({
+    spark: () => Effect.andThen(Node.process(Effect.sync(() => void ticks++)), Audio.Sound.add("Spark", { clip: sound("spark") }))
+  })
+  expect(told).toContain("a spark")
+  expect(ticks).toBeGreaterThan(0)
+  expect(ticks).toBeLessThan(4)
+  expect(told).not.toContain("spark Start")
+})
+
+describe("a guess that was wrong", () => {
+  it("makes no sound for a node that never came", async () => {
+    const { told } = await hit({ barrel: humming, prize: () => Audio.Sound.add("Jingle", { clip: jingle }) }, pressing(Pad.Hit))
+    expect(told.filter(it => it.startsWith("a prize"))).toEqual(["a prize for 0", "a prize for 1"])
+    expect(told.filter(it => it === "jingle Start")).toHaveLength(1)
+    expect(told.indexOf("jingle Start")).toBeGreaterThan(told.indexOf("a prize for 1"))
+  })
+
+  it("tells nothing either about a clip that cannot load", async () => {
+    let ends = 0
+    const { told } = await hit({
+      prize: () => Effect.gen(function*() {
+        const { driver } = yield* Audio.Mixer
+        Object.assign(driver, { load: () => Effect.fail(new Audio.AudioError({ reason: "decode" })) })
+        const { ended } = yield* Audio.Sound.add("Jingle", { clip: jingle })
+        yield* Node.connect(ended, () => Effect.sync(() => void ends++))
+      })
+    }, missed)
+    expect(told).toEqual(["a prize for 0", "a barrel"])
+    expect(ends).toBe(0)
+  })
+
+  it("does not interrupt what goes on, and the new view has it", async () => {
+    let views = 0
+    const { told, traces } = await hit({
+      barrel: () => Audio.Sound.add("Hum", { clip: hum, loop: true, pan: views++, gain: views })
+    }, missed)
+    expect(told).toEqual(["a prize for 0", "a barrel"])
+    expect(traces.slice(1)).toEqual([{ _tag: "Gain", id: 0, to: 2 }, { _tag: "Look", id: 0, look: { pan: 1, lowpass: undefined } }])
+  })
+
+  it("does not interrupt a part of a node that is followed by itself", async () => {
+    class FuseView extends Node.Service<FuseView>()("FuseView", {
+      make: (_: Node.Observed<typeof Fuse>) => Effect.asVoid(humming()) as Effect.Effect<void, never, Audio.Mixer>
+    }) {}
+    const barrel = () => Node.follow(Fuse, FuseView)
+    expect((await hit({ barrel }, missed)).told).toEqual(["a prize for 0", "a barrel"])
+    expect((await hit({ barrel })).told).toEqual(["a prize for 0", "hum Stop"])
+  })
+
+  it("leaves what is silent in its place", async () => {
+    const loud = { now: 0 }
+    const { traces } = await hit({
+      barrel: () => Audio.Sound.add("Hum", { clip: hum, loop: true, gain: Effect.sync(() => loud.now) })
+    }, missed, { each: tick => { if (tick === 20) loud.now = 1 } })
+    expect(traces).toHaveLength(1)
+    const [start] = traces as [Extract<Audio.Trace, { _tag: "Start" }>]
+    // It began when the barrel was confirmed, which was within the first ticks of the page.
+    expect(start.offset).toBeGreaterThan(40 / 60)
+  })
+
+  it("does not repeat what had come to its end, and says so to the new view", async () => {
+    const ends: number[] = []
+    let views = 0
+    const { before, told } = await hit({
+      barrel: () => Effect.gen(function*() {
+        const view = views++, { ended } = yield* Audio.Sound.add("Voice", { clip: sound("voice") })
+        yield* Node.connect(ended, () => Effect.sync(() => void ends.push(view)))
+      })
+    }, missed, { length: "100 millis" })
+    expect(before).toEqual(["a barrel", "voice Start", "voice End"])
+    expect(told).toEqual(["a prize for 0", "a barrel"])
+    expect(ends).toEqual([0, 1])
+  })
+
+  it("gives back a voice that was lost meanwhile", async () => {
+    const alarm = { now: false }
+    const { told, traces } = await hit({ barrel: humming }, missed, {
+      maxVoices: 1, each: tick => { alarm.now = tick === 2 },
+      page: (follow, match) => Effect.andThen(Effect.flatMap(match, follow), Audio.Sound.add("Alarm", {
+        clip: sound("alarm"), loop: true, playing: Effect.sync(() => alarm.now)
+      }))
+    })
+    expect(told).toEqual(["a prize for 0", "hum Stop", "alarm Start", "a barrel", "alarm Stop", "hum Start"])
+    const [first, again] = traces.filter((it): it is Extract<Audio.Trace, { _tag: "Start" }> => it._tag === "Start" && it.url === "/hum.ogg")
+    expect(again!.offset).toBeCloseTo((again!.at - first!.at) % 1, 5)
+  })
+
+  it("ends what the new view does not ask for", async () => {
+    let views = 0
+    const modes = await hit({
+      barrel: () => Mode.make<{ Calm: void; Wild: void }>()("Phase", views++ === 0 ? "Wild" : "Calm", () => ({ Calm: Effect.void, Wild: humming() }))
+    }, missed)
+    expect(modes.told).toEqual(["a prize for 0", "a barrel", "hum Stop"])
+    views = 0
+    const clips = await hit({ barrel: () => Audio.Sound.add("Hum", { clip: views++ === 0 ? hum : jingle, loop: true }) }, missed)
+    expect(clips.told).toHaveLength(4)
+    expect(clips.told).toEqual(expect.arrayContaining(["a prize for 0", "a barrel", "hum Stop", "jingle Start"]))
+  })
+})
+
+describe("a page that leaves before it knows", () => {
+  const leaving = (inside: boolean) => {
+    const here = { now: true }
+    return hit({ barrel: humming }, missed, {
+      each: tick => { here.now = tick < 2 },
+      page: (follow, match) => Effect.gen(function*() {
+        const around = inside ? undefined : yield* match
+        const phase = yield* Mode.make<{ Match: void; Menu: void }>()("Phase", "Match", () => ({
+          Match: around ? follow(around) : Effect.flatMap(match, follow), Menu: Effect.void
+        }) as never)
+        yield* Node.process(Effect.suspend(() => here.now ? Effect.void : phase.go("Menu")))
+      })
+    })
+  }
+  it.each([["the match", true], ["what follows it", false]])("does not hear %s any longer", async (_, inside) => {
+    const { after } = await leaving(inside)
+    expect(after.map(({ what }) => what)).toEqual(["a prize for 0", "hum Stop"])
+    // At the latest with the next tick.
+    expect(after[1]!.at).toBeLessThanOrEqual(3)
+  })
+  it("does not hear a match whose link is lost", async () => {
+    const { after } = await hit({ barrel: humming }, missed, { drops: 1, each: () => {} })
+    expect(after.map(({ what }) => what)).toEqual(["a prize for 0", "hum Stop"])
+  })
+})
+
+it("is heard and gone in the tick in which it is seen, when the match is at this machine", async () => {
+  const said: string[] = [], held = { now: false }
+  class Lamp extends Node.Service<Lamp>()("Lamp", { make: Effect.succeed({ size: 1 }) }) {}
+  class Room extends Node.Service<Room>()("Room", {
+    make: Effect.gen(function*() {
+      const lamps = yield* Node.group("Lamps", Lamp)
+      yield* lamps.spawn()
+      yield* Node.after("500 millis", lamps.free())
+    })
+  }) {}
+  class LampView extends Node.Service<LampView>()("LampView", {
+    make: (_: Node.Observed<typeof Lamp>) => Effect.gen(function*() {
+      yield* Node.process(Effect.sync(() => { held.now = true }))
+      yield* humming()
+    }) as Effect.Effect<void, never, Audio.Mixer>
+  }) {}
+  class Page extends Node.Service<Page>()("Page", {
+    make: Effect.gen(function*() {
+      yield* Node.follow(Lamp, LampView, { in: yield* Session.add("Room", Node.simulation(Room)) })
+    }) as Effect.Effect<void, never, Audio.Mixer>
+  }) {}
+  await Effect.runPromise(Effect.gen(function*() {
+    const story = yield* Story.run(Browser.node(Page, h => h.div()))
+    for (let i = 0; i < 40; i++) {
+      held.now = false
+      const before = said.length
+      yield* story.tick()
+      if (said.length > before) said.push(held.now ? "seen" : "not seen")
+    }
+  }).pipe(Effect.scoped, Effect.provide(Audio.silent({ trace: ({ _tag }) => void said.push(_tag) }))) as Effect.Effect<void>)
+  // A view goes at the end of the tick in which its node is gone.
+  expect(said.slice(0, 4)).toEqual(["Start", "seen", "Stop", "not seen"])
+})
