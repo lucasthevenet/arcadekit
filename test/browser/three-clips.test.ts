@@ -3,6 +3,7 @@ import { expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import * as T from "three"
 import { Node } from "arcadekit"
+import { Animation } from "arcadekit/animation"
 import { Browser } from "arcadekit/browser"
 import { Draw3D, Three } from "@arcadekit/three"
 import { puppet } from "../fixtures/puppet.ts"
@@ -168,4 +169,25 @@ it.live.each([
     let cause: unknown
     try { show({ puppet: { clips: [clip] } }) } catch (failed) { cause = failed instanceof Error && failed.cause }
     expect(String(cause)).toMatch(reason)
+  })))
+
+it.live("a pose of Animation.model moves the bones, also between two ticks of a fade", () =>
+  withPuppets((show, find) => Effect.sync(() => {
+    const Arm = Animation.model({ initial: "Lift", clips: { Lift: { ticks: 60, loop: false }, Reach: { ticks: 120, blend: 10 } } })
+    const steps = (state: typeof Arm.initial, count: number) => {
+      for (let i = 0; i < count; i++) state = Arm.step(state).state
+      return state
+    }
+    const pose = (clips: Animation.Pose, expected: Three.Vec3) => {
+      show({ puppet: { clips } })
+      near(find("puppet", "Hand"), expected)
+    }
+    const raised = steps(Arm.initial, 30)
+    pose(Arm.pose(raised), [0, 2, 0])
+    pose(Arm.pose(steps(raised, 90)), [0, 4, 0])
+    // Lift goes on under the fade. After 5 of its 10 ticks each clip counts half.
+    const half = steps(Arm.play(raised, "Reach"), 5), next = steps(half, 1)
+    pose(Arm.pose(half), [5 / 60, 35 / 30, 0])
+    pose(Animation.mix(Arm.pose(half), Arm.pose(next), 0.5), [0.55 * 2 * 5.5 / 60, 0.45 * 4 * 35.5 / 60, 0])
+    pose(Arm.pose(steps(half, 55)), [2, 0, 0])
   })))
