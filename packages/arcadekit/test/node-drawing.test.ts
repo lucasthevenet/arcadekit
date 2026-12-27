@@ -160,7 +160,6 @@ it("tells a node how large the surface is that it is on, wherever the node is", 
 const seen = (nodes: readonly Canvas.Node[], through = 1): readonly (readonly [fill: string, seen: number])[] => nodes.flatMap(node => {
   if (node._tag === "Circle") return [[node.fill, through] as const]
   if (node._tag === "Paint") return [["particles", through] as const]
-  if (node._tag === "Camera") return seen(node.children, through)
   if (node._tag !== "Group") throw new Error(`Expected dots and groups, and there is a ${node._tag}`)
   return seen(node.children, through * (node.opacity ?? 1))
 })
@@ -209,7 +208,7 @@ it("hides a node with all below it, or lets what is behind them through", () => 
   // What is hidden is not asked what it draws, and its camera still looks.
   expect(seen(paint())).toEqual([["white", 1]])
   expect(asked).toBe(0)
-  expect(paint()[0]).toMatchObject({ _tag: "Camera", camera: { zoom: 3, center: { x: 5, y: 5 } } })
+  expect(paint()[0]).toMatchObject({ _tag: "Group", transform: [3, 0, 0, 0, 3, 0, 35, 35, 1] })
 })))
 
 it("refuses to show more of a node than all of it", () => run(Effect.gen(function*() {

@@ -9,7 +9,7 @@ Saves, recordings and network packets from earlier versions are refused, so fini
 
 The "before" columns hold names from `1.0.0-alpha.2` and from the snapshots of the main branch that came after it. Skip the rows you never used.
 
-The math, spatial, navigation, camera, particle, inventory, dialogue, quest, progression and turn modules keep their data and functions. Only the place where you keep such a value changed, from the model of a scene to the state of a node. Statecharts, timelines, tweens and abilities are [now part of a node](#modes-timelines-and-abilities), and so are [behavior trees](#behavior-trees). The animation module changed too, and has [a node that plays clips](#animation).
+The math, spatial, navigation, particle, inventory, dialogue, quest, progression and turn modules keep their data and functions. Only the place where you keep such a value changed, from the model of a scene to the state of a node. Statecharts, timelines, tweens and abilities are [now part of a node](#modes-timelines-and-abilities), and so are [behavior trees](#behavior-trees). The animation module changed too, and has [a node that plays clips](#animation). A camera is [a node that does everything](#cameras).
 
 ## From scenes to nodes
 
@@ -253,7 +253,7 @@ const CourtView = Canvas.node(Court, { size: [320, 180] }, h =>
 | `h.size`, `h.cost`, `h.gpuCost` | `Browser.screen`. A paint has `h.size` too |
 | `h.tick`, `h.seats` | `tick: Node.tick` in what the game node returns, `match.mine` |
 | `h.effect`, `h.draw` and `h.frame` of vgpu | The same in [`Vgpu.paint`](/guides/renderers/#run-compute-and-offscreen-passes-in-vgpu) |
-| `h.camera(…)`, `h.layer(…)` | `Draw2D.Camera`, `Draw3D.Camera` and `Draw3D.layer`. `Canvas.paint` has an `h.camera` too |
+| `h.camera(…)`, `h.layer(…)` | [`Draw2D.Camera`, `Draw3D.Camera`](#cameras) and `Draw3D.layer` |
 | `size`, `label` and `crossfadeMs` of a view | Options of `Browser.surface` and `Browser.game` |
 | `Pixi.configure({ … }).node` | `Effect.provide(Pixi.configure({ … }).layer)` |
 | `Browser.game(RaceGame, RaceView)` | `Browser.game(RaceGame, RaceView, { size })` |
@@ -261,6 +261,56 @@ const CourtView = Canvas.node(Court, { size: [320, 180] }, h =>
 | `Story.simulate(RaceGame)` and `story.paint(RaceView)` | `Story.run(picture)` and `story.paint(picture)`, with the layer |
 
 The canvas is now inside a `<span data-arcadekit-surface>`, so CSS that gave `canvas` a size or a border belongs to `[data-arcadekit-surface]`.
+
+### Cameras
+
+`arcadekit/camera` is gone, with `Camera2D`, `Camera3D` and `Viewport`. `Draw2D.Camera` and `Draw3D.Camera` do all of it themselves. [Cameras](/guides/camera/) shows how. An eye that followed a rover by hand was this:
+
+```ts title="before.ts"
+class Eye extends Node.Service<Eye>()("Eye", {
+  make: Effect.fn(function*({ follows }: { readonly follows: Node.Reading<Vec2.Vec2> }) {
+    const view = yield* Node.state(Vec2.make(100, 240))
+    yield* Node.process(Effect.gen(function*() {
+      const camera = Camera2D.make({ viewport: Viewport.make(960, 480), center: yield* view.get, bounds: park })
+      yield* view.set(Camera2D.follow(camera, yield* follows, { speed: 5, dt: yield* Node.delta }).center)
+    }))
+    yield* Node2D.bind(Node.between(view.get, Vec2.lerp))
+    yield* Draw2D.Camera.add("Camera", { zoom: 1 })
+  })
+}) {}
+```
+
+It is this now. A camera in the node that draws the rover follows it too, and needs no `Eye`:
+
+```ts title="after.ts"
+class Eye extends Node.Service<Eye>()("Eye", {
+  make: Effect.fn(function*({ follows }: { readonly follows: Node.Reading<Vec2.Vec2> }) {
+    yield* Node2D.bind(Node.between(follows, Vec2.lerp))
+    yield* Draw2D.Camera.add("Camera", { limits: park, smoothing: "200 millis" })
+  })
+}) {}
+```
+
+| Before | Now |
+| --- | --- |
+| `Camera2D.make({ viewport, center, zoom, rotation, bounds })` | A `Draw2D.Camera` with `zoom` and `limits`. `center` is the place of its node, and `turns: true` takes its angle |
+| `Camera2D.follow(…, { speed: 5 })` | `smoothing: "200 millis"`, which is 1 divided by the speed |
+| `Camera2D.follow(…, { deadZone })` | `drag`, as a part of the way from the middle to the edge. 24 of 240 units is `0.1` |
+| `Camera2D.minimap(world, viewport)` | `{ limits: world, zoom: "fit" }` |
+| `Camera2D.shake(ticks, …)` added to the center | `camera.shake({ amplitude, duration })` when it happens. `amplitude` is in units of the surface |
+| `camera.visible`, `worldToScreen`, `screenToWorld` | The same on the node, as Effects: `yield* camera.visible` |
+| `Camera3D.make({ eye, target, … })` | A `Draw3D.Camera` in a node with a `Node3D.place`, and `lookAt` |
+| `camera.ray(point)` | `yield* camera.ray(point)`, with `origin` and `direction` |
+| `camera.screenToWorld(point, depth)` of a `Camera3D` | The same, with how far in front of the camera in place of a depth from 0 to 1 |
+| `camera.matrix` of a `Camera3D` | `Mat4.multiply(Mat4.perspective(fov, aspect, near, far), Mat4.lookAt(eye, target))` |
+| `Viewport.split(surface, 2, 1, 6)` | [`Draw2D.viewport({ x, y, width, height })`](/guides/camera/#split-the-screen) in the node of each part |
+| `Viewport.pointer(surface, rect, event)`, `Viewport.contains` | `Browser.pointer`, which is nothing outside of the picture |
+| `Viewport.fit` | `zoom: "fit"` |
+| `h.camera(…)` in a paint, `Canvas.withCamera` | A `Draw2D.Camera` beside the paint. It looks at what the paint draws too |
+| `Visibility.visible(camera, items, boxOf)` | `items.filter(item => Bounds2.intersects(visible, boxOf(item)))` |
+| `Visibility.frustum(camera)` | `yield* camera.frustum`, with `sphere` and `box` |
+
+Until another one is made current, the first camera of a picture is current, as before.
 
 ### Animation
 

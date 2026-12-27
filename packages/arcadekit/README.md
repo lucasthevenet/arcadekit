@@ -103,7 +103,7 @@ Both dimensions support constrained bodies through `Joint` and kinematic movemen
 
 Use `Tween.make` from `arcadekit/timeline` for a value that glides to where it is sent, and `Timeline.make` for a sequence that moves values and runs effects.
 
-Import `Camera2D`, `Camera3D` and `Viewport` from `arcadekit/camera` for bounded follow, split screens, minimaps and picking.
+`Draw2D.Camera` is a node that follows the node it is in, with limits, smoothing, margins and shake. It says which point of the world is under the pointer, and `Draw2D.viewport` splits the screen. See [Cameras](https://arcadekit.dev/guides/camera/).
 
 `Canvas.draw` supports atlas sprites, bitmap text, nine-slice panels, path masks, filters, parallax and tilemaps from `Level.Grid`.
 
@@ -111,7 +111,7 @@ Use [`RenderGraph`](https://arcadekit.dev/guides/lighting/) from `@arcadekit/thr
 
 [`Draw2D.Particles`](https://arcadekit.dev/guides/particles/) is a node that emits sparks and smoke, and `Draw3D.Particles` from `@arcadekit/three` does so in space. `Particles`, `Particles3D` and `Trail` from `arcadekit/particles` run the same bounded effects for a picture you draw by hand.
 
-`Quality` and `Visibility` from `arcadekit/quality` provide browser capability checks, adaptive resolution and culling.
+`Quality` from `arcadekit/quality` provides browser capability checks and adaptive resolution.
 
 `arcadekit/ui` has [controls](https://arcadekit.dev/guides/controls/): labels, bars, buttons, sliders and the containers that lay them out, drawn with any 2D renderer and used with a pointer, a gamepad or a screen reader.
 

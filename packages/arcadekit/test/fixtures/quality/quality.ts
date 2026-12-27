@@ -1,8 +1,6 @@
 import { Effect, Option } from "effect"
 import { Input, Node, Seat, Session } from "arcadekit"
-import { Camera2D, Viewport } from "arcadekit/camera"
 import { Bounds2, Vec2 } from "arcadekit/math"
-import { Visibility } from "arcadekit/quality"
 
 /** The sky, which turns by itself. */
 class Survey extends Node.Service<Survey>()("StarCensus", {
@@ -25,15 +23,14 @@ export const Controls = Input.actions("Display", {
 export class Display extends Node.Service<Display>()("Display", {
   make: Effect.fnUntraced(function*() {
     const sky = yield* Session.add("Sky", SurveyGame)
-    // It keeps what it sees from there, because culling 2400 stars for each drawing would be a cost of its own.
-    const view = yield* Node.state(survey(640))
+    const position = yield* Node.state(640)
     const mode = yield* Node.state("auto")
     const heavy = yield* Node.state(false)
     // Drawing every star is a real cost, which is what the adaptive resolution answers to.
     yield* Node.connect(Seat.anyone.pressed(Controls.Load), () => Effect.andThen(mode.set("auto"), heavy.update(was => !was)))
     return {
-      view: view.get, mode: mode.get, heavy: heavy.get,
-      pan: (position: number) => view.set(survey(position)), choose: mode.set,
+      position: position.get, mode: mode.get, heavy: heavy.get,
+      pan: position.set, choose: mode.set,
       /** How far the sky has turned. A picture gets it between two ticks. */
       phase: Node.between(Effect.map(sky.predicted(({ phase }) => phase), Option.getOrElse(() => 0)))
     }
@@ -44,7 +41,3 @@ export const stars = Array.from({ length: 2400 }, (_, i) => {
   const x = (i * 6343.9) % 3600, y = (i * 435.8 + 191 * Math.sin(i)) % 1200
   return { x, y, radius: (1 + i % 5) * .45, box: Bounds2.fromCenter(Vec2.make(x, y), Vec2.make(6, 6)) }
 })
-export function survey(position: number) {
-  const camera = Camera2D.make({ viewport: Viewport.make(800, 400), center: Vec2.make(position, 600) })
-  return { position, camera, visible: stars.filter(star => Visibility.visible(camera, star.box)) }
-}

@@ -1,5 +1,4 @@
 import { Node2D } from "arcadekit"
-import { Camera2D, Viewport } from "arcadekit/camera"
 import type { Draw2D, Renderer } from "arcadekit/browser"
 import { cast } from "./declare.js"
 
@@ -38,11 +37,7 @@ const draw: Draw2D.Vocabulary<Flat> = {
 const stage: Renderer.Stage<Flat, Node2D.Pose> = {
   space: Node2D.space,
   place: (_, pose, shapes) => group(pose, shapes),
-  // It stays upright, whatever carries it.
-  camera: (_, { zoom = 1 }: { readonly zoom?: number }, { x, y }, shapes, [width, height]) => {
-    const { matrix } = Camera2D.make({ center: { x, y }, viewport: Viewport.make(width, height), zoom })
-    return [group({ x: matrix[6], y: matrix[7], scale: zoom }, shapes)]
-  },
+  camera: (_, { placed }: Renderer.View2D, __, shapes) => [group(placed, shapes)],
   layer: (_, shapes) => group({}, shapes)
 }
 export const plane = { draw: cast<Draw>(draw), stage }

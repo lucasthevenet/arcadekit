@@ -3,6 +3,10 @@ import type { Reading } from "../Node.js"
 
 export { Unavailable } from "../internal/errors.js"
 
+export type { View2D } from "../internal/page/camera2d.js"
+/** What a camera in space is made of. Give `optics3D` to `camera` of the {@link nodes} of a renderer. */
+export { type Answers3D, type Frustum, type Look3D, optics3D, type Ray, type View3D } from "../internal/page/camera3d.js"
+export type { Looking, Optics, Shake } from "../internal/page/cameras.js"
 export type { Drawer, Stage } from "../internal/page/drawing.js"
 export type { Emitting } from "../internal/page/particles.js"
 export { nodes, type Nodes } from "../internal/page/scene.js"

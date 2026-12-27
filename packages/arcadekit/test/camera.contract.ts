@@ -1,21 +1,57 @@
-import type { Canvas } from "arcadekit/browser"
-import { Camera2D, Camera3D, Viewport } from "arcadekit/camera"
-import { Vec2, Vec3 } from "arcadekit/math"
-const viewport = Viewport.make(100, 100)
-const camera = Camera2D.make({ viewport, center: Vec2.zero })
-const lens = Camera3D.make({
-  viewport, eye: Vec3.unitZ, target: Vec3.zero, near: 1, far: 10,
-  projection: { kind: "perspective", fov: 1 }
-})
-declare const draw: Canvas.Draw
-draw.camera("view", camera, draw.rect("sky", { x: 0, y: 0, width: 100, height: 100, fill: "blue" }))
-// @ts-expect-error Canvas requires an affine 2D view
-draw.camera("bad", lens)
-// @ts-expect-error 3D screen coordinates need a depth
-lens.screenToWorld(Vec2.zero)
-// @ts-expect-error immutable center
-camera.center.x = 3
-Camera2D.follow(camera, Vec2.zero, { deadZone: Vec2.one })
-Camera2D.follow(camera, Vec2.zero, { speed: 5, dt: 1 / 60 })
-// @ts-expect-error A speed needs the time that has passed.
-Camera2D.follow(camera, Vec2.zero, { speed: 5 })
+/** What the types of cameras refuse. Checking the types is the test. */
+import { Effect } from "effect"
+import { Node, Node2D, Session } from "arcadekit"
+import { Browser, Canvas, Draw2D } from "arcadekit/browser"
+import { Bounds2, Vec2, Vec3 } from "arcadekit/math"
+import { Draw3D } from "@arcadekit/three"
+
+const limits = Bounds2.make(Vec2.zero, Vec2.one)
+class Page extends Node.Service<Page>()("Page", {
+  make: Effect.fnUntraced(function*() {
+    const zoom = yield* Node.state(1)
+    const camera = yield* Draw2D.Camera.add("Camera", {
+      zoom: Node.between(zoom.get), limits: Effect.succeed(limits), smoothing: "200 millis", drag: { left: 0.2 }, offset: Vec2.zero, turns: true
+    })
+    yield* Draw2D.Camera.add("Plain", {})
+    yield* Draw2D.Camera.add("Map", { limits, zoom: "fit" })
+    // @ts-expect-error there is nothing to fit without limits
+    yield* Draw2D.Camera.add("Lost", { zoom: "fit" })
+    // @ts-expect-error the node that a camera is on says where it is
+    yield* Draw2D.Camera.add("Placed", { position: Vec2.zero })
+    // @ts-expect-error smoothing is a time
+    yield* Draw2D.Camera.add("Smooth", { smoothing: true })
+
+    const { min }: Bounds2.Bounds2 = yield* camera.visible
+    // @ts-expect-error an answer cannot be changed
+    min.x = 1
+    const seen: Vec2.Vec2 = yield* camera.screenToWorld(yield* camera.worldToScreen(Vec2.zero))
+    void seen
+    // @ts-expect-error a shake has a strength and a time
+    yield* camera.shake({ amplitude: 4 })
+    // @ts-expect-error a point of the plane has no ray
+    void camera.ray
+
+    const eye = yield* Draw3D.Camera.add("Eye", { smoothing: zoom.get, offset: Vec2.zero, lookAt: [0, 0, 0] })
+    // @ts-expect-error a camera in space has no limits
+    yield* Draw3D.Camera.add("Bound", { limits })
+    // @ts-expect-error a point of the surface is a line in space, so it needs a distance
+    void eye.screenToWorld(Vec2.zero)
+    // @ts-expect-error what is behind the camera is nowhere on the surface
+    const point: Vec2.Vec2 = yield* eye.worldToScreen(Vec3.zero)
+    void point
+    // @ts-expect-error a part of the surface has a place and a size
+    yield* Draw2D.viewport({ width: 10, height: 10 })
+    // @ts-expect-error a camera is a node, and not something to paint
+    yield* Canvas.paint(h => h.camera("view", camera))
+  })
+}) {}
+void Browser.surface(Page, { size: [100, 100] })
+
+class Ship extends Node.Service<Ship>()("Ship", {
+  make: Effect.fnUntraced(function*() {
+    yield* Node2D.place({ x: 0, y: 0 })
+    yield* Draw2D.Camera.add("Camera", {})
+  })
+}) {}
+// @ts-expect-error a game has no camera, only the page that shows it
+void Session.run(Node.simulation(Ship))
