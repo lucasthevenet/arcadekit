@@ -60,7 +60,10 @@ export default defineConfig({
       {
         test: {
           name: "e2e", include: ["test/*.e2e.mjs"], testTimeout: 60_000,
-          isolate: false, sequence: { groupOrder: 2 }
+          isolate: false, sequence: { groupOrder: 2 },
+          // Games draw in software here. Four at once on a CI runner take no less time in total, and the slowest test
+          // comes close to its timeout.
+          maxWorkers: process.env.CI ? 2 : 4
         }
       },
       {

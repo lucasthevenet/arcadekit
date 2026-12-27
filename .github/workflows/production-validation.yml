@@ -39,13 +39,13 @@ jobs:
         run: pnpm test
 
   recovery:
-    name: Renderer and service recovery (${{ matrix.project }})
+    name: Renderer and service recovery (${{ matrix.tests }})
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        project: [browser, browser-gpu, browser-renderers, e2e]
+        tests: [browser, browser-gpu, browser-renderers, e2e --shard=1/2, e2e --shard=2/2]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -63,7 +63,7 @@ jobs:
           pnpm exec playwright install --no-shell chromium
           node -p '"CHROMIUM_PATH=" + require("playwright").chromium.executablePath()' >> "$GITHUB_ENV"
       - name: Exercise renderer and service recovery
-        run: pnpm exec vitest run --project ${{ matrix.project }}
+        run: pnpm exec vitest run --project ${{ matrix.tests }}
 
   browsers:
     name: Browser compatibility and sustained load (${{ matrix.target }})
